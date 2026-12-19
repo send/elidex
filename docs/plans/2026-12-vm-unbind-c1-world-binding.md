@@ -1,8 +1,8 @@
 # C1 — World binding and bind-time refusal; delete `bind_epoch`
 
 Per-PR plan of child **C1** of `docs/plans/2026-12-vm-unbind-held-object-state.md` ("the umbrella", Rev 2.5; `U§n` below).
-Slot `#11-unbind-clears-held-object-state`, Owner VM P4. **Rev 4**, 2026-12-19, code read with `origin/main` `375aeb19` merged (line numbers are those of `3504ad0a`).
-Status: Rev 3 got REVISE (CRIT 0 / IMP 4 / MIN 1, `gate-398b30fc.md`); Rev 4 answers all five (§14, PM 1931). No code before the delta passes. Edge-dense by U§2, so this plan is mandatory.
+Slot `#11-unbind-clears-held-object-state`, Owner VM P4. **Rev 5**, 2026-12-19, code read with `origin/main` `375aeb19` merged (line numbers are those of `3504ad0a`).
+Status: Rev 4 got REVISE (CRIT 0 / IMP 1 / MIN 1, `gate-d7c26bff.md`); Rev 5 answers both (§14, PM 1948). No code before the delta passes. Edge-dense by U§2, so this plan is mandatory.
 Lands after **PR-0a** (PM Q3), the roots change (§0a) and the split of `tests_file_api.rs` (§6). Gates of the implementation PR: an Astra gate, a Sol gate and
 Claude Stages 3–5, all on the same head (PM 1910).
 
@@ -15,7 +15,7 @@ at this tree; **[grep]** command given; **[predicted]** needs cargo, **not yet r
 
 ## §0. Scope
 
-**In**: the World's token, `WorldBinding`, `claim_binding`; the binding's field; the bind entries; what code outside the crate can reach of a Vm's heap and `HostData`; the `HostDriver` `# Panics` text; StaticRange
+**In**: the World's token, `WorldBinding`, `claim_binding`; the binding's field; the bind entries; the entry of the mutation dispatcher; what code outside the crate can reach of a Vm's heap and `HostData`; the `HostDriver` `# Panics` text; StaticRange
 validity without `bind_epoch`; the 8 tests that bind a second World; a trip-wire; the comments C1 makes false; the
 repo-file landing edits of U§7 L-1, L-4, L-5.
 
@@ -169,7 +169,7 @@ generation 1) in every `EcsDom`; only the token tells Worlds apart.
 | a DOM entity is despawned and its index reused | accepted; not C1's case. The generation differs, `contains` rejects the old handle |
 
 **Inside a bracket** `*hd.dom() = EcsDom::new()` (or the same through `bound_dom_mut()`) changes the World while bound. The next bind refuses; until
-then held bits resolve in the new World. C1 does not close this; the searches below show no use.
+then held bits resolve in the new World, except that the Vm's dispatcher refuses its events (§1.4). C1 does not close this; the searches below show no use.
 
 **What the types do not cover**: hecs calls that write a chosen entity handle, or move an entity's components out without naming their types. Every
 `pub fn` of `World` and `CommandBuffer` in 0.11.4 was checked; four are in the class: `World::take`, `World::spawn_at`,
@@ -217,11 +217,12 @@ is expected to depend on an absolute id **[predicted]**.
 
 ### 1.4 What is guaranteed, and where the binding lives (condition 3)
 
-**Guarantee.** Safe code outside `elidex-js` cannot make a `Vm` resolve entities it holds in another World, or `ObjectId`s it holds in another heap (PM 1931). It rests on two things:
+**Guarantee.** Safe code outside `elidex-js` cannot make a `Vm` resolve entities it holds in another World, or `ObjectId`s it holds in another heap (PM 1931). It rests on three things:
 
 1. *Between brackets, the only thing such code can move is a whole `Vm`.* Nothing public hands out `&mut Object` or `&mut HostData`, or takes an `Object`, an `ObjectId`, a `JsValue` or a `HostData` (§1.5).
    Heap, `HostData` and binding therefore always move together, and a `HostData` stays with the heap whose `ObjectId`s it stores.
 2. *At each bind, the binding refuses another World* (§1.1).
+3. *At each mutation event, the Vm's dispatcher refuses another World* (below). It is the one part of a Vm's state that the World holds, so it can move without the `Vm`.
 
 **One binding, on `Vm`:**
 
@@ -232,6 +233,38 @@ pub struct Vm { pub(crate) inner: VmInner, #[cfg(feature = "engine")] world_bind
 It is not reachable through `&mut HostData`, and not through `&mut VmInner`, which every native holds through `NativeContext` **[read]**. So neither a replacement of host state nor a native undoes it. It has no setter.
 `&mut self.world_binding` and `self.inner.host_data.as_deref_mut()` are disjoint fields. It holds no `ObjectId`, so `vm/gc/` has nothing to trace. It is made in the one `Vm { … }` literal (`vm/init.rs:196`).
 
+**The mutation dispatcher is a second holder** (gate on `d7c26bff`). `Vm::bind` puts a `ConsumerDispatcher` into the `EcsDom`. It shares the live ranges, the NodeIterator states and the custom element reaction queue with the Vm, and
+`EcsDom::take_mutation_dispatcher` / `set_mutation_dispatcher` are public. So with two bound Vms, outside code can install A's dispatcher in B, and a removal in B writes B's entity into a Range of A. It therefore keeps the World it was made for:
+
+```rust
+pub struct ConsumerDispatcher { world_binding: WorldBinding, /* the seven consumers, as today */ }
+
+pub fn new(dom: &EcsDom, /* as today */) -> Self {      // Vm::bind passes the World it has just claimed
+    let mut world_binding = WorldBinding::unbound();
+    dom.claim_binding(&mut world_binding);              // set here, so `dispatch` never sees an unset one
+    …
+}
+
+fn dispatch(&mut self, event: &MutationEvent<'_>, dom: &mut EcsDom) {
+    dom.claim_binding(&mut self.world_binding);         // first statement: panics on another World
+    self.live_range.handle(event, dom);
+    …
+}
+```
+
+- **One place for all seven consumers.** `LiveRangeBridge`, `NodeIteratorAdjuster` and `CustomElementReactionConsumer` are private fields, `handle` is called from nowhere else in production, and the box gives outside code only `dispatch`. A direct call on a box
+  that was taken out meets the same check. A check in `set_mutation_dispatcher` would miss that call, and also the next case.
+- **It also sees the World move under the dispatcher**: after a swap of the two inner Worlds through `world_mut()` while bound, the first mutation event is refused. Withholding the box from outside code would not see that; it would also need a new form for the
+  windows below, which span three crates, and would leave `set` public.
+- **Windows.** `despawn_subtree`, the detached fragment parse (`ecs/dom/tree/teardown.rs:273`, `:365`) and the inert document (`elidex-form/src/inert_document.rs:116`) take the box out of an `EcsDom` and put it back into the same one. Nothing is dispatched in
+  between, and taking and setting check nothing, so they are unchanged.
+- **C4** keeps the dispatcher installed between brackets. The check asks which World the event comes from, not whether the `Vm` is bound, so it holds there unchanged; with C4 the dispatcher is made once, at the bind that makes the Vm's claim. B1 deletes it with the
+  rest (§10).
+- **On a refusal** no consumer has run, so A's state is untouched; `RestoreDispatcher` puts the box back while unwinding. The mutation in B has already been made: the caller broke the contract of `take`, which owes the box to the `EcsDom` it came from.
+- **Cost**: one component read and one comparison per mutation event.
+
+A dispatcher that is taken out and not put back makes its own World's ranges stale. That is the same World and today's contract of `take_mutation_dispatcher`, not part of this guarantee.
+
 **Withdrawn: a second binding inside `HostData`** (Rev 3). It compares Worlds, so it could not see two things: a swap of two `HostData` of the same World, whose rows hold the other heap's `ObjectId`s, and a swap of
 two objects' `kind`. Once point 1 holds, no outside code can do either and the second binding has nothing left to refuse. **[principle: One issue, one way]**
 
@@ -239,8 +272,8 @@ two objects' `kind`. Once point 1 holds, no outside code can do either and the s
 
 - *Code inside `elidex-js`* that moves a heap's contents, `inner` or a `HostData` from one `Vm` to another by hand. C1 adds no check for it (PM 1931). Searched today:
   `git grep -n -P 'mem::(swap|take|replace)\(&mut (self|vm)\.inner[,)]|host_data\.(take|replace|insert)\(' -- crates/script/elidex-js/src` = 0 (the one write of `host_data` is in `install_host_data`).
-- *An `Entity` passed as an argument* to a public call, such as the target of a `DispatchEvent`. The caller names it for the World that is bound now, as with every method of `EcsDom`. It is not something the `Vm` held.
-- *The World replaced while bound*, through `bound_dom_mut()` (§1.2): refused at the next bind, not before.
+- *An `Entity` passed as an argument* to a public call, such as the target of a `DispatchEvent` or a node in a `MutationEvent` given to a dispatcher by hand. The caller names it for the World that is bound now, as with every method of `EcsDom`. It is not something the `Vm` held.
+- *The World replaced while bound*, through `bound_dom_mut()` (§1.2): refused at the next bind, or earlier at the first mutation event that reaches the Vm's dispatcher.
 - *A `SessionCore`* reused with another World (§1.5).
 
 ### 1.5 Bind entries, and who can hold a `HostData` (condition 2)
@@ -332,7 +365,7 @@ Axes: **B** binding (I-world), **S** StaticRange validity, **H** host-state repl
 - **B × H** — host state replaced in place leaves the binding set (T3). Outside the crate neither host state nor heap contents can move to another Vm, of the same World or another (§1.5, T12).
 - **B × R** — release does not unset the binding. After a release the same World may be bound again. Tests T2, C1b.
 - **B × U** — a refused bind leaves the Vm in the ordinary unbound state, so every unbound outcome applies. Test T8.
-- **B × D** — the claim precedes the dispatcher install, so a refused World never gets a `MutationBridge`. Test T8.
+- **B × D** — the claim precedes the dispatcher install, so a refused World never gets a dispatcher (T8). An installed one refuses the events of another World (T13).
 - **B × G** — a closed Worker keeps its wrapper registration across brackets (`WrapperKind::ClosedWorker`); refusal is what keeps
   it from resolving in another World. Test T7.
 - **S × U** — `isValid()` while unbound stays `false` (the unbound gate stays before the predicate). Existing behavior, pinned in T9.
@@ -401,9 +434,9 @@ Comment lines are stripped as `native-ctor-guard-trip-wire.sh` does.
 
 | # | Fixes | Expression (`git grep -n -P`) and population | Expected |
 |---|---|---|---|
-| 1 | claim callers | `\bclaim_binding\b` over `crates`, minus `crates/core/elidex-ecs` | exactly 1 line, in `vm/host_data/engine_feature/bind.rs` |
-| 2 | construction = possible reset | `\bWorldBinding\s*::` over `crates`, minus `crates/core/elidex-ecs` | exactly 2: `vm/init.rs`, and the in-file test of `bind.rs` |
-| 3 | who touches the field | `\bworld_binding\b` over `crates/script` | exactly 4: `vm/mod.rs` (declaration), `vm/init.rs`, `vm/vm_api.rs` × 2 (the two binds) |
+| 1 | claim callers | `\bclaim_binding\b` over `crates`, minus `crates/core/elidex-ecs` | exactly 3 lines: `vm/host_data/engine_feature/bind.rs`, and `vm/consumer_dispatcher.rs` × 2 (`new`, `dispatch`) |
+| 2 | construction = possible reset | `\bWorldBinding\s*::` over `crates`, minus `crates/core/elidex-ecs` | exactly 3: `vm/init.rs`, `ConsumerDispatcher::new`, and the in-file test of `bind.rs` |
+| 3 | who touches the fields | `\bworld_binding\b` over `crates/script` | only in `vm/mod.rs` (declaration), `vm/init.rs`, `vm/vm_api.rs` (the two binds) and `vm/consumer_dispatcher.rs`; the script fixes the count per file from the landed code |
 | 4 | the types' surface and the token's one writer | in the new ecs module: `derive\(.*\b(Default\|Clone\|Copy)\b`, `impl\b.*\bfor World(Binding\|Token)`, `pub fn\|pub const fn`; over `crates/core/elidex-ecs/src`: `\bspawn_world_identity\b` | no such derive, no trait impl; exactly `unbound` and `claim_binding`; exactly 2 lines (definition, `EcsDom::new`) |
 | 5 | the lint below is not switched off | `\bdisallowed_methods\b`, over `crates` and `Cargo.toml`; `\b(allow\|expect)\s*\(.*\b(warnings\|clippy::(all\|style))\b`, over `crates` | exactly the 4 lines of its control test; none (today 0) |
 
@@ -446,6 +479,7 @@ types; it does not replace them.
 | World identity, refusal; which entities take part in the tree (§0a) | `elidex-ecs` (does not know the Vm) |
 | one World per engine, as contract | `elidex-script-session` `HostDriver` |
 | holding the binding, presenting it at bind | `elidex-js` `Vm`, `HostData::bind` |
+| refusing another World's mutation events | `elidex-js` `ConsumerDispatcher` (it owns the consumers; `elidex-ecs` does not know them) |
 | StaticRange *valid* | `elidex-dom-api` `range` |
 | StaticRange brand check, unbound gate | `vm/host/static_range_proto.rs` |
 
@@ -456,6 +490,7 @@ types; it does not replace them.
 | `vm/object_kind.rs` 1601 | delete one variant field, two comments | No: flat case table (CLAUDE.md exemption) |
 | `vm/gc/collect.rs` 1442 | one comment | No: comment only |
 | `crates/core/elidex-ecs/src/dom/mod.rs` 949 | about 5 lines | No: the new code has its own module |
+| `vm/consumer_dispatcher.rs` | one field, one parameter, two claims | under 1000 |
 | `vm/test_helpers.rs`, `benches/dom_collection.rs`, `benches/event_dispatch.rs` | the two helper types and their use (§1.5) | under 1000 |
 | `vm/vm_api.rs` 776, `vm/host_data/mod.rs` 692, `bind.rs` 573, `static_range_proto.rs` 402, `init.rs` 868, `lifecycle.rs` 635 | — | under 1000 |
 | tests: `tests_storage.rs` 641, `tests_worker_parent.rs` 517, shell `tests.rs` 786 | — | under 1000; new tests get their own file |
@@ -506,13 +541,16 @@ Panics are asserted with `expected = "belongs to another World"` ("has no identi
 | T9u | on the `Vm`, since both shell calls above run inside a bracket: `sr` kept in a global; right after `unbind` `sr.isValid()` is `false`, and after a rebind to the same World `true`. Removing the unbound gate turns the first half red | the last read is `false` |
 | T10 | `elidex-dom-api` unit tests of `static_range_is_valid`: each condition false alone; detached live subtree valid; unrelated roots not valid; despawned container not valid; despawned container whose index is reused not valid | does not compile (new API) |
 | T11 | `elidex-ecs` unit tests: the four rows of §1.1's table; a counter at its last value panics on two successive mints and issues nothing; two `EcsDom::new()` never share a binding; two bindings claim one World; dedicated entity despawned → refused, and still refused after its id is reused; the entity is in none of `root_entities()`, `window_entity()`, `worker_scope_entity()`, `query_by_tag()`, and has no `NodeKind` and no parent | does not compile (new API) |
-| T12 | doctests on `Vm`, `compile_fail`, from outside the crate, each alone and beside a compiling example on the same two Vms: (a) `vm.host_data()`; (b) `install_host_data(HostData::new())`; (c) the swap of two objects' `kind` through `get_object_mut`; (d) the swap of two `HostData` **of the same World**; (e) `alloc_object(…)`; (f) `set_global(name, value)` with a value of another Vm; (g) a native that calls `ctx.host()`, `ctx.host_opt()`, `ctx.host_if_bound()` or `ctx.get_object_mut(…)`. Precedent: `FetchId`, `elidex-net` `broker/mod.rs`; CI runs `cargo test --doc` | all compile, so `compile_fail` fails |
+| T12 | doctests on `Vm`, `compile_fail`, from outside the crate, each alone and beside a compiling example on the same two Vms: (a) `vm.host_data()`; (b) `install_host_data(HostData::new())`; (c) the swap of two objects' `kind` through `get_object_mut`; (d) the swap of two `HostData` **of the same World**; (e) `alloc_object(…)`; (f) `set_global(name, value)` with a value of another Vm; (g) a native that calls `ctx.host()`, `ctx.host_opt()`, `ctx.host_if_bound()` or `ctx.get_object_mut(…)`; (h) `b.call(f, JsValue::Undefined, &[value])` alone, with `f` from `b.eval` and `value` from `a.eval`, so that no other closed item can make it fail. Precedent: `FetchId`, `elidex-net` `broker/mod.rs`; CI runs `cargo test --doc` | all compile, so `compile_fail` fails |
 
-Positive controls, green before and after, so T1–T8 cannot pass by refusing everything:
+| T13 | Two bound Vms, A and B, with the same tree built in the same order, so the entity bits agree; A holds a Range with both ends in `c`. A's dispatcher is installed in B through the public calls and `c` is removed in B. `catch_unwind`: the panic says "belongs to another World". After both boxes are back, A's `r.startContainer` is still `c`. Also, each alone: the same with a NodeIterator whose reference is `c`; the same with `c` a custom element of A, whose reaction queue stays empty; `dispatch` called directly on the box that was taken out, with B's `EcsDom`; the two inner Worlds swapped through `world_mut()` while bound, then the removal | no panic; `r.startContainer` is `p` (by reading, reviewer's example) |
+
+Positive controls, green before and after, so T1–T8 and T13 cannot pass by refusing everything:
 
 - **C1a** same World, two brackets: accepted, a global is kept.
 - **C1b** same World with `teardown_document` in between: accepted.
 - **C1c** the `EcsDom` is moved to another address (into a `Box`) between brackets: accepted.
+- **C1d** A's own dispatcher, taken out and put back, then `c` removed in A: `r.startContainer` becomes `p`. The same after `despawn_subtree` of another subtree and after a `DOMParser` parse.
 
 No control binds two Vms to one World: B1 says that state never exists, and it leaves two Window entities. That the rule is per holder is T11's.
 
@@ -521,7 +559,7 @@ No control binds two Vms to one World: B1 says that state never exists, and it l
 ```
 cargo test -p elidex-ecs --all-features world_binding
 cargo test -p elidex-dom-api --all-features static_range
-cargo test -p elidex-js --all-features            # incl. the 8 tests, T1–T8 and the doctests of T12
+cargo test -p elidex-js --all-features            # incl. the 8 tests, T1–T8, T13 and the doctests of T12
 cargo test -p elidex-js --all-features --release world_binding   # the refusal is not a debug_assert
 cargo clippy -p elidex-js --all-targets -- -D warnings           # without `engine` (§1.5)
 cargo bench -p elidex-js --features engine --no-run             # the benches build on the new helpers
@@ -587,7 +625,7 @@ exception (a) stays true, and B1 owns its revision.
 First the roots change (§0a: that PR, or BX-1) and the split of `tests_file_api.rs` (§6). Then one PR, each commit green by itself:
 
 1. `elidex-ecs`: the token and its entity, `WorldBinding`, `claim_binding`, T11; `clippy.toml`, its control and its `RUST_ONLY` row.
-2. `elidex-js` + `HostDriver` docs: the field, the claim in `HostData::bind`, the closed public API and the benches' helpers (§1.5), T1–T8, T12 and controls, the 8 tests. The claim and the 8 cannot be separated:
+2. `elidex-js` + `HostDriver` docs: the field, the claim in `HostData::bind`, the claim in `ConsumerDispatcher` (§1.4), the closed public API and the benches' helpers (§1.5), T1–T8, T12, T13 and controls, the 8 tests. The claim and the 8 cannot be separated:
    the 8 panic as soon as the claim exists.
 3. `elidex-dom-api` + `elidex-js`: `static_range_is_valid`, `bind_epoch` deleted, T9, T9u, T10.
 4. The trip-wire and its registration.
@@ -633,17 +671,29 @@ These are edited in C1's own PR:
 1. **U§5 C1**, "Two routes around the binding": a third route is missing, the public `&mut HostData`, `&mut Object` and `Object` through which contents move between Vms, of one World too. C1 closes it by visibility (§1.5).
 2. **U§3, condition 4, "Here"**, **U§5 C1** and the C1 line of the routing list: the four hecs calls are held at zero by clippy's `disallowed-methods` with a control test, not by the trip-wire; with the limits of §5.
 
-Conditions 1, 3 and 5 stay as the umbrella has them: one `claim_binding` with one binding, on `Vm`, with one non-test construction site. Rev 3's corrections to 3 and 5 are withdrawn.
+3. **U§3, condition 1**: "only the bind entry reads it" becomes "only the two entries at which a World meets the state of a Vm read it: the bind entry and the entry of the Vm's mutation dispatcher". What the ruling says makes the difference is kept: the value
+   does not travel with a handle, no entity resolution reads it, and no reader branches on it; a mismatch is only ever refused. **The sentence is the ruling's (r2), so this one needs the PM's and the architect's word before it is edited.**
+4. **U§3, condition 5, "Here"**, and **U§5 C1** (b): non-test callers of `claim_binding` are the bind entry and `ConsumerDispatcher` (`new`, `dispatch`); non-test construction sites are two, the `Vm`'s and the dispatcher's. Neither is a reset of the Vm's binding.
+5. **U§5 C4** (1): the dispatcher carries its World (C1), and the one made at the first bind is kept.
+
+Conditions 2, 3 and 6 stay as the umbrella has them.
 
 ## §13. Verified and not verified
 
-- **Read in code here**: the bind entries and their order; `with_bound`'s guard order; `Vm` / `NativeContext` reach; both root scans and their callers; the `world.iter()` and `world.len()` hits; the component lists of the typed queries;
+- **Read in code here**: the dispatcher slot, its three windows and `ConsumerDispatcher`; the bind entries and their order; `with_bound`'s guard order; `Vm` / `NativeContext` reach; both root scans and their callers; the `world.iter()` and `world.len()` hits; the component lists of the typed queries;
   hecs 0.11.4 `spawn`, `spawn_at`, `spawn_column_batch_at`, `insert`, `take`, `clear`, `set_freelist`; the bodies of the 8 tests; `static_range_proto.rs`; the trip-wire runner and its control precedent.
 - **Run here**: every search quoted with a count; the webref lookups (Rev 1).
 - **Not run**: anything needing cargo — that the red tests of §0a and §8 are red today in the stated form and green after, that the W rewrites reach their branch, that the build without `engine` is clean (§1.5), that the closed items have no other user in any feature set (§1.5), that clippy resolves the four hecs paths in this workspace (§5; the reviewer saw it on an isolated build), that no test depends on an absolute entity id (§1.3),
   and that exactly these 8 tests bind a second World (the driver's Step 0 figure, taken as given).
 
 ## §14. Answers to the gates
+
+**Rev 5 against `d7c26bff`** (PM 1948)
+
+| Finding | Where | Answer |
+|---|---|---|
+| IMP 1: the dispatcher of one World installed in another | §1.4, T13, C1d, §5 checks 1–3, §12 items 3–5 | the dispatcher keeps its World and refuses at its entry |
+| MIN 1: `Vm::call` had no test of its own | T12 (h) | added |
 
 **Rev 4 against `398b30fc`** (PM 1931)
 
