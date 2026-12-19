@@ -187,15 +187,7 @@ impl EcsDom {
     /// for the open-filtered API.
     #[must_use]
     pub fn current_assigned_slot(&self, node: Entity, open: bool) -> Option<Entity> {
-        let (author_node, mut node) = (node, node);
-        let mut host = self.get_parent(node)?;
-        while self.is_anonymous_table_part(host) {
-            node = host;
-            host = self.get_parent(node)?;
-        }
-        if node != author_node && !self.shares_assignment(author_node, node) {
-            return None;
-        }
+        let host = self.get_parent(node)?;
         let root = self.get_shadow_root(host)?;
         if open
             && self.world.get::<&crate::ShadowRoot>(root).ok()?.mode
@@ -237,59 +229,7 @@ impl EcsDom {
         }
         let mut leaves = Vec::new();
         let _ = self.visit_flattened_slot(slot, |node, _| leaves.push(node));
-        self.author_slottables(leaves)
-    }
-
-    pub(super) fn is_anonymous_table_part(&self, node: Entity) -> bool {
-        self.world.get::<&crate::AnonymousTableMarker>(node).is_ok()
-    }
-
-    /// `nodes` with each anonymous table wrapper replaced by the author's nodes in it.
-    /// Table fixup writes its wrappers into the light tree until
-    /// `#11-render-constructs-in-dom-tree` (BX-4) takes them out; the assignment that
-    /// scripts read and that `slotchange` compares names author nodes only.
-    ///
-    /// A wrapper stands in the slot of the first node it holds. A node of another slot
-    /// that shares the row is in neither list until BX-4: it is not assigned to this one.
-    fn author_slottables(&self, nodes: Vec<Entity>) -> Vec<Entity> {
-        if !nodes.iter().any(|&node| self.is_anonymous_table_part(node)) {
-            return nodes;
-        }
-        let mut found = Vec::new();
-        for outer in nodes {
-            if !self.is_anonymous_table_part(outer) {
-                found.push(outer);
-                continue;
-            }
-            let mut stack = vec![outer];
-            while let Some(node) = stack.pop() {
-                if self.is_anonymous_table_part(node) {
-                    stack.extend(self.children(node).into_iter().rev());
-                } else if self.is_slottable(node) && self.shares_assignment(node, outer) {
-                    found.push(node);
-                }
-            }
-        }
-        found
-    }
-
-    /// Whether `node`, inside the anonymous wrapper `outer`, asks for the slot that
-    /// `outer` took over from the first node it wrapped.
-    fn shares_assignment(&self, node: Entity, outer: Entity) -> bool {
-        let Some(root) = self.get_parent(outer).and_then(|p| self.get_shadow_root(p)) else {
-            return true;
-        };
-        let manual = self
-            .world
-            .get::<&crate::ShadowRoot>(root)
-            .is_ok_and(|root| root.slot_assignment == SlotAssignmentMode::Manual);
-        if manual {
-            let slot = |node| self.world.get::<&ManualSlot>(node).ok().map(|s| s.0);
-            slot(node) == slot(outer)
-        } else {
-            self.get_attribute(node, "slot").unwrap_or_default()
-                == self.get_attribute(outer, "slot").unwrap_or_default()
-        }
+        leaves
     }
 
     /// Direct composed children with an uncapped verified prefix and first stop.
