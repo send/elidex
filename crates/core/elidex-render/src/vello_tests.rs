@@ -152,11 +152,45 @@ fn tile_positions_repeat() {
         y: BgRepeatAxis::Repeat,
     };
     let positions = compute_tile_positions(&area, &Point::ZERO, &Size::new(50.0, 50.0), &repeat);
-    // Must cover the entire painting area — at least 4 columns × 2 rows
-    assert!(positions.len() >= 8);
+    // Exactly four columns by two rows, excluding tiles ending at zero.
+    assert_eq!(positions.len(), 8);
     // All visible tiles must intersect the painting area
     for p in &positions {
         assert!(p.x < 200.0 && p.y < 100.0);
+    }
+}
+
+#[test]
+fn tile_positions_large_offsets_preserve_phase() {
+    use elidex_plugin::background::BgRepeatAxis::{Repeat, Round};
+    for mode in [Repeat, Round] {
+        for origin in [33_554_432., -33_554_432.] {
+            assert_eq!(axis_tile_positions(mode, origin, 1., 2.), [0., 1.]);
+        }
+        assert_eq!(
+            axis_tile_positions(mode, 33_554_432., 3., 6.),
+            [-1., 2., 5.]
+        );
+        assert_eq!(
+            axis_tile_positions(mode, -33_554_432., 3., 6.),
+            [-2., 1., 4.]
+        );
+        assert_eq!(
+            axis_tile_positions(mode, 0., f32::MIN_POSITIVE, 1.).len(),
+            MAX_TILES
+        );
+    }
+}
+
+#[test]
+fn tile_positions_reject_invalid_geometry() {
+    use elidex_plugin::background::BgRepeatAxis::Repeat;
+    for invalid in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        assert!(axis_tile_positions(Repeat, invalid, 1., 2.).is_empty());
+    }
+    for invalid in [0., -1., f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        assert!(axis_tile_positions(Repeat, 0., invalid, 2.).is_empty());
+        assert!(axis_tile_positions(Repeat, 0., 1., invalid).is_empty());
     }
 }
 
