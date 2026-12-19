@@ -190,13 +190,18 @@ def passed(fcntl, path, block):
 
 
 def drop_ticket(path, fd):
-    """Remove a ticket; with `fd`, our own, whose flock goes last."""
+    """Remove a ticket (best-effort: a file left behind has no flock and blocks nobody); with
+    `fd`, our own, whose flock goes last."""
     try:
         os.unlink(path)
-    except FileNotFoundError:
+    except OSError:
         pass
     if fd is not None:
         os.close(fd)
+
+
+def say_unordered(lock_path, error):
+    say("cannot use the queue %s: %s; order of arrival is not kept" % (queue_path(lock_path), error))
 
 
 def acquire(fcntl, lock_path):
@@ -215,7 +220,7 @@ def acquire(fcntl, lock_path):
         ticket, earlier = take_ticket(fcntl, lock_path)
         ahead = [path for path in earlier if not passed(fcntl, path, block=False)]
     except OSError as e:
-        say("cannot use the queue %s: %s; order of arrival is not kept" % (queue_path(lock_path), e))
+        say_unordered(lock_path, e)
     waited_since = None
     try:
         if not ahead:
@@ -227,8 +232,11 @@ def acquire(fcntl, lock_path):
             waited_since = time.monotonic()
         if waited_since is not None:
             say("waiting for %s; %s; %d ahead in the queue" % (lock_path, describe_holder(lock_path), len(ahead)))
-            for path in ahead:
-                passed(fcntl, path, block=True)
+            try:
+                for path in ahead:
+                    passed(fcntl, path, block=True)
+            except OSError as e:
+                say_unordered(lock_path, e)
             fcntl.flock(fd, fcntl.LOCK_EX)
     except KeyboardInterrupt:
         say("interrupted while waiting")

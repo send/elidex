@@ -1,4 +1,4 @@
-"""Controls T1-T12 for the local CI lock wrapper (`scripts/ci_lock.py`, launcher
+"""Controls T1-T13 for the local CI lock wrapper (`scripts/ci_lock.py`, launcher
 `scripts/ci-lock.sh`; plan docs/plans/2026-12-local-ci-exclusive-lock.md, section 5.1).
 
 Every test runs the real wrapper with `sys.executable` (T7: through the real launcher) on a
@@ -418,6 +418,31 @@ class TestCiLock(LockTest):
         tail = self.rest(p)
         self.assertEqual(p.returncode, 0, tail)
         self.assertTrue(os.path.exists(marker))
+
+    def test_T13_a_queue_that_breaks_during_the_wait_costs_only_the_order(self):
+        # An earlier ticket that can no longer be opened, then a queue nothing can be removed
+        # from: the run still waits for the lock, and runs.
+        for broken, mode, says in (("2", 0o000, True), ("", 0o500, False)):
+            with self.subTest(broken=broken or "the directory"):
+                leave = [self.hold_ticket(1), self.hold_ticket(2)]
+                self.hold()
+                marker = self.path("ran" + broken)
+                p = self.start(child(TOUCH, marker))
+                self.assertIn("; 2 ahead in the queue", self.next_line(p))
+                path = os.path.join(self.queue_dir(), broken)
+                os.chmod(path, mode)
+                self.addCleanup(os.chmod, self.queue_dir(), 0o700)
+                leave[0]()
+                if says:
+                    self.assertIn("order of arrival is not kept", self.next_line(p))
+                leave[1]()
+                self.assert_still_waiting(p, marker)
+                self.release()
+                tail = self.rest(p)
+                self.assertEqual(p.returncode, 0, tail)
+                self.assertTrue(os.path.exists(marker))
+                if broken:
+                    os.unlink(path)
 
 
 if __name__ == "__main__":

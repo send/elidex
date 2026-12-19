@@ -213,5 +213,5 @@ repo の `CLAUDE.md` は変えない: `Push 前` の行は「中身は `mise.tom
   - **R1 (facet (i))**: lock が覆うのは `mise run ci` だけ。`mise run` の外の bare `cargo`、単独の mise task (Codex の task ごとの Stage 2 を含む)、`ci-run` の直打ちは lock の外で、target dir を共有する sibling worktree (Codex lane) では他の run の ci-sweep や build と重なり得る。
   - **R5 cut-over の逆向き**: main を取り込んだ worktree の run は、まだ取り込んでいない worktree の lock 無しの run を見ない (§7 の 3)。全 lane が通常の流れで main を取り込んだ時に終わる。
 - **R2 wrapper だけの死**: wrapper が SIGKILL されると、子の tree が残ったまま lock が空く (E2 (c))。止める時は wrapper の PID に TERM を送る (子に送り直される) か、子の tree ごと止める。supervisor が group を KILL する場合 (TaskStop) は全部が死ぬ。別の group に移った子孫は残り得る。
-- **R3 順序** — **解消 (PM 2064、2026-12-20)**: 待つ順は到着順。機構と限界は `scripts/ci_lock.py` の docstring の "Order"、control は `scripts/test_ci_lock.py` の T9〜T12。旧設計の ticket と違い、数えるのは ticket に掛かった flock だけなので、死んだ process の ticket は誰も止めない (evict・status は無い)。本節より前の「順序は kernel 任せ」「ticket は無い」は PM 1681 の時点の記述。
+- **R3 順序** — **解消 (PM 2064、2026-12-20)**: 待つ順は到着順。機構と限界は `scripts/ci_lock.py` の docstring の "Order"、control は `scripts/test_ci_lock.py` の T9〜T13。旧設計の ticket と違い、数えるのは ticket に掛かった flock だけなので、死んだ process の ticket は誰も止めない (evict・status は無い)。本節より前の「順序は kernel 任せ」「ticket は無い」は PM 1681 の時点の記述。
 - **R4 記録の古さ**: holder が SIGKILL されると記録 file が残り、次の holder が書くまでのわずかな間、待つ側に古い holder が表示され得る (表示だけ)。
