@@ -691,3 +691,99 @@ fn array_values_is_iterator() {
         60.0
     );
 }
+
+#[test]
+fn array_own_dense_keys_and_values() {
+    assert_eq!(eval_string("Object.keys([1,2]).join(',');"), "0,1");
+    assert_eq!(eval_string("Object.values([1,2]).join(',');"), "1,2");
+    assert_eq!(
+        eval_string("JSON.stringify(Object.entries([1,2]));"),
+        r#"[["0",1],["1",2]]"#
+    );
+}
+
+#[test]
+fn array_own_holes_and_explicit_undefined() {
+    assert!(eval_bool(
+        "var a = [,undefined];
+         var d = Object.getOwnPropertyDescriptor(a, '1');
+         !a.hasOwnProperty(0) && a.hasOwnProperty(1) &&
+         Object.getOwnPropertyDescriptor(a, '0') === undefined &&
+         d.value === undefined && d.writable && d.enumerable && d.configurable &&
+         Object.keys(a).join(',') === '1';"
+    ));
+}
+
+#[test]
+fn array_own_copy_reads_values_and_symbols() {
+    for copy in ["({...a})", "Object.assign({}, a)"] {
+        assert!(eval_bool(&format!(
+            "var a = [1,,3], sym = Symbol('key');
+             a[sym] = 4; a.name = 5;
+             var b = {copy};
+             b[0] === 1 && !(1 in b) && b[2] === 3 && b[sym] === 4 && b.name === 5 &&
+             Object.keys(b).join(',') === '0,2,name';"
+        )));
+    }
+}
+
+#[test]
+fn array_own_stored_descriptor_wins_once() {
+    assert!(eval_bool(
+        "var a = [1,2];
+         Object.defineProperty(a, '0', {value:9, writable:false, enumerable:true, configurable:true});
+         Object.defineProperty(a, '1', {value:8, enumerable:false});
+         var d = Object.getOwnPropertyDescriptor(a, 0);
+         d.value === 9 && !d.writable && d.enumerable && d.configurable &&
+         Object.keys(a).join(',') === '0' && Object.values(a).join(',') === '9' &&
+         JSON.stringify(Object.entries(a)) === '[[\"0\",9]]' &&
+         JSON.stringify({...a}) === '{\"0\":9}' && JSON.stringify(Object.assign({},a)) === '{\"0\":9}';"
+    ));
+}
+
+#[test]
+fn array_own_preserves_getter_and_exception() {
+    for read in [
+        "Object.values(a)",
+        "Object.entries(a)",
+        "({...a})",
+        "Object.assign({},a)",
+    ] {
+        assert!(eval_bool(&format!(
+            "var a = [1], calls = 0, caught = false;
+             function g() {{ if (this !== a) throw 8; calls++; throw 7; }}
+             Object.defineProperty(a, '0', {{get:g, enumerable:true, configurable:true}});
+             var d = Object.getOwnPropertyDescriptor(a, 0);
+             var keys = Object.keys(a);
+             try {{ {read}; }} catch (e) {{ caught = e === 7; }}
+             keys.join(',') === '0' && d.get === g && d.enumerable && d.configurable &&
+             caught && calls === 1;"
+        )));
+    }
+}
+
+#[test]
+fn array_own_rechecks_later_descriptors_after_getter() {
+    for (read, expected) in [
+        ("Object.values(a)", "[4,6]"),
+        ("Object.entries(a)", r#"[["0",4],["2",6]]"#),
+        ("({...a})", r#"{"0":4,"2":6}"#),
+        ("Object.assign({},a)", r#"{"0":4,"2":6}"#),
+    ] {
+        assert_eq!(
+            eval_string(&format!(
+                "var a = [,5];
+                 Object.defineProperty(a, '2', {{value:6, configurable:true, enumerable:false}});
+                 Object.defineProperty(a, '0', {{enumerable:true, get:function() {{
+                     delete a[1];
+                     Object.defineProperty(a, '2', {{enumerable:true}});
+                     a.extra = 7;
+                     return 4;
+                 }}}});
+                 JSON.stringify({read});"
+            )),
+            expected,
+            "{read}"
+        );
+    }
+}
