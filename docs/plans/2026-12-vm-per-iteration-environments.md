@@ -11,7 +11,7 @@ PM 395 の測定 (620758a9) と PM 421 の再裁定を採用する。以下の�
 同じ slot を保って Open を切るので、コピーと新しい初期化の差は発行後に現在値を使うかどうかに現れる。
 scope の個数と slot の個数は独立した不変条件にならない。F1 と Block 入口を同時に含む。
 親表 Ea の「C が作る record」条件は閉じた cell の ID と現在の ID を検査する条件に置換する。
-Eb の const 再代入は後続 1338 の受入に移す。E の陰性対照は var と代入左辺、陽性は const の各反復の値。
+Eb の const 再代入は先行 1338 の受入に移す。E の陰性対照は var と代入左辺、陽性は const の各反復の値。
 slot-ledger.md の同 ID の pointer から測定待ちと kind の複写を除き、E の行へ向ける。
 B(a) は #11-vm-compiler-skips-analyzed-scopes の単独 PR を先に着地。B(c) は E、B(b) は B に残す。C の表現変更後にも下の JS 試験を残す。
 親表と pointer の変更を同じ plan branch で VM P4 に渡す。
@@ -37,7 +37,7 @@ sec-try-statement-runtime-semantics-evaluation、sec-runtime-semantics-catchclau
   検索は capture と同じ関数を共有。ID が無い場合は割当も値変更もない。以前の closure の参照は残す。
   閉じた ID を新たな capture に使わない。全 arena の走査、反復ごとの map、closure ごとの値コピーを避ける。
 - ResetLocalTdz (NEW) は u16 slot、stack 増減ゼロ。fresh 入口で CloseLocal の直後に発行し、
-  Frame::clear_tdz と対称に inline / overflow の該当 bit を立てる。Open が無くても実行し、
+  CallFrame::clear_tdz と対称に inline / overflow の該当 bit を立てる。Open が無くても実行し、
   値には触れない。初期化時に既存 InitLocal が解除する。copy-forward は CloseLocal だけを発行。
   閉じる対象は capture される束縛、TDZ 復元は捕捉されない lexical も含む。両命令とも
   bytecode/opcode.rs の Wide より前に置き、operand_size は 2、reads_this_environment は読まない側。
@@ -46,6 +46,20 @@ sec-try-statement-runtime-semantics-evaluation、sec-runtime-semantics-catchclau
 - vm/natives_generator.rs:54–65,271–279 は suspend 時のリストを resume に使う。反復で閉じた ID は
   再開対象にしない。現在の binding は suspend 中の書き込みを再開時に復帰する。vm/gc/mod.rs:230 の
   frame root から除いた過去の cell が、保持中の closure 経由で GC を越えることを強制 GC で検証する。
+
+### §1.1 捕捉の確定と命令位置
+
+関数の発行後に仕上げる。resolve_identifier が create_upvalue_chain で local 起点の descriptor を作るとき、
+解決済みの source function の source_slot を捕捉集合に登録する。親に直接の参照がなく孫だけが読む場合も、
+同じ chain の起点を使う。別の識別子走査では shadowing や未発行の構文で実際の descriptor とずれ得る。
+
+入口では候補 slot ごとに CloseLocal の幅を予約し、位置と slot を発行順に保つ。fresh の ResetLocalTdz
+は needs_tdz の slot にだけ別に発行する。全子関数の compile 後の FunctionCompiler::finish で集合が確定し、
+捕捉される予約だけを命令にし、他の予約を詰める。削除位置の累積幅から旧 PC を新 PC に写す。
+予約先頭への jump は残す命令の先頭か、消えた場合はその直後へ写す。末尾も同じ規則で扱う。
+分岐幅 PR の共通の読書きを使い、相対分岐の基準と飛び先、絶対 catch / finally (None を維持)、
+例外表と SourceMap の位置を同じ写像で更新する。予約なしなら再配置しない。local slot は増やさない。
+vm/dispatch.rs は基点1119行。実装着手時の行数を測り、処理本体を既存の core helper に置いて非増加を守る。
 
 ## §2. 発行地点と結合条件
 
@@ -64,7 +78,7 @@ scope/visitor.rs:79–124 の loop ごとの Block と compiler/resolve.rs:27–
 | compiler/stmt.rs:135 の Block 入口 | その block に属する lexical slot だけ閉じる | 最初の宣言より前。var、関数引数、外側への代入は同じ cell |
 | switch 判別式の後、最初の case 比較前 | CaseBlock 全体で一度閉じる | 未初期化。fallthrough で切らない |
 | try 本体、finally の各複製の入口 | B(a) の with_scope ごとにその Block を閉じる | 各入口で未初期化 |
-| catch の引数初期化前 | CatchParam と本体の lexical を閉じる | 未初期化に戻し引数を初期化。引数なしなら本体のみ |
+| catch の引数初期化前 | 単純な CatchParam と本体の捕捉を閉じる | 引数は needs_tdz=false で Reset せず SetLocal。本体の lexical は Reset 後 InitLocal。引数なしなら本体のみ |
 | compiler/expr_class.rs の compile_class 入口 | 内側の class 名の slot だけを閉じる | heritage より前に未初期化へ戻し、既存の内側の InitLocal と同じ index を使う。匿名なら不要 |
 
 break、return、throw は update を通らない。continue は既存の finally 実行を経て上記の対象へ飛ぶ。
@@ -89,10 +103,11 @@ fresh な入口の TDZ は既存の vm/frame.rs:407–452 の inline と overflo
 | ECMA-262 §14.2.2 | 2–4 | enter lexical block | compile_stmt | ✓ | yes |
 | ECMA-262 §14.12.4 | 3–7 | CaseBlock | with_scope | ✓ | yes |
 | ECMA-262 §14.15.3 | 1–4 | try and finalizer copies | with_scope | ✓ | yes |
-| ECMA-262 §14.15.2 | 2–7 | catch parameter and body | with_scope | ✓ | yes |
+| ECMA-262 §14.15.2 | 1 | catch without binding | with_scope | ✓ | yes |
+| ECMA-262 §14.15.2 | 2–7 | catch parameter and body | with_scope | identifier only | yes |
 | ECMA-262 §15.7.14 | 2–3,28 | named and anonymous class | compile_class | ✓ | yes |
 
-**Breadth** K=1、M=15。対象は既存 compiler が扱う構文。同期反復を対象にし、未実装の構文を追加しない。
+**Breadth** K=1、M=16。対象は既存 compiler が扱う構文。同期反復を対象にし、未実装の構文を追加しない。
 
 ### §3.1 User-input touch audit
 
@@ -115,10 +130,17 @@ JS の条件、update、default initializer、iterator.next、finally が closur
   強制 GC 前後を検査。長い loop で同じ slot が frame の追跡リストに積み上がらないことも確認。
 
 - `while(n<2){ if(n) y; let y=1; n++ }` は 2 周目で ReferenceError。捕捉なしと overflow でも検査する。
+  `for (let i=0;i<2;i++) { if(i) x=2; const x=1 }` の再入時の書き込みも e.name === "ReferenceError"。
+  1338 の初回の対照と組み合わせ、初期化済み const への TypeError と区別する。
 - try の `let y=n; fs.push(()=>y++)` と catch(n の値を受ける引数 y) の同じ closure は
   ループ終了後に順に呼ぶと [0,1]。同じ関数の外側の block に let c を置き、switch と finally の各入口でも let c を置き、各 closure が
   `c=(c||0)+1` を返す場合は [1,1]。修正前と F1 単独の値は実測する。
 - 二回の `fs.push(class A { static me(){ return A } })` で両方の i に対し fs[i].me() === fs[i]。
+
+- 捕捉なしの fresh lexical は ResetLocalTdz のみ、copy-forward は追加命令なしを bytecode で確認。
+  孫だけが捕捉する例、同名の兄弟、入口をまたぐ jump と handler、source span の対応も確認する。
+- `let u,t,b; for(let i=0;(t=()=>i,i<2);(u=()=>i,i++)){if(i===1){b=()=>i;i=7;break}} return [u(),t(),b()]`
+  は [7,7,7] のまま。通常 for の const は同じ loop 内で同一 ID、外から再入した時だけ別 ID。
 
 ## §5. 先行条件と残る欠陥
 
@@ -127,3 +149,9 @@ ECMA-262 §14.7.5.6 step 2 の `for (let x of (save=()=>x,[1]))` で捕捉した
 初期化されず、save() は反復後も ReferenceError になるべきだが、vm/ops.rs の read_upvalue と
 Closed に TDZ が伝わらない。仕様に対する欠陥として残る。受け手は #11-vm-upvalue-tdz-check。
 E はその表現を変更せず、誤った戻り値を期待値にしない。
+
+catch の分割引数初期化は #11-vm-assignment-target-completeness (0bc の子) が受け持つ。
+§15.7.14 steps 8.1,8.3 の heritage の名前解決は scope/visitor.rs:525 で外側のまま。
+`let A=class {}; let C=class A extends (save=()=>A,A) {};` の直接読みは ReferenceError が必要。
+先行 PR の着地時にこの解決を再照合する。E が分けるのは method が読む内側の名前の cell。
+heritage の解決と static 初期化順は親表 K で追い、入口の Reset で直ったとは扱わない。
