@@ -10,7 +10,7 @@
   architect's structural review passed at `7292f7a16` (PM 1903). The Codex plan-review at `48726670a` and its delta check at
   `948ba0187` were REVISE; draft 3 answered both. Draft 4 rewrites G3 after the user's decision of 2026-12-20 (PM 2024): no
   copy of a site is kept, so the capture, replay and baseline design of draft 3 is withdrawn. Open (§10): Q11 and Q12,
-  with the user; Q13 and the proposal in Q9, with the PM.
+  with the user. Q13 and the reading in Q9 were settled by the PM (PM 2038).
 - **When this program is done**: for G1 and G2, a job with a fixed name runs on every PR that changes engine code, fails
   when a declared property regresses or when a pinned input is missing, and reaches the required check through `CI result`;
   for G3, every one of the 100 sites has a record of having been gone through, and every problem found is a test under
@@ -314,13 +314,14 @@ opened:
    stratum runs short;
 3. exclusion: a fact about the site that prevents a look — it is gone, it needs an account — recorded in the list with
    its reason and date; the next candidate of the same stratum takes its place. That elidex fails on a site is never an
-   exclusion (B × K). Whether `robots.txt` is a ground for one is Q13.
+   exclusion (B × K). `robots.txt` is a ground only for an unattended walk
+   by an agent (Q13).
 
 So the list is a function of the two CSVs, the rule and the recorded exclusions. The rule reads the three columns
 (`url,category,language`) and the row order, nothing else; the two files give 20 strata and share no URL. Whether CSV order
 means anything was not checked; the rule does not depend on it. The slices that open sites add the exclusions they meet;
 replacing a site is a weakening (§4.1), and the exclusion line is the reason its declaration gives. Of the crawler, G3 uses
-the two CSVs only.
+the two CSVs, and `robots.rs` for an unattended walk (Q13).
 
 ### §7.2 Going through a site, and its record
 
@@ -380,7 +381,8 @@ derive what the spec requires, the outcome is `undetermined`, and it is settled 
   test cannot land); the fix PR shows it failing without the fix. The same PR adds the `live` gate-table row that names it.
 - **Slot**, until then, or when the cause cannot be fixed soon: a ledger slot with an owner, a re-evaluation date and the
   minimal reproduction in our own words; the problem ID is a line of the known-failure file with that slot (§4.3). No
-  `pending` gate-table row is made for it, since PM 2024 lets G3 be met with the slot open. When the fix lands, the line
+  `pending` gate-table row is made for it, since PM 2024 lets G3 be met with the slot open. Such a line has no test, which only
+  G3 admits (PM 2038); the PM's checker reads it from G3-3 on. When the fix lands, the line
   leaves the file in the PR that adds the row.
 - **No second route** (§4.3, K × X): a record grants nothing. A `problem` outcome whose ID is neither a `live` row nor a
   known-failure line is red in the form check (§7.5); a line that no record points at, and an ID on both sides, are red too.
@@ -394,7 +396,8 @@ derive what the spec requires, the outcome is `undetermined`, and it is settled 
   without being told where. G3-2 picks them; one candidate is the table-cell text that `main` painted on one line on
   2026-12-20.
 - **(c) A second look**: a sample of sites is gone through again by someone who has not seen the first record. A problem the
-  first look missed sends the batch back. Sample and batch sizes are G3-2's decision.
+  first look missed sends the batch back. G3-2 sets the sample and batch sizes
+  from what the first handful shows, not before (PM 2038), and keeps them small.
 - **(d) The form check** (G3-3, in the `tools` job): the list has 100 sites; each has a record when the gate is declared;
   every item has an outcome; every reason field is filled; each problem ID resolves (§7.4); removals are declared (§4.1).
   It checks form and references only: it cannot tell whether anyone looked or whether a judgment is right. (a)–(c) are what
@@ -489,7 +492,7 @@ says so, before a later step.
 any order (PM 1901): holding G2 and G3 behind fixes in other lanes would make no gate stricter. GC-2 and E-1 have no position
 in it; E-1 starts early, since the record's use grows with its length. G3-1 and G3-2 are proposed to start early as well
 (PM 2024 asks whether a first handful can be opened early): they depend on no other slice, and a real page shows defects
-that no other check here looks for. This is an exception to D-a for the PM to confirm.
+that no other check here looks for. This is an exception to D-a, with the user (PM 2038).
 
 **Technical edges** (the only ones `dependency-order.md` takes; there is no data edge G1 → G2 → G3):
 
@@ -520,11 +523,11 @@ PM wants them tracked), visual regression (§27.5).
 | Q6 | Where is the ECS record stored? | A data branch of this repository | PM 1901 | §8.2 |
 | Q7 | Do the benches carry a structural control? | Yes, under seven conditions | PM 1903 | §8.2 |
 | Q8 | Who checks that an entry's slot is open? | The PM's slot-homing checker, in both directions | PM 1901 | §4.3 |
-| Q9 | Is D2 met for the first slice that edits `ci.yml`, with PR-2 of the Python pin not landed? | **Yes** (user, 2026-12-20, PM 2000). PR-0, PR-1 and PR-2a meet D2 for G0; PR-2 stays in the ledger and is implemented after the three gates are built into CI. The `tools` job already runs on the pinned Python; until PR-2, a tool launched directly with another Python stays unguarded. **Proposed, for the PM to confirm**: G3 has no job since PM 2024, so "built into CI" means for G1 and G2 that their jobs are in `ci.yml`, and for G3 that the form check runs in the `tools` job (G3-3 landed); it does not wait for the walk-through to end. | PM 2000 | §1; GC-1's `ci.yml` edit no longer waits for the pin |
+| Q9 | Is D2 met for the first slice that edits `ci.yml`, with PR-2 of the Python pin not landed? | **Yes** (user, 2026-12-20, PM 2000). PR-0, PR-1 and PR-2a meet D2 for G0; PR-2 stays in the ledger and is implemented after the three gates are built into CI. The `tools` job already runs on the pinned Python; until PR-2, a tool launched directly with another Python stays unguarded. **For G3** (PM 2038): G3 has no job since PM 2024, so "built into CI" means for G1 and G2 that their jobs are in `ci.yml`, and for G3 that the form check runs in the `tools` job (G3-3 landed); it does not wait for the walk-through to end. | PM 2000 | §1; GC-1's `ci.yml` edit no longer waits for the pin |
 | Q10 | Are the OS sandbox's conformance tests part of G1 "met"? | No | PM 1901 | §5.1 I7 |
 | Q11 | When does a site count as "gone through"? The approved text says only that all 100 have been gone through and every problem found is a test or a ledger entry. | **Open, with the user.** (A) Strict: a site counts only when no checklist item is `blocked` or `undetermined`. (B) Literal: a site counts once it has been opened and every problem found then is a test or a ledger entry, even if a problem kept the rest from being looked at. **Recommendation: (A).** Under (B), 100 sites that fail to load with 100 ledger entries meet the gate, and nothing behind the failure was looked at. Cost of (A): a site that fails blocks the gate until its cause is fixed and the site is opened again, so "met" waits on fixes in other lanes, and a ledger entry does not release it. | — | §7.2, §7.3, §7.6; G3-4's declaration of "met" |
-| Q12 | Where are live sites opened? elidex has no OS sandbox (I7), no parser fuzzing and open memory-safety rows (I1), so opening a page runs untrusted content on the machine; the shell also keeps `localStorage` in the account's data directory (`WebStorageManager::with_default_profile`). | **Open, with the user** (it concerns the user's machine). Until answered, nobody opens a live site with elidex on the user's account. Options, with every property of the OS or of a VM **unverified** here. (1) *A separate macOS account*, with no credentials signed in and no user profile. Meant to protect the user's files and sessions through the OS's separation of accounts; does not protect against a fault that crosses that separation, nor the other devices on the same network; needs the user to create the account and make a build readable by it. (2) *A virtual machine*, with no credentials and no shared folder. Meant to protect in addition the host system itself, and can be reset to a clean state; does not protect the network unless the VM's network is restricted; needs VM software, disk for a second toolchain and build, and a guest in which the shell's wgpu window works, which is not known. For both: if an agent does the looking, where it runs and which credentials it holds must be stated, since the agent's own session is a credential. **Recommendation: (2)**, because it does not rest on the same OS instance that holds the user's sessions and can be discarded after use; (1) if the shell's window does not work in a guest. | — | §7; G3-2, G3-4 |
-| Q13 | Is `robots.txt` a ground to exclude a site, when a person or an agent opens one page of it for a look and nothing is stored? | **Open.** The crawler honours it for its own fetches (`crawler.rs`, `robots.rs`); the walk-through follows no links and keeps nothing. Whether the protocol's text covers such a visit was not looked up (it is an IETF document, outside `webref`). Recommendation: decide before G3-1 lands. Treat it as not a ground when a person opens the page; when an agent walks the list unattended, honour it, reusing `robots.rs`, since that is automated access. | — | §7.1; G3-1 |
+| Q12 | Where are live sites opened? elidex has no OS sandbox (I7), no parser fuzzing and open memory-safety rows (I1), so opening a page runs untrusted content on the machine; the shell also keeps `localStorage` in the account's data directory (`WebStorageManager::with_default_profile`). | **Open, with the user** (it concerns the user's machine). Until answered, nobody opens a live site with elidex on the user's account. Options, with every property of the OS or of a VM **unverified** here. (1) *A separate macOS account*, with no credentials signed in and no user profile. Meant to protect the user's files and sessions through the OS's separation of accounts; does not protect against a fault that crosses that separation, nor the other devices on the same network; needs the user to create the account and make a build readable by it. (2) *A virtual machine*, with no credentials and no shared folder. Meant to protect in addition the host system itself, and can be reset to a clean state; does not protect the network unless the VM's network is restricted; needs VM software, disk for the guest, the program built on the host and copied in, and a guest in which the shell's wgpu window works: likely from the documentation, settled only by a trial on a page of our own. For both: if an agent does the looking, where it runs and which credentials it holds must be stated, since the agent's own session is a credential. **Recommendation: (2)**, because it does not rest on the same OS instance that holds the user's sessions and can be discarded after use; (1) if the shell's window does not work in a guest. | — | §7; G3-2, G3-4 |
+| Q13 | Is `robots.txt` a ground to exclude a site, when one page of it is opened for a look and nothing is stored? | Not when a person opens the page. When an agent goes through the list unattended, it is honoured, reusing `robots.rs`, since that is automated access. | PM 2038 | §7.1; G3-1 |
 
 ## §11 Verification of this draft
 
