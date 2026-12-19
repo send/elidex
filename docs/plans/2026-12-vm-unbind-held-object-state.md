@@ -713,8 +713,8 @@ umbrella); DOM *move* for live ranges and NodeIterators → `#11-dom-atomic-move
 14, 15) → `#11-ua-drag-and-drop-processing-model` (Gap, Owner L3, Re-eval 2027-01-31, PM 1843 Q10; Trigger: the
 first PR in which the UA fires drag events, PM 1865 Q17 — the won't-fix of `#11-event-dispatch-extra` forwarded drag
 firing to D-14, which #189 did not pick up — memory `m4-12-platform-gap-roadmap.md:1242`; PM 1843 cited `:1240`, the
-row reads at `:1242` on 12-13); UA-fired clipboard events → `#11-ua-clipboard-event-firing` (draft, pending PM
-registration; PM 1865 Q17).
+row reads at `:1242` on 12-13); UA-fired clipboard events → `#11-ua-clipboard-event-firing` (PM
+1865 Q17).
 
 Landing obligations (**listed, not made**; the PM / pmo applies, children make the repo-file ones in their PR):
 
