@@ -71,18 +71,9 @@ pub fn detect_transitions(
         let Some(idx) = find_transition_index(&anim_style.transition_property, property) else {
             continue;
         };
-        let duration = get_cyclic(&anim_style.transition_duration, idx)
-            .copied()
-            .unwrap_or(0.0);
-        let delay = get_cyclic(&anim_style.transition_delay, idx)
-            .copied()
-            .unwrap_or(0.0);
-        // CSS Transitions 1 §3 #starting: only positive combined durations start.
-        let duration = crate::time::duration(duration);
-        let delay = crate::time::delay(delay);
-        if duration + delay <= 0.0 {
+        let Some((duration, delay)) = positive_timing(anim_style, idx) else {
             continue;
-        }
+        };
         let timing = get_cyclic(&anim_style.transition_timing_function, idx)
             .cloned()
             .unwrap_or_default();
@@ -102,6 +93,22 @@ pub fn detect_transitions(
     }
 
     detected
+}
+
+/// CSS Transitions 1 §3 #starting, steps 1 and 4.2. A matching property
+/// can keep its endpoint even if the new timing would not start a transition.
+pub(crate) fn positive_timing(style: &AnimStyle, index: usize) -> Option<(f32, f32)> {
+    let duration = crate::time::duration(
+        get_cyclic(&style.transition_duration, index)
+            .copied()
+            .unwrap_or_default(),
+    );
+    let delay = crate::time::delay(
+        get_cyclic(&style.transition_delay, index)
+            .copied()
+            .unwrap_or_default(),
+    );
+    (duration + delay > 0.0).then_some((duration, delay))
 }
 
 /// Find the index of a property in the transition-property list.
