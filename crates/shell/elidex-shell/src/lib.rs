@@ -33,6 +33,8 @@ pub(crate) use pipeline::{
 pub mod quota;
 
 #[cfg(test)]
+mod net_test_support;
+#[cfg(test)]
 mod slot_projection_tests;
 #[cfg(test)]
 mod tests;
@@ -217,6 +219,9 @@ pub struct PipelineResult {
     pub font_db: Arc<FontDatabase>,
     /// The URL of the current page, if loaded from a URL.
     pub url: Option<url::Url>,
+    /// Whether the load of this document followed a redirect
+    /// (`LoadedDocument::redirected`).
+    pub redirected: bool,
     /// Network handle for communicating with the Network Process broker.
     /// `disconnected()` when no broker is available (standalone tests).
     pub network_handle: Rc<elidex_net::broker::NetworkHandle>,

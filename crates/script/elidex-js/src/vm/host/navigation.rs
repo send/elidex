@@ -328,12 +328,8 @@ impl super::super::VmInner {
     /// override before the first eval.
     ///
     /// Relatedly, a *tuple* override installed at load is pinned for the
-    /// document's lifetime. S1c makes `location` navigation enqueue-only (no
-    /// in-place `current_url` mutation), so the in-VM origin-staleness root is
-    /// gone; the remaining work — the shell re-pushing `set_origin` alongside
-    /// `set_current_url` after a content-thread navigation (`content/navigation.rs`
-    /// commits the URL without re-deriving origin) — is shell-side at the S5 flip
-    /// → slot `#11-vm-navigation-origin-resync`.
+    /// document's lifetime: the builder sets the URL and the origin together for
+    /// each new document.
     pub(crate) fn document_origin(&self) -> elidex_plugin::SecurityOrigin {
         let host_data = self.host_data.as_deref();
         if let Some(over) =

@@ -288,7 +288,7 @@ fn delete_database_during_clone(vm: &mut super::super::Vm, name: &str, method: &
     );
 
     vm.eval(
-        &r#"globalThis.__log = [];
+        &r"globalThis.__log = [];
          const tx = globalThis.__db.transaction('s', 'readwrite');
          tx.onabort = () => globalThis.__log.push('abort');
          const hooked = tx.objectStore('s');
@@ -306,7 +306,7 @@ fn delete_database_during_clone(vm: &mut super::super::Vm, name: &str, method: &
              globalThis.__log.push('threw:' + e.name);
          } finally {
              delete Object.prototype.toJSON;
-         }"#
+         }"
         .replace("NAME", name)
         .replace("METHOD", method),
     )
@@ -319,7 +319,7 @@ fn delete_database_during_clone(vm: &mut super::super::Vm, name: &str, method: &
 
     // The abort rolled the deletion back: version 1, no upgrade, old record.
     vm.eval(
-        &r#"globalThis.__log2 = [];
+        &r"globalThis.__log2 = [];
          const reopen = indexedDB.open('NAME');
          reopen.onupgradeneeded = () => globalThis.__log2.push('upgradeneeded');
          reopen.onsuccess = (e) => {
@@ -327,7 +327,7 @@ fn delete_database_during_clone(vm: &mut super::super::Vm, name: &str, method: &
              globalThis.__log2.push('version:' + db.version);
              const g = db.transaction('s').objectStore('s').get(1);
              g.onsuccess = () => globalThis.__log2.push('old:' + g.result.v);
-         };"#
+         };"
         .replace("NAME", name),
     )
     .unwrap();

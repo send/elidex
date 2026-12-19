@@ -30,8 +30,13 @@ pub struct LoadedDocument {
     pub stylesheets: Vec<Stylesheet>,
     /// Resolved scripts (inline source + fetched external source), in document order.
     pub scripts: Vec<ResolvedScript>,
-    /// The final URL of the document (after redirects).
+    /// The final URL after redirects. The document and its history entry take it
+    /// (HTML §7.4.5 create navigation params by fetching, step 21.21-21.22).
     pub url: url::Url,
+    /// Whether at least one redirect was followed. The history entry's classic
+    /// history API state is then cleared (same algorithm, step 21.17). The URL
+    /// alone cannot say this: a redirect chain can return to the URL it started from.
+    pub redirected: bool,
     /// HTTP response headers (for CSP frame-ancestors, X-Frame-Options, Permissions-Policy).
     /// Multiple values for the same header name are preserved as separate entries.
     pub response_headers: HashMap<String, Vec<String>>,
@@ -163,7 +168,7 @@ fn parse_body(
         tier = ?parse_result.tier,
         encoding = ?parse_result.encoding,
         "parsed {} ({} parse warning(s))",
-        url,
+        elidex_net::display_url(url),
         parse_result.errors.len(),
     );
     for err in &parse_result.errors {
@@ -198,7 +203,7 @@ pub fn load_document(
         .fetch_blocking(req)
         .map_err(|e| NetError::new(elidex_net::NetErrorKind::Other, e))?;
     if !(200..300).contains(&response.status) {
-        tracing::warn!("HTTP {}: {}", response.status, url);
+        tracing::warn!("HTTP {}: {}", response.status, elidex_net::display_url(url));
     }
 
     // 2. Extract charset from Content-Type header.
@@ -307,12 +312,14 @@ pub fn load_document(
     // 7. Extract manifest URL (<link rel="manifest">).
     let manifest_url = extract_manifest_url(&dom, document, &response.url);
 
+    let redirected = response.url_list.len() > 1;
     Ok(LoadedDocument {
         dom,
         document,
         stylesheets,
         scripts,
         url: response.url,
+        redirected,
         response_headers,
         manifest_url,
     })
@@ -383,7 +390,11 @@ fn resolve_and_fetch(
         .fetch_blocking(make_get_request(resolved))
         .map_err(|e| NetError::new(elidex_net::NetErrorKind::Other, e))?;
     if !(200..300).contains(&response.status) {
-        tracing::warn!("HTTP {}: {}", response.status, response.url);
+        tracing::warn!(
+            "HTTP {}: {}",
+            response.status,
+            elidex_net::display_url(&response.url)
+        );
     }
     Ok(response)
 }
