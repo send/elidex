@@ -204,6 +204,70 @@ async fn preflight_acao_mismatch_blocks_request() {
     assert_eq!(err.kind, NetErrorKind::CorsBlocked);
 }
 
+// Keep the URL, origin, method and author headers identical. Only
+// credentials mode changes between the two requests (Fetch §4.9).
+async fn credential_cache_methods(
+    first: CredentialsMode,
+    second: CredentialsMode,
+    first_acac: bool,
+) -> Vec<String> {
+    let response = |acac: bool| {
+        let extra = if acac {
+            "Access-Control-Allow-Credentials: true\r\n"
+        } else {
+            ""
+        };
+        format!(
+            "HTTP/1.1 204 No Content\r\n\
+            Access-Control-Allow-Origin: http://example.com\r\n\
+            Access-Control-Allow-Methods: PUT\r\n\
+            Access-Control-Max-Age: 60\r\n\
+            {extra}Connection: close\r\n\r\n"
+        )
+        .into_bytes()
+    };
+    let (port, recorded) = spawn_scripted_server(vec![
+        response(first_acac),
+        response(true),
+        response(true),
+        response(true),
+    ])
+    .await;
+    let client = test_client();
+    for mode in [first, second] {
+        let mut request = cors_request("PUT", port, vec![]);
+        request.credentials = mode;
+        assert_eq!(client.send(request).await.unwrap().status, 204);
+    }
+    let requests = recorded.lock().unwrap();
+    requests
+        .iter()
+        .map(|raw| raw.split_ascii_whitespace().next().unwrap().to_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn cache_credentials_acac_cannot_upgrade_an_omit_entry() {
+    let methods =
+        credential_cache_methods(CredentialsMode::Omit, CredentialsMode::Include, true).await;
+    assert_eq!(methods, ["OPTIONS", "PUT", "OPTIONS", "PUT"]);
+}
+
+#[tokio::test]
+async fn cache_credentials_false_retries_instead_of_rejecting_include() {
+    let methods =
+        credential_cache_methods(CredentialsMode::SameOrigin, CredentialsMode::Include, false)
+            .await;
+    assert_eq!(methods, ["OPTIONS", "PUT", "OPTIONS", "PUT"]);
+}
+
+#[tokio::test]
+async fn cache_credentials_include_entry_matches_omit() {
+    let methods =
+        credential_cache_methods(CredentialsMode::Include, CredentialsMode::Omit, true).await;
+    assert_eq!(methods, ["OPTIONS", "PUT", "PUT"]);
+}
+
 #[tokio::test]
 async fn preflight_cache_hit_skips_options_round_trip() {
     // First request: OPTIONS + actual.  Cache stores
