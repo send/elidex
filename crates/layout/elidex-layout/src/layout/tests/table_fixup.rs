@@ -1,5 +1,9 @@
 //! CSS Tables 3 §2.2.1 fixup through `layout_tree`: every author node stays in the
 //! flat tree exactly once, in source order, and an unchanged page is not written to.
+//!
+//! Cells that are not siblings get a row of their own, or none when they are slotted;
+//! the shape the specification asks for comes with `#11-render-constructs-in-dom-tree`
+//! (BX-4). No test here states that shape as right.
 
 use super::*;
 use elidex_ecs::{ShadowInit, ShadowRootMode, SlotAssignmentMode};
@@ -92,6 +96,30 @@ impl Page {
         assert_eq!(seen, nodes);
     }
 
+    /// `nodes` are painted side by side, in this order.
+    #[track_caller]
+    fn assert_one_row(&self, nodes: &[Entity]) {
+        self.assert_order(nodes);
+        for pair in nodes.windows(2) {
+            let (a, b) = (self.origin(pair[0]), self.origin(pair[1]));
+            assert!(a.1 == b.1 && a.0 < b.0, "{a:?} {b:?}");
+        }
+        for &node in nodes {
+            assert_eq!(get_layout(&self.dom, node).content.size.height, 30.0);
+        }
+    }
+
+    /// A `contents` slot with this name in `parent`.
+    fn slot(&mut self, parent: Entity, name: &str) -> Entity {
+        let slot = self
+            .dom
+            .create_element_ownerless_fixture("slot", Attributes::default());
+        self.dom.set_attribute(slot, "name", name);
+        self.style(slot, Display::Contents);
+        assert!(self.dom.append_child(parent, slot));
+        slot
+    }
+
     fn origin(&self, node: Entity) -> (f32, f32) {
         let origin = get_layout(&self.dom, node).content.origin;
         (origin.x, origin.y)
@@ -134,9 +162,7 @@ fn orphan_cell_appended_beside_a_wrapped_one_joins_its_row() {
     p.layout();
     let y = p.add(p.body, Display::TableCell);
     p.layout();
-    p.assert_order(&[x, y]);
-    assert_eq!(p.origin(x).1, p.origin(y).1);
-    assert!(p.origin(x).0 < p.origin(y).0);
+    p.assert_one_row(&[x, y]);
 }
 
 #[test]
@@ -167,7 +193,56 @@ fn orphan_cell_in_a_shadow_root_stays() {
 }
 
 #[test]
-fn wrapped_slotted_cell_keeps_its_place_among_assigned_nodes() {
+fn orphan_cells_across_a_contents_element_keep_their_parents() {
+    for contents_first in [true, false] {
+        let mut p = Page::new();
+        let displays = if contents_first {
+            [Display::Contents, Display::TableCell]
+        } else {
+            [Display::TableCell, Display::Contents]
+        };
+        let outer = displays.map(|display| p.add(p.body, display));
+        let contents = outer[usize::from(!contents_first)];
+        let inner = p.add(contents, Display::TableCell);
+        let order = if contents_first {
+            [contents, inner, outer[1]]
+        } else {
+            [outer[0], contents, inner]
+        };
+        for _ in 0..2 {
+            p.layout();
+            p.assert_order(&order);
+            for cell in [inner, outer[usize::from(contents_first)]] {
+                assert_eq!(get_layout(&p.dom, cell).content.size.height, 30.0);
+            }
+        }
+        // The neighbour does not go with the element.
+        assert!(p.dom.remove_child(p.body, contents));
+        p.layout();
+        p.assert_order(&[outer[usize::from(contents_first)]]);
+    }
+}
+
+#[test]
+fn wrapped_cell_that_becomes_contents_keeps_its_children() {
+    for display in [Display::Block, Display::TableCell] {
+        let mut p = Page::new();
+        let x = p.add(p.body, Display::TableCell);
+        let child = p.add(x, display);
+        p.layout();
+        p.style(x, Display::Contents);
+        for _ in 0..2 {
+            p.layout();
+            p.assert_order(&[x, child]);
+            assert_eq!(p.dom.get_parent(x), Some(p.body));
+            // No wrapper is left behind.
+            assert_eq!(p.dom.children(p.body), [x]);
+        }
+    }
+}
+
+#[test]
+fn slotted_orphan_cell_stays_assigned() {
     for manual in [false, true] {
         let mut p = Page::new();
         let host = p.add(p.body, Display::Block);
@@ -180,64 +255,45 @@ fn wrapped_slotted_cell_keeps_its_place_among_assigned_nodes() {
             ..Default::default()
         };
         let root = p.dom.attach_shadow_with_init(host, init).unwrap();
-        let slot = p
-            .dom
-            .create_element_ownerless_fixture("slot", Attributes::default());
-        p.style(slot, Display::Contents);
-        assert!(p.dom.append_child(root, slot));
+        let slot = p.slot(root, "s");
+        let fallback = p.add(slot, Display::Block);
         let nodes = [Display::Block, Display::TableCell, Display::Block].map(|d| p.add(host, d));
-        if manual {
-            p.dom.slot_assign(slot, nodes.to_vec()).unwrap();
-        } else {
-            p.dom.set_attribute(slot, "name", "s");
+        if !manual {
             for node in nodes {
                 p.dom.set_attribute(node, "slot", "s");
             }
         }
-        p.dom.prepare_slot_projections();
-        p.assert_order(&nodes);
         for _ in 0..2 {
+            // The same assignment again changes nothing.
+            if manual {
+                p.dom.slot_assign(slot, nodes.to_vec()).unwrap();
+            }
+            p.dom.prepare_slot_projections();
             p.layout();
             p.assert_order(&nodes);
+            assert_eq!(p.dom.children(host), nodes);
             assert_eq!(get_layout(&p.dom, nodes[1]).content.size.height, 30.0);
-            // A script sees the assignment it made, not the wrapper.
             for flatten in [false, true] {
                 assert_eq!(p.dom.assigned_nodes(slot, flatten), nodes);
-                assert_eq!(p.dom.assigned_nodes_exclusive(slot, flatten), nodes);
             }
             assert_eq!(p.dom.current_assigned_slot(nodes[1], true), Some(slot));
         }
-        // So the next unrelated change signals nothing, and a real one does.
-        let ((), changes) = p.dom.with_slot_changes(|dom| {
-            let comment = dom.create_comment_ownerless_fixture("c");
-            assert!(dom.append_child(host, comment));
-        });
-        assert_eq!(changes, []);
-        let parent = p.dom.get_parent(nodes[1]).unwrap();
-        let (removed, changes) = p
-            .dom
-            .with_slot_changes(|dom| dom.remove_child(parent, nodes[1]));
-        assert!(removed);
-        assert_eq!(changes, [slot]);
-        assert_eq!(p.dom.assigned_nodes(slot, false), [nodes[0], nodes[2]]);
+        for node in nodes {
+            assert!(p.dom.remove_child(host, node));
+        }
+        assert_eq!(p.dom.assigned_nodes(slot, true), [fallback]);
+        p.layout();
+        p.assert_order(&[fallback]);
     }
 }
 
-/// A row formed across two slots of one host. The cell of the second slot shares the
-/// wrapper of the first, so its own slot does not list it until
-/// `#11-render-constructs-in-dom-tree` (BX-4); no slot lists a node that is not its own.
 #[test]
-fn row_across_two_slots_puts_no_cell_in_the_wrong_slot() {
+fn orphan_cells_of_two_slots_stay_in_their_slots() {
     let mut p = Page::new();
     let host = p.add(p.body, Display::Block);
     let root = p.dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
     let [(a, x), (b, y)] = ["a", "b"].map(|name| {
-        let slot = p
-            .dom
-            .create_element_ownerless_fixture("slot", Attributes::default());
-        p.dom.set_attribute(slot, "name", name);
-        p.style(slot, Display::Contents);
-        assert!(p.dom.append_child(root, slot));
+        let slot = p.slot(root, name);
         let cell = p.add(host, Display::TableCell);
         p.dom.set_attribute(cell, "slot", name);
         (slot, cell)
@@ -245,13 +301,68 @@ fn row_across_two_slots_puts_no_cell_in_the_wrong_slot() {
     for _ in 0..2 {
         p.layout();
         p.assert_order(&[x, y]);
-        assert_eq!(p.origin(x).1, p.origin(y).1);
-        for flatten in [false, true] {
-            assert_eq!(p.dom.assigned_nodes(a, flatten), [x]);
-            assert_eq!(p.dom.assigned_nodes(b, flatten), []);
+        for (slot, cell) in [(a, x), (b, y)] {
+            assert_eq!(get_layout(&p.dom, cell).content.size.height, 30.0);
+            assert_eq!(p.dom.assigned_nodes(slot, true), [cell]);
         }
-        assert_eq!(p.dom.current_assigned_slot(x, true), Some(a));
-        assert_eq!(p.dom.current_assigned_slot(y, true), None);
+    }
+}
+
+/// Inside a table a loose child without a wrapper has no box, so these are wrapped in
+/// the table (`Run::foreign`). Only the painting is pinned: that the cells leave their
+/// slot or their `contents` element is a loss that BX-4 ends.
+#[test]
+fn cells_of_a_table_that_are_not_siblings_are_painted_in_one_row() {
+    // Slotted into a table of the shadow tree.
+    let mut p = Page::new();
+    let host = p.add(p.body, Display::Block);
+    let root = p.dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
+    let table = p.add(root, Display::Table);
+    p.slot(table, "");
+    let cells = [(); 2].map(|()| p.add(host, Display::TableCell));
+    for _ in 0..2 {
+        p.layout();
+        p.assert_one_row(&cells);
+    }
+
+    // On both sides of the edge of a `contents` element.
+    for contents_first in [true, false] {
+        let mut p = Page::new();
+        let table = p.add(p.body, Display::Table);
+        let mut cells = Vec::new();
+        for in_contents in [contents_first, !contents_first] {
+            let parent = if in_contents {
+                p.add(table, Display::Contents)
+            } else {
+                table
+            };
+            cells.push(p.add(parent, Display::TableCell));
+        }
+        for _ in 0..2 {
+            p.layout();
+            p.assert_one_row(&cells);
+        }
+        let tree = p.flat(p.body);
+        p.layout();
+        assert_eq!(p.flat(p.body), tree);
+    }
+}
+
+#[test]
+fn slotted_text_in_a_table_is_kept() {
+    let mut p = Page::new();
+    let host = p.add(p.body, Display::Block);
+    let root = p.dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
+    let table = p.add(root, Display::Table);
+    p.slot(table, "");
+    let text = p.text(host, "hello");
+    for _ in 0..2 {
+        p.layout();
+        p.assert_order(&[text]);
+        let cell = p.dom.get_parent(text).unwrap();
+        let display = p.dom.world().get::<&ComputedStyle>(cell).unwrap().display;
+        assert_eq!(display, Display::TableCell);
+        let _ = get_layout(&p.dom, cell);
     }
 }
 
@@ -396,13 +507,32 @@ fn author_rule_for_the_wrapper_tag_does_not_reach_the_wrapper() {
     // What a restyle does under `tr { display: block }`.
     let wrapper = p.dom.get_parent(x).unwrap();
     assert_ne!(wrapper, table);
-    p.style(wrapper, Display::Block);
+    let reset = p
+        .dom
+        .world()
+        .get::<&ComputedStyle>(wrapper)
+        .unwrap()
+        .clone();
+    assert_eq!(reset.display, Display::TableRow);
+    let restyled = ComputedStyle {
+        display: Display::Block,
+        height: Dimension::Length(99.0),
+        ..Default::default()
+    };
+    p.dom.world_mut().insert_one(wrapper, restyled).unwrap();
     let tree = p.flat(p.body);
     let y = p.add(table, Display::TableCell);
     p.layout();
-    p.assert_order(&[x, y]);
     assert_eq!(p.dom.get_parent(y), Some(wrapper));
     assert_eq!(p.flat(p.body).len(), tree.len() + 1);
+    let style = p
+        .dom
+        .world()
+        .get::<&ComputedStyle>(wrapper)
+        .unwrap()
+        .clone();
+    assert_eq!((style.display, style.height), (reset.display, reset.height));
+    p.assert_one_row(&[x, y]);
 }
 
 #[test]

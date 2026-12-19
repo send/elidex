@@ -778,9 +778,7 @@ fn wrapping_an_assigned_non_cell_refreshes_the_grid_before_the_next_row() {
     assert_eq!(dom.slot_reader_work_fixture()[1], shared);
     let wrapper = dom.get_parent(members[0]).unwrap();
     assert!(dom.world().get::<&AnonymousTableMarker>(wrapper).is_ok());
-    // At the place of the member it wraps: among the host's children, in its slot.
-    assert_eq!(dom.get_parent(wrapper), Some(host));
-    assert_eq!(dom.flat_tree_parent(wrapper), Some(rows[0]));
+    assert_eq!(dom.get_parent(wrapper), Some(rows[0]));
     let readers = dom.slot_reader_work_fixture();
     assert_eq!(
         dom.checked_composed_children(rows[0]),
