@@ -283,11 +283,17 @@ pub fn load_document(
                                 version: 1,
                             },
                         ) {
-                            tracing::warn!("Failed to attach loaded stylesheet for {href}: {e}");
+                            tracing::warn!(
+                                "Failed to attach loaded stylesheet for {}: {e}",
+                                display_reference(&response.url, href)
+                            );
                         }
                     }
                     Err(e) => {
-                        tracing::warn!("Failed to fetch stylesheet {href}: {e}");
+                        tracing::warn!(
+                            "Failed to fetch stylesheet {}: {e}",
+                            display_reference(&response.url, href)
+                        );
                     }
                 }
             }
@@ -303,29 +309,17 @@ pub fn load_document(
         |src| match resolve_and_fetch_text(&response.url, src, network_handle) {
             Ok((js_text, _)) => Some(js_text.into()),
             Err(e) => {
-                tracing::warn!("Failed to fetch script {src}: {e}");
+                tracing::warn!(
+                    "Failed to fetch script {}: {e}",
+                    display_reference(&response.url, src)
+                );
                 None
             }
         },
     );
 
     // 6. Extract and fetch images.
-    let image_sources = extract_image_sources(&dom, document);
-    for source in &image_sources {
-        match resolve_and_fetch_binary(&response.url, &source.src, network_handle) {
-            Ok(data) => match decode_image(&data) {
-                Ok(image_data) => {
-                    let _ = dom.world_mut().insert_one(source.entity, image_data);
-                }
-                Err(e) => {
-                    tracing::warn!("Failed to decode image {}: {e}", source.src);
-                }
-            },
-            Err(e) => {
-                tracing::warn!("Failed to fetch image {}: {e}", source.src);
-            }
-        }
-    }
+    load_images(&mut dom, document, &response.url, network_handle);
 
     // 7. Extract manifest URL (<link rel="manifest">).
     let manifest_url = extract_manifest_url(&dom, document, &response.url);
@@ -390,7 +384,7 @@ fn resolve_and_fetch(
 ) -> Result<elidex_net::Response, LoadError> {
     let resolved = base
         .join(href)
-        .map_err(|e| LoadError::InvalidUrl(format!("{href}: {e}")))?;
+        .map_err(|e| LoadError::InvalidUrl(e.to_string()))?;
     if resolved.scheme() == "data" {
         let parsed = elidex_net::data_url::parse_data_url(&resolved)?;
         return Ok(elidex_net::Response {
@@ -415,6 +409,48 @@ fn resolve_and_fetch(
         );
     }
     Ok(response)
+}
+
+/// Fetch and decode the images of the parsed document and attach each one to its
+/// element. An image that fails is logged and left out.
+fn load_images(
+    dom: &mut EcsDom,
+    document: Entity,
+    base: &url::Url,
+    network_handle: &NetworkHandle,
+) {
+    let image_sources = extract_image_sources(dom, document);
+    for source in &image_sources {
+        match resolve_and_fetch_binary(base, &source.src, network_handle) {
+            Ok(data) => match decode_image(&data) {
+                Ok(image_data) => {
+                    let _ = dom.world_mut().insert_one(source.entity, image_data);
+                }
+                Err(e) => {
+                    tracing::warn!(
+                        "Failed to decode image {}: {e}",
+                        display_reference(base, &source.src)
+                    );
+                }
+            },
+            Err(e) => {
+                tracing::warn!(
+                    "Failed to fetch image {}: {e}",
+                    display_reference(base, &source.src)
+                );
+            }
+        }
+    }
+}
+
+/// The URL that `reference` names, in the form for a log (`elidex_net::display_url`).
+/// A reference that does not parse is not repeated: a username and password in it
+/// could not be removed.
+fn display_reference(base: &url::Url, reference: &str) -> String {
+    base.join(reference).map_or_else(
+        |_| "an invalid URL".to_owned(),
+        |url| elidex_net::display_url(&url).to_string(),
+    )
 }
 
 /// Resolve a potentially relative URL against a base and fetch its raw bytes.
@@ -456,7 +492,7 @@ fn resolve_and_fetch_text(
     if std::str::from_utf8(&response.body).is_err() {
         tracing::debug!(
             "Non-UTF-8 response body for {}, using lossy conversion",
-            response.url
+            elidex_net::display_url(&response.url)
         );
     }
     let body = String::from_utf8_lossy(&response.body).into_owned();
@@ -483,12 +519,18 @@ fn fetch_and_cache<S: std::hash::BuildHasher>(
                 Some(arc)
             }
             Err(e) => {
-                tracing::warn!("Failed to decode background image {url_str}: {e}");
+                tracing::warn!(
+                    "Failed to decode background image {}: {e}",
+                    display_reference(base, url_str)
+                );
                 None
             }
         },
         Err(e) => {
-            tracing::warn!("Failed to fetch background image {url_str}: {e}");
+            tracing::warn!(
+                "Failed to fetch background image {}: {e}",
+                display_reference(base, url_str)
+            );
             None
         }
     }
@@ -581,6 +623,23 @@ mod tests {
                 ["two", "four", "one", "three"]
             );
         }
+    }
+
+    #[test]
+    fn a_logged_reference_has_no_username_or_password() {
+        let base = url::Url::parse("https://user:pw@example.com/a/").unwrap();
+        let shown = |reference: &str| display_reference(&base, reference);
+        assert_eq!(shown("b.css?q"), "https://example.com/a/b.css?q");
+        assert_eq!(shown("//u:p@cdn.example/c.js"), "https://cdn.example/c.js");
+        assert_eq!(shown("https://u:secret@[/x"), "an invalid URL");
+    }
+
+    #[test]
+    fn the_error_for_a_reference_that_does_not_parse_does_not_repeat_it() {
+        let base = url::Url::parse("https://example.com/").unwrap();
+        let handle = elidex_net::broker::NetworkHandle::mock_with_responses(Vec::new());
+        let error = resolve_and_fetch(&base, "https://u:secret@[/x", &handle).unwrap_err();
+        assert!(!error.to_string().contains("secret"), "{error}");
     }
 
     #[test]
