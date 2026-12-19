@@ -653,16 +653,20 @@ fn huge_sizes_of_an_image_stay_finite() {
 
 #[test]
 fn percentage_limits_of_an_inline_image_use_the_container() {
-    // A vertical container 300x100, and a horizontal one 300x100.
-    for mode in [
-        elidex_plugin::WritingMode::VerticalRl,
-        elidex_plugin::WritingMode::HorizontalTb,
+    // The container is 300x100, its own containing block 800 wide. With a block beside it,
+    // the image is in an anonymous block.
+    for (mode, sibling) in [
+        (elidex_plugin::WritingMode::VerticalRl, false),
+        (elidex_plugin::WritingMode::VerticalRl, true),
+        (elidex_plugin::WritingMode::HorizontalTb, false),
+        (elidex_plugin::WritingMode::HorizontalTb, true),
     ] {
         let image_style = ComputedStyle {
             display: Display::InlineBlock,
             writing_mode: mode,
             width: Dimension::Length(60.0),
             max_height: Dimension::Percentage(10.0),
+            max_width: Dimension::Percentage(10.0),
             ..Default::default()
         };
         let (mut dom, image) = make_dom_with_image(image_style, 60, 30);
@@ -673,6 +677,13 @@ fn percentage_limits_of_an_inline_image_use_the_container() {
         style.height = Dimension::Length(100.0);
         dom.world_mut().insert_one(parent, style).expect("a parent");
         dom.append_child(parent, image);
+        if sibling {
+            let block = dom.create_element_ownerless_fixture("div", Attributes::default());
+            let mut style = block_style();
+            style.writing_mode = mode;
+            dom.world_mut().insert_one(block, style).expect("a block");
+            dom.append_child(parent, block);
+        }
         let fonts = FontDatabase::new();
         layout_block(&mut dom, parent, 800.0, Point::ZERO, &fonts);
         let size = dom
@@ -681,6 +692,10 @@ fn percentage_limits_of_an_inline_image_use_the_container() {
             .expect("a box")
             .content
             .size;
-        assert_eq!((size.width, size.height), (60.0, 10.0), "{mode:?}");
+        assert_eq!(
+            (size.width, size.height),
+            (30.0, 10.0),
+            "{mode:?} {sibling}"
+        );
     }
 }
