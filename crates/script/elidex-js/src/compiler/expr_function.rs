@@ -328,13 +328,7 @@ pub(super) fn compile_arrow_function(
             child_fc.emit(Op::Return); // implicit return of expression value
         }
         ArrowBody::Block(stmts) => {
-            for &stmt_id in stmts {
-                compile_stmt(&mut child_fc, prog, analysis, func_scopes, stmt_id)?;
-            }
-            // Ensure block-body arrow ends with return.
-            if !child_fc.ends_with_return() {
-                child_fc.emit(Op::ReturnUndefined);
-            }
+            compile_body(&mut child_fc, prog, analysis, func_scopes, stmts)?;
         }
     }
 
