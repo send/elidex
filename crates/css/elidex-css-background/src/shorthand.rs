@@ -145,7 +145,7 @@ pub(super) fn serialize(pairs: &[(&str, &str)]) -> Option<String> {
                 layer.push(clips[i]);
             }
         }
-        if i + 1 == images.len() && color != initial[0] {
+        if i + 1 == images.len() && *color != initial[0] {
             layer.push(color);
         }
         if layer.is_empty() {
