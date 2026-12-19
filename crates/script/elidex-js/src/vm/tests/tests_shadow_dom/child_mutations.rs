@@ -1,0 +1,146 @@
+//! Mutations of a shadow root's own children (WHATWG DOM §4.2.3 *insert* and
+//! *remove*), seen through everything that reacts to them.
+
+#![cfg(feature = "engine")]
+
+use elidex_ecs::EcsDom;
+use elidex_script_session::SessionCore;
+
+use super::super::super::test_helpers::bind_vm;
+use super::super::super::value::JsValue;
+use super::super::super::Vm;
+use super::{build_doc, run};
+
+/// A connected host and its shadow root, as `host` and `sr`.
+const PRELUDE: &str = "var host = document.createElement('div'); \
+     document.body.appendChild(host); \
+     var sr = host.attachShadow({mode: 'open'}); ";
+
+/// Run each of `steps` as its own script, so that the custom element
+/// reactions of one have run before the next, then read `log`.
+fn log_after(steps: &[&str]) -> String {
+    let mut vm = Vm::new();
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    let doc = build_doc(&mut dom);
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    vm.eval(PRELUDE).unwrap();
+    for step in steps {
+        vm.eval(step).unwrap();
+    }
+    let result = vm.eval("log.join()").unwrap();
+    let JsValue::String(sid) = result else {
+        panic!("expected string, got {result:?}")
+    };
+    let out = vm.inner.strings.get_utf8(sid);
+    vm.unbind();
+    out
+}
+
+const LOGGING_ELEMENT: &str = "globalThis.log = []; \
+     customElements.define('x-log', class extends HTMLElement { \
+         constructor() { super(); log.push('new'); } \
+         connectedCallback() { log.push('in'); } \
+         disconnectedCallback() { log.push('out'); } }); ";
+
+#[test]
+fn custom_element_under_shadow_root_is_connected_and_disconnected() {
+    // DOM §4.2.3 *insert* step 7.7.1.2 and *remove* step 12.
+    let out = log_after(&[
+        LOGGING_ELEMENT,
+        "var e = document.createElement('x-log');",
+        "sr.appendChild(e);",
+        "sr.removeChild(e);",
+    ]);
+    assert_eq!(out, "new,in,out");
+}
+
+#[test]
+fn undefined_element_under_shadow_root_is_upgraded_on_insertion() {
+    // DOM §4.2.3 *insert* step 7.7.1.3: created before the definition.
+    let out = log_after(&[
+        "var e = document.createElement('x-log');",
+        LOGGING_ELEMENT,
+        "sr.appendChild(e);",
+    ]);
+    assert_eq!(out, "new,in");
+}
+
+#[test]
+fn custom_element_under_disconnected_shadow_root_gets_no_callback() {
+    let out = log_after(&[
+        LOGGING_ELEMENT,
+        "host.remove(); var e = document.createElement('x-log');",
+        "sr.appendChild(e);",
+        "sr.removeChild(e);",
+    ]);
+    assert_eq!(out, "new");
+}
+
+#[test]
+fn range_on_shadow_root_follows_its_children() {
+    // DOM §4.2.3 *insert* step 5 and *remove* step 3.
+    let out = run(&format!(
+        "{PRELUDE} sr.append(document.createElement('a'), document.createElement('b')); \
+         var r = document.createRange(); r.setStart(sr, 1); r.setEnd(sr, 2); \
+         var seen = []; \
+         sr.insertBefore(document.createElement('i'), sr.firstChild); \
+         seen.push(r.startOffset + '-' + r.endOffset); \
+         sr.removeChild(sr.firstChild); \
+         seen.push(r.startOffset + '-' + r.endOffset); \
+         sr.removeChild(sr.lastChild); \
+         seen.push(r.startOffset + '-' + r.endOffset); \
+         seen.join()"
+    ));
+    assert_eq!(out, "2-3,1-2,1-1");
+}
+
+#[test]
+fn range_inside_removed_child_of_shadow_root_collapses_to_the_root() {
+    let out = run(&format!(
+        "{PRELUDE} var p = document.createElement('p'); p.textContent = 'abc'; \
+         sr.append(document.createElement('a'), p); \
+         var r = document.createRange(); r.setStart(p.firstChild, 1); r.setEnd(p.firstChild, 2); \
+         sr.removeChild(p); \
+         [r.startContainer === sr, r.startOffset, r.endContainer === sr, r.endOffset].join()"
+    ));
+    assert_eq!(out, "true,1,true,1");
+}
+
+#[test]
+fn node_iterator_leaves_a_removed_child_of_shadow_root() {
+    // DOM §6.1 NodeIterator pre-remove steps.
+    let out = run(&format!(
+        "{PRELUDE} var a = document.createElement('a'); var b = document.createElement('b'); \
+         sr.append(a, b); \
+         var it = document.createNodeIterator(sr); \
+         it.nextNode(); it.nextNode(); it.nextNode(); \
+         sr.removeChild(b); \
+         [it.referenceNode === a, it.pointerBeforeReferenceNode].join()"
+    ));
+    assert_eq!(out, "true,false");
+}
+
+#[test]
+fn handler_attribute_of_markup_placed_under_shadow_root_runs() {
+    let out = run(&format!(
+        "{PRELUDE} globalThis.hits = 0; \
+         sr.innerHTML = '<p onclick=\"hits++\"></p>'; \
+         sr.firstChild.dispatchEvent(new Event('click')); \
+         String(hits)"
+    ));
+    assert_eq!(out, "1");
+}
+
+#[test]
+fn control_placed_by_markup_under_shadow_root_has_its_value() {
+    let out = run(&format!(
+        "{PRELUDE} sr.innerHTML = '<input value=\"a\">'; \
+         var i = sr.firstChild; var first = i.value; i.value = 'b'; \
+         [first, i.value, i.getAttribute('value')].join()"
+    ));
+    assert_eq!(out, "a,b,a");
+}
