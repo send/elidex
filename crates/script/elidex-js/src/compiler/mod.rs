@@ -44,9 +44,8 @@ pub enum CompileErrorKind {
     /// source-size / AST-node limits and `MAX_NESTING_DEPTH` — the same
     /// source fails the same way at any depth; P0a-1 §4.1 item 4).
     Syntax,
-    /// Insufficient compilation resources or bytecode capacity: not a verdict about
-    /// the source (ECMA-262 §17 paragraph 3: not an early error).  Every
-    /// caller inside the VM maps it to `VmErrorKind::ResourceLimit`.
+    /// Insufficient stack or bytecode capacity during compilation. All VM
+    /// entry points retain this distinction from syntax errors (ECMA-262 §17).
     ResourceLimit,
 }
 

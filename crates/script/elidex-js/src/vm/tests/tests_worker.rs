@@ -724,3 +724,21 @@ fn post_message_throwing_getter_propagates_original_error() {
         );
     });
 }
+
+#[test]
+fn index_width_import_scripts_reports_the_local_limit_and_recovers() {
+    let helper = "https://example.com/app/big.js";
+    let mut response = js_response(helper, "application/javascript", b"");
+    response.body = bytes::Bytes::from(super::tests_index_width::too_many_locals());
+    with_worker_vm("", WORKER_URL, true, |vm| {
+        vm.install_network_handle(Rc::new(NetworkHandle::mock_with_responses(vec![(
+            Url::parse(helper).unwrap(),
+            Ok(response),
+        )])));
+        vm.eval(
+            "try { importScripts('big.js'); } catch (e) { postMessage(e.name); } postMessage(6*7);",
+        )
+        .unwrap();
+        assert_eq!(vm.inner.worker_outgoing, [r#""RangeError""#, "42"]);
+    });
+}
