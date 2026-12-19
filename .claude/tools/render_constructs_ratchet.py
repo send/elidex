@@ -255,7 +255,47 @@ class Src:
             r"(?:pub\b\s*(?:\([^)]*\)\s*)?|unsafe\b\s*|async\b\s*|default\b\s*|const\b\s*(?=(?:unsafe|async|extern|fn)\b))*"
             r"(?:fn|mod|impl|struct|enum|trait|union|extern|macro_rules)\b").match(self.masked, pos)
         block = bool(block) or self.masked.startswith("{", pos)
+        if not block and self._CONTROL.match(self.masked, pos):
+            return self._skip_control(pos)
         return self._skip_item(pos, block)
+
+    _CONTROL = re.compile(r"(?:if|match|while|for|loop|unsafe)\b")
+    _ELSE = re.compile(r"\s*else\b\s*")
+
+    def _skip_control(self, pos):
+        """A control-flow expression statement (`if`, `match`, `while`, `for`, `loop`, `unsafe`) has no `;` of its
+        own: it ends at the `}` of its last block, through an `else` / `else if` chain. Reading it as an expression
+        item would run it into the next statement's `;`. A `;` or an enclosing closer before the first block ends it
+        there (early, the safe direction)."""
+        while True:
+            i = self._first_block_open(pos)
+            if i is None:
+                return self._skip_item(pos, False)
+            end = self.pairs[i] + 1
+            if self.masked.startswith("if", pos) and not re.match(r"[A-Za-z0-9_]", self.masked[pos + 2:pos + 3] or " "):
+                m = self._ELSE.match(self.masked, end)
+                if m:
+                    pos = m.end()
+                    if self.masked.startswith("{", pos):
+                        return self.pairs[pos] + 1
+                    continue
+            return end
+
+    def _first_block_open(self, pos):
+        """The offset of the first `{` at the item's own depth, or None when a `;` or a closer comes first."""
+        while True:
+            m = self._STOP.search(self.masked, pos)
+            if m is None:
+                return None
+            i, c = m.start(), m.group(0)
+            if c == "{":
+                return i
+            if c in "([":
+                pos = self.pairs[i] + 1
+            elif c == ",":
+                pos = i + 1
+            else:
+                return None
 
     _STOP = re.compile(r"[;,{(\[})\]]")
     _ARROW_BEFORE = re.compile(r"=>\s*$")

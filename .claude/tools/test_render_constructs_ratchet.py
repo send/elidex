@@ -170,6 +170,9 @@ def c_item_extents(case, m=mod):
         "arm with an expression body": "    match x {\n        #[cfg(test)]\n        0 => dom.append_child(t0, t0),\n        _ => { let _ = dom.append_child(a, b); }\n    }\n",
         "arm with a guard and a block body": "    match x {\n        #[cfg(test)]\n        Some(n) if n > 0 => { dom.append_child(t0, t0); }\n        _ => { let _ = dom.append_child(a, b); }\n    }\n",
         "struct field": "    let _ = S {\n        #[cfg(test)]\n        t: f(a, b),\n        p: { dom.append_child(a, b) },\n    };\n",
+        "if statement": "    #[cfg(test)]\n    if x == 1 { dom.append_child(t0, t0); } else if x == 2 { dom.append_child(t1, t1); } else { dom.append_child(t2, t2); }\n    let _ = dom.append_child(a, b);\n",
+        "match statement": "    #[cfg(test)]\n    match x { 0 => dom.append_child(t0, t0), _ => dom.append_child(t1, t1) }\n    let _ = dom.append_child(a, b);\n",
+        "unsafe block statement": "    #[cfg(test)]\n    unsafe { dom.append_child(t0, t0); }\n    let _ = dom.append_child(a, b);\n",
         "array element": "    let _ = [\n        #[cfg(test)]\n        g(a, b),\n        { dom.append_child(a, b) },\n    ];\n",
     }
     for name, body in cases.items():
@@ -749,7 +752,8 @@ class Mutants(Scratch):
                     return i
 
         c_item_extents(self)
-        with mock.patch.object(mod.Src, "_skip_item", old_skip):
+        with mock.patch.object(mod.Src, "_skip_item", old_skip), \
+                mock.patch.object(mod.Src, "_skip_control", lambda self, pos: old_skip(self, pos, False)):
             self.red(c_item_extents)
             for body in ("    match x {\n        #[cfg(test)]\n        0 => { f(); }\n        _ => { dom.append_child(a, b); }\n    }\n",
                          "    match x {\n        #[cfg(test)]\n        0 => f(),\n        _ => { dom.append_child(a, b); }\n    }\n"):
