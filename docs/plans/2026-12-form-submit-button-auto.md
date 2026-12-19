@@ -84,7 +84,7 @@ rustfmt 後の見込みを再確認し、1000 行を超える既存ファイル�
 | elidex-form-core lib.rs | 996 → 992 前後 | 262–268 の 7 行を 1 行の分類呼出しにし、module 宣言と re-export で 2 行追加。doc は置換。parser、分類本体と述語は新規 button.rs (約 100 行) |
 | 同 lib_tests.rs | 923 → 923 | parser と述語の試験は新規 button_tests.rs (約 180 行) |
 | shell content/event_handlers.rs | 953 → 958 以下 | click の guard だけ。テスト本体を入れない |
-| shell content_tests.rs | 929 → 932 以下 | 子 module 宣言のみ。click の cell は新規 content_submit_button_tests.rs (約 180 行) |
+| shell content/mod.rs | 877 → 881 | 子 module 宣言のみ。click の cell は新規 content_button_tests.rs (約 110 行) |
 | elidex-form submit.rs / submit_tests.rs / lib.rs | 591 → 約 580 / 777 → 約 875 / 69 → 約 70 | 定義を移し、override と entry の対照を追加 |
 | VM html_button_proto.rs / tests_html_button_proto.rs / tests_form_submit.rs | 401 → 約 400 / 194 → 約 310 / 251 → 約 330 | getter と呼出別の試験 |
 
@@ -171,11 +171,11 @@ button が select の最初の要素の子かどうかで決まる inert と sub
   button を hit させる。初期状態が有効な場合だけ click 1 回を確認する。最初から disabled なら
   同じ座標の hit test で対象を確認する。submit listener がキャンセルし回数を記録する。
   VM の click() だけで shell の分岐を通ったことにはしない。
-- tail / override の shell 試験は `build_test_content_state_with_url` にローカルの受信側を基準とする
-  文書 URL を渡す。クリックの前に `test_network()` が返す NetworkHandle を Rc に包んで
-  `state.pipeline.network_handle` の切断済みハンドルと差し替え、受信確認まで NetworkProcessHandle を保持する。
-  同じ MouseClickEvent を通す。submit をキャンセルせず、受信側で method と
-  path/query を記録する。submit listener 内で command または commandfor を追加した場合は、
+- tail / override の shell 試験は `build_test_content_state_with_url` に `base()` を渡し、
+  `serve_page` で期待する送信先の応答を用意する。クリック前の NetworkHandle を保持し、
+  同じ MouseClickEvent を通す。submit をキャンセルせず、loader が渡した Request を
+  `drain_recorded_requests` で回収する。件数が 1 であることを先に検査して method と path/query を照合する。
+  submit listener 内で command または commandfor を追加した場合は、
   修正前の POST /override が GET /base?b=v に変わることを確認する。
   command を click 中に付けたときは activation の前なので submit 自体が 0 回になる。
 
