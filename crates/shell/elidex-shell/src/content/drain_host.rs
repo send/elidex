@@ -49,7 +49,7 @@ use super::ContentState;
 /// intake in `event_loop::pump_turn` — it inherits that turn's Phase-2 apply and
 /// the R9 bottom drain, so the buffered message runs OUTSIDE any held peek).
 ///
-/// This is the bounded interim guard for ONE of the TWO nav-mutating reentrancy
+/// This is the bounded interim guard for the first of the TWO nav-mutating reentrancy
 /// vectors — it is NOT a complete serialization. The peek→commit corruption window
 /// (a re-dispatched nav-mutating message mutating the entry list between a
 /// traversal's peek and its `commit_index`) is reachable from two equally-live
@@ -60,14 +60,13 @@ use super::ContentState;
 ///    `is_applying()` holds and this function BUFFERS a reentrant message instead of
 ///    dispatching it under the held peek.
 /// 2. **Chrome-direct traversals** (toolbar Back/Forward → `message_dispatch::chrome_traverse`)
-///    — PRE-EXISTING and NOT interim-guarded: `chrome_traverse` peeks `target_index`
-///    then calls `handle_navigate` WITHOUT the nested-apply bracket, so during its own
-///    SW-wait `is_applying()` is FALSE and a re-dispatched nav-mutating message
-///    dispatches SYNCHRONOUSLY, able to mutate the entry list before the stale
-///    `target_index` commits. (Pre-existing: origin/main had the same peek→commit; R15
-///    only carved this function.) Its corruption window is fenced to
-///    `#11-session-history-task-queue-model` (which names the chrome-button-traversal
-///    atomicity gap + the SW-fetch held-peek reentrancy vector).
+///    and every other navigation dispatched outside the bracket — a reload, a fresh
+///    navigation: `is_applying()` is FALSE during its SW-wait, so a re-dispatched
+///    nav-mutating message dispatches SYNCHRONOUSLY and can commit first. The earlier
+///    navigation then stops (`navigation::OngoingNavigation`), so it never writes an
+///    entry the later one committed or replaced. The steps are still not serialized:
+///    that is `#11-session-history-task-queue-model` (which names the
+///    chrome-button-traversal atomicity gap + the SW-fetch held-peek reentrancy vector).
 ///
 /// BOTH vectors close canonically in Slice 4 — the FULL serialization routing EVERY
 /// nav-mutating step (JS traversals + sync updates + direct/chrome/input navigations)
@@ -109,14 +108,11 @@ pub(super) fn dispatch_or_buffer_reentrant(state: &mut ContentState, msg: Browse
         // partition has no well-defined boundary. ⚠ BOUNDED DIVERGENCE (Codex PR#469
         // R20, pinned-not-silent): a per-document delivery (`StorageEvent` /
         // `IdbVersionChange` / SW-lifecycle) consumed mid-apply is re-delivered into the
-        // post-swap document on the next pump turn. Because `matches_scope` (same-origin
-        // scheme+host+port) gates the SW-wait, the post-swap doc is SAME-ORIGIN as the
-        // departing one — so this is a stale SAME-ORIGIN misdelivery, NOT a cross-origin
-        // leak, and the guard's actual target (the `NavigationController` peek→commit) is
-        // UNHARMED. Net-wrong reduces to 2 variants (a stale `StorageEvent` delta + a
-        // spurious `IdbVersionChange` closing the new doc's connection); the rest
-        // self-drop (`SetViewport`/`SetDeviceFacts` seq guards), no-op, or are relevant
-        // to the same-origin new doc (SW-lifecycle). The alternatives are worse, not
+        // post-swap document on the next pump turn. `matches_scope` gates the SW-wait on
+        // the requested URL, so after a redirect that document can have another origin
+        // (`#11-tab-notice-without-document-identity`). The guard's own target (the
+        // `NavigationController` peek→commit) is unharmed. `SetViewport` and
+        // `SetDeviceFacts` drop themselves by their seq guards. The alternatives are worse, not
         // cleaner: dispatching non-nav immediately runs its JS under the held peek (a
         // half-applied traversal) and STAGES a `pushState` the imminent pipeline swap
         // silently drops. The correct per-document-delivery ordering during a

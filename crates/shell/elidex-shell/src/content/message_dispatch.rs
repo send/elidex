@@ -118,6 +118,7 @@ pub(super) fn handle_message(msg: BrowserToContent, state: &mut ContentState) ->
                     == elidex_navigation::NavClass::CrossDocument
             });
             if is_cross_document {
+                navigation::end_ongoing_navigation(state);
                 let proceed = crate::pipeline::dispatch_unload_events(
                     &mut state.pipeline.runtime,
                     &mut state.pipeline.session,
