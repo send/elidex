@@ -210,7 +210,7 @@ fn parse_bg_size_contain() {
 #[test]
 fn parse_bg_size_auto() {
     let v = parse_value("background-size", "auto");
-    assert_eq!(v, CssValue::Auto);
+    assert_eq!(v, CssValue::SpaceList(vec![CssValue::Auto; 2]));
 }
 
 #[test]

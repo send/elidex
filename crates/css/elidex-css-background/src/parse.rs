@@ -112,11 +112,9 @@ pub(crate) fn parse_bg_size(input: &mut cssparser::Parser<'_, '_>) -> Result<Css
     }
     // auto | <length-percentage>
     let first = parse_size_value(input)?;
-    let second = input.try_parse(parse_size_value).ok();
-    match second {
-        Some(s) => Ok(CssValue::SpaceList(vec![first, s])),
-        None => Ok(first),
-    }
+    // CSS Backgrounds 3 §2.9.1: serialize the implicit second axis too.
+    let second = input.try_parse(parse_size_value).unwrap_or(CssValue::Auto);
+    Ok(CssValue::SpaceList(vec![first, second]))
 }
 
 pub(crate) fn parse_size_value(
@@ -125,5 +123,10 @@ pub(crate) fn parse_size_value(
     if input.try_parse(|i| i.expect_ident_matching("auto")).is_ok() {
         return Ok(CssValue::Auto);
     }
-    elidex_plugin::css_resolve::parse_non_negative_length_or_percentage(input)
+    let value = elidex_plugin::css_resolve::strict::parse_literal_length_or_percentage(input)
+        .map_err(|()| ParseError::simple("expected background size"))?;
+    if matches!(value, CssValue::Length(v, _) | CssValue::Percentage(v) if v < 0.0) {
+        return Err(ParseError::simple("negative background size"));
+    }
+    Ok(value)
 }

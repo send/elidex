@@ -115,22 +115,45 @@ pub(super) fn serialize(pairs: &[(&str, &str)]) -> Option<String> {
     if columns.iter().any(|column| column.len() != images.len()) {
         return None;
     }
+    // CSSOM §6.7.2 step 2: omit initial components unless required by
+    // another component (size needs position, clip may need origin).
+    let initial: Vec<_> = members()
+        .iter()
+        .map(|name| BackgroundHandler.initial_value(name).to_css_string())
+        .collect();
+    let color = elidex_plugin::CssColor::parse_str(color)
+        .and_then(|c| c.shortest_keyword())
+        .filter(|name| name.len() < color.len())
+        .unwrap_or(color);
     let mut result = Vec::new();
     for i in 0..images.len() {
-        let mut layer = vec![
-            images[i],
-            positions[i],
-            "/",
-            sizes[i],
-            repeats[i],
-            attachments[i],
-            origins[i],
-        ];
-        if clips[i] != origins[i] {
-            layer.push(clips[i]);
+        let mut layer = Vec::new();
+        if images[i] != initial[1] {
+            layer.push(images[i]);
         }
-        if i + 1 == images.len() {
+        if positions[i] != initial[2] || sizes[i] != initial[3] {
+            layer.push(positions[i]);
+            if sizes[i] != initial[3] {
+                layer.extend(["/", sizes[i]]);
+            }
+        }
+        if repeats[i] != initial[4] {
+            layer.push(repeats[i]);
+        }
+        if attachments[i] != initial[7] {
+            layer.push(attachments[i]);
+        }
+        if origins[i] != initial[5] || clips[i] != initial[6] {
+            layer.push(origins[i]);
+            if clips[i] != origins[i] {
+                layer.push(clips[i]);
+            }
+        }
+        if i + 1 == images.len() && color != initial[0] {
             layer.push(color);
+        }
+        if layer.is_empty() {
+            layer.push("none");
         }
         result.push(layer.join(" "));
     }

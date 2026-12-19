@@ -127,7 +127,7 @@ impl CssPropertyHandler for BackgroundHandler {
             "background-color" => CssValue::Color(CssColor::TRANSPARENT),
             "background-image" => CssValue::Keyword("none".to_string()),
             "background-position" => CssValue::SpaceList(vec![CssValue::Percentage(0.0); 2]),
-            "background-size" => CssValue::Auto,
+            "background-size" => CssValue::SpaceList(vec![CssValue::Auto; 2]),
             "background-repeat" => CssValue::Keyword("repeat".to_string()),
             "background-origin" => CssValue::Keyword("padding-box".to_string()),
             "background-clip" => CssValue::Keyword("border-box".to_string()),
@@ -368,7 +368,7 @@ fn position_to_css(pos: &BgPosition) -> CssValue {
 
 fn get_computed_bg_size(style: &ComputedStyle) -> CssValue {
     let Some(ref layers) = style.background_layers else {
-        return CssValue::Auto;
+        return BackgroundHandler.initial_value("background-size");
     };
     if layers.len() == 1 {
         return size_to_css(&layers[0].size);

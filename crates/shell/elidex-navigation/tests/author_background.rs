@@ -83,6 +83,14 @@ fn loaded_author_backgrounds() {
     ] {
         let node = page.dom.find_by_id(page.document, id).unwrap();
         let style = page.dom.world().get::<&ComputedStyle>(node).unwrap();
+        if id == "short" {
+            let repeat = &style.background_layers.as_ref().unwrap()[0].repeat;
+            assert_eq!(repeat.x, elidex_plugin::background::BgRepeatAxis::NoRepeat);
+            assert_eq!(repeat.y, elidex_plugin::background::BgRepeatAxis::NoRepeat);
+        }
+        if id == "external" {
+            assert_eq!(style.background_color, elidex_plugin::CssColor::WHITE);
+        }
         let image = style
             .background_layers
             .as_ref()

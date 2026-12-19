@@ -197,8 +197,10 @@ pub fn serialize_shorthand_value(
         .zip(decls.iter().map(|(value, _)| value.as_str()))
         .collect();
 
-    // A whole pending shorthand is stored directly. Let the caller read it
-    // before reconstructing from earlier expanded longhands (CSS Variables §3.2).
+    // CSS Values 5 #pending-substitution-value requires all members to
+    // originate in the same pending shorthand. Until the block tracks
+    // provenance (#11-shorthand-direct-decl-cascade-order), preserve the
+    // caller's direct read of a whole pending shorthand.
     if family.registered_handler.is_some() && get(property).is_some() {
         return None;
     }

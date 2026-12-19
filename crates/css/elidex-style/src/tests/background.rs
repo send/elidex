@@ -151,3 +151,49 @@ fn background_substitution_and_recovery_preserve_image() {
     assert_eq!(layers[0].image, BackgroundImage::Url("x.png".into()));
     assert_eq!(layers[0].size, elidex_plugin::background::BgSize::Cover);
 }
+
+#[test]
+fn background_omits_initial_components_and_round_trips_all_members() {
+    let registry = default_css_property_registry();
+    for (input, expected) in [
+        ("red", "red"),
+        ("none", "none"),
+        ("none, none red", "none, red"),
+        ("padding-box border-box", "none"),
+        ("border-box border-box", "border-box"),
+        ("content-box padding-box", "content-box padding-box"),
+        ("0% 0% / 10px", "0% 0% / 10px auto"),
+        ("center / cover", "50% 50% / cover"),
+        ("url(x.png) no-repeat", "url(\"x.png\") no-repeat"),
+    ] {
+        let style = elidex_css::parse_inline_style(&format!("background: {input}"), Some(registry));
+        let value = serialize_shorthand_value(registry, "background", |key| {
+            style.get(key).map(|s| (s.to_owned(), false))
+        })
+        .unwrap();
+        assert_eq!(value, expected, "{input}");
+        let parse = |text| {
+            elidex_css::parse_value_for_property("background", text, Some(registry)).unwrap()
+        };
+        let original = parse(input);
+        assert_eq!(original.len(), 8);
+        assert_eq!(original, parse(&value));
+    }
+}
+
+#[test]
+fn background_size_rejects_non_lengths() {
+    let registry = Some(default_css_property_registry());
+    for value in ["1s", "2deg", "1bogus", "-1px", "-10%"] {
+        assert!(elidex_css::parse_value_for_property(
+            "background-size",
+            &format!("20px, {value}"),
+            registry
+        )
+        .is_none());
+        assert_eq!(
+            resolve_background(&format!("0 / {value} blue")).background_color,
+            CssColor::RED
+        );
+    }
+}

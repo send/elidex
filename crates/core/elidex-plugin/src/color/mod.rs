@@ -19,6 +19,15 @@ use cssparser::{Parser, ParserInput};
 use crate::CssColor;
 
 impl CssColor {
+    /// Shortest equivalent CSS Color 4 §6.1 keyword, if one exists.
+    #[must_use]
+    pub fn shortest_keyword(&self) -> Option<&'static str> {
+        NAMED_COLORS
+            .iter()
+            .filter_map(|(name, color)| (color == self).then_some(*name))
+            .min_by_key(|name| name.len())
+    }
+
     /// Parse a complete CSS `<color>` string, rejecting trailing tokens.
     ///
     /// Wraps [`parse_color`] with a whole-string exhaustion check: `"red"`,
