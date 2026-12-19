@@ -360,27 +360,8 @@ impl<'a> JsonParser<'a> {
 
             // Duplicate keys: last value wins (ECMA-262 §25.5.2 + web compat).
             let pk = PropertyKey::String(key_sid);
-            let existing_idx = {
-                let obj = ctx.get_object(obj_id);
-                match &obj.storage {
-                    PropertyStorage::Shaped { shape, .. } => {
-                        ctx.vm.shapes[*shape as usize].lookup(pk).map(|(i, _)| i)
-                    }
-                    PropertyStorage::Dictionary(_) => None,
-                }
-            };
-            if let Some(idx) = existing_idx {
-                ctx.get_object_mut(obj_id)
-                    .storage
-                    .set_slot_value(idx, PropertyValue::Data(val));
-            } else {
-                ctx.vm.define_shaped_property(
-                    obj_id,
-                    pk,
-                    PropertyValue::Data(val),
-                    PropertyAttrs::DATA,
-                );
-            }
+            ctx.vm
+                .upsert_data_property(obj_id, pk, val, PropertyAttrs::DATA);
 
             self.skip_ws();
             match self.peek() {

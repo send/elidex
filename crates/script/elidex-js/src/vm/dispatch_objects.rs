@@ -248,7 +248,6 @@ impl VmInner {
     }
 
     /// Shared implementation for `DefineGetter`/`DefineSetter`/`DefineComputedGetter`/`DefineComputedSetter`.
-    #[allow(clippy::too_many_lines)]
     fn define_accessor_impl(
         &mut self,
         obj_id: super::value::ObjectId,
@@ -305,15 +304,7 @@ impl VmInner {
                     }
                 };
                 if needs_reconfigure {
-                    let obj = self.objects[obj_id.0 as usize].as_mut().unwrap();
-                    if let super::value::PropertyStorage::Dictionary(vec) = &mut obj.storage {
-                        if let Some((_, prop)) = vec.iter_mut().find(|(k, _)| *k == pk) {
-                            prop.enumerable = accessor_attrs.enumerable;
-                            prop.configurable = accessor_attrs.configurable;
-                        }
-                    } else {
-                        self.reconfigure_property(obj_id, pk, accessor_attrs, None);
-                    }
+                    self.reconfigure_property(obj_id, pk, accessor_attrs, None);
                 }
             }
             AccessorAction::ReconfigureData => {
@@ -321,21 +312,7 @@ impl VmInner {
                     getter: init_get,
                     setter: init_set,
                 };
-                let obj = self.objects[obj_id.0 as usize].as_ref().unwrap();
-                let is_dict = matches!(&obj.storage, super::value::PropertyStorage::Dictionary(_));
-                if is_dict {
-                    let obj = self.objects[obj_id.0 as usize].as_mut().unwrap();
-                    if let super::value::PropertyStorage::Dictionary(vec) = &mut obj.storage {
-                        if let Some((_, prop)) = vec.iter_mut().find(|(k, _)| *k == pk) {
-                            prop.slot = accessor_slot;
-                            prop.writable = accessor_attrs.writable;
-                            prop.enumerable = accessor_attrs.enumerable;
-                            prop.configurable = accessor_attrs.configurable;
-                        }
-                    }
-                } else {
-                    self.reconfigure_property(obj_id, pk, accessor_attrs, Some(accessor_slot));
-                }
+                self.reconfigure_property(obj_id, pk, accessor_attrs, Some(accessor_slot));
             }
             AccessorAction::New => {
                 if !self.get_object(obj_id).extensible {

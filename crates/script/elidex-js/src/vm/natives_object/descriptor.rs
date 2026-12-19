@@ -88,7 +88,8 @@ pub(in super::super) fn native_object_define_property(
             .get(key, &ctx.vm.shapes)
             .map(|(pv, attrs)| Property::from_attrs(*pv, attrs));
 
-        if has_accessor {
+        // A generic descriptor preserves the current kind (§10.1.6.3).
+        if has_accessor || (!has_data && existing.is_some_and(|p| p.attrs().is_accessor)) {
             let getter = match has_get {
                 Some(v) => validate_accessor(v, "get")?,
                 None => existing.and_then(|p| match p.slot {
@@ -215,31 +216,8 @@ pub(in super::super) fn native_object_define_property(
         }
     }
 
-    // Sync globals HashMap: data properties are cached for GetGlobal fast path;
-    // accessor properties remove any stale data entry so GetGlobal falls back
-    // to the global object.
-    if obj_id == ctx.vm.global_object {
-        if let PropertyKey::String(sid) = key {
-            match new_prop.slot {
-                super::super::value::PropertyValue::Data(v) => {
-                    ctx.vm.globals.insert(sid, v);
-                }
-                super::super::value::PropertyValue::Accessor { .. } => {
-                    ctx.vm.globals.remove(&sid);
-                }
-            }
-        }
-    }
     // Write the property using shape transitions (preserves IC caching).
-    let new_attrs = super::super::shape::PropertyAttrs {
-        writable: new_prop.writable,
-        enumerable: new_prop.enumerable,
-        configurable: new_prop.configurable,
-        is_accessor: matches!(
-            new_prop.slot,
-            super::super::value::PropertyValue::Accessor { .. }
-        ),
-    };
+    let new_attrs = new_prop.attrs();
     let existing_info = {
         let obj = ctx.vm.objects[obj_id.0 as usize].as_ref().unwrap();
         obj.storage.get(key, &ctx.vm.shapes).map(|(_, attrs)| attrs)
@@ -255,13 +233,6 @@ pub(in super::super) fn native_object_define_property(
             // Attrs changed — reconfigure transition + slot write.
             ctx.vm
                 .reconfigure_property(obj_id, key, new_attrs, Some(new_prop.slot));
-            // Dictionary mode: reconfigure_property is a no-op, update in place.
-            let obj = ctx.vm.objects[obj_id.0 as usize].as_mut().unwrap();
-            if let super::super::value::PropertyStorage::Dictionary(vec) = &mut obj.storage {
-                if let Some((_, p)) = vec.iter_mut().find(|(k, _)| *k == key) {
-                    *p = new_prop;
-                }
-            }
         }
     } else {
         // New property — reject if non-extensible (§10.1.6.3 step 2.a).
@@ -272,6 +243,21 @@ pub(in super::super) fn native_object_define_property(
         }
         ctx.vm
             .define_shaped_property(obj_id, key, new_prop.slot, new_attrs);
+    }
+    // Sync globals HashMap: data properties are cached for GetGlobal fast path;
+    // accessor properties remove any stale data entry so GetGlobal falls back
+    // to the global object.
+    if obj_id == ctx.vm.global_object {
+        if let PropertyKey::String(sid) = key {
+            match new_prop.slot {
+                super::super::value::PropertyValue::Data(v) => {
+                    ctx.vm.globals.insert(sid, v);
+                }
+                super::super::value::PropertyValue::Accessor { .. } => {
+                    ctx.vm.globals.remove(&sid);
+                }
+            }
+        }
     }
     Ok(obj_val)
 }
