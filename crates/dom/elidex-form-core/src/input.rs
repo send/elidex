@@ -44,8 +44,18 @@ pub fn form_control_key_input_action(
         | FormControlKind::Number => {
             state.cursor_pos = state.safe_cursor_pos();
 
-            // Clear selection on non-shift navigation keys.
-            if state.selection_start != state.selection_end && !matches!(key, "Shift") {
+            // HTML §4.10.5 and §4.10.11 tie the dirty value flag to value
+            // changes. Cursor movement is available even on readonly controls.
+            if matches!(key, "ArrowLeft" | "ArrowRight" | "Home" | "End") {
+                return navigate_cursor(state, key);
+            }
+            // HTML §4.10.5.3.3 and §4.10.11 prohibit user edits to
+            // readonly controls, including edits over a selection.
+            if state.readonly {
+                return KeyAction::None;
+            }
+
+            if state.selection_start != state.selection_end {
                 match key {
                     "Backspace" | "Delete" => {
                         // Delete selection.
@@ -72,13 +82,6 @@ pub fn form_control_key_input_action(
                 }
             }
 
-            if state.readonly {
-                return if handle_readonly_navigation(state, key) {
-                    KeyAction::Consumed
-                } else {
-                    KeyAction::None
-                };
-            }
             let result = handle_text_key(state, key);
             if result == KeyAction::Consumed {
                 state.dirty_value = true;
@@ -665,7 +668,6 @@ fn handle_text_key(state: &mut FormControlState, key: &str) -> KeyAction {
                 KeyAction::None
             }
         }
-        "ArrowLeft" | "ArrowRight" | "Home" | "End" => navigate_cursor(state, key),
         "Enter" => {
             if state.kind == FormControlKind::TextArea {
                 state.edit_value(state.cursor_pos..state.cursor_pos, &'\n'.to_string().into());
@@ -707,14 +709,6 @@ fn handle_text_key(state: &mut FormControlState, key: &str) -> KeyAction {
             KeyAction::None
         }
     }
-}
-
-/// Handle navigation-only keys for readonly text controls.
-///
-/// Readonly controls still allow cursor movement (ArrowLeft/Right, Home, End)
-/// but reject all value-modifying keys (character insert, Backspace, Delete, Enter).
-fn handle_readonly_navigation(state: &mut FormControlState, key: &str) -> bool {
-    navigate_cursor(state, key) == KeyAction::Consumed
 }
 
 /// HTML §4.10.5.3.9 uses the first element in tree order with the matching ID.

@@ -25,7 +25,9 @@ What it does:
    `ci_lock.run` (which forwards SIGINT / SIGTERM / SIGHUP to the child and waits). The child starts
    and ends inside the lock wrapper on green, on red and on SIGTERM to the wrapper; under SIGINT to
    the whole process group a leaf can outlive the lock, as in the baseline (PR-b plan R6). It prints one
-   line for every task it skips.
+   line for every task it skips. Just before the child starts, `ci_target_dir.problem` is asked about the
+   directory the child runs in (this process's own): a cargo build directory outside the worktree, or no
+   answer from cargo, is red and starts nothing.
 
 After the decision line it prints one note line when `mise --version` is not the release named by
 `min_version` in `mise.toml` (the release the nested `mise run` chain was measured on; the doc-scope plan,
@@ -45,6 +47,7 @@ import subprocess
 import sys
 
 import ci_lock
+import ci_target_dir
 from ci_change_set import BASE_REF, EXIT_RED, Full, InvocationError, change_set, git
 from ci_paths import FilterError, outputs, read_filters, read_filters_file
 
@@ -195,14 +198,20 @@ def announce(d, note):
         say(note)
 
 
-def run_decision(d, env, runner=ci_lock.run, note=None):
-    """Announce the decision, then start the selected tasks as one child; return the exit status."""
+def run_decision(d, env, runner=ci_lock.run, note=None, target_problem=ci_target_dir.problem):
+    """Announce the decision, then start the selected tasks as one child; return the exit status.
+
+    `target_problem(cwd, env)` is asked only when there is a task to start; its answer stops the run."""
     announce(d, note)
     skips, tasks = plan(d)
     for s in skips:
         say(s)
     if not tasks:
         return 0
+    problem = target_problem(os.getcwd(), env)
+    if problem:
+        say("REFUSED: " + problem)
+        return EXIT_RED
     argv = ["mise", "run", tasks[0]]
     for t in tasks[1:]:
         argv += [":::", t]
