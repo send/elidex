@@ -191,7 +191,7 @@ fn match_simple<'s>(
     mode: &mut Mode<'_, 's>,
 ) -> Option<bool> {
     Some(match component {
-        SelectorComponent::Is(list) => {
+        SelectorComponent::MatchesAny(_, list) => {
             return alternatives(
                 list,
                 entity,

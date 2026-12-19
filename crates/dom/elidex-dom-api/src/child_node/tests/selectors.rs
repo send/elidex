@@ -279,10 +279,15 @@ fn typed_endpoints_follow_removal_in_matches_and_closest() {
 }
 
 #[test]
-fn selector_is_retained_branches_and_closest() {
+fn selector_is_and_selector_where_retained_branches_and_closest() {
     let (mut dom, body, _, span, _, mut session) = setup();
     for (css, hit) in [
         (":is(span,:unknown)", true),
+        (":where(span,:unknown)", true),
+        (":where()", false),
+        (":where(span,::slotted(*))", true),
+        (":where(span,:host junk())", true),
+        (":where(::slotted(*))", false),
         (":is()", false),
         (":is(span,::slotted(*))", true),
         (":is(span,:host junk())", true),
@@ -311,23 +316,20 @@ fn selector_is_retained_branches_and_closest() {
             assert_eq!(closest, JsValue::Null);
         }
     }
-    let result = Closest
-        .invoke(
-            span,
-            &[JsValue::String(":is(body,:unknown)".into())],
-            &mut session,
-            &mut dom,
-        )
-        .unwrap();
-    let JsValue::ObjectRef(id) = result else {
-        panic!("expected ancestor")
-    };
-    assert_eq!(
-        session
-            .identity_map()
-            .get(JsObjectRef::from_raw(id))
-            .unwrap()
-            .0,
-        body
-    );
+    for css in [":is(body,:unknown)", ":where(body,:unknown)"] {
+        let result = Closest
+            .invoke(span, &[JsValue::String(css.into())], &mut session, &mut dom)
+            .unwrap();
+        let JsValue::ObjectRef(id) = result else {
+            panic!("expected ancestor")
+        };
+        assert_eq!(
+            session
+                .identity_map()
+                .get(JsObjectRef::from_raw(id))
+                .unwrap()
+                .0,
+            body
+        );
+    }
 }

@@ -3,8 +3,8 @@
 use cssparser::{Delimiter, Parser, Token};
 
 use super::types::{
-    AnPlusB, AttributeMatcher, NthDirection, PseudoClass, PseudoElement, SelectorComponent,
-    Specificity,
+    AnPlusB, AttributeMatcher, MatchesAnyKind, NthDirection, PseudoClass, PseudoElement,
+    SelectorComponent, Specificity,
 };
 use super::Selector;
 
@@ -508,22 +508,6 @@ fn parse_pseudo(
                         })
                         .map_err(|_: cssparser::ParseError<'_, ()>| ())
                 }
-                Token::Function(ref name) if name.eq_ignore_ascii_case("is") => {
-                    let mut nested = state.function()?;
-                    let list = inner
-                        .parse_nested_block(|block| {
-                            let start = block.state();
-                            validate_argument(block, nested.work, 0)?;
-                            block.reset(&start);
-                            parse_list_inner(block, &mut nested, ListContext::Forgiving)
-                                .map_err(|()| block.new_custom_error::<(), ()>(()))
-                        })
-                        .map_err(|_| ())?;
-                    // Selectors 4 §15: use the strongest retained branch even on a miss.
-                    *specificity = specificity.saturating_add(maximum(&list));
-                    components.push(SelectorComponent::Is(list));
-                    Ok(())
-                }
                 Token::Function(ref name) if name.eq_ignore_ascii_case("host") => inner
                     .parse_nested_block(|block| {
                         // :host() specificity = (0, 1, 0) + inner.
@@ -539,6 +523,16 @@ fn parse_pseudo(
                     })
                     .map_err(|_: cssparser::ParseError<'_, ()>| ()),
                 Token::Function(ref name) => {
+                    let kind = if name.eq_ignore_ascii_case("is") {
+                        Some(MatchesAnyKind::Is)
+                    } else if name.eq_ignore_ascii_case("where") {
+                        Some(MatchesAnyKind::Where)
+                    } else {
+                        None
+                    };
+                    if let Some(kind) = kind {
+                        return parse_matches_any(inner, state, kind, components, specificity);
+                    }
                     let (direction, typed) = match name.to_ascii_lowercase().as_str() {
                         "nth-child" => (NthDirection::FromStart, false),
                         "nth-last-child" => (NthDirection::FromEnd, false),
@@ -587,6 +581,32 @@ fn parse_pseudo(
         components.push(SelectorComponent::PseudoClass(pseudo));
         specificity.class = specificity.class.saturating_add(1);
     }
+    Ok(())
+}
+
+fn parse_matches_any(
+    input: &mut Parser,
+    state: &mut ParseState<'_>,
+    kind: MatchesAnyKind,
+    components: &mut Vec<SelectorComponent>,
+    specificity: &mut Specificity,
+) -> Result<(), ()> {
+    let mut nested = state.function()?;
+    let list = input
+        .parse_nested_block(|block| {
+            let start = block.state();
+            validate_argument(block, nested.work, 0)?;
+            block.reset(&start);
+            parse_list_inner(block, &mut nested, ListContext::Forgiving)
+                .map_err(|()| block.new_custom_error::<(), ()>(()))
+        })
+        .map_err(|_| ())?;
+    // Selectors 4 §4.4 and §15: only :is() adds the strongest retained
+    // weight. :where() leaves the rest of the compound unchanged.
+    if kind == MatchesAnyKind::Is {
+        *specificity = specificity.saturating_add(maximum(&list));
+    }
+    components.push(SelectorComponent::MatchesAny(kind, list));
     Ok(())
 }
 

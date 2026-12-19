@@ -780,15 +780,13 @@ pub(crate) struct VmInner {
     /// `register_globals()`.
     #[cfg(feature = "engine")]
     pub(crate) custom_element_registry_prototype: Option<ObjectId>,
-    /// Cached `CustomElementRegistry` singleton wrapper exposed as
-    /// `window.customElements` (per-VM identity per HTML §4.13.4).
+    /// Per-VM wrapper for `window.customElements`. HTML §4.13.4 defines
+    /// the getter in terms of the Window's associated Document.
     /// Eager-initialised at `register_custom_element_registry_global()`.
-    /// **Realm-structural** (wrapper-lifetime taxonomy class 1, see
-    /// `Vm::unbind`): reachable via the install-once `globalThis.customElements`
-    /// data property, so it is NEVER cleared — not on the per-turn `Vm::unbind`
-    /// NOR at `Vm::teardown_document`. Only its backing `ce_registry` DATA is
-    /// document-lifetime. Clearing this slot would desync it from the data
-    /// property and re-mint a `Foreign` duplicate (Codex #459 R3-1 + R4).
+    /// This realm-structural slot (class 1 in `Vm::unbind`) is a GC root
+    /// independent of the configurable `globalThis.customElements` property.
+    /// Both unbind and document teardown preserve the cached ID. Teardown
+    /// clears the backing `ce_registry` data (Codex #459 R3-1 + R4).
     #[cfg(feature = "engine")]
     pub(crate) custom_element_registry_instance: Option<ObjectId>,
     /// `HTMLIFrameElement.prototype` — tag-specific intermediate
@@ -1239,7 +1237,7 @@ pub(crate) struct VmInner {
     #[cfg(feature = "engine")]
     pub(crate) worker_scope_prototype: Option<ObjectId>,
     /// `Worker.prototype` — the main-side `Worker` object's prototype
-    /// (WHATWG HTML §10.2.6), chained to `EventTarget.prototype`. `None` in a
+    /// (WHATWG HTML §10.2.6.3), chained to `EventTarget.prototype`. `None` in a
     /// worker VM; set by `register_worker_global()` during the Window fork of
     /// `register_globals()`.
     #[cfg(feature = "engine")]
@@ -2650,15 +2648,14 @@ pub(crate) struct VmInner {
     /// Phase 2 defaults; shell pushes real values in PR6.
     #[cfg(feature = "engine")]
     pub(crate) viewport: host::window::ViewportState,
-    /// Backing storage for `window.name` (WHATWG HTML §7.3) — held
-    /// as a `StringId` so the getter is a single field read and the
-    /// setter stores `coerce::to_string`'s result directly without
-    /// the round-trip through `String`.  Initialised to the
-    /// well-known empty-string id per spec.  The §7.10.4 step 7
-    /// cross-document navigation reset is **not** currently applied
-    /// to this field (only init and the setter write to it); a
-    /// future navigation-pipeline change must clear this slot when
-    /// that step lands.
+    /// VM-local `window.name` (HTML §7.2.2), initialized to the empty
+    /// string for each VM. HTML §7.4.2.2 step 25.4 copies the navigable's
+    /// target name into the new document state. In the usual cross-document
+    /// case, §7.4.2.3.1 step 4 clears it if the navigable has no parent,
+    /// the new document's browsing context is not an auxiliary context with
+    /// a non-null opener, and the documents differ in origin. This field
+    /// alone cannot implement that lifecycle
+    /// (#11-browsing-context-model-window-open-postmessage).
     #[cfg(feature = "engine")]
     pub(crate) window_name: StringId,
     /// Which global scope this VM realizes (WHATWG HTML §10.2.1.1).
@@ -2714,7 +2711,7 @@ pub(crate) struct VmInner {
     /// Main-side registry of spawned dedicated workers
     /// ([`WorkerId`](elidex_api_workers::WorkerId) → transport handle), keyed
     /// the same as each `Worker` object's `WorkerRef` ECS component (WHATWG
-    /// HTML §10.2.6). Empty in a worker VM (workers do not currently spawn
+    /// HTML §10.2.6.3). Empty in a worker VM (workers do not currently spawn
     /// nested workers). Holds only cross-thread channel handles + `JoinHandle`s
     /// — listener state lives in the `EventListeners` ECS component on the
     /// `Worker` entity, not here.

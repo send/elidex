@@ -10,14 +10,14 @@ use super::InteractiveState;
 /// primitive, parameterized over the two consumers (a fresh fragment navigation
 /// vs a same-document traversal); NOT a fork.
 enum AppSameDocStep {
-    /// A fresh fragment navigation (WHATWG HTML §7.4.2.3.3): push/replace per the
-    /// nav-type (or replace for a URL equal to the active entry's, §7.4.2.2 step
-    /// 13); popstate `state = null`; scroll resolved from the target fragment.
+    /// A fresh fragment navigation (HTML §7.4.2.3.3). App mode replaces an
+    /// identical URL and otherwise follows the navigation type. The target
+    /// fragment determines the scroll position and popstate carries null state.
     FragmentNav(NavigationType),
-    /// A same-document traversal (§7.4.6.2 step 6.4): commit the cursor to the
+    /// A same-document traversal (§7.4.6.2 step 7.4): commit the cursor to the
     /// peeked target; popstate `state` = the target entry's serialized state (the
     /// general form — a `None`-state entry ⇒ `null`); scroll = the target entry's
-    /// persisted `scroll_position` (step 6.4.4).
+    /// persisted `scroll_position` (step 7.4.4).
     Traversal {
         target_index: usize,
         popstate_state: Option<Vec<u8>>,
@@ -44,7 +44,7 @@ impl App {
         // `back()` to it restores the scroll.
         self.capture_scroll_on_leave();
         // --- Same-document (fragment) navigation (WHATWG HTML §7.4.2.2 navigate
-        // step 15) --- App-mode is GET-only (no `documentResource` — that step-15
+        // step 16) --- App-mode is GET-only (no `documentResource` — that step-16
         // conjunct is vacuous) and honors the nav-type directly, so the fresh-nav
         // conjunct is `nav_type != Reload` (a `Reload` rebuilds with no cursor move,
         // §7.4.3 `isSameDocument = false`; the enum distinguishes it from a same-page
@@ -137,12 +137,13 @@ impl App {
             .pipeline
             .runtime
             .set_current_url(Some(target.clone()));
-        // Move the session-history cursor. A FRESH fragment nav to the URL the
-        // active entry ALREADY has (incl. fragment) REPLACES it regardless of
-        // nav-type — §7.4.2.2 step 13 resolves `historyHandling` to "replace" for
-        // an equal URL (so re-navigating to the current `#id` does not grow
-        // `history.length`); otherwise honor push-vs-replace (`Reload` is excluded
-        // by the caller — fail loud). A TRAVERSAL commits the peeked target entry.
+        // For fresh fragment navigations, app mode replaces on URL equality
+        // (including the fragment) regardless of nav_type. Otherwise it follows
+        // nav_type. A traversal commits the peeked entry.
+        // HTML §7.4.2.2 step 14.1 applies only to automatic history handling.
+        // It requires a match with the active document's URL plus either
+        // browser UI involvement or an initiator of the same origin as that
+        // document. An explicit push skips step 14.
         match &step {
             AppSameDocStep::FragmentNav(nav_type) => {
                 // A fragment navigation stays in the CURRENT document → inherit its
@@ -170,8 +171,8 @@ impl App {
                         }
                     }
                 }
-                // A fragment navigation sets `history.state` to null (§7.4.2.3.3 step
-                // 11.1 — the popstate below fires `Some(None)`); a same-URL replace
+                // A fragment push sets `history.state` to null (§7.4.2.3.3 step
+                // 12.1 — the popstate below fires `Some(None)`); a same-URL replace
                 // would keep the prior `pushState`'d state, so clear it (F4).
                 interactive.nav_controller.set_current_state(None);
             }
@@ -194,7 +195,7 @@ impl App {
         // 5c one. A FRAGMENT nav resolves from the target fragment (§7.4.6.4, the
         // shared engine-independent helper — One-issue-one-way with the content
         // thread); a TRAVERSAL restores the target entry's persisted scroll
-        // (§7.4.6.2 step 6.4.4).
+        // (§7.4.6.2 step 7.4.4).
         let offset = match &step {
             AppSameDocStep::FragmentNav(_) => crate::content::scroll::scroll_offset_for_fragment(
                 &interactive.pipeline.dom,
@@ -207,7 +208,7 @@ impl App {
                 scroll_position, ..
             } => scroll_position.map(crate::content::scroll::scroll_offset_from_position),
         };
-        // §7.4.6.2 step 6.3 + 6.4.3 (also §7.4.2.3.3 step 14): restore
+        // §7.4.6.2 step 7.3 + 7.4.3 (also §7.4.2.3.3 step 15): restore
         // `history.state` then fire popstate SYNCHRONOUSLY, BEFORE the scroll — a
         // synchronous popstate handler observes the PRE-scroll position. popstate
         // is state-AGNOSTIC (fires whenever the entry changed): a fragment nav
@@ -226,15 +227,13 @@ impl App {
                 popstate_state: Some(popstate_state),
                 hashchange: None,
             });
-        // step 6.4.4 / §7.4.2.3.3 step 15: scroll.
+        // step 7.4.4 / §7.4.2.3.3 step 16: scroll.
         if let Some(offset) = offset {
             interactive.pipeline.scroll_offset = offset;
         }
         crate::re_render(&mut interactive.pipeline);
-        // §7.4.6.2 step 6.4.5: the hashchange task, queued at the fire above, runs
-        // as a LATER task — after the synchronous scroll — iff the fragment
-        // differs. Delivering it in a second call keeps the spec order
-        // popstate → scroll → hashchange (and popstate strictly-before-hashchange).
+        // HTML §7.4.6.2 step 7.4.5 queues hashchange if the fragments differ.
+        // The second delivery call below queues it after the synchronous scroll.
         if let Some(hashchange) = (current.fragment() != target.fragment())
             .then(|| (current.to_string(), target.to_string()))
         {
@@ -396,7 +395,7 @@ impl App {
     /// + clone, so that prologue is triplicated until Slice 4 restructures them.
     pub(super) fn traverse_to(&mut self, target_index: usize, target: &url::Url) -> bool {
         // Scoped borrow: capture scroll-on-leave, then classify the traversal by
-        // DOCUMENT IDENTITY (`resolve_traversal`, §7.4.6.1 step 14.10 — NOT URL, so
+        // DOCUMENT IDENTITY (`resolve_traversal`, §7.4.6.1 step 14.11 — NOT URL, so
         // `pushState` routing across different URLs is same-document, and a `go(0)`
         // reload is `Rebuild`). Drop the borrow before the `&mut self`
         // restore/rebuild below.

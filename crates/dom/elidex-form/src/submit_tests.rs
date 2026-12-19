@@ -72,6 +72,8 @@ fn collect_form_data_basic() {
     let mut dom = EcsDom::new();
     let (form, _) = make_form_with_input(&mut dom, "q", "hello");
     let data = collect_form_data(&dom, form);
+    // This text input has no dirname. HTML §4.10.22.4 step 5.11 would
+    // require a second entry immediately after q for a nonempty dirname.
     assert_eq!(data.len(), 1);
     assert_eq!(data[0].name, "q");
     assert_eq!(data[0].value, "hello");
@@ -665,7 +667,7 @@ fn percent_encode_asterisk() {
         name: "q".into(),
         value: "a*b".into(),
     }];
-    // WHATWG URL §5.2: * (0x2A) is in the unreserved set.
+    // URL §5.2 step 3.3 uses the form percent-encode set, which excludes '*' (§1.3).
     assert_eq!(encode_form_urlencoded(&data), "q=a*b");
 }
 

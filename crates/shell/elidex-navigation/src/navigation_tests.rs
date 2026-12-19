@@ -228,9 +228,9 @@ fn push_evicts_preserves_back_navigation() {
     );
 }
 
-// --- Same-document classifier (WHATWG HTML §7.4.2.2 navigate step 15) ---
+// --- Same-document classifier (WHATWG HTML §7.4.2.2 navigate step 16) ---
 
-/// Pin url 2.x's `fragment()` distinction that the classifier's step-15
+/// Pin url 2.x's `fragment()` distinction that the classifier's step-16
 /// "url's fragment is non-null" conjunct rests on: a *removed* fragment is
 /// `None` (⇒ CrossDocument), an *emptied* `#` fragment is `Some("")`
 /// (⇒ SameDocument), and a present fragment is `Some("x")`. If a url-crate
@@ -253,7 +253,7 @@ fn url_crate_fragment_semantics_pinned() {
 
 /// The full same-document classification truth table (plan §4.2 / §9).
 /// SameDocument IFF the URLs are equal excluding fragments AND the target
-/// fragment is non-null (navigate step 15 conjuncts 3-4). The **removal**
+/// fragment is non-null (navigate step 16 conjuncts 3-4). The **removal**
 /// (`/a#x → /a`) and **query-differ** (`/a?q=1 → /a?q=2#x`) rows are exactly
 /// the ones a naive "fragments differ" predicate gets wrong, so they are
 /// pinned here alongside every other case.
@@ -378,7 +378,7 @@ fn push_starts_state_and_scroll_at_none() {
 #[test]
 fn resolve_traversal_classifies_by_document_identity_not_url() {
     // The one engine-independent traversal decision, by DOCUMENT IDENTITY
-    // (§7.4.6.1 step 14.10), NOT URL: `pushState` routing gives same-document
+    // (§7.4.6.1 step 14.11), NOT URL: `pushState` routing gives same-document
     // entries different URLs (must be SameDocument), and a fresh nav to an
     // existing URL gives a different document the same URL (must be Rebuild).
     let mut nav = NavigationController::new();
