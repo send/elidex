@@ -160,6 +160,22 @@ fn br_breaks_where_lines_do_not_wrap() {
 }
 
 #[test]
+fn a_forced_break_ends_a_line_that_overflows() {
+    for (html, white_space, height) in [
+        ("one<br>two", "normal", 40.),
+        ("one<br>", "normal", 20.),
+        ("one<br><br>two", "normal", 60.),
+        ("<b>one</b>\n<b>two</b>", "pre-wrap", 40.),
+        ("<b>one</b>  \ntwo", "pre-wrap", 40.),
+    ] {
+        let p = page(&format!(
+            "<p id='p' style='width: 1px; white-space: {white_space}'>{html}</p>"
+        ));
+        assert_eq!(rect(&p, "p").size.height, height, "{html:?}");
+    }
+}
+
+#[test]
 fn br_without_a_box_does_not_break() {
     let p = page("<p id='p'>one<br style='display: none'>two</p>");
     assert_eq!(rect(&p, "p").size.height, 20.);

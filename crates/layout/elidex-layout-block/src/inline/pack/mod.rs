@@ -565,12 +565,20 @@ impl LinePacker {
                     }
                 }
 
+                // A line does not wrap before a forced break, nor before the spaces in front
+                // of it (UAX #14 LB6, LB7), also when what is on the line overflows.
+                let only_breaks = shown.len() < text.len() && trimmed_width <= 0.0;
+                let available = if only_breaks {
+                    f32::INFINITY
+                } else {
+                    containing_inline_size
+                };
                 self.place_item(
                     seg_width,
                     trimmed_width,
                     seg_line_advance,
                     run.entity,
-                    containing_inline_size,
+                    available,
                     contributes_content,
                     FlowMember::Text(shown),
                     run.group_key.filter(|_| !shown.is_empty()),
