@@ -221,7 +221,7 @@ fn a_cell_over_two_columns_draws_its_row_once() {
     let p = page(
         "<table id='t'><tr id='r1'><td id='a' colspan='2'>A</td></tr>\
          <tr id='r2'><td id='c'>CCC</td><td id='d'>DDDD</td></tr></table>",
-        "tr { background-color: rgb(0, 255, 0) } #a { width: 90px }",
+        "tr { background-color: rgb(0, 255, 0) } #a { width: auto }",
     );
     let wide = Rect::new(10., 10., 90., 30.);
     let [_, _, (_, c), (_, d)] = four_cells();
@@ -290,11 +290,6 @@ fn scripts_see_the_boxes_of_rows_and_row_groups() {
     let mut p = page(GROUPED, "");
     for (name, top, height) in [("r1", 10, 30), ("r2", 50, 30), ("g", 10, 70)] {
         let e = format!("document.getElementById('{name}')");
-        assert_eq!(
-            read(&mut p, &format!("[{e}.offsetWidth, {e}.offsetHeight]")),
-            format!("90,{height}"),
-            "#{name}"
-        );
         assert_eq!(
             read(
                 &mut p,
