@@ -8,7 +8,8 @@
   implementation (CLAUDE.md, *Edge-dense work*); doc-only and data-only slices follow the normal pre-push gate.
 - **Status**: draft 3 (2026-12-19), base `origin/main` `5337f0124`; facts added in this draft were read at `f234e343a`. The
   architect's structural review passed at `7292f7a16` (PM 1903). The Codex plan-review at `48726670a` and its delta check at
-  `948ba0187` were REVISE; this draft answers both, and the PM reads the last diff. Open: Q1 and Q9 (§10), both with the user.
+  `948ba0187` were REVISE; this draft answers both, and the PM reads the last diff. Open: Q1 (§10), with the user. Q9 was
+  answered on 2026-12-20 (PM 2000).
 - **When this program is done**: for each of the three gates, a job with a fixed name runs on every PR that changes engine
   code, fails when a declared property regresses or when a pinned input is missing, reaches the required check through
   `CI result`, and a tracked table states with no pending row what the gate covers and what it does not; beside them, a
@@ -20,7 +21,7 @@
 
 | # | Decision | Source |
 |---|---|---|
-| D-a | One umbrella, owner CI/tools, order security → WPT → 100 sites; after the cargo-deny PR and the Python pin, before the K2 program | PM 118 (user, 2026-10-31) |
+| D-a | One umbrella, owner CI/tools, order security → WPT → 100 sites; after the cargo-deny PR and the Python pin (PR-2 of the pin excepted, §1), before the K2 program | PM 118 (user, 2026-10-31); PM 2000 (user, 2026-12-20) |
 | D-b | Security: a gate definition document, a short HTML-parser fuzz in CI, unimplemented items (e.g. CSP `script-src`) stated as such, external audit separate | PM 118 outline |
 | D-c | WPT: how upstream WPT is ingested, test IDs declared per plugin, a new failure in the declared set turns the PR red, not 100% | PM 118 outline; `docs/design/ja/27-testing-strategy.md` §27.2 |
 | D-d | 100 sites: a fixed list, JS runs, a recorded baseline, regressions detected | PM 118 outline |
@@ -49,9 +50,10 @@ Readings the rules already settle (written once here, cited elsewhere by label):
 
 Entry state of the D-a prerequisites: the cargo-deny PR landed (`84d70d0e3`, #871); `CI result` landed (`2bfdc4799` #859,
 `76cd80e80` #867). Of the Python pin, PR-0 (`660e594c6`, #586), PR-1 (`aa17901f5`, #601) and PR-2a (`93a7a5233`, #883) landed;
-PR-2, the refusal inside each Python entry point, has not, and `#11-python-pin-program-residuals` is open. D2 (the Python pin
-is complete, which PM 1376 approved as including PR-2) is a condition on the first slice that edits `ci.yml`; whether PR-2
-stays in it is Q9.
+PR-2, the refusal inside each Python entry point, has not, and `#11-python-pin-program-residuals` is open. PM 1376 approved D2
+(the Python pin is complete) with PR-2 in it; the user changed that one point on 2026-12-20 (PM 2000): PR-2 does not go ahead
+of building the three gates into CI. D2 is met by PR-0, PR-1 and PR-2a, so no slice here waits for PR-2. PR-2 is not
+cancelled: it starts when the jobs of all three gates have landed in `ci.yml`.
 
 ## §2 Coupled invariants
 
@@ -430,7 +432,7 @@ says so, before a later step.
 
 | Slice | Owns | Depends on | Entry condition | Edges to other lanes |
 |---|---|---|---|---|
-| **GC-1** gate table and known-failure file | the two tracked files (§4.1, §4.3); the change check and its declaration file; the result comparison, connected to `check`; the workflow-shape pins for gate jobs (N × A); its plan sends the PM the file formats | this umbrella approved | before its `ci.yml` edit, not before its plan: Q9 answered | PM's slot-homing checker (§4.3), which does not block it |
+| **GC-1** gate table and known-failure file | the two tracked files (§4.1, §4.3); the change check and its declaration file; the result comparison, connected to `check`; the workflow-shape pins for gate jobs (N × A); its plan sends the PM the file formats | this umbrella approved | — | PM's slot-homing checker (§4.3), which does not block it |
 | **GC-2** correct `27-testing-strategy.md` | §27.2.3, §27.3 (table and the blocking sentence), §27.4's continuous-run claim, per R-bench and R-evidence | — | before its PR: the user has approved the old → new text, sent through the PM, since the document is ratified | none (doc only) |
 | **G1-1** security gate definition document | the document, with the final §5.1–§5.3; the list of security checks that exist without a slot (I4); the measurement of I8–I11's production paths, then the classification of site isolation (§5.2); the amendment of the single-pin policy (Q3); the gate-table rows: `pending`, or `live` where a test on the production path exists | GC-1 | before it lands: the PM has confirmed the owner of `#11-ws-broker-protocol-validation` | fixes the scope of the Codex lane of D-f (§5.3) |
 | **G1-2** HTML-parser fuzz job | fuzz targets for both parser tiers, the committed corpus, the job `Security: parser fuzz`, I1(a) `live`; the second pin, if it lands before G1-3 (Q3) | G1-1 | before its job lands: the second pin is there, or it adds it | parser owners (L3) fix what it finds before it lands green |
@@ -481,7 +483,7 @@ PM wants them tracked), visual regression (§27.5).
 | Q6 | Where is the ECS record stored? | A data branch of this repository | PM 1901 | §8.2 |
 | Q7 | Do the benches carry a structural control? | Yes, under seven conditions | PM 1903 | §8.2 |
 | Q8 | Who checks that an entry's slot is open? | The PM's slot-homing checker, in both directions | PM 1901 | §4.3 |
-| Q9 | Is D2 met for the first slice that edits `ci.yml`, with PR-2 of the Python pin not landed? | **Open, with the user.** A: keep D2 as approved; PR-2 lands before that slice. B (recommended by the lane and the PM): PR-0, PR-1 and PR-2a meet D2 for G0, and PR-2 leaves its path. The `tools` job already runs on the pinned Python; what B gives up is that direct launches with another Python stay unguarded for longer. | — | §1; GC-1's `ci.yml` edit waits |
+| Q9 | Is D2 met for the first slice that edits `ci.yml`, with PR-2 of the Python pin not landed? | **Yes** (user, 2026-12-20, PM 2000). PR-0, PR-1 and PR-2a meet D2 for G0; PR-2 stays in the ledger and is implemented after the three gates are built into CI. The `tools` job already runs on the pinned Python; until PR-2, a tool launched directly with another Python stays unguarded. | PM 2000 | §1; GC-1's `ci.yml` edit no longer waits for the pin |
 | Q10 | Are the OS sandbox's conformance tests part of G1 "met"? | No | PM 1901 | §5.1 I7 |
 
 ## §11 Verification of this draft
