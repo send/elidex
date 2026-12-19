@@ -111,6 +111,21 @@ fn range_inside_removed_child_of_shadow_root_collapses_to_the_root() {
 }
 
 #[test]
+fn range_in_shadow_tree_stays_when_the_host_is_removed() {
+    // DOM §5.6 live range pre-remove steps: they concern the inclusive
+    // descendants of the removed node, and a shadow tree is not among them.
+    let out = run(&format!(
+        "{PRELUDE} var p = document.createElement('p'); p.textContent = 'abc'; \
+         sr.append(p); \
+         var r = document.createRange(); r.setStart(p.firstChild, 1); r.setEnd(sr, 1); \
+         host.remove(); \
+         [r.startContainer === p.firstChild, r.startOffset, \
+          r.endContainer === sr, r.endOffset].join()"
+    ));
+    assert_eq!(out, "true,1,true,1");
+}
+
+#[test]
 fn node_iterator_leaves_a_removed_child_of_shadow_root() {
     // DOM §6.1 NodeIterator pre-remove steps.
     let out = run(&format!(
