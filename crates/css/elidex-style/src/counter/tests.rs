@@ -306,6 +306,26 @@ fn format_decimal_and_alpha() {
 }
 
 #[test]
+fn roman_counter_range() {
+    for (value, lower, upper) in [
+        (0, "0", "0"),
+        (1, "i", "I"),
+        (4, "iv", "IV"),
+        (3999, "mmmcmxcix", "MMMCMXCIX"),
+        (4000, "4000", "4000"),
+        (i32::MAX, "2147483647", "2147483647"),
+    ] {
+        let actual_lower = format_counter_value(value, ListStyleType::LowerRoman);
+        let actual_upper = format_counter_value(value, ListStyleType::UpperRoman);
+        assert_eq!(
+            (actual_lower.as_str(), actual_upper.as_str()),
+            (lower, upper),
+            "{value}"
+        );
+    }
+}
+
+#[test]
 fn reversed_counter_negates_increment() {
     let mut cs = CounterState::new();
 

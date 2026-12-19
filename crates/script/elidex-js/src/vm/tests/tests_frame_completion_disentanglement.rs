@@ -20,9 +20,9 @@
 //! - [C4] §10.2.1.4 OrdinaryCallEvaluateBody + §15.2.3 step 4
 //!   `ReturnCompletion(undefined)` for function-body implicit
 //!   fall-through
-//! - [C5] §10.2.2 [[Construct]] step 12-13 / 15-17 — Object return
-//!   wins; else thisArgument / thisBinding substitute (kind=base /
-//!   derived)
+//! - [C5] §10.2.2 [[Construct]] steps 12–17 — an object wins. Otherwise
+//!   base returns thisArg and derived requires undefined before
+//!   GetThisBinding. The fall-through tests cover undefined.
 //! - [C6] §15.7.14 ClassDefinitionEvaluation — constructor function
 //!   object construction; body completion observed via §10.2.x
 
@@ -82,16 +82,14 @@ fn function_returns_undefined_on_implicit_fall_through() {
 }
 
 // ---------------------------------------------------------------------------
-// Class-ctor body: `is_class_ctor` carve-out absorption (§10.2.2 step
-// 12-13/15-17 — the [[Construct]] return is the instance, not the
-// body's completion)
+// Explicit class constructors that fall through (§10.2.2 steps 13–17).
 // ---------------------------------------------------------------------------
 
 #[test]
 fn class_ctor_returns_instance_with_trailing_expression() {
     // §10.2.2 [[Construct]] step 12-13 — for `kind = base`, when the
     // ctor body's return completion has a non-Object Value, the
-    // construct result substitutes `thisArgument` (the pre-allocated
+    // construct result substitutes `thisArg` (the pre-allocated
     // receiver). Pre-r2 a `dispatch.rs` carve-out keyed on
     // `CompiledFunction.is_class_ctor` forced `Op::ReturnUndefined` to
     // return literal Undefined (so the trailing `({})` ExpressionStatement
@@ -112,8 +110,8 @@ fn class_ctor_returns_instance_with_trailing_expression() {
 fn class_ctor_extends_with_explicit_super() {
     // R18 G18-1 root regression — derived-class ctor with `super()`
     // and a trailing ExpressionStatement. The implicit fall-through
-    // must yield the instance (§10.2.2 step 17 `kind = derived` →
-    // return the constructor environment's [[ThisBinding]]); pre-r2
+    // yields undefined, so [[Construct]] must return the instance
+    // from GetThisBinding (§10.2.2 steps 14–17). Pre-r2
     // it would have leaked `42` through `completion_value` absent the
     // carve-out, post-r2 it returns Undefined via Function-kind.
     let mut vm = Vm::new();
