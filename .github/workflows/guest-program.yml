@@ -1,0 +1,55 @@
+name: Guest program
+
+# Builds one program, the shell's `hello` example, for arm64 Linux. It is what
+# runs in the virtual machine in which gate G3 opens live sites (umbrella
+# docs/plans/2026-12-m4-12-exit-gates-umbrella.md, section 7): the machine that
+# opens sites holds no compiler and no source, so the program comes from here.
+#
+# Started by hand only, and not part of CI: nothing waits for it and no check
+# reads its result. No cache, so the program depends on this commit and
+# Cargo.lock alone. Both external actions are pinned by commit; the checksum is
+# printed in the log as well as stored beside the program, so that a download
+# can be compared with something that did not travel with it.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  # The release profile asks for full LTO in one codegen unit. This program is
+  # looked at, not measured, so it trades that for a shorter build.
+  CARGO_PROFILE_RELEASE_LTO: thin
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+
+jobs:
+  build:
+    name: Build hello (arm64 Linux)
+    timeout-minutes: 60
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/pinned-rust-toolchain
+
+      - name: Build
+        run: cargo build --locked --release -p elidex-shell --example hello
+
+      - name: Collect the program and its checksum
+        run: |
+          mkdir out
+          cp target/release/examples/hello out/hello
+          cd out
+          sha256sum hello | tee hello.sha256
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hello-linux-arm64-${{ github.sha }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 3
