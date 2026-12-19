@@ -581,8 +581,9 @@ fn require_target_node(
     super::node_proto::require_node_arg_required(ctx, arg, "MutationObserver", method)
 }
 
-/// Parse the `MutationObserverInit` dictionary (WHATWG DOM §4.3 +
-/// §4.3.2 spec corrections) — JS object → Rust struct marshalling.
+/// Parse `MutationObserverInit` for WHATWG DOM §4.3.1 `observe()`.
+/// The caller checks step 3 after this helper checks steps 4–6.
+/// This can change which VM-defined TypeError message is reported.
 /// Returns the default-constructed init when `arg` is `undefined` /
 /// missing (which subsequently fails the
 /// "must set at least one" check at the call site).
@@ -655,16 +656,16 @@ fn parse_mutation_observer_init(
              or not present.",
         ));
     }
-    // §4.3.2 step 7: `attributeFilter` requires `attributes` to be
-    // true (or absent).
+    // DOM §4.3.1 observe step 5 rejects any attributeFilter
+    // with attributes: false.
     if init.attribute_filter.is_some() && !init.attributes {
         return Err(VmError::type_error(
             "Failed to execute 'observe' on 'MutationObserver': The options object \
              may only set 'attributeFilter' when 'attributes' is true or not present.",
         ));
     }
-    // §4.3.2 step 8: `characterDataOldValue: true` requires
-    // `characterData` to be true (or absent).
+    // DOM §4.3.1 observe step 6 rejects characterDataOldValue: true
+    // with characterData: false.
     if init.character_data_old_value && !init.character_data {
         return Err(VmError::type_error(
             "Failed to execute 'observe' on 'MutationObserver': The options object \

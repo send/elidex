@@ -137,6 +137,7 @@ fn mutation_observer_observe_returns_undefined() {
 
 #[test]
 fn mutation_observer_observe_requires_at_least_one_flag() {
+    // DOM §4.3.1 observe step 3 rejects options with no enabled mutation type.
     let err = run_throws(
         "var mo = new MutationObserver(function(){}); \
          mo.observe(document, {});",
@@ -178,7 +179,7 @@ fn mutation_observer_observe_requires_two_arguments() {
 
 #[test]
 fn mutation_observer_observe_attributes_implicit_via_old_value() {
-    // attributeOldValue alone should be sufficient (spec §4.3.2 step 3).
+    // DOM §4.3.1 observe step 1 enables omitted attributes for attributeOldValue.
     let out = run("var mo = new MutationObserver(function(){}); \
          try { mo.observe(document, {attributeOldValue:true}); 'ok' } \
          catch(e) { 'threw: ' + e.message; }");
@@ -187,6 +188,7 @@ fn mutation_observer_observe_attributes_implicit_via_old_value() {
 
 #[test]
 fn mutation_observer_observe_character_data_implicit_via_old_value() {
+    // DOM §4.3.1 observe step 2 enables omitted characterData for characterDataOldValue.
     let out = run("var mo = new MutationObserver(function(){}); \
          try { mo.observe(document, {characterDataOldValue:true}); 'ok' } \
          catch(e) { 'threw: ' + e.message; }");
@@ -195,9 +197,8 @@ fn mutation_observer_observe_character_data_implicit_via_old_value() {
 
 #[test]
 fn mutation_observer_observe_explicit_attributes_false_with_old_value_throws() {
-    // WHATWG DOM §4.3.2 step 6: `attributeOldValue: true` requires
-    // `attributes: true` (or absent); otherwise a TypeError naming
-    // both fields.
+    // Steps 4–6 require a TypeError. The field names in the messages are VM-defined.
+    // DOM §4.3.1 observe step 4 rejects attributeOldValue: true with attributes: false.
     let err = run_throws(
         "var mo = new MutationObserver(function(){}); \
          mo.observe(document, {childList:true, attributes:false, attributeOldValue:true});",
@@ -210,8 +211,7 @@ fn mutation_observer_observe_explicit_attributes_false_with_old_value_throws() {
 
 #[test]
 fn mutation_observer_observe_explicit_attributes_false_with_filter_throws() {
-    // §4.3.2 step 7: `attributeFilter` requires `attributes: true`
-    // (or absent).
+    // DOM §4.3.1 observe step 5 rejects attributeFilter with attributes: false.
     let err = run_throws(
         "var mo = new MutationObserver(function(){}); \
          mo.observe(document, {childList:true, attributes:false, attributeFilter:['class']});",
@@ -224,8 +224,7 @@ fn mutation_observer_observe_explicit_attributes_false_with_filter_throws() {
 
 #[test]
 fn mutation_observer_observe_explicit_character_data_false_with_old_value_throws() {
-    // §4.3.2 step 8: `characterDataOldValue: true` requires
-    // `characterData: true` (or absent).
+    // DOM §4.3.1 observe step 6 rejects characterDataOldValue: true with characterData: false.
     let err = run_throws(
         "var mo = new MutationObserver(function(){}); \
          mo.observe(document, {childList:true, characterData:false, characterDataOldValue:true});",
