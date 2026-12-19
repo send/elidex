@@ -163,9 +163,19 @@ marked pairs, so the comparison takes their DOM parent, the origin, and places t
 **K4 reaches `bubble_up` too**: it takes a `position` on a `contents` element at face value and pushes the element into
 layer 6. The fix belongs to K4's PR.
 
-**Seen on the way, not in any of these PRs:** for a flex or grid container, `collect_sc_participants` sorts by `order`,
-and then paint and hit test sort layer 6 again by tree order, which undoes it for positioned items (CSS Flexbox 1
-§4.3 asks for order-modified document order). To the PM as a slot question.
+**`order` (PM 1934): `#11-flex-grid-order-lost-in-layer6-sort`, in the K1b + K6 PR with its own red test.** For a flex
+or grid container, `collect_sc_participants` sorts by `order`, and then paint and hit test sort layer 6 again by tree
+order, which undoes it (CSS Flexbox 1 §4.3 asks for order-modified document order). Dropping the second sort is not
+the fix, for two reasons:
+
+- `positioned_auto` and `zero_z` are two lists, and layer 6 interleaves them. Something has to merge them.
+- The first sort reads each collected box's **own** `order`. A box that bubbled up from inside an item is not an item,
+  so its `order` has no effect; its place is that of the item it is in.
+
+The comparison is one: flat-tree order, except that two boxes under different items of the same container compare by
+the `order` of those items first. Cells: two positioned items with reversed `order`; one `z-index: 0` and one `auto`
+item with reversed `order`; a positioned box inside a static item, where the box's own `order` must change nothing and
+the item's must.
 
 ## §8. Missing from this draft
 
