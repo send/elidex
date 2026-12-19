@@ -710,10 +710,12 @@ fn aggregate_error_callable_without_new() {
 
 #[test]
 fn error_constructors_callable_without_new() {
-    // Same call-mode invariant for the rest of the Error family
-    // (§20.5.1.1 step 1-2).  `error_ctor_impl` uses
-    // `ensure_instance_or_alloc(error_prototype)` so every subclass
-    // gets a fresh instance in call-mode.
+    // ECMA-262 §§20.5.1.1 and 20.5.6.1.1 steps 1–2 use the active
+    // function as newTarget on a plain call and create a fresh object.
+    // VM-defined error_entry passes error_prototype for all three.
+    // These checks miss the shared prototype conformance defect.
+    // §20.5.6.2.1 requires distinct NativeError prototypes
+    // (`#11-vm-native-error-prototypes`).
     assert!(eval_bool(
         "var e = Error('x'); \
          e instanceof Error && e.message === 'x';"
