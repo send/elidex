@@ -1,28 +1,21 @@
 //! Object integrity methods — freeze, seal, preventExtensions and the
 //! corresponding query predicates (isFrozen, isSealed, isExtensible).
 
-use super::super::value::{JsValue, NativeContext, ObjectId, ObjectKind, PropertyKey, VmError};
-
-impl ObjectKind {
-    /// Web IDL §3.9.5: a legacy platform object's `[[PreventExtensions]]`
-    /// must return false, including declarations with no supported indices.
-    /// Other indexed and named getters are tracked by
-    /// `#11-legacy-platform-object-extensibility`.
-    fn can_prevent_extensions(&self) -> bool {
-        #[cfg(feature = "engine")]
-        if matches!(
-            self,
-            Self::CSSStyleDeclaration { .. } | Self::CSSRuleStyleDeclaration { .. }
-        ) {
-            return false;
-        }
-        true
-    }
-}
+#[cfg(feature = "engine")]
+use super::super::value::ObjectKind;
+use super::super::value::{JsValue, NativeContext, ObjectId, PropertyKey, VmError};
 
 fn prevent_extensions(ctx: &mut NativeContext<'_>, id: ObjectId) -> Result<(), VmError> {
     let obj = ctx.get_object_mut(id);
-    if !obj.kind.can_prevent_extensions() {
+    // Web IDL §3.9.5: a legacy platform object's `[[PreventExtensions]]`
+    // must return false, including declarations with no supported indices.
+    // Other indexed and named getters are tracked by
+    // `#11-legacy-platform-object-extensibility`.
+    #[cfg(feature = "engine")]
+    if matches!(
+        obj.kind,
+        ObjectKind::CSSStyleDeclaration { .. } | ObjectKind::CSSRuleStyleDeclaration { .. }
+    ) {
         return Err(VmError::type_error(
             "Cannot prevent extensions on this object",
         ));
