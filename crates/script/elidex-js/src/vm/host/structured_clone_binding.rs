@@ -54,8 +54,8 @@ fn native_structured_clone(
         ));
     };
 
-    // Only a transfer list that converts to an empty list is accepted; see
-    // `ensure_empty_transfer_list` for each input's outcome.
+    // Only an empty transfer list is accepted; see
+    // `ensure_empty_transfer_list` for how each input is judged empty.
     let options = args.get(1).copied().unwrap_or(JsValue::Undefined);
     validate_transfer(ctx, options)?;
 
@@ -84,20 +84,26 @@ fn validate_transfer(ctx: &mut NativeContext<'_>, options: JsValue) -> Result<()
     }
 }
 
-/// Validate a transfer-list argument as a WebIDL
-/// `sequence<object>` that resolves to an empty list.
+/// Check that a transfer-list argument (WebIDL `sequence<object>`) is empty.
 ///
-/// - Accepted: `undefined` (the argument or member is missing), an empty
-///   Array, and any other iterable whose first `next()` reports done.
+/// - `undefined` (the argument or member is missing) is accepted.
+/// - An Array is judged by its stored elements alone: none is accepted, any
+///   is rejected.  Its `@@iterator` is never read, a defect against WebIDL
+///   §3.2.21 steps 2-3 (`GetMethod`, then a `TypeError` when the method is
+///   undefined), so an Array whose `@@iterator` is overridden or undefined
+///   can get the wrong outcome: slot `#11-webidl-sequence-dense-array-fast-path`.
+/// - Any other Object is judged by its iterator: accepted when the first
+///   `next()` reports done, rejected when it yields an item.  One that is not
+///   iterable (e.g. a plain `{}`, or an Object whose `@@iterator` is
+///   undefined) throws `TypeError` per WebIDL §3.2.21 step 3.
 /// - `null` is also accepted, a defect against WebIDL §3.2.21 step 1 (a
 ///   value that is not an Object throws a `TypeError`): slot
 ///   `#11-webidl-sequence-null-transfer`.
-/// - A non-empty list is rejected. VM-defined restriction: the VM supports no
-///   transferable (receivers `#11-messageport-transfer`,
-///   `#11-offscreen-canvas-worker-transfer`).
-/// - A non-iterable Object (e.g. a plain `{}`, or an Object whose
-///   `@@iterator` is undefined) throws `TypeError` per WebIDL §3.2.21 step 3,
-///   and any other primitive throws `TypeError` per step 1.
+/// - Any other primitive throws `TypeError` per step 1.
+///
+/// "Rejected" above is a `DataCloneError`.  VM-defined restriction: the VM
+/// supports no transferable (receivers `#11-messageport-transfer`,
+/// `#11-offscreen-canvas-worker-transfer`).
 ///
 /// Shared by `structuredClone`'s
 /// `StructuredSerializeOptions.transfer` and
@@ -149,8 +155,9 @@ pub(super) fn ensure_empty_transfer_list(
                     "{err_prefix}: @@iterator must return an object"
                 )));
             }
-            // A throw from `iter_next` itself means the iterator's
-            // own `.next()` raised — per ECMA-262 §7.4.9 / §7.4.10
+            // An `Err` from `iter_next` comes from calling `.next()`, from
+            // its result not being an Object, or from reading `done` /
+            // `value` off that result — per ECMA-262 §7.4.9 / §7.4.10
             // (IteratorStep / IteratorStepValue), the spec sets
             // `iteratorRecord.[[Done]] = true` and propagates the
             // completion WITHOUT invoking `IteratorClose`.  WebIDL
