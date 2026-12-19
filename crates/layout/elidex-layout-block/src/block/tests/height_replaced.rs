@@ -595,14 +595,14 @@ fn a_default_size_is_not_a_ratio() {
     dom.world_mut()
         .remove_one::<ImageData>(entity)
         .expect("an image");
+    // 300x150 by default.
     let frame = elidex_ecs::IframeData::default();
-    let expected = (600.0, frame.height as f32);
     dom.world_mut().insert_one(entity, frame).expect("a frame");
     let fonts = FontDatabase::new();
     let size = layout_block(&mut dom, entity, 800.0, Point::ZERO, &fonts)
         .content
         .size;
-    assert_eq!((size.width, size.height), expected);
+    assert_eq!((size.width, size.height), (600.0, 150.0));
 }
 
 #[test]
