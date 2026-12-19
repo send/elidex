@@ -236,7 +236,7 @@ fn a_cell_over_two_columns_draws_its_row_once() {
 /// Also below and beside what a cell would take up by itself.
 #[test]
 fn a_point_in_a_cell_hits_the_cell() {
-    let mut p = page(GROUPED, "#a, #c { width: 20px; height: 10px }");
+    let mut p = page(GROUPED, "#a, #d { width: 20px; height: 10px }");
     for (name, (_, cell)) in ["a", "b", "c", "d"].into_iter().zip(four_cells()) {
         let hit = p.hit_test(&HitTestQuery {
             point: Point::new(cell.right() - 1., cell.bottom() - 1.),
@@ -286,7 +286,7 @@ fn inline_box_stays_at_its_text_at_every_layout() {
                 html,
                 &format!(
                     "table {{ table-layout: fixed; width: 200px }} td {{ width: auto }} \
-                     #a {{ width: {width}; vertical-align: bottom }} #b {{ height: 150px }}"
+                     #a {{ width: {width}; height: auto; vertical-align: bottom }} #b {{ height: 150px }}"
                 ),
             );
             let first = rect(&p, "s").expect("a box");
@@ -298,10 +298,14 @@ fn inline_box_stays_at_its_text_at_every_layout() {
                 for (_, start) in runs {
                     assert!(first.contains(start), "{start:?} in {first:?}");
                 }
-                let lines = p.dom.world().get::<&InlineClientRects>(id(&p, "s"));
+                let lines = p
+                    .dom
+                    .world()
+                    .get::<&InlineClientRects>(id(&p, "s"))
+                    .map(|lines| lines.0.clone());
                 assert_eq!(lines.is_ok(), width == "40px");
                 if let Ok(lines) = lines {
-                    let all = lines.0.iter().copied().reduce(|a, b| a.union(&b)).unwrap();
+                    let all = lines.iter().copied().reduce(|a, b| a.union(&b)).unwrap();
                     assert!(near(all.origin.y, first.origin.y), "{all:?} {first:?}");
                     assert!(near(all.bottom(), first.bottom()), "{all:?} {first:?}");
                 }
@@ -316,13 +320,12 @@ fn inline_box_stays_at_its_text_at_every_layout() {
 fn inline_box_stays_at_its_text_when_its_block_is_shifted() {
     let relative = "<div style='position: relative; left: 7px; top: 3px'>\
                     <span id='s'>AAAA</span></div>";
-    let columns = "<div style='column-count: 2; column-gap: 20px; width: 220px'>\
-                   <div style='height: 50px'></div>\
-                   <div style='break-before: column'><span id='s'>AAAA</span></div></div>";
+    let columns = "<div style='column-count: 2; column-gap: 20px; width: 220px; height: 50px'>\
+                   <div style='height: 50px'></div><div><span id='s'>AAAA</span></div></div>";
     for (html, x) in [(relative, 7.), (columns, 120.)] {
         let mut p = page(html, "");
         let first = rect(&p, "s").expect("a box");
-        assert_eq!(first.origin.x, x, "{html}");
+        assert_eq!(first.origin.x, x, "{html} {:?}", runs(&p.display_list));
         for _ in 0..3 {
             assert_eq!(rect(&p, "s"), Some(first), "{html}");
             let runs = runs(&p.display_list);
