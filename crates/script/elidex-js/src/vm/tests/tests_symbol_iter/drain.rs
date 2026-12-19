@@ -1,0 +1,291 @@
+//! ECMA-262 §7.4.2–3 and §7.4.10. Each acquisition owns its next method.
+
+use super::super::{eval_string, tests_eval_result_root_gc::install_arm_gc, Vm};
+use crate::vm::value::JsValue;
+
+fn check_stack(source: &str, expected: &str) {
+    let mut vm = Vm::new();
+    install_arm_gc(&mut vm);
+    let base = vm.inner.stack.len();
+    let JsValue::String(id) = vm.eval(source).unwrap() else {
+        panic!("expected string");
+    };
+    assert_eq!(vm.get_string(id), expected);
+    assert_eq!(vm.inner.stack.len(), base);
+    assert!(!vm.inner.force_gc_before_next_alloc);
+}
+
+#[test]
+fn spread_keeps_iterator_and_fresh_method_through_getters() {
+    for getter in ["done", "value"] {
+        check_stack(
+            &r"
+            var reads = 0, calls = 0, collections = 0;
+            function probe(where) {
+                if (where === 'GETTER' && calls === 1) {
+                    __armGc();
+                    var junk = [];
+                    for (var j = 0; j < 32; j++) junk.push({j:j});
+                    collections++;
+                }
+            }
+            var a = [...{
+                [Symbol.iterator]() {
+                    return {
+                        tag: 42,
+                        get next() {
+                            if (++reads !== 1) throw 'second read';
+                            return function() {
+                                if (this.tag !== 42 || ++calls > 3) throw 'receiver';
+                                return {
+                                    get done() { probe('done'); return calls === 3; },
+                                    get value() {
+                                        if (calls === 3) throw 'exhausted';
+                                        probe('value');
+                                        return calls;
+                                    }
+                                };
+                            };
+                        }
+                    };
+                }
+            }];
+            [a.join('-'), reads, calls, collections].join(',');
+            "
+            .replace("GETTER", getter),
+            "1-2,1,3,1",
+        );
+    }
+}
+
+const SOURCE: &str = r"
+    var reads = 0;
+    var source = {
+        [Symbol.iterator]() { return this; },
+        get next() {
+            var id = ++reads, count = 0;
+            if (reads > 2) throw 'extra read';
+            return function() {
+                if (this !== source) throw 'receiver';
+                return {value: 10 * id + ++count, done: count > 3};
+            };
+        }
+    };
+";
+
+#[test]
+fn each_acquisition_has_an_independent_method() {
+    for body in [
+        "var a = Array.from(source), b = Array.from(source);",
+        "var [x,...rest] = source; var a = [x,...rest], b = [...source];",
+        "function* g() { for (var x of source) yield x; }
+         var outer = g(), first = outer.next().value, b = [...source];
+         var a = [first,...outer];",
+        "function* g() { yield* source; }
+         var outer = g(), first = outer.next().value, b = [...source];
+         var a = [first,...outer];",
+    ] {
+        let code = format!("{SOURCE} {body} [a.join('-'), b.join('-'), reads].join(',');");
+        assert_eq!(eval_string(&code), "11-12-13,21-22-23,2", "{body}");
+    }
+}
+
+#[test]
+fn replacing_next_does_not_change_the_record_and_break_closes_once() {
+    check_stack(
+        r"
+        var closes = 0, values = [];
+        var it = {
+            [Symbol.iterator]() { return this; },
+            next() {
+                this.next = function() { throw 'replacement'; };
+                return {value: values.length + 1, done: false};
+            },
+            return() { if (this === it) closes++; return {}; }
+        };
+        for (var x of it) {
+            values.push(x);
+            if (x >= 2) break;
+        }
+        [values.join('-'), closes].join(',');
+        ",
+        "1-2,1",
+    );
+}
+
+#[test]
+fn abrupt_steps_restore_stack_and_preserve_exception_identity() {
+    for (factory, expected) in [
+        ("0", "type"),
+        ("{get next(){throw marker;}}", "same"),
+        ("{next(){throw marker;}}", "same"),
+        ("{next(){return 1;}}", "type"),
+        ("{next(){return {get done(){throw marker;}};}}", "same"),
+        ("{next(){return {get value(){throw marker;}};}}", "same"),
+    ] {
+        for drain in ["[...src]", "Array.from(src)", "var [x,...r] = src"] {
+            check_stack(
+                &format!(
+                    "var marker = {{}}, result = 'miss';
+                     var src = {{[Symbol.iterator]() {{ return {factory}; }}}};
+                     try {{ {drain}; }} catch(e) {{
+                         result = e === marker ? 'same' : e.name === 'TypeError' ? 'type' : 'other';
+                     }}
+                     result;"
+                ),
+                expected,
+            );
+        }
+    }
+}
+
+#[test]
+fn aggregate_error_collects_with_one_lookup() {
+    let code = format!(
+        "{SOURCE} var e = new AggregateError(source); [e.errors.join('-'),reads].join(',');"
+    );
+    assert_eq!(eval_string(&code), "11-12-13,1");
+}
+
+#[cfg(feature = "engine")]
+#[test]
+fn typed_array_constructor_and_from_capture_separate_methods() {
+    let code = format!(
+        "{SOURCE} var a = new Uint8Array(source), b = Uint8Array.from(source);
+                       [a[0],a[2],b[0],b[2],reads].join(',');"
+    );
+    assert_eq!(eval_string(&code), "11,13,21,23,2");
+}
+
+#[cfg(feature = "engine")]
+#[test]
+fn url_search_params_inner_pair_reads_next_once() {
+    check_stack(
+        r"
+        var reads = 0;
+        var pair = {
+            [Symbol.iterator]() { return this; },
+            get next() {
+                if (++reads > 1) throw 'second read';
+                var i = 0;
+                return function() { return {value: ++i, done:i > 2}; };
+            }
+        };
+        new URLSearchParams([pair]).toString() + ':' + reads;
+        ",
+        "1=2:1",
+    );
+}
+
+#[test]
+fn mapped_values_survive_collection() {
+    check_stack(
+        r"
+        function gc() { __armGc(); var values = []; for (var j = 0; j < 32; j++) values.push({j:j}); }
+        var mapped = Array.from([1, 2], function(value) {
+            if (value === 2) gc();
+            return {item:value};
+        });
+        [mapped[0].item, mapped[1].item].join(',');
+        ",
+        "1,2",
+    );
+}
+
+#[test]
+fn suspended_for_of_keeps_the_same_next_method_across_gc() {
+    let mut vm = Vm::new();
+    let first = vm
+        .eval(
+            r"
+        globalThis.reads = 0;
+        function* g() {
+            for (var item of {
+                [Symbol.iterator]() {
+                    return {
+                        marker: 42,
+                        get next() {
+                            if (++reads > 1) throw 'second lookup';
+                            var step = 0;
+                            return function() {
+                                if (this.marker !== 42) throw 'wrong receiver';
+                                return {value: ++step, done: step > 2};
+                            };
+                        }
+                    };
+                }
+            }) {
+                yield item;
+            }
+        }
+        globalThis.it = g();
+        it.next().value;
+        ",
+        )
+        .unwrap();
+    assert_eq!(first.as_number(), Some(1.0));
+
+    // Only the suspended loop retains the iterator and its stateful method.
+    vm.inner.collect_garbage();
+    let JsValue::String(id) = vm
+        .eval(
+            r"
+        var junk = [];
+        for (var j = 0; j < 32; j++) junk.push({j:j});
+        [it.next().value, it.next().done, reads].join(',');
+        ",
+        )
+        .unwrap()
+    else {
+        panic!("expected string");
+    };
+    assert_eq!(vm.get_string(id), "2,true,1");
+}
+
+#[test]
+fn native_drain_restores_the_callers_stack_even_on_getter_errors() {
+    for (source, success) in [
+        ("({next(){return {done:true};}})", true),
+        ("({get next(){throw 1;}})", false),
+        ("({next(){throw 1;}})", false),
+        ("({next(){return {get done(){throw 1;}};}})", false),
+        ("({next(){return {get value(){throw 1;}};}})", false),
+    ] {
+        let mut vm = Vm::new();
+        let iter = vm.eval(source).unwrap();
+        let base = vm.inner.stack.len();
+        vm.inner.stack.push(JsValue::Number(42.0));
+        let result = vm.inner.collect_iterator(iter);
+        assert_eq!(result.is_ok(), success, "{source}");
+        assert_eq!(vm.inner.stack.len(), base + 1, "{source}");
+        assert_eq!(vm.inner.stack.pop().unwrap().as_number(), Some(42.0));
+    }
+}
+
+#[test]
+fn acquisition_getter_can_collect_before_returning_the_method() {
+    check_stack(
+        r"
+        var reads = 0;
+        var a = [...{
+            [Symbol.iterator]() {
+                return {
+                    n: 0,
+                    get next() {
+                        if (++reads > 1) throw 'second read';
+                        __armGc();
+                        var junk = [];
+                        for (var i = 0; i < 32; i++) junk.push({i:i});
+                        return function() {
+                            if (this.n !== 0 && this.n !== 1) throw 'lost iterator';
+                            return {value: ++this.n, done: this.n === 2};
+                        };
+                    }
+                };
+            }
+        }];
+        [a.length, a[0], reads].join(',');
+        ",
+        "1,1,1",
+    );
+}
