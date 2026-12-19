@@ -512,6 +512,43 @@ mod tests {
     use crate::{analyze_scopes, parse_script};
 
     #[test]
+    fn const_store_update_converts_before_rejecting_local_and_captured_writes() {
+        use crate::bytecode::compiled::Constant;
+        use crate::compiler::compile_script;
+
+        for (token, numeric) in [("++", Op::IncrementNumeric), ("--", Op::DecrementNumeric)] {
+            for update in [format!("x{token}"), format!("{token}x")] {
+                let source = format!("const x = 1; {update}; function f() {{ {update}; }}");
+                let script = compile_script(&source).unwrap();
+                let outer = &script.top_level;
+                let inner = outer
+                    .constants
+                    .iter()
+                    .find_map(|c| match c {
+                        Constant::Function(f) => Some(f.as_ref()),
+                        _ => None,
+                    })
+                    .unwrap();
+                for (function, load) in [(outer, Op::GetLocal), (inner, Op::GetUpvalue)] {
+                    // Decode instruction boundaries so an operand cannot match an opcode.
+                    let mut code = function.bytecode.as_slice();
+                    let mut ops = Vec::new();
+                    while let Some((&byte, rest)) = code.split_first() {
+                        let op = Op::from_byte(byte).unwrap();
+                        ops.push(op);
+                        code = &rest[op.operand_size()..];
+                    }
+                    assert!(
+                        ops.windows(3)
+                            .any(|w| w == [load, numeric, Op::ThrowTypeError]),
+                        "{source} {load:?}: {ops:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn const_store_distinguishes_initialization_for_both_locations() {
         let program = parse_script("const x=1; function f(){return x}").program;
         let analysis = analyze_scopes(&program);
