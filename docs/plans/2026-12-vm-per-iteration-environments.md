@@ -13,7 +13,7 @@ scope の個数と slot の個数は独立した不変条件にならない。Bl
 親表 Ea の「C が作る record」条件は閉じた cell の ID と現在の ID を検査する条件に置換する。
 Eb の const 再代入は先行 1338 の受入に移す。E の陰性対照は var と代入左辺、陽性は const の各反復の値。
 slot-ledger.md の同 ID の pointer から測定待ちと kind の複写を除き、E の行へ向ける。
-B(a) は #11-vm-compiler-skips-analyzed-scopes の単独 PR を先に着地。B(c) は E、B(b) は B に残す。
+B(a) は #11-vm-compiler-skips-analyzed-scopes の単独 PR (Try の scope を含む) を先に着地。B(c) は E、B(b) は B に残す。
 ただし switch の本体の関数宣言の初期化は B(a) が持つ。E が持つのは、初期化の前に前回の cell を閉じることだけ。
 C の表現変更後にも下の JS 試験を残す。
 親表と pointer の変更を同じ plan branch で VM P4 に渡す。
@@ -30,7 +30,7 @@ sec-try-statement-runtime-semantics-evaluation、sec-runtime-semantics-catchclau
 
 以下の path は crates/script/elidex-js/src 相対。
 
-- **共有は済んでいる** (VM P4 の単独 PR、a233042e5、branch vm-share-captured-bindings、PM 2096)。create_closure は、束縛の scope と関数の
+- **共有は済んでいる** (VM P4 の単独 PR、a233042e5、branch vm-share-captured-bindings、head 6cf2ed9b4、PM 2096)。create_closure は、束縛の scope と関数の
   間に loop が無い時だけ (UpvalueDesc::once_per_frame (NEW))、現 frame の Open の cell を open_upvalue (NEW) で探して再利用する。
   loop の中の束縛は、反復の間に cell を閉じるものが無いので closure ごとの cell のまま残る。
   **E に残る仕事は、各入口で閉じることと、この条件を外すこと**。条件と、それだけのためにある次のものを E の同じ PR で
@@ -84,7 +84,7 @@ scope/visitor.rs:79–124 の loop ごとの Block と compiler/resolve.rs:27–
 外側への名前探索、HashMap の列挙順、iterator 用の匿名 temp への発行は禁止。重複 slot は一度だけ。
 分解束縛は全 bound names を初期化の前にまとめて扱い、個々の store の直前で切らない。
 
-**入口の分類**。with_scope は B(a) §2 の順の (2)、つまり index の切替の後、関数宣言の初期化の前で、
+**入口の分類**。with_scope は B(a) §2 の順の 2、つまり index の切替の後、関数宣言の初期化の前で、
 その scope 自身の束縛を種別で分けて命令を出す。複製ごとに with_scope を通るので、どの複製も同じ分類になる。
 
 | BindingKind | 命令 | 理由 |
@@ -100,15 +100,8 @@ with_scope を通らない。with_scope は対象が scope_indices[0] でない�
 種別が Function かどうかだけでは区別できないので、区別は scope で行う。
 対象が別の関数に属する入口 (static block、B(a) §2) では命令を出さない。2b が所有を直すと同じ分類がそのまま効く。
 
-**Try の接続は E が行う**。B(a) は Block、3 種類の for、switch だけを with_scope に載せ、Try を変えない。
-X1 (e1edd716 §2.4) は Try arm と compile_finalizer が index を自分で切り替えて戻す。E はこれを次のように置き換える。
-
-- compile_finalizer の保存、切替、復元を with_scope の呼び出し一つにする。通常の複製、二つの rethrow の複製、
-  脱出の途中に展開する複製は全部 compile_finalizer を通るので、これで全部に入口命令が付く。
-- Try arm の try 本体と catch も、X1 の表の index を渡して with_scope を呼ぶ。catch は PushException、引数の SetLocal、Pop を
-  処理の中に置く。引数の CloseLocal はその前に出る。
-- handler の finally_ip は通常の複製の入口命令の前を指す。generator の .return(v) で直接入っても束縛が新しくなる。
-- 渡す関数宣言の並びは空 (初期化は B(b))。終わった時、fc.current_scope_idx への代入は with_scope の中だけに残る。
+with_scope は B(a) の時点で Block、3 種類の for、switch、try 本体、catch、finally の全複製 (compile_finalizer) を既に受け持つ。
+E は入口を足さず、with_scope の 2 の位置を埋めるだけ。例外は with_scope を通らない compile_class と、for、for-in / for-of の頭部で反復ごとに出す命令 (下の表)。
 
 | 地点 | 旧 cell に対する操作 | 次の slot の扱い |
 |---|---|---|
@@ -119,7 +112,7 @@ X1 (e1edd716 §2.4) は Try arm と compile_finalizer が index を自分で切�
 | Next 成功後、compile_forin_left_binding の前 | let / const の全 head slot を閉じる | 旧値を使わず今回の key/value で初期化。done、next の throw では実行しない |
 | compiler/stmt.rs:135 の Block 入口 | その block に属する let、const、class、関数宣言の slot だけ閉じる | 最初の宣言より前。関数宣言以外は未初期化。関数宣言は B(b) までは前の値が残る。var、関数引数、外側への代入は同じ cell |
 | switch 判別式の後、最初の case 比較前 | CaseBlock 全体で一度閉じる | 関数宣言は閉じた後に B(a) の初期化が新しい関数を入れる。それ以外は未初期化。fallthrough で切らない |
-| try 本体、finally 本体の入口 (X2 までは複製ごと) | E が接続した with_scope ごとにその Block を閉じる | Block 入口と同じ |
+| try 本体、finally 本体の入口 (X2 までは複製ごと) | with_scope ごとにその Block を閉じる | Block 入口と同じ |
 | catch の引数初期化前 | 単純な CatchParam と本体の捕捉を閉じる | 引数は needs_tdz=false で CloseLocal 後 SetLocal。本体の lexical は FreshLocal 後 InitLocal、関数宣言は Block 入口と同じ。引数なしなら本体のみ |
 | compiler/expr_class.rs の compile_class 入口 | 内側の class 名の slot だけを閉じる | heritage より前に未初期化へ戻し、既存の内側の InitLocal と同じ index を使う。匿名なら不要 |
 
@@ -210,10 +203,11 @@ JS の条件、update、default initializer、iterator.next、finally が closur
 
 ## §5. 先行条件と残る欠陥
 
-DOM lane の順: 1338 → D7 → call spread (1a、1b) → labelled block (L) → X1 → B(a) → E → X2 → 分岐と例外位置の 32 bit 化 → K。
+順: 1338 → B(a) (Try を含む、VM P4) → D7 → iterator drain → X1 (label への jump を含む) → L の parser の部分 → call spread →
+E → X2 → 分岐幅 PR 1 (分岐と例外位置の 32 bit 化) → K。E は DOM lane が持つ。
 tagged template は E の後。loop の外の共有 (a233042e5) はこのどれよりも先に着地する。
 B(a) の解析済み scope の入口を使う。E はその着地後に発行箇所を再照合する。
-X2 が後なので、E の時点で finally 本体は複数回出る。入口の命令は、E が compile_finalizer を with_scope に接続するので複製ごとに付き、
+X2 が後なので、E の時点で finally 本体は複数回出る。入口の命令は、compile_finalizer が with_scope を通るので複製ごとに付き、
 どの複製に入っても束縛は新しくなる。X2 は本体を一つにする時にこの命令を一組だけ残す。
 入口の命令は捕捉の有無を問わず、関数宣言も含む束縛ごとにおよそ 3 byte 増えるので、分岐幅 PR 1 までの間、16 bit の限界に達して
 panic する関数がわずかに増える。PM 2090 がこの代償を受け入れた。E は限界を変えない。
