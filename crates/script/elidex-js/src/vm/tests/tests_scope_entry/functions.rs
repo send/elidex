@@ -285,3 +285,12 @@ fn arguments_in_a_computed_key_inside_a_static_block() {
         "{got}"
     );
 }
+
+#[test]
+fn scope_lookup_across_siblings_and_capture_chains() {
+    check_scripts(&[
+        ("function f(x){var x; {var x; {let x=42;}} return x;} f(7);","7"),
+        ("let a,b; {let x=1; a=()=>()=>()=>x;} {let x=2; b=()=>()=>()=>x;} a()()()*10+b()()();","12"),
+        ("function f(x){class C { static { let y=2; globalThis.read=()=>x+y; } m(){return C;} } return new C().m()===C ? read() : 0;} f(40);","42"),
+    ]);
+}

@@ -379,7 +379,7 @@ pub(super) fn with_scope(
         .stmt_scopes
         .get(&(stmt, part))
         .ok_or_else(|| fail("no scope found"))?;
-    if !func_scopes[fc.func_scope_idx].owns(scope_idx) {
+    if analysis.scope_to_func.get(scope_idx) != Some(&fc.func_scope_idx) {
         return Err(fail("scope of another function found"));
     }
 
@@ -415,7 +415,7 @@ mod tests {
     #[test]
     fn scope_is_left_after_success_and_after_an_error() {
         let (program, analysis) = analyze("{ let x; }");
-        let (mut func_scopes, _) = build_function_scopes(&analysis).unwrap();
+        let mut func_scopes = build_function_scopes(&analysis).unwrap();
         let block = (program.body[0], ScopePart::Body);
         for succeeds in [true, false] {
             let mut fc = FunctionCompiler::new(0, 0, true);
@@ -463,7 +463,7 @@ mod tests {
                         !matches!(program.stmts.get(*stmt).kind, StmtKind::Switch { .. })
                     });
                 }
-                let (mut func_scopes, _) = build_function_scopes(&analysis).unwrap();
+                let mut func_scopes = build_function_scopes(&analysis).unwrap();
                 let mut fc = FunctionCompiler::new(0, 0, true);
                 let result = compile_stmt(
                     &mut fc,
@@ -513,7 +513,7 @@ mod tests {
             ),
         ] {
             let (program, analysis) = analyze(source);
-            let (mut func_scopes, _) = build_function_scopes(&analysis).unwrap();
+            let mut func_scopes = build_function_scopes(&analysis).unwrap();
             let x = program.interner.lookup("x");
             let slot = analysis
                 .stmt_scopes
@@ -542,7 +542,7 @@ mod tests {
     #[test]
     fn functions_are_initialized_after_the_binding_of_the_caller() {
         let (program, analysis) = analyze("{ function g() {} }");
-        let (mut func_scopes, _) = build_function_scopes(&analysis).unwrap();
+        let mut func_scopes = build_function_scopes(&analysis).unwrap();
         let block = program.body[0];
         let StmtKind::Block(statements) = &program.stmts.get(block).kind else {
             panic!("not a block");
@@ -626,8 +626,7 @@ mod tests {
         for statement in SCOPED {
             let source = format!("{statement} function f() {{}}");
             let (program, mut analysis) = analyze(&source);
-            let (func_scopes, _) = build_function_scopes(&analysis).unwrap();
-            let other = func_scopes[1].scope_indices[0];
+            let other = analysis.function_roots[1];
             for scope_idx in analysis.stmt_scopes.values_mut() {
                 *scope_idx = other;
             }
