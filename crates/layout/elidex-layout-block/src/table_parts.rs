@@ -1,6 +1,6 @@
 //! Which children of a table part generate a box (CSS Tables 3 §2.2.1, stage 1).
 
-use elidex_ecs::{EcsDom, Entity, NodeKind, TextContent};
+use elidex_ecs::{EcsDom, Entity, NodeKind, PseudoElementMarker, TextContent};
 use elidex_plugin::Display;
 
 /// Whether a box of this type is a *table-non-root* box (CSS Tables 3 §2.1.1).
@@ -40,7 +40,9 @@ pub fn table_part_boxes(dom: &EcsDom, children: &[Entity], tabular: bool) -> Vec
     let kinds: Vec<Child> = children
         .iter()
         .map(|&child| {
-            if let Ok(text) = dom.world().get::<&TextContent>(child) {
+            // A `::before` or `::after` holds its text itself, but is a box of its own type.
+            let generated = dom.world().get::<&PseudoElementMarker>(child).is_ok();
+            if let (false, Ok(text)) = (generated, dom.world().get::<&TextContent>(child)) {
                 return if text.0.units().all(is_white_space) {
                     Child::Space
                 } else {
