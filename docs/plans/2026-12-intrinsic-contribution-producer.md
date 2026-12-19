@@ -304,8 +304,8 @@ which of these each one is.
    `persists_atomic_inline_as_box_member`, elidex-layout-block/src/inline/tests/inline_flow/atomic.rs, was
    read). The cases of §7.7 marked ≡ compare the measure with the laid-out line and cannot pass without it.
 
-The inline-images note proposes three PRs: II-0 gives fact 3, II-1 gives fact 2, II-2 is baseline alignment.
-That split is proposed, not decided (§10.2 D18). PR 1 needs facts 2 and 3 from whichever PRs carry them. It
+Inline images are three PRs (§10.1 D18): II-0 gives fact 3, II-1 gives fact 2, II-2 is baseline alignment.
+PR 1 needs facts 2 and 3 from whichever PRs carry them. It
 does not need baseline alignment: that moves items on the block axis of the line and leaves their inline
 sizes alone.
 
@@ -337,7 +337,7 @@ is the PM's (§10.2 D16).
   trailing spaces. It edits the same file as PR 1. PR 1 lands first (§10.1 D3): it adds the atomic term only
   and keeps the segmentation it finds, so the prerequisite can replace the segmentation under it. Row 10 is
   the defect of `#11-inline-atomic-intrinsic-contribution`, and PR 1 closes that slot. The line-box memo
-  still states the other order; its sentences are corrected in that memo, not here.
+  states this order since the commit that recorded D18.
 - **Inline images** (`#11-replaced-inline-no-atomic-layout`; handoff/layout/inline-images.md) land before
   PR 1 (PM 2104) and change which elements are atomic and how wide an atomic is on a line (§6.1, facts 2
   and 3). PR 1 reads the item list and never asks which elements are atomic, so its code is the same with
@@ -700,7 +700,7 @@ The D-numbers are those of the first version of this memo (fe3f7164); none is re
 |---|---|---|---|
 | D1 | Where the measure chooses a formatting context, and how elidex-layout-block reaches the table, flex and grid measures | In the orchestrator crate, beside layout's choice. One classification that layout and the measure both match in full; one value handed down that holds the layout entry and the measure entry; the plugin-trait receiver is `#11-layout-model-trait-has-no-measure` (Layout, 2027-02-28). It is a PR of its own after PR 1, with no change of behaviour (§5.2) | Architect's review of fe3f7164, conditions 1 and 2; adopted by PM 2107 |
 | D2 | Whether PR 1 carries the box rule (row B) | Yes, one PR, the box rule as its first commit. Without it PR 1 counts a sized image at its natural size, more than layout places | PM 2104 |
-| D3 | Order of PR 1 and the line-box memo's min-content prerequisite PR; the fate of `#11-inline-atomic-intrinsic-contribution` | PR 1 first. PR 1 closes that slot as the same defect as row 10. The line-box memo's order text is corrected in that memo (§6.3) | PM 2104 |
+| D3 | Order of PR 1 and the line-box memo's min-content prerequisite PR; the fate of `#11-inline-atomic-intrinsic-contribution` | PR 1 first. PR 1 closes that slot as the same defect as row 10. The line-box memo's order text is corrected in that memo, on the same branch (§6.3) | PM 2104 |
 | D4 | Whether PR 1 fires the trigger of `#11-button-descendant-layout` ("the next change to replaced sizing") | Not triggered. PR 1 reads `replaced_size` and the two `resolve_replaced_*` functions and changes none of them, nor `is_replaced` | PM 2104 |
 | D5 | Keeping contributions for a layout pass | Not now. If the count tests of §9 show a need: a component on the entity, after BX-2b and BF-2, invalidated by the existing rendering-input version and not by a pass number of layout's own, with a BX-0 census row and a place in BX-1's closed set (§9, point 4) | Architect's review, condition 4; adopted by PM 2107 |
 | D6 | `white-space: nowrap` is not read by line breaking | Slot `#11-white-space-nowrap-ignored-by-line-breaking` (Layout, 2027-01-15). After inline images and before PR 1 if it is small. Layout and the measure change in one PR (§6.3, §7.3) | PM 2104 |
@@ -708,6 +708,7 @@ The D-numbers are those of the first version of this memo (fe3f7164); none is re
 | D8 | Flex container sizes: CSS Flexbox 1 §9.9.1.1 or §9.9.1.2 | §9.9.1.1 in core. §9.9.1.2 is not built now; if it is needed it is compat, behind the flex plugin's gate. The G3 line and the tests are in §8 | Architect's review, condition 5; adopted by PM 2107 |
 | D10 | PR 2's predecessors | `layout-table-track-boxes`, then BF-2, then BF-3, then PR 2; L1's positioning PR before PR 2. Since PM 2107 the entry PR is a predecessor too (§6.1) | PM 2104 |
 | D11 | Ledger: rows B and F1 had no slot; `#11-auto-width-table-fills-container` was not found in the ledger file by name | Done by the PM | PM 2104 |
+| D18 | The split of inline images into II-0, II-1 and II-2, and where II-2 goes | As proposed: II-0 (`#11-inline-level-box-fills-the-line`), II-1, L1's first font PR, II-2, the nowrap fix, then PR 1. PR 1 needs only facts 2 and 3 of §6.1 | PM 2113 |
 
 ### §10.2 Open
 
@@ -720,7 +721,6 @@ The D-numbers are those of the first version of this memo (fe3f7164); none is re
 | D15 | A multi-column container is measured as a block container, while layout sends it to `layout_multicol` (§4, §5.2) | PM | Register a slot; check the right value against the specification when it is taken. The entry PR keeps today's value and names the slot at the arm | Invariant A; found by reading for the entry PR |
 | D16 | When the entry PR lands | PM | After L1's positioning PR, at a time when few branches edit the layout functions' signatures; it changes the `layout_child` parameter everywhere (§6.2) | Same functions as several open branches |
 | D17 | From inline images until PR 3, a float or an absolutely positioned box that holds only an image has content width 0, and the image overflows it (§7.1(d)) | PM | No second route in PR 1: `max_content_width` has neither the environment nor the grid pointer, and PR 3 deletes it. Put PR 3 directly after the entry PR, ahead of PR 2 if PR 2's predecessors are not in | One issue, one way; what pages show |
-| D18 | The split of inline images into II-0, II-1 and II-2, and where II-2 goes | PM | PR 1 needs facts 2 and 3 of §6.1 only; it has no edge to baseline alignment | handoff/layout/inline-images.md is a proposal |
 
 ## §11. What was checked
 
