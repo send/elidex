@@ -358,8 +358,9 @@ line, so a call that spans lines is one match.
   by property.
 
 Classification follows §1.1's rule in both sections, with these conservative choices:
-- `#[cfg(any(test, …))]` and `#[cfg(not(test))]` items are production. The hazardous direction for a ratchet is
-  taking a production write for a test, so an unrecognised `cfg` form counts as production.
+- The live scan treats `test` and `feature = "fixtures"` as test-only. The fixture boundary script checks
+  workspace crates for that feature on normal and build edges. One test-only branch suffices in `all(...)`,
+  while every branch in `any(...)` must be test-only. Unknown predicates and `not(...)` count as production.
 - A `mod x;` that resolves to no tracked file is an error (exit 2), not a skip.
 
 Comment-only lines are dropped, as in `layout-box-reader-trip-wire.sh`'s `strip_comments`.
@@ -784,7 +785,8 @@ BX-2 marks them. The TSV is a measurement at BX-0's head, and BX-2's memo re-run
 (umbrella record §9.1 #5). It is not ratcheted: freezing BX-2's input would make BX-2 edit a file it does not own. PM
 1833 froze the K rows only (§4.1).
 
-**Census controls.** The umbrella's 18 known members (§5.3) and `elidex-a11y/src/tree.rs:49` and `names.rs:128`
+**Census controls.** #1062 retired the block formatter's unconditional root check and moved the table check into a condition, leaving 17 live members.
+The umbrella's 18 known members at the snapshot (§5.3) and `elidex-a11y/src/tree.rs:49` and `names.rs:128`
 (`composed_children`; it is `:126` at the umbrella's `78c34407`, which rev 2 copied) each appear once
 in the TSV at their base lines (`tree.rs:133` and `:230` of the umbrella are `:134` and `:231` at `2271f123`). The 10 widening lines of §1.4 appear. No line of a `#[cfg(test)]` item appears;
 `hit_test.rs`'s test module is the named case.

@@ -17,10 +17,9 @@ scripts/rust_lex.py, so a call that spans lines is one match):
   `read`:    in `crates/**/src/**`, every production occurrence of a marker type's name that is not its `struct`
              declaration, a `use` item or a `produce` marker match.
 Limit: grouped marker aliases such as PseudoElementMarker::{self as P} escape the direct alias check.
-Production = the umbrella's counting rule: not inside a `#[cfg(test)]` / `#[cfg(all(test, ..))]` item, not in a file
-reached only through such a `mod x;` (transitively, `#[path]` resolved), not in a crate's tests/ benches/ examples/.
-File names decide nothing. `cfg(any(test, ..))` and `cfg(not(test))` count as production, and a `mod x;` that
-resolves to no tracked file exits 2.
+Production excludes items gated on test or the dev-only fixtures feature, files reached only through such a
+mod (transitively, resolving #[path]), and crate tests/ benches/ examples/. An all needs one test-only branch,
+an any needs every branch to be test-only. File names decide nothing. An unresolved mod exits 2.
 
 A row is keyed by (kind, path, text): the text is every line the call spans with whitespace runs collapsed, so a
 moved line does not churn the allowlist and an edited line forces a row change. Exit 0 only when, in each
@@ -241,11 +240,15 @@ class Src:
 
     def _attrs(self):
         out = []
+        # Preserve just the exact feature literal in attributes. Other strings
+        # and comments stay masked, including commas and nested predicates.
+        attrs = lex.mask(self.text, [span for span in self.spans
+                                    if self.text[span[1]:span[2]] != '"fixtures"'])
         for m in re.finditer(r"#\s*(!?)\s*\[", self.masked):
             op = m.end() - 1
             cl = self.pairs[op]
             out.append({"start": m.start(), "end": cl + 1, "inner": bool(m.group(1)),
-                        "body": self.masked[op + 1:cl].strip(), "orig": self.text[op + 1:cl]})
+                        "body": attrs[op + 1:cl].strip(), "orig": self.text[op + 1:cl]})
         return out
 
     def cfg_is_test(self, body):
@@ -427,12 +430,16 @@ def _split_args(s):
 
 
 def _pred_is_test(p):
-    """A cfg predicate is a test item only when `test` is a conjunct: `test`, `all(test, ..)`. `any` / `not` are production."""
+    """Exclude an item only when its predicate implies a test-only build."""
     p = p.strip()
-    if p == "test":
+    if p == "test" or re.fullmatch(r'feature\s*=\s*"fixtures"', p):
         return True
-    m = re.fullmatch(r"all\s*\((.*)\)", p, re.S)
-    return bool(m) and any(_pred_is_test(x) for x in _split_args(m.group(1)))
+    m = re.fullmatch(r"(all|any)\s*\((.*)\)", p, re.S)
+    if not m:
+        return False
+    branches = _split_args(m.group(2))
+    requires_test = any if m.group(1) == "all" else all
+    return bool(branches) and requires_test(_pred_is_test(x) for x in branches)
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -717,11 +724,10 @@ KNOWN_MEMBERS = (
     ("raw-child", "crates/core/elidex-render/src/builder/walk.rs", "let children: Vec<_> = dom.children_iter(entity).collect();"),
     ("raw-child", _HELPERS + "helpers.rs", "let mut child = dom.get_first_child(entity);"),
     ("raw-child", "crates/layout/elidex-layout-table/src/helpers.rs", "let mut col_child = dom.get_first_child(child);"),
-    ("is-root", _HELPERS + "block/mod.rs", "let is_root = dom.get_parent(entity).is_none();"),
     ("is-root", "crates/layout/elidex-layout-flex/src/lib.rs", "let is_root = dom.get_parent(entity).is_none();"),
     ("is-root", "crates/layout/elidex-layout-grid/src/lib.rs", "let is_root = dom.get_parent(entity).is_none();"),
     ("is-root", "crates/layout/elidex-layout-multicol/src/lib.rs", "let is_root = dom.get_parent(entity).is_none();"),
-    ("is-root", "crates/layout/elidex-layout-table/src/lib.rs", "let is_root = dom.get_parent(entity).is_none();"),
+    ("is-root", "crates/layout/elidex-layout-table/src/lib.rs", "&& (dom.get_parent(entity).is_none()"),
     ("is-root", "crates/core/elidex-render/src/builder/walk.rs", "|| ctx.dom.get_parent(entity).is_none();"),
     ("is-root", "crates/layout/elidex-layout/src/hit_test.rs", "|| dom.get_parent(entity).is_none();"),
     ("membership-walk", "crates/layout/elidex-layout-table/src/fragment.rs", "if dom.get_parent(ri.entity) == Some(thead) {"),

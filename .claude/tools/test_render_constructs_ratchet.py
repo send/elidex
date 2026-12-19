@@ -164,6 +164,15 @@ def c_any(case, m=mod):
     chk(sorted(h.text for h in p) == ["fn f() { dom.append_child(1, 2); }", "fn f() { dom.append_child(3, 4); }"], p)
 
 
+def c_fixtures(case, m=mod):
+    code = ('#[cfg(feature = "fixtures")]\nmod fixture { fn f() { dom.append_child(1, 2); } }\n'
+            '#[cfg(any(test, feature="fixtures",))]\nmod both { fn f() { dom.append_child(3, 4); } }\n'
+            '#[cfg(any(feature = "fixtures", feature = "engine"))]\n'
+            'fn live() { dom.append_child(5, 6); }\n')
+    hits, _, _ = fx_hits(case, {LX: code}, m)
+    chk([h.text for h in hits] == ["fn live() { dom.append_child(5, 6); }"], hits)
+
+
 def c_item_extents(case, m=mod):
     """A `#[cfg(test)]` on a non-block item ends at its own `,` or its arm's block; a production write after it is live."""
     cases = {
@@ -579,11 +588,11 @@ def c_census_repo(case, m=mod, an=None):
     for path, line, names, text, _ in m.reader_census_lines(an):
         by_key.setdefault((path, text), []).append(line)
     chk(len(rows) > 0 and len({(r[0], r[1]) for r in rows}) == len(rows), "rows are one per line")
-    # the umbrella's 18 known members, the 3 accessibility lines and the 5 hit-result consumers: each once
+    # the 17 remaining known members after #1062, the 3 accessibility lines and the 5 hit-result consumers: each once
     for cls, path, text in m.KNOWN_MEMBERS:
         chk(len(by_key.get((path, text), [])) == 1, "known member %s %s %r: %r" % (cls, path, text, by_key.get((path, text))))
     classes = collections.Counter(c for c, _, _ in m.KNOWN_MEMBERS)
-    chk([classes[c] for c in ("raw-child", "is-root", "membership-walk")] == [6, 7, 5], classes)
+    chk([classes[c] for c in ("raw-child", "is-root", "membership-walk")] == [6, 6, 5], classes)
     chk(classes["accessibility"] == 3 and classes["hit-result-consumer"] == 5, classes)
     chk(sum(known.values()) == len(m.KNOWN_MEMBERS), known)
     # the 10 widening lines of section 1.4
@@ -614,6 +623,7 @@ def c_census_tsv(case):
     chk(n == len(rows), (n, len(rows)))
     chk(len({(r[0], r[1]) for r in rows}) == len(rows), "a (path, line) repeats")
     chk({r[3] for r in rows} <= {"child", "parent", "order"} and {r[5] for r in rows} <= set(mod.CENSUS_FAMILIES), "an unknown direction or family")
+    # The pinned TSV predates #1062. Only the live census loses the block root check.
     known = collections.Counter(r[6] for r in rows)
     chk(known["raw-child"] == 6 and known["is-root"] == 7 and known["membership-walk"] == 5 and known["accessibility"] == 3
         and known["hit-result-consumer"] == 5, known)
@@ -651,6 +661,7 @@ class Controls(Scratch):
     def test_C_dir(self): c_dir(self)
     def test_C_name(self): c_name(self)
     def test_C_any(self): c_any(self)
+    def test_C_fixtures(self): c_fixtures(self)
     def test_C_lex(self): c_lex(self)
     def test_C_item_extents(self): c_item_extents(self)
 
@@ -961,6 +972,11 @@ class Mutants(Scratch):
         orig = mod.Analysis.prod_files
         with mock.patch.object(mod.Analysis, "prod_files", lambda self, prefixes=None, pattern=None: (s for s in orig(self, prefixes, pattern) if "test" not in s.path)):
             self.red(c_name)
+
+    def test_M_fixtures(self):
+        original = mod._pred_is_test
+        with mock.patch.object(mod, "_pred_is_test", lambda p: '"fixtures"' in p or original(p)):
+            self.red(c_fixtures)
 
     def test_M_any(self):
         orig = mod._pred_is_test
