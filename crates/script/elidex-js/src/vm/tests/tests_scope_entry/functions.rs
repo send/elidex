@@ -1,7 +1,7 @@
 //! Function declarations at the top of a function body and of a block, and the
 //! scopes inside a computed class key.
 
-use super::{check_bodies, check_declarations, check_settled};
+use super::{check_bodies, check_declarations, check_scripts, check_settled};
 use crate::bytecode::compiled::{CompiledFunction, Constant};
 use crate::bytecode::opcode::Op;
 use crate::compiler::compile_script;
@@ -87,6 +87,76 @@ fn function_declarations_in_an_ordinary_function() {
             "1",
         ),
     ]);
+}
+
+/// Directly in a function, a script or a static block, the last declaration of a name wins
+/// (ECMA-262 §10.2.11 step 14, §16.1.7 step 8).
+#[test]
+fn functions_of_one_name() {
+    let twice = "function f() { return 1; } function f() { return 2; }";
+    check_bodies(&[
+        (format!("return f(); {twice}"), "2"),
+        (format!("return (() => {{ return f(); {twice} }})();"), "2"),
+        (
+            format!("return (function (f) {{ return f(); {twice} }})(0);"),
+            "2",
+        ),
+        (
+            format!("return (function f() {{ return f(); {twice} }})();"),
+            "2",
+        ),
+        (format!("var f; return f(); {twice}"), "2"),
+        (
+            format!("class C {{ static {{ globalThis.out = f(); {twice} }} }} return out;"),
+            "2",
+        ),
+        (
+            "return f().next().value; function f() {} function* f() { yield 'y'; }".to_owned(),
+            "y",
+        ),
+    ]);
+    check_scripts(&[(format!("{twice} f();"), "2")]);
+    for rejected in [
+        format!("{{ {twice} }}"),
+        format!("function g() {{ if (g) {{ {twice} }} }}"),
+        format!("switch (0) {{ case 0: {twice} }}"),
+    ] {
+        let got = super::outcome(&rejected);
+        assert!(got.contains("Duplicate binding 'f'"), "{rejected}: {got}");
+    }
+}
+
+/// Only the declaration that wins makes a closure, whatever bound the name first.
+#[test]
+fn functions_of_one_name_make_one_closure() {
+    for params in ["", "f"] {
+        let source = format!("function g({params}) {{ function f() {{}} function f() {{}} }}");
+        let script = compile_script(&source).unwrap();
+        let functions = first_function(&script.top_level).constants.iter();
+        let functions = functions.filter(|constant| matches!(constant, Constant::Function(_)));
+        assert_eq!(functions.count(), 1, "{source}");
+    }
+}
+
+/// The operands of a long chain have their scopes, however deep they are in the tree.
+#[test]
+fn functions_in_a_chain_deeper_than_the_limit() {
+    let body = || {
+        check_scripts(&[
+            (
+                format!("(class {{ static {{}} }}, 0){};", "+1".repeat(1100)),
+                "1100",
+            ),
+            (format!("(() => 2)(){};", "+1".repeat(1100)), "1102"),
+            (format!("(() => 0)(){};", "||(() => 0)()".repeat(1100)), "0"),
+        ]);
+    };
+    std::thread::Builder::new()
+        .stack_size(64 * 1024 * 1024)
+        .spawn(body)
+        .unwrap()
+        .join()
+        .unwrap();
 }
 
 /// Known defect (`#11-vm-per-iteration-loop-environment`): both closures read the function of

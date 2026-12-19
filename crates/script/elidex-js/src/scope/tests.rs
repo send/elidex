@@ -693,17 +693,26 @@ fn use_strict_destructured_params_error() {
     );
 }
 
-// ── E6: duplicate function declarations in strict mode ──
+// ── Functions of one name ──
 
+/// They are like `var` at the top of a script, a function or a static block, and lexical
+/// in a block and at the top of a module (ECMA-262 §8.2.6, §8.2.10).
 #[test]
-fn duplicate_function_declaration_error() {
-    let out = crate::parse_script("function f() {} function f() {}");
-    let sa = analyze(&out.program);
-    assert!(
-        sa.errors.iter().any(|e| e.message.contains("Duplicate")),
-        "Expected duplicate function error: {:?}",
-        sa.errors
-    );
+fn duplicate_function_declarations() {
+    let twice = "function f() {} function f() {}";
+    for (source, rejected) in [
+        (twice.to_owned(), false),
+        (format!("function g() {{ {twice} }}"), false),
+        (format!("(() => {{ {twice} }})"), false),
+        (format!("class C {{ static {{ {twice} }} }}"), false),
+        (format!("{{ {twice} }}"), true),
+        (format!("{twice} let f;"), true),
+    ] {
+        let errors = analyze(&crate::parse_script(&source).program).errors;
+        assert_eq!(!errors.is_empty(), rejected, "{source}: {errors:?}");
+    }
+    let errors = analyze(&parse_module(twice).program).errors;
+    assert_eq!(errors.len(), 1, "{errors:?}");
 }
 
 #[test]
