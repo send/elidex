@@ -136,7 +136,7 @@ pub fn compile_stmt(
         StmtKind::Block(body) => {
             let saved_scope = fc.current_scope_idx;
             // Without a scope the names resolve outside the block, so its functions must
-            // not be stored.  The same holds for a `try` body and a catch clause.
+            // not be stored.
             if let Some(child_scope) = find_child_block_scope(analysis, fc.current_scope_idx, span)
             {
                 fc.current_scope_idx = child_scope;
@@ -309,27 +309,25 @@ pub fn compile_stmt(
             fc.emit_u16_u16(Op::PushExceptionHandler, 0, 0);
             let handler_patch_pos = catch_placeholder + 1; // offset of catch u16
 
-            // Push finally body onto the stack so that return/break/continue
-            // inside the try block will emit it before jumping.  The stack
+            // Push the statement onto the stack so that return/break/continue
+            // inside the try block will emit its finalizer before jumping.  The stack
             // entry is popped before compiling the finally body itself: from
             // the finally body's own perspective there is no pending finally
             // to inline (that would recurse on `return` inside finally).
-            if let Some(fin_block) = finalizer {
-                fc.finally_stack.push(fin_block.clone());
+            if finalizer.is_some() {
+                fc.finally_stack.push(stmt_id);
             }
 
-            // Try block (has its own Block scope in the scope tree).
-            let saved_try_scope = fc.current_scope_idx;
-            if let Some(try_block_scope) =
-                find_child_block_scope(analysis, fc.current_scope_idx, span)
-            {
-                fc.current_scope_idx = try_block_scope;
-                instantiate_functions(fc, prog, analysis, func_scopes, block)?;
-            }
-            for &s in block {
-                compile_stmt(fc, prog, analysis, func_scopes, s)?;
-            }
-            fc.current_scope_idx = saved_try_scope;
+            with_scope(
+                fc,
+                prog,
+                analysis,
+                func_scopes,
+                (stmt_id, ScopePart::TryBlock),
+                |_, _| {},
+                block,
+                |fc, func_scopes| compile_statements(fc, prog, analysis, func_scopes, block),
+            )?;
             fc.emit(Op::PopExceptionHandler);
 
             // The finalizer stays on `finally_stack` while we compile
@@ -373,12 +371,9 @@ pub fn compile_stmt(
             // pointing at the shared finally body.
 
             if handler.is_none() && finalizer.is_some() {
-                let fin_block = finalizer.as_ref().unwrap();
                 // Normal path: run finally body, then jump over rethrow.
                 let normal_finally_pc = fc.pc();
-                for &s in fin_block {
-                    compile_stmt(fc, prog, analysis, func_scopes, s)?;
-                }
+                compile_finalizer(fc, prog, analysis, func_scopes, stmt_id)?;
                 fc.emit(Op::EndFinally);
                 let end_jump = fc.emit_jump(Op::Jump);
 
@@ -387,9 +382,7 @@ pub fn compile_stmt(
                 // completion propagation (re-raising the saved exception).
                 let rethrow_entry = fc.pc();
                 fc.emit(Op::PushException);
-                for &s in fin_block {
-                    compile_stmt(fc, prog, analysis, func_scopes, s)?;
-                }
+                compile_finalizer(fc, prog, analysis, func_scopes, stmt_id)?;
                 fc.emit(Op::Throw);
 
                 fc.patch_jump(end_jump);
@@ -423,38 +416,20 @@ pub fn compile_stmt(
                 };
 
                 if let Some(catch) = handler {
-                    let saved_scope = fc.current_scope_idx;
-                    let catch_scope =
-                        find_child_catch_scope(analysis, fc.current_scope_idx, catch.span);
-                    if let Some(catch_scope) = catch_scope {
-                        fc.current_scope_idx = catch_scope;
-                    }
-                    // Bind catch parameter.
-                    fc.emit(Op::PushException);
-                    if let Some(param_id) = catch.param {
-                        let pattern = prog.patterns.get(param_id);
-                        if let PatternKind::Identifier(atom) = &pattern.kind {
-                            let loc = super::resolve::resolve_identifier(
-                                *atom,
-                                fc.func_scope_idx,
-                                fc.current_scope_idx,
-                                func_scopes,
-                                analysis,
-                            );
-                            if let super::resolve::VarLocation::Local(slot) = loc {
-                                fc.emit_u16(Op::SetLocal, slot);
-                            }
-                        }
-                    }
-                    fc.emit(Op::Pop); // pop exception from stack
-                    if catch_scope.is_some() {
-                        instantiate_functions(fc, prog, analysis, func_scopes, &catch.body)?;
-                    }
-
-                    for &s in &catch.body {
-                        compile_stmt(fc, prog, analysis, func_scopes, s)?;
-                    }
-                    fc.current_scope_idx = saved_scope;
+                    with_scope(
+                        fc,
+                        prog,
+                        analysis,
+                        func_scopes,
+                        (stmt_id, ScopePart::Catch),
+                        |fc, func_scopes| {
+                            bind_catch_parameter(fc, prog, analysis, func_scopes, catch);
+                        },
+                        &catch.body,
+                        |fc, func_scopes| {
+                            compile_statements(fc, prog, analysis, func_scopes, &catch.body)
+                        },
+                    )?;
                 }
 
                 // Pop the catch-body exception handler (if we pushed one).
@@ -477,20 +452,15 @@ pub fn compile_stmt(
                 // `emit_pending_finally_bodies`.  We kept it on the stack
                 // up through the catch body so abrupt completions *from
                 // catch* correctly include this finalizer.
-                if finalizer.is_some() {
-                    fc.finally_stack.pop();
-                }
                 let finally_pc = if finalizer.is_some() {
-                    Some(fc.pc())
+                    fc.finally_stack.pop();
+                    let pc = fc.pc();
+                    compile_finalizer(fc, prog, analysis, func_scopes, stmt_id)?;
+                    fc.emit(Op::EndFinally);
+                    Some(pc)
                 } else {
                     None
                 };
-                if let Some(fin_block) = finalizer {
-                    for &s in fin_block {
-                        compile_stmt(fc, prog, analysis, func_scopes, s)?;
-                    }
-                    fc.emit(Op::EndFinally);
-                }
 
                 // Patch the exception handler offsets.  `u32::MAX` on
                 // `catch_offset` is the "no catch" sentinel; map to None
@@ -510,11 +480,7 @@ pub fn compile_stmt(
 
                     let rethrow_entry = fc.pc();
                     fc.emit(Op::PushException);
-                    if let Some(fin_block) = finalizer {
-                        for &s in fin_block {
-                            compile_stmt(fc, prog, analysis, func_scopes, s)?;
-                        }
-                    }
+                    compile_finalizer(fc, prog, analysis, func_scopes, stmt_id)?;
                     fc.emit(Op::Throw);
 
                     fc.patch_jump(end_jump);
@@ -549,6 +515,75 @@ pub fn compile_stmt(
     }
 
     Ok(())
+}
+
+/// Compile statements in the current scope.
+fn compile_statements(
+    fc: &mut FunctionCompiler,
+    prog: &Program,
+    analysis: &ScopeAnalysis,
+    func_scopes: &mut [FunctionScope],
+    statements: &[NodeId<Stmt>],
+) -> Result<(), CompileError> {
+    for &stmt_id in statements {
+        compile_stmt(fc, prog, analysis, func_scopes, stmt_id)?;
+    }
+    Ok(())
+}
+
+/// Store the caught exception in the catch parameter, if that is an identifier.
+fn bind_catch_parameter(
+    fc: &mut FunctionCompiler,
+    prog: &Program,
+    analysis: &ScopeAnalysis,
+    func_scopes: &mut [FunctionScope],
+    catch: &CatchClause,
+) {
+    fc.emit(Op::PushException);
+    if let Some(param_id) = catch.param {
+        let pattern = prog.patterns.get(param_id);
+        if let PatternKind::Identifier(atom) = &pattern.kind {
+            let loc = super::resolve::resolve_identifier(
+                *atom,
+                fc.func_scope_idx,
+                fc.current_scope_idx,
+                func_scopes,
+                analysis,
+            );
+            if let super::resolve::VarLocation::Local(slot) = loc {
+                fc.emit_u16(Op::SetLocal, slot);
+            }
+        }
+    }
+    fc.emit(Op::Pop);
+}
+
+/// Compile one copy of the finalizer of `try_stmt`, in the finalizer's own scope
+/// wherever the copy goes.  A `try` without a finalizer has no code for it.
+fn compile_finalizer(
+    fc: &mut FunctionCompiler,
+    prog: &Program,
+    analysis: &ScopeAnalysis,
+    func_scopes: &mut [FunctionScope],
+    try_stmt: NodeId<Stmt>,
+) -> Result<(), CompileError> {
+    let StmtKind::Try {
+        finalizer: Some(finalizer),
+        ..
+    } = &prog.stmts.get(try_stmt).kind
+    else {
+        return Ok(());
+    };
+    with_scope(
+        fc,
+        prog,
+        analysis,
+        func_scopes,
+        (try_stmt, ScopePart::Finalizer),
+        |_, _| {},
+        finalizer,
+        |fc, func_scopes| compile_statements(fc, prog, analysis, func_scopes, finalizer),
+    )
 }
 
 /// Compile the clauses of a `switch`, whose discriminant is on the stack, and
@@ -626,9 +661,7 @@ fn compile_case_block(
         }
 
         // Emit body statements.
-        for &s in &case.consequent {
-            compile_stmt(fc, prog, analysis, func_scopes, s)?;
-        }
+        compile_statements(fc, prog, analysis, func_scopes, &case.consequent)?;
 
         // If there's a next case, emit a jump placeholder for
         // fall-through (to skip the next case's Pop).
@@ -665,7 +698,7 @@ fn compile_case_block(
 
 /// Find a child scope of `parent_idx` that is a `Block` scope matching `span`.
 ///
-/// Shared: `Block`, `Try` and the three scoped iteration forms in `stmt_loop`.
+/// Shared: `Block` and the three scoped iteration forms in `stmt_loop`.
 pub(super) fn find_child_block_scope(
     analysis: &ScopeAnalysis,
     parent_idx: usize,
@@ -717,26 +750,8 @@ fn emit_pending_finally_bodies(
         // Outer finallies remain on the stack; this finally is excluded
         // from its own compile (prevents self-recursion on `return`).
         fc.finally_stack = saved[..i].to_vec();
-        for &s in &saved[i] {
-            compile_stmt(fc, prog, analysis, func_scopes, s)?;
-        }
+        compile_finalizer(fc, prog, analysis, func_scopes, saved[i])?;
     }
     fc.finally_stack = saved;
     Ok(())
-}
-
-/// Find a child scope of `parent_idx` that is a `Catch` scope matching `catch_span`.
-fn find_child_catch_scope(
-    analysis: &ScopeAnalysis,
-    parent_idx: usize,
-    catch_span: Span,
-) -> Option<usize> {
-    let parent = &analysis.scopes[parent_idx];
-    for &child_idx in &parent.children {
-        let child = &analysis.scopes[child_idx];
-        if child.kind == ScopeKind::Catch && child.span == catch_span {
-            return Some(child_idx);
-        }
-    }
-    None
 }
