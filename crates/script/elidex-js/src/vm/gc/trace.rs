@@ -86,14 +86,6 @@ pub(super) fn trace_work_list(
         std::sync::Mutex<std::collections::HashMap<u64, elidex_dom_api::NodeIteratorState>>,
     >,
     #[cfg(feature = "engine")] node_iterator_instances: &std::collections::HashMap<u64, ObjectId>,
-    // D-8 PR-B `#11-traversal-and-range-pr-b-selection`: Selection
-    // trace fan-out marks the cached `Range` wrapper at
-    // `range_instances[active_range_id.bits()]` so the registry entry
-    // survives across sweeps even when the user has dropped their JS
-    // Range reference (Selection itself is the JS-reachable root).
-    #[cfg(feature = "engine")] selection_instance: Option<ObjectId>,
-    #[cfg(feature = "engine")] selection_active_range_id_bits: Option<u64>,
-    #[cfg(feature = "engine")] range_instances: &std::collections::HashMap<u64, ObjectId>,
     // D-14 `#11-file-api` — FileList / FileReader payload fan-out.
     // FileList marks each `File` wrapper in its `file_ids` Vec; FileReader
     // marks `target_blob`, `error`, the 6 on* handler ObjectIds, and an
@@ -210,8 +202,7 @@ pub(super) fn trace_work_list(
     // keepalive predicate does NOT push the pair (no active observation nor —
     // MutationObserver — queued records) yet the callback must survive so a
     // later `observe()` still fires.  Mirrors the TreeWalker / NodeIterator
-    // filter fan-out (Copilot R8)
-    // and the Selection→Range cache mark: reachable-from-the-instance, not a
+    // filter fan-out (Copilot R8): reachable-from-the-instance, not a
     // keepalive root.  The `instance` field is not marked here (marking self is
     // a no-op; the instance is the arm's own reachable object).
     #[cfg(feature = "engine")] mutation_observer_bindings: &std::collections::HashMap<
@@ -715,7 +706,7 @@ pub(super) fn trace_work_list(
             // observation nor — MutationObserver — queued records) yet a
             // later `observe()` must still
             // find + fire its callback (S5-3c; mirrors the TreeWalker /
-            // NodeIterator filter + Selection→Range fan-out).  The registries'
+            // NodeIterator filter fan-out).  The registries'
             // queued records / target lists / init config hold only
             // `Entity` / `String` values (no `ObjectId`), so they need no
             // trace pass; the `instance` is this arm's own reachable object.
@@ -1077,30 +1068,10 @@ pub(super) fn trace_work_list(
                     }
                 }
             }
-            // D-8 PR-B Selection singleton — fans out to the
-            // canonical Range wrapper at
-            // `range_instances[active_range_id.bits()]`.  Per arch
-            // IMP-3 of the plan-v4 self-review: without this edge, a
-            // Range whose only JS-reachable reference is `Selection`
-            // (e.g. set internally by `collapse(node, 0)` and never
-            // exposed via `getRangeAt(0)`) would have no wrapper to
-            // mark, and the GC sweep tail would unregister the
-            // RangeId — leaving subsequent `getRangeAt(0)` unable to
-            // resolve.  Marking the wrapper (when one has been
-            // materialised) keeps the wrapper alive across sweeps,
-            // which in turn keeps the RangeId registered.  If no
-            // wrapper exists yet, `getRangeAt(0)` builds one on
-            // demand from the still-registered RangeId.
+            // Payload-free. The wrapper and the range it is associated with are
+            // roots (`HostData::gc_root_object_ids`).
             #[cfg(feature = "engine")]
-            ObjectKind::Selection => {
-                if selection_instance == Some(ObjectId(obj_idx)) {
-                    if let Some(bits) = selection_active_range_id_bits {
-                        if let Some(&range_wrapper) = range_instances.get(&bits) {
-                            mark_object(range_wrapper, obj_marks, work);
-                        }
-                    }
-                }
-            }
+            ObjectKind::Selection => {}
             // D-14 `#11-file-api` — File API trace fan-outs.  File's
             // bytes live in `vm.blob_data` keyed by the File's own
             // ObjectId (already marked at this point) so File itself

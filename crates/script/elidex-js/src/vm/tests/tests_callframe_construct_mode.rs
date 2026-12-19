@@ -91,11 +91,8 @@ fn frame_new_target_propagates_through_super_extends_chain() {
 
 #[test]
 fn native_ctx_mode_baked_at_construct_time() {
-    // Construct mode reaches a native ctor body — observable here via
-    // `new Error('msg')` which routes through `native_error_constructor` →
-    // `ensure_instance_or_alloc(this, error_prototype, ctx.mode)`. In
-    // construct mode the receiver `this` is reused (the `do_new`-allocated
-    // instance), so `e instanceof Error` holds and `e.message` reads back.
+    // The direct helper test below checks VM-defined receiver reuse.
+    // This checks the resulting Error prototype chain and message only.
     let mut vm = Vm::new();
     let v = vm
         .eval("let e = new Error('msg'); e instanceof Error && e.message === 'msg';")
@@ -105,12 +102,9 @@ fn native_ctx_mode_baked_at_construct_time() {
 
 #[test]
 fn native_ctx_mode_call_in_plain_native_call() {
-    // `Error('msg')` without `new` — call mode. `ensure_instance_or_alloc`
-    // allocates a fresh Ordinary with `error_prototype` (Error is one of
-    // the few ctors that's callable — §20.5.1.1 step 1 conditionally
-    // accepts `undefined` NewTarget by falling back to the active
-    // function object). The receiver is the freshly-allocated instance,
-    // NOT `globalThis`.
+    // On a plain call ECMA-262 §20.5.1.1 steps 1–2 use the active Error
+    // function as newTarget and create a fresh object. The VM-defined
+    // helper allocates with error_prototype in Call mode.
     let mut vm = Vm::new();
     let v = vm
         .eval(
@@ -145,9 +139,7 @@ fn native_ctx_sub_ctx_always_call() {
 
 #[test]
 fn ensure_instance_or_alloc_construct_with_object_this_reuses() {
-    // (this=Object × Construct{nt}) — reuse path: returns the same
-    // `this` so a `new Sub()` whose `do_new` allocated `Sub.prototype`
-    // receiver keeps its subclass prototype.
+    // VM-defined Construct path: check identity of the supplied object.
     let mut vm = Vm::new();
     let inner = &mut vm.inner;
     let proto = inner.error_prototype;
@@ -171,9 +163,7 @@ fn ensure_instance_or_alloc_construct_with_object_this_reuses() {
 
 #[test]
 fn ensure_instance_or_alloc_construct_with_non_object_this_allocates() {
-    // (this=non-Object × Construct{nt}) — even in construct mode,
-    // if `this` is not an Object (e.g. native called via apply with
-    // primitive receiver), fall through to fresh allocation.
+    // Direct helper input: VM-defined Construct fallback for non-object this.
     let mut vm = Vm::new();
     let inner = &mut vm.inner;
     let proto = inner.error_prototype;
@@ -196,8 +186,7 @@ fn ensure_instance_or_alloc_construct_with_non_object_this_allocates() {
 
 #[test]
 fn ensure_instance_or_alloc_call_always_allocates() {
-    // (Call mode) — always allocates fresh regardless of `this`'s
-    // type. Matches §10.1.13 OrdinaryCreateFromConstructor.
+    // VM-defined Call path: allocate fresh even when this is an object.
     let mut vm = Vm::new();
     let inner = &mut vm.inner;
     let proto = inner.error_prototype;

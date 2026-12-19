@@ -411,13 +411,11 @@ mod engine_feature {
         /// `Vm::unbind` because the registered `RangeId` references
         /// live in `live_range_registry`, which is also cleared.
         pub(crate) selection_state: Option<elidex_dom_api::SelectionState>,
-        /// Canonical `[SameObject]` wrapper for the per-document
-        /// Selection.  `window.getSelection()` and
+        /// Canonical wrapper for the one Selection of the document
+        /// (Selection API §2).  `window.getSelection()` and
         /// `document.getSelection()` both return THIS `ObjectId` —
         /// identity is preserved across both entry points.
-        /// GC sweep tail clears this slot when the wrapper becomes
-        /// unreachable; the next `getSelection()` call materialises a
-        /// fresh wrapper backed by the same `selection_state`.
+        /// A GC root (`gc_root_object_ids`) until `Vm::unbind` clears it.
         pub(crate) selection_instance: Option<ObjectId>,
         /// Coalesces document selection changes until the pending-task drain
         /// calls `dispatch_selectionchange_if_pending` (Selection API §6.2.1).
