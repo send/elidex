@@ -613,3 +613,40 @@ fn foreign_run_stays_below_the_row_before_it() {
         assert!(p.origin(first).1 < p.origin(cells[0]).1);
     }
 }
+
+/// The grid is cut to 4000 rows, and the second group begins after the cut.
+#[test]
+fn row_group_past_the_last_row_of_the_grid_is_skipped() {
+    let mut p = Page::new();
+    let table = p.add(p.body, Display::Table);
+    p.dom
+        .world()
+        .get::<&mut ComputedStyle>(table)
+        .unwrap()
+        .border_collapse = elidex_plugin::BorderCollapse::Collapse;
+    let group = p.add(table, Display::TableRowGroup);
+    let row = p.add(group, Display::TableRow);
+    let cell = p.add(row, Display::TableCell);
+    p.dom.set_attribute(cell, "colspan", "250");
+    for _ in 1..4001 {
+        p.add(group, Display::TableRow);
+    }
+    let group = p.add(table, Display::TableRowGroup);
+    p.add(group, Display::TableRow);
+    p.layout();
+    assert_eq!(get_layout(&p.dom, cell).content.size.height, 30.0);
+}
+
+#[test]
+fn slot_that_is_the_table_has_the_height_of_its_cells_at_once() {
+    let mut p = Page::new();
+    let host = p.add(p.body, Display::Block);
+    let root = p.dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
+    let table = p.slot(root, "");
+    p.style(table, Display::Table);
+    let after = p.add(root, Display::Block);
+    p.add(host, Display::TableCell);
+    p.add(host, Display::None);
+    p.layout();
+    assert_eq!(p.origin(after).1 - p.origin(table).1, 30.0);
+}

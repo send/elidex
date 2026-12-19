@@ -282,7 +282,7 @@ pub fn layout_table(
     let mut cursor_y = offset_y + margin.top + border.top + padding.top;
 
     // Wrap the children that are not proper table children in anonymous rows.
-    fixup(dom, entity, Container::Table);
+    let anonymous_rows = fixup(dom, entity, Container::Table);
 
     // Collect children by role.
     let children = elidex_layout_block::composed_children_flat(dom, entity);
@@ -302,6 +302,10 @@ pub fn layout_table(
             _ => {}
         }
     }
+    // When the table is a slot that still has assigned nodes, its own children, such as a
+    // row made from the others, are not in the flat tree (DOM §4.2.2).
+    let found: std::collections::HashSet<Entity> = direct_rows.iter().copied().collect();
+    direct_rows.extend(anonymous_rows.iter().filter(|row| !found.contains(row)));
 
     // Partition captions by position relative to the table grid.
     // CSS Tables L3 §4.1: `top`/`bottom` are physical; `block-start`/`block-end`
@@ -352,7 +356,7 @@ pub fn layout_table(
     }
 
     // Collect all rows (from row groups + direct rows).
-    let all_rows = collect_all_rows(dom, &row_groups, &direct_rows);
+    let mut all_rows = collect_all_rows(dom, &row_groups, &direct_rows);
 
     // Identify thead/tfoot row groups for repetition in continuation fragments
     // (CSS 2.1 §17.5.4).
@@ -380,6 +384,8 @@ pub fn layout_table(
 
     // Build cell grid from rows.
     let (cells, num_cols, num_rows) = build_cell_grid(dom, &all_rows);
+    // The grid can be cut to fewer rows; nothing after it may name a row past the cut.
+    all_rows.truncate(num_rows);
 
     // Invariant: build_cell_grid guarantees cell indices are within bounds.
     debug_assert!(cells
