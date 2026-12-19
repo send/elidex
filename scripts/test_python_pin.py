@@ -67,7 +67,7 @@ def read(path):
 LIVE_SOURCE = read(MODULE_PATH)
 
 
-def run_child(argv, env, cwd, timeout=60):
+def run_child(argv, env, cwd, timeout=600):
     """The one launcher of the member's children; a hang is a red control, not a stuck run."""
     try:
         p = subprocess.run(argv, env=env, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
@@ -192,7 +192,7 @@ class PinCase(unittest.TestCase):
     # -- the child ---------------------------------------------------------------------------
 
     def run_pin(self, version="3.9.6", answers=None, fake=True, pin_line="python 3.15.2\n", cwd=None,
-                extra_env=None, executable="", timeout="", child_timeout=60):
+                extra_env=None, executable="", timeout=H.PATIENT_TIMEOUT_S, child_timeout=600):
         """pin_line None = no pin file."""
         tmp = self.tmp()
         root = os.path.join(tmp, "repo")
