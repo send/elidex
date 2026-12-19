@@ -1,6 +1,6 @@
 # Reader census for BX-2 (umbrella 5.3, BX-0 memo 4.5): every production line of the five rendering paths that
 # calls the tree's navigation API, child direction and parent direction, with `order` (tree_order_cmp) apart.
-# measured at: ff3b2a2efcf2d35cbb08db0af85850355237cf8d (git rev-parse HEAD of the root scanned; BX-2 re-runs the mode at its own base)
+# measured at: 507e396b818c6688de1a4d2e63cc4fc065ac20e5 (git rev-parse HEAD of the root scanned; BX-2 re-runs the mode at its own base)
 # at the memo's base 2271f123 the memo counts 111 lines in 43 files; this mode drops its 3 comment-only lines
 # command: python3 .claude/tools/render_constructs_ratchet.py --reader-census
 # population: crates/css/elidex-style crates/layout crates/core/elidex-render crates/dom/elidex-a11y crates/shell
@@ -19,8 +19,8 @@ crates/core/elidex-render/src/builder/walk.rs	233	get_parent	parent	elidex-rende
 crates/core/elidex-render/src/builder/walk.rs	486	get_parent	parent	elidex-render	paint	membership-walk
 crates/core/elidex-render/src/builder/walk.rs	607	tree_order_cmp	order	elidex-render	paint	-
 crates/core/elidex-render/src/builder/walk.rs	770	children_iter	child	elidex-render	paint	raw-child
-crates/css/elidex-style/src/counter.rs	279	get_first_child	child	elidex-style	style	-
-crates/css/elidex-style/src/counter.rs	286	get_next_sibling	child	elidex-style	style	-
+crates/css/elidex-style/src/counter.rs	278	get_first_child	child	elidex-style	style	-
+crates/css/elidex-style/src/counter.rs	285	get_next_sibling	child	elidex-style	style	-
 crates/css/elidex-style/src/generated_content.rs	84	checked_composed_children	child	elidex-style	style	-
 crates/css/elidex-style/src/generated_content.rs	116	checked_composed_children	child	elidex-style	style	-
 crates/css/elidex-style/src/generated_content.rs	166	checked_composed_children	child	elidex-style	style	-

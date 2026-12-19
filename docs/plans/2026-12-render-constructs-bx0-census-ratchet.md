@@ -608,10 +608,17 @@ does (`ci.yml:315-317`). They bind no fixed path and start no network (the offli
 
 **Harness.** The harness is a directory, `crates/shell/elidex-shell/src/render_constructs_effects/` (NEW), declared as
 `#[cfg(test)] mod render_constructs_effects;` in `elidex-shell/src/lib.rs` (748 lines at the base). It holds three
-files, each estimated well under 1000 lines:
+files for the main harness, each estimated well under 1000 lines:
 - `mod.rs`: `EntryCounter`, the two regimes, the fixtures, the result line; about 250 lines;
 - `rows.rs`: M0–M9; about 450 lines;
 - `hypotheses.rs`: H-bound–H7; about 350 lines.
+
+In addition, `content/mod.rs` declares a test-only module by path to
+`render_constructs_effects/content.rs` (PM 1918). It exercises the private content-state
+version comparison and the hover and click consumers without widening production visibility.
+For H3 and C-hit, hit the anonymous cell after layout, in the author's margin outside the child.
+The anonymous cell has zero padding after layout. The wheel sub-case of C-hit belongs to
+`#11-wheel-ignores-element-scroll-containers` (Layout, PM 1918).
 
 If a file passes 800 lines in the PR, it is split by row group before review.
 `elidex-shell` is the one crate that holds the pipeline (`build_pipeline_interactive`, `pipeline.rs:566`),
@@ -921,8 +928,137 @@ No question is open.
 
 ## §8. Results (filled in by the BX-0 PR at its head)
 
-Empty in this draft. The PR adds the head sha, the §4.3 rows' printed lines per (row, regime, fixture) (the two
-line forms of §4.3), the §4.4 results, the red-first result per §6 cell and the TSV's counts.
+Measured at `507e396b818c6688de1a4d2e63cc4fc065ac20e5` with separate worktree build directories. The subsequent census and memo commit leaves `crates/` unchanged.
+
+### Effects and hypotheses
+
+`cargo test -p elidex-shell --all-features render_constructs -- --nocapture --test-threads=2` ran 36 tests successfully with 40 contract cases ignored. The following lines are sorted by row. M4 base URL and handler attributes are via M0. The producer and applicable positive-control assertions passed.
+
+```text
+BX0 H-bound R-frame G false
+BX0 H-bound R-frame T false
+BX0 H2 R-bound G 0
+BX0 H2 R-bound T 0
+BX0 H2 R-frame G 0
+BX0 H2 R-frame T 0
+BX0 H3 R-frame G target=Some(9v1) pseudo=true anonymous=false hover=Some(9v1)
+BX0 H3 R-frame T target=Some(12v1) pseudo=false anonymous=true hover=Some(12v1)
+BX0 H4 R-frame G before/after/equal=[(11, 13, true), (13, 15, true)]
+BX0 H5 R-frame img box/fragment=(true, true)
+BX0 H5 R-frame input box/fragment=(false, false)
+BX0 H5 R-frame video box/fragment=(true, true)
+BX0 H6 R-frame G empty=false text_run=true name="x y z"
+BX0 H6 R-frame T live=true parentless=true root=true parent=TR
+BX0 H7 R-frame G y->xy
+BX0 M0 R-bound G insert/remove/text/replace/split/merge/attr/clone/adopt=[1, 0, 0, 0, 0, 0, 0, 0, 0]
+BX0 M0 R-bound G-empty insert/remove/text/replace/split/merge/attr/clone/adopt=[1, 0, 0, 0, 0, 0, 0, 0, 0]
+BX0 M0 R-bound T insert/remove/text/replace/split/merge/attr/clone/adopt=[7, 4, 0, 0, 0, 0, 0, 0, 0]
+BX0 M0 R-frame G insert/remove/text/replace/split/merge/attr/clone/adopt=[0, 0, 0, 0, 0, 0, 0, 0, 0]
+BX0 M0 R-frame G-empty insert/remove/text/replace/split/merge/attr/clone/adopt=[0, 0, 0, 0, 0, 0, 0, 0, 0]
+BX0 M0 R-frame T insert/remove/text/replace/split/merge/attr/clone/adopt=[0, 0, 0, 0, 0, 0, 0, 0, 0]
+BX0 M1 R-bound G true/1/true/1->true/2/true/2
+BX0 M1 R-bound T true/1/true/1->true/0/true/0
+BX0 M1 R-frame G no-control: Range detached at unbind before and after render; receiver: unbind umbrella C4
+BX0 M1 R-frame T no-control: Range detached at unbind before and after render; receiver: unbind umbrella C4
+BX0 M2 R-bound T true/DIV/false->false/TABLE/false
+BX0 M2 R-frame T no-control: NodeIterator detached at unbind before and after render; receiver: unbind umbrella C4
+BX0 M3 R-bound T 4 "DCDC"
+BX0 M3 R-frame T 0 ""
+BX0 M4 R-bound G sentinel_survived=false
+BX0 M4 R-frame G sentinel_survived=true
+BX0 M5 R-bound T focused=true->false
+BX0 M5 R-frame T focused=true->false
+BX0 M6 R-bound G author=7->9 new_child=absent->0
+BX0 M6 R-bound T author=14->26 new_child=absent->26
+BX0 M6 R-frame G author=7->9 new_child=absent->0
+BX0 M6 R-frame T author=14->26 new_child=absent->26
+BX0 M7 R-bound T 1/true/true/0->1/false/false/0
+BX0 M7 R-frame T 1/true/true/0->1/false/false/0
+BX0 M8 R-bound T no-control: a parsed details has no shadow root and no SummarySlots; receiver: CV-details
+BX0 M8 R-frame T no-control: a parsed details has no shadow root and no SummarySlots; receiver: CV-details
+BX0 M9 R-bound G 0
+BX0 M9 R-bound T 0
+BX0 M9 R-frame G 0
+BX0 M9 R-frame T 0
+```
+
+PM 1930 accepted the generic branch (t2) for M1 (T, G) and M2 (T) under R-frame. Each getter works in its creating bracket and reports detachment both before and after the render in separate brackets. VM unbind clears the state in `vm/lifecycle.rs:49–57`. R-bound keeps the live objects throughout the measurement and the positive control. M8 uses the t2 case in §4.3 in both regimes.
+
+If C4 lands first, it makes the detachment assertion fail and its PR remeasures the affected R-frame cases. If BX-3 removes the G producer or BX-4 removes the T producer first, that slice removes the corresponding R-frame cases because there is no longer a producer to measure.
+
+H5 contradicts the assumption that the replaced origin suppresses child layout for img and video. Both children have a box and a fragment. The input child has neither. The receiver is the BX-3 predicate memo (§4.4). Both H3 hit targets are render-only, M9 yields zero records, and the measured dispatcher effects occur under R-bound. H6 finds a live parentless pooled wrapper in the root set. H4 records two version advances while the next tick still compares equal.
+
+### Contract cells
+
+`cargo test -p elidex-shell --all-features render_constructs_cells -- --include-ignored --test-threads=2` ran all 57 slice cases. The 40 failures below are exactly the 40 ignored cases. The other 17 run normally. All 25 group A and the expressible portions of all 13 group B cells are represented. No cell moved to C. The C-hit wheel sub-case follows PM 1918 in §4.3. The C-root explicit-table control uses the same CSS display roles as its test so the table element’s default inset cannot affect the comparison.
+
+BX-4 starts with **C-xy (author content loss)**. The test keeps the original IDs across layout and checks document membership separately. After appending Y, lookup loses X. After prepending W, lookup loses X and Y. The explicit-row control retains all three.
+
+The case prefix identifies the owning slice. BX-1 repairs stale roots, BX-2 repairs the hit boundary and move, BX-3 removes generated DOM children and BX-4 removes table fixup writes. For the BX-5 standing checks, C-version depends on BX-3 (G) and C-mo and C-roots depend on BX-3 (G) and BX-4 (T). The receiver column preserves the specific slot and plan exceptions required by §4.6.
+
+| Cell | Case | Result | Receiver | Failed observation |
+|---|---|---|---|---|
+| C-hit-stale | `bx1::c_hit_stale_removed` | red | BX-1 | Hit still returns the removed element. |
+| C-roots | `bx1::c_roots_display` | red | BX-1 | The removed element remains in root_entities(). |
+| C-roots | `bx1::c_roots_pool` | red | BX-1 | A surplus anonymous table from the reuse pool is enumerated as a root. |
+| C-roots | `bx1::c_roots_removed_geometry` | red | #11-layout-box-retained-after-display-none | The removed element keeps its LayoutBox, one fragment and 3000 px extent vs 91.2 px in the control. |
+| C-a11y-contents | `bx2::c_a11y_contents` | green | — | — |
+| C-a11y-labelledby-hidden | `bx2::c_a11y_labelledby_hidden` | green | — | — |
+| C-a11y-section | `bx2::c_a11y_section` | green | — | — |
+| C-abs-gen | `bx2::c_abs_gen` | green | — | — |
+| C-empty-cell | `bx2::c_empty_cell` | green | — | — |
+| C-hit | `bx2::c_hit_boundary` | red | BX-2 | Hit returns an anonymous cell. |
+| C-hit-stale | `bx2::c_hit_stale_move` | red | BX-2 | Hit at the new point returns the destination parent instead of the moved child. |
+| C-root | `bx2::c_root` | green | — | — |
+| C-teardown | `bx2::c_teardown` | green | — | — |
+| C-a11y-gen | `bx3::c_a11y_gen` | red | BX-3 | The accessible label is "x y z" with child separators instead of "xyz". |
+| C-a11y-gen | `bx3::c_a11y_gen_button` | red | plan:2026-09-inline-box-predicate | The button name satisfies neither possible IBP classification. |
+| C-a11y-labelledby-hidden | `bx3::c_a11y_labelledby_hidden` | green | — | — |
+| C-abs-gen | `bx3::c_abs_gen` | red | BX-3 | The generated positioned run paints no glyph where the real first child paints x. |
+| C-attr | `bx3::c_attr` | red | BX-3 | The counter resolves to 0 instead of the reset value 2 after the attribute. |
+| C-counter-nobox | `bx3::c_counter_nobox` | red | BX-3 | The contents pair loses the x glyph, leaving only 0. |
+| C-empty-cell | `bx3::c_empty_cell` | red | BX-3 | The generated-only cell paints neither background nor border. |
+| C-fallback-gen | `bx3::c_fallback_gen` | red | BX-3 | The fallback increment is absent in the following counter (0 instead of 1). |
+| C-gen | `bx3::c_gen` | red | BX-3 | The empty paragraph gains a first child and text x and ceases to match :empty. |
+| C-hit | `bx3::c_hit` | red | BX-3 | The generated text target differs from the origin. |
+| C-hit | `bx3::c_hit_click` | red | BX-3 | Click does not focus the origin. |
+| C-hit | `bx3::c_hit_hover` | green | — | — |
+| C-hit | `bx3::c_hit_stacking` | red | BX-3 | The positioned pseudo does not yield the origin over the competing layer. |
+| C-host-gen | `bx3::c_host_gen` | red | BX-3 | Projected text 2 appears without the host's 1 and 3. |
+| C-idem | `bx3::c_idem` | red | BX-3 | Restyling changes entity generations. Hidden and display:contents cases retain pseudo boxes. |
+| C-none-self | `bx3::c_none_self` | green | — | — |
+| C-order-res | `bx3::c_order_res` | red | BX-3 | The after counter does not see the child increment (x00 instead of x01). |
+| C-range | `bx3::c_range` | red | BX-3 | The paragraph range offsets move from 1 to 2. |
+| C-replaced-gen | `bx3::c_replaced_gen` | red | #11-pseudo-generation-on-replaced-originating-element | The image exposes generated x text and one pseudo box after style. |
+| C-root | `bx3::c_root` | green | — | — |
+| C-scroll-gen | `bx3::c_scroll_gen` | green | — | — |
+| C-slot-gen | `bx3::c_slot_gen` | green | — | — |
+| C-unassigned-gen | `bx3::c_unassigned_gen` | green | — | — |
+| C-xy | `bx4::c_xy` | red | BX-4 | Appending Y loses X from document ID lookup. Prepending W then loses both X and Y. Parent, paint, accessibility and hit answers diverge from the explicit row. |
+| C-a11y-anon | `bx4::c_a11y_anon` | red | BX-4 | The cell is absent from its author parent's accessible children. |
+| C-ce | `bx4::c_ce` | red | BX-4 | The connected custom element logs two disconnect/connect pairs. |
+| C-focus | `bx4::c_focus` | red | BX-4 | The input loses focus on layout after appending Y. |
+| C-hit | `bx4::c_hit` | red | BX-4 | Hit in the margin returns the anonymous cell instead of the author row. |
+| C-idem | `bx4::c_idem` | green | — | — |
+| C-iter | `bx4::c_iter` | red | BX-4 | The iterator reference moves from the author's DIV to a TABLE. |
+| C-probe | `bx4::c_probe` | red | BX-4 | Layout dispatches 11 events and advances the document version from 15 to 26. |
+| C-range | `bx4::c_range` | red | BX-4 | Both boundaries at offset 1 move to 0. |
+| C-range | `bx4::c_range_title` | red | BX-4 | The Page range leaves its Text and collapses to offset 0. |
+| C-reach | `bx4::c_reach` | red | BX-4 | The orphan cell changes parent in both cases. The contents case also loses ACB paint order. |
+| C-reach-script | `bx4::c_reach_script` | red | BX-4 | X loses its table parent and both row queries see an extra tr. |
+| C-root | `bx4::c_root` | green | — | — |
+| C-rows | `bx4::c_rows` | red | BX-4 | The second thead introduces one row. |
+| C-slot | `bx4::c_slot` | red | BX-4 | The original assignment and light parent are lost. |
+| C-tbl-walk | `bx4::c_tbl_walk` | red | BX-4 | The cell's direct parent becomes the anonymous row. |
+| C-title | `bx4::c_title` | red | BX-4 | Both title strings become empty and Page loses its title parent. |
+| C-mo | `bx5::c_mo_entries` | red | BX-5 | Render reaches the dispatcher 11 times even with zero observer records. |
+| C-mo | `bx5::c_mo_records` | green | — | — |
+| C-roots | `bx5::c_roots` | red | BX-5 | The number of node entities grows from 17 to 20. |
+| C-version | `bx5::c_version` | red | BX-5 | The warmed document version advances from 8 to 10. |
+
+### Reader census
+
+`python3 .claude/tools/render_constructs_ratchet.py --reader-census` counted 108 production lines in 42 files (78 child, 28 parent, 2 order). The TSV header records the measured commit above. The classifier found zero production lines among the 1,870 nonblank Rust additions.
 
 ## §9. Plan-review dispositions
 
