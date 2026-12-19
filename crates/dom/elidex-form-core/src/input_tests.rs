@@ -633,3 +633,54 @@ fn resolve_input_list_type_match_is_case_insensitive_via_attr() {
     let (input, _datalist) = input_with_type_and_list_plus_datalist(&mut dom, "HIDDEN");
     assert_eq!(resolve_input_list(&dom, input), None);
 }
+
+#[test]
+fn readonly_selection_rejects_deletion_and_replacement() {
+    for mut state in [text_state("abcd", 3), textarea_state("abcd", 3)] {
+        state.readonly = true;
+        state.selection_start = 1;
+        state.selection_end = 3;
+        for key in ["Backspace", "Delete", "あ", "Enter"] {
+            assert_eq!(
+                form_control_key_input_action(&mut state, key, ""),
+                KeyAction::None,
+                "{key}"
+            );
+            assert_eq!(state.value, "abcd");
+            assert_eq!((state.selection_start, state.selection_end), (1, 3));
+            assert_eq!((state.cursor_pos, state.char_count), (3, 4));
+            assert!(!state.dirty_value);
+        }
+    }
+}
+
+#[test]
+fn navigation_preserves_dirty_value() {
+    for mut state in [text_state("abcd", 2), textarea_state("abcd", 2)] {
+        for readonly in [false, true] {
+            state.readonly = readonly;
+            for dirty in [false, true] {
+                state.dirty_value = dirty;
+                state.cursor_pos = 2;
+                for (key, cursor) in [("ArrowLeft", 1), ("ArrowRight", 2), ("Home", 0), ("End", 4)]
+                {
+                    assert!(form_control_key_input(&mut state, key, ""));
+                    assert_eq!(state.cursor_pos, cursor);
+                    assert_eq!(state.dirty_value, dirty, "{key}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn editable_selection_edits_mark_value_dirty() {
+    for (key, value) in [("Backspace", "ad"), ("Delete", "ad"), ("x", "axd")] {
+        let mut state = text_state("abcd", 3);
+        state.selection_start = 1;
+        state.selection_end = 3;
+        assert!(form_control_key_input(&mut state, key, ""));
+        assert_eq!(state.value, value);
+        assert!(state.dirty_value);
+    }
+}
