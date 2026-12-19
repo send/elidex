@@ -584,8 +584,8 @@ fn a_queued_report_stays_with_its_document() {
         let mut vm = Vm::new();
         let mut session = SessionCore::new();
         let (mut dom_a, mut dom_b) = (EcsDom::new(), EcsDom::new());
-        let (doc_a, doc_b) = (dom_a.create_document_root(), dom_b.create_document_root());
-        unsafe { bind_vm(&mut vm, &mut session, &mut dom_a, doc_a) };
+        let (root_a, root_b) = (dom_a.create_document_root(), dom_b.create_document_root());
+        unsafe { bind_vm(&mut vm, &mut session, &mut dom_a, root_a) };
         let JsValue::Object(reject) = vm
             .eval("globalThis.got = []; (() => { Promise.reject('A'); })")
             .unwrap()
@@ -599,10 +599,10 @@ fn a_queued_report_stays_with_its_document() {
         assert_eq!(vm.inner.pending_rejections.len(), 1, "control: one waits");
         if destroy {
             vm.teardown_document();
-            unsafe { bind_vm(&mut vm, &mut session, &mut dom_b, doc_b) };
+            unsafe { bind_vm(&mut vm, &mut session, &mut dom_b, root_b) };
         } else {
             vm.unbind();
-            unsafe { bind_vm(&mut vm, &mut session, &mut dom_a, doc_a) };
+            unsafe { bind_vm(&mut vm, &mut session, &mut dom_a, root_a) };
         }
         vm.eval("document.addEventListener('unhandledrejection', (e) => { e.preventDefault(); got.push(e.reason); });")
             .unwrap();
