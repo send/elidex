@@ -531,7 +531,7 @@ fn get_range_at_zero_returns_current_range() {
     assert_eq!(
         eval_str(&mut vm, "r === s.getRangeAt(0) ? 'eq' : 'neq'"),
         "eq",
-        "[SameObject] — getRangeAt(0) returns the cached wrapper"
+        "getRangeAt(0) returns the same Range object on every call"
     );
     vm.unbind();
 }

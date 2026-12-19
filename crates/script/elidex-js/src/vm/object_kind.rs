@@ -1128,9 +1128,10 @@ pub enum ObjectKind {
     /// ShadowRoot / iframe).
     ///
     /// `window.getSelection()` and `document.getSelection()` both resolve
-    /// to this singleton — they return the SAME `ObjectId` per spec
-    /// `[SameObject]` semantics, which the host-data singleton slot
-    /// gives for free (no per-call wrapper allocation).
+    /// to this singleton — they return the SAME `ObjectId`, because
+    /// each returns the one selection associated with the document
+    /// (Selection API §2). The host-data singleton slot gives this for
+    /// free (no per-call wrapper allocation).
     ///
     /// GC contract: the wrapper and the wrapper of its associated `Range` are
     /// roots (`HostData::gc_root_object_ids`) from creation until

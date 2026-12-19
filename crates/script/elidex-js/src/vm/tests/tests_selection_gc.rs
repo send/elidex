@@ -8,10 +8,7 @@
 #![cfg(feature = "engine")]
 #![allow(unsafe_code)]
 
-use elidex_ecs::EcsDom;
-use elidex_script_session::SessionCore;
-
-use super::super::test_helpers::{bind_vm, eval_num, eval_str};
+use super::super::test_helpers::{bind_vm, eval_num, eval_str, with_bound_vm};
 use super::super::Vm;
 
 /// Selects "el" of "hello" from a function scope, so that neither the `Range`
@@ -28,96 +25,98 @@ const SELECT_AND_DROP: &str = "(function () {\
          getSelection().addRange(r);\
      })();";
 
-fn selected_vm(session: &mut SessionCore, dom: &mut EcsDom) -> Vm {
-    let mut vm = Vm::new();
-    let doc = dom.create_document_root();
-    unsafe { bind_vm(&mut vm, session, dom, doc) };
-    vm.eval(SELECT_AND_DROP).unwrap();
-    vm
+/// Runs `body` against a bound VM after [`SELECT_AND_DROP`].
+fn with_selected_vm(body: impl FnOnce(&mut Vm)) {
+    with_bound_vm(
+        // SAFETY: `with_bound_vm` keeps `session` / `dom` live until its guard
+        // unbinds, and no Rust reference to them outlives this closure.
+        |vm, session, dom, doc| unsafe { bind_vm(vm, session, dom, doc) },
+        |vm| {
+            vm.eval(SELECT_AND_DROP).unwrap();
+            body(vm);
+        },
+    );
 }
 
 #[test]
 fn selected_range_survives_gc_without_script_references() {
-    let (mut session, mut dom) = (SessionCore::new(), EcsDom::new());
-    let mut vm = selected_vm(&mut session, &mut dom);
+    with_selected_vm(|vm| {
+        vm.inner.collect_garbage();
 
-    vm.inner.collect_garbage();
-
-    assert_eq!(eval_num(&mut vm, "getSelection().rangeCount"), 1.0);
-    assert_eq!(eval_str(&mut vm, "getSelection().toString()"), "el");
-    vm.unbind();
+        assert_eq!(eval_num(vm, "getSelection().rangeCount"), 1.0);
+        assert_eq!(eval_str(vm, "getSelection().toString()"), "el");
+    });
 }
 
 /// `addRange()` step 3 sets the range "by a strong reference (not by making a
 /// copy)", so `getRangeAt(0)` returns the object that was added.
 #[test]
 fn get_range_at_returns_the_added_object_after_gc() {
-    let (mut session, mut dom) = (SessionCore::new(), EcsDom::new());
-    let mut vm = selected_vm(&mut session, &mut dom);
+    with_selected_vm(|vm| {
+        vm.inner.collect_garbage();
 
-    vm.inner.collect_garbage();
-
-    assert_eq!(
-        eval_str(&mut vm, "getSelection().getRangeAt(0).tag"),
-        "same"
-    );
-    vm.unbind();
+        assert_eq!(eval_str(vm, "getSelection().getRangeAt(0).tag"), "same");
+    });
 }
 
 /// `getSelection()` returns "the selection associated with this": the same
 /// object on every call, with the properties script has set on it.
 #[test]
 fn get_selection_returns_the_same_object_after_gc() {
-    let (mut session, mut dom) = (SessionCore::new(), EcsDom::new());
-    let mut vm = selected_vm(&mut session, &mut dom);
-    vm.eval("getSelection().tag = 'same';").unwrap();
+    with_selected_vm(|vm| {
+        vm.eval("getSelection().tag = 'same';").unwrap();
 
-    vm.inner.collect_garbage();
+        vm.inner.collect_garbage();
 
-    assert_eq!(eval_str(&mut vm, "getSelection().tag"), "same");
-    assert_eq!(
-        eval_str(&mut vm, "String(getSelection() instanceof Selection)"),
-        "true"
-    );
-    vm.unbind();
+        assert_eq!(eval_str(vm, "getSelection().tag"), "same");
+        assert_eq!(
+            eval_str(vm, "String(getSelection() instanceof Selection)"),
+            "true"
+        );
+    });
 }
 
 /// A `Selection` kept from an earlier bind sets the range although no
 /// `getSelection()` call of this bind has created a wrapper.
 #[test]
 fn range_added_through_a_retained_selection_survives_gc() {
-    let (mut session, mut dom) = (SessionCore::new(), EcsDom::new());
-    let mut vm = Vm::new();
-    let doc = dom.create_document_root();
-    unsafe { bind_vm(&mut vm, &mut session, &mut dom, doc) };
-    vm.eval("globalThis.kept = getSelection();").unwrap();
-    vm.unbind();
-    unsafe { bind_vm(&mut vm, &mut session, &mut dom, doc) };
-    vm.eval(&SELECT_AND_DROP.replace("getSelection()", "kept"))
-        .unwrap();
+    with_bound_vm(
+        |vm, session, dom, doc| {
+            // SAFETY: the first bind ends at the `unbind` below, inside this
+            // closure. `with_bound_vm` keeps `session` / `dom` live until its
+            // guard ends the second, and no Rust reference to them is used
+            // while the VM is bound.
+            unsafe { bind_vm(vm, session, dom, doc) };
+            vm.eval("globalThis.kept = getSelection();").unwrap();
+            vm.unbind();
+            unsafe { bind_vm(vm, session, dom, doc) };
+        },
+        |vm| {
+            vm.eval(&SELECT_AND_DROP.replace("getSelection()", "kept"))
+                .unwrap();
 
-    vm.inner.collect_garbage();
+            vm.inner.collect_garbage();
 
-    assert_eq!(eval_num(&mut vm, "kept.rangeCount"), 1.0);
-    assert_eq!(eval_str(&mut vm, "kept.toString()"), "el");
-    vm.unbind();
+            assert_eq!(eval_num(vm, "kept.rangeCount"), 1.0);
+            assert_eq!(eval_str(vm, "kept.toString()"), "el");
+        },
+    );
 }
 
 /// The association is what keeps the range: once it ends, the range is
 /// collectable.
 #[test]
 fn removed_range_is_collected() {
-    let (mut session, mut dom) = (SessionCore::new(), EcsDom::new());
-    let mut vm = selected_vm(&mut session, &mut dom);
-    let ranges = |vm: &Vm| {
-        let host = vm.inner.host_data.as_deref().expect("bound");
-        host.range_instances.len()
-    };
-    assert_eq!(ranges(&vm), 1);
+    with_selected_vm(|vm| {
+        let ranges = |vm: &Vm| {
+            let host = vm.inner.host_data.as_deref().expect("bound");
+            host.range_instances.len()
+        };
+        assert_eq!(ranges(vm), 1);
 
-    vm.eval("getSelection().removeAllRanges();").unwrap();
-    vm.inner.collect_garbage();
+        vm.eval("getSelection().removeAllRanges();").unwrap();
+        vm.inner.collect_garbage();
 
-    assert_eq!(ranges(&vm), 0);
-    vm.unbind();
+        assert_eq!(ranges(vm), 0);
+    });
 }

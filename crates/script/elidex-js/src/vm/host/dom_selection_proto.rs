@@ -36,7 +36,7 @@
 //! - `selection_state: Option<SelectionState>` — engine-indep state
 //!   machine (current `RangeId`, direction bias).  Lazily created on
 //!   the first dispatcher entry that needs it.
-//! - `selection_instance: Option<ObjectId>` — canonical `[SameObject]`
+//! - `selection_instance: Option<ObjectId>` — canonical
 //!   wrapper returned by `window.getSelection()` /
 //!   `document.getSelection()`.  A GC root until `Vm::unbind` clears it.
 //!
@@ -217,18 +217,19 @@ impl VmInner {
         self.globals.insert(name_sid, JsValue::Object(ctor));
     }
 
-    /// Return the per-document `Selection` `[SameObject]` wrapper,
-    /// allocating it on the first `window.getSelection()` /
+    /// Return the wrapper of the document's one `Selection`
+    /// (Selection API §2), allocating it on the first `window.getSelection()` /
     /// `document.getSelection()` call.  The wrapper itself is
     /// payload-free (`ObjectKind::Selection`); the actual state is
     /// reached via the `HostData::selection_state` singleton.
     ///
     /// Re-allocates after `Vm::unbind` (which clears
     /// `selection_instance` along with the rest of the per-document
-    /// state); a JS reference retained across rebind brand-checks
-    /// successfully but its method calls will surface
-    /// `InvalidStateError` until the next `getSelection()` call
-    /// materialises a fresh wrapper.
+    /// state). A JS reference retained across `Vm::unbind` throws
+    /// `InvalidStateError` from its methods while the VM is unbound.
+    /// After a rebind they act on the new bind's `selection_state`,
+    /// which the first access creates, although `getSelection()`
+    /// returns a different wrapper.
     pub(in crate::vm) fn alloc_or_cached_selection(&mut self) -> ObjectId {
         if let Some(host) = self.host_data.as_deref() {
             if let Some(id) = host.selection_instance {
@@ -451,9 +452,10 @@ fn arg_bool_optional(ctx: &mut NativeContext<'_>, arg: Option<JsValue>) -> Resul
 // Range wrapper materialisation (getRangeAt)
 // ---------------------------------------------------------------------------
 
-/// Build or look up the `[SameObject]` Range wrapper for `range_id`.
+/// Build or look up the Range wrapper for `range_id`.
 /// Reuses the existing `HostData::range_instances` cache so
-/// `sel.getRangeAt(0) === sel.getRangeAt(0)` holds.
+/// `sel.getRangeAt(0) === sel.getRangeAt(0)` holds: `getRangeAt()` returns
+/// the range this selection is associated with (Selection API §3).
 fn wrap_range_id(ctx: &mut NativeContext<'_>, range_id: RangeId) -> ObjectId {
     let host = ctx.host();
     if let Some(&existing) = host.range_instances.get(&range_id.0) {

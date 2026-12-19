@@ -2,7 +2,7 @@
 //!
 //! The listener store and the Node wrapper cache, `gc_root_object_ids`,
 //! and the read-only accessors the GC trace fan-out uses (TreeWalker /
-//! NodeIterator / Range / Selection tables).
+//! NodeIterator tables).
 //! Carved out of `host_data/mod.rs` as a cohesion seam (pure move).
 
 use super::super::super::value::ObjectId;
