@@ -183,7 +183,7 @@ pub(crate) fn build_style_for_subject(
     adjust_display(&mut style, subject, effective_parent);
 
     // Phase 12: Background layers (CSS Backgrounds Level 3).
-    resolve_background_layers(winners, &mut style);
+    resolve_background_lists(winners, parent_style, &elem_ctx, &mut style);
 
     // Phase 13: Transform properties (CSS Transforms L1/L2, will-change).
     resolve_transform_properties(&mut style, winners, parent_style, &elem_ctx);
@@ -368,105 +368,95 @@ fn resolve_transform_properties(
     }
 }
 
-/// Resolve background layer properties from the winning property map.
-///
-/// Reads `background-image`, `background-position`, `background-size`,
-/// `background-repeat`, `background-origin`, `background-clip`, and
-/// `background-attachment` from `winners` and assembles resolved
-/// `BackgroundLayer` values into `style.background_layers`.
-///
-/// If all layers have `background-image: none`, the field is set to `None`
-/// (zero-cost default).
-fn resolve_background_layers(winners: &PropertyMap<'_>, style: &mut ComputedStyle) {
-    use elidex_plugin::background::{BackgroundImage, BackgroundLayer};
-
-    let image_value = winners.get("background-image").copied();
-    let Some(img_val) = image_value else {
-        return;
+/// CSS Backgrounds 3 §2.1 retains every computed value before layer matching.
+fn resolve_background_lists(
+    winners: &PropertyMap<'_>,
+    parent: &ComputedStyle,
+    ctx: &ResolveContext,
+    style: &mut ComputedStyle,
+) {
+    use elidex_css_background::{
+        resolve_bg_attachment, resolve_bg_image, resolve_bg_position, resolve_bg_repeat,
+        resolve_bg_size, resolve_box_area_keyword,
     };
+    use elidex_plugin::background::{BackgroundList, BackgroundLists};
 
-    // Build image list
-    let images: Vec<BackgroundImage> = match img_val {
-        CssValue::List(items) => items
-            .iter()
-            .map(elidex_css_background::resolve_bg_image)
-            .collect(),
-        other => vec![elidex_css_background::resolve_bg_image(other)],
-    };
-
-    // If all images are None, no layers needed.
-    if images.iter().all(|i| *i == BackgroundImage::None) {
-        style.background_layers = None;
+    fn list<T: Clone + PartialEq>(
+        value: Option<&&CssValue>,
+        initial: &BackgroundList<T>,
+        parent: &BackgroundList<T>,
+        resolve: impl Fn(&CssValue) -> T,
+    ) -> BackgroundList<T> {
+        match value.copied() {
+            None | Some(CssValue::Initial | CssValue::Unset) => initial.clone(),
+            Some(CssValue::Inherit) => parent.clone(),
+            Some(CssValue::List(items)) => BackgroundList::from_values(items.iter().map(resolve))
+                .unwrap_or_else(|| initial.clone()),
+            Some(v) => {
+                let item = resolve(v);
+                if initial.values() == std::slice::from_ref(&item) {
+                    initial.clone()
+                } else {
+                    BackgroundList::single(item)
+                }
+            }
+        }
+    }
+    if !winners
+        .keys()
+        .any(|name| name.starts_with("background-") && *name != "background-color")
+    {
         return;
     }
-
-    // Helper: get per-layer values from a winning property, cycling as needed.
-    let get_list = |prop: &str| -> Vec<&CssValue> {
-        match winners.get(prop).copied() {
-            Some(CssValue::List(items)) => items.iter().collect(),
-            None | Some(CssValue::Initial | CssValue::Unset) => vec![],
-            Some(v) => vec![v],
-        }
+    let initial = BackgroundLists::initial();
+    let inherited = parent.backgrounds();
+    let lists = BackgroundLists {
+        images: list(
+            winners.get("background-image"),
+            &initial.images,
+            &inherited.images,
+            resolve_bg_image,
+        ),
+        positions: list(
+            winners.get("background-position"),
+            &initial.positions,
+            &inherited.positions,
+            |v| resolve_bg_position(v, ctx),
+        ),
+        sizes: list(
+            winners.get("background-size"),
+            &initial.sizes,
+            &inherited.sizes,
+            |v| resolve_bg_size(v, ctx),
+        ),
+        repeats: list(
+            winners.get("background-repeat"),
+            &initial.repeats,
+            &inherited.repeats,
+            resolve_bg_repeat,
+        ),
+        origins: list(
+            winners.get("background-origin"),
+            &initial.origins,
+            &inherited.origins,
+            resolve_box_area_keyword,
+        ),
+        clips: list(
+            winners.get("background-clip"),
+            &initial.clips,
+            &inherited.clips,
+            resolve_box_area_keyword,
+        ),
+        attachments: list(
+            winners.get("background-attachment"),
+            &initial.attachments,
+            &inherited.attachments,
+            resolve_bg_attachment,
+        ),
     };
-
-    let positions = get_list("background-position");
-    let sizes = get_list("background-size");
-    let repeats = get_list("background-repeat");
-    let origins = get_list("background-origin");
-    let clips = get_list("background-clip");
-    let attachments = get_list("background-attachment");
-
-    let layers: Vec<BackgroundLayer> = images
-        .into_iter()
-        .enumerate()
-        .map(|(i, image)| {
-            let position = positions
-                .get(i % positions.len().max(1))
-                .map_or_else(Default::default, |v| {
-                    elidex_css_background::resolve_bg_position(v)
-                });
-            let size = sizes
-                .get(i % sizes.len().max(1))
-                .map_or_else(Default::default, |v| {
-                    elidex_css_background::resolve_bg_size(v)
-                });
-            let repeat = repeats
-                .get(i % repeats.len().max(1))
-                .map_or_else(Default::default, |v| {
-                    elidex_css_background::resolve_bg_repeat(v)
-                });
-            let origin = origins
-                .get(i % origins.len().max(1))
-                .map_or_else(Default::default, |v| {
-                    elidex_css_background::resolve_box_area_keyword(v)
-                });
-            let clip = clips.get(i % clips.len().max(1)).map_or_else(
-                || elidex_plugin::background::BoxArea::BorderBox,
-                |v| elidex_css_background::resolve_box_area_keyword(v),
-            );
-            let attachment = attachments
-                .get(i % attachments.len().max(1))
-                .map_or_else(Default::default, |v| {
-                    elidex_css_background::resolve_bg_attachment(v)
-                });
-
-            BackgroundLayer {
-                image,
-                position,
-                size,
-                repeat,
-                origin,
-                clip,
-                attachment,
-            }
-        })
-        .collect();
-
-    style.background_layers = if layers.is_empty() {
-        None
-    } else {
-        Some(layers.into_boxed_slice())
-    };
+    if &lists != initial {
+        style.background_lists = Some(std::sync::Arc::new(lists));
+    }
 }
 
 #[cfg(test)]

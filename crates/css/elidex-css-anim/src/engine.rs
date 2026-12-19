@@ -249,11 +249,14 @@ impl ActiveAnimations {
         property: &str,
         before: elidex_plugin::CssValue,
         after: &elidex_plugin::CssValue,
-        properties: &[crate::style::TransitionProperty],
+        style: &crate::style::AnimStyle,
         events: &mut Vec<(EntityId, AnimationEvent)>,
     ) -> Option<elidex_plugin::CssValue> {
-        let matches = crate::detection::find_transition_index(properties, property).is_some();
-        if matches && self.completed_transitions.get(property) == Some(after) {
+        let matched = crate::detection::find_transition_index(&style.transition_property, property);
+        let can_start = matched
+            .and_then(|index| crate::detection::positive_timing(style, index))
+            .is_some();
+        if matched.is_some() && self.completed_transitions.get(property) == Some(after) {
             return None;
         }
         let before = self
@@ -261,14 +264,14 @@ impl ActiveAnimations {
             .remove(property)
             .unwrap_or(before);
         let Some(index) = self.transitions.iter().position(|t| t.property == property) else {
-            return matches.then_some(before);
+            return can_start.then_some(before);
         };
         let transition = &self.transitions[index];
-        if matches && transition.end_value() == after {
+        if matched.is_some() && transition.end_value() == after {
             return None;
         }
         let current = transition.current_value().unwrap_or(before);
-        if matches
+        if can_start
             && &current != after
             && crate::detection::transitionable_pair(property, &current, after)
         {

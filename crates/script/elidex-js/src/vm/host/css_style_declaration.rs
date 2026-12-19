@@ -877,7 +877,7 @@ fn native_css_escape(
     Ok(JsValue::String(out_sid))
 }
 
-/// `CSS.supports(property, value)` 2-arg form (CSSOM §6.7.1) — feature
+/// `CSS.supports(property, value)` 2-arg form (CSS Conditional 3 §7.5) — feature
 /// query against the declaration parser.  `CSS.supports(condition)` 1-arg
 /// form is deferred (slot `#11-css-supports-condition`); PR-A returns
 /// `false` for any 1-arg call so framework feature-detect calls fail
@@ -903,7 +903,7 @@ fn native_css_supports(
     let val_sid = super::super::coerce::to_string(ctx.vm, args[1])?;
     let property = ctx.vm.strings.get_utf8(prop_sid);
     let value = ctx.vm.strings.get_utf8(val_sid);
-    let css = format!("{property}: {value};");
-    let supported = !elidex_css::parse_declaration_block(&css).is_empty();
-    Ok(JsValue::Boolean(supported))
+    Ok(JsValue::Boolean(
+        elidex_dom_api::css_namespace::supports_property(&property, &value),
+    ))
 }

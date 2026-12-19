@@ -3,7 +3,7 @@ use elidex_css::{parse_stylesheet_with_registry, Origin};
 use elidex_plugin::{LengthUnit, PageSelector};
 
 fn sheet(css: &str, origin: Origin) -> Stylesheet {
-    parse_stylesheet_with_registry(css, origin, Some(crate::default_css_property_registry()))
+    parse_stylesheet_with_registry(css, origin, crate::default_css_property_registry())
 }
 
 fn prepare(sheets: &[&Stylesheet]) -> PreparedPages {
@@ -269,6 +269,17 @@ fn box_font_keeps_zero_in_both_absolute_units() {
             .value;
         assert_eq!(*value, CssValue::Length(px, LengthUnit::Px));
     }
+}
+
+#[test]
+fn calc_known_basis_cancels_before_multiplication() {
+    let s = sheet(
+        "@page {size:100px; margin:0; margin-left:calc((100px - 100%) * 1e18 + 10px)}",
+        Origin::Author,
+    );
+    let page = prepare(&[&s]).select(1, false).geometry;
+    assert_eq!(page.margins.left, 10.);
+    assert_eq!(page.area().size.width, 90.);
 }
 
 #[test]

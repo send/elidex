@@ -78,7 +78,7 @@ fn parse_bg_repeat_two_values() {
     let v = parse_value("background-repeat", "repeat no-repeat");
     assert_eq!(
         v,
-        CssValue::List(vec![
+        CssValue::SpaceList(vec![
             CssValue::Keyword("repeat".into()),
             CssValue::Keyword("no-repeat".into()),
         ])
@@ -90,7 +90,7 @@ fn parse_bg_repeat_x() {
     let v = parse_value("background-repeat", "repeat-x");
     assert_eq!(
         v,
-        CssValue::List(vec![
+        CssValue::SpaceList(vec![
             CssValue::Keyword("repeat".into()),
             CssValue::Keyword("no-repeat".into()),
         ])
@@ -102,7 +102,7 @@ fn parse_bg_repeat_y() {
     let v = parse_value("background-repeat", "repeat-y");
     assert_eq!(
         v,
-        CssValue::List(vec![
+        CssValue::SpaceList(vec![
             CssValue::Keyword("no-repeat".into()),
             CssValue::Keyword("repeat".into()),
         ])
@@ -114,7 +114,7 @@ fn parse_bg_repeat_space_round() {
     let v = parse_value("background-repeat", "space round");
     assert_eq!(
         v,
-        CssValue::List(vec![
+        CssValue::SpaceList(vec![
             CssValue::Keyword("space".into()),
             CssValue::Keyword("round".into()),
         ])
@@ -164,7 +164,10 @@ fn parse_bg_position_keyword() {
     let v = &decls[0].value;
     assert_eq!(
         v,
-        &CssValue::List(vec![CssValue::Percentage(50.0), CssValue::Percentage(50.0)])
+        &CssValue::SpaceList(vec![
+            CssValue::Keyword("center".into()),
+            CssValue::Keyword("center".into())
+        ])
     );
 }
 
@@ -174,7 +177,10 @@ fn parse_bg_position_two_values() {
     let v = &decls[0].value;
     assert_eq!(
         v,
-        &CssValue::List(vec![CssValue::Percentage(0.0), CssValue::Percentage(0.0)])
+        &CssValue::SpaceList(vec![
+            CssValue::Keyword("left".into()),
+            CssValue::Keyword("top".into())
+        ])
     );
 }
 
@@ -184,7 +190,7 @@ fn parse_bg_position_length() {
     let v = &decls[0].value;
     assert_eq!(
         v,
-        &CssValue::List(vec![
+        &CssValue::SpaceList(vec![
             CssValue::Length(10.0, LengthUnit::Px),
             CssValue::Length(20.0, LengthUnit::Px),
         ])
@@ -210,7 +216,7 @@ fn parse_bg_size_contain() {
 #[test]
 fn parse_bg_size_auto() {
     let v = parse_value("background-size", "auto");
-    assert_eq!(v, CssValue::Auto);
+    assert_eq!(v, CssValue::SpaceList(vec![CssValue::Auto; 2]));
 }
 
 #[test]
@@ -218,7 +224,7 @@ fn parse_bg_size_length() {
     let v = parse_value("background-size", "100px 50px");
     assert_eq!(
         v,
-        CssValue::List(vec![
+        CssValue::SpaceList(vec![
             CssValue::Length(100.0, LengthUnit::Px),
             CssValue::Length(50.0, LengthUnit::Px),
         ])
@@ -321,7 +327,7 @@ fn resolve_bg_repeat_keyword() {
 
 #[test]
 fn resolve_bg_repeat_two_axis() {
-    let r = crate::resolve_bg_repeat(&CssValue::List(vec![
+    let r = crate::resolve_bg_repeat(&CssValue::SpaceList(vec![
         CssValue::Keyword("repeat".into()),
         CssValue::Keyword("no-repeat".into()),
     ]));
@@ -336,13 +342,27 @@ fn resolve_bg_repeat_two_axis() {
 
 #[test]
 fn resolve_bg_size_cover() {
-    let s = crate::resolve_bg_size(&CssValue::Keyword("cover".into()));
+    let s = crate::resolve_bg_size(
+        &CssValue::Keyword("cover".into()),
+        &ResolveContext {
+            em_base: 16.,
+            root_font_size: 16.,
+            viewport: Size::new(800., 600.),
+        },
+    );
     assert_eq!(s, BgSize::Cover);
 }
 
 #[test]
 fn resolve_bg_size_auto() {
-    let s = crate::resolve_bg_size(&CssValue::Auto);
+    let s = crate::resolve_bg_size(
+        &CssValue::Auto,
+        &ResolveContext {
+            em_base: 16.,
+            root_font_size: 16.,
+            viewport: Size::new(800., 600.),
+        },
+    );
     assert_eq!(s, BgSize::default());
 }
 
@@ -382,13 +402,10 @@ fn get_computed_bg_image_none() {
 #[test]
 fn get_computed_bg_image_url() {
     let style = ComputedStyle {
-        background_layers: Some(
-            vec![BackgroundLayer {
-                image: BackgroundImage::Url("bg.png".into()),
-                ..BackgroundLayer::default()
-            }]
-            .into_boxed_slice(),
-        ),
+        background_lists: Some(std::sync::Arc::new(BackgroundLists {
+            images: BackgroundList::single(BackgroundImage::Url("bg.png".into())),
+            ..BackgroundLists::initial().clone()
+        })),
         ..Default::default()
     };
     let v = BackgroundHandler.get_computed("background-image", &style);
@@ -606,26 +623,23 @@ fn parse_background_shorthand_no_repeat() {
 #[test]
 fn get_computed_linear_gradient_serialization() {
     let style = ComputedStyle {
-        background_layers: Some(
-            vec![BackgroundLayer {
-                image: BackgroundImage::LinearGradient(LinearGradient {
-                    angle: 45.0,
-                    stops: vec![
-                        ColorStop {
-                            color: CssColor::RED,
-                            position: 0.0,
-                        },
-                        ColorStop {
-                            color: CssColor::BLUE,
-                            position: 1.0,
-                        },
-                    ],
-                    repeating: false,
-                }),
-                ..BackgroundLayer::default()
-            }]
-            .into_boxed_slice(),
-        ),
+        background_lists: Some(std::sync::Arc::new(BackgroundLists {
+            images: BackgroundList::single(BackgroundImage::LinearGradient(LinearGradient {
+                angle: 45.0,
+                stops: vec![
+                    ColorStop {
+                        color: CssColor::RED,
+                        position: 0.0,
+                    },
+                    ColorStop {
+                        color: CssColor::BLUE,
+                        position: 1.0,
+                    },
+                ],
+                repeating: false,
+            })),
+            ..BackgroundLists::initial().clone()
+        })),
         ..Default::default()
     };
     let v = BackgroundHandler.get_computed("background-image", &style);
@@ -639,26 +653,23 @@ fn get_computed_linear_gradient_serialization() {
 #[test]
 fn get_computed_linear_gradient_default_angle() {
     let style = ComputedStyle {
-        background_layers: Some(
-            vec![BackgroundLayer {
-                image: BackgroundImage::LinearGradient(LinearGradient {
-                    angle: 180.0,
-                    stops: vec![
-                        ColorStop {
-                            color: CssColor::RED,
-                            position: 0.0,
-                        },
-                        ColorStop {
-                            color: CssColor::BLUE,
-                            position: 1.0,
-                        },
-                    ],
-                    repeating: false,
-                }),
-                ..BackgroundLayer::default()
-            }]
-            .into_boxed_slice(),
-        ),
+        background_lists: Some(std::sync::Arc::new(BackgroundLists {
+            images: BackgroundList::single(BackgroundImage::LinearGradient(LinearGradient {
+                angle: 180.0,
+                stops: vec![
+                    ColorStop {
+                        color: CssColor::RED,
+                        position: 0.0,
+                    },
+                    ColorStop {
+                        color: CssColor::BLUE,
+                        position: 1.0,
+                    },
+                ],
+                repeating: false,
+            })),
+            ..BackgroundLists::initial().clone()
+        })),
         ..Default::default()
     };
     let v = BackgroundHandler.get_computed("background-image", &style);
@@ -674,26 +685,23 @@ fn get_computed_linear_gradient_default_angle() {
 #[test]
 fn get_computed_repeating_linear_gradient() {
     let style = ComputedStyle {
-        background_layers: Some(
-            vec![BackgroundLayer {
-                image: BackgroundImage::LinearGradient(LinearGradient {
-                    angle: 90.0,
-                    stops: vec![
-                        ColorStop {
-                            color: CssColor::RED,
-                            position: 0.0,
-                        },
-                        ColorStop {
-                            color: CssColor::BLUE,
-                            position: 0.5,
-                        },
-                    ],
-                    repeating: true,
-                }),
-                ..BackgroundLayer::default()
-            }]
-            .into_boxed_slice(),
-        ),
+        background_lists: Some(std::sync::Arc::new(BackgroundLists {
+            images: BackgroundList::single(BackgroundImage::LinearGradient(LinearGradient {
+                angle: 90.0,
+                stops: vec![
+                    ColorStop {
+                        color: CssColor::RED,
+                        position: 0.0,
+                    },
+                    ColorStop {
+                        color: CssColor::BLUE,
+                        position: 0.5,
+                    },
+                ],
+                repeating: true,
+            })),
+            ..BackgroundLists::initial().clone()
+        })),
         ..Default::default()
     };
     let v = BackgroundHandler.get_computed("background-image", &style);
@@ -704,27 +712,24 @@ fn get_computed_repeating_linear_gradient() {
 #[test]
 fn get_computed_radial_gradient_serialization() {
     let style = ComputedStyle {
-        background_layers: Some(
-            vec![BackgroundLayer {
-                image: BackgroundImage::RadialGradient(RadialGradient {
-                    center: Point::new(50.0, 50.0), // default center
-                    radii: Size::new(100.0, 100.0),
-                    stops: vec![
-                        ColorStop {
-                            color: CssColor::RED,
-                            position: 0.0,
-                        },
-                        ColorStop {
-                            color: CssColor::BLUE,
-                            position: 1.0,
-                        },
-                    ],
-                    repeating: false,
-                }),
-                ..BackgroundLayer::default()
-            }]
-            .into_boxed_slice(),
-        ),
+        background_lists: Some(std::sync::Arc::new(BackgroundLists {
+            images: BackgroundList::single(BackgroundImage::RadialGradient(RadialGradient {
+                center: Point::new(50.0, 50.0), // default center
+                radii: Size::new(100.0, 100.0),
+                stops: vec![
+                    ColorStop {
+                        color: CssColor::RED,
+                        position: 0.0,
+                    },
+                    ColorStop {
+                        color: CssColor::BLUE,
+                        position: 1.0,
+                    },
+                ],
+                repeating: false,
+            })),
+            ..BackgroundLists::initial().clone()
+        })),
         ..Default::default()
     };
     let v = BackgroundHandler.get_computed("background-image", &style);
@@ -737,27 +742,24 @@ fn get_computed_radial_gradient_serialization() {
 #[test]
 fn get_computed_radial_gradient_custom_center() {
     let style = ComputedStyle {
-        background_layers: Some(
-            vec![BackgroundLayer {
-                image: BackgroundImage::RadialGradient(RadialGradient {
-                    center: Point::new(25.0, 75.0),
-                    radii: Size::new(100.0, 100.0),
-                    stops: vec![
-                        ColorStop {
-                            color: CssColor::RED,
-                            position: 0.0,
-                        },
-                        ColorStop {
-                            color: CssColor::BLUE,
-                            position: 1.0,
-                        },
-                    ],
-                    repeating: false,
-                }),
-                ..BackgroundLayer::default()
-            }]
-            .into_boxed_slice(),
-        ),
+        background_lists: Some(std::sync::Arc::new(BackgroundLists {
+            images: BackgroundList::single(BackgroundImage::RadialGradient(RadialGradient {
+                center: Point::new(25.0, 75.0),
+                radii: Size::new(100.0, 100.0),
+                stops: vec![
+                    ColorStop {
+                        color: CssColor::RED,
+                        position: 0.0,
+                    },
+                    ColorStop {
+                        color: CssColor::BLUE,
+                        position: 1.0,
+                    },
+                ],
+                repeating: false,
+            })),
+            ..BackgroundLists::initial().clone()
+        })),
         ..Default::default()
     };
     let v = BackgroundHandler.get_computed("background-image", &style);
@@ -768,28 +770,25 @@ fn get_computed_radial_gradient_custom_center() {
 #[test]
 fn get_computed_conic_gradient_serialization() {
     let style = ComputedStyle {
-        background_layers: Some(
-            vec![BackgroundLayer {
-                image: BackgroundImage::ConicGradient(ConicGradient {
-                    center: Point::new(50.0, 50.0),
-                    start_angle: 45.0,
-                    end_angle: 405.0,
-                    stops: vec![
-                        ColorStop {
-                            color: CssColor::RED,
-                            position: 0.0,
-                        },
-                        ColorStop {
-                            color: CssColor::BLUE,
-                            position: 360.0,
-                        },
-                    ],
-                    repeating: false,
-                }),
-                ..BackgroundLayer::default()
-            }]
-            .into_boxed_slice(),
-        ),
+        background_lists: Some(std::sync::Arc::new(BackgroundLists {
+            images: BackgroundList::single(BackgroundImage::ConicGradient(ConicGradient {
+                center: Point::new(50.0, 50.0),
+                start_angle: 45.0,
+                end_angle: 405.0,
+                stops: vec![
+                    ColorStop {
+                        color: CssColor::RED,
+                        position: 0.0,
+                    },
+                    ColorStop {
+                        color: CssColor::BLUE,
+                        position: 360.0,
+                    },
+                ],
+                repeating: false,
+            })),
+            ..BackgroundLists::initial().clone()
+        })),
         ..Default::default()
     };
     let v = BackgroundHandler.get_computed("background-image", &style);
@@ -805,28 +804,25 @@ fn get_computed_conic_gradient_serialization() {
 #[test]
 fn get_computed_conic_gradient_default_angle_custom_center() {
     let style = ComputedStyle {
-        background_layers: Some(
-            vec![BackgroundLayer {
-                image: BackgroundImage::ConicGradient(ConicGradient {
-                    center: Point::new(30.0, 70.0),
-                    start_angle: 0.0,
-                    end_angle: 360.0,
-                    stops: vec![
-                        ColorStop {
-                            color: CssColor::RED,
-                            position: 0.0,
-                        },
-                        ColorStop {
-                            color: CssColor::BLUE,
-                            position: 360.0,
-                        },
-                    ],
-                    repeating: false,
-                }),
-                ..BackgroundLayer::default()
-            }]
-            .into_boxed_slice(),
-        ),
+        background_lists: Some(std::sync::Arc::new(BackgroundLists {
+            images: BackgroundList::single(BackgroundImage::ConicGradient(ConicGradient {
+                center: Point::new(30.0, 70.0),
+                start_angle: 0.0,
+                end_angle: 360.0,
+                stops: vec![
+                    ColorStop {
+                        color: CssColor::RED,
+                        position: 0.0,
+                    },
+                    ColorStop {
+                        color: CssColor::BLUE,
+                        position: 360.0,
+                    },
+                ],
+                repeating: false,
+            })),
+            ..BackgroundLists::initial().clone()
+        })),
         ..Default::default()
     };
     let v = BackgroundHandler.get_computed("background-image", &style);

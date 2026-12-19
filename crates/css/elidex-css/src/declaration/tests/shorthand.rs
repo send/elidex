@@ -97,18 +97,6 @@ fn global_keyword_expands_text_decoration_shorthand() {
 }
 
 #[test]
-fn global_keyword_expands_background_shorthand() {
-    let decls = parse_single("background", "inherit");
-    assert_eq!(decls.len(), 8);
-    assert_eq!(decls[0].property, "background-color");
-    assert_eq!(decls[0].value, CssValue::Inherit);
-    assert_eq!(decls[1].property, "background-image");
-    assert_eq!(decls[1].value, CssValue::Inherit);
-    assert_eq!(decls[7].property, "background-attachment");
-    assert_eq!(decls[7].value, CssValue::Inherit);
-}
-
-#[test]
 fn global_keyword_expands_border_bottom_shorthand() {
     let decls = parse_single("border-bottom", "inherit");
     assert_eq!(decls.len(), 3);
@@ -464,30 +452,6 @@ fn font_shorthand_invalid_missing_family() {
     assert!(decls.is_empty());
 }
 
-// --- Background shorthand ---
-
-#[test]
-fn parse_background_hex_color() {
-    let decls = parse_single("background", "#ff0000");
-    assert_eq!(decls.len(), 8);
-    assert!(decls[1..]
-        .iter()
-        .all(|decl| decl.value == CssValue::Initial));
-    assert_eq!(decls[0].property, "background-color");
-    assert_eq!(decls[0].value, CssValue::Color(CssColor::RED));
-}
-
-#[test]
-fn parse_background_named_color() {
-    let decls = parse_single("background", "red");
-    assert_eq!(decls.len(), 8);
-    assert!(decls[1..]
-        .iter()
-        .all(|decl| decl.value == CssValue::Initial));
-    assert_eq!(decls[0].property, "background-color");
-    assert_eq!(decls[0].value, CssValue::Color(CssColor::RED));
-}
-
 // --- Content property ---
 
 #[test]
@@ -618,7 +582,6 @@ fn physical_shorthands_expand_all_supported_members() {
         ("gap", "1px"),
         ("list-style", "disc"),
         ("font", "12px serif"),
-        ("background", "red"),
         ("border-spacing", "2px"),
         ("grid-column", "1"),
         ("grid-row", "1"),

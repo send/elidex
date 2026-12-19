@@ -100,7 +100,7 @@ pub fn parse_value_for_property(
     Some(decls)
 }
 
-/// Is `name` a valid CSS custom-property name (CSS Syntax 3 — a `--`
+/// Does `name` have the token shape of a CSS custom-property name (CSS Syntax 3 — a `--`
 /// dashed-ident, i.e. a single `<ident-token>` spanning the whole string)?
 ///
 /// Rejects names that merely start with `--` but carry CSS delimiters
@@ -110,12 +110,12 @@ pub fn parse_value_for_property(
 /// escaped delimiter (`--a\;b`) is a single ident token and is accepted —
 /// it round-trips with the escape intact.
 fn is_valid_custom_property_name(name: &str) -> bool {
-    if !name.starts_with("--") {
-        return false;
-    }
     let mut pi = ParserInput::new(name);
     let mut parser = Parser::new(&mut pi);
-    parser.expect_ident().is_ok() && parser.is_exhausted()
+    parser
+        .expect_ident()
+        .is_ok_and(|ident| super::is_custom_property_ident(ident))
+        && parser.is_exhausted()
 }
 
 /// Serialize a parsed declaration `value` for storage in [`InlineStyle`]

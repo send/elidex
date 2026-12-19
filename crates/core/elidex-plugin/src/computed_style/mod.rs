@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 
-use crate::background::BackgroundLayer;
+use crate::background::BackgroundLists;
 use crate::{BackfaceVisibility, CssColor, EdgeSizes, TransformFunction, TransformStyle};
 
 /// Define a CSS keyword enum with `Default` (first variant), `AsRef<str>`, and
@@ -194,9 +194,8 @@ pub struct ComputedStyle {
     pub unicode_bidi: UnicodeBidi,
     /// Background color. Initial: transparent.
     pub background_color: CssColor,
-    /// Background image layers (CSS Backgrounds Level 3).
-    /// `None` = no background images (zero-cost default).
-    pub background_layers: Option<Box<[BackgroundLayer]>>,
+    /// Independent background longhands. None represents all initial lists.
+    pub background_lists: Option<std::sync::Arc<BackgroundLists>>,
 
     /// Overflow behavior on the x-axis. Initial: Visible.
     pub overflow_x: Overflow,
@@ -478,7 +477,7 @@ impl Default for ComputedStyle {
             position: Position::default(),
             unicode_bidi: UnicodeBidi::default(),
             background_color: CssColor::TRANSPARENT,
-            background_layers: None,
+            background_lists: None,
             overflow_x: Overflow::default(),
             overflow_y: Overflow::default(),
 
@@ -647,6 +646,14 @@ impl Default for ComputedStyle {
 }
 
 impl ComputedStyle {
+    /// Borrow the unexpanded longhands, sharing initial values across styles.
+    #[must_use]
+    pub fn backgrounds(&self) -> &BackgroundLists {
+        self.background_lists
+            .as_deref()
+            .unwrap_or(BackgroundLists::initial())
+    }
+
     /// Returns `true` if this element is a scroll container on either axis.
     #[must_use]
     pub fn is_scroll_container(&self) -> bool {

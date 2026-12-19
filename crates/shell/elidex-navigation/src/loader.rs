@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::collections::HashMap;
 
 use elidex_css::{Origin, Stylesheet};
-use elidex_dom_compat::parse_compat_stylesheet;
+use elidex_dom_compat::parse_compat_stylesheet_with_registry;
 use elidex_ecs::{BackgroundImages, EcsDom, Entity, ImageData, LinkStylesheet};
 use elidex_net::broker::NetworkHandle;
 use elidex_net::NetError;
@@ -228,17 +228,20 @@ pub fn load_document(
     let document = parse_result.document;
 
     // 4. Extract and fetch stylesheets.
+    let registry = elidex_style::default_css_property_registry();
+    let parse_author =
+        |css: &str| parse_compat_stylesheet_with_registry(css, Origin::Author, registry);
     let style_sources = extract_style_sources(&dom, document);
     let mut stylesheets = Vec::new();
     for source in &style_sources {
         match source {
             StyleSource::Inline(css) => {
-                stylesheets.push(parse_compat_stylesheet(css, Origin::Author));
+                stylesheets.push(parse_author(css));
             }
             StyleSource::External { href, entity } => {
                 match resolve_and_fetch_text(&response.url, href, network_handle) {
                     Ok((css_text, sheet_url)) => {
-                        stylesheets.push(parse_compat_stylesheet(&css_text, Origin::Author));
+                        stylesheets.push(parse_author(&css_text));
                         // HTML §4.6.8.23: a successfully fetched stylesheet
                         // resource becomes the link's associated CSS style
                         // sheet — store it on the `<link>` entity so the VM
@@ -515,7 +518,7 @@ fn fetch_and_cache<S: std::hash::BuildHasher>(
     }
 }
 
-/// Fetch and attach background images for all elements with `background_layers`.
+/// Fetch and attach background images for all elements with `background_lists`.
 ///
 /// Walks all entities with a `ComputedStyle`, checks for URL-based background
 /// layers, fetches/decodes images, and inserts `BackgroundImages` components.
@@ -527,26 +530,26 @@ pub fn fetch_background_images<S: std::hash::BuildHasher>(
     url_cache: &mut std::collections::HashMap<String, Arc<ImageData>, S>,
 ) {
     // Collect entities that need background images.
-    let mut entities_with_bg: Vec<(Entity, Vec<BackgroundImage>)> = Vec::new();
+    let mut entities_with_bg = Vec::new();
     {
         let world = dom.world();
         for (entity, style) in &mut world.query::<(Entity, &ComputedStyle)>() {
-            if let Some(ref layers) = style.background_layers {
-                let images: Vec<BackgroundImage> = layers.iter().map(|l| l.image.clone()).collect();
-                entities_with_bg.push((entity, images));
+            if let Some(lists) = &style.background_lists {
+                if lists
+                    .images
+                    .values()
+                    .iter()
+                    .any(|img| matches!(img, BackgroundImage::Url(_)))
+                {
+                    entities_with_bg.push((entity, lists.images.clone()));
+                }
             }
         }
     }
 
     for (entity, images) in entities_with_bg {
-        let has_url = images
-            .iter()
-            .any(|img| matches!(img, BackgroundImage::Url(_)));
-        if !has_url {
-            continue;
-        }
-
         let layers: Vec<Option<Arc<ImageData>>> = images
+            .values()
             .iter()
             .map(|img| match img {
                 BackgroundImage::Url(url_str) => {

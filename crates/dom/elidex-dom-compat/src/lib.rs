@@ -16,7 +16,7 @@
 //! - **Presentational hints** ([`get_presentational_hints`]): converts HTML
 //!   attributes (`bgcolor`, `width`, `border`, `color`, etc.) into CSS
 //!   declarations that participate in the cascade.
-//! - **Vendor prefix strip** ([`strip_vendor_prefixes`], [`parse_compat_stylesheet`]):
+//! - **Vendor prefix strip** ([`strip_vendor_prefixes`], [`parse_compat_stylesheet_with_registry`]):
 //!   removes `-webkit-`, `-moz-`, `-ms-`, `-o-` prefixes from CSS property names.
 //! - **Legacy DOM API**: documents compat behavior for `document.all` and
 //!   `document.write` (stubs in elidex-js).
@@ -44,6 +44,4 @@ mod tests;
 
 pub use legacy_ua::legacy_ua_stylesheet;
 pub use presentational::get_presentational_hints;
-pub use vendor_prefix::{
-    parse_compat_stylesheet, parse_compat_stylesheet_with_registry, strip_vendor_prefixes,
-};
+pub use vendor_prefix::{parse_compat_stylesheet_with_registry, strip_vendor_prefixes};
