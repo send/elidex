@@ -775,3 +775,95 @@ fn is_form_owner_cross_tree_empty_id_false() {
     let _ = dom.world_mut().insert_one(btn, fcs);
     assert!(!is_form_owner(&dom, btn, form));
 }
+
+fn append_auto_button(dom: &mut EcsDom, form: Entity, mut attrs: Attributes) -> Entity {
+    attrs.set("name", "b");
+    attrs.set("value", "v");
+    let state = FormControlState::from_element("button", &attrs).unwrap();
+    let button = dom.create_element_ownerless_fixture("button", attrs);
+    dom.world_mut().insert_one(button, state).unwrap();
+    assert!(dom.append_child(form, button));
+    button
+}
+
+// HTML §4.10.22.3 steps 10–12 recheck status. Step 7 retains submitter identity.
+#[test]
+fn auto_button_overrides_follow_status_but_entry_follows_identity() {
+    for attr in ["command", "commandfor"] {
+        let mut dom = EcsDom::new();
+        let mut attrs = Attributes::default();
+        attrs.set("action", "/base");
+        let form = dom.create_element_ownerless_fixture("form", attrs);
+        let mut overrides = Attributes::default();
+        overrides.set("formaction", "/override");
+        overrides.set("formmethod", "post");
+        let button = append_auto_button(&mut dom, form, overrides);
+        let check = |dom: &EcsDom, path: &str, verb: &str| {
+            let (action, method, _, data) =
+                navigate(build_form_submission(dom, form, Some(button)));
+            assert_eq!(encode_form_urlencoded(&data), "b=v");
+            assert_eq!(action, path);
+            assert_eq!(method, verb);
+        };
+        check(&dom, "/override", "post");
+        let _ = dom.set_attribute(button, attr, "");
+        check(&dom, "/base", "get");
+        let _ = dom.set_attribute(button, "type", "SuBmIt");
+        check(&dom, "/override", "post");
+    }
+}
+
+#[test]
+fn auto_button_dialog_result_rechecks_submit_status() {
+    let mut dom = EcsDom::new();
+    let dlg = dom.create_element_ownerless_fixture("dialog", Attributes::default());
+    let mut attrs = Attributes::default();
+    attrs.set("method", "dialog");
+    let form = dom.create_element_ownerless_fixture("form", attrs);
+    assert!(dom.append_child(dlg, form));
+    let button = append_auto_button(&mut dom, form, Attributes::default());
+    let result = |dom: &EcsDom| dialog(build_form_submission(dom, form, Some(button))).1;
+    assert_eq!(result(&dom).as_ref().and_then(|v| v.as_scalar()), Some("v"));
+    let _ = dom.set_attribute(button, "commandfor", "x");
+    assert_eq!(result(&dom), None);
+    let _ = dom.set_attribute(button, "type", "submit");
+    assert_eq!(result(&dom).as_ref().and_then(|v| v.as_scalar()), Some("v"));
+    let _ = dom.remove_attribute(button, "value");
+    assert_eq!(result(&dom), None);
+}
+
+#[test]
+fn auto_button_status_before_reconciliation_tracks_parent_and_commands() {
+    let mut dom = EcsDom::new();
+    let button = dom.create_element_ownerless_fixture("button", Attributes::default());
+    let select = dom.create_element_ownerless_fixture("select", Attributes::default());
+    let svg_select = dom.create_element_ns(
+        "select",
+        elidex_ecs::Namespace::Svg,
+        Attributes::default(),
+        elidex_ecs::NewNodeOwner::ownerless_fixture(),
+    );
+    let _ = dom.set_attribute(button, "disabled", "");
+    assert!(is_submit_button(&dom, button));
+    assert!(dom.append_child(select, button));
+    assert!(!is_submit_button(&dom, button));
+    assert!(dom.append_child(svg_select, button));
+    assert!(is_submit_button(&dom, button));
+    let _ = dom.set_attribute(button, "commandfor", "");
+    let _ = dom.set_attribute(button, "command", "");
+    assert!(!is_submit_button(&dom, button));
+    let _ = dom.remove_attribute(button, "command");
+    assert!(!is_submit_button(&dom, button));
+    let _ = dom.remove_attribute(button, "commandfor");
+    assert!(is_submit_button(&dom, button));
+}
+
+#[test]
+fn auto_button_commands_do_not_reclassify_input() {
+    let mut dom = EcsDom::new();
+    let form = dom.create_element_ownerless_fixture("form", Attributes::default());
+    let input = make_submit_button(&mut dom, form);
+    let _ = dom.set_attribute(input, "commandfor", "");
+    let _ = dom.set_attribute(input, "command", "");
+    assert!(is_submit_button(&dom, input));
+}
