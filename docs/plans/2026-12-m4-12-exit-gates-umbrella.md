@@ -7,8 +7,8 @@
   job steps) to each slice's own plan. Every slice that adds a gate job or a runner passes `/elidex-plan-review` before
   implementation (CLAUDE.md, *Edge-dense work*); doc-only and data-only slices follow the normal pre-push gate.
 - **Status**: draft 3 (2026-12-19), base `origin/main` `5337f0124`; facts added in this draft were read at `f234e343a`. The
-  architect's structural review passed at `7292f7a16` (PM 1903). The Codex plan-review at `48726670a` was REVISE; a delta check
-  of this draft follows. Open: Q1 and Q9 (§10), both with the user.
+  architect's structural review passed at `7292f7a16` (PM 1903). The Codex plan-review at `48726670a` and its delta check at
+  `948ba0187` were REVISE; this draft answers both, and the PM reads the last diff. Open: Q1 and Q9 (§10), both with the user.
 - **When this program is done**: for each of the three gates, a job with a fixed name runs on every PR that changes engine
   code, fails when a declared property regresses or when a pinned input is missing, reaches the required check through
   `CI result`, and a tracked table states with no pending row what the gate covers and what it does not; beside them, a
@@ -127,10 +127,9 @@ step-level map. Looked up with `.claude/tools/webref` (`dfn`, `body`) on 2026-12
   gate table, the known-failure file, the WPT declarations, the site list and its baseline — with their version at the PR's
   merge base, or at the first parent on a push to `main`. An old version that cannot be read is red; a table that does not
   exist there is an addition. A slice that adds one of these tables adds it to this check.
-  - A change that **weakens** a gate is red unless the same PR declares it: a row, declared ID or site removed; `live` back to
-    `pending`; a check reassigned; a known-failure entry added; a baseline regression, or an exception marked
-    as the site's own (§7.3). Strengthening additions need no
-    declaration. An emptied table shows as removed rows.
+  - A change that **weakens** a gate is red unless the same PR declares it: a row, declared ID or site removed; a row
+    moved to `not-offered` from any state; `live` back to `pending`; a check reassigned; a known-failure entry added; a baseline
+    regression, or an exception marked as the site's own (§7.3). Strengthening additions need no declaration. An emptied table shows as removed rows.
   - A **declaration** is one line the PR adds to a tracked file: the ID, the change, the reason, and the slot or decision. The
     check makes a weakening loud; it does not approve it.
 - **Gate met** (machine-evaluable, declared by a person): on one named `main` commit, (1) no row of that gate is `pending`;
@@ -343,23 +342,30 @@ By basis order:
    is that every field is a world query or a read of the display list.
 3. **Evidence** — how any other engine renders the same capture is not an expected value and is not stored by the gate.
 
-**Outcomes the runner keeps apart.** Each site runs so that an abort is seen from outside: an abort is a result (C and L
-false), and no result at all is a failure, never an empty E. A site whose run did not abort, whose document has scripts and
-which shows no evidence that they executed is red. Step budget used up, runner timeout (`failure`, §4.1) and an unrecorded
+**Outcomes the runner keeps apart.** Each site runs so that an abort is seen from outside. A **normal finish** reports C, L, E,
+F and whether scripts ran. An **abort** reports C as false and the abort's identity (what failed and where, stable across
+runs); the rest is "not observed", which is never read as empty, as false or as recovered. No result at all is a failure.
+After a normal finish, a document that has scripts but shows no evidence that they executed is red. Whether it has scripts is
+not read from the list the pipeline extracts for execution, since a defect in that list would hide both. Step budget used up, runner timeout (`failure`, §4.1) and an unrecorded
 request are three outcomes, reported as such. H-1's plan defines the end of observation for a page whose timers repeat.
 
-**Baseline**: one tracked record per site with L, C, the E set and F. **Regression** = for a site, L or C held in the old
-baseline and no longer holds, or E gained a member; undeclared, it is red in the change check (§4.1). The old baseline is the
+**Baseline**: one tracked record per site with the capture's hash and what the run reported: L, C, the E set, F and whether
+scripts ran, or the abort's identity. **Regression** = for a site, L or C held in the old baseline and no longer holds, scripts
+ran and now none does, or E gained a member; undeclared, it is red in the change check (§4.1). The old baseline is the
 version that check reads, not the PR's own copy; the run separately checks that the PR's copy equals what it measured. A
 change of F with L, C, E intact is not a failure by itself; because the run is deterministic, any change of F shows as a
 baseline diff the PR must contain, which makes behaviour changes reviewable. What fails at baseline is recorded in the
 known-failure file (B × K) under separate IDs for L, for C and for each member of E, so an exemption for one cause does not
-cover another, and one that recovers leaves the file (staleness, §4.1). An exception that the site's own code throws under
-correct behaviour is not a failure and needs no slot: the baseline line of that member says so, with the reason. A member
-with neither that reason nor a known-failure entry is red. How a member of E is identified stably is G3-4's
+cover another, and one that recovers leaves the file (staleness, §4.1). The entry for C names the abort's
+identity: an abort with another identity, or with none that can be told, is not exempted, after a new capture too. An
+exception that the site's own code throws under correct behaviour is not a failure and needs no slot: a reason beside that
+member, written by a person and kept apart from the measured fields, says so and names the capture's hash. When the site's
+capture changes, the reason no longer holds until it is declared again or the failure is registered. A member with neither a
+valid reason nor a known-failure entry is red. How a member of E is identified stably is G3-4's
 decision.
 
-**Green**: §4.1, where a site's IDs are its L, C and E members; and the baseline in the tree equals the run's output.
+**Green**: §4.1, where a site's IDs are C, L, "scripts ran" and its E members, or C alone where the baseline records an abort; and the
+measured fields of the baseline in the tree equal the run's output.
 **Met**: §4.1. No minimum number of loading sites is part of "met": PM 118 defines the gate as baseline plus regression
 detection; the count of sites satisfying L is reported with the declaration, and a threshold would be a new user decision.
 
