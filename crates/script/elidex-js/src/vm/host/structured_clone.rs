@@ -6,10 +6,7 @@
 //! `super::structured_clone_binding`.
 //!
 //! The clone is *same-realm* only (VM-defined): source and target are the
-//! VM's one realm. A clone gets that realm's intrinsic prototype for its
-//! type, except an Error, which keeps the source object's current prototype
-//! (`clone_error`) — a defect against HTML §2.7.7 step 22, which picks the
-//! intrinsic by the serialized name; slot `#11-vm-native-error-prototypes`.
+//! VM's one realm. For an Error's prototype, see `clone_error`.
 //! Cross-realm / worker clone is owned by
 //! `#11-history-state-structured-serialize-fidelity`.
 //!
@@ -53,8 +50,7 @@
 //!   `#11-offscreen-canvas-worker-transfer`.  The VM supports no transferable
 //!   (VM-defined restriction against §2.7.8 StructuredSerializeWithTransfer
 //!   step 2, which admits a non-empty transfer list), so
-//!   a non-empty `options.transfer` list throws `DataCloneError`. The
-//!   accepted values are listed at
+//!   a non-empty `options.transfer` list is rejected; see
 //!   `super::structured_clone_binding::ensure_empty_transfer_list`.
 
 #![cfg(feature = "engine")]
@@ -632,8 +628,10 @@ fn clone_regexp(vm: &mut VmInner, src: ObjectId) -> Result<JsValue, VmError> {
 
 /// Clone an Error — preserve both the `ObjectKind::Error { name }`
 /// payload and the source `.prototype` (so `new TypeError(...)`
-/// round-trips as a TypeError).  `stack` is non-standard and is
-/// deliberately dropped.
+/// round-trips as a TypeError), or use `error_prototype` when that is
+/// `None`.  HTML §2.7.7 step 22 picks the intrinsic by the serialized name
+/// instead: a defect, slot `#11-vm-native-error-prototypes`.  `stack` is
+/// non-standard and is deliberately dropped.
 ///
 /// The `memo` is threaded the same way as `clone_ordinary` /
 /// `clone_array`: the `src → new_id` entry is installed **before**
