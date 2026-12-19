@@ -153,20 +153,28 @@ button が select の最初の要素の子かどうかで決まる inert と sub
 | dynamic-parent | form → select → form → detach | true → false → true → true。form owner の変化だけでは変わらない |
 | same-kind | command あり、IDL type を submit → bogus → submit、属性を削除 | submit → button → submit → button。各時点で述語と一致 |
 | request-order | 別 form の Auto に command を付けて requestSubmit、外して再試行 | TypeError → NotFoundError。どちらも submit なし。正しい owner の submit は listener が一度受けて cancel |
-| click-commandfor-button-no-submit | form の中の named button を主ボタンでクリック | commandfor ありは submit 0、なしは 1。listener で属性を付けると 0、外すと 1。cancel と disabled は 0 |
+| click-commandfor-button-no-submit | form の中の named button を主ボタンでクリック | commandfor ありは submit 0、なしは 1。listener で属性を付けると 0、外すと 1。click の cancel は 0 |
+| disabled-at-hit | 最初から disabled の button を同じ座標で hit test | 対象の entity が button と一致し、submit 0。click 回数は問わない |
+| disabled-on-click | 有効な button を click listener 内で disabled にする | click 1、submit 0 |
 | tail / override | form は GET /base、button は POST /override、name=b、value=v | 素の Auto は b=v が一度、POST /override。submit listener で command または commandfor 追加後も b=v が一度、GET /base。明示 submit で POST /override に復帰 |
-| dialog | dialog 内 form の method=dialog、button の value=v | 同じ遷移で Some(v) → None → Some(v)。値なしは None |
+| dialog | dialog 内 form の method=dialog、button の value=v | 同じ button に commandfor を追加し、次に type=submit を設定。Some(v) → None → Some(v)。値なしは None |
 | input guard | input type=submit に command と commandfor、type=text/reset/button、div | submit だけ true。既存 input 型の表示と値を保つ |
 
 - core の単体試験で parser と predicate を検査。elidex-form の submit_tests.rs の
-  `navigate` と既存 dialog fixture で tail と override を検査。raw attribute と親だけが変わる条件を含める。
+  `navigate` で tail と override を検査。tail と dialog の両方で type のない HTML button を作り、
+  同じ属性から `FormControlState::from_element("button", &attrs)` を構築する。raw attribute と
+  親だけが変わる条件を含める。既存の `dialog_form` と `make_submit_button` は
+  input type=submit の対照として残す。
 - VM の tests_html_button_proto.rs と tests_form_submit.rs。Document に接続し、例外の型と
   DOMException.name を区別する。成功時の listener は preventDefault で外部送信を避ける。
 - shell は content_tests.rs:180 の MouseClickEvent 経路と実レイアウトを使い、子要素のない固定位置の
-  button を hit させる。click 回数も 1 として空振りを検出。submit listener がキャンセルし回数を記録する。
+  button を hit させる。初期状態が有効な場合だけ click 1 回を確認する。最初から disabled なら
+  同じ座標の hit test で対象を確認する。submit listener がキャンセルし回数を記録する。
   VM の click() だけで shell の分岐を通ったことにはしない。
-- tail / override の shell 試験は submit をキャンセルせず、submit listener 内で属性を追加する。
-  click listener の変更と区別し、GET の送信先が /base?b=v となることを観測する。
+- tail / override の shell 試験は `build_test_content_state_with_url` にローカルの受信側を基準とする
+  文書 URL を渡し、同じ MouseClickEvent を通す。submit をキャンセルせず、受信側で method と
+  path/query を記録する。submit listener 内で command または commandfor を追加した場合は、
+  修正前の POST /override が GET /base?b=v に変わることを確認する。
   command を click 中に付けたときは activation の前なので submit 自体が 0 回になる。
 
 ## §5. 実装と着地条件

@@ -2627,7 +2627,7 @@ member と接点の表は §1.6。台帳 (`project_open-defer-slots.md`) の状�
   Slice 1 の着地が `fe0` より先なら、`#11-form-owner-ecs-component` の trigger (「L3 の form の program の次の slice」) は
   そこで発火する: 記録は Slice 1 の landing (下の `fe0` の項と同じ内容)。
 - `fe0`: `#11-button-type-auto-state` を閉じる。`#11-invoker-commands` (PM 1754 で登録済み) に「`fe0` の後、
-  form owner のある Auto の button は送信しない」を追記。
+  form owner のある、submit button でない Auto は activation behavior の step 3.3 で停止する」を追記。
   **trigger の記録**: `#11-form-owner-ecs-component` の trigger (L3 の form の program の次の slice) が `fe0` で発火する
   (reconciliation の Slice 1 が先に着地していれば、そちらで発火済み)。`fe0` の landing で、発火したことと、本 umbrella では
   閉じず `fe1` で本文を直すことを記録する。Re-eval は上の承認の時の項で設定する。
