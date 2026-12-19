@@ -1,7 +1,7 @@
 # Slice E — 反復ごとの束縛と同じ束縛を参照する closure
 
 VM P4 下読み用、2026-12-19、3504ad0a。実装前に plan-review 必須。
-対象は #11-vm-per-iteration-loop-environment。#11-vm-upvalue-identity-dedup は loop の外について先行の単独 PR (a233042e5) が閉じる (PM 2096)。
+対象は #11-vm-per-iteration-loop-environment。#11-vm-upvalue-identity-dedup は loop の外について先行の単独 PR (branch vm-share-captured-bindings) が閉じる (PM 2096)。
 PM 395 の測定 (620758a9) と PM 421 の再裁定を採用する。以下の測定値は引継ぎであり、この版での実測は未了。
 
 ## §0. 親計画への差分案
@@ -13,8 +13,8 @@ scope の個数と slot の個数は独立した不変条件にならない。Bl
 親表 Ea の「C が作る record」条件は閉じた cell の ID と現在の ID を検査する条件に置換する。
 Eb の const 再代入は先行 1338 の受入に移す。E の陰性対照は var と代入左辺、陽性は const の各反復の値。
 slot-ledger.md の同 ID の pointer から測定待ちと kind の複写を除き、E の行へ向ける。
-B(a) は #11-vm-compiler-skips-analyzed-scopes の単独 PR (Try の scope を含む) を先に着地。B(c) は E、B(b) は B に残す。
-ただし switch の本体の関数宣言の初期化は B(a) が持つ。E が持つのは、初期化の前に前回の cell を閉じることだけ。
+B(a) は #11-vm-compiler-skips-analyzed-scopes の単独 PR を先に着地。Try の scope と B(b) (全部の scope の関数宣言の初期化) もその PR に入る。B(c) は E。
+E が持つのは、初期化の前に前回の cell を閉じることだけ。
 C の表現変更後にも下の JS 試験を残す。
 親表と pointer の変更を同じ plan branch で VM P4 に渡す。
 
@@ -30,24 +30,31 @@ sec-try-statement-runtime-semantics-evaluation、sec-runtime-semantics-catchclau
 
 以下の path は crates/script/elidex-js/src 相対。
 
-- **共有は済んでいる** (VM P4 の単独 PR、a233042e5、branch vm-share-captured-bindings、head 6cf2ed9b4、PM 2096)。create_closure は、束縛の scope と関数の
-  間に loop が無い時だけ (UpvalueDesc::once_per_frame (NEW))、現 frame の Open の cell を open_upvalue (NEW) で探して再利用する。
-  loop の中の束縛は、反復の間に cell を閉じるものが無いので closure ごとの cell のまま残る。
-  **E に残る仕事は、各入口で閉じることと、この条件を外すこと**。条件と、それだけのためにある次のものを E の同じ PR で
-  全部消し、仕組みを一つにする (a233042e5 で確認した箇所)。
-  - scope/mod.rs の Scope::in_loop (NEW)、ScopeState::loop_depths (NEW) とその push / pop、visit_loop (NEW)。
+- **共有は済んでいる** (VM P4 の単独 PR、branch vm-share-captured-bindings、PM 2096)。create_closure は、slot が frame の間ずっと一つの束縛を
+  持つ時だけ (UpvalueDesc::one_binding (NEW))、作った cell を CallFrame::shared_upvalues (NEW、slot で引く表) に置く。
+  後の closure はそこから同じ cell を使う。one_binding を偽にする条件は create_upvalue_chain に二つある。
+  - 束縛の scope と関数の間に loop がある (Scope::in_loop (NEW))。反復の間に cell を閉じるものが無いため。**E が外すのはこれだけ**。
+  - 引数の並びに入れ子の scope があり、本体が引数の名前をもう一度宣言する (Scope::body_redeclares (NEW))。
+    一つの slot が仕様の二つの束縛を表すため。**E は触らない**。受け手は #11-vm-parameter-environment-instantiation。
+
+  **E に残る仕事は、各入口で閉じることと、loop の条件を外すこと**。同じ PR で次を消す。着地前の code を読んだ一覧なので、着手時に照合し直す。
+  - scope/mod.rs の Scope::in_loop、ScopeState::loop_depths (NEW) とその push / pop、visit_loop (NEW)。
     scope/visitor.rs の while / do、for、for-in / for-of の 3 か所の visit_loop の呼び出し。
-  - once_per_frame の宣言と写し: compiler/resolve.rs の UpvalueInfo と create_upvalue_chain、compiler/function.rs の finish、
-    bytecode/compiled.rs の UpvalueDesc と同 file の単体試験の値。
-  - vm/ops.rs の create_closure の分岐とそのコメント。常に open_upvalue を引く。tests_upvalue_identity.rs の冒頭の説明も直す。
+  - compiler/resolve.rs の create_upvalue_chain の `!source_scope.in_loop`。one_binding は `!source_scope.body_redeclares(name)` だけになる。
+  - vm/ops.rs の create_closure のコメントと tests_upvalue_identity.rs の冒頭の、loop についての説明。
+
+  残すもの: one_binding とその写し (compiler/resolve.rs の UpvalueInfo、compiler/function.rs の finish、bytecode/compiled.rs の UpvalueDesc)、
+  shared_upvalues、create_closure の分岐、body_redeclares と body_bindings_start (NEW)、
+  試験 a_parameter_and_a_body_var_of_its_name_stay_apart。
 
   閉じる発行を全部置く前に条件を外すと PM 421 の後退 (while 本体の y が 1 から 3) が出る。
   tests_upvalue_identity.rs の counters_of_different_iterations_stay_apart がその番をするが、block の関数宣言を含まない。
   E はこの表に `let n = 0; while (n++ < 3) { function g(){} g = 0; r.push(() => ++g); }` を足す
-  (a233042e5 では緑、関数宣言を閉じずに条件を外すと赤)。
+  (先行の branch では緑、関数宣言を閉じずに loop の条件を外すと赤)。
 - CloseLocal (NEW) は u16 local slot を取り、評価 stack の増減はゼロ。現 frame で該当する Open があれば、
   vm/ops.rs:608 の close_upvalues にその ID だけを渡し、現在の値を閉じた後に frame の追跡から外す。
-  検索は capture と同じ関数を共有。ID が無い場合は割当も値変更もない。以前の closure の参照は残す。
+  追跡は二つ: shared_upvalues の該当 slot を None にし、local_upvalue_ids からその ID を除く。shared_upvalues は
+  local_upvalue_ids の部分集合で、GC は後者だけを辿るので、片方だけを外さない。検索は capture と同じ shared_upvalues を slot で引く。ID が無い場合は割当も値変更もない。以前の closure の参照は残す。
   閉じた ID を新たな capture に使わない。全 arena の走査、反復ごとの map、closure ごとの値コピーを避ける。
 - FreshLocal (NEW) は u16 slot、stack 増減ゼロ。fresh 入口で閉じる処理の後、
   CallFrame::clear_tdz と対称に inline / overflow の該当 bit を立てる。Open が無くても実行し、
@@ -68,12 +75,15 @@ FunctionCompiler::finish で自分の constant pool にある全 Constant::Funct
 一つの bitset にする。子は親より先に finish する。孫だけが読む場合も中間の子の descriptor に
 local 起点が現れる。create_closure が使う同じデータから決めるので、別の名前解決や frame ごとの
 集合の割当は不要。この集合のために resolve_identifier と create_upvalue_chain を変える必要は無い
-(create_upvalue_chain から消すのは §1 の once_per_frame の写しだけ)。
+(create_upvalue_chain から消すのは §1 の loop の条件だけ)。
+shared_upvalues は捕捉されていない slot で None を返すので、この集合が無くても結果は同じになる。
+集合を残すかは着手時に測って決める。
 
 対象の入口には捕捉の有無を問わず命令を出す。needs_tdz の fresh な入口には FreshLocal、
 copy-forward、単純な catch 引数、再び入り得る scope の関数宣言には CloseLocal (§2 の分類)。両命令は cell を閉じる一つの関数を共用する。
-その関数は bit がない slot では local_upvalue_ids を検索せず cell に触れない。bit があれば
-現在の Open を検索し、閉じた ID を追跡から外す。各 slot の Open は高々一つ。FreshLocal は
+その関数は bit がない slot では cell に触れない。bit があれば shared_upvalues から
+現在の Open を引き、閉じた ID を追跡から外す。CloseLocal の対象の slot の Open は高々一つ
+(複数あり得るのは、本体が宣言し直す引数だけで、関数の scope にあるので対象にならない)。FreshLocal は
 検索を省略した場合も TDZ を復元し、CloseLocal は値も TDZ も変えない。local slot は増やさない。
 vm/dispatch.rs は基点1119行。実装着手時の行数を測り、処理本体を既存の core helper に置いて非増加を守る。
 
@@ -110,7 +120,7 @@ E は入口を足さず、with_scope の 2 の位置を埋めるだけ。例外�
 | :286 の continue patch の直後、update の前 | let だけ閉じる | 現在値を維持。update と次の test / body は共有。update 省略でも発行 |
 | :36,72 の lexical in/of の RHS 前 | 前回の入口の cell を閉じる | HeadEvaluation 用の未初期化束縛 |
 | Next 成功後、compile_forin_left_binding の前 | let / const の全 head slot を閉じる | 旧値を使わず今回の key/value で初期化。done、next の throw では実行しない |
-| compiler/stmt.rs:135 の Block 入口 | その block に属する let、const、class、関数宣言の slot だけ閉じる | 最初の宣言より前。関数宣言以外は未初期化。関数宣言は B(b) までは前の値が残る。var、関数引数、外側への代入は同じ cell |
+| compiler/stmt.rs:135 の Block 入口 | その block に属する let、const、class、関数宣言の slot だけ閉じる | 最初の宣言より前。関数宣言は閉じた後に B(a) の初期化が新しい関数を入れる。それ以外は未初期化。var、関数引数、外側への代入は同じ cell |
 | switch 判別式の後、最初の case 比較前 | CaseBlock 全体で一度閉じる | 関数宣言は閉じた後に B(a) の初期化が新しい関数を入れる。それ以外は未初期化。fallthrough で切らない |
 | try 本体、finally 本体の入口 (X2 までは複製ごと) | with_scope ごとにその Block を閉じる | Block 入口と同じ |
 | catch の引数初期化前 | 単純な CatchParam と本体の捕捉を閉じる | 引数は needs_tdz=false で CloseLocal 後 SetLocal。本体の lexical は FreshLocal 後 InitLocal、関数宣言は Block 入口と同じ。引数なしなら本体のみ |
@@ -136,7 +146,7 @@ fresh な入口の TDZ は既存の vm/frame.rs:407–452 の inline と overflo
 | ECMA-262 §14.7.5.7 | 8.7 | var and assignment | compile_forin_left_binding | ✓ | yes |
 | ECMA-262 §14.7.5.7 | 8.8.3–8.8.7 | lexical fresh environment, pattern and identifier | compile_forin_left_binding | sync | yes |
 | ECMA-262 §14.2.2 | 2–4 | enter lexical block | compile_stmt | ✓ | yes |
-| ECMA-262 §14.2.3 | 3.1–3.2 | new mutable binding for a function on each entry | with_scope | separation only, the value is B(a) and B(b) | yes |
+| ECMA-262 §14.2.3 | 3.1–3.2 | new mutable binding for a function on each entry | with_scope | separation only, the analyzed-scope PR sets the value | yes |
 | ECMA-262 §14.12.4 | 3–7 | CaseBlock | with_scope | ✓ | yes |
 | ECMA-262 §14.15.3 | 1–4 | try with catch, try with finally | with_scope, compile_finalizer | ✓ | yes |
 | ECMA-262 §14.15.3 | 1–6 | try with catch and finally, every finalizer copy | with_scope, compile_finalizer | ✓ | yes |
@@ -177,12 +187,12 @@ JS の条件、update、default initializer、iterator.next、finally が closur
 - block の関数宣言。
   `function f(){ let a=[], n=0; while(n++<2){ function g(){} g=0; a.push([()=>++g, ()=>g]) } return a }` の結果 a で
   a[0][0]() と a[1][0]() は [1,1]。a[0][0] だけを呼んだ時点では a[0][1]() が 1 (同じ回は共有)、a[1][1]() が 0 (別の回は分離)。
-  毎回 0 を代入するので、B(b) の初期化が無いことは結果に影響しない。
   同じ本体を、loop の中の通常の block、switch の case、try 本体、catch 本体、finally 本体に置き、値と ID の両方で検査する。
   finally は `for(const w of [0,1]){ try { try { if(w) throw 0 } finally { function g(){} g=0; a.push(()=>++g) } } catch(e){} }` で
   1 回目を通常の複製、2 回目を rethrow の複製から入らせ、[1,1] を見る。return、break、continue で展開する複製と、
   generator の .return(9) も同じ形で入る。
-  switch では g に代入しない形も置く。各回の `()=>g` は別の関数を、同じ回の二つは同じ関数を返す。
+  どの場所でも g に代入しない形も置く。各回の `()=>g` は別の関数を、同じ回の二つは同じ関数を返す。
+  先行の PR が既知の欠陥として置いた試験 (loop の中の `() => g` が回をまたいで同じ関数を返す) の期待値をここで仕様の値に替える。
 - 対照: 関数の直下の関数宣言は一度だけ。
   `function f(){ let a=[]; function g(){} g=0; for(let i=0;i<2;i++) a.push(()=>++g); return a }` は順に呼ぶと [1,2]。
 - 停止中の書き込み (await と yield)。
@@ -203,9 +213,9 @@ JS の条件、update、default initializer、iterator.next、finally が closur
 
 ## §5. 先行条件と残る欠陥
 
-順: 1338 → B(a) (Try を含む、VM P4) → D7 → iterator drain → X1 (label への jump を含む) → L の parser の部分 → call spread →
+順: 1338 → B(a) (Try、D7、B(b) を含む、VM P4) → iterator drain → X1 (label への jump を含む) → L の parser の部分 → call spread →
 E → X2 → 分岐幅 PR 1 (分岐と例外位置の 32 bit 化) → K。E は DOM lane が持つ。
-tagged template は E の後。loop の外の共有 (a233042e5) はこのどれよりも先に着地する。
+tagged template は E の後。loop の外の共有 (branch vm-share-captured-bindings) はこのどれよりも先に着地する。
 B(a) の解析済み scope の入口を使う。E はその着地後に発行箇所を再照合する。
 X2 が後なので、E の時点で finally 本体は複数回出る。入口の命令は、compile_finalizer が with_scope を通るので複製ごとに付き、
 どの複製に入っても束縛は新しくなる。X2 は本体を一つにする時にこの命令を一組だけ残す。
