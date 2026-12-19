@@ -1,7 +1,7 @@
 # VM P4 B(a) — Block、for、switch の字句スコープ
 
 2026-12-19、f234e343a、PM 1908、#11-vm-compiler-skips-analyzed-scopes。
-PM 1946 の順で 1338 → D7 → X1 → X2 → 分岐幅 PR 1 → この PR → Slice E。
+PM 2090 の順 (PM 1946 の順を置き換える): 1338 → D7 → X1 → この PR → Slice E → X2 → 分岐幅 PR 1 → K。
 
 ## §1. 保つ条件
 
@@ -13,8 +13,8 @@ case 内の宣言が外側に書き込まれ、さらに内側の block も正�
 X1（`2026-12-vm-abrupt-exit-x1-region-stack.md` §2.4、e1edd716）が ScopeAnalysis の
 文 NodeId と役割から scope index を引く表、Try 全体（本体、catch、finally）を担当する。
 同じ span の区別、脱出時の名前解決、再開と closure の finally 例は X1 の T5、T16–T18 で検証する。
-この PR では Try を変更しない。X2 で finally 本体が一つになった後も、長距離の switch から
-後続の handler までの位置はこの PR の回帰試験に残す。
+この PR では Try を変更しない。この PR の時点では finally 本体はまだ複数回出る (X2 は後)。
+どの複製も X1 の表の同じ index に入る。
 宣言の初期化 B(b)、反復間の capture 分離 B(c) と upvalue 共有はそれぞれ B と E に残す。
 既存の handler の範囲、completion の優先順位、slot 割当、bytecode 形式は変えない。
 
@@ -64,8 +64,11 @@ VM の関数内で次を実行し、修正前の実測を記録する。下読�
   let c を置く緑の対照。外側なしは赤。別に外の番兵値が不変で内側の初期値を読めることも確認。
 - `function f(){var localOnly; class C {static { {localOnly;} }} return 1} f()` は 1 のまま。
   static block 内 switch でも異なる関数の index を誤って使わない。
-- 先行する #11-vm-bytecode-operand-range PR 1 の後、switch の case に let x と x; を5000文置き、
-  32 KiB 超の飛び先を検査。後続の try より前にさらに引数読みを 16,385 文置き、
-  64 KiB を超える finally 入口へ generator の .return(9) で入り、副作用 1 回と戻り値 9 を検査。1338 の後、
+- **分岐の限界 (新しい順で開き直した点、079ff5c3 の gate の IMP 2)**: 正しい scope の let を読むと TDZ の検査が付くので、
+  いま compile できる関数が 16 bit の分岐の限界に達し得る (例: 一つの case に let x と x; を 5,000 文、およそ 35,000 byte)。
+  分岐幅 PR 1 はこの PR より後なので、その間は限界を超えた関数が panic する。PM 2090 がこの代償を受け入れた
+  (理由: 黙って誤る値のほうがはるかに多い)。この PR は限界を変えず、既存の panic を隠さない。長距離の二つの試験
+  (32 KiB 超の飛び先、64 KiB を超える finally 入口へ generator の .return(9) で入る形) は分岐幅 PR 1 の受入に移す。
+- 1338 の後、
   `function f(){let x=0; switch(0){case 1: const x=2; x=3;} return x} f()` は 0。
   一致時のみ TypeError を捕捉。default 前後と fallthrough も検査。

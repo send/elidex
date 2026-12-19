@@ -1,7 +1,7 @@
 # Slice E — 反復ごとの束縛と同じ束縛を参照する closure
 
 VM P4 下読み用、2026-12-19、3504ad0a。実装前に plan-review 必須。
-対象は #11-vm-per-iteration-loop-environment と #11-vm-upvalue-identity-dedup。
+対象は #11-vm-per-iteration-loop-environment。#11-vm-upvalue-identity-dedup は loop の外について先行の単独 PR が閉じる (PM 2096)。
 PM 395 の測定 (620758a9) と PM 421 の再裁定を採用する。以下の測定値は引継ぎであり、この版での実測は未了。
 
 ## §0. 親計画への差分案
@@ -9,7 +9,7 @@ PM 395 の測定 (620758a9) と PM 421 の再裁定を採用する。以下の�
 2026-07-vm-p4-slice-plan.md §5 E の kind を **terminal** とする。Ea と Eb は 1 PR 内の発行箇所。
 静的な scope と slot の割当を変えずに、動的な capture の同一性だけを変えられる。
 同じ slot を保って Open を切るので、コピーと新しい初期化の差は発行後に現在値を使うかどうかに現れる。
-scope の個数と slot の個数は独立した不変条件にならない。F1 と Block 入口を同時に含む。
+scope の個数と slot の個数は独立した不変条件にならない。Block 入口を含む。共有は先行 (§1)。
 親表 Ea の「C が作る record」条件は閉じた cell の ID と現在の ID を検査する条件に置換する。
 Eb の const 再代入は先行 1338 の受入に移す。E の陰性対照は var と代入左辺、陽性は const の各反復の値。
 slot-ledger.md の同 ID の pointer から測定待ちと kind の複写を除き、E の行へ向ける。
@@ -28,10 +28,13 @@ sec-try-statement-runtime-semantics-evaluation、sec-runtime-semantics-catchclau
 
 以下の path は crates/script/elidex-js/src 相対。
 
-- vm/ops.rs:825–867 create_closure の local descriptor は、現在 frame の local_upvalue_ids だけを検索し、
-  Open の frame_base と slot がともに一致する ID を再利用する。無い場合だけ割り当てて一度登録する。
-  親の upvalue 経由なら既存の ID を転送する。F1 branch 67895e619 の差分を現行コードへ移植し、
-  tests_upvalue_identity.rs の 9 試験も移す。F1 単独では while 本体の y が 1 から 3 に後退したため単独で出さない。
+- **共有は済んでいる** (VM P4 の単独 PR、branch vm-share-captured-bindings、PM 2096)。create_closure は、束縛の scope と関数の
+  間に loop が無い時だけ (UpvalueDesc::once_per_frame (NEW))、現 frame の Open の cell を open_upvalue (NEW) で探して再利用する。
+  loop の中の束縛は、反復の間に cell を閉じるものが無いので closure ごとの cell のまま残る。
+  **E に残る仕事は、各入口で閉じることと、この条件を外すこと**。条件と、それだけのためにある once_per_frame、
+  Scope::in_loop (NEW)、ScopeState::visit_loop (NEW) と loop_depths を E の同じ PR で消し、仕組みを一つにする。
+  閉じる発行を全部置く前に条件を外すと PM 421 の後退 (while 本体の y が 1 から 3) が出る。
+  tests_upvalue_identity.rs の counters_of_different_iterations_stay_apart がその番をする。
 - CloseLocal (NEW) は u16 local slot を取り、評価 stack の増減はゼロ。現 frame で該当する Open があれば、
   vm/ops.rs:608 の close_upvalues にその ID だけを渡し、現在の値を閉じた後に frame の追跡から外す。
   検索は capture と同じ関数を共有。ID が無い場合は割当も値変更もない。以前の closure の参照は残す。
@@ -78,7 +81,7 @@ scope/visitor.rs:79–124 の loop ごとの Block と compiler/resolve.rs:27–
 | Next 成功後、compile_forin_left_binding の前 | let / const の全 head slot を閉じる | 旧値を使わず今回の key/value で初期化。done、next の throw では実行しない |
 | compiler/stmt.rs:135 の Block 入口 | その block に属する lexical slot だけ閉じる | 最初の宣言より前。var、関数引数、外側への代入は同じ cell |
 | switch 判別式の後、最初の case 比較前 | CaseBlock 全体で一度閉じる | 未初期化。fallthrough で切らない |
-| try 本体、X2 の単一 finally 本体の入口 | B(a) の with_scope ごとにその Block を閉じる | 各入口で未初期化 |
+| try 本体、finally 本体の入口 (X2 までは複製ごと) | B(a) の with_scope ごとにその Block を閉じる | 各入口で未初期化 |
 | catch の引数初期化前 | 単純な CatchParam と本体の捕捉を閉じる | 引数は needs_tdz=false で CloseLocal 後 SetLocal。本体の lexical は FreshLocal 後 InitLocal。引数なしなら本体のみ |
 | compiler/expr_class.rs の compile_class 入口 | 内側の class 名の slot だけを閉じる | heritage より前に未初期化へ戻し、既存の内側の InitLocal と同じ index を使う。匿名なら不要 |
 
@@ -135,7 +138,7 @@ JS の条件、update、default initializer、iterator.next、finally が closur
   1338 の初回の対照と組み合わせ、初期化済み const への TypeError と区別する。
 - try の `let y=n; fs.push(()=>y++)` と catch(n の値を受ける引数 y) の同じ closure は
   ループ終了後に順に呼ぶと [0,1]。同じ関数の外側の block に let c を置き、switch と finally の各入口でも let c を置き、各 closure が
-  `c=(c||0)+1` を返す場合は [1,1]。修正前と F1 単独の値は実測する。
+  `c=(c||0)+1` を返す場合は [1,1]。修正前と、条件だけを外した時の値を実測する。
 - 二回の `fs.push(class A { static me(){ return A } })` で両方の i に対し fs[i].me() === fs[i]。
 
 - 捕捉されない slot は cell に触らず、fresh の TDZ は正しく復元する。孫だけが捕捉する例、
@@ -149,7 +152,12 @@ JS の条件、update、default initializer、iterator.next、finally が closur
 
 ## §5. 先行条件と残る欠陥
 
-PM 1921。1338 → X1 → X2 → 分岐と例外位置の32 bit 化 → B(a) → E の順。B(a) の解析済み scope の入口を使う。E はその着地後に発行箇所を再照合する。
+PM 2090 の順 (PM 1921 の順を置き換える): 1338 → D7 → X1 → B(a) → E → X2 → 分岐と例外位置の 32 bit 化 → K。
+B(a) の解析済み scope の入口を使う。E はその着地後に発行箇所を再照合する。
+X2 が後なので、E の時点で finally 本体は複数回出る。入口の命令は with_scope が出すので複製ごとに一つ付き、
+どの複製に入っても束縛は新しくなる。X2 は本体を一つにする時にこの命令を一つだけ残す。
+入口の命令は捕捉の有無を問わず束縛ごとにおよそ 3 byte 増えるので、分岐幅 PR 1 までの間、16 bit の限界に達して
+panic する関数がわずかに増える。PM 2090 がこの代償を受け入れた。E は限界を変えない。
 ECMA-262 §14.7.5.6 step 2 の `for (let x of (save=()=>x,[1]))` で捕捉した RHS の x は
 初期化されず、save() は反復後も ReferenceError になるべきだが、vm/ops.rs の read_upvalue と
 Closed に TDZ が伝わらない。仕様に対する欠陥として残る。受け手は #11-vm-upvalue-tdz-check。
