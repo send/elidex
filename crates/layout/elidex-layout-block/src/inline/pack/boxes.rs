@@ -4,7 +4,7 @@
 //! `InlineClientRects` (`getClientRects()`). Split out of `pack.rs` to keep the line
 //! packer under the repo's ~1000-line convention.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use elidex_ecs::{EcsDom, Entity};
 use elidex_plugin::{ComputedStyle, EdgeSizes, LayoutBox, Point, Rect};
@@ -50,10 +50,10 @@ pub(in crate::inline) struct EntityBounds {
 /// Every pass writes the boxes anew: what is shifted after the inline layout (by
 /// `vertical-align` in a cell, a relative offset or a column) is shifted from here again.
 /// Two kinds of entity keep the box they have: an atomic inline (a key of `atomics`),
-/// whose own layout made it, and, in a fragment that `continues` an inline context, an
-/// element with a box, which is then the box of its first fragment
-/// (`#11-inline-relayout-box-staleness`: an element that begins there keeps the box of
-/// the last layout).
+/// whose own layout made it, and an element that has `begun` in an earlier fragment of
+/// its inline context, which keeps the box of that fragment.
+///
+/// Returns the elements that got the rectangles of their lines here.
 pub(in crate::inline) fn assign_inline_layout_boxes(
     dom: &mut EcsDom,
     entity_bounds: &HashMap<Entity, EntityBounds>,
@@ -61,15 +61,16 @@ pub(in crate::inline) fn assign_inline_layout_boxes(
     is_vertical: bool,
     layout_generation: u32,
     atomics: &HashMap<Entity, Point>,
-    continues: bool,
-) {
+    begun: &HashSet<Entity>,
+) -> Vec<Entity> {
+    let mut with_line_rects = Vec::new();
     let (origin_x, origin_y) = (content_origin.x, content_origin.y);
     for (entity, bounds) in entity_bounds {
         if dom.world().get::<&ComputedStyle>(*entity).is_err() {
             continue;
         }
         if atomics.contains_key(entity)
-            || (continues && dom.world().get::<&LayoutBox>(*entity).is_ok())
+            || (begun.contains(entity) && dom.world().get::<&LayoutBox>(*entity).is_ok())
         {
             continue;
         }
@@ -127,10 +128,12 @@ pub(in crate::inline) fn assign_inline_layout_boxes(
             let _ = dom
                 .world_mut()
                 .insert_one(*entity, elidex_plugin::InlineClientRects(rects));
+            with_line_rects.push(*entity);
         } else {
             let _ = dom
                 .world_mut()
                 .remove_one::<elidex_plugin::InlineClientRects>(*entity);
         }
     }
+    with_line_rects
 }

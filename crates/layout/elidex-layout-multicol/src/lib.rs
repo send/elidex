@@ -15,7 +15,8 @@ use elidex_layout_block::{
 };
 use elidex_plugin::{
     BoxSizing, ColumnFill, ColumnSpan, ComputedStyle, CssSize, Dimension, Display, EdgeSizes,
-    Float, LayoutBox, MulticolInfo, Point, Position, Rect, Size, Vector, WritingModeContext,
+    Float, InlineClientRects, LayoutBox, MulticolInfo, Point, Position, Rect, Size, Vector,
+    WritingModeContext,
 };
 
 use algo::{compute_column_geometry, ColumnGeometry};
@@ -414,6 +415,18 @@ fn position_column_fragments(
         .iter()
         .flat_map(|f| f.box_snapshots.iter().map(|s| s.entity))
         .collect();
+    // The inline content of the multicol itself can be split too. It has no box fragments;
+    // the shift must not move its line rectangles either, which are in several columns.
+    let split: std::collections::HashSet<Entity> = frags
+        .iter()
+        .filter(|f| f.splits_run)
+        .flat_map(|f| f.children.iter().copied())
+        .filter(|&child| {
+            !elidex_layout_block::try_get_style(dom, child)
+                .is_some_and(|style| elidex_layout_block::block::is_block_level(style.display))
+        })
+        .chain(own)
+        .collect();
     // Axis the atomic reposition projects inline↔physical onto (C-2), from the
     // multicol element's own `wm` (`style.writing_mode`). This is the SAME axis the
     // existing per-column `InlineFlow` line-fold below uses (`inline_offset` added on
@@ -529,6 +542,13 @@ fn position_column_fragments(
                 // pruned from the per-column shift (`atomic_exclude`), so each is moved
                 // exactly once, here, to its born-absolute target.
                 reposition_midbreak_atomics(dom, snap, inline_offset, is_vertical);
+                for &element in &snap.line_rects {
+                    if let Ok(mut rects) = dom.world_mut().get::<&mut InlineClientRects>(element) {
+                        for rect in &mut rects.0 {
+                            rect.origin += delta;
+                        }
+                    }
+                }
             }
         }
 
@@ -562,7 +582,7 @@ fn position_column_fragments(
             dom,
             &frag.children,
             delta,
-            &own,
+            &split,
             &atomic_exclude,
             is_probe,
         );

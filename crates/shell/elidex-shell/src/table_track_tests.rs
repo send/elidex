@@ -336,6 +336,81 @@ fn inline_box_stays_at_its_text_when_its_block_is_shifted() {
     }
 }
 
+/// The client rects of `s`.
+fn client_rects(p: &mut PipelineResult) -> Vec<Rect> {
+    eval(
+        p,
+        "globalThis.rects = [...document.getElementById('s').getClientRects()] \
+         .map(r => [r.left, r.top, r.width, r.height].join(' ')).join()",
+    );
+    read(p, "rects")
+        .split(',')
+        .map(|rect| {
+            let n: Vec<f32> = rect.split(' ').map(|n| n.parse().unwrap()).collect();
+            Rect::new(n[0], n[1], n[2], n[3])
+        })
+        .collect()
+}
+
+/// The lines of an inline element are in the column they were placed in, at every layout,
+/// also where the last column of its block is another one.
+#[test]
+fn line_rects_stay_in_their_column_when_the_block_is_split() {
+    let spans = [
+        ("<span id='s'>A\nBB</span>\nC\nD", 0.),
+        ("A\nB\n<span id='s'>C\nDD</span>", 120.),
+    ];
+    for fill in ["auto", "balance"] {
+        for (text, x) in spans {
+            let html = format!("<div id='c'><div id='b'>{text}</div></div>");
+            let css = format!(
+                "#c {{ column-count: 2; column-fill: {fill}; column-gap: 20px; width: 220px; \
+                 height: 40px }} #b {{ white-space: pre; line-height: 20px }}"
+            );
+            let mut p = page(&html, &css);
+            for layout in 0..3 {
+                let rects = client_rects(&mut p);
+                let starts: Vec<Point> = rects.iter().map(|rect| rect.origin).collect();
+                assert_eq!(
+                    starts,
+                    [Point::new(x, 0.), Point::new(x, 20.)],
+                    "{fill} {text} layout {layout}"
+                );
+                let runs = runs(&p.display_list);
+                for rect in rects {
+                    assert!(
+                        runs.iter().any(|(_, start)| rect.contains(*start)),
+                        "{rect:?} has no text of {runs:?}"
+                    );
+                }
+                re_render(&mut p);
+            }
+        }
+    }
+}
+
+/// A block that is split deeper, or text directly in the columns: no rectangle moves to
+/// the last column from the first, and none moves again at the next layout.
+#[test]
+fn line_rects_of_other_split_content_do_not_drift() {
+    let text = "<span id='s'>A\nBB</span>\nC\nD";
+    for html in [
+        format!("<div id='c'><div><div>{text}</div></div></div>"),
+        format!("<div id='c'>{text}</div>"),
+    ] {
+        let mut p = page(
+            &html,
+            "#c { column-count: 2; column-fill: auto; column-gap: 20px; width: 220px; \
+             height: 40px; white-space: pre; line-height: 20px }",
+        );
+        for _ in 0..3 {
+            let starts: Vec<Point> = client_rects(&mut p).iter().map(|r| r.origin).collect();
+            assert_eq!(starts, [Point::new(0., 0.), Point::new(0., 20.)], "{html}");
+            re_render(&mut p);
+        }
+    }
+}
+
 #[test]
 fn rows_and_row_groups_without_cells_lose_their_boxes() {
     // The last cell of the table goes.

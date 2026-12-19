@@ -37,6 +37,7 @@ fn image_builds_scene() {
             x: BgRepeatAxis::NoRepeat,
             y: BgRepeatAxis::NoRepeat,
         },
+        gap: Size::ZERO,
         opacity: 1.0,
     }]);
     build_scene(&mut scene, &dl, &mut fc);
@@ -120,6 +121,7 @@ fn image_repeat_builds_scene() {
             x: BgRepeatAxis::Repeat,
             y: BgRepeatAxis::Repeat,
         },
+        gap: Size::ZERO,
         opacity: 1.0,
     }]);
     build_scene(&mut scene, &dl, &mut fc);
@@ -137,6 +139,7 @@ fn tile_positions_no_repeat() {
         &area,
         &Point::new(10.0, 20.0),
         &Size::new(100.0, 50.0),
+        &Size::ZERO,
         &repeat,
     );
     assert_eq!(positions.len(), 1);
@@ -151,13 +154,57 @@ fn tile_positions_repeat() {
         x: BgRepeatAxis::Repeat,
         y: BgRepeatAxis::Repeat,
     };
-    let positions = compute_tile_positions(&area, &Point::ZERO, &Size::new(50.0, 50.0), &repeat);
+    let positions = compute_tile_positions(
+        &area,
+        &Point::ZERO,
+        &Size::new(50.0, 50.0),
+        &Size::ZERO,
+        &repeat,
+    );
     // Must cover the entire painting area — at least 4 columns × 2 rows
     assert!(positions.len() >= 8);
     // All visible tiles must intersect the painting area
     for p in &positions {
         assert!(p.x < 200.0 && p.y < 100.0);
     }
+}
+
+/// A tile outside the area would take the place of a visible one in the limit.
+#[test]
+fn repeated_tiles_start_at_the_first_visible_one() {
+    use elidex_plugin::background::{BgRepeat, BgRepeatAxis};
+    let repeat = BgRepeat {
+        x: BgRepeatAxis::Repeat,
+        y: BgRepeatAxis::Repeat,
+    };
+    let tiles = |area: f32, at: f32, tile: f32, gap: f32| {
+        compute_tile_positions(
+            &Rect::new(0.0, 0.0, area, area),
+            &Point::new(at, at),
+            &Size::new(tile, tile),
+            &Size::new(gap, gap),
+            &repeat,
+        )
+    };
+    let all = tiles(100.0, 0.0, 1.0, 0.0);
+    assert_eq!(all.len(), 10_000);
+    assert_eq!(all[0], Vector::new(0.0, 0.0));
+    assert_eq!(all[9_999], Vector::new(99.0, 99.0));
+
+    let row = |at: f32, gap: f32| -> Vec<f32> {
+        let all = tiles(40.0, at, 10.0, gap);
+        all.iter()
+            .filter(|t| t.y == all[0].y)
+            .map(|t| t.x)
+            .collect()
+    };
+    assert_eq!(row(3.0, 0.0), [-7.0, 3.0, 13.0, 23.0, 33.0]);
+    // At 4 the gap of 5 is before the first tile; at 8 the tile before it shows.
+    assert_eq!(row(4.0, 5.0), [4.0, 19.0, 34.0]);
+    assert_eq!(row(8.0, 5.0), [-7.0, 8.0, 23.0, 38.0]);
+
+    // The limit holds for the product of both axes.
+    assert_eq!(tiles(20_000.0, 0.0, 2.0, 0.1).len(), 10_000);
 }
 
 #[test]
@@ -168,7 +215,13 @@ fn tile_positions_space() {
         x: BgRepeatAxis::Space,
         y: BgRepeatAxis::NoRepeat,
     };
-    let positions = compute_tile_positions(&area, &Point::ZERO, &Size::new(100.0, 50.0), &repeat);
+    let positions = compute_tile_positions(
+        &area,
+        &Point::ZERO,
+        &Size::new(100.0, 50.0),
+        &Size::ZERO,
+        &repeat,
+    );
     // floor(250/100) = 2 tiles in x, 1 in y → 2 tiles
     assert_eq!(positions.len(), 2);
     // First tile at x=0, second at x=150 (50px space between)
@@ -185,7 +238,13 @@ fn tile_positions_round() {
         y: BgRepeatAxis::NoRepeat,
     };
     // round(250/100) = 3 tiles, each 250/3 ≈ 83.3px
-    let positions = compute_tile_positions(&area, &Point::ZERO, &Size::new(100.0, 50.0), &repeat);
+    let positions = compute_tile_positions(
+        &area,
+        &Point::ZERO,
+        &Size::new(100.0, 50.0),
+        &Size::ZERO,
+        &repeat,
+    );
     // Must have at least 3 tiles covering the 250px area with ~83px tiles
     assert!(positions.len() >= 3);
 }

@@ -394,6 +394,7 @@ pub(crate) fn walk(
                                     x: BgRepeatAxis::NoRepeat,
                                     y: BgRepeatAxis::NoRepeat,
                                 },
+                                gap: Size::ZERO,
                                 opacity: style.opacity,
                             });
                         }

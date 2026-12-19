@@ -105,7 +105,9 @@ pub fn shift_descendants_excluding_own_fragments(
 /// are shifted; non-block children are skipped (but their descendants are still
 /// walked). `exclude_fragments_for` skips the standalone fragment-tree shift for
 /// the listed entities (a multicol's own born-absolute snapshots); `None` shifts
-/// every fragment (the ancestor-reposition case). `exclude_subtrees` prunes the
+/// every fragment (the ancestor-reposition case). The line rectangles in the subtrees of
+/// the listed entities stay too: the multicol moves each with its own column, where it
+/// knows the column (`ColumnFlowSlice::line_rects`). `exclude_subtrees` prunes the
 /// listed entity roots entirely — neither the root's `LayoutBox`/persisted state
 /// nor any descendant is shifted, and the descent stops at the root (a multicol's
 /// born-absolute mid-break atomics, repositioned wholesale elsewhere; C-2).
@@ -149,8 +151,8 @@ fn shift_descendants_inner(
     exclude_subtrees: Option<&HashSet<Entity>>,
     is_probe: bool,
 ) {
-    let mut stack: Vec<Entity> = children.to_vec();
-    while let Some(child) = stack.pop() {
+    let mut stack: Vec<(Entity, bool)> = children.iter().map(|&child| (child, true)).collect();
+    while let Some((child, whole)) = stack.pop() {
         // A pruned subtree root (a born-absolute mid-break atomic, C-2): skip the
         // shift AND the descent — `reposition_atomic_box` already moves the whole
         // subtree to its born-absolute target, so any shift here would double-apply
@@ -158,6 +160,9 @@ fn shift_descendants_inner(
         if exclude_subtrees.is_some_and(|s| s.contains(&child)) {
             continue;
         }
+        // What is split between columns has line rectangles in several of them.
+        let is_own = exclude_fragments_for.is_some_and(|own| own.contains(&child));
+        let whole = whole && !is_own;
         let skip_shift = block_only
             && !crate::try_get_style(dom, child).is_some_and(|s| is_block_level(s.display));
         if !skip_shift {
@@ -165,9 +170,11 @@ fn shift_descendants_inner(
                 lb.content.origin += delta;
             }
             // The boxes of an inline element on its lines go with the box around them.
-            if let Ok(mut rects) = dom.world_mut().get::<&mut InlineClientRects>(child) {
-                for rect in &mut rects.0 {
-                    rect.origin += delta;
+            if whole {
+                if let Ok(mut rects) = dom.world_mut().get::<&mut InlineClientRects>(child) {
+                    for rect in &mut rects.0 {
+                        rect.origin += delta;
+                    }
                 }
             }
         }
@@ -220,11 +227,15 @@ fn shift_descendants_inner(
             // Un-gated by `block_only` (the fragment is the entity's regardless of its
             // block-level-ness). O(1) via the entity index; a no-op for the common
             // entity that has no box fragment (P2).
-            if exclude_fragments_for.is_none_or(|own| !own.contains(&child)) {
+            if !is_own {
                 dom.fragment_tree_mut().shift_entity(child, delta);
             }
         }
         // Always walk descendants regardless of block_only filter.
-        stack.extend(dom.composed_children(child));
+        stack.extend(
+            dom.composed_children(child)
+                .into_iter()
+                .map(|child| (child, whole)),
+        );
     }
 }

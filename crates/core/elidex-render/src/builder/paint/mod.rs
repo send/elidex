@@ -220,6 +220,7 @@ fn emit_bg_layer(
                             position,
                             size,
                             repeat: layer.repeat.clone(),
+                            gap: Size::ZERO,
                             opacity,
                         });
                     }

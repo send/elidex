@@ -9,7 +9,7 @@ use elidex_plugin::{BoxModel, ComputedStyle, Point, Rect, Size, Vector};
 use super::{apply_opacity, emit_bg_layer, resolve_bg_position, resolve_bg_size};
 use crate::display_list::{DisplayItem, DisplayList};
 
-/// At most this many tiles per axis and layer in one cell.
+/// At most this many tiles of a gradient in one cell.
 const MAX_TILES: usize = 10_000;
 
 /// Draw the background of a table row or row group in one of its cells. The images are
@@ -47,25 +47,27 @@ pub(crate) fn emit_track_background(
         let xs = Axis::new(layer.repeat.x, 0.0, area.size.width, area.size.width);
         let ys = Axis::new(layer.repeat.y, 0.0, area.size.height, area.size.height);
         let from = part.origin - area.origin;
-        for y in ys.starts(from.y, part.size.height) {
-            for x in xs.starts(from.x, part.size.width) {
-                let tile = Rect::from_origin_size(area.origin + Vector::new(x, y), area.size);
-                emit_bg_layer(
-                    layer,
-                    i,
-                    tile,
-                    style.opacity,
-                    bg_images,
-                    Vector::<f32>::ZERO,
-                    dl,
-                );
-            }
+        let xs = xs.starts(from.x, part.size.width);
+        let tiles = ys
+            .starts(from.y, part.size.height)
+            .into_iter()
+            .flat_map(|y| xs.iter().map(move |&x| Vector::new(x, y)));
+        for tile in tiles.take(MAX_TILES) {
+            emit_bg_layer(
+                layer,
+                i,
+                Rect::from_origin_size(area.origin + tile, area.size),
+                style.opacity,
+                bg_images,
+                Vector::<f32>::ZERO,
+                dl,
+            );
         }
     }
     dl.push(DisplayItem::PopClip);
 }
 
-/// Draw the tiles of an image layer that are in `part`.
+/// Draw an image layer in `part`. The renderer repeats the tile.
 fn emit_image(
     layer: &BackgroundLayer,
     index: usize,
@@ -95,25 +97,22 @@ fn emit_image(
     let from = part.origin - area.origin;
     let xs = Axis::new(layer.repeat.x, first.x, size.width, area.size.width);
     let ys = Axis::new(layer.repeat.y, first.y, size.height, area.size.height);
-    let (repeat_x, xs) = xs.in_part(from.x, part.size.width);
-    let (repeat_y, ys) = ys.in_part(from.y, part.size.height);
-    for &y in &ys {
-        for &x in &xs {
-            dl.push(DisplayItem::Image {
-                painting_area: part,
-                pixels: Arc::clone(&image.pixels),
-                image_width: image.width,
-                image_height: image.height,
-                position: Point::new(x, y),
-                size,
-                repeat: BgRepeat {
-                    x: repeat_x,
-                    y: repeat_y,
-                },
-                opacity,
-            });
-        }
-    }
+    let (repeat_x, x, gap_x) = xs.in_part(from.x);
+    let (repeat_y, y, gap_y) = ys.in_part(from.y);
+    dl.push(DisplayItem::Image {
+        painting_area: part,
+        pixels: Arc::clone(&image.pixels),
+        image_width: image.width,
+        image_height: image.height,
+        position: Point::new(x, y),
+        size,
+        repeat: BgRepeat {
+            x: repeat_x,
+            y: repeat_y,
+        },
+        gap: Size::new(gap_x, gap_y),
+        opacity,
+    });
 }
 
 /// The size of a tile: `round` changes it so that a whole number of tiles fills the area
@@ -173,23 +172,16 @@ impl Axis {
             .collect()
     }
 
-    /// The same tiles as display items: how an item repeats in the part, and where each
-    /// item starts from the start of the part.
-    fn in_part(&self, from: f32, len: f32) -> (BgRepeatAxis, Vec<f32>) {
+    /// The same tiles as one display item of the part that begins at `from`: how it
+    /// repeats there, where a tile starts, and the space between two tiles.
+    fn in_part(&self, from: f32) -> (BgRepeatAxis, f32, f32) {
         match self.period {
-            // Without gaps one item draws them all.
-            #[allow(clippy::float_cmp)] // the same value, or a gap
-            Some(period) if period == self.tile => (
+            Some(period) => (
                 BgRepeatAxis::Repeat,
-                vec![(self.first - from).rem_euclid(period)],
+                (self.first - from).rem_euclid(period),
+                period - self.tile,
             ),
-            _ => (
-                BgRepeatAxis::NoRepeat,
-                self.starts(from, len)
-                    .into_iter()
-                    .map(|start| start - from)
-                    .collect(),
-            ),
+            None => (BgRepeatAxis::NoRepeat, self.first - from, 0.0),
         }
     }
 }
@@ -221,17 +213,28 @@ mod tests {
         let space = BgRepeatAxis::Space;
         assert_eq!(starts(space, 7.0, 30.0, (0.0, 100.0)), [0.0, 35.0, 70.0]);
         assert_eq!(starts(space, 7.0, 30.0, (40.0, 20.0)), [35.0]);
-        let axis = Axis::new(space, 7.0, 30.0, 100.0);
-        assert_eq!(
-            axis.in_part(40.0, 20.0),
-            (BgRepeatAxis::NoRepeat, vec![-5.0])
-        );
     }
 
     #[test]
-    fn one_item_draws_tiles_without_gaps() {
-        let axis = Axis::new(BgRepeatAxis::Repeat, 3.0, 10.0, 100.0);
-        assert_eq!(axis.in_part(50.0, 20.0), (BgRepeatAxis::Repeat, vec![3.0]));
+    fn one_item_draws_all_tiles() {
+        let in_part =
+            |repeat, position, tile, from| Axis::new(repeat, position, tile, 100.0).in_part(from);
+        let repeat = BgRepeatAxis::Repeat;
+        assert_eq!(in_part(repeat, 3.0, 10.0, 50.0), (repeat, 3.0, 0.0));
+        assert_eq!(
+            in_part(BgRepeatAxis::NoRepeat, 3.0, 10.0, 50.0),
+            (BgRepeatAxis::NoRepeat, -47.0, 0.0)
+        );
+        // Two gaps of 5: in the part from 40 on, the tile of 35 is at -5, the next at 30.
+        assert_eq!(
+            in_part(BgRepeatAxis::Space, 7.0, 30.0, 40.0),
+            (repeat, 30.0, 5.0)
+        );
+        // Without gaps.
+        assert_eq!(
+            in_part(BgRepeatAxis::Space, 7.0, 25.0, 0.0),
+            (repeat, 0.0, 0.0)
+        );
         assert!((rounded(BgRepeatAxis::Round, 30.0, 100.0) - 100.0 / 3.0).abs() < 0.001);
     }
 }
