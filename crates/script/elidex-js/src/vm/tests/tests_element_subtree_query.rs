@@ -294,7 +294,7 @@ fn pseudo_class_admission_through_script() {
 }
 
 #[test]
-fn selector_is_admission_through_script() {
+fn selector_is_and_selector_where_admission_through_script() {
     let (mut vm, mut session, mut dom, doc) = setup();
     #[allow(unsafe_code)]
     unsafe {
@@ -305,6 +305,15 @@ fn selector_is_admission_through_script() {
         .unwrap();
     for selector in [
         ":is(.hit,:host)",
+        ":where(.hit,:host)",
+        ":where(:host,.hit)",
+        ":where(:is(.hit,:host))",
+        ":is(:where(:host),.hit)",
+        ":not(:where(:host))",
+        ":nth-child(1 of :where(.hit,:host))",
+        ":where(:nth-child(1 of :host))",
+        ":where(.hit),:unknown",
+        ":where(.hit,:unknown(]))",
         ":is(:host,.hit)",
         ":not(:is(:host))",
         ":nth-child(1 of :is(.hit,:host))",
@@ -334,7 +343,14 @@ fn selector_is_admission_through_script() {
         (":is(.hit,::slotted(*))", true),
         (":is(::slotted(*))", false),
         (":is(.hit,:host junk())", true),
-        (":is(.other,:where(.hit))", false),
+        (":is(.other,:where(.hit))", true),
+        (":is(.other,:unknown(.hit))", false),
+        (":where(.hit,:unknown)", true),
+        (":where()", false),
+        (":where(.hit,::slotted(*))", true),
+        (":where(::slotted(*))", false),
+        (":where(.hit,:host junk())", true),
+        (":where(.target > .hit)", true),
         (":is(.target > .hit)", true),
     ] {
         let script = format!(
@@ -350,7 +366,7 @@ fn selector_is_admission_through_script() {
         assert_eq!(eval_str(&mut vm, &script), "true", "{selector}");
     }
     assert_eq!(
-        eval_str(&mut vm, "String(span.closest(':is(.target)') === div)"),
+        eval_str(&mut vm, "String(span.closest(':is(.target)') === div && span.closest(':where(.target)') === div)"),
         "true"
     );
     vm.unbind();

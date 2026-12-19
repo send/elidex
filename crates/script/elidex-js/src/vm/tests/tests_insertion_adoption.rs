@@ -351,7 +351,7 @@ fn t23_control() {
 
 // ===========================================================================
 // C0c (`docs/plans/2026-11-eh-attrs-c0c-adopt-notification-adoptnode.md`
-// §6.1): `adoptedCallback` (DOM §4.5 *adopt* step 3.3.3; HTML §4.13.6) and
+// §6.1): `adoptedCallback` (DOM §4.5 *adopt* step 3.3.3; HTML §4.13.7) and
 // `document.adoptNode` (DOM §4.5 `adoptNode` steps 1–4).
 //
 // Reactions drain at the end of each eval, so a cell reads `log` in an eval
@@ -418,7 +418,7 @@ const T7_VARIANT_SETUP: &str = "globalThis.old = document.createElement('x-a'); 
 ///
 /// C0c column, not the spec's: known deviation. elidex invokes reactions from
 /// one flat queue, so they run in enqueue order (e2, e2, old, e2). HTML
-/// §4.13.6 *invoke custom element reactions* dequeues an element and drains
+/// §4.13.7 *invoke custom element reactions* dequeues an element and drains
 /// that element's whole reaction queue, so the spec value is
 /// `[["d","n"],["a",false,false],["c",false],["d","o"]]`;
 /// `#11-ce-element-queue-grouping` changes this cell to the spec order. The

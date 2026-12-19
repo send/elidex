@@ -174,7 +174,8 @@ pub(super) fn update_viewport_scroll_dimensions(state: &mut ContentState) {
 
 /// Convert a persisted session-history `scroll_position` — `(x, y)` in CSS px,
 /// stored as `f64` on the `HistoryEntry` — into a viewport scroll offset for
-/// restore-on-arrive (WHATWG HTML §7.4.6.2 step 6.4.4). One home for the
+/// restoration (HTML §7.4.6.2 step 7.4.4 for an existing document or
+/// step 7.5.2 for a new document). One home for the
 /// `(f64, f64)` → `Vector` conversion, shared by both shells (One-issue-one-way).
 /// The narrowing f64→f32 cast is a display-precision truncation (scroll offsets
 /// are small, bounded by the content size), matching the rest of the `f32` scroll

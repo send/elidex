@@ -259,7 +259,7 @@ pub(super) struct InteractiveState {
     pub(super) traversal_queue: TraversalQueue,
     /// The §7.4.2 own-context navigation that Phase 1c **drained but HELD** under
     /// the queued-traversal suppression (elidex's enqueue-time supersede — a
-    /// deliberate divergence from §7.4.2.2 *Beginning navigation* step 19, whose
+    /// deliberate divergence from §7.4.2.2 *Beginning navigation* step 20, whose
     /// gate the §7.4.6.1 step-8.4 apply sets; slot
     /// `#11-nav-supersede-window-vs-ongoing-navigation`), already resolved against
     /// the Phase-1c document URL (so a reinstatement navigates to exactly the URL

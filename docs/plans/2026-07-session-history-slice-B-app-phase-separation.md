@@ -1,5 +1,10 @@
 # Plan-memo — Slice B: app-mode (legacy inline) phase-separation
 
+**Citation update (2026-12-13).** In [HTML §7.4.2.2 *navigate*](https://html.spec.whatwg.org/multipage/browsing-the-web.html#navigate),
+the fragment branch runs and returns at step 16. The traversal check at step 20 and the note
+about aborting other navigations at step 21 therefore do not explain the fragment example.
+These references were steps 15, 19 and 20 in the July plan. The original design decisions stand.
+
 > Status: **pre-implementation DESIGN plan-memo**. Goes through `/elidex-plan-review` before any
 > implementation. Anchored on the first-principles spec-faithful ideal, not a surgical patch.
 > **This is edge-dense work** (≥3 intersecting invariant axes — the umbrella §2 matrix, restated
@@ -215,9 +220,9 @@ anchors webref-verified **2026-07-26** — no drift; anchors: `#navigate-non-fra
 | WHATWG HTML §7.4.4 Non-fragment synchronous "navigations" | 12–13 | append *synchronous navigation steps* onto the ONE tagged queue | PARTIAL — Resolution D (inherited): a `SyncUpdate` deferred behind ANY same-turn traversal is CANCELED (bounded); full call-time-entry jump-the-queue fenced | ✗ (bounded — `#11-sync-navigation-steps-queue-tagging`) | yes |
 | WHATWG HTML §7.4.3 Reloading and traversing | 4 | *"Append the following session history traversal steps to traversable"* | IN — Phase-1b enqueue via `classify_traversal` peek seam. **Sub-steps 4.1–4.4 are HOISTED to issue time** where the spec evaluates them at dequeue; re-verified 2026-07-26 as having **no reachable divergence** (see the 4.4 row), but sound only as half of a coupled pair with the in-task §7.4.4 commit — `#11-sync-navigation-steps-queue-tagging` | ✓ | yes (back/forward/go) |
 | WHATWG HTML §7.4.3 Reloading and traversing | 4.4 | *"If allSteps[targetStepIndex] does not exist, then abort these steps"* (no-op) | IN — Resolution E peek-classify: `peek_delta → None` = no barrier, falls through. **The ✓ is a re-verified verdict, not an assumption** (2026-07-26): the peek runs only with no `Traversal` queued and no apply in flight, and everything that could still grow the entry list is issued LATER in the task — which the spec also queues BEHIND these steps (§7.4.4 step 13 → §7.4.2.3.3 *finalize a same-document navigation*; §7.4.1.3's worked example is explicit that the synchronous URL change *"does not yet update … the session history entries list"*). So `back(); pushState('/x')` from `[base]` drops the `back()` under the spec too. Fix-direction warning + the single unreachable vector → `#11-sync-navigation-steps-queue-tagging` | ✓ | yes (back/forward/go) |
-| WHATWG HTML §7.4.2.2 Beginning navigation | 15 | *"documentResource is null; response is null; url equals navigable's active session history entry's URL with exclude fragments set to true; and url's fragment is non-null"* ⇒ *Navigate to a fragment* + **Return** | IN — the fragment branch (`classify_navigation` → `handle_navigate`'s Fragment arm, S5-5b). **Second, independent reason the app-mode pins are not step-19 cases**: they use `location.assign('#b')`, so `navigate` returns at step 15 and **never reaches step 19** — step 19 could not have gated them even if *ongoing navigation* WERE "traversal" | ✓ | yes (`location.*` to a fragment) |
-| WHATWG HTML §7.4.2.2 Beginning navigation | 19 | ongoing navigation is "traversal" ⇒ *"Any attempts to navigate a navigable that is currently traversing are ignored"* | **DIVERGENT (deliberate)** — Resolution A: Phase-1c drains the nav slot and does not apply while a `Traversal` step is **queued**. Step 19's gate is *ongoing navigation* == "traversal", set ONLY by the §7.4.6.1 step-8.4 APPLY, so a nav issued before the apply is never step-19-ignored and elidex's window is a strict **superset** of the spec's — under today's *synchronous, non-yielding* apply; the planned task-queued apply (`#11-session-history-task-queue-model`) breaks that containment, so the relation must be re-derived there, not inherited (slot `#11-nav-supersede-window-vs-ongoing-navigation`). **App-mode drain-and-HOLD, not discard** (§4.3) narrows the superset back to "a traversal that really moved the cursor": same-turn Phase 2 settles it and reinstates the nav if none did | ✗ (divergence — `#11-nav-supersede-window-vs-ongoing-navigation`) | yes (`location.*`) |
-| WHATWG HTML §7.4.2.2 Beginning navigation | 20 | *"aborting other ongoing navigations"* (not a traversal) | IN — Resolution A: traversal wins the same-turn straddle; exact cross-channel issue order fenced | ✗ (bounded — `#11-sync-navigation-steps-queue-tagging`) | yes (`location.*`) |
+| WHATWG HTML §7.4.2.2 Beginning navigation | 16 | *"documentResource is null; response is null; url equals navigable's active session history entry's URL with exclude fragments set to true; and url's fragment is non-null"* ⇒ *Navigate to a fragment* + **Return** | IN — the fragment branch (`classify_navigation` → `handle_navigate`'s Fragment arm, S5-5b). **Second, independent reason the app-mode pins are not step-20 cases**: they use `location.assign('#b')`, so `navigate` returns at step 16 and **never reaches step 20** — step 20 could not have gated them even if *ongoing navigation* WERE "traversal" | ✓ | yes (`location.*` to a fragment) |
+| WHATWG HTML §7.4.2.2 Beginning navigation | 20 | ongoing navigation is "traversal" ⇒ *"Any attempts to navigate a navigable that is currently traversing are ignored"* | **DIVERGENT (deliberate)** — Resolution A: Phase-1c drains the nav slot and does not apply while a `Traversal` step is **queued**. Step 20's gate is *ongoing navigation* == "traversal", set ONLY by the §7.4.6.1 step-8.4 APPLY, so a nav issued before the apply is never step-20-ignored and elidex's window is a strict **superset** of the spec's — under today's *synchronous, non-yielding* apply; the planned task-queued apply (`#11-session-history-task-queue-model`) may change that containment, so the relation must be re-derived there, not inherited (slot `#11-nav-supersede-window-vs-ongoing-navigation`). **App-mode drain-and-HOLD, not discard** (§4.3) narrows the superset back to "a traversal that really moved the cursor": same-turn Phase 2 settles it and reinstates the nav if none did | ✗ (divergence — `#11-nav-supersede-window-vs-ongoing-navigation`) | yes (`location.*`) |
+| WHATWG HTML §7.4.2.2 Beginning navigation | 21 (note) | *"aborting other ongoing navigations"* (not a traversal) | For navigations reaching step 21, changing the navigation ID can abandon earlier work. The fragment pins return at step 16. Resolution A retains the same-turn traversal priority and fences exact cross-channel issue order. | ✗ (bounded — `#11-sync-navigation-steps-queue-tagging`) | yes (`location.*`) |
 | WHATWG HTML §7.4.6.1 Updating the traversable | 1 | *apply the history step*: assert running within the traversal queue | IN — the queue-serialized Phase-2 apply (guard observational this slice) | ✓ | no |
 | WHATWG HTML §7.4.6.1 Updating the traversable | 3/4/6/7 | initiator sandbox / cross-doc navigable set / `changingNavigables` / nonchanging siblings | OUT (B1) — always `{top-level}` | n/a (B1) | no |
 | WHATWG HTML §7.4.6.1 Updating the traversable | 8 | per-navigable: set current entry; queue global task on the navigation-and-traversal task source | IN (top-level only) — the single Phase-2 apply, realized as `drain_same_turn`'s end-of-handler Phase-2 (the **degenerate** task, Q-SCHED (i)) | ✓ | no |
@@ -346,26 +351,25 @@ of seams**, not **re-implementation of policy**.
 `back(); location.href='/b'` suppresses the later `location.*` nav (Resolution A — the in-range traversal
 wins), landing on the back target with no `/b` load/flash.
 
-**The enqueue-time supersede is a deliberate DIVERGENCE from §7.4.2.2 step 19, not an application of it**
-(webref-verified 2026-07-26; slot `#11-nav-supersede-window-vs-ongoing-navigation`). Step 19's gate is
+**The enqueue-time supersede is a deliberate DIVERGENCE from §7.4.2.2 step 20, not an application of it**
+(citation updated 2026-12-13; slot `#11-nav-supersede-window-vs-ongoing-navigation`). Step 20's gate is
 *ongoing navigation* == "traversal" (§7.4.2.5), which §7.4.6.1 *Updating the traversable* **step 8.4** sets
 only once the apply RUNS — §7.4.3's enqueue sets nothing, and the three null-resets are each annotated *"This
 allows new navigations of navigable to start, whereas during the traversal they were blocked."* So the spec's
 blocking window is strictly *during the apply*, and a `location.*` issued before it — `history.back();
-location.assign('/b')` in one handler — is never step-19-ignored, **however the queued traversal later
+location.assign('/b')` in one handler — is never step-20-ignored, **however the queued traversal later
 resolves**. And for the app-mode pins specifically there is a **second, independent** reason: they use
-`location.assign('#b')`, a *fragment* navigation, which §7.4.2.2 **step 15** dispatches (*Navigate to a
-fragment*) and `Return`s from **before step 19 is ever reached**. Resolution A suppresses from **enqueue**
+`location.assign('#b')`, a *fragment* navigation, which §7.4.2.2 **step 16** dispatches (*Navigate to a
+fragment*) and `Return`s from **before step 20 is ever reached**. Resolution A suppresses from **enqueue**
 time: a strict superset of the spec's window, engine-wide (shipped in Slice A, PR #469; content-mode carries
 the same rule) and NOT introduced here.
 
 ⚠ **"Strict superset" is scoped to TODAY's synchronous, non-yielding apply.** Containment holds because
 elidex's suppression runs unbroken from enqueue through the apply, so it *contains* the spec's
 during-the-apply window. Under the planned task-queued apply (`#11-session-history-task-queue-model`) the
-apply may yield, and a nav issued *during* a yielded apply would be step-19-ignored by the spec while
-elidex's `has_pending_traversal() || is_applying()` predicate may or may not still be suppressing —
-containment stops being one-directional. Narrowing work must re-derive the relation rather than inherit this
-sentence.
+apply may yield. A navigation reaching step 20 during a yield is blocked only if ongoing navigation
+is still "traversal". Recheck the relation to elidex’s `has_pending_traversal() || is_applying()`
+predicate at that point.
 
 **Suppression is HOLD-then-settle, not discard (the §7.4.2 leg of Resolution D)** — which narrows the
 superset back to "a traversal that really moved the cursor", the closest app-mode gets to the spec window

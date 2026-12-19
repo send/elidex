@@ -262,7 +262,11 @@ fn selector_is_physical_tree_and_shadow_context() {
         (":host(:nth-child(1 of :host))", false),
         (":host(:nth-child(1 of .target))", true),
     ] {
-        for text in [css.to_owned(), format!(":is({css})")] {
+        for text in [
+            css.to_owned(),
+            format!(":is({css})"),
+            format!(":where({css})"),
+        ] {
             let sel = selector(&text);
             assert_eq!(
                 sel.matches_in_context(host, &dom, Some(host)),
@@ -415,18 +419,20 @@ fn selector_is_combined_limits_on_the_normal_stack() {
     );
     assert!(!selector(&css).matches_in_context(node, &dom, Some(node)));
     invalid(&format!(".x{css}"));
-    let deep = |n, classes| {
-        format!(
-            ":host({}:nth-child(1 of :nth-child(1 of {})){})",
-            ":is(".repeat(n),
-            ".x".repeat(classes),
-            ")".repeat(n)
-        )
-    };
-    let valid = deep(13, 495);
-    assert!(selector(&valid).matches_in_context(node, &dom, Some(node)));
-    invalid(&deep(13, 496));
-    invalid(&deep(14, 494));
+    for function in [":is(", ":where("] {
+        let deep = |n, classes| {
+            format!(
+                ":host({}:nth-child(1 of :nth-child(1 of {})){})",
+                function.repeat(n),
+                ".x".repeat(classes),
+                ")".repeat(n)
+            )
+        };
+        let valid = deep(13, 495);
+        assert!(selector(&valid).matches_in_context(node, &dom, Some(node)));
+        invalid(&deep(13, 496));
+        invalid(&deep(14, 494));
+    }
     invalid(&format!(
         "{}:nth-child(1 of :nth-child(1 of {})){}",
         ":host(".repeat(15),

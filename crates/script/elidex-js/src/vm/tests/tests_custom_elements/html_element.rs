@@ -38,9 +38,9 @@ fn define_accepts_html_element_ctor() {
 
 #[test]
 fn define_rejects_non_html_element_ctor() {
-    // [C1] §3.2.3 HTMLConstructor brand check invoked from
-    // [C3] §4.13.4 — the constructor's `[[Prototype]]` chain must
-    // reach `globalThis.HTMLElement`.
+    // VM-defined restriction beyond HTML §4.13.4 `define`: the constructor's
+    // `[[Prototype]]` chain must reach the cached `HTMLElement` constructor
+    // (`#11-ce-define-no-htmlelement-chain-check`).
     let err = run_throws("customElements.define('my-el', class {});");
     assert!(
         err.contains("must extend HTMLElement") || err.contains("HTMLElement"),
@@ -50,14 +50,10 @@ fn define_rejects_non_html_element_ctor() {
 
 #[test]
 fn define_rejects_html_element_itself() {
-    // [C1] §3.2.3 + HTML §4.13.4 brand check: a registered CE ctor
-    // must EXTEND HTMLElement, not BE HTMLElement itself. The chain
-    // walk trivially finds HTMLElement in its own [[Prototype]] chain
-    // at hop 0, so without an explicit check
-    // `define('x-a', HTMLElement)` would pass and only fail later at
-    // sync-construct / upgrade via the illegal-direct-ctor branch
-    // ([C1] step 1). Surface the constraint at define-time
-    // (D-17b R10 G10-1).
+    // Rejecting `HTMLElement` itself at registration is VM-defined
+    // (`#11-ce-define-no-htmlelement-chain-check`). The chain walk starts
+    // at the supplied constructor, so it would accept an immediate match.
+    // HTML §3.2.3 step 1 rejects direct construction at construction time.
     let err = run_throws("customElements.define('x-a', HTMLElement);");
     assert!(
         err.contains("must extend HTMLElement, not be HTMLElement itself")
@@ -107,7 +103,7 @@ fn unregistered_ctor_cannot_spoof_registered_definition() {
 
 #[test]
 fn define_accepts_deep_class_extends_chain() {
-    // [C1] §3.2.3 HTMLConstructor brand walk is bounded by the
+    // The VM-defined inheritance check in `define` is bounded by the
     // VM-wide `coerce::PROTO_CHAIN_LIMIT` (10_000), not a smaller
     // bespoke cap. A valid `class extends` chain reaching
     // `HTMLElement` only after many hops must still be accepted at
