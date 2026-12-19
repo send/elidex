@@ -75,16 +75,16 @@ fn build_filter(policy: &SandboxPolicy) -> Result<SeccompFilter, BackendError> {
         libc::SYS_getpid,
         libc::SYS_gettid,
         libc::SYS_tgkill,
-        libc::SYS_poll,
+        libc::SYS_ppoll,
         libc::SYS_epoll_create1,
         libc::SYS_epoll_ctl,
-        libc::SYS_epoll_wait,
+        libc::SYS_epoll_pwait,
         libc::SYS_eventfd2,
         libc::SYS_pipe2,
         libc::SYS_getrandom,
         libc::SYS_mremap,
         libc::SYS_dup,
-        libc::SYS_dup2,
+        libc::SYS_dup3,
         libc::SYS_fcntl,
         libc::SYS_ioctl,
         libc::SYS_lseek,
@@ -100,6 +100,12 @@ fn build_filter(policy: &SandboxPolicy) -> Result<SeccompFilter, BackendError> {
     ];
 
     for &syscall in &always_allow {
+        rules.insert(syscall, vec![]);
+    }
+    // x86_64 also has the older forms of calls allowed above. arm64 Linux never
+    // had them, so there is no number to name.
+    #[cfg(target_arch = "x86_64")]
+    for syscall in [libc::SYS_poll, libc::SYS_epoll_wait, libc::SYS_dup2] {
         rules.insert(syscall, vec![]);
     }
 
@@ -131,16 +137,29 @@ fn build_filter(policy: &SandboxPolicy) -> Result<SeccompFilter, BackendError> {
     // Filesystem: open/openat only if filesystem access is not None.
     if policy.filesystem != elidex_plugin::process_sandbox::FilesystemAccess::None {
         rules.insert(libc::SYS_openat, vec![]);
-        rules.insert(libc::SYS_access, vec![]);
-        rules.insert(libc::SYS_stat, vec![]);
-        rules.insert(libc::SYS_readlink, vec![]);
+        rules.insert(libc::SYS_faccessat, vec![]);
+        rules.insert(libc::SYS_readlinkat, vec![]);
         rules.insert(libc::SYS_getcwd, vec![]);
+        #[cfg(target_arch = "x86_64")]
+        for syscall in [libc::SYS_access, libc::SYS_stat, libc::SYS_readlink] {
+            rules.insert(syscall, vec![]);
+        }
 
         if policy.filesystem == elidex_plugin::process_sandbox::FilesystemAccess::ReadWrite {
-            rules.insert(libc::SYS_unlink, vec![]);
-            rules.insert(libc::SYS_rename, vec![]);
-            rules.insert(libc::SYS_mkdir, vec![]);
-            rules.insert(libc::SYS_rmdir, vec![]);
+            // unlinkat also removes directories (AT_REMOVEDIR).
+            rules.insert(libc::SYS_unlinkat, vec![]);
+            rules.insert(libc::SYS_renameat, vec![]);
+            rules.insert(libc::SYS_renameat2, vec![]);
+            rules.insert(libc::SYS_mkdirat, vec![]);
+            #[cfg(target_arch = "x86_64")]
+            for syscall in [
+                libc::SYS_unlink,
+                libc::SYS_rename,
+                libc::SYS_mkdir,
+                libc::SYS_rmdir,
+            ] {
+                rules.insert(syscall, vec![]);
+            }
             rules.insert(libc::SYS_ftruncate, vec![]);
             rules.insert(libc::SYS_fallocate, vec![]);
             rules.insert(libc::SYS_fsync, vec![]);
