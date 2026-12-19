@@ -49,11 +49,15 @@ pub(super) fn native_wasm_instance_constructor(
     let import_object_arg = args.get(1).copied().unwrap_or(JsValue::Undefined);
     let module_id = require_module(ctx, module_arg)?;
 
-    // Brand-promote the construct-mode receiver so subclassing via
-    // `class X extends WebAssembly.Instance {}` preserves
-    // `new.target.prototype` (ECMA-262 §10.2.2 [[Construct]] step
-    // 5.b → §10.1.13 OrdinaryCreateFromConstructor).  Mirrors the
-    // Module / Memory / Table / Global ctor pattern.
+    // Web IDL §3.7.1 steps 1.7–1.9 resolve overloads, create the object
+    // with NewTarget, then run the constructor. Wasm JS API §5.2 step 6
+    // initializes that object. Web IDL §3.8 steps 3.2–3.3 and 9 read
+    // newTarget.prototype and install it, falling back for a non-object
+    // to the interface prototype in newTarget's realm.
+    // VM-defined receiver reuse keeps an ordinary subclass prototype.
+    // Conformance defect (native construct plan E-7): do_new looks up
+    // the property before argument conversion, accepts only object data
+    // properties and uses None on a miss, skipping the realm fallback.
     let proto = ctx
         .vm
         .wasm_instance_prototype
@@ -144,10 +148,10 @@ fn require_module(ctx: &NativeContext<'_>, module_arg: JsValue) -> Result<Object
 /// throw TypeError per WebIDL `optional object importObject`.  No
 /// second JS-side guard is added (singular rejection site per
 /// `feedback_one-issue-one-way`).
-/// `target` is `Some(receiver_id)` for the sync ctor path (brand-
-/// promote that receiver to preserve `new.target.prototype` for
-/// subclassing) or `None` for the async `WebAssembly.instantiate`
-/// namespace path (fresh-alloc against `wasm_instance_prototype`).
+/// VM-defined target selection: the synchronous constructor supplies
+/// a receiver whose prototype survives the kind change. The async
+/// `WebAssembly.instantiate` path passes `None` for a fresh allocation
+/// with `wasm_instance_prototype`.
 pub(super) fn instantiate_module(
     ctx: &mut NativeContext<'_>,
     module_id: ObjectId,
@@ -189,8 +193,9 @@ pub(super) fn instantiate_module(
     };
 
     let instance_id = if let Some(receiver_id) = target {
-        // Brand-promote the construct-receiver in place — preserves
-        // `new.target.prototype` subclass chain.
+        // VM-defined in-place promotion preserves the existing prototype.
+        // Rebranding an already initialized receiver is a conformance
+        // defect (`#11-vm-native-ctor-receiver-promotion-admission`).
         ctx.vm.get_object_mut(receiver_id).kind = ObjectKind::WasmInstance;
         receiver_id
     } else {
