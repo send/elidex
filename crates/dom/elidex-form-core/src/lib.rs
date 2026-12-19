@@ -18,6 +18,7 @@
 //! migration) live in `elidex-form`, which re-exports this crate's surface
 //! so `elidex_form::X` keeps resolving for downstream crates.
 
+mod button;
 mod clipboard;
 mod datetime;
 mod fieldset;
@@ -30,6 +31,7 @@ pub mod util;
 mod validation;
 mod value_mode;
 
+pub use button::{button_type_keyword, is_submit_button};
 pub use clipboard::{clipboard_copy, clipboard_cut, clipboard_paste};
 pub use fieldset::{first_legend_child, is_fieldset_disabled, is_in_first_legend};
 pub use input::{
@@ -250,7 +252,7 @@ impl FormControlKind {
     /// defect (`#11-input-type-keyword-state-mapping`). In HTML §4.10.6,
     /// a button defaults to Auto: it submits only without command or commandfor
     /// and with a parent other than select (including no parent). This classifier
-    /// always maps Auto to SubmitButton (`#11-button-type-auto-state`).
+    /// maps Auto to SubmitButton for display. Use [`is_submit_button`] for submission.
     #[must_use]
     pub fn from_tag_and_type_attr(tag: &str, raw_value: Option<&str>) -> Option<Self> {
         match tag {
@@ -258,13 +260,7 @@ impl FormControlKind {
                 let v = raw_value.unwrap_or("text").to_ascii_lowercase();
                 Some(Self::from_type_str(&v))
             }
-            "button" => Some(
-                match raw_value.unwrap_or("submit").to_ascii_lowercase().as_str() {
-                    "reset" => Self::ResetButton,
-                    "button" => Self::Button,
-                    _ => Self::SubmitButton,
-                },
-            ),
+            "button" => Some(button::control_kind(raw_value)),
             _ => None,
         }
     }
@@ -303,7 +299,7 @@ impl FormControlKind {
         }
     }
 
-    /// Returns the HTML type attribute string for this form control kind.
+    /// Returns the kind keyword. For HTMLButtonElement.type use [`button_type_keyword`].
     #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
