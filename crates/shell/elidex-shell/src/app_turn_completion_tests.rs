@@ -509,7 +509,7 @@ fn app_mover_does_not_drain_staged_work_and_the_next_drive_applies_it_at_the_mov
 
 /// **A FAILED mid-loop load must not move the swap marker.** `navigate`
 /// early-returns on a failed `load_url_into_pipeline`, BEFORE any
-/// `push`/`replace`/`restamp_current_document`, so `document_sequence` — the loop's
+/// `push`/`replace`/`commit_rebuilt_document`, so `document_sequence` — the loop's
 /// swap marker — is unchanged and the old pipeline and its FIFO are intact. That is
 /// the correct semantics: the turn's remaining staged work is still this turn's.
 ///

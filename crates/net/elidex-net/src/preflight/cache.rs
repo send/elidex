@@ -43,8 +43,8 @@ pub struct PreflightCacheKey {
     /// `Some(_)` is required — preflight only applies to requests with
     /// a document origin.
     origin: SecurityOrigin,
-    /// `request.url.as_str()` — full URL minus fragment (already
-    /// stripped by `url::Url`).
+    /// The request URL without its fragment (`url::Url` keeps the fragment, so
+    /// the key excludes it explicitly).
     url: String,
     /// `request.method` (case-preserving).
     method: String,
@@ -78,7 +78,7 @@ impl PreflightCacheKey {
             .collect();
         Some(Self {
             origin,
-            url: request.url.as_str().to_string(),
+            url: request.url[..url::Position::AfterQuery].to_string(),
             method: request.method.clone(),
             header_set,
         })
@@ -196,6 +196,37 @@ mod tests {
             allow_credentials: false,
             max_age: Duration::from_secs(max_age_secs),
         }
+    }
+
+    #[test]
+    fn key_ignores_the_url_fragment() {
+        let with_fragment = req(
+            "PUT",
+            "https://api.other.com/x#a",
+            "https://example.com/",
+            vec![],
+        );
+        let other_fragment = req(
+            "PUT",
+            "https://api.other.com/x#b",
+            "https://example.com/",
+            vec![],
+        );
+        let without_fragment = req(
+            "PUT",
+            "https://api.other.com/x",
+            "https://example.com/",
+            vec![],
+        );
+        let key = PreflightCacheKey::from_request(&with_fragment).unwrap();
+        assert_eq!(
+            key,
+            PreflightCacheKey::from_request(&other_fragment).unwrap()
+        );
+        assert_eq!(
+            key,
+            PreflightCacheKey::from_request(&without_fragment).unwrap()
+        );
     }
 
     #[test]

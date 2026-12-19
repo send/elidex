@@ -204,10 +204,14 @@ impl ContentState {
 
     /// Send all post-navigation notifications to the browser thread
     /// (title, URL, navigation state, display list).
-    fn notify_navigation(&self, url: &url::Url) {
-        let title = format!("elidex \u{2014} {url}");
-        self.send_title(title);
-        self.send_url_changed(url);
+    ///
+    /// Title and URL come from the installed pipeline's URL (the committed
+    /// document's, `LoadedDocument::url`); with no URL they are skipped.
+    fn notify_navigation(&self) {
+        if let Some(url) = &self.pipeline.url {
+            self.send_title(crate::chrome::window_title(url));
+            self.send_url_changed(url);
+        }
         self.send_navigation_state();
         self.send_display_list();
     }
@@ -654,7 +658,35 @@ fn content_thread_main_url(
         return;
     }
 
-    let nh = std::rc::Rc::new(network_handle);
+    let Some(mut state) = load_initial_document(
+        channel,
+        std::rc::Rc::new(network_handle),
+        cookie_jar,
+        web_storage,
+        url,
+        viewport_cell,
+        wake,
+    ) else {
+        return;
+    };
+    event_loop::run_event_loop(&mut state);
+}
+
+/// Load `url` as the tab's first document: build its pipeline, push the history
+/// entry, and send the first-load notifications. `None` after sending
+/// `NavigationFailed` when the load fails.
+///
+/// The entry and the notifications take the installed pipeline's URL (the
+/// post-redirect `LoadedDocument::url`), not the requested `url`.
+fn load_initial_document(
+    channel: LocalChannel<ContentToBrowser, BrowserToContent>,
+    nh: std::rc::Rc<elidex_net::broker::NetworkHandle>,
+    cookie_jar: std::sync::Arc<elidex_net::CookieJar>,
+    web_storage: std::sync::Arc<elidex_storage_core::WebStorageManager>,
+    url: &url::Url,
+    viewport_cell: std::sync::Arc<crate::ipc::ViewportCell>,
+    wake: crate::WakeHandle,
+) -> Option<ContentState> {
     let loaded = match elidex_navigation::load_document(url, &nh, None) {
         Ok(l) => l,
         Err(e) => {
@@ -663,7 +695,7 @@ fn content_thread_main_url(
                 url: url.clone(),
                 error: format!("{e}"),
             });
-            return;
+            return None;
         }
     };
     // Read the cell **after** the blocking load returns, so a resize that landed
@@ -676,10 +708,6 @@ fn content_thread_main_url(
     let (viewport, build_seq, build_facts_seq) = (snapshot.size, snapshot.seq, snapshot.facts_seq);
     // Extract manifest URL before pipeline builder consumes LoadedDocument.
     let manifest_url = loaded.manifest_url.clone();
-    // The committed document's URL is the post-redirect `loaded.url` (HTML §7.4.5
-    // *create navigation params by fetching*: "Set entry's URL to currentURL"), not
-    // the requested `url`; the history entry and the browser notification use it.
-    let committed_url = loaded.url.clone();
     let font_db = std::sync::Arc::new(elidex_text::FontDatabase::new());
     let pipeline = crate::build_pipeline_from_loaded(
         loaded,
@@ -696,7 +724,9 @@ fn content_thread_main_url(
     );
 
     let mut nav_controller = NavigationController::new();
-    nav_controller.push(committed_url.clone());
+    if let Some(committed_url) = &pipeline.url {
+        nav_controller.push(committed_url.clone());
+    }
 
     let mut state = ContentState::new(
         channel,
@@ -721,8 +751,8 @@ fn content_thread_main_url(
     // Scan for <iframe> elements present in the initial parsed DOM.
     iframe::scan_initial_iframes(&mut state);
     state.re_render();
-    state.notify_navigation(&committed_url);
-    event_loop::run_event_loop(&mut state);
+    state.notify_navigation();
+    Some(state)
 }
 
 // run_event_loop + pump_turn are in event_loop.rs; the BrowserToContent dispatch

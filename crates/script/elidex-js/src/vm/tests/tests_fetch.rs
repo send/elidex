@@ -177,10 +177,10 @@ fn fetch_200_returns_response() {
 
 #[test]
 fn fetch_response_url_excludes_the_fragment_inherited_through_a_redirect() {
-    // Fetch §2.2.6 `url` getter: the response URL is serialized with the fragment
-    // excluded. A redirect from `/old#s` lands on `/new#s` in the net layer (location
-    // URL step 4: a fragment-less Location inherits the request's fragment), so the
-    // script-visible `url` must still be `/new`.
+    // Fetch §5.5 Response class, `url` getter: the response URL is serialized with the
+    // fragment excluded. A redirect from `/old#s` lands on `/new#s` in the net layer
+    // (Fetch §2.2.6 "location URL" step 4: a fragment-less Location inherits the
+    // request's fragment), so the script-visible `url` must still be `/new`.
     let requested = url::Url::parse("http://example.com/old#s").expect("valid");
     let landed = url::Url::parse("http://example.com/new#s").expect("valid");
     let mut resp = ok_response("http://example.com/new#s", 200, "");

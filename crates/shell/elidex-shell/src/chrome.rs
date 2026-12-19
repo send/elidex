@@ -76,11 +76,28 @@ pub struct TabBarInfo {
     pub is_active: bool,
 }
 
+/// The URL as shown to the user: without its username and password, which can be
+/// mistaken for a host (URL Standard §4.8.1 "Browsers should not render a URL's
+/// username and password"). The document URL and the history entry keep the full URL.
+pub(crate) fn display_url(url: &url::Url) -> url::Url {
+    let mut shown = url.clone();
+    // Both setters fail only for a URL that cannot carry credentials, which then
+    // has none to remove.
+    let _ = shown.set_username("");
+    let _ = shown.set_password(None);
+    shown
+}
+
+/// The window title for a document at `url`: `elidex — <display url>`.
+pub(crate) fn window_title(url: &url::Url) -> String {
+    format!("elidex \u{2014} {}", display_url(url))
+}
+
 impl ChromeState {
     /// Create a new chrome state, optionally seeded with the current URL.
     pub fn new(url: Option<&url::Url>) -> Self {
         Self {
-            address_text: url.map_or_else(String::new, ToString::to_string),
+            address_text: url.map_or_else(String::new, |u| display_url(u).to_string()),
             address_focused: false,
             tab_bar_position: TabBarPosition::default(),
         }
@@ -88,7 +105,7 @@ impl ChromeState {
 
     /// Update the address bar text to reflect the current URL.
     pub fn set_url(&mut self, url: &url::Url) {
-        self.address_text = url.to_string();
+        self.address_text = display_url(url).to_string();
     }
 
     /// Build the chrome UI and return any action requested by the user.
@@ -309,6 +326,28 @@ mod tests {
         let url = url::Url::parse("https://example.com/new").unwrap();
         state.set_url(&url);
         assert_eq!(state.address_text, "https://example.com/new");
+    }
+
+    #[test]
+    fn chrome_state_new_and_set_url_omit_credentials() {
+        let url = url::Url::parse("https://user:pw@example.com/path").unwrap();
+        let mut state = ChromeState::new(Some(&url));
+        assert_eq!(state.address_text, "https://example.com/path");
+        state.set_url(&url::Url::parse("https://u2@example.com/other?q=1#f").unwrap());
+        assert_eq!(state.address_text, "https://example.com/other?q=1#f");
+    }
+
+    #[test]
+    fn window_title_omits_credentials() {
+        let url = url::Url::parse("https://user:pw@example.com/path").unwrap();
+        assert_eq!(
+            window_title(&url),
+            "elidex \u{2014} https://example.com/path"
+        );
+        let plain = url::Url::parse("https://example.com/").unwrap();
+        assert_eq!(window_title(&plain), "elidex \u{2014} https://example.com/");
+        assert_eq!(display_url(&url).username(), "");
+        assert_eq!(display_url(&url).password(), None);
     }
 
     #[test]

@@ -63,7 +63,7 @@ impl App {
                         if let Some(ref db) = self.browser_db {
                             let title = &tab.window_title;
                             if let Err(e) = db.history().record_visit(
-                                &url,
+                                &crate::chrome::display_url(&url),
                                 title,
                                 elidex_storage_core::browser_db::history::TransitionType::Link,
                             ) {
@@ -371,7 +371,7 @@ impl App {
         // (cf. `open_new_tab`) → slot #11-window-level-tab-bar-position.
         for url in new_tab_urls {
             let (browser_chan, content_chan) = crate::ipc::channel_pair();
-            let title = format!("elidex \u{2014} {url}");
+            let title = crate::chrome::window_title(&url);
             let chrome = crate::chrome::ChromeState::new(Some(&url));
             if let Some(np) = &self.network_process {
                 let nh = np.create_renderer_handle();

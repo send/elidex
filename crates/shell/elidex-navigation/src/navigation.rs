@@ -107,7 +107,7 @@ impl NavigationController {
     /// Also the **document-swap marker** a shell compares across a step that may
     /// rebuild the pipeline: every new-document event re-stamps it from the
     /// monotonic allocator ([`push`](Self::push) / [`replace`](Self::replace) /
-    /// [`restamp_current_document`](Self::restamp_current_document), the latter
+    /// [`commit_rebuilt_document`](Self::commit_rebuilt_document), the latter
     /// reached by a reload and by a cross-document traversal's commit), while every
     /// same-document event ([`push_same_document`](Self::push_same_document) /
     /// [`replace_same_document`](Self::replace_same_document) /
@@ -225,27 +225,48 @@ impl NavigationController {
         }
     }
 
-    /// Commit a rebuilt document onto the **current** entry: write the document's
-    /// identity (a fresh `document_sequence`) AND its URL together, so no caller
-    /// can restamp one without the other.
+    /// Commit a rebuilt document onto the entry at `index`: move the cursor there
+    /// and write the document's identity (a fresh `document_sequence`) AND its URL
+    /// together, so no caller can restamp one without the other.
     ///
-    /// A reload or a cross-document traversal replaces the navigable's *document*
+    /// A reload (`index` = [`current_index`](Self::current_index)) or a
+    /// cross-document traversal replaces the navigable's *document*
     /// (`isSameDocument=false`) without creating an entry, so a neighbor entry that
     /// shared the pre-rebuild id must NOT mis-classify same-document against the
     /// rebuilt entry on a later traversal (WHATWG HTML §7.4.6.1 — the rebuild
-    /// populates a new Document). `url` is the rebuilt document's URL (the
-    /// post-redirect `LoadedDocument::url`): *create navigation params by
-    /// fetching* (HTML §7.4.5) mutates the entry in its redirect loop — "Set
-    /// currentURL to locationURL. Set entry's URL to currentURL." — so a traversal
-    /// or reload of an entry whose URL now redirects stores the redirect target. The
-    /// entry's captured scroll and `history.state` are left untouched (the caller
-    /// reads them back for restore-on-arrive). No-op when no page is loaded.
-    pub fn restamp_current_document(&mut self, url: url::Url) {
-        if let Some(idx) = self.index {
-            let seq = self.next_document_sequence();
-            self.entries[idx].document_sequence = seq;
-            self.entries[idx].url = url;
+    /// populates a new Document). `url` is `LoadedDocument::url`, which the entry
+    /// takes, and `redirected` is `LoadedDocument::redirected`: when set the entry's
+    /// classic history API state is cleared, the same rule
+    /// [`rebuild_history_state`](Self::rebuild_history_state) applies to the
+    /// rebuilt document's seed. Scroll is left as it is (the caller reads it back
+    /// for restore-on-arrive). No-op when there is no entry at `index`.
+    pub fn commit_rebuilt_document(&mut self, index: usize, url: url::Url, redirected: bool) {
+        if index >= self.entries.len() {
+            return;
         }
+        let seq = self.next_document_sequence();
+        self.index = Some(index);
+        let entry = &mut self.entries[index];
+        entry.document_sequence = seq;
+        entry.url = url;
+        if redirected {
+            entry.classic_history_api_state = None;
+        }
+    }
+
+    /// The classic history API state a document rebuilt for the entry at `index`
+    /// starts with: `None` when the load `redirected` (HTML §7.4.5 *create
+    /// navigation params by fetching* step 21.17, see `LoadedDocument::redirected`),
+    /// else the entry's state. [`commit_rebuilt_document`](Self::commit_rebuilt_document)
+    /// applies the same rule to the entry itself.
+    #[must_use]
+    pub fn rebuild_history_state(&self, index: usize, redirected: bool) -> Option<Vec<u8>> {
+        if redirected {
+            return None;
+        }
+        self.entries
+            .get(index)
+            .and_then(|e| e.classic_history_api_state.clone())
     }
 
     /// Peek the back-traversal target WITHOUT moving the cursor: the
@@ -302,6 +323,10 @@ impl NavigationController {
     /// always a valid entry position; the `debug_assert` pins that peek-then-commit
     /// invariant (a violation would mean `entries` was mutated between peek and
     /// commit — the reentrant-drain case deferred to `#11-session-history-task-queue-model`).
+    ///
+    /// Moves the cursor only: for a same-document traversal, or the eager
+    /// [`go_back`](Self::go_back) family. A traversal that rebuilds the document
+    /// commits with [`commit_rebuilt_document`](Self::commit_rebuilt_document).
     pub fn commit_index(&mut self, index: usize) {
         debug_assert!(
             index < self.entries.len(),
@@ -349,16 +374,6 @@ impl NavigationController {
     /// Returns the URL of the current entry, or `None` if no page is loaded.
     pub fn current_url(&self) -> Option<&url::Url> {
         self.index.map(|i| &self.entries[i].url)
-    }
-
-    /// The current entry's serialized `history.state`, cloned — the value a
-    /// **reload** re-seeds into the rebuilt document (WHATWG HTML §7.4.6.1: a
-    /// reload restores the entry's classic state). `None` when no page is loaded or
-    /// the current entry carries no state.
-    #[must_use]
-    pub fn current_serialized_state(&self) -> Option<Vec<u8>> {
-        self.index
-            .and_then(|i| self.entries[i].classic_history_api_state.clone())
     }
 
     /// The current entry's persisted scroll offset `(x, y)` — the value a **reload**

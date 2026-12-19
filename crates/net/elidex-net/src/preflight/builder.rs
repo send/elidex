@@ -11,7 +11,7 @@ use crate::{CredentialsMode, RedirectMode, Request, RequestMode};
 ///
 /// The preflight is always:
 /// - method = `OPTIONS`
-/// - URL = original request's URL (fragment dropped by `url::Url`)
+/// - URL = original request's URL (the fragment is not sent on the wire)
 /// - body = empty
 /// - mode = `NoCors` (the preflight is internal — never itself
 ///   subject to CORS gating)

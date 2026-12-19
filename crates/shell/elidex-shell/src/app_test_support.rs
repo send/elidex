@@ -1,6 +1,7 @@
 //! Shared test helpers for the app-mode (legacy inline) test modules
 //! (`app_fragment_nav_tests`, `app_history_drain_tests`,
-//! `app_history_phase_sep_tests`, `app_turn_completion_tests`) — building a
+//! `app_history_phase_sep_tests`, `app_turn_completion_tests`,
+//! `app_redirect_commit_tests`) — building a
 //! driveable `App` over a
 //! disconnected network, seeding the two-entry session histories the drain suite
 //! traverses, plus the history/URL probes those modules assert on. Kept in one
@@ -11,8 +12,9 @@
 //! **Harness reachability — the contract every drain assertion rests on.** These
 //! tests build an `App` via [`App::new_interactive_with_url`] (no winit —
 //! `render_state` is `None`) over a **disconnected** network, so a *successful*
-//! cross-document rebuild is not reachable: `load_document` always fails, leaving
-//! the pipeline + cursor unchanged. Traversals between entries that share a
+//! cross-document rebuild is reachable only when a test installs a response handle
+//! ([`serve_page`] / [`serve_redirected_page`]); otherwise `load_document` always
+//! fails, leaving the pipeline + cursor unchanged. Traversals between entries that share a
 //! `document_sequence` (seeded with [`seed_same_document_pair`], or created by
 //! `pushState`) take the no-fetch `same_document_step` path, so their Phase-2
 //! apply SUCCEEDS here — that is the path every "the traversal landed" assertion
@@ -141,6 +143,13 @@ pub(super) fn seed_same_document_pair(app: &mut App) {
     activate_seeded_entry(app, a);
 }
 
+/// Make the app's network answer a request for `url` with an HTML response served
+/// at `url` (no redirect).
+pub(super) fn serve_page(app: &mut App, url: &url::Url, html: &'static str) {
+    app.interactive.as_mut().unwrap().pipeline.network_handle =
+        crate::net_test_support::redirected_page_handle(std::slice::from_ref(url), html);
+}
+
 /// Make the app's network answer a request for `requested` with an HTML response
 /// whose **final** URL is `landed` — what the network layer returns after following a
 /// redirect (`url` = the last URL in the chain, `url_list` = the whole chain).
@@ -150,20 +159,8 @@ pub(super) fn serve_redirected_page(
     landed: &url::Url,
     html: &'static str,
 ) {
-    let response = elidex_net::Response {
-        status: 200,
-        headers: vec![("content-type".into(), "text/html".into())],
-        body: html.into(),
-        url: landed.clone(),
-        version: elidex_net::HttpVersion::H1,
-        url_list: vec![requested.clone(), landed.clone()],
-        is_redirect_tainted: false,
-        credentialed_network: false,
-    };
     app.interactive.as_mut().unwrap().pipeline.network_handle =
-        std::rc::Rc::new(elidex_net::broker::NetworkHandle::mock_with_responses(
-            vec![(requested.clone(), Ok(response))],
-        ));
+        crate::net_test_support::redirected_page_handle(&[requested.clone(), landed.clone()], html);
 }
 
 /// Seed `[base, /a, /b]` sharing ONE `document_sequence`, cursor on `/b` — the

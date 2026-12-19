@@ -437,7 +437,7 @@ fn resolve_traversal_rebuilds_across_documents_and_same_url_different_doc() {
     nav3.push_same_document(url("https://a.com/#x")); // doc 1, index 1
     nav3.commit_index(0); // back to base
                           // reload the base → doc 2 at index 0
-    nav3.restamp_current_document(url("https://a.com/"));
+    nav3.commit_rebuilt_document(0, url("https://a.com/"), false);
     // From reloaded base (doc 2, index 0), forward to #x (still doc 1) → Rebuild.
     assert_eq!(nav3.resolve_traversal(1), TraversalKind::Rebuild);
 }
@@ -481,17 +481,17 @@ fn replace_clears_prior_state_and_scroll_new_document() {
 
 #[test]
 fn reload_restamp_preserves_scroll_for_restore() {
-    // A reload (`restamp_current_document`) replaces the *document* WITHOUT moving
+    // A reload (`commit_rebuilt_document`) replaces the *document* WITHOUT moving
     // the cursor, so — unlike `replace`/`push`, which stamp a new entry and clear
     // scroll — it must PRESERVE the current entry's captured scroll. That is the
     // seam the shell reload path reads back (`current_scroll_position()`) to land
     // `location.reload()` where the user was rather than at the top (Codex R5 F2);
-    // if restamp cleared scroll, that restore would silently break.
+    // if the commit cleared scroll, that restore would silently break.
     let mut nav = NavigationController::new();
     nav.push(url("https://a.com/"));
     nav.set_current_scroll((10.0, 20.0));
     let seq_before = nav.entry(0).unwrap().document_sequence;
-    nav.restamp_current_document(url("https://a.com/"));
+    nav.commit_rebuilt_document(0, url("https://a.com/"), false);
     assert_eq!(
         nav.current_scroll_position(),
         Some((10.0, 20.0)),
@@ -507,7 +507,7 @@ fn reload_restamp_preserves_scroll_for_restore() {
 #[test]
 fn rebuild_traversal_restamps_target_so_siblings_stay_cross_document() {
     // A cross-document traversal REBUILDS the target as a fresh document, so the
-    // shell re-stamps it (`restamp_current_document` after `commit_index`).
+    // shell commits it with `commit_rebuilt_document`.
     // Without that re-stamp, the rebuilt target keeps the `document_sequence` it
     // shared with its former pushState siblings and a later traversal to such a
     // sibling mis-classifies same-document (stale document under a swapped URL).
@@ -518,8 +518,7 @@ fn rebuild_traversal_restamps_target_so_siblings_stay_cross_document() {
                                      // back() to /a2 (index 1): cross-document (D2 vs D1) → Rebuild.
     assert_eq!(nav.resolve_traversal(1), TraversalKind::Rebuild);
     // The shell rebuilds /a2 fresh, then commits + re-stamps.
-    nav.commit_index(1);
-    nav.restamp_current_document(url("https://a.com/a2"));
+    nav.commit_rebuilt_document(1, url("https://a.com/a2"), false);
     // back() to A (index 0): A's document was destroyed → must be Rebuild. Without
     // the re-stamp above, entry[1] would still be D1 == entry[0] D1 → a wrong
     // SameDocument (stale /a2 content shown under the /a URL).
@@ -555,15 +554,66 @@ fn eviction_preserves_entry_state() {
 }
 
 #[test]
-fn restamp_current_document_writes_the_rebuilt_documents_url() {
+fn commit_rebuilt_document_writes_the_rebuilt_documents_url_and_moves_the_cursor() {
     // A reload / traversal to an entry whose URL redirects rebuilds a document at
     // the FINAL URL (HTML §7.4.5 create navigation params by fetching: "Set entry's
-    // URL to currentURL"). Identity and URL are written together.
+    // URL to currentURL"). Cursor, identity and URL are written together.
     let mut nav = NavigationController::new();
     nav.push(url("https://a.com/old"));
+    nav.push(url("https://a.com/other"));
     let seq_before = nav.entry(0).unwrap().document_sequence;
-    nav.restamp_current_document(url("https://a.com/new"));
+    let other_seq = nav.entry(1).unwrap().document_sequence;
+    nav.commit_rebuilt_document(0, url("https://a.com/new"), false);
+    assert_eq!(nav.current_index(), 0);
     assert_eq!(nav.current_url(), Some(&url("https://a.com/new")));
     assert_ne!(nav.entry(0).unwrap().document_sequence, seq_before);
-    assert_eq!(nav.len(), 1, "no entry is created");
+    assert_eq!(nav.entry(1).unwrap().document_sequence, other_seq);
+    assert_eq!(nav.len(), 2, "no entry is created");
+}
+
+#[test]
+fn commit_rebuilt_document_clears_state_only_when_redirected() {
+    // HTML §7.4.5 step 21.17: a redirect clears the entry's classic history API state.
+    let mut nav = NavigationController::new();
+    nav.push(url("https://a.com/"));
+    nav.set_current_state(Some(b"s".to_vec()));
+    nav.commit_rebuilt_document(0, url("https://a.com/"), false);
+    assert_eq!(
+        nav.entry(0).unwrap().classic_history_api_state.as_deref(),
+        Some(b"s".as_slice()),
+        "no redirect keeps the state"
+    );
+    nav.set_current_scroll((1.0, 2.0));
+    // A chain that returned to the same URL still clears it.
+    nav.commit_rebuilt_document(0, url("https://a.com/"), true);
+    assert_eq!(nav.entry(0).unwrap().classic_history_api_state, None);
+    assert_eq!(nav.current_scroll_position(), Some((1.0, 2.0)));
+}
+
+#[test]
+fn commit_rebuilt_document_without_an_entry_is_a_no_op() {
+    let mut nav = NavigationController::new();
+    nav.commit_rebuilt_document(0, url("https://a.com/"), true);
+    assert!(nav.is_empty());
+    nav.push(url("https://a.com/"));
+    let seq = nav.entry(0).unwrap().document_sequence;
+    nav.commit_rebuilt_document(5, url("https://b.com/"), true);
+    assert_eq!(nav.current_url(), Some(&url("https://a.com/")));
+    assert_eq!(nav.entry(0).unwrap().document_sequence, seq);
+}
+
+#[test]
+fn rebuild_history_state_is_the_entry_state_unless_redirected() {
+    let mut nav = NavigationController::new();
+    nav.push(url("https://a.com/"));
+    nav.set_current_state(Some(b"s".to_vec()));
+    nav.push(url("https://b.com/"));
+    assert_eq!(nav.rebuild_history_state(0, false), Some(b"s".to_vec()));
+    assert_eq!(nav.rebuild_history_state(0, true), None);
+    assert_eq!(
+        nav.rebuild_history_state(1, false),
+        None,
+        "entry has no state"
+    );
+    assert_eq!(nav.rebuild_history_state(9, false), None, "no such entry");
 }
