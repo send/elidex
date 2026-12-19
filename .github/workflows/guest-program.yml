@@ -5,10 +5,12 @@ name: Guest program
 # guest holds no compiler and no source, so the program comes from here.
 #
 # Started by hand only, and not part of CI: nothing waits for it and no check
-# reads its result. No cache, so the program depends on this commit and
-# Cargo.lock alone. Both external actions are pinned by commit; the checksum is
-# printed in the log as well as stored beside the program, so that a download
-# can be compared with something that did not travel with it.
+# reads its result. No cache, so nothing from an earlier run gets in; the C
+# parts still come from the runner image's compiler, so the same commit can give
+# another checksum after an image update. Both external actions are pinned by
+# commit; the checksum is printed in the log as well as stored beside the
+# program, so that a download can be compared with something that did not travel
+# with it.
 
 on:
   workflow_dispatch:
