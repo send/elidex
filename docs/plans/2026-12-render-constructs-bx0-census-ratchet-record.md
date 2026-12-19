@@ -11,7 +11,7 @@ record counts seven of them; it lists eight items. The Step 4.5 MINs are numbere
 | ID | Disposition | Where |
 |---|---|---|
 | A1 FP (Layering mapping table) | rejected: BX-0 adds no host or production code, so the table would be empty | — |
-| A2-1 | fixed (the (f) part superseded by T2, all of it re-stated by U1): M8 (p) asserts unreachable (no `SummarySlots` writer), receiver CV-details; (f) sets the slots and makes `details` a W-row's parent | §4.3 M8 row, "M8 takes the generic branch" |
+| A2-1 | fixed (the (f) part superseded by T2, all of it re-stated by U1): M8 (p) asserts unreachable (no `SummarySlots` writer), receiver CV-details; (f) sets the slots and makes `details` a W-row's parent | §4.3 M8 row, "M8 under the generic branch" |
 | A2-2 | fixed: a sentinel in the cached option label, re-derived per Insert / Remove; base and handler consumers via M0 | §4.3 M4 row, "M4's other consumers" |
 | A2-3 | fixed: `read` classifies each marker token by site, so query-shaped reads are in; C-query, M-query | §4.1 Population, §4.2 |
 | A2-4 | fixed: matching on the token stream, key text over the call's lines; C-stmt, M-stmt | §4.1 Population, §4.2 |
@@ -69,12 +69,12 @@ record counts seven of them; it lists eight items. The Step 4.5 MINs are numbere
 | T-m4 | fixed: `FROZEN`'s use after BX-5 (a re-created allowlist is checked against it) | §4.1 |
 | T-m5 | fixed: new callers of a function holding a frozen E row, receivers BX-4 (E1–E3) / BX-3 (E4–E5) | §4.1 |
 | T-m6 | fixed: the PR cites the PM 1839 slot only after its ledger row exists | §4.1 |
-| U1 (#3 IMP) | fixed: the refusal (`details` → `InvalidTag`) is a permanent spec invariant (DOM §4.9's list is limited on purpose; §15.5.5's UA tree is not attached by `attachShadow`), so it is no longer asserted. M8 is one execution on a parsed `details`, asserting `get_shadow_root(details).is_none()` (`shadow.rs:222`) and no `SummarySlots` component (`slot/mutation.rs:218`), which goes red when CV-details installs the rule; (f) folded in | §4.3 M8 row, "M8 takes the generic branch", "Why no fixture-built host" |
+| U1 (#3 IMP) | fixed: the refusal (`details` → `InvalidTag`) is a permanent spec invariant (DOM §4.9's list is limited on purpose; §15.5.5's UA tree is not attached by `attachShadow`), so it is no longer asserted. M8 is one execution on a parsed `details`, asserting `get_shadow_root(details).is_none()` (`shadow.rs:222`) and no `SummarySlots` component (`slot/mutation.rs:218`), which goes red when CV-details installs the rule; (f) folded in | §4.3 M8 row, "M8 under the generic branch", "Why no fixture-built host" |
 | U2 (#3 IMP) | fixed (restated by V2): a generic-branch row satisfies the acceptance by its asserted fact and `no-control:` with its receiver in §8; M8 named | §5 A-2, §2 J-pop × J-measure, J-measure × J-regime |
 | U3 (#3 IMP) | fixed: the outside-the-directory keyword is the singular stem `render-construct` / `render_construct`, the §4.1 scope sentence (T1) restated with it; M-scope adds a no-stem case and the rev 5 keying as a mutant | §4.1 Cell lint, §4.2 M-scope |
 | U-m1 | fixed (now trigger t3): the generic-branch trigger adds "or its fixture cannot be built at the base" | §4.3 |
 | U-m2 | fixed: "(G)'s zero is compensation" re-labelled as why M8 does not run on (G) | §4.3 |
-| U-m3 | fixed: "generic branch at the base, receiver CV-details" in the hypotheses list and the §3 Touch cell | §4.3, §3 |
+| U-m3 | fixed (wording superseded by V2: both places now point to §4.3 "The generic branch"): "generic branch at the base, receiver CV-details" in the hypotheses list and the §3 Touch cell | §4.3, §3 |
 | U-m4 | fixed: §7's M8 bullet is decided at the re-measure in CV-details | §7 |
 | U-m5 | fixed: C-replaced-gen's box sub-case in the umbrella's words (zero pseudo box entities created in any pass, none reclaimed) | §4.6 group B |
 | U-m6 | fixed (host list corrected by V-m3): the fixtures' hosts are author-valid (`div`, `p`, `section`, `body`, read at the six call sites) | §4.3 "Why no fixture-built host" |
@@ -86,3 +86,10 @@ record counts seven of them; it lists eight items. The Step 4.5 MINs are numbere
 | V-m3 | fixed: hosts are `div`, `section`, `body` (six host set-ups at the base; no `p`) | §4.3 "Why no fixture-built host" |
 | V-m4 | fixed: "(keyword superseded by U3)" on S-m10 | §9 |
 | V-m5 (out of delta) | fixed: (T) is built with `display` (`div`s with `display: table-cell` / `table`), since a `td` start tag in body is ignored and a `td` in `table` gets a `tbody` (HTML §13.2.6.4.7, §13.2.6.4.9); M8's set-up is `<details open><div style="display: table-cell">` | §4.3 Fixtures, M8 row |
+| W-m1 (#5) | fixed: M8's fixup question is read, with citations; only M4 stays unread | §7 |
+| W-m2 (#5) | fixed: U-m3 marked superseded; A2-1 and U1 use the current heading | this table |
+| W-m3 (#5) | fixed: a generic-branch fact is a deliberate tripwire | §2 J-measure |
+| W-m4 (#5) | fixed: a row the PM ruled on cites the ruling in §8 | §5 A-2 |
+| X-1 (implementation) | corrected: 108 lines / 42 files; three comment-only lines had been counted | §1.4, §1.5, §4.5 |
+| X-2 (implementation) | corrected: in the five paths a `.spawn(` is a `produce` row | §4.1 Population |
+| X-3 (implementation) | corrected: two known members' base lines; which sha the TSV header carries | §4.5, §5 A-5 |

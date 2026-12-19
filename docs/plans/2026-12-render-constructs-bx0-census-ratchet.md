@@ -1,6 +1,7 @@
 # BX-0 — census ratchet, executed effects, contract cells (per-PR plan-memo)
 
-Revision 7, 2026-12-13: Step 4.5 #4 on `a6eca80c..3a3894d5` (IMP 2 / MIN 5) applied as one rule set (§4.3 "The generic
+Revision 8, 2026-12-19: clerical corrections from the implementation of §4.1 and §4.5 and the four MINs of Step 4.5 #5
+(record file, W-rows). Revision 7, 2026-12-13: Step 4.5 #4 on `a6eca80c..3a3894d5` (IMP 2 / MIN 5) applied as one rule set (§4.3 "The generic
 branch"; §9 V-rows); revision 6: Step 4.5 #3 on `86f68239..a6eca80c` (IMP 3 / MIN 7) applied (§9 U-rows); revision 5: Step 4.5 #2 on `fe606332..86f68239` (IMP 2 / MIN 6) applied by the driver (§9 T-rows); revision 4: the Step 4.5 re-review of `876e5579..fe606332` (IMP 2 / MIN 10) applied, and OQ-1 closed
 by PM 1839 (§6); rows S1, S2, S-m1 … S-m10 in §9. Revision 3 applied plan-review R1 on `876e5579` (CRIT 0 / IMP 9 /
 MIN 23 / FP 2), one row per finding in §9. Revision 2 recorded PM 1833 (the cell form, §4.6; the K-row freeze, §4.1).
@@ -136,7 +137,10 @@ command gives 107. Widened against the navigation API at the base, with the name
 `get_shadow_root`, `assigned_nodes`, `assigned_nodes_exclusive`, `current_assigned_slot`, `slot_expansion`,
 `visit_flattened_slot`, `scoped_slot_members`, `slot_for`, `prepare_flat_tree_parent` and `in_document_flat_tree`.
 Run over the five paths without a test-file pathspec, the widened expression gives 414 raw lines in 89 files and
-**111 production lines in 43 files** (verified 2026-12-13, probe of §1.1). Not widened, by reason:
+**108 production lines in 42 files** (re-measured 2026-12-19 by the checker's `--reader-census`, §4.5). The probe of
+§1.1 had 111 in 43: it counted three comment-only lines (`elidex-layout-block/src/helpers.rs:358`,
+`inline/reconcile.rs:65`, `elidex-layout/src/layout/mod.rs:158`), which read nothing. In this section the five paths
+take `crates/css/elidex-style`, not `crates/css`. Not widened, by reason:
 - the node classifiers (`node_kind`, `is_element`, `is_shadow_root`, `has_tag`, …): they are no relation;
 - `query_by_tag` and `root_entities`: whole-World enumerations, BX-1's population;
 - the writers and `*_fixture` helpers;
@@ -155,13 +159,13 @@ The widening adds 10 production lines, each read 2026-12-13:
 - `content/iframe/lifecycle.rs:426` (`for_each_uncapped_shadow_inclusive`);
 - `content/scroll.rs:261` (`find_by_id`).
 
-By crate (production lines): `elidex-style` 19, `elidex-layout` 16, `elidex-layout-block` 22, `elidex-layout-table`
+By crate (production lines): `elidex-style` 19, `elidex-layout` 15, `elidex-layout-block` 20, `elidex-layout-table`
 12, `elidex-layout-flex` / `-grid` / `-multicol` 2 each, `elidex-render` 9, `elidex-a11y` 5, `elidex-shell` 17,
 `elidex-navigation` 5.
 
-By accessor (name matches, 112 over the 111 lines):
-- child direction, 82: `composed_children` 21, `composed_children_flat` 15, `get_first_child` 8, `children_iter` 7,
-  `flatten_contents` 6, `get_next_sibling` 5, `checked_composed_children` 4, `first_element_child` 4, `children` 4,
+By accessor (name matches, 108 over the 108 lines):
+- child direction, 78: `composed_children` 20, `composed_children_flat` 14, `get_first_child` 8, `children_iter` 7,
+  `flatten_contents` 4, `get_next_sibling` 5, `checked_composed_children` 4, `first_element_child` 4, `children` 4,
   `checked_physical_children` 2, and one each of `checked_structural_children`, `slot_expansion`, `get_shadow_root`,
   `traverse_descendants`, `for_each_uncapped_shadow_inclusive`, `find_by_id`;
 - parent direction, 28: `get_parent` 24, and one each of `current_assigned_slot`, `shadow_host`, `index_in_parent`,
@@ -169,8 +173,8 @@ By accessor (name matches, 112 over the 111 lines):
 - sibling order, 2: `tree_order_cmp`.
 
 The umbrella's "five helpers" figure (39 at `ffd3c0c7`) is not comparable one to one, because two of the five no
-longer exist. At the base the remaining three have 42 production calls (`composed_children` 21,
-`composed_children_flat` 15, `flatten_contents` 6). This tally is by name; the per-line classification is §4.5's.
+longer exist. At the base the remaining three have 38 production matches (`composed_children` 20,
+`composed_children_flat` 14, `flatten_contents` 4). This tally is by name; the per-line classification is §4.5's.
 
 ### §1.5 Deltas against the umbrella's §1 (`ffd3c0c7`) and §5.3 (`78c34407`)
 
@@ -182,8 +186,8 @@ longer exist. At the base the remaining three have 42 production calls (`compose
 | Marker writes / content write | 4 / 1 | 4 / 1 | lines only |
 | Compensating readers | 11 at `78c34407` (9 at `ffd3c0c7`) | 12 | K8 new; K4 moved into `elidex-ecs` (both #948) |
 | Reader census, umbrella form, raw | 109 lines, 43 files (verified 2026-12-06, umbrella §5.3) | 107 lines (verified 2026-12-13) | −2 raw |
-| Reader census, widened, production | not classified | 111 lines, 43 files (verified 2026-12-13) | first classification (§4.5) |
-| Five helpers, production | 39 | 3 helpers left, 42 calls | not comparable |
+| Reader census, widened, production | not classified | 108 lines, 42 files (re-measured 2026-12-19) | first classification (§4.5) |
+| Five helpers, production | 39 | 3 helpers left, 38 matches | not comparable |
 | `elidex-ecs/src/dom/tree/mutation.rs` size | 1005 lines | 753 lines | below 1000; umbrella §5 file-size rule no longer fires there |
 
 ## §2. Coupled invariants
@@ -200,7 +204,8 @@ Six invariants hold at once in BX-0. Their 15 pairs are tabled below.
   `.rs` line in a test item.
 - **J-measure** — an execution of a §1.5 row or a hypothesis asserts only its positive control and the facts that keep
   the measurement meaningful (the producer ran; the observer was live). The render-side count is recorded, never
-  asserted, so no test pins today's wrong value (umbrella §6 first sentence). A row with no control: §4.3 "The generic branch".
+  asserted, so no test pins today's wrong render-side value (umbrella §6 first sentence). A row with no control: §4.3 "The
+  generic branch", whose asserted fact is a deliberate tripwire.
 - **J-cell** — a §6 cell asserts the observable the umbrella's §6 requires, never today's value. A cell that is red
   today carries the `#[ignore]` form of §4.6 (PM 1833); a cell that is green today runs as a regression test.
 - **J-regime** — every execution names its dispatcher regime (§4.3). An effect that needs a dispatcher, measured with
@@ -331,8 +336,8 @@ line, so a call that spans lines is one match.
 
   Anything else is a read. That covers `get::<&M>`, `satisfies`, `has`, a tuple `get::<(&A, &M)>`,
   `query::<(…, &M)>`, `query_one`, `With<&M>` / `Without<&M>`, `.with::<&M>()`, a generic argument and a `spawn`
-  bundle, with no list of forms to keep current. A `spawn` bundle is a creator that `produce` does not match, so it
-  fails as a new `read` row, which is the safe direction. At `2271f123` the site rule gives the same 16 production
+  bundle, with no list of forms to keep current. In the five paths a `.spawn(` is also a `produce` creator row
+  (§1.2's expression); outside them its marker fails as a new `read` row. Both are the safe direction. At `2271f123` the site rule gives the same 16 production
   lines as rev 2's expression. Every production occurrence it leaves out is a declaration (2), a `use` line (11) or a
   marker insert (4). Query-shaped reads of a marker number 0
   (`git grep -E '(query|query_one|query_mut|view)(::<|\()[^;]*(<marker>)|Without<…|\.with::<…'`; control: the query
@@ -763,7 +768,8 @@ child direction or the parent direction of the tree. BX-0 runs both:
    `crate`, `family` (layout / paint / hit / style / a11y / shell) and `known_member`. The last column holds the
    umbrella's §5.3 known-member class (raw child, "is root", membership / ancestor walk, five-helper,
    accessibility, hit-result consumer), or `-`.
-3. The header records the base sha, the command and the counts (111 at `2271f123`, §1.4).
+3. The header records the base sha, the command and the counts (108 at `2271f123`, §1.4). The sha is the commit measured, so
+   it is the parent of the commit that holds the file.
 
 **What BX-0 does not do.** It does not judge "moves onto the entry" against "stays DOM-keyed": that is BX-2's memo's
 (umbrella §5.3). Nor does it apply the two by-rule classes (the style phase; accessibility's document semantics):
@@ -773,7 +779,7 @@ BX-2 marks them. The TSV is a measurement at BX-0's head, and BX-2's memo re-run
 
 **Census controls.** The umbrella's 18 known members (§5.3) and `elidex-a11y/src/tree.rs:49` and `names.rs:128`
 (`composed_children`; it is `:126` at the umbrella's `78c34407`, which rev 2 copied) each appear once
-in the TSV at their base lines. The 10 widening lines of §1.4 appear. No line of a `#[cfg(test)]` item appears;
+in the TSV at their base lines (`tree.rs:133` and `:230` of the umbrella are `:134` and `:231` at `2271f123`). The 10 widening lines of §1.4 appear. No line of a `#[cfg(test)]` item appears;
 `hit_test.rs`'s test module is the named case.
 
 ### §4.6 The §6 cells
@@ -842,11 +848,13 @@ record half runs now, and its dispatcher-entry half carries the attribute with B
   Every control and mutant of §4.2 behaves as stated, and the `tools` job is green.
 - A-2. Each §4.3 row and §4.4 hypothesis has run in each regime that applies to it. Either it is measured (its
   producer and control assertions passed, its recorded value is in §8 with the head sha), or all three conditions
-  (i)–(iii) of §4.3 "The generic branch" hold, with the test and the §8 line as that paragraph says.
+  (i)–(iii) of §4.3 "The generic branch" hold, with the test and the §8 line as that paragraph says, or §8 cites the
+  PM's ruling for that row.
 - A-3 (J-neutral). The checker's classifier, run over `git diff origin/main...HEAD -- '*.rs'`, finds no added line
   outside a test item. Every added `.rs` file is reached only through a `#[cfg(test)]` declaration.
 - A-4. Every contradiction of §4.4 is named in the PR body with its receiver; no slice text is changed by BX-0.
-- A-5. The TSV of §4.5 exists, its controls pass, and its header carries the head sha.
+- A-5. The TSV of §4.5 exists, its controls pass, and its header carries the sha it was measured at (§4.5), with the
+  crates tree unchanged from there to the head.
 - A-6. Groups A and B are written; each red cell carries the `#[ignore]` form of §4.6 and passes the cell lint.
   The red-first run's per-cell result (red / green) is in §8, and no cell that carries the attribute was green.
 
@@ -894,9 +902,10 @@ No question is open.
 - Group membership in §4.6 is a reading of the umbrella's §6 wording, not a per-API check.
 - Whether `PipelineResult::eval_script`'s bracket covers an animation frame or the content loop's render was not
   traced beyond `lib.rs:323-328`. H-bound measures it.
-- Not read: whether the style pass generates `option::before` inside a `select` (M4), and whether layout runs the
-  fixup under a parsed `details` (M8). Each row's producer-ran assertion decides; if one fails, the row is a (t1)
-  candidate of §4.3 "The generic branch", conditions included. Once CV-details gives `details` its UA shadow tree and `SummarySlots`,
+- Not read: whether the style pass generates `option::before` inside a `select` (M4). Its producer-ran assertion
+  decides; if it fails, the row is a (t1) candidate of §4.3 "The generic branch", conditions included. (M8's question
+  is read: `details` is `display: block`, `elidex-style/src/ua.rs:18-20`, and `layout/mod.rs:139-148` runs
+  `ensure_table_wrappers` for a block parent.) Once CV-details gives `details` its UA shadow tree and `SummarySlots`,
   whether its slots get a `ComputedStyle` and a prepared projection before layout (M8; the path to the W row is read,
   §4.3): decided at the re-measure in CV-details, the receiver.
 - Not checked: that `scripts/rust_lex.py` loads by path from both `scripts/` and `.claude/tools/` under
