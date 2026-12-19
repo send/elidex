@@ -38,8 +38,7 @@
 //!   the first dispatcher entry that needs it.
 //! - `selection_instance: Option<ObjectId>` — canonical `[SameObject]`
 //!   wrapper returned by `window.getSelection()` /
-//!   `document.getSelection()`.  Cleared by GC sweep when the wrapper
-//!   becomes unreachable; next `getSelection()` call rebuilds it.
+//!   `document.getSelection()`.  A GC root until `Vm::unbind` clears it.
 //!
 //! Both are `Option<...>` (not maps) because the M4-12 VM is
 //! single-Window single-Document.  Multi-document promotion is
@@ -47,18 +46,11 @@
 //!
 //! ## GC interaction
 //!
-//! `ObjectKind::Selection` is payload-free.  Trace fan-out lives in
-//! `vm/gc/trace.rs`: when this wrapper is marked, the trace marks the
-//! cached `Range` wrapper at
-//! `range_instances[active_range_id.bits()]` so the LiveRangeRegistry
-//! entry survives across sweeps even when the user has dropped their
-//! JS Range reference — but only while this wrapper is itself marked:
-//! the Selection is not a GC root (slot
-//! `#11-selection-range-unregistered-by-gc`).  If no Range wrapper has been materialised
-//! yet (Selection set internally via `collapse(node, 0)` and
-//! `getRangeAt(0)` never called), the trace fan-out is a no-op —
-//! `getRangeAt(0)` builds a wrapper from the still-registered
-//! `RangeId` on demand.
+//! `ObjectKind::Selection` is payload-free.  The wrapper and the wrapper of
+//! its associated `Range` are GC roots (`HostData::gc_root_object_ids`), so
+//! the association holds when script keeps neither (Selection API §2).  A
+//! range set internally (`collapse(node, 0)`) has no wrapper until
+//! `getRangeAt(0)` builds one from the registered `RangeId`.
 
 #![cfg(feature = "engine")]
 

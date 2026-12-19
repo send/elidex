@@ -131,6 +131,11 @@ impl HostData {
             // (`#11-per-batch-unbind-document-lifetime-state`).
             .chain(self.ce_constructors.values().copied())
             .chain(self.ce_when_defined_promises.values().copied())
+            // The document's Selection and its range (Selection API §2). Each is a
+            // root of its own: a Selection wrapper retained across a per-turn
+            // `Vm::unbind` can set the range while `selection_instance` is `None`.
+            .chain(self.selection_instance)
+            .chain(self.selected_range_wrapper())
     }
 
     /// GC trace fan-out accessor for `TreeWalker.filter_object_id`
@@ -151,25 +156,11 @@ impl HostData {
         &self.node_iterator_instances
     }
 
-    /// `[SameObject]` Range wrapper cache accessor for the GC trace
-    /// fan-out (Selection → current Range wrapper).
-    pub(crate) fn range_instances_ref(&self) -> &HashMap<u64, ObjectId> {
-        &self.range_instances
-    }
-
-    /// Selection singleton wrapper ObjectId, if a `getSelection()`
-    /// call has already materialised one.
-    pub(crate) fn selection_instance_id(&self) -> Option<ObjectId> {
-        self.selection_instance
-    }
-
-    /// Read access to the per-document Selection state for the GC
-    /// trace fan-out — returns the currently-active `RangeId.bits()`
-    /// when a range is set.
-    pub(crate) fn selection_active_range_id_bits(&self) -> Option<u64> {
-        self.selection_state
-            .as_ref()
-            .and_then(elidex_dom_api::SelectionState::current_range_id)
-            .map(|rid| rid.0)
+    /// The wrapper of the range the Selection is associated with, if there is
+    /// one. A range without a wrapper needs no root: the sweep unregisters a
+    /// `RangeId` only through its `range_instances` entry.
+    fn selected_range_wrapper(&self) -> Option<ObjectId> {
+        let range_id = self.selection_state.as_ref()?.current_range_id()?;
+        self.range_instances.get(&range_id.0).copied()
     }
 }

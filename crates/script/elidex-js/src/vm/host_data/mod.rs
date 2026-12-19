@@ -415,9 +415,7 @@ mod engine_feature {
         /// Selection.  `window.getSelection()` and
         /// `document.getSelection()` both return THIS `ObjectId` —
         /// identity is preserved across both entry points.
-        /// GC sweep tail clears this slot when the wrapper becomes
-        /// unreachable; the next `getSelection()` call materialises a
-        /// fresh wrapper backed by the same `selection_state`.
+        /// A GC root (`gc_root_object_ids`) until `Vm::unbind` clears it.
         pub(crate) selection_instance: Option<ObjectId>,
         /// Coalesces document selection changes until the pending-task drain
         /// calls `dispatch_selectionchange_if_pending` (Selection API §6.2.1).
