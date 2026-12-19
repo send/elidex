@@ -714,3 +714,17 @@ completion condition, so the map is an operative input and not record. Moved byt
     `#11-input-image-state`.
   - *Note 3*: §7.6, `dependency-order.md` is the architect's.
   - *Followed through*: §5.1's F4-3p-tbl / F4-3p-src row, k7's pointer to k6, §9.6 (34), rev 5.5's status bullet.
+- **Rev 5.5.2** (2026-12-19): the plan-review of the sections rev 5.5 / 5.5.1 changed, five axes on `b948f7cf`: CRIT 0,
+  IMP 6, MIN 20. PM 1890 ruled on A3-1, A3-2 and A5-1, and kept F4-3p-tbl / F4-3p-src as two PRs on Axis 2's evidence.
+  - *T-CLS could pass with nothing to compare* (A3-1): T-CLS, I18, §9.4 line 7. The type state, which the first nested
+    PR lands, is a facet with a witness at every base, so the cell adds no wait.
+  - *The writer's duty* (A3-2, A1-2): k6 (a), §1.1, §9.5; the slot's text goes to the PM.
+  - *The split's reason* (A5-1; Axis 2 question 4): the test's reading of "on different axes", §5.1, §9.6 (27).
+  - *I19's choices* (A2-1, A3-5): I19, I12, I18, k7 item 4, §9.4 line 8.
+  - *Spec* (A4-1 to A4-6): k6 (a) names the defect against HTML and limits its input list to the value; k6 (c) names
+    the base URL read and §15.4.2; "step 13" is step 14 today; §1.1's quotation.
+  - *Gate questions* (A5-2, A2-2, A2-3, A1-3): F4-3p-tbl and F4-3p-src are ahead on this base's facts; F4-3p-dir's
+    candidate component does not tell an Image Button from a Text field.
+  - *k7* (A3-3, A3-4, A3-6, A2-4, A1-1): the later nested PRs' definition, what cannot be declined, item 7, the check of
+    the landed code, what "unordered" covers and F8's contact, the query's crate (§1.8).
+  - *Conditions and pointers* (A5-3 to A5-6, A3-7): §9.6 (34), §5.1, §7.5, §9.4, §9.5.
