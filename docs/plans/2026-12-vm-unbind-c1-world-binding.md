@@ -1,8 +1,8 @@
 # C1 — World binding and bind-time refusal; delete `bind_epoch`
 
 Per-PR plan of child **C1** of `docs/plans/2026-12-vm-unbind-held-object-state.md` ("the umbrella", Rev 2.5; `U§n` below).
-Slot `#11-unbind-clears-held-object-state`, Owner VM P4. **Rev 7**, 2026-12-20, code read with `origin/main` `375aeb19` merged (line numbers are those of `3504ad0a`).
-Status: Rev 7 narrows C1 to the check at bind (§14): the check at the mutation dispatcher is out (PM 2012), the roots PR is out (PM 1982), and closing the public entries goes to the ownership stage (§1.5, proposed to the PM). Edge-dense by U§2, so this plan is mandatory.
+Slot `#11-unbind-clears-held-object-state`, Owner VM P4. **Rev 8**, 2026-12-20, code read with `origin/main` `375aeb19` merged (line numbers are those of `3504ad0a`).
+Status: Rev 7 narrowed C1 to the check at bind, and Rev 8 states what that check guarantees and what it does not (§14): the check at the mutation dispatcher is out (PM 2012), the roots PR is out (PM 1982), and closing the public entries goes to the ownership stage (§1.5, PM 2020). Edge-dense by U§2, so this plan is mandatory.
 Lands after **PR-0a** (PM Q3) and **BX-1** (§0a). Gates of the implementation PR: an Astra gate, a Sol gate and
 Claude Stages 3–5, all on the same head (PM 1910).
 
@@ -43,7 +43,14 @@ path binds a second World (U§3 reachability block).
 
 BX-1 (Owner L3, `docs/plans/2026-12-render-constructs-bx1-document-root.md`) lands first (PM 1982). It deletes `EcsDom::root_entities` and the three `find_roots`; style, layout, paint and the hit test start from
 `document_root()`, the entity that carries a marker only `create_document_root` writes. The two enumerations that would have returned the token's entity (§1.3) are then gone, and C1 changes no root enumeration.
-BX-1's cell R5 pins it with "an entity with one private component", which is what the token's entity is; C1 repeats it with the real entity (T11).
+Three tests share the proof that no pass visits the token's entity, each for its own part:
+
+| Test | Sees |
+|---|---|
+| BX-1 R5 | with a marked root, style, generated content, layout, paint and the hit test skip "an entity with one private component", which is what the token's entity is. A parentless scan put back under any name fails here |
+| BX-1 R8 | the same passes do nothing when no entity has the marker |
+| T11 (C1) | the real token's entity has the shape R5 assumes (no `NodeKind`, no parent), and no `EcsDom` lookup returns it. It runs no pass, so it would not notice a scan |
+
 
 **Merge condition**: `git grep -n -P 'fn (root_entities|find_roots)\b' -- 'crates/*.rs'` = 0 at C1's base (control: 4 today).
 
@@ -170,7 +177,11 @@ is expected to depend on an absolute id **[predicted]**.
 
 ### 1.4 What is guaranteed, and where the binding lives (condition 3)
 
-**Guarantee.** A `Vm` that was bound to one World is refused at every later bind to another. So a bracket never starts with entities of one World held by a `Vm` that resolves them in another.
+**Guarantee.** A `Vm` that was bound to one World is refused at every later bind to another, before any pointer is stored. It goes one way, Vm → World, and covers nothing else:
+
+- Not World → Vm: two Vms may be bound to one World (T11 allows two bindings).
+- Not where a held value came from: contents moved from one Vm to another by hand (below) pass the check, because each Vm is still bound to its own World.
+- Not what happens inside a bracket: a World replaced through the lent `&mut EcsDom` is seen at the next bind.
 
 **One binding, on `Vm`:**
 
@@ -195,6 +206,8 @@ adds more. These are closed by structure instead **[principle: Security by struc
 | a World replaced through a lent `&mut EcsDom` | this check, at the next bind. The ownership stage keeps it for that |
 
 All of them need Rust code written in this workspace; none can be caused by page content (U§3 reachability block). Rev 5 and 6 had a second check in `ConsumerDispatcher::dispatch`; what they measured about the state a Vm places in a World is in §1.4 of `e01fff5b`, for the plan of that PR.
+That plan also takes over both halves of T13 in §8 of `e01fff5b`: the negative cases (a change in B moves no Range, NodeIterator or reaction queue of A) and the positive ones (C1d: in one World a removal still moves the Range's boundary point, also after `despawn_subtree` and after a
+`DOMParser` parse). The negative half alone would pass if the correction stopped working altogether. The old panic is not required there: a way that the new structure closes is shown by visibility, one that stays by the state afterwards.
 
 **Outside the guarantee until the ownership stage**: code outside the crate that moves the contents of a heap or a `HostData` from one Vm to another (§1.5). **Outside it for good**: code inside `elidex-js` that does so by hand (PM 1931), and an `Entity` passed as an argument
 to a public call, which the caller names for the World that is bound now.
@@ -231,7 +244,7 @@ Both halves are needed. With the parameter, no caller can store a World referenc
 **What the claim covers**: the `Vm` that holds the binding. `SessionCore` also holds entities (`IdentityMap`, `pending`, `cssom_sheets`) and enters at the
 same bind as its own pointer, so a session reused with another World is **outside the claim**. In production one struct owns session, dom and engine (U§3); the ownership stage makes that the only way.
 
-**The public ways into a heap or a `HostData` go to the ownership stage** (proposed; was D8 here). Outside code can today move contents between Vms: `install_host_data` and `host_data()` together, a swap through two `get_object_mut`, and `alloc_object` with chosen bits.
+**The public ways into a heap or a `HostData` go to the ownership stage** (PM 2020; was D8 here). Outside code can today move contents between Vms: `install_host_data` and `host_data()` together, a swap through two `get_object_mut`, and `alloc_object` with chosen bits.
 C1 planned to close them by visibility, with helper types for the two benches. The ownership stage decides what is public at all: it puts one owner in front of the `Vm`, so the same methods, benches and doctests would be decided a second time there.
 Closing them once, there, is the shorter way **[principle: One issue, one way]**. Its plan takes over, from §1.5 and T12 of `e01fff5b`: the table of items and their users, and the eight `compile_fail` cases. With them goes the split of `tests_file_api.rs`, which only the changed
 argument of `install_host_data` needed.
@@ -260,7 +273,7 @@ first; C1 adds its lines to that text.
 Axes: **B** binding (I-world), **S** StaticRange validity, **H** host-state replacement, **R** document release (PR-0a),
 **U** unbound outcomes (I-unbound), **D** dispatcher install, **G** GC-held registrations.
 
-- **B × S** — without `bind_epoch`, entity bits in a StaticRange are trustworthy only because a second World is refused. The deletion
+- **B × S** — without `bind_epoch`, the entity bits a Vm itself stored in a StaticRange keep their meaning from bracket to bracket only because a second World is refused. The deletion
   must not land before the claim: same PR, later commit (§10). Test T9.
 - **B × H** — host state replaced in place leaves the binding set (T3).
 - **B × R** — release does not unset the binding. After a release the same World may be bound again. Tests T2, C1b.
@@ -301,8 +314,8 @@ engine (U§3).
 
 ## §4. StaticRange
 
-**What replaces `bind_epoch`: nothing in the predicate.** The epoch stood for "the World may have changed". C1 makes that
-impossible, so validity is the four §5.5 conditions plus liveness. The field, the capture, the receiver tuple member and the
+**What replaces `bind_epoch`: nothing in the predicate.** The epoch stood for "the World may have changed since the last bracket". C1 refuses
+that bind, so for a range that the Vm itself captured, validity is the four §5.5 conditions plus liveness. The field, the capture, the receiver tuple member and the
 comparison are deleted.
 
 **Where the predicate goes.** The four conditions are a DOM algorithm, so they leave `vm/host/`: **[principle: Layering mandate]**
@@ -323,8 +336,7 @@ The new doc says so and a unit test fixes it. The code already behaves this way 
 
 **Split with L3's `#11-range-interface-prototype-chain`** (facets PM 1315, PM 1323): C1 provides the engine-independent
 function and the comment fix. L3 removes the non-IDL `isValid()` from JS and then tests validity through that function; its Validity facet
-keeps only that removal. No edge either way: if L3 lands first, C1 moves the predicate with no JS caller and T9 is written
-against the function. RC-1 also edits this file (the constructor's doctype check); the hunks differ, whoever is second rebases.
+keeps only that removal. No edge either way: if L3 lands first, C1 moves the predicate with no JS caller, and T9 and T9u do not apply (§8). RC-1 also edits this file (the constructor's doctype check); the hunks differ, whoever is second rebases.
 
 ## §5. Trip-wire
 
@@ -461,7 +473,7 @@ bash scripts/trip-wires.sh
 
 **If L3 removes `isValid()` from JS first**, T9 and T9u do not apply: the function alone has neither a bracket nor an epoch, so nothing in the old code makes them red. T10 then covers validity.
 
-T1–T9u use existing API only, so they are first run against the unchanged code and the red output goes into the PR body. If any test
+T1–T8, and T9 and T9u where they apply, use existing API only, so they are first run against the unchanged code and the red output goes into the PR body. If any test
 beyond the 8 panics at the refusal, that is a finding about U§4's list: stop and report, do not adapt the test.
 
 ## §9. `bind_epoch` sites and the comment sweep
@@ -517,7 +529,7 @@ One PR on a base that contains BX-1 (§0a), each commit green by itself:
 1. `elidex-ecs`: the token and its entity, `WorldBinding`, `claim_binding`, T11; `clippy.toml`, its control and its `RUST_ONLY` row.
 2. `elidex-js` + `HostDriver` docs: the field, the claim in `HostData::bind`, T1–T8 and controls, the 8 tests. The claim and the 8 cannot be separated:
    the 8 panic as soon as the claim exists.
-3. `elidex-dom-api` + `elidex-js`: `static_range_is_valid`, `bind_epoch` deleted, T9, T9u, T10.
+3. `elidex-dom-api` + `elidex-js`: `static_range_is_valid`, `bind_epoch` deleted, T10, and T9 and T9u where they apply (§8).
 4. The trip-wire and its registration.
 5. The comment sweep of §9.
 6. The repo-file landing edits below.
@@ -535,7 +547,7 @@ One PR on a base that contains BX-1 (§0a), each commit green by itself:
 
 **Ledger text for the PM** (applied by pmo at C1's landing):
 
-- `#11-unbind-clears-held-object-state`: "C1 landed (PR #…, `<sha>`): one Vm ↔ one World, checked at bind (`WorldBinding`); `bind_epoch` deleted. Remaining: C2, C3 (after the ownership stage), C4 (after that, the PR that moves the dispatcher's state into the World, RC-1a and the edges of `dependency-order.md`)."
+- `#11-unbind-clears-held-object-state`: "C1 landed (PR #…, `<sha>`): a Vm is refused at a bind to a second World (`WorldBinding`; one way, Vm → World); `bind_epoch` deleted. Remaining: C2, C3 (after the ownership stage), C4 (after that, the PR that moves the dispatcher's state into the World, RC-1a and the edges of `dependency-order.md`)."
 - `#11-wrapper-cache-cross-dom-discriminator`: "C1 landed: a Vm cannot be rebound to another `EcsDom`, so the slot's premise is gone on the batch path. 12 of the 14 sites (verified 2026-12-19) rewritten; 2 remain with C3 (`intersection/mod.rs:241`, `lifecycle.rs:292`). Re-read the scope now (PM 1835 Q9); close when C3 lands, if nothing else is left."
 - `#11-cross-batch-wrapper-identity`: "Trigger fired (L-7 (a)): after C1 only same-World rebinds exist; re-evaluate the placement 'structural repair is B1'."
 - `#11-range-interface-prototype-chain`, Validity facet: "C1 moved DOM §5.5 *valid* to `elidex_dom_api::range::static_range_is_valid` (NEW) and corrected the detached-container comment. Left for L3: remove the non-IDL `isValid()` and test through that function."
@@ -559,7 +571,7 @@ Rev 1's seven corrections and PM 1904 are in the umbrella since its Rev 2.5 (`3d
 These are edited in C1's own PR:
 
 1. **U§3, condition 4, "Here"**, **U§5 C1** and the C1 line of the routing list: the four hecs calls are held at zero by clippy's `disallowed-methods` with a control test, not by the trip-wire; with the limits of §5.
-2. **U§3, condition 1**: "only the bind entry reads it" stays. Added after it: it says which engine belongs to which World and nothing about the other pairs (§1.4).
+2. **U§3, condition 1**: "only the bind entry reads it" stays. Added after it: it refuses an engine at a second World, and says nothing about the other pairs or about where a held value came from (§1.4).
 3. **U§5 C1 "Roots"** and §7's routing of the same: BX-1 lands first and C1 changes no root enumeration; the standalone PR (D9) is withdrawn.
 
 These belong to the umbrella's next revision, with the ownership stage's plan, not to C1's PR:
@@ -574,12 +586,21 @@ Conditions 2, 3, 5 and 6 stay as the umbrella has them.
 
 - **Read in code here**: the bind entries and their order; `with_bound`'s guard order; `Vm` / `NativeContext` reach; the `world.iter()` and `world.len()` hits; the component lists of the typed queries;
   hecs 0.11.4 `spawn`, `spawn_at`, `spawn_column_batch_at`, `insert`, `take`, `clear`, `set_freelist`; the bodies of the 8 tests; `static_range_proto.rs`; the trip-wire runner and its control precedent.
-- **Read as a plan, not as code**: BX-1 (`9d4ce3f7`). If it lands in another shape, §0a and T11 are checked again.
+- **Read as a plan, not as code**: BX-1 (`9d4ce3f7`; R5 and R8 again at `9752b0c3`). If it lands in another shape, §0a and T11 are checked again.
 - **Run here**: every search quoted with a count; the webref lookups (Rev 1).
 - **Not run**: anything needing cargo — that the red tests of §8 are red today in the stated form and green after, that the W rewrites reach their branch, that clippy resolves the four hecs paths in this workspace (§5; the reviewer saw it on an isolated build), that no test depends on an absolute entity id (§1.3),
   and that exactly these 8 tests bind a second World (the driver's Step 0 figure, taken as given).
 
 ## §14. Answers to the gates
+
+**Rev 8 against `0f4ec5c0`** (PM 2025)
+
+| Finding | Where | Answer |
+|---|---|---|
+| IMP 1: the guarantee and the ledger text claim more than the check does | §1.4, §2 B × S, §4, §10, §12 item 2 | one way, Vm → World; what it does not cover is listed |
+| MIN 1: T11 credited with what R5 and R8 observe | §0a | each test's part stated |
+| MIN 2: T13's positive cases not handed over | §1.4 | the PR before C4 takes both halves |
+| MIN 3: T9 if L3 removes `isValid()` first | §4, §8, §10 | T9 and T9u do not apply in that case, everywhere |
 
 **Rev 7** (PM 1982, PM 2012, PM 2015)
 
@@ -587,7 +608,7 @@ Conditions 2, 3, 5 and 6 stay as the umbrella has them.
 |---|---|---|
 | the check stays at bind only; none at the dispatcher (PM 2012) | §1.4, §2, §5 checks 1–3, §6, §8, §12 | the claim in `ConsumerDispatcher`, T13 and C1d are out. The gate's example (IMP 1 on `d7c26bff`) is answered by the PR that moves the state, before C4 |
 | BX-1 lands before C1 and deletes the root enumerations (PM 1982) | §0a, §1.3, T11, §10 | the standalone PR (D9) is withdrawn |
-| one value will own World, engine and session (PM 2015) | §1.4, §1.5, §6, §8, §10 | **proposed**: closing the public entries, T12, the benches' helpers and the split of `tests_file_api.rs` move there. IMP 1 and IMP 2 on `398b30fc` and F1 on `d6077872` are then answered there, not here |
+| one value will own World, engine and session (PM 2015, PM 2020) | §1.4, §1.5, §6, §8, §10 | closing the public entries, T12, the benches' helpers and the split of `tests_file_api.rs` move there. IMP 1 and IMP 2 on `398b30fc` and F1 on `d6077872` are then answered there, not here |
 
 **Rev 6** (PM 1956, the architect's two conditions)
 
