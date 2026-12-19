@@ -163,6 +163,35 @@ def c_any(case, m=mod):
     chk(sorted(h.text for h in p) == ["fn f() { dom.append_child(1, 2); }", "fn f() { dom.append_child(3, 4); }"], p)
 
 
+def c_item_extents(case, m=mod):
+    """A `#[cfg(test)]` on a non-block item ends at its own `,` or its arm's block; a production write after it is live."""
+    cases = {
+        "arm with a block body": "    match x {\n        #[cfg(test)]\n        0 => { dom.append_child(t0, t0); }\n        _ => { let _ = dom.append_child(a, b); }\n    }\n",
+        "arm with an expression body": "    match x {\n        #[cfg(test)]\n        0 => dom.append_child(t0, t0),\n        _ => { let _ = dom.append_child(a, b); }\n    }\n",
+        "arm with a guard and a block body": "    match x {\n        #[cfg(test)]\n        Some(n) if n > 0 => { dom.append_child(t0, t0); }\n        _ => { let _ = dom.append_child(a, b); }\n    }\n",
+        "struct field": "    let _ = S {\n        #[cfg(test)]\n        t: f(a, b),\n        p: { dom.append_child(a, b) },\n    };\n",
+        "array element": "    let _ = [\n        #[cfg(test)]\n        g(a, b),\n        { dom.append_child(a, b) },\n    ];\n",
+    }
+    for name, body in cases.items():
+        p, _, _ = fx_hits(case, {LX: "fn f(x: u8, dom: &mut D) {\n" + body + "}\n"}, m)
+        chk(len(p) == 1 and "append_child(a, b)" in p[0].text, "%s: %r" % (name, p))
+    decls = {
+        "struct field": "struct S {\n    #[cfg(test)]\n    t: u8,\n    p: u8,\n}\nfn g(dom: &mut D) { dom.append_child(a, b); }\n",
+        "enum variant": "enum E {\n    #[cfg(test)]\n    T(u8, u8),\n    P,\n}\nfn g(dom: &mut D) { dom.append_child(a, b); }\n",
+        "enum struct variant": "enum E {\n    #[cfg(test)]\n    T { a: u8 },\n    P,\n}\nfn g(dom: &mut D) { dom.append_child(a, b); }\n",
+    }
+    for name, code in decls.items():
+        p, _, _ = fx_hits(case, {LX: code}, m)
+        chk(len(p) == 1 and "append_child(a, b)" in p[0].text, "%s: %r" % (name, p))
+    # a production write on the next line of the same scope, not only a later item
+    code = "enum E {\n    #[cfg(test)]\n    T,\n    P = { dom.append_child(a, b); 1 },\n}\n"
+    p, _, _ = fx_hits(case, {LX: code}, m)
+    chk(len(p) == 1, p)
+    # the test item itself stays test, including an arm's own block
+    p, _, _ = fx_hits(case, {LX: "fn f(x: u8, dom: &mut D) {\n    match x {\n        #[cfg(test)]\n        0 | 1 => {\n            dom.append_child(t0, t0);\n            dom.remove_child(t0, t1);\n        }\n        _ => {}\n    }\n}\n"}, m)
+    chk(p == [], p)
+
+
 def c_lex(case, m=mod):
     code = ('#[cfg(test)]\nmod t {\n'
             '    fn a() { let _ = "{"; let _ = r#"}"#; let _ = \'{\'; /* { /* nested { */ } */ let _l: &\'a str = x; dom.append_child(t0, t0); }\n'
@@ -491,6 +520,7 @@ class Controls(Scratch):
     def test_C_name(self): c_name(self)
     def test_C_any(self): c_any(self)
     def test_C_lex(self): c_lex(self)
+    def test_C_item_extents(self): c_item_extents(self)
     def test_C_verb(self): c_verb(self)
     def test_C_forms(self): c_forms(self)
     def test_C_read(self): c_read(self)
@@ -699,6 +729,32 @@ class Mutants(Scratch):
             self.red(c_outline)
             with self.assertRaises((AssertionError, mod.ScanError)):
                 c_repo(self, an=mod.Analysis(REPO))
+
+    def test_M_item_extent(self):
+        """The old rule: a non-block item runs to the next `;` or the enclosing closer, past its own `,` and arm."""
+        def old_skip(self, pos, block):
+            while True:
+                m = re.compile(r"[;{(\[})\]]").search(self.masked, pos)
+                if m is None:
+                    return len(self.masked)
+                i = m.start()
+                c = self.masked[i]
+                if c in "([" or (c == "{" and not block):
+                    pos = self.pairs[i] + 1
+                elif c == "{":
+                    return self.pairs[i] + 1
+                elif c == ";":
+                    return i + 1
+                else:
+                    return i
+
+        c_item_extents(self)
+        with mock.patch.object(mod.Src, "_skip_item", old_skip):
+            self.red(c_item_extents)
+            for body in ("    match x {\n        #[cfg(test)]\n        0 => { f(); }\n        _ => { dom.append_child(a, b); }\n    }\n",
+                         "    match x {\n        #[cfg(test)]\n        0 => f(),\n        _ => { dom.append_child(a, b); }\n    }\n"):
+                p, _, _ = fx_hits(self, {LX: "fn f(x: u8, dom: &mut D) {\n" + body + "}\n"})
+                chk(p == [], "the old rule hides the later write: %r" % p)
 
     def test_M_path(self):
         orig = mod.Src._mods

@@ -33,9 +33,7 @@ called from them under its own name (slot `#11-render-tree-write-through-out-of-
 function that holds a frozen W / E row, or of a frozen reader; an `#[ignore]` naming BX-1 / BX-2 before BX-3 or
 BX-4 lands; a revert that restores a deleted ID whole; a slot or plan receiver after it closes; a write through
 `world_mut()` on `TreeRelation` (slot `#11-ecs-component-write-capability`). An alias, a function pointer and a
-pasted macro name are banned (N1-N3) rather than unseen. A `#[cfg(test)]` on a match arm or a struct field
-extends to the next `;` or the enclosing close, which can hide a later production line in that scope: the
-direction that under-reports, so the five paths carry no such attribute.
+pasted macro name are banned (N1-N3) rather than unseen.
 
 Usage: python3 .claude/tools/render_constructs_ratchet.py [--root DIR] [--allowlist FILE] [--umbrella FILE]
 """
@@ -259,23 +257,35 @@ class Src:
         block = bool(block) or self.masked.startswith("{", pos)
         return self._skip_item(pos, block)
 
-    _STOP = re.compile(r"[;{(\[})\]]")
+    _STOP = re.compile(r"[;,{(\[})\]]")
+    _ARROW_BEFORE = re.compile(r"=>\s*$")
 
     def _skip_item(self, pos, block):
-        """Scan an item from `pos`: it ends at a `;`, at the `}` of its first brace block when it is block-form (fn,
-        mod, impl, struct, ...), or before an unmatched closer of the enclosing scope; other brackets are skipped whole."""
+        """Scan an item from `pos`. A block-form item (fn, mod, impl, struct, ...) ends at the `}` of its first brace
+        block. Any other item ends at a `;` or `,` at its own depth (a struct field, enum variant, struct-literal or
+        array element, match arm), at the `}` of a brace block that follows its `=>` (a match arm with a block body),
+        or before an unmatched closer of the enclosing scope; other brackets are skipped whole. Where the end is
+        uncertain (a `,` inside the `<A, B>` of a `let` type) it ends early: the rest of the item then counts as
+        production, the safe direction for a ratchet."""
         while True:
             m = self._STOP.search(self.masked, pos)
             if m is None:
                 return len(self.masked)
             i = m.start()
             c = self.masked[i]
+            if c == "{" and not block and self._ARROW_BEFORE.search(self.masked, pos, i):
+                return self.pairs[i] + 1
             if c in "([" or (c == "{" and not block):
                 pos = self.pairs[i] + 1
             elif c == "{":
                 return self.pairs[i] + 1
             elif c == ";":
                 return i + 1
+            elif c == ",":
+                if block:
+                    pos = i + 1
+                else:
+                    return i + 1
             else:
                 return i
 
