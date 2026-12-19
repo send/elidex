@@ -2,8 +2,8 @@
 
 Layout · PM 2074, 2103, 2104, 2107, 2113, 2152, 2159 · slot `#11-intrinsic-contribution-producer` (with
 `#11-auto-width-table-fills-container`, `#11-inline-atomic-intrinsic-contribution`,
-`#11-direct-text-in-flex-and-grid-not-an-item`) · planning base 043d3d59e · umbrella plan, with PR 1 in
-detail (§7)
+`#11-direct-text-in-flex-and-grid-not-an-item`) · planning base 043d3d59e · umbrella plan, with PR 0 (§6.5)
+and PR 1 (§7) in detail
 
 Words used here are the specifications': *min-content contribution*, *max-content contribution*, *outer size*,
 *atomic inline*, *shrink-to-fit*. "The measure" means the code that returns the sizes of a box (§5.1).
@@ -31,26 +31,29 @@ The goal is one measure: one entry that answers two questions about a box on an 
 its contribution, §5.1), one rule for a box's own sizing properties, one content measure per formatting
 context, and one shrink-to-fit function. Every caller in §4 uses it, and the other measures are deleted (§5.3).
 
-The program is seven units. PR 1 to PR 5 keep the numbers of PM 2074, so earlier records that say "PR 2"
-still mean the tables. The two other units have names, not numbers: **the entry PR** and **the text-item
-PR**. No other name is used for a unit in this memo.
+The program is eight units. PR 1 to PR 5 keep the numbers of PM 2074, so earlier records that say "PR 2"
+still mean the tables. PR 0 was split off PR 1 after its plan review. The two other units have names, not
+numbers: **the entry PR** and **the text-item PR**. No other name is used for a unit in this memo.
 
 | Order | Unit | Rows (§4) |
 |---|---|---|
+| 0 | **PR 0**: replaced box sizing, both axes by one solver (§6.5) | R |
 | 1 | **PR 1**: the box rule, the two questions, and atomic inlines in the inline measure | 10, B |
 | 2 | **The entry PR**: the measure entry handed down beside the layout entry; no change of behaviour (§5.2) | none |
 | 3 | **PR 5**: flex | 7, F |
-| 4 | **PR 4**: grid, and orthogonal atomic inlines (§7.5) | 1, 2, 5, G, 3/4 |
+| 4 | **PR 4**: grid, the block-extent question and orthogonal boxes below an atomic (§7.2) | 1, 2, 5, G, 3/4 |
 | 5 | **PR 2**: tables | 6, 11, T, T2 |
 | 6 | **PR 3**: floats and absolutely positioned boxes | 9 |
 | beside | **The text-item PR**: direct text in a grid or flex container (§6.4) | 8, F1 |
 
-Inside the program, PR 1 comes first and the entry PR second. The order 5 → 4 → 2 → 3 is by what pages
-show (§10.1 D19): auto-width flex items at 502px are the worst layout defect known on ordinary pages. PR 3
+The order with the work outside the program is II-1, L1's first font PR, PR 0, PR 1, the entry PR, then
+II-2 and PR 5 (§10.1 D21); PR 0 may go at any time. The order 5 → 4 → 2 → 3 is by what pages show
+(§10.1 D19): auto-width flex items at 502px are the worst layout defect known on ordinary pages. PR 3
 may go directly after the entry PR if the units before it cannot go yet (§10.1 D17). The text-item PR is
-not in the chain: it comes after inline images II-1 and L1's first font PR, and this memo recommends it
-before PR 5 (§6.4). Each unit starts when its predecessors outside the program are in (§6.1). Each unit
-gets its own plan and its own `/elidex-plan-review` before code, except PR 1, whose plan is §7 of this memo.
+not in the chain: it comes after II-1 and L1's first font PR, and this memo recommends it before PR 5
+(§6.4). Each unit starts when its predecessors outside the program are in (§6.1). Each unit gets its
+own plan and its own `/elidex-plan-review` before code, except PR 1, whose plan is §7 of this memo, and
+PR 0, which has a code gate only (§6.5).
 
 ## §2. Coupled invariants
 
@@ -67,8 +70,8 @@ gets its own plan and its own `/elidex-plan-review` before code, except PR 1, wh
   but forced breaks.
 - **E — Fit.** Shrink-to-fit is min(max(min-content, available), max-content), computed by one function for
   every caller that fits.
-- **F — Cost.** The measure does not run layout, except for the block extent of an orthogonal child. One
-  measure of a box measures each box under it once, and the work per layout pass is bounded (§9).
+- **F — Cost.** The measure does not run layout, except for the block extent of an orthogonal child, and
+  there only where main's measure does (§7.2). One measure of a box measures each box under it once (§9).
 
 | Pair | Required intersection |
 |---|---|
@@ -77,14 +80,14 @@ gets its own plan and its own `/elidex-plan-review` before code, except PR 1, wh
 | A × D | The measure reads the item list layout packs (`collect_inline_items`), so a break opportunity exists in the measure exactly where an item boundary exists in layout. An atomic is one item in both. A run ends at a block-level child in both; sizes add inside a run, and between runs and blocks the largest wins (§7.1(d)). |
 | A × E | The box whose width is fitted is the box that is then laid out. Fixup that changes the child list (CSS Tables 3 §2.2.1) runs before the measure, or the first layout and the second differ (`#11-intrinsic-measured-before-table-fixup`). |
 | A × F | Counting the same boxes must not need a layout of them. Where the list depends on layout state (fixup, blockified styles), that state is settled before measuring, not by measuring. |
-| B × C | Sizing properties are physical (`width`, `height`). The rule picks the pair on the asking axis; for an orthogonal child the block extent comes from a layout at the inline size layout will give it (§7.5). |
+| B × C | Sizing properties are physical (`width`, `height`). The rule picks the pair on the asking axis; for an orthogonal child the block extent comes from a layout at the inline size layout will give it (§8, PR 4). |
 | B × D | A box's min-content contribution is floored by its own minimum size and capped by its maximum size in that axis; breaking inside it cannot go below the floor. |
 | B × E | The fit of an auto-width box uses the content sizes (§5.1), then the box's min and max sizes clamp the result. Edges are added once, by the box rule, not again by the caller. |
 | C × D | Break opportunities are taken along the inline axis of the inline formatting context that holds the text, also when that context is vertical. |
 | C × E | The available size in a fit is on the fitted box's own inline axis. In a vertical box this is the available height. |
 | D × E | When the available size is below min-content the fitted box overflows its container rather than breaking further. Only a measure with a min-content gives this floor. |
 | B × F | The box rule reads styles and natural sizes only. It never lays out to learn a size a property already states. |
-| C × F | The orthogonal case is the one place the measure calls layout. It is one probe per orthogonal child, with `is_probe` set and fed the inline size already measured, so that the probe does not measure again (§7.5). It counts in §9's bound, and nothing it writes outlives the final layout (§9). |
+| C × F | The orthogonal case is the one place the measure calls layout: one probe per orthogonal child, with `is_probe` set. A probe measures again inside, so the atomic term adds no way into one (§7.2), and nothing a probe writes may outlive the final layout. |
 | D × F | Text is measured once per item for max-content and once per unbreakable segment for min-content; both come from one pass over the item list. |
 | E × F | A fit asks for the two contributions of one box once. It does not ask per available width. |
 
@@ -97,23 +100,24 @@ Section numbers and titles are from `.claude/tools/webref heading` and `coverage
 |---|---|---|---|---|---|
 | CSS SIZING 3 §2.1 Auto Box Sizes | min-content, max-content and fit-content inline size | definite available size; min-content constraint; otherwise | `shrink_to_fit_width` (intrinsic/mod.rs), `fit_inline_content` | ✓ | yes |
 | CSS SIZING 3 §2.2 Intrinsic Size Contributions | outer size; auto margins zero; max floored by min | all | box rule in `compute_intrinsic_sizes`; `with_inline_margins` | ✓ | yes |
-| CSS SIZING 3 §5.1 Intrinsic Sizes | sizes of a float in a zero or infinite containing block; replaced boxes without natural size | natural size present (PR 1); absent (not taken, §10.2 D12) | `explicit_intrinsic` | ✗ | yes |
+| CSS SIZING 3 §5.1 Intrinsic Sizes | sizes of a float in a zero or infinite containing block; opposite-axis limits through the ratio; replaced boxes without natural size | natural size present (PR 0's solver, read by PR 1); absent (not taken, §10.2 D12) | `explicit_intrinsic` | ✗ | yes |
 | CSS SIZING 3 §5.2 Intrinsic Contributions | contribution of a box | all | `intrinsic_on_parent_axis` | ✓ | yes |
 | CSS SIZING 3 §5.2.1 Intrinsic Contributions of Percentage-Sized Boxes | rules 1 to 4, with rule 3's floor from the other axis through the ratio | replaced / non-replaced × min / max × preferred, max, min size, margin, padding | box rule (PR 1) | ✓ | yes |
-| CSS SIZING 3 §5.2.2 Compressible Replaced Elements | which form controls count as replaced for rule 3 | `input` of a type that is not button-like, `select`, `textarea`; not `button`. `progress`, `meter` and `marquee` have no control state and are not taken | the predicate of §7.1(a) (PR 1); IBP-classify's answer when it lands | ✗ | yes |
-| CSS SIZING 3 §3.3 Box Edges for Sizing: the box-sizing property | which box a stated size measures | `content-box`; `border-box`, for the preferred, minimum and maximum size, replaced or not | `OwnSizing`; `AxisSizing`'s `constrained` (PR 1) | ✓ | yes |
-| CSS2 §10.3.5 Floating, non-replaced elements | shrink-to-fit width | auto width | `layout_float` (PR 3) | ✓ | yes |
+| CSS SIZING 3 §5.2.2 Compressible Replaced Elements | which form controls count as replaced for rule 3 | `input` of a type that is not button-like, `select`, `textarea`, `progress`, `meter`; not `button`, not `output`. `marquee` has no control state and is not taken | the predicate of §7.1(a) (PR 1); IBP-classify's answer when it lands | ✗ | yes |
+| CSS SIZING 3 §3.3 Box Edges for Sizing: the box-sizing property | which box a stated size measures | `content-box`; `border-box`, for the preferred, minimum and maximum size, replaced or not | `OwnSizing` (PR 1); `AxisSizing`'s `constrained` and the solver (PR 0) | ✓ | yes |
+| CSS2 §10.3.5 Floating, non-replaced elements | shrink-to-fit width; "CSS 2 does not define the exact algorithm" for the two preferred widths | auto width; floats side by side in the measured box (PR 3, §8) | `layout_float` (PR 3) | ✗ | yes |
 | CSS2 §10.3.7 Absolutely positioned, non-replaced elements | cases 1 and 3, shrink-to-fit | auto width with one or both insets auto | `layout_absolutely_positioned` (PR 3) | ✗ | yes |
 | CSS2 §10.3.9 inline-block, non-replaced elements in normal flow | shrink-to-fit as for floats | auto width | `shrink_to_fit_input` | ✓ | yes |
 | CSS2 §10.3.3 Block-level, non-replaced elements in normal flow | both margins auto: centre | table with a used width (PR 2) | `apply_margin_auto_centering` | ✗ | yes |
-| CSS2 §10.4 Minimum and maximum widths: min-width and max-width | clamp | row 5, vertical grid (PR 4) | `layout_grid` | ✗ | yes |
-| CSS TEXT 3 §5.5 Line Breaking Details | opportunity before and after an atomic inline; none at inline box boundaries or out-of-flow boxes | atomic; placeholder; the GL / WJ / ZWJ exception (not in layout, §7.3) | `inline/measure.rs` (PR 1) | ✗ | yes |
+| CSS2 §10.4 Minimum and maximum widths: min-width and max-width | clamp; the table for a box with a ratio and both sizes auto | row 5, vertical grid (PR 4); row R, replaced boxes (PR 0) | `layout_grid`; the solver in block/replaced.rs | ✗ | yes |
+| CSS2 §10.3.2 Inline, replaced elements | used width from the natural size, or from the used height through the ratio | row R (PR 0); the same for height, §10.6.2 | the solver in block/replaced.rs | ✗ | yes |
+| CSS TEXT 3 §5.5 Line Breaking Details | opportunity before and after an atomic inline; none at inline box boundaries or out-of-flow boxes; forced breaks | atomic; placeholder; forced line; the GL / WJ / ZWJ exception and no-wrap (not in layout, §7.3) | `inline/measure.rs` (PR 1) | ✗ | yes |
 | CSS TEXT 3 §4.1.1 Phase I: Collapsing and Transformation | collapse across items; a space after an atomic is kept | all | `collapse_inline_whitespace` (read, unchanged) | ✓ | yes |
 | CSS TEXT 3 §4.1.2 Phase II: Trimming and Positioning | trailing space at a line end | not taken: the line-box memo's min-content prerequisite PR owns it (§6.3) | — | ✗ | yes |
 | CSS DISPLAY 3 §2.5 Box Generation: the none and contents keywords | `none` generates no box; `contents` is replaced by its contents | both | `participating_children`, `collect_inline_items` | ✓ | yes |
 | CSS DISPLAY 3 §A Glossary | *atomic inline*: an inline-level box that is replaced, or that establishes a new formatting context | both; the replaced branch enters the item list with inline images, before PR 1 (§6.3) | `collect_inline_items_inner` (read by PR 1, not changed) | ✓ | yes |
-| CSS WRITING MODES 4 §7.3 Orthogonal Flows | block extent of an orthogonal child | same or orthogonal; an orthogonal atomic is PR 4's (§7.5) | `intrinsic_on_parent_axis` | ✗ | yes |
-| CSS WRITING MODES 4 §7.3.1 Available Space in Orthogonal Flows | the inline size an orthogonal child is laid out at | PR 4 (§7.5) | `intrinsic_on_parent_axis` | ✗ | yes |
+| CSS WRITING MODES 4 §7.3 Orthogonal Flows | block extent of an orthogonal child | same or orthogonal; an orthogonal atomic is PR 4's (§7.2, §8) | `intrinsic_on_parent_axis` | ✗ | yes |
+| CSS WRITING MODES 4 §7.3.1 Available Space in Orthogonal Flows | the inline size an orthogonal child is laid out at | PR 4 (§8) | `intrinsic_on_parent_axis` | ✗ | yes |
 | CSS DISPLAY 3 §1 Introduction | a text sequence is a contiguous sequence of sibling text nodes | the text-item PR (§6.4) | the grouping rule | ✗ | yes |
 | CSS TABLES 3 §2.2.1 Fixup Algorithm | white space between table parts generates no box; fixup before sizes | row 6; BF-2 | `compute_table_intrinsic`; fixup entry (BF-2) | ✗ | yes |
 | CSS TABLES 3 §3.1 Core layout principles | a table does not fill its containing block; auto margins centre it | PR 2 | `layout_table` | ✗ | yes |
@@ -137,24 +141,25 @@ Section numbers and titles are from `.claude/tools/webref heading` and `coverage
 | CSS GRID 2 §12.7 Expand Flexible Tracks | used flex fraction with indefinite free space | row 2 (PR 4) | `compute_grid_intrinsic` | ✗ | yes |
 | CSS GAPS 1 §2.1 Row and Column Gutters: the row-gap and column-gap properties | which gap lies on which axis | row 7 (PR 5) | `layout_flex` | ✗ | yes |
 
-The breadth is that of the whole program. PR 1 touches the seven CSS Sizing 3 rows, the two CSS Text 3 §5.5 and
-§4.1.1 rows and CSS Display 3 §2.5. The CSS Display 3 §A row is the inline-images
-work's; PR 1 only reads its result. The entry PR touches no row: it changes no behaviour.
-The preflight's split verdict is met by the split into seven units (§1). PR 1 alone is ten rows over three
-specifications; its two parts (the box rule and the inline term) are kept in one PR for the reason of
+The breadth is that of the whole program. PR 1 touches the seven CSS Sizing 3 rows, the two CSS Text 3
+§5.5 and §4.1.1 rows and CSS Display 3 §2.5; PR 0 the CSS2 §10.4 and §10.3.2 rows and CSS Sizing 3 §3.3.
+The CSS Display 3 §A row is the inline-images work's. The entry PR touches no row. The preflight's
+split verdict is met by the split into eight units (§1). PR 1 alone is ten rows over three
+specifications; its two parts (the box rule and the inline term) stay in one PR for the reason of
 §10.1 D2.
 
 ## §4. All rows
 
 "Row" numbers are the slot's (the Where table of `#11-intrinsic-contribution-producer`, PM 1156). Rows T,
-F1 and B are not in that table: T is `#11-auto-width-table-fills-container`; F1 and B were found by reading
-for this memo. The PR column uses the unit names of §1. Paths are under crates/layout/. Measured values are from
+F1, B and R are not in that table: T is `#11-auto-width-table-fills-container`; F1 and B were found by reading
+for this memo, R by the plan review of 68d964b4. The PR column uses the unit names of §1. Paths are under crates/layout/. Measured values are from
 handoff/codex-lanes/l1/classify-3fb1140d.md (head 3fb1140d, or bcd12247 for row 11) unless another source is named.
 
 | Row | Defect | Caller | Today | Right value and rule | PR |
 |---|---|---|---|---|---|
 | 10 | An atomic inline counts as zero in both contributions | `compute_block_intrinsic` → `min_content_inline_size`, `max_content_inline_size` (elidex-layout-block/src/inline/measure.rs) | A grid item whose only child is a 40px `inline-block`: used width 0 (measured) | 40. CSS Sizing 3 §2.2: contributions are "based on the outer size of the box" | 1 |
 | B | The box rule ignores the box's own properties: a replaced box always contributes its natural size, and `min-width` / `max-width` are never applied | `explicit_intrinsic` (elidex-layout-block/src/intrinsic/mod.rs) | A 60px-wide image with `width: 20px` contributes 60; a box with `min-width: 100px` contributes its content (read) | 20; 100. CSS2 §10.3.2 by way of `resolve_replaced_width`; CSS Sizing 3 §5.2.1 note: "also floored by the minimum size in its own axis" | 1 |
+| R | Layout sizes the two axes of a replaced box apart, and reads its minimum and maximum without `box-sizing` | `layout_block_inner`, `resolve_block_height` → `resolve_replaced_width`, `resolve_replaced_height`, `AxisSizing`'s `constrained` | A 60×30 image with `max-height: 15px` is placed 60×15 (derived) | 30×15. CSS2 §10.4, the table for a ratio with both sizes auto (§6.5) | 0 |
 | 6 | White space in a row counts as a column | `compute_table_intrinsic` (elidex-layout-block/src/intrinsic/table.rs) | 30px cell, spacing 8: 30/30 without leading white space, 38/38 with (measured) | The same value both ways (46 once row 11 is fixed; derived). CSS Tables 3 §2.2.1. The unlanded branch `layout-table-track-boxes` already filters these children here (read at 704a6e676) | 2 |
 | 11 | The two outer spacing edges are missing | `compute_table_intrinsic` | 60px cell, spacing 10: 60/60 (measured, bcd12247) | 80/80. CSS Tables 3 §3.8.2: spacing "times one plus the number of columns" | 2 |
 | T | An auto-width table fills its containing block; columns share space without regard to content; `margin: auto` does not centre it | `layout_table` → `resolve_content_width`, `compute_column_widths` (elidex-layout-table/src/helpers.rs) | Columns "one"/"three" and "two"/"four": 501 and 501 (measured at cf5475122, handoff/layout/auto-width-table-scope.md) | max(min(GRIDMAX, containing block width), used min-width), CSS Tables 3 §3.9.1; centring, §3.1 and CSS2 §10.3.3 | 2 |
@@ -173,16 +178,13 @@ handoff/codex-lanes/l1/classify-3fb1140d.md (head 3fb1140d, or bcd12247 for row 
 Four further defects that the rows meet but this program does not own:
 
 - **A replaced element with `display: inline` gets no inline layout.** `is_atomic_inline`
-  (elidex-layout-block/src/inline/collect.rs) tests four display values only. An `<img>` has no UA `display`
-  rule, so it computes to `inline`; `collect_inline_items_inner` treats it as an inline element, recurses into
-  its (no) children and emits no item. It gets no box and no place on the line (read). The same holds for an
-  `<iframe>`: crates/css/elidex-style/src/ua.rs has a `display: inline-block` rule for `input`, `textarea`,
-  `select` and `button` only (read), so an `<iframe>` computes to `inline` too. Only those four form controls
-  are atomic by UA rule today. This is `#11-replaced-inline-no-atomic-layout`; the inline-images work closes
-  it for elements that have their replaced component, before PR 1 (PM 2104; §6.1, §6.3).
-- **`white-space: nowrap` is not read by line breaking.** No file under elidex-layout-block/src/inline/ or
-  crates/text/ names the `NoWrap` variant (read; the same search finds it in elidex-plugin). The slot is
-  `#11-white-space-nowrap-ignored-by-line-breaking` (Layout, 2027-01-15; §10.1 D6).
+  (elidex-layout-block/src/inline/collect.rs) tests four display values only, so an `<img>` or an
+  `<iframe>`, which compute to `inline`, get no item, no box and no place on the line (read). Only
+  `input`, `textarea`, `select` and `button` are `inline-block` by UA rule. This is
+  `#11-replaced-inline-no-atomic-layout`; the inline-images work closes it for elements that have their
+  replaced component, before PR 1 (PM 2104; §6.1, §6.3).
+- **`white-space: nowrap` is not read by line breaking** (read: `place_item`). Slot
+  `#11-white-space-nowrap-ignored-by-line-breaking` (Layout, 2027-01-15; §7.3, §10.1 D6).
 - **A multi-column container is measured as a block container.** Layout sends a box with `column-count` or
   `column-width` to `layout_multicol` (the `is_multicol` arm of `dispatch_inner`); the measure's `match` in
   `compute_intrinsic_sizes` has no such arm and takes the block measure (read). Whether the value is wrong
@@ -192,7 +194,8 @@ Four further defects that the rows meet but this program does not own:
   `resolve_replaced_height` take any `height` that is not a length as auto, and `resolve_block_height`
   skips the preferred size of a replaced box (read). An image of natural size 60×30 with `height: 50%` in
   a block of `height: 40px` is placed 60 wide; 40 is right (derived). The measure calls the same
-  functions and agrees with layout. No slot yet (§10.2 D25).
+  function and agrees with layout. Slot `#11-replaced-percentage-height-ignored` (Layout, 2027-01-31);
+  layout and the measure change together then (§10.1 D25).
 
 ## §5. The one measure
 
@@ -205,7 +208,7 @@ Four further defects that the rows meet but this program does not own:
 
    | Question | Returns | Has applied |
    |---|---|---|
-   | **Content sizes** | The min-content and max-content sizes of the content box (CSS Sizing 3 §5.1): the box as if its preferred size on that axis were auto, with no minimum or maximum. For a box with children, the content measure of its formatting context (part 3). For a replaced box, its natural size, or the other axis's stated length through the ratio | Nothing of the box's own on that axis. No padding, border or margin |
+   | **Content sizes** | The min-content and max-content sizes of the content box (CSS Sizing 3 §5.1): the box as if its preferred size on that axis were auto, with no minimum or maximum. For a box with children, the content measure of its formatting context (part 3). For a replaced box, what PR 0's solver gives on that axis, with the other axis's stated size and limits kept (§7.1(a)) | Nothing of the box's own on that axis. No padding, border or margin |
    | **Contribution** | The outer min-content and max-content contributions (CSS Sizing 3 §5.2) | The box rule (part 2): preferred, minimum and maximum size, `box-sizing`, cyclic percentages, then padding, border and margins |
 
    Both are built from one record that is read from the style and walks nothing:
@@ -219,7 +222,7 @@ Four further defects that the rows meet but this program does not own:
        pub max: Stated,                  // Auto means none
        pub replaced: bool,               // `replaced_size` answers for the box
        pub compressible: bool,           // §5.2.1 rule 3 applies to it (§7.1(a))
-       pub transferred_min: Option<f32>, // the other axis's minimum, through the ratio
+       pub transferred_min: Option<f32>, // the other axis's minimum, through the ratio (rule 3 only)
        pub edges: f32,                   // padding + border, percentages as zero
        pub margins: f32,                 // auto and percentage margins as zero
    }
@@ -253,7 +256,7 @@ Four further defects that the rows meet but this program does not own:
 
    A third question, "the block extent of this box at a given inline size", exists today only as the
    probe inside `intrinsic_on_parent_axis`. Grid rows and orthogonal children both need it. PR 4's plan
-   settles its shape (§8); PR 1 leaves the probe as it finds it.
+   settles its shape (§8); PR 1 leaves the probe as it finds it and adds no way into it (§7.2).
 2. **Box rule** (invariant B): `OwnSizing::contribution` (NEW). Preferred size if the property states one;
    otherwise the content sizes; then the maximum and the minimum; then padding, border and margins
    (§7.1(a)). It is the only place the measure applies a box's own properties.
@@ -339,13 +342,14 @@ In the order of §1.
 
 | Unit | Deleted | Left after it |
 |---|---|---|
-| PR 1 | `min_content_inline_size` and `max_content_inline_size` as two passes (one function returns both, §7.1(c)); `explicit_intrinsic` (replaced by the box rule); `inner_intrinsic_sizes`; the `replaced` parameter of `AxisSizing`'s `constrained`; the pass in `compute_block_intrinsic` that hands every child to the inline measure after the child loop; the hand-written margin additions in `compute_block_intrinsic`, `collect_child_intrinsic_sizes` and `compute_grid_intrinsic` | `max_content_width` still walks for floats and absolutely positioned boxes, and passes "atomics count zero" to the inline measure, as today |
+| PR 0 | `resolve_replaced_width` and `resolve_replaced_height` as two functions (one solver returns both axes, §6.5); the `replaced` parameter of `AxisSizing`'s `constrained` | Nothing for layout's replaced sizing in normal flow |
+| PR 1 | `min_content_inline_size` and `max_content_inline_size` (one function over collected items returns both, §7.1(c)); `explicit_intrinsic` (replaced by the box rule); `inner_intrinsic_sizes`; the pass in `compute_block_intrinsic` that hands every child to the inline measure after the child loop; the hand-written margin additions in `compute_block_intrinsic`, `collect_child_intrinsic_sizes` and `compute_grid_intrinsic`; the style write in `collect_grid_items` (moved to `layout_grid` until BX-2b) | `max_content_width` still walks for floats and absolutely positioned boxes, and passes "atomics count zero" to the inline measure, as today. The floor for an inline box's edges (§7.1(d)) stays until the line-box memo's PR-1b |
 | Entry PR | `GridIntrinsicFn` and its parameter; `ChildLayoutFn` as a separate parameter and field; the `match` on `display` in `compute_intrinsic_sizes` of elidex-layout-block (§5.2) | The table and flex measures are still in elidex-layout-block |
 | Text-item PR | The two places that skip a child without a style, in `collect_grid_items` and in `collect_flex_items`; the copy of the grouping rule in `collect_child_intrinsic_sizes`; the painter's own run collection and its fallback inside a flex or grid container (§6.4) | Element items are still probed |
 | PR 5 | The probe layouts in `collect_flex_items` and `compute_automatic_minimum`; `collect_child_intrinsic_sizes` (the flex measure reads flex layout's item list); `compute_flex_intrinsic` leaves elidex-layout-block for the flex crate | Nothing for flex |
 | PR 4 | The two probe layouts in `measure_item_content` and the style save and restore around them | Nothing for grid |
 | PR 2 | `compute_table_intrinsic` and its file; the two probe layouts per cell in `compute_column_widths` | Nothing for tables |
-| PR 3 | `max_content_width`; `shrink_to_fit_width` in positioned/constraints.rs (the second function of that name); the inline min(preferred, available) in `layout_float` | No second measure anywhere |
+| PR 3 | `max_content_width`; `shrink_to_fit_width` in positioned/constraints.rs (the second function of that name); the inline min(preferred, available) in `layout_float`; "a float is a block-level child" in the block measure | No second measure anywhere |
 
 After the last unit a search for `LayoutInput::probe` under crates/layout/ finds only: the block-extent
 question (§5.1; the orthogonal case in `intrinsic_on_parent_axis` and what PR 4 makes of it), layout passes
@@ -358,12 +362,13 @@ balancing. Each unit's plan lists the remaining call sites and says which of the
 
 | Unit | Deliverable | Why here | Waits for |
 |---|---|---|---|
-| PR 1 | Box rule and the two questions; atomic inlines count in the inline measure (rows 10, B) | Every later unit calls it: a cell, an item or a float that holds an image or a button. Without it an item that holds only a button or an image would measure 0 once PR 5 stops probing | L1's first font PR; II-0 and II-1 (facts 2 and 3 below) |
+| PR 0 | One solver for both axes of a replaced box, for layout and the measure (row R, §6.5) | PR 1's box rule reads a replaced box's content sizes from it | nothing |
+| PR 1 | Box rule and the two questions; atomic inlines count in the inline measure (rows 10, B) | Every later unit calls it: a cell, an item or a float that holds an image or a button. Without it an item that holds only a button or an image would measure 0 once PR 5 stops probing | PR 0; L1's first font PR; II-0 and II-1; the line feed and `br` PR (facts 1 to 4 below) |
 | Entry PR | The measure entry handed down beside the layout entry, over one classification (§5.2). No change of behaviour | PR 5, PR 2 and PR 3 reach the measure through it | PR 1; L1's positioning PR and first font PR (same functions, §6.2; §10.1 D16) |
-| PR 5 | Flex: items measured, not probed; one item list for layout and the measure; gaps (rows 7, F) | The 502px links (§1). Flex is on more pages than auto-width tables or shrink-to-fit floats | PR 1; the entry PR; L1's positioning PR; BF-2 for one case (below; §10.2 D22) |
-| PR 4 | Grid: items measured, not probed; area tracks; empty `fr`; vertical limits; the block-extent question and orthogonal atomics (rows 1, 2, 5, G, 3/4) | The 1024px columns (§1) | PR 1; the entry PR (by order, not by need: the grid crate reaches the measure today); L1's positioning PR; BX-2b; the measurement of §10.2 D9; BF-2 as for PR 5 |
+| PR 5 | Flex: items measured, not probed; one item list for layout and the measure; gaps (rows 7, F) | The 502px links (§1). Flex is on more pages than auto-width tables or shrink-to-fit floats | PR 1; the entry PR; L1's positioning PR; BF-2 (below; §10.1 D22) |
+| PR 4 | Grid: items measured, not probed; area tracks; empty `fr`; vertical limits; the block-extent question and orthogonal boxes below an atomic (rows 1, 2, 5, G, 3/4) | The 1024px columns (§1) | PR 1; the entry PR (by order, not by need: the grid crate reaches the measure today); L1's positioning PR; BX-2b; the measurement of §10.2 D9; BF-2 as for PR 5 |
 | PR 2 | One column measure; CSS Tables 3 §3.9.1 and §3.9.3; centring (rows 6, 11, T, T2) | After flex and grid by what pages show | the entry PR; `layout-table-track-boxes`, then BF-2, then BF-3 (§10.1 D10); L1's positioning PR |
-| PR 3 | Floats and absolutely positioned boxes fit with the one measure (row 9) | Last in the chain, but free to go earlier (§10.1 D17): it needs only the entry | the entry PR; L1's positioning PR and its follow-ups (§10.2 D13). Row 9's 57×43 for a grid whose tracks come from `grid-template-areas` also needs PR 4 (row 1) |
+| PR 3 | Floats and absolutely positioned boxes fit with the one measure (row 9) | Last in the chain, but free to go earlier (§10.1 D17): it needs only the entry | the entry PR; L1's positioning PR, and the first of its follow-ups that touches the same function (§10.1 D13). Row 9's 57×43 for a grid whose tracks come from `grid-template-areas` also needs PR 4 (row 1) |
 | Text-item PR | A run of direct text in a flex or grid container is an item (rows 8, F1; §6.4) | Its own slot and plan (§10.1 D14). It adds no box and waits for no box work | II-1; L1's first font PR. Not BX-2c |
 
 **What PR 5 and PR 4 get from their predecessors, and what they do without PR 2.** They run before the
@@ -378,8 +383,8 @@ table work, so for a table inside a flex or grid item:
   layout, so on main an item's probe sees the item's children after `ensure_table_wrappers`; the measure of
   the same item, on the first layout, sees them before. For an item that holds a table part with no table
   round it (a lone `display: table-cell`), the first and the second layout can then differ (derived). So
-  BF-2 lands before PR 5, or PR 5's plan shows by a test of that case, first layout against second, that
-  the value is main's (§10.2 D22). The same holds for PR 4.
+  BF-2 lands before PR 5 (§10.1 D22). If BF-2 would hold flex up by more than a few days, the lane tells
+  the PM, and PR 5 may go first with that one case as a known gap. The same holds for PR 4.
 
 **Before PR 1.** What PR 1 needs from the earlier work, stated as facts about main and not as PR names:
 
@@ -395,19 +400,20 @@ table work, so for a table inside a flex or grid item:
    handoff/layout/inline-images.md; for this memo only the comment that says so in
    `persists_atomic_inline_as_box_member`, elidex-layout-block/src/inline/tests/inline_flow/atomic.rs, was
    read). The cases of §7.7 marked ≡ compare the measure with the laid-out line and cannot pass without it.
+4. From the line feed and `br` PR (branch `layout-run-end-line-feed`): a preserved line feed and a `<br>`
+   each reach the item list as a mandatory break inside a text item, and the max-content pass starts its
+   sum again there (read at 85e219f10; §7.1(c)).
 
 Inline images are three PRs (§10.1 D18): II-0 gives fact 3, II-1 gives fact 2, II-2 is baseline alignment.
-PR 1 needs facts 2 and 3 from whichever PRs carry them. PR 1 does not need baseline alignment, because it
-leaves orthogonal atomics out (§7.5): for an atomic in the container's own orientation, alignment moves the
-item on the block axis of the line and leaves its inline size alone. For an orthogonal atomic the line's
-block extent lies on the parent's inline axis, so PR 4, which takes them, comes after II-2.
+PR 1 does not need baseline alignment, because orthogonal atomics are out of it (§7.2): for an atomic in
+the container's own orientation, alignment moves the item on the block axis of the line and leaves its
+inline size alone. PR 4, which takes orthogonal atomics, comes after II-2.
 
-The Layout lane's order before PR 1 is BF-1, table text, inline images, the nowrap fix if it is small
-(§10.1 D6). L1's font PR comes after BF-1 and table text. Where PR 1 and the entry PR stand to II-2 is
-open (§10.2 D21). BF-1 (f20631eb2) edits elidex-layout-block/src/intrinsic/table.rs and the table fixup,
-and no function of PR 1's (read from its diff against main). Table text (d52843a61) edits the flush in
-block/children/helpers.rs and inline reconcile and pack, not `max_content_width` (the plan review's
-reading; not read for this memo).
+The order is II-1, L1's first font PR, PR 0, PR 1, the entry PR, then II-2 and PR 5 (§10.1 D21), with
+the line feed and `br` PR and, if it is small, the nowrap fix (§10.1 D6) before PR 1. BF-1 (f20631eb2)
+edits elidex-layout-block/src/intrinsic/table.rs and the table fixup, and no function of PR 1's (read
+from its diff against main). Table text (d52843a61) edits the flush in block/children/helpers.rs and
+inline reconcile and pack, not `max_content_width` (the earlier plan review's reading).
 
 ### §6.2 Edges to L1's open work
 
@@ -416,15 +422,16 @@ Read from handoff/codex-lanes/l1/ssot.md (top block) and from the branches thems
 | L1 work | What it touches (read from the branch, unless said) | Our units in the same functions | Order |
 |---|---|---|---|
 | First font PR (`#11-text-no-per-character-font-selection`) | inline/collect.rs, styled_run.rs, measure.rs, mod.rs and pack (from PM 2103; the branch was not read) | PR 1: inline/measure.rs, and it reads the item list | L1's PR lands first; PR 1 starts from a main that has it (§7.1(c), §7.8) |
-| Positioning, branch `l1-document-positioned-layout` (`#11-fixed-element-without-layout-box`). Functions read at b27f7932; at 083df4682 its diff is in block/children/stack.rs, block/mod.rs, positioned/layout.rs and mod.rs, the lib.rs of flex, grid, multicol and table, and layout/mod.rs | `layout_table` (four hunks), `dispatch_layout_child`, `dispatch_inner`, `layout_root`, `layout_block_inner`, `layout_positioned_children`, `layout_flex` and `layout_grid` in their lib.rs | PR 1: one call each in `stack_block_children` and `layout_block_inner` (§7.1). Entry PR: `dispatch_inner`, `dispatch_layout_child`, and the `layout_child` parameter of every layout function in that list. PR 2: `layout_table`. PR 3: positioned layout. PR 4: `layout_grid`. PR 5: `layout_flex` | L1's PR lands first; the entry PR and PR 2 to PR 5 start from a main that has it. PR 1 can land on either side |
-| The five positioning follow-ups (SSoT line 1) | Not listed in the top block | Unknown; PR 3 is the likely meeting point | Question for the PM before PR 3's plan (§10.2 D13) |
-| BX-0, branch `layout-rc-bx0-plan` at 350c393c | No file under crates/layout/. It adds a ratchet over readers of layout boxes and render constructs, with allowlists | None in the same functions. A unit of ours that adds a reader of `LayoutBox`, or a component that rendering writes (§9, point 4), must add its census row once BX-0 is in | PR 1 adds neither (§7.6). Checked again in each later plan |
+| Positioning, branch `l1-document-positioned-layout` (`#11-fixed-element-without-layout-box`), open as #1062. Functions read at b27f7932; at its head 083df4682 its diff is in block/children/stack.rs, block/mod.rs, positioned/layout.rs and mod.rs, the lib.rs of flex, grid, multicol and table, and layout/mod.rs | `layout_table` (four hunks), `dispatch_layout_child`, `dispatch_inner`, `layout_root`, `layout_block_inner`, `layout_positioned_children`, `layout_flex` and `layout_grid` in their lib.rs | PR 1: one call each in `stack_block_children` and `layout_block_inner` (§7.1). Entry PR: `dispatch_inner`, `dispatch_layout_child`, and the `layout_child` parameter of every layout function in that list. PR 2: `layout_table`. PR 3: positioned layout. PR 4: `layout_grid`. PR 5: `layout_flex` | L1's PR lands first; the entry PR and PR 2 to PR 5 start from a main that has it. PR 1 can land on either side |
+| The positioning follow-ups, five slots (functions as the PM names them, §10.1 D13) | `#11-positioned-percentage-used-assignment`: how used sizes pass from `layout_absolutely_positioned` to `layout_block_inner`; `resolve_size_value`, `resolve_inline_axis`. `#11-positioned-static-position-propagation`: `stack_block_children`, `layout_block_inner`, `collect_abspos_static_positions`, `layout_positioned_children`. `#11-local-positioned-containing-blocks`: `owns_positioned_descendants`, `collect_positioned_descendants`, `collect_inner`, `layout_positioned_children`. The paged pair `#11-paged-positioned-fragment-membership` and `#11-per-page-positioned-area` | PR 3: positioned layout; the calculation of `shrink_to_fit_width` stays with PR 3. PR 1 and the inline-image PRs: `stack_block_children` (the shared classification, §7.1(d)) | PR 3 goes before the first of these that touches the same function, and its plan says which one it expects to meet |
+| BX-0, branch `layout-rc-bx0-plan` at 350c393c | No file under crates/layout/. It adds a ratchet over readers of layout boxes and render constructs, with allowlists | None in the same functions. A unit of ours that adds a reader of `LayoutBox`, or a component that rendering writes (§9, point 4), must add its census row once BX-0 is in | PR 1 adds neither (§7.1(a)). Checked again in each later plan |
 | BF-3 (`collect_col_info`), BF-4 (`collect_row_group_infos`), BF-5 (`is_cell_empty`), written by L1 | Table structure readers in elidex-layout-table | PR 2 reads `col` widths through `collect_col_info` | PR 2 after BF-3; no shared function with BF-4 and BF-5 |
 | Screen layout publication (plan 2091) | `layout_root` and the publication of boxes | None | None |
 
 The entry PR changes the signature of every function that takes `ChildLayoutFn`, in every layout crate. It
 is small in logic and wide in lines, so it meets every open branch that edits those functions. It lands
-after L1's positioning PR and first font PR and before II-2, and the lane tells the PM a day ahead (§10.1 D16).
+after L1's positioning PR, L1's first font PR and PR 1, and before II-2 and PR 5; the lane tells the PM a
+day ahead (§10.1 D16, D21).
 
 ### §6.3 Edges inside the Layout lane
 
@@ -433,20 +440,20 @@ after L1's positioning PR and first font PR and before II-2, and the lane tells 
   trailing spaces. It edits the same file as PR 1. PR 1 lands first (§10.1 D3): it adds the atomic term only
   and keeps the segmentation it finds, so the prerequisite can replace the segmentation under it. Row 10 is
   the defect of `#11-inline-atomic-intrinsic-contribution`, and PR 1 closes that slot. The line-box memo
-  states this order since the commit that recorded D18.
+  states this order since the commit that recorded D18. That memo's PR-1b owns the edge term of both
+  sizes for an inline box; until then PR 1 keeps one floor (§7.1(d)), and PR-1b deletes it.
 - **Inline images** (`#11-replaced-inline-no-atomic-layout`; handoff/layout/inline-images.md) land before
   PR 1 (PM 2104) and change which elements are atomic and how wide an atomic is on a line (§6.1, facts 2
   and 3). PR 1 reads the item list and never asks which elements are atomic, so its code is the same with
   or without them; its tests are not (§7.7). Elements that have no replaced component (a `<canvas>` never
   drawn, a `<video>`) stay with IBP-layout and are absent from the list and from the measure alike.
 - **The nowrap fix** (`#11-white-space-nowrap-ignored-by-line-breaking`) lands after inline images and
-  before PR 1 if it is small (§10.1 D6). Whichever PR makes layout stop wrapping under `nowrap` makes the
-  inline measure stop too, in the same PR (invariant A). If that is before PR 1, PR 1 keeps the rule in the
-  one function and applies it to atomics (§7.3).
+  before PR 1 if it is small (§10.1 D6). Whichever PR makes layout stop wrapping under `nowrap` and `pre`
+  makes the inline measure stop too, in the same PR (invariant A; §7.3).
 - **BF-2** (`#11-intrinsic-measured-before-table-fixup`) moves fixup ahead of layout. Today
   `shrink_to_fit_input` measures before `ensure_table_wrappers` runs in `dispatch_inner` (read). PR 2 makes
   every auto-width table depend on the measure, so BF-2 lands before PR 2. PR 5 and PR 4 come earlier and
-  meet the same order for a table part inside an item (§6.1, §10.2 D22).
+  meet the same order for a table part inside an item (§6.1, §10.1 D22).
 - **BX-2b** removes the blockify write in `collect_grid_items` and the style save and restore. PR 4 deletes
   the probes those protect. BX-2b first.
 - **BX-2c** (docs/plans/2026-12-render-constructs-out-of-dom-tree.md) is not needed by this program: the
@@ -506,43 +513,96 @@ branch of `collect_child_intrinsic_sizes` (§7.1(d)).
 **Left with the text alone.** With this PR and before PR 5, a centred or single-text container is right,
 but text beside a link still starts after that link's too-wide box (row F).
 
+### §6.5 PR 0: replaced box sizing
+
+Row R of §4. PR 0 has one code gate and no plan review of its own (§10.1 D26). It needs neither II-1 nor
+L1's first font PR and may land at any time; PR 1 sits on it.
+
+**Today** (read; the functions of row R). Layout resolves the width and clamps it, then the height and
+clamps it, so a limit on one axis never reaches the other; and `constrained` skips the `box-sizing`
+adjustment of a replaced box's minimum and maximum, through its `replaced` parameter.
+
+**Scope.** One function in elidex-layout-block/src/block/replaced.rs solves both axes together. It takes
+the style, the natural size with an optional ratio, the assigned sizes, the percentage references and the
+edges, and returns the used content-box size of both axes. It follows CSS2 §10.3.2 and §10.6.2 for the
+sizes before limits and CSS2 §10.4 for the limits: for a box with a ratio and both sizes auto, the table
+of §10.4; otherwise each axis is clamped, and an auto axis follows the used size of the other through the
+ratio. `box-sizing` reads the preferred, minimum and maximum size alike (CSS Sizing 3 §3.3). Layout calls
+it in place of the two `resolve_replaced_*` functions, and the `replaced` parameter of `constrained` goes.
+
+A ratio is a fact of the content, not of having a size. An image with both natural dimensions above zero
+has one. An iframe's 300×150 are default dimensions (`IframeData`), and a form control's size is what
+`form_intrinsic_size` gives; neither has a ratio, so a limit on one axis leaves the other alone.
+
+**Also in PR 0, from its code** (branch layout-replaced-box-sizing, e8dcbcad7, not landed). `explicit_intrinsic`
+asks the solver too, with the box's own sizes and limits and no percentage reference; PR 1 turns that into
+the two questions of §5.1. A percentage limit of a definite zero is zero, for every block box. An atomic
+inline box gets its container's definite block size as a percentage reference. One page gets worse until
+`#11-replaced-percentage-height-ignored`: an image with `height: 100px; max-height: 100%` in an `inline-block`
+of height 30 is measured 200 wide and placed 60 wide, since the measure knows no definite height.
+
+**Tests.** Expected values are the plan review's, derived from CSS2 §10.4, not run. The image has natural
+size 60×30. Each fixture is placed as a block child and as an `inline-block`, and both sizes of the
+content box are asserted. "On main" is derived from the functions named above.
+
+| Fixture | Expected content box | On main |
+|---|---|---|
+| Image, `max-height: 15px` | 30×15 | 60×15 |
+| Image, `min-height: 50px` | 100×50 | 60×50 |
+| Image, `box-sizing: border-box; padding: 0 5px`, with `max-width: 30px`; with `min-width: 90px`; with both; with `max-width: 6px` | 20×10; 80×40; 80×40; 0×0 (border box 30, 90, 90, 10 wide) | 30×30; 90×30; 90×30; 6×30 (border box 40, 100, 100, 16 wide) |
+| Image, `height: 40px; box-sizing: border-box; padding: 5px 0; max-height: 30px` | 40×20 | 60×30 |
+| Image with the same side padding and `max-width: 30%`, in a block of width 100 | border box 30 wide | 40 |
+| `<button style="box-sizing: border-box; padding: 0 5px; border: 0; min-width: 90px">x</button>` | border box 90 wide | 100 |
+| Iframe with no size set, `max-height: 75px` | 300×75 (control: no ratio) | the same |
+| Image, `width: 100px; height: 70px` | 100×70 (control) | the same |
+| The assigned-size cases of `replaced_assignment_resolves_only_unestablished_axes` | sizes unchanged; its counts restated for one solver | as that test has them |
+
+**Not in PR 0.** A percentage `height` on a replaced box (slot `#11-replaced-percentage-height-ignored`,
+§10.1 D25). Replaced boxes without a natural size (§10.2 D12). The other callers of `adjust_min_max_for_border_box` (positioned boxes, flex, multicol, table)
+adjust on their own and are not changed by removing the parameter (the plan review's reading); a
+replaced box sized by one of them is that caller's unit's. PR 0 does not fire the trigger of
+`#11-button-descendant-layout`; its description names the corrected case (§10.1 D23).
+
 ## §7. PR 1 in detail
 
 ### §7.1 What changes
 
 All in crates/layout/elidex-layout-block/src/, except call sites in the grid crate and the orchestrator,
-and the tests. PR 1 starts from a main that has L1's first font PR, II-0 and II-1 (§6.1); §7.8 lists what
-is checked on that main before code.
+and the tests. PR 1 starts from a main that has L1's first font PR, II-0, II-1, the line feed and `br`
+PR and PR 0 (§6.1); §7.8 lists what is checked on that main before code.
 
 PR 1 is cut to what PR 5 needs: the content sizes and the contribution of an item without a layout of
-it, right also when the item holds an image, a form control or an `inline-block`. What is left out, and
-which unit takes it:
+it, right also when the item holds an image, a form control or an `inline-block`. What is left out:
 
 | Left out of PR 1 | Taken by | Until then |
 |---|---|---|
-| Orthogonal atomic inlines, and the block-extent question (§7.5) | PR 4 | They count zero, as on main |
+| An orthogonal box that is, or is inside, an atomic inline which main's measure does not reach (§7.2) | PR 4 | It counts zero, as on main |
+| Floats that stand side by side in the measured box (§8, PR 3) | PR 3 | Each float counts as a block-level child, as on main |
+| The edges of an inline box (padding, border, margin of a `span`) in a run's sizes | PR-1b of the line-box memo, which owns the edge term of both sizes | Layout gives them no advance; the measure keeps main's value ((d)) |
 | A table box whose stated width is below its content's minimum (CSS Tables 3 §3.9.1) | PR 2 | The stated width is the contribution, as on main |
 | The flex, grid and table rules that combine content sizes with `OwnSizing` (§5.1, §8) | PR 5, PR 4, PR 2 | Probes, as on main |
-| A percentage `height` on a replaced box (§4) | not this program | The measure and layout agree, on the natural size |
+| A percentage `height` on a replaced box (§4) | slot `#11-replaced-percentage-height-ignored` | The measure and layout agree, on the natural size |
+| `text-indent` | no unit: nothing under crates/ reads the property (searched) | No effect in layout or in the measure |
 
 **(a) The box rule** — intrinsic/mod.rs. `explicit_intrinsic` is replaced by `OwnSizing` (§5.1) and its
 `contribution`. `OwnSizing` is read from the style; the asked axis picks `width` or `height` and their
 minimum and maximum:
 
 - A length becomes a content-box length: under `box-sizing: border-box` it loses padding and border,
-  floored at zero. This holds for the preferred, the minimum and the maximum size, and for every box,
-  replaced or not (CSS Sizing 3 §3.3: `box-sizing` "affects the interpretation of all sizing properties").
+  floored at zero, for the preferred, the minimum and the maximum size (CSS Sizing 3 §3.3).
 - A percentage on the asked axis is cyclic (§5.2.1). A minimum becomes zero (rule 4). A preferred or a
   maximum size becomes `Cyclic`. Percentage padding and margins are zero; auto margins are zero.
-- `replaced`: `replaced_size` answers for the box (an image with data, a form control with its state, an
-  iframe).
-- `compressible`: rule 3 of §5.2.1 applies. That is an image, an iframe, and a form control whose kind is
-  not `Button`, `SubmitButton`, `ResetButton` or `Color`. §5.2.2 lists `input` of a type that is not
-  button-like, `select` and `textarea`; a `button` element is not in the list. One predicate in elidex-form,
-  beside `form_intrinsic_size`, says which kinds; when IBP-classify lands it takes that program's answer.
-  A control that is not compressible follows rule 1, like a box that is not replaced.
-- `transferred_min`: for a replaced box with a natural ratio, the minimum size of the other axis if it is
-  a length (a percentage is zero), taken through the ratio.
+- `replaced`: `replaced_size` answers for the box (an image with data, a form control, an iframe).
+- `compressible`: rule 3 of §5.2.1 applies. That is an image, an iframe, and a form control of one of
+  these kinds: `TextInput`, `Password`, `Email`, `Url`, `Tel`, `Search`, `Number`, `Range`, `Date`,
+  `DatetimeLocal`, `Time`, `Week`, `Month`, `File`, `Checkbox`, `Radio`, `TextArea`, `Select`, `Meter`,
+  `Progress`. §5.2.2 lists `input` of a type that is not button-like, `select`, `textarea`, `progress`
+  and `meter`. Not compressible: `Button`, `SubmitButton`, `ResetButton`, `Color` (button-like), and
+  `Output`, which §5.2.2 does not list; `Hidden` makes no box. One predicate in elidex-form, beside
+  `form_intrinsic_size`, holds the list; when IBP-classify lands it takes that program's answer. A
+  control that is not compressible follows rule 1.
+- `transferred_min`: for a box with a ratio (§6.5), the minimum size of the other axis if it is a
+  length, taken through the ratio. Only rule 3 reads it.
 
 The contribution, on content-box sizes, where "content" is the content sizes of §5.1:
 
@@ -557,25 +617,22 @@ Then the maximum: a length caps both; a cyclic maximum caps the min-content of a
 and does nothing else (rules 1 to 3). Then, where a cyclic preferred or maximum size made the min-content
 0, `transferred_min` floors it (rule 3). Then `min` floors both, and wins over the maximum (CSS2 §10.4,
 as `clamp_min_max`). Then the max is floored by the min, and padding, border and margins are added. The
-min-content and the max-content go through these steps apart, because the rules differ between them.
+two sizes go through these steps apart, because the rules differ between them. For a block with
+`min-width: 100px` and short text the contribution is now 100; this is new for every caller.
 
-For a block with `min-width: 100px` and short text the contribution is now 100; this is new for every caller.
+An image of natural size 60×30 with `width: 50%` has contributions 40 / 60 with `min-height: 20px` and
+80 / 80 with `min-height: 40px` (derived): the second shows the other axis's minimum raising the
+content size too. Layout then resolves a percentage against the real containing block, and "the
+contents might thus overflow or underflow" (§5.2.1). So with a cyclic percentage the measure and the
+placed box may differ by rule; the ≡ check of §7.7 leaves those cases out and asserts the values.
+PR 1 adds no reader of `LayoutBox`: the measure reads styles, natural sizes and the item list.
 
-The content sizes of a replaced box are what layout's replaced sizing gives when the size on the asked
-axis is auto: the natural size, or the other axis's stated length through the ratio (CSS2 §10.3.2, as
-`resolve_replaced_width` and `resolve_replaced_height` apply it). The two functions become callable from
-the measure with that size taken as auto. Their existing callers get the same values.
-
-**Layout shares the rule, and changes with it.** `AxisSizing`'s `constrained` (block/sizing.rs) skips the
-`box-sizing` adjustment of the minimum and maximum for a replaced box, through its `replaced` parameter
-(read). Layout has the same error: an image of natural width
-60 with 5px padding on each side, `box-sizing: border-box` and `max-width: 30px` gets a 40px border box,
-not 30 (derived). PR 1 removes the parameter. Its two callers that pass it, `layout_block_inner` and
-`resolve_block_height`, then clamp a replaced box as any other, and `OwnSizing` resolves a minimum or
-maximum length through the same function. So layout changes in PR 1, for a replaced box with
-`border-box`, a minimum or maximum size, and padding or border. Because the placed box and the measure
-share the function, a test that only compares them cannot see this error; §7.7 case 22 states the values.
-Whether this fires the trigger of `#11-button-descendant-layout` is §10.2 D23.
+The content sizes of a replaced box are PR 0's solver's answer on the asked axis, called with that
+axis's preferred size taken as auto and its minimum and maximum taken away, the other axis kept, and no
+percentage reference. So the other axis's stated size and its limits reach the asked axis through the
+ratio (CSS Sizing 3 §5.1, note; CSS2 §10.4), in one function for layout and the measure. The box rule
+then applies the asked axis's own limits. For each row of §10.4's table this gives the solver's width
+with all four limits (derived; §7.7 case 35 compares them).
 
 **(b) The entries** — intrinsic/mod.rs:
 
@@ -597,257 +654,273 @@ pub fn intrinsic_contribution(
 ) -> IntrinsicSizes
 ```
 
-`compute_intrinsic_sizes` and `intrinsic_on_parent_axis` keep their signatures and return the border-box
-form of the contribution (no margins); table cells keep calling the second, since a cell has no margins.
-`with_inline_margins` goes into `OwnSizing`. The three places that call `intrinsic_on_parent_axis` and
-then add margins by hand call `intrinsic_contribution` instead: the block walk of `compute_block_intrinsic`,
+Both new entries return zero at `MAX_LAYOUT_DEPTH`, as `compute_intrinsic_sizes` and
+`intrinsic_on_parent_axis` do. Those two keep their signatures and return the border-box form of the
+contribution (no margins); table cells keep calling the second. `with_inline_margins` goes into
+`OwnSizing`. The three places that call `intrinsic_on_parent_axis` and then add margins by hand call
+`intrinsic_contribution` instead: the block walk of `compute_block_intrinsic`,
 `collect_child_intrinsic_sizes`, and the `col_contribs` closure of `compute_grid_intrinsic`
-(crates/layout/elidex-layout-grid/src/helpers.rs). `inner_intrinsic_sizes` is deleted; its two callers,
-`shrink_to_fit_input` (crates/layout/elidex-layout/src/layout/mod.rs) and the item sizing in
-elidex-layout-grid/src/position.rs, ask `content_sizes`. The `grid` parameter is today's pointer; the
-entry PR removes it (§5.2).
+(crates/layout/elidex-layout-grid/src/helpers.rs). `inner_intrinsic_sizes` is deleted; its two callers
+ask `content_sizes`. The `grid` parameter is today's pointer; the entry PR removes it (§5.2).
+
+The two callers differ. `shrink_to_fit_input` asks only for a box whose inline size is auto (read). The
+item sizing in elidex-layout-grid/src/position.rs asks for every item, and `GridItemSizing`'s `resolve`
+(block/sizing.rs) uses the answer only for an item that, on its own inline axis, is not subgridded, not
+replaced, not stretched without an auto margin, and has no length or percentage as its preferred size
+(read). Today an unused answer is cheap, because `explicit_intrinsic` returns a stated width at once;
+`content_sizes` walks the content and can reach a probe. So that condition becomes one function of
+`GridItemSizing`, read by `resolve` and by the caller, and the caller asks only when it holds.
+
+`collect_grid_items` writes the blockified `display` back to each item's style, and the grid measure
+calls it (read). The atomic term brings the measure to an `inline-grid` in a run, so PR 1 moves that
+write into `layout_grid`: the collector classifies on its local copy, and the measure writes no style.
+BX-2b removes the write from layout too. No value changes: `compute_intrinsic_sizes` picks the same
+content measure for an inline-level `display` and its block-level twin (read).
 
 **(c) The inline measure** — inline/measure.rs. L1's first font PR lands before PR 1 and edits this file:
-after it the text of an item is measured as runs of (range, font), not with one font for the item (PM 2103).
-PR 1 is written on that code. This memo does not fix that PR's types, names or signatures; it fixes what
-PR 1 does to the function it finds:
+after it the text of an item is measured as runs of (range, font) (PM 2103). The line feed and `br` PR
+(branch `layout-run-end-line-feed`, read at 85e219f10) also lands before: the collector emits a `br` as
+a text item that holds one line feed, and the max-content pass starts its sum again at each mandatory
+break `find_break_opportunities` reports. PR 1 is written on that code and fixes only what it does to it:
 
-- **One function, both sizes, one pass.** At the planning base there are two functions,
-  `min_content_inline_size` and `max_content_inline_size`, each with its own pass over the item list. PR 1
-  leaves one function that returns `IntrinsicSizes`. If the font PR has already merged them, PR 1 keeps its
-  function.
-- **PR 1 measures no text.** For a text item it takes the widths the font PR's measured runs give, through
-  whatever that PR leaves in this file: for max-content the width of the item's runs, for min-content the
-  widest piece between the break points the function uses then. PR 1 changes neither the widths nor the
-  break points, so every text-only value is the same before and after PR 1.
-- **It measures one run.** Its `children` are the children of one inline run (see (d)), never a list
-  that holds a block-level child.
-- **One new parameter**, the contribution of an atomic:
+- **One function over collected items.** Today `min_content_inline_size` and `max_content_inline_size`
+  each collect the items and pass over them. PR 1 leaves one function. It takes the item list
+  `collect_inline_items` returned, which is the list layout packs, and it takes no `EcsDom`:
 
 ```rust
-/// Min-content and max-content inline sizes of one inline run's content.
+/// Min-content and max-content inline sizes of the items of one inline run.
 /// `atomic` gives the outer contribution of an atomic inline on this context's inline axis.
 pub(crate) fn inline_content_sizes(
-    // ... the parameters the measure has after the font PR, unchanged. At the planning base:
-    // dom: &mut EcsDom, children: &[Entity], parent_style: &ComputedStyle, parent_entity: Entity,
-    // font_db: &FontDatabase
-    atomic: &mut dyn FnMut(&mut EcsDom, Entity) -> IntrinsicSizes,
+    items: &[InlineItem],
+    // ... what the font PR's text measurement needs (at the planning base: font_db: &FontDatabase)
+    atomic: &mut dyn FnMut(Entity) -> IntrinsicSizes,
 ) -> IntrinsicSizes
 ```
 
-It reads the item list `collect_inline_items` returns — the list layout packs, after white-space collapsing
-and text transforms — and walks it:
+  A caller collects with `&EcsDom` and then calls it; the items own their data, so a caller that holds
+  `&mut EcsDom` can use it inside `atomic`. The two old names and their re-export in inline/mod.rs go.
+- **PR 1 measures no text.** It takes text widths and break points from what the two earlier PRs leave
+  in this file and changes neither, so the sizes of a run that holds only text are the same before and
+  after PR 1.
+- **Lines and pieces.** The items are cut into *forced lines* at each forced break. Inside a forced
+  line, a *piece* is a longest stretch in which layout takes no soft wrap opportunity. An atomic's size
+  in a sum is its max-content contribution for max-content and its min-content contribution for
+  min-content; a placeholder (`InlineItem::Placeholder`) adds nothing.
 
-| Item | min-content | max-content |
-|---|---|---|
-| `InlineItem::Text` | as the font PR leaves it | as the font PR leaves it |
-| `InlineItem::Atomic` | max with the atomic's min-content contribution | add the atomic's max-content contribution |
-| `InlineItem::Placeholder` (absolutely positioned) | nothing | nothing |
+  | | of a forced line | of the run |
+  |---|---|---|
+  | max-content | the sum of its text and atomics | the largest forced line |
+  | min-content | its largest piece, a piece being the sum of its text and atomics | the largest forced line |
 
-A forced line break ends a line: the max-content sum starts again after it, and the widest line counts
-(CSS Sizing 3 §2.1). The forced-break PR (`#11-br-and-wbr-have-no-effect`, before PR 1) does this for text; PR 1
-keeps it when atomics join the sum.
-
-The result's max is floored by its min, and both by zero. The item list owns its data, so `dom` is free for
-the `atomic` call between items. An inline `<img>` needs no row of its own: after inline images it is an
-`InlineItem::Atomic` like any other, and the box rule of (a) gives its size.
+  Where wrapping is allowed there is an opportunity before and after each atomic (§7.3), so an atomic
+  is a piece of its own. Where layout does not wrap, the forced line is one piece, and min-content is
+  the sum of the min sides: the max-content is never copied into the min-content. Which opportunities
+  layout takes is read from the item list and from the break finder layout uses; PR 1 adds no reading
+  of `white-space` of its own (§7.3).
+- The result's max is floored by its min, and both by zero, at the end and not per item: a negative
+  margin makes an atomic's outer size negative, and it takes from its line's sum as it does in layout.
 
 **(d) The block measure: one walk, runs and blocks** — intrinsic/block.rs. Today the mixed branch of
 `compute_block_intrinsic` measures every child in a loop, block-level or not, and then hands the same
-whole list to the inline measure (read). While atomics count zero the second pass adds nothing for them.
-Once they count, an `inline-block` beside a block would be measured twice, by the loop and by the atomic
-term, and two runs on different lines would be added together. So PR 1 replaces both passes by one walk
-that sees each child once, the way `stack_block_children` (block/children/stack.rs) lays them out:
+whole list to the inline measure (read). PR 1 replaces both passes by one walk that sees each child
+once, the way `stack_block_children` (block/children/stack.rs) lays them out:
 
-- One function says of a child which of three it is: not placed (`display: none`, absolutely positioned),
-  block-level (`is_block_level`), or inline-level. `stack_block_children` and the measure both call it;
-  neither keeps tests of its own.
-- Consecutive inline-level children are one run. A block-level child ends the run (the anonymous block
-  boxes of CSS2 §9.2.1.1, the section `flush_inline_run`'s callers cite).
-- A block-level child gives `intrinsic_contribution`. A run gives (c), called with
-  `|dom, e| intrinsic_contribution(dom, e, horizontal, &env.deeper(), grid)`, where `horizontal` is the
-  writing mode of the element that holds the run. For an atomic whose writing mode is orthogonal to it,
-  the closure returns zero (§7.5).
-- **Sizes add inside a run; between runs and blocks the largest wins**, for min-content and for
-  max-content alike. A 40px `inline-block`, an empty block and a 60px `inline-block` give 60, not 100.
+- One function says of a child which of three it is: not placed (`display: none`, absolutely
+  positioned, which includes `fixed`), block-level (`is_block_level`), or inline-level.
+  `stack_block_children` and the measure both call it; neither keeps tests of its own.
+  `stack_block_children` still records the static position of a child that is not placed.
+- Consecutive inline-level children are one run. A block-level child ends the run (CSS2 §9.2.1.1, the
+  section `flush_inline_run`'s callers cite). A child that is not placed does not end it. A float is a
+  block-level child here, as on main.
+- A block-level child gives `intrinsic_contribution`. A run gives (c), called with a closure over
+  `intrinsic_contribution` for the run's inline axis and an environment marked "no probe" (§7.2).
+- **Sizes add inside a run; between runs and blocks the largest wins**, for both sizes. A 40px
+  `inline-block`, an empty block and a 60px `inline-block` give 60, not 100. The same holds for text:
+  `x`, an empty block, `x` has a max-content of one `x`, where main adds the two (read: the second pass
+  sums the whole list).
 
-Inside a run the measure reads layout's item list and adds no rule of its own. `collect_inline_items_inner`
-walks into every element of a run that is not atomic, also one whose `display` is block-level, and treats
-it as an inline box (read). Layout packs that list, so the measure counts it the same way. Splitting such
-a block out of its inline parent is `#11-block-in-inline-anonymous-block-split`, not this program's. What
-PR 1 guarantees is that a block-level *child* of the measured box is never handed to the inline measure,
-so nothing inside a sized block reaches its parent's line.
+Inside a run the measure reads layout's item list and adds no rule of its own.
+`collect_inline_items_inner` walks into every element of a run that is not atomic, also one whose
+`display` is block-level (read); splitting such a block out is
+`#11-block-in-inline-anonymous-block-split`. The list carries no edges of an inline box (read:
+`StyledRun` has no box-decoration data; the line-box memo's PR-1a adds markers and PR-1b their edges),
+and layout gives them no advance. By CSS2 §9.4.2 a `span` with 10px of edges on each side round a 40px
+`inline-block` is 60 wide. PR 1 gives 40, what layout places, and leaves the edge term to PR-1b.
+
+**What main's loop gave a direct inline-level child is kept.** In a box that has a block-level child,
+main's loop measures every other child on its own too (read), and two values would fall without it:
+
+- A `span` that is a direct child gets its edges and margins plus its own text. PR 1 keeps that as a
+  floor of the run's sizes: for each non-atomic element that is a direct child of the run, its
+  inline-axis padding, border and margins plus the sizes of its own items with atomics counted zero.
+  It reads no `width` of the `span` and measures no atomic twice. PR-1b deletes the floor.
+- An atomic that is a direct child is measured in full, probes included. For it the closure leaves
+  the "no probe" mark off, so its value and its probes are main's (§7.2).
 
 The text branch of `collect_child_intrinsic_sizes` calls (c) the same way. `max_content_width` (floats
-and positioned boxes) already splits runs at blocks (read). It calls (c) with a closure that returns zero
-and keeps its slot comment: it has neither the environment nor the grid pointer, and PR 3 deletes it. So
-a float or an absolutely positioned box whose only content is an image or an `inline-block` stays 0 wide
-until PR 3, also after inline images make the image visible (§10.1 D17). The doc comments in measure.rs
-that say atomics contribute zero go, and so does the slot comment in `compute_block_intrinsic`.
+and positioned boxes) holds only `&EcsDom` (read). It calls (c) on its collected items with a closure
+that returns zero and keeps its slot comment; PR 3 deletes it. So a float or an absolutely positioned
+box whose only content is an image or an `inline-block` stays 0 wide until PR 3 (§10.1 D17). The doc
+comments in measure.rs that say atomics contribute zero go, and so does the slot comment in
+`compute_block_intrinsic`.
 
-### §7.2 Recursion and depth
+### §7.2 Depth, and no new way into a probe
 
-An atomic's contribution is `compute_intrinsic_sizes` on the atomic with `env.deeper()`, the same step a
-block child takes. `compute_intrinsic_sizes` and `intrinsic_on_parent_axis` return zero at
-`MAX_LAYOUT_DEPTH`; nothing new is needed. Inline elements between the container and the atomic do not add
-depth to `env`: `collect_inline_items_inner` has its own counter with the same limit, and at the limit it
-stops collecting, so the atomic is then absent from the measure and from layout alike.
+An atomic's contribution is `intrinsic_contribution` with `env.deeper()`, the step a block child takes;
+every entry returns zero at `MAX_LAYOUT_DEPTH`. Inline elements between the container and the atomic
+add no depth to `env`: `collect_inline_items_inner` has its own counter with the same limit, and at the
+limit the atomic is absent from the measure and from layout alike.
 
-The measure of an atomic does not run layout. An orthogonal atomic, the one case that would, counts zero
-in PR 1 (§7.5).
+**The measure calls layout in one place**: the orthogonal branch of `intrinsic_on_parent_axis`, which
+measures the child and then lays it out as a probe to read its block extent (read; it is the only
+`LayoutInput::probe` under intrinsic/). **A probe measures**: inline layout lays out each atomic with
+no assigned size (`layout_atomic_items`), and the orchestrator fits an auto-width atomic by measuring
+it (`shrink_to_fit_input`), also under `is_probe` (read).
 
-### §7.3 Line breaking around atomics, for min-content
+Take the *alternating chain*: an auto-width `inline-block` A₁ whose only child is a block B₁ in the
+orthogonal writing mode, whose only content is an `inline-block` A₂ in B₁'s mode, and so on for n
+levels, with a 10×10 box inside Bₙ. Its counts are derived from the functions above, not run.
+
+- **Main already doubles at each level.** A layout of Aₖ fits it, which measures it, which probes Bₖ;
+  then it lays Aₖ out, which lays Bₖ out again; each of the two lays out Aₖ₊₁. For n = 12, one layout
+  of A₁ lays the innermost box out 4096 times and fits A₁₂ 2048 times.
+- **The atomic term alone would add a third way down**: the measure of Bₖ would also measure Aₖ₊₁
+  through its run. One measure of A₁ would measure the innermost box 28 657 times, against 1024 on main.
+- **Handing the measured value to the probe does not stop it.** The value the measure of Bₖ holds is
+  Bₖ's. The fits inside the probe are of Aₖ₊₁ and of every atomic below it. Feeding Aₖ₊₁'s fit alone
+  leaves the layout of Aₖ₊₁ to fit Aₖ₊₂, and the count still doubles per level. Only a value kept for
+  every box under the probe stops it: the kept contribution of §10.1 D5, which waits for BX-2b and BF-2.
+
+So PR 1 adds no way in. **The measure enters a probe exactly where main's does.** The closure of
+§7.1(d) marks the environment "no probe", the mark travels with `deeper()`, and under it the orthogonal
+branch returns zero without measuring or laying out. One rule covers the orthogonal atomic itself and
+an orthogonal box anywhere inside an atomic. The mark is off where main's measure already goes: for a
+measure layout asks for directly (a fit, a grid or flex item), and for an atomic that is a direct child
+of a box with a block-level child (§7.1(d)).
+
+This is sound because the mark is read in the one place the measure can enter layout, and it is set on
+every path main's measure does not have. The measures layout asks for are the same calls as on main,
+and each runs the same probes: the block walk reaches the same block-level children and the same
+direct inline-level children, and only the other atomics of a run are new. So layout runs as often as
+on main, in every tree, and no value that came from a probe falls. For the chain the numbers stay 4096
+and 2048, and a measure of a block that holds only A₁ reaches no probe. What PR 1 adds is measure work
+without layout (§9).
+
+The gap: an atomic's contribution leaves out an orthogonal box inside it, where main leaves out the
+whole atomic. A shrink-to-fit box round A₁ is 0 wide while A₁ is 10 wide, as on main. PR 4 lifts it
+with the block-extent question (§8, §10.2 D30). Main's own doubling, and its third way down in a box
+with a block-level child, are §10.2 D31.
+
+A probe is not a read: under `is_probe`, `layout_block_inner` still writes a `LayoutBox`, inline layout
+clears earlier `InlineFlow`s, and `dispatch_inner` runs `ensure_table_wrappers`, which changes the tree
+(read). PR 1 adds no way into a probe; case 31 compares components and tree before and after.
+
+### §7.3 Line breaking, white space and writing modes (earlier §7.3 to §7.6)
 
 CSS Text 3 §5.5: "there is a soft wrap opportunity before and after each replaced element or other atomic
-inline", and out-of-flow boxes and inline box boundaries introduce none. In layout an atomic is one pack item
-(`build_pack_items`), and `place_item` starts a new line before any item that does not fit on a line that
-already holds something. Under a min-content constraint every item therefore stands alone, and the atomic's
-candidate is its own outer min-content contribution — the row of §7.1(c).
+inline", and out-of-flow boxes and inline box boundaries introduce none. In layout an atomic is one pack
+item (`build_pack_items`), and `place_item` starts a new line before any item that does not fit on a
+line that already holds something (read). So where wrapping is allowed an atomic is a piece of its own.
 
-Two parts of §5.5 are not in layout today, and PR 1 does not put them in the measure, so that it counts
-what layout places:
+Two rules are not in layout today, and the measure follows layout (invariant A):
 
-- no opportunity between an atomic and an adjacent character of class GL, WJ or ZWJ, U+00A0 excepted;
-- no wrapping at all under `white-space: nowrap` (`#11-white-space-nowrap-ignored-by-line-breaking`,
-  §10.1 D6). If that fix is on main when PR 1 starts, layout no longer wraps under `nowrap` and the measure
-  it finds already follows; PR 1 then extends the rule to atomics: under `nowrap` an atomic adds to
-  min-content as it adds to max-content (§7.7, case 19).
+- No opportunity between an atomic and an adjacent character of class GL, WJ or ZWJ, U+00A0 excepted.
+  The line-box memo owns the rule.
+- No wrapping under `white-space: nowrap` or `pre` (CSS2 §16.6): `place_item` wraps on overflow
+  whatever the value (read; slot `#11-white-space-nowrap-ignored-by-line-breaking`, §10.1 D6). The PR
+  that makes layout stop wrapping makes the measure's pieces follow, in the same PR. If it is on main
+  when PR 1 starts, §7.1(c) needs nothing more: the forced line is one piece. If not, such a run has a
+  piece per item, as layout breaks it, and case 19 is that slot's.
 
-When the min-content prerequisite PR (§6.3) joins text across items, two things about an atomic are kept
-apart. Text is never joined across an atomic: that guard is that memo's cell 25f, and PR 1's test of `a`, a
-zero-width atomic and `b` (§7.7, case 12) gives it a base that is already green. A break beside an atomic
-is not unconditional: the GL / WJ / ZWJ exception above takes it away, and that memo owns the rule.
+When the min-content prerequisite PR (§6.3) joins text across items, text is never joined across an
+atomic: that guard is that memo's cell 25f, and case 12 gives it a base that is already green.
 
-A forced break is a third thing. Layout ends the line at one, and the measure adds across it (read at the
-planning base). Under `white-space: pre`, a 40px and a 60px atomic with a line feed between them give a
-max-content of 100 where 60 is right (derived). Text has the same error today; it is the prerequisite PR's
-instance 7. PR 1 has no case with a forced break, and that plan takes the atomic variant.
+PR 1 changes no white-space handling. `collapse_inline_whitespace` keeps a collapsible space after an
+atomic and drops leading white space of a run (read). A collapsible space at the end of a run is added
+to max-content but hangs in layout: the prerequisite PR's instance 5, there today for text. A run that
+ends in an atomic and a space now shows it (case 28), and that plan takes the case.
 
-### §7.4 White space
+In a vertical inline formatting context layout takes the atomic's physical height as its inline size
+(`layout_atomic_items`). `intrinsic_contribution` with `container_horizontal = false` gives the same
+for an atomic in the container's orientation: the box rule reads `height`, `min-height`, `max-height`
+and adds the top and bottom margins. An orthogonal atomic counts zero by §7.2. An orthogonal
+block-level child that the block walk reaches takes the probe as today.
 
-PR 1 changes no white-space handling. `collapse_inline_whitespace` already treats an atomic as content: a
-collapsible space after it is kept, and leading white space before the first item collapses away. So for two
-atomics with a space between them, max-content is the two contributions plus one space, and min-content is
-the larger contribution (a space-only run has no word).
+### §7.7 Tests
 
-A collapsible space at the end of the content, also after an atomic, is added to max-content but hangs in
-layout. That over-count exists today for text and is the min-content prerequisite PR's (its instance 5). PR 1
-does not widen the class; §7.7 has no case with trailing white space, and the prerequisite's plan takes the
-atomic variant.
+**Where.** Values of the measure, every count, and every case that builds a `FormControlState`: in
+elidex-layout-block, which holds the counters and depends on elidex-form (read: its Cargo.toml). The
+orchestrator does not see elidex-layout-block's `#[cfg(test)]` items and has no dependency on
+elidex-form (read). Cases that need the orchestrator's fit, a grid or a table are in
+crates/layout/elidex-layout, and count only what that crate's own code does (fits, dispatches of a
+tracked entity, as its `TRACK_CHILD` does today).
 
-### §7.5 Writing modes, and orthogonal atomics
+**Fixed conditions.** D is a `<div>` with `display: block`, the measured box unless the case names
+another. `ib(W)` is `<i style="display:inline-block;width:Wpx;height:10px"></i>`. `img` is an `<img>`
+with a decoded 60×30 picture and `display: inline-block`, unless the case sets another. Text uses the
+tests' font; `w(t)` is the measured width of `t`, and each test that uses `x` or a space asserts
+5 < `w(x)` < 50 and `s` = `w(" ")` > 0 first. Values are min-content / max-content of the border box
+in px. "Before" is the main PR 1 starts from (§7.8 runs it); "same" marks a control or a guard. Cases
+marked ≡ also lay D out at a zero and at a very large width and assert that the widest line equals the
+measured value (invariant A as a test); they need fact 3 of §6.1.
 
-The inline measure works on the inline axis of the element that holds the inline content. Layout, for a
-vertical inline formatting context, takes the atomic's physical height as its inline size
-(`layout_atomic_items`). `intrinsic_contribution` with `container_horizontal = false` gives the same for
-an atomic in the container's own orientation: its own inline sizes (the box rule reads `height`,
-`min-height`, `max-height`) plus top and bottom margins.
-
-**An orthogonal atomic is left out of PR 1 and counts zero, as on main.** The reason is the cost and the
-value of the one path that exists for it (read):
-
-- `intrinsic_on_parent_axis` measures the child, then lays it out as a probe to read its block extent.
-  For an auto-width `inline-block` the probe goes through `dispatch_inner`, where `shrink_to_fit_input`
-  measures the same box again. Today the inline measure stops at an atomic, so this never nests. Through
-  the atomic term, a chain whose writing mode alternates at each level would measure the child twice per
-  level, so the count doubles with depth (derived).
-- The probe gives the child its max-content inline size. Layout gives it a size from the available space
-  (CSS Writing Modes 4 §7.3.1), so text that wraps there makes a block extent the probe understates.
-
-Orthogonal block children take this path today and are not changed by PR 1. PR 4 takes orthogonal atomics
-together with the block-extent question (§5.1), under these constraints for its plan: the probe is fed
-the inline size the measure already has, so that the layout does not measure again; a count test on a
-chain whose writing mode alternates at each level; tests where the available space of §7.3.1 is definite
-and where it is not; and a check that no box, style or flow the probe wrote outlives the final layout
-(§9). PR 1 pins today's zero with a control (§7.7, case 9).
-
-### §7.6 Percentage sizes
-
-| On the atomic | min-content | max-content | Rule (CSS Sizing 3 §5.2.1) |
+| # | Fixture | Expected | Before PR 1 |
 |---|---|---|---|
-| `width` percentage, not compressible | as auto | as auto | 1 |
-| `width` percentage, compressible | 0, floored by the other axis's minimum through the ratio | as auto | 3, 2 |
-| `max-width` percentage, not compressible | none | none | 1 |
-| `max-width` percentage, compressible | 0, with the same floor | none | 3, 2 |
-| `min-width` percentage | 0 | 0 | 4 |
-| margin or padding percentage | 0 | 0 | 4 |
+| 1 ≡ | D > `ib(40)` | 40 / 40 | 0 / 0 |
+| 2 | Row 10's fixture: a grid item, `display: block`, whose only child is D of case 1 | item's used width 40 | 0 (measured at 3fb1140d) |
+| 3 ≡ | D > `ab`, `ib(40)`, `cd`, `ib(60)` with `margin: 0 5px`; no spaces | max(70, w(ab), w(cd)) / w(ab) + w(cd) + 110 | max(w(ab), w(cd)) / w(ab) + w(cd) |
+| 4 ≡ | D > `img` | 60 / 60 | 0 / 0 |
+| 5 | D > `img` with `width: 20px`; with `height: 15px` only; with `display: block; width: 20px` | 20 / 20; 30 / 30; 20 / 20 | 0 / 0; 0 / 0; 60 / 60 |
+| 6 | D > E, an auto-width box holding `x`: E `inline-block` with `min-width: 100px`; with `max-width: 5px`; E `display: block` with each | 100 / 100; 5 / 5; 100 / 100; 5 / 5 | 0 / 0 twice; w(x) / w(x) twice |
+| 7 | D > one atomic per percentage placement of §7.1(a): `width`, `max-width`, `min-width`, margin and padding, on `img` (compressible) and on an `inline-block` holding `x` (not); and `img` with `width: 50%` and `min-height` 20px, 40px | `img`: 0 / 60 for `width` and `max-width`, 60 / 60 for the others; the other box: w(x) / w(x) in all; 40 / 60; 80 / 80 | 0 / 0 |
+| 8 (≡ for the first two) | D > a control with no padding or border, `inline-block`: text input; `<button>`; then each with `width: 50%`, and `<output>` with `width: 50%`; a text input with `width: 50%; padding: 0 3px; border: 1px solid` | 173 / 173; 54 / 54; 0 / 173; 54 / 54; 173 / 173; 8 / 181 | 0 / 0 |
+| 9 ≡ | D with `writing-mode: vertical-rl` > `ib(40)` (height 10, same mode by inheritance) with `margin: 3px 0` | 16 / 16 | 0 / 0 |
+| 10 ≡ | D > P `inline-block` > `span` without edges > `ib(40)`; D and P measured | 40 / 40 both | 0 / 0 |
+| 11 | D > `ib(40)` with `position: absolute`; `position: fixed`; `display: none`; `position: relative` | 0 / 0 three times (same); 40 / 40 | 0 / 0 |
+| 12 | D > `a`, `ib(0)`, `b` | min = max(w(a), w(b)), not their sum | same (guard) |
+| 13 | D > `ib(30)`, one space, `ib(30)` | 30 / 60 + s | 0 / s |
+| 14 | A `display: table-cell` box, a flex item and a grid item, each `display: block` where it applies, each holding one `<img>` with `display: inline`: the content sizes of that box | 60 / 60 | 0 / 0 |
+| 15 ≡ | D > `<img>` with `display: inline`; the same with `width: 20px` | 60 / 60; 20 / 20 | 0 / 0, box on the line at 60 and at 20 |
+| 16 | A `float: left` box and a `position: absolute` box, both `display: block`, each holding `ib(40)`; each holding `img`: used content width | 0 (same; PR 3 turns it) | 0 |
+| 17 | 12 auto-width `inline-block`s nested, the innermost holding `ib(10)`. Calls of the inline measure during one measure of level k (elidex-layout-block); fits per level during one layout (orchestrator) | 13 − k, for k = 1 and k = 6; value 10 / 10; one fit per level | 1 call, 0 / 0; one fit per level |
+| 18 ≡ | D > `<iframe>` with `display: inline`, no size set | 300 / 300 | 0 / 0, box on the line |
+| 19 | Only if layout does not wrap under `nowrap` and `pre` on that main (§7.3). D with `white-space: nowrap` > `ib(30)`, space, `ib(30)`; D with `white-space: pre` > `ib(40)`, `ib(60)` | 60 + s / 60 + s; 100 / 100 | s / s (the text alone, on one line); 0 / 0 |
+| 20 ≡ | D > `ib(40)`, an empty block, `ib(60)` | 60 / 60 | same (guard: adding across the block gives 100) |
+| 21 | D > a block with `width: 50px` holding `ib(200)`, then `x` | 50 / 50 | same (guard: nothing inside a sized block reaches its parent's run) |
+| 22 | D > `x`, an empty block, `x` | w(x) / w(x) | w(x) / 2·w(x) |
+| 23 | D with `white-space: nowrap` > `img` with `width: 50%`, `ib(40)`, no space | 40 / 100 with or without the nowrap fix (a max-content copied into min-content gives 100 / 100) | 0 / 0 |
+| 24 | A mixed chain 12 deep: at each level an empty block beside an auto-width `inline-block` that holds the next level; innermost `ib(10)`. Measures of the innermost box during one measure of the outermost | 1; value 10 / 10 | same (guard: a walk that measured the `inline-block` in the child loop and again as an atomic gives 2048, derived) |
+| 25 | D with `height: 40px` > `img` with `display: block; height: 50%` | 60 / 60, placed 60 wide (same; slot `#11-replaced-percentage-height-ignored`) | 60 / 60 |
+| 26 ≡ | D > `ib(40)`, `<br>`, `ib(60)`; D with `white-space: pre` > `ib(40)`, a line feed, `ib(60)` | 60 / 60 each | 0 / 0 each |
+| 27 | D > `ib(10)` with `margin-right: -30px`, `ib(60)`, `ib(40)` | 60 / 80 (a floor at zero per item gives 60 / 100) | 0 / 0 |
+| 28 | D > `ib(40)`, space, an empty block, space, `ib(30)` | 40 / 40 + s; 40 / 40 is the prerequisite PR's (§7.3) | 40 / 40 |
+| 29 | D > `ib(40)`, space, `<span style="display:contents">` holding a `position: absolute` box of width 200 and a `display: none` box of width 100, space, `ib(30)`; the same with `position: fixed`; with `ib(200)` and `position: relative` in the span's place | 40 / 70 + s twice (one run, one space); 200 / 270 + 2s | 0 / s; 0 / s; 0 / 2s |
+| 30 | P `inline-block` > a `float: left` box 40×10, a `float: right` box 60×10; P measured | 60 / 60 (same; 60 / 100 is PR 3's, §8) | 60 / 60 |
+| 31 | The alternating chain of §7.2, n = 12, A₁ inside D. (a) elidex-layout-block, one measure of D: probes, measures of the innermost box, and a comparison of every entity's children, `ComputedStyle`, `LayoutBox` and `InlineFlow` before and after. (b) orchestrator, one layout: dispatches of the innermost box, fits of A₁₂. (c) orchestrator: the same comparison between a layout, and a measure of A₁ followed by a layout | (a) 0, 0, equal, value 0 / 0. (b) 4096, 2048 (derived). (c) equal | (a) same. (b) same: PR 1 must not change them. (c) same |
+| 32 | D > an empty block, then `<span style="padding:0 5px;border:2px solid;margin:0 3px">` holding `ib(40)`; the same with the span empty; D > an empty block, then an auto-width `inline-block` holding a `vertical-rl` block that holds a 10×10 box, with the probes of one measure of D | 40 / 40 (60 is PR-1b's); 20 / 20 (the kept floor); 10 / 10 with 1 probe (the kept measure) | 20 / 20; 20 / 20; 10 / 10 with 1 probe |
+| 33 | `GridItemSizing`'s condition (elidex-layout-block): an item with `width: 50px`; a stretched item; a replaced item; an auto-width item with `justify-self: start`. And in the orchestrator: a grid > an item with `width: 50px` > a `vertical-rl` block of width 200 | no, no, no, yes; used width 50, and dispatches of the vertical block as on that main (§7.8) | n/a (new function); 50, same |
+| 34 | D > `<span style="display:inline-grid">` > `<i style="display:inline;width:20px">`, styles set by hand, not blockified. One measure of D | 20 / 20; the `<i>`'s `display` still `inline`; tree equal | 0 / 0 |
+| 35 | Each fixture of §6.5's table that has no percentage, as a block child of D: D's measure against the placed box | equal, at the "Expected" border-box width | the "On main" width |
 
-"Compressible" is the set of §7.1(a). An image of natural size 60×30 with `width: 50%` and
-`min-height: 20px` has a min-content contribution of 40 and a max-content contribution of 60 (derived).
-In every row the min-content is then floored by the box's own length minimum.
-
-Layout then resolves the percentage against the real containing block, and "the contents might thus overflow
-or underflow" (§5.2.1). In these cells the measure and the placed box may differ by rule; the agreement check
-of §7.7 leaves them out and asserts the values directly.
-
-PR 1 adds no reader of `LayoutBox`: the measure reads styles, natural sizes and the item list.
-
-### §7.7 Tests, red before PR 1
-
-In the test module of crates/layout/elidex-layout/src/intrinsic/mod.rs (measure) and under
-crates/layout/elidex-layout/src/layout/tests/ (laid-out boxes). "Before PR 1" is the main PR 1 starts from,
-with L1's font PR and inline images in (§6.1). Each case states the measure's two values; cases marked ≡
-also lay the container out at a zero and at a very large width and assert that the widest line equals the
-measured value, which is invariant A as a test. Text in ≡ cases is single ASCII words, so that the
-segmentation defects of §6.3 do not enter.
-
-The ≡ check needs fact 3 of §6.1. Until an inline-level box takes its own margin box on the line, a
-replaced atomic or one with a set width is as wide as its container, and the widest line at the large
-width is the container's width, not the measured value. With fact 3 the two agree: the line takes the
-margin box with auto margins as zero, and the contribution is the outer size with auto margins as zero
-(CSS Sizing 3 §2.2). Cases 1, 3, 4, 8, 9, 10, 15 and 18 hold an atomic of that kind.
-
-| # | Case | Expected | Before PR 1 |
-|---|---|---|---|
-| 1 ≡ | Block with one 40px `inline-block` | 40 / 40 | 0 / 0 |
-| 2 | Row 10's fixture: that block as the only child of a grid item | used width 40 | 0 (measured at 3fb1140d) |
-| 3 ≡ | `ab`, a 40px `inline-block`, `cd`, a 60px `inline-block` with 5px side margins | min = max(40, 70, the words); max = the sum | text only |
-| 4 ≡ | `inline-block` image, natural 60×30 | 60 / 60 | 0 / 0 |
-| 5 | The same image with `width: 20px`; with `height: 15px` only; as a `display: block` child with `width: 20px` | 20; 30; 20 | 0; 0; 60 |
-| 6 | Auto-width `inline-block` holding `x`, with `min-width: 100px`; with `max-width: 5px`; the same two as block children | 100; 5; 100; 5 | 0; 0; the text width twice |
-| 7 | §7.6's table, one case per row, and its 60×30 image | as the table; 40 / 60 | 0, or the content |
-| 8 ≡ | A button and a text input (`FormControlState`), `inline-block` by UA rule | the size `form_intrinsic_size` gives, plus edges | 0 / 0 |
-| 9 | Vertical container with a 40×20 `inline-block` (≡); horizontal container with a `vertical-rl` 40×20 `inline-block` | 20 plus vertical margins; 0 (control: orthogonal, PR 4 turns it, §7.5) | 0; 0 |
-| 10 ≡ | An `inline-block` inside a `span` inside an `inline-block` | the inner size, at both levels | 0 |
-| 11 | Atomic with `position: absolute`; with `display: none`; with `position: relative` | 0; 0; counted | 0; 0; 0 |
-| 12 | `a`, an `inline-block` of width 0, `b` | min = max of the two letters, not their sum | the same (guard) |
-| 13 | Two 30px `inline-block`s with a space between | min 30; max 60 plus one space | 0; one space |
-| 14 | An inline table cell, a flex item and a grid item that each hold only an `<img>` with no `display` set | the image width | 0 |
-| 15 ≡ | An `<img>` computing to `display: inline`, natural 60×30; the same with `width: 20px` | 60 / 60; 20 / 20 | 0 / 0, with its box on the line at 60 and at 20 |
-| 16 | A float and an absolutely positioned box, each holding one `inline-block`; each holding one `<img>` | unchanged by PR 1: content width 0 (control; PR 3 turns it) | the same |
-| 17 | `inline-block`s nested 12 deep: calls of the inline measure during one layout | at most 78, §9 | none through the atomic term (the fit of each auto-width level runs today too) |
-| 18 ≡ | An `<iframe>` computing to `display: inline`, no size set | the size `replaced_size` gives for it, in both | 0 / 0, with its box on the line |
-| 19 | Only if the nowrap fix is on main (§7.3): two 30px `inline-block`s with a space between, under `white-space: nowrap` | min = max = 60 plus one space | min 0 |
-| 20 ≡ | A 40px `inline-block`, an empty block and a 60px `inline-block`, children of one block | 60 / 60 | the same (guard: adding across the block gives 100) |
-| 21 | A block with `width: 50px` that holds a 200px `inline-block`, beside the text `x` | 50 / 50 | the same (guard: nothing inside a sized block reaches its parent's run) |
-| 22 | An image of natural width 60 with 5px padding on each side and `box-sizing: border-box`: with `max-width: 30px`; with `min-width: 90px`; with both; with `max-width: 6px`. Each as a block child and inline, measured and placed | border box 30; 90; 90; 10, in the measure and in layout | placed 40; 100; 100; 16 (derived) |
-| 23 | A text input and a `<button>`, each with `width: 50%` | input: 0 / its size; button: its size in both, plus edges | 0 / 0 |
-| 24 | A mixed chain 12 deep: at each level an empty block beside an auto-width `inline-block` that holds the next level. Measures of the innermost box | 1 for one measure of the outermost box; at most 12 during one layout (derived) | none through the atomic term. A walk that measured the `inline-block` once in the child loop and once as an atomic would give 2048 for one measure (derived) |
-| 25 | An image of natural size 60×30 with `height: 50%`, in a block of `height: 40px` | 60 / 60, and placed 60 wide (control; §10.2 D25) | the same |
-| 26 ≡ | A 40px `inline-block`, `<br>`, a 60px `inline-block` | 60 / 60 | 0 / 0 |
-
-Inline images give an inline `<img>` its box before PR 1, so case 15 is red before PR 1 and green after.
-Cases 15 and 18 depend on fact 2 of
-§6.1; if inline images land without the `<iframe>`, case 18 goes back to a control (no item, 0 / 0) and
-§7.8 records it.
-
-Existing tests of text-only content must pass unchanged.
+If inline images land without the `<iframe>`, case 18 goes back to a control (no item, 0 / 0) and §7.8
+records it. Existing tests of text in one run must pass unchanged.
 
 ### §7.8 Checked on main before code
 
-PR 1's plan is written against the planning base, and two pieces of work land between. Before code the
+PR 1's plan is written against the planning base, and four pieces of work land between. Before code the
 driver checks these on the main PR 1 starts from, and brings a difference to the PM instead of working
 round it:
 
 | Check | If it does not hold |
 |---|---|
 | The inline measure and inline layout take text widths from the same measured runs | ≡ cases with text fail for a reason that is not PR 1's; the difference goes to L1 |
-| An inline `<img>` with a decoded picture is an `InlineItem::Atomic` (fact 2) | Cases 14 and 15 cannot be written; PR 1 waits |
+| An inline `<img>` with a decoded picture is an `InlineItem::Atomic` (fact 2); whether an inline `<iframe>` is | Cases 14 and 15 cannot be written and PR 1 waits; case 18 is red or a control |
 | An `inline-block` with a set width, alone on a wide line, has a margin box of its own width (fact 3) | The ≡ cases cannot pass; PR 1 waits |
-| Whether an inline `<iframe>` is an item | Case 18 is red or a control accordingly |
-| Whether the nowrap fix is in | Case 19 is in or out, and §7.3's second bullet reads accordingly |
-| The item sizing in elidex-layout-grid/src/position.rs asks `inner_intrinsic_sizes` only for an item whose inline size is auto | `content_sizes` would change its value; the difference goes to the PM |
-| The other callers of `adjust_min_max_for_border_box` (positioned, flex, multicol, table) make no exception for a replaced box | An exception goes to the unit that owns the caller (PR 3, PR 5, PR 2); one in multicol goes to the PM |
+| A line feed under `white-space: pre` reaches the measure as a mandatory break inside a text item | Case 26's second fixture goes to the PM |
+| A `<br>` reaches the measure as an item that holds a mandatory break, apart from the line feed case | Case 26's first fixture goes to the PM |
+| Whether layout still wraps under `nowrap` and under `pre` | Case 19 is in or out, and §7.3 reads accordingly |
+| PR 0's solver has the contract of §6.5, callable with one axis's preferred size as auto and its limits taken away | §7.1(a)'s content sizes of a replaced box go back to the PM |
+| Cases 31(b), 31(c) and 33's dispatch count, run on that main | The numbers become that main's; a difference in 31(c) on main is main's defect and goes to the PM |
 | The "Before PR 1" column, by running the new tests on that main | The column is corrected in the PR's description; a case that is already green becomes a guard |
 
 ## §8. The later units in outline
@@ -900,7 +973,13 @@ rule is that the specification and the principles decide what a problem is. Cons
   kept between steps. Item placement in position.rs comes after the rows are fixed and cannot supply it.
 - *Subgrid.* The probes pass the parent's subgrid tracks down (`probe_subgrid`); the measure must not
   lose them.
-- *Orthogonal atomics* (§7.5), and BX-2b before it (§6.3).
+- *Orthogonal boxes below an atomic, and the block-extent question* (§7.2). PR 4 lifts PR 1's zero. On
+  main the alternating chain already lays its innermost box out 2ⁿ times, and feeding one level's size
+  to the probe does not change that. The plan shows a design in which a probe never measures a box that
+  was measured before it: a kept value per box (§10.1 D5), or a block-extent question that needs no
+  fit inside. It carries a count test on the alternating chain with a bound that is not exponential,
+  tests where the available space of CSS Writing Modes 4 §7.3.1 is definite and where it is not, and
+  the comparison of case 31(c). BX-2b before it (§6.3).
 
 **PR 2 (tables).** The measure entry is already handed down, so the table crate owns its measure and
 calls the entry for a cell. One column measure in the table crate, following CSS Tables 3 §3.8.2 and
@@ -934,52 +1013,47 @@ Constraints for the plan:
   position comes first; with both insets set there is no fit.
 - *A float's edges are taken off once.* `layout_float` already takes its margins, padding and border off
   the available size (read); `fit_inline_content` does the same, so only one of them may.
+- *Floats side by side.* A shrink-to-fit box that holds a 40px `float: left` box and a 60px
+  `float: right` box has sizes 60 / 100, and so have two left floats (the plan review's examples,
+  derived). With `clear: left` or `both` on the second of two left floats it is 60 / 60; with
+  `clear: right` only, 60 / 100. A 60px in-flow `inline-block` after a 40px float needs the room beside
+  it too. Main and PR 1 give 60 / 60 for all of them (§7.7 case 30). CSS2 §9.5.1 (rules 2, 3 and 8) and
+  §9.5.2 place the floats; §10.3.5 says CSS 2 does not define the exact algorithm for the two widths, so
+  the plan states its rule: the block measure keeps, per side, the width floats hold together since the
+  last clear. This is apart from a float's own auto width and from the exclusion of positioned boxes.
 - Vertical writing modes with a containing block that is not square, and right-to-left.
 - Table parts inside the float, before fixup: as for PR 5 (§6.1).
+- The plan names which of L1's positioning follow-ups it expects to meet (§6.2, §10.1 D13).
 
 ## §9. Cost
 
-Where it could grow:
+"Once" in this memo counts recursive measures of a box. Reads of a child's style are not counted:
+`participating_children` and the classification each read it.
 
-- **Nested atomics.** Before PR 1 an atomic ends the measure's recursion (it counts zero). After it, the
-  measure of a box walks the whole inline subtree, and layout asks again at every auto-width atomic on the way
-  down. For atomics nested d deep that is d(d+1)/2 inline measures: 78 at depth 12, about 500 000 at the depth
-  limit of 1000. Block children already behave this way today.
-  The bound holds only if a measure of a box measures each child once (§7.1(d)); a walk that measured an
-  `inline-block` beside a block twice would double at every level instead (§7.7, case 24).
-- **Orthogonal children.** Each is one probe layout inside the measure, and for an auto-width `inline-block`
-  that layout measures again (§7.5). PR 1 adds no way into this path; PR 4 removes the second measure.
-- **Scroll containers** are laid out twice by `dispatch_layout_child`, once to find the scroll frame. The
-  first pass sets `measuring`, and a pass that has it does not branch again (read). So k nested scroll
-  containers run the innermost k + 1 times, not 2^k (the plan review's count; how the flag reaches the
-  children was not read for this memo). A measure inside them is repeated as often.
-- **Tables, flex and grid** today lay each cell or item out two more times to measure it; a table nested d
-  deep costs 3^d cell layouts. PR 2, 4 and 5 replace those layouts by one measure each, so they lower the
-  cost.
+The counts are the plan review's and §7.2's, derived and not run, each with its condition. d is the
+nesting depth; the numbers are for d = 12.
+
+| Tree | Count | Condition |
+|---|---|---|
+| Auto-width `inline-block`s nested d deep in one writing mode (case 17) | One measure of the outermost: d inline measures. One layout: d(d+1)/2 = 78, since layout fits every level | No scroll container, float or orthogonal box on the way. Before PR 1 an atomic ends the measure's recursion; block children already cost this today |
+| The same with `overflow: hidden` on every level | d(d+1)(d+5)/6 = 442 | `dispatch_layout_child` lays a scroll container out twice, the first time with `measuring`, and a pass that has it does not branch again; so level i can be fitted i + 1 times, not 2^i |
+| Auto-width floats nested as blocks | Quadratic in d | `layout_float` asks `max_content_width` at each level, which walks the rest of the chain. PR 3 |
+| The mixed chain of case 24 | 1 measure of the innermost box per measure of the outermost | Each child is measured once (§7.1(d)); measuring an `inline-block` as a child and as an atomic would double per level |
+| The alternating chain of §7.2 | 2^d layouts of the innermost box, on main and after PR 1 | PR 1 adds no probe (§7.2); PR 4 lowers it (§8) |
+| A table nested d deep | 3^d cell layouts today | Tables, flex and grid lay each cell or item out two more times to measure it; PR 2, PR 4 and PR 5 replace those layouts by one measure each |
 
 What keeps it bounded:
 
-1. The measure never lays out, except for an orthogonal child. PR 1 adds no layout call. A probe is not a
-   read: it writes `LayoutBox`es and moves them, and on its way styles and the tree can change (blockify in
-   the grid measure, table wrappers after a fit). `is_probe` and generation 0 hold back only part of that.
-   A unit that adds a way into a probe shows that nothing the probe wrote outlives the final layout.
+1. The measure lays out only an orthogonal child, and only where main's measure does (§7.2). PR 1 adds
+   no layout call. A unit that adds a way into a probe shows that nothing the probe wrote outlives the
+   final layout (§7.2, case 31).
 2. The depth limit, as today.
-3. A count test per PR (§7.7 cases 17 and 24 for PR 1; nested tables at depth 4 for PR 2, where the count must fall
-   against main). The counter is a `#[cfg(test)]` thread-local, as `SOLVE_COUNT` in block/replaced.rs.
-4. Contributions are not kept between calls now (§10.1 D5). If a count test shows growth beyond the stated
-   bound, the answer is to keep each box's two contributions as a component on the entity, not a table
-   beside the tree, under three conditions:
-   - It waits for BX-2b and BF-2. Until then layout writes styles and tree during a pass (blockify, the flex
-     relayout) and fixup runs after the first measure, so a kept value can go stale within the pass.
-   - It is invalidated by the contract that already exists for "has the input of rendering changed": the
-     version or generation rendering asks the ECS for (the PM's dependency-order.md, §4, X32, as the
-     architect's review names it; not read for this revision). Layout does not make a pass number of its
-     own as a second generation.
-   - A kept value answers one question. The version says the input has not changed; it does not tell two
-     questions apart (axis, constraint, percentage reference, subgrid tracks, depth left). So either only
-     content sizes are kept, which depend on the axis alone, or the key names the rest.
-   - The component is an output of rendering. It gets a row in BX-0's census, and it joins BX-1's closed set
-     of components a box-only entity may hold.
+3. A count test per PR, in the crate that holds the counter (§7.7; cases 17, 24, 31 and 33 for PR 1;
+   nested tables at depth 4 for PR 2, where the count must fall against main). A counter is a
+   `#[cfg(test)]` thread-local, as `SOLVE_COUNT` in block/replaced.rs.
+4. Contributions are not kept between calls now. If a count test shows growth beyond the stated
+   bound, or when PR 4 needs it for the alternating chain, each box's two contributions are kept as a
+   component on the entity, under the conditions of §10.1 D5.
 
 ## §10. Decisions
 
@@ -992,8 +1066,8 @@ The D-numbers are this memo's own; none is reused.
 | D1 | Where the measure chooses a formatting context, and how elidex-layout-block reaches the table, flex and grid measures | In the orchestrator crate, beside layout's choice. One classification that layout and the measure both match in full; one value handed down that holds the layout entry and the measure entry; the plugin-trait receiver is `#11-layout-model-trait-has-no-measure` (Layout, 2027-02-28). It is a PR of its own after PR 1, with no change of behaviour (§5.2) | Architect's review of fe3f7164, conditions 1 and 2; PM 2107 |
 | D2 | Whether PR 1 carries the box rule (row B) | Yes, one PR, the box rule as its first commit. Without it PR 1 counts a sized image at its natural size, more than layout places | PM 2104 |
 | D3 | Order of PR 1 and the line-box memo's min-content prerequisite PR; the fate of `#11-inline-atomic-intrinsic-contribution` | PR 1 first. PR 1 closes that slot as the same defect as row 10. The line-box memo's order text is corrected in that memo, on the same branch (§6.3) | PM 2104 |
-| D4 | Whether PR 1 fires the trigger of `#11-button-descendant-layout` ("the next change to replaced sizing") | Not triggered, for PR 1 as it stood then: it read `replaced_size` and the two `resolve_replaced_*` functions and changed none of them. PR 1 now also changes how layout clamps a replaced box; that part is asked again (§10.2 D23) | PM 2104 |
-| D5 | Keeping contributions for a layout pass | Not now. If the count tests of §9 show a need: a component on the entity, after BX-2b and BF-2, invalidated by the existing rendering-input version and not by a pass number of layout's own, with a BX-0 census row and a place in BX-1's closed set (§9, point 4) | Architect's review, condition 4; PM 2107 |
+| D4 | Whether PR 1 fires the trigger of `#11-button-descendant-layout` ("the next change to replaced sizing") | Not triggered, for PR 1 as it stood then: it read `replaced_size` and the two `resolve_replaced_*` functions and changed none of them. The change to how layout clamps a replaced box, now PR 0's, was asked again as D23 | PM 2104 |
+| D5 | Keeping contributions for a layout pass | Not now. If the count tests of §9 show a need: a component on the entity, not a table beside the tree. It waits for BX-2b and BF-2, since until then layout writes styles and tree during a pass and fixup runs after the first measure, so a kept value can go stale within the pass. It is invalidated by the existing rendering-input version (the PM's dependency-order.md, §4, X32, as the architect's review names it; not read for this memo) and not by a pass number of layout's own. A kept value answers one question, and the version does not tell two apart (axis, constraint, percentage reference, subgrid tracks, depth left, the "no probe" mark): either only content sizes are kept, or the key names the rest. It gets a BX-0 census row and a place in BX-1's closed set | Architect's review, condition 4; PM 2107 |
 | D6 | `white-space: nowrap` is not read by line breaking | Slot `#11-white-space-nowrap-ignored-by-line-breaking` (Layout, 2027-01-15). After inline images and before PR 1 if it is small. Layout and the measure change in one PR (§6.3, §7.3) | PM 2104 |
 | D7 | What the anonymous item for direct text is (rows 8, F1) | A layout result with a size, an origin and a baseline, held in the item list during layout. No DOM node, no entity, no stored `LayoutBox`; its lines are the `InlineFlow` on the run's first text node. One grouping rule shared by the two collectors, the flex measure and the painter (§6.4). BX-2c is not needed | PM 2152; it replaces the box-relation form of PM 2107 |
 | D8 | Flex container sizes: CSS Flexbox 1 §9.9.1.1 or §9.9.1.2 | §9.9.1.1 in core. §9.9.1.2 is not built now; if it is needed it is compat, behind the flex plugin's gate. The G3 line and the tests are in §8 | Architect's review, condition 5; PM 2107 |
@@ -1003,54 +1077,43 @@ The D-numbers are this memo's own; none is reused.
 | D15 | A multi-column container is measured as a block container, while layout sends it to `layout_multicol` (§4, §5.2) | Slot `#11-multicol-intrinsic-size-as-block`, owner: PM, 2027-02-28. The right value is checked against the specification when the slot is taken. The entry PR keeps today's value and names the slot at the arm | PM 2152 |
 | D16 | When the entry PR lands | After L1's positioning PR and L1's first font PR, before II-2. The lane tells the PM a day ahead; it changes the `layout_child` parameter everywhere (§6.2) | PM 2152 |
 | D17 | From inline images until PR 3, a float or an absolutely positioned box that holds only an image has content width 0, and the image overflows it (§7.1(d)) | No second route in PR 1. PR 3 may come directly after the entry PR if the units before it in §1 cannot go yet | PM 2152, 2159 |
-| D18 | The split of inline images into II-0, II-1 and II-2, and where II-2 goes | As proposed: II-0 (`#11-inline-level-box-fills-the-line`), II-1, L1's first font PR, II-2, the nowrap fix, then PR 1. PR 1 needs only facts 2 and 3 of §6.1. See §10.2 D21 | PM 2113 |
+| D18 | The split of inline images into II-0, II-1 and II-2, and where II-2 goes | As proposed: II-0 (`#11-inline-level-box-fills-the-line`), II-1, L1's first font PR, II-2, the nowrap fix, then PR 1. D21 replaces this order where the two differ | PM 2113 |
 | D19 | The order of the units after the entry PR | PR 1, the entry PR, PR 5, PR 4, PR 2, PR 3. Auto-width flex items at 502px are the worst layout defect known on ordinary pages. PR 1 is kept to what PR 5 needs (§7.1) | PM 2159 |
 | D20 | What the entry returns (plan review, IMP 5, 8, 9) | Two questions, content sizes and contribution, over one record of the box's own sizing; callers with a rule of their own combine from the record; no second measure and no probe (§5.1) | PM 2152 |
+| D13 | L1's positioning follow-ups: which functions, and where PR 3 stands to them | PR 3 goes before the first of the five slots that touches the same function, and PR 3's plan says which one it expects to meet. The slots and their functions are in §6.2. L1's positioning PR is open as #1062, head 083df468 | PM |
+| D21 | D16, D18 and D19 could not all hold | The order is II-1, L1's first font PR, PR 0, PR 1, the entry PR, then II-2 and PR 5. PR 0 needs neither II-1 nor the font PR and may go at any time. The PM gets a day's notice before the entry PR | PM |
+| D22 | PR 5 and PR 4 come before the table work; an item that holds a table part with no table round it is measured before fixup (§6.1) | BF-2 before PR 5. If BF-2 would hold flex up by more than a few days, the lane tells the PM: PR 5 may then go first with that one case as a known gap | PM |
+| D23 | Does removing the `replaced` exception from layout's clamp fire the trigger of `#11-button-descendant-layout`? | Not fired. The PR's description names the corrected case; the PR is now PR 0 | PM |
+| D24 | Orthogonal atomic inlines go to PR 4, with the block-extent question | Yes | PM |
+| D25 | A percentage `height` on a replaced box is not resolved by layout (§4) | Slot `#11-replaced-percentage-height-ignored` (Layout, 2027-01-31). Layout and the measure change together then | PM |
+| D26 | Plan review of 68d964b4, IMP 1: both axes of a replaced box under a limit on the other axis and under `box-sizing` | Split off as PR 0, replaced box sizing, with the removal of the `replaced` exception from `AxisSizing`'s `constrained`. One solver for both axes by CSS2 §10.4's table, used by layout and the measure. One code gate, no plan review of its own. PR 1 sits on it (§6.5) | PM, on that review |
+| D27 | The same review, CRIT 1: through the atomic term a measure re-enters the probe of an orthogonal block | Gone in PR 1 by design, not by a depth limit. Handing the measured value to the probe was preferred and is not sound: it leaves every fit below the first to measure again, and needs a value kept per box (§7.2). So the measure enters a probe exactly where main's does: on every path the atomic term adds, an orthogonal box counts zero, as main's atomic does, with the gap named and a count test | PM, on that review; the choice between the two is this memo's, by reading |
+| D28 | The same review, IMP 2, 3, 4 | Floats side by side: as on main in PR 1, with a control; a named constraint of PR 3. Edges of an inline box: no value falls; the item list cannot carry them before the line-box memo's PR-1b, so PR 1 keeps main's value for the one case main has it and names it. One rule for forced breaks and one for no-wrap (§7.1(c)); the line feed and `br` PR lands before PR 1 | PM, on that review |
+| D29 | The same review, IMP 5, 6, 7 and MIN 1 to 4 | Grid asks for content sizes only when `GridItemSizing` uses them; `collect_grid_items` classifies on a local copy of the style. The inline measure is a function over collected items with an atomic-resolving closure. Count tests live in the crate that holds the counter. Compressible controls are listed one by one; `text-indent` is out of scope; cost claims are the review's counts with their conditions | PM, on that review |
 
 ### §10.2 Open
 
 | # | Decision | For | Recommendation | Decided by |
 |---|---|---|---|---|
 | D9 | Rows 3 and 4: are the content heights right on main? | driver | Measure before PR 4's plan (needs a cargo slot), with the available height and the percentage reference told apart. A row that turns out to need a text item moves to the text-item PR | Measurement |
-| D12 | Replaced boxes without a natural size (CSS Sizing 3 §5.1: 300×150, or the aspect-ratio rules) | driver | Not in PR 1: `replaced_size` gives every replaced box a size today, and which boxes lack one is IBP-classify's | Scope; the IBP program owns replaced-ness |
-| D13 | The five positioning follow-ups of L1: which functions | PM | Ask before PR 3's plan | §6.2 |
-| D21 | D16 (the entry PR before II-2), D18 (PR 1 after II-2) and D19 (PR 1 before the entry PR) cannot all hold | PM | PR 1 after II-1 and L1's first font PR, then the entry PR, both before II-2. PR 1 no longer needs II-2: orthogonal atomics are out of it (§6.1, §7.5). The other way is the entry PR before PR 1: it needs nothing of PR 1's, and PR 1 is then written on the new value | Three decisions that meet |
-| D22 | PR 5 and PR 4 now come before the table work. An item that holds a table part with no table round it is measured before fixup (§6.1) | PM | BF-2 before PR 5. It is fixup order, not the table measure, and it removes the case. Otherwise PR 5's plan must show by test that the first layout equals main's | Invariant A × E; no worse than main |
-| D23 | PR 1 removes the `replaced` exception from layout's minimum and maximum clamp (§7.1(a)). Does that fire the trigger of `#11-button-descendant-layout`? | PM | No: it changes how `box-sizing` reads a minimum or maximum, not which boxes are replaced nor how a replaced box's content is sized | D4's trigger wording |
-| D24 | Orthogonal atomic inlines go to PR 4, with the block-extent question (§7.5, §8) | PM | Yes. Grid rows and orthogonal children ask the same question, and PR 4 must settle it anyway. Until then they count zero, as on main | PM 2152 left the unit to this memo |
-| D25 | A percentage `height` on a replaced box is not resolved by layout's replaced sizing, also when the containing block's height is definite (§4) | PM | Register a slot. The measure follows layout, so the two agree; both are wrong | Found by reading for this revision |
+| D12 | Replaced boxes without a natural size (CSS Sizing 3 §5.1: 300×150, or the aspect-ratio rules) | driver | Not in PR 0 or PR 1: `replaced_size` gives every replaced box a size today, and which boxes lack one is IBP-classify's | Scope; the IBP program owns replaced-ness |
+| D30 | Which unit lifts PR 1's zero for an orthogonal box below an atomic (§7.2). The PM named the entry PR for the case that the lift needs that PR's value | PM | PR 4. The entry PR changes no behaviour (D1), and the lift needs a value kept per box (D5, after BX-2b and BF-2) or the block-extent question, both PR 4's | D1, D5, D24 |
+| D31 | On main the alternating chain of §7.2 already lays its innermost box out 2ⁿ times for n levels, and more where each level also has a block-level child, since main's loop then measures the atomic as well (derived, not run). PR 1 leaves both counts as they are | PM | Register a slot, owner Layout, with PR 4 as the unit that closes it, and run case 31(b) on main first to confirm the count | Found by reading for this revision |
+| D32 | For an atomic that is a direct child of a box with a block-level child, PR 1 keeps main's full measure with its probes (§7.1(d)). The other way is the "no probe" mark for every atomic: one rule and fewer probes than main, but the value of an orthogonal box in such an atomic falls to zero | PM | Keep main's measure, as for the inline-box edges (D28): no value falls, and PR 4 removes the distinction | No regression against one rule |
 
 ## §11. What was checked
 
-Brief facts, checked against the source at 043d3d59e:
+For this revision the functions each finding rests on were read at 68d964b4c (which holds the planning
+base), and inline/measure.rs, inline/collect.rs and inline/pack/items.rs on branch
+`layout-run-end-line-feed` at 85e219f10. A search for `text_indent` under crates/ finds nothing (the
+same search finds `white_space`). CSS2 §10.3.2, §10.3.5, §10.4, §10.6.2 and CSS Sizing 3 §5.1, §5.2.1,
+§5.2.2 are from `.claude/tools/webref body`. The per-finding records, with the functions read, are
+handoff/layout/umbrella-rev-68d964b4-disposition.md and, for the review before it,
+umbrella-rev-eec64d7c-disposition.md. The facts of the first brief were checked at 043d3d59e and are in
+§1 and §4.
 
-| Fact | Result |
-|---|---|
-| `max_content_width` is a second recursive measure, has no min-content, and both of its callers fit as min(preferred, available) | Right. It also reads physical `width` and horizontal edges in every writing mode, ignores margins, and treats a flex, grid or table child as a block. It does split inline runs at block children |
-| `min_content_inline_size` / `max_content_inline_size` count text only | Right |
-| Table, flex and grid lay children out at 1px and at a large width; an auto-width block fills it | Right for the table (1 and `f32::MAX / 4`) and for flex (1 for the automatic minimum; 1e6 for `flex-basis: content`). Not exact for the other two large probes: flex with `flex-basis: auto` and grid use the container width, not a large width. The effect is the same |
-| `is_atomic_inline` tests the display type only | Right. An `<img>` computing to `inline` gets no item, no box and no place on the line, and neither does an `<iframe>`: ua.rs has no `display` rule for it. Only `input`, `textarea`, `select` and `button` are `inline-block` by UA rule and atomic |
-
-Read for the plan review's findings, at eec64d7c2 (which holds the planning base): `compute_block_intrinsic`,
-`collect_inline_items_inner`, `stack_block_children`, `max_content_width`; `resolve_replaced_width`,
-`resolve_replaced_height`, `AxisSizing` and the callers of `constrained`; `replaced_size`, `form_intrinsic_size`;
-`compute_intrinsic_sizes`, `explicit_intrinsic`, `inner_intrinsic_sizes`, `intrinsic_on_parent_axis`;
-`auto_column_widths`; `measure_item_content`, `build_contributions`, `resolve_intrinsic_sizes`;
-`compute_automatic_minimum`, `collect_flex_items`; `LayoutInput::probe`, `shrink_to_fit_input`, the `measuring`
-test in `dispatch_layout_child`; `emit_inline_run`. Each was found as the review says. The per-finding record is
-handoff/layout/umbrella-rev-eec64d7c-disposition.md.
-
-One point where this memo goes another way than the review's example: the review gives 40 for an image
-with `height: 50%` in a parent of definite height 40. Layout's replaced sizing does not resolve a
-percentage `height` at all (read: `resolve_replaced_width`, `resolve_replaced_height`,
-`resolve_block_height`), so the placed image is 60 wide. The measure follows layout (invariant A), and the
-defect is named in §4 and §10.2 D25.
-
-Section numbers and quotations for §5.1, §6.4, §7.1, §7.5 and §8 are from `.claude/tools/webref body`. It has no
-headings for CSS2; the CSS2 section numbers here are the ones the source comments carry.
-
-Not done: no test was run and no value was measured for this memo; the measured numbers of §1 and §4 are
-those of handoff/layout/direct-text-items.md. Rows 3 and 4 are unmeasured on main; the five positioning
-follow-ups were not read; L1's font branch, the inline-images code, table text, positioned/layout.rs and
-constraints.rs, the render-constructs memo and dependency-order.md were not read; the entry PR, PR 2 to
-PR 5 and the text-item PR have outlines, not plans.
+Not done: no test was run and no value was measured for this memo; every count and every "before" value
+is derived, and §7.8 runs them. Rows 3 and 4 are unmeasured on main. Not read: PR 0's code, L1's font
+branch, the inline-images code, table text, L1's positioning branch and its follow-ups, float.rs,
+positioned/layout.rs, the render-constructs memo and dependency-order.md. The entry PR, PR 2 to PR 5
+and the text-item PR have outlines, not plans.
