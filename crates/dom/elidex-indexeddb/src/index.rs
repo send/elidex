@@ -620,7 +620,7 @@ mod tests {
 
     fn insert_user(b: &IdbBackend, id: f64, name: &str, age: f64) {
         let value = format!(r#"{{"id":{id},"name":"{name}","age":{age}}}"#);
-        let key = ops::put(b, "db", "users", None, &value).unwrap();
+        let key = ops::test_support::put(b, "db", "users", None, &value).unwrap();
         update_indexes_for_put(b, "db", "users", &key, &value).unwrap();
     }
 
@@ -748,7 +748,7 @@ mod tests {
         // the same unique index value fails at put time and is rolled back —
         // not stored, leaving no orphan data row.
         let value = r#"{"id":2,"name":"alice","age":25}"#;
-        let err = ops::put(&b, "db", "users", None, value);
+        let err = ops::test_support::put(&b, "db", "users", None, value);
         assert!(matches!(err, Err(BackendError::ConstraintError(_))));
         assert!(ops::get(&b, "db", "users", &IdbKey::Number(2.0))
             .unwrap()
@@ -776,7 +776,7 @@ mod tests {
         create_index(&b, "db", "articles", "by_tag", "tags", false, true).unwrap();
 
         let value = r#"{"id":1,"tags":["rust","wasm","browser"]}"#;
-        let key = ops::put(&b, "db", "articles", None, value).unwrap();
+        let key = ops::test_support::put(&b, "db", "articles", None, value).unwrap();
         update_indexes_for_put(&b, "db", "articles", &key, value).unwrap();
 
         // Each tag should be an index entry
@@ -806,7 +806,7 @@ mod tests {
         create_index(&b, "db", "items", "by_cat", "category", false, true).unwrap();
 
         let value = r#"{"id":1,"category":"tools"}"#;
-        let key = ops::put(&b, "db", "items", None, value).unwrap();
+        let key = ops::test_support::put(&b, "db", "items", None, value).unwrap();
         update_indexes_for_put(&b, "db", "items", &key, value).unwrap();
 
         assert_eq!(index_count(&b, "db", "items", "by_cat", None).unwrap(), 1);
@@ -850,7 +850,7 @@ mod tests {
 
         // Array with duplicate "rust" entries — should produce only 3 index entries
         let value = r#"{"id":1,"tags":["rust","wasm","rust","browser"]}"#;
-        let key = ops::put(&b, "db", "articles", None, value).unwrap();
+        let key = ops::test_support::put(&b, "db", "articles", None, value).unwrap();
         update_indexes_for_put(&b, "db", "articles", &key, value).unwrap();
 
         assert_eq!(

@@ -249,8 +249,8 @@ impl App {
                                         response: None, // passthrough
                                     });
                             tracing::debug!(
-                                scope = %scope,
-                                url = %request.url,
+                                scope = %elidex_net::display_url(&scope),
+                                url = %elidex_net::display_url(&request.url),
                                 "SW FetchEvent relay — passthrough (full wiring pending)"
                             );
                         } else {

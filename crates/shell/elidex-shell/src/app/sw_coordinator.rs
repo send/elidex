@@ -246,8 +246,8 @@ impl SwCoordinator {
         )));
 
         tracing::info!(
-            scope = %scope,
-            script = %script_url,
+            scope = %elidex_net::display_url(scope),
+            script = %elidex_net::display_url(script_url),
             "SW thread spawned, Install event sent"
         );
     }
@@ -310,7 +310,7 @@ impl SwCoordinator {
                                             let _ = persistence.save(reg);
                                         }
                                     }
-                                    tracing::info!(scope = %scope, "SW activated");
+                                    tracing::info!(scope = %elidex_net::display_url(&scope), "SW activated");
                                 } else {
                                     handle.set_state(SwState::Redundant);
                                     self.store.set_state(&scope, SwState::Redundant);
@@ -339,7 +339,7 @@ impl SwCoordinator {
                         }
                     }
                     elidex_api_sw::SwToContent::Error { message, .. } => {
-                        tracing::warn!(scope = %handle.scope(), error = %message, "SW error");
+                        tracing::warn!(scope = %elidex_net::display_url(handle.scope()), error = %message, "SW error");
                     }
                     // FetchResponse, SyncComplete, etc. are handled by the content thread,
                     // not the browser thread coordinator.
@@ -350,7 +350,7 @@ impl SwCoordinator {
             // Check if thread died unexpectedly — transition to Redundant.
             if !handle.is_alive() && handle.state() != SwState::Redundant {
                 let scope = handle.scope().clone();
-                tracing::warn!(scope = %scope, "SW thread terminated unexpectedly");
+                tracing::warn!(scope = %elidex_net::display_url(&scope), "SW thread terminated unexpectedly");
                 self.store.set_state(&scope, SwState::Redundant);
                 self.client_broadcasts
                     .push(SwClientBroadcast::StateChanged {

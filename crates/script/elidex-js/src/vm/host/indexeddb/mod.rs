@@ -259,10 +259,6 @@ pub(crate) struct IdbCursorState {
     /// `cursor.request` — the iteration request, re-fired by
     /// `continue` / `advance` / `continuePrimaryKey` (plan §3 DR-1).
     pub(crate) request: ObjectId,
-    /// `openKeyCursor` (key-only) vs `openCursor` (with value).  Gates the
-    /// `IDBCursor` vs `IDBCursorWithValue` prototype + whether `value` is
-    /// snapshotted.
-    pub(crate) key_only: bool,
     /// W3C IDB §4.9 "got value flag" — true once an iteration has delivered a
     /// record, false initially / after `continue`-before-delivery / on
     /// exhaustion.  The §4.9 InvalidStateError gate for
