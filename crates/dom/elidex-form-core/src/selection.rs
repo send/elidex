@@ -112,7 +112,10 @@ mod tests {
             if paste {
                 crate::clipboard_paste(&mut state, "B");
             } else {
-                assert!(crate::form_control_key_input(&mut state, "B", "KeyB"));
+                assert_eq!(
+                    crate::form_control_key_input_action(&mut state, "B", "KeyB"),
+                    crate::KeyAction::Consumed
+                );
             }
             assert_eq!(
                 state.value.units().collect::<Vec<_>>(),

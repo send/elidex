@@ -964,3 +964,31 @@ fn integer_prefix_survives_isolated_units_on_init_and_mutation() {
         with_fcs(&dom, e, |s| check(s, 9));
     }
 }
+
+#[test]
+fn same_text_key_replacement_keeps_value_attribute_sync() {
+    let (mut dom, e) = setup("input", &[("value", "ab")]);
+    let edit = crate::apply_user_edit(&mut dom, e, |state| {
+        state.set_selection(1, 2);
+        crate::form_control_key_input_action(state, "b", "KeyB")
+    })
+    .unwrap();
+    assert_eq!(edit.result, crate::KeyAction::Consumed);
+    assert!(!edit.changed);
+    assert!(dom.set_attribute(e, "value", "cd").did_set);
+    with_fcs(&dom, e, |s| assert_eq!(s.value, "cd"));
+}
+
+#[test]
+fn cut_stops_value_attribute_sync() {
+    let (mut dom, e) = setup("input", &[("value", "ab")]);
+    let edit = crate::apply_user_edit(&mut dom, e, |state| {
+        state.set_selection(1, 2);
+        crate::clipboard_cut(state)
+    })
+    .unwrap();
+    assert_eq!(edit.result, "b");
+    assert!(edit.changed);
+    assert!(dom.set_attribute(e, "value", "cd").did_set);
+    with_fcs(&dom, e, |s| assert_eq!(s.value, "a"));
+}

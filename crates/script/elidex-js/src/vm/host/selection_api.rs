@@ -312,6 +312,8 @@ pub(super) fn set_range_text(
     let coerced_end = coerce_optional_clamp(ctx, args.get(2).copied())?;
     let dom = ctx.host().dom();
     if let Ok(mut state) = dom.world_mut().get::<&mut FormControlState>(entity) {
+        // HTML §4.10.20 setRangeText step 2 also applies to unchanged text.
+        state.dirty_value = true;
         let (cur_s, cur_e) = state.safe_selection_range();
         // Provided start / end are UTF-16 code units against the
         // pre-replacement value → convert to byte offsets here (where

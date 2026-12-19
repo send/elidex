@@ -33,8 +33,8 @@ mod value_mode;
 pub use clipboard::{clipboard_copy, clipboard_cut, clipboard_paste};
 pub use fieldset::{first_legend_child, is_fieldset_disabled, is_in_first_legend};
 pub use input::{
-    apply_step, form_control_key_input, form_control_key_input_action, resolve_input_list,
-    sanitize_for_type_change, KeyAction, StepError,
+    apply_step, form_control_key_input_action, resolve_input_list, sanitize_for_type_change,
+    KeyAction, StepError,
 };
 pub use reflect::{
     input_visible_size, parse_nonnegative_integer, parse_positive_with_fallback,
@@ -746,12 +746,11 @@ impl FormControlState {
         self.update_char_count();
     }
 
-    /// Insert text at the current cursor position (marks as dirty).
+    /// Insert text at the current cursor position.
     pub fn insert_at_cursor(&mut self, text: &str) {
         let pos = self.safe_cursor_pos();
         self.edit_value(pos..pos, &text.into());
         self.cursor_pos = pos + text.len();
-        self.dirty_value = true;
         self.update_char_count();
     }
 
@@ -762,7 +761,6 @@ impl FormControlState {
             let prev = util::prev_char_boundary(&self.value(), pos);
             self.edit_value(prev..pos, &elidex_plugin::DomString::default());
             self.cursor_pos = prev;
-            self.dirty_value = true;
             self.update_char_count();
             true
         } else {
@@ -776,7 +774,6 @@ impl FormControlState {
         if pos < self.value().len() {
             let next = util::next_char_boundary(&self.value(), pos);
             self.edit_value(pos..next, &elidex_plugin::DomString::default());
-            self.dirty_value = true;
             self.update_char_count();
             true
         } else {
@@ -784,7 +781,7 @@ impl FormControlState {
         }
     }
 
-    /// Replace the current selection with the given text (marks as dirty).
+    /// Replace the current selection with the given text.
     ///
     /// If there is no selection, inserts at the cursor position.
     ///
@@ -811,7 +808,6 @@ impl FormControlState {
         self.cursor_pos = start + insert.len();
         self.selection_start = self.cursor_pos;
         self.selection_end = self.cursor_pos;
-        self.dirty_value = true;
         self.update_char_count();
     }
 
