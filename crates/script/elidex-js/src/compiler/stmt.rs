@@ -13,6 +13,10 @@ use super::stmt_destructure::{compile_destructure_pattern, compile_pattern_store
 use super::stmt_loop;
 use super::{CompileError, CompileErrorKind};
 
+// VM-defined per-function budget, sampled at statement boundaries. Inlined
+// finally bodies can otherwise expand exponentially before PC validation.
+const STATEMENT_BYTECODE_LIMIT: u32 = 64 * 1024 * 1024;
+
 /// Compile a statement.
 #[allow(clippy::too_many_lines)]
 pub fn compile_stmt(
@@ -22,6 +26,12 @@ pub fn compile_stmt(
     func_scopes: &mut [FunctionScope],
     stmt_id: NodeId<Stmt>,
 ) -> Result<(), CompileError> {
+    if fc.pc() > STATEMENT_BYTECODE_LIMIT {
+        return Err(CompileError {
+            kind: CompileErrorKind::ResourceLimit,
+            message: "function bytecode exceeds 64 MiB at statement entry".into(),
+        });
+    }
     let stmt = prog.stmts.get(stmt_id);
     fc.source_map.add(fc.pc(), stmt.span);
 
@@ -331,10 +341,7 @@ pub fn compile_stmt(
             handler,
             finalizer,
         } => {
-            let catch_placeholder = fc.pc();
-            // PushExceptionHandler with placeholder offsets.
-            fc.emit_u16_u16(Op::PushExceptionHandler, 0, 0);
-            let handler_patch_pos = catch_placeholder + 1; // offset of catch u16
+            let handler_patch_pos = fc.emit_exception_handler();
 
             // Push the statement onto the stack so that return/break/continue
             // inside the try block will emit its finalizer before jumping.  The stack
@@ -426,18 +433,12 @@ pub fn compile_stmt(
                 let finally_jump = fc.emit_jump(Op::Jump); // jump over catch
 
                 // Catch block.
-                let catch_offset = if handler.is_some() {
-                    fc.pc()
-                } else {
-                    u32::MAX // no catch, no finally — shouldn't normally happen
-                };
+                let catch_offset = handler.as_ref().map(|_| fc.pc());
                 // If there's a finally block, we need a second exception handler
                 // around the catch body so that throws/returns inside catch
                 // still execute finally.
                 let catch_rethrow_patch = if handler.is_some() && finalizer.is_some() {
-                    let placeholder = fc.pc();
-                    fc.emit_u16_u16(Op::PushExceptionHandler, 0, 0);
-                    Some(placeholder + 1) // offset of catch u16 in this handler
+                    Some(fc.emit_exception_handler())
                 } else {
                     None
                 };
@@ -489,14 +490,7 @@ pub fn compile_stmt(
                     None
                 };
 
-                // Patch the exception handler offsets.  `u32::MAX` on
-                // `catch_offset` is the "no catch" sentinel; map to None
-                // for the helper's absent-slot encoding.
-                fc.patch_exception_handler(
-                    handler_patch_pos,
-                    (catch_offset != u32::MAX).then_some(catch_offset),
-                    finally_pc,
-                );
+                fc.patch_exception_handler(handler_patch_pos, catch_offset, finally_pc);
 
                 // Patch the catch-body exception handler (if present).
                 // This handler routes exceptions thrown inside `catch` to a

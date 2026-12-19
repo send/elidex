@@ -538,7 +538,7 @@ impl VmInner {
     /// statement has a finally clause — the compiler emits a valid
     /// `finally_ip` for every such handler (including the
     /// try/finally-without-catch layout).  `None` means the original
-    /// bytecode encoded `0xFFFF` for the no-slot sentinel.
+    /// bytecode encoded `u32::MAX` for the no-slot sentinel.
     pub(super) fn route_to_next_finally(
         &mut self,
         completion: super::value::FrameCompletion,

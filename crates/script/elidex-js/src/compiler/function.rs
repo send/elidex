@@ -6,6 +6,7 @@ use crate::arena::NodeId;
 use crate::ast::{Program, Stmt};
 use crate::atom::Atom;
 use crate::bytecode::compiled::{CompiledFunction, Constant, ExceptionHandler, UpvalueDesc};
+use crate::bytecode::control::{displacement, NO_HANDLER};
 use crate::bytecode::opcode::{Op, ThisEnvRead};
 use crate::bytecode::source_map::SourceMap;
 use crate::scope::{ScopeAnalysis, ScopePart};
@@ -14,6 +15,13 @@ use crate::span::Span;
 use super::expr_function::instantiate_functions;
 use super::resolve::FunctionScope;
 use super::{CompileError, CompileErrorKind};
+
+fn checked_length(len: usize) -> Result<u32, CompileError> {
+    u32::try_from(len).map_err(|_| CompileError {
+        kind: CompileErrorKind::ResourceLimit,
+        message: "function bytecode exceeds the 32-bit PC range".into(),
+    })
+}
 
 /// Per-function compilation state.
 #[allow(clippy::struct_excessive_bools)]
@@ -131,7 +139,9 @@ impl FunctionCompiler {
     /// Current bytecode offset (program counter).
     #[must_use]
     pub fn pc(&self) -> u32 {
-        self.bytecode.len() as u32
+        // Emission is append-only. Never wrap an oversized PC back into
+        // earlier code. finish rejects the entire function in that case.
+        u32::try_from(self.bytecode.len()).unwrap_or(u32::MAX)
     }
 
     // ── Emit helpers ────────────────────────────────────────────────
@@ -221,7 +231,7 @@ impl FunctionCompiler {
     pub fn emit_jump(&mut self, op: Op) -> u32 {
         self.push_op(op, None);
         let patch_pos = self.pc();
-        self.bytecode.extend_from_slice(&0i16.to_le_bytes());
+        self.bytecode.extend_from_slice(&0i32.to_le_bytes());
         patch_pos
     }
 
@@ -231,49 +241,35 @@ impl FunctionCompiler {
     }
 
     /// Patch a previously emitted jump offset to point to `target`.
-    #[allow(clippy::cast_possible_wrap)]
     pub fn patch_jump_to(&mut self, patch_pos: u32, target: u32) {
-        // Offset is relative to the byte AFTER the jump instruction
-        // (opcode byte + 2 offset bytes = 3 bytes total).
-        let offset = (target as i32) - (patch_pos as i32) - 2;
-        assert!(
-            (i32::from(i16::MIN)..=i32::from(i16::MAX)).contains(&offset),
-            "jump offset {offset} out of i16 range"
-        );
-        let bytes = (offset as i16).to_le_bytes();
-        self.bytecode[patch_pos as usize] = bytes[0];
-        self.bytecode[(patch_pos + 1) as usize] = bytes[1];
+        let Some(end) = patch_pos.checked_add(4) else {
+            // The reserved operand already exceeds the limit checked by finish.
+            return;
+        };
+        self.bytecode[patch_pos as usize..end as usize]
+            .copy_from_slice(&displacement(end, target).to_le_bytes());
     }
 
-    /// Patch a previously-emitted `PushExceptionHandler` opcode's
-    /// `(catch_ip, finally_ip)` operands.  `patch_pos` is the byte offset
-    /// of the first operand (one byte after the opcode byte itself —
-    /// i.e. `pc_of_opcode + 1`).
-    ///
-    /// Pass `None` for either slot to encode `0xFFFF`, meaning "no
-    /// handler at that slot" (the runtime's `handle_exception` skips
-    /// slots whose value is `0xFFFF`).  Both callers that want a real
-    /// target and those that want the "no-slot" sentinel share this
-    /// helper so the byte layout lives in one place.
-    #[allow(clippy::cast_possible_truncation)]
+    /// Reserve two absolute PCs and return the first operand position.
+    pub fn emit_exception_handler(&mut self) -> u32 {
+        self.push_op(Op::PushExceptionHandler, None);
+        let patch = self.pc();
+        self.bytecode.extend_from_slice(&[0; 8]);
+        patch
+    }
+
     pub fn patch_exception_handler(
         &mut self,
         patch_pos: u32,
         catch_ip: Option<u32>,
         finally_ip: Option<u32>,
     ) {
-        let encode = |ip: Option<u32>, label: &str| -> u16 {
-            ip.map_or(0xFFFF, |pc| {
-                assert!(u16::try_from(pc).is_ok(), "{label} {pc} exceeds u16 range");
-                pc as u16
-            })
+        let Some(end) = patch_pos.checked_add(8) else {
+            return; // finish rejects this function.
         };
-        let catch_bytes = encode(catch_ip, "catch_ip").to_le_bytes();
-        let finally_bytes = encode(finally_ip, "finally_ip").to_le_bytes();
-        self.bytecode[patch_pos as usize] = catch_bytes[0];
-        self.bytecode[(patch_pos + 1) as usize] = catch_bytes[1];
-        self.bytecode[(patch_pos + 2) as usize] = finally_bytes[0];
-        self.bytecode[(patch_pos + 3) as usize] = finally_bytes[1];
+        let slots = &mut self.bytecode[patch_pos as usize..end as usize];
+        slots[..4].copy_from_slice(&catch_ip.unwrap_or(NO_HANDLER).to_le_bytes());
+        slots[4..].copy_from_slice(&finally_ip.unwrap_or(NO_HANDLER).to_le_bytes());
     }
 
     /// Emit a backward jump to `target`.
@@ -414,8 +410,9 @@ impl FunctionCompiler {
     // ── Finalization ────────────────────────────────────────────────
 
     /// Finalize into a `CompiledFunction`.
-    pub fn finish(self, func_scope: &FunctionScope) -> CompiledFunction {
-        CompiledFunction {
+    pub fn finish(self, func_scope: &FunctionScope) -> Result<CompiledFunction, CompileError> {
+        checked_length(self.bytecode.len())?;
+        Ok(CompiledFunction {
             bytecode: self.bytecode,
             constants: self.constants,
             local_count: func_scope.next_local,
@@ -443,7 +440,7 @@ impl FunctionCompiler {
             observes_this_environment: self.is_arrow && self.observes_this_environment,
             ic_slots: vec![None; self.ic_slot_count as usize],
             call_ic_slots: vec![None; self.call_ic_slot_count as usize],
-        }
+        })
     }
 }
 
@@ -749,6 +746,51 @@ mod tests {
     }
 
     #[test]
+    fn branch_width_pc_limit() {
+        assert_eq!(checked_length(u32::MAX as usize).unwrap(), u32::MAX);
+        #[cfg(target_pointer_width = "64")]
+        assert!(checked_length(u32::MAX as usize + 1)
+            .unwrap_err()
+            .is_resource_limit());
+        let mut fc = FunctionCompiler::new(0, 0, false);
+        fc.emit(Op::Return);
+        fc.patch_jump_to(u32::MAX - 3, 0);
+        fc.patch_exception_handler(u32::MAX - 7, None, None);
+        assert_eq!(fc.bytecode, [Op::Return as u8]);
+    }
+
+    #[test]
+    fn branch_width_operands_round_trip() {
+        use crate::bytecode::control::{destination, handler_pc, word};
+        let mut fc = FunctionCompiler::new(0, 0, false);
+        fc.bytecode.resize(65_536, Op::Pop as u8);
+        let jump = fc.emit_jump(Op::Jump);
+        let end = fc.pc();
+        for offset in [
+            -32_769,
+            -32_768,
+            -32_767,
+            32_767,
+            32_768,
+            32_769,
+            i32::MAX,
+            i32::MIN,
+        ] {
+            let target = end.wrapping_add_signed(offset);
+            fc.patch_jump_to(jump, target);
+            let encoded = word(&fc.bytecode, jump as usize).cast_signed();
+            assert_eq!(encoded, offset);
+            assert_eq!(destination(end, encoded), target);
+        }
+        let patch = fc.emit_exception_handler();
+        for pc in [65_534, 65_535, 65_536, u32::MAX - 1] {
+            fc.patch_exception_handler(patch, Some(pc), None);
+            assert_eq!(handler_pc(word(&fc.bytecode, patch as usize)), Some(pc));
+            assert_eq!(handler_pc(word(&fc.bytecode, patch as usize + 4)), None);
+        }
+    }
+
+    #[test]
     fn jump_patching() {
         let mut fc = FunctionCompiler::new(0, 0, false);
         let patch = fc.emit_jump(Op::JumpIfFalse);
@@ -756,7 +798,7 @@ mod tests {
         fc.emit(Op::Pop);
         fc.patch_jump(patch);
         // After patching, the jump offset should skip the two Pop instructions.
-        let offset = i16::from_le_bytes([fc.bytecode[1], fc.bytecode[2]]);
+        let offset = crate::bytecode::control::word(&fc.bytecode, 1).cast_signed();
         assert_eq!(offset, 2); // skip 2 bytes (2 x Pop)
     }
 
@@ -783,7 +825,7 @@ mod tests {
         fc.add_break_patch(break_patch);
         fc.emit(Op::Pop); // loop body
         fc.pop_loop(); // patches break to after Pop
-        let offset = i16::from_le_bytes([fc.bytecode[1], fc.bytecode[2]]);
+        let offset = crate::bytecode::control::word(&fc.bytecode, 1).cast_signed();
         assert_eq!(offset, 1); // skip 1 byte (Pop)
     }
 }

@@ -297,7 +297,7 @@ pub(super) fn compile_nested_function(
 
     compile_body(&mut child_fc, prog, analysis, func_scopes, &func.body)?;
 
-    let mut compiled = child_fc.finish(&func_scopes[child_func_idx]);
+    let mut compiled = child_fc.finish(&func_scopes[child_func_idx])?;
     compiled.param_count = func.params.len() as u16;
     compiled.has_rest_param = func.params.last().is_some_and(|p| p.rest);
     compiled.has_construct = creation.has_construct(func);
@@ -346,7 +346,7 @@ pub(super) fn compile_arrow_function(
         }
     }
 
-    let mut compiled = child_fc.finish(&func_scopes[child_func_idx]);
+    let mut compiled = child_fc.finish(&func_scopes[child_func_idx])?;
     compiled.param_count = arrow.params.len() as u16;
     compiled.has_rest_param = arrow.params.last().is_some_and(|p| p.rest);
     Ok(compiled)
@@ -376,5 +376,5 @@ pub(super) fn compile_static_block(
     let mut child_fc = FunctionCompiler::new(child_func_idx, root_scope_idx, is_strict);
     initialize_var_slots(&mut child_fc, func_scopes, 0);
     compile_body(&mut child_fc, prog, analysis, func_scopes, statements)?;
-    Ok(child_fc.finish(&func_scopes[child_func_idx]))
+    child_fc.finish(&func_scopes[child_func_idx])
 }
