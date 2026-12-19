@@ -425,8 +425,9 @@ class TestCiLock(LockTest):
 
     def test_T13_a_queue_that_breaks_during_the_wait_costs_only_the_order(self):
         # An earlier ticket that can no longer be opened, then a queue nothing can be removed
-        # from: the run still waits for the lock, and runs.
-        for broken, mode, says in (("2", 0o000, True), ("", 0o500, False)):
+        # from: the run still waits for the lock, and runs. The ticket becomes a link to itself,
+        # which root cannot open either; for root the second case breaks nothing and passes.
+        for broken, says in (("2", True), ("", False)):
             with self.subTest(broken=broken or "the directory"):
                 leave = [self.hold_ticket(1), self.hold_ticket(2)]
                 self.hold()
@@ -434,8 +435,12 @@ class TestCiLock(LockTest):
                 p = self.start(child(TOUCH, marker))
                 self.assertIn("; 2 ahead in the queue", self.next_line(p))
                 path = os.path.join(self.queue_dir(), broken)
-                os.chmod(path, mode)
-                self.addCleanup(os.chmod, self.queue_dir(), 0o700)
+                if broken:
+                    os.symlink(path, path + ".link")
+                    os.replace(path + ".link", path)
+                else:
+                    os.chmod(path, 0o500)
+                    self.addCleanup(os.chmod, path, 0o700)
                 leave[0]()
                 if says:
                     self.assertIn("order of arrival is not kept", self.next_line(p))
