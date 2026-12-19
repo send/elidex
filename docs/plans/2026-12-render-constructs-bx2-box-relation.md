@@ -165,7 +165,7 @@ layer 6. The fix belongs to K4's PR.
 
 **Seen on the way, not in any of these PRs:** for a flex or grid container, `collect_sc_participants` sorts by `order`,
 and then paint and hit test sort layer 6 again by tree order, which undoes it for positioned items (CSS Flexbox 1
-§5.4 asks for order-modified document order). To the PM as a slot question.
+§4.3 asks for order-modified document order). To the PM as a slot question.
 
 ## §8. Missing from this draft
 
