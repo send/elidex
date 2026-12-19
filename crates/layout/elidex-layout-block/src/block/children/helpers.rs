@@ -402,15 +402,10 @@ pub fn resolve_block_height(
     containing_block_size: Option<f32>,
     padding: &EdgeSizes,
     border: &EdgeSizes,
-    is_replaced: bool,
     wm: &WritingModeContext,
 ) -> f32 {
     let axis = super::super::sizing::AxisSizing::new(style, !wm.is_horizontal());
     let pb = crate::block_pb(wm, padding, border);
-    let size = if is_replaced {
-        content_block_size
-    } else {
-        axis.preferred(containing_block_size, content_block_size, pb)
-    };
-    axis.constrained(size, containing_block_size.unwrap_or(0.0), pb, is_replaced)
+    let size = axis.preferred(containing_block_size, content_block_size, pb);
+    axis.constrained(size, containing_block_size.unwrap_or(0.0), pb)
 }

@@ -1,101 +1,83 @@
-//! Width and height resolution for replaced elements (e.g. `<img>`).
+//! Used size of replaced elements (e.g. `<img>`): CSS 2 §10.3.2, §10.4, §10.6.2, §10.7.
 
-use elidex_plugin::{BoxSizing, ComputedStyle, Dimension, EdgeSizes};
+use elidex_plugin::{ComputedStyle, EdgeSizes, Size};
 
-use crate::{horizontal_pb, resolve_dimension_value, sanitize, vertical_pb};
+use super::sizing::AxisSizing;
+use crate::helpers::NaturalSize;
+use crate::{clamp_min_max, horizontal_pb, vertical_pb};
 
 #[cfg(test)]
 thread_local! { pub(super) static SOLVE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 
-/// Resolve width for a replaced element (e.g. `<img>`).
+/// Used content-box width and height of a replaced element.
 ///
-/// CSS 2.1 §10.3.2: replaced elements with `width: auto` use intrinsic width.
-/// When only height is specified, width is computed from the aspect ratio.
-pub(super) fn resolve_replaced_width(
+/// The axes are solved together, because through the natural ratio a limit on one changes
+/// the other. `assigned` are used sizes the container has set: they are taken as they are.
+/// `reference` is what percentages resolve against, `None` if it is indefinite.
+pub(crate) fn used_replaced_size(
     style: &ComputedStyle,
-    width_reference: Option<f32>,
-    intrinsic: elidex_plugin::Size,
-    assigned: elidex_plugin::Size<Option<f32>>,
+    natural: NaturalSize,
+    assigned: Size<Option<f32>>,
+    reference: Size<Option<f32>>,
     padding: &EdgeSizes,
     border: &EdgeSizes,
-) -> f32 {
+) -> Size {
     #[cfg(test)]
     SOLVE_COUNT.set(SOLVE_COUNT.get() + 1);
-    let elidex_plugin::Size {
-        width: iw,
-        height: ih,
-    } = intrinsic;
-    if let Some(width) = assigned.width {
-        return width;
-    }
-    let width = match style.width {
-        Dimension::Percentage(_) if width_reference.is_none() => Dimension::Auto,
-        width => width,
-    };
-    if width == Dimension::Auto {
-        if let Some(height) = assigned.height.filter(|_| ih > 0.0) {
-            return height * iw / ih;
-        }
-        match style.height {
-            Dimension::Length(h) if h.is_finite() && ih > 0.0 => {
-                // height specified, width auto: compute from aspect ratio.
-                let css_h = if style.box_sizing == BoxSizing::BorderBox {
-                    (h - vertical_pb(padding, border)).max(0.0)
-                } else {
-                    h
-                };
-                (css_h * iw / ih).max(0.0)
-            }
-            _ => iw, // Both auto or height auto: use intrinsic width.
-        }
-    } else {
-        let raw = sanitize(resolve_dimension_value(
-            width,
-            width_reference.unwrap_or_default(),
-            iw,
-        ));
-        if style.box_sizing == BoxSizing::BorderBox {
-            (raw - horizontal_pb(padding, border)).max(0.0)
-        } else {
-            raw
-        }
+    let width_pb = horizontal_pb(padding, border);
+    let height_pb = vertical_pb(padding, border);
+    let width = AxisSizing::new(style, true);
+    let height = AxisSizing::new(style, false);
+    let width_limits = width.limits(reference.width.unwrap_or(0.0), width_pb);
+    let height_limits = height.limits(reference.height.unwrap_or(0.0), height_pb);
+    let clamp_width = |value| clamp_min_max(value, width_limits.0, width_limits.1);
+    let clamp_height = |value| clamp_min_max(value, height_limits.0, height_limits.1);
+
+    let used_width = assigned
+        .width
+        .or_else(|| width.specified(reference.width, width_pb).map(clamp_width));
+    // A percentage `height` is taken as `auto` also where its reference is definite:
+    // `#11-replaced-percentage-height-ignored`.
+    let used_height = assigned
+        .height
+        .or_else(|| height.specified(None, height_pb).map(clamp_height));
+    match (used_width, used_height, natural.ratio) {
+        (Some(width), Some(height), _) => Size::new(width, height),
+        (Some(width), None, Some(ratio)) => Size::new(width, clamp_height(width / ratio)),
+        (Some(width), None, None) => Size::new(width, clamp_height(natural.size.height)),
+        (None, Some(height), Some(ratio)) => Size::new(clamp_width(height * ratio), height),
+        (None, Some(height), None) => Size::new(clamp_width(natural.size.width), height),
+        (None, None, Some(_)) => constrain_with_ratio(natural.size, width_limits, height_limits),
+        (None, None, None) => Size::new(
+            clamp_width(natural.size.width),
+            clamp_height(natural.size.height),
+        ),
     }
 }
 
-/// Resolve height for a replaced element (e.g. `<img>`).
-///
-/// CSS 2.1 §10.6.2: replaced elements with `height: auto` use intrinsic height.
-/// When only width is specified, height is computed from the aspect ratio.
-pub(super) fn resolve_replaced_height(
-    style: &ComputedStyle,
-    used_width: f32,
-    intrinsic: elidex_plugin::Size,
-    assigned: elidex_plugin::Size<Option<f32>>,
-    padding: &EdgeSizes,
-    border: &EdgeSizes,
-) -> f32 {
-    #[cfg(test)]
-    SOLVE_COUNT.set(SOLVE_COUNT.get() + 1);
-    let elidex_plugin::Size {
-        width: iw,
-        height: ih,
-    } = intrinsic;
-    match style.height {
-        Dimension::Auto => {
-            if (assigned.width.is_some() || style.width != Dimension::Auto) && iw > 0.0 {
-                // width specified, height auto: compute from aspect ratio.
-                (used_width * ih / iw).max(0.0)
-            } else {
-                ih // Both auto: use intrinsic height.
-            }
-        }
-        Dimension::Length(h) if h.is_finite() => {
-            if style.box_sizing == BoxSizing::BorderBox {
-                (h - vertical_pb(padding, border)).max(0.0)
-            } else {
-                h
-            }
-        }
-        _ => ih,
+/// The table of CSS 2 §10.4, for `width` and `height` both `auto` and a natural ratio.
+fn constrain_with_ratio(natural: Size, width: (f32, f32), height: (f32, f32)) -> Size {
+    let Size {
+        width: w,
+        height: h,
+    } = natural;
+    let (min_w, max_w) = (width.0, width.1.max(width.0));
+    let (min_h, max_h) = (height.0, height.1.max(height.0));
+    // The limit that asks for the larger change of scale sets its axis. The other axis
+    // follows by the ratio, as far as its own limits let it.
+    let by_width = |limit: f32| Size::new(limit, (limit * h / w).clamp(min_h, max_h));
+    let by_height = |limit: f32| Size::new((limit * w / h).clamp(min_w, max_w), limit);
+    match (w > max_w, w < min_w, h > max_h, h < min_h) {
+        (true, _, true, _) if max_w / w <= max_h / h => by_width(max_w),
+        (true, _, true, _) => by_height(max_h),
+        (_, true, _, true) if min_w / w <= min_h / h => by_height(min_h),
+        (_, true, _, true) => by_width(min_w),
+        (_, true, true, _) => Size::new(min_w, max_h),
+        (true, _, _, true) => Size::new(max_w, min_h),
+        (true, ..) => by_width(max_w),
+        (_, true, ..) => by_width(min_w),
+        (_, _, true, _) => by_height(max_h),
+        (_, _, _, true) => by_height(min_h),
+        _ => natural,
     }
 }
