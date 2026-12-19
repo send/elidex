@@ -975,6 +975,10 @@ fn same_text_key_replacement_keeps_value_attribute_sync() {
     .unwrap();
     assert_eq!(edit.result, crate::KeyAction::Consumed);
     assert!(!edit.changed);
+    with_fcs(&dom, e, |s| {
+        assert_eq!(s.selection_start(), s.selection_end());
+        assert_eq!(s.cursor_pos(), 2);
+    });
     assert!(dom.set_attribute(e, "value", "cd").did_set);
     with_fcs(&dom, e, |s| assert_eq!(s.value, "cd"));
 }

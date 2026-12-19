@@ -57,10 +57,11 @@ pub fn apply_user_edit<R>(
         // HTML §4.10.5 and §4.10.11 use the raw value for the dirty
         // flag. The API value used for events normalizes textarea newlines.
         let was_dirty = fcs.dirty_value;
-        let raw_before = fcs.value.clone();
         let before = fcs.api_value();
+        // Reuse the event snapshot unless newline folding changed its contents.
+        let raw_before = (!was_dirty && fcs.value != before).then(|| fcs.value.clone());
         let result = edit(&mut fcs);
-        fcs.dirty_value = was_dirty || fcs.value != raw_before;
+        fcs.dirty_value = was_dirty || &fcs.value != raw_before.as_ref().unwrap_or(&before);
         let changed = fcs.api_value() != before;
         (result, before, changed)
     };
@@ -106,23 +107,25 @@ mod tests {
     #[test]
     fn c7f_refused_paste_is_unchanged() {
         let mut dom = EcsDom::new();
-        let readonly = focused_control(&mut dom, "ab");
-        dom.world_mut()
-            .get::<&mut FormControlState>(readonly)
-            .unwrap()
-            .readonly = true;
-        let edit = apply_user_edit(&mut dom, readonly, |f| clipboard_paste(f, "q")).unwrap();
-        assert!(!edit.changed, "readonly paste");
-        assert!(!marked(&dom, readonly));
-
-        let full = focused_control(&mut dom, "z");
-        dom.world_mut()
-            .get::<&mut FormControlState>(full)
-            .unwrap()
-            .maxlength = Some(1);
-        let edit = apply_user_edit(&mut dom, full, |f| clipboard_paste(f, "q")).unwrap();
-        assert!(!edit.changed, "full-maxlength paste");
-        assert!(!marked(&dom, full));
+        for (attr, value) in [("readonly", ""), ("maxlength", "2")] {
+            let e = crate::test_support::attached_element(
+                &mut dom,
+                "input",
+                &[("value", "ab"), (attr, value)],
+            );
+            crate::record_focus_snapshot(&mut dom, e);
+            let edit = apply_user_edit(&mut dom, e, |f| {
+                assert!(!f.dirty_value, "{attr}");
+                f.set_cursor(2);
+                clipboard_paste(f, "q");
+            })
+            .unwrap();
+            assert!(!edit.changed, "{attr}");
+            assert!(!marked(&dom, e), "{attr}");
+            let state = dom.world().get::<&FormControlState>(e).unwrap();
+            assert!(!state.dirty_value, "{attr}");
+            assert_eq!(state.value, "ab", "{attr}");
+        }
     }
 
     /// C7 (g): a cut with a selection → changed, `result` = the cut text.
@@ -180,10 +183,17 @@ mod tests {
                     })
                     .unwrap();
                     assert!(!edit.changed);
-                    assert_eq!(
-                        dom.world().get::<&FormControlState>(e).unwrap().dirty_value,
-                        dirty
-                    );
+                    let state = dom.world().get::<&FormControlState>(e).unwrap();
+                    assert_eq!(state.dirty_value, dirty);
+                    if readonly {
+                        assert_eq!(edit.result, crate::KeyAction::None);
+                        assert_eq!(state.safe_selection_range(), (1, 2));
+                        assert_eq!(state.cursor_pos(), 4);
+                    } else {
+                        assert_eq!(edit.result, crate::KeyAction::Consumed);
+                        assert_eq!(state.selection_start(), state.selection_end());
+                        assert_eq!(state.cursor_pos(), 2);
+                    }
                 }
             }
         }

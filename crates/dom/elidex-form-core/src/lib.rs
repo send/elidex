@@ -40,7 +40,9 @@ pub use reflect::{
     input_visible_size, parse_nonnegative_integer, parse_positive_with_fallback,
     reflected_nonnegative, MAX_PATTERN_LENGTH,
 };
-pub use selection::{collapse_selection, delete_selection, extend_selection, select_all};
+pub use selection::{
+    collapse_selection, delete_selection, extend_selection, select_all, SetRangeTextError,
+};
 pub use validation::{is_constraint_validation_candidate, validate_control, ValidityState};
 pub use value_mode::{ValueMode, ValueSetAction};
 
