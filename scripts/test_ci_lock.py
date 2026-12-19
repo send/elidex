@@ -40,9 +40,11 @@ SELF_KILL = "import os, signal; os.kill(os.getpid(), signal.SIGKILL)"
 # Writes its pid to argv[1], then blocks until stdin closes.
 PARK = "import os, sys; open(sys.argv[1], 'w').write(str(os.getpid())); sys.stdin.read()"
 # On the signal named argv[3]: writes argv[2], waits for stdin to close, exits 0. Its pid goes to
-# argv[1] once the handler is in place.
+# argv[1] once the handler is in place. It sleeps in short steps, not in signal.pause(): a signal
+# that comes just before a pause is not seen until the next one ("Signals during waits" in
+# scripts/ci_lock.py).
 TRAP = (
-    "import os, signal, sys\n"
+    "import os, signal, sys, time\n"
     "def on_sig(signum, frame):\n"
     "    open(sys.argv[2], 'w').close()\n"
     "    sys.stdin.read()\n"
@@ -50,7 +52,7 @@ TRAP = (
     "signal.signal(getattr(signal, sys.argv[3]), on_sig)\n"
     "open(sys.argv[1], 'w').write(str(os.getpid()))\n"
     "while True:\n"
-    "    signal.pause()\n"
+    "    time.sleep(0.02)\n"
 )
 ARGV_OUT = "import json, sys; open(sys.argv[1], 'w').write(json.dumps(sys.argv[2:])); sys.exit(7)"
 
@@ -282,6 +284,8 @@ class TestCiLock(LockTest):
                     self.signal_case(getattr(signal, name), name)
 
     def signal_case(self, signum, name):
+        # A lock of its own: a case that failed leaves its wrapper holding the lock until cleanup.
+        self.lock = self.path(name + ".lock")
         pid_file, termed = self.path(name + ".pid"), self.path(name + ".termed")
         p = self.start(child(TRAP, pid_file, termed, name), stdin=subprocess.PIPE)
         self.kill_later(pid_file)
