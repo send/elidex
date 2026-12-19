@@ -1,5 +1,7 @@
 //! Nested function and arrow function compilation.
 
+use std::collections::HashMap;
+
 use crate::arena::NodeId;
 #[allow(clippy::wildcard_imports)]
 use crate::ast::*;
@@ -95,8 +97,8 @@ pub(super) fn initialize_var_slots(
 }
 
 /// Initialize the functions declared directly in `statements`, whose scope is
-/// the current one (ECMA-262 §10.2.11 step 37, §14.2.3 step 3.b).  Leaves the
-/// stack as it was.
+/// the current one (ECMA-262 §10.2.11 step 37, §14.2.3 step 3.b).  Of several with
+/// one name only the last is (§10.2.11 step 14).  Leaves the stack as it was.
 pub(super) fn instantiate_functions(
     fc: &mut FunctionCompiler,
     prog: &Program,
@@ -104,13 +106,23 @@ pub(super) fn instantiate_functions(
     func_scopes: &mut [FunctionScope],
     statements: &[NodeId<Stmt>],
 ) -> Result<(), CompileError> {
+    let declaration = |stmt_id: NodeId<Stmt>| match &prog.stmts.get(stmt_id).kind {
+        StmtKind::FunctionDeclaration(func) => func.name.map(|name| (name, func)),
+        _ => None,
+    };
+    let mut last = HashMap::new();
     for &stmt_id in statements {
-        let StmtKind::FunctionDeclaration(func) = &prog.stmts.get(stmt_id).kind else {
+        if let Some((name, _)) = declaration(stmt_id) {
+            last.insert(name, stmt_id);
+        }
+    }
+    for &stmt_id in statements {
+        let Some((name, func)) = declaration(stmt_id) else {
             continue;
         };
-        let Some(name) = func.name else {
+        if last[&name] != stmt_id {
             continue;
-        };
+        }
         let compiled = compile_nested_function(
             fc,
             prog,

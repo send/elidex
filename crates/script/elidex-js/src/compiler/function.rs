@@ -475,10 +475,7 @@ pub(super) fn with_scope(
         .stmt_scopes
         .get(&(stmt, part))
         .ok_or_else(|| fail("no scope found"))?;
-    if !func_scopes[fc.func_scope_idx]
-        .scope_indices
-        .contains(&scope_idx)
-    {
+    if !func_scopes[fc.func_scope_idx].owns(scope_idx) {
         return Err(fail("scope of another function found"));
     }
 

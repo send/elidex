@@ -370,15 +370,19 @@ impl ScopeState {
                         | BindingKind::Class
                         | BindingKind::Import
                 ),
-                // E6: function conflicts with lexical/import; in strict mode also with another function
-                BindingKind::Function => matches!(
-                    existing.kind,
+                // function conflicts with lexical/import, and with another function where it is
+                // lexical itself: in a block and at the top of a module (ECMA-262 §8.2.6, §8.2.10)
+                BindingKind::Function => match existing.kind {
                     BindingKind::Let
-                        | BindingKind::Const
-                        | BindingKind::Class
-                        | BindingKind::Import
-                        | BindingKind::Function
-                ),
+                    | BindingKind::Const
+                    | BindingKind::Class
+                    | BindingKind::Import => true,
+                    BindingKind::Function => {
+                        let scope = self.scopes[scope_idx].kind;
+                        scope == ScopeKind::Module || !scope.is_var_boundary()
+                    }
+                    _ => false,
+                },
                 // Param conflicts with existing import, or with another Param in strict mode
                 BindingKind::Param => {
                     existing.kind == BindingKind::Import

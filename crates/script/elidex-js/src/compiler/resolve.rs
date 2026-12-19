@@ -37,7 +37,7 @@ pub struct FunctionScope {
     /// Next available local slot.
     pub next_local: u16,
     /// Scope indices (in ScopeAnalysis.scopes) that belong to this function.
-    /// The first is the function's own scope.
+    /// The first is the function's own scope.  Ascending.
     pub scope_indices: Vec<usize>,
     /// Whether this function is strict mode.
     pub is_strict: bool,
@@ -137,7 +137,7 @@ impl FunctionScope {
     ) -> Option<(usize, &LocalInfo)> {
         let mut current = Some(scope_idx);
         while let Some(idx) = current {
-            if !self.scope_indices.contains(&idx) {
+            if !self.owns(idx) {
                 break;
             }
             if let Some(info) = self.locals.get(&(idx, name)) {
@@ -146,6 +146,12 @@ impl FunctionScope {
             current = analysis.scopes[idx].parent;
         }
         None
+    }
+
+    /// Whether the scope with this index belongs to this function.
+    #[must_use]
+    pub fn owns(&self, scope_idx: usize) -> bool {
+        self.scope_indices.binary_search(&scope_idx).is_ok()
     }
 
     /// Add an upvalue capture, returning its index. Deduplicates.
@@ -416,7 +422,7 @@ fn build_func_chain(
 /// Find which function scope owns a given scope index.
 fn find_func_for_scope(scope_idx: usize, func_scopes: &[FunctionScope]) -> usize {
     for (i, fs) in func_scopes.iter().enumerate() {
-        if fs.scope_indices.contains(&scope_idx) {
+        if fs.owns(scope_idx) {
             return i;
         }
     }

@@ -305,6 +305,22 @@ main でも名前を正しく引けていた普通の block の let は、前か
 測った最小の例が、bundler が普通に出し得る形なら、分岐幅 PR 1 をこの PR の近くへ前倒しする。その判断は PM に上げる。
 長距離の二つの試験 (32 KiB 超の飛び先、64 KiB を超える finally 入口へ generator の .return(9) で入る形) は分岐幅 PR 1 の受入に移す。
 
+### §4.2 code gate の指摘と、残す限界
+
+2026-12-20 の code gate (441d3381f) の後に、この PR で直すもの:
+
+- 関数の本体、script、static block の直下に同じ名前の関数が二つあれば、最後の宣言だけを初期化する (§10.2.11 step 14、§16.1.7 step 8)。
+  これまでは script 全体を拒んでいた。block と module の直下では、仕様どおり拒む (§8.2.6、§8.2.10)。
+- 左に深い二項式は、左辺を loop でたどって解析する。深さの上限より奥の class や関数も scope を持つ。
+- 入口の所有者の確認は、昇順の scope_indices を二分探索する。
+
+残すもの:
+
+- 既定値の式の closure が、引数と同名の本体の関数を見る (#11-vm-parameter-environment-instantiation)。
+- 同じ scope に二度目に入る時、束縛が未初期化に戻らない (Slice E、#11-vm-per-iteration-loop-environment)。
+- 捕捉した束縛を初期化前に読んでも例外にならない (#11-vm-upvalue-tdz-check)。
+- catch の引数と、catch の直下の同名の関数の衝突を拒まない (DOM lane の parser の PR)。
+
 ## §5. 実装の commit の順
 
 どの commit でも、いま正しい結果を誤りに変えず (例外は §4 の static block の初期化前の読みだけ)、一つの文の中で宣言と読みが別の scope を見る状態も作らない。順はこの二つで決まる。

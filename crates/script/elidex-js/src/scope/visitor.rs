@@ -291,9 +291,21 @@ pub(super) fn visit_expr(prog: &Program, state: &mut ScopeState, expr_id: NodeId
             }
         }
 
-        ExprKind::Binary { left, right, .. } | ExprKind::Logical { left, right, .. } => {
-            visit_expr(prog, state, *left);
-            visit_expr(prog, state, *right);
+        // The parser builds `a + b + …` without nesting, so the left operands can be deeper
+        // than the recursion limit.
+        ExprKind::Binary { .. } | ExprKind::Logical { .. } => {
+            let mut leftmost = expr_id;
+            let mut rights = Vec::new();
+            while let ExprKind::Binary { left, right, .. } | ExprKind::Logical { left, right, .. } =
+                &prog.exprs.get(leftmost).kind
+            {
+                leftmost = *left;
+                rights.push(*right);
+            }
+            visit_expr(prog, state, leftmost);
+            for right in rights.into_iter().rev() {
+                visit_expr(prog, state, right);
+            }
         }
 
         ExprKind::DynamicImport { source, options } => {
