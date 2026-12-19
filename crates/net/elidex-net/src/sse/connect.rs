@@ -224,8 +224,7 @@ fn build_sse_request(
 /// Read and validate HTTP response status line and headers from a buffered
 /// reader. Returns `Ok` result classifying the response as success or redirect.
 ///
-/// When `origin` is `Some`, CORS validation is performed: the response must
-/// contain `Access-Control-Allow-Origin` matching `*` or the sent origin.
+/// With a sent origin, apply Fetch §4.10 to the event stream response.
 async fn validate_sse_response<R: AsyncRead + Unpin>(
     reader: &mut BufReader<R>,
     origin: Option<&str>,
@@ -253,19 +252,20 @@ async fn validate_sse_response<R: AsyncRead + Unpin>(
     // Read headers until empty line.
     let mut content_type_ok = false;
     let mut location: Option<String> = None;
-    let mut acao: Option<String> = None;
-    let mut acac_true = false;
+    let mut cors_headers = Vec::new();
     loop {
         let mut header_line = String::new();
         reader.read_line(&mut header_line).await.map_err(|e| {
             SseConnectError::Recoverable(format!("SSE: failed to read header: {e}"))
         })?;
-        let trimmed = header_line.trim();
-        if trimmed.is_empty() {
+        // Remove the line ending before parsing HTTP field values.
+        let line = header_line.strip_suffix('\n').unwrap_or(&header_line);
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        if line.is_empty() {
             break;
         }
-        if let Some((name, value)) = trimmed.split_once(':') {
-            let name_lower = name.trim().to_ascii_lowercase();
+        if let Some((name, value)) = line.split_once(':') {
+            let name_lower = name.to_ascii_lowercase();
             match name_lower.as_str() {
                 "content-type" => {
                     let mime = value.trim().split(';').next().unwrap_or("").trim();
@@ -276,11 +276,9 @@ async fn validate_sse_response<R: AsyncRead + Unpin>(
                 "location" => {
                     location = Some(value.trim().to_string());
                 }
-                "access-control-allow-origin" => {
-                    acao = Some(value.trim().to_string());
-                }
-                "access-control-allow-credentials" if value.trim().eq_ignore_ascii_case("true") => {
-                    acac_true = true;
+                "access-control-allow-origin" | "access-control-allow-credentials" => {
+                    // RFC 9112 §5.1: OWS around the field value is SP or HTAB.
+                    cors_headers.push((name_lower, value.trim_matches([' ', '\t']).to_owned()));
                 }
                 _ => {}
             }
@@ -309,33 +307,9 @@ async fn validate_sse_response<R: AsyncRead + Unpin>(
         ));
     }
 
-    // CORS validation: if Origin was sent, check Access-Control-Allow-Origin.
     if let Some(sent_origin) = origin {
-        if with_credentials {
-            // Credentialed requests: wildcard ACAO forbidden, credentials header required.
-            match acao {
-                Some(ref allowed) if allowed == sent_origin => {}
-                _ => {
-                    return Err(SseConnectError::Fatal(
-                        "CORS: origin mismatch for credentialed request".to_string(),
-                    ));
-                }
-            }
-            if !acac_true {
-                return Err(SseConnectError::Fatal(
-                    "CORS: Access-Control-Allow-Credentials: true required".to_string(),
-                ));
-            }
-        } else {
-            match acao {
-                Some(ref allowed) if allowed == "*" || allowed == sent_origin => {}
-                _ => {
-                    return Err(SseConnectError::Fatal(format!(
-                        "SSE: CORS check failed — Access-Control-Allow-Origin does not match origin '{sent_origin}'"
-                    )));
-                }
-            }
-        }
+        crate::cors::cors_check(sent_origin, &cors_headers, with_credentials)
+            .map_err(|error| SseConnectError::Fatal(error.message))?;
     }
 
     Ok(SseResponseResult::Ok)

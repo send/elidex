@@ -29,56 +29,14 @@ pub fn validate_preflight_response(
 
     let credentialed = orig.credentials == CredentialsMode::Include;
 
-    // ACAO check (single-valued — duplicates / comma-lists fail
-    // closed per Copilot R2 PR #134)
-    let acao = header_value_single(&resp.headers, "access-control-allow-origin");
-    let acao = acao.ok_or_else(|| {
+    let request_origin = orig.origin.as_ref().ok_or_else(|| {
         NetError::new(
             NetErrorKind::CorsBlocked,
-            "preflight: missing or duplicate Access-Control-Allow-Origin",
+            "preflight: missing request origin",
         )
     })?;
-    let request_origin = orig
-        .origin
-        .as_ref()
-        .map(elidex_plugin::SecurityOrigin::serialize)
-        .unwrap_or_default();
-    match acao.as_str() {
-        "*" if credentialed => {
-            return Err(NetError::new(
-                NetErrorKind::CorsBlocked,
-                "preflight: Access-Control-Allow-Origin '*' rejected for credentialed request",
-            ));
-        }
-        "*" => {}
-        allowed if allowed.eq_ignore_ascii_case(&request_origin) => {}
-        allowed => {
-            return Err(NetError::new(
-                NetErrorKind::CorsBlocked,
-                format!(
-                    "preflight: Access-Control-Allow-Origin '{allowed}' does not match origin '{request_origin}'"
-                ),
-            ));
-        }
-    }
-
-    // ACAC check.  Fetch §4.10 CORS check step 7 succeeds only on
-    // the exact byte value `true`; elidex deliberately accepts a
-    // case-insensitive `true` (`TRUE` / `True`) as a lenient
-    // extension (Copilot R1), in parity with
-    // `sse/connect.rs::EventSource` header parsing.  Single-valued
-    // — Copilot R2.
-    let allow_credentials_raw =
-        header_value_single(&resp.headers, "access-control-allow-credentials");
-    let allow_credentials = allow_credentials_raw
-        .as_deref()
-        .is_some_and(|v| v.eq_ignore_ascii_case("true"));
-    if credentialed && !allow_credentials {
-        return Err(NetError::new(
-            NetErrorKind::CorsBlocked,
-            "preflight: credentialed request requires Access-Control-Allow-Credentials: true",
-        ));
-    }
+    crate::cors::cors_check(&request_origin.serialize(), &resp.headers, credentialed)?;
+    let allow_credentials = crate::cors::allows_credentials(&resp.headers);
 
     // ACAM check (allowed methods).  Same `extracting header
     // list values` failure semantics as Max-Age (Copilot R5
@@ -150,30 +108,12 @@ pub fn validate_actual_against_allowance(
 /// Look up a header by name, returning the trimmed field-value.
 ///
 /// Returns `None` when the header is absent **or** when more
-/// than one occurrence of the name is present in the response —
-/// CORS-sensitive headers must not silently merge duplicate
-/// occurrences (Copilot R2).  Servers that emit ACAO/ACAC/etc.
-/// twice (whether by misconfiguration or deliberate cache-key
-/// confusion) must fail preflight validation (§4.8 step 7 / §4.10
-/// CORS check) rather than be accepted with first-match semantics.
+/// than one occurrence of the name is present in the response.
+/// The §4.10 CORS check separately combines repeated field values.
 pub(super) fn header_value(headers: &[(String, String)], name: &str) -> Option<String> {
     let mut matches = headers.iter().filter(|(k, _)| k.eq_ignore_ascii_case(name));
     let value = matches.next()?.1.trim().to_string();
     if matches.next().is_some() {
-        return None;
-    }
-    Some(value)
-}
-
-/// Like [`header_value`] but additionally rejects comma-separated
-/// values — used for the **single-valued** CORS response headers
-/// (`Access-Control-Allow-Origin`, `Access-Control-Allow-Credentials`,
-/// `Access-Control-Max-Age`) where comma in the field-value is
-/// either a server bug or an attempt to smuggle a list into a
-/// single-value slot.
-fn header_value_single(headers: &[(String, String)], name: &str) -> Option<String> {
-    let value = header_value(headers, name)?;
-    if value.contains(',') {
         return None;
     }
     Some(value)
