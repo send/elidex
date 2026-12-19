@@ -87,6 +87,8 @@ impl Sources {
             return;
         }
         for &child in children {
+            // Only `contents` elements count, as in the readers' own flattening.
+            let mut depth = depth;
             let inside = if let Some(tag) = anonymous_tag(dom, child) {
                 Some(within.unwrap_or_else(|| {
                     self.wrappers.push(Wrapper {
@@ -98,6 +100,7 @@ impl Sources {
             } else if container.flattens_contents()
                 && try_get_style(dom, child).is_some_and(|s| s.display == Display::Contents)
             {
+                depth += 1;
                 within
             } else {
                 self.nodes.push(child);
@@ -105,7 +108,7 @@ impl Sources {
                 continue;
             };
             let children = dom.composed_children(child);
-            self.collect(dom, container, &children, inside, depth + 1);
+            self.collect(dom, container, &children, inside, depth);
         }
     }
 }
