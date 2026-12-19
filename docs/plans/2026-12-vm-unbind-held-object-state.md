@@ -555,7 +555,7 @@ enumerates the same-document pins of its tables (§4 list, not exhaustive) and r
   are C1's). **Comments that cite the closed `#11-event-dispatch-extra`** (§7 L-8): `vm/host/events_modern/mod.rs:90-:91`
   and the `DataTransfer` doc at `vm/object_kind.rs:995` each speak of UA-fired drag **and** clipboard events; C3
   re-points the drag half to `#11-ua-drag-and-drop-processing-model` and the clipboard half to
-  `#11-ua-clipboard-event-firing` (draft, pending PM registration), and rewrites the sentence at
+  `#11-ua-clipboard-event-firing`, and rewrites the sentence at
   `vm/object_kind.rs:1001-:1002` ("`Vm::unbind` additionally clears the entire state map because `drag_image_entity`
   is cross-DOM"), which C3 makes false. Adds the empty-at-bracket-end pins for u10a / u10c / u11 (§4). Deps: C1.
   Independent of C2 and of PR-0b (PM Q3).
@@ -773,8 +773,7 @@ Landing obligations (**listed, not made**; the PM / pmo applies, children make t
   for UA-fired drag **and** clipboard events — `vm/host/events_modern/mod.rs:90-:91` ("UA-fired drag/clipboard events
   populate this in spec order (deferred via …)") and the `DataTransfer` doc at `vm/object_kind.rs:995`. C3 re-points
   the drag half of each to `#11-ua-drag-and-drop-processing-model` and the clipboard half to
-  `#11-ua-clipboard-event-firing` (draft, pending PM registration — if the PM registers it under another id, C3 uses
-  that id). In the same doc, `vm/object_kind.rs:1001-:1002` ("`Vm::unbind` additionally clears the entire state map
+  `#11-ua-clipboard-event-firing`. In the same doc, `vm/object_kind.rs:1001-:1002` ("`Vm::unbind` additionally clears the entire state map
   because `drag_image_entity` is cross-DOM") becomes false with C3 and is rewritten.
 - L-10 (PM actions, applied by pmo; ledger, not repo files): (a) PM 1835 Q9 — the "re-read at C1's landing" facet on
   `#11-wrapper-cache-cross-dom-discriminator`'s ledger row names the 14 comment sites (`git grep -n -w
@@ -844,13 +843,12 @@ correction; PM 1858; PM 1863; PM 1865):
 - **Q16 (`IntersectionObserver.root` getter)** → PM 1865: a facet, owner VM P4, of
   `#11-intersection-observer-algorithm-conformance` (§4 u10b, §6).
 - **Q17 (UA drag slot trigger; clipboard)** → PM 1865: Trigger = "the first PR in which the UA fires drag events";
-  the clipboard half of L-8 → `#11-ua-clipboard-event-firing` (draft, pending PM registration).
+  the clipboard half of L-8 → `#11-ua-clipboard-event-firing` (registered, correction to PM 1865).
 - **Q18 (`#11-vm-inner-substruct-decomposition`)** → PM 1865: re-evaluated on 2027-01-31, or in C1's plan if that
   plan adds a field to `vm/mod.rs` (§5b).
 - **Q19 (ledger leftovers)** → PM 1865: pmo's (§7 L-10).
 
-New for the PM in Rev 2.3: none that blocks. One id is provisional — `#11-ua-clipboard-event-firing` is written as
-"(draft, pending PM registration)" wherever it appears (§5 C3, §7).
+New for the PM in Rev 2.3: none that blocks.
 
 ## §9. Revision log
 
@@ -922,7 +920,7 @@ or requirement changed inside an existing §), **C** = clerical (cite, wording, 
 | 2.3 | Driver decision D3 + R3 Axis 3 MIN-2: lazy fallbacks `EMPTY_DT_STATE` / `dt_state_mut` re-insert / `EMPTY_TOUCH_STATE` deleted or their reader named | §5 C3; §5a C3; §4 pin `:804` | D |
 | 2.3 | R3 Axis 5 MIN-2 + R3 Axis 1 out-of-axis note: u10b's clear **moves** into `release_document_state` (§3a K1 was right); `clear_root_entities` doc rewrite | §5 C3; §5a C3; §6 IO row | C |
 | 2.3 | PM 1865 Q16 + R3 Axis 3 MIN-6: IO row covers the internal root only; `root` getter facet | §4 u10b; §5 C3; §6 IO row; §7; §8 Q16 | C |
-| 2.3 | PM 1865 Q17 + R3 Axis 2 MIN-1 + R3 Axis 3 MIN-5 / MIN-7: UA drag slot Trigger; clipboard half → `#11-ua-clipboard-event-firing` (draft, pending PM registration); second cite site `object_kind.rs:995` and the sentence C3 makes false | §5 C3; §5a C3; §5b; §7 deferrals, L-8, L-10 (b) (g); §8 Q17 | D |
+| 2.3 | PM 1865 Q17 + R3 Axis 2 MIN-1 + R3 Axis 3 MIN-5 / MIN-7: UA drag slot Trigger; clipboard half → `#11-ua-clipboard-event-firing` (registered, correction to PM 1865); second cite site `object_kind.rs:995` and the sentence C3 makes false | §5 C3; §5a C3; §5b; §7 deferrals, L-8, L-10 (b) (g); §8 Q17 | D |
 | 2.3 | PM 1865 Q18 + R3 Axis 5 MIN-3 / MIN-4: `vm/mod.rs` row (C1 also edits `:729`, `:753`; re-judged if the binding's field lands there); `#11-vm-inner-substruct-decomposition` Re-eval 2027-01-31 or in C1's plan; X41's owner named | §5 C4; §5a C1; §5b 1000-line table; §8 Q18 | C |
 | 2.3 | R3 Axis 3 MIN-1: `ObjectId` values of kept tables (`files_wrapper`, `file_id`, `file_entries`, `filter_object_id`); each child derives the list from the trace arm | §2 I-hold × I-gc; §5a C2, C3, C4 | C |
 | 2.3 | R3 Axis 3 MIN-3: neighbouring slots `#11-traversal-filter-active-flag-in-host`, `#11-nodeiterator-candidate-reference` (order and scope) | §5 C2, C4; §5a C2, C4 | D |
