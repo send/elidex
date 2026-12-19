@@ -131,10 +131,11 @@ fn outcome_of(
     cursor: Option<ObjectId>,
 ) -> DeferredOutcome {
     match result {
-        RequestResult::StoredKey(k) => DeferredOutcome::Success(value::idb_key_to_js(vm, &k)),
+        RequestResult::StoredKey(k) | RequestResult::Key(Some(k)) => {
+            DeferredOutcome::Success(value::idb_key_to_js(vm, &k))
+        }
         RequestResult::Value(Some(json)) => DeferredOutcome::Success(value::json_to_js(vm, &json)),
-        RequestResult::Key(Some(k)) => DeferredOutcome::Success(value::idb_key_to_js(vm, &k)),
-        RequestResult::Value(None) | RequestResult::Key(None) => {
+        RequestResult::Value(None) | RequestResult::Key(None) | RequestResult::Done => {
             DeferredOutcome::Success(JsValue::Undefined)
         }
         RequestResult::Values(rows) => {
@@ -150,7 +151,6 @@ fn outcome_of(
         }
         #[allow(clippy::cast_precision_loss)]
         RequestResult::Count(n) => DeferredOutcome::Success(JsValue::Number(n as f64)),
-        RequestResult::Done => DeferredOutcome::Success(JsValue::Undefined),
         // §4.9 update: the request's result is the record's primary key — the
         // cursor's snapshot, which the write does not change.
         RequestResult::Updated => DeferredOutcome::Success(

@@ -241,7 +241,7 @@ fn x15_v_storage_guard_precedes_step_11_in_base() {
 /// Open `name` at each `(version)` in one task and log every event as
 /// `<tag>:<event>` in delivery order.
 fn open_sequence(vm: &mut super::super::Vm, name: &str, versions: &[u32]) -> String {
-    let opens: String = versions
+    let opens = versions
         .iter()
         .enumerate()
         .map(|(i, v)| {
@@ -252,7 +252,8 @@ fn open_sequence(vm: &mut super::super::Vm, name: &str, versions: &[u32]) -> Str
                    o.onerror = (e) => {{ globalThis.__log.push('{i}:error:' + o.error.name); e.preventDefault(); }}; }}"
             )
         })
-        .collect();
+        .collect::<Vec<_>>()
+        .concat();
     vm.eval(&format!("globalThis.__log = []; {opens}")).unwrap();
     eval_string(vm, "globalThis.__log.join(',')")
 }
