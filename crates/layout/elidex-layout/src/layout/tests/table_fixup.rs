@@ -321,6 +321,7 @@ fn spaced_cells(kind: Gap, white_space: WhiteSpace) -> Vec<(Point, Size)> {
     gap(&mut p, table);
     let group = p.add(table, Display::TableRowGroup);
     gap(&mut p, table);
+    let body = p.body;
     let mut cells = Vec::new();
     gap(&mut p, group);
     for _ in 0..2 {
@@ -335,7 +336,7 @@ fn spaced_cells(kind: Gap, white_space: WhiteSpace) -> Vec<(Point, Size)> {
     // Orphans: the white space between two cells does not end their row.
     for _ in 0..2 {
         cells.push(p.add(p.body, Display::TableCell));
-        gap(&mut p, p.body);
+        gap(&mut p, body);
     }
     p.layout();
     p.assert_order(&cells);

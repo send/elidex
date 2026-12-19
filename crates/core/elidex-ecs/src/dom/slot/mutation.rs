@@ -305,10 +305,18 @@ impl EcsDom {
         Some(element)
     }
 
-    /// Publish the assignment of `host`'s slots again after anonymous table wrappers
-    /// were written among its children. The lists name the same author nodes as before
+    /// Publish the assignment of the slots of `parent` again after anonymous table
+    /// wrappers were written among its children; for a `parent` that is itself such a
+    /// wrapper, of the host it stands in. The lists name the same author nodes as before
     /// (see `author_slottables`), so no change is reported.
-    pub fn republish_slots_after_table_fixup(&mut self, host: Entity) {
+    pub fn republish_slots_after_table_fixup(&mut self, parent: Entity) {
+        let mut host = parent;
+        while self.is_anonymous_table_part(host) {
+            let Some(outer) = self.get_parent(host) else {
+                return;
+            };
+            host = outer;
+        }
         if let Some(root) = self.get_shadow_root(host) {
             let _ = self.publish_slot_tree(root);
         }

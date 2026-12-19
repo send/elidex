@@ -240,7 +240,7 @@ impl EcsDom {
         self.author_slottables(leaves)
     }
 
-    fn is_anonymous_table_part(&self, node: Entity) -> bool {
+    pub(super) fn is_anonymous_table_part(&self, node: Entity) -> bool {
         self.world.get::<&crate::AnonymousTableMarker>(node).is_ok()
     }
 
