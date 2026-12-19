@@ -6,7 +6,9 @@ use super::coerce_ops::{
     abstract_relational, op_bitwise, op_numeric_binary, BitwiseOp, NumericBinaryOp,
 };
 use super::frame::{Upvalue, UpvalueState};
-use super::value::{FuncId, JsValue, ObjectKind, PropertyKey, PropertyValue, VmError, VmErrorKind};
+use super::value::{
+    FuncId, JsValue, ObjectKind, PropertyKey, PropertyValue, UpvalueId, VmError, VmErrorKind,
+};
 use super::VmInner;
 use crate::bytecode::compiled::Constant;
 
@@ -822,6 +824,18 @@ impl VmInner {
         }
     }
 
+    /// The first cell the running frame (at `frame_base`) opened for its
+    /// local `slot`, if any.
+    fn open_upvalue(&self, frame_base: usize, slot: u16) -> Option<UpvalueId> {
+        let ids = &self.frames.last()?.local_upvalue_ids;
+        ids.iter().copied().find(|id| {
+            matches!(
+                self.upvalues[id.0 as usize].state,
+                UpvalueState::Open { frame_base: base, slot: s } if base == frame_base && s == slot
+            )
+        })
+    }
+
     pub(crate) fn create_closure(
         &mut self,
         parent_func_id: FuncId,
@@ -853,16 +867,28 @@ impl VmInner {
         let mut upvalue_ids = Vec::with_capacity(upvalue_descs.len());
         for desc in &upvalue_descs {
             let uv_id = if desc.is_local {
-                // Capture from parent's locals.
-                let id = self.alloc_upvalue(Upvalue {
-                    state: UpvalueState::Open {
-                        frame_base,
-                        slot: desc.index,
-                    },
-                });
-                // Track on the current frame so pop_frame can close it.
-                self.frames.last_mut().unwrap().local_upvalue_ids.push(id);
-                id
+                // Capture from parent's locals.  Closures over one binding
+                // share its cell (ECMA-262 §9.1: a closure keeps the
+                // environment record, not a copy).  A loop body's slot holds a
+                // new binding in each iteration, and nothing closes the cell
+                // between two of them, so there every closure still gets its
+                // own (`#11-vm-per-iteration-loop-environment`).
+                let shared = if desc.once_per_frame {
+                    self.open_upvalue(frame_base, desc.index)
+                } else {
+                    None
+                };
+                shared.unwrap_or_else(|| {
+                    let id = self.alloc_upvalue(Upvalue {
+                        state: UpvalueState::Open {
+                            frame_base,
+                            slot: desc.index,
+                        },
+                    });
+                    // Track on the current frame so pop_frame can close it.
+                    self.frames.last_mut().unwrap().local_upvalue_ids.push(id);
+                    id
+                })
             } else {
                 // Capture from parent's upvalues.
                 parent_upvalues[desc.index as usize]

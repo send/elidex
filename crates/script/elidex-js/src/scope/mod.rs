@@ -41,6 +41,9 @@ pub struct Scope {
     pub is_arrow: bool,
     /// Whether the `arguments` identifier is referenced in this function scope.
     pub uses_arguments: bool,
+    /// Whether a loop lies between this scope and its function (a loop's own
+    /// head scope included).  Only then can one call frame enter it again.
+    pub in_loop: bool,
 }
 
 /// Kind of scope.
@@ -145,6 +148,9 @@ pub(super) struct ScopeState {
     pub(super) scope_stack: Vec<usize>,
     pub(super) errors: Vec<JsParseError>,
     pub(super) depth: u32,
+    /// Number of loops around the visited node, one entry per function (or
+    /// script) on the scope stack.
+    loop_depths: Vec<u32>,
     /// B8: track exported names for duplicate detection across export statements.
     pub(super) exported_names: std::collections::HashSet<Atom>,
     /// Pre-looked-up atom for the "default" export name.
@@ -158,6 +164,7 @@ impl ScopeState {
             scope_stack: Vec::new(),
             errors: Vec::new(),
             depth: 0,
+            loop_depths: Vec::new(),
             exported_names: std::collections::HashSet::new(),
             default_atom: program.atoms.default,
         }
@@ -176,6 +183,9 @@ impl ScopeState {
     pub(super) fn push_scope(&mut self, kind: ScopeKind, is_strict: bool, span: Span) -> usize {
         let idx = self.scopes.len();
         let parent = self.scope_stack.last().copied();
+        if kind.is_var_boundary() {
+            self.loop_depths.push(0);
+        }
         self.scopes.push(Scope {
             kind,
             bindings: Vec::new(),
@@ -186,6 +196,7 @@ impl ScopeState {
             span,
             is_arrow: false,
             uses_arguments: false,
+            in_loop: self.loop_depths.last().is_some_and(|&depth| depth > 0),
         });
         if let Some(parent_idx) = parent {
             self.scopes[parent_idx].children.push(idx);
@@ -196,8 +207,21 @@ impl ScopeState {
 
     pub(super) fn pop_scope(&mut self) {
         // S3: guard against empty stack from error recovery ASTs
-        if !self.scope_stack.is_empty() {
-            self.scope_stack.pop();
+        if let Some(idx) = self.scope_stack.pop() {
+            if self.scopes[idx].kind.is_var_boundary() {
+                self.loop_depths.pop();
+            }
+        }
+    }
+
+    /// Visit a loop statement, its head included.
+    pub(super) fn visit_loop(&mut self, visit: impl FnOnce(&mut Self)) {
+        if let Some(depth) = self.loop_depths.last_mut() {
+            *depth += 1;
+        }
+        visit(self);
+        if let Some(depth) = self.loop_depths.last_mut() {
+            *depth -= 1;
         }
     }
 

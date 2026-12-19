@@ -49,8 +49,10 @@ pub(super) fn visit_stmt(prog: &Program, state: &mut ScopeState, stmt_id: NodeId
         }
 
         StmtKind::While { test, body } | StmtKind::DoWhile { body, test } => {
-            visit_expr(prog, state, *test);
-            visit_stmt(prog, state, *body);
+            state.visit_loop(|state| {
+                visit_expr(prog, state, *test);
+                visit_stmt(prog, state, *body);
+            });
         }
         StmtKind::With { object, body } => {
             visit_expr(prog, state, *object);
@@ -82,45 +84,49 @@ pub(super) fn visit_stmt(prog: &Program, state: &mut ScopeState, stmt_id: NodeId
             update,
             body,
         } => {
-            state.push_scope(ScopeKind::Block, state.is_strict(), span);
-            if let Some(init) = init {
-                match init {
-                    ForInit::Declaration { kind, declarators } => {
-                        let bk = BindingKind::from(*kind);
-                        for d in declarators {
-                            visit_pattern_binding(prog, state, d.pattern, bk);
-                            if let Some(i) = d.init {
-                                visit_expr(prog, state, i);
+            state.visit_loop(|state| {
+                state.push_scope(ScopeKind::Block, state.is_strict(), span);
+                if let Some(init) = init {
+                    match init {
+                        ForInit::Declaration { kind, declarators } => {
+                            let bk = BindingKind::from(*kind);
+                            for d in declarators {
+                                visit_pattern_binding(prog, state, d.pattern, bk);
+                                if let Some(i) = d.init {
+                                    visit_expr(prog, state, i);
+                                }
                             }
                         }
+                        ForInit::Expression(e) => visit_expr(prog, state, *e),
                     }
-                    ForInit::Expression(e) => visit_expr(prog, state, *e),
                 }
-            }
-            if let Some(t) = test {
-                visit_expr(prog, state, *t);
-            }
-            if let Some(u) = update {
-                visit_expr(prog, state, *u);
-            }
-            visit_stmt(prog, state, *body);
-            state.pop_scope();
+                if let Some(t) = test {
+                    visit_expr(prog, state, *t);
+                }
+                if let Some(u) = update {
+                    visit_expr(prog, state, *u);
+                }
+                visit_stmt(prog, state, *body);
+                state.pop_scope();
+            });
         }
 
         StmtKind::ForIn { left, right, body }
         | StmtKind::ForOf {
             left, right, body, ..
         } => {
-            state.push_scope(ScopeKind::Block, state.is_strict(), span);
-            match left {
-                ForInOfLeft::Declaration { kind, pattern } => {
-                    visit_pattern_binding(prog, state, *pattern, (*kind).into());
+            state.visit_loop(|state| {
+                state.push_scope(ScopeKind::Block, state.is_strict(), span);
+                match left {
+                    ForInOfLeft::Declaration { kind, pattern } => {
+                        visit_pattern_binding(prog, state, *pattern, (*kind).into());
+                    }
+                    ForInOfLeft::Pattern(e) => visit_expr(prog, state, *e),
                 }
-                ForInOfLeft::Pattern(e) => visit_expr(prog, state, *e),
-            }
-            visit_expr(prog, state, *right);
-            visit_stmt(prog, state, *body);
-            state.pop_scope();
+                visit_expr(prog, state, *right);
+                visit_stmt(prog, state, *body);
+                state.pop_scope();
+            });
         }
 
         StmtKind::Switch {

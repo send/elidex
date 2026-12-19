@@ -64,6 +64,9 @@ pub struct UpvalueInfo {
     pub index: u16,
     /// The binding kind being captured.
     pub kind: BindingKind,
+    /// Whether one call frame enters the binding's scope at most once, so that
+    /// every closure made in that frame captures the same binding.
+    pub once_per_frame: bool,
 }
 
 impl FunctionScope {
@@ -362,6 +365,7 @@ fn create_upvalue_chain(
             is_local,
             index: prev_index,
             kind: source_kind,
+            once_per_frame: !analysis.scopes[source_scope_idx].in_loop,
         };
         let uv_idx = func_scopes[func_idx].add_upvalue(source_scope_idx, name, uv_info);
         prev_index = uv_idx;
