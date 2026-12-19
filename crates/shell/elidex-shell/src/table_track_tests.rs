@@ -5,7 +5,7 @@ use super::pipeline::build_paged_pipeline;
 use super::{build_pipeline_interactive, re_render, PipelineResult};
 use elidex_ecs::Entity;
 use elidex_layout::HitTestQuery;
-use elidex_plugin::{EdgeSizes, PageGeometry, Point, Rect, Size, Vector};
+use elidex_plugin::{EdgeSizes, InlineClientRects, PageGeometry, Point, Rect, Size, Vector};
 use elidex_render::{DisplayItem, DisplayList};
 
 /// Two 40px columns and 10px spacing: cells start at x 10 and 60, rows at y 10 and 50.
@@ -132,7 +132,7 @@ fn text_is_painted_in_its_cell() {
 
 #[test]
 fn white_space_between_parts_paints_nothing() {
-    let indented = GROUPED.replace('>', ">\n  ");
+    let indented = GROUPED.replace("><", ">\n  <");
     let p = page(&indented, "");
     let plain = page(GROUPED, "");
     let starts = |p: &PipelineResult| {
@@ -233,9 +233,10 @@ fn a_cell_over_two_columns_draws_its_row_once() {
     );
 }
 
+/// Also below and beside what a cell would take up by itself.
 #[test]
 fn a_point_in_a_cell_hits_the_cell() {
-    let mut p = page(GROUPED, "");
+    let mut p = page(GROUPED, "#a, #c { width: 20px; height: 10px }");
     for (name, (_, cell)) in ["a", "b", "c", "d"].into_iter().zip(four_cells()) {
         let hit = p.hit_test(&HitTestQuery {
             point: Point::new(cell.right() - 1., cell.bottom() - 1.),
@@ -268,6 +269,139 @@ fn a_cell_fills_its_columns_and_rows() {
             Some(Rect::new(10., top, 40., 10.)),
             "{align}"
         );
+    }
+}
+
+/// `vertical-align` moves the box of an inline element with its text, once per layout.
+#[test]
+fn inline_box_stays_at_its_text_at_every_layout() {
+    let inner = "<table><tr><td id='a'><span id='s'>AAAA BBBB</span></td>\
+                 <td id='b'></td></tr></table>";
+    let outer = format!("<table><tr><td>{inner}</td></tr></table>");
+    let near = |a: f32, b: f32| (a - b).abs() < 0.01;
+    for html in [inner, &outer] {
+        // Over two lines, and on one.
+        for width in ["40px", "120px"] {
+            let mut p = page(
+                html,
+                &format!(
+                    "table {{ table-layout: fixed; width: 200px }} td {{ width: auto }} \
+                     #a {{ width: {width}; vertical-align: bottom }} #b {{ height: 150px }}"
+                ),
+            );
+            let first = rect(&p, "s").expect("a box");
+            assert!(near(first.bottom(), rect(&p, "a").unwrap().bottom()));
+            for _ in 0..3 {
+                assert_eq!(rect(&p, "s"), Some(first));
+                let runs = runs(&p.display_list);
+                assert!(!runs.is_empty());
+                for (_, start) in runs {
+                    assert!(first.contains(start), "{start:?} in {first:?}");
+                }
+                let lines = p.dom.world().get::<&InlineClientRects>(id(&p, "s"));
+                assert_eq!(lines.is_ok(), width == "40px");
+                if let Ok(lines) = lines {
+                    let all = lines.0.iter().copied().reduce(|a, b| a.union(&b)).unwrap();
+                    assert!(near(all.origin.y, first.origin.y), "{all:?} {first:?}");
+                    assert!(near(all.bottom(), first.bottom()), "{all:?} {first:?}");
+                }
+                re_render(&mut p);
+            }
+        }
+    }
+}
+
+#[test]
+fn rows_and_row_groups_without_cells_lose_their_boxes() {
+    // The last cell of the table goes.
+    let mut p = page(
+        "<table id='t'><tbody id='g'><tr id='r1'><td id='a'>A</td></tr></tbody></table>",
+        "",
+    );
+    assert!(rect(&p, "r1").is_some() && rect(&p, "g").is_some());
+    eval(&mut p, "document.getElementById('a').remove()");
+    re_render(&mut p);
+    assert_eq!((rect(&p, "r1"), rect(&p, "g")), (None, None));
+
+    // The rows of one group go, and another group stays.
+    let mut p = page(
+        "<table id='t'><tbody id='g'><tr id='r1'><td>A</td></tr></tbody>\
+         <tbody id='h'><tr><td>BB</td></tr></tbody></table>",
+        "",
+    );
+    eval(&mut p, "document.getElementById('r1').remove()");
+    re_render(&mut p);
+    assert_eq!(rect(&p, "g"), None);
+    assert_eq!(rect(&p, "h"), Some(Rect::new(10., 10., 90., 30.)));
+}
+
+#[test]
+fn a_cell_fills_its_columns_with_collapsed_borders() {
+    let p = page(
+        GROUPED,
+        "table { border-collapse: collapse; table-layout: fixed; width: 100px } \
+         td { width: auto; border: 4px solid blue }",
+    );
+    let [a, b, row] = ["a", "b", "r1"].map(|name| rect(&p, name).expect("a box"));
+    assert_eq!((a.origin.x, a.size.width), (0., 50.));
+    assert_eq!((b.origin.x, b.size.width), (50., 50.));
+    assert_eq!(row, a.union(&b));
+}
+
+#[test]
+fn a_cell_over_two_columns_fills_them_from_right_to_left() {
+    let p = page(
+        "<table id='t'><tr><td id='a' colspan='2'>A</td></tr>\
+         <tr><td id='c'>CCC</td><td id='d'>DDDD</td></tr></table>",
+        "table { direction: rtl } #a { width: auto }",
+    );
+    assert_eq!(rect(&p, "a"), Some(Rect::new(10., 10., 90., 30.)));
+    assert_eq!(rect(&p, "c"), Some(Rect::new(60., 50., 40., 30.)));
+}
+
+/// Percentage padding refers to the width of the table, also where the row gets its height.
+#[test]
+fn rows_have_room_for_percentage_padding() {
+    let p = page(
+        GROUPED,
+        "table { table-layout: fixed; width: 200px; border-spacing: 0 } \
+         td { width: auto; height: 10px; padding: 10% }",
+    );
+    for (name, x, y) in [
+        ("a", 0., 0.),
+        ("b", 100., 0.),
+        ("c", 0., 50.),
+        ("d", 100., 50.),
+    ] {
+        assert_eq!(rect(&p, name), Some(Rect::new(x, y, 100., 50.)), "#{name}");
+    }
+}
+
+/// CSS Tables 3 §5.3.2: an image is positioned and sized on the row, and drawn in all of
+/// the cell, which repeats it below the row.
+#[test]
+fn a_spanning_cell_is_filled_by_the_image_of_its_row() {
+    let image = "#r1 { background-image: linear-gradient(red, blue) } \
+                 table { border-spacing: 0; width: 80px }";
+    for (css, expected) in [
+        ("", vec![0., 30., 0.]),
+        ("#r1 { background-repeat: no-repeat }", vec![0., 0.]),
+    ] {
+        let p = page(SPANNING, &format!("{image} {css}"));
+        assert_eq!(rect(&p, "a"), Some(Rect::new(0., 0., 40., 60.)));
+        let areas: Vec<Rect> = p
+            .display_list
+            .iter()
+            .filter_map(|item| match item {
+                DisplayItem::LinearGradient { painting_area, .. } => Some(*painting_area),
+                _ => None,
+            })
+            .collect();
+        let expected: Vec<Rect> = expected
+            .into_iter()
+            .map(|y| Rect::new(0., y, 80., 30.))
+            .collect();
+        assert_eq!(areas, expected, "{css}");
     }
 }
 

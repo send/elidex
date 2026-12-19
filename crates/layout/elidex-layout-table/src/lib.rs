@@ -48,8 +48,8 @@ pub(crate) use grid::{
     RowInfo,
 };
 use helpers::{
-    box_total_height, build_table_layout_box, collapse_adjusted_width, collect_col_info,
-    compute_column_widths, resolve_table_height, TableColumnInput,
+    box_total_height, build_table_layout_box, collect_col_info, compute_column_widths,
+    resolve_table_height, TableColumnInput,
 };
 // Re-exported for tests (col_span.rs uses `crate::col_span_count`).
 #[cfg(test)]
@@ -103,44 +103,20 @@ pub(crate) struct ColGroupBorderInfo {
     pub(crate) end_col: usize,
 }
 
-/// Collect row group style and row-range info from the row collection.
-///
-/// Derives row ranges directly from [`RowInfo::group_end_row`] boundaries,
-/// avoiding a redundant DOM re-walk.  Each distinct `(start, group_end_row)`
-/// range with an associated row-group entity produces one `RowGroupInfo`.
-fn collect_row_group_infos(
-    dom: &EcsDom,
-    row_groups: &[Entity],
-    all_rows: &[RowInfo],
-) -> Vec<RowGroupInfo> {
-    // Build a set of row-group entities for O(1) lookup.
-    let rg_set: std::collections::HashSet<Entity> = row_groups.iter().copied().collect();
-
+/// The style and the rows of each row group that has rows.
+fn collect_row_group_infos(dom: &EcsDom, all_rows: &[RowInfo]) -> Vec<RowGroupInfo> {
     let mut infos = Vec::new();
-    let mut i = 0;
-    while i < all_rows.len() {
-        let group_end = all_rows[i].group_end_row;
-        let start = i;
-
-        // Find the row-group entity for this range by checking the parent of
-        // the first row.  If the parent is a row-group, use it; otherwise this
-        // range consists of direct rows (no RowGroupInfo needed).
-        let parent = dom.get_parent(all_rows[i].entity);
-        let is_rg = parent.is_some_and(|p| rg_set.contains(&p));
-
-        // Advance past all rows that share the same group_end_row.
-        while i < all_rows.len() && all_rows[i].group_end_row == group_end {
-            i += 1;
-        }
-
-        if is_rg {
-            let rg_entity = parent.unwrap(); // safe: is_rg guarantees Some
+    let mut start_row = 0;
+    for rows in all_rows.chunk_by(|a, b| a.group == b.group) {
+        let end_row = start_row + rows.len();
+        if let Some(group) = rows[0].group {
             infos.push(RowGroupInfo {
-                style: elidex_layout_block::get_style(dom, rg_entity),
-                start_row: start,
-                end_row: i,
+                style: elidex_layout_block::get_style(dom, group),
+                start_row,
+                end_row,
             });
         }
+        start_row = end_row;
     }
     infos
 }
@@ -385,7 +361,8 @@ pub fn layout_table(
     // Build cell grid from rows.
     let (cells, num_cols, num_rows) = build_cell_grid(dom, &all_rows);
     // The grid can be cut to fewer rows; nothing after it may name a row past the cut.
-    all_rows.truncate(num_rows);
+    let placed = if num_cols == 0 { 0 } else { num_rows };
+    tracks::drop_unplaced(dom, &row_groups, &mut all_rows, placed);
 
     // Invariant: build_cell_grid guarantees cell indices are within bounds.
     debug_assert!(cells
@@ -461,7 +438,7 @@ pub fn layout_table(
         .iter()
         .map(|ri| elidex_layout_block::get_style(dom, ri.entity))
         .collect();
-    let row_group_infos = collect_row_group_infos(dom, &row_groups, &all_rows);
+    let row_group_infos = collect_row_group_infos(dom, &all_rows);
 
     // Extract <col>/<colgroup> widths and border styles in a single walk
     // (CSS 2.1 §17.5.2.1 + §17.6.2.1).
@@ -494,6 +471,7 @@ pub fn layout_table(
         col_element_widths: &col_element_widths,
         num_cols,
         available_for_cols,
+        inline_containing: child_inline_containing,
         is_collapse,
     };
     let table_env = elidex_layout_block::LayoutEnv::from_input(input, layout_child);
@@ -542,9 +520,6 @@ pub fn layout_table(
         // Calculate cell available width (sum of spanned columns + spacing between).
         let cell_width = cell_available_width(&col_widths, cell, spacing_h, num_cols);
 
-        let effective_width =
-            collapse_adjusted_width(cell_width, is_collapse, &collapsed_borders[i]);
-
         // Layout the cell content (using block layout).
         // Pass table explicit height as containing_height so cell percentage
         // heights resolve correctly (CSS 2.1 §17.5.3).
@@ -554,15 +529,15 @@ pub fn layout_table(
             item_context: elidex_layout_block::ItemContext::NormalFlow,
             assigned: cell_box::assignment(
                 &cell_styles[i],
-                effective_width,
-                effective_width,
+                cell_width,
+                child_inline_containing,
                 is_horizontal_wm,
             ),
             containing: CssSize {
-                width: effective_width,
+                width: cell_width,
                 height: table_explicit_height,
             },
-            containing_inline_size: effective_width,
+            containing_inline_size: child_inline_containing,
             offset: Point::ZERO, // temporary position, will be set later
             font_db,
             depth: depth + 1,
@@ -717,12 +692,16 @@ pub fn layout_table(
     // CSS 2.1 §17.1: in horizontal-tb, columns = inline (X), rows = block (Y).
     // In vertical modes, columns = inline (Y), rows = block (X).
     for (i, cell) in cells.iter().enumerate() {
-        let col_offset = col_x_offsets[cell.col];
+        // The column of the cell that is first from the left (from the top, in vertical modes).
+        let first_col = if is_rtl {
+            span_end_col(cell, num_cols) - 1
+        } else {
+            cell.col
+        };
+        let col_offset = col_x_offsets[first_col];
         let row_offset = row_y_offsets[cell.row];
 
         let cell_width = cell_available_width(&col_widths, cell, spacing_h, num_cols);
-        let effective_width =
-            collapse_adjusted_width(cell_width, is_collapse, &collapsed_borders[i]);
 
         // Calculate cell height (sum of spanned rows + internal spacing).
         let span_end = span_end_row(cell, num_rows);
@@ -751,9 +730,9 @@ pub fn layout_table(
 
         // In vertical modes, the cell's physical width/height are swapped.
         let (cell_phys_w, cell_phys_h) = if is_horizontal_wm {
-            (effective_width, cell_height)
+            (cell_width, cell_height)
         } else {
-            (cell_height, effective_width)
+            (cell_height, cell_width)
         };
 
         // Re-layout cell at correct position.
@@ -763,7 +742,7 @@ pub fn layout_table(
             item_context: elidex_layout_block::ItemContext::NormalFlow,
             assigned: cell_box::assignment(
                 &cell_styles[i],
-                effective_width,
+                cell_width,
                 child_inline_containing,
                 is_horizontal_wm,
             ),

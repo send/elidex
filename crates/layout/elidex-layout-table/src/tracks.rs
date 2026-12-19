@@ -1,10 +1,28 @@
 //! The boxes of table rows and row groups (CSS Tables 3 §3.11).
 
+use std::collections::HashSet;
+
 use elidex_ecs::{EcsDom, Entity};
-use elidex_layout_block::table_parts::is_table_row_group;
 use elidex_plugin::{LayoutBox, Rect};
 
 use crate::RowInfo;
+
+/// Keep the `placed` first rows, and take the boxes of the last layout from the other
+/// rows and from the row groups that have none of the rows kept.
+pub(crate) fn drop_unplaced(
+    dom: &mut EcsDom,
+    row_groups: &[Entity],
+    rows: &mut Vec<RowInfo>,
+    placed: usize,
+) {
+    for row in rows.drain(placed.min(rows.len())..) {
+        dom.remove_layout_box(row.entity);
+    }
+    let kept: HashSet<Entity> = rows.iter().filter_map(|row| row.group).collect();
+    for &group in row_groups.iter().filter(|group| !kept.contains(group)) {
+        dom.remove_layout_box(group);
+    }
+}
 
 /// Where the rows of a laid out table are, in the table's own axes.
 pub(crate) struct RowTracks<'a> {
@@ -23,18 +41,13 @@ impl RowTracks<'_> {
     /// and the spacing between them; a row group spans its rows and the spacing between
     /// them. Neither has margin, border or padding of its own.
     pub(crate) fn set_boxes(&self, dom: &mut EcsDom, rows: &[RowInfo]) {
-        // The grid can have fewer rows than the tree.
-        let rows = &rows[..rows.len().min(self.offsets.len())];
         for (index, row) in rows.iter().enumerate() {
             self.set_box(dom, row.entity, index, index);
         }
         let mut start = 0;
-        for rows in rows.chunk_by(|a, b| a.group_end_row == b.group_end_row) {
+        for rows in rows.chunk_by(|a, b| a.group == b.group) {
             let end = start + rows.len();
-            let group = dom.flat_tree_parent(rows[0].entity).filter(|&parent| {
-                is_table_row_group(elidex_layout_block::get_style(dom, parent).display)
-            });
-            if let Some(group) = group {
+            if let Some(group) = rows[0].group {
                 self.set_box(dom, group, start, end - 1);
             }
             start = end;

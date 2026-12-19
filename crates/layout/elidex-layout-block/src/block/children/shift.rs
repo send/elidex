@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use elidex_ecs::{EcsDom, Entity, InlineFlow};
-use elidex_plugin::{Vector, WritingModeContext};
+use elidex_plugin::{InlineClientRects, Vector, WritingModeContext};
 
 use super::super::is_block_level;
 
@@ -163,6 +163,12 @@ fn shift_descendants_inner(
         if !skip_shift {
             if let Some(mut lb) = dom.layout_box_mut(child) {
                 lb.content.origin += delta;
+            }
+            // The boxes of an inline element on its lines go with the box around them.
+            if let Ok(mut rects) = dom.world_mut().get::<&mut InlineClientRects>(child) {
+                for rect in &mut rects.0 {
+                    rect.origin += delta;
+                }
             }
         }
         // Under a throwaway probe, only the `LayoutBox` above moves; the render-

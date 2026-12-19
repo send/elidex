@@ -406,6 +406,8 @@ pub fn layout_inline_context_fragmented(
         content_origin,
         is_vertical,
         env.layout_generation,
+        &unoffset_origins,
+        progress.is_some(),
     );
 
     // Convert static positions from packer-relative to layout coordinates.

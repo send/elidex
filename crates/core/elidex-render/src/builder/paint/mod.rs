@@ -2,6 +2,7 @@
 
 #[cfg(test)]
 mod tests;
+mod track;
 
 use std::sync::Arc;
 
@@ -17,6 +18,8 @@ use elidex_text::{shape_text, to_fontdb_style, FontDatabase};
 
 use crate::display_list::{DisplayItem, DisplayList};
 use crate::font_cache::FontCache;
+
+pub(crate) use track::emit_track_background;
 
 use super::{
     families_as_refs, place_glyphs, DECIMAL_MARKER_GAP_FACTOR, MARKER_SIZE_FACTOR,
@@ -95,43 +98,6 @@ pub(crate) fn emit_background(
             dl,
         );
     }
-}
-
-/// Draw the background of a table row or row group in one of its cells (CSS Tables 3
-/// §5.3.2): the images are positioned and sized on the track's box, and the cell shows
-/// its part of them.
-pub(crate) fn emit_track_background(
-    track: &dyn BoxModel,
-    cell: &dyn BoxModel,
-    bg_images: Option<&BackgroundImages>,
-    style: &ComputedStyle,
-    dl: &mut DisplayList,
-) {
-    let part = cell.border_box();
-    let color = apply_opacity(style.background_color, style.opacity);
-    if color.a > 0 {
-        dl.push(DisplayItem::SolidRect { rect: part, color });
-    }
-    let Some(layers) = &style.background_layers else {
-        return;
-    };
-    dl.push(DisplayItem::PushClip {
-        rect: part,
-        radii: [0.0; 4],
-    });
-    let area = track.padding_box();
-    for (i, layer) in layers.iter().enumerate() {
-        emit_bg_layer(
-            layer,
-            i,
-            area,
-            style.opacity,
-            bg_images,
-            Vector::<f32>::ZERO,
-            dl,
-        );
-    }
-    dl.push(DisplayItem::PopClip);
 }
 
 /// Resolve background-size to concrete pixel dimensions.

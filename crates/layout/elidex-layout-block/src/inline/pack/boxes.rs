@@ -46,21 +46,31 @@ pub(in crate::inline) struct EntityBounds {
 /// Each entity that has a `ComputedStyle` (i.e. is an element, not a text node)
 /// and was tracked during line packing receives a `LayoutBox` with its
 /// bounding rectangle in layout coordinates.
+///
+/// Every pass writes the boxes anew: what is shifted after the inline layout (by
+/// `vertical-align` in a cell, a relative offset or a column) is shifted from here again.
+/// Two kinds of entity keep the box they have: an atomic inline (a key of `atomics`),
+/// whose own layout made it, and, in a fragment that `continues` an inline context, an
+/// element with a box, which is then the box of its first fragment
+/// (`#11-inline-relayout-box-staleness`: an element that begins there keeps the box of
+/// the last layout).
 pub(in crate::inline) fn assign_inline_layout_boxes(
     dom: &mut EcsDom,
     entity_bounds: &HashMap<Entity, EntityBounds>,
     content_origin: Point,
     is_vertical: bool,
     layout_generation: u32,
+    atomics: &HashMap<Entity, Point>,
+    continues: bool,
 ) {
     let (origin_x, origin_y) = (content_origin.x, content_origin.y);
     for (entity, bounds) in entity_bounds {
         if dom.world().get::<&ComputedStyle>(*entity).is_err() {
             continue;
         }
-        // Skip entities that already have a LayoutBox (e.g. from layout_child
-        // for atomic inline boxes like inline-block).
-        if dom.world().get::<&LayoutBox>(*entity).is_ok() {
+        if atomics.contains_key(entity)
+            || (continues && dom.world().get::<&LayoutBox>(*entity).is_ok())
+        {
             continue;
         }
         let (x, y, w, h) = if is_vertical {
@@ -92,14 +102,6 @@ pub(in crate::inline) fn assign_inline_layout_boxes(
         // fragment per line. A single-line element (`len() == 1` after the per-line
         // merge) exposes its one rect via the LayoutBox border box (the getClientRects
         // fallback), so no component is stored.
-        //
-        // NOTE (pre-existing, engine-wide — slot `#11-inline-relayout-box-staleness`):
-        // this runs only when the element has no LayoutBox yet (the `continue` above
-        // skips entities that already carry one). `layout_tree` never clears stale
-        // boxes, so on a *relayout* an inline element keeps its prior box and neither its
-        // LayoutBox nor a stale `InlineClientRects` is refreshed here. Reconciling that
-        // needs a generation-bump / box-teardown in the layout driver (it also leaves the
-        // LayoutBox itself stale), out of scope for this getClientRects-alignment slice.
         if bounds.line_rects.len() > 1 {
             let rects: Vec<elidex_plugin::Rect> = bounds
                 .line_rects
@@ -125,6 +127,10 @@ pub(in crate::inline) fn assign_inline_layout_boxes(
             let _ = dom
                 .world_mut()
                 .insert_one(*entity, elidex_plugin::InlineClientRects(rects));
+        } else {
+            let _ = dom
+                .world_mut()
+                .remove_one::<elidex_plugin::InlineClientRects>(*entity);
         }
     }
 }
