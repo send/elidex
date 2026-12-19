@@ -33,6 +33,10 @@ pub(crate) use pipeline::{
 pub mod quota;
 
 #[cfg(test)]
+mod render_constructs_cells;
+#[cfg(test)]
+mod render_constructs_effects;
+#[cfg(test)]
 mod slot_projection_tests;
 #[cfg(test)]
 mod tests;

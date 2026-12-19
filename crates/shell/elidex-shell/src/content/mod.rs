@@ -792,6 +792,10 @@ fn parent_message_allowed(parent_key: &str, target_origin: &str) -> bool {
 }
 
 #[cfg(test)]
+#[path = "../render_constructs_effects/content.rs"]
+pub(crate) mod render_constructs_content;
+
+#[cfg(test)]
 #[path = "../content_test_support.rs"]
 mod test_support;
 
