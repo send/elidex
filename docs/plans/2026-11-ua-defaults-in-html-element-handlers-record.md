@@ -728,3 +728,11 @@ completion condition, so the map is an operative input and not record. Moved byt
   - *k7* (A3-3, A3-4, A3-6, A2-4, A1-1): the later nested PRs' definition, what cannot be declined, item 7, the check of
     the landed code, what "unordered" covers and F8's contact, the query's crate (§1.8).
   - *Conditions and pointers* (A5-3 to A5-6, A3-7): §9.6 (34), §5.1, §7.5, §9.4, §9.5.
+- **Rev 5.5.3** (2026-12-19): the delta check of rev 5.5.2 (`74aa4634`): 19 of the 26 closed, 7 partly; IMP 1 (N1), MIN 11
+  (N2 – N12). PM 1909. No slice, edge or decision changes.
+  - *T-CLS compared a query with itself* (N1; A3-1): T-CLS and I18 read each registry value through the lookup.
+  - *`FormControlState.kind` is not the type state* (N2; A1-3): §1.1, §1.8, §5.1's table.
+  - *The check of the first nested PR at the program's end* (N3): §10.
+  - *The split and its gate* (N4, N5, N6; A5-1, A5-2): §5.1, §9.6 (27) and (15).
+  - *Who waits for what* (N7, N8, N12; A5-5, A3-4): §9.6 (34)(c), §5.3 F4-1b and §9.4 (D-6 falls to LC-3), k7.
+  - *Records of others* (N9, N11; A3-7): §9.6 (34)'s list, §9.5. N10 is in the slot text, which is the PM's to register.
