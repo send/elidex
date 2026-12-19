@@ -7,6 +7,7 @@ mod tests_abort_dependent;
 mod tests_abort_signal_option;
 mod tests_abort_statics;
 mod tests_add_event_listener;
+mod tests_array_binding;
 mod tests_array_buffer;
 mod tests_array_buffer_detach;
 mod tests_array_like;

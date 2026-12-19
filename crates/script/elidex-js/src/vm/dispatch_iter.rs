@@ -79,7 +79,11 @@ impl VmInner {
         let record = {
             let (mut frame, next) = self.root_iterator(iterator)?;
             frame.alloc_object(Object {
-                kind: ObjectKind::IteratorRecord { iterator, next },
+                kind: ObjectKind::IteratorRecord {
+                    iterator,
+                    next,
+                    done: false,
+                },
                 storage: PropertyStorage::shaped(super::shape::ROOT_SHAPE),
                 prototype: None,
                 extensible: false,
@@ -89,10 +93,25 @@ impl VmInner {
         Ok(())
     }
 
-    fn iterator_parts(&self) -> Result<(JsValue, JsValue), VmError> {
+    fn iterator_parts(&self) -> Result<(JsValue, JsValue, bool), VmError> {
         if let JsValue::Object(id) = self.peek()? {
-            if let ObjectKind::IteratorRecord { iterator, next } = &self.get_object(id).kind {
-                return Ok((*iterator, *next));
+            if let ObjectKind::IteratorRecord {
+                iterator,
+                next,
+                done,
+            } = &self.get_object(id).kind
+            {
+                return Ok((*iterator, *next, *done));
+            }
+        }
+        Err(VmError::internal("expected iterator record"))
+    }
+
+    fn mark_iterator_done(&mut self) -> Result<(), VmError> {
+        if let JsValue::Object(id) = self.peek()? {
+            if let ObjectKind::IteratorRecord { done, .. } = &mut self.get_object_mut(id).kind {
+                *done = true;
+                return Ok(());
             }
         }
         Err(VmError::internal("expected iterator record"))
@@ -100,7 +119,7 @@ impl VmInner {
 
     /// ECMA-262 §15.5.5 yield* calls the saved method with the resume value.
     pub(super) fn op_unpack_iterator(&mut self) -> Result<(), VmError> {
-        let (iterator, next) = self.iterator_parts()?;
+        let (iterator, next, _) = self.iterator_parts()?;
         self.pop()?;
         self.stack.push(iterator);
         self.stack.push(next);
@@ -281,25 +300,31 @@ impl VmInner {
 
     /// `Op::IteratorNext` — call `iterator.next()` and push `value` + `done`.
     pub(super) fn op_iterator_next(&mut self) -> Result<(), VmError> {
-        let (iterator, next) = self.iterator_parts()?;
-        match self.iter_next_with_method(iterator, next) {
-            Ok(Some(value)) => {
-                self.stack.push(value);
-                self.stack.push(JsValue::Boolean(false));
+        let (iterator, next, done) = self.iterator_parts()?;
+        let value = if done {
+            None
+        } else {
+            // ECMA-262 IteratorStepValue sets [[Done]] on exhaustion and
+            // on abrupt completion of next, done or value access.
+            let step = self.iter_next_with_method(iterator, next);
+            if !matches!(step, Ok(Some(_))) {
+                self.mark_iterator_done()?;
             }
-            Ok(None) => {
-                self.stack.push(JsValue::Undefined);
-                self.stack.push(JsValue::Boolean(true));
-            }
-            Err(e) => return Err(e),
-        }
+            step?
+        };
+        self.stack.push(value.unwrap_or(JsValue::Undefined));
+        self.stack.push(JsValue::Boolean(value.is_none()));
         Ok(())
     }
 
     /// `Op::IteratorRest` — collect remaining iterator elements into a new array.
     pub(super) fn op_iterator_rest(&mut self) -> Result<(), VmError> {
-        let (iterator, next) = self.iterator_parts()?;
-        let elements = self.collect_remaining(iterator, next, "Array allocation failed");
+        let (iterator, next, done) = self.iterator_parts()?;
+        let elements = if done {
+            Ok(Vec::new())
+        } else {
+            self.collect_remaining(iterator, next, "Array allocation failed")
+        };
         self.pop()?;
         let arr = self.create_array_object(elements?);
         self.stack.push(JsValue::Object(arr));
@@ -308,8 +333,13 @@ impl VmInner {
 
     /// `Op::IteratorClose` — keep the record rooted across the return getter and call.
     pub(super) fn op_iterator_close(&mut self) -> Result<(), VmError> {
-        let (iterator, _) = self.iterator_parts()?;
-        let result = self.iter_close(iterator);
+        let (iterator, _, done) = self.iterator_parts()?;
+        let result = if done {
+            Ok(())
+        } else {
+            self.mark_iterator_done()?;
+            self.iter_close(iterator)
+        };
         self.pop()?;
         result
     }

@@ -138,7 +138,11 @@ pub enum ObjectKind {
     Error { name: StringId },
     /// ECMA-262 §7.4 Iterator Record kept across bytecode steps and suspension.
     /// Internal only. Never expose this object to script.
-    IteratorRecord { iterator: JsValue, next: JsValue },
+    IteratorRecord {
+        iterator: JsValue,
+        next: JsValue,
+        done: bool,
+    },
     /// For-in iterator state.
     ForInIterator(ForInState),
     /// Array/iterable iterator state.
