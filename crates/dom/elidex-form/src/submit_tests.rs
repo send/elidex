@@ -72,6 +72,8 @@ fn collect_form_data_basic() {
     let mut dom = EcsDom::new();
     let (form, _) = make_form_with_input(&mut dom, "q", "hello");
     let data = collect_form_data(&dom, form);
+    // This text input has no dirname. HTML §4.10.22.4 step 5.11 would
+    // require a second entry immediately after q for a nonempty dirname.
     assert_eq!(data.len(), 1);
     assert_eq!(data[0].name, "q");
     assert_eq!(data[0].value, "hello");
@@ -111,6 +113,9 @@ fn collect_form_data_file_does_not_submit_value_attribute() {
 
 #[test]
 fn collect_form_data_skips_disabled() {
+    // This direct child exercises only the disabled condition in HTML
+    // §4.10.22.4 step 5.1. An enabled field under a datalist must also
+    // be skipped (#11-form-entry-datalist-ancestor).
     let mut dom = EcsDom::new();
     let form = dom.create_element_ownerless_fixture("form", Attributes::default());
     let mut attrs = Attributes::default();
@@ -520,7 +525,8 @@ fn submitter_entry_included() {
     let _ = dom.world_mut().insert_one(btn, fcs);
     let _ = dom.append_child(form, btn);
     let (_, _, _, data) = navigate(build_form_submission(&dom, form, Some(btn)));
-    // Submit buttons are not in the normal data, but the submitter is added.
+    // This named submitter is enabled and has no datalist ancestor.
+    // It passes the exclusions in HTML §4.10.22.4 step 5.1.
     assert!(data.iter().any(|e| e.name == "action" && e.value == "save"));
 }
 
@@ -661,7 +667,7 @@ fn percent_encode_asterisk() {
         name: "q".into(),
         value: "a*b".into(),
     }];
-    // WHATWG URL §5.2: * (0x2A) is in the unreserved set.
+    // URL §5.2 step 3.3 uses the form percent-encode set, which excludes '*' (§1.3).
     assert_eq!(encode_form_urlencoded(&data), "q=a*b");
 }
 

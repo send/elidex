@@ -40,6 +40,11 @@ pub enum FormSubmission {
 }
 
 /// Encode form data entries as `application/x-www-form-urlencoded`.
+///
+/// Before URL serialization, HTML §4.10.22.6 steps 2.1 and 2.3 replace
+/// lone CR and lone LF in both names and values with CRLF, preserving
+/// existing CRLF pairs. This conversion is missing (#11-form-urlencoded-crlf).
+/// For example, a lone LF in a name becomes `%0A` here instead of `%0D%0A`.
 #[must_use]
 pub fn encode_form_urlencoded(data: &[FormDataEntry]) -> String {
     data.iter()
@@ -54,11 +59,9 @@ pub fn encode_form_urlencoded(data: &[FormDataEntry]) -> String {
         .join("&")
 }
 
-/// Minimal percent-encoding for form data (application/x-www-form-urlencoded).
-///
-/// Per WHATWG URL §5.2: the application/x-www-form-urlencoded byte serializer
-/// outputs bytes `0x2A` (`*`), `0x2D` (`-`), `0x2E` (`.`), `0x30`-`0x39` (`0-9`),
-/// `0x41`-`0x5A` (`A-Z`), `0x5F` (`_`), `0x61`-`0x7A` (`a-z`) verbatim.
+/// URL §5.2 steps 3.2 and 3.3 encode each name and value separately.
+/// The form percent-encode set (URL §1.3) leaves ASCII alphanumerics
+/// and `*`, `-`, `.`, `_` intact. Spaces become `+`.
 fn percent_encode(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for ch in s.bytes() {
@@ -137,9 +140,9 @@ pub fn read_form_attrs(dom: &EcsDom, form_entity: Entity) -> FormAttrs {
 ///   non-empty submit-button `formaction`), and the normalized method.
 ///
 /// HTML §4.10.22.3 step 7 passes the submitter to entry-list construction.
-/// Section 4.10.22.4 step 5 skips disabled controls and buttons other than
-/// the submitter. This navigation path separately appends the named submit
-/// button and can therefore include a disabled submitter.
+/// Section 4.10.22.4 step 5.1 skips buttons other than the submitter.
+/// Even the submitter must pass the disabledness and datalist ancestor
+/// checks. This navigation path appends the named submit button separately.
 #[must_use]
 pub fn build_form_submission(
     dom: &EcsDom,
@@ -162,7 +165,9 @@ pub fn build_form_submission(
     }
 
     let mut data = collect_form_data(dom, form_entity);
-    // This separate append checks the stored kind and name but omits disabledness.
+    // Checking only kind and name can include a disabled submitter
+    // (#11-form-disabled-submitter-entry) or one under a datalist
+    // (#11-form-entry-datalist-ancestor).
     if let Some(submitter_entity) = submitter {
         if let Ok(fcs) = dom.world().get::<&FormControlState>(submitter_entity) {
             if fcs.kind == FormControlKind::SubmitButton && !fcs.name.is_empty() {
@@ -179,6 +184,9 @@ pub fn build_form_submission(
                     name: fcs.name.clone(),
                     value,
                 });
+                // For an input submitter with a nonempty dirname, this
+                // separate append also misses the direction entry (HTML
+                // §4.10.22.4 step 5.11, #11-form-entry-dirname).
             }
         }
     }
@@ -357,7 +365,17 @@ pub fn collect_form_data(dom: &EcsDom, form_entity: Entity) -> Vec<FormDataEntry
     entries
 }
 
-/// Collect a single control's form data entry.
+/// Collect entries for a control found by either the descendant walk
+/// or the form attribute lookup. HTML §4.10.22.4 step 5.1 excludes a
+/// field with a datalist ancestor in either case. This check is missing
+/// (#11-form-entry-datalist-ancestor). An input's list attribute alone
+/// does not imply ancestry (§4.10.8).
+///
+/// HTML §4.10.22.4 step 5.11 applies after the field's own entry. For an
+/// auto-directionality form-associated element (§3.2.6.4) with a nonempty
+/// dirname, append an entry named by that attribute with the element's
+/// directionality ("ltr" or "rtl"). This collector omits that entry
+/// (#11-form-entry-dirname).
 fn collect_control_entry(dom: &EcsDom, entity: Entity, entries: &mut Vec<FormDataEntry>) {
     let Ok(fcs) = dom.world().get::<&FormControlState>(entity) else {
         return;

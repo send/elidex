@@ -167,7 +167,7 @@ impl DrainHost for App {
     /// drain) so a suppressed `location.*` cannot re-fire a turn late, and the
     /// request is not applied here — a queued traversal supersedes it. That
     /// enqueue-time supersede is a deliberate **divergence** from §7.4.2.2
-    /// *Beginning navigation* step 19, whose gate (*ongoing navigation* =
+    /// *Beginning navigation* step 20, whose gate (*ongoing navigation* =
     /// "traversal") only §7.4.6.1 step 8.4 sets, inside the APPLY — see the
     /// `DrainHost::handle_navigation` contract and slot
     /// `#11-nav-supersede-window-vs-ongoing-navigation`. App-mode does not DROP the
@@ -236,7 +236,7 @@ impl DrainHost for App {
     /// held** ([`handle_navigation`](Self::handle_navigation)): the navigable really
     /// did traverse, so elidex's enqueue-time supersede stands. (It stands as a
     /// deliberate divergence — the navigation was issued BEFORE the apply, so
-    /// §7.4.2.2 step 19 never gated it either way; slot
+    /// §7.4.2.2 step 20 never gated it either way; slot
     /// `#11-nav-supersede-window-vs-ongoing-navigation`.) That is the §7.4.2 leg
     /// of the identical rule the coordinator applies to the §7.4.4 leg — its
     /// `traversal_applied` latch cancels a deferred `SyncUpdate` on exactly this

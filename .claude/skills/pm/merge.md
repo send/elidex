@@ -1,18 +1,18 @@
 # pm/merge.md — /pm §4・§5 の本文 (節番号は SKILL.md と同じ)
 
-## 4. Merge 検証 → "merge at head <sha>"
+## 4. Merge の基準 (判断は lane、PM 1856) と、PM に上がってきた時の扱い
 
-driver の「CI green、review loop 終了、head `<sha>`」を受けたら、**PM 自身が** 確かめる。**最初に** merge report を走らせる (読み取りだけ。各行が何を見るかは script の docstring が正で、ここに写さない):
+merge するかは lane の driver が決める (`/drive` §6)。本節は **基準の正** で、driver も PM もここの項目で確かめる。PM が本節を使うのは 3 つの時: (a) driver が NEEDS-PM / FAIL / ERROR の行か MANUAL の行の判断を送ってきた時、(b) Codex driver の PR — PM が report を走らせて path を lane に送る (判断と merge は lane。gatekeeper が report を渡すようになるまで。CS の comment-only PR は `codex.md` §3)、(c) PM が起こした PR を merge する時。**最初に** merge report を走らせる (読み取りだけ。各行が何を見るかは script の docstring が正で、ここに写さない):
 
 ```sh
 python3 -I /Users/kazuaki/repos/send.sh/elidex-pm-trial/tools/merge_report.py <N> --head <sha>   # converge-manual-ok
 ```
 
 - **PASS** の行は、下の対応する確認 (head・mergeStateStatus・CI・threads・Codex の 3 channel と dry・ratchet・landing 条件と control・merge ref の鮮度) の代わりになる。手で重ねない
-- **FAIL** は merge しない (go を出さない)。直させてから走らせ直す
-- **NEEDS-PM** と末尾の **MANUAL** は PM の判断。例: single-pass の fix commit の後の codex 行 (dry の対象 commit が head でない)、lockfile / toolchain の行、landing 条件の hit の充足の証拠、main-moved の重なり
-- **ERROR** は、その確認が走っていない。PM が下の手順で手でやる (pass と読まない)
-- tool が見ない確認は下に全部残る: Codex driver の gate file の祖先と gate 後の commit (Codex driver が書いた PR の行)、gate 後の main の merge の `--remerge-diff`、review loop の終わり方、台帳に写す文面の用意
+- **FAIL** は merge しない。直してから走らせ直す
+- **NEEDS-PM** は PM の判断 (driver が行の名前と report の path を送ってくる)。例: single-pass の fix commit の後の codex 行 (dry の対象 commit が head でない)、lockfile / toolchain の行、landing 条件の hit の充足の証拠、main-moved の重なり
+- **ERROR** は、その確認が走っていない。driver は PM に送り、PM が下の手順で手でやる (pass と読まない)
+- tool が見ない確認 (末尾の **MANUAL** と下の checklist の該当の行) は driver が自分で確かめ、判断が要れば PM に送る: Codex driver の gate file の祖先と gate 後の commit (Codex driver が書いた PR の行)、gate 後の main の merge の `--remerge-diff`、review loop の終わり方、台帳に写す文面の用意
 
 以下は report が使えない時、または ERROR / NEEDS-PM の行を手で確かめる時の手順:
 
@@ -48,16 +48,16 @@ gh pr checks <N> -R send/elidex
 - [ ] review loop がその PR の合意した終わり方で終わっている
 - [ ] 着地時に台帳へ写す文面 (`<path>:<lines>`) か landing リストが用意されている
 
-全部通ったら driver に **`merge at head <sha>`** (その PR・その head だけ)。driver 側の手順 (直前の再確認、
-merge のコマンド、head が動いていた時) は `/drive` §6。
+上がってきた行を PM が確かめて通ったら、driver に **`merge at head <sha>`** (その PR・その head だけ)。通らなければ直させる。
+driver 側の手順は `/drive` §6。
 
-- driver の PR は driver が merge する (PM 110)。Dependabot の PR も CI/tools lane が実行する (PM 240)。
-- Codex driver の PR (PM 996 / 1003、打ち方は `/drive` の `codex.md` の merge 行): L1 (plan memo の PR) は、同じ確認の後の `merge at head <sha>` を受けて driver が `~/.codex/bin/pr-merge` で merge する。CS の comment-only PR は CS が `codex.md` §3 の checklist で自分で merge する。
-- PM が起こした PR も、同じ確認の後に PM が同じコマンドで merge する。
+- driver の PR は driver が判断して merge する (PM 1856。PM 110 の「PM の go の後」を置き換える)。Dependabot の PR も CI/tools lane が同じ規則で実行する (PM 240)。
+- Codex driver の PR も同じ規則で、打ち方は `~/.codex/bin/pr-merge` (`/drive` の `codex.md` の merge 行、PM 1003)。CS の comment-only PR は CS が `codex.md` §3 の checklist で自分で merge する (PM 996)。
+- PM が起こした PR は、PM が report を走らせ、同じ基準で PM が同じコマンドで merge する。
 
 ## 5. 着地 (merge commit の報告を受けたら)
 
-1. `git fetch` して merge commit が origin/main にあるか確かめる (`git log -1 <sha>`)。
+1. `git fetch` して merge commit が origin/main にあるか確かめる (`git log -1 <sha>`)。landing report に CI の件数と tree-SAME の結果 (`/drive` §7) が無ければ lane に聞く。
 2. pmo に渡す: landing リストのパス (無ければ lane の `<path>:<lines>` と PM の決定)、landings ledger の 1 行の
    中身 (PR、type(scope)、lane、merge sha、PM が確認した head、gate / review の要約、defer delta)。
    slot の文面は **merge commit 上のファイルから** 写させる (報告文から写さない)。close / by-design も行を持つ。

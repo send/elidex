@@ -7,8 +7,8 @@
 //!
 //! Per CLAUDE.md "Layering mandate", this module contains only the
 //! engine-bound responsibilities: prototype install, brand check,
-//! WebIDL coercion (`observedAttributes` static getter → `Sequence<
-//! DOMString>` → `Vec<String>`), DOMException mapping, and one-line
+//! Web IDL conversion of `observedAttributes` to `sequence<DOMString>`
+//! (stored as `Vec<DomString>`), DOMException mapping, and one-line
 //! dispatch into the registry helpers. The validation /
 //! state transitions live in
 //! [`elidex_custom_elements`]; the shadow-including descendant walker
@@ -84,6 +84,9 @@ impl VmInner {
         });
 
         let wk = &self.well_known;
+        // The remaining HTML §4.13.4 methods are `getName`
+        // (`#11-ce-registry-get-name`) and `initialize`
+        // (`#11-shadow-scoped-custom-element-registry`).
         let methods: [(_, NativeFn); 4] = [
             (wk.ce_define, define::native_ce_define as NativeFn),
             (wk.get, lookup::native_ce_get),
@@ -96,13 +99,10 @@ impl VmInner {
 
         self.custom_element_registry_prototype = Some(proto_id);
 
-        // `CustomElementRegistry` declares no constructor operation, so
-        // both call and construct throw "Illegal constructor" at the gate
-        // (WebIDL §3.7.1 (Interface object) creation algorithm step 1.1;
-        // HTML §4.13.4 declares CustomElementRegistry with no exposed ctor). The
-        // identifier still needs a global binding so `customElements
-        // instanceof CustomElementRegistry` and `CustomElementRegistry
-        // .prototype` parity work.
+        // HTML §4.13.4 defines `new CustomElementRegistry()` to create a
+        // scoped registry (`#11-shadow-scoped-custom-element-registry`).
+        // The VM still rejects construction. The global binding provides
+        // `CustomElementRegistry.prototype` and supports `instanceof`.
         let ctor = self.create_illegal_constructor_function(
             "CustomElementRegistry",
             super::super::value::native_illegal_constructor_unreachable,
@@ -124,9 +124,10 @@ impl VmInner {
         let ctor_name_sid = self.well_known.custom_element_registry_global;
         self.globals.insert(ctor_name_sid, JsValue::Object(ctor));
 
-        // `globalThis.customElements` — install eagerly as a data
-        // property, mirroring `globalThis.crypto`. Identity is stable
-        // across reads via `custom_element_registry_instance`.
+        // The Window getter returns the associated Document's registry
+        // (HTML §4.13.4). The VM installs the cached wrapper as a data
+        // property here. Web IDL §3.7.6 requires a readonly accessor
+        // (`#11-window-platform-object-rigor-engine-wide`).
         let instance_id = self.alloc_or_cached_custom_element_registry();
         let cer_key = PropertyKey::String(self.well_known.custom_elements_accessor);
         self.define_shaped_property(
@@ -137,16 +138,12 @@ impl VmInner {
         );
     }
 
-    /// Return the per-VM `CustomElementRegistry` singleton wrapper,
-    /// allocating it on the first call. The slot is **realm-structural**
-    /// (Codex #459 R3-1 + R4): once minted it is NEVER cleared — not on a
-    /// per-turn `Vm::unbind` NOR at `Vm::teardown_document` — because
-    /// `globalThis.customElements` is an install-once data property that keeps
-    /// it rooted, and clearing the slot would let a rebind re-mint a duplicate
-    /// and misclassify the page's own registry as `Foreign`. Only the backing
-    /// `ce_registry` DATA is document-lifetime; after teardown the surviving
-    /// wrapper reads an empty registry. Re-allocated lazily only on the first
-    /// access of a freshly-constructed `Vm`.
+    /// Return the per-VM `CustomElementRegistry` wrapper, allocating it on
+    /// the first call. The cache roots the wrapper even if script deletes
+    /// `globalThis.customElements`. Keeping the same ID across unbind and
+    /// document teardown lets `convert_custom_element_registry_member`
+    /// recognize a retained reference as `Document` after a rebind
+    /// (Codex #459 R3-1 + R4).
     pub(in crate::vm) fn alloc_or_cached_custom_element_registry(&mut self) -> ObjectId {
         if let Some(id) = self.custom_element_registry_instance {
             return id;
@@ -205,12 +202,10 @@ pub(super) enum RegistryMember {
     /// (`globalThis.customElements`).
     Document,
     /// A genuine `CustomElementRegistry` object that is NOT the
-    /// document's singleton. Effectively unreachable today — the
-    /// interface has no exposed constructor, so a second live registry
-    /// cannot be minted, and the document's singleton wrapper now
-    /// survives a `Vm::unbind`/rebind cycle (`custom_element_registry_
-    /// instance` is document-lifetime, Codex #459 R3-1), so a retained
-    /// `customElements` reference always re-classifies as `Document`.
+    /// document's singleton. The VM cannot yet construct scoped registries
+    /// (HTML §4.13.4). Its cached wrapper survives unbind and document
+    /// teardown, so a retained `customElements` reference still classifies
+    /// as `Document` after a rebind.
     /// Kept for spec-completeness of the `CustomElementRegistry?` member.
     Foreign,
 }

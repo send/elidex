@@ -381,7 +381,7 @@ fn app_turn_completion_terminates_at_the_cap_and_leaves_the_residue_staged() {
 ///    cursor, so the hold is refuted rather than cancelled.
 /// 2. The in-iteration tail reinstates it. It resolves SameDocument, so
 ///    `same_document_step` runs and its `hashchange` handler runs **within this
-///    turn** — the drain-timing divergence from WHATWG HTML §7.4.6.2 step 6.4.5
+///    turn** — the drain-timing divergence from WHATWG HTML §7.4.6.2 step 7.4.5
 ///    that [`app_same_document_navigate_mid_loop_does_not_end_the_turn`] states in
 ///    full. The discriminator below depends on it, so a change to `hashchange`
 ///    scheduling will fail THIS test too, and that is why.
@@ -579,7 +579,7 @@ fn app_failed_mid_loop_load_does_not_move_the_document_marker() {
 /// The `hashchange` leg rides a **known in-tree divergence**, stated here so the
 /// chain is not mistaken for spec-shaped — and stated precisely, because the
 /// obvious summary is wrong. WHATWG HTML §7.4.6.2 *update document for history
-/// step application* step 6.4.5 **queues a global task** on the DOM manipulation
+/// step application* step 7.4.5 **queues a global task** on the DOM manipulation
 /// task source to fire `hashchange`, and elidex **does queue it** —
 /// `VmInner::deliver_history_step_events` calls
 /// `queue_task(PendingTask::HashChange)`. The divergence is the **drain timing**:

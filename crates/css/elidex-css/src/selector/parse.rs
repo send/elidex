@@ -1,10 +1,10 @@
 //! Selector parsing: tokenization to `Selector` components.
 
-use cssparser::{Parser, Token};
+use cssparser::{Delimiter, Parser, Token};
 
 use super::types::{
-    AnPlusB, AttributeMatcher, NthDirection, PseudoClass, PseudoElement, SelectorComponent,
-    Specificity,
+    AnPlusB, AttributeMatcher, MatchesAnyKind, NthDirection, PseudoClass, PseudoElement,
+    SelectorComponent, Specificity,
 };
 use super::Selector;
 
@@ -17,6 +17,7 @@ const MAX_SELECTOR_COMPONENTS: usize = 512;
 enum ListContext {
     Outer,
     Real,
+    Forgiving,
 }
 
 // Work belongs to an outer selector, including failed nested trials.
@@ -24,6 +25,7 @@ enum ListContext {
 #[derive(Default)]
 struct Work {
     components: usize,
+    attempts: usize,
     exhausted: bool,
 }
 
@@ -86,15 +88,65 @@ fn parse_list_inner(
     state: &mut ParseState<'_>,
     context: ListContext,
 ) -> Result<Vec<Selector>, ()> {
-    input
-        .parse_comma_separated(|member| {
-            if context == ListContext::Outer {
-                *state.work = Work::default();
+    let mut list = Vec::new();
+    loop {
+        match context {
+            ListContext::Outer => *state.work = Work::default(),
+            ListContext::Real => {}
+            ListContext::Forgiving => {
+                // Empty and malformed alternatives can cost zero components.
+                state.work.attempts += 1;
+                state
+                    .work
+                    .require(state.work.attempts < MAX_SELECTOR_COMPONENTS)?;
             }
+        }
+        // cssparser consumes the whole member even on error, skipping nested commas.
+        let result = input.parse_until_before(Delimiter::Comma, |member| {
             parse_complex(member, state, context)
                 .map_err(|()| member.new_custom_error::<(), ()>(()))
-        })
-        .map_err(|_| ())
+        });
+        state.work.check()?;
+        match result {
+            Ok(selector) => list.push(selector),
+            Err(_) if context == ListContext::Forgiving => {}
+            Err(_) => return Err(()),
+        }
+        match input.next() {
+            Ok(Token::Comma) => {}
+            Err(_) => return Ok(list),
+            Ok(_) => return Err(()),
+        }
+    }
+}
+
+// Selectors 4 §16.1 and CSS Syntax 3 §7.2: even a discarded alternative
+// must have no bad tokens or unmatched closers. Check before selector
+// recovery skips a tail. Bound descent separately for unknown blocks.
+fn validate_argument<'i>(
+    input: &mut Parser<'i, '_>,
+    work: &mut Work,
+    depth: u8,
+) -> Result<(), cssparser::ParseError<'i, ()>> {
+    while let Ok(token) = input.next_including_whitespace_and_comments() {
+        match token {
+            Token::Function(_)
+            | Token::ParenthesisBlock
+            | Token::SquareBracketBlock
+            | Token::CurlyBracketBlock => {
+                work.require(depth < 32)
+                    .map_err(|()| input.new_custom_error(()))?;
+                input.parse_nested_block(|block| validate_argument(block, work, depth + 1))?;
+            }
+            token if token.is_parse_error() => return Err(input.new_custom_error(())),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn maximum(list: &[Selector]) -> Specificity {
+    list.iter().map(|s| s.specificity).max().unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -471,6 +523,16 @@ fn parse_pseudo(
                     })
                     .map_err(|_: cssparser::ParseError<'_, ()>| ()),
                 Token::Function(ref name) => {
+                    let kind = if name.eq_ignore_ascii_case("is") {
+                        Some(MatchesAnyKind::Is)
+                    } else if name.eq_ignore_ascii_case("where") {
+                        Some(MatchesAnyKind::Where)
+                    } else {
+                        None
+                    };
+                    if let Some(kind) = kind {
+                        return parse_matches_any(inner, state, kind, components, specificity);
+                    }
                     let (direction, typed) = match name.to_ascii_lowercase().as_str() {
                         "nth-child" => (NthDirection::FromStart, false),
                         "nth-last-child" => (NthDirection::FromEnd, false),
@@ -522,6 +584,32 @@ fn parse_pseudo(
     Ok(())
 }
 
+fn parse_matches_any(
+    input: &mut Parser,
+    state: &mut ParseState<'_>,
+    kind: MatchesAnyKind,
+    components: &mut Vec<SelectorComponent>,
+    specificity: &mut Specificity,
+) -> Result<(), ()> {
+    let mut nested = state.function()?;
+    let list = input
+        .parse_nested_block(|block| {
+            let start = block.state();
+            validate_argument(block, nested.work, 0)?;
+            block.reset(&start);
+            parse_list_inner(block, &mut nested, ListContext::Forgiving)
+                .map_err(|()| block.new_custom_error::<(), ()>(()))
+        })
+        .map_err(|_| ())?;
+    // Selectors 4 §4.4 and §15: only :is() adds the strongest retained
+    // weight. :where() leaves the rest of the compound unchanged.
+    if kind == MatchesAnyKind::Is {
+        *specificity = specificity.saturating_add(maximum(&list));
+    }
+    components.push(SelectorComponent::MatchesAny(kind, list));
+    Ok(())
+}
+
 /// The caller commits only after the whole nested block succeeds.
 fn parse_position<'i>(
     block: &mut Parser<'i, '_>,
@@ -552,12 +640,7 @@ fn parse_position<'i>(
         )
     };
     // Selectors 4 §15 uses the most specific branch, even on a miss.
-    let extra = filter
-        .iter()
-        .flatten()
-        .map(|s| s.specificity)
-        .max()
-        .unwrap_or_default();
+    let extra = maximum(filter.as_deref().unwrap_or_default());
     Ok((
         SelectorComponent::NthChild {
             direction,
@@ -676,6 +759,30 @@ mod strict_list_work {
     ) -> Result<Vec<Selector>, ()> {
         let mut input = cssparser::ParserInput::new(css);
         parse_list_inner(&mut Parser::new(&mut input), state, context)
+    }
+
+    #[test]
+    fn selector_is_spent_work_and_saturation() {
+        let mut work = Work::default();
+        let mut state = ParseState::root(&mut work);
+        parse(":is(:is(.x,,) junk(),.hit)", &mut state, ListContext::Outer).unwrap();
+        // The failed branch spends .x, the inner function and the descendant
+        // combinator before junk(). The retained .hit and outer function add two.
+        assert_eq!((state.work.attempts, state.work.components), (5, 5));
+        assert!(!state.work.exhausted);
+        let over = format!(":is({}.x)", ",".repeat(511));
+        assert!(parse(&over, &mut state, ListContext::Outer).is_err());
+        assert_eq!((state.work.attempts, state.work.components), (512, 0));
+        assert!(state.work.exhausted);
+
+        let mut list = parse(".x,#y", &mut state, ListContext::Outer).unwrap();
+        let weight = Specificity {
+            id: u16::MAX,
+            class: u16::MAX,
+            tag: u16::MAX,
+        };
+        list[0].specificity = weight;
+        assert_eq!(maximum(&list).saturating_add(weight), weight);
     }
 
     #[test]

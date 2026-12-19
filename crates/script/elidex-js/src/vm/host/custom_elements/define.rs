@@ -116,17 +116,13 @@ pub(crate) fn native_ce_define(
         ));
     }
 
-    // 2c. HTMLConstructor brand check ([C1] §3.2.3 — invoked from
-    // [C3] §4.13.4 `define` algorithm). The ctor's `[[Prototype]]`
-    // chain must reach `globalThis.HTMLElement`; otherwise the
-    // sync-construct + upgrade paths skip the prototype splice and
-    // the resulting wrapper's chain is broken (Test #2
-    // `instanceof_post_upgrade` would fail at upgrade-time despite
-    // define succeeding). Runs AFTER spec steps 2-4 so name /
-    // dup-name / dup-ctor errors surface with the spec-mandated
-    // SyntaxError / NotSupportedError instead of being preempted by
-    // a TypeError (D-17b R14 G14-1). Cycle-safe via the depth-bound
-    // walk in `html_element::validate_html_element_constructor_chain`.
+    // 2c. VM-defined inheritance check (`#11-ce-define-no-htmlelement-chain-check`).
+    // HTML §4.13.4 `define` checks IsConstructor at step 1 and reads
+    // the constructor's `prototype` property at steps 14.1–14.2 to check
+    // that its value is an Object. The VM additionally walks the
+    // constructor's own `[[Prototype]]` chain. Run this after steps 2–4
+    // so invalid names and duplicate registrations take precedence
+    // over the VM's TypeError (D-17b R14 G14-1).
     super::html_element::validate_html_element_constructor_chain(ctx.vm, ctor_id)?;
 
     // 3. options.extends — v1 rejects customized built-in elements via
@@ -142,10 +138,10 @@ pub(crate) fn native_ce_define(
         ));
     }
 
-    // 4. Read `constructor.observedAttributes` static getter and
-    //    coerce as `Sequence<DOMString>` (HTML §4.13.4 step 14.6 +
-    //    WebIDL §3.2.21).  An exception inside the getter / ToString
-    //    coercion propagates out of define() per spec.
+    // 4. HTML §4.13.4 `define` step 14.5 reads `constructor.observedAttributes`
+    //    only if the stored `attributeChangedCallback` is non-null. The VM
+    //    always reads it here, so even a class without that callback can
+    //    trigger a getter exception (`#11-ce-lifecycle-callbacks-read-once-at-define`).
     let observed_attributes = read_observed_attributes(ctx, ctor_id)?;
 
     // 5. Register the definition (delegates name-validity check +
@@ -200,11 +196,10 @@ pub(crate) fn native_ce_define(
     // 7. Resolve any pending whenDefined() Promises for this name.
     resolve_when_defined(ctx, &name, ctor_id);
 
-    // 8. Flush queued reactions (Upgrades for the just-defined name
-    //    fire synchronously: §4.13.4 define() step 18 enqueues them
-    //    via "upgrade particular elements within a document", and
-    //    §4.13.6 "Custom element reactions" gates the entire define()
-    //    body inside a CE reactions stack frame).
+    // 8. HTML §4.13.4 `define` step 18 upgrades candidates for the global
+    //    registry by enqueueing reactions. HTML §4.13.7 `[CEReactions]`
+    //    step 4 invokes reactions before return. The VM flushes its shared
+    //    queue here (`#11-ce-element-queue-grouping`).
     ctx.vm.flush_ce_reactions();
 
     Ok(JsValue::Undefined)
@@ -248,7 +243,10 @@ fn read_extends_option(
     }
 }
 
-/// HTML §4.13.4 converts observedAttributes to `sequence<DOMString>`.
+/// HTML §4.13.4 `define` step 14.5.2 converts every value except `undefined`
+/// to `sequence<DOMString>`. Web IDL §3.2.21 step 1 rejects `null` with a
+/// TypeError. The VM treats both `undefined` and `null` as an empty sequence
+/// (`#11-ce-lifecycle-callbacks-read-once-at-define`).
 /// Preserve case and code units, including when deduplicating names.
 fn read_observed_attributes(
     ctx: &mut NativeContext<'_>,

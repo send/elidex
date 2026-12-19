@@ -26,13 +26,13 @@ The decision is a **per-PR judgment per axis ("could this change plausibly trip 
 
 | Axis | Fires (→ run, not skip) when… (non-exhaustive) |
 |---|---|
-| 1 Layering | a `vm/host/` change, OR a core-vs-compat VM change (`crates/script/elidex-js/src/vm/` outside `host/` — e.g. a sloppy-mode / Annex-B slot in core VM) |
+| 1 Layering | Step 1's Axis 1 trigger prints one path or more, or failed, or you can see a DOM / selector / form algorithm added outside those paths. Otherwise Agent 1 is not launched and the summary row reads `not fired (0 of N files)`. |
 | 2 ECS-native | any ECS component / code-logic change |
 | 3 Pragmatic | a stub / scope-cut / edge-dense bundling |
 | 4 Spec citation | a spec citation added / renumbered / edited, OR a **new citation-required surface** (native / DomApiHandler / engine-indep algorithm that should carry a spec citation, even if one wasn't added) — and an external silent-zero round does NOT prove webref §/AO lookups ran |
 | 5 Project-context | a defer-ledger / slot / roadmap change, or a past-lesson re-introduction. Step 1's `context-check` always runs; this row decides only the judgment agent. |
 
-**The one non-obvious case**: an edit that changes *review/enforcement behavior itself* — a detect entry, workflow step, gate, skip rule, axis definition, or the gate tooling (`.claude/skills/**`, `.claude/tools/**` e.g. `webref`, `.claude/hooks/**`) — **cannot honestly show yield 0** (it alters how the gates behave despite touching no Rust), so it is never skippable — run the **full** `/pre-push` gate, not a per-stage subset. This matters most for executable gate code (`.py` / `.sh` / `webref`): `mise run ci` runs the trip-wires and the Python suites (`tools-test`), and the cargo tasks only when the change hits `.github/ci-paths.yml` (a `ci-scope:` line says which ran); these check only what the gate code's own tests assert, so the correctness/quality stages remain its only *review* coverage. Genuinely skippable = pure inert doc/comment text (typo / wording / formatting) tripping none of the rows above.
+**The one non-obvious case**: an edit that changes *review/enforcement behavior itself* — a detect entry, workflow step, gate, skip rule, axis definition, or the gate tooling (`.claude/skills/**`, `.claude/tools/**` e.g. `webref`, `.claude/hooks/**`) — **cannot honestly show yield 0** (it alters how the gates behave despite touching no Rust), so it is never skippable — run the **full** `/pre-push` gate, not a per-stage subset. This matters most for executable gate code (`.py` / `.sh` / `webref`): `mise run ci` runs the trip-wires and the Python suites (`tools-test`), and the cargo tasks only when the change hits `.github/ci-paths.yml` (a `ci-scope:` line says which ran); these check only what the gate code's own tests assert, so the correctness/quality stages remain its only *review* coverage. Genuinely skippable = pure inert doc/comment text (typo / wording / formatting) tripping none of the rows above. Running the full gate does not launch an axis whose trigger did not fire: Axis 1's trigger is mechanical (Step 1) and holds for these edits too.
 
 ## Plan-drift mode (implementation PR whose plan passed plan-review)
 
@@ -55,7 +55,7 @@ not a finding by itself: the axis runs in full on that code.
 
 | Agent | In plan-drift mode |
 |---|---|
-| 1 | Axis 1: `[both]` entries as drift (a)(b) against the memo's layering / crate-API mapping; full on (c) code. |
+| 1 | Launched when Step 1's Axis 1 trigger fired ("Skip OK"). Axis 1: `[both]` entries as drift (a)(b) against the memo's layering / crate-API mapping; full on (c) code. |
 | 2 | Axis 2: as Agent 1, plus 2d in full on added lines and Step 1.5 over the diff in full (the plan's dry-run checked the planned write paths; this one checks they are wired). |
 | 3 | Axis 3 entries tagged `[diff]` in full and its `[both]` entries as drift; Axis 4 judgment entries on added comment lines and on every new citation-required surface in the diff (native / `DomApiHandler` / engine-independent algorithm), whether or not a comment was added (the memo's citation table cannot show the code carries them); Axis 5 judgment entries over the diff, reading Step 1's `context-check.md` for its mechanical counts. The edge-dense `[diff]` entry does not fire on code the memo describes (condition 2 is its base case) but runs on (c) code, since scope beyond the memo can make the diff edge-dense. |
 
@@ -109,6 +109,12 @@ test -f "$REPO_ROOT/.claude/skills/elidex-review/axes.md" || { echo "axes.md mis
 # Exit 2 = unchecked (offline, ledger unreadable, slot tool unreadable): the agent does that check by hand; it is not clean.
 python3 "$REPO_ROOT/.claude/tools/review_context_check.py" --base "$BASE" \
   --slot-tool /Users/kazuaki/repos/send.sh/elidex-pm-trial/tools/slot_homing_check.py > "$RUN_DIR/context-check.md"; echo "context-check exit=$?"
+# Axis 1 trigger (fail-safe: one path or more, or `error`, launches Agent 1). Wider than the paths Axis 1 judges.
+if A1_PATHS=$(git diff --name-only "$BASE"...HEAD -- 'crates/script/' ':(glob)**/host/**' \
+    '.claude/skills/elidex-review/axes.md' 'CLAUDE.md'); then
+  A1=$(printf '%s' "$A1_PATHS" | awk 'NF' | wc -l | tr -d ' ')
+else A1=error; fi
+echo "axis1-trigger: ${A1} of $(git diff --name-only "$BASE"...HEAD | wc -l | tr -d ' ') files"
 ```
 
 Diff size > 5000 行なら user 確認 (5-agent token cost 過大)。

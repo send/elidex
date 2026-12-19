@@ -1431,15 +1431,14 @@ pub enum ObjectKind {
     /// `ce_when_defined`). Identity preserved via
     /// `VmInner::custom_element_registry_instance`.
     ///
-    /// `new CustomElementRegistry()` throws TypeError ("Illegal
-    /// constructor") per WebIDL §3.7 (interface object \[\[Construct\]\]) —
-    /// HTML §4.13.4 declares `CustomElementRegistry` as having no
-    /// constructor exposed.
+    /// HTML §4.13.4 defines `new CustomElementRegistry()` for scoped
+    /// registries. The VM still throws an "Illegal constructor" TypeError
+    /// (`#11-shadow-scoped-custom-element-registry`).
     ///
     /// GC contract: payload-free. The singleton is rooted via
     /// `VmInner::custom_element_registry_instance` (mark-roots step).
-    /// `Vm::unbind` clears the slot so the wrapper can be collected and
-    /// re-allocated lazily after the next bind. Custom element
+    /// The VM keeps this root across unbind and document teardown,
+    /// even if script deletes `globalThis.customElements`. Custom element
     /// constructor + `whenDefined` resolver `ObjectId`s live on
     /// `HostData` and are rooted separately via that path.
     #[cfg(feature = "engine")]

@@ -418,7 +418,7 @@ fn collect_shadow_contexts<'a>(
             .fold(depth, |rank, scope| rank.max(scope.depth))
             + 1;
         collect_shadow_rules(entries, sheet, host_rank, pseudo, env, |sel| {
-            sel.has_host()
+            sel.allows_shadow_host()
                 && !sel.has_slotted()
                 && sel.matches_in_context(entity, dom, Some(entity))
         });

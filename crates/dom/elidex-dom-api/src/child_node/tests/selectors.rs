@@ -277,3 +277,59 @@ fn typed_endpoints_follow_removal_in_matches_and_closest() {
         assert_eq!(result, JsValue::ObjectRef(wrapper.to_raw()));
     }
 }
+
+#[test]
+fn selector_is_and_selector_where_retained_branches_and_closest() {
+    let (mut dom, body, _, span, _, mut session) = setup();
+    for (css, hit) in [
+        (":is(span,:unknown)", true),
+        (":where(span,:unknown)", true),
+        (":where()", false),
+        (":where(span,::slotted(*))", true),
+        (":where(span,:host junk())", true),
+        (":where(::slotted(*))", false),
+        (":is()", false),
+        (":is(span,::slotted(*))", true),
+        (":is(span,:host junk())", true),
+        (":is(::slotted(*))", false),
+    ] {
+        let args = [JsValue::String(css.into())];
+        assert_eq!(
+            Matches.invoke(span, &args, &mut session, &mut dom).unwrap(),
+            JsValue::Bool(hit),
+            "{css}"
+        );
+        let closest = Closest.invoke(span, &args, &mut session, &mut dom).unwrap();
+        if hit {
+            let JsValue::ObjectRef(id) = closest else {
+                panic!("{css}")
+            };
+            assert_eq!(
+                session
+                    .identity_map()
+                    .get(JsObjectRef::from_raw(id))
+                    .unwrap()
+                    .0,
+                span
+            );
+        } else {
+            assert_eq!(closest, JsValue::Null);
+        }
+    }
+    for css in [":is(body,:unknown)", ":where(body,:unknown)"] {
+        let result = Closest
+            .invoke(span, &[JsValue::String(css.into())], &mut session, &mut dom)
+            .unwrap();
+        let JsValue::ObjectRef(id) = result else {
+            panic!("expected ancestor")
+        };
+        assert_eq!(
+            session
+                .identity_map()
+                .get(JsObjectRef::from_raw(id))
+                .unwrap()
+                .0,
+            body
+        );
+    }
+}

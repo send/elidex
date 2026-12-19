@@ -347,9 +347,8 @@ impl EcsDom {
     }
 
     fn remove_child_at(&mut self, parent: Entity, child: Entity, removed_index: Option<usize>) {
-        // Pre-detach connectedness for `MutationEvent::Remove.
-        // was_connected` (HTML §4.13.6 Custom Element
-        // `disconnectedCallback` transition gate).
+        // Capture connectedness before detach for `MutationEvent::Remove`.
+        // DOM §4.2.3 “remove” steps 11–12 and 14.1 use `isParentConnected`.
         let was_connected = self.is_connected(child);
         self.detach(child);
         self.update_iframe_connections(child, false);
@@ -611,8 +610,9 @@ impl EcsDom {
     ///
     /// `was_connected` is the connectedness of `node` BEFORE this
     /// mutation began (captured by callers via [`Self::is_connected`]
-    /// prior to any implicit detach). Required by Custom Elements
-    /// `connectedCallback` gating (HTML §4.13.6).
+    /// prior to any implicit detach). The custom element consumer ignores
+    /// this snapshot on insertion. DOM §4.2.3 “insert” step 7.7.1.2 checks
+    /// the custom element after insertion, even on a within-tree move.
     fn fire_after_insert(
         &mut self,
         node: Entity,
@@ -637,8 +637,8 @@ impl EcsDom {
     ///
     /// `was_connected` is the connectedness of `node` BEFORE detach
     /// (captured by callers via [`Self::is_connected`] prior to
-    /// `self.detach(node)`). Required by Custom Elements
-    /// `disconnectedCallback` gating (HTML §4.13.6).
+    /// `self.detach(node)`). DOM §4.2.3 “remove” steps 11–12 and 14.1 use
+    /// the parent’s connectedness when enqueueing `disconnectedCallback`.
     pub(super) fn fire_after_remove(
         &mut self,
         node: Entity,

@@ -140,7 +140,7 @@ pub(crate) enum PendingTask {
         outcome: super::cache::CacheDelivery,
     },
     /// WHATWG HTML §7.4.6.2 "update document for history step application"
-    /// step 6.4.5: the ENQUEUED hashchange of a same-document history-step
+    /// step 7.4.5: the ENQUEUED hashchange of a same-document history-step
     /// application. [`super::history_events`]'s deliver fires popstate
     /// synchronously then queues this task (the spec's "queue a global task on
     /// the DOM manipulation task source" half), so popstate is observed strictly
@@ -658,7 +658,7 @@ fn coerce_to_string_or_default(
 }
 
 fn validate_transfer(ctx: &mut NativeContext<'_>, transfer: JsValue) -> Result<(), VmError> {
-    super::structured_clone::ensure_empty_transfer_list(
+    super::structured_clone_binding::ensure_empty_transfer_list(
         ctx,
         transfer,
         "Failed to execute 'postMessage' on 'Window'",

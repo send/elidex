@@ -265,12 +265,12 @@ impl DrainHost for ContentState {
     /// supersedes it (plan §1 A / F1).
     ///
     /// **That enqueue-time supersede is a deliberate DIVERGENCE, NOT an application
-    /// of §7.4.2.2 *Beginning navigation* step 19** (webref-verified 2026-07-26;
-    /// slot `#11-nav-supersede-window-vs-ongoing-navigation`). Step 19's gate is
+    /// of §7.4.2.2 *Beginning navigation* step 20** (webref-verified 2026-12-13;
+    /// slot `#11-nav-supersede-window-vs-ongoing-navigation`). Step 20's gate is
     /// *ongoing navigation* == "traversal", read when `navigate` RUNS, and only
     /// §7.4.6.1 *Updating the traversable* step 8.4 sets it — inside the APPLY.
     /// §7.4.3's enqueue sets nothing, so a `location.*` issued before the apply is
-    /// never step-19-ignored. Content-mode DROPS the request (unlike app-mode's
+    /// never step-20-ignored. Content-mode DROPS the request (unlike app-mode's
     /// drain-and-HOLD, which settles the prediction in the same turn) because its
     /// Phase 2 is a genuinely later task; the full statement lives on the shared
     /// [`DrainHost::handle_navigation`] contract in `elidex-navigation`.
