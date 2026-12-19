@@ -151,7 +151,7 @@ impl IdbCursorState {
     /// Position the cursor on its first record in range and direction order
     /// (or leave it exhausted when there is none) — the backend read of
     /// "open a cursor".  Both store and index cursors share the row fetch of
-    /// [`advance_one`] from "no current record".
+    /// `advance_one` from "no current record".
     pub fn position_first(&mut self, backend: &IdbBackend) -> Result<(), BackendError> {
         self.current = None;
         advance_one(backend, self, None)
