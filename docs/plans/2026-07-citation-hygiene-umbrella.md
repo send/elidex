@@ -1,7 +1,7 @@
 # Citation hygiene — umbrella plan
 
 **Status**: umbrella. Governs the slices below; each slice carries its own plan-memo and its own `/elidex-plan-review`.
-**Owner lane**: L3 (DOM/form) — but slices A–C are engine-wide tooling and are *not* L3-specific.
+**Owner lane**: L3 (DOM/form) — but slices A–C are engine-wide tooling and are *not* L3-specific. **B1, B2 and B3 are the CI/tools lane's**, and so is the prototype branch they take input from (architect ruling `handoff/architect/rulings/2026-12-12-cite-check-inside-citation-hygiene-umbrella.md`, r2, user-approved as PM 1777; "the ruling" below).
 
 ## Why this program exists
 
@@ -23,9 +23,12 @@ CLAUDE.md § "Design discipline": *"Edge-dense work = multi-PR program + 実装�
 | A-i-wire-fgit | K2 fixture git built from nothing | `k2-wire-fgit-hermetic`, stacked on A-i (#501, which already contains #519) | **The slice memo is the one list, and this row does not restate it**: `docs/plans/2026-09-citation-hygiene-k2-fgit-hermetic.md` (§0.2: why this is one slice; §0.3: the threat model; §3: the window built from nothing; §5.1: what the window does not close (class (c), out of scope), §5.2: the other residuals, both now in `…-k2-fgit-hermetic-residuals.md`; §9: the commits, now in `…-k2-fgit-hermetic-landing.md` with §11). Its corpus, the evidence and the mutation records, is in `…-k2-fgit-hermetic-corpus.md`; its provenance in `…-k2-fgit-hermetic-provenance.md`; its review record in `…-k2-fgit-hermetic-reviews.md`, and PR #527's in `…-k2-fgit-hermetic-pr527.md` (through plan-review round 14) and `…-k2-fgit-hermetic-pr527-r15.md` (from round 15, closed by the §13 rollover); its census (§4's second half: P-g's population, the boundary, the working files) in `…-k2-fgit-hermetic-census.md`; its implementation record from PR #527's review round 3 on in `…-k2-fgit-hermetic-impl.md` (§R, closed by the §13 rollover) and, after it closed, in `…-k2-fgit-hermetic-impl-cr.md` (§S, whose §S.1 backfills the code review's first-half results; the slice memo's §13 names where entries go). The plan of PR #527's CR round and its ledger are `…-k2-fgit-hermetic-cr-plan.md` and `…-k2-fgit-hermetic-cr-sweep.md` (approved by plan-review R1–R3 and a focused re-check; the sweep file's §E holds the instruments the slices run). The plan of PR #527's CR2 round is `…-k2-fgit-hermetic-cr2-plan.md` with its companion `…-k2-fgit-hermetic-cr2-plan-exitpath.md`, its sweep and instruments `…-k2-fgit-hermetic-cr2-sweep.md` with the instrument companions `…-k2-fgit-hermetic-cr2-instruments-probes.md`, `…-k2-fgit-hermetic-cr2-instruments-texts-r2-r3.md` and `…-k2-fgit-hermetic-cr2-instruments-texts-r4-r5.md` (accepted by plan-review R1–R4 and the driver's diff read; the sweep file's §E holds the instruments its claims cite, its index naming the file of each), with its plan delta for Codex R29 and the TERMINAL fix, `…-k2-fgit-hermetic-cr2-plan-liveness.md` (accepted by plan-review R1, R2 and the r3 fix pass; the authority for the plan lines its §5 changes), and its successor for slice R29-E, `…-k2-fgit-hermetic-cr2-plan-liveness-2.md` (accepted by plan-review rounds 1 and 2 and the r3 fix pass; the authority for the lines its §5 changes), and the final-head narrowing of PR #527's step 1, `…-k2-fgit-hermetic-cr2-plan-finalhead.md` (accepted by plan-review; the authority for the lines its §5 changes), with its companion `…-k2-fgit-hermetic-cr2-plan-finalhead-runbook.md` (its §6, moved out) and its checker `…-k2-fgit-hermetic-cr2-plan-finalhead-check.sh`, and the implementation record continues, after `…-impl-cr.md` closed, in `…-k2-fgit-hermetic-impl-cr2.md` (§T) and, after that closed, in `…-k2-fgit-hermetic-impl-cr2-d.md` (§T, from §T.6). It answers #501's open Codex P2 on `_fgit` through a rebuild the user decided on 2026-09-27 (option (a)). ⚠ This row was added under that memo's plan-review round 2, where the amendment to a ratified surface is reviewed | #501 cannot merge while its Codex P2 on `_fgit` is open, and that P2 is in a wire this program owns. |
 | A-ii | The gate's copy **and** its failure semantics | new, stacked on A-i | Migrate `preflight.SPEC_LABEL_REVERSE` onto `spec_labels.py` **together with** the fail-closed capability verdict, both act-sites, the three remedy strings, the no-spec-surface declaration, `SKILL.md`'s contract of record, the two gate-output strings that name the deleted symbol, the shared fence tracker — new `fences.py`, `grep_pass.py` moved onto it, `test_grep_pass.py` P11g (A-ii §4.2.5/§4.3) — and `verify_citation` collapsed onto the in-process resolver, `WEBREF` + the subprocess deleted (A-ii §4.2.6) | Every lane runs this gate. It must be correct before anything downstream relies on its verdict. |
 | A-iii | The suite scheduler | new, stacked on A-ii | `scripts/python-suites.sh` (A-iii §4.2's Location paragraph; this row said `.claude/tools/`); `[tasks.tools-test]` in `[tasks.ci].depends`; an **ungated** `tools` job in `ci.yml`; the interpreter floor | Nothing downstream is guarded until the suites actually run. `.claude/**` is in **neither** `ci.yml` path filter today, so a tooling-only PR triggers zero *validation* jobs (`Detect changes` and, since #496, `trip-wires` run) — verified. Landing it means B and C are enforced from their first commit. |
-| B | Detector correctness | new | The catalog fall-through (population derived from `_data_index()` at run time, B §4.1.8 — never a literal) and its lookup semantics; the nine under-report paths; the gate-bucket and grammar findings from A's plan-review; `AuditResult`; one section-number grammar | C retires a discovery method on a supersession claim. That claim is only admissible once B has **measured** the detector's precision and reach. D re-derives a sweep against B's output — running it against today's detector means redoing it. |
-| C | Policy retirement | new | `.claude/skills/elidex-review/axes.md` requirement (2)/(4); `CLAUDE.md` § "Spec citation"; `DESIGN.md` | Retiring the alternative method while the replacement's reach is unproven converts a visible gap into an invisible one. Blocked on B's reach measurement. |
-| D | Constraint-validation sweep | `domform-submittable-category` (rebase) | The existing `crates/**` comment repairs, **re-derived** on the fixed detector; the 8 newly-authored wrong citations found by `/elidex-review` | PR-A's blast-radius map is expressed in line anchors and grep counts that D moves. |
+| B1 | The resolver: one answer to *which document does this written label name* | new, cut from `main`. **Depends on**: A-i (landed, #501). **Entry**: its per-PR plan, authored against `main` at its turn, passes `/elidex-plan-review` | **Owns what both the detector and the gate read**: the only entry point from a label as written to **one fixed document, or "unresolved" with the reason** — the pinned map, the catalog fall-through behind it (its population derived from the data layer at run time, never a literal) and the boundary between the two (A-i's S7); the rule for a spelling that names no level (reported as level-less, never resolved — "Constraints" below); the offline contract of the fall-through; the one section-number grammar, exported from `section_sort.py` (open question 2 below); and A-i's hand-offs that are about the label table (A-i's "Owed to Slice B" paragraph — the round-trip of the labels `coverage-map` prints — and its "Second known hole"). It changes no consumer's verdict by itself: until B3 lands the gate keeps the copy it has | B2's detector and B3's gate ask the same question. A detector or a gate planned before the answer is fixed carries its own answer, and that is the third resolver the ruling refuses. |
+| B2 | The detector: finding citations and checking each one | new, cut after B1 lands; no order with B3. **Depends on**: B1. **Entry**: its own per-PR plan and `/elidex-plan-review` | **Owns the one detector subcommand under `_webref/commands/`**: where a citation starts and ends in text (comment gating, word boundaries, the forms without a `§`), which label it hands B1 whole, the per-citation check (number ↔ title, AO name → section, step existence), every reported class and its residue (unattributed, unknown label, level-less, unread file, unverified), one result object that both output formats and the exit status read, and **the measurement of its precision and reach, per population**. Sweep totals and the per-citation check of a diff or a memo are two reports over one extraction, not two detectors | C retires a discovery method on a supersession claim, admissible only once B2 has **measured** the detector. D re-derives a sweep against B2's output. c-2 hands a lookup to B2's tool. |
+| B3 | Connection to the existing gates | new, cut after B1 lands; no order with B2. **Depends on**: B1 **and A-ii** (unlanded — see "Slice B re-sliced" below). **Entry**: its own per-PR plan and `/elidex-plan-review` | **Owns the gate side**: `preflight.py` asks B1's resolver through the one path A-ii leaves (no second label table, no second section grammar in the gate), which rows fail the gate and which only warn once more labels resolve, the catalog-unavailable verdict pinned through that path, and the plan-review `SKILL.md` contract text for those verdicts | Every lane runs the gate. Until B3 binds it to B1's resolver, a §3 row that names a CSS module is verified by nothing (`#11-preflight-css-module-labels`). |
+| C | Policy retirement: the sweep's initial-search requirements | new. **Depends on**: B2's measurement. **Entry**: its own per-PR plan and `/elidex-plan-review` | `.claude/skills/elidex-review/axes.md` Axis 4, the `[plan]` citation-drift-sweep line's requirements (2) and (4) and nothing else on that axis; `CLAUDE.md` § "Spec citation"; `DESIGN.md` | Retiring the alternative method while the replacement's reach is unproven converts a visible gap into an invisible one. Blocked on B2's measurement of precision and reach, per population. |
+| c-2 | Per-citation lookup moves from the Axis 4 agent to the tool | the review-dedup program's unit; this row fixes only its condition and its border with C (open question 3 below). **Depends on**: B2 landed, **not** on C | `axes.md` Axis 4's "Verification tool" section and the per-citation lines of its "Detect" list. A check moves only when a comparison against past Axis 4 findings shows the tool misses none of them; a check with no demonstrated replacement stays with the agent | It may land before C: its evidence is per check, C's is per population. Where it would also cut the sweep's search duty, that part waits on C's condition. |
+| D | Constraint-validation sweep | `domform-submittable-category` (rebase) | The existing `crates/**` comment repairs, **re-derived** on B2's detector; the 8 newly-authored wrong citations found by `/elidex-review` | PR-A's blast-radius map is expressed in line anchors and grep counts that D moves. |
 | E | `is_submittable` category repair | `domform-submittable-category` → PR-A | Per `docs/plans/2026-07-form-submittable-category-repair.md`, **re-derived** — 17 of its anchors/counts are already falsified by PR-A0's own edits | Slice 1 regresses `<button type=submit>:valid` without it. |
 | F | Slice 1 keystone | `domform-slice1` | Delete the `ElementState` form-bit cache | — |
 
@@ -45,7 +48,7 @@ re-derive its content from `main`) **before** the slice's plan-review, not at im
 remedy is one `git push` per branch and it is deliberately *not* taken here — pushing another lane's branch
 is that lane's call, not this PR's.
 
-Slices A–C are engine-wide tooling; D–F are the L3 form program. The join is real but one-directional: D's exit criterion is a command that B must make trustworthy.
+Slices A–C are engine-wide tooling; D–F are the L3 form program. The join is real but one-directional: D's exit criterion is a command that B2 must make trustworthy.
 
 ### ⚠ Slice A re-sliced into A-i / A-ii / A-iii (2026-08-01, user-approved)
 
@@ -65,7 +68,130 @@ for the wrong reason — it measured where findings landed rather than whether t
 **What does not change**: the ordering is still forced (A-i → A-ii → A-iii), the umbrella is still the
 approval boundary, and each of the three is a terminal unit once it passes its own plan-review.
 
-### Slice memos (re-sliced 2026-07-28, Slice A further split 2026-08-01)
+### ⚠ Slice B re-sliced into B1 / B2 / B3 (2026-12-12, the ruling)
+
+**Why**: the single Slice B was *detector correctness* — repairs to a `cite-audit` subcommand. That
+subcommand never landed (`git ls-tree --name-only origin/main .claude/tools/_webref/commands/ | grep -c cite`
+→ **0** at `30ef1bfa`; control: the same command with `heading.py` → 1), and a second detector was written
+outside this umbrella: `webref cite-check`, branch `tools-webref-cite-check` at `60cf1997`, unpushed. Each
+candidate answers *which document does this label name* for itself, and the plan-review gate answers it a
+third time (`preflight.py`'s `SPEC_LABEL_REVERSE` and the prefix loop beside it). Slice B's subject is
+therefore no longer one tool's defects. It is the three things that must each exist once.
+
+**Where the seam is**: one resolver (B1), one detector (B2), one binding of the existing gates to that
+resolver (B3). The dependencies are **B1 → {B2, B3}** and nothing else inside B: B2 and B3 are not
+serialised, and which of them is planned first is B1's plan's call. What makes that possible is the rule in
+B1's row — anything both the detector and the gate read is B1's — so neither of the two has to land for the
+other to be written.
+
+**B3 also waits on A-ii, and A-ii has not landed.** Measured at `30ef1bfa`:
+`git grep -c SPEC_LABEL_REVERSE origin/main -- .claude/skills/elidex-plan-review/preflight.py` → 7 and
+`git grep -c 'subprocess.run' origin/main -- .claude/skills/elidex-plan-review/preflight.py` → 1, i.e. the
+gate still holds its own copy and still reaches the library through a subprocess. A-iii landed without it
+(#545), so the order *A-ii → A-iii* in the table above did not hold; A-ii's own row is unchanged by this
+re-slice. B1 and B2 do not wait on A-ii (open question 1 below).
+
+**Where each item of the old row B went.** Nothing is copied from the old B memo; each line below is a
+requirement its new owner's plan re-derives against `main`, and an item that no longer reproduces there is
+dropped *in that plan*, with the command that shows it.
+
+| Old row B item | Goes to | Note |
+|---|---|---|
+| The catalog fall-through and its lookup semantics | **B1** | Including the two under-report paths that are the resolver's: the catalog that cannot be loaded and fails open, and the reverse lookup that is ambiguous and answers anyway |
+| The under-report paths in extraction and reporting — a label cut short or matched without a boundary, extraction not gated on comment text, a strict mode that cannot fail on the unattributed bucket, the per-citation blanket handler, a file dropped whole, the citation forms without a `§` | **B2** | As properties the one detector must have, with the old memo's measured cases as fixture candidates. They are not repairs to `cite_audit.py`: that file is not on `main` |
+| The gate-bucket findings from A's plan-review | **B3** | Their text lived in the deleted Slice-A memo (recovery pointer: A-i §14). B3's plan re-derives them from `preflight.py` on `main` |
+| The grammar findings from A's plan-review; one section-number grammar | **B1** exports it; **B2** is written on it; **B3** moves the gate onto it | The gate's own `SECTION_REF_RE` (`preflight.py`) is the copy B3 removes |
+| `AuditResult` | **B2**, as a requirement; **dropped** as a named edit | It was a refactor of `cite_audit.py`'s two emitters. What survives is the property: one result object, read by every output format and by the exit status, so that a run with unverified citations cannot exit as clean |
+| "Re-points spec labels to their current level" ("Cross-lane coordination", until this revision) | **dropped — overturned** | The ruling's item 3: a level-less spelling is reported. See that section |
+| The offline contract for the fall-through ("Constraints") | **B1** | |
+| The numbers slice D's exit criterion reads | **B2** | |
+| The reach measurement C waits on | **B2** | Now precision and reach, per population |
+
+**The prototype is input, not a detector.** `60cf1997` does not land outside this umbrella and is not
+approved as B2: as written it would settle B1's policy by implementation. Measured on that commit
+(`git show 60cf1997:.claude/tools/_webref/commands/cite_check.py`): `Webref.spec` builds document candidates
+from catalog keys, titles and suffix-stripped titles; `Webref.series_current` and the caller in `check`
+replace a level-less CSS shortname with the catalog's current level; and `run` returns 0 while it lists `§`
+references it did not check. What may move, into a slice whose plan has passed review and only where it fits
+that plan:
+
+- **to B2** — the extraction over comment text, text units and added diff lines; the title, AO and step
+  checks; the fixtures of `test_cite_check.py`; and the data-layer readers the prototype added so that
+  *absent* and *outage* stay apart (`heading_table`, `aoid_rows`, `section_body`).
+- **to B1, as cases and not as code** — the spellings its catalog path meets (a title, a series name, a
+  name followed by a level).
+- **nowhere** — `Webref.spec`, `Webref.series_current` and the level substitution in `check`. They are the
+  second resolver.
+
+The prototype's measurement over the plan memos is a comparison input for B2, not a reach figure: it counts
+what was processed, and gives no denominator for what was missed. The second opinion's item 6
+(`handoff/architect/second-opinion/2026-12-12-cite-check-inside-citation-hygiene-umbrella.md@r1.answer.md`)
+is the list B2's and c-2's plans start from — the mixed exit values, lines that say only "per HTML", a
+citation that is missing altogether, and dfn / anchor checks.
+
+**What is retired, so that one of each remains.**
+
+- *Detectors.* The `cite-audit` implementation (PR #501's carve commit `b3a7d469`, reachable through
+  `refs/pull/501/head`; also on the local branch `domform-submittable-category`) is not grafted, repaired or
+  landed: it is written against a base that no longer exists, and the paths it under-reports are B2's
+  fixtures. The prototype is not landed as it stands either. B2 lands **one** detector subcommand; its name
+  is B2's plan's to choose, and wherever a document says "B's `cite-audit`" it means that subcommand.
+- *Resolvers.* The prototype's own (above) is never landed. The gate's own (`SPEC_LABEL_REVERSE` and its
+  prefix loop) leaves in two steps: A-ii moves the gate onto the shared map, B3 onto B1's entry point.
+  After B3, `git grep` for a label table or a level rule outside B1's module finds none — B3's plan turns
+  that sentence into a check.
+
+**C and c-2 are two units.** They change different sentences of Axis 4 on different evidence, and neither
+edits the other's:
+
+| Unit | Changes | Condition |
+|---|---|---|
+| C | The `[plan]` citation-drift-sweep line: requirement (2), the four-or-more grep patterns, and (4), the count per pattern. Requirements (1) and (3) stay | B2's measurement of precision and reach, per population |
+| c-2 | The "Verification tool" section and the per-citation lines of "Detect" — who looks one citation up | B2's detector on `main`, and, for each check that moves, a comparison against past Axis 4 findings on recent PR diffs with no miss. Not C |
+
+c-2 may land before C within that range. If c-2 would also cut the sweep's search duty, that part carries
+C's condition. Checks with no demonstrated replacement — the applicability condition of a step, VM-defined
+wording, a named departure from the spec — stay with the agent.
+
+**The two slots keep their closing conditions.**
+
+- `#11-preflight-css-module-labels` closes when the gate verifies a §3 row that names a CSS module. **B3**
+  meets it. B1 passing its own tests does not: the gate does not read B1 until B3. Its prerequisite A-ii
+  stands.
+- `#11-webidl-label-spelling-sweep` is triggered by the detector on `main` listing the unknown spelling
+  (`WHATWG WebIDL`). **B2** meets the trigger, and must report an unknown spelling, never drop it; the slot
+  itself is closed by the cite-sweep program's re-spelling, as before.
+
+**A leading unit of B2 may be proposed** through the PM if the wait is long and the duplicated Axis 4
+lookups, or the findings only the prototype makes, are costing more than the wait saves: the part that
+checks a diff's added lines, reading B1. It never brings a resolver of its own to `main` (the ruling's
+item 5).
+
+**What does not change**: the umbrella is the approval boundary; each of B1, B2, B3 and C is a terminal
+unit once its own plan passes `/elidex-plan-review`; D keeps its place, after B2.
+
+#### Open questions for the architect's structural review
+
+This revision goes to that review before B1's plan-review (the ruling's item 4). Three points are decided
+above in the direction recommended here and are the ones the ruling did not settle.
+
+1. **Where A-ii stands.** It is unlanded, B3 needs it, and the CI/tools order names B1 next without it.
+   *Recommendation*: A-ii stays its own slice, re-derived against `main`, and is a prerequisite of **B3
+   only**; it is not folded into B3. *Principle*: Edge-dense work — a terminal unit stays narrow, and this
+   umbrella's own finding is that the gate's copy cannot be separated from the gate's failure semantics,
+   which is A-ii's subject and not gate *integration*; One issue, one way — until A-ii lands, B1 changes
+   nothing the gate reports, so no lane meets a half-migrated gate.
+2. **Who owns the one section-number grammar.** The old row gave it to the single B. With B2 and B3
+   unordered, giving it to either one orders them. *Recommendation*: B1 exports it (from `section_sort.py`,
+   which already holds section-number ordering) and neither consumer keeps a copy. *Principle*: One issue,
+   one way. The cost is that B1 is "what both read" and not only "the label resolver"; the alternative is
+   an edge B2 → B3 that the ruling excludes.
+3. **Which program c-2 belongs to.** Its text was drafted in the PM's review-dedup proposal; its condition
+   is B2. *Recommendation*: c-2 stays that program's unit, and this umbrella fixes only the condition and
+   the border with C in the table above. *Principle*: One issue, one way — one sentence of Axis 4 has one
+   place that decides it, and the two units' sentences are disjoint.
+
+### Slice memos (re-sliced 2026-07-28, Slice A further split 2026-08-01, Slice B on 2026-12-12)
 
 The 785-line single-PR memo `2026-07-webref-cite-audit-detector.md` was partitioned into A/B/C; the 1196-line Slice-A memo `2026-07-citation-hygiene-A-enforcement-plumbing.md` was then partitioned into A-i/A-ii/A-iii and **deleted** — keeping it would be a second statement of every decision the three now own, which is the duplication this program exists to remove. Each carved memo's §14 carries its provenance, and **A-i's §14 is the single site** both for the recovery pointer to the deleted memo and for the rule that governs such pointers: a SHA is durable only while a *permanent* ref keeps it reachable, and under CLAUDE.md's squash merge this branch is not one — `refs/pull/501/head` is. Three revisions of that pointer were stated here and each was wrong in a different way; they are corrected once, at that site, rather than re-narrated in this document. Nothing is
 summarised across memos — each concern is stated once, in one slice's memo, and the others link to it.
@@ -98,7 +224,7 @@ summarised across memos — each concern is stated once, in one slice's memo, an
 > plan-text" — is where the fixes landed: R48 and R49 also edited `-common.sh`, and R48 edited this
 > umbrella, both of which stay.
 
-⚠ **The four carved rows below used to carry live measurements** (`preflight` EXIT codes, `K=2`) of memos
+⚠ **The carved rows below — every row whose memo is not in this checkout — used to carry live measurements** (`preflight` EXIT codes, `K=2`) of memos
 this branch no longer holds. No commit on either branch can update such a cell, and no gate can read both
 sides — the *figure with two homes* this document diagnoses below at "Duplicated decision surface",
 re-introduced one level up, at a branch boundary instead of a paragraph. They are pointers now. A-i's row
@@ -111,8 +237,14 @@ stays measured because A-i's memo is in this checkout.
 | A-i-wire-fgit | `2026-09-citation-hygiene-k2-fgit-hermetic.md`, its companion `2026-09-citation-hygiene-k2-fgit-hermetic-provenance.md`, its review record `2026-09-citation-hygiene-k2-fgit-hermetic-reviews.md`, its corpus `2026-09-citation-hygiene-k2-fgit-hermetic-corpus.md`, PR #527's record `2026-09-citation-hygiene-k2-fgit-hermetic-pr527.md` and its continuation `2026-09-citation-hygiene-k2-fgit-hermetic-pr527-r15.md`, its census `2026-09-citation-hygiene-k2-fgit-hermetic-census.md`, its implementation record `2026-09-citation-hygiene-k2-fgit-hermetic-impl.md` and its continuations `2026-09-citation-hygiene-k2-fgit-hermetic-impl-cr.md`, `2026-09-citation-hygiene-k2-fgit-hermetic-impl-cr2.md` and `2026-09-citation-hygiene-k2-fgit-hermetic-impl-cr2-d.md`, its CR-round plan `2026-09-citation-hygiene-k2-fgit-hermetic-cr-plan.md` and ledger `2026-09-citation-hygiene-k2-fgit-hermetic-cr-sweep.md`, its CR2-round plan `2026-09-citation-hygiene-k2-fgit-hermetic-cr2-plan.md`, that plan's companion `2026-09-citation-hygiene-k2-fgit-hermetic-cr2-plan-exitpath.md`, its plan deltas `2026-09-citation-hygiene-k2-fgit-hermetic-cr2-plan-liveness.md`, `2026-09-citation-hygiene-k2-fgit-hermetic-cr2-plan-liveness-2.md` and `2026-09-citation-hygiene-k2-fgit-hermetic-cr2-plan-finalhead.md` with its runbook `2026-09-citation-hygiene-k2-fgit-hermetic-cr2-plan-finalhead-runbook.md`, and sweep `2026-09-citation-hygiene-k2-fgit-hermetic-cr2-sweep.md` with the sweep's instrument companions `2026-09-citation-hygiene-k2-fgit-hermetic-cr2-instruments-probes.md`, `2026-09-citation-hygiene-k2-fgit-hermetic-cr2-instruments-texts-r2-r3.md` and `2026-09-citation-hygiene-k2-fgit-hermetic-cr2-instruments-texts-r4-r5.md`, its landing plan `2026-09-citation-hygiene-k2-fgit-hermetic-landing.md`, and its residuals `2026-09-citation-hygiene-k2-fgit-hermetic-residuals.md` | on **#527**, in this checkout. Of the twenty-five files, twenty-two have `preflight` exit **1 by design**, from the same no-spec-surface declaration A-iii, C and A-i-wire make, and for the same reason: A-ii's §4.2.5 has not landed; `…-cr2-plan-liveness.md`, `…-cr2-plan-liveness-2.md` and `…-cr2-plan-finalhead.md` exit 0 (each one's §3 maps its own sections, one row each, the form `preflight` accepts; measured at R29-D, `…-impl-cr2-d.md` §T.J, at R29-E, §T.K, and at the final head, §T.L); the runbook `…-cr2-plan-finalhead-runbook.md` exits 1 by its §0's declaration, as `…-cr2-plan-exitpath.md` does. ⚠ It is listed here because the repo-half command below runs preflight over **every** tracked plan memo, and a by-design exit 1 with no row to explain it would read as a regression |
 | A-ii | `2026-07-citation-hygiene-Aii-gate-failure-semantics.md` | on **#514** — status is stated in that memo's own §0, which is the only site that can measure it |
 | A-iii | `2026-07-citation-hygiene-Aiii-suite-scheduler.md` | on **#514** — status in that memo's §0. Its `preflight` EXIT **1 is by design**: A-iii declares **no spec surface**, which is A-ii's §4.2.5 feature and is not landed yet |
-| B | `2026-07-citation-hygiene-B-detector-correctness.md` (`git mv` of the 785-line memo, so its provenance survives) | on **#514** — status in that memo's §0 |
-| C | `2026-07-citation-hygiene-C-policy-retirement.md` | on **#514** — status in that memo's §0. Its `preflight` EXIT **1 is by design**, the same no-spec-surface declaration A-iii makes |
+| B1 | not authored | Authored against `main` at B1's turn in the CI/tools order. Inputs, none of them a plan to implement: the old B memo below, and the unpushed B1 draft on the local branch `citation-hygiene-aii-b-c-rederive` (`4f9cc054` and its fix round), which predates the ruling and is re-derived, not resumed |
+| B2 | not authored | Authored after B1's plan-review. Inputs: the old B memo's under-report paths, the prototype at `60cf1997`, and the second opinion's item 6 |
+| B3 | not authored | Authored after B1's plan-review. Inputs: the old B memo's §4.2 seams and §4.6.3, and A-ii's memo |
+| B (old, single) | `2026-07-citation-hygiene-B-detector-correctness.md` (`git mv` of the 785-line memo, so its provenance survives) | on **#514**, **superseded as a plan** by B1 / B2 / B3 — a source its three successors are re-derived from. It does not land |
+| C | `2026-07-citation-hygiene-C-policy-retirement.md` | on **#514** as a draft; re-derived against `main` and B2's landed detector at C's turn, not landed from #514. Its `preflight` EXIT **1 is by design**, the same no-spec-surface declaration A-iii makes |
+| c-2 | none under this umbrella | Its wording is the review-dedup proposal's; this umbrella holds its condition only ("C and c-2 are two units" above) |
+
+None of the B1 / B2 / B3 / C memos is on `main`: `git ls-tree -r --name-only origin/main -- docs/plans | grep -cE 'citation-hygiene-(Aii-|B[0-9]?-|C-)'` → **0** at `30ef1bfa` (control: the same command with `Aiii-` → 1; on `origin/citation-hygiene-slice-memos` → 3).
 
 **Two corrections the re-slice produced**, both by executing rather than reading, and both recorded at
 their site: the fail-closed tri-state does **not** work where the pre-slice memo sited it (a memo whose
@@ -123,30 +255,32 @@ behaviour is not what the pre-slice memo assumed.
 into CI takes a **live-network dependency** ("the 48-test `_webref` suite fetches 2 URLs"). Measured
 (`git grep -hF urlopen origin/main -- '.claude/tools/_webref/test_*.py' | wc -l`): **0 `urlopen` calls**. The figure came from a
 branch-measured run, and the branch's catalog fall-through — which the re-slice moved to **B** — was the
-thing fetching. A-i ships a pinned-map-only resolver and adds no network requirement; **B owns the offline
+thing fetching. A-i ships a pinned-map-only resolver and adds no network requirement; **B1 owns the offline
 contract for the fall-through it introduces**, which is a constraint below.
 
 ## Constraints each slice inherits
 
-- **A slice may not carry another slice's concern.** Specifically: A may not change detector semantics; B may not edit review policy; C may not repair citations.
+- **A slice may not carry another slice's concern.** Specifically: A may not change detector semantics; B1, B2 and B3 may not edit review policy — only C and c-2 do, each its own sentences; C may not repair citations.
+- **One resolver, one detector.** No slice lands a second way to turn a written label into a document, or a second extractor of citations — not as a fallback, not for one output mode, not for the duration of a later slice. A reader that needs the answer calls B1; a report that needs citations reads B2's extraction.
+- **A spelling that names no level is reported, never resolved.** A CSS shortname written without its level (`css-text`) is reported as level-less with its text and position, and is not counted as a match against a fixed document — even when the catalog holds exactly one current candidate, because that does not say which level the author meant. The only normalisation that resolves is the PM 824 range: case and whitespace folded, and the result equal to one entry's **own** shortname (`CSS TEXT 3` → `css-text-3`). Through the catalog, no title match and no series alias chooses a level. The pinned map's series row (`webcrypto`, A-i's "Second known hole") is the same class of spelling; B1's plan disposes of it.
 - **Per-PR ≤3 own deferrals** (`feedback_defer_cap_policy`). Gate-uncovered pre-existing defects are a separate category.
 - **Counts are commands.** No slice memo carries a quantity it did not derive; every quantity ships its derivation.
 - **A claim is admissible only if something mechanically checks it.** A slice memo's "claims vs checks" table must mark unchecked rows UNCHECKED rather than omitting them.
 - **A slice memo may only cite spec labels that slice's own resolver maps.** Round 9 found the merged
   Slice-A memo citing `CSSOM View §4.2` in its own coverage map — a label resolving only through the catalog
-  fall-through this program routes to Slice B, so the memo was certified by machinery its own slice removes
+  fall-through this program routes to Slice B1, so the memo was certified by machinery its own slice removes
   and would have soft-warned against itself after landing. ⚠ The rule ranges over **every citation surface**
   (§0.5, §3, prose), not §3 alone — the defect appeared at two surfaces, and a §3-only rule under-covers the
   case it came from. A label the slice does not map may appear only as *fixture content*, where being
   unmapped is the property under test, and must be marked as such.
 - **A check must derive its own coverage, not only its values.** Round 8 and round 9 of Slice A's review both found blocks that printed a correct number while their stated derivation ranged over the wrong set — a grep that discarded the lines the memo cited it for, instrumentation sited in the branch where the defect was already fixed. A derivation that cannot witness the claim's negation is not a check.
-- **No slice may make label resolution require the network without shipping its offline degradation in the same slice.** Slice B introduces the catalog fall-through and therefore owns the offline contract for it.
+- **No slice may make label resolution require the network without shipping its offline degradation in the same slice.** Slice B1 introduces the catalog fall-through and therefore owns the offline contract for it.
 - **The plan-review gate reaches its shared library one way.** **A-ii**, which rewrites the gate's
   resolution path, collapses `verify_citation`'s subprocess onto the in-process resolver **in its own
   slice**. ⚠ Revised at #501 R36: this bullet assigned the collapse to B while A-ii registered it as a defer
   slot, so both slices declined it and two resolution paths with different offline semantics would have
-  survived B's landing. A-ii's in-process resolver is pinned-only (K3 holds until B), and B's
-  catalog-unavailable branch is then pinned **through that single path** (P4, P-CSS). No
+  survived B's landing. A-ii's in-process resolver is pinned-only (K3 holds until B1), and the
+  catalog-unavailable verdict at the gate is then pinned by B3 **through that single path**. No
   `#11-webref-preflight-inprocess-resolution` slot exists or is to be registered.
 - **Review cost tracks blast radius.** ⚠ Added after A-i's round 2 returned 38 IMP of which **one** was a
   defect in the change and the rest were defects in its description. A slice memo is a record of decisions,
@@ -174,9 +308,9 @@ contract for the fall-through it introduces**, which is a constraint below.
 ## Cross-lane coordination
 
 - **Slice A-ii changes `preflight.py`'s failure semantics** from silent-exit-0 to fail-closed. Every lane runs that gate. A-ii's landing checklist must re-run preflight on every worktree that authors a plan-memo and record the result. ⚠ **The worktree set is machine-local and is not derivable from a landed tree** — it exists in no commit, so a checklist command here cannot produce it and a hand-written list goes stale (the one this bullet used to carry named `elidex-wt-c4fix`, which does not exist, and omitted `elidex-wt-submittable` and `elidex-wt-tripwire-ci`, which do). Split the obligation: the local half is `git worktree list`, run by A-ii's author at landing time; the **repo** half — every *tracked* plan memo still passing the fail-closed gate — is not a checklist item at all but a command over the landed tree, `git ls-files 'docs/plans/*.md' | xargs -n1 python3 .claude/skills/elidex-plan-review/preflight.py`, which is CI-shaped and is where A-ii should put it. ⚠ **This bullet named `docs/plans/2026-07-citation-hygiene-A-rederive.sh lanes` until #501 R66** — a file the harness drop removed, twelve lines below a bullet that says so.
-- **Slice B re-points spec labels to their current level** (`CSSOM`→`cssom-1`, `Selectors`→`selectors-4`, `Pointer Events`→`pointerevents4`, and the pinned `Web Cryptography API`→`webcrypto-2` — A-i §13's level-free hole, B §6 S15). ⚠ **This bullet said "10 in-flight memos in `elidex-wt-c3-plan`"; measured, it is 1** (carrying `CSSOM VIEW` ×14, `RESIZE OBSERVER` ×3, `INTERSECTION OBSERVER` ×1 — all of which the widening resolves *correctly*). B's landing checklist must re-verify it.
+- **Slice B1 resolves a spelling to one fixed document and reports every other one** (the level-less rule under "Constraints"). What a lane meets: a memo row whose label is a CSS shortname without its level is reported and does not verify, and the rows that *gain* a verdict — a CSS module written as its levelled shortname — gain it at **B3's** landing, when the gate asks B1's resolver. How the pinned series row `webcrypto` (A-i's "Second known hole") is re-keyed, and when that reaches the gate, is B1's plan's to state; B1's landing lists every memo row whose verdict changes, per memo, for the PM. ⚠ **This bullet said B *re-points labels to their current level*** (`CSSOM`→`cssom-1`, `Selectors`→`selectors-4`) **until the ruling**: choosing a series' current level for the author is the defect, not the fix.
 - **CI topology is decided across two lanes, not one.** The Layout lane's [PR #496](https://github.com/send/elidex/pull/496) lands an **ungated** trip-wire job and argues in-file that gating `.claude/tools/**` behind a path filter makes the tamper path of an allowlist gate itself an allowlist entry. Slice A-iii **adopts that shape** rather than adding a competing filter — one question, one answer. ⚠ **"Whichever lands second is a textual merge, not a decision" was false and is withdrawn** (#501 design re-gate 5): open PR [#510](https://github.com/send/elidex/pull/510) registers a wire that requires `python3` and raises the `trip-wires` job's `timeout-minutes`, while the A-i-wire slice's rationale rests on the wire set needing **no toolchain**. That is a design decision about what the ungated job may cost, and A-i-wire's plan-review owns it. The sentence was written from a hand-listed set of contending branches; the derivation over every local branch returns a third, and it is the one with the open PR. ⚠ **ANSWERED (2026-09-21) — the answer, its ground, its standing with respect to #510 and what it does not settle are stated once, in A-i-wire's memo §6**, and are not restated here. It was raised to #510 ([comment](https://github.com/send/elidex/pull/510#issuecomment-5757095202)). ⚠ **The budget half is nobody's**: what the always-run job may *cost* has three claimants (#510, `stale-claim-detector`, A-i-wire). Whoever lands a fourth heavy wire inherits the question.
-- **Slice B moves the numbers slice D's exit criterion reads** (UNATTRIBUTED and per-spec counts). D re-baselines rather than carrying A/B-era figures.
+- **Slice B2 moves the numbers slice D's exit criterion reads** (UNATTRIBUTED and per-spec counts). D re-baselines rather than carrying A/B-era figures.
 
 ## Records this program owns
 
@@ -190,8 +324,7 @@ contract for the fall-through it introduces**, which is a constraint below.
 git diff --numstat origin/main...domform-submittable-category -- docs/plans/ '.claude/**' crates/
 # the CI hole that makes slice A first
 sed -n '/filters:/,/^  check:/p' .github/workflows/ci.yml
-# detector state — POST-B only: the `cite-audit` subcommand is carved out of A-i and
-# absent through A-i / A-ii / A-iii (the catalog fall-through and the detector are B's);
-# before B lands this exits with an invalid-subcommand error, which is the expected reading
-.claude/tools/webref cite-audit html --summary
+# detector state — no detector subcommand is on `main` before B2 (the catalog fall-through is
+# B1's, the detector B2's, and its name is B2's plan's); until B2 lands this prints 0
+git ls-tree --name-only origin/main .claude/tools/_webref/commands/ | grep -c cite
 ```
