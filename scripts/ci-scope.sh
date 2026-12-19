@@ -4,6 +4,7 @@
 # it. `mise run ci-gated` (a member of `[tasks.ci-run]` in `mise.toml`, which `mise run ci` runs under
 # the lock) runs this file; by hand, `bash scripts/ci-scope.sh --print` prints the decision and starts
 # nothing. The behaviour lives in `scripts/ci_scope.py`'s docstring.
+# Before that, `scripts/ci_target_dir.py` refuses a cargo build directory outside the worktree.
 #
 # A launcher rather than the interpreter named in `mise.toml`, for the same reason as
 # `scripts/ci-lock.sh`: that file may spell the interpreter's name only inside tracked paths
@@ -32,5 +33,10 @@ while [ -L "$src" ]; do
   esac
 done
 root="$(cd -P "$(dirname "$src")/.." && pwd)"
+
+# Only for the form `mise run ci` uses (no argument): the tests pass `--root` and must not need cargo.
+if [ "$#" -eq 0 ]; then
+  python3 "$root/scripts/ci_target_dir.py" "$root"
+fi
 
 exec python3 "$root/scripts/ci_scope.py" "$@"
