@@ -344,10 +344,10 @@ impl App {
                         .after_publication(),
                     // Top-level document: no frame security (URL-derived origin).
                     None,
-                    // App-mode does not seed the rebuilt document's `history.state`
-                    // on a cross-document traversal (its value is flip-inert — boa
-                    // passes `None` on every pushState; the seed-threading lands
-                    // only on the content thread, plan §5.5). Same-document
+                    // App-mode does not seed the rebuilt document's `history.state`,
+                    // so it reads `null` after a reload or a cross-document traversal
+                    // even when the entry carries a state
+                    // (`#11-app-mode-second-navigation-driver`). Same-document
                     // traversals never reach here at all: they restore + fire in
                     // place in `same_document_step` (via `traverse_to`, which routes
                     // them there instead of rebuilding).
@@ -453,12 +453,9 @@ impl App {
         // else the rebuilt target keeps the `document_sequence` it shared with its
         // former pushState/fragment siblings and a later traversal to such a sibling
         // mis-classifies same-document. App-mode does NOT seed the rebuilt
-        // document's `history.state` on a cross-document traversal — an ADDRESSABLE
-        // gap (the target entry carries the state; app-mode could read it exactly
-        // like content-mode), deliberately deferred because it is flip-inert (boa
-        // passes `None` on every pushState) AND app-mode's rebuild path is folded
-        // into the §8-D4 driver-unification audit, which threads it once at S5-6
-        // rather than duplicating content-mode's seed plumbing here now.
+        // document's `history.state`, although the target entry carries it: that
+        // needs one navigation driver for both modes, not a second copy of
+        // content-mode's seeding (`#11-app-mode-second-navigation-driver`).
         // Read the target entry's persisted scroll BEFORE the rebuild resets
         // `pipeline.scroll_offset`; reapply it after the commit (mirror of the
         // content-thread `restored_scroll`, R2-F3). App-mode's scroll seam is a plain
