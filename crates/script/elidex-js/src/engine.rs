@@ -167,8 +167,7 @@ impl ElidexJsEngine {
     /// reentrancy-guarded, so re-running them after an `eval`-only batch (whose
     /// queues are already empty) is an idempotent no-op.
     fn settle_tasks_and_reactions(&mut self) {
-        self.vm.inner.drain_tasks();
-        self.vm.inner.flush_ce_reactions();
+        self.vm.inner.settle_tasks_and_reactions();
     }
 }
 

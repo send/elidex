@@ -64,8 +64,6 @@ impl VmInner {
         guard.stack.push(rooted);
         let this = &mut *guard;
         this.drain_microtasks();
-        #[cfg(feature = "engine")]
-        this.drain_tasks();
         // D-17 `#11-custom-elements-vm` — drain any Custom Elements
         // reactions enqueued during script execution + task delivery
         // (Insert / Remove / AttributeChange mutations land in the
@@ -76,7 +74,7 @@ impl VmInner {
         // callbacks may enqueue more reactions — `flush_ce_reactions`
         // iterates until empty (bounded by MAX_CE_DRAIN_ITERATIONS).
         #[cfg(feature = "engine")]
-        this.flush_ce_reactions();
+        this.settle_tasks_and_reactions();
         drop(guard);
         result
     }

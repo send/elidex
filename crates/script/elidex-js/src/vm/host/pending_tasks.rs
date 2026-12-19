@@ -151,6 +151,11 @@ pub(crate) enum PendingTask {
         old_url_sid: StringId,
         new_url_sid: StringId,
     },
+    /// HTML §8.1.4.7 "notify about rejected promises" step 4: report the
+    /// promises that were rejected without a handler at a microtask checkpoint
+    /// (`natives_promise.rs`).  Being a task, it runs outside every other
+    /// event's dispatch, and its listeners' microtasks end with it.
+    NotifyRejectedPromises { promises: Vec<ObjectId> },
 }
 
 // ---------------------------------------------------------------------------
@@ -222,6 +227,21 @@ impl VmInner {
         self.task_drain_depth = self.task_drain_depth.saturating_sub(1);
     }
 
+    /// Run the queued tasks, then the custom-element reactions, until neither
+    /// leaves a task: a reaction can queue one (`postMessage`, a rejected
+    /// promise), and no loop is woken for it.
+    pub(crate) fn settle_tasks_and_reactions(&mut self) {
+        loop {
+            self.drain_tasks();
+            self.flush_ce_reactions();
+            // Inside a running task the drain above did nothing; the outer
+            // one continues.
+            if self.pending_tasks.is_empty() || self.task_drain_depth > 0 {
+                break;
+            }
+        }
+    }
+
     #[allow(clippy::needless_pass_by_value)] // task is destructured then dropped; ownership matches a one-shot run
     fn execute_task(&mut self, task: PendingTask) {
         match task {
@@ -286,6 +306,9 @@ impl VmInner {
                 new_url_sid,
             } => {
                 super::history_events::dispatch_hashchange_task(self, old_url_sid, new_url_sid);
+            }
+            PendingTask::NotifyRejectedPromises { promises } => {
+                super::super::natives_promise::report_rejected_promises(self, &promises);
             }
         }
     }
