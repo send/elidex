@@ -2,7 +2,7 @@
 
 `docs/plans/2026-12-form-entry-list-umbrella.md` の記録の部分を、R1.1 (`635935e7`) から**逐語で**移したもの (touch-time split、CLAUDE.md「1000-line debt」、PM 1751 / 先例 PM 1584)。設計の本文はあの memo に残る。§ の番号は memo のもの: memo の中の「§8」「M<n>」「§10」はこの file を指す。
 
-## §8. Measurements (M1-M34 は base `c6050081`、M35-M40 は base `87e08848` で 2026-12-12 に、M41-M43 は base `5e9ec0d7` で、M44-M49 は base `4e4fe923` で、M50-M53 は base `88507838` で 2026-12-13 に測った)
+## §8. Measurements (M1-M34 は base `c6050081`、M35-M40 は base `87e08848` で 2026-12-12 に、M41-M43 は base `5e9ec0d7` で、M44-M49 は base `4e4fe923` で、M50-M53 は base `88507838` で 2026-12-13 に、M55-M59 は base `30ef1bfa` で 2026-12-19 に測った)
 
 R1.3 で base を `87e08848` に移した。M1-M34 の行は測った時点 (`c6050081`) のまま残してある: 今の base での値は M35 (行番号と
 件数の差分)、M36-M40 (新しい測定) が正で、M11 / M13 / M22 / M33 / M34 は M35 / M38 / M39 が置き換える。
@@ -10,7 +10,7 @@ R1.4 で base を `5e9ec0d7` に移した。M1-M40 の行は測った時点の�
 R1.5 で base を `4e4fe923` に移した。M1-M43 の行は測った時点のまま残してある: `submit.rs` と VM の `form_data.rs` の行番号は
 M44 が正で、M42 の主張のうち 2 つは M48 が直す。
 
-grep は `git grep` (`-w` か `-P`)。0 件が判定を決めるものには対照を付けた。M15 以降は R1 で足した。M26 は R1.1 で、M27-M34 は R1.2 で、M35-M40 は R1.3 で、M41-M43 は R1.4 で、M44-M49 は R1.5 で、M50-M52 は R1.6 で、M53 は R1.7 で足した。台帳
+grep は `git grep` (`-w` か `-P`)。0 件が判定を決めるものには対照を付けた。M15 以降は R1 で足した。M26 は R1.1 で、M27-M34 は R1.2 で、M35-M40 は R1.3 で、M41-M43 は R1.4 で、M44-M49 は R1.5 で、M50-M52 は R1.6 で、M53 は R1.7 で、M54 は R1.7b で、M55-M59 は R1.8 で足した。台帳
 (`project_open-defer-slots.md`) と roadmap は memory の file で、`/usr/bin/grep` で引いた。
 
 | # | 主張 | コマンドと結果 |
@@ -69,6 +69,11 @@ grep は `git grep` (`-w` か `-P`)。0 件が判定を決めるものには対�
 | M52 | (R1.6、A1-3 / PM 1837。Q-g の根拠) `Cargo.toml` の `[dependencies]` (`88507838`): `elidex-form-core` は plugin、ecs、regex、tracing、url。`elidex-css` は plugin、ecs、cssparser、custom-elements。`elidex-dom-compat` は bidi、css、ecs、plugin (`elidex-form-core` への依存は無い: `fe6` が足す)。`elidex-bidi` を依存に持つのは `elidex-dom-compat` と `elidex-text` (`git grep -n 'elidex-bidi' -- '*/Cargo.toml'`)。`push_dir_attr` は `elidex-dom-compat` `presentational.rs:401` で、`auto` の枝 (`:405-413`) は `collect_descendant_text` と `first_strong_direction` を呼ぶ。architect の裁定 r1 の本文 (`handoff/architect/rulings/2026-12-13-directionality-definition-placement.md`) を読んだ。裁定が「確かめていない」と書く 2 点 (slot の割り当ての component の crate、`elidex-css` → `elidex-form-core` が循環を作らないこと) は本 memo でも確かめていない (§6 F7)。**他の事実** (R1.6 で引いたもの): reconciler の `"form"` の腕は `reconciler.rs:243` (`fcs.form_owner = new_value.cloned()`、kind を見ない)。`candidate_button_not_submittable` は `validation/tests.rs:744`。`is_submit_button` の re-export は `elidex-form` `lib.rs:64-66`。`form.length` の getter の comment は `html_form_proto.rs:423-424`。`reset_form` の doc comment (`submit.rs:494-505`) は「buttons のような non-resettable な kind も訪れる」と書く |
 | M53 | (R1.7。G1-G9 の根拠。`88507838`、2026-12-13。code は `git show 88507838:<path>` で、仕様は `.claude/tools/webref` で読んだ) **(1) 口の drain は 2 つ**: thread-mode は shell の `content/drain_host.rs:278-297` (`take_pending_navigation` → suppress なら `:281-283` で捨てる → `resolve_nav_url` `:284` → `handle_navigate(self, &target_url, cursor_op, None)` `:296`)。`handle_navigate` は `content/navigation.rs:50` で `request: Option<elidex_net::Request>` を受け、`:77` の `request.is_none()` が same-document の道の条件 (comment `:68-69` は「navigate step 15」と引く)。app-mode は `app/drain_host/host.rs:209-228` (`resolve_nav_url` `:218` → suppress なら `deferred_navigation = Some((target_url, nav_req.nav_type))` `:223` → `self.navigate(&target_url, nav_req.nav_type)` `:226`)。`deferred_navigation` の型は `app/mod.rs:280` の `Option<(url::Url, NavigationType)>`。`navigate` は `app/navigation.rs:40` (`(&mut self, url, nav_type)`。comment `:46-48` が「step 15」「App-mode is GET-only (no documentResource — that step-15 conjunct is vacuous)」と書く)、load は `load_url_into_pipeline(url)` (`:68`、定義 `:285`)。reinstate は `app/drain_host/mod.rs:496` の `reinstate_deferred_navigation` で、`:543-544` が `(url, nav_type)` を取り出して `navigate` する。`elidex-navigation` `navigation.rs:527-542` の `classify_navigation` の doc も「step 15」。**仕様**: `body html navigate` の step 15 は「navigation must be a replace → historyHandling を replace に」、step 16 が「documentResource is null / response is null / URL が fragment を除いて等しい / fragment が non-null」の 4 条件、step 21 は ongoing navigation の設定のまま。**(2) step 12 / 17 と URL の式**: `elidex-form` `submit.rs:194-196` は `submit_button_attr(dom, submitter, "formaction").filter(|fa| !fa.is_empty()).map_or(attrs.action, …)` (空の `formaction` を捨てる)。`read_form_attrs` の enctype は `:115-119` で form の属性の生の文字列 (既定 `"application/x-www-form-urlencoded"`)、submitter の `formenctype` の読みは無い。shell の `form_input.rs`: `navigate_submission` `:188-212` (空の action を `pipeline.url` で埋め、なお空なら return `:206-208`)、`build_submission_url` `:219-243` (`resolve_nav_url(state.pipeline.url.as_ref(), action)` `:225`、GET は `set_query(if encoded.is_empty() { None } else { Some(&encoded) })` `:231-235`、POST は `set_fragment(None)` `:239-240`)、`execute_submission` `:246-290` (multipart の warn `:261-266`、POST の `elidex_net::Request` `:273-282`、`handle_navigate(.., Some(request))` `:283-288`)。**仕様**: `body html form-submission-algorithm` の step 12-17 と step 26 の表 (行は http / https / ftp / javascript / data / mailto)、Mutate action URL (「Set parsed action's query component to query」)、Submit as entity body (fragment を落とす step は無い)。`body html concept-fs-action`、`body html attr-fs-enctype` (§4.10.19.6)。`body html encoding-parsing-a-url` (§2.4.2)、`body html document-base-url` (§2.4.3)。**(3) 文書の URL と base URL**: VM の `current_url` は `vm/host/navigation.rs:106` (`pub(crate) current_url: Url`。R1.6 の Step 4.5 の Axis 2 が引いた `engine.rs:571-572` は window の entity の doc comment で、この field ではない)。`DocumentBaseUrl` は `elidex-ecs` `components.rs:133`。`elidex-dom-api` `element/document_base.rs`: `compute_frozen_url` `:41-47` (`fallback.join(href)` が失敗すれば fallback)、`document_base_url` `:58-63`、`recompute_document_base` `:134-163`、doc comment `:112-119` (「The live-page BaseUrlMaintainer arms pass about_blank_url (the page document's URL is tracked elsewhere)」)。`GetDocumentUrl` は `char_data/document_props.rs:13-30` (固定の `about:blank`)、`document.characterSet` は `:119` (固定の `UTF-8`)。相対の `<base href>` の frozen URL が `about:blank` になることは式を読んだ結果で、実行していない (§6 F19 の (a))。**台帳の `#11-document-base-url`** (`:664`、Owner Layout、Re-eval 2027-01-31) の本文を読んだ: gap に「§2.4.3's document base URL is not one fact every reader reads: its fallback is about:blank」「without the document encoding」と在り、読み手の seed の grep に `resolve_nav_url(` が入っている (base の `form_input.rs:225` が当たる)。**(4) serializer**: VM host の `url_search_params.rs:725-731` の `serialize_pairs` は `url::form_urlencoded::Serializer` を呼び、呼ぶのは `:545` と `:748`。`multipart.rs:56` の `pub(super) fn encode(vm, entries) -> (Vec<u8>, String)`、呼ぶのは `request_response/body_init.rs:122`。`heading url 5.2` = application/x-www-form-urlencoded serializing。**(5) CS の commit**: `git show --stat 75d0db85` は `submit.rs` (13 行の変更) と `submit_tests.rs` (2 行の変更) で、2 file の合計が +9 / -6。`submit.rs` の正味は +3 行 (doc comment に 5 行足し、5 行を 3 行に替える)。`submit.rs` の hunk は `:40-66` の範囲 (`encode_form_urlencoded` の doc comment に 5 行足し、`percent_encode` の doc comment 5 行を 3 行に替える)。含む branch は `cs-urlencoded-crlf-cites` だけ (`git branch -a --contains`)。**(6) token**: `git grep -c pending_tasks 88507838 -- crates/script/elidex-js/src/vm/lifecycle.rs` は 0 (対照: 同じ式が `vm/mod.rs` で 3)。`Vm::unbind` は `vm/lifecycle.rs:15`。「unbind が `pending_tasks` を捨てない」は、この 0 件と Axis 2 の指摘によるもので、`HostData::unbind` の本体は読んでいない (§6 F11)。**(7) `is_listed` の核**: `FormControlState::from_element(tag: &str, attrs: &Attributes)` は `elidex-form-core` `lib.rs:843-864` (input / button / textarea / select / output / meter / progress の腕。fieldset と object は `_ => None`)。`resolve_form_owner` は `elidex-form` `radio.rs:15-30` (`FormControlState` の `form_owner` が `Some` なら `find_form_by_id`、そうでなければ `find_form_ancestor`)。**(8) `NavigationRequest` の struct literal**: VM host の `location.rs:121-124`、`:268-271`、`window_dialogs.rs:236-239` の 3 つ。**(9) 行数**: `elidex-form-core` `lib.rs` 996、`elidex-dom-compat` `presentational.rs` 914、shell の `app/mod.rs` 898、`app/navigation.rs` 693、`app/drain_host/mod.rs` 647、`app/drain_host/host.rs` 358、`content/drain_host.rs` 355、`content/navigation.rs` 768、`content/form_input.rs` 324、VM host の `url_search_params.rs` 790、`multipart.rs` 316。**(10) 台帳の行** (`project_open-defer-slots.md`、mtime 2026-12-13 04:18。`/usr/bin/grep -n` で ID ごとに確かめた): `#11-form-entry-dirname` `:2266` (PM 1821、Re-eval 2027-01-15。「受け先: 未着地の form-entry-list plan ではなくこの slot (PM 1807 の先例)」)、`#11-form-urlencoded-crlf` `:2270` (PM 1832、Re-eval 2027-01-15。「受け手は umbrella の後の L3 の単位 (serializer を移した先、PM 1836 (5))」)、`#11-select-single-entry-list` `:2262` (Re-eval 2027-01-31 (PM 1836 (3))、Trigger つき、受け側は select の単位)、`#11-select-value-split-sot` `:337` (Re-eval 2027-01-31 (PM 1836 (3)))、その facet の行 `:339` (「PM 1822 を PM 1824 で書き換え・PM 1836 (4) で除去した形」)、`#11-select-required-placeholder-validity` `:2243` と `#11-form-disabled-submitter-entry` `:2244` (どちらも Re-eval 2027-01-15 (PM 1824))、`#11-form-reset-reentrancy-lock` `:2255`、`#11-form-state-script-write-no-redraw` `:2068` (Re-eval 2026-12-31)。**(11) その他**: `EcsDom::assigned_nodes` は `elidex-ecs` `dom/slot/mod.rs:222` (`pub fn`)。`push_dir_attr` は `presentational.rs:401`。`body html selectedness-setting-algorithm` の step 5.1 / 5.2 / 6、`body html bidi-rendering` (§15.3.5) の `[dir]:dir(rtl), bdi:dir(rtl) { direction: rtl; }`、`body html form-associated-element`、`body html reset-the-form-owner` の step 3。**PM 1842 は PM の記録で確かめられていない**: `PORTFOLIO-2026-10-26.md` の末尾は「Next decision: 1837」で、`/usr/bin/grep -c 1842` は 0 (対照: 同じ式の `1836` は 2)。本 memo の PM 1842 の 7 項は、R1.7 の作業中に driver から届いた message の写しである |
 | M54 | (R1.7b、2026-12-19) base を `88507838` から `30ef1bfa` に移した (merge `0c0e43d0`)。`git diff 88507838 30ef1bfa -- crates` の行の対応を difflib で作り、memo の cite のうち対応が動いたものを引き直した: `elidex-form` の `submit.rs` (#1021 `207d83d1`、正味 +3。`encode_form_urlencoded` は `:49`)、VM の `vm/mod.rs:2140`、shell の `app/drain_host/mod.rs` (`:490`、`:537-538`) と `app/navigation.rs` (`:284`)。送信の経路に触れた差分は comment だけ (#1021、#1023 `c756ffa1`: navigate の同じ条件の cite を step 16 に直した)。台帳や他の memo の本文からの引用と、`.rs` 以外の file の行番号は対象外。M1-M53 の行番号はそれぞれの base のもので、書き換えていない |
+| M55 | (R1.8。Q4-d の表の根拠。仕様は `.claude/tools/webref`、2026-12-19) **§4.10.22.3 の step と入力** | `body html concept-form-submit` で step 1-26 と plan to navigate を読み、入力を step ごとに並べた。script を走らせる step は 5.4 (interactively validate)、5.6 (`submit` の発火)、7 (constructing the entry list)。step 3「Let form document be form's node document」、step 13「let action be the URL of the form document」、step 14「encoding-parsing a URL given action, relative to submitter's node document」、plan to navigate の task の step 2「Navigate targetNavigable to url using the form element's node document」。合わせて引いたもの: `body html cannot-navigate` (2 条件)、`body html concept-fs-method` / `concept-fs-action` / `concept-fs-enctype` / `concept-fs-novalidate`、`body html encoding-parsing-a-url` (step 2 encoding、step 4 baseURL)、`dfn html "URL and history update steps"` → §7.4.4、`body html url-and-history-update-steps` (step 9「Set the URL given document to newURL」)、`heading dom 4.5` と `body dom concept-document-url` (URL の既定値は "about:blank")、`body html navigate` (step 15 / 16 / 20 / 21 の番号)、`heading html 4.10.19.6` / `7.4.4` / `2.4.2` / `7.4.2.2`。**R1.7c の設計が表の規則を破っていた行**: step 13 と step 14 (文書の URL を入口が呼び出しの前に読んで引数で渡していた。step 5.6 / 7 の listener の `pushState` が入らない) と、旧経路の同じ読み (M56)。ほかの行 (step 1-12、15-17、26、plan、task) は R1.7c の設計でもその step で読んでいた。step 14 の「submitter の node document」は時点ではなく文書の同一性の差で、`#11-document-base-url` の gap に含めた |
+| M56 | (R1.8) **文書の URL の持ち主と、旧経路の読み** (`git show 30ef1bfa:<path>`) | VM の `history.rs:239` `ctx.vm.navigation.current_url = new_url;` (`pushState` / `replaceState` が同期に書く。comment は §7.4.4 を引く)。`vm/host/navigation.rs:106` の field `current_url: Url`、`:188-190` の `new()` は `parse_about_blank()`、`:206-207` の `set_current_url(None)` は about:blank。trait の `current_url()` は `elidex-script-session` `engine.rs:375` (doc comment: always `Some`)。shell の `form_input.rs`: `:135` sandbox、`:143-145` `submit` の dispatch、`:156-157` `build_form_submission`、`:196-208` 空の action を `state.pipeline.url` で埋める、`:225` `resolve_nav_url(state.pipeline.url.as_ref(), action)`。どちらの読みも dispatch の後だが、読むのは shell の写しである。`pipeline.rs:242-243` は `current_url` が `Some` の時だけ engine の URL を書き、`:623` / `:708` の pipeline は `url: None`。`pipeline.url` と engine の URL を書く所 (`git grep -n -E 'set_current_url\(\|pipeline\.url = ' 30ef1bfa -- crates/shell/elidex-shell/src ':!*test*'`): `app/navigation.rs:135` / `:139`、`:348`、`:637` / `:664`、`content/navigation.rs:354`、`:432` / `:433`、`:725` / `:740`、`pipeline.rs:243`。組になっているかは行の並びで見ただけで、各関数は読んでいない (§6 F19 の (c))。`resolve_nav_url` は `app/navigation.rs:681` (`BLOCKED_NAV_SCHEMES` は `:675`: javascript、vbscript)。`dispatch_event` が `pipeline.url` を更新しないことは読んでいない (cell `fe4b-legacy-path-document-url-after-submit-listener` の「base は red の見込み」) |
+| M57 | (R1.8) **口を drain する所** (`30ef1bfa`) | `git grep -n 'take_pending_navigation' 30ef1bfa -- crates ':!*test*'`: shell の呼び出しは `app/drain_host/host.rs:211` (`interactive.pipeline.runtime`) と `content/drain_host.rs:278` (`self.pipeline.runtime`) の 2 つ (ほかは定義と doc comment)。`git grep -n -E 'take_pending_\|drain_host\|DrainHost\|pending_navigation' 30ef1bfa -- crates/shell/elidex-shell/src/content/iframe` は `take_pending_parent_messages` の 3 行 (`mod.rs:120` の doc comment、`mod.rs:176`、`thread.rs:164`) だけ: iframe の child の pipeline の口は drain されない (対照: 同じ式が `take_pending_parent_messages` に一致している)。`git grep -n -E 'handle_form_submit\|handle_click\(' 30ef1bfa -- crates/shell/elidex-shell/src` に `content/iframe/` の行は無い (対照: `content/event_handlers.rs:151`、`:575`)。`try_route_click_to_iframe` (`event_handlers.rs:780`) の in-process の腕 (`:847-869`) は child の pipeline に mouse の event を dispatch する (読んだのはこの範囲まで。その後の行と OOP の腕は読んでいない)。台帳の `#11-browsing-context-model-window-open-postmessage`: `:686` (APPEND の本文)、`:1094` (pointer)、`:206` (RE-TAG → OOP-iframe / multi-doc) |
+| M58 | (R1.8) **app-mode の load の道と reinstate** (`30ef1bfa`) | `elidex-navigation` `loader.rs:190-194` `pub fn load_document(url, network_handle, request: Option<elidex_net::Request>)` (doc comment: 「When `request` is `Some`, that request is sent instead of a default GET. This enables POST form submissions.」)。呼び出し (`git grep -n 'load_document(' 30ef1bfa -- crates/shell ':!*test*'`): `app/navigation.rs:294` (`None`)、`content/navigation.rs:216` (`request`)、`content/iframe/load.rs:136`、`content/mod.rs:658`、`document_activation.rs:67` (どれも `None`)。`app/navigation.rs:40` `navigate(&mut self, url, nav_type)`、`:47` の comment「App-mode is GET-only」。`app/mod.rs:280` `deferred_navigation: Option<(url::Url, NavigationType)>` と、その上の doc comment (「provably `None` at every iteration boundary」)。`app/drain_host/host.rs:209-228`、`app/drain_host/mod.rs:490` / `:537`。先例の test `app_failed_traversal_reinstates_the_superseded_navigation` は `app_history_drain_tests.rs:225` (`seed_cross_document_pair` と `history.back(); location.assign('#b');`)。直後の `app_failed_traversal_load_leaves_cursor_unmoved` が「cross-document の load は disconnected な harness で失敗し、cursor が動かない」を pin している |
+| M59 | (R1.8) **文書の URL の home と裁定の日付** (台帳 `project_open-defer-slots.md`、2274 行。`sed -n '656,666p'` で読んだ) | `:658` (閉じた `#11-document-url-real-navigation` の rev-61 の本文): 「the slot's own plan decides the URL's home (document component vs the 2026-06-11 ruling "current_url per-VM until B1")」。`:664` は `#11-document-base-url` の OPENED 2026-09-30 の行。`:665`: 「PM 339: the user chose (A), so the document URL's home is this program's plan」。`:666` (C1-pre の append): 「a Document's URL … is stored for no Document」(clone した文書や DOMParser の文書の URL が page の URL になる欠陥)。「2026-09-28 の (iv) は 2026-06-11 の裁定の再述」は driver の `step35-R17.md` の H2 の記述で、裁定の原文は読んでいない |
 
 確かめていないこと (R1.5 の追記): cargo は走らせていない。PM 1824 (問1、問2、H11 の数え方) と PM 1822 の文面は driver の brief の
 写しで、PM の記録そのものは読んでいない (台帳にもまだ出ていない: M47)。Step 4.5 の 3 軸の指摘は driver が書き写した file
@@ -374,3 +379,97 @@ driver から届いた)。base は `88507838` のまま。改訂の種類は「�
 
 **R1.7b** (2026-12-19、driver): base を `30ef1bfa` に移し、cite を引き直し (M54)、CS の 2 つの PR (#1021、#1023) の着地を §5.1、
 §1.6、§7、Q4-d に反映した。設計の変更は無い。
+
+**R1.7c** (`901ac04a`、2026-12-19、driver): R1.7b の script が誤って動かした cite 5 つを戻した (commit の件名による)。設計の変更は無い。
+
+**R1.7c (`901ac04a`) → R1.8** (2026-12-19)。入力: R1.7 (`47b109ff`) の focused re-check (CRIT 0 / IMP 4 / MIN 4。指摘は C-1 から C-8) の
+driver の決定 (`plan-review-fe-R17/step35-R17.md` の H1-H8。memo の §4 の lens の H 番号、§7.2 の hand-off の H 番号とは別のもの
+なので、この項では「決定 H<n>」と書く)。reviewer の指摘の本文は読んでいない (決定の file だけ)。base は `30ef1bfa` のまま。
+
+**書き直しにした理由** (`.claude/skills/elidex-review/workflow.md` の Loop end)。Q4-d (と、それが依る Q4-b の driver の引数、Q4-c の
+plan の段、§6 F19) に 3 回続けて IMP が出た: R1.5a の A1-1 (serialize が shell の tail で、algorithm の後に走る)、R1.6 の B2-1
+(URL を task の本体で解く: plan の段の後)、R1.7 の C-1 (URL を入口で読む: listener の前)。driver の generator-layer の答え: 根は
+1 つで、§4.10.22.3 の step 12-26 の入力か step を、その step でない所 (tail / task / 入口) で評価していた。取り除く層は「script が
+変えられる入力を、呼び出し側が渡すこと」。書き直しの規則: script が変えられる入力は driver がそれを名指す step で読み、引数は
+呼び出しで決まるもの (form、submitter、submitted from submit()、userInvolvement) だけ。Q4-d は patch せず、step と入力の表から
+1 回で書いた。
+
+**step と入力の表の結果** (M55): R1.7c の設計が規則を破っていた行は step 13 と step 14 (文書の URL) と、旧経路の同じ読みだけ
+だった。文書の URL のほかに、script が変えられる入力を step の外で読んでいた行は見つからなかった (step 10 / 11 / 12 / 17 の
+属性の読みは R1.7c でも driver の step、entry list と parsed action は局所の値)。表から新しく書いたことは 2 つ: (a) 旧経路の
+読みを shell の写し `pipeline.url` から engine の `current_url()` に替えた (同じ規則の当てはめ。決定 H4 の文面とは違う: 下)。
+(b) step 14 の「submitter の node document」が form document と違う場合を `#11-document-base-url` の gap に含めた。
+
+| 指摘 → 決定 | memo の所 | 変えたこと |
+|---|---|---|
+| C-1 → 決定 H1 | Q4-b (driver の引数、sink の種類)、Q4-c の 3 (plan の段と task の文言)、Q4-d (表と 4)、§2 (PATH の invariant、NAV × EVENT、NAV × CONTENT)、§3 (step 12-26 と §2.4.2 の行)、§4 (H2 の後の 1 文、lens の書き直し、H11 の `fe4b` の行と追記)、§5.1 / §5.2、§5.3 (`fe4b-document-url-read-at-step-13` (旧 `fe4b-document-url-at-submit-time` を置き換え)、`fe4b-driver-reads-inputs-at-steps` (新))、§9 | sink に状態の読みの 2 つ目 `document_url` を足し、driver が step 13 で呼ぶ (値を step 13 と step 14 の base に使う)。driver を 2 段に割る形は棄却 (step の順が入口に戻る)。component も ECS の側の写しも足さない。cell は `submit` と `formdata` の listener の `pushState` × action が `x` と空の 4 つと対照 |
+| C-2 → 決定 H2 | Q4-d の 4、§1.6 の `#11-document-base-url` の行、§7.1、§7.2 H18、§7.3 (PM に知らせる)、§7.4 の `fe4b` の APPEND | `document_url` を消す受け手は、`#11-document-base-url` の plan が決める文書の URL の home (台帳 `:658` / `:665`、PM 339。答えが B1 なら B1 の §5 req 5)。APPEND を直した: step 14 の base と encoding は document base URL の読みに替わり、step 13 の文書の URL の読みは残って home に移る。裁定の日付と引き方を直した (2026-06-11。2026-09-28 の (iv) はその再述)。R1.7 が `fe4b` の項に書いた `#11-browsing-context-state-ecs-components` への APPEND は取り下げた |
+| C-3 → 決定 H3 | §5.3 の `fe4b-app-mode-suppress-reinstate-keeps-body`、`fe4b-app-mode-suppress-cursor-moved-no-navigation` (新) | fixture を「traversal が cursor を動かさない」(先例 `app_failed_traversal_reinstates_the_superseded_navigation`) にし、期待値を 1 つ (body と content-type を持つ POST) にした。cursor が動く場合は別の対照の cell |
+| C-4 → 決定 H4 | Q4-d の 5 (旧経路)、§5.3 の `fe4b-legacy-path-about-blank-absolute-action` (新)、§6 F19 の (c) (d) | URL を持たない pipeline の旧経路でも絶対 URL の action は送信される。**決定の文面 (「`pipeline.url` が `None` なら `about:blank` を渡す」) とは違う形にした**: 旧経路は engine の `current_url()` を読む (下の「指示と違う点」の 1) |
+| C-5 → 決定 H5 | Q4-d の 5 (旧経路)、§5.3 の `fe4b-legacy-path-blocked-scheme` (新) | 旧経路は純関数が返した URL を `resolve_nav_url` に通してから `handle_navigate` を呼ぶ。click での blocked な scheme の cell |
+| C-6 → 決定 H6 | — | R1.7c (`901ac04a`) で済み |
+| C-7 → 決定 H7 | Q4-d の 5 (口が drain されない文書)、§1.6 の `#11-browsing-context-model-window-open-postmessage` の行 (新)、§5.1 の `fe4b` の「閉じる」、§7.1、§7.2 H19 (新)、§7.4 の `fe4b` (本文の文と APPEND (新))、§6 F21 (新) | iframe の文書 (in-process の child の pipeline) の VM の口は drain されない。D11 を閉じる主張を「口が drain される文書で」と限った |
+| C-8 → 決定 H8 | §6 F20、Q4-d の 5 の app-mode の (i)、§4 の H11 の `fe4b` の行 | load の道の問いは答えが出た (`load_document` は `Option<Request>` を受ける、M58)。残る問いは `deferred_navigation` の境界の不変条件 |
+
+**指示に無かった点 / 指示と違う点** (R1.8): (1) **決定 H4**: 旧経路の文書の URL を `pipeline.url` (無ければ `about:blank`) ではなく
+engine の `current_url()` から読む形にした。理由: `pipeline.url` は shell の写しで、`submit` の listener の `pushState` は次の drain
+まで届かない (M56)。旧経路でだけ「script が変えられる入力を step の前の写しから読む」が残ると、書き直しの規則を同じ region の中で
+破る。engine の URL は `pipeline.url` が `None` の pipeline で `about:blank` なので、決定 H4 が求めた結果 (絶対 URL の action は
+送信される) は同じである。写しと engine の URL がずれる所が無いことは確かめていない (§6 F19 の (c))。cell
+`fe4b-legacy-path-document-url-after-submit-listener` を足した。(2) 決定 H1 は「step 13 と step 14 で呼ぶ」。memo は「step 13 で
+1 回呼び、値を両方に使う」と書いた (2 つの step の間に script は走らないので結果は同じ)。(3) 決定 H7 は §1.6 の行と D11 の主張
+だけを求めた。§7.1 の行、§7.2 H19、§7.4 の APPEND、§6 F21 (`fe5` で click が driver を通る時に、iframe の文書の click の送信が
+base で届いていないことの確認) を足した。新しい slot ID は作っていない。(4) 構造の cell `fe4b-driver-reads-inputs-at-steps` を
+足した (規則を pin する)。(5) Q4-d を短く保つために、Q4-d に在った記述の一部を既に同じことを書いている所への pointer にした:
+crlf の受け手 / Trigger / Re-eval (§1.6 の行)、`NavigationRequest` の struct literal の 3 か所 (§5.1)、step 14 の base の理由の
+cite (§7.2 H18 に移した)、`#11-form-navigation` に残すものの一覧と multipart の facet (§1.6 の行、§7.4)。落とした記述は無い。
+(6) memo の §7.3 に在った「次の review で見てもらう点」の R1.7 と R1.6 の一覧を、この項の末尾に逐語で移した (置き換えた設計を
+述べているため)。(7) 範囲の外の直し 2 つ: Q1 の表の `build_form_submission` の「step 10-13」を「step 10-12」に (step 13 は base で
+shell の `navigate_submission` に在る)、§9 の navigate の step 15 / 16 の行の「code の comment は step 15 と引いている」を #1023 の
+後の事実に。(8) §3 の行は足していない (M は 66 のまま)。§7.4.4 と DOM §4.5 は本 umbrella が実装する節ではないので §9 にだけ
+書いた。
+
+`fe4b` の数 (§4 の H11) は 2 のまま: `document_url` は `fe4a` が入れる「状態を読む」種類の instance で、PATH の層の一部。H11 が
+採らない読み方 (状態の読みを PATH と別に数える) を採り、かつ N5 が先に着地した場合にだけ 3 になる、と H11 に書いた。
+
+Q4-d は 143 行 / 19,212 bytes から 140 行 / 19,198 bytes (step と入力の表を含む)。memo の全体は 2716 行から 2742 行、record は 376 行から
+475 行 (cell、§6 / §7 の行、lens が増えた。目安の 1800 を超えたまま。分割はしていない: PM 1755)。preflight: exit 0、
+§3 の M は 66、hard 0 / soft 0、citation verify ok 34。
+
+確かめていないこと (R1.8): cargo は走らせていない。reviewer の指摘 C-1 から C-8 の本文は読んでいない (driver の決定の file だけ)。
+決定 H1-H8 の根拠のうち自分で確かめたのは M55-M59 に書いたもの。`pipeline.url` を書く所が engine の URL も書いていること、
+`dispatch_event` が `pipeline.url` を更新しないこと、`try_route_click_to_iframe` の OOP の腕、app-mode の harness で POST の
+request を観測する口、`about:blank` で action が空の送信を load の道がどう扱うか、は読んでいないか行の並びを見ただけで、`fe4b` /
+`fe5` の plan が確かめる (§6 F19、F20、F21)。`Url::join` が cannot-be-a-base な `about:blank` に対して絶対 URL を解析し、相対 URL で
+失敗することは URL の仕様と `url` crate の挙動の知識で、実行していない。2026-06-11 の裁定の原文と PM 339 の記録は読んでいない
+(台帳の行による、M59)。B1 の plan の §5 req 5 の本文は読んでいない。台帳の `#11-document-base-url` の Re-eval の日付は memo の
+R1.7 の記述のままで、引き直していない。
+写し (改訂の前): `/private/tmp/claude-501/s/924450710969/scratchpad/memo/umbrella.bak-r17c`、同 `record.bak-r17c`。
+
+memo の §7.3 から移した一覧 (逐語):
+
+**次の review で見てもらう点** (R1.7。Step 4.5 の delta の re-review: Axes 1 / 2 / 4 / 5、数え方は Axis 3)
+
+- Q4-d の 4: step 12-17 の順と、step 15 の return が予約に触れないこと。文書の URL の必須の引数 (入口の一覧: script の 2 つ、
+  `HostDriver::submit_form` の VM の実装、`fe4b` から `fe5` の間の shell の旧経路) と、B1 の req 5 を「差し替えの受け手」と
+  書いたこと。解析の base を文書の URL のままにし、受け手を `#11-document-base-url` にしたこと (driver の指示は「`<base>` と
+  文書の URL から導く」だった。そうしなかった理由は Q4-d の 4 の「解析の base と encoding」)。
+- Q4-d の 5: 2 つの drain と、app-mode の 3 点 (cell 4 つ、§6 F20)。navigate の step 16 の cite。
+- Q4-c の 3 の token (process で一意) と `fe4b-unit-token-unique-across-worlds`。
+- `fe4b` の新しい cell 10 個と、`fe4b-unit-submission-url` の期待値 (空の query の `?`、POST の fragment)。§4 の H11 の
+  `fe4b` の行の「数えないもの」と条件つきの文。
+- Q1-e の核と wrapper、§1.6 の既知の差の 5 行目。§5.1 の CS との着地の順と、`elidex-form-core` の関数の置き場。
+- §3 に足した 3 行 (M は 66) と §9 の R1.7 の行。
+
+**R1.6 の時点で、次の review で見てもらう点として書いたもの** (Step 4.5 の focused re-review)
+
+- Q4-d の 6 点と、それに合わせた所 (Q4-b、Q4-c の 1 と 3、§1.6 の `#11-form-navigation` と `#11-form-urlencoded-crlf` の行、
+  §2 の CONTENT × PATH / NAV × CONTENT / NAV × PATH、§3 の step 12-26 と §4.10.22.6 の行、§3.1 の `formdata` の項、§4 の lens と
+  H11 の `fe4b` の行、§5.1 / §5.2、§5.3 の `fe4b` の cell、§6 F19、§7.2 H3、§7.4 の `fe4b`)。特に、URL の解決を task の本体に
+  置いたこと (文書の URL が document の entity の事実でない、§8 M51) と、`fe4b` から `fe5` の間の shell の旧経路が同じ関数を
+  呼ぶこと。
+- Q1-e: listed の列挙と、reset を要素の種類で絞ること。`is_listed` を reconciler の `"form"` の腕が通ること (`fe1` が
+  `reconciler.rs` に触れる)。cell `fe1-reset-resettable-by-element`、`fe1-form-owner-init-all-listed` の meter / progress。
+- Q1-i の submitter の値の出所と `fe1-submitter-value-source`。Q1-j の button の kind の pin (`fe1-button-kinds-not-candidates`)。
+- Q-g と §5.2: PM 1837 の 3 条件の当てはめ。
+- base の移動で変えた cite (§8 M50)。
