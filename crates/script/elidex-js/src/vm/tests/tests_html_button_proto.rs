@@ -20,13 +20,25 @@ fn build_doc(dom: &mut EcsDom) -> elidex_ecs::Entity {
 }
 
 fn run(script: &str) -> String {
+    run_with_fixture(script, |_, _| None)
+}
+
+fn run_with_fixture(
+    script: &str,
+    fixture: impl FnOnce(&mut EcsDom, elidex_ecs::Entity) -> Option<(&'static str, elidex_ecs::Entity)>,
+) -> String {
     let mut vm = Vm::new();
     let mut session = SessionCore::new();
     let mut dom = EcsDom::new();
     let doc = build_doc(&mut dom);
+    let extra = fixture(&mut dom, doc);
     #[allow(unsafe_code)]
     unsafe {
         bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    if let Some((name, element)) = extra {
+        let wrapper = vm.inner.create_element_wrapper(element);
+        vm.set_global(name, JsValue::Object(wrapper));
     }
     let result = vm.eval(script).unwrap();
     let JsValue::String(sid) = result else {
@@ -239,10 +251,10 @@ fn auto_button_type_preserves_invalid_content_attribute() {
 
 #[test]
 fn auto_button_type_reads_direct_html_parent_only() {
-    let out = run(r"
+    let out = run_with_fixture(
+        r"
         var b = document.createElement('button'), s = document.createElement('select');
         var f = document.createElement('form'), d = document.createElement('div');
-        var svg = document.createElementNS('http://www.w3.org/2000/svg', 'select');
         document.body.appendChild(f);
         f.appendChild(s);
         f.appendChild(b);
@@ -268,7 +280,19 @@ fn auto_button_type_reads_direct_html_parent_only() {
         f.removeChild(b);
         seen.push(b.type);
         seen.join(',');
-    ");
+    ",
+        |dom, doc| {
+            // The VM does not expose createElementNS yet.
+            let owner = dom.node_document_for_new_nodes(doc);
+            let select = dom.create_element_ns(
+                "select",
+                elidex_ecs::Namespace::Svg,
+                elidex_ecs::Attributes::default(),
+                owner,
+            );
+            Some(("svg", select))
+        },
+    );
     assert_eq!(
         out,
         "submit,button,button,submit,submit,submit,submit,submit"
