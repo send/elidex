@@ -857,9 +857,15 @@ fn native_textarea_set_range_text(
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let Some(entity) = textarea_check(ctx, this, "setRangeText")? else {
+    let Some(entity) = require_textarea_receiver(ctx, this, "setRangeText")? else {
         return Ok(JsValue::Undefined);
     };
-    super::selection_api::set_range_text(ctx, entity, args)?;
+    super::selection_api::set_range_text(
+        ctx,
+        entity,
+        args,
+        TEXTAREA_INTERFACE,
+        TEXTAREA_ELEM_LABEL,
+    )?;
     Ok(JsValue::Undefined)
 }

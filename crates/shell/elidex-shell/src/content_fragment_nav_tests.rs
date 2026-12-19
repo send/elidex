@@ -22,13 +22,9 @@ use elidex_script_session::HostDriver;
 use elidex_navigation::DrainCoordinator;
 
 use super::navigation::{handle_navigate, HistoryCursorOp};
-use super::test_support::{base, build_test_content_state_with_url, drain_browser};
+use super::test_support::{base, build_test_content_state_with_url, drain_browser, url};
 use super::ContentState;
 use crate::ipc::{BrowserToContent, ContentToBrowser, LocalChannel};
-
-fn url(s: &str) -> url::Url {
-    url::Url::parse(s).unwrap()
-}
 
 /// Whether a `NavigationFailed` was shipped — the disconnected-network signature
 /// of a REBUILD attempt (a fragment nav never fetches, so it never fails).

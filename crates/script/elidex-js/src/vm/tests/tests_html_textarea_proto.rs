@@ -491,3 +491,12 @@ fn textarea_set_value_equal_api_value_preserves_selection() {
          '' + t.selectionStart + '/' + t.selectionEnd;");
     assert_eq!(out, "1/2");
 }
+
+#[test]
+fn textarea_set_range_text_dirties_even_when_text_is_unchanged() {
+    let out = run("var t = document.createElement('textarea'); \
+         t.setRangeText('', 0, 0); \
+         t.defaultValue = 'new'; \
+         t.value;");
+    assert_eq!(out, "");
+}

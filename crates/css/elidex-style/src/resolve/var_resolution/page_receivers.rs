@@ -42,13 +42,9 @@ fn page_shorthand_and_independent_longhand_reparse_in_their_own_sheets() {
         assert_ne!(expected_calls[0].1, expected_calls[1].1);
         CALLS.replace(Some(Vec::new()));
         let prepare = |sheets: &[&elidex_css::Stylesheet]| {
-            crate::page::prepare_print_style(
-                &mut elidex_ecs::EcsDom::new(),
-                sheets,
-                &[],
-                &|_, _| vec![],
-                device,
-            )
+            let mut dom = elidex_ecs::EcsDom::new();
+            dom.create_document_root();
+            crate::page::prepare_print_style(&mut dom, sheets, &[], &|_, _| vec![], device)
         };
         let pages = prepare(&[&a, &b]);
         let calls = CALLS.take().unwrap();

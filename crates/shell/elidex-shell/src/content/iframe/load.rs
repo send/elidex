@@ -92,7 +92,7 @@ pub(super) fn load_iframe(
         IframeSource::Blank(url) => (std::borrow::Cow::Borrowed(""), Some(url)),
         // The iframe document loader accepts scalar HTML. Keep the exact
         // srcdoc in the attribute and the navigation comparison cache.
-        IframeSource::Srcdoc(html) => (html.to_scalar(), ctx.parent_url.cloned()),
+        IframeSource::Srcdoc(html) => (html.to_scalar(), ctx.parent_url.clone()),
     };
     let pipeline = build_iframe_pipeline(
         &content,
@@ -139,7 +139,7 @@ fn load_iframe_from_url(
             if !check_framing_allowed(&loaded.response_headers, ctx.parent_origin, &doc_origin) {
                 eprintln!(
                     "iframe blocked by frame-ancestors/X-Frame-Options: {}",
-                    loaded.url
+                    elidex_net::display_url(&loaded.url)
                 );
                 return blank_entry(
                     SecurityOrigin::opaque(),
@@ -182,7 +182,7 @@ fn load_iframe_from_url(
                 );
                 state.referrer = compute_referrer(
                     referrer_policy,
-                    ctx.parent_url,
+                    ctx.parent_url.as_ref(),
                     ctx.parent_origin,
                     &doc_origin,
                 )
@@ -432,7 +432,7 @@ fn blank_entry(
 ) -> IframeEntry {
     make_in_process_entry(build_iframe_pipeline(
         "",
-        ctx.parent_url.cloned(),
+        ctx.parent_url.clone(),
         ctx,
         pre_eval_state(origin, sandbox_flags, credentialless, referrer_policy, ctx),
     ))
@@ -483,7 +483,7 @@ fn pre_eval_state(
         // `PreEvalFrameState.referrer` field is already typed for the pre-eval seam.
         referrer: compute_referrer(
             referrer_policy,
-            ctx.parent_url,
+            ctx.parent_url.as_ref(),
             ctx.parent_origin,
             ctx.parent_origin,
         )
