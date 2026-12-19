@@ -22,7 +22,8 @@ fn single_page_display_list() {
         is_blank: false,
     };
 
-    let dom = elidex_ecs::EcsDom::new();
+    let mut dom = elidex_ecs::EcsDom::new();
+    dom.create_document_root();
     let font_db = elidex_text::FontDatabase::new();
     let page_ctx = make_page_ctx(816.0, 1056.0);
 
@@ -84,7 +85,8 @@ fn multi_page_display_list_count() {
         })
         .collect();
 
-    let dom = elidex_ecs::EcsDom::new();
+    let mut dom = elidex_ecs::EcsDom::new();
+    dom.create_document_root();
     let font_db = elidex_text::FontDatabase::new();
     let page_ctx = make_page_ctx(816.0, 1056.0);
 
@@ -105,7 +107,8 @@ fn page_margin_box_items() {
         is_blank: false,
     };
 
-    let dom = elidex_ecs::EcsDom::new();
+    let mut dom = elidex_ecs::EcsDom::new();
+    dom.create_document_root();
     let font_db = elidex_text::FontDatabase::new();
 
     let page_ctx =
@@ -152,7 +155,8 @@ fn empty_page_handled() {
         is_blank: true,
     };
 
-    let dom = elidex_ecs::EcsDom::new();
+    let mut dom = elidex_ecs::EcsDom::new();
+    dom.create_document_root();
     let font_db = elidex_text::FontDatabase::new();
     let page_ctx = make_page_ctx(816.0, 1056.0);
 
@@ -191,7 +195,8 @@ fn margin_box_all_16_positions_render() {
         is_blank: false,
     };
 
-    let dom = elidex_ecs::EcsDom::new();
+    let mut dom = elidex_ecs::EcsDom::new();
+    dom.create_document_root();
     let font_db = elidex_text::FontDatabase::new();
 
     let page_ctx = elidex_style::page::fixture(816.,1056.,50., "@page {@top-left-corner{content:'TLC'} @top-left{content:'TL'} @top-center{content:'TC'} @top-right{content:'TR'} @top-right-corner{content:'TRC'} @right-top{content:'RT'} @right-middle{content:'RM'} @right-bottom{content:'RB'} @bottom-right-corner{content:'BRC'} @bottom-right{content:'BR'} @bottom-center{content:'BC'} @bottom-left{content:'BL'} @bottom-left-corner{content:'BLC'} @left-bottom{content:'LB'} @left-middle{content:'LM'} @left-top{content:'LT'}}");
@@ -217,7 +222,8 @@ fn margin_box_with_background_color() {
         is_blank: false,
     };
 
-    let dom = elidex_ecs::EcsDom::new();
+    let mut dom = elidex_ecs::EcsDom::new();
+    dom.create_document_root();
     let font_db = elidex_text::FontDatabase::new();
 
     let page_ctx = elidex_style::page::fixture(
@@ -249,7 +255,8 @@ fn margin_box_with_border() {
         is_blank: false,
     };
 
-    let dom = elidex_ecs::EcsDom::new();
+    let mut dom = elidex_ecs::EcsDom::new();
+    dom.create_document_root();
     let font_db = elidex_text::FontDatabase::new();
 
     let page_ctx = elidex_style::page::fixture(
@@ -281,7 +288,8 @@ fn margin_box_with_explicit_width_height() {
         is_blank: false,
     };
 
-    let dom = elidex_ecs::EcsDom::new();
+    let mut dom = elidex_ecs::EcsDom::new();
+    dom.create_document_root();
     let font_db = elidex_text::FontDatabase::new();
 
     let page_ctx = elidex_style::page::fixture(

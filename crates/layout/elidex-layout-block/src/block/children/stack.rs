@@ -357,6 +357,13 @@ pub fn stack_block_children(
             }
         };
         let child_outcome = layout_child(dom, child, &child_input);
+        let mut pending = child_outcome.static_positions;
+        if pending.len() > static_positions.len() {
+            std::mem::swap(&mut static_positions, &mut pending);
+        }
+        if !pending.is_empty() {
+            static_positions.extend(pending);
+        }
         let child_box = child_outcome.layout_box;
 
         // --- Fragmentation: propagate child's break token upward ---
