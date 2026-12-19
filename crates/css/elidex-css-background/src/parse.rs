@@ -38,13 +38,13 @@ pub(crate) fn parse_bg_repeat(
     // Shorthand keywords
     match first_lower.as_str() {
         "repeat-x" => {
-            return Ok(CssValue::List(vec![
+            return Ok(CssValue::SpaceList(vec![
                 CssValue::Keyword("repeat".into()),
                 CssValue::Keyword("no-repeat".into()),
             ]));
         }
         "repeat-y" => {
-            return Ok(CssValue::List(vec![
+            return Ok(CssValue::SpaceList(vec![
                 CssValue::Keyword("no-repeat".into()),
                 CssValue::Keyword("repeat".into()),
             ]));
@@ -73,7 +73,7 @@ pub(crate) fn parse_bg_repeat(
     });
 
     match second {
-        Ok(s) => Ok(CssValue::List(vec![
+        Ok(s) => Ok(CssValue::SpaceList(vec![
             CssValue::Keyword(first_lower),
             CssValue::Keyword(s),
         ])),
@@ -114,7 +114,7 @@ pub(crate) fn parse_bg_size(input: &mut cssparser::Parser<'_, '_>) -> Result<Css
     let first = parse_size_value(input)?;
     let second = input.try_parse(parse_size_value).ok();
     match second {
-        Some(s) => Ok(CssValue::List(vec![first, s])),
+        Some(s) => Ok(CssValue::SpaceList(vec![first, s])),
         None => Ok(first),
     }
 }

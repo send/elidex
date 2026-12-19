@@ -155,51 +155,16 @@ fn uncovered_shorthand_is_none_even_when_complete() {
     assert_eq!(serialize("flex", &m), None);
 }
 
-/// REGRESSION (Codex PR#473 R2) — the value-KIND gate must NOT fire for a
-/// shorthand the coordinator does not serialize. Handler coverage is established
-/// FIRST (dispatch returns `None`); the gate then only OVERRIDES a *covered*
-/// handler's collapse. Without this ordering the gate emits a value for an
-/// UNCOVERED shorthand and preempts the caller's fallback to a *direct* shorthand
-/// declaration (a later whole-shorthand `var()` stored under the shorthand name),
-/// which wins by order of appearance (css-cascade-4 §6.1) and is read back via the
-/// caller's `.or_else` getter (outside the §6.6.1 shorthand-reconstruction path):
-///   `background: initial; background: var(--bg)`
-///   → getPropertyValue("background") == "var(--bg)"
-///   (css-values-5 #pending-substitution-value), NOT "initial".
-///
-/// `background` (and `flex`) is mapped but uncovered — every longhand set to the
-/// same CSS-wide keyword, or an unresolved `var()`, must still yield `None`, not
-/// `Some("initial")` / `Some("")`. (`column-rule`/`columns` became COVERED in PR1,
-/// so they now serialize via the gate — see
-/// `multicol_csswide_and_var_collapse_via_gate`.)
 #[test]
-fn uncovered_shorthand_with_nonphysical_longhands_is_none() {
-    const BG: [&str; 8] = [
-        "background-color",
-        "background-image",
-        "background-position",
-        "background-size",
-        "background-repeat",
-        "background-origin",
-        "background-clip",
-        "background-attachment",
-    ];
-
-    // all-same CSS-wide keyword — a COVERED shorthand collapses to Some("initial")
-    // via the gate; uncovered `background` must stay None (else it preempts the
-    // caller's direct-declaration fallback).
-    let mut all_initial = HashMap::new();
-    for lh in BG {
-        all_initial.insert(lh, "initial");
-    }
-    assert_eq!(serialize("background", &all_initial), None);
-
-    // an unresolved var() component — Some("") for a covered shorthand; None here.
-    let mut with_var = HashMap::new();
-    for lh in BG {
-        with_var.insert(lh, "var(--bg)");
-    }
-    assert_eq!(serialize("background", &with_var), None);
+fn background_csswide_and_pending_readback() {
+    let registry = default_css_property_registry();
+    let names = elidex_css::declaration_members("background", Some(registry));
+    let mut values: HashMap<_, _> = names.iter().map(|s| (s.as_str(), "initial")).collect();
+    assert_eq!(serialize("background", &values).as_deref(), Some("initial"));
+    values.insert("background-image", "var(--img)");
+    assert_eq!(serialize("background", &values).as_deref(), Some(""));
+    values.insert("background", "var(--bg)");
+    assert_eq!(serialize("background", &values), None);
 }
 
 // --- CSSOM §6.7.2 step 1.2 value-KIND gate (property-agnostic coordinator) ---
@@ -216,9 +181,9 @@ fn uncovered_shorthand_with_nonphysical_longhands_is_none() {
 /// that keyword (css-cascade-4 §7.3). The gate is an **override of a covered
 /// handler's collapse**, so it applies across the COVERED families — margin
 /// (rectangular) and overflow (Box axis-pair) both collapse to the keyword.
-/// UNCOVERED shorthands (`flex`, `background`) return `None` here and defer to the
+/// UNCOVERED shorthands (`flex`) return `None` here and defer to the
 /// caller's direct-declaration fallback — see
-/// `uncovered_shorthand_with_nonphysical_longhands_is_none`. The now-COVERED
+/// `uncovered_shorthand_is_none_even_when_complete`. The now-COVERED
 /// Multicol shorthands (`column-rule`/`columns`) collapse to the keyword too — see
 /// `multicol_csswide_and_var_collapse_via_gate`.
 #[test]
