@@ -102,6 +102,7 @@ impl VmErrorKind {
 impl VmInner {
     /// The entry point of HTML *report an exception* (§8.1.4.6) that P0a-1's
     /// callers use, for an error that has no caller to surface to: a
+    /// classic script that failed (`ElidexJsEngine::eval`), a
     /// listener that threw, an event handler whose source does not parse, a promise reaction whose owner is already settled,
     /// an `unhandledrejection` listener that threw.  Reporters that still
     /// print directly are the remainder of `#11-html-report-an-exception`: the

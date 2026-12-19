@@ -209,8 +209,16 @@ impl ScriptEngine for ElidexJsEngine {
         // here so the bound raw pointers stay valid. `vm.eval` runs the full
         // post-script microtask + task + CE checkpoint internally (HTML §8.1.4.4
         // "clean up after running script").
+        //
+        // A failure is reported here, once, so a caller may ignore the result
+        // (step 8.3.1 "Report an exception").  HTML reports before the
+        // clean-up; `vm.eval` has run it already, so the drains' own reports
+        // come first (`#11-html-report-an-exception`).
         let r = self.vm.eval(source).map(|_| ());
-        eval_result(r.map_err(|e| self.vm.inner.exception_text(&e)))
+        eval_result(r.map_err(|e| {
+            self.vm.inner.report_exception("JS Script Error", &e);
+            self.vm.inner.exception_text(&e)
+        }))
     }
 
     fn call_listener(
