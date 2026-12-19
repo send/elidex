@@ -10,6 +10,7 @@ local は現在 scope から見つけた LocalInfo.kind、upvalue は同じ解�
 UpvalueInfo.kind を使う。compiler/resolve.rs の create_upvalue_chain は中間関数にも source_kind を伝える。
 global の同名探索を追加しない。import の代入は既存の別件。初期化は InitLocal と既存の格納を通す。
 代入は local の CheckTdz を先に出し、const なら書き込みの位置で TypeError を投げて格納しない。
+この PR の local TDZ 保証は初回の入口。再入時の未初期化復元は Slice E (1358)、
 未初期化の upvalue は #11-vm-upvalue-tdz-check に残る。
 
 ## §2. 同じ PR で扱う経路
@@ -50,10 +51,17 @@ K=1、M=9。webref body ecma262 で上記各節を照合。RHS、変換、iterat
 
 ## §4. 実装前の赤と対照
 
-- tests_core_eval.rs:603 の is_err を catch 内の e.constructor === TypeError と元値保持に替える。
+- tests_core_eval.rs:603 の is_err を catch 内の e.name === "TypeError" と元値保持に替える。
   local、子と孫からの代入、複合・論理、前後の ++ / --、for-in/of の各経路で let と const を比較。
   内側の同名 let、分岐不成立、短絡で RHS 未実行、RHS の副作用一回と throw、変換中の throw を対照にする。
-- 初期化前の local への代入は ReferenceError。for (const x of [1]) の本体の x=2 は TypeError。
+- 初回の初期化前の local への代入は e.name === "ReferenceError"。for (const x of [1]) の本体の x=2 は TypeError。
   外側の const を左辺にした for-of は本体0回、iterator.return 一回。空列では投げない。
 - const [x]=[1] は 1。分割代入 [x]=[2] の TypeError 単独は証拠にしない。
   0bc の接続時に let では 2 になることと対で確認。未選択の switch case の回帰は B(a) で検査する。
+
+- §7.1.3 step 2 の対照。宣言済みの log と `const x={ [Symbol.toPrimitive](h){log.push(h);return 1n} }; x++`
+  で hint は number、変換は1回。変換部の単体試験でも BigInt を保持して増減できることを確認する。
+  変換が固有の値を throw すればその値が優先する。ToNumber の BigInt 拒否による偽陽性を防ぐ。
+- 型別 prototype と e.constructor === TypeError の照合は #11-vm-native-error-prototypes が受け持つ。
+  この PR はその着地を待たない。return 時に展開した finally の throw で同じ finally が再実行される
+  問題は #11-vm-finally-body-emitted-twice の範囲。二回の副作用を正解として固定しない。
