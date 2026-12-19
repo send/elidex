@@ -35,6 +35,8 @@ pub mod quota;
 #[cfg(test)]
 mod slot_projection_tests;
 #[cfg(test)]
+mod table_track_tests;
+#[cfg(test)]
 mod tests;
 
 use std::rc::Rc;
