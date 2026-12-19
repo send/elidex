@@ -1,15 +1,14 @@
 //! Anonymous table object generation (CSS Tables 3 §2.2.1).
 //!
-//! One rule serves every container. Its children are read with the existing anonymous
-//! wrappers looked through, so they are the author's nodes in source order; the runs to
-//! wrap are computed from them; and the tree is written only where it differs from the
-//! result, so laying out an unchanged page again writes nothing.
+//! One rule serves every container: each run of consecutive children that belong in a
+//! wrapper joins the wrapper beside it, or gets a new one at its place.
 //!
 //! A wrapper is an element in the author's tree until `#11-render-constructs-in-dom-tree`
-//! (BX-4) takes it out. So it is made only where it changes nothing an author can
-//! observe about the nodes it wraps beyond the wrapper itself: around siblings, and not
-//! among the children of a shadow host, which are what slots are assigned from.
-//! [`Run::foreign`] is the one exception.
+//! (BX-4) takes it out, and moving a node has effects a page can observe (focus, ranges,
+//! slots). So fixup moves only nodes that must get a wrapper: what is in a wrapper stays
+//! there, an empty wrapper stays, and a wrapper is made around siblings, not among the
+//! children of a shadow host. [`Run::foreign`] is the one exception. Where that gives
+//! another shape than §2.2.1, the shape comes with BX-4.
 
 use std::ops::Range;
 
@@ -64,183 +63,159 @@ pub fn wrap_misparented_table_parts(dom: &mut EcsDom, parent: Entity) {
     }
 }
 
-/// An author node among the children of a container.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// An anonymous wrapper generated for this kind of container.
+    Wrapper,
+    /// A `contents` element; its children follow as sources of their own.
+    Contents,
+    /// `display: none`.
+    Hidden,
+    Node,
+}
+
+/// A child of a container, with `contents` elements looked through where the readers of
+/// the container do so.
 struct Source {
     node: Entity,
-    /// The author's parent of the node: its parent, with anonymous wrappers looked
-    /// through. For an assigned node it is the shadow host.
+    /// Its parent in the tree. For an assigned node it is the shadow host.
     home: Option<Entity>,
-    /// The index in `Sources::wrappers` of the outermost wrapper between `home` and it.
-    within: Option<usize>,
-    /// A `contents` element whose children follow as sources of their own.
-    contents: bool,
+    kind: Kind,
 }
 
-/// An anonymous wrapper found among the children of a container.
-struct Wrapper {
-    entity: Entity,
-    home: Option<Entity>,
-    /// Generated for this kind of container, so a run may keep it.
-    reusable: bool,
-    /// The sources found in it. Those with `within` set to it are its own; the others
-    /// are below a `contents` element in it.
-    range: Range<usize>,
-}
-
-/// The children of a container with anonymous wrappers looked through.
-#[derive(Default)]
-struct Sources {
-    nodes: Vec<Source>,
-    wrappers: Vec<Wrapper>,
-}
-
-impl Sources {
-    fn collect(
-        &mut self,
-        dom: &EcsDom,
-        container: Container,
-        children: &[Entity],
-        within: Option<usize>,
-        depth: u32,
-    ) {
-        if depth >= MAX_LAYOUT_DEPTH {
-            return;
-        }
-        for &child in children {
-            let home = match within {
-                Some(w) => self.wrappers[w].home,
-                None => dom.get_parent(child),
-            };
-            if let Some(tag) = anonymous_tag(dom, child) {
-                let start = self.nodes.len();
-                let w = within.unwrap_or_else(|| {
-                    self.wrappers.push(Wrapper {
-                        entity: child,
-                        home,
-                        reusable: tag == container.wrapper().0,
-                        range: start..start,
-                    });
-                    self.wrappers.len() - 1
-                });
-                // Only `contents` elements count, as in the readers' own flattening.
-                self.collect(
-                    dom,
-                    container,
-                    &dom.composed_children(child),
-                    Some(w),
-                    depth,
-                );
-                self.wrappers[w].range.end = self.nodes.len();
-                continue;
-            }
-            let contents = container.flattens_contents()
-                && try_get_style(dom, child).is_some_and(|s| s.display == Display::Contents);
-            self.nodes.push(Source {
-                node: child,
-                home,
-                within,
-                contents,
-            });
-            if contents {
-                self.collect(
-                    dom,
-                    container,
-                    &dom.composed_children(child),
-                    None,
-                    depth + 1,
-                );
-            }
+fn collect(
+    dom: &EcsDom,
+    container: Container,
+    parent: Entity,
+    depth: u32,
+    sources: &mut Vec<Source>,
+) {
+    if depth >= MAX_LAYOUT_DEPTH {
+        return;
+    }
+    for node in dom.composed_children(parent) {
+        let display = try_get_style(dom, node).map(|style| style.display);
+        let kind = if is_wrapper(dom, node, container.wrapper().0) {
+            Kind::Wrapper
+        } else if display == Some(Display::None) {
+            Kind::Hidden
+        } else if display == Some(Display::Contents) && container.flattens_contents() {
+            Kind::Contents
+        } else {
+            Kind::Node
+        };
+        sources.push(Source {
+            node,
+            home: dom.get_parent(node),
+            kind,
+        });
+        if kind == Kind::Contents {
+            collect(dom, container, node, depth + 1, sources);
         }
     }
 }
 
-/// The tag of an anonymous wrapper. It names the kind of the wrapper also after a
-/// restyle, which gives the wrapper the author's `display` for that tag.
-fn anonymous_tag(dom: &EcsDom, node: Entity) -> Option<String> {
-    dom.world().get::<&AnonymousTableMarker>(node).ok()?;
-    Some(dom.world().get::<&TagType>(node).ok()?.0.clone())
+/// Whether `node` is an anonymous wrapper with this tag. The tag names the kind of the
+/// wrapper also after a restyle, which gives it the author's `display` for that tag.
+fn is_wrapper(dom: &EcsDom, node: Entity, tag: &str) -> bool {
+    dom.world().get::<&AnonymousTableMarker>(node).is_ok()
+        && dom.world().get::<&TagType>(node).is_ok_and(|t| t.0 == tag)
 }
 
-/// Sources that go into one wrapper.
+/// Consecutive children that belong in a wrapper. Each field but `range` is an index of a
+/// source beside it.
 struct Run {
     range: Range<usize>,
-    /// The parent of the wrapper.
-    home: Entity,
-    /// The members do not share `home` as their author's parent: they cross a `contents`
-    /// element, or are assigned to a slot. Only inside a table, where a loose child
-    /// without a wrapper gets no box at all. The members are moved into the table, so
-    /// they leave their `contents` element or their slot; that is what layout has always
-    /// done here, and it ends with `#11-render-constructs-in-dom-tree` (BX-4).
-    foreign: bool,
+    /// The wrapper directly before it.
+    left: Option<usize>,
+    /// The wrapper directly after it.
+    right: Option<usize>,
+    /// The last box before it.
+    previous: Option<usize>,
 }
 
-/// Generate the anonymous wrappers that `parent`'s children need, and return them in
-/// order.
-pub(crate) fn fixup(dom: &mut EcsDom, parent: Entity, container: Container) -> Vec<Entity> {
-    let mut sources = Sources::default();
-    let children = dom.composed_children(parent);
-    sources.collect(dom, container, &children, None, 0);
-    let runs = runs(dom, parent, container, &sources.nodes);
-    if runs.is_empty() && sources.wrappers.is_empty() {
-        return Vec::new();
+impl Run {
+    /// Whether the members are not siblings (they cross a `contents` element) or are
+    /// children of a shadow host (they are assigned to a slot).
+    ///
+    /// Outside a table such a run gets no wrapper. Inside a table a loose child without a
+    /// wrapper has no box at all, so the members move into a wrapper in the table, and
+    /// leave their `contents` element or their slot. Layout has always done that; it ends
+    /// with `#11-render-constructs-in-dom-tree` (BX-4).
+    fn foreign(&self, dom: &EcsDom, sources: &[Source], boxes: &[Option<Display>]) -> bool {
+        let home = sources[self.range.start].home;
+        home.is_none_or(|home| dom.get_shadow_root(home).is_some())
+            || self
+                .range
+                .clone()
+                .any(|index| boxes[index].is_some() && sources[index].home != home)
     }
+}
 
-    // Each run keeps the first wrapper that already holds one of its nodes.
-    let mut holder: Vec<Option<usize>> = vec![None; sources.nodes.len()];
-    let mut kept = vec![false; sources.wrappers.len()];
-    let targets: Vec<Option<usize>> = runs
-        .iter()
-        .map(|run| {
-            let target = sources.nodes[run.range.clone()]
-                .iter()
-                .filter_map(|source| source.within)
-                .find(|&w| {
-                    let wrapper = &sources.wrappers[w];
-                    wrapper.reusable && wrapper.home == Some(run.home) && !kept[w]
-                });
-            if let Some(w) = target {
-                kept[w] = true;
-                for index in run.range.clone() {
-                    let source = &sources.nodes[index];
-                    if source.within == target && !source.contents {
-                        holder[index] = target;
-                    }
-                }
-            }
-            target
-        })
-        .collect();
-
-    let mut written = release(dom, &sources, &holder);
-    let parent_style = get_style(dom, parent);
+/// Give the children of `parent` the anonymous wrappers they need, and return all its
+/// wrappers.
+pub(crate) fn fixup(dom: &mut EcsDom, parent: Entity, container: Container) -> Vec<Entity> {
+    let mut sources = Vec::new();
+    collect(dom, container, parent, 0, &mut sources);
     let (tag, display) = container.wrapper();
-    let mut wrappers = Vec::with_capacity(runs.len());
-    for (run, target) in runs.into_iter().zip(targets) {
-        let (nodes, held): (Vec<Entity>, Vec<bool>) = run
-            .range
-            .clone()
-            .filter(|&index| !sources.nodes[index].contents)
-            .map(|index| (sources.nodes[index].node, holder[index].is_some()))
-            .unzip();
-        let wrapper = if let Some(w) = target {
-            sources.wrappers[w].entity
-        } else {
-            let Some(wrapper) = create_wrapper(dom, parent, &run, tag, nodes[0]) else {
-                continue;
-            };
-            wrapper
-        };
-        // What the wrapper holds stays, up to the first node that is missing in it.
-        let first = held.iter().position(|&held| held).unwrap_or(0);
-        let end = first + held[first..].iter().take_while(|&&held| held).count();
-        let front = dom.get_first_child(wrapper);
-        written |= insert(dom, wrapper, &nodes[..first], front);
-        written |= insert(dom, wrapper, &nodes[end..], None);
+    let parent_style = get_style(dom, parent);
+    let mut wrappers = Vec::new();
+    for source in sources.iter().filter(|s| s.kind == Kind::Wrapper) {
         // A restyle matched the wrapper's tag against the author's rules; an anonymous
         // box takes no styling but inheritance (§2.2.2).
         let style = inherit_for_anonymous(&parent_style, display);
-        let _ = dom.world_mut().insert_one(wrapper, style);
-        wrappers.push(wrapper);
+        let _ = dom.world_mut().insert_one(source.node, style);
+        wrappers.push(source.node);
+    }
+    let boxes = boxes(dom, container, &sources);
+    let runs = runs(container, &sources, &boxes);
+
+    let mut written = false;
+    for mut run in runs {
+        let foreign = run.foreign(dom, &sources, &boxes);
+        if foreign && container == Container::Other {
+            continue;
+        }
+        let home = if foreign {
+            dom.get_shadow_root(parent).unwrap_or(parent)
+        } else {
+            sources[run.range.start].home.unwrap_or(parent)
+        };
+        let joins = |&index: &usize| sources[index].home == Some(home);
+        let (left, right) = (run.left.filter(joins), run.right.filter(joins));
+        // What has no box between the run and its wrapper goes with the run.
+        if let Some(left) = left {
+            run.range.start = left + 1;
+        } else if let Some(right) = right {
+            run.range.end = right;
+        }
+        let members: Vec<Entity> = sources[run.range.clone()]
+            .iter()
+            .filter(|s| s.kind == Kind::Node && (foreign || s.home == Some(home)))
+            .map(|s| s.node)
+            .collect();
+        let (wrapper, reference) = if let Some(left) = left {
+            (sources[left].node, None)
+        } else if let Some(right) = right {
+            let wrapper = sources[right].node;
+            (wrapper, dom.get_first_child(wrapper))
+        } else {
+            let place = if foreign {
+                let previous = run.previous.map(|index| sources[index].node);
+                place_in(dom, parent, home, members[0], previous)
+            } else {
+                Some(members[0])
+            };
+            let style = inherit_for_anonymous(&parent_style, display);
+            let Some(wrapper) = create_wrapper(dom, home, place, tag, style) else {
+                continue;
+            };
+            wrappers.push(wrapper);
+            (wrapper, None)
+        };
+        let inserted = dom.insert_children_before(wrapper, &members, reference);
+        debug_assert!(inserted, "fixup moves nodes within one tree");
+        written = true;
     }
     if written {
         dom.prepare_slot_projections();
@@ -248,159 +223,120 @@ pub(crate) fn fixup(dom: &mut EcsDom, parent: Entity, container: Container) -> V
     wrappers
 }
 
-/// Create the wrapper of `run` at the place of its first node.
-fn create_wrapper(
-    dom: &mut EcsDom,
-    parent: Entity,
-    run: &Run,
-    tag: &str,
-    first: Entity,
-) -> Option<Entity> {
-    let mut place = first;
-    if run.foreign {
-        // The child of the table that the node is in.
-        while let Some(outer) = dom.flat_tree_parent(place).filter(|&outer| outer != parent) {
-            place = outer;
-        }
-    }
-    let reference = (dom.get_parent(place) == Some(run.home)).then_some(place);
-    let owner = dom.node_document_for_new_nodes(run.home);
-    let wrapper = dom.create_element_with_owner(tag, Attributes::default(), owner);
-    if !dom.insert_children_before(run.home, &[wrapper], reference) {
-        let _ = dom.destroy_entity(wrapper);
-        return None;
-    }
-    let _ = dom.world_mut().insert_one(wrapper, AnonymousTableMarker);
-    Some(wrapper)
-}
-
-/// The runs to wrap: each sequence of consecutive children that belong in a wrapper. A
-/// child without a box does not end a sequence; between two members it goes with them,
-/// so that the source order is kept.
-fn runs(dom: &EcsDom, parent: Entity, container: Container, sources: &[Source]) -> Vec<Run> {
+/// The box type of each source, if it has a box.
+fn boxes(dom: &EcsDom, container: Container, sources: &[Source]) -> Vec<Option<Display>> {
     let nodes: Vec<Entity> = sources
         .iter()
-        .filter(|source| !source.contents)
+        .filter(|source| source.kind != Kind::Contents)
         .map(|source| source.node)
         .collect();
-    let mut displays = table_part_boxes(dom, &nodes, container != Container::Other).into_iter();
-    let boxes: Vec<Option<Display>> = sources
+    let mut boxes = table_part_boxes(dom, &nodes, container != Container::Other).into_iter();
+    sources
         .iter()
         .map(|source| {
-            (!source.contents)
-                .then(|| displays.next().flatten())
-                .flatten()
+            if source.kind == Kind::Contents {
+                None
+            } else {
+                boxes.next().flatten()
+            }
         })
-        .collect();
+        .collect()
+}
 
-    let mut sequences: Vec<Range<usize>> = Vec::new();
+fn runs(container: Container, sources: &[Source], boxes: &[Option<Display>]) -> Vec<Run> {
+    let mut runs: Vec<Run> = Vec::new();
     let mut open = false;
-    for (index, &display) in boxes.iter().enumerate() {
-        let Some(display) = display else { continue };
-        if !container.wraps(display) {
-            open = false;
-        } else if open {
-            sequences.last_mut().expect("an open sequence").end = index + 1;
-        } else {
-            sequences.push(index..index + 1);
-            open = true;
-        }
-    }
-
-    let mut runs = Vec::new();
-    for sequence in sequences {
-        let start = sequence.start;
-        // The parts of the sequence whose members are siblings.
-        let siblings: Vec<(Range<usize>, Option<Entity>)> = sources[sequence.clone()]
-            .chunk_by(|a, b| a.home == b.home && !a.contents && !b.contents)
-            .scan(start, |at, part| {
-                let range = *at..*at + part.len();
-                *at = range.end;
-                Some((range, part[0].home))
-            })
-            .collect();
-        let in_place = |home: Option<Entity>| home.filter(|&h| dom.get_shadow_root(h).is_none());
-        if container != Container::Other
-            && (siblings.len() > 1 || in_place(siblings[0].1).is_none())
-        {
-            runs.push(Run {
-                range: sequence,
-                home: dom.get_shadow_root(parent).unwrap_or(parent),
-                foreign: true,
-            });
+    let (mut left, mut previous) = (None, None);
+    for (index, (source, &display)) in sources.iter().zip(boxes).enumerate() {
+        let loose =
+            source.kind != Kind::Wrapper && display.is_some_and(|display| container.wraps(display));
+        if loose {
+            match runs.last_mut().filter(|_| open) {
+                Some(run)
+                    if container != Container::Other
+                        || sources[run.range.start].home == source.home =>
+                {
+                    run.range.end = index + 1;
+                }
+                _ => {
+                    runs.push(Run {
+                        range: index..index + 1,
+                        left,
+                        right: None,
+                        previous,
+                    });
+                    open = true;
+                }
+            }
+            left = None;
             continue;
         }
-        for (range, home) in siblings {
-            let has_box = |&index: &usize| boxes[index].is_some();
-            let (Some(home), Some(first), Some(last)) = (
-                in_place(home),
-                range.clone().find(has_box),
-                range.clone().rev().find(has_box),
-            ) else {
-                continue;
-            };
-            runs.push(Run {
-                range: first..last + 1,
-                home,
-                foreign: false,
-            });
+        if source.kind == Kind::Wrapper {
+            if let Some(run) = runs.last_mut().filter(|_| open) {
+                run.right = Some(index);
+            }
+        }
+        // A child without a box lies between two members of one run only where it does
+        // not have to move for that. Outside a table, and for `display: none` in a row or
+        // a row group, it ends the run.
+        let ends = display.is_some()
+            || container == Container::Other
+            || (source.kind == Kind::Hidden && container != Container::Table);
+        if ends {
+            open = false;
+            left = (source.kind == Kind::Wrapper).then_some(index);
+        }
+        if display.is_some() {
+            previous = Some(index);
         }
     }
     runs
 }
 
-/// Move the nodes that do not stay in their wrapper out of it, to its place among its
-/// siblings, and remove a wrapper that keeps none. A `contents` element moves with what
-/// is in it. Returns whether the tree was written.
-fn release(dom: &mut EcsDom, sources: &Sources, holder: &[Option<usize>]) -> bool {
-    let mut written = false;
-    for (w, wrapper) in sources.wrappers.iter().enumerate() {
-        let Some(parent) = dom.get_parent(wrapper.entity) else {
-            continue;
-        };
-        let (mut before, mut after) = (Vec::new(), Vec::new());
-        let mut kept = false;
-        for index in wrapper.range.clone() {
-            let source = &sources.nodes[index];
-            if source.within != Some(w) {
-                continue;
-            }
-            if holder[index] == Some(w) {
-                kept = true;
-            } else if kept {
-                after.push(source.node);
-            } else {
-                before.push(source.node);
-            }
+/// Before which child of `home` a foreign run that starts with `first` goes: the one that
+/// `first` is in or, if the box `previous` before the run is in the same one, the next.
+/// `None` is the end.
+fn place_in(
+    dom: &EcsDom,
+    parent: Entity,
+    home: Entity,
+    first: Entity,
+    previous: Option<Entity>,
+) -> Option<Entity> {
+    let child_of_parent = |node: Entity| {
+        let mut node = node;
+        while let Some(outer) = dom.flat_tree_parent(node).filter(|&outer| outer != parent) {
+            node = outer;
         }
-        written |= insert(dom, parent, &before, Some(wrapper.entity));
-        let next = dom.get_next_sibling(wrapper.entity);
-        written |= insert(dom, parent, &after, next);
-        if !kept {
-            written |= remove_empty(dom, wrapper.entity);
-        }
+        node
+    };
+    let place = child_of_parent(first);
+    if dom.get_parent(place) != Some(home) {
+        None
+    } else if previous.map(child_of_parent) == Some(place) {
+        dom.get_next_sibling(place)
+    } else {
+        Some(place)
     }
-    written
 }
 
-/// Destroy an anonymous wrapper and the anonymous wrappers in it, innermost first. One
-/// that still has a child stays, so no author node can go with it.
-fn remove_empty(dom: &mut EcsDom, wrapper: Entity) -> bool {
-    for child in dom.children(wrapper) {
-        if anonymous_tag(dom, child).is_some() {
-            remove_empty(dom, child);
-        }
+fn create_wrapper(
+    dom: &mut EcsDom,
+    home: Entity,
+    reference: Option<Entity>,
+    tag: &str,
+    style: ComputedStyle,
+) -> Option<Entity> {
+    let owner = dom.node_document_for_new_nodes(home);
+    let wrapper = dom.create_element_with_owner(tag, Attributes::default(), owner);
+    if !dom.insert_children_before(home, &[wrapper], reference) {
+        let _ = dom.destroy_entity(wrapper);
+        return None;
     }
-    dom.get_first_child(wrapper).is_none() && dom.destroy_entity(wrapper)
-}
-
-fn insert(dom: &mut EcsDom, parent: Entity, nodes: &[Entity], reference: Option<Entity>) -> bool {
-    if nodes.is_empty() {
-        return false;
-    }
-    let inserted = dom.insert_children_before(parent, nodes, reference);
-    debug_assert!(inserted, "fixup moves nodes within one tree");
-    true
+    let _ = dom
+        .world_mut()
+        .insert(wrapper, (AnonymousTableMarker, style));
+    Some(wrapper)
 }
 
 /// Create a `ComputedStyle` for an anonymous table entity by inheriting
