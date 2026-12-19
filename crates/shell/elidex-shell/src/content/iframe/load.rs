@@ -139,7 +139,7 @@ fn load_iframe_from_url(
             if !check_framing_allowed(&loaded.response_headers, ctx.parent_origin, &doc_origin) {
                 eprintln!(
                     "iframe blocked by frame-ancestors/X-Frame-Options: {}",
-                    loaded.url
+                    elidex_net::display_url(&loaded.url)
                 );
                 return blank_entry(
                     SecurityOrigin::opaque(),
