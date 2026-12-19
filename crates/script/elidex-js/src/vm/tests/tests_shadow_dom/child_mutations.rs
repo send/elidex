@@ -12,9 +12,9 @@ use super::super::super::Vm;
 use super::{build_doc, run};
 
 /// A connected host and its shadow root, as `host` and `sr`.
-const PRELUDE: &str = "var host = document.createElement('div'); \
+const PRELUDE: &str = "globalThis.host = document.createElement('div'); \
      document.body.appendChild(host); \
-     var sr = host.attachShadow({mode: 'open'}); ";
+     globalThis.sr = host.attachShadow({mode: 'open'}); ";
 
 /// Run each of `steps` as its own script, so that the custom element
 /// reactions of one have run before the next, then read `log`.
@@ -51,7 +51,7 @@ fn custom_element_under_shadow_root_is_connected_and_disconnected() {
     // DOM §4.2.3 *insert* step 7.7.1.2 and *remove* step 12.
     let out = log_after(&[
         LOGGING_ELEMENT,
-        "var e = document.createElement('x-log');",
+        "globalThis.e = document.createElement('x-log');",
         "sr.appendChild(e);",
         "sr.removeChild(e);",
     ]);
@@ -62,7 +62,7 @@ fn custom_element_under_shadow_root_is_connected_and_disconnected() {
 fn undefined_element_under_shadow_root_is_upgraded_on_insertion() {
     // DOM §4.2.3 *insert* step 7.7.1.3: created before the definition.
     let out = log_after(&[
-        "var e = document.createElement('x-log');",
+        "globalThis.e = document.createElement('x-log');",
         LOGGING_ELEMENT,
         "sr.appendChild(e);",
     ]);
@@ -73,7 +73,7 @@ fn undefined_element_under_shadow_root_is_upgraded_on_insertion() {
 fn custom_element_under_disconnected_shadow_root_gets_no_callback() {
     let out = log_after(&[
         LOGGING_ELEMENT,
-        "host.remove(); var e = document.createElement('x-log');",
+        "host.remove(); globalThis.e = document.createElement('x-log');",
         "sr.appendChild(e);",
         "sr.removeChild(e);",
     ]);
