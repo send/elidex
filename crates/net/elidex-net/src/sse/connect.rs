@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 
 /// Combined async read+write trait for SSE stream abstraction (TLS or plain TCP).
 pub(super) trait AsyncReadWrite: AsyncRead + AsyncWrite + Unpin + Send {}
@@ -221,6 +221,49 @@ fn build_sse_request(
     req_buf
 }
 
+/// Local byte budget for the status line, fields and terminating empty line.
+const MAX_SSE_HEAD_BYTES: u64 = 64 * 1024;
+
+async fn read_sse_fields<R: tokio::io::AsyncBufRead + Unpin>(
+    reader: &mut tokio::io::Take<R>,
+) -> Result<String, SseConnectError> {
+    let mut fields = String::new();
+    let mut physical = String::new();
+    loop {
+        physical.clear();
+        reader.read_line(&mut physical).await.map_err(|e| {
+            SseConnectError::Recoverable(format!("SSE: failed to read header: {e}"))
+        })?;
+        let Some(line) = physical.strip_suffix('\n') else {
+            return Err(if reader.limit() == 0 {
+                SseConnectError::Fatal("SSE: response head too large".into())
+            } else {
+                SseConnectError::Recoverable("SSE: incomplete response head".into())
+            });
+        };
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        if line.is_empty() {
+            break;
+        }
+        // RFC 9112 §5.2: unfold before interpreting a field value.
+        if line.starts_with([' ', '\t']) {
+            if fields.is_empty() {
+                return Err(SseConnectError::Fatal(
+                    "SSE: missing field before continuation".into(),
+                ));
+            }
+            fields.push(' ');
+            fields.push_str(line.trim_start_matches([' ', '\t']));
+        } else {
+            if !fields.is_empty() {
+                fields.push('\n');
+            }
+            fields.push_str(line);
+        }
+    }
+    Ok(fields)
+}
+
 /// Read and validate HTTP response status line and headers from a buffered
 /// reader. Returns `Ok` result classifying the response as success or redirect.
 ///
@@ -230,6 +273,7 @@ async fn validate_sse_response<R: AsyncRead + Unpin>(
     origin: Option<&str>,
     with_credentials: bool,
 ) -> Result<SseResponseResult, SseConnectError> {
+    let mut reader = reader.take(MAX_SSE_HEAD_BYTES);
     // Read the response status line (I/O error → recoverable).
     let mut status_line = String::new();
     reader.read_line(&mut status_line).await.map_err(|e| {
@@ -249,21 +293,11 @@ async fn validate_sse_response<R: AsyncRead + Unpin>(
 
     let is_redirect = matches!(status, 301 | 302 | 303 | 307 | 308);
 
-    // Read headers until empty line.
+    let fields = read_sse_fields(&mut reader).await?;
     let mut content_type_ok = false;
     let mut location: Option<String> = None;
     let mut cors_headers = Vec::new();
-    loop {
-        let mut header_line = String::new();
-        reader.read_line(&mut header_line).await.map_err(|e| {
-            SseConnectError::Recoverable(format!("SSE: failed to read header: {e}"))
-        })?;
-        // Remove the line ending before parsing HTTP field values.
-        let line = header_line.strip_suffix('\n').unwrap_or(&header_line);
-        let line = line.strip_suffix('\r').unwrap_or(line);
-        if line.is_empty() {
-            break;
-        }
+    for line in fields.split('\n') {
         if let Some((name, value)) = line.split_once(':') {
             let name_lower = name.to_ascii_lowercase();
             match name_lower.as_str() {
