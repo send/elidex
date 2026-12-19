@@ -731,7 +731,7 @@ completion condition, so the map is an operative input and not record. Moved byt
 - **Rev 5.5.3** (2026-12-19): the delta check of rev 5.5.2 (`74aa4634`): 19 of the 26 closed, 7 partly; IMP 1 (N1), MIN 11
   (N2 – N12). PM 1909. No slice, edge or decision changes.
   - *T-CLS compared a query with itself* (N1; A3-1): T-CLS and I18 read each registry value through the lookup.
-  - *`FormControlState.kind` is not the type state* (N2; A1-3): §1.1, §1.8, §5.1's table.
+  - *`FormControlState.kind` is not the type state* (N2; A1-3): §1.1, §1.8, I32, §5.1's table.
   - *The check of the first nested PR at the program's end* (N3): §10.
   - *The split and its gate* (N4, N5, N6; A5-1, A5-2): §5.1, §9.6 (27) and (15).
   - *Who waits for what* (N7, N8, N12; A5-5, A3-4): §9.6 (34)(c), §5.3 F4-1b and §9.4 (D-6 falls to LC-3), k7.
