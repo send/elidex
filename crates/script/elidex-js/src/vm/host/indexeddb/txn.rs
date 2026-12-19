@@ -141,7 +141,7 @@ pub(crate) fn abort_transaction(vm: &mut VmInner, txn_id: ObjectId, error: Optio
     // §5.5: abort each still-pending request — set error + done AND re-stage the
     // abort `error` as its delivery outcome so the request's already-queued
     // `IdbDeliver` task fires an `error` event (every `request_list` entry has
-    // one — `async_execute` pushes + queues together).  Code waiting on
+    // one — `stage_outcome` pushes + queues together).  Code waiting on
     // `req.onerror` for an explicitly aborted transaction is then notified
     // (the request error bubbles to `tx`/`db`; `run_post_dispatch` no-ops as
     // the txn is already `Finished`).  The per-request `error` events drain
