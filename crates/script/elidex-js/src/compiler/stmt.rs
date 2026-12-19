@@ -8,6 +8,7 @@ use crate::scope::{ScopeAnalysis, ScopeKind};
 use crate::span::Span;
 
 use super::expr::{compile_class, compile_expr};
+use super::expr_function::instantiate_functions;
 use super::function::FunctionCompiler;
 use super::resolve::FunctionScope;
 use super::stmt_destructure::{compile_destructure_pattern, compile_pattern_store};
@@ -35,8 +36,8 @@ pub fn compile_stmt(
         | StmtKind::ImportDeclaration(_)
         | StmtKind::ExportDeclaration(_)
         | StmtKind::FunctionDeclaration(_) => {
-            // FunctionDeclaration: hoisted at function/script level
-            // (mod.rs compile() or compile_nested_function). No-op at declaration site.
+            // A function declaration is initialized on entry to its scope
+            // (`instantiate_functions`).
         }
 
         StmtKind::ClassDeclaration(class) => {
@@ -134,9 +135,12 @@ pub fn compile_stmt(
 
         StmtKind::Block(body) => {
             let saved_scope = fc.current_scope_idx;
+            // Without a scope the names resolve outside the block, so its functions must
+            // not be stored.  The same holds for a `try` body and a catch clause.
             if let Some(child_scope) = find_child_block_scope(analysis, fc.current_scope_idx, span)
             {
                 fc.current_scope_idx = child_scope;
+                instantiate_functions(fc, prog, analysis, func_scopes, body)?;
             }
             for &s in body {
                 compile_stmt(fc, prog, analysis, func_scopes, s)?;
@@ -320,6 +324,7 @@ pub fn compile_stmt(
                 find_child_block_scope(analysis, fc.current_scope_idx, span)
             {
                 fc.current_scope_idx = try_block_scope;
+                instantiate_functions(fc, prog, analysis, func_scopes, block)?;
             }
             for &s in block {
                 compile_stmt(fc, prog, analysis, func_scopes, s)?;
@@ -419,9 +424,9 @@ pub fn compile_stmt(
 
                 if let Some(catch) = handler {
                     let saved_scope = fc.current_scope_idx;
-                    if let Some(catch_scope) =
-                        find_child_catch_scope(analysis, fc.current_scope_idx, catch.span)
-                    {
+                    let catch_scope =
+                        find_child_catch_scope(analysis, fc.current_scope_idx, catch.span);
+                    if let Some(catch_scope) = catch_scope {
                         fc.current_scope_idx = catch_scope;
                     }
                     // Bind catch parameter.
@@ -442,6 +447,9 @@ pub fn compile_stmt(
                         }
                     }
                     fc.emit(Op::Pop); // pop exception from stack
+                    if catch_scope.is_some() {
+                        instantiate_functions(fc, prog, analysis, func_scopes, &catch.body)?;
+                    }
 
                     for &s in &catch.body {
                         compile_stmt(fc, prog, analysis, func_scopes, s)?;
