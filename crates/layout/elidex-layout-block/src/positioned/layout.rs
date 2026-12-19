@@ -58,6 +58,14 @@ pub fn layout_positioned_children(
     for child in fixed_children {
         let (cb, sp_default, scroll_limits) = if has_transform {
             (*cb_padding_box, cb_padding_box.origin, env.scroll_limits)
+        } else if dom.document_root() == Some(entity) {
+            // CSS Position 3 §2.1: the initial fixed containing block
+            // starts at the page area's origin in paged media.
+            (
+                *cb_padding_box,
+                cb_padding_box.origin,
+                env.scroll_limits.for_viewport(),
+            )
         } else if let Some(vp) = env.viewport {
             (
                 Rect::new(0.0, 0.0, vp.width, vp.height),

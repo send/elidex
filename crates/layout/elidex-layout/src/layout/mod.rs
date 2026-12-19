@@ -68,7 +68,17 @@ pub fn dispatch_layout_child(
             .padding_box();
         input.scroll_limits = input.scroll_limits.for_scrollport(&style, frame, false);
     }
-    dispatch_inner(dom, entity, &input, &style)
+    let mut outcome = dispatch_inner(dom, entity, &input, &style);
+    // Paged layout dispatches the document directly, including token replay.
+    if !input.is_probe
+        && input.depth == 0
+        && input.viewport.is_some()
+        && dom.document_root() == Some(entity)
+    {
+        finish_initial_positions(dom, entity, &input, &outcome.static_positions);
+        outcome.static_positions = std::collections::HashMap::new();
+    }
+    outcome
 }
 
 fn shrink_to_fit_input<'a>(
@@ -147,8 +157,12 @@ fn dispatch_inner(
     }
 
     #[cfg(test)]
-    if !input.is_probe && tests::TRACK_CHILD.get() == Some(entity) {
-        tests::TRACK_WIDTH.set(Some(input.containing.width));
+    if tests::TRACK_CHILD.get() == Some(entity) {
+        tests::TRACK_TOTAL.set(tests::TRACK_TOTAL.get() + 1);
+        if !input.is_probe {
+            tests::TRACK_DISPATCHES.set(tests::TRACK_DISPATCHES.get() + 1);
+            tests::TRACK_WIDTH.set(Some(input.containing.width));
+        }
     }
     let mut outcome = match style.display {
         // display: contents — element generates no box (CSS Display Level 3 §2.8).
@@ -490,32 +504,18 @@ fn layout_root(dom: &mut EcsDom, root: Entity, viewport: Size, font_db: &FontDat
         is_probe: false,
     };
 
-    if let Some(display) = root_display {
-        if display == Display::None {
+    match root_display {
+        Some(Display::None) => return,
+        None | Some(Display::Contents) => {}
+        Some(_) => {
+            dispatch_layout_child(dom, root, &root_input);
             return;
         }
-        if display == Display::Contents {
-            // display: contents at root — skip box, layout children directly.
-            let children = elidex_layout_block::composed_children_flat(dom, root);
-            // Root-level always establishes a BFC.
-            let _ = stack_block_children(
-                dom,
-                &children,
-                &root_input,
-                dispatch_layout_child,
-                true,
-                root,
-            );
-            return;
-        }
-        dispatch_layout_child(dom, root, &root_input);
-        return;
     }
 
-    // Document root: layout children as top-level blocks with margin collapse.
-    // Root always establishes a BFC.
+    // Both a document and a boxless root stack their children in the initial BFC.
     let children = elidex_layout_block::composed_children_flat(dom, root);
-    let _ = stack_block_children(
+    let stack = stack_block_children(
         dom,
         &children,
         &root_input,
@@ -523,6 +523,22 @@ fn layout_root(dom: &mut EcsDom, root: Entity, viewport: Size, font_db: &FontDat
         true,
         root,
     );
+    finish_initial_positions(dom, root, &root_input, &stack.static_positions);
+}
+
+// CSS Position 3 §2.1 and CSS Display 3 #initial-containing-block.
+// When no ancestor establishes the containing block, use the canvas
+// origin and viewport size on screen, or the page area in paged layout.
+fn finish_initial_positions(
+    dom: &mut EcsDom,
+    root: Entity,
+    input: &LayoutInput<'_>,
+    positions: &std::collections::HashMap<Entity, elidex_plugin::Point>,
+) {
+    let Some(size) = input.viewport else { return };
+    let area = elidex_plugin::Rect::from_origin_size(input.offset, size);
+    let env = elidex_layout_block::LayoutEnv::from_input(input, dispatch_layout_child);
+    positioned::layout_positioned_children(dom, root, &area, positions, &env);
 }
 
 #[cfg(test)]
