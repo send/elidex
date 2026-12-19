@@ -780,7 +780,7 @@ fn the_wait_ends_with_its_own_response_only() {
             match browser.recv_timeout(std::time::Duration::from_secs(20)) {
                 Ok(ContentToBrowser::SwFetchRequest { fetch_id, .. }) => break fetch_id,
                 Ok(_) => {}
-                Err(_) => panic!("no request to the service worker"),
+                Err(e) => panic!("no request to the service worker: {e:?}"),
             }
         };
         let respond = |fetch_id| {
