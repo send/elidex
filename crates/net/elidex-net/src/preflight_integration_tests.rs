@@ -231,9 +231,9 @@ async fn preflight_fragments_distinguish_cache_keys_but_never_reach_http_targets
     // the fragment from both request targets, preserving the encoded '#'.
     let recorded = recorded.lock().unwrap();
     assert_eq!(recorded.len(), fragments.len() * 2);
-    for pair in recorded.chunks_exact(2) {
-        assert_eq!(pair[0].lines().next(), Some("OPTIONS /data?q=%23 HTTP/1.1"));
-        assert_eq!(pair[1].lines().next(), Some("PUT /data?q=%23 HTTP/1.1"));
+    for [options, put] in recorded.as_chunks::<2>().0 {
+        assert_eq!(options.lines().next(), Some("OPTIONS /data?q=%23 HTTP/1.1"));
+        assert_eq!(put.lines().next(), Some("PUT /data?q=%23 HTTP/1.1"));
     }
 }
 
