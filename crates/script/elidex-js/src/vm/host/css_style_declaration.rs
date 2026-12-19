@@ -877,7 +877,7 @@ fn native_css_escape(
     Ok(JsValue::String(out_sid))
 }
 
-/// `CSS.supports(property, value)` 2-arg form (CSSOM §6.7.1) — feature
+/// `CSS.supports(property, value)` 2-arg form (CSS Conditional 3 §7.5) — feature
 /// query against the declaration parser.  `CSS.supports(condition)` 1-arg
 /// form is deferred (slot `#11-css-supports-condition`); PR-A returns
 /// `false` for any 1-arg call so framework feature-detect calls fail

@@ -508,7 +508,7 @@ fn css_escape_leading_digit() {
 
 #[test]
 fn css_supports_known_property() {
-    assert_eq!(run("CSS.supports('background-image', 'url(a.png)') && CSS.supports('column-count', '2') && !CSS.supports('color', 'red !important') ? 'yes' : 'no'"), "yes");
+    assert_eq!(run("!CSS.supports('--', '1') && CSS.supports('--x', '1') && CSS.supports('background-image', 'url(a.png)') && CSS.supports('column-count', '2') && !CSS.supports('color', 'red !important') ? 'yes' : 'no'"), "yes");
     let out = run("CSS.supports('color', 'red') ? 'yes' : 'no';");
     assert_eq!(out, "yes");
     for value in ["1in", "var(--x)"] {

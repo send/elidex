@@ -6,6 +6,18 @@ use elidex_ecs::{Attributes, ElementState, PseudoElementMarker, ShadowRootMode, 
 use elidex_plugin::{BorderStyle, CssColor, CssValue, Dimension, Display, Overflow, Position};
 
 #[test]
+fn empty_shadow_skips_registry_snapshot_but_walks_children() {
+    let (mut dom, _, _, host) = build_simple_dom();
+    let root = setup_shadow_with_style(&mut dom, host, "  ");
+    let child = dom.create_element_ownerless_fixture("span", Attributes::default());
+    dom.append_child(root, child);
+    let sheet = crate::walk::host_stylesheet(&dom, host, &mut 0).unwrap();
+    assert!(sheet.grammar_registry.is_none());
+    resolve_styles(&mut dom, &[], Size::new(800., 600.));
+    assert!(dom.world().get::<&ComputedStyle>(child).is_ok());
+}
+
+#[test]
 fn registered_sheet_preserves_builtin_admission() {
     use elidex_plugin::CssPropertyHandler;
     let registry = default_css_property_registry();
@@ -29,6 +41,10 @@ fn registered_sheet_preserves_builtin_admission() {
     assert!(names.iter().all(|name| registry.resolve(name).is_some()));
     for name in names {
         if elidex_css::declaration_members(name, None).is_empty() {
+            let css = format!("body {{ {name}: initial }}");
+            let registered =
+                elidex_css::parse_stylesheet_with_registry(&css, Origin::Author, registry);
+            assert!(!registered.rules[0].declarations.is_empty(), "{name}");
             continue;
         }
         let css = format!(

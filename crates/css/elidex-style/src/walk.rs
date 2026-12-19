@@ -468,8 +468,16 @@ pub(super) fn host_stylesheet(
     total_css: &mut usize,
 ) -> Option<Stylesheet> {
     let root = dom.checked_shadow_root(host).ok()??;
+    let css = collect_shadow_styles(dom, root, total_css);
+    if css.trim_matches([' ', '\t', '\r', '\n', '\x0c']).is_empty() {
+        // Some still marks a shadow boundary for the tree walk.
+        return Some(Stylesheet {
+            origin: Origin::Author,
+            ..Stylesheet::default()
+        });
+    }
     Some(parse_stylesheet_with_registry(
-        &collect_shadow_styles(dom, root, total_css),
+        &css,
         Origin::Author,
         crate::default_css_property_registry(),
     ))

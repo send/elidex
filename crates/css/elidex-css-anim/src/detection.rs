@@ -74,15 +74,15 @@ pub fn detect_transitions(
         let duration = get_cyclic(&anim_style.transition_duration, idx)
             .copied()
             .unwrap_or(0.0);
-        // CSS Transitions §2.2: negative durations are invalid; skip them.
-        // Zero-duration transitions are allowed — they complete immediately
-        // but still fire transitionrun/transitionstart/transitionend events.
-        if duration < 0.0 {
-            continue;
-        }
         let delay = get_cyclic(&anim_style.transition_delay, idx)
             .copied()
             .unwrap_or(0.0);
+        // CSS Transitions 1 §3 #starting: only positive combined durations start.
+        let duration = crate::time::duration(duration);
+        let delay = crate::time::delay(delay);
+        if duration + delay <= 0.0 {
+            continue;
+        }
         let timing = get_cyclic(&anim_style.transition_timing_function, idx)
             .cloned()
             .unwrap_or_default();
@@ -91,8 +91,8 @@ pub fn detect_transitions(
             property: property.clone(),
             from: old_value.clone(),
             to: new_value.clone(),
-            duration: crate::time::duration(duration),
-            delay: crate::time::delay(delay),
+            duration,
+            delay,
             timing_function: timing,
         });
 
@@ -182,8 +182,6 @@ mod tests {
         assert!(detected.is_empty());
     }
 
-    // CSS Transitions §2.2: zero-duration transitions are valid and complete
-    // immediately. Negative durations are invalid and should be skipped.
     #[test]
     fn detect_no_transition_negative_duration() {
         let style = make_anim_style("opacity", -1.0);
@@ -271,22 +269,26 @@ mod tests {
         );
     }
 
-    // S4-7: Zero-duration transitions should be detected (not skipped).
     #[test]
-    fn zero_duration_transition_detected() {
-        let style = make_anim_style("opacity", 0.0);
+    fn transition_requires_positive_combined_duration() {
         let changes = vec![(
             "opacity".into(),
             CssValue::Number(1.0),
             CssValue::Number(0.0),
         )];
-        let detected = detect_transitions(&style, &changes);
-        assert_eq!(
-            detected.len(),
-            1,
-            "zero-duration transition should be detected"
-        );
-        assert_eq!(detected[0].duration, 0.0);
+        for (duration, delay, starts) in [
+            (0.0, 0.0, false),
+            (0.0, 0.5, true),
+            (1.0, -1.0, false),
+            (1.0, -1.5, false),
+            (1.0, -0.5, true),
+            (-1.0, 0.5, true),
+        ] {
+            let mut style = make_anim_style("opacity", duration);
+            style.transition_delay = vec![delay];
+            let detected = detect_transitions(&style, &changes);
+            assert_eq!(detected.len(), usize::from(starts), "{duration} + {delay}");
+        }
     }
 
     #[test]

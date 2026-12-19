@@ -140,9 +140,13 @@ pub fn strip_vendor_prefixes(css: &str) -> String {
                     continue;
                 }
 
-                // url() function: skip contents verbatim to avoid corrupting
+                // CSS Syntax 3 §4.3.4: match url() ASCII case-insensitively. Skip contents verbatim to avoid corrupting
                 // paths like `url(-webkit-something.png)`.
-                if matches!(state, State::Normal) && css[i..].starts_with("url(") {
+                if matches!(state, State::Normal)
+                    && css[i..]
+                        .get(..4)
+                        .is_some_and(|s| s.eq_ignore_ascii_case("url("))
+                {
                     for _ in 0..4 {
                         if let Some(&(_, c)) = chars.peek() {
                             result.push(c);

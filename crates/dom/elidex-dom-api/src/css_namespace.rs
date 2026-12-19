@@ -1,5 +1,4 @@
-//! `CSS` namespace static methods (CSSOM §6.7) — `CSS.escape` and a 2-argument
-//! form of `CSS.supports`.
+//! `CSS.escape` (CSSOM) and two-argument `CSS.supports` (CSS Conditional 3 §7.5).
 //!
 //! Both handlers ignore `this` (CSS namespace methods are pure functions on a
 //! namespace object).  The dispatch contract uses a sentinel root entity for
@@ -94,7 +93,7 @@ impl DomApiHandler for CssSupports {
     }
 }
 
-/// CSS Conditional 3 #dom-css-supports checks a property name and one value.
+/// CSS Conditional 3 §7.5 #dom-css-supports checks a property name and one value.
 /// Priority and declaration separators are outside this grammar.
 #[must_use]
 pub fn supports_property(property: &str, value: &str) -> bool {
@@ -206,6 +205,8 @@ mod tests {
     fn supports_uses_author_sheet_grammar() {
         let (mut dom, this, mut session) = setup();
         for (name, value, expected) in [
+            ("--", "1", false),
+            ("--x", "1", true),
             ("BACKGROUND-IMAGE", "url(a.png)", true),
             ("background-image", "bogus", false),
             ("column-count", "3", true),
@@ -242,9 +243,7 @@ mod tests {
     #[test]
     fn supports_unknown_property() {
         let (mut dom, this, mut session) = setup();
-        // `parse_declaration_block` returns empty Vec for unknown
-        // properties (see `parse_property_value` contract), so
-        // `supports` returns `false`.
+        // The registered value parser rejects unknown properties.
         let result = CssSupports
             .invoke(
                 this,
