@@ -203,7 +203,9 @@ fn try_load_iframe_entity(
     let source = match request {
         FrameLoad::Navigate(url) => IframeSource::from_url(url.clone()),
         FrameLoad::Attributes | FrameLoad::Resume => {
-            IframeSource::from_attributes(&data, state.pipeline.url.as_ref())
+            // The VM's URL: a script's `pushState` changes it at once, the shell's
+            // copy only when the history work is drained.
+            IframeSource::from_attributes(&data, state.pipeline.runtime.current_url().as_ref())
         }
     };
     let parent_origin = state.pipeline.runtime.origin();
@@ -362,7 +364,7 @@ fn build_load_context<'a>(
         activation: crate::DocumentActivation::new(state.system_visible).after_publication(),
         transition_generation: &state.pipeline.transition_generation,
         parent_origin,
-        parent_url: state.pipeline.url.as_ref(),
+        parent_url: state.pipeline.runtime.current_url(),
         font_db: &state.pipeline.font_db,
         network_handle: &state.pipeline.network_handle,
         cookie_jar: state.pipeline.cookie_jar.clone(),
@@ -453,7 +455,7 @@ mod tests {
             srcdoc: Some("<div id='x'></div><script>document.getElementById('x').setAttribute('ran','yes')</script>".into()),
             ..elidex_ecs::IframeData::default()
         };
-        let source = IframeSource::from_attributes(&data, ctx.parent_url);
+        let source = IframeSource::from_attributes(&data, ctx.parent_url.as_ref());
         let entry = load_iframe(source, &data, &ctx);
         let observed = |entry: &IframeEntry| {
             let IframeHandle::InProcess(child) = &entry.handle else {
@@ -466,6 +468,63 @@ mod tests {
         assert_eq!(
             observed(state.iframes.get(entity).unwrap()).as_deref(),
             Some("yes")
+        );
+    }
+
+    /// An iframe in the parsed document is loaded after the initial scripts: its
+    /// relative `src` resolves against the URL that a `pushState` in them set.
+    #[test]
+    fn an_initial_iframe_resolves_against_the_url_an_initial_script_pushed() {
+        let url = |path: &str| {
+            url::Url::parse("https://example.com/")
+                .unwrap()
+                .join(path)
+                .unwrap()
+        };
+        let page = |at: &url::Url, html: &'static str| {
+            let response = elidex_net::Response {
+                status: 200,
+                headers: vec![("content-type".into(), "text/html".into())],
+                body: html.into(),
+                url: at.clone(),
+                version: elidex_net::HttpVersion::H1,
+                url_list: vec![at.clone()],
+                is_redirect_tainted: false,
+                credentialed_network: false,
+            };
+            (at.clone(), Ok(response))
+        };
+        let child = url("/dir/child");
+        let handle = elidex_net::broker::NetworkHandle::mock_with_responses(vec![
+            page(
+                &url("/page"),
+                "<iframe src='child'></iframe><script>history.pushState(null, '', '/dir/');</script>",
+            ),
+            page(&child, "<div id='x' doc='child'></div>"),
+        ]);
+        let (_browser, content) = crate::ipc::channel_pair();
+        let state = crate::content::load_initial_document(
+            content,
+            std::rc::Rc::new(handle),
+            std::sync::Arc::new(elidex_net::CookieJar::new()),
+            crate::content::test_support::test_web_storage(),
+            &url("/page"),
+            crate::ipc::ViewportCell::new(elidex_plugin::Size::new(
+                crate::DEFAULT_VIEWPORT_WIDTH,
+                crate::DEFAULT_VIEWPORT_HEIGHT,
+            )),
+            Box::new(|| {}),
+        )
+        .expect("the first load succeeds");
+
+        let entry = state.iframes.get(single_iframe_entity(&state)).unwrap();
+        let IframeHandle::InProcess(frame) = &entry.handle else {
+            panic!("expected in-process child")
+        };
+        assert_eq!(frame.pipeline.url.as_ref(), Some(&child));
+        assert_eq!(
+            crate::content::test_support::probe_attr(&frame.pipeline, "x", "doc").as_deref(),
+            Some("child")
         );
     }
 
