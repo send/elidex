@@ -461,6 +461,14 @@ mod tests {
     #[test]
     fn protocols_check_order() {
         assert_eq!(
+            validate_ws_protocols(&sv(&["a", "b", "b", "a"])),
+            Err("duplicate sub-protocol 'a'".to_string())
+        );
+        assert_eq!(
+            validate_ws_protocols(&sv(&["a", "a", "bad,token"])),
+            Err(token_msg("bad,token"))
+        );
+        assert_eq!(
             validate_ws_protocols(&sv(&["chat", "", "chat"])),
             Err("empty sub-protocol is not allowed".to_string())
         );
