@@ -43,8 +43,10 @@ pub struct PreflightCacheKey {
     /// `Some(_)` is required — preflight only applies to requests with
     /// a document origin.
     origin: SecurityOrigin,
-    /// `request.url.as_str()` — full URL minus fragment (already
-    /// stripped by `url::Url`).
+    /// Fetch §4.9 matches the entry URL against the request's current
+    /// URL. URL §4.6 compares serializations including fragments by
+    /// default (§4.5 step 7). `request.url.as_str()` preserves even a
+    /// trailing `#`, so an empty fragment differs from an absent one.
     url: String,
     /// `request.method` (case-preserving).
     method: String,
