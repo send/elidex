@@ -221,6 +221,31 @@ pub(super) fn serve_page(state: &mut ContentState, url: &url::Url, html: &'stati
     );
 }
 
+/// Serve one HTML response whose **final** URL (`landed`) differs from the requested
+/// one — what the network layer returns after following a redirect
+/// (`url` = the last URL in the chain, `url_list` = the whole chain).
+pub(super) fn serve_redirected_page(
+    state: &mut ContentState,
+    requested: &url::Url,
+    landed: &url::Url,
+    html: &'static str,
+) {
+    let response = elidex_net::Response {
+        status: 200,
+        headers: vec![("content-type".into(), "text/html".into())],
+        body: html.into(),
+        url: landed.clone(),
+        version: elidex_net::HttpVersion::H1,
+        url_list: vec![requested.clone(), landed.clone()],
+        is_redirect_tainted: false,
+        credentialed_network: false,
+    };
+    state.pipeline.network_handle =
+        std::rc::Rc::new(elidex_net::broker::NetworkHandle::mock_with_responses(
+            vec![(requested.clone(), Ok(response))],
+        ));
+}
+
 /// The top-level document URL the content test modules build against.
 pub(super) fn base() -> url::Url {
     url::Url::parse("https://example.com/").unwrap()

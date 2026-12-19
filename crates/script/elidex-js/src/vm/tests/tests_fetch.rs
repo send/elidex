@@ -176,6 +176,29 @@ fn fetch_200_returns_response() {
 }
 
 #[test]
+fn fetch_response_url_excludes_the_fragment_inherited_through_a_redirect() {
+    // Fetch §2.2.6 `url` getter: the response URL is serialized with the fragment
+    // excluded. A redirect from `/old#s` lands on `/new#s` in the net layer (location
+    // URL step 4: a fragment-less Location inherits the request's fragment), so the
+    // script-visible `url` must still be `/new`.
+    let requested = url::Url::parse("http://example.com/old#s").expect("valid");
+    let landed = url::Url::parse("http://example.com/new#s").expect("valid");
+    let mut resp = ok_response("http://example.com/new#s", 200, "");
+    resp.url_list = vec![requested.clone(), landed];
+    let mut vm = mock_vm(vec![(requested, Ok(resp))]);
+    vm.eval(
+        "globalThis.r = ''; \
+         fetch('http://example.com/old#s').then(resp => { globalThis.r = resp.url; });",
+    )
+    .unwrap();
+    drain_fetch_replies(&mut vm);
+    match vm.get_global("r") {
+        Some(JsValue::String(id)) => assert_eq!(vm.get_string(id), "http://example.com/new"),
+        other => panic!("expected r to be the fragment-less URL, got {other:?}"),
+    }
+}
+
+#[test]
 fn fetch_404_reports_status_not_ok() {
     let url = url::Url::parse("http://example.com/missing").expect("valid");
     let mut vm = mock_vm(vec![(

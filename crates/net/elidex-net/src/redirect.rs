@@ -673,4 +673,148 @@ mod tests {
             .unwrap();
         assert_eq!(response.status, 302);
     }
+
+    fn redirect_response(status: u16, location: &str) -> Response {
+        let u = url::Url::parse("http://example.com/old").unwrap();
+        Response {
+            status,
+            headers: vec![("Location".to_string(), location.to_string())],
+            body: Bytes::new(),
+            url: u.clone(),
+            version: crate::HttpVersion::H1,
+            url_list: vec![u],
+            is_redirect_tainted: false,
+            credentialed_network: false,
+        }
+    }
+
+    fn get_request(url: &str) -> Request {
+        Request {
+            method: "GET".to_string(),
+            url: url::Url::parse(url).unwrap(),
+            headers: Vec::new(),
+            body: Bytes::new(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn resolve_next_url_inherits_request_fragment() {
+        // Fetch location URL step 4: no fragment on Location → the request's.
+        let next = resolve_next_url(
+            &get_request("http://example.com/old#s"),
+            &redirect_response(302, "/new"),
+            true,
+        )
+        .unwrap();
+        assert_eq!(next.as_str(), "http://example.com/new#s");
+    }
+
+    #[test]
+    fn resolve_next_url_location_fragment_wins() {
+        let next = resolve_next_url(
+            &get_request("http://example.com/old#s"),
+            &redirect_response(302, "/new#t"),
+            true,
+        )
+        .unwrap();
+        assert_eq!(next.as_str(), "http://example.com/new#t");
+        // An empty fragment is still a fragment (non-null) and is not overridden.
+        let next = resolve_next_url(
+            &get_request("http://example.com/old#s"),
+            &redirect_response(302, "/new#"),
+            true,
+        )
+        .unwrap();
+        assert_eq!(next.fragment(), Some(""));
+    }
+
+    #[test]
+    fn resolve_next_url_without_any_fragment_stays_fragmentless() {
+        let next = resolve_next_url(
+            &get_request("http://example.com/old"),
+            &redirect_response(302, "/new?q=1"),
+            true,
+        )
+        .unwrap();
+        assert_eq!(next.as_str(), "http://example.com/new?q=1");
+    }
+
+    /// Serve one redirect (`Location: <location>`) then one 200, on separate
+    /// connections. Returns the port and a receiver for the second request's
+    /// request line, so a test can assert what went on the wire.
+    async fn spawn_redirect_then_ok(
+        location: &'static str,
+    ) -> (u16, tokio::sync::oneshot::Receiver<String>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 4096];
+            let _ = stream.read(&mut buf).await;
+            let response = format!(
+                "HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+            stream.write_all(response.as_bytes()).await.unwrap();
+            drop(stream);
+
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 4096];
+            let n = stream.read(&mut buf).await.unwrap();
+            let head = String::from_utf8_lossy(&buf[..n]).to_string();
+            let _ = tx.send(head.lines().next().unwrap_or_default().to_string());
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+                .await
+                .unwrap();
+        });
+        (port, rx)
+    }
+
+    #[tokio::test]
+    async fn redirect_inherits_fragment_in_final_url_but_not_on_the_wire() {
+        use crate::transport::TransportConfig;
+        let (port, request_line) = spawn_redirect_then_ok("/new").await;
+        let transport = HttpTransport::with_config(TransportConfig {
+            allow_private_ips: true,
+            ..Default::default()
+        });
+        let request = get_request(&format!("http://127.0.0.1:{port}/old#s"));
+        let (response, _) = follow_redirects(&transport, request, 20, None, None)
+            .await
+            .unwrap();
+        assert_eq!(response.status, 200);
+        assert_eq!(
+            response.url.as_str(),
+            format!("http://127.0.0.1:{port}/new#s")
+        );
+        assert_eq!(
+            response.url_list.last().map(url::Url::as_str),
+            Some(format!("http://127.0.0.1:{port}/new#s").as_str())
+        );
+        // The fragment is a client-side concept: never in the request target.
+        assert_eq!(request_line.await.unwrap(), "GET /new HTTP/1.1");
+    }
+
+    #[tokio::test]
+    async fn redirect_location_fragment_replaces_the_request_fragment() {
+        use crate::transport::TransportConfig;
+        let (port, request_line) = spawn_redirect_then_ok("/new#t").await;
+        let transport = HttpTransport::with_config(TransportConfig {
+            allow_private_ips: true,
+            ..Default::default()
+        });
+        let request = get_request(&format!("http://127.0.0.1:{port}/old#s"));
+        let (response, _) = follow_redirects(&transport, request, 20, None, None)
+            .await
+            .unwrap();
+        assert_eq!(
+            response.url.as_str(),
+            format!("http://127.0.0.1:{port}/new#t")
+        );
+        assert_eq!(request_line.await.unwrap(), "GET /new HTTP/1.1");
+    }
 }

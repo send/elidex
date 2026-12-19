@@ -141,6 +141,31 @@ pub(super) fn seed_same_document_pair(app: &mut App) {
     activate_seeded_entry(app, a);
 }
 
+/// Make the app's network answer a request for `requested` with an HTML response
+/// whose **final** URL is `landed` — what the network layer returns after following a
+/// redirect (`url` = the last URL in the chain, `url_list` = the whole chain).
+pub(super) fn serve_redirected_page(
+    app: &mut App,
+    requested: &url::Url,
+    landed: &url::Url,
+    html: &'static str,
+) {
+    let response = elidex_net::Response {
+        status: 200,
+        headers: vec![("content-type".into(), "text/html".into())],
+        body: html.into(),
+        url: landed.clone(),
+        version: elidex_net::HttpVersion::H1,
+        url_list: vec![requested.clone(), landed.clone()],
+        is_redirect_tainted: false,
+        credentialed_network: false,
+    };
+    app.interactive.as_mut().unwrap().pipeline.network_handle =
+        std::rc::Rc::new(elidex_net::broker::NetworkHandle::mock_with_responses(
+            vec![(requested.clone(), Ok(response))],
+        ));
+}
+
 /// Seed `[base, /a, /b]` sharing ONE `document_sequence`, cursor on `/b` — the
 /// three-entry extension of [`seed_same_document_pair`], for the scenarios that
 /// need a forward entry to destroy (or a third entry for a mover to land on) as

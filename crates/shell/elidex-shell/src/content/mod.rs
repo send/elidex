@@ -812,6 +812,10 @@ mod eh_attrs_bind_tests;
 mod window_open_tests;
 
 #[cfg(test)]
+#[path = "../content_redirect_commit_tests.rs"]
+mod redirect_commit_tests;
+
+#[cfg(test)]
 #[path = "../content_history_drain_tests.rs"]
 mod history_drain_tests;
 
