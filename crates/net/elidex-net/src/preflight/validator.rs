@@ -564,32 +564,29 @@ mod tests {
         assert!(validate_preflight_response(&r, &response).is_ok());
     }
 
-    /// Regression for Copilot R1 finding 3: ACAC parsing must be
-    /// ASCII case-insensitive — `True` / `TRUE` / `true` all
-    /// satisfy the credentialed check.
     #[test]
-    fn validate_response_acac_case_insensitive_true_uppercase() {
-        let mut r = req_with(
+    fn preflight_acao_rejects_case_difference() {
+        let r = req_with(
             "PUT",
             "https://api.other.com/",
             "https://example.com/",
             vec![],
         );
-        r.credentials = CredentialsMode::Include;
         let response = resp(
             204,
             vec![
-                ("Access-Control-Allow-Origin", "https://example.com"),
-                ("Access-Control-Allow-Credentials", "TRUE"),
+                ("Access-Control-Allow-Origin", "https://EXAMPLE.com"),
                 ("Access-Control-Allow-Methods", "PUT"),
             ],
         );
-        let allowance = validate_preflight_response(&r, &response).unwrap();
-        assert!(allowance.allow_credentials);
+        assert_eq!(
+            validate_preflight_response(&r, &response).unwrap_err().kind,
+            NetErrorKind::CorsBlocked
+        );
     }
 
     #[test]
-    fn validate_response_acac_case_insensitive_true_mixed() {
+    fn preflight_acac_requires_exact_true() {
         let mut r = req_with(
             "PUT",
             "https://api.other.com/",
@@ -597,15 +594,21 @@ mod tests {
             vec![],
         );
         r.credentials = CredentialsMode::Include;
-        let response = resp(
-            204,
-            vec![
-                ("Access-Control-Allow-Origin", "https://example.com"),
-                ("Access-Control-Allow-Credentials", "True"),
-                ("Access-Control-Allow-Methods", "PUT"),
-            ],
-        );
-        assert!(validate_preflight_response(&r, &response).is_ok());
+        for value in ["TRUE", "True", "true ", "\ttrue"] {
+            let response = resp(
+                204,
+                vec![
+                    ("Access-Control-Allow-Origin", "https://example.com"),
+                    ("Access-Control-Allow-Credentials", value),
+                    ("Access-Control-Allow-Methods", "PUT"),
+                ],
+            );
+            assert_eq!(
+                validate_preflight_response(&r, &response).unwrap_err().kind,
+                NetErrorKind::CorsBlocked,
+                "{value:?}"
+            );
+        }
     }
 
     /// Regression for Copilot R2 finding 2: duplicate ACAO →

@@ -390,6 +390,38 @@ mod tests {
     }
 
     #[test]
+    fn cors_acao_rejects_case_difference() {
+        let headers = vec![(
+            "Access-Control-Allow-Origin".into(),
+            "https://EXAMPLE.com".into(),
+        )];
+        assert!(!cors_check_passes(
+            &origin("https://example.com"),
+            &headers,
+            false
+        ));
+    }
+
+    #[test]
+    fn cors_acac_requires_exact_true() {
+        let source = origin("https://example.com");
+        for value in ["TRUE", "True", " true", "true\u{a0}"] {
+            let headers = vec![
+                ("Access-Control-Allow-Origin".into(), source.serialize()),
+                ("Access-Control-Allow-Credentials".into(), value.into()),
+            ];
+            assert!(!cors_check_passes(&source, &headers, true));
+        }
+    }
+
+    #[test]
+    fn cors_rejects_duplicate_origin() {
+        let source = origin("https://example.com");
+        let headers = vec![("Access-Control-Allow-Origin".into(), source.serialize()); 2];
+        assert!(!cors_check_passes(&source, &headers, false));
+    }
+
+    #[test]
     fn same_origin_classifies_as_basic() {
         let source = origin("http://example.com/page");
         let target = url("http://example.com/api");

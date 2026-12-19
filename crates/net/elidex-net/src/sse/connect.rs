@@ -345,6 +345,65 @@ async fn validate_sse_response<R: AsyncRead + Unpin>(
 mod tests {
     use super::*;
 
+    async fn check_cors_headers(
+        fields: &str,
+        include: bool,
+    ) -> Result<SseResponseResult, SseConnectError> {
+        let response =
+            format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n{fields}\r\n\r\n");
+        validate_sse_response(
+            &mut BufReader::new(response.as_bytes()),
+            Some("https://example.com"),
+            include,
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn sse_acao_rejects_case_difference() {
+        assert!(matches!(
+            check_cors_headers("Access-Control-Allow-Origin: https://EXAMPLE.com", false).await,
+            Err(SseConnectError::Fatal(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn sse_rejects_duplicate_origin() {
+        let fields = "Access-Control-Allow-Origin: https://other.com\r\naCcEsS-Control-Allow-Origin: https://example.com";
+        assert!(matches!(
+            check_cors_headers(fields, false).await,
+            Err(SseConnectError::Fatal(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn sse_acac_requires_exact_true() {
+        for value in [
+            "TRUE",
+            "True",
+            "true\u{a0}",
+            "true\r\nAccess-Control-Allow-Credentials: true",
+        ] {
+            let fields = format!("Access-Control-Allow-Origin: https://example.com\r\nAccess-Control-Allow-Credentials: {value}");
+            assert!(
+                matches!(
+                    check_cors_headers(&fields, true).await,
+                    Err(SseConnectError::Fatal(_))
+                ),
+                "{value:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn sse_accepts_wire_ows() {
+        let fields = "Access-Control-Allow-Origin:\thttps://example.com \r\nAccess-Control-Allow-Credentials: \ttrue\t";
+        assert!(matches!(
+            check_cors_headers(fields, true).await,
+            Ok(SseResponseResult::Ok)
+        ));
+    }
+
     #[test]
     fn build_sse_request_basic() {
         let url = url::Url::parse("http://example.com/events?q=1").unwrap();
