@@ -253,3 +253,11 @@ fn labelled_continue_advances_outer_record_not_inner_record() {
         "1,2"
     );
 }
+
+#[test]
+fn label_chain_continue_keeps_the_outer_iterator_open() {
+    trace(
+        "A: B: for (var x of seq('outer')) { tick(); for (var y of seq('inner')) { tick(); log.push(x); continue A; } }",
+        "1,inner,2,inner",
+    );
+}

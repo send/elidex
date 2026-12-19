@@ -373,6 +373,8 @@ impl ScopeState {
                 // function conflicts with lexical/import, and with another function where it is
                 // lexical itself: in a block and at the top of a module (ECMA-262 §8.2.6, §8.2.10)
                 BindingKind::Function => match existing.kind {
+                    // ECMA-262 §14.15.1: direct lexical declarations of the catch block.
+                    BindingKind::CatchParam => true,
                     BindingKind::Let
                     | BindingKind::Const
                     | BindingKind::Class
