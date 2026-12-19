@@ -179,17 +179,52 @@ fn url_search_params_inner_pair_reads_next_once() {
 
 #[test]
 fn mapped_values_survive_collection() {
-    check_stack(
-        r"
-        function gc() { __armGc(); var values = []; for (var j = 0; j < 32; j++) values.push({j:j}); }
-        var mapped = Array.from([1, 2], function(value) {
-            if (value === 2) gc();
+    use crate::vm::natives_array_hof::drain_iterator;
+    use crate::vm::value::{NativeContext, PropertyKey};
+
+    let mut vm = Vm::new();
+    install_arm_gc(&mut vm);
+    let mapper = vm
+        .eval(
+            r"
+        (function(value) {
+            if (value === 2) {
+                __armGc();
+                var junk = [];
+                for (var i = 0; i < 32; i++) junk.push({i:i});
+            }
             return {item:value};
-        });
-        [mapped[0].item, mapped[1].item].join(',');
-        ",
-        "1,2",
-    );
+        })
+    ",
+        )
+        .unwrap();
+    let JsValue::Object(map_fn) = mapper else {
+        panic!("missing mapper");
+    };
+    vm.set_global("mapper", mapper);
+    let iter = vm.eval("[1, 2][Symbol.iterator]()").unwrap();
+    let base = vm.inner.stack.len();
+    // Bypass the native call boundary, which disables GC for Array.from.
+    let values = drain_iterator(
+        &mut NativeContext::new_call(&mut vm.inner),
+        iter,
+        Some(map_fn),
+        JsValue::Undefined,
+    )
+    .unwrap();
+    assert!(!vm.inner.force_gc_before_next_alloc);
+    assert_eq!(vm.inner.stack.len(), base);
+    assert_eq!(values.len(), 2);
+    let key = PropertyKey::String(vm.inner.strings.intern("item"));
+    for (value, expected) in values.into_iter().zip([1.0, 2.0]) {
+        let JsValue::Object(id) = value else {
+            panic!("missing mapped value");
+        };
+        assert_eq!(
+            vm.inner.get_property_value(id, key).unwrap().as_number(),
+            Some(expected)
+        );
+    }
 }
 
 #[test]

@@ -446,7 +446,7 @@ fn create_array_iterator(
 /// throws, its error takes precedence over the original abrupt.  An
 /// abrupt from `.next()` itself does NOT close — per spec, an iterator
 /// that threw is already considered closed.
-fn drain_iterator(
+pub(super) fn drain_iterator(
     ctx: &mut NativeContext<'_>,
     iter_val: JsValue,
     map_fn: Option<ObjectId>,
