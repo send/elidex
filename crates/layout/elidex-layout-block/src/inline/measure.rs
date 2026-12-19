@@ -3,8 +3,8 @@
 use elidex_ecs::{EcsDom, Entity};
 use elidex_plugin::ComputedStyle;
 use elidex_text::{
-    ends_with_mandatory_break, find_break_opportunities, measure_text, BreakOpportunity,
-    FontDatabase, TextMeasureParams,
+    find_break_opportunities, measure_text, trim_mandatory_break, BreakOpportunity, FontDatabase,
+    TextMeasureParams,
 };
 
 use super::{collect_inline_items, InlineItem};
@@ -59,11 +59,12 @@ pub fn max_content_inline_size(
             let families = run.family_refs();
             let params = run.measure_params(&families);
             let mut measure = |text: &str| {
-                if let Some(m) = measure_text(font_db, &params, text) {
+                let shown = trim_mandatory_break(text);
+                if let Some(m) = measure_text(font_db, &params, shown) {
                     line += m.width;
                 }
                 widest = widest.max(line);
-                if ends_with_mandatory_break(text) {
+                if shown.len() < text.len() {
                     line = 0.0;
                 }
             };

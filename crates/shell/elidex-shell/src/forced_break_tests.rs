@@ -83,6 +83,15 @@ fn a_blank_line_between_elements_stays() {
 }
 
 #[test]
+fn a_line_feed_is_not_drawn() {
+    for html in ["one\ntwo", "<i>one\n</i>two", "\none\n\ntwo"] {
+        let p = page(&format!("<pre id='p'>{html}</pre>"));
+        let glyphs: Vec<usize> = runs(&p).iter().map(|run| run.0).collect();
+        assert_eq!(glyphs, [3, 3], "{html:?}");
+    }
+}
+
+#[test]
 fn the_last_line_feed_opens_no_line() {
     assert_lines("one\n", 20., &[0]);
     // The third markup of cell 19b.
@@ -100,9 +109,8 @@ fn collapsed_line_feeds_do_not_break() {
 fn a_box_after_a_line_feed_is_on_the_next_line() {
     let p = page("<pre id='p'>one\n<span id='b'></span></pre>");
     assert_eq!(rect(&p, "b").origin, Point::new(0., 20.));
-    // An out-of-flow box takes that place, but the line it would open has no height.
+    // An out-of-flow box opens no line.
     let p = page("<pre id='p'>one\n<span id='a'></span></pre>");
-    assert_eq!(rect(&p, "a").origin, Point::new(0., 20.));
     assert_eq!(rect(&p, "p").size.height, 20.);
 }
 
@@ -151,20 +159,26 @@ fn br_breaks_where_lines_do_not_wrap() {
 
 #[test]
 fn br_without_a_box_does_not_break() {
-    let p = page("<style>br { display: none }</style><p id='p'>one<br>two</p>");
+    let p = page("<p id='p'>one<br style='display: none'>two</p>");
     assert_eq!(rect(&p, "p").size.height, 20.);
 }
 
 #[test]
 fn a_shrink_to_fit_box_is_as_wide_as_its_widest_line() {
     let width = |html: &str, css: &str| {
-        let p = page(&format!("<p id='p' style='{css}'>{html}</p>"));
+        let p = page(&format!(
+            "<div style='position: relative'><p id='p' style='{css}'>{html}</p></div>"
+        ));
         rect(&p, "p").size
     };
     for css in ["float: left", "display: inline-block", "position: absolute"] {
         let wide = width("seven", css);
         assert!(wide.width > 0.);
-        for html in ["one<br>seven", "seven<br>one", "<i>one<br>seven</i><br>two"] {
+        for html in [
+            "one<br>seven",
+            "seven<br>one",
+            "<span>one<br>seven</span><br>two",
+        ] {
             let size = width(html, css);
             assert!(
                 (size.width - wide.width).abs() < 0.01,

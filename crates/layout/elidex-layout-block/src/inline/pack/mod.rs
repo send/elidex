@@ -13,7 +13,7 @@ use std::collections::HashMap;
 
 use elidex_ecs::{EcsDom, Entity, InlineFlowLine, InlineFlowRun};
 use elidex_plugin::{Direction, LayoutBox, Point, TextAlign, WhiteSpace};
-use elidex_text::{measure_text, BreakOpportunity, FontDatabase};
+use elidex_text::{measure_text, trim_mandatory_break, BreakOpportunity, FontDatabase};
 
 use super::measure::measure_segment_widths;
 use super::InlineItem;
@@ -516,7 +516,9 @@ impl LinePacker {
                 } else {
                     run.line_height
                 };
-                let (seg_width, trimmed_width) = measure_segment_widths(font_db, &params, text);
+                // The break itself is not drawn. `text` keeps it, for what it does to the line.
+                let shown = trim_mandatory_break(text);
+                let (seg_width, trimmed_width) = measure_segment_widths(font_db, &params, shown);
 
                 // Whether this segment gives the line its height (generates a box).
                 // For preserved white-space (`pre`/`pre-wrap`) every non-empty segment
@@ -570,8 +572,8 @@ impl LinePacker {
                     run.entity,
                     containing_inline_size,
                     contributes_content,
-                    FlowMember::Text(text),
-                    run.group_key,
+                    FlowMember::Text(shown),
+                    run.group_key.filter(|_| !shown.is_empty()),
                 );
 
                 if *break_after == Some(BreakOpportunity::Mandatory) {

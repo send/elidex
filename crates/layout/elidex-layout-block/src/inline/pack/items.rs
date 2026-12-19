@@ -81,7 +81,7 @@ pub(super) enum FlowMember<'a> {
 /// A segment break at the end of a run is a forced line break like any other (CSS Text 3
 /// §5.5) when something follows it. The last one of the content opens no line.
 pub(in crate::inline) fn build_pack_items(items: &[InlineItem]) -> Vec<PackItem> {
-    use elidex_text::{ends_with_mandatory_break, find_break_opportunities};
+    use elidex_text::{find_break_opportunities, trim_mandatory_break};
     let mut pack_items: Vec<PackItem> = Vec::new();
     // The last item ends in a segment break, and nothing has followed it yet.
     let mut pending_break = false;
@@ -129,7 +129,7 @@ pub(in crate::inline) fn build_pack_items(items: &[InlineItem]) -> Vec<PackItem>
                         break_after: None,
                     });
                 }
-                pending_break = ends_with_mandatory_break(&run.text);
+                pending_break = trim_mandatory_break(&run.text).len() < run.text.len();
             }
             InlineItem::Atomic { .. } => {
                 pack_items.push(PackItem::Atomic { item_index: idx });
