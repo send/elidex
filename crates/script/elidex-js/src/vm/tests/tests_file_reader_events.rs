@@ -15,7 +15,7 @@ fn events(setup: &str) -> String {
         "globalThis.log = [];
          globalThis.r = new FileReader();
          for (const t of ['progress', 'load', 'loadend', 'abort']) {{
-             r.addEventListener(t, () => log.push(t + ':' + r.result));
+             r.addEventListener(t, (e) => log.push(e.type + ':' + r.result));
          }}
          {setup}
          r.readAsText(new Blob(['one']));"

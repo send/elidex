@@ -253,7 +253,7 @@ fn a_request_added_by_the_last_microtask_belongs_to_the_transaction() {
         .unwrap();
         assert_eq!(eval_string(vm, "log.join(',')"), "key1,key2,end,complete");
         vm.eval(
-            "log.length = 0;
+            "globalThis.log = [];
              const o = indexedDB.open('micro-up', 1);
              o.onupgradeneeded = (e) => {
                  const store = e.target.result.createObjectStore('s');
