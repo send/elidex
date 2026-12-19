@@ -244,7 +244,7 @@ writes; see plan §2 for what it does and does not bound.
 |---|---|---|
 | `&mut LayoutBox` read-modify-write (**via `EcsDom::layout_box_mut`**) | `block/children/shift.rs:164` (probe-lag shift, I-phase fact 1), `inline/mod.rs:705` (atomic reposition), `layout/mod.rs:157` (layout_generation stamp), `positioned/mod.rs:101` (`apply_relative_offset` param) | producer |
 | multicol committer read (feeds store) | `multicol/fill.rs:76` (`snapshot_box` get<&LayoutBox>) + `:77` `BoxFragment::from`, `multicol/fill.rs:421` (monolithic block extent) | producer |
-| in-layout presence check | `inline/pack/boxes.rs:62` (`get<&LayoutBox>.is_ok()` — "skip if already laid"; since the table track boxes PR only for a fragment that continues an inline context) | producer |
+| in-layout presence check | `inline/pack/boxes.rs:62` (`get<&LayoutBox>.is_ok()` — "skip if already laid"; since the table track boxes PR only for an element with content in an earlier fragment) | producer |
 | table tracks and cells | `elidex-layout-table/src/tracks.rs` (construction + `EcsDom::set_layout_box` / `remove_layout_box`), `src/cell_box.rs` (extends the box a cell was given) | producer |
 | in-layout derived-value helper (LOCAL box) | `table/helpers.rs:23` `box_total_height`, `table/lib.rs:61` `cell_baseline` | producer |
 | construction + **`EcsDom::set_layout_box`** (one per algorithm) | `block/mod.rs:624`, `block/lib.rs:363`, `block/children/helpers.rs:355` (display:contents/anon — axis 3), `inline/pack/boxes.rs:88`, `positioned/layout.rs:515,523`, `flex/lib.rs:491,504`, `grid/lib.rs:619`, `multicol/lib.rs:329`, `table/lib.rs:331,394,714,741,785`, `layout/mod.rs::publish_relative_offset` (normal-flow box parameter and relative publication) | producer |

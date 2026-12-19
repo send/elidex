@@ -207,6 +207,72 @@ fn repeated_tiles_start_at_the_first_visible_one() {
     assert_eq!(tiles(20_000.0, 0.0, 2.0, 0.1).len(), 10_000);
 }
 
+/// The image of an ordinary block whose first row and column are partly outside: 100
+/// tiles per axis show, and all fit in the limit, the last row too.
+#[test]
+fn background_of_a_block_is_filled_to_its_end() {
+    use elidex_ecs::{Attributes, BackgroundImages, EcsDom, ImageData};
+    use elidex_plugin::background::{BackgroundImage, BackgroundLayer, BgPosition, BgPositionAxis};
+    let mut dom = EcsDom::new();
+    let root = dom.create_document_root();
+    let block = dom.create_element_ownerless_fixture("div", Attributes::default());
+    assert!(dom.append_child(root, block));
+    let layer = BackgroundLayer {
+        image: BackgroundImage::Url("tile.png".into()),
+        position: BgPosition {
+            x: BgPositionAxis::Length(-0.5),
+            y: BgPositionAxis::Length(-0.5),
+        },
+        ..Default::default()
+    };
+    let style = elidex_plugin::ComputedStyle {
+        display: elidex_plugin::Display::Block,
+        background_layers: Some(Box::new([layer])),
+        ..Default::default()
+    };
+    let layout = elidex_plugin::LayoutBox {
+        content: Rect::new(5.0, 5.0, 99.0, 99.0),
+        ..Default::default()
+    };
+    let image = ImageData {
+        pixels: Arc::new(vec![255; 4]),
+        width: 1,
+        height: 1,
+    };
+    let images = BackgroundImages {
+        layers: vec![Some(Arc::new(image))],
+    };
+    dom.world_mut()
+        .insert(block, (style, layout, images))
+        .unwrap();
+
+    let list = crate::build_display_list(&dom, &elidex_text::FontDatabase::new());
+    let tiles: Vec<Vec<Vector>> = list
+        .iter()
+        .filter_map(|item| match item {
+            DisplayItem::Image {
+                painting_area,
+                position,
+                size,
+                gap,
+                repeat,
+                ..
+            } => Some(compute_tile_positions(
+                painting_area,
+                position,
+                size,
+                gap,
+                repeat,
+            )),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(tiles.len(), 1);
+    assert_eq!(tiles[0].len(), 10_000);
+    assert_eq!(tiles[0][0], Vector::new(-0.5, -0.5));
+    assert_eq!(tiles[0][9_999], Vector::new(98.5, 98.5));
+}
+
 #[test]
 fn tile_positions_space() {
     use elidex_plugin::background::{BgRepeat, BgRepeatAxis};
