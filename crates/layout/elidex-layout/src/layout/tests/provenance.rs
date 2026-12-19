@@ -286,7 +286,9 @@ fn layout_paged_invalidates_screen_geometry_provenance() {
     // screen pass once it lays anything out. Guards the path a future
     // non-interleaved-driver caller of `layout_paged` would take.
     let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
     let div = dom.create_element_ownerless_fixture("div", Attributes::default());
+    dom.append_child(doc, div);
     dom.world_mut().insert_one(
         div,
         ComputedStyle {
@@ -339,7 +341,9 @@ fn a_zero_write_paged_early_return_leaves_the_phase_alone() {
     // falls out of it rather than being an exception to it. This test pins the decision
     // so a future reader of that section cannot "fix" the code back.
     let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
     let div = dom.create_element_ownerless_fixture("div", Attributes::default());
+    dom.append_child(doc, div);
     dom.world_mut().insert_one(
         div,
         ComputedStyle {
