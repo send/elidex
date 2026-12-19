@@ -152,9 +152,6 @@ pub fn build_display_list_with_scroll(
     if has_scroll {
         dl.push(DisplayItem::PushScrollOffset { scroll_offset });
     }
-    if let Some(canvas) = &canvas {
-        canvas.paint_images(dom, has_scroll.then_some(scroll_offset), &mut dl);
-    }
 
     let mut ctx = PaintContext {
         dom,

@@ -594,14 +594,13 @@ fn build_scene_with_transform(
             }
             DisplayItem::LinearGradient {
                 painting_area,
-                positioning_area,
                 angle,
                 stops,
                 repeating,
                 opacity,
             } => {
                 let rect = to_vello_rect(painting_area);
-                let (start, end) = gradient_line_from_angle(*angle, positioning_area);
+                let (start, end) = gradient_line_from_angle(*angle, painting_area);
                 let vello_stops: Vec<(f32, Color)> =
                     stops.iter().map(|(p, c)| (*p, convert_color(*c))).collect();
                 let mut grad = Gradient::new_linear(start, end).with_stops(vello_stops.as_slice());

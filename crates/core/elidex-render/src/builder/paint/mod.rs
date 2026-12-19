@@ -105,10 +105,7 @@ pub(crate) fn emit_background(
         emit_bg_layer(
             &layer,
             i,
-            BackgroundArea {
-                paint: painting_area,
-                position: painting_area,
-            },
+            painting_area,
             opacity,
             bg_images,
             decoration_offset,
@@ -190,32 +187,20 @@ fn resolve_position_axis(axis: &BgPositionAxis, area_dim: f32, img_dim: f32) -> 
     }
 }
 
-/// CSS Backgrounds 3 §§2.7–2.8: the canvas extends the clip independently
-/// of the root box used to position each image.
-#[derive(Clone, Copy)]
-pub(super) struct BackgroundArea {
-    pub(super) paint: Rect,
-    pub(super) position: Rect,
-}
-
 /// Emit a single background image layer.
 ///
 /// `decoration_offset` (css-break-3 §5.4.1) shifts the resolved position so a
 /// `box-decoration-break: slice` fragment's tiling phase stays continuous across
 /// the break; `Vector::ZERO` on the common path leaves the position unchanged.
-pub(super) fn emit_bg_layer(
+fn emit_bg_layer(
     layer: &BackgroundLayer<'_>,
     index: usize,
-    area: BackgroundArea,
+    painting_area: Rect,
     opacity: f32,
     bg_images: Option<&BackgroundImages>,
     decoration_offset: Vector,
     dl: &mut DisplayList,
 ) {
-    let BackgroundArea {
-        paint: painting_area,
-        position: positioning_area,
-    } = area;
     match layer.image {
         BackgroundImage::Url(_) => {
             if let Some(bg_imgs) = bg_images {
@@ -223,12 +208,11 @@ pub(super) fn emit_bg_layer(
                     if img_data.width > 0 && img_data.height > 0 {
                         let size = resolve_bg_size(
                             layer.size,
-                            &positioning_area,
+                            &painting_area,
                             img_data.width,
                             img_data.height,
                         );
-                        let position = resolve_bg_position(layer.position, &positioning_area, size)
-                            + (positioning_area.origin - painting_area.origin)
+                        let position = resolve_bg_position(layer.position, &painting_area, size)
                             + decoration_offset;
                         dl.push(DisplayItem::Image {
                             painting_area,
@@ -252,7 +236,6 @@ pub(super) fn emit_bg_layer(
                 .collect();
             dl.push(DisplayItem::LinearGradient {
                 painting_area,
-                positioning_area,
                 angle: lg.angle,
                 stops,
                 repeating: lg.repeating,
@@ -260,12 +243,12 @@ pub(super) fn emit_bg_layer(
             });
         }
         BackgroundImage::RadialGradient(rg) => {
-            let center = positioning_area.point_at_pct(rg.center);
+            let center = painting_area.point_at_pct(rg.center);
             let rx = if rg.radii.width > 0.0 {
                 rg.radii.width
             } else {
-                let dx = positioning_area.size.width.max(0.0);
-                let dy = positioning_area.size.height.max(0.0);
+                let dx = painting_area.size.width.max(0.0);
+                let dy = painting_area.size.height.max(0.0);
                 (dx * dx + dy * dy).sqrt() / 2.0
             };
             let ry = if rg.radii.height > 0.0 {
@@ -288,7 +271,7 @@ pub(super) fn emit_bg_layer(
             });
         }
         BackgroundImage::ConicGradient(cg) => {
-            let center = positioning_area.point_at_pct(cg.center);
+            let center = painting_area.point_at_pct(cg.center);
             let stops: Vec<(f32, CssColor)> = cg
                 .stops
                 .iter()

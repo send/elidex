@@ -71,8 +71,6 @@ pub enum DisplayItem {
     LinearGradient {
         /// The painting area.
         painting_area: Rect,
-        /// Root or element box used to construct the gradient line.
-        positioning_area: Rect,
         /// Gradient line angle in degrees (0 = to top, 90 = to right).
         angle: f32,
         /// Resolved color stops with normalized positions (0.0–1.0).

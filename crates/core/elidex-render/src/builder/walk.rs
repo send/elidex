@@ -60,7 +60,7 @@ pub(crate) struct PaintContext<'a> {
     /// would do unused work (markers/pseudo read pre-layout components), so its
     /// reset/increment processing is skipped (scope push/pop stay for balance).
     pub(crate) paged: bool,
-    /// The element that already contributed its background to the screen canvas.
+    /// The element that already contributed its background color to the screen canvas.
     pub(crate) canvas_source: Option<Entity>,
     /// Expected layout generation for per-fragment paged media rendering.
     ///
@@ -356,18 +356,21 @@ pub(crate) fn walk(
             };
 
             if is_visible && !skip_cell_paint {
-                if ctx.canvas_source != Some(entity) {
-                    emit_background(
-                        paint_box,
-                        style.background_color,
-                        radii,
-                        style.opacity,
-                        bg_images.as_deref(),
-                        style,
-                        bg_offset,
-                        ctx.dl,
-                    );
-                }
+                let color = if ctx.canvas_source == Some(entity) {
+                    elidex_plugin::CssColor::TRANSPARENT
+                } else {
+                    style.background_color
+                };
+                emit_background(
+                    paint_box,
+                    color,
+                    radii,
+                    style.opacity,
+                    bg_images.as_deref(),
+                    style,
+                    bg_offset,
+                    ctx.dl,
+                );
                 emit_borders(paint_box, style, omit, radii, ctx.dl);
 
                 // Per-entity replaced content / form / column rules: single-box only
