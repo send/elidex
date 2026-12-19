@@ -185,6 +185,26 @@ fn position_property() {
 }
 
 #[test]
+fn root_rem_uses_computed_size_after_resolving_font_size() {
+    for (font, expected) in [("24px", 24.), ("62.5%", 10.), ("1.5rem", 24.)] {
+        let (mut dom, _, html, body) = build_simple_dom();
+        let sheet=parse_stylesheet(&format!("html {{font-size:{font};padding:1rem}} html::before {{content:'x';font-size:2rem;padding:1rem}} body {{padding:1rem}}"),Origin::Author);
+        resolve_styles(&mut dom, &[&sheet], Size::new(800., 600.));
+        let root = get_style(&dom, html);
+        assert_eq!(root.padding.left, Dimension::Length(expected), "{font}");
+        let pseudo = dom.get_first_child(html).unwrap();
+        assert!(dom.world().get::<&PseudoElementMarker>(pseudo).is_ok());
+        let before = get_style(&dom, pseudo);
+        assert!((before.font_size - 2. * expected).abs() < f32::EPSILON);
+        assert_eq!(before.padding.left, Dimension::Length(expected));
+        assert_eq!(
+            get_style(&dom, body).padding.left,
+            Dimension::Length(expected)
+        );
+    }
+}
+
+#[test]
 fn rem_uses_html_font_size() {
     let (_dom, _div, style) = resolve_single("html { font-size: 20px; } div { width: 2rem; }");
     assert_eq!(style.width, Dimension::Length(40.0));
