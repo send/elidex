@@ -5,16 +5,17 @@ by #526 at rev 73; "the parent", "IBP"). The parent's decisions bind here (its a
 memo applies the parent's node rule (parent `:1375-1386`) to the node: it **divides it into five nested PRs** and
 binds each parent edge to the nested PR that supplies or consumes the edge's fact.
 
-**Draft 2** (2026-12-19). Not yet plan-reviewed. Draft 1 (`9e6065f09`) passed the architect's structural review on one
-condition, the wording of KD-6 and KD-7, and with five notes; PM 1883 answered OQ-K2, K3 and K4. Draft 2 applies all of
-them, moves the additive layer out of CL1 (KD-4), and takes in the requirements of the box-generation predicate's memo
-(§5.6). The cut, the edges and the owners are unchanged. Written after PM 1862 (the architect's ruling r2 of 2026-12-05,
+**Draft 3** (2026-12-20). Draft 1 (`9e6065f09`) passed the architect's structural review on one condition, the wording
+of KD-6 and KD-7, and with five notes; PM 1883 answered OQ-K2, K3 and K4; draft 2 applied them, moved the additive
+layer out of CL1 (KD-4) and took in the requirements of the box-generation predicate's memo (§5.6). The plan-review of
+draft 2 (`a20e24b84`) returned seven findings, all accepted (PM 1959); §13 says where each landed. The cut, the edges
+and the owners are unchanged. Written after PM 1862 (the architect's ruling r2 of 2026-12-05,
 `rulings/2026-12-05-lc3-order-oq3.md` in the PM's records, adopted as written), which rules that the node is divided
 so that the F-4 program waits for the node's **first nested PR** only, and lists what that PR's plan must show (its
 item 3). §4 answers item 3 condition by condition.
 
 **Approval scope (the #526 idiom).** This memo **decides**: the nested-PR set, their order and edges and the parent
-edges they bind (§5.1, §5.2); the decisions KD-1 – KD-12 (§0.4); the node invariants KI-1 – KI-10 (§2); the home and
+edges they bind (§5.1, §5.2); the decisions KD-1 – KD-13 (§0.4); the node invariants KI-1 – KI-10 (§2); the home and
 representation kind of each seam piece (§4.1's *Home* column); which facet lands in which nested PR (§5.4); F7's
 population and its assignment (§5.3). §4.1's signatures, §5.3's cells, §5.5's scope lines, §3's *Touch* column and
 §6 are **input to each nested PR's plan-review**, which re-derives them. A review finding against that input changes
@@ -31,6 +32,8 @@ the user decisions (2′) and R43-B (parent §0.6 item 18).
 
 - Every code `file:line` and every count is read at **`610c1eb6`** (origin/main), with its command where it is a
   count. `git grep` is used with `-w` or fixed strings; a zero that decides something has a control beside it.
+- Lines marked **[d1692a60]**, and everything §4.6 and MC-h – MC-l cite, are read at `d1692a60f` (origin/main,
+  2026-12-20). Between the two, of the files CL1 edits only `elidex-form-core/src/input.rs` changed.
 - Parent coordinates are the parent's own text at `610c1eb6` (the file is 1997 lines). The parent's *code*
   coordinates are `e2d62b9e` ones and are **not** carried over: §0.2 re-reads each one this memo uses.
 - The F-4 umbrella (`docs/plans/2026-11-ua-defaults-in-html-element-handlers.md`) is read at `d27ff582` (rev 5.5), on
@@ -118,7 +121,8 @@ Each carries its rung (CLAUDE.md's order: (1) specification, (2) elidex's design
   and states"; "The attribute's missing value default and invalid value default are both the Text state"
   (`webref body html the-input-element`). *Rung 2*: the parent's F7 row (`:1177`); One issue, one way.
 - **KD-9 — `FormControlKind` is a projection of the state, not a second mapping.** `from_type_str` is deleted;
-  `FormControlKind` gets a total match over `InputTypeState`. Two of the slot's three wrong arms disappear with the
+  `FormControlKind` gets a total match over `InputTypeState`. The constructor reads the state from the entity it
+  builds for (§4.6). Two of the slot's three wrong arms disappear with the
   string match (`select-one` and `textarea` are not keywords of §4.10.5, so they take the invalid value default,
   Text). The third stays as one named arm, Image Button → `TextInput`, outcome-preserving, with the slot on the same
   line (PM 1883). *Rung 1* for the two; *rung 2* for the third (設計優先: a new
@@ -133,6 +137,12 @@ Each carries its rung (CLAUDE.md's order: (1) specification, (2) elidex's design
   set", `:1176`); user decision (2′); PM 1862 item 3.
 - **KD-12 — F16 is its own nested PR, CL2.** E7's fact is F16; bundling F16 with F4 would put `IBP-ua-display`
   behind E31 with no data dependency, the bundling fault PM 1862 removed from F4-1. *Rung 2*: the order rule.
+- **KD-13 — there is one test for "is an HTML `input`", and the guards in front of the seven sites use it.** It is
+  `EcsDom::is_input_element` (NEW), true exactly when the type-state query has an answer. The state query has two
+  different empty cases and they stay apart: `None` means *not an `input`*, and an `input` with no `type` is
+  `Some(Text)`. A caller never turns `None` into Text. *Rung 1*: HTML §2.1.3 (the element type is namespace and local
+  name), §3.2.2 (the HTML elements implement the interfaces listed for them, so nothing else is an
+  `HTMLInputElement`). §4.7.
 
 ---
 
@@ -140,7 +150,7 @@ Each carries its rung (CLAUDE.md's order: (1) specification, (2) elidex's design
 
 | Nested PR | Verdict | Reason |
 |---|---|---|
-| **CL1** `IBP-classify-seam` | **narrow slice** (*decision*; its plan-review confirms or returns it) | One mechanism (the lookup), one fact (the type state), a closed population (seven sites, six files, §5.3). Its three axes — key × mapping × the sites' guards — meet in one enumerated table (MC-a – MC-h). It is **not** divided: moving the focus sites first and the rest later would leave two mappings in production (One issue, one way; PM 1862 item 3). If its plan finds that a site needs a semantics decision beyond §5.3 (a new `FormControlKind` variant is the known candidate), that part goes to its owner; it is not stacked inside CL1 |
+| **CL1** `IBP-classify-seam` | **narrow slice** (*decision*; its plan-review confirms or returns it) | One mechanism (the lookup), one fact (the type state), a closed population (seven sites, six files, §5.3, and the guards in front of them, §4.7). Its three axes — key × mapping × the sites' guards — meet in one enumerated table (MC-a – MC-l). It is **not** divided: moving the focus sites first and the rest later would leave two mappings in production (One issue, one way; PM 1862 item 3). If its plan finds that a site needs a semantics decision beyond §5.3 (a new `FormControlKind` variant is the known candidate), that part goes to its owner; it is not stacked inside CL1 |
 | **CL2** `IBP-classify-media` | **narrow slice** (*decision*) | One query, three inputs (kind, `controls`, F10), an elidex policy the parent already states (F16). No algorithm of its own |
 | **CL3** `IBP-classify-widget` | **edge-dense** (*decision*); its plan decides the stack (*input*: a cascade prerequisite first) | Cascade origin × `revert` / `revert-layer` rollback × the 44 properties of css-ui-4 §7.2.1 × the widget and devolvability classes × a new `ComputedStyle` input. The cascade does not keep the winner's origin today (parent `:1532-1534`, not re-measured, §11) |
 | **CL4** `IBP-classify-image` | **edge-dense, indivisible in its fact** (*decision*); its plan decides whether behaviour-free prerequisites stack in front | Image request × HTML §4.8.4.3.2's relevant mutations × the reconcile seam's contract × the loader × the base URL × the clone policy. KD-11 keeps the marker with its whole writer set in one PR; a prerequisite that moves or widens a seam with no behaviour change may precede it |
@@ -183,7 +193,7 @@ Pairs (each intersection in one line; "—" where the two do not meet):
 | KI-2 × KI-4 | Two case rules meet and stay apart: the local name is exact (the key's), the keyword is an ASCII case-insensitive match (§2.3.3 step 2, the mapping's). MC-c, MC-d |
 | KI-3 × D-7 (F-4) | The compat install (F4-1b) adds entries to an additive layer of a new value; `register` refuses a core key (KD-4's requirement), so `lookup(k)` returns the same built-in on the core and the compat value for every core key — a classification cannot vary with the mode |
 | KI-3 × KD-7 | A run-time handler has no place to declare a classification at this node, so none is ignored; when an element kind with a classification becomes a run-time handler, the choice of form is the slot's (§4.4) |
-| KI-4 × KI-5 | `FormControlKind` is computed from the state at the two points that compute it today (creation, the `type` reconcile); CL1 adds no new cache and does not repair the cached kind's staleness (`crates/dom/elidex-form-core/src/input.rs:786-791` records it) |
+| KI-4 × KI-5 | `FormControlKind` is computed from the state at the points that compute it today (the two creation entries, the `type` reconcile; §4.6); CL1 adds no new cache and does not repair the cached kind's staleness (`crates/dom/elidex-form-core/src/input.rs:786-791` records it) |
 | KI-4 × KI-8 | The IDL `type` getter returns `InputTypeState::keyword` (NEW), the canonical keyword of the state (HTML §2.6.1, limited to only known values); the host holds no keyword list |
 | KI-6 × KI-9 | F6 cannot be cut so that a part lands before E31: the loader's writer and step 13 resolve against one base (parent `:1176`), so CL4 is whole and gated |
 | KI-6 × KI-10 | F4's canvas and audio arms read F10 only through F10r and F16; CL5 follows CL2, so the first use of F10 in the node is CL2's and E3 binds there |
@@ -205,8 +215,8 @@ Pairs (each intersection in one line; "—" where the two do not meet):
 | WHATWG HTML §4.10.5.1.1 Hidden state (type=hidden) | the state | Hidden / not Hidden | CL1 (the focus reader; labelable) | ✓ | yes |
 | WHATWG HTML §2.6.1 Reflecting content attributes in IDL attributes | getter, limited to only known values | the canonical keyword of the state | CL1 (the `type` getter, marshalling) | ✓ | yes |
 | WHATWG HTML §6.6.2 Data model | *focusable area*: being rendered | an `input` in the Hidden state is not rendered | CL1 (`is_hidden_input` re-sourced); omitted branch: the computed-style half, `#11-focusable-area-being-rendered` (pre-existing) | ✗ | yes |
-| WHATWG HTML §6.6.3 The tabindex attribute | the `tabIndex` getter step 3; the suggested default for `input` not in the Hidden state | the `Input` arm | CL1 (the arm re-sourced, outcome kept; SQ-K4) | ✗ | yes |
-| WHATWG HTML §4.10.2 Categories | *labelable elements*: `input` if not in the Hidden state | the `input` arm | CL1 (MC-g); omitted branch: the six other tags' namespace test, `#11-html-element-type-tests-without-namespace` | ✗ | yes |
+| WHATWG HTML §6.6.3 The tabindex attribute | the `tabIndex` getter step 3; the suggested default for `input` not in the Hidden state | the `Input` arm | CL1 (the arm's entry and state re-sourced; its answer for a hidden `input` kept, SQ-K4; MC-c, MC-j) | ✗ | yes |
+| WHATWG HTML §4.10.2 Categories | *labelable elements*: `input` if not in the Hidden state | the `input` arm | CL1 (MC-b, MC-c, MC-h); omitted branch: the six other tags' namespace test, `#11-html-element-type-tests-without-namespace` | ✗ | yes |
 | WHATWG HTML §4.10.5.3.9 The list attribute | applies-to states | the nine states it does not apply to | CL1 (a predicate over the state) | ✓ | yes |
 | WHATWG HTML §4.16.3 Pseudo-classes | `:checked`, `:indeterminate` candidates | Checkbox, Radio Button | CL1 (the candidate test) | ✓ | yes |
 | WHATWG HTML §4.8.11.13 User interface | "should expose a user interface" | `controls` present; scripting disabled (F10) | CL2 (F16; elidex policy, the parent's) | ✓ | yes |
@@ -235,10 +245,10 @@ border and background declarations.
 
 - CL1 — the `type` value reaches one match, total over strings (any string is a keyword or takes the invalid value
   default). A non-scalar value is not a keyword (MC-e). The local name reaches an exact compare. No exposure widens:
-  the seven sites read the same attribute today.
+  the seven sites read the same attribute today. A getter borrowed onto a look-alike element stops answering (MC-i).
 - Adjacent pre-existing code: the tag-string tests that ignore namespace at the six other labelable tags and in
-  `FormControlState::from_element` (`crates/dom/elidex-form-core/src/lib.rs:843`) — exposure unchanged by CL1 except
-  for `input`, which becomes namespace- and case-exact (MC-b, MC-c).
+  the sites §5.3 lists as staying with `#11-html-element-type-tests-without-namespace`: exposure unchanged by CL1. At
+  the sites CL1 moves, `input` becomes namespace- and case-exact (MC-b, MC-c).
 - CL2 – CL5 — the parent's §3.1 stands; each plan re-audits.
 
 ---
@@ -258,12 +268,22 @@ border and background declarations.
 | `InputTypeState` (NEW) | the 22 states; `InputTypeState::keyword` (NEW) gives the canonical keyword | `elidex-plugin` |
 | `HtmlBuiltin::input_type_state` (NEW) | `fn input_type_state(self, type_attr: Option<&DomString>) -> Option<InputTypeState>` — `Some` only for the `input` built-in; §2.3.3's steps | `elidex-plugin` |
 | `EcsDom::html_builtin` (NEW) | `fn html_builtin(&self, entity: Entity) -> Option<HtmlBuiltin>` — `None` for a non-element; else the lookup on `core` with the entity's key | `elidex-ecs`, `dom/classify.rs` |
+| `EcsDom::is_input_element` (NEW) | `fn is_input_element(&self, entity: Entity) -> bool` — `input_type_state(entity).is_some()` (KD-13) | `elidex-ecs`, `dom/classify.rs` |
+| `FormControlState::from_element` (re-signed) | `fn from_element(dom: &EcsDom, entity: Entity) -> Option<Self>` (§4.6) | `elidex-form-core`, where it is |
 | `EcsDom::input_type_state` (NEW) | `fn input_type_state(&self, entity: Entity) -> Option<InputTypeState>` — `html_builtin`, then the built-in's mapping over the entity's `type` | `elidex-ecs`, `dom/classify.rs` |
 
 `HtmlElementHandler` keeps its present methods in CL1 (`tag_name`, `spec_level`, `default_style`, `create_element`,
 `parse_behavior`, `accessibility_role`; `crates/core/elidex-plugin/src/traits.rs:226-252`). Deleting the ones with
 no reader is F-4's F4-1a (its D-14), whose base is CL1's landing; CL1 adds one built-in (`input`) and gives it the
-required `create_element` by the existing helper. OQ-K3 names the cost.
+required `create_element` by the existing helper. That is the cost of k7's order (CL1 before F4-1a), which the PM kept
+(PM 1883).
+
+**The rules the built-ins own** (`a` and `iframe`, `handlers/html.rs:35-61`, `:144-172`): a `Copy` handle cannot own
+the `Vec<CssRule>` that `default_style` lends. They become process-wide static data, built once, and the handle lends
+from that. They are not emptied: `default_style` keeps answering what it answers now, until F4-1a deletes it. *Tests*:
+the six per-kind checks of `handlers/html.rs:205-253` move onto `lookup` with their assertions unchanged. The test that
+registers `my-widget` at run time (`:255-277`) cannot compile without the factory; CL1 deletes it, and its assertion is
+part of F4-1b's cell in §4.4. No factory stays for a test.
 
 ### §4.2 PM 1862 item 3 — each condition, with the evidence that it can be met
 
@@ -370,7 +390,8 @@ facet on the trait in the letter of I12 ("each adds a facet"), but no query woul
 extension author could write it and nothing would read it.
 
 *Cell* (F4-1b, with the layer): a handler registered in a test under a key the core lacks is returned by `lookup` on that
-value; the same entity's `EcsDom::html_builtin` (NEW) is `None`; registering under `input`'s key is an error. In CL1 the
+value; the same entity's `EcsDom::html_builtin` (NEW) is `None`; registering under `input`'s key is an error. This cell
+replaces `html_registry_dynamic_custom_tag` (§4.1), `create_element` included while the trait still has it. In CL1 the
 second half alone is a cell: an element the core has no built-in for has no type state.
 
 ### §4.5 The key's namespace half (KD-5)
@@ -386,6 +407,50 @@ second half alone is a cell: an element the core has no built-in for has no type
 The move is CL1's first commit (a pure move with the re-export; no behaviour). Named gap, not CL1's: the enum has
 three variants, so an element in any other namespace, or in none, has no representation (SQ-K2).
 
+### §4.6 How a form control gets its state (S1)
+
+Today `FormControlState::from_element(tag, attrs)` (`elidex-form-core/src/lib.rs:843`) receives neither the DOM nor the
+entity, so no query can be asked inside it. **It takes `(dom, entity)`**, and reads everything from that entity: the
+namespace, the name, the attributes and, for an `input`, `EcsDom::input_type_state`. The kind and the attributes then
+cannot come from two elements.
+
+| Entry or writer | Today | After |
+|---|---|---|
+| bulk, `init_form_controls` (`elidex-form/src/init.rs:38`) | copies every (entity, name, attributes), tests the namespace, passes name and attributes | collects the entities with a name and attributes, passes the entity |
+| single, `create_form_control_state` (`:64`), reached from an insertion and from `createElement` | tests the namespace, copies name and attributes; absent attributes read as empty | passes the entity; absent attributes read as empty, inside the constructor |
+| the `type` change, `reconcile_type_change` (`reconciler.rs:325`) | maps the event's new value by `from_tag_and_type_attr` | `EcsDom::input_type_state` on the node, then the same projection. The event is sent straight after the write, so the live value is the event's value. A `button` takes its own arm |
+
+The namespace test of `init.rs:20` moves into the constructor, in front of all seven control names: a foreign
+look-alike still gets no state, as today. `from_tag_and_type_attr` splits: the `input` arm goes, and the `button` arm
+(`lib.rs:261-267`, used at `:937` and by the reconcile) becomes a function of its own with its result unchanged.
+
+*Rejected*: passing the state beside `(tag, attrs)`. A caller could then pass a state that the attributes do not have,
+and an `Option` argument would mean nothing for six of the seven controls.
+
+*Tests.* 132 lines in 14 files name the constructor (verified 2026-12-20, `git grep 'FormControlState::from_element' -- 'crates/**/*.rs'`
+**[d1692a60]**), nearly all in tests. They pass an entity; where a test has none it makes one with the DOM fixtures
+that both crates already use in tests. No `(tag, attrs)` form stays for tests. The re-signing is a commit of its own
+with no change of behaviour. `from_type_str_round_trip` (`lib_tests.rs:366-396`) tests the inverse that KD-9 removes,
+for kinds that are not `input` types too. Two tests replace it: each of the 22 states against its keyword and back,
+and each state against its kind.
+
+### §4.7 The guards in front of the sites (KD-13)
+
+Moving only the mapping would leave callers that decide "this is an `input`" by name in front of it. They then reach
+the new query with an element it has no answer for.
+
+| Guard | Today | After |
+|---|---|---|
+| the choice of `HTMLInputElement.prototype` (`vm/host/elements.rs:292`) | name, ASCII case-insensitive, no namespace | `is_input_element`. Otherwise the element takes the prototype an unlisted name takes now. The chain's other arms are unchanged |
+| the receiver check `require_input_receiver` (`vm/host/html_input_proto.rs:405-422`), the one check of the `input` members, the value and selection files included | the same | `is_input_element`; failing it throws the same TypeError as for any other element |
+| `resolve_input_list` (`elidex-form-core/src/input.rs:728`) | none: it asks only about the `type` | `None` from the query → no list |
+| the `input` arm of `tab_index_default_for` (`focus/predicate.rs:71`, `:84`) | HTML namespace, name case-insensitive | the query decides the entry: `Some(Hidden)` → −1, another state → 0, `None` → the remaining arms. Testing only "not Hidden" would send `None` to 0 |
+| `is_hidden_input` (`:283`) | the same | the query gives Hidden |
+| the `input` name in `is_actually_disabled` (`:258-270`) | the same | `is_input_element`; its other six names are unchanged |
+| the `input` arm of `is_labelable_element` (`label.rs:19`) | name case-insensitive, no namespace | the query; the other six names are unchanged |
+
+Both host guards stay marshalling: they call one `EcsDom` method (KI-8).
+
 ---
 
 ## §5. Nested PRs
@@ -394,7 +459,7 @@ three variants, so an element in any other namespace, or in none, has no represe
 
 | Nested PR | Scope | Owner facts | Gate |
 |---|---|---|---|
-| **CL1 `IBP-classify-seam`** | The seam: `Namespace` moved, `ElementKey`, `HtmlBuiltin`, `HtmlElementRegistry` with `core` and `lookup`, the built-ins' home (no additive layer, KD-4). F7's mapping: `InputTypeState`, the two `EcsDom` queries, all seven sites moved (§5.3), `from_type_str` and `KNOWN_INPUT_TYPES` deleted. Reader: the focus predicate | F7 (the mapping); the seam the parent's Home grounds say the node connects | own plan-memo + review; **no parent in-edge** (the split file it edits, `dom/classify.rs`, exists: KP-7) |
+| **CL1 `IBP-classify-seam`** | The seam: `Namespace` moved, `ElementKey`, `HtmlBuiltin`, `HtmlElementRegistry` with `core` and `lookup`, the built-ins' home (no additive layer, KD-4). F7's mapping: `InputTypeState`, the two `EcsDom` queries, all seven sites moved (§5.3) with the guards in front of them (§4.7), the constructor re-signed (§4.6), `from_type_str` and `KNOWN_INPUT_TYPES` deleted. Reader: the focus predicate | F7 (the mapping); the seam the parent's Home grounds say the node connects | own plan-memo + review; **no parent in-edge** (the split file it edits, `dom/classify.rs`, exists: KP-7) |
 | **CL2 `IBP-classify-media`** | F16: one `EcsDom` query, "this media element exposes a user interface" — `controls` present or scripting disabled for the element (F10 through F10r). The `audio` and `video` built-ins | F16 | own plan-memo + review; **E3** (IBP-sandbox's N8, KP-8) |
 | **CL3 `IBP-classify-widget`** | F7's widget class and devolvability per §15.5.x, declared on the built-ins; `EcsDom::is_native_widget` (NEW). F8: the devolution input in `ComputedStyle`, written by the cascade, with the author-origin cascaded value after `revert` / `revert-layer` rollback (the parent's G8) | F7 (widget, devolvability), F8 | own plan-memo + review; no parent in-edge |
 | **CL4 `IBP-classify-image`** | F6: `ImageRequestBroken` (NEW) with its whole writer set — the loader's outcome, *update the image data* steps 11 / 13 / 18 from HTML §4.8.4.3.2's relevant mutations verbatim, the clone row, the reconcile seam's widened contract; `EcsDom::image_request_state` (NEW). Step 13 and the loader read the base URL through `#11-document-base-url`'s canonical path | F6 | own plan-memo + review; **E31** (the program's gate, user decision (2′)) |
@@ -434,10 +499,10 @@ The node has no edge to or from `IBP-css-machinery` (parent `:876-878`); a neste
 machinery builds it (the parent's item 7).
 
 **Cell test (parent §0.6 item 7).** Each nested PR's plan applies it to its own new outputs × their readers. For
-CL1 this memo did: its outputs are the two queries, read by the seven sites; the changed cells are MC-b, MC-c and
-MC-f, each wrong at CL1's base and right after it, so CL1 exposes no defect and takes no own deferral (OQ-K2 is
-answered as recommended). **CL1's plan shows each changed cell as a failing test first**, MC-c with its three sites
-(S4, S5, S6) one by one.
+CL1 this memo did: its outputs are the three queries, read by the seven sites and their guards; the changed cells are
+MC-b, MC-c, MC-f and MC-h – MC-j, each wrong at CL1's base and right after it, so CL1 exposes no defect and takes no
+own deferral (OQ-K2 is answered as recommended). **CL1's plan shows each changed cell as a failing test first**, one by
+one per site: MC-c at S4, S5 and S6; MC-f at both entries and at the attribute change; MC-h in both directions.
 
 ### §5.3 F7's population, re-measured, and CL1's migration cells
 
@@ -467,13 +532,13 @@ are outside the property (they hold a kind, not a string).
 
 | # | Site (`610c1eb6`) | Maps the string to | After CL1 |
 |---|---|---|---|
-| S1 | `FormControlKind::from_type_str`, `crates/dom/elidex-form-core/src/lib.rs:278`, through `from_tag_and_type_attr`'s `input` arm (`:255-260`); callers `from_input_element` (`:867-873`, under `from_element`, `:843`) and `reconcile_type_change` (`crates/dom/elidex-form/src/reconciler.rs:325-336`; the `"type"` dispatch at `:153`) | a `FormControlKind` | deleted; the kind is a total match over the state the caller got from `EcsDom::input_type_state` (KD-9) |
+| S1 | `FormControlKind::from_type_str`, `crates/dom/elidex-form-core/src/lib.rs:278`, through `from_tag_and_type_attr`'s `input` arm (`:255-260`); callers `from_input_element` (`:867-873`, under `from_element`, `:843`; its two entries in `elidex-form/src/init.rs`) and `reconcile_type_change` (`crates/dom/elidex-form/src/reconciler.rs:325-336`; the `"type"` dispatch at `:153`) | a `FormControlKind` | deleted; the kind is a total match over the state the caller got from `EcsDom::input_type_state` (KD-9) |
 | S2 | `input_list_applies_to_type`, `crates/dom/elidex-form-core/src/input.rs:796-817` | a predicate (nine keywords) | a predicate over the state |
 | S3 | `is_checkable_element`, `crates/css/elidex-css/src/selector/matching.rs:523-535` (callers `:419`, `:544`) | a predicate (Checkbox, Radio Button) | the state |
 | S4 | the hidden-`input` fallback of `is_labelable_element`, `crates/dom/elidex-form/src/label.rs:38-44` | a predicate (Hidden) | the state; the `FormControlState.kind` shortcut above it (`:35-37`) goes, since it reads a cache (KI-5) |
 | S5 | the `TagDefault::Input` arm, `crates/dom/elidex-dom-api/src/focus/predicate.rs:84-91` | a predicate (Hidden) | the state; outcome kept (SQ-K4) |
 | S6 | `is_hidden_input`, `crates/dom/elidex-dom-api/src/focus/predicate.rs:283-292`, called at `:214` | a predicate (Hidden) | the state — **CL1's named reader** (R3-2) |
-| S7 | `KNOWN_INPUT_TYPES`, `crates/script/elidex-js/src/vm/host/html_input_proto.rs:823-846`, read at `:865` | the canonical keyword | deleted; the getter marshals `InputTypeState::keyword` (NEW) |
+| S7 | `KNOWN_INPUT_TYPES`, `crates/script/elidex-js/src/vm/host/html_input_proto.rs:823-846`, read at `:865` | the canonical keyword | deleted; behind the receiver check (§4.7) the getter marshals `InputTypeState::keyword` (NEW) |
 
 **Outside the property, decided** (the parent's, re-read): the strict parser's frameset-ok test
 (`crates/dom/elidex-html-parser-strict/src/tree_builder/modes/in_body.rs:185`) reads a start-tag **token**'s
@@ -483,18 +548,41 @@ attributes before an element exists; it stays a token test. **Outside, named**: 
 sites. It is not an `input@type` site, so F7 does not move it; it is the same kind of duplication and is reported in
 §10 for a slot (it meets `#11-button-type-auto-state`).
 
-**Migration cells** (CL1; each is the existing branch at the sites and its value after):
+**The edge of the population.** F7's property is a mapping from the value of an `input`'s `type`. Two other families
+look like it and stay outside, so CL1 must not change them in passing:
+
+- **Attribute selectors on `type`.** The user-agent sheet has `input[type=checkbox]` and the like
+  (`elidex-style/src/ua.rs:129`, `:141`, `:157`), and `AttributeMatcher::Exact` compares with case
+  (`selector/matching.rs:583`). So `<input type=CHECKBOX>` is in the Checkbox state and the sheet's rule does not match
+  it. HTML §4.16.2 makes the value of `type` ASCII case-insensitive in an attribute selector, for every attribute in its
+  list and for author sheets too. That is a rule of selector matching and not of this mapping. It has no slot that names
+  it: §8, OQ-K6.
+- **Name tests that do not read `type`**, with `input` as one name among several: `matching.rs:308-311` (`:required`),
+  `:504-516` and `:550-553` (enabled and disabled), `live_collection/mod.rs:530` (listed elements), `validity_state.rs:304`,
+  and single uses in paint, style, accessibility and the form crate. They accept a foreign `input` before and after CL1
+  and stay with `#11-html-element-type-tests-without-namespace`. CL1 therefore settles that slot's `input` half **at the
+  sites and guards it moves**, and not everywhere.
+
+**Migration cells** (CL1; each is the existing branch at the sites and its value after). Elements for MC-b, MC-c, MC-i
+and MC-j are made with the ECS constructor: `createElementNS` is not wired to script (`vm/test_helpers.rs:187`), and
+the parser maps every other namespace to HTML, so no parser path stands in for a general one. A namespace outside the
+three has no representation (SQ-K2) and no cell:
 
 | Cell | Input | At `610c1eb6` | After CL1 |
 |---|---|---|---|
 | MC-a | a non-element entity | S5, S6: not an input (`is_html_namespace` gates on `is_element`). S3, S4: no `TagType`, so false | `EcsDom::html_builtin` → `None` at every site. Unchanged |
-| MC-b | an SVG or MathML element with local name `input` | S5, S6: not an input (the gate; pinned by `crates/dom/elidex-dom-api/src/focus/tests.rs:343`). **S3, S4: treated as an input** (no namespace test; `label.rs:17-18` names the slot) | not an input at every site. **S3 and S4 change, toward HTML §2.1.3**; for `input` this discharges `#11-html-element-type-tests-without-namespace` |
-| MC-c | an HTML-namespace element whose local name is `INPUT` | S4, S5, S6: an input (`eq_ignore_ascii_case`). S1, S3: not (exact compare) — the sites disagree | not an input at every site (KI-2). **S4 – S6 change**; the cell needs a creation path that keeps the case (SQ-K1). `create_element_ns` itself compares exactly (`crates/core/elidex-ecs/src/dom/mod.rs:489`) |
+| MC-b | an SVG or MathML element with local name `input` | S5, S6: not an input (the gate; pinned by `crates/dom/elidex-dom-api/src/focus/tests.rs:343`). **S3, S4: treated as an input** (no namespace test; `label.rs:17-18` names the slot) | not an input at every site. **S3 and S4 change, toward HTML §2.1.3**. The slot `#11-html-element-type-tests-without-namespace` is discharged for `input` at the migrated sites and guards only |
+| MC-c | an HTML-namespace element whose local name is `INPUT` | S4, S5, S6: an input (`eq_ignore_ascii_case`). S1, S3: not (exact compare) — the sites disagree | not an input at every site (KI-2). **S4 – S6 change**. S4: not labelable (`label.rs:379-389` asserts the opposite for `INPUT`; that one assertion turns, its `BuTToN` and `TEXTAREA` ones stay). S5: the default of an element with no arm, −1 instead of 0. S6: with `type=hidden` and a valid `tabindex`, focusable. The cell needs a creation path that keeps the case (SQ-K1); the ECS constructor does. `create_element_ns` itself compares exactly (`crates/core/elidex-ecs/src/dom/mod.rs:489`) |
 | MC-d | `type="HiDDen"` | Hidden at every site (each lowercases or compares ASCII case-insensitively) | Hidden (§2.3.3 step 2). Unchanged |
 | MC-e | `type` absent; `""`; `" hidden"`; an unknown word; a value with an isolated surrogate | Text at every site (`as_scalar` → `None` reads as absent) | Text (steps 1.1 and 4; white space is not trimmed; a non-scalar value matches no keyword). Unchanged |
-| MC-f | `type=select-one`, `type=textarea` | S1: `Select` / `TextArea` kinds; S7: `"text"` — the sites disagree | Text at every site. **S1 changes** (KD-9) |
+| MC-f | `type=select-one`, `type=textarea` | S1: `Select` / `TextArea` kinds; S7: `"text"` — the sites disagree | Text at every site. **S1 changes** (KD-9). Two things show it: the kind, and the value. With `value=x`, `textarea` had its value replaced by the (empty) child text and `select-one` ran the option set-up (`init.rs:128-134`); after, the value is `x` |
 | MC-g | `type=image` | S1: `TextInput`; S2: `list` does not apply; S7: `"image"` — the sites disagree | the state is Image Button at every site; S2 and S7 unchanged; the kind projection keeps `TextInput` on one named arm (KD-9, OQ-K2) |
-| MC-h | the `type` attribute set after creation | S2 – S7 read `Attributes` live; S1 recomputes in the reconcile | unchanged; no new cache (KI-5) |
+| MC-h | an `input` whose stored kind and whose `type` disagree, since the attribute was written without the event | S4 trusts the stored kind: Text state, then `hidden` written → labelable; Hidden state, then `type` removed → not labelable | S4 reads the attribute (HTML §4.10.2): not labelable; labelable. **S4 changes, in both directions** |
+| MC-h2 | `type` written, then removed, with the event | — | S1's kind, S2, S4, S5, S6 and S7 agree after each step; for `image` with MC-g's one difference. A guard, not a change |
+| MC-i | `HTMLInputElement` members on an SVG or MathML `input`, and on an HTML `INPUT` | prototype: `HTMLInputElement.prototype`. A borrowed `type` getter on an SVG `type=radio`: `"radio"`. `list` with a `datalist` in the same tree: the `datalist` | another prototype; the borrowed getter throws a TypeError; `resolve_input_list` gives none. **All three change** (§4.7). A real `input` with no `type`: `"text"`, unchanged |
+| MC-j | a connected HTML `INPUT` with `disabled` and `tabindex=0` | not focusable | focusable: no element type of that name can be disabled. **Changes**. The same on `input`: not focusable, unchanged |
+| MC-k | an HTML `input` created by each entry of §4.6 and by the parser; a foreign one | a state; none | the same |
+| MC-l | `button` with `type` absent, `reset`, `button`, an unknown word, at creation and by the attribute change | its present kinds | the same (§4.6's split) |
 
 ### §5.4 Facets the first nested PR leaves, by name
 
@@ -535,17 +623,54 @@ sites. It is not an `input@type` site, so F7 does not move it; it is the same ki
 
 `2026-12-box-generation-predicate.md` §4.2 ("the predicate memo") names IBP as the home of one decision, an element's
 effective content source, and reads it in two ways: **Cc**, the content is not the element's flat-tree children, and
-**Cp**, its `::before` and `::after` are suppressed. They are independent. The memo's table of who brings what applies
-to this program as follows:
+**Cp**, its `::before` and `::after` are suppressed. They are independent. F4's one answer, "is replaced", does not give
+the pair.
 
-| Requirement | Lands in | How it meets this node |
+**Who lands what.** The facts are CL3's (widgets), CL4's (the image state) and CL5's (F4, button layout). CL5's
+plan-memo fixes the table below and shows that its facts are enough for every row. The composed decision, as a
+function, lands in **IBP-layout**, in the PR that replaces layout's early returns: that is Cc's first reader, and
+nothing inside this node reads either value (KD-10, KI-7).
+
+| Element | (Cc, Cp) | State at CL5 |
 |---|---|---|
-| The per-element table of (Cc, Cp): `button`, `input` by state, `textarea`, `select`, `img`, `object`, `video`, `details`, `template`, SVG, MathML | the facts come from CL5 (F4, button layout), CL3 (widgets) and CL4 (the image state); the composed decision lands with its first reader | F4's single answer "is replaced" does not give it. CL5's plan-memo writes the table, and shows that its facts are enough for all four combinations |
-| `img` that represents its alternative text and is not treated as replaced: (true, false) | CL5, from CL4's state | HTML §15.4.2's rules in order: an `img` whose image is still expected is replaced by the earlier rule, whatever its `alt` |
-| `button`, if answered replaced: (false, true) | CL5 | the probe decides the second value. The first is fixed: its children are its content (the parent's I1) |
-| Cc's first use | IBP-layout, in the PR that replaces layout's early returns | outside this node; no Cc method is added here without a reader (KD-10) |
-| Cp's first use | `#11-pseudo-generation-on-replaced-originating-element`, or IBP if it is first | the same |
-| `audio` with no user interface, and `input` in the Hidden state, have no box | IBP-ua-display and IBP-layout | F16 (CL2) answers for `audio`: the question is whether it **exposes a user interface**, with scripting disabled included, not whether `controls` is present. F16 already reads it so |
+| an element with no row here; `details`; `template` | (false, false) | — |
+| `button` | (false, probe) | the first is fixed: its children are its content (the parent's I1) |
+| `input`, Submit, Reset, Button, Color | (true, probe) | its content is its value, not children |
+| `input`, the other states with a box; `textarea`, `select`, `meter`, `progress` | (true, true) | widgets, CSS UI 4 §7.2 |
+| `input`, Hidden | no box | IBP-ua-display and IBP-layout place the rule; F4 answers explicitly |
+| `iframe`, `embed`, `video` | (true, true) | HTML §15.4.1, with no condition on loading: an `embed` has no component that says so, and needs none |
+| `canvas`, scripting enabled for it | (true, true) | it represents embedded content from the start (HTML §4.12.5). **Not yet drawn is the same row**: its `ImageData` comes at the first sync and is not the test |
+| `canvas`, scripting disabled for it | (false, false) | it represents its fallback content (F10 through F10r) |
+| `object` representing its children | (false, false) | **every `object` today**: nothing loads `object` content, so HTML §4.8.7's algorithm can only end in its fallback step |
+| `object` representing an image, a plugin or a navigable | (true, true) | **not reachable**. Receiver: `#11-object-element-replacedness`, whose trigger is the first loading of `object` content. The PR that fires it adds this row's input; until then no code answers for it |
+| `img`, available | (true, true) | F5 |
+| `img`, pending | (true, true), **whatever its `alt`** | HTML §15.4.2, the second rule: the image is still expected |
+| `img`, broken, no `alt` | (true, true) | the second rule again |
+| `img`, broken, `alt` not empty | (true, false) | the third rule: non-replaced, its content is the text. In quirks mode with natural dimensions already, the second rule wins: (true, true) |
+| `img`, broken, `alt` empty | (true, true) | the fourth rule: replaced, of size 0 |
+| `audio` exposing a user interface | (true, true) | F16 (CL2) |
+| `audio` not exposing one | no box | IBP-ua-display. The question is whether it **exposes a user interface**, with scripting disabled included, not whether `controls` is present; F16 reads it so |
+| outermost `svg` | (true, true) | SVG2 §5.1.3 |
+| an element below it; MathML | (false, false) here | F4 does not answer for them; how SVG and MathML draw is not this program's |
+
+"Broken" includes a null selected source (no `src`, or an empty one), which is the parent's F6 order.
+
+**Replacing an earlier Cp.** `#11-pseudo-generation-on-replaced-originating-element` may land Cp before IBP, on a
+source that cannot see every origin: component presence misses an undrawn `canvas`, a pending `img`, a `video` and an
+`embed`. **IBP-layout's PR above replaces it**, in the same PR that lands the decision, and it is done when all of these
+hold:
+
+1. Cp reads the decision. The earlier source has no reader left and is deleted, not kept as a fallback.
+2. `::before` generates no box on: an undrawn `canvas` with scripting, a pending `img` with a non-empty `alt`, a broken
+   `img` with an empty `alt`, a `video`, an `embed`.
+3. It does generate one on: a broken `img` with a non-empty `alt`, a `canvas` with scripting disabled, an `object`
+   showing its fallback, a `div`.
+
+Cells 2 and 3 are red against component presence where that source is wrong, so a PR that only adds a first use of the
+decision does not pass them. This is the check that the umbrella's sentence "IBP brings Cc and puts both on its
+decision" (`2026-12-render-constructs-out-of-dom-tree.md`, the row "Whether an element is replaced") does not give by
+itself. If IBP lands first, the slot's PR calls the decision and the same cells are its own. Moving Cc route by route
+stays IBP-layout's, with the predicate memo's route table.
 
 ---
 
@@ -573,8 +698,8 @@ each migrated site's existing tests; no new WPT subset is claimed.
 - **`FormControlKind` gaining an Image Button variant** — not CL1's (KD-9); `#11-input-type-keyword-state-mapping`
   keeps that half, re-worded by the PM at CL1's landing (PM 1883).
 - **`button@type`** — outside F7's property (§5.3); reported (§10).
-- **The six other labelable tags' and `FormControlState::from_element`'s namespace tests** — stay with
-  `#11-html-element-type-tests-without-namespace`; CL1 discharges only the `input` part (MC-b).
+- **The six other labelable tags, the prototype chain's other arms and the name tests of §5.3's edge** — stay with
+  `#11-html-element-type-tests-without-namespace`; CL1 settles `input` at its own sites and guards (MC-b, MC-i).
 - **The trait's methods with no reader** — F-4's F4-1a (§4.1; OQ-K3).
 - **A general "enumerated attribute → state" facet** for every reflected attribute — not built: one reader set
   (`input@type`) is this node's; a general facet is IDL-reflection work with its own population.
@@ -595,9 +720,12 @@ each migrated site's existing tests; no new WPT subset is claimed.
   Button control kind and the stale `default_value` path, with a new trigger, rewritten at CL1's landing; owner L3.
 - **OQ-K3 (PM 1883)** — the order of k7 stays: CL1, then F4-1a.
 - **OQ-K4 (PM 1883)** — E3 (→ CL2) and E31 (→ CL4) are tracked apart. LC-3 waits for CL1 only.
-- **OQ-K5 (PM) — open: who brings the other traits to the shape of design doc 07 §7.3.3?** `PluginRegistry` is still the
-  registry of the CSS, layout, network, DOM API and CSSOM traits, and its static half holds trait objects. *Recommendation*:
-  a slot of its own, since none of those traits is on this program's path. It does not block CL1.
+- **OQ-K5 (PM 1955)** — the other traits' move to design doc 07 §7.3.3's shape has its own slot,
+  `#11-plugin-registry-static-dispatch-shape`. `#11-runtime-handler-element-classification` (§4.4) is registered too.
+- **OQ-K6 (PM) — open: who makes attribute selectors follow HTML §4.16.2?** The values of the attributes on its list,
+  `type` among them, compare ASCII case-insensitively on an HTML element in an HTML document. The matcher never does.
+  *Recommendation*: a slot of its own (proposed name `#11-selector-html-attribute-value-case`), owner the selector work;
+  trigger: the next change to `match_attribute`. It does not block CL1.
 
 ---
 
@@ -642,7 +770,10 @@ each migrated site's existing tests; no new WPT subset is claimed.
 8. **The fact survey** (`second-opinion/2026-12-05-ibp-seam-fact.md`) — its code lines are `94f9308f` ones (for
    example `form-core/src/lib.rs:246–251,860`, `reconciler.rs:132`); its conclusions were re-verified here (KP-1 –
    KP-6) and hold. No action.
-9. **Code, not a memo**: `button@type` has two string sites (§5.3) and no slot that names the duplication.
+9. **The predicate memo, §4.2, "Who brings each reading"** — its table left the `object`, `canvas` and `img` rows and
+   the replacement of an earlier Cp to IBP without saying which of IBP's PRs. **Edited in this PR** to point at §5.6's
+   table and completion conditions, so the two texts cannot drift.
+10. **Code, not a memo**: `button@type` has two string sites (§5.3) and no slot that names the duplication.
 
 ---
 
@@ -670,9 +801,23 @@ each migrated site's existing tests; no new WPT subset is claimed.
 ## §12. Definition of done (node)
 
 - CL1 – CL5 landed, each from its own plan-reviewed plan-memo, in an order §5.2 allows.
-- `git grep -n -e from_type_str -e KNOWN_INPUT_TYPES -e create_html_element_registry -- crates` → 0 after CL1
-  (control: the same expression at `610c1eb6` → 18 lines), and §5.3's command 1 re-run shows no kept line that
+- `git grep -n -e from_type_str -e from_tag_and_type_attr -e KNOWN_INPUT_TYPES -e create_html_element_registry -- crates`
+  → 0 after CL1 (control: the same expression at `610c1eb6` → 22 lines), and §5.3's command 1 re-run shows no kept line that
   matches a keyword outside the one mapping.
 - Every parent own-pin for the node (parent `:1525-1529`) holds after CL5.
 - The parent's reqs 3, 4, 5 (as amended) and 6 discharged; E4 and E7 released by CL5 and CL2.
 - The annotations of §10 (1) – (3) and (7) recorded by their owners.
+
+---
+
+## §13. Where the findings of draft 2's review landed
+
+| Finding | Place |
+|---|---|
+| F1 the constructor has no key | §4.6 (new), KD-9, §4.1's table, S1's row; MC-f, MC-k, MC-l |
+| F2 look-alikes reach the receiver and the prototype | KD-13, §4.7 (new), S2's and S7's rows; MC-i |
+| F3 "unchanged" was wrong for labels | MC-h (both directions), MC-h2 |
+| F4 the old name branches in focus | §4.7, three rows; MC-c (S5, S6, the label assertion), MC-j |
+| F5 the hand-over of the content source | §5.6, rewritten; the predicate memo's §4.2 |
+| F6 the edge of the population | §5.3 "The edge of the population", MC-b's wording, §7, OQ-K6 |
+| F7 the built-ins' own rules and old tests | §4.1 "The rules the built-ins own", §4.4's cell |
