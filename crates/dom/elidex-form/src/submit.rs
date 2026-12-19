@@ -40,6 +40,11 @@ pub enum FormSubmission {
 }
 
 /// Encode form data entries as `application/x-www-form-urlencoded`.
+///
+/// Before URL serialization, HTML §4.10.22.6 steps 2.1 and 2.3 replace
+/// lone CR and lone LF in both names and values with CRLF, preserving
+/// existing CRLF pairs. This conversion is missing (#11-form-urlencoded-crlf).
+/// For example, a lone LF in a name becomes `%0A` here instead of `%0D%0A`.
 #[must_use]
 pub fn encode_form_urlencoded(data: &[FormDataEntry]) -> String {
     data.iter()
@@ -54,11 +59,9 @@ pub fn encode_form_urlencoded(data: &[FormDataEntry]) -> String {
         .join("&")
 }
 
-/// Minimal percent-encoding for form data (application/x-www-form-urlencoded).
-///
-/// Per WHATWG URL §5.2: the application/x-www-form-urlencoded byte serializer
-/// outputs bytes `0x2A` (`*`), `0x2D` (`-`), `0x2E` (`.`), `0x30`-`0x39` (`0-9`),
-/// `0x41`-`0x5A` (`A-Z`), `0x5F` (`_`), `0x61`-`0x7A` (`a-z`) verbatim.
+/// URL §5.2 steps 3.2 and 3.3 encode each name and value separately.
+/// The form percent-encode set (URL §1.3) leaves ASCII alphanumerics
+/// and `*`, `-`, `.`, `_` intact. Spaces become `+`.
 fn percent_encode(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for ch in s.bytes() {

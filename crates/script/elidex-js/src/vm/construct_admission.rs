@@ -48,7 +48,7 @@ pub(crate) enum ConstructAdmission {
 pub(crate) enum ConstructEntry {
     /// EvaluateNew (§13.3.5.1.1), and the custom-element upgrade, whose
     /// IsConstructor comes from WebIDL "construct a callback function"
-    /// step 3 (§3.12; HTML "upgrade an element" §4.13.5 step 10.3,
+    /// step 3 (§3.12; HTML "upgrade an element" §4.13.5 step 11.3,
     /// "constructing C").  The upgrade always passes an Object, so the
     /// key is only read by the non-Object arm.
     New,

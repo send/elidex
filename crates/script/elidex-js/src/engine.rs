@@ -337,7 +337,7 @@ impl ScriptEngine for ElidexJsEngine {
         // the same-window
         // tasks the listeners enqueued (`postMessage`, IndexedDB completions,
         // coalesced `selectionchange`) AND drain the custom-element reactions
-        // (WHATWG HTML §4.13.6) their DOM mutations enqueued. boa's
+        // (WHATWG HTML §4.13.7) their DOM mutations enqueued. boa's
         // `drain_reactions` does exactly this (`drain_queued_events` then CE
         // reactions); the VM reaches both via `settle_tasks_and_reactions`.
         // This is NOT CE-only: listeners run via `call_listener` (the call
@@ -614,7 +614,7 @@ impl HostDriver for ElidexJsEngine {
     }
 
     fn set_history_state(&mut self, serialized_state: Option<Vec<u8>>) {
-        // Restore-WITHOUT-fire (§7.4.6.2 step 6.3): StructuredDeserialize the
+        // Restore-WITHOUT-fire (§7.4.6.2 step 7.3): StructuredDeserialize the
         // bytes → `history.state`, no popstate (the cross-document traversal case
         // is `documentIsNew=true`). Marshal-only; reaches `vm.inner` directly.
         self.vm.inner.seed_history_state(serialized_state);

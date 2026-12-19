@@ -1,5 +1,5 @@
 //! [`CustomElementReactionConsumer`] — `MutationEvent` consumer that
-//! enqueues custom element lifecycle reactions per WHATWG HTML §4.13.6.
+//! enqueues custom element lifecycle reactions per WHATWG HTML §4.13.7.
 //!
 //! ECS-native first: lifecycle reactions are derived state — the source
 //! of truth is the mutation stream from [`EcsDom`]. Per ECS first
@@ -10,7 +10,7 @@
 //! `appendChild` / `removeChild` / `replaceChild` / `innerHTML`
 //! mutations.
 //!
-//! ## Gating rules (HTML §4.13.6 "Custom element reactions")
+//! ## Gating rules (HTML §4.13.7 "Custom element reactions")
 //!
 //! - `Connected` enqueued on every insertion into a connected position
 //!   (`now-connected == true`), regardless of `was_connected`: DOM
@@ -23,10 +23,8 @@
 //!   transition (`was_connected == true`). Orphan-to-orphan moves are
 //!   no-ops.
 //! - `AttributeChanged` enqueued only when the attribute name is in
-//!   the element's definition's `observed_attributes` (HTML §4.13.6
-//!   "enqueue a custom element callback reaction" step 5.2: "If
-//!   definition's observed attributes does not contain attributeName,
-//!   then return").
+//!   the element's definition's `observed_attributes` (HTML §4.13.7
+//!   "enqueue a custom element callback reaction" step 5.2).
 //! - `Upgrade` enqueued on `MutationEvent::CloneCreated` for every element
 //!   the clone created whose definition lookup is non-null (DOM §4.4
 //!   "clone a node" → "clone a single node"), in the clone's creation
@@ -43,8 +41,8 @@
 //!   right after their template).
 //! - The first four gates (`Connected` / `Disconnected` /
 //!   `AttributeChanged` / `Adopted`) ALSO require the element to be Custom
-//!   ([`CEState::Custom`]) — pre-upgrade elements (`Undefined` /
-//!   `Failed`) do NOT fire lifecycle callbacks per HTML §4.13.6. The
+//!   ([`CEState::Custom`]). For attribute mutations this check comes
+//!   from DOM §4.9 "handle attribute changes" step 2. The
 //!   `Upgrade` bullet is the exception: it enqueues for elements that are
 //!   neither Custom nor Failed.
 //!
@@ -181,7 +179,7 @@ impl CustomElementReactionConsumer {
     /// DOM §4.5 *adopt* step 3.3.3: for each shadow-including inclusive
     /// descendant that is custom, "enqueue a custom element callback reaction
     /// with inclusiveDescendant, callback name "adoptedCallback", and
-    /// « oldDocument, document »" (HTML §4.13.6 *enqueue a custom element
+    /// « oldDocument, document »" (HTML §4.13.7 *enqueue a custom element
     /// callback reaction*).
     ///
     /// One `Adopted` per `CEState::Custom` element whose pair is `Some`, in
@@ -309,7 +307,7 @@ impl CustomElementReactionConsumer {
 // gating live here once.
 
 /// Classify the shadow-inclusive subtree rooted at `inserted_root` into
-/// `Connected` / `Upgrade` reactions (HTML §4.13.6 + WHATWG DOM §4.2.3
+/// `Connected` / `Upgrade` reactions (HTML §4.13.7 + WHATWG DOM §4.2.3
 /// insertion steps). The caller has already verified the post-insert
 /// position is connected.
 ///
@@ -363,11 +361,9 @@ pub fn classify_disconnected_subtree(
 }
 
 /// Classify an attribute change into an `AttributeChanged` reaction,
-/// gated on `CEState::Custom` + the definition's `observed_attributes`
-/// (HTML §4.13.6 "enqueue a custom element callback reaction" step 5.2 —
-/// "If definition's observed attributes does not contain attributeName,
-/// then return"). Returns `None` when the target is not a
-/// Custom element or the attribute is not observed.
+/// gated on `CEState::Custom` (DOM §4.9 "handle attribute changes" step 2)
+/// and membership in the definition's observed attributes (HTML §4.13.7
+/// "enqueue a custom element callback reaction" step 5.2).
 #[must_use]
 pub fn classify_attribute_change(
     entity: Entity,
@@ -412,9 +408,8 @@ fn adopt_pair(
         .and_then(|s| s.documents)
 }
 
-/// Returns `true` iff `entity` is a Custom element ready for lifecycle
-/// callbacks (CEState::Custom). Pre-upgrade entities (Undefined / Failed)
-/// do NOT receive callbacks per HTML §4.13.6.
+/// Returns `true` when the mutation consumer sees an element in
+/// `CEState::Custom`. Upgrade reactions have their own enqueue path.
 fn is_custom(entity: Entity, dom: &EcsDom) -> bool {
     dom.world()
         .get::<&CustomElementState>(entity)
@@ -423,7 +418,7 @@ fn is_custom(entity: Entity, dom: &EcsDom) -> bool {
 
 /// Per-entity classification used by [`CustomElementReactionConsumer::
 /// handle_insert`] to route between `Connected` and `Upgrade` per
-/// WHATWG DOM §4.2.3 insertion-steps + HTML §4.13.6 reactions:
+/// WHATWG DOM §4.2.3 insertion-steps + HTML §4.13.7 reactions:
 ///
 /// - `Connected` — Custom element already upgraded → enqueue
 ///   connectedCallback.

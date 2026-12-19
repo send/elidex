@@ -20,13 +20,19 @@ user-invocable: true
 - Scope creep risk (新 ECS infra / 既存 system 変更 / cross-crate coordination / 複雑 test plan) 時は特に推奨
 - Not a rehearsal of `/elidex-review` but an **independent gate**: implementation detail is not in the plan, so both run. On the implementation PR, `/elidex-review` runs in plan-drift mode against the memo this review passed (`elidex-review/SKILL.md` "Plan-drift mode"); record the reviewed sha so that mode can find it.
 - **MANDATORY (judgment でなく rule)**: work-item が (a) **≥3 intersecting invariant axes を束ねる**、または (b) **正準アルゴリズムが無い subsystem を触る** → 実装前 plan-review **必須** + 単一 PR に束ねず **umbrella plan + per-PR plan に分割**し各 PR を個別 full review。**Base case (再帰の終端)**: 承認済 umbrella 配下で plan-review を通った narrowly-scoped per-PR slice は **terminal 単位** = 許容される単一 PR — per-PR slice が同 subsystem を触ること自体は再分割 trigger にしない (さもなくば「各 slice もまた単一 PR 禁止」と無限後退する)。#339 (S2) が 1-PR-bundle + plan-review skip で実装 ~1 commit に対し review tail 30+ commit を払った incident 由来 → `memory/feedback_edge-dense-mandatory-plan-review-and-split.md`
+- **Test / CI tooling (PM 1662, trial)**: a plan for test or CI tooling states its tier in its first line — (1) a defect
+  here lets an engine defect go unseen (a test that did not run is counted green, a failure is not reported), (2) a
+  false red, (3) neither (cleanup on stop, local ergonomics, terminal signals). A plan with no tier line is tier (1);
+  a plan that mixes tiers is reviewed part by part. Tier (1) and (2) parts keep the MANDATORY trigger above, and
+  tier (1) parts are reviewed as engine work. Tier (3) parts are outside the MANDATORY trigger and outside Step 5's
+  re-review: a short plan that states each known limit in one line. Their pre-push stages do not change.
 
 ## Skip OK
 
 - Plan-memo < 50 行 + 既存 pattern 軽微 extension のみ
 - Trivial cleanup / rename PR で plan-memo 不要なケース
 - Skip した場合は landing memo に理由明示
-- ⚠ 上記 "When to invoke" の MANDATORY trigger (≥3 intersecting invariant axes / 正準アルゴリズム無い subsystem) 該当時は **skip 不可**
+- ⚠ 上記 "When to invoke" の MANDATORY trigger (≥3 intersecting invariant axes / 正準アルゴリズム無い subsystem) 該当時は **skip 不可** (テスト・CI の道具の段 (3) の部分は trigger の対象外 — 同じ "When to invoke" の Test / CI tooling の項)
 
 ## Pre-condition #1 — Plan-memo §3 Spec coverage map
 
@@ -195,7 +201,7 @@ Step 4 通過後 (lens 収束 → そのまま進行 / genuinely user-owned な 
 2. 適用した各 fix を `workflow.md` § "Step 4.5" の 2 trigger (A: design-affecting / B: symptom-shaped) で screen。**plan-stage は blast-radius 最大ゆえ即時** (workflow.md "Placement" 節参照、plan fix は後続 design 判断が乗って compound する)。
 3. 変更タイプによる分岐:
    - **clerical のみ** (citation / wording / scope-doc) → re-review skip 可、implementation 着手 OR prereq PR carve-out
-   - **design-affecting (localized)** → Step 4.5 focused 再レビュー (clean まで Step 3.5/4 を回す) → 着手
+   - **design-affecting (localized)** → Step 4.5 focused 再レビュー (clean まで Step 3.5/4 を回す。同じ領域に CRIT/IMP が続く時は `workflow.md`「Loop end」) → 着手
    - **structural (plan §section 構造変化)** → **full re-review 必須**: 修正 plan-memo で Step 1 から再走 (読む範囲は `workflow.md` Step 4.5 の structural の行)
 4. Prerequisite PR carve-out 決定なら別 plan-memo 立てて `/elidex-plan-review`、元 plan は prereq merge 後再 invoke
 

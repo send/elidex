@@ -250,7 +250,7 @@ fn option_membership() {
 }
 
 #[test]
-fn selector_is_membership_and_moves() {
+fn selector_is_and_selector_where_membership_and_moves() {
     for (i, (name, filter)) in [
         ("nth-child", ".hit"),
         ("nth-last-child", ".hit"),
@@ -263,6 +263,8 @@ fn selector_is_membership_and_moves() {
         for selector in [
             format!(":{name}(2 of :is({filter},:unknown))"),
             format!(":is(:{name}(2 of {filter}),:unknown)"),
+            format!(":{name}(2 of :where({filter},:unknown))"),
+            format!(":where(:{name}(2 of {filter}),:unknown)"),
         ] {
             exercise(
                 SPANS,
@@ -277,9 +279,19 @@ fn selector_is_membership_and_moves() {
 
 #[test]
 fn selector_is_live_edits_and_static_results() {
+    live_edits("is");
+}
+
+#[test]
+fn selector_where_live_edits_and_static_results() {
+    live_edits("where");
+}
+
+fn live_edits(name: &str) {
+    let selector = format!("span:{name}(.group > .hit,#chosen,:unknown)");
     let (mut state, browser) = build_test_content_state(
         "<div id=p class=group><span id=a class=hit></span><span id=b></span><span id=c></span></div>",
-        "span {background-color:white} span:is(.group > .hit,#chosen,:unknown) {background-color:green} span.hit {background-color:red}",
+        &format!("span {{background-color:white}} {selector} {{background-color:green}} span.hit {{background-color:red}}"),
     );
     count_display_lists(&browser);
     let doc = state.pipeline.document;
@@ -306,7 +318,7 @@ fn selector_is_live_edits_and_static_results() {
             &format!(
                 r"
             (() => {{
-                const s='span:is(.group > .hit,#chosen,:unknown)';
+                const s='{selector}';
                 const saved=document.querySelectorAll(s);
                 const old=[];
                 for (let i=0;i<saved.length;i++) old.push(saved[i]);
@@ -344,10 +356,10 @@ fn selector_is_live_edits_and_static_results() {
         }
         assert_eq!(state.last_render_dom_version, after);
         for (id, node) in [('a', a), ('b', b), ('c', c)] {
-            let expected = if hits.contains(id) {
-                CssColor::new(0, 128, 0, 255)
-            } else if id == 'a' && red {
+            let expected = if id == 'a' && (red || (name == "where" && hits.contains(id))) {
                 CssColor::RED
+            } else if hits.contains(id) {
+                CssColor::new(0, 128, 0, 255)
             } else {
                 CssColor::WHITE
             };

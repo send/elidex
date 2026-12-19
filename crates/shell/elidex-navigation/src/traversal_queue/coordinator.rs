@@ -199,7 +199,7 @@ impl DrainCoordinator {
         // F1) the navigation is SUPPRESSED: drain-and-DISCARD the
         // `pending_navigation` slot so it cannot re-fire a turn late (plan §1 A /
         // F1). Suppressing on a *queued* traversal is a deliberate DIVERGENCE from
-        // §7.4.2.2 step 19 — whose gate is *ongoing navigation* == "traversal", set
+        // §7.4.2.2 step 20 — whose gate is *ongoing navigation* == "traversal", set
         // only by the §7.4.6.1 step-8.4 APPLY — not an application of it; the full
         // statement lives on the `DrainHost::handle_navigation` contract. No-ops
         // never enqueue a `Traversal` step (Resolution E), so they never suppress.

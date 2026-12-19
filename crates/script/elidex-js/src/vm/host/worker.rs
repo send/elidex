@@ -1,4 +1,4 @@
-//! Main-side `Worker` interface (WHATWG HTML §10.2.6 — the parent's handle to
+//! Main-side `Worker` interface (WHATWG HTML §10.2.6.3 — the parent's handle to
 //! a dedicated worker).
 //!
 //! ## Layering
@@ -60,9 +60,11 @@ const WORKER_METHODS: &[(&str, NativeFn)] = &[
 impl VmInner {
     /// Install `Worker.prototype` (chaining `EventTarget.prototype` so
     /// `addEventListener` is inherited) + the `Worker` constructor on
-    /// `globalThis` (WHATWG HTML §10.2.6). Window-scope only — a dedicated
-    /// worker does not currently spawn nested workers (deferred with
-    /// `#11-shared-worker-vm`'s sibling concerns).
+    /// `globalThis`. WHATWG HTML §10.2.6.3 specifies
+    /// `[Exposed=(Window,DedicatedWorker,SharedWorker)]` for `Worker`.
+    /// Only Window calls this today. Dedicated workers cannot yet spawn
+    /// nested workers (`#11-nested-dedicated-worker`). Shared worker globals
+    /// are tracked in `#11-shared-worker-vm`.
     pub(in crate::vm) fn register_worker_global(&mut self) {
         let event_target_proto = self
             .event_target_prototype

@@ -112,7 +112,7 @@ impl TraversalQueue {
     /// `SyncUpdate`-only steps) — the ONE shared default-suppression signal
     /// (plan §1 B / Resolution E). Consulted by BOTH the coordinator's Phase-1c
     /// nav-suppression decision (drain-and-discard a same-turn `location.*` while
-    /// a traversal is pending — a deliberate **divergence** from §7.4.2.2 step 19,
+    /// a traversal is pending — a deliberate **divergence** from §7.4.2.2 step 20,
     /// stated in full at [`DrainHost::handle_navigation`]) AND the content
     /// shell's `<a href>`-default suppression site. Cross-turn-robust by
     /// construction: a Turn-1 traversal still queued in Turn-2 (Phase 2 not yet

@@ -190,7 +190,7 @@ fn construction_stack_push_peek_pop() {
     let top = registry.peek_construction_stack("my-el").unwrap();
     assert_eq!(top, &ConstructionStackEntry::Element(e1));
 
-    // Pop after constructor cleanup ([C4] step 9).
+    // HTML §4.13.5 step 11 cleanup pops the entry after construction.
     let popped = registry.pop_construction_stack("my-el").unwrap();
     assert_eq!(popped, ConstructionStackEntry::Element(e1));
     assert!(registry.peek_construction_stack("my-el").is_none());
