@@ -1,8 +1,8 @@
 # C1 — World binding and bind-time refusal; delete `bind_epoch`
 
 Per-PR plan of child **C1** of `docs/plans/2026-12-vm-unbind-held-object-state.md` ("the umbrella", Rev 2.5; `U§n` below).
-Slot `#11-unbind-clears-held-object-state`, Owner VM P4. **Rev 3**, 2026-12-19, code read with `origin/main` `3504ad0a` merged.
-Status: Rev 2 got REVISE (CRIT 0 / IMP 3 / MIN 5, `gate-d6077872.md`); Rev 3 answers all eight (§14). No code before the delta passes. Edge-dense by U§2, so this plan is mandatory.
+Slot `#11-unbind-clears-held-object-state`, Owner VM P4. **Rev 4**, 2026-12-19, code read with `origin/main` `375aeb19` merged (line numbers are those of `3504ad0a`).
+Status: Rev 3 got REVISE (CRIT 0 / IMP 4 / MIN 1, `gate-398b30fc.md`); Rev 4 answers all five (§14, PM 1931). No code before the delta passes. Edge-dense by U§2, so this plan is mandatory.
 Lands after **PR-0a** (PM Q3), the roots change (§0a) and the split of `tests_file_api.rs` (§6). Gates of the implementation PR: an Astra gate, a Sol gate and
 Claude Stages 3–5, all on the same head (PM 1910).
 
@@ -15,7 +15,7 @@ at this tree; **[grep]** command given; **[predicted]** needs cargo, **not yet r
 
 ## §0. Scope
 
-**In**: the World's token, `WorldBinding`, `claim_bindings`; the two binding fields; the bind entries; who can hold a `HostData`; the `HostDriver` `# Panics` text; StaticRange
+**In**: the World's token, `WorldBinding`, `claim_binding`; the binding's field; the bind entries; what code outside the crate can reach of a Vm's heap and `HostData`; the `HostDriver` `# Panics` text; StaticRange
 validity without `bind_epoch`; the 8 tests that bind a second World; a trip-wire; the comments C1 makes false; the
 repo-file landing edits of U§7 L-1, L-4, L-5.
 
@@ -34,7 +34,7 @@ path binds a second World (U§3 reachability block).
 | ECS-native first | Entity bits have meaning only inside one World, so the World is the grain of the check; document, epoch and address are not. Against `bind_epoch` |
 | Side-store → component rule | A binding is a fact about a holder of entity handles, not a per-entity fact: no component. The token is a fact about the World, so it lives in the World: a component on one dedicated entity |
 | Layering mandate | *valid* (§5.5) is a DOM algorithm → `elidex-dom-api`; brand check, unbound gate → `vm/host/` |
-| Security by structure | The token inside the World, over a wire on the accessor that lends it; panic inside `claim_bindings` over a `Result` the caller could ignore; a parameter of `HostData::bind` over "remember to claim first"; a binding beside the handles it protects over a search for code that moves them (§1.4); a type-resolved lint over a regular expression (§5) |
+| Security by structure | The token inside the World, over a wire on the accessor that lends it; panic inside `claim_binding` over a `Result` the caller could ignore; a parameter of `HostData::bind` over "remember to claim first"; no public way into a Vm's heap or `HostData` over more comparisons at bind (§1.4); a type-resolved lint over a regular expression (§5) |
 | One issue, one way | One claim site (`HostData::bind`) over one per entry; `bind_epoch` deleted, not kept beside the binding |
 | Phase design | The check is an early form of B1's invariant; B1 deletes it (L-1) |
 
@@ -115,20 +115,19 @@ pub struct WorldBinding(Option<WorldToken>);
 impl WorldBinding { pub const fn unbound() -> Self { Self(None) } }
 
 impl EcsDom {                       // private field: world_identity: Entity, the dedicated entity's handle
-    /// Compares every binding first and writes only if none refuses.
-    /// # Panics — in release builds too, if one of `bindings` already belongs to another World,
+    /// # Panics — in release builds too, if `binding` already belongs to another World,
     /// or if this World has lost its identity (its hecs World was cleared or replaced).
     #[track_caller]
-    pub fn claim_bindings<const N: usize>(&self, bindings: [&mut WorldBinding; N]);
+    pub fn claim_binding(&self, binding: &mut WorldBinding);
 }
 ```
 
-| Token at `world_identity` | a binding before | `claim_bindings` does | that binding after |
+| Token at `world_identity` | `binding` before | `claim_binding` does | `binding` after |
 |---|---|---|---|
-| present | unset, and no other one refuses | sets it to this World | this World |
+| present | unset | sets it to this World | this World |
 | present | this World | nothing | unchanged |
-| present | another World | `panic!("EcsDom::claim_bindings: this binding belongs to another World")` | **all** unchanged |
-| **missing** | any, unset included | `panic!("EcsDom::claim_bindings: this World has no identity")`; the token is not made again | all unchanged |
+| present | another World | `panic!("EcsDom::claim_binding: this binding belongs to another World")` | unchanged |
+| **missing** | any, unset included | `panic!("EcsDom::claim_binding: this World has no identity")`; the token is not made again | unchanged |
 
 **The four invariants of PM 1904:**
 
@@ -136,13 +135,13 @@ impl EcsDom {                       // private field: world_identity: Entity, th
    other enumeration: §1.3.
 2. *A missing or different value is refused, never recreated.* Table above. A despawn of the entity therefore fails closed; nothing in production despawns it.
 3. *Only `EcsDom::new` writes it.* The component type is private to the module, whose one writer has one caller (§5 check 4).
-4. *The claim keeps its shape*: no `Result`, no getter. It takes several bindings, because one bind presents two (§1.4) and a refusal must leave both as they were.
+4. *The claim keeps its shape*: no `Result`, no getter.
 
 How misuse is made hard:
 
 - **No `Result`.** The refusal is raised in `elidex-ecs`; a caller gets no accept branch to write (condition 2).
 - **No getter, no `PartialEq`, no value-printing `Debug`** on `WorldBinding`: it cannot be compared, logged or copied into
-  a wrapper, key or row (condition 1). `WorldToken` is not `Clone`/`Copy` either; `claim_bindings` writes each copy by hand.
+  a wrapper, key or row (condition 1). `WorldToken` is not `Clone`/`Copy` either; `claim_binding` writes the one copy by hand.
 - **No `Default`, `Clone`, `Copy`.** With `Default`, `mem::take(&mut binding)` would be a reset that never names the type, so
   a search for construction sites would miss it. A reset must therefore spell `WorldBinding::unbound()`, which the trip-wire
   counts (§5).
@@ -216,37 +215,33 @@ dedicated entity holds no `ObjectId`.
 **Ids shift by one.** `git grep -n -P 'Entity::from_bits\(\s*\d|\.id\(\)\s*==\s*\d' -- crates` = 0 (control: `Entity::from_bits\(` has hits), so no test
 is expected to depend on an absolute id **[predicted]**.
 
-### 1.4 Where the bindings live (condition 3)
+### 1.4 What is guaranteed, and where the binding lives (condition 3)
 
-**A binding sits beside the entity handles it protects, so that nothing can move the handles without it.** A `Vm` holds handles in two places that Rust code can move separately:
+**Guarantee.** Safe code outside `elidex-js` cannot make a `Vm` resolve entities it holds in another World, or `ObjectId`s it holds in another heap (PM 1931). It rests on two things:
+
+1. *Between brackets, the only thing such code can move is a whole `Vm`.* Nothing public hands out `&mut Object` or `&mut HostData`, or takes an `Object`, an `ObjectId`, a `JsValue` or a `HostData` (§1.5).
+   Heap, `HostData` and binding therefore always move together, and a `HostData` stays with the heap whose `ObjectId`s it stores.
+2. *At each bind, the binding refuses another World* (§1.1).
+
+**One binding, on `Vm`:**
 
 ```rust
-pub(crate) struct VmInner { …  #[cfg(feature = "engine")] world_binding: elidex_ecs::WorldBinding }   // the heap
-pub struct HostData { …  world_binding: elidex_ecs::WorldBinding }                                     // its rows
+pub struct Vm { pub(crate) inner: VmInner, #[cfg(feature = "engine")] world_binding: elidex_ecs::WorldBinding }
 ```
 
-A bind presents both. The heap's binding is the one of condition 3: no replacement of host state undoes it. The one in `HostData` says only where that `HostData`'s own rows come from.
+It is not reachable through `&mut HostData`, and not through `&mut VmInner`, which every native holds through `NativeContext` **[read]**. So neither a replacement of host state nor a native undoes it. It has no setter.
+`&mut self.world_binding` and `self.inner.host_data.as_deref_mut()` are disjoint fields. It holds no `ObjectId`, so `vm/gc/` has nothing to trace. It is made in the one `Vm { … }` literal (`vm/init.rs:196`).
 
-| What code inside the crate does between brackets (Vm a is of World A; Vm b is new, or of World B) | Next bind of b to World B |
-|---|---|
-| `mem::swap(&mut a.inner, &mut b.inner)` | refused: a's heap came with its binding |
-| swap of the two `HostData`, by any spelling; or the `Box` moved or `take`n out of `a.inner.host_data` into b | refused by the `HostData`'s binding |
-| `*hd = HostData::new()` in one Vm, then another World | refused by the heap's binding (T3) |
+**Withdrawn: a second binding inside `HostData`** (Rev 3). It compares Worlds, so it could not see two things: a swap of two `HostData` of the same World, whose rows hold the other heap's `ObjectId`s, and a swap of
+two objects' `kind`. Once point 1 holds, no outside code can do either and the second binding has nothing left to refuse. **[principle: One issue, one way]**
 
-**Compared with the field on `Vm` plus a search** (Rev 2; PM 1920 asked for the comparison). On `Vm`, the binding stays behind when `inner` moves, and nothing covers a moved `HostData`, so a
-search had to list the spellings: `mem::swap(&mut a.inner, &mut b.inner)`, an unqualified `swap(…)`, a call over several lines and `let hd = a.inner.host_data;` all passed it. A longer expression would still
-have unseen forms, such as a swap of two plain `&mut HostData` variables. With two bindings every one of these is refused at run time, whatever it looks like, and check 7 is not needed.
-**[principle: Security by structure]** They are not two copies of one fact: each describes its own holder.
+**Outside the guarantee:**
 
-What speaks against it, and why it does not decide:
-
-- *A native can write `VmInner`* (`NativeContext` holds `&mut VmInner` **[read]**). It can undo a binding only by putting another `WorldBinding` there. There is no `Default`, so it must write
-  `WorldBinding::unbound()` or name the field, and §5 checks 2 and 3 fix the number of both.
-- *Moves that stay possible*: swapping the bindings themselves names the field. Moving a `HostData` while it is bound moves its live pointers; until that bracket ends nothing compares. As with `*hd.dom() = …` (§1.2),
-  the next bind does. Exchanging `HostData` between two Vms of one World is accepted: their handles mean the same there.
-
-Neither field holds an `ObjectId`, so `vm/gc/` has nothing to trace. The heap's binding is made in the one `Vm { … }` literal (`vm/init.rs:196`), the other in `HostData::new` (`vm/host_data/mod.rs:565`).
-`&mut self.inner.world_binding` and `self.inner.host_data.as_deref_mut()` are disjoint fields.
+- *Code inside `elidex-js`* that moves a heap's contents, `inner` or a `HostData` from one `Vm` to another by hand. C1 adds no check for it (PM 1931). Searched today:
+  `git grep -n -P 'mem::(swap|take|replace)\(&mut (self|vm)\.inner[,)]|host_data\.(take|replace|insert)\(' -- crates/script/elidex-js/src` = 0 (the one write of `host_data` is in `install_host_data`).
+- *An `Entity` passed as an argument* to a public call, such as the target of a `DispatchEvent`. The caller names it for the World that is bound now, as with every method of `EcsDom`. It is not something the `Vm` held.
+- *The World replaced while bound*, through `bound_dom_mut()` (§1.2): refused at the next bind, not before.
+- *A `SessionCore`* reused with another World (§1.5).
 
 ### 1.5 Bind entries, and who can hold a `HostData` (condition 2)
 
@@ -262,17 +257,17 @@ Above `Vm::bind` / `Vm::bind_worker`: `ElidexJsEngine` (`crates/script/elidex-js
 `teardown_document` `:425` go through it), `vm/worker_thread.rs:193`, `vm/sw_thread.rs:205`, `vm/test_helpers.rs:54`, and two
 benches that build one World per new Vm.
 
-**`HostData::bind` takes the heap's binding and stops being public**:
+**`HostData::bind` takes the binding and stops being public**:
 
 ```rust
-pub(in crate::vm) unsafe fn bind(&mut self, heap: &mut WorldBinding, session: …, dom: …, document: Entity) {
+pub(in crate::vm) unsafe fn bind(&mut self, binding: &mut WorldBinding, session: …, dom: …, document: Entity) {
     /* existing asserts: not bound, non-null, (debug) disjoint */
-    unsafe { &*dom }.claim_bindings([heap, &mut self.world_binding]);     // the only call site
+    unsafe { &*dom }.claim_binding(binding);     // the only call site
     /* pointer writes */
 }
 ```
 
-Both halves are needed. With the parameter, no caller can store a World reference without presenting the heap's binding; without
+Both halves are needed. With the parameter, no caller can store a World reference without presenting a binding; without
 `pub`, no code outside `vm` can present a throw-away one. The claim comes after the null assert, because it dereferences
 `dom`, and before the writes. The `# Safety` text now on `HostData::bind` moves to `Vm::bind`, the public entry, which today only links to it
 (`vm/vm_api.rs:200`).
@@ -280,20 +275,37 @@ Both halves are needed. With the parameter, no caller can store a World referenc
 **What the claim covers**: the Vm's heap and its `HostData`. `SessionCore` also holds entities (`IdentityMap`, `pending`, `cssom_sheets`) and enters at the
 same bind as its own pointer, so a session reused with another World is **outside the claim**. In production one struct owns session, dom and engine (U§3).
 
-**A `HostData` stays in the Vm it was made in (D8).** Inside the crate, §1.4 refuses the move when it matters. Outside, visibility prevents it. Today `install_host_data(hd)` (`vm/vm_api.rs:137`) and `host_data()` (`:146`) are `pub` and `HostData`
-is `Default`, so `b.install_host_data(mem::take(a.host_data().unwrap()))` type-checks and puts World A's rows, possibly with a live `dom_ptr`, into `b`.
-There is a second way out: `NativeContext::host`, `host_opt` and `host_if_bound` (`vm/native_context.rs:171`, `:179`, `:191`) are `pub` too. An embedder can put its own native into a
-function object through `Vm::get_object_mut`, and two such natives running nested can exchange the two `HostData`.
+**No public way into a heap or a `HostData` (D8).** Today there are three:
 
-| Item | Becomes | Basis |
+- `install_host_data(hd)` (`vm/vm_api.rs:137`) and `host_data()` (`:146`) are `pub` and `HostData` is `Default`, so `b.install_host_data(mem::take(a.host_data().unwrap()))` type-checks.
+- `get_object_mut` is `pub`: `mem::swap(&mut a.get_object_mut(ia).kind, &mut b.get_object_mut(ib).kind)` puts a StaticRange of World A into `b`.
+- `alloc_object(Object { kind: …, … })` is `pub`, and `Object` and `ObjectKind` have public fields. It writes chosen entity bits, or another heap's `ObjectId`s, into a new object. It and `get_object_mut` are the only ways to give a `Vm` a native
+  from outside, so closing both closes every `NativeContext` method to outside code.
+
+| Item | Becomes | Users outside `elidex-js/src` (measured at `375aeb19`) |
 |---|---|---|
-| `Vm::install_host_data(hd)` | `install_host_data(&mut self)`: builds the value itself; its assert stays | 29 call sites, two benches included, all pass `HostData::new()` (`git grep -n -P '\.install_host_data\(' -- crates`) |
-| `Vm::host_data()` | `pub(crate)`, `#[cfg(feature = "engine")]` | no caller outside `elidex-js/src` (`git grep -n -P '\.\s*host_data\s*\(\s*\)' -- crates`), no `tests/` directory. `engine.rs` and two crate-root test modules rule out `pub(in crate::vm)`; without `engine` a non-test build has no caller |
-| `NativeContext::host`, `host_opt`, `host_if_bound` | `pub(crate)`; `#[cfg(feature = "engine")]` on each that the build without `engine` then leaves unused | every caller is in this crate; which ones need the `cfg` is read off the clippy run without `engine` (§8) |
-| `HostData::new` | `pub(in crate::vm)` | callers left: `install_host_data`, the in-file test (`bind.rs:522`), T3. |
-| `Default` for `HostData`, the no-`engine` stub's derive included | deleted | no `HostData::default()` in `crates` |
+| `Vm::install_host_data(hd)` | `install_host_data(&mut self)`: builds the value itself; its assert stays | two benches; all 29 call sites pass `HostData::new()` |
+| `Vm::host_data()`; `NativeContext::host`, `host_opt`, `host_if_bound` | `pub(crate)` | none |
+| `get_object_mut`, `alloc_object`, on `Vm` and on `NativeContext` | `pub(crate)` | none |
+| `Vm::get_object`, `set_global`, `set_global_checked`, `register_function`, `get_compiled`, `alloc_upvalue` | `pub(crate)`, or deleted if nothing in the crate calls it | none |
+| `Vm::call`, `get_global`, `create_element_wrapper`, `create_event_object` | `pub(crate)` | the two benches only; see below |
+| `HostData::new` | `pub(in crate::vm)` | the same two benches |
+| `Default` for `HostData`, the no-`engine` stub's derive included | deleted | none |
 
-**State after a refused bind.** `is_bound()` is false; both bindings, `HostData` and the second `EcsDom` are untouched (no window
+```
+git grep -n -P '\.(alloc_object|register_function|alloc_upvalue|set_global|set_global_checked|get_global|get_object|get_object_mut|create_element_wrapper|create_event_object|get_compiled|host_data|install_host_data)\(' -- crates ':!crates/script/elidex-js/src'
+```
+
+returns the two benches and one unrelated `get_global` of wasmtime (`elidex-wasm-runtime/src/instance.rs:140`). `engine.rs` and two crate-root test modules rule out `pub(in crate::vm)` for the accessors. Items that the build without `engine` then
+leaves unused get `#[cfg(feature = "engine")]`; which ones is read off the clippy run without `engine` (§8).
+
+**The benches** measure calls made from Rust, so they need a function object and an event target across iterations. `vm/test_helpers.rs` (public, `#[doc(hidden)]`) gets two small types that keep the handle inside and borrow the `Vm`:
+`BoundFunction<'vm>` (NEW; from a global's name, with `call()`) and `EventObjects<'vm>` (NEW; from an element, with `create(&DispatchEvent)`). No `ObjectId` crosses the API, so a handle cannot be used on another `Vm`. The measured code is
+the same call.
+
+The rule goes into the docs of `Vm`: *a public method neither takes nor lends out mutably a handle into the heap*. `eval` and `run_script` still return a `JsValue`; nothing public accepts one.
+
+**State after a refused bind.** `is_bound()` is false; the binding, `HostData` and the second `EcsDom` are untouched (no window
 entity is created, no dispatcher installed — both come after `hd.bind` in `Vm::bind`). In `with_bound` the `UnbindGuard` is built
 after `self.bind` (`engine.rs:445-446`), so the unwind runs no `unbind`. The engine's `Drop` impl (`engine.rs:799`) then sees an unbound Vm and
 takes its normal path. A later bind to the original World succeeds. A `Vm` with no `HostData` still returns early: no reference is
@@ -317,7 +329,7 @@ Axes: **B** binding (I-world), **S** StaticRange validity, **H** host-state repl
 
 - **B × S** — without `bind_epoch`, entity bits in a StaticRange are trustworthy only because a second World is refused. The deletion
   must not land before the claim: same PR, later commit (§10). Test T9.
-- **B × H** — host state replaced in place leaves the heap's binding set (T3). Host state or a heap that moved to another Vm brings its own binding and is refused in another World (T3b, T3c); outside the crate it cannot be moved (§1.5, T12).
+- **B × H** — host state replaced in place leaves the binding set (T3). Outside the crate neither host state nor heap contents can move to another Vm, of the same World or another (§1.5, T12).
 - **B × R** — release does not unset the binding. After a release the same World may be bound again. Tests T2, C1b.
 - **B × U** — a refused bind leaves the Vm in the ordinary unbound state, so every unbound outcome applies. Test T8.
 - **B × D** — the claim precedes the dispatcher install, so a refused World never gets a `MutationBridge`. Test T8.
@@ -389,11 +401,11 @@ Comment lines are stripped as `native-ctor-guard-trip-wire.sh` does.
 
 | # | Fixes | Expression (`git grep -n -P`) and population | Expected |
 |---|---|---|---|
-| 1 | claim callers | `\bclaim_bindings\b` over `crates`, minus `crates/core/elidex-ecs` | exactly 1 line, in `vm/host_data/engine_feature/bind.rs` |
-| 2 | construction = possible reset | `\bWorldBinding\s*::` over `crates`, minus `crates/core/elidex-ecs` | exactly 3: `vm/init.rs`, `HostData::new`, and the in-file test of `bind.rs` |
-| 3 | who touches the fields | `\bworld_binding\b` over `crates/script` | exactly 7: `vm/mod.rs` (declaration), `vm/init.rs`, `vm/vm_api.rs` × 2 (the two binds), `vm/host_data/mod.rs` × 2 (declaration, `new`), `bind.rs` |
-| 4 | the types' surface and the token's one writer | in the new ecs module: `derive\(.*\b(Default\|Clone\|Copy)\b`, `impl\b.*\bfor World(Binding\|Token)`, `pub fn\|pub const fn`; over `crates/core/elidex-ecs/src`: `\bspawn_world_identity\b` | no such derive, no trait impl; exactly `unbound` and `claim_bindings`; exactly 2 lines (definition, `EcsDom::new`) |
-| 5 | the lint below is not switched off | `\bdisallowed_methods\b` over `crates` and `Cargo.toml` | exactly the 4 lines of its control test |
+| 1 | claim callers | `\bclaim_binding\b` over `crates`, minus `crates/core/elidex-ecs` | exactly 1 line, in `vm/host_data/engine_feature/bind.rs` |
+| 2 | construction = possible reset | `\bWorldBinding\s*::` over `crates`, minus `crates/core/elidex-ecs` | exactly 2: `vm/init.rs`, and the in-file test of `bind.rs` |
+| 3 | who touches the field | `\bworld_binding\b` over `crates/script` | exactly 4: `vm/mod.rs` (declaration), `vm/init.rs`, `vm/vm_api.rs` × 2 (the two binds) |
+| 4 | the types' surface and the token's one writer | in the new ecs module: `derive\(.*\b(Default\|Clone\|Copy)\b`, `impl\b.*\bfor World(Binding\|Token)`, `pub fn\|pub const fn`; over `crates/core/elidex-ecs/src`: `\bspawn_world_identity\b` | no such derive, no trait impl; exactly `unbound` and `claim_binding`; exactly 2 lines (definition, `EcsDom::new`) |
+| 5 | the lint below is not switched off | `\bdisallowed_methods\b`, over `crates` and `Cargo.toml`; `\b(allow\|expect)\s*\(.*\b(warnings\|clippy::(all\|style))\b`, over `crates` | exactly the 4 lines of its control test; none (today 0) |
 
 **The hecs calls are forbidden by clippy, not by a search** (gate F3). A new `clippy.toml` (NEW) at the workspace root:
 
@@ -410,7 +422,16 @@ disallowed-methods = [   # each with reason = "writes or moves entity handles pa
 *It can fail, and stays able to*: a test in `elidex-ecs` calls each of the four on a scratch World, each under its own `#[expect(clippy::disallowed_methods)]`. If a path in `clippy.toml` stops resolving, that
 expectation is unfulfilled, which `-D warnings` turns into an error. The test uses the spellings above (an alias, a qualified path, a line break). **[predicted]**: that clippy resolves these four paths. If one does not, stop and report.
 
-*Not covered*: a wrapper or macro defined in another crate that calls one of the four, and code outside this workspace. The same limit holds for checks 1–5.
+`clippy.toml` matches only the `rust` key of `.github/ci-paths.yml`, so the same commit adds it to `RUST_ONLY` in `scripts/test_ci_paths_complement.py`, with the reason "clippy's config; neither the dependency graph nor a license".
+Without that row the `tools` suite is red.
+
+**The lint guards against accidents, not against someone who writes an `allow` on purpose** (PM 1931). What it and check 5 do not reach:
+
+- *Suppression*: an `allow` of a whole group turns the lint off without naming it; the second expression of check 5 sees that on one line. An attribute split over lines, one built by a macro, and `-A` on a command line are not seen.
+- *Feature combinations*: tests and benches are linted with all features on. CI also lints each member's `lib` and `bin` with its default features and its declared profiles; the local CI adds the workspace default. Code behind
+  `not(feature = …)` in a test or bench, or behind a combination outside these, is not linted. Example: `#[cfg(all(test, not(feature = "fixtures")))]` in `elidex-ecs`.
+- *Doc-tests*: clippy does not see them.
+- *Other crates*: a wrapper or macro defined in a dependency that calls one of the four, and code outside this workspace. This last limit holds for checks 1–5 too.
 
 **The wire can fail**: each pattern is defined once and first run on a scratch file of good and bad forms (the `objid_control` shape of wire #5 in `native-ctor-guard-trip-wire.sh`); a miss makes the wire red. Checks 1–3
 and 5 also need their expected lines to be present, so a moved path cannot read as clean. They name symbols that do not exist yet and get their first real run in the implementation.
@@ -424,17 +445,18 @@ types; it does not replace them.
 |---|---|
 | World identity, refusal; which entities take part in the tree (§0a) | `elidex-ecs` (does not know the Vm) |
 | one World per engine, as contract | `elidex-script-session` `HostDriver` |
-| holding the bindings, presenting them at bind | `elidex-js` `VmInner`, `HostData` |
+| holding the binding, presenting it at bind | `elidex-js` `Vm`, `HostData::bind` |
 | StaticRange *valid* | `elidex-dom-api` `range` |
 | StaticRange brand check, unbound gate | `vm/host/static_range_proto.rs` |
 
 | File (lines, `wc -l`) | C1's change | Split first? |
 |---|---|---|
 | `vm/tests/tests_file_api.rs` 1761 | one argument in its `fr_vm` helper | **Yes, as its own PR before C1** (gate F6). The FileReader tests (from the "FileReader — interface, ctor…" heading to the "DataTransfer 3-site wiring" heading, with `fr_vm`) move to `tests_file_reader.rs` (NEW); File and DataTransfer stay. A pure move. The other test files that call `install_host_data` are under 1,000 lines (`git grep -l -P 'install_host_data\(' -- crates/script/elidex-js \| xargs wc -l`) |
-| `vm/mod.rs` 2755 | one field on `VmInner`; three comments | No. The seam is `VmInner`'s decomposition, a slot of its own. The new field belongs to the heap as a whole, so it names no new sub-struct and does not change that seam. This is the re-evaluation PM 1865 Q18 allowed here: `#11-vm-inner-substruct-decomposition` keeps Re-eval 2027-01-31 |
+| `vm/mod.rs` 2755 | one field on `Vm`; three comments | No. The seam is `VmInner`'s decomposition, a slot of its own; C1 does not touch `VmInner`. This is the re-evaluation PM 1865 Q18 allowed here: `#11-vm-inner-substruct-decomposition` keeps Re-eval 2027-01-31 |
 | `vm/object_kind.rs` 1601 | delete one variant field, two comments | No: flat case table (CLAUDE.md exemption) |
 | `vm/gc/collect.rs` 1442 | one comment | No: comment only |
 | `crates/core/elidex-ecs/src/dom/mod.rs` 949 | about 5 lines | No: the new code has its own module |
+| `vm/test_helpers.rs`, `benches/dom_collection.rs`, `benches/event_dispatch.rs` | the two helper types and their use (§1.5) | under 1000 |
 | `vm/vm_api.rs` 776, `vm/host_data/mod.rs` 692, `bind.rs` 573, `static_range_proto.rs` 402, `init.rs` 868, `lifecycle.rs` 635 | — | under 1000 |
 | tests: `tests_storage.rs` 641, `tests_worker_parent.rs` 517, shell `tests.rs` 786 | — | under 1000; new tests get their own file |
 
@@ -474,8 +496,6 @@ Panics are asserted with `expected = "belongs to another World"` ("has no identi
 | T1 | `should_panic`: bind World A, unbind, bind World B | "did not panic" |
 | T2 | `should_panic`: bind A, `teardown_document()` (it ends with its own unbind), bind B | "did not panic" |
 | T3 | `should_panic`: T1 with `*vm.host_data().unwrap() = HostData::new()` after the unbind | "did not panic" |
-| T3b | `should_panic`: Vm a bound to A and unbound, Vm b new; `mem::swap(&mut a.inner, &mut b.inner)`; bind b to B | "did not panic" |
-| T3c | `should_panic` × 2: the same with the two `HostData` swapped through plain variables, and with the `Box` moved out of `a.inner.host_data` into b | "did not panic" |
 | T4 | `should_panic`: `bind_worker` A, `unbind`, `bind_worker` B (without the `unbind` the "already bound" assert answers first) | "did not panic" |
 | T5 | `should_panic`: `ElidexJsEngine::with_bound` with a second World (with the engine's existing tests) | "did not panic" |
 | T6 | `should_panic`: `mem::swap(&mut dom_a, &mut dom_b)` between brackets, then bind at the old address | "did not panic" |
@@ -485,8 +505,8 @@ Panics are asserted with `expected = "belongs to another World"` ("has no identi
 | T9 | shell: `sr.isValid()` is `true` in one `eval_script` and still `true` in the next one, and inside a handler run by a later `dispatch_event` | second read is `false` (U§4 u3b, measured by the driver) |
 | T9u | on the `Vm`, since both shell calls above run inside a bracket: `sr` kept in a global; right after `unbind` `sr.isValid()` is `false`, and after a rebind to the same World `true`. Removing the unbound gate turns the first half red | the last read is `false` |
 | T10 | `elidex-dom-api` unit tests of `static_range_is_valid`: each condition false alone; detached live subtree valid; unrelated roots not valid; despawned container not valid; despawned container whose index is reused not valid | does not compile (new API) |
-| T11 | `elidex-ecs` unit tests: the four rows of §1.1's table; of two bindings claimed together where the second refuses, the first stays unset; a counter at its last value panics on two successive mints and issues nothing; two `EcsDom::new()` never share a binding; two bindings claim one World; dedicated entity despawned → refused, and still refused after its id is reused; the entity is in none of `root_entities()`, `window_entity()`, `worker_scope_entity()`, `query_by_tag()`, and has no `NodeKind` and no parent | does not compile (new API) |
-| T12 | doctests on `Vm::install_host_data`: `compile_fail` for `vm.host_data()` for `install_host_data(HostData::new())`, and for a native that calls `ctx.host()`, `ctx.host_opt()` or `ctx.host_if_bound()`, from outside the crate, each alone and beside a compiling example (the native calls `ctx.bound_key()` there) (precedent: `FetchId`, `elidex-net` `broker/mod.rs`; CI runs `cargo test --doc`) | all compile, so `compile_fail` fails |
+| T11 | `elidex-ecs` unit tests: the four rows of §1.1's table; a counter at its last value panics on two successive mints and issues nothing; two `EcsDom::new()` never share a binding; two bindings claim one World; dedicated entity despawned → refused, and still refused after its id is reused; the entity is in none of `root_entities()`, `window_entity()`, `worker_scope_entity()`, `query_by_tag()`, and has no `NodeKind` and no parent | does not compile (new API) |
+| T12 | doctests on `Vm`, `compile_fail`, from outside the crate, each alone and beside a compiling example on the same two Vms: (a) `vm.host_data()`; (b) `install_host_data(HostData::new())`; (c) the swap of two objects' `kind` through `get_object_mut`; (d) the swap of two `HostData` **of the same World**; (e) `alloc_object(…)`; (f) `set_global(name, value)` with a value of another Vm; (g) a native that calls `ctx.host()`, `ctx.host_opt()`, `ctx.host_if_bound()` or `ctx.get_object_mut(…)`. Precedent: `FetchId`, `elidex-net` `broker/mod.rs`; CI runs `cargo test --doc` | all compile, so `compile_fail` fails |
 
 Positive controls, green before and after, so T1–T8 cannot pass by refusing everything:
 
@@ -504,6 +524,8 @@ cargo test -p elidex-dom-api --all-features static_range
 cargo test -p elidex-js --all-features            # incl. the 8 tests, T1–T8 and the doctests of T12
 cargo test -p elidex-js --all-features --release world_binding   # the refusal is not a debug_assert
 cargo clippy -p elidex-js --all-targets -- -D warnings           # without `engine` (§1.5)
+cargo bench -p elidex-js --features engine --no-run             # the benches build on the new helpers
+python3 scripts/test_ci_paths_complement.py                       # the RUST_ONLY row of clippy.toml
 cargo test -p elidex-shell --all-features static_range
 cargo clippy --workspace --all-targets --all-features -- -D warnings  # the lint of §5 and its control
 bash scripts/trip-wires.sh
@@ -564,8 +586,8 @@ exception (a) stays true, and B1 owns its revision.
 
 First the roots change (§0a: that PR, or BX-1) and the split of `tests_file_api.rs` (§6). Then one PR, each commit green by itself:
 
-1. `elidex-ecs`: the token and its entity, `WorldBinding`, `claim_bindings`, T11; `clippy.toml` and its control.
-2. `elidex-js` + `HostDriver` docs: the two fields, the claim in `HostData::bind`, the visibility of `HostData` and of the three `NativeContext` accessors (§1.5), T1–T8, T12 and controls, the 8 tests. The claim and the 8 cannot be separated:
+1. `elidex-ecs`: the token and its entity, `WorldBinding`, `claim_binding`, T11; `clippy.toml`, its control and its `RUST_ONLY` row.
+2. `elidex-js` + `HostDriver` docs: the field, the claim in `HostData::bind`, the closed public API and the benches' helpers (§1.5), T1–T8, T12 and controls, the 8 tests. The claim and the 8 cannot be separated:
    the 8 panic as soon as the claim exists.
 3. `elidex-dom-api` + `elidex-js`: `static_range_is_valid`, `bind_epoch` deleted, T9, T9u, T10.
 4. The trip-wire and its registration.
@@ -577,7 +599,7 @@ First the roots change (§0a: that PR, or BX-1) and the split of `tests_file_api
 **Repo files, commit 6** (line numbers at `d0305ccf`; if PR-0b edited the PR-0 plan first, C1 rebases on it):
 
 - `docs/plans/2026-06-agent-scoped-ecsdom-world.md` — §8 `bind_epoch` bullet (`:681`): "Discharged by C1 (`#11-unbind-clears-held-object-state`):
-  `bind_epoch` is deleted; StaticRange validity is §5.5 plus liveness. **B1 deletes `WorldBinding` / `claim_bindings`** and their trip-wire — the early
+  `bind_epoch` is deleted; StaticRange validity is §5.5 plus liveness. **B1 deletes `WorldBinding` / `claim_binding`** and their trip-wire — the early
   check of §1.2's invariant — once the World is fixed at construction." §1.2 (`:91-104`) and `:462`: one pointer each to that bullet.
 - `docs/plans/2026-12-webcrypto-pr0-document-lifetime-stores.md` — §1.2 N4 (`:96-103`): the World-swap half is held by C1's refusal, the per-path half by the pins.
   D3-2 P10 (`:450-454`): bind A → unbind → bind B now panics at bind B, so the new reach no longer exists. D3-5 (`:469-489`): C1's refusal is not the rejected detect-and-clear;
@@ -590,9 +612,9 @@ First the roots change (§0a: that PR, or BX-1) and the split of `tests_file_api
 - `#11-cross-batch-wrapper-identity`: "Trigger fired (L-7 (a)): after C1 only same-World rebinds exist; re-evaluate the placement 'structural repair is B1'."
 - `#11-range-interface-prototype-chain`, Validity facet: "C1 moved DOM §5.5 *valid* to `elidex_dom_api::range::static_range_is_valid` (NEW) and corrected the detached-container comment. Left for L3: remove the non-IDL `isValid()` and test through that function."
 - `#11-session-storage-cleared-per-turn`: "`tests_storage.rs` `storage_session_cleared_on_unbind` is now a same-World pin of this defect; the slot's PR flips its expectation (PM 1894)."
-- `#11-vm-inner-substruct-decomposition`: "Re-evaluated in C1's plan (PM 1865 Q18): C1 adds one field to `VmInner`, a fact about the whole heap that belongs to no sub-struct; not a trigger. Re-eval 2027-01-31." The row still shows 2026-12-15; U§7 L-10 (h) asks for the same date.
+- `#11-vm-inner-substruct-decomposition`: "Re-evaluated in C1's plan (PM 1865 Q18): C1 adds its field to `Vm`, not `VmInner`; not a trigger. Re-eval 2027-01-31." The row still shows 2026-12-15; U§7 L-10 (h) asks for the same date.
 - `#11-dom-api-attr-entity-model-unification`: "Precondition C1 of the 'keep the `Attr` row' half is met."
-- `#11-ecs-component-write-capability`: "C1 pins hecs `World::take`, `World::spawn_at`, `World::spawn_column_batch_at` and `World::set_freelist` at zero uses by `disallowed-methods` in `clippy.toml`; the capability that replaces `EcsDom::world_mut()` exposes none of them and then retires those entries."
+- `#11-ecs-component-write-capability`: "C1 pins hecs `World::take`, `World::spawn_at`, `World::spawn_column_batch_at` and `World::set_freelist` at zero uses by `disallowed-methods` in `clippy.toml` (limits: C1's plan §5); the capability that replaces `EcsDom::world_mut()` exposes none of them and then retires those entries."
 - `dependency-order.md`: mark the node C1 landed; its out-edges (→ C2, C3, C4, the `Attr` half) are satisfied on C1's side.
 
 No new slot. **C4's order**: nothing in C1 depends on it.
@@ -606,24 +628,39 @@ No new slot. **C4's order**: nothing in C1 depends on it.
 
 Rev 1's seven corrections and PM 1904 are in the umbrella since its Rev 2.5 (`3dc7f39e`). For its next revision:
 
-1. **U§5 C1** does not say that a heap or a `HostData` can be carried from one Vm to another. C1 closes it by a binding in each (§1.4) and by visibility (§1.5, D8).
-2. **U§3, conditions 3 and 5, "Here"**: the binding is on `VmInner` and a second one is in `HostData`; non-test construction sites are two, not one. The ruling's own conditions are unchanged: it leaves the place to the lane
-   (correction of 2026-12-19), and condition 3 is held by the heap's binding.
+These are edited in C1's own PR:
+
+1. **U§5 C1**, "Two routes around the binding": a third route is missing, the public `&mut HostData`, `&mut Object` and `Object` through which contents move between Vms, of one World too. C1 closes it by visibility (§1.5).
+2. **U§3, condition 4, "Here"**, **U§5 C1** and the C1 line of the routing list: the four hecs calls are held at zero by clippy's `disallowed-methods` with a control test, not by the trip-wire; with the limits of §5.
+
+Conditions 1, 3 and 5 stay as the umbrella has them: one `claim_binding` with one binding, on `Vm`, with one non-test construction site. Rev 3's corrections to 3 and 5 are withdrawn.
 
 ## §13. Verified and not verified
 
 - **Read in code here**: the bind entries and their order; `with_bound`'s guard order; `Vm` / `NativeContext` reach; both root scans and their callers; the `world.iter()` and `world.len()` hits; the component lists of the typed queries;
   hecs 0.11.4 `spawn`, `spawn_at`, `spawn_column_batch_at`, `insert`, `take`, `clear`, `set_freelist`; the bodies of the 8 tests; `static_range_proto.rs`; the trip-wire runner and its control precedent.
 - **Run here**: every search quoted with a count; the webref lookups (Rev 1).
-- **Not run**: anything needing cargo — that the red tests of §0a and §8 are red today in the stated form and green after, that the W rewrites reach their branch, that the build without `engine` is clean (§1.5), that clippy resolves the four hecs paths (§5), that no test depends on an absolute entity id (§1.3),
+- **Not run**: anything needing cargo — that the red tests of §0a and §8 are red today in the stated form and green after, that the W rewrites reach their branch, that the build without `engine` is clean (§1.5), that the closed items have no other user in any feature set (§1.5), that clippy resolves the four hecs paths in this workspace (§5; the reviewer saw it on an isolated build), that no test depends on an absolute entity id (§1.3),
   and that exactly these 8 tests bind a second World (the driver's Step 0 figure, taken as given).
 
-## §14. Rev 3 against the gate on `d6077872`
+## §14. Answers to the gates
+
+**Rev 4 against `398b30fc`** (PM 1931)
+
+| Finding | Where | Answer |
+|---|---|---|
+| IMP 1: `kind` of two objects swapped from outside | §1.4, §1.5, T12 (c), (e) | no public `&mut Object`, no public `alloc_object`; moves by hand inside the crate are stated as outside the guarantee |
+| IMP 2: two `HostData` of one World swapped | §1.4, §1.5, T12 (d) | a `HostData` never leaves its Vm; the second binding is withdrawn |
+| IMP 3: `clippy.toml` turns the `tools` suite red | §5, §10 | the `RUST_ONLY` row, same commit |
+| IMP 4: the lint can be bypassed | §5 | group `allow`s counted by check 5; the rest stated as limits |
+| MIN 5: more umbrella places | §12 | condition 4, U§5 C1 and the routing list; conditions 1, 3, 5 need none, with one binding again |
+
+**Rev 3 against `d6077872`** (F2's two bindings were replaced in Rev 4)
 
 | Finding | Where | Answer |
 |---|---|---|
 | F1 IMP: a public native reaches `&mut HostData` | §1.5, T12 | three accessors `pub(crate)`, with compile-fail controls |
-| F2 IMP: moving `inner`, and unseen spellings | §1.4, T3b, T3c | a binding in the heap and one in `HostData`; check 7 removed |
+| F2 IMP: moving `inner`, and unseen spellings | §1.4, §1.5 | check 7 removed; see Rev 4 above |
 | F3 IMP: check 6 misses ordinary `take` calls | §5 | clippy `disallowed-methods` with a standing control; checks 5 and 6 of Rev 2 removed |
 | F4 MIN: the counter wraps | §1.1, T11 | never wraps; tested at the boundary |
 | F5 MIN: "close" is not a merge condition | §0a | start and merge conditions separated; the control that BX-1 makes false is not carried over |
