@@ -24,20 +24,25 @@ fn registered(vm: &mut Vm, source: &str) -> usize {
 #[test]
 fn evaluating_a_function_again_registers_no_code() {
     for (what, body) in [
-        ("arrow", "keep = () => i;"),
-        ("function", "keep = function () { return i; };"),
-        ("method", "keep = { m() {}, get g() { return 1; } };"),
-        ("generator", "keep = function* () { yield i; };"),
-        ("async", "keep = async () => i;"),
+        ("arrow", "globalThis.keep = () => i;"),
+        ("function", "globalThis.keep = function () { return i; };"),
+        (
+            "method",
+            "globalThis.keep = { m() {}, get g() { return 1; } };",
+        ),
+        ("generator", "globalThis.keep = function* () { yield i; };"),
+        ("async", "globalThis.keep = async () => i;"),
         (
             "class",
-            "keep = class { constructor() {} m() {} static s() {} };",
+            "globalThis.keep = class { constructor() {} m() {} static s() {} };",
         ),
-        ("derived class", "keep = class extends Object {};"),
-        ("nested", "keep = (() => () => () => i)()();"),
+        (
+            "derived class",
+            "globalThis.keep = class extends Object {};",
+        ),
+        ("nested", "globalThis.keep = (() => () => () => i)()();"),
     ] {
         let mut vm = Vm::new();
-        vm.eval("var keep;").unwrap();
         let once = registered(
             &mut vm,
             &format!("for (let i = 0; i < 1; i++) {{ {body} }}"),
@@ -56,8 +61,8 @@ fn closures_of_one_code_keep_their_own_captures() {
     assert_eq!(
         number(
             &mut vm,
-            "const fs = []; \
-             for (let i = 0; i < 4; i++) { let n = 0; fs.push(() => (n += i)); } \
+            "const counter = step => { let n = 0; return () => (n += step); }; \
+             const fs = [0, 1, 2, 3].map(counter); \
              for (const f of fs) f(); \
              fs.reduce((sum, f, i) => sum * 10 + f(), 0);",
         ),
@@ -141,7 +146,7 @@ fn shared_call_caches_follow_the_callee() {
 #[test]
 fn shared_caches_survive_a_collection() {
     let mut vm = Vm::new();
-    vm.eval("const read = o => () => o.x; const call = f => () => f();")
+    vm.eval("globalThis.read = o => () => o.x; globalThis.call = f => () => f();")
         .unwrap();
     vm.eval("read(Object.create({ x: 1 }))(); call(() => 1)();")
         .unwrap();
