@@ -142,6 +142,15 @@ mod tests {
             ("font-style", kw("normal"), kw("italic"), false),
             ("width", px(10.0), CssValue::Auto, false),
             ("width", px(10.0), px(20.0), true),
+            ("width", px(100.0), CssValue::Percentage(50.0), true),
+            ("height", px(0.0), CssValue::Percentage(100.0), true),
+            (
+                "background-position",
+                CssValue::List(vec![px(10.0), px(5.0)]),
+                CssValue::List(vec![px(30.0), px(15.0)]),
+                true,
+            ),
+            ("background-size", kw("cover"), kw("contain"), false),
             ("z-index", CssValue::Integer(1), CssValue::Auto, false),
             ("z-index", CssValue::Integer(1), CssValue::Integer(2), true),
             ("visibility", kw("hidden"), kw("collapse"), false),
@@ -164,6 +173,38 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn mixed_dimensions_preserve_transition_sampling() {
+        use crate::interpolate::interpolate;
+        let px = |v| CssValue::Length(v, LengthUnit::Px);
+        let pct = CssValue::Percentage;
+        for (from, to, expected) in [
+            (px(0.), pct(100.), pct(25.)),
+            (pct(100.), px(0.), pct(75.)),
+            (pct(0.), px(100.), px(25.)),
+            (px(100.), pct(0.), px(75.)),
+        ] {
+            assert_eq!(interpolate(&from, &to, 0.25, "height"), Some(expected));
+        }
+        for (name, from, to) in [
+            ("width", px(100.), pct(50.)),
+            (
+                "background-size",
+                CssValue::List(vec![px(10.), px(5.)]),
+                CssValue::List(vec![px(20.), px(10.)]),
+            ),
+            (
+                "border-radius",
+                CssValue::List(vec![px(2.), px(4.)]),
+                CssValue::List(vec![px(4.), px(8.)]),
+            ),
+        ] {
+            assert!(transitionable_pair(name, &from, &to));
+            assert_eq!(interpolate(&from, &to, 0.49, name).as_ref(), Some(&from));
+            assert_eq!(interpolate(&from, &to, 0.5, name).as_ref(), Some(&to));
         }
     }
 

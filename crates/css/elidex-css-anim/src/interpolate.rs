@@ -8,55 +8,9 @@ mod transform_lists;
 use elidex_plugin::{weighted_sum, CssColor, CssValue, TransformFunction};
 use transform_lists::transform_transitionable;
 
-// Use the same endpoint classification for transition creation, retargeting
-// and sampling. A discrete pair can still be sampled by a keyframe effect.
-enum Pair<'a> {
-    Number(f32, f32),
-    Integer(i32, i32),
-    Length(f32, f32, elidex_plugin::LengthUnit),
-    Percentage(f32, f32),
-    Color(&'a CssColor, &'a CssColor),
-    Time(f32, f32),
-    FromVisible,
-    ToVisible,
-    Transform,
-    Discrete,
-}
-
-fn classify<'a>(property: &str, from: &'a CssValue, to: &'a CssValue) -> Pair<'a> {
-    match (from, to) {
-        (CssValue::Number(a), CssValue::Number(b)) => Pair::Number(*a, *b),
-        (CssValue::Integer(a), CssValue::Integer(b)) => Pair::Integer(*a, *b),
-        (CssValue::Length(a, ua), CssValue::Length(b, ub)) if ua == ub => Pair::Length(*a, *b, *ua),
-        (CssValue::Percentage(a), CssValue::Percentage(b)) => Pair::Percentage(*a, *b),
-        (CssValue::Color(a), CssValue::Color(b)) => Pair::Color(a, b),
-        (CssValue::Time(a), CssValue::Time(b)) => Pair::Time(*a, *b),
-        (CssValue::TransformList(_), _) | (_, CssValue::TransformList(_)) => Pair::Transform,
-        // Web Animations 1 #animating-visibility: if neither endpoint is
-        // visible the ordinary discrete rule applies.
-        (CssValue::Keyword(a), CssValue::Keyword(b)) if property == "visibility" && a != b => {
-            if a == "visible" {
-                Pair::FromVisible
-            } else if b == "visible" {
-                Pair::ToVisible
-            } else {
-                Pair::Discrete
-            }
-        }
-        _ => Pair::Discrete,
-    }
-}
-
-/// CSS Transitions 1 §3 and CSS Transitions 2 §2.5: normal transitions exclude discrete
-/// pairs even when the property admits other, interpolable values.
-pub(crate) fn transitionable_pair(property: &str, from: &CssValue, to: &CssValue) -> bool {
-    let pair = classify(property, from, to);
-    match property {
-        "transform" => transform_transitionable(from, to),
-        "z-index" => matches!(pair, Pair::Integer(..)),
-        _ => !matches!(pair, Pair::Discrete | Pair::Transform),
-    }
-}
+mod pair;
+pub(crate) use pair::transitionable_pair;
+use pair::{classify, Pair};
 
 /// Sample a pair of computed values, including discrete keyframe pairs.
 #[must_use]
@@ -94,7 +48,8 @@ pub fn interpolate(from: &CssValue, to: &CssValue, t: f64, property: &str) -> Op
             }
         }
         Pair::Transform => transform_lists::sample(from, to, t),
-        Pair::Discrete => discrete(from, to, t),
+        Pair::ZeroMixed => lerp_css_value(from, to, t),
+        Pair::UnsupportedSample | Pair::Discrete => discrete(from, to, t),
     })
 }
 

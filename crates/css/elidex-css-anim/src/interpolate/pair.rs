@@ -1,0 +1,93 @@
+//! Endpoint compatibility shared by detection and sampling.
+use super::{transform_transitionable, CssColor, CssValue};
+
+// Use the same endpoint classification for transition creation, retargeting
+// and sampling. A discrete pair can still be sampled by a keyframe effect.
+pub(super) enum Pair<'a> {
+    Number(f32, f32),
+    Integer(i32, i32),
+    Length(f32, f32, elidex_plugin::LengthUnit),
+    Percentage(f32, f32),
+    Color(&'a CssColor, &'a CssColor),
+    Time(f32, f32),
+    FromVisible,
+    ToVisible,
+    Transform,
+    ZeroMixed,
+    // A valid transition whose intermediate value still needs calc() or
+    // component-wise list sampling. Keep timing and events until then.
+    UnsupportedSample,
+    Discrete,
+}
+
+pub(super) fn classify<'a>(property: &str, from: &'a CssValue, to: &'a CssValue) -> Pair<'a> {
+    match (from, to) {
+        (CssValue::Number(a), CssValue::Number(b)) => Pair::Number(*a, *b),
+        (CssValue::Integer(a), CssValue::Integer(b)) => Pair::Integer(*a, *b),
+        (CssValue::Length(a, ua), CssValue::Length(b, ub)) if ua == ub => Pair::Length(*a, *b, *ua),
+        (CssValue::Percentage(a), CssValue::Percentage(b)) => Pair::Percentage(*a, *b),
+        (CssValue::Length(0., _), CssValue::Percentage(_))
+        | (CssValue::Percentage(_), CssValue::Length(0., _))
+        | (CssValue::Percentage(0.), CssValue::Length(..))
+        | (CssValue::Length(..), CssValue::Percentage(0.)) => Pair::ZeroMixed,
+        (CssValue::Length(..), CssValue::Percentage(_) | CssValue::Length(..))
+        | (CssValue::Percentage(_), CssValue::Length(..)) => Pair::UnsupportedSample,
+        (CssValue::Color(a), CssValue::Color(b)) => Pair::Color(a, b),
+        (CssValue::Time(a), CssValue::Time(b)) => Pair::Time(*a, *b),
+        (CssValue::TransformList(_), _) | (_, CssValue::TransformList(_)) => Pair::Transform,
+        // Web Animations 1 #animating-visibility: if neither endpoint is
+        // visible the ordinary discrete rule applies.
+        (CssValue::Keyword(a), CssValue::Keyword(b)) if property == "visibility" && a != b => {
+            if a == "visible" {
+                Pair::FromVisible
+            } else if b == "visible" {
+                Pair::ToVisible
+            } else {
+                Pair::Discrete
+            }
+        }
+        // Layered backgrounds and paired radii may carry several numeric
+        // components. A changed keyword or auto component still blocks them.
+        (CssValue::List(_), _) | (_, CssValue::List(_))
+            if matches!(
+                property,
+                "background-position"
+                    | "background-size"
+                    | "border-radius"
+                    | "border-top-left-radius"
+                    | "border-top-right-radius"
+                    | "border-bottom-left-radius"
+                    | "border-bottom-right-radius"
+            ) && compatible_components(from, to) =>
+        {
+            Pair::UnsupportedSample
+        }
+        _ => Pair::Discrete,
+    }
+}
+
+/// CSS Transitions 1 §3 and CSS Transitions 2 §2.5: normal transitions exclude discrete
+/// pairs even when the property admits other, interpolable values.
+pub(crate) fn transitionable_pair(property: &str, from: &CssValue, to: &CssValue) -> bool {
+    let pair = classify(property, from, to);
+    match property {
+        "transform" => transform_transitionable(from, to),
+        "z-index" => matches!(pair, Pair::Integer(..)),
+        _ => !matches!(pair, Pair::Discrete | Pair::Transform),
+    }
+}
+
+fn compatible_components(a: &CssValue, b: &CssValue) -> bool {
+    use CssValue::{Length, List, Percentage};
+    match (a, b) {
+        (List(left), List(right)) if left.len() == right.len() => left
+            .iter()
+            .zip(right)
+            .all(|(x, y)| compatible_components(x, y)),
+        (List(values), value) | (value, List(values)) => {
+            values.iter().all(|item| compatible_components(item, value))
+        }
+        (Length(..) | Percentage(_), Length(..) | Percentage(_)) => true,
+        _ => a == b,
+    }
+}
