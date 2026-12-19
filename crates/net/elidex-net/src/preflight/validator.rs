@@ -1,5 +1,5 @@
 //! Preflight response validation (WHATWG Fetch §4.8 CORS-preflight
-//! fetch step 7 — substeps 7.1–7.10 — plus the §4.10 CORS check for
+//! fetch step 8 — substeps 8.1–8.10 — plus the §4.10 CORS check for
 //! `Access-Control-Allow-Origin` / `-Allow-Credentials`) and the
 //! cache-hit re-validator ([`validate_actual_against_allowance`]).
 
@@ -13,7 +13,7 @@ use crate::error::{NetError, NetErrorKind};
 use crate::{CredentialsMode, Request, Response};
 
 /// Validate the OPTIONS preflight response per WHATWG Fetch §4.8
-/// CORS-preflight fetch step 7 (+ the §4.10 CORS check for ACAO /
+/// CORS-preflight fetch step 8 (+ the §4.10 CORS check for ACAO /
 /// ACAC).  Returns a [`PreflightAllowance`] on success, or
 /// `NetError(CorsBlocked)` on any spec-required failure.
 pub fn validate_preflight_response(

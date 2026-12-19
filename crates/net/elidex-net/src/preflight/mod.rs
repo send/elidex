@@ -28,10 +28,8 @@
 //!    against the cached allowance (so a cache hit short-circuits
 //!    the OPTIONS round-trip).
 //!
-//! `cors.rs` (the pre-existing module) is intentionally separate
-//! — it implements only the §4.10 CORS check
-//! (`Access-Control-Allow-Origin`) on the actual response, not
-//! preflight.
+//! The OPTIONS validator and actual response handling share the
+//! Fetch §4.10 CORS check in `cors.rs`.
 //!
 //! ## File layout
 //!
