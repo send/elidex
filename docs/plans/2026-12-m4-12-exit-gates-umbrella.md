@@ -128,7 +128,8 @@ step-level map. Looked up with `.claude/tools/webref` (`dfn`, `body`) on 2026-12
   merge base, or at the first parent on a push to `main`. An old version that cannot be read is red; a table that does not
   exist there is an addition. A slice that adds one of these tables adds it to this check.
   - A change that **weakens** a gate is red unless the same PR declares it: a row, declared ID or site removed; `live` back to
-    `pending`; a check reassigned; a known-failure entry added; a baseline regression (§7.3). Strengthening additions need no
+    `pending`; a check reassigned; a known-failure entry added; a baseline regression, or an exception marked
+    as the site's own (§7.3). Strengthening additions need no
     declaration. An emptied table shows as removed rows.
   - A **declaration** is one line the PR adds to a tracked file: the ID, the change, the reason, and the slot or decision. The
     check makes a weakening loud; it does not approve it.
@@ -149,7 +150,8 @@ known-failure entries or baseline lines the update moves. A gate job uses no liv
 ### §4.3 Known failures: one place, one route
 
 - One tracked file (NEW, owned by GC-1) holds every known failure of every gate, with one line of reason each. There is no
-  per-gate skip list, no in-test `#[ignore]` for a gate test, no baseline-side "allowed" flag.
+  per-gate skip list, no in-test `#[ignore]` for a gate test, no baseline-side "allowed" flag
+  for a failure (an exception that is the site's own is correct behaviour, §7.3).
 - The route to an exemption is the ledger slot (D-g). The file is an index of slots that a gate currently observes failing;
   it grants nothing. CI checks form, uniqueness and staleness.
 - **What the PM's slot-homing checker reads** (PM 1901; the ledger lives outside the repository, so CI is not assumed to read
@@ -277,8 +279,11 @@ fuzz, miri and structural jobs gate what they assert, and the table says what is
   (`[package.metadata.elidex.feature-profiles]`, read by `crates/tools/elidex-feature-profiles`). The runner discovers
   declarations; no central list. A crate that registers a handler through an `elidex-plugin` trait and declares no ID states
   in the same table which other coverage guards its surface (CLAUDE.md *Supported-surface testing*); adding a plugin without
-  either is red. A declaration may name a file; results and known-failure entries are per subtest.
-- **Green**: §4.1, where a declared file's IDs are its subtests and its harness status. An exemption covers one subtest; a
+  either is red. A declaration may name a file; results and known-failure entries are per subtest. Beside a declared file
+  stands the tracked list of the subtests it last reported, written by the runner.
+- **Green**: §4.1, where a declared file's IDs are its recorded subtests and its harness status. A recorded subtest that no
+  longer reports is an absent ID, so it is red even when the harness ends normally; a reported one that is not recorded is red
+  until the PR records it; taking one off the record is a weakening (§4.1). An exemption covers one subtest; a
   harness error, an early end or a timeout cannot be exempted. A declared ID missing from the snapshot is red (N × P).
 - **One exemption route** (D-g): the declaration states what is guarded against regression; it classifies nothing. An
   undeclared test is unguarded, not "unsupported"; a known failure inside the declared set is a slot; a removal from a
@@ -349,7 +354,9 @@ version that check reads, not the PR's own copy; the run separately checks that 
 change of F with L, C, E intact is not a failure by itself; because the run is deterministic, any change of F shows as a
 baseline diff the PR must contain, which makes behaviour changes reviewable. What fails at baseline is recorded in the
 known-failure file (B × K) under separate IDs for L, for C and for each member of E, so an exemption for one cause does not
-cover another, and one that recovers leaves the file (staleness, §4.1). How a member of E is identified stably is G3-4's
+cover another, and one that recovers leaves the file (staleness, §4.1). An exception that the site's own code throws under
+correct behaviour is not a failure and needs no slot: the baseline line of that member says so, with the reason. A member
+with neither that reason nor a known-failure entry is red. How a member of E is identified stably is G3-4's
 decision.
 
 **Green**: §4.1, where a site's IDs are its L, C and E members; and the baseline in the tree equals the run's output.
@@ -422,7 +429,7 @@ says so, before a later step.
 | **G1-1** security gate definition document | the document, with the final §5.1–§5.3; the list of security checks that exist without a slot (I4); the measurement of I8–I11's production paths, then the classification of site isolation (§5.2); the amendment of the single-pin policy (Q3); the gate-table rows: `pending`, or `live` where a test on the production path exists | GC-1 | before it lands: the PM has confirmed the owner of `#11-ws-broker-protocol-validation` | fixes the scope of the Codex lane of D-f (§5.3) |
 | **G1-2** HTML-parser fuzz job | fuzz targets for both parser tiers, the committed corpus, the job `Security: parser fuzz`, I1(a) `live`; the second pin, if it lands before G1-3 (Q3) | G1-1 | before its job lands: the second pin is there, or it adds it | parser owners (L3) fix what it finds before it lands green |
 | **G1-3** miri job | the job, the test selection, I1(b) `live`; the second pin, if it lands before G1-2 (Q3) | G1-1 | before its job lands: the second pin is there, or it adds it | VM P4 (`#11-bound-dispatch-soundness-by-contract`) |
-| **G1-4** broker-boundary structural check | the measurement of today's dependencies and calls, file I/O included; the check; I2 turns `live` when its rows are closed | G1-1 | `#11-renderer-clipboard-broker` closed, or the check lands scoped to the edges that hold with the row still `pending` | shell/app, net/SW |
+| **G1-4** broker-boundary structural check | the measurement of today's dependencies and calls, file I/O included; the check, in a job that can write a result per test (§4.1), so not `trip-wires`, which declares no interpreter; I2 turns `live` when its rows are closed | G1-1 | `#11-renderer-clipboard-broker` closed, or the check lands scoped to the edges that hold with the row still `pending` | shell/app, net/SW |
 | **G1-5** OS sandbox pin | I7's pin, the non-x86_64 Linux build of `elidex-sandbox`, the re-count of the enforcer defects | G1-1 | — | dependency-order X22 |
 | *(no slice)* checks that land with a fix: I1's rooting tests, I2's broker-input tests, I3–I6, I8–I11 | each check lands in the owning lane's fix PR, which also flips its table row | G1-1 | per row | I1 rooting: VM P4. I2 broker input: the owner of `#11-ws-broker-protocol-validation` (§5.3), and shell/app for `#11-renderer-clipboard-broker`. I3–I6, I8–I11: VM P4 (C1 for I5), L3 (the form program for the forms flag), net/SW, shell/app, Layout |
 | **H-1** headless load entry | one entry that loads a document from bytes or a capture, runs scripts to the end of observation, and hands back the world, read access to the display list, whether the document had scripts to run with evidence that they ran, whether it became completely loaded, and the exceptions reported (§7.3); used by G2-2 and G3-4 | G1-1 | the shell/app lane has started: it has no driver now, and starts once G1-1 fixes the security scope (D-f). Scout: what `build_pipeline_from_url` / `build_pipeline_from_loaded` (`crates/shell/elidex-shell/src/document_activation.rs`) already give without a window | shell/app owns the entry; CI/tools owns its use |
