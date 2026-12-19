@@ -2,6 +2,20 @@
 use super::{eval_bool, Vm};
 use crate::vm::value::JsValue;
 
+/// Inspect storage before any later operation (especially delete) can migrate it.
+pub(super) fn install_dictionary_probe(vm: &mut Vm) {
+    let probe = vm
+        .inner
+        .create_native_function("assertDictionary", |ctx, _, args| {
+            let [JsValue::Object(id)] = args else {
+                panic!("expected one object")
+            };
+            assert!(ctx.vm.get_object(*id).storage.shape_id().is_none());
+            Ok(JsValue::Undefined)
+        });
+    vm.set_global("assertDictionary", JsValue::Object(probe));
+}
+
 #[test]
 fn integrity_levels_apply_after_deletion() {
     // ECMA-262 #sec-setintegritylevel changes each live descriptor.
@@ -232,6 +246,7 @@ fn call_site_rechecks_receiver_and_direct_prototype_after_growth_and_gc() {
         "const a=Object.create(p),b=Object.create(q);",
     ] {
         let mut vm = Vm::new();
+        install_dictionary_probe(&mut vm);
         let check = vm
             .eval(&format!(
                 "(function(){{
@@ -240,6 +255,7 @@ fn call_site_rechecks_receiver_and_direct_prototype_after_growth_and_gc() {
             function f(o){{return o.m();}}
             if(f(a)!==1 || f(b)!==2 || f(a)!==1) throw 0;
             for(let i=0;i<256;i++) p['k'+i]=i;
+            assertDictionary(p);
             p.m=function(){{return 3;}};
             return function(){{return f(a)===3 && f(b)===2 && f(a)===3;}};
         }})();"
@@ -325,6 +341,7 @@ fn json_duplicate_at_the_limit_does_not_spend_a_transition() {
 #[test]
 fn getter_can_migrate_and_compact_its_receiver_before_the_next_ic_read() {
     let mut vm = Vm::new();
+    install_dictionary_probe(&mut vm);
     let read = vm
         .eval(
             "(function(){
@@ -332,6 +349,7 @@ fn getter_can_migrate_and_compact_its_receiver_before_the_next_ic_read() {
         const o={get x(){
             if(++calls===2){
                 for(let i=0;i<256;i++) this['k'+i]=i;
+                assertDictionary(this);
                 for(let i=0;i<250;i++) delete this['k'+i];
             }
             return calls;

@@ -262,8 +262,8 @@ where
 
 /// Property storage for an object.
 ///
-/// New objects use shared shapes. Deletion or reaching the transition limit
-/// switches the receiver to its own insertion-ordered dictionary.
+/// New objects use shared shapes. Deletion or a transition that would exceed
+/// the limit switches the receiver to its own insertion-ordered dictionary.
 pub enum PropertyStorage {
     /// Shape-based storage: the Shape defines property names, order and
     /// attributes; `slots[i]` holds the value for `shape.ordered_entries[i]`.

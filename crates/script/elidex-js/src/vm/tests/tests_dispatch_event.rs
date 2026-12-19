@@ -740,15 +740,25 @@ fn dispatch_after_user_delete_preserves_prevent_default_return() {
 
 #[test]
 fn growing_event_in_first_listener_keeps_dispatch_slots_live() {
-    assert!(eval_tree_bool(
-        "const evt=new Event('grow'); let seen=false;
+    let mut vm = Vm::new();
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    build_simple_tree(&mut vm, &mut session, &mut dom);
+    super::tests_object_growth::install_dictionary_probe(&mut vm);
+    let out = vm
+        .eval(
+            "const evt=new Event('grow'); let seen=false;
          el.addEventListener('grow',function(e){
              for(let i=0;i<256;i++) e['k'+i]=i;
+             assertDictionary(e);
          });
          el.addEventListener('grow',function(e){
              seen=e.currentTarget===el && e.eventPhase===2 && e.k255===255;
          });
          el.dispatchEvent(evt);
-         seen && evt.currentTarget===null && evt.eventPhase===0 && evt.target===el;"
-    ));
+         seen && evt.currentTarget===null && evt.eventPhase===0 && evt.target===el;",
+        )
+        .unwrap();
+    vm.unbind();
+    assert!(matches!(out, JsValue::Boolean(true)));
 }

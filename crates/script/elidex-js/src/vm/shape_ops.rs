@@ -82,8 +82,8 @@ impl VmInner {
         child_id
     }
 
-    /// Each transition copies the entire parent layout, even when only
-    /// attributes change. Charge both kinds before looking up the child.
+    /// Creating a child copies the parent layout, even for attribute changes.
+    /// Count each transition per receiver, including reuse of an existing child.
     /// The absolute slot bound applies even during intrinsic installation.
     fn begin_shape_transition(&mut self, obj_id: ObjectId) -> Option<shape::ShapeId> {
         let value::PropertyStorage::Shaped {
