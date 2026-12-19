@@ -33,7 +33,7 @@ pub type ShapeId = u32;
 pub const ROOT_SHAPE: ShapeId = 0;
 
 /// Bound the number of full property maps retained per distinct chain.
-pub(super) const TRANSITION_LIMIT: u16 = 16;
+pub(super) const TRANSITION_LIMIT: u16 = 128;
 
 /// Property attributes tracked per slot in the Shape.
 ///
