@@ -547,6 +547,74 @@ fn a_promise_handled_before_the_report_is_not_reported() {
     });
 }
 
+/// `then` without a rejection handler passes the rejection on: the derived promise is reported, if nothing handles it, and not
+/// the one it came from (ECMA-262 PerformPromiseThen step 12).
+#[test]
+fn a_rejection_passed_on_by_then_is_reported_once_for_the_derived_promise() {
+    for (chain, expected) in [
+        ("p.then().catch(() => {});", ""),
+        ("globalThis.q = p.then();", "derived"),
+        ("globalThis.q = p.then(() => {});", "derived"),
+        ("globalThis.q = p.finally(() => {});", "derived"),
+    ] {
+        with_logging_vm(|vm| {
+            vm.eval(&format!(
+                "globalThis.q = null;
+                 document.addEventListener('unhandledrejection', (e) => {{
+                     log.push(e.promise === p ? 'source' : e.promise === q ? 'derived' : 'other');
+                 }});
+                 window.addEventListener('message', () => {{ {chain} }}, {{ once: true }});
+                 globalThis.p = Promise.reject(1);
+                 window.postMessage('go', '*');"
+            ))
+            .unwrap();
+            vm.eval("0").unwrap();
+            let got = log(vm);
+            let got: Vec<_> = got.split(',').filter(|entry| *entry != "1").collect();
+            assert_eq!(got.join(","), expected, "{chain}");
+        });
+    }
+}
+
+/// A queued report outlives the bracket it was queued in, but not its document (HTML "destroy a document" step 5).
+#[test]
+#[allow(unsafe_code)]
+fn a_queued_report_stays_with_its_document() {
+    for destroy in [false, true] {
+        let mut vm = Vm::new();
+        let mut session = SessionCore::new();
+        let (mut dom_a, mut dom_b) = (EcsDom::new(), EcsDom::new());
+        let (doc_a, doc_b) = (dom_a.create_document_root(), dom_b.create_document_root());
+        unsafe { bind_vm(&mut vm, &mut session, &mut dom_a, doc_a) };
+        let JsValue::Object(reject) = vm
+            .eval("globalThis.got = []; (() => { Promise.reject('A'); })")
+            .unwrap()
+        else {
+            panic!("not a function");
+        };
+        vm.inner.call(reject, JsValue::Undefined, &[]).unwrap();
+        vm.inner.drain_microtasks();
+        vm.inner.call(reject, JsValue::Undefined, &[]).unwrap();
+        assert_eq!(vm.inner.pending_tasks.len(), 1, "control: one is queued");
+        assert_eq!(vm.inner.pending_rejections.len(), 1, "control: one waits");
+        if destroy {
+            vm.teardown_document();
+            unsafe { bind_vm(&mut vm, &mut session, &mut dom_b, doc_b) };
+        } else {
+            vm.unbind();
+            unsafe { bind_vm(&mut vm, &mut session, &mut dom_a, doc_a) };
+        }
+        vm.eval("document.addEventListener('unhandledrejection', (e) => { e.preventDefault(); got.push(e.reason); });")
+            .unwrap();
+        assert_eq!(
+            vm.eval("got.length").unwrap(),
+            JsValue::Number(if destroy { 0.0 } else { 2.0 }),
+            "destroy: {destroy}"
+        );
+        vm.unbind();
+    }
+}
+
 /// Nothing refers to the promises but the list, then the queued task, then the report itself. Each step survives a collection.
 #[test]
 fn the_rejected_promises_survive_collections_until_they_are_reported() {

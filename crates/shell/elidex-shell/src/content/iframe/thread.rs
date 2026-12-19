@@ -125,7 +125,8 @@ pub(super) fn iframe_thread_main(
             Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
         }
 
-        // Frame tick: drain timers.
+        // Frame tick: run queued tasks, drain timers.
+        pipeline.run_queued_tasks();
         let now = Instant::now();
         if pipeline
             .runtime

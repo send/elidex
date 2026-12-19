@@ -549,6 +549,11 @@ impl HostDriver for ElidexJsEngine {
         self.vm.inner.next_timer_deadline()
     }
 
+    fn has_queued_tasks(&self) -> bool {
+        let vm = &self.vm.inner;
+        !vm.pending_tasks.is_empty() || !vm.pending_rejections.is_empty()
+    }
+
     fn sw_controller_scope(&self) -> Option<url::Url> {
         self.vm.inner.sw_controller_scope_url()
     }

@@ -306,9 +306,6 @@ impl PipelineResult {
         for record in &events {
             dispatch_anim_event(record.target, &record.event, self);
         }
-        // The checkpoint above may have queued a task (a rejected promise),
-        // and an iframe's loop runs none of its own after a frame.
-        self.deliver_records_and_drain(&[]);
         running || !events.is_empty()
     }
 
