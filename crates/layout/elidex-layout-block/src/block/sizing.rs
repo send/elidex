@@ -49,15 +49,24 @@ impl AxisSizing {
         })
     }
 
-    pub(super) fn constrained(&self, value: f32, reference: f32, pb: f32) -> f32 {
+    pub(super) fn constrained(&self, value: f32, reference: Option<f32>, pb: f32) -> f32 {
         let (min, max) = self.limits(reference, pb);
         clamp_min_max(value, min, max)
     }
 
-    /// The minimum and maximum size as content-box lengths.
-    pub(super) fn limits(&self, reference: f32, pb: f32) -> (f32, f32) {
-        let mut min = resolve_min_max(self.min, reference, 0.0);
-        let mut max = resolve_min_max(self.max, reference, f32::INFINITY);
+    /// The minimum and maximum size as content-box lengths. A percentage of an indefinite
+    /// size is no limit; a percentage of a definite zero is zero (CSS 2 §10.4, §10.7).
+    pub(super) fn limits(&self, reference: Option<f32>, pb: f32) -> (f32, f32) {
+        // Intrinsic probes pass a huge width for an unlimited one.
+        let reference = reference.filter(|size| (0.0..f32::MAX / 2.0).contains(size));
+        let resolve = |limit, none: f32| match limit {
+            Dimension::Percentage(pct) => {
+                reference.map_or(none, |size| (size * (pct / 100.0)).clamp(0.0, f32::MAX))
+            }
+            _ => resolve_min_max(limit, 0.0, none),
+        };
+        let mut min = resolve(self.min, 0.0);
+        let mut max = resolve(self.max, f32::INFINITY);
         if self.border_box {
             adjust_min_max_for_border_box(&mut min, &mut max, pb);
         }
@@ -93,7 +102,7 @@ pub fn fit_inline_content(
     } else {
         input.containing.height
     };
-    AxisSizing::new(style, horizontal).constrained(fitted, reference.unwrap_or(0.), pb)
+    AxisSizing::new(style, horizontal).constrained(fitted, reference, pb)
 }
 
 /// CSS Grid 2 §6.2. The grid supplies stretch intent and intrinsic measurements.
@@ -152,7 +161,7 @@ impl GridItemSizing {
                 None
             } else {
                 let size = sizing.preferred(Some(available), auto.unwrap_or(0.0), pb);
-                Some(sizing.constrained(size, available, pb))
+                Some(sizing.constrained(size, Some(available), pb))
             };
             // CSS Grid 2 §11.2: auto margins absorb positive space before self-alignment.
             let free = measured

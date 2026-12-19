@@ -604,3 +604,83 @@ fn a_default_size_is_not_a_ratio() {
         .size;
     assert_eq!((size.width, size.height), expected);
 }
+
+#[test]
+fn a_percentage_limit_of_a_definite_zero_is_zero() {
+    for (width, height) in [(Some(0.0), None), (None, Some(0.0))] {
+        let mut style = block_style();
+        style.max_width = Dimension::Percentage(100.0);
+        style.max_height = Dimension::Percentage(100.0);
+        let (mut dom, image) = make_dom_with_image(style, 60, 30);
+        let fonts = FontDatabase::new();
+        let mut input = base_input(&fonts);
+        input.containing = elidex_plugin::CssSize {
+            width: width.unwrap_or(800.0),
+            height,
+        };
+        let size = crate::layout_block_only(&mut dom, image, &input)
+            .layout_box
+            .content
+            .size;
+        assert_eq!(
+            (size.width, size.height),
+            (0.0, 0.0),
+            "{width:?} {height:?}"
+        );
+    }
+    // An indefinite height is no limit.
+    let size = image_size(|style| style.max_height = Dimension::Percentage(10.0));
+    assert_eq!(size, (60.0, 30.0));
+}
+
+#[test]
+fn huge_sizes_of_an_image_stay_finite() {
+    let (width, height) = image_size(|style| style.min_width = Dimension::Length(1e38));
+    assert!((width / 1e38 - 1.0).abs() < 1e-5 && (height / 5e37 - 1.0).abs() < 1e-5);
+    let sets: [fn(&mut ComputedStyle); 3] = [
+        |style| style.min_height = Dimension::Length(3e38),
+        |style| style.width = Dimension::Percentage(1e36),
+        |style| {
+            style.box_sizing = BoxSizing::BorderBox;
+            style.width = Dimension::Percentage(1e36);
+        },
+    ];
+    for set in sets {
+        let (width, height) = image_size(set);
+        assert!(width.is_finite() && height.is_finite(), "{width} {height}");
+    }
+}
+
+#[test]
+fn percentage_limits_of_an_inline_image_use_the_container() {
+    // A vertical container 300x100, and a horizontal one 300x100.
+    for mode in [
+        elidex_plugin::WritingMode::VerticalRl,
+        elidex_plugin::WritingMode::HorizontalTb,
+    ] {
+        let image_style = ComputedStyle {
+            display: Display::InlineBlock,
+            writing_mode: mode,
+            width: Dimension::Length(60.0),
+            max_height: Dimension::Percentage(10.0),
+            ..Default::default()
+        };
+        let (mut dom, image) = make_dom_with_image(image_style, 60, 30);
+        let parent = dom.create_element_ownerless_fixture("div", Attributes::default());
+        let mut style = block_style();
+        style.writing_mode = mode;
+        style.width = Dimension::Length(300.0);
+        style.height = Dimension::Length(100.0);
+        dom.world_mut().insert_one(parent, style).expect("a parent");
+        dom.append_child(parent, image);
+        let fonts = FontDatabase::new();
+        layout_block(&mut dom, parent, 800.0, Point::ZERO, &fonts);
+        let size = dom
+            .world()
+            .get::<&LayoutBox>(image)
+            .expect("a box")
+            .content
+            .size;
+        assert_eq!((size.width, size.height), (60.0, 10.0), "{mode:?}");
+    }
+}

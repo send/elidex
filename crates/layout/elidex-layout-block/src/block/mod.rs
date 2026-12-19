@@ -314,7 +314,7 @@ pub fn layout_block_inner(
     if assigned_inline.is_none() && replaced.is_none() {
         content_inline = AxisSizing::new(&style, is_horizontal).constrained(
             content_inline,
-            containing_inline,
+            inline_reference,
             i_pb,
         );
     }
@@ -601,6 +601,7 @@ pub fn layout_block_inner(
             &children,
             inline_size,
             entity,
+            child_containing_block,
             Point::new(content_x, content_y),
             &env,
             inline_frag_constraint.as_ref(),

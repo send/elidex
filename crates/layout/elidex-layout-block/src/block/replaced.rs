@@ -28,8 +28,8 @@ pub(crate) fn used_replaced_size(
     let height_pb = vertical_pb(padding, border);
     let width = AxisSizing::new(style, true);
     let height = AxisSizing::new(style, false);
-    let width_limits = width.limits(reference.width.unwrap_or(0.0), width_pb);
-    let height_limits = height.limits(reference.height.unwrap_or(0.0), height_pb);
+    let width_limits = width.limits(reference.width, width_pb);
+    let height_limits = height.limits(reference.height, height_pb);
     let clamp_width = |value| clamp_min_max(value, width_limits.0, width_limits.1);
     let clamp_height = |value| clamp_min_max(value, height_limits.0, height_limits.1);
 
@@ -41,22 +41,26 @@ pub(crate) fn used_replaced_size(
     let used_height = assigned
         .height
         .or_else(|| height.specified(None, height_pb).map(clamp_height));
-    match (used_width, used_height, natural.ratio) {
+    let used = match (used_width, used_height, natural.ratio) {
         (Some(width), Some(height), _) => Size::new(width, height),
         (Some(width), None, Some(ratio)) => Size::new(width, clamp_height(width / ratio)),
         (Some(width), None, None) => Size::new(width, clamp_height(natural.size.height)),
         (None, Some(height), Some(ratio)) => Size::new(clamp_width(height * ratio), height),
         (None, Some(height), None) => Size::new(clamp_width(natural.size.width), height),
-        (None, None, Some(_)) => constrain_with_ratio(natural.size, width_limits, height_limits),
+        (None, None, Some(ratio)) => {
+            constrain_with_ratio(natural.size, ratio, width_limits, height_limits)
+        }
         (None, None, None) => Size::new(
             clamp_width(natural.size.width),
             clamp_height(natural.size.height),
         ),
-    }
+    };
+    // A huge length or percentage can overflow, also through the ratio.
+    Size::new(used.width.min(f32::MAX), used.height.min(f32::MAX))
 }
 
 /// The table of CSS 2 §10.4, for `width` and `height` both `auto` and a natural ratio.
-fn constrain_with_ratio(natural: Size, width: (f32, f32), height: (f32, f32)) -> Size {
+fn constrain_with_ratio(natural: Size, ratio: f32, width: (f32, f32), height: (f32, f32)) -> Size {
     let Size {
         width: w,
         height: h,
@@ -65,8 +69,8 @@ fn constrain_with_ratio(natural: Size, width: (f32, f32), height: (f32, f32)) ->
     let (min_h, max_h) = (height.0, height.1.max(height.0));
     // The limit that asks for the larger change of scale sets its axis. The other axis
     // follows by the ratio, as far as its own limits let it.
-    let by_width = |limit: f32| Size::new(limit, (limit * h / w).clamp(min_h, max_h));
-    let by_height = |limit: f32| Size::new((limit * w / h).clamp(min_w, max_w), limit);
+    let by_width = |limit: f32| Size::new(limit, (limit / ratio).clamp(min_h, max_h));
+    let by_height = |limit: f32| Size::new((limit * ratio).clamp(min_w, max_w), limit);
     match (w > max_w, w < min_w, h > max_h, h < min_h) {
         (true, _, true, _) if max_w / w <= max_h / h => by_width(max_w),
         (true, _, true, _) => by_height(max_h),
