@@ -13,7 +13,7 @@ use std::collections::HashMap;
 
 use elidex_ecs::{EcsDom, Entity, InlineFlowLine, InlineFlowRun};
 use elidex_plugin::{Direction, LayoutBox, Point, TextAlign, WhiteSpace};
-use elidex_text::{measure_text, BreakOpportunity, FontDatabase};
+use elidex_text::{measure_text, trim_mandatory_break, BreakOpportunity, FontDatabase};
 
 use super::measure::measure_segment_widths;
 use super::InlineItem;
@@ -523,7 +523,9 @@ impl LinePacker {
                 } else {
                     containing_inline_size
                 };
-                let measure = |s: &str| measure_segment_widths(font_db, &params, s, axis);
+                let measure = |s: &str| {
+                    measure_segment_widths(font_db, &params, trim_mandatory_break(s), axis)
+                };
                 let mut line = fit::fit(
                     pieces,
                     *item_index,
@@ -545,12 +547,14 @@ impl LinePacker {
                     }
                 }
                 let text = line.text.as_str();
+                // Keep the break for line generation, but exclude it from measurement and paint.
+                let shown = trim_mandatory_break(text);
 
                 // Whether this segment gives the line its height (generates a box).
                 // For preserved white-space (`pre`/`pre-wrap`) every non-empty segment
                 // is rendered content and occupies a line — including a lone preserved
-                // segment break (`"\n"`), whose end-of-text break is filtered out of
-                // `find_break_opportunities` so `force_break` never runs (e.g.
+                // segment break (`"\n"`) that ends the content, after which
+                // `build_pack_items` makes no break so `force_break` never runs (e.g.
                 // `<pre>\n</pre>`). For collapsible white-space a segment of only
                 // collapsible white space hangs / collapses away and generates no box
                 // (CSS 2 §9.2.2.1); rendered content is "has a non-collapsible character
@@ -598,8 +602,8 @@ impl LinePacker {
                     run.entity,
                     limit,
                     contributes_content,
-                    FlowMember::Text(text),
-                    run.group_key,
+                    FlowMember::Text(shown),
+                    run.group_key.filter(|_| !shown.is_empty()),
                 );
 
                 if line.forced {
