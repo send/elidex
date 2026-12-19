@@ -160,9 +160,10 @@ pub async fn follow_redirects(
 /// Resolve the redirect target URL from a 3xx response's
 /// `Location` header against the current request URL, then run
 /// SSRF revalidation on the resolved URL (skipped when the
-/// transport is configured for private-IP testing).  Returns a
-/// `NetError` of kind `Other` when no `Location` is present and
-/// `InvalidUrl` for unparseable Locations.
+/// transport is configured for private-IP testing).  A Location without a
+/// fragment inherits the current request URL's fragment (Fetch §2.2.6
+/// "location URL" step 4).  Returns a `NetError` of kind `Other` when no `Location` is
+/// present and `InvalidUrl` for unparseable Locations.
 fn resolve_next_url(
     request: &Request,
     response: &Response,
@@ -179,13 +180,19 @@ fn resolve_next_url(
                 format!("{} redirect without Location header", response.status),
             )
         })?;
-    let next_url = request.url.join(&location).map_err(|e| {
+    let mut next_url = request.url.join(&location).map_err(|e| {
         NetError::with_source(
             NetErrorKind::InvalidUrl,
-            format!("invalid redirect URL: {location}"),
+            // Without the value: it does not parse, so a username and password in it
+            // could not be removed.
+            "invalid redirect URL",
             e,
         )
     })?;
+    // The fragment is not sent on the wire (hyper's `PathAndQuery` drops it).
+    if next_url.fragment().is_none() {
+        next_url.set_fragment(request.url.fragment());
+    }
     // SSRF re-validation on the redirect target (defense-in-depth).
     // This is a URL-level check only — the real DNS-level guard is
     // in `Connector::resolve_and_validate()`, which validates
@@ -672,5 +679,152 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status, 302);
+    }
+
+    fn redirect_response(location: &str) -> Response {
+        let u = url::Url::parse("http://example.com/old").unwrap();
+        Response {
+            status: 302,
+            headers: vec![("Location".to_string(), location.to_string())],
+            body: Bytes::new(),
+            url: u.clone(),
+            version: crate::HttpVersion::H1,
+            url_list: vec![u],
+            is_redirect_tainted: false,
+            credentialed_network: false,
+        }
+    }
+
+    fn get_request(url: &str) -> Request {
+        Request {
+            method: "GET".to_string(),
+            url: url::Url::parse(url).unwrap(),
+            headers: Vec::new(),
+            body: Bytes::new(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn resolve_next_url_fragment_cases() {
+        // (request URL, Location, resolved URL). Fetch §2.2.6 "location URL" step 4:
+        // a Location without a fragment inherits the request's; an empty fragment is
+        // still a fragment (non-null) and is not overridden.
+        let cases = [
+            (
+                "http://example.com/old#s",
+                "/new",
+                "http://example.com/new#s",
+            ),
+            (
+                "http://example.com/old#s",
+                "/new#t",
+                "http://example.com/new#t",
+            ),
+            (
+                "http://example.com/old#s",
+                "/new#",
+                "http://example.com/new#",
+            ),
+            ("http://example.com/old#", "/new", "http://example.com/new#"),
+            (
+                "http://example.com/old",
+                "/new?q=1",
+                "http://example.com/new?q=1",
+            ),
+        ];
+        for (request, location, expected) in cases {
+            let next = resolve_next_url(&get_request(request), &redirect_response(location), true)
+                .unwrap();
+            assert_eq!(next.as_str(), expected, "{request} -> {location}");
+        }
+    }
+
+    fn redirect_bytes(location: &str) -> Vec<u8> {
+        format!("HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            .into_bytes()
+    }
+
+    const OK_BYTES: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
+
+    /// Follow `start_path` (fragment included) through the scripted `redirects`
+    /// (`Location` values) and a final 200. Returns the response and the request
+    /// line of each request the server saw.
+    async fn follow_scripted(start_path: &str, redirects: &[&str]) -> (Response, Vec<String>) {
+        use crate::transport::TransportConfig;
+        let mut responses: Vec<Vec<u8>> = redirects.iter().map(|l| redirect_bytes(l)).collect();
+        responses.push(OK_BYTES.to_vec());
+        let (port, recorded) =
+            crate::preflight_integration_tests::spawn_scripted_server(responses).await;
+        let transport = HttpTransport::with_config(TransportConfig {
+            allow_private_ips: true,
+            ..Default::default()
+        });
+        let request = get_request(&format!("http://127.0.0.1:{port}{start_path}"));
+        let (response, _) = follow_redirects(&transport, request, 20, None, None)
+            .await
+            .unwrap();
+        let lines = recorded
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|r| r.lines().next().unwrap_or_default().to_string())
+            .collect();
+        (response, lines)
+    }
+
+    #[tokio::test]
+    async fn redirect_inherits_fragment_in_final_url_but_not_on_the_wire() {
+        let (response, lines) = follow_scripted("/old#s", &["/new"]).await;
+        assert_eq!(response.status, 200);
+        let port = response.url.port().unwrap();
+        assert_eq!(
+            response.url.as_str(),
+            format!("http://127.0.0.1:{port}/new#s")
+        );
+        assert_eq!(
+            response.url_list.last().map(url::Url::as_str),
+            Some(format!("http://127.0.0.1:{port}/new#s").as_str())
+        );
+        // The fragment is a client-side concept: never in the request target.
+        assert_eq!(lines, ["GET /old HTTP/1.1", "GET /new HTTP/1.1"]);
+    }
+
+    #[tokio::test]
+    async fn redirect_location_fragment_replaces_the_request_fragment() {
+        let (response, lines) = follow_scripted("/old#s", &["/new#t"]).await;
+        let port = response.url.port().unwrap();
+        assert_eq!(
+            response.url.as_str(),
+            format!("http://127.0.0.1:{port}/new#t")
+        );
+        assert_eq!(lines.last().map(String::as_str), Some("GET /new HTTP/1.1"));
+    }
+
+    #[tokio::test]
+    async fn multi_hop_redirect_carries_the_fragment_and_resolves_relative_locations() {
+        // `/a#s` -> `/dir/b#t` -> `c` (relative to `/dir/b`) ends at `/dir/c#t`.
+        let (response, lines) = follow_scripted("/a#s", &["/dir/b#t", "c"]).await;
+        let port = response.url.port().unwrap();
+        assert_eq!(
+            response.url.as_str(),
+            format!("http://127.0.0.1:{port}/dir/c#t")
+        );
+        assert_eq!(
+            lines,
+            [
+                "GET /a HTTP/1.1",
+                "GET /dir/b HTTP/1.1",
+                "GET /dir/c HTTP/1.1"
+            ]
+        );
+
+        // An explicit empty fragment is a fragment: `/dir/b#` -> `c` ends at `/dir/c#`.
+        let (response, _) = follow_scripted("/dir/b#", &["c"]).await;
+        let port = response.url.port().unwrap();
+        assert_eq!(
+            response.url.as_str(),
+            format!("http://127.0.0.1:{port}/dir/c#")
+        );
     }
 }
