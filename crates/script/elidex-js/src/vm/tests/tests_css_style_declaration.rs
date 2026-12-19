@@ -831,6 +831,14 @@ fn css_supports_requires_a_supported_property_and_valid_var_syntax() {
     }
 }
 #[test]
+fn object_assign_set_style() {
+    let result = run("var s=document.body.style; \
+        Object.assign(s,{backgroundColor:'red'}); \
+        s.getPropertyValue('background-color')+'/'+s.hasOwnProperty('backgroundColor');");
+    assert_eq!(result, "#ff0000/false");
+}
+
+#[test]
 fn cssom_gate_registry_only() {
     assert_eq!(
         run("var s=document.body.style; s.animationName='fade'; \

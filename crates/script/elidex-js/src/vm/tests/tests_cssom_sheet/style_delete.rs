@@ -71,3 +71,29 @@ fn cssom_gate_index_definition() {
         Object.defineProperty(o,'01',{value:21,configurable:true});a.push(o['01'],delete o['01']);return a.join('/');");
     assert_eq!(out, ["true/true/21/true"; 3].join(";"));
 }
+
+#[test]
+fn object_assign_set_rejects_declaration_indices() {
+    let out = sources(
+        "return ['0','99'].map(function(k){ \
+        var src={}, rejected=false; src[k]=17; \
+        var before=JSON.stringify(Object.getOwnPropertyDescriptor(o,k)); \
+        try{Object.assign(o,src);}catch(e){rejected=e instanceof TypeError;} \
+        return rejected && before===JSON.stringify(Object.getOwnPropertyDescriptor(o,k)); \
+        }).join('/');",
+    );
+    assert_eq!(out, ["true/true"; 3].join(";"));
+}
+
+#[test]
+fn object_assign_set_declaration_integrity() {
+    let out = sources(
+        "return ['preventExtensions','seal','freeze'].map(function(method){ \
+        var rejected=false; \
+        try{Object[method](o);}catch(e){rejected=e instanceof TypeError;} \
+        if(!Object.isExtensible(o))return false; \
+        o.extra=17; return rejected && o.extra===17 && delete o.extra; \
+        }).join('/');",
+    );
+    assert_eq!(out, ["true/true/true"; 3].join(";"));
+}
