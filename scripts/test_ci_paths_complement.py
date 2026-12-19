@@ -50,7 +50,7 @@ NOT_CARGO_INPUT = (
     ("scripts/ci-lock.sh", "launcher of the local CI lock; no cargo result depends on it"),
     ("scripts/ci-scope.sh", "launcher of the local CI scope decision; no cargo result depends on it"),
     ("scripts/ci-sweep.sh", "local sweep; not read by a gated GitHub job"),
-    ("scripts/ci_target_dir.py", "refuses a local CI run whose cargo build directory is outside the worktree; no GitHub job runs it"),
+    ("scripts/ci_target_dir.py", "refuses a local CI run whose cargo build directory is outside the worktree; no GitHub job calls it"),
     ("scripts/ci_lock.py", "the local CI lock"),
     ("scripts/ci_scope.py", "the local CI scope decision; it decides which cargo tasks run, it is not an input of one (its controls run in the ungated `tools-test`)"),
     ("scripts/ci_change_set.py", "the local change set (the choice of crates for `mise run doc`, the input of the scope decision); it selects, it is not an input of one (its controls run in the ungated `tools-test`)"),
