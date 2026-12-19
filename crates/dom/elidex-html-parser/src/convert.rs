@@ -24,7 +24,11 @@ pub(crate) fn convert_document(tree: Tree, mode: Transport) -> ParseResult {
         &tree.rc_dom.document,
         document,
         &mut dom,
-        ParseFragmentOptions::default(),
+        // A Document that a parser builds allows declarative shadow roots.
+        ParseFragmentOptions {
+            allow_declarative_shadow: true,
+            ..ParseFragmentOptions::default()
+        },
         mode,
         &mut converted,
     );

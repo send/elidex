@@ -181,6 +181,25 @@ fn nested_tables_keep_the_order() {
     assert_eq!(texts(&parsed.dom, &parsed.scripts), ["a", "b", "c", "d"]);
 }
 
+#[test]
+fn both_backends_attach_declarative_shadow_roots_in_documents() {
+    for parsed in both(
+        "<div><template shadowrootmode=open><script>a</script></template>\
+         <template shadowrootmode=open><script>b</script></template></div>",
+    ) {
+        let dom = &parsed.dom;
+        let div = crate::test_helpers::find_tag(dom, parsed.document, "div").expect("div");
+        let root = dom.get_shadow_root(div).expect("attached");
+        assert_eq!(dom.children(root), parsed.scripts[..1]);
+        // A host takes one; the second stays a template.
+        let [template] = dom.children(div)[..] else {
+            panic!("one light child")
+        };
+        let contents = dom.template_contents_fragment(template).expect("contents");
+        assert_eq!(dom.children(contents), parsed.scripts[1..]);
+    }
+}
+
 /// The strict parse records a script, then gives up at the stray end tag. Its
 /// tree is gone, and the second parse lists every script once.
 #[test]
