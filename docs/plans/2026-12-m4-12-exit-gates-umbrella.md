@@ -321,8 +321,8 @@ boundary, with script-visible time and randomness fixed for the run. Consequence
   trait of CLAUDE.md's *Phase design* list). No such trait exists in `crates/` today (`git grep 'trait HttpTransport'`: 0
   hits; control `trait StorageBackend`: 1 hit). G3-3 depends on that seam and does not add a second interception path.
 - Whether the engine has a seam for a virtual clock and seeded randomness is unknown. This seam and the transport seam belong
-  to other areas; the PM assigns their owners and slots. An owner and a slot for each are conditions for G3-3's plan; the seams
-  themselves are a condition for its implementation.
+  to other areas: transport is `#11-net-http-transport-seam` (CS); time and randomness are `#11-vm-clock-injection` (VM P4),
+  widened to randomness (PM 1944). The seams themselves are a condition for G3-3's implementation.
 - A request with no captured response fails the site's load deterministically and is never sent to the network. It is recorded
   as its own outcome (§7.3).
 - **Open**: storing third-party site content is a legal question, and the repository is public (`gh repo view`:
@@ -439,12 +439,12 @@ says so, before a later step.
 | **G1-5** OS sandbox pin | I7's pin, the non-x86_64 Linux build of `elidex-sandbox`, the re-count of the enforcer defects | G1-1 | — | dependency-order X22 |
 | *(no slice)* checks that land with a fix: I1's rooting tests, I2's broker-input tests, I3–I6, I8–I11 | each check lands in the owning lane's fix PR, which also flips its table row | G1-1 | per row | I1 rooting: VM P4. I2 broker input: the owner of `#11-ws-broker-protocol-validation` (§5.3), and shell/app for `#11-renderer-clipboard-broker`. I3–I6, I8–I11: VM P4 (C1 for I5), L3 (the form program for the forms flag), net/SW, shell/app, Layout |
 | **H-1** headless load entry | one entry that loads a document from bytes or a capture, runs scripts to the end of observation, and hands back the world, read access to the display list, whether the document had scripts to run with evidence that they ran, whether it became completely loaded, and the exceptions reported (§7.3); used by G2-2 and G3-4 | G1-1 | the shell/app lane has started: it has no driver now, and starts once G1-1 fixes the security scope (D-f). Scout: what `build_pipeline_from_url` / `build_pipeline_from_loaded` (`crates/shell/elidex-shell/src/document_activation.rs`) already give without a window | shell/app owns the entry; CI/tools owns its use |
-| **G2-1** WPT snapshot | the provisional ID list, the pinned snapshot, its manifest and verifier | GC-1 | the upstream licence text is read, with the `deny` and attribution rules it triggers; if it does not allow an in-tree copy, the location goes back to the PM | none |
+| **G2-1** WPT snapshot | the provisional ID list, the pinned snapshot, its manifest and verifier | — | the upstream licence text is read, with the `deny` and attribution rules it triggers; if it does not allow an in-tree copy, the location goes back to the PM | none |
 | **G2-2** WPT runner | the runner in `crates/tools/elidex-wpt` (results per subtest, harness status apart), retirement of the JSON harness | H-1, G2-1 | — | VM (script harness needs), shell/app |
 | **G2-3** declarations and the job | the declaration shape, first declarations, the job `WPT (declared set)`, G2 rows `live` | G2-2 | at least one plugin crate has passing IDs to declare | every plugin-owning lane adds its IDs; cells that read geometry or style right after a write wait on `#11-forced-style-layout-flush-on-script-read` (X01), and those over tables or generated content also on `#11-render-constructs-in-dom-tree` |
 | **G3-1** the selection rule | candidate order, rounding and short strata, exclusion rules (§7.1) | — | — | none |
-| **G3-2** capture | the capture tool (from the crawler's fetch and `robots.rs`); the 100 sites, the recorded exclusions and the capture manifest, fixed together | G3-1 | Q1 answered (open) | none |
-| **G3-3** replay | replay at the transport seam, fixed time and randomness | G3-2 | for its plan: the transport seam and the time/randomness seams have an owner and a slot from the PM (§7.2); for its implementation: they exist | net/SW (seam), VM (time, randomness) |
+| **G3-2** capture | the capture tool (from the crawler's fetch and `robots.rs`); the 100 sites, the recorded exclusions and the capture manifest, fixed together; the site list joins the change check | G3-1, GC-1 (change check) | Q1 answered (open) | none |
+| **G3-3** replay | replay at the transport seam, fixed time and randomness | G3-2 | for its implementation: the transport seam and the time/randomness seams exist (owners and slots in §7.2) | net/SW (seam), VM (time, randomness) |
 | **G3-4** site runner, baseline, job | predicates and outcomes of §7.3, the baseline, the job `Sites (fixed list)`, G3 rows `live` | GC-1, H-1, G3-3 | — | shell/app (real load path); after G3 is met the K2 program may start (D4) |
 | **E-1** ECS record, first set | the bench set, control, predictions, recording workflow and data branch of §8.2 | — | — | Layout, L3 own the benches' workloads |
 | **E-2** ECS record, missing quantities | scaling series; parallel ratio when a parallel pass exists | E-1 | — | whichever lane adds parallel passes |
@@ -455,8 +455,13 @@ in it; E-1 starts early, since the record's use grows with its length.
 
 **Technical edges** (the only ones `dependency-order.md` takes; there is no data edge G1 → G2 → G3):
 
-- GC-1 → G1-1, G2-1 and every gate's jobs; G1-1 → {G1-2, G1-3, G1-4, G1-5}
+- GC-1 → G1-1 and every gate's jobs; G1-1 → {G1-2, G1-3, G1-4, G1-5}
+- GC-1's change check → {G2-3, G3-2}: the slice that first adds a gate's table (the WPT declarations, the site list) adds it to
+  that check, so no removal goes undeclared in between
 - G1-1 → the shell/app lane starts → H-1 → {G2-2, G3-4}. The runners of G2 and G3 wait on this chain, not on the start order
+- exceptions observable by the embedder (`#11-embedder-diagnostic-channel`, the output channel only, VM P4) → H-1's exception
+  output (the receiving side, shell/app) → G3-4's predicate E
+- {the row from G1-1, the fix with its test} → a V row is `live`; for a dormant row, {the row from G1-1, its check running}
 - G2-1 → G2-2 → G2-3; E-1 → E-2
 - G3-1 → G3-2 → G3-3 → G3-4; {transport seam, time/randomness seams} → G3-3's implementation
 
