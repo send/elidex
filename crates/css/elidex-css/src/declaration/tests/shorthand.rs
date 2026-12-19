@@ -314,6 +314,51 @@ fn parse_gap_zero_shorthand() {
 // --- List-style shorthand ---
 
 #[test]
+fn list_style_declaration_boundaries() {
+    for name in ["list-style-type", "list-style"] {
+        for (value, expected) in [
+            ("square", Some(("square", false))),
+            (
+                r"\75 pper-roman/**/ !important",
+                Some(("upper-roman", true)),
+            ),
+            ("42", None),
+            ("unrepresented", None),
+            ("circle !", None),
+            ("square square", None),
+            ("square inside", None),
+            ("square !important extra", None),
+        ] {
+            let css = format!("list-style-type: disc; {name}: {value}; color: red");
+            let inline = parse_decls(&css);
+            let sheet = crate::parse_stylesheet(&format!("li {{ {css} }}"), Origin::Author);
+            for decls in [&inline, &sheet.rules[0].declarations] {
+                assert_eq!(decls.len(), if expected.is_some() { 3 } else { 2 }, "{css}");
+                assert_eq!(decls[0].value, CssValue::Keyword("disc".into()));
+                assert_eq!(decls.last().unwrap().property, "color");
+                if let Some((keyword, important)) = expected {
+                    assert_eq!(decls[1].property, "list-style-type");
+                    assert_eq!(decls[1].value, CssValue::Keyword(keyword.into()));
+                    assert_eq!(decls[1].important, important);
+                }
+            }
+            // Priority is separate from a CSSOM value.
+            assert_eq!(
+                parse_value_for_property(name, value, None).is_some(),
+                expected.is_some_and(|(_, important)| !important),
+                "{css}"
+            );
+        }
+        let pending = parse_single(name, "var(--style)");
+        assert_eq!(pending[0].property, name);
+        assert!(matches!(pending[0].value, CssValue::Pending(_)));
+        let initial = parse_single(name, "initial");
+        assert_eq!(initial[0].property, "list-style-type");
+        assert_eq!(initial[0].value, CssValue::Initial);
+    }
+}
+
+#[test]
 fn parse_list_style_shorthand() {
     let decls = parse_single("list-style", "square");
     assert_eq!(decls.len(), 1);

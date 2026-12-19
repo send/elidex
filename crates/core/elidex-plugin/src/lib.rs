@@ -241,6 +241,23 @@ pub fn register_css_handler<H: CssPropertyHandler + Clone + 'static>(
     }
 }
 
+/// Parse one represented list-style-type identifier (CSS Lists 3 §3.4).
+/// The caller owns declaration boundaries and priority.
+pub fn parse_list_style_type(
+    input: &mut cssparser::Parser<'_, '_>,
+) -> Result<CssValue, ParseError> {
+    let ident = input
+        .expect_ident()
+        .map_err(|_| ParseError::simple("expected identifier"))?;
+    ListStyleType::from_keyword(ident)
+        .map(|kind| css_resolve::keyword_from(&kind))
+        .ok_or_else(|| ParseError {
+            property: String::new(),
+            input: ident.to_ascii_lowercase(),
+            message: "unexpected keyword".into(),
+        })
+}
+
 /// Parse a CSS keyword from the input, accepting only values in `allowed`.
 ///
 /// Returns `CssValue::Keyword(lowercase)` on success. This is a shared helper

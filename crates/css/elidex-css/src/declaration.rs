@@ -464,14 +464,11 @@ fn builtin_parser(name: &str) -> Option<BuiltinParser> {
         "max-width" | "max-height" => |name, input| misc::parse_max_dimension(input, name),
 
         // --- List style ---
-        "list-style-type" => |name, input| {
-            parse_keyword_property(
-                input,
-                name,
-                &["disc", "circle", "square", "decimal", "none"],
-            )
+        "list-style-type" | "list-style" => |_, input| {
+            parse_value_property(input, "list-style-type", |i| {
+                elidex_plugin::parse_list_style_type(i).map_err(|_| ())
+            })
         },
-        "list-style" => |_, input| misc::parse_list_style_shorthand(input),
 
         // --- Gap properties ---
         "row-gap" | "column-gap" => {

@@ -91,9 +91,7 @@ impl CssPropertyHandler for TextHandler {
                     "plaintext",
                 ],
             )?,
-            "list-style-type" => {
-                parse_keyword(input, &["disc", "circle", "square", "decimal", "none"])?
-            }
+            "list-style-type" => elidex_plugin::parse_list_style_type(input)?,
             _ => return Ok(vec![]),
         };
         Ok(vec![PropertyDeclaration::new(name, value)])

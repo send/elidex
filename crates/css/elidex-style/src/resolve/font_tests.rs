@@ -199,6 +199,37 @@ fn inherited_keyword_enum_resolve() {
 }
 
 #[test]
+fn list_style_type_preserves_aliases_and_inherited_values() {
+    let ctx = default_ctx();
+    let root = build_computed_style(&PropertyMap::new(), &ComputedStyle::default(), &ctx);
+    assert_eq!(root.list_style_type, ListStyleType::Disc);
+    let parent = ComputedStyle {
+        list_style_type: ListStyleType::UpperLatin,
+        ..root
+    };
+    for (tokens, expected) in [
+        ("", ListStyleType::UpperLatin),
+        ("unset", ListStyleType::UpperLatin),
+        ("inherit", ListStyleType::UpperLatin),
+        ("initial", ListStyleType::Disc),
+        ("none", ListStyleType::None),
+        ("lower-alpha", ListStyleType::LowerAlpha),
+        ("lower-latin", ListStyleType::LowerLatin),
+        ("upper-alpha", ListStyleType::UpperAlpha),
+        ("upper-latin", ListStyleType::UpperLatin),
+    ] {
+        let declarations =
+            elidex_css::parse_declaration_block(&format!("list-style-type: {tokens}"));
+        let mut winners = PropertyMap::new();
+        for decl in &declarations {
+            winners.insert("list-style-type", &decl.value);
+        }
+        let child = build_computed_style(&winners, &parent, &ctx);
+        assert_eq!(child.list_style_type, expected, "{tokens}");
+    }
+}
+
+#[test]
 fn inherited_keyword_enum_inherits() {
     let ctx = default_ctx();
     for (check_fn, parent_mod) in [

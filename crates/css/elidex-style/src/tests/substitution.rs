@@ -6,6 +6,22 @@ fn computed_custom(declarations: &str, property: &str) -> String {
 }
 
 #[test]
+fn list_style_type_substitution_and_inheritance() {
+    use elidex_plugin::ListStyleType;
+    for name in ["list-style-type", "list-style"] {
+        for (tokens, expected) in [
+            ("upper-latin", ListStyleType::UpperLatin),
+            ("square inside", ListStyleType::LowerAlpha),
+        ] {
+            let (_, _, style) = resolve_single(&format!(
+                "body {{ list-style-type: lower-alpha }} div {{ --s: {tokens}; {name}: disc; {name}: var(--s) }}"
+            ));
+            assert_eq!(style.list_style_type, expected, "{name}: {tokens}");
+        }
+    }
+}
+
+#[test]
 fn substitutions_preserve_token_boundaries_and_source() {
     for (declarations, expected) in [
         ("--x:a/*b*/; --m:var(--x)*", "a/*b*/*"),

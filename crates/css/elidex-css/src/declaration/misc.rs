@@ -1,5 +1,5 @@
 //! Miscellaneous property parsers (border-radius, opacity, text-decoration,
-//! text-align, gap, overflow, max-dimension, list-style, content,
+//! text-align, gap, overflow, max-dimension, content,
 //! border-spacing, background).
 
 use cssparser::{Parser, Token};
@@ -406,37 +406,6 @@ pub(super) fn parse_max_dimension(input: &mut Parser, name: &str) -> Vec<Declara
         return single_decl(name, val);
     }
     parse_value_property(input, name, parse_non_negative_length_or_percentage)
-}
-
-// --- List-style shorthand ---
-
-/// Parse `list-style` shorthand, extracting only `list-style-type`.
-///
-/// Rejects declarations with extra unknown tokens after the keyword, while
-/// allowing `!important` (starts with `!`) to remain for the caller.
-pub(super) fn parse_list_style_shorthand(input: &mut Parser) -> Vec<Declaration> {
-    let allowed = &["disc", "circle", "square", "decimal", "none"];
-    input
-        .try_parse(|i| -> Result<Vec<Declaration>, ()> {
-            let kw = try_parse_keyword(i, allowed).map_err(|_| ())?;
-            // Reject trailing tokens that are not `!important`.
-            // Peek via try_parse (always rolls back on Err).
-            let has_extra = i
-                .try_parse(|peek| {
-                    let tok = peek.next().map_err(|_| ())?;
-                    if matches!(tok, Token::Delim('!')) {
-                        Err(()) // Likely !important — roll back, allow
-                    } else {
-                        Ok(()) // Unknown extra token — signal rejection
-                    }
-                })
-                .is_ok();
-            if has_extra {
-                return Err(());
-            }
-            Ok(single_decl("list-style-type", CssValue::Keyword(kw)))
-        })
-        .unwrap_or_default()
 }
 
 // --- Content property ---
