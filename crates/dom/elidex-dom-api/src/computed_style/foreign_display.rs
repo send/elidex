@@ -1,0 +1,100 @@
+//! CSS Display 3 §2.8 and Appendix B through getComputedStyle.
+use super::*;
+use elidex_ecs::{Attributes, Namespace, NewNodeOwner};
+use elidex_plugin::Size;
+
+fn append(dom: &mut EcsDom, parent: Entity, name: &str, ns: Namespace) -> Entity {
+    let node = dom.create_element_ns(
+        name,
+        ns,
+        Attributes::default(),
+        NewNodeOwner::ownerless_fixture(),
+    );
+    assert!(dom.append_child(parent, node));
+    node
+}
+
+fn resolve(dom: &mut EcsDom, css: &str) {
+    let sheet = elidex_css::parse_stylesheet(css, elidex_css::Origin::Author);
+    elidex_style::resolve_styles(dom, &[&sheet], Size::new(300., 200.));
+}
+
+fn check(dom: &mut EcsDom, node: Entity, expected: &str) {
+    let value = GetComputedStyle
+        .invoke(
+            node,
+            &[JsValue::String("display".into())],
+            &mut SessionCore::new(),
+            dom,
+        )
+        .unwrap();
+    assert_eq!(
+        value,
+        JsValue::String(expected.into()),
+        "{:?}",
+        dom.get_tag_name(node)
+    );
+}
+
+#[test]
+fn foreign_contents_document_element() {
+    for (name, ns) in [("svg", Namespace::Svg), ("math", Namespace::MathMl)] {
+        let mut dom = EcsDom::new();
+        let doc = dom.create_document_root();
+        let root = append(&mut dom, doc, name, ns);
+        resolve(&mut dom, "* { display: contents }");
+        check(&mut dom, root, "block");
+        resolve(&mut dom, "* { display: none }");
+        check(&mut dom, root, "none");
+    }
+}
+
+#[test]
+fn foreign_contents_svg_parent_changes() {
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let html = append(&mut dom, doc, "html", Namespace::Html);
+    let outer = append(&mut dom, html, "svg", Namespace::Svg);
+    let foreign = append(&mut dom, outer, "foreignObject", Namespace::Svg);
+    let inner = append(&mut dom, outer, "svg", Namespace::Svg);
+    let child = append(&mut dom, inner, "g", Namespace::Svg);
+    for (parent, expected) in [
+        (outer, "contents"),
+        (html, "none"),
+        (foreign, "none"),
+        (outer, "contents"),
+    ] {
+        if dom.get_parent(inner) != Some(parent) {
+            assert!(dom.append_child(parent, inner));
+        }
+        resolve(&mut dom, "svg { display: contents } g { display: inherit }");
+        check(&mut dom, outer, "none");
+        check(&mut dom, inner, expected);
+        check(&mut dom, child, expected);
+    }
+}
+
+#[test]
+fn foreign_contents_element_categories() {
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let svg = append(&mut dom, doc, "svg", Namespace::Svg);
+    let text = append(&mut dom, svg, "text", Namespace::Svg);
+    let mut rows = vec![(text, "none")];
+    for name in ["a", "g", "switch", "use"] {
+        rows.push((append(&mut dom, svg, name, Namespace::Svg), "contents"));
+    }
+    for name in ["tspan", "textPath"] {
+        rows.push((append(&mut dom, text, name, Namespace::Svg), "contents"));
+    }
+    for name in ["defs", "symbol", "path", "foreignObject"] {
+        rows.push((append(&mut dom, svg, name, Namespace::Svg), "none"));
+    }
+    let math = append(&mut dom, svg, "math", Namespace::MathMl);
+    rows.push((math, "none"));
+    rows.push((append(&mut dom, math, "mi", Namespace::MathMl), "none"));
+    resolve(&mut dom, "* { display: contents }");
+    for (node, expected) in rows {
+        check(&mut dom, node, expected);
+    }
+}
