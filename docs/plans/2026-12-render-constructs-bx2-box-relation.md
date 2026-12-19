@@ -1,6 +1,7 @@
 # BX-2: the box relation, its single entry, and fixup's invocation (per-PR plan-memo)
 
-- **Draft 1**, 2026-12-19. Owner: Layout; L3 reviews the accessibility readers and gives the answer type. Base:
+- **Draft 2**, 2026-12-19 (the cut adopted with the architect's condition, PM 1951; L3's answers, PM 1952). Owner:
+  Layout; L3 reviews the accessibility readers and gives the answer type. Base:
   `428263f9d` for §4 to §6, `375aeb19d` for §7 on.
 - Parent: `2026-12-render-constructs-out-of-dom-tree.md`, row BX-2 of §5, with §4, §5.3 and §5.4. The question "does
   this get a box" is `2026-12-box-generation-predicate.md` ("the predicate memo"), which has passed review (PM 1941).
@@ -14,9 +15,12 @@
    inline box, so fixup never runs there today. The hoisted walk has to leave the same parents out.
 3. **The readers do not all agree today** (§6). K1 to K8 list the differences, each with the answer one entry gives.
    Four can be seen on a page (K1b, K1c, K4, K6) and are fixed before BX-2 (PM 1928). K3 turns out to need nothing.
-4. **The slice is cut in three** (§9): the publishing entry, then the fixup hoist, then the relation with its readers.
+4. **The slice is cut in three** (§9, PM 1951): the publishing entry and the fixup hoist, in either order, then the
+   relation with its readers.
 5. **BX-2 needs one of the umbrella's two style queries, not both** (§7.3). The second one keeps derived copies
    current, and BX-2 has no copy yet.
+6. **The sweep of old boxes keeps its own key** (§7.7). The umbrella has BX-2 replace it by membership; that would leave
+   boxes the sweep removes today.
 
 ## §1. What BX-2 adds, and what stays
 
@@ -134,7 +138,8 @@ The walk therefore carries one state down: *dispatched* or *inside inline*. Unde
 block-level, a float, an item, atomic or absolutely positioned is dispatched; an inline child is *inside inline*.
 Inside inline, atomic descendants are dispatched again, and so are absolutely positioned ones unless a positioned box
 that was not dispatched lies between them and their container. So the state also says whether the nearest positioned
-ancestor was dispatched. A table hands the state to its captions and cells. This state is not B or D of the predicate: those say who has a box, and the walk asks them first
+ancestor was dispatched. A table hands the state to its captions and cells. This state is not B or D of the
+predicate: those say who has a box, and the walk asks them first
 to leave out `none` subtrees.
 
 **How this is checked:** before the old calls are removed, a test hook records the parents on which they run. The set
@@ -296,13 +301,21 @@ this crate, no other crate re-exports it, and `rebuild` has that one caller.
 | Part of the stamp | What it catches | Where it comes from |
 |---|---|---|
 | the root is alive and is still `document_root()` | a destroyed or replaced root | existing |
-| the tree version | insertion, removal, reparenting, slot assignment, a teardown with a surviving parent or host | the World's one mutation counter, `descendants_version`, which is private to `elidex-ecs` today. BX-2 needs a read accessor: **L3's** |
+| the tree version | insertion, removal, reparenting, slot assignment, a teardown with a surviving parent or host | the World's one mutation counter, `descendants_version` (`elidex-ecs/src/dom/mod.rs:109`), private today. BX-2c adds one `&self` method that returns it; L3 agreed and reviews it (PM 1952) |
 | the style generation | a changed `display` or pair `content` | a counter on the Document (NEW), advanced by the style pass each time it completes and by the sample stage when it writes a value that box construction reads |
 
 - **Why the World's counter and not the root's own version.** A node moved to another root, or a subtree destroyed
   after it was detached, need not change the version of this root in a way a reader can tell. The World's counter
-  moves for the first, and L3 is asked to confirm it for every destroy (§10). It also moves for changes elsewhere, and then the cost is a rebuild, never a wrong
+  moves for the first. For destruction L3 confirmed it (PM 1952): every destroy that can reach a member moves the
+  counter, or the detach before it did. It also moves for changes elsewhere, and then the cost is a rebuild, never a wrong
   answer.
+- **One destroy does not move it: that of the Document itself.** `detach` returns early for an entity with no parent.
+  So the root row of the table is a condition of its own and not a shortcut (S1b).
+- **The counter is compared for equality only.** It wraps, and it also moves for text, attribute and pseudo-element
+  changes.
+- **Limit.** `world_mut()` is public, and a `despawn` through it skips the counter. Only three tests do that today.
+  Closing the route belongs to `#11-ecs-component-write-capability` and
+  `#11-ecsdom-raw-mutation-primitive-encapsulation`.
 - **One query is enough in BX-2.** The umbrella names two: "an input of box construction changed" and "only a pair's
   style or a sample changed". The second keeps the style copies of render-only boxes current. BX-2 creates no such
   box, so it lands the first, and BX-3, the first owner of a copy, adds the second. Every frame runs the style pass
@@ -338,20 +351,41 @@ Today a frame is one function, `re_render`. It delivers observer records, runs t
 then styles, samples, lays out and builds the display list. A hit must not fire a blur event, so it cannot call that.
 
 - **The entry** is the middle part as its own function: style pass, transitions and animations, sample, fixup, box
-  construction, layout. It takes the stylesheets as an argument. The frame and the hit boundary collect them from the
+  construction, layout. It takes its parts and not the pipeline
+  (below), the stylesheets among them. The frame and the hit boundary collect them from the
   DOM through one helper; the initial build passes the ones it parsed, as today.
 - **The initial build has no animation phase.** It creates the `DocumentTimeline` after its display list. The entry
   runs the animation phase only if the Document has that component. This is a question about the document's state and
   not a mode of the entry, so the initial build keeps its first frame (cell H4).
 - **The hit boundary**, `PipelineResult::hit_test`, calls the entry if there is no valid view or no completed screen
   geometry, then tests. Its own preparation of the projection goes away.
-- **Public target.** The hit entity passes through one query over provenance, in L3's answer type. On a `Principal` box
-  it is the identity, so BX-2 changes no target.
+- **Public target.** The hit entity passes through one query over provenance. L3 writes the answer type next (PM 1952):
+  a type that wraps one entity and that only this query can make, in this crate, returned by `PipelineResult::hit_test`
+  in place of the raw entity. The DOM boundary is another type and no part of a hit result. The shape gives BX-2c what
+  it needs. One thing to write into the type: on a `Principal` box the query is the identity, so until BX-3 and BX-4
+  the wrapped entity can still be a pair's Text or a fixup wrapper. "An element of the author" is true of it only then.
 - **The paged entry** runs fixup and construction itself and does not publish. On exit it removes the stamp and marks
   the screen geometry invalid, also when it returns early: the print styles are written by then. The existing test
   `a_zero_write_paged_early_return_leaves_the_phase_alone` covers the function in `elidex-render`, which keeps its
   behaviour; the invalidation is one level up, where the print style is written.
-- **X01** shares this entry. Whichever lands first creates it (PM 1740).
+- **X01** shares this entry. It is the one entry of PM 1740's contract. Whichever of BX-2a and X01 lands first creates
+  it, and the other adds its callers only; there is no order between them (PM 1951).
+
+**Input row for X01's owner: a script read as the third caller.** X01 is the forced flush before a script reads
+geometry or style (`#11-forced-style-layout-flush-on-script-read`, owner Layout; its requirements FU-3 to FU-6 are in
+`2026-10-content-visibility.md`). Its call has to fit without changing the function:
+
+| What X01's call brings | What the entry therefore looks like |
+|---|---|
+| Script is running, so the script engine inside `PipelineResult` is borrowed | it takes a struct of the parts it uses: the DOM, the Document, the stylesheets, the CSS registry, the animation engine, the viewport, the engine mode, the fonts. The phases between style and layout read no other field today, checked by listing the fields they use. `&mut PipelineResult` would shut X01 out |
+| It may run several times in one task (FU-6) | the "before" styles of a transition are taken from the World inside the entry, at each call, and are not an argument |
+| Forced and frame styles are the same (FU-3) | no flag says who calls. The entry samples at the timeline's current time and does not advance it; advancing stays the frame's |
+| No script may run in it | it fires no event and delivers no record. What must fire is queued, as today, for the frame |
+| It needs no picture | the display list stays with the frame. The viewport overflow is returned, and the caller stores it |
+| The session's pending writes come first (FU-R2) | not the entry's: a caller flushes before it calls |
+| The call comes from crates that cannot name the shell (FU-5) | not the entry's: X01 brings the route |
+
+Cell E2 stands in for that caller until X01 lands.
 
 **The named change is a little wider than "a moved element".** Any script change that moves the tree version, a text or
 an attribute change included, makes the next hit lay out first. The result is the page as the script left it. Not
@@ -364,6 +398,28 @@ matching lines at `375aeb19d`, verified 2026-12-19 via `grep -rnE` for the nine 
 upper bound). Many build a tree with no Document. They need a relation before the call. The crate offers one fixture
 function, under a `fixtures` feature as `elidex-ecs` has, which builds the relation from a given element. It uses the
 same walk, so a fixture cannot get a shape that a page cannot.
+
+### §7.7 The sweep of old boxes is inherited, with its key
+
+`#11-layout-box-retained-after-display-none` lands before BX-2c in L1's PR (plan `2026-12-screen-layout-publication.md`,
+`80e547fc`, to be revised; conditions C1 to C4, PM 1909 and 1915). At the end of `layout_tree` it removes the box of
+every entity that no definitive placement marked in this pass. BX-2c was to replace the mark by membership in the
+relation. **It does not**, because the two sets differ:
+
+| Entity | Placed in this pass | Member by §7.4 |
+|---|---|---|
+| a child of a control that went from `display: flex` to `block` | no | yes |
+| a child of a `display: table-column` box | no | yes, until BX-4's fixup drops it |
+
+With membership as the key, the box of the first one would stay: the defect the sweep was written for. The mark says
+"layout placed it", the relation says "the rules give it a box". These are two facts, so keeping both is no duplicate.
+The mark can go when the two sets are equal, which needs at least BX-4 and IBP-layout. The removal
+then belongs to the last of the slices that make them equal.
+
+What C1 to C4 give BX-2c: the sweep is one place at the end of layout, inside the entry of §7.5 (C1, C2); readers
+already handle an element without a box (C3); marks left by print are cleared when the next screen pass starts (C4), which
+fits the paged entry's exit above. Nothing is missing. This changes a sentence of the umbrella (row BX-2, "to box
+membership"); §10.
 
 ## §8. Cells
 
@@ -381,14 +437,17 @@ same walk, so a fixture cannot get a shape that a page cannot.
 | R4 | an absolutely positioned `host::before`, and an in-flow one | first: laid out and painted as before; second: absent as before | relation |
 | R5 | a probe that overwrites a style on a slotted descendant of a flex item | the style is restored (K8) | relation |
 | N6 | an inline child set to `none` and back | no text painted in between; the right text after (K9) | relation |
-| S1 | build; then insert, remove, move to another root, change a slot assignment, destroy a subtree, destroy the root | no view after each | relation |
+| S1 | build; then insert, remove, move to another root, change a slot assignment, destroy one member, destroy a subtree | no view after each | relation |
+| S1b | build; then destroy the Document, and nothing else | no view. Fails if the root condition is dropped from the stamp | relation |
 | S2 | build; then a style pass that changes a `display` | no view until the rebuild | relation |
 | S3 | build; destroy an element; create another that reuses its index | the new entity is not a member | relation |
 | S4 | a paged run that writes nothing | no view and no screen geometry afterwards | relation |
 | H1 | the umbrella's C-hit-stale: move an element by script, then hit | found at its new place | relation |
 | H2 | a script change that removes the focused element, then a hit, with no frame between | no event is fired by the hit; the next frame fires what it fires today | entry and relation |
 | H3 | a hit that starts a transition, then a frame | one transition, not two | entry and relation |
+| E2 | a test caller holding the parts only, while the script engine is borrowed: change a style by script, call the entry twice, then run a frame | fresh geometry after the first call; one transition start in all; no event from either call; the frame's styles equal those of the second call | entry |
 | H4 | the initial build through the entry, with a CSS animation and a transition on the page | styles, boxes and display list equal to the base; the animation starts where it starts today | entry |
+| P1 | a `button` with `display: flex` and a child; then `display: block` | the child's old box is gone after the pass, although it is a member | relation |
 | W1 | manifests and sources | §7.2, condition 1 | relation |
 | W2 | PM 1393's three counters on L1's intrinsic fixture, N = 16 and 32 | builds: 1 per pass; members copied by lookups: 0 | relation |
 | W3 | the umbrella's C-reprepare | rows, order and geometry equal without the preparations inside table layout | hoist |
@@ -397,32 +456,39 @@ The umbrella's C-none, C-root, C-teardown, C-abs-gen, C-empty-cell and the three
 
 **Mutants.** Go below an inline element → F2. Take every absolutely positioned box → F2b. Go below a replaced block → F3. Skip the wrappers just made → F4. Stamp
 before fixup → F5. Keep one reader on the DOM → R1 (one per family). Drop the positioned pair → R4; add the in-flow one
-→ R4. Save only physical descendants → R5. Use the root's own version → S1. Leave components on former members → S3.
+→ R4. Save only physical descendants → R5. Use the root's own version → S1. Leave components on former members → S3. Drop the root
+condition → S1b. Use membership as the sweep's key → P1.
 Let a hit call the whole frame → H2.
 
-## §9. Cut
+## §9. Cut (PM 1951)
 
 Three PRs, each with its own gate:
 
-| | PR | Why it can land alone |
-|---|---|---|
-| BX-2a | the publishing entry: `re_render` and the initial build call one function. No hit change | it has two callers at once, and X01 needs the same function |
-| BX-2b | the hoist of fixup, with the re-prepares inside table layout if W3 passes | the seam the umbrella admits |
-| BX-2c | crate, predicate, relation, stamp, all readers of class A, the hit boundary, the paged entry | readers must not be split over two relations |
+| | PR | Why it can land alone | Waits for |
+|---|---|---|---|
+| BX-2a | the publishing entry (§7.5): `re_render` and the initial build call one function. No hit change | it has two callers at once | nothing. If X01 has created the entry, BX-2a adds these callers only |
+| BX-2b | the hoist of fixup, with the re-prepares inside table layout if W3 passes | the seam the umbrella admits | nothing |
+| BX-2c | crate, predicate, relation, stamp, all readers of class A, the hit boundary, the paged entry | readers must not be split over two relations | BX-2a or X01's entry; BX-2b; §10 |
 
-The umbrella admits one seam, the hoist. BX-2a is a second cut, but no reader of the tree is in it, so its reason
-against halves does not apply. **The PM is asked to accept it** (§10).
+**BX-2a and BX-2b have no order.** The hoist runs at the start of `layout_tree` and in the paged entry, in
+`elidex-layout` and `elidex-render`. The entry is in the shell and calls `layout_tree`. Neither edits what the other
+reads.
+
+The umbrella admitted one seam, the hoist. BX-2a is a second one: no reader of the tree is in it, so the reason against
+halves does not apply. The architect passed it on the condition that the entry is PM 1740's single one, which §7.5's
+input row answers. The umbrella's BX-2 row records the cut, in the same PR as this memo.
 
 BX-2c stays large: 48 lines in 7 crates, and the fixtures of §7.6. Inside the PR the commits go crate by crate, with
 the fixture function first. K8 and the paged entry are the two places where more than a call changes.
 
-## §10. Needed from others before code
+## §10. Needed from others
 
-| From | What |
-|---|---|
-| PM | the cut of §9; the order with X01 for the publishing entry |
-| L3 | a read accessor for the World's mutation counter, as part of the one version contract of `#11-ecs-component-write-capability`; whether every destroy that can reach a member moves it (S1 and S3 test this); the public-target answer type (PM 1406) |
-| L1 | that the sample stage may advance the style generation when it writes a value box construction reads |
-| BX-1 | lands first: positive roots |
-| Layout | `#11-layout-box-retained-after-display-none` lands before BX-2c (PM 1561). It has no plan yet, and its re-evaluation date is 2026-12-19 |
-| L1 | the three PRs of §6 land before BX-2c |
+| From | What | State |
+|---|---|---|
+| PM, architect | the cut | adopted, PM 1951 |
+| PM | §7.7: the sweep keeps its mark, against the umbrella's "to box membership" | **open** |
+| L3 | the read accessor and what a destroy does to the counter | answered, PM 1952 (§7.3) |
+| L3 | the public-target answer type (PM 1406) | next from L3; BX-2c waits for it |
+| L1 | requirement: the sample stage advances the style generation when it writes a value box construction reads | routed by the PM when BX-2c is scheduled (PM 1950) |
+| L1 | before BX-2c, in this order (PM 1915): the `InlineClientRects` shift PR, the PR of §7.7, K1a and K1c. Then the PRs of K1b with K6, and of K4 (§6) | planned |
+| L3 | BX-1, positive roots, before BX-2c | umbrella |
