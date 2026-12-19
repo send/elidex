@@ -533,15 +533,14 @@ impl VmInner {
                             }
                             // ECMA-262 §15.2.3 EvaluateFunctionBody step 4 —
                             // a function body implicit-returns
-                            // `ReturnCompletion(undefined)`. The class-ctor
-                            // [[Construct]]-observable substitute (§10.2.2
-                            // step 12-13 thisArgument or step 15-17
-                            // thisBinding) happens out-of-band after this
-                            // Undefined surfaces: `do_new` /
-                            // `complete_inline_frame` for the common `new
-                            // X(...)` path, `construct_synchronous` for
-                            // `super(...)` / CE upgrade / native-ctor
-                            // entries — no `is_class_ctor` carve-out here.
+                            // `ReturnCompletion(undefined)`. For this result,
+                            // §10.2.2 [[Construct]] returns thisArg for a base
+                            // constructor (step 13) or reads the derived
+                            // binding via ? GetThisBinding (steps 14–17).
+                            // VM-defined substitution in complete_inline_frame
+                            // or construct_synchronous can mask an uninitialized
+                            // binding (conformance defect, R-JS-2). §9.1.1.3.3
+                            // step 2 requires ReferenceError in that case.
                             FrameKind::Function => JsValue::Undefined,
                         };
                         self.pop_frame();
@@ -1094,8 +1093,12 @@ impl VmInner {
     /// Pop a non-entry call frame pushed by the single dispatcher, restore
     /// parent state, and push the return value onto the caller's stack.
     ///
-    /// Handles constructor semantics: if `new_instance` is set and `return_value`
-    /// is not an object, the instance is returned instead.
+    /// An object wins (ECMA-262 §10.2.2 step 12). VM-defined fallback
+    /// uses the frame's current `new_instance` when set. Step 13 allows
+    /// thisArg only for base. Applying this to derived constructors is a
+    /// conformance defect (R-JS-2). Steps 14–17 require TypeError for a
+    /// non-undefined primitive and GetThisBinding for undefined, throwing
+    /// ReferenceError if uninitialized (§9.1.1.3.3 step 2).
     pub(crate) fn complete_inline_frame(&mut self, return_value: JsValue) {
         let frame = self.frames.pop().unwrap();
         self.close_upvalues(&frame.local_upvalue_ids);
