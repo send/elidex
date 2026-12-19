@@ -223,6 +223,38 @@ fn wrapped_slotted_cell_keeps_its_place_among_assigned_nodes() {
     }
 }
 
+/// A row formed across two slots of one host. The cell of the second slot shares the
+/// wrapper of the first, so its own slot does not list it until
+/// `#11-render-constructs-in-dom-tree` (BX-4); no slot lists a node that is not its own.
+#[test]
+fn row_across_two_slots_puts_no_cell_in_the_wrong_slot() {
+    let mut p = Page::new();
+    let host = p.add(p.body, Display::Block);
+    let root = p.dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
+    let [(a, x), (b, y)] = ["a", "b"].map(|name| {
+        let slot = p
+            .dom
+            .create_element_ownerless_fixture("slot", Attributes::default());
+        p.dom.set_attribute(slot, "name", name);
+        p.style(slot, Display::Contents);
+        assert!(p.dom.append_child(root, slot));
+        let cell = p.add(host, Display::TableCell);
+        p.dom.set_attribute(cell, "slot", name);
+        (slot, cell)
+    });
+    for _ in 0..2 {
+        p.layout();
+        p.assert_order(&[x, y]);
+        assert_eq!(p.origin(x).1, p.origin(y).1);
+        for flatten in [false, true] {
+            assert_eq!(p.dom.assigned_nodes(a, flatten), [x]);
+            assert_eq!(p.dom.assigned_nodes(b, flatten), []);
+        }
+        assert_eq!(p.dom.current_assigned_slot(x, true), Some(a));
+        assert_eq!(p.dom.current_assigned_slot(y, true), None);
+    }
+}
+
 #[test]
 fn anonymous_parts_take_the_place_of_the_children_they_wrap() {
     let mut p = Page::new();
