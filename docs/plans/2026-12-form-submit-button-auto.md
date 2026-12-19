@@ -67,12 +67,26 @@ inline test と comment を下表で分離し、別に `git grep -n -E 'is_submi
 | elidex-form focus_snapshot.rs:175、sizing.rs:46、elidex-render builder/form.rs:129、elidex-a11y roles.rs:144 | blur 対象、寸法、描画、role。全 button の共通処理を維持 |
 | roles.rs:275、core value_mode.rs:198、form focus_snapshot.rs:393,427、form value_mode.rs:286 | inline test。kind の期待値は維持 |
 | elidex-form submit.rs:303–306、lib.rs:66 | 定義を移し、submit モジュールとそのテストは core の定義を import。旧定義と古い欠陥 comment は削除 |
-| submit.rs:171–181 | F1 の答えは意味の読み手。末尾追加の条件を述語と非空 name にする。読み取り用 FCS 借用の前に判定。末尾追加自体、disabled / datalist の既存差は fe1 |
+| submit.rs:171–181 | 選ばれた submitter の entry。§4.10.22.4 step 5.1 は button と submitter の同一性を問う。ここは現在の submit 資格を再判定せず、kind と name の既存判定を維持。末尾追加の撤去、disabled / datalist の既存差は fe1 |
 | submit.rs:163,197,213–219,236 | dialog の値、action、method の override は既に述語経由。呼ぶたび再判定 |
 | elidex-js vm/host/html_form_proto.rs:518–542 | requestSubmit の明示引数。現行の述語 → owner の順を維持。null / undefined の経路は独立 |
 | 同 html_button_proto.rs:282–315 | getter の固定既定値付き属性反映を core 問合せへ。setter を経由する更新も試験 |
 | elidex-shell content/event_handlers.rs:123–156 | click listener が戻った後の enabled な control に対して submit 枝を述語で選ぶ。例は `Some(_) if is_submit_button(...)`。radio、select、reset、キャンセル済み、非主ボタンの制御を維持 |
 | 同 content/form_input.rs:132–157 | submit の発火後に build_form_submission が改めて読む。暗黙送信の入口は触らない |
+
+### §1.2 ファイルの大きさ (親 §5.1)
+
+基点の `wc -l` と編集見込み。今回の構成なら先行 split は不要。実装直前に main と
+rustfmt 後の見込みを再確認し、1000 行を超える既存ファイルがあれば、凝集した単位を先に単独 PR で分ける。
+
+| 対象 | 基点 → 見込み | 分け方 |
+|---|---|---|
+| elidex-form-core lib.rs | 996 → 992 前後 | 262–268 の 7 行を 1 行の分類呼出しにし、module 宣言と re-export で 2 行追加。doc は置換。parser、分類本体と述語は新規 button.rs (約 100 行) |
+| 同 lib_tests.rs | 923 → 923 | parser と述語の試験は新規 button_tests.rs (約 180 行) |
+| shell content/event_handlers.rs | 953 → 958 以下 | click の guard だけ。テスト本体を入れない |
+| shell content_tests.rs | 929 → 932 以下 | 子 module 宣言のみ。click の cell は新規 content_submit_button_tests.rs (約 180 行) |
+| elidex-form submit.rs / submit_tests.rs / lib.rs | 591 → 約 580 / 777 → 約 875 / 69 → 約 70 | 定義を移し、override と entry の対照を追加 |
+| VM html_button_proto.rs / tests_html_button_proto.rs / tests_form_submit.rs | 401 → 約 400 / 194 → 約 310 / 251 → 約 330 | getter と呼出別の試験 |
 
 ## §2. 結合する条件と順序
 
@@ -81,7 +95,7 @@ inline test と comment を下表で分離し、別に `git grep -n -E 'is_submi
 
 | 交点 | 壊れ方 | 判別する試験 |
 |---|---|---|
-| PRED × CONTENT | requestSubmit だけ直り、非 submit の名前と override が残る | 同じ entity で command を追加してから build_form_submission を再実行 |
+| PRED × CONTENT | submit 後の再判定で選ばれた submitter の entry を落とす | submit listener で commandfor を追加。entry は残り、override だけが失効する |
 | PRED × EVENT | click の前の答えで送信する | listener が commandfor を付ける場合と外す場合を両方走らせる |
 | PRED × PATH | VM getter と shell が異なる型判定を使う | 同じ fixture で getter、requestSubmit、実クリックを別々に観測 |
 | PRED × 親・属性 | 再分類が走らないときだけ古い答えを読む | 同じ kind の明示 submit ↔ Auto、再親化、属性の付け外し |
@@ -111,7 +125,7 @@ datalist の除外を先行させない。fe1 の TypeError の期待値は fe0 
 | WHATWG HTML §4.10.3 | requestSubmit 1.2 | submit button with matching or different owner | html_form_proto | ✓ | yes |
 | WHATWG HTML §4.10.22.3 | 10, 12 | submitter override or form fallback | submit_button_attr | ✓ | yes |
 | WHATWG HTML §4.10.22.3 | 11.3–5 | optional value or null, image deferred H1 | build_form_submission | H1 | yes |
-| WHATWG HTML §4.10.22.4 | 5.1 | submitter vs other buttons in existing tail path | build_form_submission | fe1 | yes |
+| WHATWG HTML §4.10.22.4 | 5.1 | preserve selected button identity across submit listeners | build_form_submission | fe1 | yes |
 
 **Breadth** K=1, M=17。単一 PR。Full enum の H1 と fe1 は親計画の既存境界。
 
@@ -140,7 +154,7 @@ button が select の最初の要素の子かどうかで決まる inert と sub
 | same-kind | command あり、IDL type を submit → bogus → submit、属性を削除 | submit → button → submit → button。各時点で述語と一致 |
 | request-order | 別 form の Auto に command を付けて requestSubmit、外して再試行 | TypeError → NotFoundError。どちらも submit なし。正しい owner の submit は listener が一度受けて cancel |
 | click-commandfor-button-no-submit | form の中の named button を主ボタンでクリック | commandfor ありは submit 0、なしは 1。listener で属性を付けると 0、外すと 1。cancel と disabled は 0 |
-| tail / override | form は GET /base、button は POST /override、name=b、value=v | 素の Auto は b=v が一度、POST /override。command 追加後は b なし、GET /base。明示 submit で復帰 |
+| tail / override | form は GET /base、button は POST /override、name=b、value=v | 素の Auto は b=v が一度、POST /override。submit listener で command または commandfor 追加後も b=v が一度、GET /base。明示 submit で POST /override に復帰 |
 | dialog | dialog 内 form の method=dialog、button の value=v | 同じ遷移で Some(v) → None → Some(v)。値なしは None |
 | input guard | input type=submit に command と commandfor、type=text/reset/button、div | submit だけ true。既存 input 型の表示と値を保つ |
 
@@ -151,15 +165,17 @@ button が select の最初の要素の子かどうかで決まる inert と sub
 - shell は content_tests.rs:180 の MouseClickEvent 経路と実レイアウトを使い、子要素のない固定位置の
   button を hit させる。click 回数も 1 として空振りを検出。submit listener がキャンセルし回数を記録する。
   VM の click() だけで shell の分岐を通ったことにはしない。
+- tail / override の shell 試験は submit をキャンセルせず、submit listener 内で属性を追加する。
+  click listener の変更と区別し、GET の送信先が /base?b=v となることを観測する。
+  command を click 中に付けたときは activation の前なので submit 自体が 0 回になる。
 
 ## §5. 実装と着地条件
 
 1. 赤と対照を取得し、parser と core の述語、re-export をまとめる。既存の input 既定値は変えない。
-2. 末尾追加、getter、click を切り替え、動的更新の試験を通す。requestSubmit は caller を増やさず既存経路で観測。
+2. getter と click を切り替え、末尾追加は維持し、動的更新の試験を通す。requestSubmit は caller を増やさず既存経路で観測。
 3. §1.1 の grep を再実行。意味の読み手による kind 直接比較、VM に残る type の独自列挙、
    command / 親変更に連動する書き手が無いことを diff で確認する。対象 crate の試験、Stage 1–2、独立 gate を通す。
 4. 親 §7.4 に従い、D13 を上の試験とともに閉じる。invoker-commands には form owner がある
-   **非 submit の Auto** が step 3.3 で停止することを追記する。submit.rs:173 を触るため
-   `#11-implicit-submission-default-button-and-field-count` の trigger を記録し fe5 へ渡す。
-   `#11-form-owner-ecs-component` も発火を記録し fe1 へ引き継ぐ。後者はこの program では閉じない。
+   **非 submit の Auto** が step 3.3 で停止することを追記する。`#11-form-owner-ecs-component` の発火を fe0 で記録し fe1 へ引き継ぐ。この program では閉じない。
+   submit.rs:173 は変更しないため `#11-implicit-submission-default-button-and-field-count` の trigger 記録は fe1、閉じるのは fe5。
    candidate、image、entry の残件は閉じない。
