@@ -20,13 +20,25 @@ fn build_doc(dom: &mut EcsDom) -> elidex_ecs::Entity {
 }
 
 fn run(script: &str) -> String {
+    run_with_fixture(script, |_, _| None)
+}
+
+fn run_with_fixture(
+    script: &str,
+    fixture: impl FnOnce(&mut EcsDom, elidex_ecs::Entity) -> Option<(&'static str, elidex_ecs::Entity)>,
+) -> String {
     let mut vm = Vm::new();
     let mut session = SessionCore::new();
     let mut dom = EcsDom::new();
     let doc = build_doc(&mut dom);
+    let extra = fixture(&mut dom, doc);
     #[allow(unsafe_code)]
     unsafe {
         bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    if let Some((name, element)) = extra {
+        let wrapper = vm.inner.create_element_wrapper(element);
+        vm.set_global(name, JsValue::Object(wrapper));
     }
     let result = vm.eval(script).unwrap();
     let JsValue::String(sid) = result else {
@@ -191,4 +203,98 @@ fn button_form_enctype_invalid_reflects_urlencoded() {
     let out = run("var b = document.createElement('button'); \
          b.setAttribute('formenctype', 'application/json'); b.formEnctype;");
     assert_eq!(out, "application/x-www-form-urlencoded");
+}
+
+// HTML §4.10.6. A change to Auto need not change the control's display kind.
+#[test]
+fn auto_button_type_reads_live_attributes() {
+    let out = run(r"
+        var b = document.createElement('button'), seen = [];
+        document.body.appendChild(b);
+        b.setAttribute('commandfor', '');
+        seen.push(b.type);
+        b.setAttribute('command', 'show-popover');
+        b.removeAttribute('commandfor');
+        seen.push(b.type);
+        b.removeAttribute('command');
+        seen.push(b.type);
+        b.setAttribute('command', '');
+        b.type = 'SuBmIt';
+        seen.push(b.type);
+        b.type = 'bogus';
+        seen.push(b.type);
+        b.type = 'submit';
+        seen.push(b.type);
+        b.removeAttribute('type');
+        seen.push(b.type);
+        seen.join(',');
+    ");
+    assert_eq!(out, "button,button,submit,submit,button,submit,button");
+}
+
+#[test]
+fn auto_button_type_preserves_invalid_content_attribute() {
+    let out = run(r"
+        var b = document.createElement('button'), seen = [];
+        document.body.appendChild(b);
+        ['', ' submit ', 'bogus', '\uD800'].forEach(function(value) {
+            b.setAttribute('type', value);
+            seen.push(b.type);
+            b.setAttribute('commandfor', 'missing');
+            seen.push(b.type, b.getAttribute('type') === value);
+            b.removeAttribute('commandfor');
+        });
+        seen.join(',');
+    ");
+    assert_eq!(out, ["submit,button,true"; 4].join(","));
+}
+
+#[test]
+fn auto_button_type_reads_direct_html_parent_only() {
+    let out = run_with_fixture(
+        r"
+        var b = document.createElement('button'), s = document.createElement('select');
+        var f = document.createElement('form'), d = document.createElement('div');
+        document.body.appendChild(f);
+        f.appendChild(s);
+        f.appendChild(b);
+        var seen = [b.type];
+        s.appendChild(b);
+        seen.push(b.type);
+        s.appendChild(d);
+        s.appendChild(b);
+        seen.push(b.type);
+        b.setAttribute('command', '');
+        b.setAttribute('commandfor', '');
+        b.type = 'SuBmIt';
+        seen.push(b.type);
+        b.removeAttribute('type');
+        b.removeAttribute('command');
+        b.removeAttribute('commandfor');
+        d.appendChild(b);
+        seen.push(b.type);
+        svg.appendChild(b);
+        seen.push(b.type);
+        f.appendChild(b);
+        seen.push(b.type);
+        f.removeChild(b);
+        seen.push(b.type);
+        seen.join(',');
+    ",
+        |dom, doc| {
+            // The VM does not expose createElementNS yet (#11-vm-create-element-ns-missing).
+            let owner = dom.node_document_for_new_nodes(doc);
+            let select = dom.create_element_ns(
+                "select",
+                elidex_ecs::Namespace::Svg,
+                elidex_ecs::Attributes::default(),
+                owner,
+            );
+            Some(("svg", select))
+        },
+    );
+    assert_eq!(
+        out,
+        "submit,button,button,submit,submit,submit,submit,submit"
+    );
 }
