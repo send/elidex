@@ -3,14 +3,15 @@ docs/plans/2026-12-doc-changed-ci-scope-change-set.md, 4.6 and 5.1). `mise --ver
 top-level `min_version` of `mise.toml`; a differing release is one note line after the decision line, and
 the exit status and the decision are what they are without it. A fake `mise` and `git` on a PATH of its own,
 scratch repositories from `scripts/test_ci_scope.py`. A separate file because `test_ci_scope.py` is near
-1000 lines. Only the timeout control waits on a clock (a lowered `MISE_VERSION_TIMEOUT`); every other test
-runs under a long one (`NO_CLOCK_TIMEOUT`), so a slow start of the fake `mise` is not a note.
+1000 lines. Only the timeout control runs under a timeout (a lowered `MISE_VERSION_TIMEOUT`); every other test
+runs with none, so a slow start of the fake `mise` is not a note. The production value has its own test.
 """
 
 import contextlib
 import io
 import os
 import shutil
+import subprocess
 import sys
 import unittest
 from unittest import mock
@@ -20,10 +21,6 @@ from test_ci_scope import FILTER_PATH, FILTER, REPO, Runner, Tmp, fake_tool
 
 MEASURED = "2026.12.5"
 MISE_TOML = 'min_version = "%s"\n\n[tasks.x]\nrun = "y"\nmin_version = "9.9.9"\n' % MEASURED
-
-
-# Seconds the tests other than the timeout control give the fake `mise` (the script's own 5 is a clock).
-NO_CLOCK_TIMEOUT = 120
 
 
 class TestS16MiseVersionNote(Tmp):
@@ -46,10 +43,10 @@ class TestS16MiseVersionNote(Tmp):
             fake_tool(d, "mise", status=9, version=version_output, version_status=version_status)
         return d
 
-    def run_main(self, r, bindir, extra=(), timeout=NO_CLOCK_TIMEOUT):
-        """`timeout` replaces `MISE_VERSION_TIMEOUT` for the run. Only the timeout control passes a small one;
-        every other test waits long enough that a loaded machine starting the fake `mise` slowly cannot turn
-        its answer into "unknown" (a false red seen under a parallel `mise install`)."""
+    def run_main(self, r, bindir, extra=(), timeout=None):
+        """`timeout` replaces `MISE_VERSION_TIMEOUT` for the run. Only the timeout control passes one; every
+        other test waits for the answer, so a loaded machine starting the fake `mise` slowly cannot turn it
+        into "unknown" (a false red seen under a parallel `mise install`)."""
         env = dict(r.env, PATH=bindir)
         runner, err = Runner(), io.StringIO()
         with contextlib.redirect_stderr(err), mock.patch.object(ci_scope, "MISE_VERSION_TIMEOUT", timeout):
@@ -90,15 +87,35 @@ class TestS16MiseVersionNote(Tmp):
             lines = self.run_main(r, d)[1]
             self.assertEqual(len([ln for ln in lines if "mise unknown" in ln]), 1, (name, lines))
 
+    def test_the_production_timeout(self):
+        # `run_main` replaces the value, so no other test reads it (the plan of record, 5.1).
+        self.assertEqual(ci_scope.MISE_VERSION_TIMEOUT, 5)
+
     def test_a_mise_that_does_not_answer_in_time_is_unknown(self):
         r = self.ready()
         d = self.bindir("slow", None)
         path = os.path.join(d, "mise")
         with open(path, "w") as f:
-            # It answers with the measured release, but late: only the timeout can make the note say unknown.
-            f.write("#!%s\nimport time\ntime.sleep(3)\nprint(%r)\n" % (sys.executable, MEASURED))
+            f.write("#!%s\nimport time\ntime.sleep(600)\n" % sys.executable)  # it never answers; the timeout kills it
         os.chmod(path, 0o755)
-        status, lines, _ = self.run_main(r, d, timeout=0.3)
+        real_run, raised = subprocess.run, []
+
+        def run(argv, *args, **kwargs):
+            """`subprocess.run` that records what the version query raised. An `OSError` (a fake that cannot
+            start) is also "unknown", so the note alone does not show that the timeout fired."""
+            if list(argv) != ["mise", "--version"]:
+                return real_run(argv, *args, **kwargs)
+            if kwargs.get("timeout") is None:
+                raise AssertionError("`mise --version` is queried without a timeout")
+            try:
+                return real_run(argv, *args, **kwargs)
+            except Exception as e:
+                raised.append(type(e))
+                raise
+
+        with mock.patch.object(subprocess, "run", run):
+            status, lines, _ = self.run_main(r, d, timeout=0.3)
+        self.assertEqual(raised, [subprocess.TimeoutExpired])
         self.assertEqual(status, 0)
         self.assertEqual(len([ln for ln in lines if "mise unknown" in ln]), 1, lines)
         self.assertTrue(lines[0].startswith("ci-scope: rust=false config=false"), lines)
