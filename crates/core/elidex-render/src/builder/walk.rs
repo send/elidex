@@ -60,6 +60,8 @@ pub(crate) struct PaintContext<'a> {
     /// would do unused work (markers/pseudo read pre-layout components), so its
     /// reset/increment processing is skipped (scope push/pop stay for balance).
     pub(crate) paged: bool,
+    /// The element that already contributed its background to the screen canvas.
+    pub(crate) canvas_source: Option<Entity>,
     /// Expected layout generation for per-fragment paged media rendering.
     ///
     /// When `Some(gen)`, the walk skips entities whose `LayoutBox.layout_generation`
@@ -354,16 +356,18 @@ pub(crate) fn walk(
             };
 
             if is_visible && !skip_cell_paint {
-                emit_background(
-                    paint_box,
-                    style.background_color,
-                    radii,
-                    style.opacity,
-                    bg_images.as_deref(),
-                    style,
-                    bg_offset,
-                    ctx.dl,
-                );
+                if ctx.canvas_source != Some(entity) {
+                    emit_background(
+                        paint_box,
+                        style.background_color,
+                        radii,
+                        style.opacity,
+                        bg_images.as_deref(),
+                        style,
+                        bg_offset,
+                        ctx.dl,
+                    );
+                }
                 emit_borders(paint_box, style, omit, radii, ctx.dl);
 
                 // Per-entity replaced content / form / column rules: single-box only

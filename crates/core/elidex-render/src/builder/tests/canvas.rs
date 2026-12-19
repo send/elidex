@@ -145,3 +145,63 @@ fn propagated_image_positions_against_root_and_keeps_its_slot() {
         )]
     );
 }
+
+#[test]
+fn root_display_none_prevents_body_background() {
+    let (mut dom, _, _) = document("display:none", "background:red");
+    let list = screen(&mut dom, Size::new(300., 200.), Vector::<f32>::ZERO);
+    assert!(fills(&list).is_empty());
+}
+
+#[test]
+fn gradient_uses_root_geometry_over_scrollable_canvas() {
+    let (mut dom, root, _) = document(
+        "margin:10px; height:80px",
+        "background:linear-gradient(red,blue); height:400px",
+    );
+    let list = screen(&mut dom, Size::new(300., 200.), Vector::new(0., 5.));
+    let area = dom.world().get::<&LayoutBox>(root).unwrap().padding_box();
+    let gradients: Vec<_> = list
+        .iter()
+        .filter_map(|item| match item {
+            DisplayItem::LinearGradient {
+                painting_area,
+                positioning_area,
+                ..
+            } => Some((*painting_area, *positioning_area)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(gradients.len(), 1);
+    assert_eq!(gradients[0].1, area);
+    assert!(gradients[0].0.bottom() >= 400.);
+}
+
+#[test]
+fn fixed_canvas_image_uses_viewport_outside_scroll_translation() {
+    let (mut dom, _, _) = document(
+        "height:70px; background:linear-gradient(red, blue) fixed",
+        "height:400px",
+    );
+    let list = screen(&mut dom, Size::new(300., 200.), Vector::new(0., 15.));
+    let mut depth = 0;
+    let mut count = 0;
+    for item in list.iter() {
+        match item {
+            DisplayItem::PushScrollOffset { .. } => depth += 1,
+            DisplayItem::PopScrollOffset => depth -= 1,
+            DisplayItem::LinearGradient {
+                painting_area,
+                positioning_area,
+                ..
+            } => {
+                assert_eq!(depth, 0);
+                assert_eq!(*painting_area, Rect::new(0., 0., 300., 200.));
+                assert_eq!(painting_area, positioning_area);
+                count += 1;
+            }
+            _ => {}
+        }
+    }
+    assert_eq!((depth, count), (0, 1));
+}
