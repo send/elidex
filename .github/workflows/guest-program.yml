@@ -1,9 +1,8 @@
 name: Guest program
 
-# Builds one program, the shell's `hello` example, for arm64 Linux. It is what
-# runs in the virtual machine in which gate G3 opens live sites (umbrella
-# docs/plans/2026-12-m4-12-exit-gates-umbrella.md, section 7): the machine that
-# opens sites holds no compiler and no source, so the program comes from here.
+# Builds one program, the shell's `hello` example, for arm64 Linux, for looking
+# at elidex in an isolated Linux guest (a container or a virtual machine). The
+# guest holds no compiler and no source, so the program comes from here.
 #
 # Started by hand only, and not part of CI: nothing waits for it and no check
 # reads its result. No cache, so the program depends on this commit and
