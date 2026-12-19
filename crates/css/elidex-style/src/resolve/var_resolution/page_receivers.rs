@@ -27,7 +27,7 @@ fn page_shorthand_and_independent_longhand_reparse_in_their_own_sheets() {
             parse_stylesheet_with_registry(
                 css,
                 Origin::Author,
-                Some(crate::default_css_property_registry()),
+                crate::default_css_property_registry(),
             )
         };
         let a = parse(&format!("@page {{--a:{value};margin:var(--a)}}"));

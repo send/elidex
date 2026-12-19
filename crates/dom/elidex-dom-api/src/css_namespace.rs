@@ -90,10 +90,25 @@ impl DomApiHandler for CssSupports {
         }
         let property = require_string_arg(args, 0)?;
         let value = require_string_arg(args, 1)?;
-        let css = format!("{property}: {value};");
-        let supported = !elidex_css::parse_declaration_block(&css).is_empty();
-        Ok(JsValue::Bool(supported))
+        Ok(JsValue::Bool(supports_property(&property, &value)))
     }
+}
+
+/// CSS Conditional 3 #dom-css-supports checks a property name and one value.
+/// Priority and declaration separators are outside this grammar.
+#[must_use]
+pub fn supports_property(property: &str, value: &str) -> bool {
+    let name = if property.starts_with("--") {
+        property.to_owned()
+    } else {
+        property.to_ascii_lowercase()
+    };
+    elidex_css::parse_value_for_property(
+        &name,
+        value,
+        Some(elidex_style::default_css_property_registry()),
+    )
+    .is_some()
 }
 
 #[cfg(test)]
@@ -185,6 +200,43 @@ mod tests {
             )
             .unwrap();
         assert_eq!(result, JsValue::Bool(false));
+    }
+
+    #[test]
+    fn supports_uses_author_sheet_grammar() {
+        let (mut dom, this, mut session) = setup();
+        for (name, value, expected) in [
+            ("BACKGROUND-IMAGE", "url(a.png)", true),
+            ("background-image", "bogus", false),
+            ("column-count", "3", true),
+            ("transform", "rotate(45deg)", true),
+            ("transition-duration", "1s", true),
+            ("animation-name", "pulse", true),
+            ("empty-cells", "hide", true),
+            ("break-before", "page", true),
+        ] {
+            let sheet = elidex_css::parse_stylesheet_with_registry(
+                &format!("div {{ {name}: {value} }}"),
+                elidex_css::Origin::Author,
+                elidex_style::default_css_property_registry(),
+            );
+            assert_eq!(
+                sheet.rules.iter().any(|rule| !rule.declarations.is_empty()),
+                expected,
+                "{name}"
+            );
+            let args = [JsValue::String(name.into()), JsValue::String(value.into())];
+            assert_eq!(
+                CssSupports
+                    .invoke(this, &args, &mut session, &mut dom)
+                    .unwrap(),
+                JsValue::Bool(expected),
+                "{name}"
+            );
+        }
+        assert!(!supports_property(" width", "5px"));
+        assert!(!supports_property("color", "red !important"));
+        assert!(!supports_property("color", "red; width: 2px"));
     }
 
     #[test]

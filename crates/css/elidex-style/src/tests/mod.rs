@@ -5,6 +5,45 @@ use elidex_css::{parse_stylesheet, Declaration, Origin};
 use elidex_ecs::{Attributes, ElementState, PseudoElementMarker, ShadowRootMode, TextContent};
 use elidex_plugin::{BorderStyle, CssColor, CssValue, Dimension, Display, Overflow, Position};
 
+#[test]
+fn registered_sheet_preserves_builtin_admission() {
+    use elidex_plugin::CssPropertyHandler;
+    let registry = default_css_property_registry();
+    let handlers: &[&dyn CssPropertyHandler] = &[
+        &elidex_css_box::BoxHandler,
+        &elidex_css_text::TextHandler,
+        &elidex_css_flex::FlexHandler,
+        &elidex_css_grid::GridHandler,
+        &elidex_css_table::TableHandler,
+        &elidex_css_float::FloatHandler,
+        &elidex_css_anim::AnimHandler,
+        &elidex_css_background::BackgroundHandler,
+        &elidex_css_transform::TransformHandler,
+        &elidex_css_multicol::MulticolHandler,
+    ];
+    let names: std::collections::BTreeSet<_> = handlers
+        .iter()
+        .flat_map(|h| h.property_names().iter().copied())
+        .collect();
+    assert_eq!(names.len(), registry.len());
+    assert!(names.iter().all(|name| registry.resolve(name).is_some()));
+    for name in names {
+        if elidex_css::declaration_members(name, None).is_empty() {
+            continue;
+        }
+        let css = format!(
+            "body {{ {name}: initial; {name}: var(--x); {name}: 1px; {name}: red !important }}"
+        );
+        let bare = parse_stylesheet(&css, Origin::Author);
+        let registered = elidex_css::parse_stylesheet_with_registry(&css, Origin::Author, registry);
+        assert!(!bare.rules[0].declarations.is_empty(), "{name}");
+        assert_eq!(
+            bare.rules[0].declarations, registered.rules[0].declarations,
+            "{name}"
+        );
+    }
+}
+
 mod cascade;
 pub(crate) mod entered_children;
 mod flex_grammar;

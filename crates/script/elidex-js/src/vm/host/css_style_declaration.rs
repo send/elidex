@@ -903,7 +903,7 @@ fn native_css_supports(
     let val_sid = super::super::coerce::to_string(ctx.vm, args[1])?;
     let property = ctx.vm.strings.get_utf8(prop_sid);
     let value = ctx.vm.strings.get_utf8(val_sid);
-    let css = format!("{property}: {value};");
-    let supported = !elidex_css::parse_declaration_block(&css).is_empty();
-    Ok(JsValue::Boolean(supported))
+    Ok(JsValue::Boolean(
+        elidex_dom_api::css_namespace::supports_property(&property, &value),
+    ))
 }

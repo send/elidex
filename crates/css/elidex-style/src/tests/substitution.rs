@@ -174,7 +174,7 @@ fn literal_and_substituted_background_reset_the_prior_image() {
         let sheet = elidex_css::parse_stylesheet_with_registry(
             &format!("body {{background-image:url(picture.png); {declaration} }}"),
             Origin::Author,
-            Some(registry),
+            registry,
         );
         let (mut dom, _, _, body) = build_simple_dom();
         resolve_styles(&mut dom, &[&sheet], Size::new(800., 600.));
@@ -211,7 +211,7 @@ fn producing_rules_keep_their_admitting_registry() {
     let first = parse_stylesheet_with_registry(
         "body {transform:rotate(5deg)}",
         Origin::Author,
-        Some(&registered),
+        &registered,
     );
     let frozen = first.grammar_registry.as_ref().unwrap();
     assert!(std::ptr::eq(
@@ -229,7 +229,7 @@ fn producing_rules_keep_their_admitting_registry() {
             let second = parse_stylesheet_with_registry(
                 &format!("body {{{source}}}"),
                 Origin::Author,
-                Some(if supported { &registered } else { &empty }),
+                if supported { &registered } else { &empty },
             );
             let count = second.rules[0]
                 .declarations
@@ -246,7 +246,7 @@ fn producing_rules_keep_their_admitting_registry() {
                     "body {transform:rotate(5deg)}"
                 },
                 Origin::Author,
-                Some(&registered),
+                &registered,
             );
             let result = get_style(&dom, body).transform;
             resolve_styles(&mut dom, &[&expected], Size::new(800., 600.));
@@ -267,7 +267,7 @@ fn animation_style_reads_the_resolved_winners() {
             let sheet = elidex_css::parse_stylesheet_with_registry(
                 &format!("body {{ --a:fade; animation-name:{value} }}"),
                 Origin::Author,
-                Some(registry),
+                registry,
             );
             let (mut dom, _, _, body) = build_simple_dom();
             resolve_styles(&mut dom, &[&sheet], Size::new(800., 600.));
@@ -397,7 +397,7 @@ fn valid_authored_font_family_winners_are_typed_lists() {
         let sheet = elidex_css::parse_stylesheet_with_registry(
             &format!("body {{{decls}}}"),
             Origin::Author,
-            Some(default_css_property_registry()),
+            default_css_property_registry(),
         );
         let (dom, _, _, body) = build_simple_dom();
         let sheets = [&sheet];
@@ -512,7 +512,7 @@ fn external_shorthand_is_admitted_only_by_its_producer() {
     let first = elidex_css::parse_stylesheet_with_registry(
         "body {test-margin:7}",
         Origin::Author,
-        Some(&registered),
+        &registered,
     );
     for (value, number, expected) in [
         ("var(--x)", "2", "2px"),
@@ -523,7 +523,7 @@ fn external_shorthand_is_admitted_only_by_its_producer() {
             let sheet = elidex_css::parse_stylesheet_with_registry(
                 &format!("body {{--x:{number};test-margin:{value}}}"),
                 Origin::Author,
-                Some(if supported { &registered } else { &empty }),
+                if supported { &registered } else { &empty },
             );
             assert_eq!(
                 sheet.rules[0].declarations.len(),

@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::collections::HashMap;
 
 use elidex_css::{Origin, Stylesheet};
-use elidex_dom_compat::parse_compat_stylesheet;
+use elidex_dom_compat::parse_compat_stylesheet_with_registry;
 use elidex_ecs::{BackgroundImages, EcsDom, Entity, ImageData, LinkStylesheet};
 use elidex_net::broker::NetworkHandle;
 use elidex_net::NetError;
@@ -228,17 +228,20 @@ pub fn load_document(
     let document = parse_result.document;
 
     // 4. Extract and fetch stylesheets.
+    let registry = elidex_style::default_css_property_registry();
+    let parse_author =
+        |css: &str| parse_compat_stylesheet_with_registry(css, Origin::Author, registry);
     let style_sources = extract_style_sources(&dom, document);
     let mut stylesheets = Vec::new();
     for source in &style_sources {
         match source {
             StyleSource::Inline(css) => {
-                stylesheets.push(parse_compat_stylesheet(css, Origin::Author));
+                stylesheets.push(parse_author(css));
             }
             StyleSource::External { href, entity } => {
                 match resolve_and_fetch_text(&response.url, href, network_handle) {
                     Ok((css_text, sheet_url)) => {
-                        stylesheets.push(parse_compat_stylesheet(&css_text, Origin::Author));
+                        stylesheets.push(parse_author(&css_text));
                         // HTML §4.6.8.23: a successfully fetched stylesheet
                         // resource becomes the link's associated CSS style
                         // sheet — store it on the `<link>` entity so the VM
