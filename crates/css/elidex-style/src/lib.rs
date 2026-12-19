@@ -233,7 +233,10 @@ pub fn serialize_shorthand_value(
 /// returns.
 ///
 /// This differs from `get_computed(..).to_css_string()` (the *declared*
-/// value serialization) for **color** properties only:
+/// value serialization) for colors and the background shorthand.
+///
+/// - CSSOM §6.7.2 reconstructs `background` from its eight resolved
+///   longhands. A direct computed lookup has no stored shorthand.
 ///
 /// - A concrete [`CssValue::Color`] serializes in the CSSOM resolved/used
 ///   form `rgb()` / `rgba()` (CSS Color 4 §16.2.2) via
@@ -247,7 +250,7 @@ pub fn serialize_shorthand_value(
 ///   Any future color longhand whose used value is the element color
 ///   inherits this resolution for free.
 ///
-/// Every non-color value delegates to the unchanged declared-value
+/// Every other longhand delegates to the unchanged declared-value
 /// serializer [`CssValue::to_css_string`].
 ///
 /// KNOWN GAP — list separators (slot `#11-cssvalue-list-separator-fidelity`):

@@ -274,3 +274,16 @@ fn computed_background_deferred_percentages_and_specified_keywords() {
         "calc(25% + 40px) auto"
     );
 }
+
+#[test]
+fn calc_unknown_basis_preserves_zero_terms() {
+    let style=background_sheet("body {background-position:calc(100% - 100% + 1px) calc(0%);background-size:calc(50% + 0px) calc(0% - 5px)}");
+    assert_eq!(
+        serialize_resolved_value("background-position", &style),
+        "calc(0% + 1px) 0%"
+    );
+    assert_eq!(
+        serialize_resolved_value("background-size", &style),
+        "calc(50% + 0px) calc(0% - 5px)"
+    );
+}

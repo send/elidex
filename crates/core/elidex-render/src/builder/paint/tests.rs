@@ -134,10 +134,11 @@ fn bg_position_right_bottom_edge() {
 
 #[test]
 fn background_color_cycles_short_clip_list_over_none_slots() {
-    let (lb, mut style) = make_bordered_box(4., BorderStyle::Solid, CssColor::RED);
+    let (mut lb, mut style) = make_bordered_box(4., BorderStyle::Solid, CssColor::RED);
+    lb.padding = elidex_plugin::EdgeSizes::uniform(3.);
     style.background_lists = Some(Arc::new(BackgroundLists {
-        images: BackgroundList::from_values(vec![BackgroundImage::None; 3].into_iter()).unwrap(),
-        clips: BackgroundList::from_values([BoxArea::ContentBox, BoxArea::BorderBox].into_iter())
+        images: BackgroundList::from_values(vec![BackgroundImage::None; 4].into_iter()).unwrap(),
+        clips: BackgroundList::from_values([BoxArea::BorderBox, BoxArea::ContentBox].into_iter())
             .unwrap(),
         ..BackgroundLists::initial().clone()
     }));
@@ -157,7 +158,7 @@ fn background_color_cycles_short_clip_list_over_none_slots() {
         panic!("missing rounded color fill")
     };
     assert_eq!(*rect, lb.content);
-    assert!(radii.iter().all(|v| (*v - 6.).abs() < f32::EPSILON));
+    assert!(radii.iter().all(|v| (*v - 3.).abs() < f32::EPSILON));
 }
 
 #[test]

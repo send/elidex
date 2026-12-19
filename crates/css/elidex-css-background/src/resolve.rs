@@ -301,9 +301,9 @@ fn axis(value: &CssValue, ctx: &ResolveContext) -> BgPositionAxis {
         CssValue::Length(v, u) => BgPositionAxis::Length(resolve_length(*v, *u, ctx)),
         CssValue::Percentage(p) => BgPositionAxis::Percentage(*p),
         CssValue::Calc(expr) => match calc_length_percentage(expr, ctx) {
-            (px, 0.0) => BgPositionAxis::Length(px),
-            (0.0, p) => BgPositionAxis::Percentage(p),
-            (px, percent) => BgPositionAxis::Mixed { percent, px },
+            (px, None) => BgPositionAxis::Length(px.unwrap_or_default()),
+            (None, Some(p)) => BgPositionAxis::Percentage(p),
+            (Some(px), Some(percent)) => BgPositionAxis::Mixed { percent, px },
         },
         _ => BgPositionAxis::Percentage(match value.as_keyword() {
             Some("right" | "bottom") => 100.,

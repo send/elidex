@@ -58,7 +58,8 @@ impl DomApiHandler for GetComputedStyle {
         // CSSOM-1 §9: a color longhand's resolved value is its used value,
         // serialized in the `rgb()`/`rgba()` form (CSS Color 4 §16.2.2) — NOT
         // the declared `#rrggbb` form. `serialize_resolved_value` applies that
-        // resolved-value transform; non-color properties are unchanged.
+        // resolved-value transform and reconstructs the background shorthand
+        // from resolved longhands (CSSOM §6.7.2).
         Ok(JsValue::String(
             serialize_resolved_value(&property, &style).into(),
         ))
