@@ -14,7 +14,7 @@
 2. **The set of parents fixup visits is not "every container"** (§4.2). Layout never dispatches a block inside an
    inline box, so fixup never runs there today. The hoisted walk has to leave the same parents out.
 3. **The readers do not all agree today** (§6). K1 to K8 list the differences, each with the answer one entry gives.
-   Four can be seen on a page and fall to BX-2 unless they are fixed first (K1b, K1c, K4, K6); K3 is open.
+   Four can be seen on a page (K1b, K1c, K4, K6) and are fixed before BX-2 (PM 1928); K3 is open.
 
 ## §4. Fixup's invocation
 
@@ -127,14 +127,45 @@ element is not restored.
 **"Is root", seven readers** (`get_parent(entity).is_none()`): the answers are equal for every dispatched box. Its
 box parent is the Document or another box, and its DOM parent is never absent.
 
-K1b, K1c, K4 and K6 are behaviour changes by the umbrella's own rule (§5.4 "Disposition"), and K3 may be one. Each
-needs a cell that is red before. The alternative is to fix them before BX-2, as is done for K1a. Recommendation:
+**Disposition (PM 1928).** K1b, K1c, K4 and K6 are behaviour changes by the umbrella's §5.4 and are fixed before BX-2,
+so that BX-2 can claim neutrality for them. L1 writes all three PRs, in this order:
 
-- **K1c into F3's PR**: the same defect, one line, the same kind of fixture.
-- **K4 and K6 in one small PR before BX-2.** BX-2 can then claim neutrality for them, and a difference found in
-  review is a regression and not a question.
-- **K1b stays in BX-2 as a named change**, unless the positioned-layer plan can take it earlier. Its owner should say
-  why it waits for BX-3's output before this is settled.
+| Item | PR | Slot |
+|---|---|---|
+| K1c | with K1a, its own red test | `#11-layout-physical-children-in-shadow-hosts` |
+| K1b and K6 | one PR: collection and the layer-6 sort have to agree | a cell of `#11-shadow-slot-assignment-flat-tree` (PM 764) |
+| K4 | its own | `#11-inline-contents-element-treated-as-box` |
+
+K3 is open.
+
+### §6.1 `bubble_up` does not have to wait for BX-3 (confirmed, by reading)
+
+The shadow-slot downstream plan (§2 item 3) defers it because "a blind substitution of flattened IDs would omit
+intermediate boxes or count generated boxes twice". Taken one at a time:
+
+- **Omitting intermediate boxes** comes from a *flattened* list. `bubble_up` recurses, so it needs the *direct* edges,
+  `composed_children`: a slot or a `contents` element is then a step of the recursion, as an ordinary element is
+  today. An element has one flat-tree parent, so it is collected once.
+- **Counting generated boxes twice** cannot happen while a pair is one marked Text entity with one parent. The
+  opposite can: the pair of a shadow host, or of a slot with assigned nodes, hangs under the physical parent and is in
+  no composed child list. `bubble_up` and `collect_inner` reach it today only because they walk physical children, so
+  an out-of-flow `host::before` is laid out and painted. After a plain switch it is gone until BX-3.
+
+So the reason holds for generated boxes only, and there it is a loss and not a double count. Ordinary elements can be
+fixed now. **Requirement on both PRs (K1a and K1b): besides the direct composed children, keep visiting the marked
+pair entities among the physical children of a shadow host or an assigned slot**, `::before` ahead of the others and
+`::after` behind them. Each PR has a cell for an absolutely positioned `host::before` that is green before and after.
+BX-3 removes that branch together with the marker.
+
+**The sort (K6)** needs the flat-tree parent of each ancestor. `flat_tree_parent` answers `None` for exactly those
+marked pairs, so the comparison takes their DOM parent, the origin, and places them before or after its children.
+
+**K4 reaches `bubble_up` too**: it takes a `position` on a `contents` element at face value and pushes the element into
+layer 6. The fix belongs to K4's PR.
+
+**Seen on the way, not in any of these PRs:** for a flex or grid container, `collect_sc_participants` sorts by `order`,
+and then paint and hit test sort layer 6 again by tree order, which undoes it for positioned items (CSS Flexbox 1
+§5.4 asks for order-modified document order). To the PM as a slot question.
 
 ## §8. Missing from this draft
 
