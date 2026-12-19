@@ -22,14 +22,16 @@
 
 #![cfg(feature = "engine")]
 
-use elidex_indexeddb::cursor::{CursorDirection, CursorSource};
+use elidex_indexeddb::cursor::CursorDirection;
+use elidex_indexeddb::RecordSource;
 
 use super::super::super::shape;
 use super::super::super::value::{
     JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyStorage, VmError,
 };
 use super::super::super::VmInner;
-use super::{object_store, request, value, DeferredOutcome, IdbCursorState, IdbReadyState};
+use super::{object_store, request, value, IdbCursorState, IdbReadyState};
+use elidex_indexeddb::RequestOperation;
 
 /// `CursorDirection` → its JS string form (§4.9 `direction`).
 fn direction_str(d: CursorDirection) -> &'static str {
@@ -61,20 +63,21 @@ pub(super) fn parse_direction(
     }
 }
 
-/// Allocate an `IDBCursor` (key-only) / `IDBCursorWithValue` wrapper over a
-/// freshly-opened backend cursor, stage its iteration outcome, and return the
+/// Allocate an `IDBCursor` (key-only) / `IDBCursorWithValue` wrapper over an
+/// unpositioned backend cursor, run the open operation (which positions it on
+/// its first record), stage its iteration outcome, and return the
 /// owning `IDBRequest` (plan §3 — the cursor + request are wired so
 /// `cursor.source = request.source = source`, `cursor.request = request`, and
 /// `request.result = cursor` at delivery).  Shared by `IDBObjectStore` /
-/// `IDBIndex` `openCursor` / `openKeyCursor`.
+/// `IDBIndex` `openCursor` / `openKeyCursor`; the key-only flag is the backend
+/// cursor's.
 pub(super) fn create_cursor(
     ctx: &mut NativeContext<'_>,
     source: ObjectId,
     txn: ObjectId,
     backend_state: elidex_indexeddb::cursor::IdbCursorState,
-    key_only: bool,
-) -> JsValue {
-    let proto = if key_only {
+) -> Result<JsValue, VmError> {
+    let proto = if backend_state.is_key_only() {
         ctx.vm.idb_cursor_prototype
     } else {
         ctx.vm.idb_cursor_with_value_prototype
@@ -85,33 +88,35 @@ pub(super) fn create_cursor(
         prototype: proto,
         extensible: true,
     });
-    // Issue the iteration request FIRST (its CursorIteration outcome roots the
-    // cursor across delivery, DR-3); native calls are atomic w.r.t. GC, so the
-    // cursor's own side-store entry can be inserted immediately after with the
-    // request id wired in.  `request.source = source`, `request.transaction =
-    // txn` (so it lands in the txn's request list → auto-commit waits for the
-    // first iteration).
-    let req = request::async_execute(
-        ctx.vm,
-        Some(source),
-        Some(txn),
-        DeferredOutcome::CursorIteration { cursor_id },
-        None,
-    );
+    // The request exists first (`source = source`, `transaction = txn`, so it
+    // joins the txn's request list at staging → auto-commit waits for the
+    // first iteration), so the cursor's side-store entry carries its real id.
+    // The open operation then runs against that entry and stages on the
+    // existing request (`stage_outcome`'s reuse path); its `CursorIteration`
+    // outcome roots the cursor across delivery (DR-3).  A failed open leaves
+    // the (unreachable) cursor state to `vm/gc/prune.rs`.
+    let req = request::create_request(ctx.vm, Some(source), Some(txn), false);
     ctx.vm.idb_cursor_states.insert(
         cursor_id,
         IdbCursorState {
             backend: backend_state,
             source,
             request: req,
-            key_only,
             got_value: false,
             key: JsValue::Undefined,
             primary_key: JsValue::Undefined,
             value: JsValue::Undefined,
         },
     );
-    JsValue::Object(req)
+    request::async_execute(
+        ctx,
+        Some(source),
+        Some(txn),
+        &RequestOperation::CursorOpen,
+        Some(cursor_id),
+        Some(req),
+    )?;
+    Ok(JsValue::Object(req))
 }
 
 /// W3C IDB §6.7 "iterate a cursor" — the delivery step (called from
@@ -128,7 +133,7 @@ pub(super) fn commit_iteration(vm: &mut VmInner, request_id: ObjectId, cursor_id
             c.backend
                 .current()
                 .map(|e| (e.key.clone(), e.primary_key.clone(), e.value.clone())),
-            c.key_only,
+            c.backend.is_key_only(),
         ),
         None => return,
     };
@@ -224,14 +229,14 @@ fn cursor_source_live(ctx: &mut NativeContext<'_>, cursor_id: ObjectId) -> bool 
     // (`NotFoundError`); a real backend error leaves the cursor "live" so the
     // caller's backend op surfaces it.
     match st.backend.source() {
-        CursorSource::ObjectStore {
+        RecordSource::ObjectStore {
             db_name,
             store_name,
         } => !matches!(
             backend.get_store_meta(db_name, store_name),
             Err(elidex_indexeddb::BackendError::NotFoundError(_))
         ),
-        CursorSource::Index {
+        RecordSource::Index {
             db_name,
             store_name,
             index_name,
@@ -384,21 +389,28 @@ fn require_iterable(
     Ok((request, txn))
 }
 
-/// Re-fire the cursor's request after a successful backend advance: clear the
-/// got-value flag (committed true again only at the next delivery) and re-stage
-/// `CursorIteration` on the SAME request (§5.6 request-given variant, DR-1).
-fn refire(ctx: &mut NativeContext<'_>, cursor_id: ObjectId, request: ObjectId) -> JsValue {
+/// Run an iteration operation against the cursor and, on success, re-fire the
+/// cursor's request: clear the got-value flag (committed true again only at
+/// the next delivery) and re-stage `CursorIteration` on the SAME request
+/// (§5.6 request-given variant, DR-1).  Which iteration errors are thrown
+/// (rather than delivered as the request's `error`) is
+/// `RequestOperation::throws_synchronously`: the spec's key / direction
+/// `DataError` and source / direction `InvalidAccessError` checks, plus a
+/// VM-defined throw for any backend failure during the iteration (the spec
+/// delivers it as an `error` event, and a multi-step `advance()` may already
+/// have moved the cursor).  A thrown error leaves the got-value flag intact,
+/// so the handler may retry.
+fn refire(
+    ctx: &mut NativeContext<'_>,
+    cursor_id: ObjectId,
+    request: ObjectId,
+    op: &RequestOperation,
+) -> Result<JsValue, VmError> {
+    request::async_execute(ctx, None, None, op, Some(cursor_id), Some(request))?;
     if let Some(c) = ctx.vm.idb_cursor_states.get_mut(&cursor_id) {
         c.got_value = false;
     }
-    request::async_execute(
-        ctx.vm,
-        None,
-        None,
-        DeferredOutcome::CursorIteration { cursor_id },
-        Some(request),
-    );
-    JsValue::Undefined
+    Ok(JsValue::Undefined)
 }
 
 /// `cursor.continue(key?)` (§4.9).
@@ -409,26 +421,19 @@ pub(crate) fn native_cursor_continue(
 ) -> Result<JsValue, VmError> {
     let cursor_id = require_cursor_this(ctx, this, "continue")?;
     let (request, _txn) = require_iterable(ctx, cursor_id, "continue")?;
-    // Optional target key (an invalid / wrong-direction key is a synchronous
-    // DataError — checked by the backend BEFORE the position is mutated, so the
-    // got-value flag is left intact and the handler may retry).
+    // Optional target key.  An invalid key is a DataError from the conversion
+    // here; a wrong-direction key is a DataError from the backend (§4.9, thrown
+    // by the method — see `RequestOperation::throws_synchronously`).
     let target = match args.first().copied() {
         None | Some(JsValue::Undefined) => None,
         Some(k) => Some(value::js_to_idb_key(ctx, k)?),
     };
-    let backend = ctx.vm.require_idb_backend()?;
-    let res = {
-        let st = ctx
-            .vm
-            .idb_cursor_states
-            .get_mut(&cursor_id)
-            .expect("cursor state present");
-        elidex_indexeddb::cursor::continue_cursor(&backend, &mut st.backend, target.as_ref())
-    };
-    match res {
-        Ok(()) => Ok(refire(ctx, cursor_id, request)),
-        Err(e) => Err(value::backend_error_as_throw(ctx, &e)),
-    }
+    refire(
+        ctx,
+        cursor_id,
+        request,
+        &RequestOperation::CursorContinue { key: target },
+    )
 }
 
 /// `cursor.advance(count)` (§4.9).  `count` is `[EnforceRange] unsigned long`;
@@ -447,19 +452,12 @@ pub(crate) fn native_cursor_advance(
         ));
     }
     let (request, _txn) = require_iterable(ctx, cursor_id, "advance")?;
-    let backend = ctx.vm.require_idb_backend()?;
-    let res = {
-        let st = ctx
-            .vm
-            .idb_cursor_states
-            .get_mut(&cursor_id)
-            .expect("cursor state present");
-        elidex_indexeddb::cursor::advance(&backend, &mut st.backend, count)
-    };
-    match res {
-        Ok(()) => Ok(refire(ctx, cursor_id, request)),
-        Err(e) => Err(value::backend_error_as_throw(ctx, &e)),
-    }
+    refire(
+        ctx,
+        cursor_id,
+        request,
+        &RequestOperation::CursorAdvance { count },
+    )
 }
 
 /// `cursor.continuePrimaryKey(key, primaryKey)` (§4.9).  Index cursors only,
@@ -528,24 +526,8 @@ pub(crate) fn native_cursor_continue_primary_key(
     let pk_arg = value::require_arg(args, 1, "IDBCursor", "continuePrimaryKey", 2)?;
     let key = value::js_to_idb_key(ctx, key_arg)?;
     let primary_key = value::js_to_idb_key(ctx, pk_arg)?;
-    let backend = ctx.vm.require_idb_backend()?;
-    let res = {
-        let st = ctx
-            .vm
-            .idb_cursor_states
-            .get_mut(&cursor_id)
-            .expect("cursor state present");
-        elidex_indexeddb::cursor::continue_primary_key(
-            &backend,
-            &mut st.backend,
-            &key,
-            &primary_key,
-        )
-    };
-    match res {
-        Ok(()) => Ok(refire(ctx, cursor_id, request)),
-        Err(e) => Err(value::backend_error_as_throw(ctx, &e)),
-    }
+    let op = RequestOperation::CursorContinuePrimaryKey { key, primary_key };
+    refire(ctx, cursor_id, request, &op)
 }
 
 // ---------------------------------------------------------------------------
@@ -572,7 +554,7 @@ fn require_writable_cursor(
         .vm
         .idb_cursor_states
         .get(&cursor_id)
-        .map_or((false, true), |c| (c.got_value, c.key_only));
+        .map_or((false, true), |c| (c.got_value, c.backend.is_key_only()));
     if !got_value {
         return Err(invalid_state(
             ctx,
@@ -599,44 +581,23 @@ pub(crate) fn native_cursor_update(
     let value_arg = value::require_arg(args, 0, "IDBCursor", "update", 1)?;
     let txn = require_writable_cursor(ctx, cursor_id, "update")?;
     // §4.9 step: clone the value (txn inactive during the clone, §5.11), then
-    // re-check active (a getter side effect could have aborted the txn).
+    // re-check active (an inherited `toJSON` that the clone ran could have aborted the txn).
     let json = object_store::clone_value_guarded(ctx, txn, value_arg)?;
     object_store::require_active(ctx, txn, "update")?;
-    let primary_key = ctx
-        .vm
-        .idb_cursor_states
-        .get(&cursor_id)
-        .map_or(JsValue::Undefined, |c| c.primary_key);
-    let backend = ctx.vm.require_idb_backend()?;
-    let res = {
-        let st = ctx
-            .vm
-            .idb_cursor_states
-            .get(&cursor_id)
-            .expect("cursor state present");
-        elidex_indexeddb::cursor::update_current(&backend, &st.backend, &json)
-    };
-    let outcome = match res {
-        // The write ran synchronously against the backend; the request just
-        // delivers the record's primary key (§4.9 update result).
-        Ok(()) => DeferredOutcome::Success(primary_key),
-        // §4.9: an in-line-key mismatch (DataError) or a deleted current record
-        // (InvalidStateError) is a synchronous throw, not a request error.
-        Err(
-            e @ (elidex_indexeddb::BackendError::DataError(_)
-            | elidex_indexeddb::BackendError::InvalidStateError(_)),
-        ) => {
-            return Err(value::backend_error_as_throw(ctx, &e));
-        }
-        Err(e) => DeferredOutcome::Error(value::backend_error_to_dom_exception(ctx.vm, &e)),
-    };
+    let op = RequestOperation::CursorUpdate { value: json };
+    // Thrown rather than delivered (`RequestOperation::throws_synchronously`):
+    // an in-line-key mismatch (DataError, §4.9 update() step 9 — the spec) and
+    // an `InvalidStateError` for a record already deleted through the cursor
+    // (a VM-defined departure: the spec's update() creates a new record).  The
+    // request's result is the record's primary key.
     Ok(JsValue::Object(request::async_execute(
-        ctx.vm,
+        ctx,
         Some(cursor_id),
         Some(txn),
-        outcome,
+        &op,
+        Some(cursor_id),
         None,
-    )))
+    )?))
 }
 
 /// `cursor.delete()` (§4.9) → `IDBRequest` (result `undefined`).
@@ -647,30 +608,17 @@ pub(crate) fn native_cursor_delete(
 ) -> Result<JsValue, VmError> {
     let cursor_id = require_cursor_this(ctx, this, "delete")?;
     let txn = require_writable_cursor(ctx, cursor_id, "delete")?;
-    let backend = ctx.vm.require_idb_backend()?;
-    let res = {
-        let st = ctx
-            .vm
-            .idb_cursor_states
-            .get_mut(&cursor_id)
-            .expect("cursor state present");
-        elidex_indexeddb::cursor::delete_current(&backend, &mut st.backend)
-    };
-    let outcome = match res {
-        Ok(()) => DeferredOutcome::Success(JsValue::Undefined),
-        // A double-delete is a synchronous InvalidStateError.
-        Err(e @ elidex_indexeddb::BackendError::InvalidStateError(_)) => {
-            return Err(value::backend_error_as_throw(ctx, &e));
-        }
-        Err(e) => DeferredOutcome::Error(value::backend_error_to_dom_exception(ctx.vm, &e)),
-    };
+    // A second delete() throws InvalidStateError: a VM-defined departure (the
+    // spec's second delete() is not an error; see
+    // `RequestOperation::throws_synchronously`).
     Ok(JsValue::Object(request::async_execute(
-        ctx.vm,
+        ctx,
         Some(cursor_id),
         Some(txn),
-        outcome,
+        &RequestOperation::CursorDelete,
+        Some(cursor_id),
         None,
-    )))
+    )?))
 }
 
 /// WebIDL `[EnforceRange] unsigned long` (§3.2.4.x): `ToNumber`, then reject

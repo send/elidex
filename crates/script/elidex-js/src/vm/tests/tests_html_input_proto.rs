@@ -405,6 +405,27 @@ fn input_selection_getters_return_null_for_non_text_types() {
 }
 
 #[test]
+fn input_set_range_text_checks_type_after_conversion() {
+    let out = run(r"
+        var i = document.createElement('input'), error = 'none';
+        try { i.setRangeText({toString() { i.type = 'email'; return ''; }}, 0, 0); }
+        catch (e) { error = e.name; }
+        i.setAttribute('value', 'a@b.example');
+        error + '|' + i.value;");
+    assert_eq!(out, "InvalidStateError|a@b.example");
+}
+
+#[test]
+fn input_set_range_text_dirties_before_rejecting_reversed_offsets() {
+    let out = run(r"
+        var i = document.createElement('input'), error = 'none';
+        try { i.setRangeText('x', 3, 2); } catch (e) { error = e.name; }
+        i.setAttribute('value', 'new');
+        error + '|' + i.value;");
+    assert_eq!(out, "IndexSizeError|");
+}
+
+#[test]
 fn input_email_selection_apis_do_not_apply() {
     // HTML §4.10.5.1.5 (Email state): selectionStart/End/Direction,
     // setRangeText(), setSelectionRange() are listed under "do not apply"

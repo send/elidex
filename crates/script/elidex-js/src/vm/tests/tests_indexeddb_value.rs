@@ -78,7 +78,7 @@ fn add_date_value_throws_data_clone_error() {
 #[test]
 fn add_with_explicit_key_on_inline_store_throws_sync_data_error() {
     with_vm(|vm| {
-        // R9 #1 / §10.2.4: providing an explicit key to an inline-key store is
+        // R9 #1 / §4.5 add or put step 6: providing an explicit key to an inline-key store is
         // a deterministic DataError thrown SYNCHRONOUSLY from add()/put(), not
         // delivered as an async request error (only ConstraintError is async).
         vm.eval(
