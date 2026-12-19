@@ -18,7 +18,10 @@ pub fn upgrade_to_https(url: &url::Url) -> Result<url::Url, NetError> {
             upgraded.set_scheme("https").map_err(|()| {
                 NetError::new(
                     NetErrorKind::InvalidUrl,
-                    format!("failed to upgrade URL to HTTPS: {url}"),
+                    format!(
+                        "failed to upgrade URL to HTTPS: {}",
+                        crate::display_url(url)
+                    ),
                 )
             })?;
             Ok(upgraded)

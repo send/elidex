@@ -388,6 +388,34 @@ pub fn layout_table(
         .iter()
         .all(|c| c.col < num_cols.max(1) && c.row < num_rows.max(1)));
 
+    // A caption may contain positioned descendants even when the grid has
+    // no cells. Finish both paths against the final table padding box.
+    let finish_table = |dom: &mut EcsDom, lb: LayoutBox, y: f32| {
+        dom.set_layout_box(entity, lb.clone());
+        let positions = elidex_layout_block::positioned::collect_abspos_static_positions(
+            dom,
+            &children,
+            Point::new(content_x, y),
+        );
+        let mut outcome = elidex_layout_block::LayoutOutcome::from(lb);
+        if !input.is_probe
+            && (dom.get_parent(entity).is_none()
+                || elidex_layout_block::positioned::owns_positioned_descendants(&style))
+        {
+            let env = elidex_layout_block::LayoutEnv::from_input(input, layout_child);
+            elidex_layout_block::positioned::layout_positioned_children(
+                dom,
+                entity,
+                &outcome.layout_box.padding_box(),
+                &positions,
+                &env,
+            );
+        } else {
+            outcome.static_positions = positions;
+        }
+        outcome
+    };
+
     if num_cols == 0 || num_rows == 0 {
         // Empty table.
         let width = input.assigned.target().width.unwrap_or_else(|| {
@@ -427,8 +455,7 @@ pub fn layout_table(
             height,
             None,
         );
-        dom.set_layout_box(entity, lb.clone());
-        return lb.into();
+        return finish_table(dom, lb, cursor_y);
     }
 
     let spacing_h = if is_collapse {
@@ -765,6 +792,54 @@ pub fn layout_table(
         dom.set_layout_box(cell.entity, cell_lb);
     }
 
+    // Rows and row groups are sized here, without child dispatch. Finish
+    // their positioned descendants once the cell coordinates are final.
+    if !input.is_probe {
+        let env = elidex_layout_block::LayoutEnv::from_input(input, layout_child);
+        let inline_extent = (total_table_width - 2. * spacing_h).max(0.);
+        let finish_rows =
+            |dom: &mut EcsDom, owner, owner_style: &ComputedStyle, start: usize, end: usize| {
+                if !elidex_layout_block::positioned::owns_positioned_descendants(owner_style)
+                    || start >= end
+                    || end > num_rows
+                {
+                    return;
+                }
+                let offset = row_y_offsets[start];
+                let extent = row_y_offsets[end - 1] + row_heights[end - 1] - offset;
+                let area = if is_horizontal_wm {
+                    elidex_plugin::Rect::new(
+                        content_x + spacing_h,
+                        cursor_y + offset,
+                        inline_extent,
+                        extent,
+                    )
+                } else {
+                    elidex_plugin::Rect::new(
+                        cursor_y + offset,
+                        content_x + spacing_h,
+                        extent,
+                        inline_extent,
+                    )
+                };
+                elidex_layout_block::positioned::layout_positioned_children(
+                    dom,
+                    owner,
+                    &area,
+                    &std::collections::HashMap::new(),
+                    &env,
+                );
+            };
+        for (index, row) in all_rows.iter().enumerate() {
+            finish_rows(dom, row.entity, &row_styles[index], index, index + 1);
+        }
+        for group in &row_group_infos {
+            if let Some(owner) = dom.get_parent(all_rows[group.start_row].entity) {
+                finish_rows(dom, owner, &group.style, group.start_row, group.end_row);
+            }
+        }
+    }
+
     // Advance cursor past the table rows.
     cursor_y += table_content_height_from_rows;
 
@@ -845,37 +920,11 @@ pub fn layout_table(
         final_content_h,
         table_baseline,
     );
-    dom.set_layout_box(entity, lb.clone());
-
-    // Layout positioned descendants owned by this containing block.
-    // CSS 2.1 §17.2: the table establishes a CB for absolute children
-    // when it is itself positioned (or is the root).
-    // CSS Transforms L1 §2: transform establishes CB for all descendants.
-    let is_root = dom.get_parent(entity).is_none();
-    let is_cb = style.position != elidex_plugin::Position::Static || is_root || style.has_transform;
-    if is_cb {
-        let static_positions = elidex_layout_block::positioned::collect_abspos_static_positions(
-            dom,
-            &children,
-            elidex_plugin::Point::new(content_x, cursor_y),
-        );
-        let pb = lb.padding_box();
-        let pos_env = elidex_layout_block::LayoutEnv::from_input(input, layout_child);
-        elidex_layout_block::positioned::layout_positioned_children(
-            dom,
-            entity,
-            &pb,
-            &static_positions,
-            &pos_env,
-        );
-    }
-
-    elidex_layout_block::LayoutOutcome {
-        layout_box: lb,
-        break_token: result_break_token,
-        propagated_break_before,
-        propagated_break_after,
-    }
+    let mut outcome = finish_table(dom, lb, cursor_y);
+    outcome.break_token = result_break_token;
+    outcome.propagated_break_before = propagated_break_before;
+    outcome.propagated_break_after = propagated_break_after;
+    outcome
 }
 
 use fragment::compute_table_fragmentation;
