@@ -174,7 +174,7 @@ pub struct IframeLoadContext<'a> {
     /// Security origin of the parent document.
     pub parent_origin: &'a SecurityOrigin,
     /// URL of the parent document (for relative URL resolution).
-    pub parent_url: Option<&'a url::Url>,
+    pub parent_url: Option<url::Url>,
     /// Shared font database.
     pub font_db: &'a std::sync::Arc<elidex_text::FontDatabase>,
     /// Network handle for communicating with the Network Process broker.
