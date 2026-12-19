@@ -52,14 +52,21 @@ const MAX_SSE_REDIRECTS: u32 = 20;
 /// `MessageEvent.origin` serialization.
 pub(super) async fn connect_sse_stream(
     url: &url::Url,
-    headers: &[(String, String)],
+    last_event_id: &str,
+    mut jar: Option<&crate::CookieJar>,
     origin: Option<&str>,
     with_credentials: bool,
 ) -> Result<(BufReader<Box<dyn AsyncReadWrite>>, url::Url), SseConnectError> {
     let mut current_url = url.clone();
 
     for _ in 0..MAX_SSE_REDIRECTS {
-        let reader = connect_sse_single(&current_url, headers, origin, with_credentials).await?;
+        // Keep cookie selection within the initial origin for this connection.
+        // Once the chain leaves it, even a return hop has no jar.
+        if current_url.origin() != url.origin() {
+            jar = None;
+        }
+        let reader =
+            connect_sse_single(&current_url, last_event_id, jar, origin, with_credentials).await?;
         match reader {
             SseConnectResult::Connected(reader) => return Ok((reader, current_url.clone())),
             SseConnectResult::Redirect(location) => {
@@ -96,7 +103,8 @@ pub(super) async fn connect_sse_stream(
 /// Perform a single SSE connection attempt (no redirect following).
 async fn connect_sse_single(
     url: &url::Url,
-    headers: &[(String, String)],
+    last_event_id: &str,
+    jar: Option<&crate::CookieJar>,
     origin: Option<&str>,
     with_credentials: bool,
 ) -> Result<SseConnectResult, SseConnectError> {
@@ -104,7 +112,14 @@ async fn connect_sse_single(
         .host_str()
         .ok_or_else(|| SseConnectError::Recoverable("SSE: URL has no host".to_string()))?;
     let stream = open_stream(url, host).await?;
-    let req_buf = build_sse_request(url, host, headers, origin);
+    let mut headers = Vec::new();
+    if !last_event_id.is_empty() {
+        headers.push(("Last-Event-ID".to_owned(), last_event_id.to_owned()));
+    }
+    if let Some(value) = jar.and_then(|jar| jar.cookie_header_for_url(url)) {
+        headers.push(("Cookie".to_owned(), value));
+    }
+    let req_buf = build_sse_request(url, host, &headers, origin);
     // Send HTTP request and validate response (shared for TLS and plain TCP).
     send_and_validate_sse(stream, &req_buf, origin, with_credentials).await
 }

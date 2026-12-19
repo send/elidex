@@ -406,25 +406,17 @@ async fn sse_io_loop(
             return;
         }
 
-        // Build extra headers.
-        let mut extra_headers: Vec<(String, String)> = Vec::new();
-        if !parser.last_event_id.is_empty() {
-            extra_headers.push(("Last-Event-ID".to_string(), parser.last_event_id.clone()));
-        }
-        if let Some(ref jar) = cookie_jar {
-            if let Some(cookie_val) = jar.cookie_header_for_url(&url) {
-                if !cookie_val.is_empty() {
-                    extra_headers.push(("Cookie".to_string(), cookie_val));
-                }
-            }
-        }
-
         // Connect and get a streaming reader.  Cancel-aware: a
         // server that accepts the TCP connection but never replies
         // to the HTTP GET would otherwise stall the worker for the
         // full TCP-stack timeout (slot #10.6a).
-        let connect_fut =
-            connect_sse_stream(&url, &extra_headers, origin.as_deref(), with_credentials);
+        let connect_fut = connect_sse_stream(
+            &url,
+            &parser.last_event_id,
+            cookie_jar.as_deref(),
+            origin.as_deref(),
+            with_credentials,
+        );
         let Some(connect_outcome) = await_with_cancel(connect_fut, &cancel).await else {
             return;
         };

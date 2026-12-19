@@ -257,14 +257,10 @@ impl NetworkProcessState {
                     }
                     return;
                 }
-                // Attach cookies for same-origin requests (origin=None) and
-                // cross-origin with withCredentials=true. Per WHATWG HTML §9.2,
-                // same-origin requests always include credentials.
-                let cookie_jar = if origin.is_none() || with_credentials {
-                    Some(client.cookie_jar_arc())
-                } else {
-                    None
-                };
+                // Preserve EventSource admission and the client-level
+                // credentialless policy. The worker selects per URL.
+                let cookie_jar = (!client.credentialless && (origin.is_none() || with_credentials))
+                    .then(|| client.cookie_jar_arc());
                 let handle = crate::sse::spawn_sse_thread(
                     url,
                     last_event_id,
