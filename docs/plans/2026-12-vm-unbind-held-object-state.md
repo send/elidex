@@ -1,12 +1,12 @@
 # VM P4 — held-object content across same-document bind brackets (umbrella plan)
 
-**Rev 2.4** (2026-12-19, draft). Rev 2.3 `22d06ff7` got `/elidex-plan-review` round 4: CRIT 0 / IMP 4 / MIN 20.
-Rev 2.4 folds every finding, with PM 1872 (Q20, Q21), PM 1875 (Q22), the driver's decisions D4–D6 and the Step 0
-results of 2026-12-19, and writes the C4 region once more as a whole, from the dispatcher's lifetime (§5 C4): three
-rounds in a row found IMPs there because the region had been written outward from its three tables. The earlier
-rounds are in §9. Base: `origin/main` `26eae0cd`, merged into the branch. Since `30ef1bfa` main changed only
-`Cargo.lock` and two plan files (`git diff --stat 22d06ff7 HEAD -- crates` is empty), so the `file:line` cites stand
-as re-read at `30ef1bfa`; the cites Rev 2.4 adds were read at the merged tree; a cite pinned to a named sha says so.
+**Rev 2.5** (2026-12-19, draft). Rev 2.4 `d0305ccf` got a single re-check (C4 region CRIT 0 / IMP 1 / MIN 4, rest
+MIN 1). Rev 2.5 folds its findings, the architect's ruling
+`2026-12-19-always-live-dispatcher-waits-for-render-constructs.md` r2 (adopted, PM 1900: **C4 waits for BX-3 and
+BX-4**), PM 1894 (Q23–Q25) and the driver's decision D7. The earlier rounds are in §9. Base: `origin/main`
+`3504ad0a`, merged into the branch. Of the `crates` files main changed since `30ef1bfa` (`git diff --stat 30ef1bfa
+HEAD -- crates`: 11 files) this memo cites lines in one, `vm/host/mutation_observer.rs`, and the cited lines did not
+move; every other `file:line` cite stands as read at `30ef1bfa` or later. A cite pinned to a named sha says so.
 Slot `#11-unbind-clears-held-object-state` (Owner VM P4 = JS/VM, Re-eval-date **2027-01-31**, trigger: PR-0a landed
 and Q1 approved — PM 1843 Q12; Q1 was approved in PM 1858, so what remains is PR-0a's landing; registered PM 1788).
 Authority for scope, invariants and order: architect ruling
@@ -14,7 +14,7 @@ Authority for scope, invariants and order: architect ruling
 prior ruling `2026-12-11-unbind-clear-scope.md` r2 (PM 1719) and, for §3 only,
 `2026-12-13-world-token-vs-world-id-retraction.md` r2 ("ruling 12-13"; **approved by the user, PM 1858**; six
 conditions, §3). All live in the PM's handoff tree (`handoff/architect/rulings/`), not in this repository. Cell
-X24(ii) of the PM's `dependency-order.md` (v61) is this slot. Revision log: §9.
+X24(ii) of the PM's `dependency-order.md` (v67) is this slot. Revision log: §9.
 
 **Next gate**: path + head to the PM → the driver picks the re-review scope from §9's structural / design marks →
 the PM's go. Edge-dense (§2): every child C1–C4 gets its **own per-PR plan memo**, plan-reviewed before its
@@ -35,7 +35,9 @@ PR of the WebCrypto in-parallel program `#11-webcrypto-ops-not-in-parallel` (X35
 `#11-wasm-objects-lose-storage-across-bind-brackets`; the Range contents program
 `docs/plans/2026-11-range-contents-program.md` = slots `#11-range-full-impl` et al. (X13), whose slice RC-1a is
 planned in `docs/plans/2026-12-range-rc1a-containment-live-range-ref.md` (branch `range-rc1-plan`, `c44ba7a9`, not
-landed); `#11-normalize-mutation-records` (X41, Owner DOM-Codex). Note: X13's own program has a slice also named
+landed); `#11-normalize-mutation-records` (X41, Owner DOM-Codex); **BX-0 … BX-5** = the slices of
+`#11-render-constructs-in-dom-tree` (X33), `docs/plans/2026-12-render-constructs-out-of-dom-tree.md` §5 — BX-3 (Owner
+Layout) takes generated content out of the DOM tree, BX-4 (Owner L1) takes table fixup out of it. Note: X13's own program has a slice also named
 "C1" (`RC-2a → C1 → RC-4`); in this memo C1 always means this umbrella's child.
 
 ## §1. Problem and scope
@@ -86,14 +88,17 @@ content of JS-reachable objects". §4 is the census that decides each table; §5
   is PR-0b's D4 (`...pr0...md:490-:509`: the brand check looks at the entry, a released wrapper throws TypeError,
   "panic も黙った既定値も返さない") **[principle: One issue, one way]**. For a gated reader the unbound gate comes
   first; a VM-only reader (C3) has only the row lookup. The exception type is D4's TypeError, except where a
-  ruled text already fixes a kind's missing-row error (Range: PM 1838's U, §5 C4 (6)); tests fix "throws, no
-  panic", not the type. State that is not keyed by a held object (`selection_state`, the IO explicit root, the
-  queues) has no receiver to check: released, it is in its initial state. Two points of this reading are open
-  for the PM (§8 Q23).
+  ruled text already fixes a kind's missing-row error (Range: `InvalidStateError`, PM 1838's U, §5 C4 (6)); tests
+  fix "throws, no panic", not the type. Collections, `Touch`, `TouchList` and `DataTransfer` return a silent
+  default for a missing row today, so a released read of them changes from a default to a throw. Confirmed by PM
+  1894 (Q23). State that is not keyed by a held object (`selection_state`, the IO explicit root, the queues) has no
+  receiver to check: released, it is in its initial state.
 - **I-gc** (existing, kept): a table row lives no longer than its key object (GC prune, `vm/gc/prune.rs:188`,
   `:413-:460`).
-- **I-dispatch** (existing, for Range / NodeIterator): every World mutation that moves a live range boundary or a
-  NodeIterator's reference reaches the state, whoever makes it. The sources are all of them, not only removal:
+- **I-dispatch** (existing, for Range / NodeIterator): every DOM mutation that moves a live range boundary or a
+  NodeIterator's reference reaches the state, whoever makes it — and only DOM mutations do. What rendering writes
+  for its boxes is not a DOM mutation, although today it goes through the same chokepoints (§5 C4 Landing). The
+  sources are all of them, not only removal:
   *insert* and *remove* (DOM §4.2.3; remove runs the *live range pre-remove steps*, §5.6, and the *NodeIterator
   pre-remove steps*, §6.1), *replace data* (§4.10), *split a Text node* (§4.11) and `normalize()` (§4.4) each update
   live ranges **[spec]**. DOM §4.2.3 *move* is a further source in the spec — steps 9–10 run the same two pre-remove
@@ -101,8 +106,9 @@ content of JS-reachable objects". §4 is the census that decides each table; §5
   is not implemented: elidex has no `moveBefore` (`crates/core/elidex-ecs/src/dom/tree/mutation.rs:670`; the only
   move entry is a `#[cfg(test)]` slot-step fixture, `:238-:242`), so it is not a source today **[read]**. Its
   receiver is `#11-dom-atomic-move` (Owner L3), which owns each subscriber's handling of a move, live ranges and
-  NodeIterators included. I-dispatch is about the mutation dispatcher only; MutationObserver records travel on
-  another channel (§5 C4).
+  NodeIterators included. One gap is older than this umbrella: the chokepoints fire nothing for a node whose parent
+  is a shadow root (§5 C4 (3) item 1; its live range half is `#11-shadow-tree-live-range-tracking`). I-dispatch is
+  about the mutation dispatcher only; MutationObserver records travel on another channel (§5 C4).
 
 **Out of scope**: wrapper identity (re-getting returns the same wrapper) — `#11-cross-batch-wrapper-identity`; the 17
 `ObjectId` tables PR-0b moves (§4 u7/u8/u14/u15); cross-agent / B1 World structure; **a held `Attr` across brackets**
@@ -131,8 +137,9 @@ seam** (the dialog close; correction to PM 1843) — `#11-method-driven-attribut
 - Ideal over pragmatic: fix every in-scope table, not the NodeList alone; no "interim until B1".
 - One issue, one way: one World-change detector (§3) replaces `bind_epoch` (§4 u3b); one clear site — PR-0a's
   `release_document_state` — and one moving rule shared with PR-0b (§3a); the 2D context keeps its one receiver
-  check (§5 C2); one outcome for a released object (§1); one producer of custom element reactions (§5 C4); no
-  further `Attr` detach path is added beside the two models that exist.
+  check (§5 C2); one outcome for a released object (§1); one producer of custom element reactions (§5 C4); rendering's
+  writes are kept from the DOM consumers by the render-constructs program alone, not by a second, temporary filter
+  here (§5 C4 Landing); no further `Attr` detach path is added beside the two models that exist.
 - TODO 先送り禁止: every out-of-scope row names a receiver (§4, §7).
 
 All lines pick the same direction. Inside §3 the lens picks W2′ over W2 and W3; the user approved that reading
@@ -148,13 +155,13 @@ Five axes (I-hold, I-world, I-gc, I-unbound, I-dispatch) → ≥3 intersect, so 
 | I-hold × I-world | Rows survive a bracket only because the next bind is checked to be the same World (§3); a different World is refused before any row is read. |
 | I-hold × I-gc | Surviving rows are still pruned by key mark; a held object keeps its row, a collected one loses it in the same sweep. u4 adds no keepalive edge (`live_collection_states` values hold no `ObjectId`, `vm/mod.rs:2208-:2213`). The other kept tables do hold `ObjectId` values — `range_instances`, `node_iterator_instances`, `tree_walker_instances`, `selection_instance`; a TreeWalker's and a NodeIterator's `filter_object_id` (`vm/gc/trace.rs:1060`, `:1072`); the `Touch` target; a `TouchList`'s items (`Vec<ObjectId>`, `vm/host/events_modern/mod.rs:289`, marked at `trace.rs:1024`); a `DataTransfer`'s `items_wrapper`, `files_wrapper`, each File item's `file_id` and its `file_entries` (`trace.rs:968-:990`). This list is a floor: each child's plan derives the `ObjectId` values of each kept table and states, per value, whether it is a strong edge, weak, or pruned with its key (§5a). Two kinds are **not** keyed by a held object. (1) The `wrapper_store` secondaries have no trace arm: they are marked in the root loop by `WrapperKind::mark_agent` (`vm/gc/roots.rs:349` ff) and swept by `retain()` (`vm/gc/prune.rs:249`); both 2D context kinds are `WeakViaOwnerEntity` (`vm/wrapper_intern.rs:339`) — marked while the canvas's primary wrapper is cached — so their key is an entity, and a kept registration in practice lives to document release (the primary wrapper is a strong root; bounded by the number of canvases). (2) `selection_state` has no key object (one per document) and lives to `release_document_state`; **the Range it names does have one**: the active `RangeId`'s registry entry is unregistered when the Range *wrapper* is unmarked (`prune.rs:413-:432`), and the only edge that keeps that wrapper is in the `ObjectKind::Selection` trace arm (`trace.rs:1095-:1101`), which runs only while the Selection wrapper is itself marked — and that wrapper is not a root (`prune.rs:478-:481`). What must hold: the active `RangeId`'s registry entry lives as long as `selection_state` names it. That is `#11-selection-range-unregistered-by-gc` (Owner L3; edge → C4, §5 C4 (4)). |
 | I-hold × I-unbound | Rows survive while unbound, so every reader of a kept table that resolves an entity, reads the DOM or may allocate a wrapper must gate on `host_if_bound()` itself, not on row presence (§1 I-unbound). Today row absence stands in for "unbound": the TreeWalker step methods read the row (`vm/host/tree_walker_proto.rs:318`), set the filter's active flag (`:328`) and then call `host().dom()` (`:347`), whose `assert!` (`vm/host_data/engine_feature/bind.rs:158`) would panic in release builds once the row survives — so the gate goes before the active-flag write; the NodeIterator step is the same shape (`vm/host/node_iterator_proto.rs:259-:269`); `vm/host/html_options_collection.rs:101` likewise; the TreeWalker and NodeIterator `root` / `currentNode` / `referenceNode` getters return `create_element_wrapper(e)`, which asserts bound on a primary-cache miss (`vm/host/elements.rs:92-:128`). Already gated: `with_collection` (`vm/host/dom_collection.rs:420-:433`), the TreeWalker `currentNode` setter (`tree_walker_proto.rs:271`), `read_range` (`vm/host/range_proto.rs:344`), the Selection readers (`vm/host/dom_selection_proto.rs:361`, `:393`), the 2D receiver check (`vm/host/canvas/mod.rs:241`). C2 / C3 / C4 audit every reader of each kept table (§5a). |
-| I-hold × I-dispatch | A surviving Range / NodeIterator row must see every World mutation of §1 I-dispatch, whoever makes it and whenever. Today the dispatcher exists only inside a bracket (installed at `vm/vm_api.rs:325`, removed at `LC:37`) and `bind` pairs a fresh registry (`vm/vm_api.rs:280-:283`). C4 makes the dispatcher live as long as the `Vm` is bound to its World; that one change also puts the five other consumers and the custom element reactions on out-of-bracket mutations (§5 C4 (2)). |
+| I-hold × I-dispatch | A surviving Range / NodeIterator row must see every DOM mutation of §1 I-dispatch, whoever makes it and whenever, and nothing else: a render pass that moves a boundary breaks I-hold on a frame with no DOM change. Today the dispatcher exists only inside a bracket (installed at `vm/vm_api.rs:325`, removed at `LC:37`) and `bind` pairs a fresh registry (`vm/vm_api.rs:280-:283`). C4 makes the dispatcher live as long as the `Vm` is bound to its World; that one change also puts the five other consumers and the custom element reactions on out-of-bracket mutations (§5 C4 (2)). It therefore waits until the render pass writes nothing the consumers hear: {BX-3, BX-4} → C4. |
 | I-world × I-gc | GC may run while unbound or after a refused bind; prune is keyed by `ObjectId` only and never resolves entities, so it is World-agnostic (`gc/prune.rs:188`). |
 | I-world × I-unbound | An unbound read never resolves entities (I-unbound), so it cannot alias; the World check sits at bind, the only place a World is introduced. |
 | I-world × I-dispatch | A World change (with or without teardown, W2′) is refused, so a dispatcher installed in one World is never paired with registry rows of another. A dispatcher that outlives its `Vm` holds `Arc`s and ECS components only (§5 C4 (1)). |
 | I-gc × I-unbound | Unbound GC must not drop rows of reachable objects (prune is by key mark, not by bound state) — today's unbound-GC behaviour for observer bindings (`LC:271-:277`) is the precedent. |
-| I-gc × I-dispatch | Pruning a Range row unregisters it from the registry the dispatcher shares (`gc/prune.rs:413-:432`); a NodeIterator row is removed under the shared mutex (`:453-:469`). With a dispatcher that spans brackets both run against state a World mutation can touch at any time; GC and dispatch are on the one renderer thread and each consumer takes its lock in a disjoint scope (`vm/consumer_dispatcher.rs:21-:26`), and C4's plan states the lock order with prune once. A registered Range that has no wrapper yet (the selection's own range before `getRangeAt(0)`, `trace.rs:1085-:1093`) is not reached by prune; C4's plan says what unregisters it. |
-| I-unbound × I-dispatch | No script runs unbound, but World mutations happen while the `Vm` is unbound (§5 C4 (2), writers). They must reach kept rows: the dispatcher stays installed while unbound, and its consumers hold no host pointer **[read]**. |
+| I-gc × I-dispatch | Pruning a Range row unregisters it from the registry the dispatcher shares (`gc/prune.rs:413-:432`); a NodeIterator row is removed under the shared mutex (`:453-:469`). With a dispatcher that spans brackets both run against state a DOM mutation can touch at any time; GC and dispatch are on the one renderer thread and each consumer takes its lock in a disjoint scope (`vm/consumer_dispatcher.rs:21-:26`), and C4's plan states the lock order with prune once. A registered Range that has no wrapper yet (the selection's own range before `getRangeAt(0)`, `trace.rs:1085-:1093`) is not reached by prune; C4's plan says what unregisters it. |
+| I-unbound × I-dispatch | No script runs unbound, but DOM mutations happen while the `Vm` is unbound (§5 C4 (2), writers). They must reach kept rows: the dispatcher stays installed while unbound, and its consumers hold no host pointer **[read]**. The render pass runs unbound too, and after BX-3 and BX-4 it makes no DOM mutation. |
 
 Edges outside the five axes, named so nothing is silent: `HostData::window_entity` survives `teardown_document`
 today (`LC:91-:92`; not reset in `teardown_document`). Under W2′ (§3) no `Vm` binds another World after teardown, so
@@ -234,8 +241,11 @@ place until B1 fixes the World at construction.
 
 1. **The value is not carried.** No wrapper, cache key, component or table row holds it, and no entity resolution
    reads it; only the bind entry reads it. (The distinction is not the number of comparisons: it is that the value
-   does not travel with a handle and that no reader branches on it.) *Here*: `elidex-ecs` exposes **no getter**. It
-   exposes an opaque `WorldBinding` (default = unset; no public constructor of a set value, no reset, no accessor)
+   does not travel with a handle and that no reader branches on it.) The World's own copy is the one exception by
+   nature: it is the fact itself, a component on one dedicated entity inside the World (condition 4), not a mark on a
+   held handle. *Here*: `elidex-ecs` exposes **no getter**. It
+   exposes an opaque `WorldBinding` (a named constructor for the unset state and no `Default`, since `mem::take`
+   would otherwise be a reset; no public constructor of a set value, no reset, no accessor)
    and one method, `EcsDom::claim_binding(&self, &mut WorldBinding)` (NEW), which sets an unset binding and panics
    on a set one that differs. The token value never leaves `elidex-ecs`.
 2. **No accept branch.** A different World is refused; there is no scrub-and-continue (W1). The refusal holds in
@@ -254,12 +264,20 @@ place until B1 fixes the World at construction.
    otherwise, release builds too (`vm/vm_api.rs:137-:143`). The hole that remains is `Vm::host_data()`
    (`vm/vm_api.rs:146`), `pub`, returning `Option<&mut HostData>`: `*vm.host_data().unwrap() = HostData::new()`
    compiles (the driver found 0 such writes in `crates/script` and `crates/shell`), and it would wipe a binding
-   kept in a `HostData` field. So the binding lives outside `HostData` (for example on the `Vm`'s inner state). C1's
-   plan picks the field (§5a).
+   kept in a `HostData` field. So the binding lives outside `HostData`: C1's plan puts it on `Vm` itself, not on
+   `VmInner`, which every native can write through `NativeContext`.
 4. **The value moves with the World and is never reused.** No two Worlds in a process hold the same value; if the
-   World itself is swapped between brackets, the next bind refuses. *Here*: the token is minted from a process-wide
-   atomic counter in `EcsDom::new` (`crates/core/elidex-ecs/src/dom/mod.rs:189`) and is a field of the `EcsDom`;
-   `EcsDom` is not `Clone` (`:77`). Measured (same note): no path swaps the World between brackets — the shell's
+   World itself is swapped between brackets, the next bind refuses. *Here* (PM 1904; the ruling's clarification of
+   2026-12-19): the token is minted from a process-wide atomic counter in `EcsDom::new`
+   (`crates/core/elidex-ecs/src/dom/mod.rs:189`) and stored **inside the hecs World**, as a component on one dedicated
+   entity whose handle the `EcsDom` keeps. A field of the `EcsDom` would not do: `EcsDom::world_mut()` (`:442`) is
+   `pub`, so the inner World can be swapped or `clear`ed while the field stays. Four invariants: the dedicated entity
+   is neither a DOM node nor a root, and no DOM enumeration returns it (`EcsDom::root_entities` and the fallback scan
+   of `elidex-style`'s `find_roots` exclude it, by one shared rule); a missing or different value is refused and never
+   recreated; only `EcsDom::new` writes it, and the component type is private to `elidex-ecs`; `claim_binding` keeps
+   the shape of 1. Two hecs calls stay outside the types, `World::take` and `World::spawn_at`; neither is used, and
+   C1's trip-wire pins both at zero (the final form, a narrower `world_mut()`, belongs to
+   `#11-ecs-component-write-capability`). `EcsDom` is not `Clone` (`:77`). Measured (same note): no path swaps the World between brackets — the shell's
    `PipelineResult` owns `dom` and `runtime` together, and the replacements replace the whole pipeline (block
    below). Re-run here: `git grep -n -P 'mem::(swap|replace|take)\([^)]*\bdom\b' -- crates/shell
    crates/script/elidex-script-session crates/core/elidex-ecs` = 0 lines (control: the same expression without the
@@ -268,8 +286,8 @@ place until B1 fixes the World at construction.
 5. **1–4 are held by structure, not by comment**: where the value can be read is restricted by type or visibility,
    and a structural test fixes the count. A public getter in `elidex-ecs` that anyone can store could not hold 1.
    *Here*: the opaque type of 1; the placement of 3; a trip-wire test that pins the non-test callers of
-   `claim_binding` to the bind entries C1's plan names, and the construction sites of `WorldBinding` to one (a
-   second would be a reset that type-checks, §5 C1). `HostData::bind`'s visibility (`pub` today) is part of
+   `claim_binding` to the bind entries C1's plan names, and the non-test construction sites of `WorldBinding` to one
+   (a second would be a reset that type-checks, §5 C1). `HostData::bind`'s visibility (`pub` today) is part of
    this: C1's plan settles it together with the set of bind entries (§5a).
 6. **B1 owns the deletion.** When the World is fixed at construction, the value and the check are deleted (one line
    in B1 §8, L-1). It is written as "an early check of B1's invariant", not "interim until B1". The value unlocks
@@ -454,27 +472,29 @@ is migrated by C1. Classes are defined in §5 C1; the class given here is this u
 |---|---|---|
 | `vm/tests/tests_dom_collection/cross_layer.rs:185` `live_collection_post_unbind_silent` | a held collection does not read another World's nodes | S (the unbound half is already `collection_methods_after_unbind_return_safe_defaults`) |
 | `vm/tests/tests_mutation_observer/lifecycle.rs:25` `mutation_observer_methods_after_unbind_do_not_panic` | methods of a held observer after an unbind / rebind do not panic | W (same World; the observed root despawned) |
-| `vm/tests/tests_shadow_dom/events.rs:388` `shadow_root_accessor_throws_after_unbind_and_rebind` | a held ShadowRoot whose entity bits name a non-shadow node is rejected | W (despawn and recycle) |
+| `vm/tests/tests_shadow_dom/events.rs:388` `shadow_root_accessor_throws_after_unbind_and_rebind` | a held ShadowRoot whose entity bits name a non-shadow node is rejected | W for a despawned entity whose index is reused; S for "same bits, another node", which one World cannot produce (the generation differs) |
 | `vm/tests/tests_shadow_dom/events.rs:437` `require_node_arg_rejects_shadow_root_with_destroyed_entity` | a held ShadowRoot whose entity is gone is rejected as an argument | W (despawn) |
-| `vm/tests/tests_storage.rs:492` `storage_session_cleared_on_unbind` | sessionStorage is empty after unbind — the defect of `#11-session-storage-cleared-per-turn` (Owner L3) | X → that slot (§5 C1) |
+| `vm/tests/tests_storage.rs:492` `storage_session_cleared_on_unbind` | sessionStorage is empty after unbind — the defect of `#11-session-storage-cleared-per-turn` (Owner L3) | X → a pin named for that slot (§5 C1) |
 | `vm/tests/tests_storage.rs:555` `storage_get_item_post_unbind_returns_null` | a held `localStorage` reference after an unbind / rebind does not throw | W (same World; its comment, which relies on the per-bracket clear, is re-worded) |
 | `vm/tests/tests_worker_parent.rs:246` `closed_worker_handler_survives_batch_and_rejects_detached_entity` | a closed Worker's handler survives a batch; with its entity gone the read throws "detached" | W (despawn; the batch half already runs on one `dom` in the helper) |
 | `vm/tests/tests_worker_parent.rs:261` `closed_worker_handlers_survive_only_their_own_world` | another World's entity with the same bits does not reach the retained registration | F (refused while a registration is retained) |
 
-**(b) World mutation outside a bracket (input to C4).** The inventory of who writes outside a bracket, and of who
+**(b) DOM mutation outside a bracket (input to C4).** The inventory of who writes outside a bracket, and of who
 hears it, is §5 C4 (2); it is kept there only. What Step 0 adds: VM-native `innerHTML` does not use the session's
 buffer — it is applied inside the bracket (`firstChild` = `I`, 2 children), and the following unbracketed
-`session.flush` returned 0 records **[measured]**. A proof that no World mutation happens outside a bracket is not
-available — the shell's dialog close is one (§5 C4 (2)) — so C4 takes the dispatcher-lifetime route (architect
+`session.flush` returned 0 records **[measured]**. A proof that no DOM mutation happens outside a bracket is not
+available — the shell's dialog close and form reset are two (§5 C4 (2)) — so C4 takes the dispatcher-lifetime route (architect
 note 3).
 
 ## §5. Children (terminal slices)
 
-Order — the edge set of `dependency-order.md` v61 plus PM 1875, not a chain: **PR-0a → C1 → {C2, C3}; {C1, RC-1a,
-`#11-selection-range-unregistered-by-gc`} → C4**. RC-1a does not wait for C2 / C3, and C2 / C3 do not wait for
-RC-1a; there is no edge between C2 and C4, and none between C2 and L3's brand-check PR-1b (PM 1872). Two edges
-leave the umbrella, both into the "keep the `Attr` row across brackets" half of
-`#11-dom-api-attr-entity-model-unification` (v61): the slot's own unification → that half, and C1 → that half. The
+Order — the edge set of `dependency-order.md` v67, not a chain: **PR-0a → C1 → {C2, C3}; {C1, RC-1a,
+`#11-selection-range-unregistered-by-gc`, BX-3, BX-4} → C4**. The two rendering edges carry one fact: a render pass
+writes nothing through the tree chokepoints the consumers hear (ruling 2026-12-19 r2, PM 1900; §5 C4 Landing). C4
+does not wait for BX-5. RC-1a does not wait for C2 / C3, and C2 / C3 do not wait for RC-1a, BX-3 or BX-4; there is
+no edge between C2 and C4, and none between C2 and L3's brand-check PR-1b (PM 1872). Two edges leave the umbrella,
+both into the "keep the `Attr` row across brackets" half of `#11-dom-api-attr-entity-model-unification`: the slot's
+own unification → that half, and C1 → that half. The
 unification itself does not wait for C1.
 
 Common to every child:
@@ -507,10 +527,9 @@ Ruling 12-13 r2, approved (PM 1858). Tables: u3b. Deps: PR-0a lands first (PM Q3
   (a) `HostData::bind` is `pub` (`bind.rs:80`) and takes `&mut self` on `HostData` only, so as it is it cannot see
   a binding kept outside `HostData`; outside `Vm::bind` / `Vm::bind_worker` its only direct caller is the test at
   `bind.rs:535`. It either receives the binding (so it cannot store a World reference without the claim) or stops
-  being an entry. (b) `WorldBinding`'s public default is the unset value, so `inner.<field> =
-  WorldBinding::default()` inside elidex-js would be a reset that type-checks. The trip-wire therefore fixes the
-  construction sites of `WorldBinding` (one, at the `Vm`'s construction) as well as the non-test callers of
-  `claim_binding`.
+  being an entry. (b) Constructing a fresh unset `WorldBinding` over the field would be a reset that type-checks.
+  The type therefore has no `Default`, and the trip-wire fixes the non-test construction sites of `WorldBinding`
+  (one, at the `Vm`'s construction) as well as the non-test callers of `claim_binding`.
 - **Other holders of a World pointer.** `elidex-wasm-runtime`'s `HostState::bind`
   (`crates/script/elidex-wasm-runtime/src/host/state.rs:50`) is reached in production only from an exported call
   that passes the bound `Vm`'s session and dom (`vm/host/wasm/exported_func.rs:309`), so C1's check covers it and
@@ -532,10 +551,9 @@ Ruling 12-13 r2, approved (PM 1858). Tables: u3b. Deps: PR-0a lands first (PM Q3
   the same World: the property needs the same `Vm` across an unbind / rebind — a held object whose entity is gone
   or recycled, or a held object's methods after a rebind — → rebuilt on one `dom` with a despawn (and a recycle
   where the test is about index reuse); **(X)** the asserted property is a defect another slot owns: not
-  migrated as an expectation of C1. For `tests_storage.rs:492` C1's plan settles with L3 one of two forms —
-  rebuilt on the same World as a pin named for `#11-session-storage-cleared-per-turn`, which flips it
-  (recommended: the form every other same-document pin has), or deleted, with the slot's PR adding the opposite
-  test. Rebuilt on a new `Vm` it would be vacuous.
+  migrated as an expectation of C1. C1 rebuilds `tests_storage.rs:492` on the same World as a pin named for
+  `#11-session-storage-cleared-per-turn`; its comment says that it asserts a known defect and that the slot's PR
+  flips the expectation (PM 1894 Q24; no agreement from L3 is needed). Rebuilt on a new `Vm` it would be vacuous.
 - **Red tests.** `StaticRange` validity across two shell brackets (today `true` → `false`, §4 u3b);
   `#[should_panic]` for a different World without a teardown (takes over the S / F tests) **and** after
   `teardown_document` (new coverage: no existing test does it, §4); the same refusal after the host state was
@@ -553,7 +571,7 @@ Ruling 12-13 r2, approved (PM 1858). Tables: u3b. Deps: PR-0a lands first (PM Q3
   12: `vm/gc/collect.rs:456`; `vm/host/media_query.rs:135`; `vm/host/screen.rs:61`;
   `vm/host/visual_viewport.rs:80`, `:227`; `vm/host/window.rs:707`; `vm/host_data/mod.rs:90`; `LC:377`, `:391`;
   `vm/mod.rs:729`, `:753`; `vm/tests/tests_visual_viewport.rs:453`. The other 2 are C3's.
-- **Comment sweep, at least**: "Rebinding to a different world without teardown can alias reused entity bits
+- **Comment sweep**; C1's plan derives the full list by search. It includes "Rebinding to a different world without teardown can alias reused entity bits
   until … B1" (`LC:123-:125`); "a live `Vm` only ever rebinds the SAME `EcsDom`" as a comment promise
   (`LC:221-:222`, `:316-:318`, `vm/host_data/mod.rs:487-:488`).
 
@@ -701,7 +719,32 @@ Tables: u6a, u6b, u10b. Deps: C1. Independent of C2 and of PR-0b (PM Q3).
 ### C4 — the mutation dispatcher lives as long as the `Vm` is bound to its World; Range, NodeIterator and Selection rows are kept
 
 Tables: u2a, u2b, u2d; u1's dispatcher half; u10c re-judged. Deps: C1, RC-1a landed (PM Q4),
-`#11-selection-range-unregistered-by-gc` fixed (PM 1875). Owner stays VM P4 (ruling 5).
+`#11-selection-range-unregistered-by-gc` fixed (PM 1875), **BX-3 and BX-4 landed (PM 1900)**. Owner stays VM P4
+(ruling 5).
+
+**Landing** (ruling 2026-12-19 r2, PM 1900) **[principle: ECS-native first; One issue, one way]**.
+
+- **Why C4 waits for BX-3 and BX-4.** Style and layout write `TreeRelation` through the hooked chokepoints between
+  brackets (the render pass row of (2)). Today nobody hears it; a dispatcher that spans brackets would. Two examples,
+  by reading: rebuilding `p::before` turns a held boundary `(p, 1)` into `(p, 0)`; fixup that wraps an orphan cell
+  moves every boundary inside the cell to the old parent and enqueues `disconnectedCallback` / `connectedCallback`
+  for a custom element in it. Range needs both edges: BX-3 removes the first, BX-4 the second. Muting the consumers
+  during rendering is not the fix: it is a second mechanism for what the render-constructs program repairs at the
+  writer.
+- **Condition, checked at C4's base: a render pass alone (style, layout, paint; from `re_render` and from the first
+  build) delivers zero events to the dispatcher's entry.** C4's plan decides how to measure it; reusing BX-0's
+  measurement (a dispatcher-entry counter with a positive control) is the obvious way. BX-0's allowlist is not
+  enough by itself: it lists tree-relation writes, and the condition is about events of every kind. If a rendering
+  writer is left, C4 does not merge.
+- **One landing unit.** The dispatcher's lifetime (1), the kept rows (4) and the switch of the custom element reaction
+  producer (3) land together; main never holds only one of them. The lifetime alone enqueues a flushed mutation's
+  reaction twice (the record leg still runs); the producer switch alone loses the reactions of flushed mutations;
+  the kept rows alone turn today's noticeable loss into a silently stale boundary. Whether behaviour-neutral
+  preparatory PRs go in front is C4's plan's call.
+- **C4 is not split further** (driver decision D7). The parts not tied to the two edges are already separate units
+  (the Selection GC slot is L3's own PR) or too small to carry alone (the unbound gates of (5)). **Until BX-3 and
+  BX-4 land, the loss of Range, NodeIterator and Selection state across brackets stays as it is today** (§4): a held
+  Range or NodeIterator throws in the next bracket, and the selection is empty.
 
 **(1) The change is a lifetime.** Today the mutation dispatcher is per bracket: `Vm::bind` builds a
 `ConsumerDispatcher`, runs `initialize_consumers` and installs it on the `EcsDom` (`vm/vm_api.rs:280-:330`), and
@@ -742,7 +785,7 @@ tree unless marked. "Between brackets" = the `Vm` is unbound and no dispatcher i
 
 | Who | Today, in a bracket | Today, between brackets | After C4 |
 |---|---|---|---|
-| live range consumer (`LiveRangeBridge`) | updates boundary points at each mutation | absent — and its registry was cleared at unbind, so there is nothing to update | hears every World mutation; rows kept (4) |
+| live range consumer (`LiveRangeBridge`) | updates boundary points at each mutation | absent — and its registry was cleared at unbind, so there is nothing to update | hears every DOM mutation; rows kept (4) |
 | NodeIterator consumer (`NodeIteratorAdjuster`) | runs the pre-remove steps | absent; states cleared | as above |
 | base URL consumer (`BaseUrlMaintainer`) | maintains `BaseFrozenUrl` / `DocumentBaseUrl` on `<base>` mutations | absent; the next bind's init pass re-derives from the tree | hears them; init pass once (1) |
 | form control consumer (`FormControlReconciler`) | re-derives `FormControlState` on attribute mutations, attaches it on insert, runs the cloning steps | absent, and it has no init pass — derived state stays stale after an out-of-bracket attribute write | hears them |
@@ -751,16 +794,17 @@ tree unless marked. "Between brackets" = the `Vm` is unbound and no dispatcher i
 | custom element consumer (`CustomElementReactionConsumer`, `crates/dom/elidex-custom-elements/src/consumer.rs`) | enqueues reactions into `ce_reaction_queue` at the mutation; the bracket's checkpoints drain it | absent | **the only producer of reactions** (3) |
 | host-side record leg (`enqueue_ce_reactions_from_records`, `vm/host/custom_elements/records.rs:47`, first step of `deliver_mutation_records`, `vm/host/mutation_observer.rs:425-:450`) | runs in the bracket the shell opens after a flush that returned records, and enqueues a reaction per record | — it exists because the dispatcher is absent between brackets (its module doc, "No-double-enqueue invariant": "the shell runs `flush` UNBOUND (dispatcher cleared at `unbind`)") | **removed** (3) |
 | MutationObserver records | a `MutationRecord` returned by the record-producing seam and committed by the host (`commit_notify_records`, `vm/host/dom_bridge.rs:57`); #1015's transient registrations are added at that commit (`vm/host/mutation_observer.rs:561`) | records of flushed mutations are returned by `session.flush` and delivered in the next bracket (`deliver_mutation_records`: notify + deliver); a direct write produces none | **unchanged**: records do not ride the dispatcher (DOM §4.3.2 *queue a mutation record* is a separate mechanism). The MutationObserver leg of `deliver_mutation_records` stays, the transient registrations stay cleared per bracket (u1), and the missing producers keep their owners (8) |
+| *writer:* the render pass — style and layout (`re_render`, `crates/shell/elidex-shell/src/lib.rs:601`, style `:699`, layout `:720`; first build `pipeline.rs:376`, `:385`) | does not run in a bracket | every style resolution destroys and rebuilds `::before` / `::after` (`crates/css/elidex-style/src/pseudo.rs:15-:22`, `:81-:87`); table fixup moves author nodes under anonymous wrappers (`crates/layout/elidex-layout/src/layout/anonymous_table.rs:106`, `:108`, `:157`, `:166`, `:171`; `crates/layout/elidex-layout-table/src/grid.rs:232`, `:243`, `:433`, `:479`, `:488`, `lib.rs:363`); both through the hooked chokepoints, unheard | not a writer any more: BX-3 and BX-4 took these writes out of the DOM tree (Landing) |
 | *writer:* unbracketed `session.flush` (`crates/shell/elidex-shell/src/lib.rs:619`, `:625`; `pipeline.rs:155`) | — | applies the buffered `Mutation`s through `apply_mutation` and the `EcsDom` chokepoints (`crates/script/elidex-script-session/src/session.rs:130-:142`, `mutation/mod.rs:199` ff); no consumer hears them; reactions come from the record leg. No production producer of the buffer is known: the non-test callers of `record_mutation` are `crates/dom/elidex-dom-api/src/element/markup.rs:56`, `:117` only, and `#11-session-mutation-buffer-no-producer` says neither is reached | all seven consumers hear each mutation; one reaction per mutation; records as today |
 | *writer:* the shell's dialog close (`crates/shell/elidex-shell/src/content/form_input.rs:176` → `close_the_dialog`, `crates/dom/elidex-dom-api/src/dialog.rs:84`, `remove_attribute("open")`) | (the VM's `dialog.close()` is the in-bracket caller) | no consumer hears it and no record is produced; the bracket of the `close` event follows at once (`form_input.rs:180`) | the consumers hear it; a reaction it enqueues is drained in the `close` event's bracket; still no record (`#11-method-driven-attribute-records`) |
-| *writer:* `selected` through `init_form_controls` | — | named by the ledger row of the bypass slot. **Not an attribute writer at the merged tree**: `init_form_controls` (`crates/dom/elidex-form/src/init.rs:37`) attaches components, `init_select_options` takes `&EcsDom` (`select/mod.rs:229`), and the `selected` writes (`select/mod.rs:141-:166`) are the two `<select>` setters, called from the VM in a bracket. It also runs before the first bind (`pipeline.rs:576`, before `prepare_script_runtime` at `:589`) | outside a spanning install in any case (before the first bind → the init pass) |
-| *writer:* iframe `src` | — | named by the same ledger row, at `content/iframe/lifecycle.rs`. **No non-test attribute write is in that file at the merged tree** (`git grep -n -F -e 'set_attribute(' -e '.set(' --` that file hits `:584` and `:659` only, both inside `mod tests`, which starts at `:438`; control: the same expression hits `select/mod.rs:141`) | — |
+| *writer:* the shell's form reset (`crates/shell/elidex-shell/src/content/form_input.rs:306` → `reset_form`, `crates/dom/elidex-form/src/submit.rs:509`) | (`form.reset()` is the in-bracket caller, `vm/host/html_form_proto.rs:605`) | runs after the `reset` event's bracket has closed; for an `<output>` in value mode it removes every child and appends the default text (`submit.rs:563-:573`); no consumer hears it | the consumers hear it; **no bracket follows in that function**, so a reaction it enqueues waits ((3) item 3). The form program's `fe5` plans to move the call into a bracket (`docs/plans/2026-12-form-entry-list-umbrella.md:434-:436`); C4 does not depend on it |
+| *not writers:* `selected` through `init_form_controls`; iframe `src` | — | the two writers the bypass slot's ledger row named. `init_form_controls` (`crates/dom/elidex-form/src/init.rs:37`) writes no attribute and runs before the first bind (`pipeline.rs:576`, before `:589`); the `selected` writes (`select/mod.rs:141-:166`) come from the VM in a bracket; `content/iframe/lifecycle.rs` has no attribute write outside its tests (`git grep -n -F -e 'set_attribute(' -e '.set('` there hits `:584`, `:659` only, inside `mod tests` from `:438`; control: the same expression hits `select/mod.rs:141`) | — |
 
-The two stale writers do not make the inventory complete. C4's plan derives it by search — every caller, outside
-a bracket, of a function that reaches an `EcsDom` mutation chokepoint — and does not take it from the ledger row
-or from this table.
+This inventory is not complete. C4's plan derives it by search — every caller, outside a bracket, of a function that
+reaches an `EcsDom` mutation chokepoint (accessibility and wasm included, which no round has read) — and does not
+take it from a ledger row or from this table.
 
-**(3) Driver decision D4 — one producer of custom element reactions, for every mutation.** The spec enqueues one
+**(3) Driver decision D4 — one producer of custom element reactions, for every DOM mutation.** The spec enqueues one
 reaction per mutation, at the mutation **[spec]**:
 
 - DOM §4.9 *handle attribute changes*: step 1 queues one "attributes" mutation record; step 2, "If element is
@@ -775,22 +819,33 @@ reaction per mutation, at the mutation **[spec]**:
 Two reactions for one mutation are a defect against these steps, and (1) alone would create it: a flush would
 fire events into the custom element consumer, and `deliver_mutation_records` would then enqueue the same
 mutations again from their records. So after C4 **the dispatcher consumer in `elidex-custom-elements` is the one
-producer, for every mutation, in or out of a bracket, flushed or written directly, and the record leg goes**.
+producer, for every DOM mutation, in or out of a bracket, flushed or written directly, and the record leg goes**.
 Keeping the record leg and muting the consumer while unbound is not the fix: it puts a bound-state branch into
 the dispatcher, leaves the producer in `vm/host/`, and leaves the dialog close without a reaction **[principle:
 One issue, one way; ECS-native first; Layering mandate]**. Before it removes the leg, C4's plan shows:
 
 1. every `Mutation` variant that `flush` applies reaches the dispatcher — the 11 variants of `apply_mutation`
    (`mutation/mod.rs:199-:245`; set / remove attribute, text data and innerHTML were read in round 4, the
-   child-list variants and insertAdjacentHTML were not; the two CSS-rule variants apply nothing);
+   child-list variants and insertAdjacentHTML were not; the two CSS-rule variants apply nothing). **One case does
+   not**: `fire_after_insert` / `fire_after_remove` return before dispatching when the node or its **parent** is a
+   shadow root (`crates/core/elidex-ecs/src/dom/tree/mutation.rs:623`, `:677`), so a custom element directly under a
+   connected shadow root gets no event when it is inserted or removed. The VM's own mutations take the same
+   chokepoints and already lose the reaction; the record leg, which tests only the parent's connectedness
+   (`records.rs:99`), covers it for flushed mutations, and goes. DOM *insert* step 7.7.1.2 and *remove* steps 12 /
+   14.1 have no such exception, so this is a defect against them **[spec]**. C4 does not lift the guard, on which
+   the live range consumer relies (`crates/dom/elidex-dom-api/src/range/live.rs:38-:41`; the tree-model umbrella,
+   `docs/plans/2026-11-tree-model-shadow-root-is-a-root-umbrella.md:556`). No slot owns the custom element half; the
+   PM is asked for an owner (§8 Q26). No edge: no production producer of the buffer is known ((2));
 2. the shell's direct writes are covered (the writers of (2), from C4's own inventory);
 3. **when reactions queued between brackets run.** Spec: with an empty custom element reactions stack the
    element goes to the backup element queue, which a microtask processes (HTML §4.13.7 *enqueue an element on
    the appropriate element queue* step 2) **[spec]**. In elidex they wait in `ce_reaction_queue` for a bracket;
    today `Vm::unbind` clears that queue (`LC:325`, u10c), so a following bracket that reaches no CE checkpoint
-   (`animation_microtask_checkpoint`) would drop them. C4's plan decides where they run and re-judges that
-   clear; if the queue has to survive a bracket end, its clear moves into `release_document_state` (§3a K1) and
-   C4 adjusts C3's u10c pin;
+   (`animation_microtask_checkpoint`) would drop them. Worked example: script puts a custom element into an
+   `<output>` whose value it has set, and the user clicks the reset button; `reset_form` removes the element after
+   the `reset` event's bracket, its `disconnectedCallback` reaction (*remove* step 12) is queued, and no bracket
+   follows in that function. C4's plan decides where they run and re-judges that clear; if the queue has to
+   survive a bracket end, its clear moves into `release_document_state` (§3a K1) and C4 adjusts C3's u10c pin;
 4. what goes with the leg: `records.rs`; `MutationRecord::parent_was_connected` (`mutation/mod.rs:180`, whose
    only reader is `records.rs:99`); the two-leg comments in `consumer.rs:139-:141` and `:288-:306`; the
    record-leg tests in `vm/tests/tests_custom_elements/mutation_delivery.rs`, which hand-build records with no
@@ -850,8 +905,10 @@ checks it.
 | Slot (Owner) | What it shares with C4 | Edge | Who decides |
 |---|---|---|---|
 | `#11-selection-range-unregistered-by-gc` (L3) | the GC half of u2d (4) | **slot → C4** | PM 1875 |
-| `#11-unbound-attribute-writes-bypass-consumers` (Layout, the EH-attrs-at-creation program; Re-eval 2026-12-31) | the same gap as (1), seen from the event-handler consumer; EH's D-5 relies on "the consumer is rebuilt at every bind" (`docs/plans/2026-10-event-handler-attrs-at-creation.md`) | none; owner unchanged (PM 1872 Q21) | C4's plan states whether the spanning install closes it and what remains (writes and inserts before the first bind; mutations inside a take-window) and returns the two stale writers of (2); Layout closes or keeps its slot on that statement. The PM tells Layout before the 12-31 re-evaluation |
-| `#11-session-mutation-buffer-no-producer` (L3) | it deletes the buffer whose flush is the first writer of (2) and whose records feed the record leg; its precondition "confirm the shell's external record → reaction use" is the subject of D4 | none: whichever lands second finds less to delete | C4's plan states the buffer's status at its base; the PM, if both want the deletion in one PR. *Found by the ledger search; no finding named it* |
+| `#11-render-constructs-in-dom-tree` (rendering; BX-3 Layout, BX-4 L1) | the render pass row of (2) | **{BX-3, BX-4} → C4** | ruling 2026-12-19 r2, PM 1900; C4's plan measures the condition of Landing at its base |
+| `#11-element-lifecycle-hooks` (L3, program P1; Re-eval 2026-12-16, passed) | its risk P1-R2 is written on "dispatcher lifetime per bind bracket", and its gap names shell-side writers outside a bracket: (1) and (2) change both | none | C4's plan states the lifetime P1 can rely on; the PM tells L3 if P1's plan starts first |
+| `#11-unbound-attribute-writes-bypass-consumers` (Layout, the EH-attrs-at-creation program; Re-eval 2026-12-31) | the same gap as (1), seen from the event-handler consumer; EH's D-5 relies on "the consumer is rebuilt at every bind" (`docs/plans/2026-10-event-handler-attrs-at-creation.md`) | none; owner unchanged (PM 1872 Q21) | the slot's row will name BX-4 and BX-3 as the PRs that end its table-fixup part, and `reset_form` as the writer that remains (PM, 2026-12-19). C4's plan states whether the spanning install closes that remainder and what is left (writes and inserts before the first bind; mutations inside a take-window); Layout closes or keeps its slot on that statement |
+| `#11-session-mutation-buffer-no-producer` (L3) | it deletes the buffer whose flush is a writer of (2) and whose records feed the record leg; its precondition "confirm the shell's external record → reaction use" is the subject of D4 | none: separate PRs, no order (PM 1894 Q25); whichever lands second finds less to delete | C4's plan states the buffer's status at its base |
 | `#11-host-data-full-decomposition` (JS/VM = VM P4 + CS; Re-eval-date 2026-12-16, passed) | its `traversal` sub-struct is exactly C4's rows; Trigger "next heavy host_data field-layout touch (… batch-bind …)" | none | C4's plan says whether its diff is such a touch (changing where fields are cleared is not; moving them is, and then the decomposition is its own PR first); the PM re-dates the slot |
 | `#11-nodeiterator-candidate-reference` (L3) | what the pre-remove steps compute (`crates/dom/elidex-dom-api/src/traversal/node_iterator.rs`); C4 only makes them reach kept rows | none | C4's plan: no red test pins a result that slot changes (incl. its facet for a removed last child) |
 | `#11-traversal-filter-active-flag-in-host` (L3) | the active-flag lines of `vm/host/node_iterator_proto.rs:268-:269` | none: whichever lands second places the bound gate before the flag write wherever it then lives | C4's plan (the rule of C2) |
@@ -864,8 +921,26 @@ checks it.
 | `#11-range-comment-claims-vs-behaviour`, row (3) (L3) | the wiring comment at `vm/host_data/mod.rs:350-:357`, which C4's sweep rewrites | none: whoever lands second re-reads | — *Ledger search* |
 
 Read and found to share nothing with C4: `#11-wasm-dom-op-mutation-records-not-delivered` (VM P4; record channel
-only) and `#11-tree-mutation-record-pipeline` (its direction, more producers into the buffer, is the opposite of
-the no-producer slot's — a note for the PM, §8).
+only).
+
+**(9) Tests across a render pass.** Two brackets with a `re_render` between them; bracket 2 reads what bracket 1
+held. Each row has a positive control in which script makes the same move in a bracket. The fixture `cell` is a
+`<span style="display: table-cell">` with one Text `t` = "abcd"; **bracket 1 appends it** to an empty block `div`,
+because fixup moves a given cell once and then finds it wrapped (`anonymous_table.rs:45-:56`, `:86-:97`).
+
+| Held in bracket 1 | After `re_render` | Control: script makes the move | Needs |
+|---|---|---|---|
+| `p` with one Text child and `p::before { content: "x" }`; a Range collapsed at `(p, 1)` | `(p, 1)` | `q` with children `b`, Text; a Range collapsed at `(q, 1)`; script removes `b` and inserts a new Text before `q`'s first child → `(q, 0)`: *live range pre-remove steps* 6–7 (1 is greater than index 0), then *insert* step 5, child non-null, increases only an offset greater than child's index, and 0 is not | BX-3 |
+| a Range `(t, 1)`–`(t, 3)` | `(t, 1)`–`(t, 3)` | script inserts `w` before `cell` and appends `cell` to `w` → both boundaries `(div, 1)`: *adopt* step 2 removes the node from its parent, and *live range pre-remove steps* 4–5 set a boundary on an inclusive descendant to (parent, index) | BX-4 |
+| a NodeIterator with root `div`, after three `nextNode()` calls: reference `t`, pointer before false | the same reference and pointer | the same move → the reference leaves `t`: *adjust a node pointer* step 3 gives `w`, the previous sibling's last inclusive descendant. The test asserts only that it is not `t`; the choice is `#11-nodeiterator-candidate-reference`'s subject | BX-4 |
+| a defined custom element in `cell`; `connectedCallback` ran 1 time, `disconnectedCallback` 0 | 1 and 0, read after a later bracket's CE checkpoint; no reaction queued | the same move → 2 and 1: *remove* step 14.1 (a custom descendant, isParentConnected true), then *insert* step 7.7.1.2 | BX-4 |
+
+The steps are DOM §4.2.3 (*insert*, *remove*), §4.5 (*adopt*), §5.6 and §6.1 **[spec]**. Two guards against a vacuous
+pass: each case asserts that the pass rendered the generated text or the anonymous boxes; and, since all four would
+also pass with no dispatcher between brackets, one more case has the shell write the DOM there: `out.value = "x"` on
+an `<output>` in a form and a Range `(t', 0)`–`(t', 1)` over its Text, then the shell's reset → both boundaries
+`(out, 0)`, because the *reset algorithm* for `output` (HTML §4.10.12) string-replaces all children and *replace all*
+step 5 removes `t'` at index 0 (steps 4–5 above) **[spec]**. D4 item 5 is the same guard for reactions.
 
 **Comment sweep, at least**: `vm/host_data/mod.rs:351-:354` and the `selection_state` field doc;
 `vm/host/dom_selection_proto.rs:234`; `vm/host/range_proto.rs:299-:300`, `:326-:328`;
@@ -884,13 +959,13 @@ Edge-dense work; terminal slices under this umbrella). The lists point at §5, w
 nothing to it. Every list also carries the common items of §5 (pins, comment sweep over `crates`, reader audit
 against §1, the ✗ rows of §6 that name the child).
 
-- **C1**: spelling and module of `WorldBinding` / `claim_binding` (§5b); the binding's field (ruling 12-13
-  condition 3) — if it goes into `vm/mod.rs`, §5b's row is re-judged and `#11-vm-inner-substruct-decomposition`
-  re-evaluated there (PM 1865 Q18); the full set of bind entries, each claiming before a World reference is
+- **C1**: spelling and module of `WorldBinding` / `claim_binding` (§5b); the binding's field on `Vm` (ruling 12-13
+  condition 3) and what it means for `#11-vm-inner-substruct-decomposition` (PM 1865 Q18); the dedicated entity and
+  its four invariants, with every enumeration of the World read (condition 4, PM 1904); the full set of bind entries, each claiming before a World reference is
   stored, with `HostData::bind` either receiving the binding or no longer an entry, and the wasm `HostState::bind`
-  line; the trip-wire over callers of `claim_binding` and construction sites of `WorldBinding`; condition 4's
-  World-swap measurement re-run against C1's diff; the `HostDriver` `# Panics` text (D5); the class of each of
-  the 8 tests (§4) and the form for `tests_storage.rs:492`, agreed with L3; StaticRange *valid*'s home and the
+  line; the trip-wire over callers of `claim_binding` and construction sites of `WorldBinding`,
+  with `World::take` and `World::spawn_at` at zero; condition 4's World-swap measurement re-run against C1's diff; the `HostDriver` `# Panics` text (D5); the class of each of
+  the 8 tests (§4), `tests_storage.rs:492` as a pin named for its slot; StaticRange *valid*'s home and the
   split with L3's Validity facet; the `bind_epoch` acceptance sites; the docstring rung (VM-defined); the 12
   discriminator comment sites.
 - **C2**: the full `WrapperKind` secondary list against the u5 property (`Attr` the stated exception); the 2D
@@ -927,7 +1002,9 @@ against §1, the ✗ rows of §6 that name the child).
      relative to the active-flag slot (5);
   10. the three RC-1a faces (6) and the pins (7);
   11. the statements table (8) assigns to C4's plan;
-  12. Selection's "document with a browsing context" condition (§6).
+  12. Selection's "document with a browsing context" condition (§6);
+  13. the landing condition measured at its base, and any behaviour-neutral preparatory PRs (Landing);
+  14. the tests of (9).
 
 ### §5b. Layering and 1000-line tables (per child)
 
@@ -938,20 +1015,20 @@ Layering (CLAUDE.md Layering mandate — `vm/host/` = prototype install, brand c
 | C1 | the bind-time call, the binding's field (placed by C1's plan, §3 condition 3), StaticRange brand check | `WorldBinding` / `claim_binding` in `elidex-ecs`; the one-World rule in the `HostDriver` contract (`elidex-script-session`); StaticRange *valid* — C1's plan places it |
 | C2 | table lifetime (`LC`, `release_document_state`), reader gates, wrapper_store retain | collection walkers and TreeWalker steps already in `elidex-dom-api` (unchanged); 2D context state is the `Canvas2dContext` component (`crates/web/elidex-web-canvas/src/context.rs:177`; `elidex-api-canvas` has the plumbing only). No `Attr` algorithm is added or moved (PM 1863) |
 | C3 | Touch / TouchList / DataTransfer state lifetime; IO registration call | none added: the drag data store algorithms stay where `#11-data-transfer-drag-data-store-layering`'s plan decides; UA drag → `#11-ua-drag-and-drop-processing-model`; IO registry and root handling in `elidex-api-observers` |
-| C4 | when the dispatcher is installed and removed; registry lifetime; reader gates | boundary updates and pre-remove steps in the dispatcher consumers (`elidex-dom-api`), RC-1a's `LiveRangeRef`. **Custom element reactions: the dispatcher consumer in `elidex-custom-elements` is the only producer, for every mutation; the host-side record leg (`vm/host/custom_elements/records.rs`) goes** (D4). No bound-state branch enters a consumer |
+| C4 | when the dispatcher is installed and removed; registry lifetime; reader gates | boundary updates and pre-remove steps in the dispatcher consumers (`elidex-dom-api`), RC-1a's `LiveRangeRef`. **Custom element reactions: the dispatcher consumer in `elidex-custom-elements` is the only producer, for every DOM mutation; the host-side record leg (`vm/host/custom_elements/records.rs`) goes** (D4). No bound-state branch enters a consumer |
 
 1000-line debt (CLAUDE.md touch-time split; line counts at the merged tree):
 
 | Child | Files it touches over / near 1000 lines | Disposition |
 |---|---|---|
-| C1 | `vm/mod.rs` 2755 (comments `:1315`, `:729`, `:753`; and the binding's field, if C1's plan puts it there) | comment-only touches need no seam judgment. If C1's plan adds a field, that plan re-judges this row, and `#11-vm-inner-substruct-decomposition` (Owner VM P4; Re-eval 2027-01-31, or in C1's plan — PM 1865 Q18) is re-evaluated there |
+| C1 | `vm/mod.rs` 2755 (comments `:1315`, `:729`, `:753`; and the binding's field, on `Vm`) | comment-only touches need no seam judgment; the field is on `Vm`, not `VmInner`, so it is no trigger for `#11-vm-inner-substruct-decomposition` (Owner VM P4; Re-eval 2027-01-31; re-evaluated in C1's plan, PM 1865 Q18) |
 | C1, C3 | `vm/object_kind.rs` 1601 (C1: `:353` comment, `:1078-:1083` field; C3: the `DataTransfer` doc `:995`, `:1001-:1002`) | flat case table (`ObjectKind` enum `:114-:1536`) — exempt per CLAUDE.md |
 | C1 | `vm/gc/collect.rs` 1442 (comment `:456` only) | comment-only touch; the next PR that changes code in it judges |
 | C3, C4 | `vm/gc/collect.rs` 1442 (root wiring of the kept tables, `:1265-:1381`), `vm/gc/trace.rs` 1239 (`TouchList` `:1024`, `DataTransfer` `:968`, Selection arm `:1095`) | only if the child's I-gc decision changes an edge's strength; then that child's plan judges the real cohesion seam and, if one exists, splits first as a standalone prereq. The Selection arm's change belongs to `#11-selection-range-unregistered-by-gc`'s PR, which judges for itself |
 | C1 | `crates/core/elidex-ecs/src/dom/mod.rs` 949 | may cross 1000 with `WorldBinding`; C1's plan puts it in its own module under `dom/`, or splits first as a standalone prereq. C4 touches a doc comment only (`:233`) |
 | C2 | `vm/tests/tests_dom_collection.rs` 930, `vm/tests/tests_named_node_map.rs` 932 (the pin `:788`, beside which the `#[ignore]`d `Attr` test would go), `vm/host/canvas/mod.rs` 826 | under; a new test goes to a new file if its file would cross |
 | C3 | `vm/host/events_modern/data_transfer/mod.rs` 713, `touch.rs` 594, `LC` 635, `vm/tests/tests_events_modern.rs` 888 | under; new tests to a new file if `tests_events_modern.rs` would cross |
-| C4 | `vm/tests/tests_selection.rs` 955, `crates/shell/elidex-shell/src/pipeline.rs` 969 (comment only), `vm/host/range_proto.rs` 906, `vm/vm_api.rs` 776, `vm/host/mutation_observer.rs` 758, `vm/host_data/mod.rs` 692 (`live_range_registry` `:357`, `selection_state` `:413`), `LC` 635 | under; new tests to a new file if `tests_selection.rs` would cross. `vm/mod.rs` 2755 is touched only if C4's plan moves fields there, and then the first row's disposition applies. `vm/host_data/mod.rs`: see `#11-host-data-full-decomposition` in §5 C4 (8) |
+| C4 | `vm/tests/tests_selection.rs` 955, `crates/shell/elidex-shell/src/pipeline.rs` 969 (comment only), `vm/host/range_proto.rs` 906, `vm/vm_api.rs` 776, `vm/host/mutation_observer.rs` 759, `vm/host_data/mod.rs` 692 (`live_range_registry` `:357`, `selection_state` `:413`), `LC` 635 | under; new tests to a new file if `tests_selection.rs` would cross. `vm/mod.rs` 2755 is touched only if C4's plan moves fields there, and then the first row's disposition applies. `vm/host_data/mod.rs`: see `#11-host-data-full-decomposition` in §5 C4 (8) |
 
 ## §6. Spec coverage map
 
@@ -978,7 +1055,10 @@ dom dom-element-getattributenode`, `dom-element-setattribute` (steps 5, 7–8), 
 update-intersection-observations-algo` (step 1; step 2.2 substeps 5–6), `intersectionobserver-root-intersection-rectangle`
 (`dfn` → §2.2), `body cssom-view-1 element-get-the-bounding-box` (step 2); `heading selection-api 3`, `body
 selection-api definition` ("Once a selection is associated with a given range, it must continue to be associated
-with that same range …"), `dom-selection-addrange` (step 3), `scheduling-selectionchange-event` (§6.2.1).
+with that same range …"), `dom-selection-addrange` (step 3), `scheduling-selectionchange-event` (§6.2.1). Added in Rev 2.5: `body dom
+live-range-pre-remove-steps` (steps 4–7), `nodeiterator-adjust-a-node-pointer` (step 3; `dfn` → §6.1),
+`concept-node-adopt` (step 2; `dfn` → §4.5), `concept-node-insert` (step 5), `concept-node-replace-all` (step 5),
+`string-replace-all` (step 3), `body html the-output-element` (the reset algorithm), `concept-form-reset` (step 2).
 
 | Spec section | Step | Branch | Touch (compile/dispatch site) | Full enum? | User-input flow |
 |---|---|---|---|---|---|
@@ -998,8 +1078,8 @@ with that same range …"), `dom-selection-addrange` (step 3), `scheduling-selec
 | WHATWG HTML §4.12.5.1.11 Drawing rectangles to the bitmap | `fillRect()` on the held context (draws to the output bitmap, §4.12.5.1.2 — not canvas state) | drawn in a later bracket; unbound receiver → TypeError as today (**VM-defined** branch) | `Canvas2dContext` receiver check (C2) | ✓ | yes |
 | WHATWG HTML §4.12.5.3 The OffscreenCanvas interface; §4.12.5.3.1 The offscreen 2D rendering context | `OffscreenCanvas.getContext` step 2, row "2d", column *2d*: "Return this's rendering context" | held offscreen context used, and re-got, in a later bracket; unbound receiver → TypeError as today (**VM-defined** branch) | `OffscreenCanvas2dContext` registration kept across brackets (C2, PM 1865 Q15) | ✓ | yes |
 | WHATWG DOM §5.6 Interface Range | live range boundary points | Range held across brackets; unbound → the detached `InvalidStateError` as today (**VM-defined** branch) | one `live_range_registry` for the `Vm`'s bound life (C4) | ✗ (C4's plan enumerates) | yes |
-| WHATWG DOM §4.2.3 / §4.10 / §4.11 / §4.4; §5.6 | insert, remove (live range pre-remove steps), replace data, split a Text node, normalize | World mutation in a bracket or between brackets | the dispatcher lives as long as the `Vm` is bound to its World (C4) | ✗ (C4) | no |
-| WHATWG DOM §4.9 Interface Element (*handle attribute changes*); §4.2.3 Mutation algorithms (*insert*, *remove*); WHATWG HTML §4.13.7 Custom element reactions | *handle attribute changes* step 1 (one "attributes" record) and step 2 ("If element is custom": one `attributeChangedCallback` reaction; *enqueue a custom element callback reaction* step 5 returns when the name is not observed); *insert* step 7.7.1.2 (`connectedCallback`: connected, an element, non-null registry, custom); *remove* steps 12, 14.1 (`disconnectedCallback`: custom and isParentConnected); *enqueue an element on the appropriate element queue* step 2 (empty reactions stack → backup element queue, processed in a microtask) | a mutation made between brackets (flushed, or written directly by the shell) → **exactly one reaction** | the custom element consumer of the dispatcher is the one producer; the host-side record leg is removed (C4, D4) | ✗ (C4 enumerates) | no |
+| WHATWG DOM §4.2.3 / §4.10 / §4.11 / §4.4; §5.6 | insert, remove (live range pre-remove steps), replace data, split a Text node, normalize | DOM mutation in a bracket or between brackets; a render pass makes none | the dispatcher lives as long as the `Vm` is bound to its World (C4, after BX-3 and BX-4) | ✗ (C4) | no |
+| WHATWG DOM §4.9 Interface Element (*handle attribute changes*); §4.2.3 Mutation algorithms (*insert*, *remove*); WHATWG HTML §4.13.7 Custom element reactions | *handle attribute changes* step 1 (one "attributes" record) and step 2 ("If element is custom": one `attributeChangedCallback` reaction; *enqueue a custom element callback reaction* step 5 returns when the name is not observed); *insert* step 7.7.1.2 (`connectedCallback`: connected, an element, non-null registry, custom); *remove* steps 12, 14.1 (`disconnectedCallback`: custom and isParentConnected); *enqueue an element on the appropriate element queue* step 2 (empty reactions stack → backup element queue, processed in a microtask) | a DOM mutation made between brackets (flushed, or written directly by the shell) → **exactly one reaction**; directly under a shadow root → none today, a defect without an owner (§8 Q26) | the custom element consumer of the dispatcher is the one producer; the host-side record leg is removed (C4, D4) | ✗ (C4 enumerates) | no |
 | WHATWG DOM §4.2.3 Mutation algorithms | *move* (steps 9–10: live range / NodeIterator pre-remove steps; step 18, when child is non-null: live range offsets in newParent) | — | not implemented (no `moveBefore`, `crates/core/elidex-ecs/src/dom/tree/mutation.rs:670`); not a source today | **deferred → `#11-dom-atomic-move`** (Owner L3) | no |
 | WHATWG DOM §4.9 Interface Element; §4.9.2 Interface Attr | `getAttributeNode` (returns the attribute itself); *set an attribute* step 4 ("If oldAttr is attr, return attr") and step 6 (replace, when oldAttr is non-null and is not attr); *remove an attribute* step 3 and *replace an attribute* step 5 (the old attribute's element → null); `setAttribute` steps 5, 7–8 (no attribute of that name → create and append) | held `Attr` in the next bracket: identity, and its value after removal | none in this umbrella — C2 keeps dropping the `Attr` row; C2's PR adds the `#[ignore]`d spec-expectation test (§5 C2) | **deferred → `#11-dom-api-attr-entity-model-unification`** (Owner L3, PM 1863) | yes |
 | WHATWG DOM §6.1 Interface NodeIterator | reference / NodeIterator pre-remove steps | iterator held across brackets; unbound → every reader throws as today (**VM-defined** branch) | `node_iterator_states_shared` (C4) | ✗ (C4) | yes |
@@ -1023,14 +1103,16 @@ each ✗ row is enumerated in the named child's plan (§5a).
 | What this umbrella does not do | Receiver |
 |---|---|
 | u5 identity-only kinds (re-get returns the same wrapper) | `#11-cross-batch-wrapper-identity` (§4) |
-| a held `Attr` across brackets | `#11-dom-api-attr-entity-model-unification` (Owner L3, PM 1863); two edges into its "keep the `Attr` row" half: the slot's own unification, and C1 (v61; §5) |
+| a held `Attr` across brackets | `#11-dom-api-attr-entity-model-unification` (Owner L3, PM 1863); two edges into its "keep the `Attr` row" half: the slot's own unification, and C1 (§5) |
 | MutationObserver records of attribute changes that bypass the record-producing seam (the dialog close, in a bracket or from the shell; the two `<select>` setters; the wrong comment at `crates/shell/elidex-shell/src/content/form_input.rs:172`) | `#11-method-driven-attribute-records` (Owner L3; correction to PM 1843) |
 | the final unbound outcome of entity-bodied receivers, and the receiver check | `#11-vm-host-receiver-brand-check-unification` (Owner L3; its program plan, §5 C2; PM 1872). No edge with C2 |
 | the 2D context called from another live document (IMP 1) | `#11-canvas-context-identity-across-batches-and-documents` (Owner DOM-Codex; its IMP 2 is C2's, PM 1865 Q15) |
 | the selection's active Range across a GC | `#11-selection-range-unregistered-by-gc` (Owner L3; edge → C4, PM 1875; C4 owns the test, §5 C4 (4)) |
-| consumers missing writes made while no dispatcher is installed | `#11-unbound-attribute-writes-bypass-consumers` (Owner Layout; PM 1872 Q21; §5 C4 (8)) |
+| consumers missing writes made while no dispatcher is installed | `#11-unbound-attribute-writes-bypass-consumers` (Owner Layout; PM 1872 Q21; §5 C4 (8)): BX-4 and BX-3 end its table-fixup part, `reset_form` is the writer that remains |
+| the render pass's writes to the DOM tree | `#11-render-constructs-in-dom-tree`: BX-3 (Owner Layout), BX-4 (Owner L1); edges → C4 (PM 1900) |
+| reactions of a custom element directly under a shadow root | no slot yet; the PM is asked for an owner (§8 Q26) |
 | u7 / u8 / u14 / u15; u9 | PR-0b (`#11-wasm-objects-lose-storage-across-bind-brackets`); PR-0 plan u9 (`...pr0...md:349`) |
-| u12 | the data: `#11-session-storage-cleared-per-turn` (`vm/host_data/mod.rs:314`), which also receives the test `tests_storage.rs:492` (§5 C1); the instance cache: `#11-storage-holder-document-lifetime` (both Owner L3) |
+| u12 | the data: `#11-session-storage-cleared-per-turn` (`vm/host_data/mod.rs:314`), which flips the pin C1 makes of `tests_storage.rs:492` (§5 C1); the instance cache: `#11-storage-holder-document-lifetime` (both Owner L3) |
 | `isValid()` removal | `#11-range-interface-prototype-chain` (`vm/host/static_range_proto.rs:89`) |
 | DOM *move* for live ranges and NodeIterators | `#11-dom-atomic-move` (Owner L3) |
 | the `IntersectionObserver.root` getter; the root-not-in-tree filter, the root intersection rectangle of an element root, the target checks (§5 C3) | facets of `#11-intersection-observer-algorithm-conformance` (getter: owner VM P4, PM 1865 Q16; the three new facets: L-10 (i)) |
@@ -1065,8 +1147,8 @@ each ✗ row is enumerated in the named child's plan (§5a).
   `#11-unbind-clears-held-object-state` → this umbrella; the PR-0 plan's rows that route u2/u4/u5/u6/u10 to
   `#11-cross-batch-wrapper-identity` / B1 — `docs/plans/2026-12-webcrypto-pr0-document-lifetime-stores.md:131-:133`,
   `:358`, `:872`, `:903` — point here; `dependency-order.md` X24(ii) cell names the children and the edges PR-0a → C1,
-  RC-1a → C4 (v57), C1 → the "keep the `Attr` row" half of the unification slot (v61), and
-  `#11-selection-range-unregistered-by-gc` → C4 (PM 1875).
+  RC-1a → C4 (v57), C1 → the "keep the `Attr` row" half of the unification slot (v61),
+  `#11-selection-range-unregistered-by-gc` → C4 (PM 1875) and {BX-3, BX-4} → C4 (v67).
 - L-5 (C1's PR; §3a K6) — corrections to `docs/plans/2026-12-webcrypto-pr0-document-lifetime-stores.md`:
   - §9 (`:884-:886`), "`Vm::bind` で前と違う文書かを検出して…": keep the rejection for detect-and-*clear* (W1); narrow
     the reason "検出を足すと撤回した機構を別の名前で作る" to the accept branch (ruling 12-13); replace "文書の同一性を
@@ -1115,14 +1197,19 @@ each ✗ row is enumerated in the named child's plan (§5a).
   (i) R4 Axis 3 MIN-2 / Axis 4 MIN-3 — three facets on `#11-intersection-observer-algorithm-conformance` (§5 C3);
   (j) PM 1872 — on `#11-vm-host-receiver-brand-check-unification`: the 2D retain leaves PR-1b for C2; the unbound
   outcome and the receiver check stay; no edge;
-  (k) PM 1872 Q21 — the PM tells Layout before `#11-unbound-attribute-writes-bypass-consumers`' 12-31
-  re-evaluation that C4's plan will state what the spanning install closes, and that two of the row's named
-  writers were not found at the merged tree (§5 C4 (2));
+  (k) PM 1872 Q21 — the row of `#11-unbound-attribute-writes-bypass-consumers` names BX-4 and BX-3 as the PRs that
+  end its table-fixup part and `reset_form` as the writer that remains; the two writers it named before are not
+  found at the merged tree (§5 C4 (2)); Layout knows before the 12-31 re-evaluation that C4's plan states what the
+  spanning install closes;
   (l) PM 1875 — on `#11-selection-range-unregistered-by-gc`: edge → C4; C4 owns the GC test; prerequisite PR of C4
   if not in by then;
   (m) receivers named here whose Re-eval-date has passed or is today (R4 Axis 5): `#11-method-driven-attribute-records`
   12-16, `#11-intersection-observer-algorithm-conformance` 12-15, `#11-canvas-context-identity-across-batches-and-documents`
-  12-19, `#11-host-data-full-decomposition` 12-16.
+  12-19, `#11-host-data-full-decomposition` 12-16, `#11-element-lifecycle-hooks` 12-16;
+  (n) PM 1900 — the render-constructs umbrella gets one line saying that C4 waits for BX-3 and BX-4 as a reader
+  (Layout);
+  (o) PM 1894 Q24 — the row of `#11-session-storage-cleared-per-turn` points at the pin C1 makes of
+  `tests_storage.rs:492`.
 - L-11 (C2's PR; PM 1863, PM 1865 Q15, PM 1872): the `#[ignore]`d `Attr` spec-expectation test and the retain comment,
   both naming `#11-dom-api-attr-entity-model-unification`; the inverted `rejectExpired()` term of
   `assigned_slot.rs:57`; the rewritten comment at `vm/host/canvas/mod.rs:238` naming C1's refusal; the second-World
@@ -1163,23 +1250,20 @@ each ✗ row is enumerated in the named child's plan (§5a).
   the `HostDriver` contract, sweeps over `crates` (§5 C1); D6 the marker pair deleted (§5 C4 (1)); D1 narrowed by
   PM 1872 (c) (§1 I-unbound).
 
-**Open in Rev 2.4** (none blocks C1; each has a recommendation):
+- Q23 released outcome → PM 1894: a released read throws, no panic, no silent default; `InvalidStateError` for Range,
+  TypeError elsewhere; VM-defined (§1 Released).
+- Q24 `tests_storage.rs:492` → PM 1894: C1 rebuilds it on the same World as a pin named for
+  `#11-session-storage-cleared-per-turn` (§5 C1).
+- Q25 `#11-session-mutation-buffer-no-producer` and D4 → PM 1894: separate PRs, no order (§5 C4 (8)).
+- Order of C4 against rendering → ruling 2026-12-19 r2, PM 1900: {BX-3, BX-4} → C4, not BX-5 (§5 C4 Landing). Driver
+  decision D7: C4 is not split further.
 
-- **Q23 — the released outcome (§1).** The driver asked for one outcome with PR-0b's D4 as precedent. D4's text
-  fits in form (the row lookup is the check; a released wrapper throws; no panic, no silent default) and this memo
-  adopts that. Two points are not settled by D4's text and are written as this memo reads them: (i) the exception
-  *type* — D4 says TypeError, PM 1838's U fixes `InvalidStateError` for a Range whose lookup returns `None`; the
-  memo keeps U for Range, D4's TypeError elsewhere, and lets tests fix only "throws, no panic"; (ii) collections,
-  `Touch`, `TouchList` and `DataTransfer` return a silent default for a missing row today, so under D4 a released
-  read of them changes from a default to a throw (production does not reach the state; the harness does).
-  Recommendation: confirm both as written.
-- **Q24 — `tests_storage.rs:492`** asserts the defect of `#11-session-storage-cleared-per-turn` and must change
-  when C1 lands. Recommendation: C1 rebuilds it on the same World as a pin named for that slot; L3 confirms (§5 C1).
-- **Q25 — `#11-session-mutation-buffer-no-producer` (Owner L3) and D4** remove neighbouring dead code (the buffer;
-  the record leg its records feed). No edge is needed; the PM decides only if both should be one PR (§5 C4 (8)).
-- **Notes for the PM, no decision asked**: `#11-tree-mutation-record-pipeline`'s direction (more producers into
-  the session buffer) is the opposite of the no-producer slot's; the bypass slot's row names two writers that are
-  not found at the merged tree (§5 C4 (2)); four receivers have a passed or current Re-eval-date (§7 L-10 (m)).
+**Open in Rev 2.5** (blocks no child):
+
+- **Q26 — an owner for the reactions of a custom element directly under a shadow root** (§5 C4 (3) item 1). The
+  chokepoints fire no event there, against DOM *insert* step 7.7.1.2 and *remove* steps 12 / 14.1. The ledger has the
+  live range half only (`#11-shadow-tree-live-range-tracking`). Recommendation: a new slot, Owner L3.
+- **Note for the PM, no decision asked**: five receivers have a passed or current Re-eval-date (§7 L-10 (m)).
 
 ## §9. Revision log
 
@@ -1263,7 +1347,7 @@ or requirement changed inside an existing §), **C** = clerical (cite, wording, 
 | 2.3 | New in Rev 2.3, not from a finding: C4's plan names each of the dispatcher's seven consumers under the spanning install (replaces the list "#1015, X41", which were record-channel items) | §5 C4; §5a C4 | D |
 | 2.4 | Base merge (`origin/main` `26eae0cd`): only `Cargo.lock` and two plan files changed since `30ef1bfa`; no cited file moved | Header | C |
 | 2.4 | **C4 region rewritten as a whole** (loop end of round 4: IMP in three consecutive rounds; the driver's answer to the generator-layer question — start from the dispatcher's lifetime, derive the producer / consumer table, take slots from a ledger search). Replaces the former "I-dispatch", "Two channels, kept apart" and "Neighbouring NodeIterator slots" paragraphs and the §5a C4 row | §2 (I-hold × I-gc, I-hold × I-dispatch, I-world × I-dispatch, I-gc × I-dispatch, I-unbound × I-dispatch, closing paragraph); §4 u1, u2a, u2b, u2d, u10c, (b); §5 C4 (1)–(8); §5a C4; §5b C4 rows | **S** |
-| 2.4 | R4 Axis 2 IMP-1 + R4 Axis 1 MIN-1 + R4 Axis 4 MIN-1 + driver decision D4: one producer of custom element reactions for every mutation (the consumer in `elidex-custom-elements`); the record leg goes; what C4's plan shows first; spec steps; u10c's clear re-judged; red test | §5 C4 (2), (3); §5b layering C4; §6 new CE row (M = 28); §4 u10c; §7 L-12 | D |
+| 2.4 | R4 Axis 2 IMP-1 + R4 Axis 1 MIN-1 + R4 Axis 4 MIN-1 + driver decision D4: one producer of custom element reactions for every mutation (the consumer in `elidex-custom-elements`); the record leg goes; what C4's plan shows first; spec steps; u10c's clear re-judged; red test | §5 C4 (2), (3); §5b layering C4; §6 new CE row (M = 29, with the IO §3.2.10 row); §4 u10c; §7 L-12 | D |
 | 2.4 | R4 Axis 2 MIN-1 (dry-run item 5): install once, `initialize_consumers` once, the `displaced.is_none()` assertion at the second bracket, removal incl. the unbound `Drop` backstop | §5 C4 (1); §5a C4 items 1–3 | D |
 | 2.4 | R4 Axis 3 IMP-1 + PM 1875 (Q22): §2 sentence on `selection_state` corrected; `#11-selection-range-unregistered-by-gc` named, edge → C4, C4 owns the no-reference GC test | §2 I-hold × I-gc; §4 u2d; §5 order, C4 (4); §7; §8 Q22 | D |
 | 2.4 | R4 Axis 5 IMP-2 + PM 1872 (Q21): `#11-unbound-attribute-writes-bypass-consumers` named; writer inventory checked in code — two of the row's writers (`selected` through `init_form_controls`, iframe `src`) are not found at the merged tree | §5 C4 (2), (8); §7 L-10 (k); §8 Q21 | D |
@@ -1285,3 +1369,11 @@ or requirement changed inside an existing §), **C** = clerical (cite, wording, 
 | 2.4 | R4 Axis 5 MIN-5: `tests_named_node_map.rs` 932 in the 1000-line table | §5b | C |
 | 2.4 | R4 Axis 5 "for the PM" 3, 4: passed Re-eval-dates; ledger row leftovers | §7 L-10 (d), (m) | C |
 | 2.4 | Shortening: §5a reduced to lists that point at §5; §7 deferrals as a table; §8 answers one line each; §4 "Not measured" and (b) reduced | §4; §5a; §7; §8 | **S** |
+| 2.5 | Base merge (`origin/main` `3504ad0a`): cited lines of `mutation_observer.rs` unmoved, its length 759 | Header; §5b | C |
+| 2.5 | Re-check C4-1 + ruling 2026-12-19 r2 (PM 1900): edges {BX-3, BX-4} → C4, "every DOM mutation", the zero-event condition, one landing unit, render pass row, tests across `re_render` | §1 I-dispatch, lens; §2 (I-hold, I-gc, I-unbound × I-dispatch); §4 (b); §5 order, C4 Landing, (2), (3), (8), (9); §5a C4 items 13, 14; §6; §7; §8 | **S** |
+| 2.5 | Driver decision D7: C4 is not split further; the loss across brackets stays until BX-3 and BX-4 land | §5 C4 Landing | D |
+| 2.5 | Re-check C4-2: no event directly under a shadow root; owner asked | §1 I-dispatch; §5 C4 (3) item 1; §6; §7; §8 Q26 | D |
+| 2.5 | Re-check C4-3 (form reset as a writer and as D4 item 3's example), C4-4 (`#11-element-lifecycle-hooks`), C4-5 (bypass slot's row: BX-4, BX-3, `reset_form`) | §5 C4 (2), (3), (8); §7 deferrals, L-10 (k), (m) | D |
+| 2.5 | PM 1894: Q23–Q25 closed; the note on `#11-tree-mutation-record-pipeline` dropped | §1 Released; §4; §5 C1, C4 (8); §5a C1; §7 L-10 (o); §8 | D |
+| 2.5 | Re-check B-1: the M count in Rev 2.4's custom element row | §9 | C |
+| 2.5 | C1's plan (its §12) + PM 1904: the token is a component inside the hecs World (four invariants, two pinned calls); no `Default`; the field is on `Vm`; non-test construction sites; class of `events.rs:388`; the sweep list is C1's | §3 conditions 1, 3, 4, 5; §4; §5 C1; §5b | D |
