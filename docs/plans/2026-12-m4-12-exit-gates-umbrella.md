@@ -6,8 +6,9 @@
   work into PR-sized slices with owners and dependencies, and leaves mechanics (file formats, runner internals, timeouts,
   job steps) to each slice's own plan. Every slice that adds a gate job or a runner passes `/elidex-plan-review` before
   implementation (CLAUDE.md, *Edge-dense work*); doc-only and data-only slices follow the normal pre-push gate.
-- **Status**: draft 2 (2026-12-19), base `origin/main` `5337f0124`. The architect's structural review passed at `7292f7a16`
-  (PM 1903); `/elidex-plan-review` has not run. Open: Q1 and Q9 (§10), both with the user.
+- **Status**: draft 3 (2026-12-19), base `origin/main` `5337f0124`; facts added in this draft were read at `f234e343a`. The
+  architect's structural review passed at `7292f7a16` (PM 1903). The Codex plan-review at `48726670a` was REVISE; a delta check
+  of this draft follows. Open: Q1 and Q9 (§10), both with the user.
 - **When this program is done**: for each of the three gates, a job with a fixed name runs on every PR that changes engine
   code, fails when a declared property regresses or when a pinned input is missing, reaches the required check through
   `CI result`, and a tracked table states with no pending row what the gate covers and what it does not; beside them, a
@@ -56,7 +57,7 @@ stays in it is Q9.
 
 The program holds seven invariants at once. Each is stated in the section named; this section lists the pairs that intersect.
 
-- **N — never vacuous** (§4.1): a gate job that ran zero checks, or whose pinned input is absent, fails.
+- **N — never vacuous** (§4.1): a gate job that ran zero checks, missed a test it requires, or lacks a pinned input fails.
 - **A — aggregate** (R-name): the only required context is `CI result`, which counts `skipped` as passed.
 - **P — pinned inputs** (§4.2): a gate's verdict is a function of the commit and inputs pinned in the commit.
 - **K — one known-failure route** (§4.3): a known failure is a ledger slot; gate files only point at it.
@@ -66,14 +67,14 @@ The program holds seven invariants at once. Each is stated in the section named;
 
 | Pair | Intersection, one line |
 |---|---|
-| N × A | A gate job may be skipped only by the same path-filter `if:` as `check`; every other reason for not running must surface as `failure`, because `CI result` cannot tell a filtered skip from a silent one. The C-pins of `scripts/test_python_suites_ci.py` grow a pin for each gate job's `if:` and `needs:` membership. |
+| N × A | A gate job may be skipped only by the same path-filter `if:` as `check`; every other reason for not running must surface as `failure`, because `CI result` cannot tell a filtered skip from a silent one. Inside a job the same holds per test: the result comparison (§4.1) turns a test that did not run into a `failure`. The workflow-shape tests pin each gate job's `if:`, its `needs:` membership and its comparison step. |
 | N × P | A missing or hash-mismatched pinned input is a failure of the gate job, never a reduced run; a declared test ID absent from the pinned snapshot is a failure, not a skip. |
-| N × K | A known-failure entry removes one assertion; the job still fails when the entries cover every check of a gate (zero live assertions). G1 admits no entry (§4.3), so its live assertions cannot be reduced this way. |
+| N × K | A known-failure entry covers one assertion (a test, a WPT subtest, one predicate or one exception of a site); the job still fails when the entries cover every test it requires. A test without a result has no assertion to exempt. G1 admits no entry (§4.3). |
 | A × M | The recording job lives in its own workflow (§8.2), outside `ci.yml`, so no measured value can reach `CI result`; it fails only for "no record produced" (§8.3). |
-| P × B | Pinned site captures and pinned WPT files are inputs; the expected side is the spec (WPT assertions) or elidex's own recorded baseline (sites), never a capture of another engine's output. |
+| P × B | Pinned site captures and pinned WPT files are inputs; the expected side is the spec (WPT assertions) or elidex's own recorded baseline as it stood before the change (sites), never a capture of another engine's output. |
 | P × M | The record stores the commit, the runner image and the toolchain version beside each value, so a step in the series can be attributed to an input change. |
-| K × X | An entry in a gate's known-failure file or "not offered" list changes what the gate asserts, not what (c) counts; each entry carries the slot ID so (c)'s judgment sees it, and the PM's checker compares the two sides in both directions (§4.3). Removing a test ID from a declaration is not an exemption either: the behaviour stays a slot. |
-| K × P | Known-failure entries are tracked files, so changing one is a reviewed diff in the PR that changes the behaviour. |
+| K × X | An entry in a gate's known-failure file or "not offered" list changes what the gate asserts, not what (c) counts; each entry carries the slot ID so (c)'s judgment sees it, and the PM's checker compares the two sides in both directions (§4.3). Removing a test ID or a site is not an exemption either: the behaviour stays a slot, and the change declaration (§4.1) names it. |
+| K × P | The gate's tables are tracked files and the change check reads their old version from the commit, so weakening one is a declared line in the PR that does it. |
 | B × K | A site that does not load at baseline is recorded as failing with a slot, not dropped from the list to make the baseline cleaner. |
 | X × B | "Not offered" is a statement about elidex's surface today (basis (2)), neither a decision never to offer the feature nor a claim that the spec permits the absence; the spec-side defect stays in the ledger. |
 | M × B | The record compares elidex with itself over time and with a structural control (§8.2), not with another engine. |
@@ -88,10 +89,10 @@ step-level map. Looked up with `.claude/tools/webref` (`dfn`, `body`) on 2026-12
 | Fetch §4.10 CORS check (`#concept-cors-check`) | credentialed response check | §5.1 I4 | the net/SW lane's fix plan |
 | HTML §7.1.1 Origins (`#same-origin`, `#concept-origin-opaque`) | origin comparison, opaque origin | §5.1 I3 | each owning lane's fix plan |
 | HTML §7.1.5 Sandboxing (`#sandboxing-flag-set`) | sandboxing flag set | §5.1 I4, §5.2 | G1-1 |
-| HTML §4.10.22.3 Form submission algorithm (`#form-submission-algorithm`) | step 4, the sandboxed forms check | §5.1 I4 | the form program's `fe4a` and `fe5` |
-| HTML §7.5.8 Finishing the loading process (`#completely-loaded`) | completely loaded | §7.3 predicate L | G3-3 |
-| HTML §3.1.5 Reporting document loading status (`#current-document-readiness`) | readiness | §7.3 predicate L | G3-3 |
-| HTML §8.1.4.6 Runtime script errors (`#report-an-exception`) | report an exception | §7.3 predicate E | G3-3 |
+| HTML §4.10.22.3 Form submission algorithm (`#form-submission-algorithm`) | step 4, the sandboxed forms check | §5.1 I4 | the form program's `fe4a`, `fe4b` and `fe5` |
+| HTML §7.5.8 Finishing the loading process (`#completely-loaded`) | completely loaded | §7.3 predicate L | H-1 (how it is reported), G3-4 |
+| HTML §3.1.5 Reporting document loading status (`#current-document-readiness`) | readiness | §7.3: what the shell sets today, not predicate L | H-1 |
+| HTML §8.1.4.6 Runtime script errors (`#report-an-exception`) | report an exception | §7.3 predicate E | H-1 (how it is reported), G3-4 |
 
 **Breadth**: 2 specs, 7 entries — below the split thresholds; the split in §9 comes from *Edge-dense work*, not from breadth.
 
@@ -101,9 +102,16 @@ step-level map. Looked up with `.claude/tools/webref` (`dfn`, `body`) on 2026-12
 
 - **Gate job**: a job that a gate-table row names. It is a job the program adds, or an existing one when the check runs
   there (`check` for an ordinary test of a crate, which most checks that land with a fix are).
-- **Job green** (machine-evaluated per run): the job ran at least one assertion per row of its gate table marked `live`,
-  every assertion held or is covered by a known-failure entry where the gate admits one (§4.3), every pinned input was
-  present and matched its recorded hash, and no known-failure entry is stale (its test now passes, or its slot ID is malformed).
+- **Job green** (machine-evaluated per run): every test ID that the `live` rows assign to the job completed, and passed or
+  failed under a known-failure entry where the gate admits one (§4.3); at least one of those IDs is not exempted; every pinned
+  input was present and matched its recorded hash; no known-failure entry is stale (its test now passes, or its slot ID is
+  malformed). G2's and G3's rows assign their IDs by naming the file that lists them: the declarations, the site list.
+- **Result comparison**: every gate job, `check` included, writes a machine-readable result per test, and its final step
+  compares that file with the IDs the `live` rows assign to the job. A missing file, an ID that is absent or did not complete,
+  or a job whose every ID is exempted is `failure`. The existing workflow-shape tests (`scripts/python_suites_readers.py`,
+  `scripts/test_python_suites_ci.py`) are extended to pin that step, its lack of a condition of its own, and the steps that
+  run the tests, so it cannot be skipped or masked; no second workflow reader is written. GC-1 builds the comparison and
+  connects `check` (its plan says how the three OS legs count); each later gate job connects itself.
 - **Not run is not green**: inside a gate job, "input missing", "zero tests collected", "runner could not start" and
   "timeout" are `failure`. The only skip is the path filter (N × A). A gate never moves to a schedule-only workflow to save
   time: a job that does not run on the PR cannot turn the PR red. If a slice measures a gate job as too slow for a PR, its
@@ -111,15 +119,25 @@ step-level map. Looked up with `.claude/tools/webref` (`dfn`, `body`) on 2026-12
 - **Events**: the events of `ci.yml` (`pull_request` to `main`, `push` to `main`), gated by the `rust` key of
   `.github/ci-paths.yml` plus the gate's own tracked inputs, which the slice adds to that file under its grammar and
   complement table (`scripts/test_ci_paths_complement.py`). No second filter definition.
-- **Gate table** (NEW, one tracked file for all three gates, owned by GC-1): one row per declared property — gate, property
-  ID, slot ID if any, the check that asserts it (job and test ID), status `pending` or `live`. A check in the `tools` job
-  fails when a `live` row names a check that does not exist. A row is `pending` from the PR that declares the property until
-  the PR that lands its check; no row is deleted to reach "met", and one moves to "not offered" only by the user's call (§5.1).
-- **Gate met** (machine-evaluable, declared by a person): no row of that gate is `pending`, and the conclusion of every
-  gate job its rows name is `success` (not `skipped`) in a `CI result` run on a named `main` commit. CI/tools reports the
-  commit and run ID; **the PM records the gate as met** with that pair; ending the campaign on (a)–(c) stays the user's call
-  (PM 118). A later commit that adds a `pending` row un-meets the gate by construction.
-- **No slice lands a gate job whose table has no `live` row.**
+- **Gate table** (NEW, one tracked file for all three gates, owned by GC-1): one row per declared property — the fields of
+  §4.3 and the check that asserts it (job and test ID). A check in the `tools` job fails when a `live` row names a check that
+  does not exist. A row is `pending` from the PR that declares the property until the PR that lands its check; one moves to
+  "not offered" only by the user's call (§5.1). No slice lands a gate job whose table has no `live` row.
+- **Change check** (owned by GC-1, in the `tools` job, which no path filter gates): compares the gate's tracked tables — the
+  gate table, the known-failure file, the WPT declarations, the site list and its baseline — with their version at the PR's
+  merge base, or at the first parent on a push to `main`. An old version that cannot be read is red; a table that does not
+  exist there is an addition. A slice that adds one of these tables adds it to this check.
+  - A change that **weakens** a gate is red unless the same PR declares it: a row, declared ID or site removed; `live` back to
+    `pending`; a check reassigned; a known-failure entry added; a baseline regression (§7.3). Strengthening additions need no
+    declaration. An emptied table shows as removed rows.
+  - A **declaration** is one line the PR adds to a tracked file: the ID, the change, the reason, and the slot or decision. The
+    check makes a weakening loud; it does not approve it.
+- **Gate met** (machine-evaluable, declared by a person): on one named `main` commit, (1) no row of that gate is `pending`;
+  (2) in the `CI result` run of that commit, `CI result` and every gate job the rows name concluded `success` (not `skipped`);
+  (3) the PM's checker (§4.3) passed for that commit against a named version of the ledger, which is not in git: its content
+  hash and the date. CI/tools reports the commit and run ID; **the PM records the gate as met** with those and the ledger
+  version; ending the campaign on (a)–(c) stays the user's call (PM 118). A later commit that adds a `pending` row un-meets
+  the gate by construction.
 
 ### §4.2 Pinned inputs
 
@@ -130,14 +148,19 @@ known-failure entries or baseline lines the update moves. A gate job uses no liv
 
 ### §4.3 Known failures: one place, one route
 
-- One tracked file (NEW, owned by GC-1) holds every known failure of every gate: gate, test ID, slot ID (`#11-…`), one line
-  of reason. There is no per-gate skip list, no in-test `#[ignore]` for a gate test, no baseline-side "allowed" flag.
+- One tracked file (NEW, owned by GC-1) holds every known failure of every gate, with one line of reason each. There is no
+  per-gate skip list, no in-test `#[ignore]` for a gate test, no baseline-side "allowed" flag.
 - The route to an exemption is the ledger slot (D-g). The file is an index of slots that a gate currently observes failing;
   it grants nothing. CI checks form, uniqueness and staleness.
-- The ledger lives outside the repository, so whether a slot is open is checked by the PM pass's slot-homing checker (PM 1901),
-  in both directions: an entry without an open slot, and an open V or N slot (§5.3) without an entry. An entry is a line of
-  the known-failure file; in G1, which has none, a V slot's entry is its gate-table row and an N slot's is its line in the
-  definition document. The PM owns that change; GC-1 and G1-1 send the PM the formats.
+- **What the PM's slot-homing checker reads** (PM 1901; the ledger lives outside the repository, so CI is not assumed to read
+  it). Each line carries four fields — gate, ID, facet, state — and the slot ID (`#11-…`) as a fifth where there is one.
+  States: `pending`, `live`, `known-failure`, `not-offered`. The lines live in three places: V in the gate table, N in the
+  definition document (§5.3), everything else in the known-failure file. The checker also reads the change declarations
+  (§4.1), so a removed WPT ID or site still points at a slot.
+  - Files to ledger: a slot on a `pending`, `known-failure` or `not-offered` line must be open. A `live` line may carry a
+    closed slot: the regression check stays, and the ID is history, not an exemption.
+  - Ledger to files: a gate mark on the ledger row says that a line must exist; the checker follows renamed slots.
+  - The PM owns the checker and the mark; GC-1 and G1-1 send the PM the formats.
 - G1 admits no known-failure entry for an invariant check (R-x26: a violation is fixed). An invariant whose check cannot
   pass yet stays a `pending` row; G1 is then not met, visibly.
 
@@ -151,9 +174,9 @@ Each invariant is a property elidex claims of its production path, from CLAUDE.m
 | ID | Invariant | How CI checks it | State today |
 |---|---|---|---|
 | I1 | Untrusted input cannot break memory or heap integrity: no undefined behaviour in `unsafe` code, no parser crash on arbitrary bytes, no VM value used after the collector freed it | (a) short HTML-parser fuzz over both tiers of `elidex-html-parser` (G1-2); (b) miri over the tests that exercise `unsafe` (G1-3, D-h); (c) rooting regression tests landed with the VM fixes | no fuzz target and no miri invocation in `.github`, `mise.toml` or `scripts` (grep for `miri` and `fuzz`: 0 hits; control `nextest`: hits in `ci.yml` and `mise.toml`) |
-| I2 | The renderer side reaches network, clipboard, storage and permissions only through the broker, and the broker validates what the renderer sends | a structural check on the dependency and call graph, as a trip-wire or a `deny.toml` `[bans]` rule (G1-4); broker-input tests landed with the fixes | unknown which renderer-side crates link I/O directly — G1-4 measures before declaring |
+| I2 | The renderer side reaches network, files, clipboard, storage and permissions only through the broker, and the broker validates what the renderer sends | a structural check on the dependencies and on the calls (G1-4): a dependency rule such as `deny.toml` `[bans]` does not see `std::fs`; broker-input tests landed with the fixes | unknown which renderer-side crates do I/O directly — G1-4 measures before declaring |
 | I3 | The origin is the isolation key: comparisons use the origin, never its serialization; an opaque origin gets no storage and no cookies; cross-origin geometry is not exposed | behaviour tests per row, landed with each fix | 4 rows violate (§5.3) |
-| I4 | A security check that elidex implements applies on every path the spec applies it to, and rejects exactly what the spec rejects | behaviour tests per row, landed with each fix; for the sandboxed forms flag, the form program's cells `fe4a-sandbox-forms` and `fe4b-sandbox-no-intent` (`docs/plans/2026-12-form-entry-list-umbrella.md` on `main`, #1046) | 2 rows violate (§5.3). The forms flag holds for navigation: the one path that navigates checks it (`handle_form_submit`, `crates/shell/elidex-shell/src/content/form_input.rs`). No test pins that path today; the form program's `fe5-sandbox` is planned |
+| I4 | A security check that elidex implements applies on every path the spec applies it to, and rejects exactly what the spec rejects | behaviour tests per row, landed with each fix. Sandboxed forms flag: one row that needs all three cells of the form program, `fe4a-sandbox-forms`, `fe4b-sandbox-no-intent` and `fe5-sandbox` (`docs/plans/2026-12-form-entry-list-umbrella.md` on `main`, #1046), `pending` until `fe5` lands. Checks that exist today without a slot: G1-1 lists them, each with a row, connected to an existing test where one covers the production path and `pending` otherwise | 2 rows violate (§5.3). The forms flag holds for navigation: the one path that navigates checks it (`handle_form_submit`, `crates/shell/elidex-shell/src/content/form_input.rs`), and no test pins that path. Of the checks without a slot, at least one: CSP `frame-ancestors` and `X-Frame-Options` for iframes (`check_framing_allowed`, `crates/shell/elidex-shell/src/content/iframe/load.rs`); its parsers have unit tests (`crates/core/elidex-plugin/src/origin.rs`), and no test calls the function itself |
 | I5 | A `Vm` has one World for life, and per-document state ends at one place, the document's release | the `Vm` half: the test of C1 of the unbind program (`#11-unbind-clears-held-object-state`, PM 1858), by which a `Vm` refuses to bind a second World, in release builds too; the per-document half: behaviour tests landed with the fix | 2 rows (§5.3), one per half; C1 does not close the shell's |
 | I6 | A global exposes exactly the interfaces WebIDL exposes to it (`[Exposed]`, `[SecureContext]`) | a table-driven test over the installed globals, landed with the fixes | 2 rows (§5.3) |
 | I7 | The shell selects no OS sandbox other than `PlatformSandbox::Unsandboxed` while `#11-os-sandbox-enforcer-correctness` is open (D-i) | a pin on the call sites (`crates/shell/elidex-shell/src/content/mod.rs:596`, `:652`) plus the non-x86_64 Linux build of `elidex-sandbox` (G1-5). The per-OS policy-conformance tests PM 208 homes here land with the enforcer's fix (X22), where they can be green; they are not part of "met" (PM 1901) | holds by inspection; not pinned |
@@ -169,7 +192,7 @@ The existing `deny` job, the weekly `audit.yml` and `codeql.yml` stay as they ar
 
 | Feature | Slot(s) | Observable absence |
 |---|---|---|
-| Content Security Policy enforcement (`script-src`, inline handlers, `base-uri`) | `#11-csp-inline-handler-enforcement`; the `base-uri` facet of `#11-document-base-url` | silent: scripts run unchecked |
+| Content Security Policy directives other than `frame-ancestors`, which is enforced for iframes (I4): `script-src`, inline handlers, `base-uri` | `#11-csp-inline-handler-enforcement`; the `base-uri` facet of `#11-document-base-url` | silent: scripts run unchecked |
 | Trusted Types | `#11-trusted-types` | detectable (the API is absent) |
 | COEP and Integrity-Policy members of the policy container | `#11-policy-container-members` | silent: headers ignored |
 | Sandboxing flags beyond those the iframe flag set holds today (worker CSP sandbox, popup propagation) | `#11-sandbox-flag-set-sources` | silent |
@@ -191,7 +214,8 @@ of §5.3 before its document lands: an invariant row with a check, or a "not off
   in §5.2. The items CLAUDE.md lists as enforced by the engine are V even if unbuilt (I8–I11).
 - **O**: not a property of isolation or integrity. Outside this gate, still counted under (c) by its class.
 
-All 27 IDs were matched against the ledger by ID on 2026-12-19; all are open.
+The population is the 27 rows as classified. Matched against the ledger by ID on 2026-12-19: one is closed since
+(`#11-rsa-keygen-search-budget`); the other 26 are not, and 7 of them are ledger pointers to the file that defines the slot.
 
 | Slot | Map | Note |
 |---|---|---|
@@ -199,7 +223,7 @@ All 27 IDs were matched against the ledger by ID on 2026-12-19; all are open.
 | `#11-vm-do-new-instance-rooting` | V · I1 | VM P4 |
 | `#11-bound-dispatch-soundness-by-contract` | V · I1 | dormant (sound by a `# Safety` sentence); miri is its check (G1-3) |
 | `#11-renderer-clipboard-broker` | V · I2 | class Q in the tsv; structural |
-| `#11-ws-broker-protocol-validation` | V · I2 | defect is in `crates/net/elidex-net`; the tsv's owner column says VM P4 — owner to be confirmed by the PM |
+| `#11-ws-broker-protocol-validation` | V · I2 | defect is in `crates/net/elidex-net`; the ledger says VM P4 — the PM confirms the owner before G1-1 lands |
 | `#11-postmessage-target-origin-opaque-compare` | V · I3 | |
 | `#11-storage-opaque-origin-securityerror` | V · I3 | |
 | `#11-cookie-opaque-origin-securityerror` | V · I3 | |
@@ -216,12 +240,12 @@ All 27 IDs were matched against the ledger by ID on 2026-12-19; all are open.
 | `#11-sandbox-flag-set-sources` | N | class U in the tsv |
 | `#11-referrer-policy` | N | |
 | `#11-os-sandbox-enforcer-correctness` | N | plus I7; defect count differs between sources (7 in PM 208 and the ledger text, 8 in the tsv) — G1-5 re-counts |
-| `#11-form-navigation` | O | correctness of submit → navigation; the forms-flag facet is V · I4 |
+| `#11-form-navigation` | O | correctness of submit → navigation; the forms-flag facet is V · I4, three cells |
 | `#11-document-base-url` | O | URL resolution; `base-uri` facet is N |
 | `#11-domparser-full-document-parse-fidelity` | O | `sec=y` is the classifier's inference, not ledger text |
 | `#11-event-handler-target-determination` | O | |
 | `#11-html-fragment-serializer-conformance` | O | facets (d)(e), the serialize/parse round trip, become an invariant if elidex declares a sanitizer API |
-| `#11-rsa-keygen-search-budget` | O | dormant; termination, not isolation |
+| `#11-rsa-keygen-search-budget` | O | termination, not isolation; closed by #934 (`61a8f960`) |
 
 Counts: V 15, N 6, O 6. A row counts once, by its Map cell; a facet with another letter is named in the Note and not counted (one V
 facet, `#11-form-navigation`; one N facet, `#11-document-base-url`). I8–I11 are not among the 27 rows. The starting scope of
@@ -229,35 +253,36 @@ the Codex lane of D-f is the V and N rows in net/SW and shell/app, plus those of
 
 ### §5.4 Green for G1
 
-The gate jobs of G1 are green per §4.1. G1's part of the gate table has one row per V row, V facet and item of I8–I11, plus one
-per check that has no slot (I1 (a), (b); I2; I7). G1 is met (§4.1) when all of them are `live` and the definition document
-lists every N row and N facet. A V row turns `live` when its defect is fixed, or, if it is dormant, when its check runs;
-`#11-wrapper-cache-cross-dom-discriminator` does so when C1 lands. Until then the fuzz, miri and structural jobs gate what
-they assert, and the table says what is still pending.
+§4.1 states green and met; this section adds only what is G1's own. G1's part of the gate table has one row per V row, V facet and
+item of I8–I11, one per security check that exists without a slot (I4), and one per other check without a slot (I1 (a), (b);
+I2; I7). Beside §4.1, "met" needs the definition document to list every N row and N facet. A V row turns `live` when its
+defect is fixed, or, if it is dormant, when its check runs; `#11-wrapper-cache-cross-dom-discriminator` does so when C1 lands.
+A V row whose fix landed before the gate table exists is connected by G1-1 to the test that fix landed with. Until then the
+fuzz, miri and structural jobs gate what they assert, and the table says what is still pending.
 
 ## §6 G2 — WPT gate
 
 - **Ingestion** (G2-1): a snapshot of upstream WPT files at one recorded upstream commit, pinned per §4.2. Only files a
-  declaration needs (tests, their support files, the harness scripts) are in the snapshot. It is in-tree (PM 1901), so local
-  `mise run ci` and CI read the same bytes with no extra network. Today there is no upstream WPT in the tree, no submodule, and
+  declaration needs (tests, their support files, the harness scripts) are in the snapshot; G2-1 starts from a provisional list
+  of IDs, so it does not wait for G2-3. The snapshot is in-tree (PM 1901), so local `mise run ci` and CI read the same bytes
+  with no extra network. Today there is no upstream WPT in the tree, no submodule, and
   `crates/tools/elidex-wpt` is a JSON harness of elidex's own format with one suite of 10 cases
   (`suites/cascade.rs`; `grep -c 'case('` gives 11 lines, one of which is the helper's `fn case(` definition).
-- **Runner** (G2-2): executes upstream harness tests in elidex — page load, script execution, result collection per test ID
-  — through the shared headless load entry (H-1). The runner replaces the JSON harness in `crates/tools/elidex-wpt`; the
-  cascade cases move to ordinary tests of the crate they exercise or are replaced by upstream IDs in the same slice, so two
+- **Runner** (G2-2): executes upstream harness tests in elidex — page load, script execution, one result per subtest, and the
+  harness status apart from them — through the shared headless load entry (H-1), whose evidence that scripts ran it uses as
+  G3 does (§7.3). The runner replaces the JSON harness in `crates/tools/elidex-wpt`; the cascade cases move to ordinary tests of the crate they exercise or are replaced by upstream IDs in the same slice, so two
   conformance harnesses do not coexist (*One issue, one way*).
 - **Declaration** (G2-3): each plugin crate declares the test IDs it is responsible for, in its own manifest, in the shape
   the workspace already uses for per-crate declarations read by a tool crate
   (`[package.metadata.elidex.feature-profiles]`, read by `crates/tools/elidex-feature-profiles`). The runner discovers
   declarations; no central list. A crate that registers a handler through an `elidex-plugin` trait and declares no ID states
   in the same table which other coverage guards its surface (CLAUDE.md *Supported-surface testing*); adding a plugin without
-  either is red. The granularity of an ID (file or subtest) is G2-3's decision.
-- **Green**: every declared ID ran against the pinned snapshot and passed, or is in the known-failure file with a slot. A
-  declared ID that fails without an entry, passes with an entry, is missing from the snapshot, or did not run, is red.
+  either is red. A declaration may name a file; results and known-failure entries are per subtest.
+- **Green**: §4.1, where a declared file's IDs are its subtests and its harness status. An exemption covers one subtest; a
+  harness error, an early end or a timeout cannot be exempted. A declared ID missing from the snapshot is red (N × P).
 - **One exemption route** (D-g): the declaration states what is guarded against regression; it classifies nothing. An
   undeclared test is unguarded, not "unsupported"; a known failure inside the declared set is a slot; a removal from a
-  declaration needs the same slot the failure would have. The (c) judgment reads the ledger only, and every entry of the
-  known-failure file is visible there by ID.
+  declaration is a weakening (§4.1) and names the same slot the failure would have. The (c) judgment reads the ledger only.
 - **Reported, not gated**: pass counts per category (R-evidence).
 - **Met**: §4.1, with at least the declarations of every plugin crate present. No pass-rate threshold (D-c).
 
@@ -266,15 +291,20 @@ they assert, and the table says what is still pending.
 ### §7.1 The list
 
 The survey lists 451 + 449 sites (`crates/tools/elidex-crawler/data/sites-ja.csv`, `sites-en.csv`; `29-survey-analysis.md`
-§29.1), each with a category and a language. The user's gate is 100 sites (D-d). G3-1 fixes them as one tracked file
-produced by a selection rule that is a pure function of the two CSVs and a tracked exclusion list:
+§29.1), each with a category and a language. The user's gate is 100 sites (D-d). Two slices produce the tracked list. **G3-1**
+fixes the selection rule, with no site fetched:
 
-1. eligible = the site's `robots.txt` permitted the capture and the capture completed (recorded per site, with the date);
-2. stratified across language × category in proportion to the survey's own distribution;
-3. within a stratum, CSV order; every exclusion carries its reason.
+1. candidate order: within a stratum, CSV order;
+2. strata: language × category, in proportion to the survey's own distribution, with the rounding and what happens when a
+   stratum runs short;
+3. exclusion: what excludes a candidate — `robots.txt` does not permit the capture, or the capture does not complete — each
+   recorded with its reason and date.
 
-The list changes only by a PR that also re-records the baseline for the changed sites. Whether CSV order means anything
-(rank or arbitrary) was not checked; the rule does not depend on it.
+**G3-2** walks the candidates by that rule and fixes the 100 sites and the capture manifest together, so the list is a function
+of the two CSVs, the rule and the recorded exclusions.
+
+The list changes only by a PR that also re-records the baseline for the changed sites; a removed site is a weakening (§4.1).
+Whether CSV order means anything (rank or arbitrary) was not checked; the rule does not depend on it.
 
 ### §7.2 Reproducibility without the live network
 
@@ -285,11 +315,12 @@ boundary, with script-visible time and randomness fixed for the run. Consequence
 
 - The replay boundary is where the design places the transport seam (`10-network-architecture.md`, the `HttpTransport`
   trait of CLAUDE.md's *Phase design* list). No such trait exists in `crates/` today (`git grep 'trait HttpTransport'`: 0
-  hits; control `trait StorageBackend`: 1 hit). G3-2 depends on that seam and does not add a second interception path.
+  hits; control `trait StorageBackend`: 1 hit). G3-3 depends on that seam and does not add a second interception path.
 - Whether the engine has a seam for a virtual clock and seeded randomness is unknown. This seam and the transport seam belong
-  to other areas; the PM assigns their owners and slots.
-- A request with no captured response fails the site's load deterministically and is recorded as such; it is never sent to
-  the network.
+  to other areas; the PM assigns their owners and slots. An owner and a slot for each are conditions for G3-3's plan; the seams
+  themselves are a condition for its implementation.
+- A request with no captured response fails the site's load deterministically and is never sent to the network. It is recorded
+  as its own outcome (§7.3).
 - **Open**: storing third-party site content is a legal question, and the repository is public (`gh repo view`:
   `PUBLIC`). `robots.txt` governs fetching, not redistribution. Q1.
 
@@ -299,18 +330,29 @@ By basis order:
 
 1. **Spec** — predicate **L**: the document becomes completely loaded (HTML §7.5.8) within the run's step budget;
    predicate **E**: the set of exceptions reported (HTML §8.1.4.6) during the load. Predicate **C**: the engine did not
-   panic or abort.
-2. **ECS principles** — the outcome is read as facts of the ECS world after load, by query, not as pixels: counts of
-   element entities, of entities carrying layout results, and of display-list items (predicate **F**, a fingerprint). The
-   exact component set is G3-3's decision; the rule is that every fingerprint field is a query result.
+   panic or abort. L is not the readiness `complete` (HTML §3.1.5), which is what the shell's pipeline sets
+   (`crates/shell/elidex-shell/src/pipeline.rs`); H-1 reports the former, or its plan shows why the shell's point is equivalent.
+2. **ECS principles** — the outcome is read as facts of the engine's own state after load, not as pixels: by query on the ECS
+   world, counts of element entities and of entities carrying layout results; from the display list, a pipeline product that is
+   not in the world, the count of its items (predicate **F**, a fingerprint). The exact field set is G3-4's decision; the rule
+   is that every field is a world query or a read of the display list.
 3. **Evidence** — how any other engine renders the same capture is not an expected value and is not stored by the gate.
 
-**Baseline**: one tracked record per site with L, C, the E set and F. **Regression** = for a site, L or C held in the
-baseline and no longer holds, or E gained a member. A change of F with L, C, E intact is not a failure by itself; because
-the run is deterministic, any change of F shows as a baseline diff the PR must contain, which makes behaviour changes
-reviewable. A site that fails L or C at baseline is recorded as failing, with a slot, in the known-failure file (B × K).
+**Outcomes the runner keeps apart.** Each site runs so that an abort is seen from outside: an abort is a result (C and L
+false), and no result at all is a failure, never an empty E. A site whose run did not abort, whose document has scripts and
+which shows no evidence that they executed is red. Step budget used up, runner timeout (`failure`, §4.1) and an unrecorded
+request are three outcomes, reported as such. H-1's plan defines the end of observation for a page whose timers repeat.
 
-**Green**: every listed site ran against its capture, no regression, the baseline in the tree equals the run's output.
+**Baseline**: one tracked record per site with L, C, the E set and F. **Regression** = for a site, L or C held in the old
+baseline and no longer holds, or E gained a member; undeclared, it is red in the change check (§4.1). The old baseline is the
+version that check reads, not the PR's own copy; the run separately checks that the PR's copy equals what it measured. A
+change of F with L, C, E intact is not a failure by itself; because the run is deterministic, any change of F shows as a
+baseline diff the PR must contain, which makes behaviour changes reviewable. What fails at baseline is recorded in the
+known-failure file (B × K) under separate IDs for L, for C and for each member of E, so an exemption for one cause does not
+cover another, and one that recovers leaves the file (staleness, §4.1). How a member of E is identified stably is G3-4's
+decision.
+
+**Green**: §4.1, where a site's IDs are its L, C and E members; and the baseline in the tree equals the run's output.
 **Met**: §4.1. No minimum number of loading sites is part of "met": PM 118 defines the gate as baseline plus regression
 detection; the count of sites satisfying L is reported with the declaration, and a threshold would be a new user decision.
 
@@ -323,12 +365,13 @@ The crawler today fetches over the live network and analyses statically; it does
 
 | Claimed quantity | Where claimed | Existing bench that touches it | Gap |
 |---|---|---|---|
-| Cache efficiency of DOM storage | `01-executive-summary.md` (data-oriented design; DOM storage row), `28-adr.md` ADR 3 | `style_resolve` (`resolve_100_flat`, `resolve_1000_flat`, `resolve_deep_100`), `layout_bench` (`block_100`, `flex_20`), `dom_collection`, `event_dispatch` — each walks or queries the ECS DOM | none isolates storage traversal from the algorithm; no scaling series |
+| Cache efficiency of DOM storage | `01-executive-summary.md` (data-oriented design; DOM storage row), `28-adr.md` ADR 3 | `style_resolve` (`resolve_100_flat`, `resolve_1000_flat`, `resolve_deep_100`), `layout_bench` (`block_100`, `flex_20`), `dom_collection` (walks the tree only when the subtree version changed) | none isolates storage traversal from the algorithm; no scaling series; none measures cache-line use |
 | Natural parallelism of style and layout | same; `02-architecture-overview.md` (parallel style, parallel layout) | none | no crate depends on rayon and no `par_iter` exists in `crates/` (grep 2026-12-19, control `criterion` hits) — the quantity cannot be measured until parallel passes exist; the record lists it as absent, not as zero |
-| Memory per node lower than a tree of objects | `01-executive-summary.md` (DOM storage row), `27-testing-strategy.md` §27.3 | none | no bench measures memory |
+| Memory lower than a tree of objects | `01-executive-summary.md` (DOM storage row, about 40% less), `27-testing-strategy.md` §27.3 | none | no bench measures memory |
 
-`css_parse` does not touch the ECS and is not part of this record. `mise run bench` runs three of the five bench targets
-(`mise.toml`, `[tasks.bench]`); the two `elidex-js` benches are outside it.
+`css_parse` does not touch the ECS and is not part of this record. `event_dispatch` builds the JS event object on an existing
+wrapper and does not walk the DOM: it is recorded as a reference value for the VM and supports no claim in the table.
+`mise run bench` runs three of the five bench targets (`mise.toml`, `[tasks.bench]`); the two `elidex-js` benches are outside it.
 
 ### §8.2 What is recorded
 
@@ -348,9 +391,15 @@ The crawler today fetches over the live network and analyses statically; it does
   6. Value other than speed shows in structural counts over time (entity-keyed side stores, rendering's writers into the DOM
      tree, derived caches synced by hand). E-1's plan decides whether to record them, counted as in the architect's audit.
   7. The control lives only in the bench crate: production does not reference it, and it does not grow into a second DOM.
+- For each claim the record states the observed quantity, what it can support and what it cannot:
+  - **Memory**: both sides count the same things, and the reduction is shown beside the design document's figure of about 40%
+    (`01-executive-summary.md` §1.4). "Lower" alone does not support that figure.
+  - **Cache**: cache-line use is measured directly, or the record says that indirections per visit are a proxy and what they
+    miss (the same count can touch a different number of lines).
 - The series is stored on a data branch of this repository (PM 1901), not in a third-party service or expiring artifacts. One
   job holds the write permission, in its own workflow that runs on `push` to `main` only, never on `pull_request`. E-1's plan
-  shows that nothing else can reach that token.
+  shows that the code that measures runs without that permission and nothing else can reach the token; that concurrent pushes
+  lose no commit's record; and that a failed save counts as no record (§8.3).
 - E-1 starts with the existing ECS-touching benches, the memory quantity and the control; E-2 adds scaling series and, when
   parallel passes exist, the parallel ratio.
 
@@ -368,21 +417,22 @@ says so, before a later step.
 
 | Slice | Owns | Depends on | Entry condition | Edges to other lanes |
 |---|---|---|---|---|
-| **GC-1** gate table and known-failure file | the two tracked files (§4.1, §4.3), their checker in the `tools` job, the C-pin rule for gate jobs (N × A); its plan sends the PM the file formats | this umbrella approved | before its `ci.yml` edit, not before its plan: Q9 answered | PM's slot-homing checker (§4.3), which does not block it |
+| **GC-1** gate table and known-failure file | the two tracked files (§4.1, §4.3); the change check and its declaration file; the result comparison, connected to `check`; the workflow-shape pins for gate jobs (N × A); its plan sends the PM the file formats | this umbrella approved | before its `ci.yml` edit, not before its plan: Q9 answered | PM's slot-homing checker (§4.3), which does not block it |
 | **GC-2** correct `27-testing-strategy.md` | §27.2.3, §27.3 (table and the blocking sentence), §27.4's continuous-run claim, per R-bench and R-evidence | — | before its PR: the user has approved the old → new text, sent through the PM, since the document is ratified | none (doc only) |
-| **G1-1** security gate definition document | the document, with the final §5.1–§5.3; the measurement of I8–I11's production paths, then the classification of site isolation (§5.2); the amendment of the single-pin policy (Q3); `pending` rows in the gate table | GC-1 | — | fixes the scope of the Codex lane of D-f (§5.3) |
-| **G1-2** HTML-parser fuzz job | fuzz targets for both parser tiers, the committed corpus, the job `Security: parser fuzz`, I1(a) `live` | G1-1 | — | parser owners (L3) fix what it finds before it lands green |
-| **G1-3** miri job | the job, the test selection, I1(b) `live` | G1-1 | — | VM P4 (`#11-bound-dispatch-soundness-by-contract`) |
-| **G1-4** broker-boundary structural check | the measurement of today's graph, the check; I2 turns `live` when its rows are closed | G1-1 | `#11-renderer-clipboard-broker` closed, or the check lands scoped to the edges that hold with the row still `pending` | shell/app, net/SW |
+| **G1-1** security gate definition document | the document, with the final §5.1–§5.3; the list of security checks that exist without a slot (I4); the measurement of I8–I11's production paths, then the classification of site isolation (§5.2); the amendment of the single-pin policy (Q3); the gate-table rows: `pending`, or `live` where a test on the production path exists | GC-1 | before it lands: the PM has confirmed the owner of `#11-ws-broker-protocol-validation` | fixes the scope of the Codex lane of D-f (§5.3) |
+| **G1-2** HTML-parser fuzz job | fuzz targets for both parser tiers, the committed corpus, the job `Security: parser fuzz`, I1(a) `live`; the second pin, if it lands before G1-3 (Q3) | G1-1 | before its job lands: the second pin is there, or it adds it | parser owners (L3) fix what it finds before it lands green |
+| **G1-3** miri job | the job, the test selection, I1(b) `live`; the second pin, if it lands before G1-2 (Q3) | G1-1 | before its job lands: the second pin is there, or it adds it | VM P4 (`#11-bound-dispatch-soundness-by-contract`) |
+| **G1-4** broker-boundary structural check | the measurement of today's dependencies and calls, file I/O included; the check; I2 turns `live` when its rows are closed | G1-1 | `#11-renderer-clipboard-broker` closed, or the check lands scoped to the edges that hold with the row still `pending` | shell/app, net/SW |
 | **G1-5** OS sandbox pin | I7's pin, the non-x86_64 Linux build of `elidex-sandbox`, the re-count of the enforcer defects | G1-1 | — | dependency-order X22 |
-| *(no slice)* I3–I6 and I8–I11 checks | each check lands in the owning lane's fix PR, which also flips its table row | G1-1 | per row | VM P4 (C1 for I5), L3 (the form program for the forms flag), net/SW, shell/app, Layout |
-| **H-1** headless load entry | one entry that loads a document from bytes or a capture, runs scripts to quiescence, and hands back the world; used by G2-2 and G3-3 | G1-1 | the shell/app lane has started: it has no driver now, and starts once G1-1 fixes the security scope (D-f). Scout: what `build_pipeline_from_url` / `build_pipeline_from_loaded` (`crates/shell/elidex-shell/src/document_activation.rs`) already give without a window | shell/app owns the entry; CI/tools owns its use |
-| **G2-1** WPT snapshot | the pinned snapshot, its manifest and verifier | GC-1 | the upstream licence text is read, with the `deny` and attribution rules it triggers; if it does not allow an in-tree copy, the location goes back to the PM | none |
-| **G2-2** WPT runner | the runner in `crates/tools/elidex-wpt`, retirement of the JSON harness | H-1, G2-1 | — | VM (script harness needs), shell/app |
+| *(no slice)* checks that land with a fix: I1's rooting tests, I2's broker-input tests, I3–I6, I8–I11 | each check lands in the owning lane's fix PR, which also flips its table row | G1-1 | per row | I1 rooting: VM P4. I2 broker input: the owner of `#11-ws-broker-protocol-validation` (§5.3), and shell/app for `#11-renderer-clipboard-broker`. I3–I6, I8–I11: VM P4 (C1 for I5), L3 (the form program for the forms flag), net/SW, shell/app, Layout |
+| **H-1** headless load entry | one entry that loads a document from bytes or a capture, runs scripts to the end of observation, and hands back the world, read access to the display list, whether the document had scripts to run with evidence that they ran, whether it became completely loaded, and the exceptions reported (§7.3); used by G2-2 and G3-4 | G1-1 | the shell/app lane has started: it has no driver now, and starts once G1-1 fixes the security scope (D-f). Scout: what `build_pipeline_from_url` / `build_pipeline_from_loaded` (`crates/shell/elidex-shell/src/document_activation.rs`) already give without a window | shell/app owns the entry; CI/tools owns its use |
+| **G2-1** WPT snapshot | the provisional ID list, the pinned snapshot, its manifest and verifier | GC-1 | the upstream licence text is read, with the `deny` and attribution rules it triggers; if it does not allow an in-tree copy, the location goes back to the PM | none |
+| **G2-2** WPT runner | the runner in `crates/tools/elidex-wpt` (results per subtest, harness status apart), retirement of the JSON harness | H-1, G2-1 | — | VM (script harness needs), shell/app |
 | **G2-3** declarations and the job | the declaration shape, first declarations, the job `WPT (declared set)`, G2 rows `live` | G2-2 | at least one plugin crate has passing IDs to declare | every plugin-owning lane adds its IDs; cells that read geometry or style right after a write wait on `#11-forced-style-layout-flush-on-script-read` (X01), and those over tables or generated content also on `#11-render-constructs-in-dom-tree` |
-| **G3-1** the fixed list | the list, the selection rule, the exclusion list | — | Q1 answered (open) | none |
-| **G3-2** capture and replay | capture tool (from the crawler's fetch and `robots.rs`), capture manifest, replay at the transport seam, fixed time and randomness | G3-1 | the transport seam and the time/randomness seams exist, or have an owner and a slot from the PM (§7.2) | net/SW (seam), VM (time, randomness) |
-| **G3-3** site runner, baseline, job | predicates of §7.3, the baseline, the job `Sites (fixed list)`, G3 rows `live` | GC-1, H-1, G3-2 | — | shell/app (real load path); after G3 is met the K2 program may start (D4) |
+| **G3-1** the selection rule | candidate order, rounding and short strata, exclusion rules (§7.1) | — | — | none |
+| **G3-2** capture | the capture tool (from the crawler's fetch and `robots.rs`); the 100 sites, the recorded exclusions and the capture manifest, fixed together | G3-1 | Q1 answered (open) | none |
+| **G3-3** replay | replay at the transport seam, fixed time and randomness | G3-2 | for its plan: the transport seam and the time/randomness seams have an owner and a slot from the PM (§7.2); for its implementation: they exist | net/SW (seam), VM (time, randomness) |
+| **G3-4** site runner, baseline, job | predicates and outcomes of §7.3, the baseline, the job `Sites (fixed list)`, G3 rows `live` | GC-1, H-1, G3-3 | — | shell/app (real load path); after G3 is met the K2 program may start (D4) |
 | **E-1** ECS record, first set | the bench set, control, predictions, recording workflow and data branch of §8.2 | — | — | Layout, L3 own the benches' workloads |
 | **E-2** ECS record, missing quantities | scaling series; parallel ratio when a parallel pass exists | E-1 | — | whichever lane adds parallel passes |
 
@@ -393,9 +443,9 @@ in it; E-1 starts early, since the record's use grows with its length.
 **Technical edges** (the only ones `dependency-order.md` takes; there is no data edge G1 → G2 → G3):
 
 - GC-1 → G1-1, G2-1 and every gate's jobs; G1-1 → {G1-2, G1-3, G1-4, G1-5}
-- G1-1 → the shell/app lane starts → H-1 → {G2-2, G3-3}. The runners of G2 and G3 wait on this chain, not on the start order
+- G1-1 → the shell/app lane starts → H-1 → {G2-2, G3-4}. The runners of G2 and G3 wait on this chain, not on the start order
 - G2-1 → G2-2 → G2-3; E-1 → E-2
-- G3-1 → G3-2 → G3-3; {transport seam, time/randomness seams} → G3-2
+- G3-1 → G3-2 → G3-3 → G3-4; {transport seam, time/randomness seams} → G3-3's implementation
 
 Not in this program: fixing the V rows (owning lanes), the external audit (D-b), fuzz targets beyond the HTML parser
 (`27-testing-strategy.md` §27.4 lists more; they are not in PM 118's outline — a slot is registered by G1-2's plan if the
@@ -405,9 +455,9 @@ PM wants them tracked), visual regression (§27.5).
 
 | # | Question | Answer | Source | Where it applies |
 |---|---|---|---|---|
-| Q1 | Where may captured site content live? The repository is public, so in-tree captures are republication. | **Open, with the user.** Recommendation: outside the public tree, in a store the project controls, with the hash manifest in-tree. Cost to accept knowingly: a new service and a credential, and a PR from a fork cannot read it, so its job fails (§4.1) and a maintainer re-runs it. | — | §7.2; only G3-1 waits |
+| Q1 | Where may captured site content live? The repository is public, so in-tree captures are republication. | **Open, with the user.** Recommendation: outside the public tree, in a store the project controls, with the hash manifest in-tree. Cost to accept knowingly: a new service and a credential, and a PR from a fork cannot read it, so its job fails (§4.1) until a maintainer re-runs it; that such a re-run can read the store for a fork PR is not verified. | — | §7.2; only the capture slice (G3-2) waits |
 | Q2 | WPT snapshot in-tree, or fetched? | In-tree, declared files only, if the licence allows it | PM 1901 | §6, G2-1 |
-| Q3 | Fuzzing and miri need a toolchain other than the one pinned stable (`rust-toolchain.toml`). | A second pin, read by the same composite action (`.github/actions/pinned-rust-toolchain`), for the fuzz and miri jobs only. It amends the single-pin policy noted in PM 135. Local builds and every other job keep the one stable pin. | PM 1901 | G1-1 (the amendment), G1-2, G1-3 |
+| Q3 | Fuzzing and miri need a toolchain other than the one pinned stable (`rust-toolchain.toml`). | A second pin, read by the same composite action (`.github/actions/pinned-rust-toolchain`), for the fuzz and miri jobs only. It amends the single-pin policy noted in PM 135. The action today installs one toolchain and fails when it finds another, so the first of G1-2 and G1-3 to land extends it, with a test that only the fuzz and miri jobs use the second pin; the other relies on that. Local builds and every other job, E-1's included, keep the one stable pin. | PM 1901 | G1-1 (the amendment), G1-2, G1-3 |
 | Q4 | The mapping of the 27 rows | 15 / 6 / 6, by written criteria | PM 1903 | §5.1–§5.4 |
 | Q5 | Does the gate order apply to starts or to "met"? | Starts | PM 1901 | §9 |
 | Q6 | Where is the ECS record stored? | A data branch of this repository | PM 1901 | §8.2 |
@@ -422,9 +472,14 @@ PM wants them tracked), visual regression (§27.5).
   of `.github/ci-paths.yml`; the five bench targets and their function names; `mise.toml` `[tasks.bench]`, `[tasks.crawl]`;
   the two site CSVs (452 and 450 lines with header); `elidex-wpt`'s sources; the absence of fuzz, miri, rayon and
   `HttpTransport` by grep with a control; the landing commits in §1; the forms-flag check in `form_input.rs`, and that no
-  test in `crates/shell` covers it; the 27 slot IDs against the ledger; PM 118, 135, 208, 1376, 1901 and 1903 in the PM's
-  records; the ruleset by `gh api`.
+  test in `crates/shell` covers it; PM 118, 135, 208, 1376, 1901 and 1903 in the PM's records; the ruleset by `gh api`.
+- Verified at `f234e343a`: the 27 slot IDs against the ledger (19 defined there, 7 pointers, 1 closed) and `61a8f960` as an
+  ancestor; `GATES` / `UNGATED` and the aggregate's checks in the two workflow-shape files; `pinned-rust-toolchain`'s single
+  install; `check_framing_allowed`, its one caller and the absence of a test that calls it; the three `fe…-sandbox` cells; the
+  pipeline's `ReadyState::Complete` and where the display list is held; what `event_dispatch` times and when `dom_collection`
+  walks; the design document's figure of about 40% and its §8.1 on file I/O.
 - Not verified: durations of any job; the survey CSV's ordering; upstream WPT's licence; whether the engine has clock and
-  randomness seams; what the shell's pipeline entries can do without a window; the production state of I8–I11 and of
-  site isolation; the `elidex-sandbox` tests' content; each V row's defect text beyond the tsv's summary (the fix plans
-  re-verify).
+  randomness seams; what the shell's pipeline entries can do without a window, and whether its `complete` coincides with
+  completely loaded; the production state of I8–I11 and of site isolation; which other security checks exist without a slot;
+  whether a hosted runner can measure cache-line use; whether a maintainer's re-run can read a private store for a fork PR
+  (Q1); the `elidex-sandbox` tests' content; each V row's defect text beyond the tsv's summary (the fix plans re-verify).
