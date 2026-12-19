@@ -153,10 +153,11 @@ fn share_every_binding_outside_a_loop() {
         ("const p = (() => { let g = f; function f() { return 1; } return [() => { f = () => 7; }, () => f()]; })(); p[0](); p[1]();", 7.0),
         // A `var` in a loop is the function's binding.
         ("const p = (() => { const r = []; for (var i = 0; i < 2; i++) r.push(() => ++i, () => i); return r; })(); p[0](); p[3]();", 3.0),
-        // A block, `if`, `catch`, a `try` body that is left early.  A labelled block does not compile yet
-        // (`#11-vm-labelled-statement-break-target`), and a `let` in a `switch` or `finally` body has no binding yet.
+        // A block, `if`, `switch`, `catch`, a `try` body that is left early.  A labelled block does not compile yet
+        // (`#11-vm-labelled-statement-break-target`), and a `let` in a `finally` body has no binding yet.
         ("let p; { let x = 1; p = [() => ++x, () => x]; } p[0](); p[1]();", 2.0),
         ("const p = ((c) => { if (c) { let x = 1; return [() => ++x, () => x]; } })(true); p[0](); p[1]();", 2.0),
+        ("const p = ((c) => { switch (c) { case 1: let x = 1; return [() => ++x, () => x]; } })(1); p[0](); p[1]();", 2.0),
         ("const p = ((c) => { try { throw c; } catch (x) { return [() => ++x, () => x]; } })(1); p[0](); p[1]();", 2.0),
         ("const p = (() => { try { let x = 1; return [() => ++x, () => x]; } finally {} })(); p[0](); p[1]();", 2.0),
         // A function inside a loop: each call has a frame of its own, and shares within it.
@@ -273,6 +274,7 @@ fn counters_of_different_iterations_stay_apart() {
         "for (const i in { a: 0, b: 0, c: 0 }) { let y = 0; r.push(() => ++y); }",
         "for (const i of [0, 1, 2]) { if (r) { let y = 0; r.push(() => ++y); } }",
         "for (const i of [0, 1, 2]) { try { throw 0; } catch (y) { r.push(() => ++y); } }",
+        "for (const i of [0, 1, 2]) { switch (0) { case 0: let y = 0; r.push(() => ++y); } }",
         // The binding of the loop's head.
         "for (let y of [0, 0, 0]) r.push(() => ++y);",
     ] {

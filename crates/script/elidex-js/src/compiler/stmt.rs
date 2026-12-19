@@ -4,12 +4,12 @@ use crate::arena::NodeId;
 #[allow(clippy::wildcard_imports)]
 use crate::ast::*;
 use crate::bytecode::opcode::Op;
-use crate::scope::{ScopeAnalysis, ScopeKind};
+use crate::scope::{ScopeAnalysis, ScopeKind, ScopePart};
 use crate::span::Span;
 
 use super::expr::{compile_class, compile_expr};
 use super::expr_function::instantiate_functions;
-use super::function::FunctionCompiler;
+use super::function::{with_scope, FunctionCompiler};
 use super::resolve::FunctionScope;
 use super::stmt_destructure::{compile_destructure_pattern, compile_pattern_store};
 use super::stmt_loop;
@@ -531,109 +531,135 @@ pub fn compile_stmt(
         } => {
             compile_expr(fc, prog, analysis, func_scopes, *discriminant)?;
 
-            // First pass: emit tests and conditional jumps.
-            //
-            // For each case with a test:
-            //   Dup discriminant    [disc disc]
-            //   PushConst(case_val) [disc disc case_val]
-            //   StrictEq            [disc bool]
-            //   JumpIfTrue → entry  [disc]       (pops bool; if true, jumps to case entry)
-            //                                     (if false, falls through to next test)
-            //
-            // After all tests, jump to default or end (discriminant on stack).
-            let mut case_entry_patches: Vec<u32> = Vec::new();
-            let mut has_default = false;
-            let mut default_idx: usize = 0;
-
-            for (i, case) in cases.iter().enumerate() {
-                if let Some(test) = case.test {
-                    fc.emit(Op::Dup); // keep discriminant
-                    compile_expr(fc, prog, analysis, func_scopes, test)?;
-                    fc.emit(Op::StrictEq);
-                    let patch = fc.emit_jump(Op::JumpIfTrue);
-                    case_entry_patches.push(patch);
-                } else {
-                    has_default = true;
-                    default_idx = i;
-                    case_entry_patches.push(0); // not used for jump
-                }
-            }
-
-            // No case matched: jump to default or end.
-            let no_match_jump = fc.emit_jump(Op::Jump);
-
-            // Second pass: emit case bodies.
-            //
-            // Each case entry point (jumped to from the test phase) pops
-            // the discriminant, then falls through to the body statements.
-            // Fall-through from a previous case body goes directly to the
-            // body statements (skipping the Pop), which is why we use a
-            // jump-over pattern: entry → Pop disc → Jump over skip →
-            // [fall-through entry] → body statements.
-            //
-            // Simplified: each case emits a "Pop + body". The test jump
-            // lands at the Pop. Fall-through from prev case jumps over
-            // the Pop to the body.
-            fc.push_switch(); // for break support (continue skips switch contexts)
-            let mut fallthrough_patches: Vec<u32> = Vec::new();
-            let mut entry_pcs: Vec<u32> = Vec::new();
-
-            for (i, case) in cases.iter().enumerate() {
-                // Record the entry PC (where test-match jumps land).
-                let entry_pc = fc.pc();
-                entry_pcs.push(entry_pc);
-
-                // Patch the test jump for this case.
-                if case.test.is_some() {
-                    fc.patch_jump(case_entry_patches[i]);
-                }
-
-                // Pop discriminant (only reached from test jump, not fall-through).
-                fc.emit(Op::Pop);
-
-                // Patch fall-through from previous case body to skip the Pop.
-                for ft_patch in fallthrough_patches.drain(..) {
-                    fc.patch_jump(ft_patch);
-                }
-
-                // Emit body statements.
-                for &s in &case.consequent {
-                    compile_stmt(fc, prog, analysis, func_scopes, s)?;
-                }
-
-                // If there's a next case, emit a jump placeholder for
-                // fall-through (to skip the next case's Pop).
-                if i + 1 < cases.len() {
-                    let ft = fc.emit_jump(Op::Jump);
-                    fallthrough_patches.push(ft);
-                }
-            }
-
-            // If the last case body falls through (no break) and there's no
-            // default, it would reach the trailing Pop intended only for the
-            // no-match path. Emit a jump to skip it.
-            let end_fallthrough = if has_default {
-                None
-            } else {
-                Some(fc.emit_jump(Op::Jump))
-            };
-
-            // Patch the no-match jump.
-            if has_default {
-                let default_pc = entry_pcs[default_idx];
-                fc.patch_jump_to(no_match_jump, default_pc);
-            } else {
-                fc.patch_jump(no_match_jump);
-                fc.emit(Op::Pop); // pop discriminant (no case matched)
-            }
-            // Patch the end-of-switch jump for last-case fall-through.
-            if let Some(patch) = end_fallthrough {
-                fc.patch_jump(patch);
-            }
-            fc.pop_loop();
+            let functions: Vec<_> = cases
+                .iter()
+                .flat_map(|case| case.consequent.iter().copied())
+                .collect();
+            with_scope(
+                fc,
+                prog,
+                analysis,
+                func_scopes,
+                (stmt_id, ScopePart::Body),
+                |_, _| {},
+                &functions,
+                |fc, func_scopes| compile_case_block(fc, prog, analysis, func_scopes, cases),
+            )?;
         }
     }
 
+    Ok(())
+}
+
+/// Compile the clauses of a `switch`, whose discriminant is on the stack, and
+/// pop it (ECMA-262 §14.12.2 CaseBlockEvaluation).
+fn compile_case_block(
+    fc: &mut FunctionCompiler,
+    prog: &Program,
+    analysis: &ScopeAnalysis,
+    func_scopes: &mut [FunctionScope],
+    cases: &[SwitchCase],
+) -> Result<(), CompileError> {
+    // First pass: emit tests and conditional jumps.
+    //
+    // For each case with a test:
+    //   Dup discriminant    [disc disc]
+    //   PushConst(case_val) [disc disc case_val]
+    //   StrictEq            [disc bool]
+    //   JumpIfTrue → entry  [disc]       (pops bool; if true, jumps to case entry)
+    //                                     (if false, falls through to next test)
+    //
+    // After all tests, jump to default or end (discriminant on stack).
+    let mut case_entry_patches: Vec<u32> = Vec::new();
+    let mut has_default = false;
+    let mut default_idx: usize = 0;
+
+    for (i, case) in cases.iter().enumerate() {
+        if let Some(test) = case.test {
+            fc.emit(Op::Dup); // keep discriminant
+            compile_expr(fc, prog, analysis, func_scopes, test)?;
+            fc.emit(Op::StrictEq);
+            let patch = fc.emit_jump(Op::JumpIfTrue);
+            case_entry_patches.push(patch);
+        } else {
+            has_default = true;
+            default_idx = i;
+            case_entry_patches.push(0); // not used for jump
+        }
+    }
+
+    // No case matched: jump to default or end.
+    let no_match_jump = fc.emit_jump(Op::Jump);
+
+    // Second pass: emit case bodies.
+    //
+    // Each case entry point (jumped to from the test phase) pops
+    // the discriminant, then falls through to the body statements.
+    // Fall-through from a previous case body goes directly to the
+    // body statements (skipping the Pop), which is why we use a
+    // jump-over pattern: entry → Pop disc → Jump over skip →
+    // [fall-through entry] → body statements.
+    //
+    // Simplified: each case emits a "Pop + body". The test jump
+    // lands at the Pop. Fall-through from prev case jumps over
+    // the Pop to the body.
+    fc.push_switch(); // for break support (continue skips switch contexts)
+    let mut fallthrough_patches: Vec<u32> = Vec::new();
+    let mut entry_pcs: Vec<u32> = Vec::new();
+
+    for (i, case) in cases.iter().enumerate() {
+        // Record the entry PC (where test-match jumps land).
+        let entry_pc = fc.pc();
+        entry_pcs.push(entry_pc);
+
+        // Patch the test jump for this case.
+        if case.test.is_some() {
+            fc.patch_jump(case_entry_patches[i]);
+        }
+
+        // Pop discriminant (only reached from test jump, not fall-through).
+        fc.emit(Op::Pop);
+
+        // Patch fall-through from previous case body to skip the Pop.
+        for ft_patch in fallthrough_patches.drain(..) {
+            fc.patch_jump(ft_patch);
+        }
+
+        // Emit body statements.
+        for &s in &case.consequent {
+            compile_stmt(fc, prog, analysis, func_scopes, s)?;
+        }
+
+        // If there's a next case, emit a jump placeholder for
+        // fall-through (to skip the next case's Pop).
+        if i + 1 < cases.len() {
+            let ft = fc.emit_jump(Op::Jump);
+            fallthrough_patches.push(ft);
+        }
+    }
+
+    // If the last case body falls through (no break) and there's no
+    // default, it would reach the trailing Pop intended only for the
+    // no-match path. Emit a jump to skip it.
+    let end_fallthrough = if has_default {
+        None
+    } else {
+        Some(fc.emit_jump(Op::Jump))
+    };
+
+    // Patch the no-match jump.
+    if has_default {
+        let default_pc = entry_pcs[default_idx];
+        fc.patch_jump_to(no_match_jump, default_pc);
+    } else {
+        fc.patch_jump(no_match_jump);
+        fc.emit(Op::Pop); // pop discriminant (no case matched)
+    }
+    // Patch the end-of-switch jump for last-case fall-through.
+    if let Some(patch) = end_fallthrough {
+        fc.patch_jump(patch);
+    }
+    fc.pop_loop();
     Ok(())
 }
 

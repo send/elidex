@@ -3,14 +3,17 @@
 use std::collections::HashMap;
 
 use crate::arena::NodeId;
-use crate::ast::Stmt;
+use crate::ast::{Program, Stmt};
 use crate::atom::Atom;
 use crate::bytecode::compiled::{CompiledFunction, Constant, ExceptionHandler, UpvalueDesc};
 use crate::bytecode::opcode::{Op, ThisEnvRead};
 use crate::bytecode::source_map::SourceMap;
+use crate::scope::{ScopeAnalysis, ScopePart};
 use crate::span::Span;
 
+use super::expr_function::instantiate_functions;
 use super::resolve::FunctionScope;
+use super::{CompileError, CompileErrorKind};
 
 /// Per-function compilation state.
 #[allow(clippy::struct_excessive_bools)]
@@ -445,9 +448,174 @@ impl FunctionCompiler {
     }
 }
 
+/// Compile in the scope that the analysis made for a part of a statement, and
+/// leave it again whether or not that succeeds.
+///
+/// Once the scope is entered, `bind` stores the value that the caller has for a
+/// binding of it (a catch parameter), then the function declarations among
+/// `functions` are initialized, then `compile` runs.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn with_scope(
+    fc: &mut FunctionCompiler,
+    prog: &Program,
+    analysis: &ScopeAnalysis,
+    func_scopes: &mut [FunctionScope],
+    (stmt, part): (NodeId<Stmt>, ScopePart),
+    bind: impl FnOnce(&mut FunctionCompiler, &mut [FunctionScope]),
+    functions: &[NodeId<Stmt>],
+    compile: impl FnOnce(&mut FunctionCompiler, &mut [FunctionScope]) -> Result<(), CompileError>,
+) -> Result<(), CompileError> {
+    let fail = |problem: &str| CompileError {
+        kind: CompileErrorKind::Syntax,
+        message: format!(
+            "{problem} for {part:?} of the statement at {:?}",
+            prog.stmts.get(stmt).span
+        ),
+    };
+    let scope_idx = *analysis
+        .stmt_scopes
+        .get(&(stmt, part))
+        .ok_or_else(|| fail("no scope found"))?;
+    if !func_scopes[fc.func_scope_idx]
+        .scope_indices
+        .contains(&scope_idx)
+    {
+        return Err(fail("scope of another function found"));
+    }
+
+    let saved_scope_idx = fc.current_scope_idx;
+    fc.current_scope_idx = scope_idx;
+    bind(fc, func_scopes);
+    let result = instantiate_functions(fc, prog, analysis, func_scopes, functions)
+        .and_then(|()| compile(fc, func_scopes));
+    fc.current_scope_idx = saved_scope_idx;
+    result
+}
+
 #[cfg(test)]
 mod tests {
+    use super::super::compile;
+    use super::super::resolve::build_function_scopes;
     use super::*;
+
+    fn analyze(source: &str) -> (Program, ScopeAnalysis) {
+        let output = crate::parse_script(source);
+        assert!(output.errors.is_empty(), "{source}: {:?}", output.errors);
+        let analysis = crate::analyze_scopes(&output.program);
+        assert!(
+            analysis.errors.is_empty(),
+            "{source}: {:?}",
+            analysis.errors
+        );
+        (output.program, analysis)
+    }
+
+    #[test]
+    fn scope_is_left_after_success_and_after_an_error() {
+        let (program, analysis) = analyze("{ let x; }");
+        let (mut func_scopes, _) = build_function_scopes(&analysis);
+        let block = (program.body[0], ScopePart::Body);
+        for succeeds in [true, false] {
+            let mut fc = FunctionCompiler::new(0, 0, true);
+            let mut inside = None;
+            let result = with_scope(
+                &mut fc,
+                &program,
+                &analysis,
+                &mut func_scopes,
+                block,
+                |_, _| {},
+                &[],
+                |fc, _| {
+                    inside = Some(fc.current_scope_idx);
+                    if succeeds {
+                        Ok(())
+                    } else {
+                        Err(CompileError {
+                            kind: CompileErrorKind::Syntax,
+                            message: String::new(),
+                        })
+                    }
+                },
+            );
+            assert_eq!(result.is_ok(), succeeds);
+            assert_eq!(inside, Some(analysis.stmt_scopes[&block]));
+            assert_eq!(fc.current_scope_idx, 0);
+        }
+    }
+
+    #[test]
+    fn functions_are_initialized_after_the_binding_of_the_caller() {
+        let (program, analysis) = analyze("{ function g() {} }");
+        let (mut func_scopes, _) = build_function_scopes(&analysis);
+        let block = program.body[0];
+        let crate::ast::StmtKind::Block(statements) = &program.stmts.get(block).kind else {
+            panic!("not a block");
+        };
+        let mut fc = FunctionCompiler::new(0, 0, true);
+        with_scope(
+            &mut fc,
+            &program,
+            &analysis,
+            &mut func_scopes,
+            (block, ScopePart::Body),
+            |fc, _| fc.emit(Op::PushTrue),
+            statements,
+            |fc, _| {
+                fc.emit(Op::PushFalse);
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            fc.bytecode,
+            [
+                Op::PushTrue as u8,
+                Op::Closure as u8,
+                0,
+                0,
+                Op::SetLocal as u8,
+                0,
+                0,
+                Op::Pop as u8,
+                Op::PushFalse as u8,
+            ]
+        );
+    }
+
+    /// Statements that have a scope to enter.
+    const SCOPED: &[&str] = &["switch (0) {}"];
+
+    #[test]
+    fn statement_without_a_recorded_scope_is_an_error() {
+        for source in SCOPED {
+            let (program, mut analysis) = analyze(source);
+            analysis.stmt_scopes.clear();
+            let error = compile(&program, &analysis, source).expect_err(source);
+            assert!(
+                error.message.contains("no scope found"),
+                "{source}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn scope_of_another_function_is_an_error() {
+        for statement in SCOPED {
+            let source = format!("{statement} function f() {{}}");
+            let (program, mut analysis) = analyze(&source);
+            let (func_scopes, _) = build_function_scopes(&analysis);
+            let other = func_scopes[1].scope_indices[0];
+            for scope_idx in analysis.stmt_scopes.values_mut() {
+                *scope_idx = other;
+            }
+            let error = compile(&program, &analysis, &source).expect_err(&source);
+            assert!(
+                error.message.contains("scope of another function"),
+                "{source}: {error}"
+            );
+        }
+    }
 
     #[test]
     fn emit_basic() {
