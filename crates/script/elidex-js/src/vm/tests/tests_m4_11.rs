@@ -26,6 +26,88 @@ fn object_values_mixed_data_and_accessor() {
 }
 
 #[test]
+fn object_assign_set_uses_own_and_inherited_setters() {
+    assert!(eval_bool(
+        "var proto={}, dst=Object.create(proto), seen=''; \
+         Object.defineProperty(dst,'a',{set:function(v){if(this===dst) seen+='a'+v;}}); \
+         Object.defineProperty(proto,'b',{set:function(v){if(this===dst) seen+='b'+v;}}); \
+         Object.preventExtensions(dst); \
+         Object.assign(dst,{a:1,b:2})===dst && seen==='a1b2' && !dst.hasOwnProperty('b');"
+    ));
+}
+
+#[test]
+fn object_assign_set_rejects_readonly_and_stops_copying() {
+    assert!(eval_bool(
+        "var dst={}, rejected=false; Object.defineProperty(dst,'x',{value:7}); \
+         try{Object.assign(dst,{x:9,y:1});}catch(e){rejected=e instanceof TypeError;} \
+         rejected && dst.x===7 && !dst.hasOwnProperty('y');"
+    ));
+}
+
+#[test]
+fn object_assign_set_mixes_dense_and_named_source_indices_once() {
+    assert!(eval_bool(
+        "var src=Array(4), dst={}, log=''; src[3]=4; src[1]=2; \
+         Object.defineProperty(src,'0',{value:1,enumerable:true}); \
+         Object.defineProperty(src,'1',{value:2,enumerable:true}); \
+         Object.defineProperty(dst,'0',{set:function(v){log+='0';}}); \
+         Object.defineProperty(dst,'1',{set:function(v){log+='1';}}); \
+         Object.defineProperty(dst,'3',{set:function(v){log+='3';}}); \
+         Object.assign(dst,src); log==='013' && !dst.hasOwnProperty('2');"
+    ));
+}
+
+#[test]
+fn object_assign_set_rechecks_enumerability_in_both_directions() {
+    assert!(eval_bool(
+        "var src={a:1,b:2}, dst={}; \
+         Object.defineProperty(src,'c',{value:3,enumerable:false,configurable:true}); \
+         Object.defineProperty(dst,'a',{set:function(){ \
+           Object.defineProperty(src,'b',{value:2,enumerable:false}); \
+           Object.defineProperty(src,'c',{value:3,enumerable:true}); }}); \
+         Object.assign(dst,src); !dst.hasOwnProperty('b') && dst.c===3;"
+    ));
+}
+
+#[test]
+fn object_assign_set_throw_keeps_prefix_and_skips_later_getter() {
+    assert!(eval_bool(
+        "var src={a:1,b:2}, dst={}, read=false, caught=false; \
+         Object.defineProperty(src,'c',{get:function(){read=true;return 3;},enumerable:true}); \
+         Object.defineProperty(dst,'b',{set:function(){throw 17;}}); \
+         try{Object.assign(dst,src);}catch(e){caught=e===17;} \
+         caught && dst.a===1 && !read && !dst.hasOwnProperty('c');"
+    ));
+}
+
+#[test]
+fn object_assign_set_global_binding() {
+    assert!(eval_bool(
+        "Object.assign(globalThis,{assignedBySet:41}); \
+         assignedBySet===41 && globalThis.assignedBySet===41;"
+    ));
+}
+
+#[test]
+fn object_assign_set_symbol_setter() {
+    assert!(eval_bool(
+        "var k=Symbol(), src={}, dst={}, n=0; src[k]=17; \
+         Object.defineProperty(dst,k,{set:function(v){n=v;}}); \
+         Object.assign(dst,src); n===17;"
+    ));
+}
+
+#[test]
+fn object_assign_set_rechecks_later_source_keys() {
+    assert!(eval_bool(
+        "var src={a:1,b:2}, dst={}; \
+         Object.defineProperty(dst,'a',{set:function(){delete src.b;}}); \
+         Object.assign(dst,src); !dst.hasOwnProperty('b');"
+    ));
+}
+
+#[test]
 fn object_assign_invokes_getter() {
     assert_eq!(
         eval_number(
