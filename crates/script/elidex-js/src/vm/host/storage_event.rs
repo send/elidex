@@ -69,13 +69,7 @@ fn read_string_or_null(
     let v = ctx
         .vm
         .get_property_value(opts_id, PropertyKey::String(key))?;
-    match v {
-        JsValue::Undefined | JsValue::Null => Ok(JsValue::Null),
-        _ => {
-            let sid = super::super::coerce::to_string(ctx.vm, v)?;
-            Ok(JsValue::String(sid))
-        }
-    }
+    Ok(super::dom_bridge::nullable_dom_string(ctx, v)?.map_or(JsValue::Null, JsValue::String))
 }
 
 /// Read the non-nullable `url` member — defaults to `""` when missing.

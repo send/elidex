@@ -239,17 +239,15 @@ pub(super) fn get_selection_direction(ctx: &mut NativeContext<'_>, entity: Entit
 pub(super) fn set_selection_direction(
     ctx: &mut NativeContext<'_>,
     entity: Entity,
-    args: &[JsValue],
-) -> Result<(), VmError> {
-    let val = args.first().copied().unwrap_or(JsValue::Undefined);
-    let sid = super::super::coerce::to_string(ctx.vm, val)?;
-    let s = ctx.vm.strings.get_utf8(sid);
-    let dir = parse_selection_direction(s.as_str());
+    direction: Option<super::super::value::StringId>,
+) {
+    let dir = direction.map_or(SelectionDirection::None, |sid| {
+        parse_selection_direction(&ctx.vm.strings.get_utf8(sid))
+    });
     let dom = ctx.host().dom();
     if let Ok(mut state) = dom.world_mut().get::<&mut FormControlState>(entity) {
         state.selection_direction = dir;
     }
-    Ok(())
 }
 
 // -------------------------------------------------------------------------

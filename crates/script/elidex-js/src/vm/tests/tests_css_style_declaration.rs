@@ -983,3 +983,14 @@ fn inset_priority_and_css_wide_keywords() {
         a+'|'+b+'|'+s.inset+'|'+s.getPropertyPriority('left');");
     assert_eq!(out, "inherit|important|||unset|");
 }
+
+#[test]
+fn nullable_dom_string_computed_style_converts_pseudo_once() {
+    let result = run("
+        var el = document.createElement('div'), calls = 0, error = '';
+        window.getComputedStyle(el, {toString() { calls++; return ''; }});
+        try { window.getComputedStyle(el, Symbol()); } catch (e) { error = e.name; }
+        calls + ':' + error;
+    ");
+    assert_eq!(result, "1:TypeError");
+}

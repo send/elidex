@@ -530,14 +530,11 @@ fn native_node_set_node_value(
     let Some(entity) = entity_from_this(ctx, this) else {
         return Ok(JsValue::Undefined);
     };
-    // WHATWG §4.4 nodeValue setter step 1: WebIDL `DOMString?`, with
-    // `[LegacyNullToEmptyString]` semantics — `null` is the literal
-    // empty string, every other value goes through ToString.  The
-    // coercion happens at the boundary so the handler sees only a
-    // primitive `JsValue::String`.
+    // DOM §4.4 replaces null with the empty string before mutation.
     let arg = args.first().copied().unwrap_or(JsValue::Undefined);
-    let coerced = coerce_legacy_null_to_empty_string(ctx, arg)?;
-    super::dom_bridge::invoke_dom_api(ctx, "nodeValue.set", entity, &[coerced])
+    let value =
+        super::dom_bridge::nullable_dom_string(ctx, arg)?.unwrap_or(ctx.vm.well_known.empty);
+    super::dom_bridge::invoke_dom_api(ctx, "nodeValue.set", entity, &[JsValue::String(value)])
 }
 
 // ---------------------------------------------------------------------------
@@ -563,28 +560,11 @@ fn native_node_set_text_content(
     let Some(entity) = entity_from_this(ctx, this) else {
         return Ok(JsValue::Undefined);
     };
-    // WHATWG §4.4 textContent setter: same `[LegacyNullToEmptyString]`
-    // contract as nodeValue — null → empty string, else ToString.
+    // DOM §4.4 replaces null with the empty string before mutation.
     let arg = args.first().copied().unwrap_or(JsValue::Undefined);
-    let coerced = coerce_legacy_null_to_empty_string(ctx, arg)?;
-    super::dom_bridge::invoke_dom_api(ctx, "textContent.set", entity, &[coerced])
-}
-
-/// Apply WebIDL `[LegacyNullToEmptyString]`-style coercion at the bridge
-/// boundary: `null` becomes `""`; anything else routes through ToString
-/// before reaching the handler.  Used by `nodeValue` / `textContent`
-/// setters which are spec-typed `DOMString?` with the legacy null mapping.
-fn coerce_legacy_null_to_empty_string(
-    ctx: &mut NativeContext<'_>,
-    value: JsValue,
-) -> Result<JsValue, VmError> {
-    match value {
-        JsValue::Null => Ok(JsValue::String(ctx.vm.well_known.empty)),
-        other => {
-            let sid = super::super::coerce::to_string(ctx.vm, other)?;
-            Ok(JsValue::String(sid))
-        }
-    }
+    let value =
+        super::dom_bridge::nullable_dom_string(ctx, arg)?.unwrap_or(ctx.vm.well_known.empty);
+    super::dom_bridge::invoke_dom_api(ctx, "textContent.set", entity, &[JsValue::String(value)])
 }
 
 // ---------------------------------------------------------------------------
