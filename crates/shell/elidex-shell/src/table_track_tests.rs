@@ -245,6 +245,32 @@ fn a_point_in_a_cell_hits_the_cell() {
     }
 }
 
+/// CSS Tables 3 §3.11: a cell is as wide as its columns and as high as its rows, whatever
+/// its own size and margins are; `vertical-align` moves what is in it.
+#[test]
+fn a_cell_fills_its_columns_and_rows() {
+    let html = GROUPED.replace(">A<", "><p id='p'></p><");
+    for (align, top) in [("top", 10.), ("middle", 20.), ("bottom", 30.)] {
+        let p = page(
+            &html,
+            &format!(
+                "#a {{ width: 20px; height: 10px; margin: 5px; vertical-align: {align} }} \
+                 p {{ margin: 0; height: 10px }}"
+            ),
+        );
+        assert_eq!(
+            rect(&p, "a"),
+            Some(Rect::new(10., 10., 40., 30.)),
+            "{align}"
+        );
+        assert_eq!(
+            rect(&p, "p"),
+            Some(Rect::new(10., top, 40., 10.)),
+            "{align}"
+        );
+    }
+}
+
 /// CSS Tables 3 §3.11: a row spans all columns and the spacing between them, not the
 /// spacing outside; a row group also spans the spacing between its rows.
 #[test]

@@ -18,6 +18,7 @@
 //! - Cells are laid out twice (height probe + final positioning); could cache first pass
 
 mod algo;
+mod cell_box;
 mod fixup;
 mod fragment;
 mod grid;
@@ -54,16 +55,18 @@ use helpers::{
 #[cfg(test)]
 pub(crate) use helpers::col_span_count;
 
-/// Compute a table cell's baseline from its border-box top edge (CSS 2.1 §17.5.1).
-///
-/// If the cell has a `first_baseline`, returns `padding.top + border.top + baseline`.
-/// Otherwise, returns the content-edge bottom: `padding.top + border.top + content.height`
-/// (CSS 2.1 §17.5.1: "the baseline is the bottom of the content edge of the cell box").
-fn cell_baseline(cell_lb: &LayoutBox) -> f32 {
-    cell_lb.first_baseline.map_or(
-        cell_lb.padding.top + cell_lb.border.top + cell_lb.content.size.height,
-        |b| b + cell_lb.padding.top + cell_lb.border.top,
-    )
+/// A table cell's baseline from the block-start edge of its border box (CSS 2 §17.5.3):
+/// that of its first line or, without one, the end of its content box.
+fn cell_baseline(cell: &LayoutBox, horizontal: bool) -> f32 {
+    let (edges, content) = if horizontal {
+        (cell.padding.top + cell.border.top, cell.content.size.height)
+    } else {
+        (
+            cell.padding.left + cell.border.left,
+            cell.content.size.width,
+        )
+    };
+    edges + cell.first_baseline.unwrap_or(content)
 }
 
 // ---------------------------------------------------------------------------
@@ -543,7 +546,12 @@ pub fn layout_table(
             available_height_if_indefinite: None,
             containing_width_definite: true,
             item_context: elidex_layout_block::ItemContext::NormalFlow,
-            assigned: elidex_layout_block::UsedAssignment::default(),
+            assigned: cell_box::assignment(
+                &cell_styles[i],
+                effective_width,
+                effective_width,
+                is_horizontal_wm,
+            ),
             containing: CssSize {
                 width: effective_width,
                 height: table_explicit_height,
@@ -568,7 +576,7 @@ pub fn layout_table(
         };
         let cell_lb = layout_child(dom, cell.entity, &cell_input).layout_box;
 
-        let cell_total_height = box_total_height(&cell_lb);
+        let cell_total_height = cell_box::block_extent(&cell_lb, is_horizontal_wm);
 
         // Only single-row cells contribute to row height directly.
         if cell.rowspan == 1 {
@@ -579,7 +587,10 @@ pub fn layout_table(
     }
 
     // Pre-compute per-cell baselines to avoid repeated computation.
-    let cell_baselines: Vec<f32> = cell_layout_boxes.iter().map(cell_baseline).collect();
+    let cell_baselines: Vec<f32> = cell_layout_boxes
+        .iter()
+        .map(|cell| cell_baseline(cell, is_horizontal_wm))
+        .collect();
 
     // Per-row baseline for baseline-aligned cells (CSS 2.1 §17.5.1).
     // Table cells have zero margins (CSS 2.1 §17.5.4), so padding+border only.
@@ -604,7 +615,10 @@ pub fn layout_table(
                 .enumerate()
                 .filter(|(_, c)| c.row == r && c.rowspan == 1)
                 .filter(|(i, _)| cell_styles[*i].vertical_align == VerticalAlign::Baseline)
-                .map(|(i, _)| box_total_height(&cell_layout_boxes[i]) - cell_baselines[i])
+                .map(|(i, _)| {
+                    cell_box::block_extent(&cell_layout_boxes[i], is_horizontal_wm)
+                        - cell_baselines[i]
+                })
                 .fold(0.0_f32, f32::max);
             let min_row_h = row_baselines[r] + baseline_below;
             row_heights[r] = row_heights[r].max(min_row_h);
@@ -615,7 +629,7 @@ pub fn layout_table(
     // distribute the deficit evenly across all spanned rows (CSS 2.1 §17.5.3).
     for (i, cell) in cells.iter().enumerate() {
         if cell.rowspan > 1 {
-            let cell_total_height = box_total_height(&cell_layout_boxes[i]);
+            let cell_total_height = cell_box::block_extent(&cell_layout_boxes[i], is_horizontal_wm);
             let span_end = span_end_row(cell, num_rows);
             let spanned_height: f32 = row_heights[cell.row..span_end].iter().sum::<f32>()
                 + spacing_v * (cell.rowspan as f32 - 1.0);
@@ -710,7 +724,7 @@ pub fn layout_table(
             + spacing_v * (cell.rowspan as f32 - 1.0).max(0.0);
 
         // Compute vertical-align offset within the cell's row slot.
-        let cell_total_height = box_total_height(&cell_layout_boxes[i]);
+        let cell_total_height = cell_box::block_extent(&cell_layout_boxes[i], is_horizontal_wm);
         let free = (cell_height - cell_total_height).max(0.0);
         let va_offset = match cell_styles[i].vertical_align {
             VerticalAlign::Top => 0.0,
@@ -723,10 +737,10 @@ pub fn layout_table(
 
         // Map logical table coordinates to physical coordinates.
         let (cell_x, cell_y) = if is_horizontal_wm {
-            (content_x + col_offset, cursor_y + row_offset + va_offset)
+            (content_x + col_offset, cursor_y + row_offset)
         } else {
             // Vertical: columns → Y (inline), rows → X (block).
-            (cursor_y + row_offset + va_offset, content_x + col_offset)
+            (cursor_y + row_offset, content_x + col_offset)
         };
 
         // In vertical modes, the cell's physical width/height are swapped.
@@ -741,7 +755,12 @@ pub fn layout_table(
             available_height_if_indefinite: None,
             containing_width_definite: true,
             item_context: elidex_layout_block::ItemContext::NormalFlow,
-            assigned: elidex_layout_block::UsedAssignment::default(),
+            assigned: cell_box::assignment(
+                &cell_styles[i],
+                effective_width,
+                child_inline_containing,
+                is_horizontal_wm,
+            ),
             containing: CssSize::definite(cell_phys_w, cell_phys_h),
             containing_inline_size: child_inline_containing,
             offset: Point::new(cell_x, cell_y),
@@ -756,7 +775,16 @@ pub fn layout_table(
             layout_generation: input.layout_generation,
             is_probe: input.is_probe,
         };
-        let cell_lb = layout_child(dom, cell.entity, &cell_relayout_input).layout_box;
+        let mut cell_lb = layout_child(dom, cell.entity, &cell_relayout_input).layout_box;
+        cell_box::fill_rows(
+            dom,
+            cell.entity,
+            &mut cell_lb,
+            cell_height,
+            va_offset,
+            is_horizontal_wm,
+            input.is_probe,
+        );
         dom.set_layout_box(cell.entity, cell_lb);
     }
 
