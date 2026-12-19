@@ -55,9 +55,11 @@ pub(super) fn native_wasm_instance_constructor(
     // newTarget.prototype and install it, falling back for a non-object
     // to the interface prototype in newTarget's realm.
     // VM-defined receiver reuse keeps an ordinary subclass prototype.
-    // Conformance defect (native construct plan E-7): do_new looks up
-    // the property before argument conversion, accepts only object data
-    // properties and uses None on a miss, skipping the realm fallback.
+    // Conformance defects in do_new (native construct plan):
+    // E-7: prototype lookup precedes argument conversion.
+    // A2 (#11-vm-get-prototype-from-constructor-fallback): only data
+    // properties with object values are accepted. Other cases yield
+    // None, skipping the realm fallback.
     let proto = ctx
         .vm
         .wasm_instance_prototype
