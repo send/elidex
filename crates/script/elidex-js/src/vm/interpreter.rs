@@ -71,8 +71,8 @@ impl VmInner {
         // (Insert / Remove / AttributeChange mutations land in the
         // queue via the `CustomElementReactionConsumer`; pending
         // upgrades from `customElements.define()` are already flushed
-        // inside `define` itself per HTML §4.13.4 define() step 18 +
-        // §4.13.6 CE-reactions gating). Reaction
+        // inside `define` itself, corresponding to HTML §4.13.4 `define`
+        // step 18 and §4.13.7 `[CEReactions]` step 4). Reaction
         // callbacks may enqueue more reactions — `flush_ce_reactions`
         // iterates until empty (bounded by MAX_CE_DRAIN_ITERATIONS).
         #[cfg(feature = "engine")]

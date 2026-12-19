@@ -215,11 +215,9 @@ pub enum MutationEvent<'a> {
     /// - `was_connected`: connectedness of `node` BEFORE detach —
     ///   captured by the dispatcher at the engine fire site prior to
     ///   the `detach` call (so the `get_parent` walk still reaches
-    ///   the document root). Per WHATWG DOM §4.2.2 "connected" and HTML
-    ///   §4.13.6 Custom Element `disconnectedCallback` fires ONLY on
-    ///   the connected → disconnected transition. Consumers that
-    ///   don't need transition tracking ignore the field via the `..`
-    ///   destructure.
+    ///   the document root). DOM §4.2.3 “remove” steps 11–12 and 14.1
+    ///   use the parent's connectedness to decide whether to enqueue
+    ///   `disconnectedCallback` for custom elements in the removed subtree.
     ///
     /// ## Tree shape at fire time
     ///

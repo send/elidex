@@ -238,7 +238,7 @@ pub(super) fn native_document_get_elements_by_name(
 // ---------------------------------------------------------------------------
 
 /// `document.adoptNode(node)` — DOM §4.5 (`#dom-document-adoptnode`),
-/// `[CEReactions]` (HTML §4.13.6, `#cereactions`). Marshalling only: the
+/// `[CEReactions]` (HTML §4.13.7, `#cereactions`). Marshalling only: the
 /// receiver brand check, WebIDL's `Node` conversion of the argument (a
 /// non-Node → `TypeError`), then the `adoptNode` handler
 /// (`elidex_dom_api::AdoptNode`: steps 1–4, the Document /

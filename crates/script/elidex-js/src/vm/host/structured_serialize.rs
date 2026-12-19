@@ -76,7 +76,7 @@ pub(in crate::vm) fn structured_deserialize(vm: &mut VmInner, bytes: &[u8]) -> J
 
 impl VmInner {
     /// Seed `history.state` from a session-history entry's serialized state
-    /// (WHATWG HTML §7.4.6.2 step 6.3 "restore the history object state",
+    /// (WHATWG HTML §7.4.6.2 step 7.3 "restore the history object state",
     /// **without** firing popstate). Used by `HostDriver::set_history_state` at
     /// document construction so a **cross-document traversal**'s rebuilt document
     /// reads the restored `history.state` before its initial scripts run (step

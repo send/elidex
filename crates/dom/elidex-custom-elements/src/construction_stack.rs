@@ -3,11 +3,10 @@
 //! initially empty, manipulated by upgrade and HTML element
 //! constructors").
 //!
-//! Populated by the CE upgrade algorithm (\[C4\] §4.13.5 step 6: push)
-//! and drained by the `HTMLElement` constructor (\[C1\] §3.2.3 step 15:
-//! replace top entry with the already-constructed marker; step 13:
-//! re-entrant construct against an already-constructed marker throws
-//! `TypeError`).
+//! HTML §4.13.5 step 6 pushes the element. The `HTMLElement` constructor
+//! rejects an already-constructed marker (HTML §3.2.3 step 13) and on
+//! success replaces the top entry with that marker (step 15). The
+//! unconditional cleanup in §4.13.5 step 11 pops the entry.
 //!
 //! Stored as a private field on [`crate::CustomElementDefinition`];
 //! callers reach it via the registry-level accessors

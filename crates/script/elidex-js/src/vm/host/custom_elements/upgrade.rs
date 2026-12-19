@@ -2,17 +2,11 @@
 //! engine-indep state machine in [`elidex_custom_elements::upgrade`](elidex_custom_elements)
 //! (HTML §4.13.5 "upgrade an element").
 //!
-//! `invoke_upgrade` returns `Result<(), VmError>` so each caller picks
-//! its own error policy:
-//!
-//! - The reaction-queue drain in [`super::flush`] catches `Err` and
-//!   reports it to `Window.onerror` per HTML §4.13.6 "Invoke custom
-//!   element reactions" (errors observable, not thrown).
-//! - The sync `customElements.upgrade(root)` walker in
-//!   [`super::lookup::native_ce_upgrade`] catches `Err` per candidate
-//!   and `eprintln!`s it (matches Blink's batch isolation — one bad
-//!   constructor doesn't abort the remaining candidates in the
-//!   subtree, and the API does not throw to the JS caller).
+//! HTML §4.13.7 “invoke custom element reactions” catches and reports
+//! upgrade exceptions. The VM callers of `invoke_upgrade` log errors to
+//! stderr (`#11-html-report-an-exception`). Both the reaction drain and
+//! the synchronous `customElements.upgrade(root)` walk continue after
+//! a failed candidate.
 
 #![cfg(feature = "engine")]
 
@@ -112,9 +106,7 @@ enum Phase1Outcome {
 ///   `CEState::Custom`), with `attributeChangedCallback` /
 ///   `connectedCallback` reactions appended to the queue for the
 ///   element's existing observed attributes + connectedness.
-/// - `Err(VmError)` on a constructor throw — caller decides whether to
-///   rethrow (sync `customElements.upgrade(root)` path) or report to
-///   Window.onerror (reaction-queue flush path).
+/// - `Err(VmError)` on a constructor throw. The caller logs the error.
 ///
 /// The state machine itself (resolve definition → enter Precustomized
 /// → mark Custom/Failed → enqueue Connected/AttributeChanged) lives in
@@ -204,15 +196,10 @@ pub(crate) fn invoke_upgrade(ctx: &mut NativeContext<'_>, entity: Entity) -> Res
         ));
     };
 
-    // Phase 2: validate `constructor.prototype` is an Object. The
-    // wrapper-prototype splice happens via
-    // [`super::html_element::set_wrapper_prototype`] in Phase 3
-    // (pre-publication invariant per D-17b §6) + again inside the
-    // HTMLElement constructor's upgrade branch (\[C1\] §3.2.3 step 14)
-    // — both writes derive the same `proto_id` so the SoT is single
-    // by construction. The early validation here mirrors the spec's
-    // §4.13.5 prep check so adversarial accessor throws mark the
-    // entity Failed before any state transition.
+    // Phase 2: the VM checks `constructor.prototype` before construction
+    // for the early wrapper update in Phase 3 (D-17b §6). HTML §4.13.5
+    // has no such preliminary check. The HTML element constructor reads
+    // `NewTarget.prototype` during construction (HTML §3.2.3 step 10).
     let proto_key = super::super::super::value::PropertyKey::String(ctx.vm.well_known.prototype);
     let proto_id = match ctx.vm.get_property_value(constructor, proto_key) {
         Ok(JsValue::Object(id)) => id,
@@ -236,15 +223,13 @@ pub(crate) fn invoke_upgrade(ctx: &mut NativeContext<'_>, entity: Entity) -> Res
     // observer between this point and the HTMLElement ctor's
     // matching write inside the user-ctor body (cached-wrapper
     // lookup, document.querySelector, construction-stack peek) sees
-    // the correct prototype chain. Reuses the `proto_id` validated
-    // by the Phase 2 `Get` above so the user's accessor runs once
-    // per upgrade — re-reading here would duplicate side effects
-    // and (if the second read throws) skip the Failed mark on the
-    // mismatched error path (D-17b R2 G2).
+    // the prototype selected by the Phase 2 read. The constructor can
+    // observe a different value when it reads the property again.
     let wrapper_id = ctx.vm.create_element_wrapper(entity);
     super::html_element::set_wrapper_prototype(ctx.vm, wrapper_id, proto_id);
 
-    // Phase 4: state transition + construction-stack push + construct.
+    // Phase 4: the VM enters Precustomized before pushing. HTML §4.13.5
+    // pushes at step 6 and sets the state at step 11.2.
     {
         let dom = ctx.host().dom();
         elidex_custom_elements::enter_constructor(dom, entity);
@@ -272,7 +257,7 @@ pub(crate) fn invoke_upgrade(ctx: &mut NativeContext<'_>, entity: Entity) -> Res
     // `is_construct() == true` on the `NativeContext`. Routed via
     // the Stage 3 helper (single SoT for JS-side + native-side
     // construct dispatch), whose admission applies IsConstructor with
-    // the `New` entry: "upgrade an element" (HTML §4.13.5) step 10.3
+    // the `New` entry: "upgrade an element" (HTML §4.13.5) step 11.3
     // "constructing C" is WebIDL "construct a callback function"
     // (§3.12), whose step 3 is IsConstructor(F).
     let result = ctx.vm.construct_synchronous(
@@ -285,42 +270,19 @@ pub(crate) fn invoke_upgrade(ctx: &mut NativeContext<'_>, entity: Entity) -> Res
         },
         Some(wrapper_id),
     );
-    // `_stack_guard` drops here (whether `result` is Ok or Err) —
-    // its Drop impl pops the construction stack. The matching-shape
-    // assertion lives in the guard's Drop body.
+    // The guard stays in scope through result handling. Its Drop pops
+    // the entry on scope exit, including early returns. HTML §4.13.5
+    // step 11 specifies an unconditional pop before exception cleanup.
     match result {
         Ok(value) => {
-            // HTML §4.13.5 "upgrade an element" step 10.4 — if
-            // SameValue(constructResult, element) is false, throw a
-            // TypeError. The spec's exception branch then sets the
-            // definition to null, empties the reaction queue and rethrows,
-            // so the state stays "precustomized" (set at step 10.2); it
-            // does NOT mark the element Failed. The Failed transition below
-            // is elidex's own behaviour, part of the divergence slot
-            // `#11-ce-upgrade-returned-object-typeerror` owns (together
-            // with throwing NotSupportedError instead of TypeError).
-            // Observable difference: `attachInternals()` accepts
-            // "precustomized" and rejects "failed". D-17b §5 routes the user ctor through
-            // `construct_synchronous`, which DOES apply the
-            // `[[Construct]]` return-substitution (non-Object return
-            // → `Object(pre_alloc_instance)` — dispatch_class.rs
-            // ~225). With `pre_alloc_instance = Some(wrapper_id)`
-            // (passed from Phase 3), a non-Object return from the
-            // user body now arrives here as `Object(wrapper_id)` —
-            // matching wrapper_id, SameValue passes, the primitive-
-            // return branch is dead. Op::ReturnUndefined for class-
-            // ctor frames was also patched (dispatch.rs) to return
-            // Undefined explicitly rather than the trailing
-            // ExpressionStatement's completion value, so a
-            // user body like `constructor() { super(); ({}); }`
-            // returns Undefined → substituted to `Object(wrapper_id)`
-            // → SameValue passes. The check still fires only for an
-            // EXPLICIT `return otherObj;` whose otherObj differs
-            // from the wrapper — the spec-mandated guard against
-            // `constructor() { return otherObj; }`.
+            // HTML §4.13.5 step 11.4 throws TypeError if the construction
+            // result fails SameValue with the element. Step 11 exception
+            // cleanup leaves the state precustomized (step 11.2). The VM
+            // marks it Failed (`#11-ce-upgrade-returned-object-typeerror`)
+            // and returns NotSupportedError (R-JS). Compare the result after
+            // `construct_synchronous` applies constructor return substitution.
             if matches!(value, JsValue::Object(id) if id != wrapper_id) {
                 finalize_failure_shim(ctx, entity);
-                // slot `#11-ce-upgrade-returned-object-typeerror`: spec throws TypeError.
                 let not_supported = ctx.vm.well_known.dom_exc_not_supported_error;
                 return Err(VmError::dom_exception(
                     not_supported,

@@ -46,7 +46,7 @@ pub struct HistoryEntry {
     /// id; `pushState` / `replaceState` / a fragment navigation **inherit** the
     /// current document's id. A traversal is same-document (restore + fire popstate
     /// in place, no rebuild) iff the target entry's `document_sequence` equals the
-    /// current entry's (WHATWG HTML §7.4.6.1 *apply the history step* step 14.10 —
+    /// current entry's (WHATWG HTML §7.4.6.1 *apply the history step* step 14.11 —
     /// "targetEntry's document is displayedDocument"), NOT a URL comparison.
     pub document_sequence: u64,
 }
@@ -362,8 +362,8 @@ impl NavigationController {
 
     /// Classify a traversal to the peeked `target_index` by **document identity**
     /// (WHATWG HTML §7.4.6.1 *apply the history step* — same-document ⇔ the target
-    /// entry's document is the current document, step 14.10), returning either the
-    /// same-document restore payload (serialized `history.state` from step 6.3 +
+    /// entry's document is the current document, step 14.11), returning either the
+    /// same-document restore payload (serialized `history.state` from step 7.3 +
     /// persisted scroll) or [`TraversalKind::Rebuild`]. Reads the **peeked target**
     /// entry (`entries[target_index]`), never the current entry — the cursor has
     /// not committed yet under peek-then-commit (both shells share this one
@@ -458,8 +458,8 @@ impl NavigationController {
     }
 
     /// Capture the current viewport scroll offset onto the **current** entry
-    /// **before** a traversal moves the cursor (WHATWG HTML §7.4.6.2 step 6.4.4
-    /// "restore persisted state" reads what leave captured). `Auto` mode only
+    /// **before** a traversal moves the cursor. HTML §7.4.6.2 restores persisted
+    /// state at step 7.4.4 for an existing document or 7.5.2 for a new one. `Auto` mode only
     /// (the `Manual`-mode suppression is `#11-history-scroll-restoration-manual-mode`).
     pub fn set_current_scroll(&mut self, pos: (f64, f64)) {
         if let Some(idx) = self.index {
@@ -490,8 +490,8 @@ impl Default for NavigationController {
 #[derive(Clone, Debug, PartialEq)]
 pub enum TraversalKind {
     /// A **same-document** traversal (the target entry is in the current
-    /// document): restore its serialized `history.state` (step 6.3, `state`) and
-    /// persisted scroll (step 6.4.4, `scroll`) and fire popstate in place — no
+    /// document): restore its serialized `history.state` (step 7.3, `state`) and
+    /// persisted scroll (step 7.4.4, `scroll`) and fire popstate in place — no
     /// rebuild. State bytes and saved scroll position are independently optional.
     SameDocument {
         /// `StructuredSerializeForStorage` bytes to restore, or `None` for null.
@@ -506,7 +506,7 @@ pub enum TraversalKind {
 }
 
 /// The same-document determination for a navigation (WHATWG HTML §7.4.2.2
-/// "Beginning navigation", the *navigate* algorithm step 15).
+/// "Beginning navigation", the *navigate* algorithm step 16).
 ///
 /// Distinguishes a **fragment** navigation — which updates the active
 /// document's URL, session-history entry, and scroll position *in place* (no
@@ -515,7 +515,7 @@ pub enum TraversalKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NavClass {
     /// The two URLs are equal excluding fragments AND the target's fragment is
-    /// non-null: a fragment navigation (navigate step 15 → *navigate to a
+    /// non-null: a fragment navigation (navigate step 16 → *navigate to a
     /// fragment*). Handled in place, without rebuilding the document.
     SameDocument,
     /// Every other navigation — a genuine cross-document load, a same-URL
@@ -525,26 +525,26 @@ pub enum NavClass {
 }
 
 /// Classify a navigation as same-document (fragment) or cross-document (WHATWG
-/// HTML §7.4.2.2 *navigate* step 15).
+/// HTML §7.4.2.2 *navigate* step 16).
 ///
 /// `current` is the active document's URL; `target` is the requested URL.
 /// Returns [`NavClass::SameDocument`] **iff** the two URLs are equal excluding
-/// their fragments AND `target`'s fragment is non-null (step 15 conjuncts 3-4);
+/// their fragments AND `target`'s fragment is non-null (step 16 conjuncts 3-4);
 /// otherwise [`NavClass::CrossDocument`] — which covers a true cross-document
 /// load, a same-URL reload, AND a fragment removal.
 ///
 /// The predicate is deliberately **URL-pure** so it can live in this
-/// engine-independent crate: step 15's other two conjuncts (`documentResource
+/// engine-independent crate: step 16's other two conjuncts (`documentResource
 /// is null`, `response is null`) are not URL facts and are gated by the shell
 /// caller.
 ///
 /// The fragment-**removal** case (`http://x/a#x` → `http://x/a`) is
-/// `CrossDocument`: the target's fragment is null, so step 15's fourth conjunct
+/// `CrossDocument`: the target's fragment is null, so step 16's fourth conjunct
 /// fails and the navigation is a full reload. A naive
 /// "fragments differ" predicate would wrongly treat removal as same-document
 /// (pinned in the truth-table test).
 pub fn classify_navigation(current: &url::Url, target: &url::Url) -> NavClass {
-    // navigate step 15 conjunct 3 ("url equals … with exclude fragments set to
+    // navigate step 16 conjunct 3 ("url equals … with exclude fragments set to
     // true") and conjunct 4 ("url's fragment is non-null").
     if url_equals_excluding_fragments(current, target) && target.fragment().is_some() {
         NavClass::SameDocument
@@ -553,7 +553,7 @@ pub fn classify_navigation(current: &url::Url, target: &url::Url) -> NavClass {
     }
 }
 
-/// Compare two URLs ignoring their fragments — navigate step 15's "url equals
+/// Compare two URLs ignoring their fragments — navigate step 16's "url equals
 /// navigable's active session history entry's URL with exclude fragments set to
 /// true".
 ///

@@ -101,10 +101,10 @@ fn fragment_nav_no_refetch_pushes_one_entry() {
     );
 }
 
-/// A same-document navigation to the URL the active entry ALREADY has (including
-/// the fragment) REPLACES rather than pushes (WHATWG HTML §7.4.2.2 step 13 auto
-/// history-handling / §7.4.2.3.3 step 7), so `location.href = location.href` or
-/// re-clicking the current `#id` does NOT grow `history.length`.
+/// Content mode replaces an identical URL, including the fragment, keeping
+/// `history.length` unchanged. This matches HTML §7.4.2.2 step 14.1 for an
+/// automatic, same-origin navigation to the active document's URL
+/// (§7.4.2.3.3 step 7 selects the entry to replace).
 #[test]
 fn fragment_nav_to_identical_url_replaces_not_pushes() {
     let (mut state, browser) = build_test_content_state_with_url("<p>doc</p>", base());
@@ -296,7 +296,7 @@ fn fragment_nav_sandboxed_opaque_origin_unchanged() {
 }
 
 /// A fragment **removal** (`/a#x → /a`, target fragment null) is cross-document
-/// per navigate step 15 and still REBUILDS (the corrected-classifier regression
+/// per navigate step 16 and still REBUILDS (the corrected-classifier regression
 /// pin) — over the disconnected network the rebuild fails.
 #[test]
 fn fragment_removal_rebuilds() {
