@@ -199,16 +199,15 @@ fn nested_class_new_after_outer_throw_recovers() {
 // D-17b R4 G4-2 / G4-3: `extends null` (ECMA-262 §15.7.14
 // ClassDefinitionEvaluation step 8.f).
 // `protoParent = null`, `constructorParent = %Function.prototype%`.
-// Default ctor is BASE (no super call); user-written super() resolves
-// to %Function.prototype% and throws TypeError on Construct.
+// VM-defined BASE synthesis is a conformance defect (R-JS C-3).
+// Step 18 makes the constructor derived even for literal null.
 // ---------------------------------------------------------------------------
 
 #[test]
 fn extends_null_default_ctor_is_base() {
-    // `class X extends null {}` with no user ctor must construct
-    // cleanly via a BASE default ctor (no super() call). Previously
-    // synthesized a DERIVED ctor that called super(...args) on null
-    // → TypeError at runtime.
+    // Records the current defect. With the original parent, §15.7.14
+    // step 14.a.4.iii requires TypeError because %Function.prototype%
+    // is not a constructor.
     assert!(super::eval_bool(
         "class X extends null {} let x = new X(); x instanceof X;"
     ));
