@@ -5,6 +5,7 @@ The fixtures are scratch git repositories in a tempfile directory (no fixed path
 function `c_*(m)` that raises AssertionError when the module `m` classifies a fixture wrongly; the control test
 runs it on the real module, and each mutant test patches the module and requires the named control to fail. No skips.
 """
+import collections
 import contextlib
 import importlib.util
 import io
@@ -514,6 +515,131 @@ def c_lex_eof(case, m=mod):
 
 # ------------------------------------------------------------------------------------------------ the tests
 
+# ---------------------------------------------------------------------------------- the reader census (memo 4.5)
+
+TSV = os.path.join(REPO, mod.CENSUS_DEFAULT_OUT)
+HIT_TEST = "crates/layout/elidex-layout/src/hit_test.rs"
+# The ten lines section 1.4's widening adds, by (path, masked line text); a line number would not survive a move.
+WIDENING = (
+    ("crates/core/elidex-render/src/builder/walk.rs", "layer6.sort_by(|&a, &b| ctx.dom.tree_order_cmp(a, b));"),
+    (HIT_TEST, "layer6.sort_by(|&a, &b| dom.tree_order_cmp(a, b));"),
+    ("crates/css/elidex-style/src/walk.rs", "match dom.slot_expansion(entity) {"),
+    ("crates/css/elidex-style/src/walk.rs", "let Some(root) = dom.get_shadow_root(host) else {"),
+    ("crates/shell/elidex-shell/src/animation.rs", "if let Some(slot) = dom.current_assigned_slot(entity, false) {"),
+    ("crates/shell/elidex-shell/src/animation.rs", "Some(dom.shadow_host(parent).unwrap_or(parent))"),
+    ("crates/shell/elidex-shell/src/animation/frame.rs", "1 + dom.index_in_parent(entity).unwrap_or_default()"),
+    ("crates/shell/elidex-shell/src/animation/frame.rs", "if dom.node_document(record.target) == Some(document) && dom.is_connected(record.target) {"),
+    ("crates/shell/elidex-shell/src/content/iframe/lifecycle.rs", "pipeline.dom.for_each_uncapped_shadow_inclusive("),
+    ("crates/shell/elidex-shell/src/content/scroll.rs", "if let Some(entity) = dom.find_by_id(root, fragment) {"),
+)
+CENSUS_FX = "crates/layout/x/src/hit_test.rs"
+
+
+def census_fx(case, files, m=mod):
+    d = case.repo(skeleton(files))
+    rows, known = m.census_rows(m.Analysis(d))
+    return rows, known
+
+
+def c_census_fixture(case, m=mod):
+    code = ("fn prod(dom: &D, e: Entity) {\n    let a = dom.get_parent(e);\n    let b = dom\n        .\ncomposed_children(e);\n"
+            "    // dom.get_parent(e) in a comment\n    let s = \"dom.children_iter(e)\";\n    dom.tree_order_cmp(a, b);\n}\n"
+            "pub fn composed_children_flat(dom: &D, e: Entity) -> Vec<Entity> { dom.composed_children(e) }\n"
+            "#[cfg(test)]\nmod tests {\n    fn t(dom: &D, e: Entity) { dom.get_parent(e); dom.children(e); }\n}\n"
+            "fn after(dom: &D, e: Entity) { dom.get_first_child(e); }\n")
+    rows, _ = census_fx(case, {CENSUS_FX: code}, m)
+    # the call split over lines 3-5 is one row on its token's line (5); the comment (6) and the string (7) are no rows; line
+    # 10 holds the helper's definition and a call in its body; the test module (11-14) is no row
+    got = [(r[1], r[2], r[3], r[4], r[5], r[6]) for r in rows]
+    chk(got == [(2, "get_parent", "parent", "x", "hit", "-"),
+                (5, "composed_children", "child", "x", "hit", "five-helper"),
+                (8, "tree_order_cmp", "order", "x", "hit", "-"),
+                (10, "composed_children_flat,composed_children", "child", "x", "hit", "five-helper"),
+                (15, "get_first_child", "child", "x", "hit", "-")], got)
+    # a fn definition alone is a row with class `-`
+    rows, _ = census_fx(case, {LX: "pub fn composed_children_flat(dom: &D) {}\nfn g(dom: &D) { dom.get_parent(e); }\n"}, m)
+    chk([(r[1], r[6]) for r in rows] == [(1, "-"), (2, "-")], rows)
+    # the families and crates
+    files = {"crates/css/y/src/lib.rs": "fn f() { dom.get_parent(e); }\n", "crates/dom/elidex-a11y/src/lib.rs": "fn f() { dom.get_parent(e); }\n",
+             "crates/core/elidex-render/src/lib.rs": "fn f() { dom.get_parent(e); }\n", "crates/shell/elidex-shell/src/lib.rs": "fn f() { dom.get_parent(e); }\n",
+             LX: "fn f() { dom.get_parent(e); }\n"}
+    rows, _ = census_fx(case, files, m)
+    # the css fixture crate is not `elidex-style`: crates/css/y is outside the census paths
+    chk(sorted((r[0], r[5]) for r in rows) == sorted([("crates/dom/elidex-a11y/src/lib.rs", "a11y"), ("crates/core/elidex-render/src/lib.rs", "paint"),
+                                                      ("crates/shell/elidex-shell/src/lib.rs", "shell"), (LX, "layout")]), rows)
+
+
+def c_census_repo(case, m=mod, an=None):
+    an = an or repo_analysis()
+    rows, known = m.census_rows(an)
+    by_key = {}
+    for path, line, names, text, _ in m.reader_census_lines(an):
+        by_key.setdefault((path, text), []).append(line)
+    chk(len(rows) > 0 and len({(r[0], r[1]) for r in rows}) == len(rows), "rows are one per line")
+    # the umbrella's 18 known members, the 3 accessibility lines and the 5 hit-result consumers: each once
+    for cls, path, text in m.KNOWN_MEMBERS:
+        chk(len(by_key.get((path, text), [])) == 1, "known member %s %s %r: %r" % (cls, path, text, by_key.get((path, text))))
+    classes = collections.Counter(c for c, _, _ in m.KNOWN_MEMBERS)
+    chk([classes[c] for c in ("raw-child", "is-root", "membership-walk")] == [6, 7, 5], classes)
+    chk(classes["accessibility"] == 3 and classes["hit-result-consumer"] == 5, classes)
+    chk(sum(known.values()) == len(m.KNOWN_MEMBERS), known)
+    # the 10 widening lines of section 1.4
+    for path, text in WIDENING:
+        chk(len(by_key.get((path, text), [])) == 1, "widening line %s %r: %r" % (path, text, by_key.get((path, text))))
+    # no line of a `#[cfg(test)]` item: hit_test.rs's test module is the named case
+    ht = an.srcs[HIT_TEST]
+    opens = [ht.line_of(a["start"]) for a in ht.attrs if ht.cfg_is_test(a["body"])]
+    chk(opens, "hit_test.rs has no #[cfg(test)] item")
+    chk([r for r in rows if r[0] == HIT_TEST and r[1] >= min(opens)] == [], "a line of hit_test.rs's test module is in the census")
+    for r in rows:
+        s = an.srcs[r[0]]
+        chk(r[0] not in an.test_files and not s.in_test(s.nl[r[1] - 2] + 1 if r[1] > 1 else 0), r)
+    chk({r[3] for r in rows} <= {"child", "parent", "order"}, {r[3] for r in rows})
+    chk({r[5] for r in rows} <= set(m.CENSUS_FAMILIES), {r[5] for r in rows})
+
+
+def c_census_tsv(case):
+    with open(TSV, encoding="utf-8") as f:
+        lines = f.read().splitlines()
+    head = [l for l in lines if l.startswith("#")]
+    body = [l for l in lines if not l.startswith("#")]
+    chk(any(re.fullmatch(r"# measured at: [0-9a-f]{40}( .*)?", l) for l in head), "the header carries no head sha")
+    chk(body[0].split("\t") == list(mod.CENSUS_COLUMNS), body[0])
+    rows = [l.split("\t") for l in body[1:]]
+    chk(rows and all(len(r) == 7 for r in rows), "a row has not seven columns")
+    n = int(re.search(r"# counts: (\d+) production lines in (\d+) files", "\n".join(head)).group(1))
+    chk(n == len(rows), (n, len(rows)))
+    chk(len({(r[0], r[1]) for r in rows}) == len(rows), "a (path, line) repeats")
+    chk({r[3] for r in rows} <= {"child", "parent", "order"} and {r[5] for r in rows} <= set(mod.CENSUS_FAMILIES), "an unknown direction or family")
+    known = collections.Counter(r[6] for r in rows)
+    chk(known["raw-child"] == 6 and known["is-root"] == 7 and known["membership-walk"] == 5 and known["accessibility"] == 3
+        and known["hit-result-consumer"] == 5, known)
+    chk(not [r for r in rows if r[0] == HIT_TEST and int(r[1]) >= 277], "a line of hit_test.rs's test module is in the TSV")
+    tracked = set(mod.git_tracked(REPO))
+    chk(all(r[0] in tracked for r in rows), "a row's path is not tracked")
+
+
+def c_census_cli(case):
+    d = case.repo(skeleton({LX: "fn f(dom: &D) { dom.get_parent(e); }\n"}))
+    out = os.path.join(tempfile.mkdtemp(prefix="rcr-out-"), "c.tsv")
+    case.addCleanup(shutil.rmtree, os.path.dirname(out), True)
+    o, e = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(o), contextlib.redirect_stderr(e):
+        code = mod.main(["--reader-census", "--root", d, "--census-out", out])
+    chk(code == 0, (code, e.getvalue()))
+    with open(out, encoding="utf-8") as f:
+        text = f.read()
+    chk("\t".join(mod.CENSUS_COLUMNS) in text and "%s\t2\tget_parent" % LX not in text and "%s\t1\tget_parent\tparent\tx\tlayout\t-" % LX in text, text)
+    # the default output is under the root
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        chk(mod.main(["--reader-census", "--root", d]) == 0, "default output")
+    chk(os.path.exists(os.path.join(d, mod.CENSUS_DEFAULT_OUT)), "the default output is not under the root")
+    # an unresolved `mod x;` is exit 2, here as in the ratchet
+    d2 = case.repo(skeleton({LX: "mod missing;\n"}))
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        chk(mod.main(["--reader-census", "--root", d2, "--census-out", out]) == 2, "unresolved mod")
+
+
 class Controls(Scratch):
     def test_C_prod(self): c_prod(self)
     def test_C_inline(self): c_inline(self)
@@ -535,6 +661,10 @@ class Controls(Scratch):
     def test_C_ban_repo_n2(self): c_ban_repo_n2(self)
     def test_C_lbx(self): c_lbx(self)
     def test_C_repo(self): c_repo(self)
+    def test_C_census_fixture(self): c_census_fixture(self)
+    def test_C_census_repo(self): c_census_repo(self)
+    def test_C_census_tsv(self): c_census_tsv(self)
+    def test_C_census_cli(self): c_census_cli(self)
     def test_C_cell(self): c_cell(self)
     def test_C_cell_findings(self): c_cell_unknown(self); c_recv(self); c_scope(self); c_landed(self)
     def test_C_run(self): c_run_clean(self); c_stale(self); c_new(self); c_section(self); c_frozen_ids(self)
@@ -759,6 +889,32 @@ class Mutants(Scratch):
                          "    match x {\n        #[cfg(test)]\n        0 => f(),\n        _ => { dom.append_child(a, b); }\n    }\n"):
                 p, _, _ = fx_hits(self, {LX: "fn f(x: u8, dom: &mut D) {\n" + body + "}\n"})
                 chk(p == [], "the old rule hides the later write: %r" % p)
+
+    def test_M_census(self):
+        """Mutants of the census: each turns its control red."""
+        c_census_fixture(self)
+        with mock.patch.object(mod.Src, "cfg_is_test", lambda self, body: False):
+            self.red(c_census_fixture)
+        with mock.patch.object(mod.Src, "cfg_is_test", lambda self, body: False):
+            self.red(c_census_repo, an=mod.Analysis(REPO))
+        # a census over the unmasked text counts the comment and the string
+        with mock.patch.object(mod.lex, "mask", lambda text, spans: text):
+            self.red(c_census_fixture)
+        # dropping one accessor from the expression
+        names = [n for n in mod._PREFIXED if n != "get_parent"]
+        with mock.patch.object(mod, "READER_RE", re.compile(r"[.:]\s*(%s)\s*\(|(?<![A-Za-z0-9_])(%s)\s*\(" % ("|".join(names), "|".join(mod._BARE_HELPERS)))):
+            self.red(c_census_fixture)
+            self.red(c_census_repo)
+        # a known member whose text no longer matches is a red control, not a silent `-`
+        moved = tuple((c, p, t + " ") for c, p, t in mod.KNOWN_MEMBERS[:1]) + mod.KNOWN_MEMBERS[1:]
+        with mock.patch.object(mod, "KNOWN_MEMBERS", moved):
+            self.red(c_census_repo)
+        # every direction by name: a different direction map is a red control
+        with mock.patch.dict(mod.READER_ACCESSORS, {"get_parent": "child"}):
+            self.red(c_census_fixture)
+        # the census paths: the `crates/css` of the ratchet instead of `elidex-style` adds rows
+        with mock.patch.object(mod, "CENSUS_PATHS", ("crates/css",) + mod.CENSUS_PATHS[1:]):
+            self.red(c_census_fixture)
 
     def test_M_path(self):
         orig = mod.Src._mods
