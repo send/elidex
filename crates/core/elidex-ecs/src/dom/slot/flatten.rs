@@ -95,7 +95,7 @@ impl EcsDom {
             },
             |node, _| leaves.push(node),
         );
-        leaves
+        self.author_slottables(leaves)
     }
 
     /// DOM §4.2.2.3. Origins run from the requested slot to each leaf's direct flat parent.

@@ -3,6 +3,7 @@
 
 use super::*;
 use elidex_ecs::{ShadowInit, ShadowRootMode, SlotAssignmentMode};
+use elidex_plugin::WhiteSpace;
 
 const SIZE: Size = Size {
     width: 400.0,
@@ -199,7 +200,26 @@ fn wrapped_slotted_cell_keeps_its_place_among_assigned_nodes() {
             p.layout();
             p.assert_order(&nodes);
             assert_eq!(get_layout(&p.dom, nodes[1]).content.size.height, 30.0);
+            // A script sees the assignment it made, not the wrapper.
+            for flatten in [false, true] {
+                assert_eq!(p.dom.assigned_nodes(slot, flatten), nodes);
+                assert_eq!(p.dom.assigned_nodes_exclusive(slot, flatten), nodes);
+            }
+            assert_eq!(p.dom.current_assigned_slot(nodes[1], true), Some(slot));
         }
+        // So the next unrelated change signals nothing, and a real one does.
+        let ((), changes) = p.dom.with_slot_changes(|dom| {
+            let comment = dom.create_comment_ownerless_fixture("c");
+            assert!(dom.append_child(host, comment));
+        });
+        assert_eq!(changes, []);
+        let parent = p.dom.get_parent(nodes[1]).unwrap();
+        let (removed, changes) = p
+            .dom
+            .with_slot_changes(|dom| dom.remove_child(parent, nodes[1]));
+        assert!(removed);
+        assert_eq!(changes, [slot]);
+        assert_eq!(p.dom.assigned_nodes(slot, false), [nodes[0], nodes[2]]);
     }
 }
 
@@ -217,49 +237,83 @@ fn anonymous_parts_take_the_place_of_the_children_they_wrap() {
     assert!(p.origin(loose).0 < p.origin(second).0);
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Gap {
+    Nothing,
+    Space,
+    Comment,
+    DisplayNone,
+    All,
+}
+
 #[test]
-fn white_space_and_boxless_nodes_between_parts_make_no_cell() {
-    let build = |spaced: bool| {
-        let mut p = Page::new();
-        let gap = |p: &mut Page, parent| {
-            if spaced {
-                p.text(parent, "\n  ");
-                p.comment(parent);
-                p.add(parent, Display::None);
-                p.text(parent, "\t");
-            }
-        };
-        let table = p.add(p.body, Display::Table);
-        gap(&mut p, table);
-        let group = p.add(table, Display::TableRowGroup);
-        gap(&mut p, table);
-        let mut cells = Vec::new();
-        gap(&mut p, group);
-        for _ in 0..2 {
-            let row = p.add(group, Display::TableRow);
-            gap(&mut p, group);
-            gap(&mut p, row);
-            for _ in 0..2 {
-                cells.push(p.add(row, Display::TableCell));
-                gap(&mut p, row);
-            }
+fn white_space_between_parts_makes_no_cell() {
+    let expected = spaced_cells(Gap::Nothing, WhiteSpace::Normal);
+    for white_space in [WhiteSpace::Normal, WhiteSpace::Pre] {
+        // §2.2.1 step 1.3 asks only what the text contains, not whether it collapses.
+        assert_eq!(spaced_cells(Gap::Space, white_space), expected);
+    }
+}
+
+#[test]
+fn comment_between_parts_makes_no_cell() {
+    let expected = spaced_cells(Gap::Nothing, WhiteSpace::Normal);
+    for gap in [Gap::Comment, Gap::DisplayNone, Gap::All] {
+        assert_eq!(spaced_cells(gap, WhiteSpace::Normal), expected);
+    }
+}
+
+/// The content boxes of the cells of an HTML-shaped table and of orphans after it.
+fn spaced_cells(kind: Gap, white_space: WhiteSpace) -> Vec<(Point, Size)> {
+    let mut p = Page::new();
+    let gap = |p: &mut Page, parent| {
+        p.dom
+            .world()
+            .get::<&mut ComputedStyle>(parent)
+            .unwrap()
+            .white_space = white_space;
+        if matches!(kind, Gap::Space | Gap::All) {
+            p.text(parent, "\n  ");
         }
-        // Orphans: the white space between two cells does not end their row.
-        for _ in 0..2 {
-            cells.push(p.add(p.body, Display::TableCell));
-            gap(&mut p, p.body);
+        if matches!(kind, Gap::Comment | Gap::All) {
+            p.comment(parent);
         }
-        p.layout();
-        p.assert_order(&cells);
-        cells
-            .iter()
-            .map(|&cell| {
-                let content = get_layout(&p.dom, cell).content;
-                (content.origin, content.size)
-            })
-            .collect::<Vec<_>>()
+        if matches!(kind, Gap::DisplayNone | Gap::All) {
+            p.add(parent, Display::None);
+        }
+        if matches!(kind, Gap::Space | Gap::All) {
+            p.text(parent, "\t");
+        }
     };
-    assert_eq!(build(true), build(false));
+    let table = p.add(p.body, Display::Table);
+    gap(&mut p, table);
+    let group = p.add(table, Display::TableRowGroup);
+    gap(&mut p, table);
+    let mut cells = Vec::new();
+    gap(&mut p, group);
+    for _ in 0..2 {
+        let row = p.add(group, Display::TableRow);
+        gap(&mut p, group);
+        gap(&mut p, row);
+        for _ in 0..2 {
+            cells.push(p.add(row, Display::TableCell));
+            gap(&mut p, row);
+        }
+    }
+    // Orphans: the white space between two cells does not end their row.
+    for _ in 0..2 {
+        cells.push(p.add(p.body, Display::TableCell));
+        gap(&mut p, p.body);
+    }
+    p.layout();
+    p.assert_order(&cells);
+    cells
+        .iter()
+        .map(|&cell| {
+            let content = get_layout(&p.dom, cell).content;
+            (content.origin, content.size)
+        })
+        .collect()
 }
 
 #[test]

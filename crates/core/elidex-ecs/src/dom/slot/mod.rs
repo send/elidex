@@ -187,7 +187,12 @@ impl EcsDom {
     /// for the open-filtered API.
     #[must_use]
     pub fn current_assigned_slot(&self, node: Entity, open: bool) -> Option<Entity> {
-        let host = self.get_parent(node)?;
+        let mut node = node;
+        let mut host = self.get_parent(node)?;
+        while self.is_anonymous_table_part(host) {
+            node = host;
+            host = self.get_parent(node)?;
+        }
         let root = self.get_shadow_root(host)?;
         if open
             && self.world.get::<&crate::ShadowRoot>(root).ok()?.mode
@@ -229,7 +234,31 @@ impl EcsDom {
         }
         let mut leaves = Vec::new();
         let _ = self.visit_flattened_slot(slot, |node, _| leaves.push(node));
-        leaves
+        self.author_slottables(leaves)
+    }
+
+    fn is_anonymous_table_part(&self, node: Entity) -> bool {
+        self.world.get::<&crate::AnonymousTableMarker>(node).is_ok()
+    }
+
+    /// `nodes` with each anonymous table wrapper replaced by the author's nodes in it.
+    /// Table fixup writes its wrappers into the light tree until
+    /// `#11-render-constructs-in-dom-tree` (BX-4) takes them out; the assignment that
+    /// scripts read and that `slotchange` compares names author nodes only.
+    fn author_slottables(&self, nodes: Vec<Entity>) -> Vec<Entity> {
+        if !nodes.iter().any(|&node| self.is_anonymous_table_part(node)) {
+            return nodes;
+        }
+        let mut found = Vec::new();
+        let mut stack: Vec<Entity> = nodes.into_iter().rev().collect();
+        while let Some(node) = stack.pop() {
+            if self.is_anonymous_table_part(node) {
+                stack.extend(self.children(node).into_iter().rev());
+            } else if self.is_slottable(node) {
+                found.push(node);
+            }
+        }
+        found
     }
 
     /// Direct composed children with an uncapped verified prefix and first stop.

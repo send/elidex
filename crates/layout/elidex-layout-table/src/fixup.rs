@@ -148,6 +148,7 @@ pub(crate) fn fixup(dom: &mut EcsDom, parent: Entity, container: Container) -> V
         .collect();
 
     let mut written = release(dom, &sources, &holder);
+    let mut hosts: Vec<Entity> = Vec::new();
     let parent_style = get_style(dom, parent);
     let (tag, display) = container.wrapper();
     let mut wrappers = Vec::with_capacity(runs.len());
@@ -171,6 +172,7 @@ pub(crate) fn fixup(dom: &mut EcsDom, parent: Entity, container: Container) -> V
             written |= insert(dom, wrapper, nodes, None);
             wrapper
         };
+        hosts.extend(dom.get_parent(wrapper));
         // A restyle matched the wrapper's tag against the author's rules; an anonymous
         // box takes no styling but inheritance (§2.2.2).
         let style = inherit_for_anonymous(&parent_style, display);
@@ -178,6 +180,11 @@ pub(crate) fn fixup(dom: &mut EcsDom, parent: Entity, container: Container) -> V
         wrappers.push(wrapper);
     }
     if written {
+        hosts.sort_unstable();
+        hosts.dedup();
+        for host in hosts {
+            dom.republish_slots_after_table_fixup(host);
+        }
         dom.prepare_slot_projections();
     }
     wrappers
@@ -229,8 +236,9 @@ fn release(dom: &mut EcsDom, sources: &Sources, holder: &[Option<usize>]) -> boo
         written |= insert(dom, parent, &before, Some(wrapper.entity));
         let next = dom.get_next_sibling(wrapper.entity);
         written |= insert(dom, parent, &after, next);
-        if !kept {
-            written |= remove_empty(dom, wrapper.entity);
+        if !kept && remove_empty(dom, wrapper.entity) {
+            written = true;
+            dom.republish_slots_after_table_fixup(parent);
         }
     }
     written

@@ -24,6 +24,7 @@ impl EcsDom {
     }
 
     fn publish_bucket(&mut self, slot: Entity, nodes: Vec<Entity>, changed: &mut Vec<Entity>) {
+        let nodes = self.author_slottables(nodes);
         if self
             .world
             .get::<&SlotAssignment>(slot)
@@ -302,6 +303,15 @@ impl EcsDom {
             }
         }
         Some(element)
+    }
+
+    /// Publish the assignment of `host`'s slots again after anonymous table wrappers
+    /// were written among its children. The lists name the same author nodes as before
+    /// (see `author_slottables`), so no change is reported.
+    pub fn republish_slots_after_table_fixup(&mut self, host: Entity) {
+        if let Some(root) = self.get_shadow_root(host) {
+            let _ = self.publish_slot_tree(root);
+        }
     }
 
     fn note_slot_changes(&mut self, changes: Vec<Entity>) {
