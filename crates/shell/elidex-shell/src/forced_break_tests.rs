@@ -5,7 +5,9 @@ use super::{build_pipeline_interactive, re_render, PipelineResult};
 use elidex_plugin::{Point, Rect};
 use elidex_render::DisplayItem;
 
-const CSS: &str = "body, pre, p { margin: 0 } pre, p { line-height: 20px } \
+/// The default family `serif` has no font on the Linux CI, and text without a font is not painted.
+const CSS: &str = "* { font-family: Arial, Liberation Sans, DejaVu Sans, Noto Sans } \
+    body, pre, p { margin: 0 } pre, p { line-height: 20px } \
     #a { position: absolute; width: 5px; height: 5px } \
     #b { display: inline-block; width: 30px; height: 10px }";
 
