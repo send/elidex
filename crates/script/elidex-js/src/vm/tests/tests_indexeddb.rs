@@ -468,30 +468,32 @@ fn explicit_abort_sets_transaction_error_to_abort_error() {
 #[test]
 fn commit_on_inactive_transaction_throws_invalid_state() {
     with_vm(|vm| {
-        // §4.10: commit() requires the transaction to be active.  With two
-        // outstanding requests, a microtask queued from the FIRST request's
-        // success handler runs after that handler returns (the txn set
-        // inactive by post-dispatch, second request still pending) — calling
-        // commit() then throws InvalidStateError.
+        // §4.10 commit() step 1: the transaction must be active.  The second
+        // open's `success` task was queued before the put's, so it runs while
+        // the put is outstanding and after the checkpoint that set `tx`
+        // inactive.  `complete` is logged to tell inactive from finished,
+        // which throws the same exception.
         vm.eval(
-            "globalThis.__err = 'none';
+            "globalThis.__log = [];
              const open = indexedDB.open('db_commit_inactive', 1);
              open.onupgradeneeded = (e) => { e.target.result.createObjectStore('s'); };
              open.onsuccess = (e) => {
-                 const tx = e.target.result.transaction(['s'], 'readwrite');
-                 const store = tx.objectStore('s');
-                 const r1 = store.put('a', 1);
-                 store.put('b', 2); // keeps the request list non-empty after r1
-                 r1.onsuccess = () => {
-                     Promise.resolve().then(() => {
-                         try { tx.commit(); }
-                         catch (err) { globalThis.__err = err.name; }
-                     });
+                 const db = e.target.result;
+                 let tx;
+                 indexedDB.open('db_commit_inactive', 1).onsuccess = () => {
+                     try { tx.commit(); __log.push('no throw'); }
+                     catch (err) { __log.push(err.name); }
                  };
+                 tx = db.transaction(['s'], 'readwrite');
+                 tx.oncomplete = () => { __log.push('complete'); };
+                 tx.objectStore('s').put('a', 1);
              };",
         )
         .unwrap();
-        assert_eq!(eval_string(vm, "globalThis.__err"), "InvalidStateError");
+        assert_eq!(
+            eval_string(vm, "__log.join(',')"),
+            "InvalidStateError,complete"
+        );
     });
 }
 

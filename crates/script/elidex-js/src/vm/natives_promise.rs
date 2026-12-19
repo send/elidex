@@ -324,7 +324,8 @@ impl VmInner {
     /// microtask do not reorder the rest of the queue.
     ///
     /// HTML §8.1.7.3 "perform a microtask checkpoint".  It runs at the end of
-    /// a task or an embedder call.
+    /// a task or an embedder call, and after a page callback when nothing runs
+    /// below it ([`Self::invoke_callback`]).
     pub(crate) fn drain_microtasks(&mut self) {
         if self.microtask_drain_depth > 0 {
             return;
@@ -634,7 +635,7 @@ fn dispatch_unhandled_rejection_event(
         // (or whose entry fails) is reported and the loop continues with the
         // next listener; the `once` removal above and the prune below stand
         // on every outcome (reported through [`VmInner::report_exception`]).
-        if let Err(err) = g.call(
+        if let Err(err) = g.invoke_callback(
             func_id,
             JsValue::Object(doc_wrapper),
             &[JsValue::Object(event_obj_id)],

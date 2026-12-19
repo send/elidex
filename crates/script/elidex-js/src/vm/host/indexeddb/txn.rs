@@ -341,8 +341,7 @@ pub(crate) fn native_txn_commit(
     let txn_id = require_txn_this(ctx, this, "commit")?;
     let state = ctx.vm.idb_transaction_states.get(&txn_id).map(|s| s.state);
     // §4.10 commit(): the transaction must be active.  An inactive txn (control
-    // already returned to the event loop — e.g. commit() from a microtask /
-    // later callback) as well as a committing / finished one throws
+    // already returned to the event loop — e.g. commit() from a later task) as well as a committing / finished one throws
     // InvalidStateError, rather than silently re-driving the lifecycle.
     if state != Some(IdbTxnState::Active) {
         return Err(value::dom_exc(

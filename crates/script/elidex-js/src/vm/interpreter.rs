@@ -108,6 +108,51 @@ impl VmInner {
         })
     }
 
+    /// Whether the JavaScript execution context stack (ECMA-262 §9.4) is empty:
+    /// no page function and no built-in function is running.
+    ///
+    /// Every entry goes through [`Self::with_call_mode`], which keeps one saved
+    /// value for as long as it runs.  `frames` would not do: a built-in function
+    /// pushes none.
+    #[cfg(feature = "engine")]
+    fn execution_context_stack_is_empty(&self) -> bool {
+        self.saved_completion_stack.is_empty()
+    }
+
+    /// Web IDL "invoke a callback function" / "call a user object's operation"
+    /// as far as running it goes (§3.12): the call, then "clean up after running
+    /// script" (HTML §8.1.4.4), which performs a microtask checkpoint if the
+    /// JavaScript execution context stack is empty.
+    ///
+    /// For page callbacks that the engine may call with nothing running below
+    /// them.  Callbacks that only ever run under script or inside a microtask
+    /// (`forEach`, NodeFilter, the stream algorithms) use [`Self::call`]: the
+    /// cleanup would do nothing there.
+    #[cfg(feature = "engine")]
+    pub(crate) fn invoke_callback(
+        &mut self,
+        callback: ObjectId,
+        this: JsValue,
+        args: &[JsValue],
+    ) -> Result<JsValue, VmError> {
+        let result = self.call(callback, this, args);
+        if self.execution_context_stack_is_empty() {
+            // The microtasks run page code, which may collect: keep what the
+            // callback returned or threw, as `eval` does.
+            let rooted = match &result {
+                Ok(v)
+                | Err(VmError {
+                    kind: VmErrorKind::ThrowValue(v),
+                    ..
+                }) => *v,
+                Err(_) => JsValue::Undefined,
+            };
+            let mut root = self.push_temp_root(rooted);
+            root.drain_microtasks();
+        }
+        result
+    }
+
     /// `[[Construct]]`-mode counterpart to [`Self::call`] for native
     /// constructor dispatch via `do_new`'s native-ctor branch. Wraps
     /// the dispatch in [`Self::with_call_mode`] with

@@ -475,7 +475,8 @@ fn log(vm: &mut Vm) -> String {
     vm.inner.strings.get_utf8(sid)
 }
 
-/// The report has a microtask checkpoint of its own after it. A rejection made during the report gets a task of its own.
+/// Each listener is a page callback with nothing running below it, so its microtasks run before the next listener (HTML
+/// §8.1.4.4 clean up after running script). A rejection made during the report gets a task of its own.
 #[test]
 fn the_report_is_a_task_with_its_own_checkpoints() {
     with_logging_vm(|vm| {
@@ -491,7 +492,7 @@ fn the_report_is_a_task_with_its_own_checkpoints() {
         )
         .unwrap();
         // `message` was queued by the script, `first` at the checkpoint after it.
-        assert_eq!(log(vm), "message,first,last,micro,second,last");
+        assert_eq!(log(vm), "message,first,micro,last,second,last");
     });
 }
 
