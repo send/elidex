@@ -65,12 +65,16 @@ fn the_reserve_has_a_margin() {
     });
 }
 
+/// Without the OS's bound even a thread with a small stack gets the error.
 #[test]
 fn the_fallback_bound_stops_the_recursion_too() {
-    on_thread(PAGE_THREAD, || {
-        test_seam::forget_bound();
-        assert_every_recursion_ends_in_the_limit();
-    });
+    for size in [512 * 1024, PAGE_THREAD] {
+        on_thread(size, || {
+            test_seam::forget_bound();
+            assert_ne!(Some(test_seam::bound()), test_seam::os_bound());
+            assert_every_recursion_ends_in_the_limit();
+        });
+    }
 }
 
 /// An async function's body runs in a coroutine that the call itself resumes.
@@ -92,13 +96,17 @@ fn endless_async_recursion_rejects_the_promise() {
 fn script_catches_the_error_and_goes_on() {
     on_thread(PAGE_THREAD, || {
         let mut vm = Vm::new();
-        let again = "let caught = 0;
-             function f() { [1].map(f); }
-             for (let i = 0; i < 3; i++) {
-                 try { f(); } catch (e) { if (e instanceof RangeError) caught++; }
-             }
-             caught === 3 && [1, 2].map(x => x * 2).join() === '2,4';";
-        assert!(matches!(vm.eval(again).unwrap(), JsValue::Boolean(true)));
+        let again = format!(
+            "let caught = 0;
+             function f() {{ [1].map(f); }}
+             for (let i = 0; i < 3; i++) {{
+                 try {{ f(); }} catch (e) {{
+                     if (e.name === 'RangeError' && e.message === '{STACK_EXHAUSTED_MSG}') caught++;
+                 }}
+             }}
+             caught === 3 && [1, 2].map(x => x * 2).join() === '2,4';"
+        );
+        assert!(matches!(vm.eval(&again).unwrap(), JsValue::Boolean(true)));
     });
 }
 
@@ -112,14 +120,16 @@ fn recursion_without_a_native_is_not_limited() {
     });
 }
 
-/// The bound is the running thread's own, whatever its size.
+/// The bound in use is the running thread's own, whatever its size.
 #[test]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 fn the_bound_is_the_running_threads() {
     const SLACK: usize = 128 * 1024;
     for size in [512 * 1024, PAGE_THREAD, 8 * 1024 * 1024] {
         let left = on_thread(size, || {
             let here = 0u8;
-            let low = test_seam::os_bound().expect("every supported platform reports it");
+            let low = test_seam::bound();
+            assert_eq!(Some(low), test_seam::os_bound());
             std::ptr::from_ref(std::hint::black_box(&here)).addr() - low
         });
         assert!(

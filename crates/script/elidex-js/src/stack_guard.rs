@@ -26,9 +26,9 @@ pub(crate) struct StackExhausted;
 const RESERVE: usize = 256 * 1024;
 
 /// Without a bound from the OS, the stack is taken to end this far below the
-/// thread's first check.  Failing early gives a catchable error; failing late
-/// gives an abort.
-const FALLBACK_SPAN: usize = 1024 * 1024;
+/// thread's first check, [`RESERVE`] included.  Little depth is better than an
+/// abort, so this is far less than any thread that runs script has.
+const FALLBACK_SPAN: usize = 512 * 1024;
 
 thread_local! {
     /// The lowest address of this thread's stack; 0 until the first check.
@@ -172,6 +172,12 @@ pub(crate) mod test_seam {
     pub(crate) fn forget_bound() {
         assert_eq!(super::LOW.with(Cell::get), 0, "the bound is already read");
         BOUND_UNKNOWN.with(|cell| cell.set(true));
+    }
+
+    /// The bound this thread's checks use.
+    pub(crate) fn bound() -> usize {
+        let _ = super::ensure_stack();
+        super::LOW.with(Cell::get)
     }
 
     /// The bound the OS reports for this thread.

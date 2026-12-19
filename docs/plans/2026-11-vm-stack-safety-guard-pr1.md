@@ -260,16 +260,14 @@ caller), which is §17-consistent. Home of that decision: `#11-vm-function-const
   - SP: address of a `black_box`ed local in `ensure_stack` itself.
   - `remaining = sp.saturating_sub(low)`; `Err` iff `remaining < need`.
 - **Unknown bound** (other targets, or the OS call fails): **fail early**. `LOW` is set to the
-  first probe's SP − `FALLBACK_SPAN` (`FALLBACK_SPAN` = 1 MiB, NEW). The two failure directions
-  are a spurious catchable `RangeError` and a process abort; only the first is recoverable (I-2).
-  **Assumption** behind "never late": the first probe on the thread runs near the thread's top, so
-  first-probe SP − 1 MiB is above the real low on every thread at least 1 MiB + (top − first-probe
-  SP) deep. True on every thread elidex creates (2 MiB plain `std::thread::spawn`; the first probe
-  is the VM's first native call or first parse). **Residual case, stated**: an embedder on an
-  unsupported target that creates the VM on a thread smaller than that, or whose first VM call
-  happens deep in its own stack, gets a late bound — abort, not `RangeError`. Not engineered
-  around because no supported target takes this branch (cell `stack_guard_bound_is_os_reported`).
-  Measured once (umbrella §8 M-9): the forced fallback stops recursion with a `RangeError` at
+  first probe's SP − `FALLBACK_SPAN` (`FALLBACK_SPAN` = 512 KiB, NEW; the reserve is part of it). The two
+  failure directions are a spurious catchable `RangeError` and a process abort; only the first is recoverable
+  (I-2). Any OS call can fail, so this covers small threads on the supported targets too, at the price of
+  little depth (PR-1a's code review, 2026-12-20; it was 1 MiB).
+  **Assumption** behind "never late": the first probe runs with 512 KiB or a little less left; the reserve
+  absorbs the difference. **Residual case, stated**: a first probe with less than about 256 KiB left gets a
+  late bound — abort, not `RangeError`. No thread elidex creates is that small (2 MiB).
+  Measured once with the 1 MiB span (umbrella §8 M-9): the forced fallback stops recursion with a `RangeError` at
   under half the OS-bound depth, both profiles.
 - **Dependencies**: `libc = "0.2"` under `cfg(unix)` and `windows-sys = { version = "0.61", features =
   ["Win32_System_Threading"] }` under `cfg(windows)` become direct deps of `elidex-js`. Both are
@@ -841,7 +839,7 @@ line. PR-1b's pre-push does the same.
 | `flat_cyclic` | `const a = []; a.push(a); a.flat(Infinity)` | `RangeError` |
 | `abort_any_chain_depth_one_precondition` | on a 2 MiB thread, 10 000 chained `AbortSignal.any([s])` with intermediates kept, then `c.abort()` | `s.aborted === true`, no abort. Checks A-1 (§2): it aborts the process if the fan-out is still recursive (today: abort at 1000 kept in debug, §11 M-AB), so it is red on `47b6c934` and green only once the W-11 slot has landed. The unreferenced (GC) cell is the W-11 slot's own |
 | `stack_guard_bound_is_os_reported` | on a 2 MiB thread, first probe | bound source = OS; span ∈ [2 MiB − 64 KiB, 2 MiB + 64 KiB] (macOS reports the request + 12 KiB, umbrella §7); prints span (the Linux / Windows measurement) |
-| `stack_guard_unknown_bound_fails_early` | forced-unknown seam (§4.5) | first probe at top passes; recursion stops with `RangeError` at ≤ 1 MiB used |
+| `stack_guard_unknown_bound_fails_early` | forced-unknown seam (§4.5) | first probe at top passes; recursion stops with `RangeError` at ≤ 512 KiB used, on a 512 KiB and a 2 MiB thread |
 | `stack_guard_reserve_margin_ratchet` | the `walker_floor_*` and `rt_*` bodies with the test-only reserve of 64 KiB | all `RangeError`, no abort; this is also the cell that turns a **late** bound (low below the real guard) into a red run |
 | `sc_regexp_copies_matcher` | `const r = /(a)\|b/gi; r.lastIndex = 3; const c = structuredClone(r)` | `c !== r`, `c.source === r.source`, `c.flags === r.flags`, `c.lastIndex === 0`, `c.exec('xa')[1] === 'a'`, and `c` is a RegExp (`Object.prototype.toString.call(c) === '[object RegExp]'`); green today too (the behaviour is unchanged; this pins it across the rewrite) |
 | `sc_regexp_needs_no_compile_room` | at the top, create `r` with `G` nested groups whose front-door weight is above half of what fits (debug G = 150, release G = 600); recurse through `[1].forEach` and at every depth call `structuredClone(r)`, recording the depth of its first failure | the clone never fails at a depth where CP-1 still admitted the callback, except at the floor level itself (where W-6's own probe may answer). With a re-compile through the front door it fails `WALKER_RESERVE + weight` above the floor, i.e. many levels earlier |
