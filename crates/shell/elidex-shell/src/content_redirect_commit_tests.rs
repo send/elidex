@@ -444,7 +444,7 @@ fn first_load_commits_the_landed_url_and_back_requests_it() {
     let (urls, _) = notifications(&browser);
     assert_eq!(
         urls,
-        [landed.clone()],
+        std::slice::from_ref(&landed),
         "the only UrlChanged is the landed URL"
     );
     assert_eq!(state.nav_controller.len(), 1);
