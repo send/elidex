@@ -581,8 +581,9 @@ fn require_target_node(
     super::node_proto::require_node_arg_required(ctx, arg, "MutationObserver", method)
 }
 
-/// Parse the `MutationObserverInit` dictionary (WHATWG DOM §4.3 +
-/// §4.3.2 spec corrections) — JS object → Rust struct marshalling.
+/// Parse `MutationObserverInit` for WHATWG DOM §4.3.1 `observe()`.
+/// The caller checks step 3 after this helper checks steps 4–6.
+/// This can change which VM-defined TypeError message is reported.
 /// Returns the default-constructed init when `arg` is `undefined` /
 /// missing (which subsequently fails the
 /// "must set at least one" check at the call site).
@@ -652,20 +653,20 @@ fn parse_mutation_observer_init(
         init.attribute_filter = Some(parse_attribute_filter(ctx, value, wk_length)?);
     }
 
-    // WHATWG DOM §4.3.2 step 3: if `attributeOldValue` or
-    // `attributeFilter` is given but `attributes` is not, set
-    // `attributes` to true.
+    // DOM §4.3.1 observe step 1 enables omitted attributes when
+    // attributeOldValue or attributeFilter is present. The VM violates
+    // step 1 for attributeOldValue: false without a filter.
     if !attributes_explicit && (init.attribute_old_value || init.attribute_filter.is_some()) {
         init.attributes = true;
     }
-    // §4.3.2 step 4: if `characterDataOldValue` is given but
-    // `characterData` is not, set `characterData` to true.
+    // DOM §4.3.1 observe step 2 enables omitted characterData when
+    // characterDataOldValue is present. The VM violates step 2 for
+    // characterDataOldValue: false.
     if !character_data_explicit && init.character_data_old_value {
         init.character_data = true;
     }
-    // §4.3.2 step 6: `attributeOldValue: true` requires `attributes`
-    // to be true (or absent — covered by step 3 above).  Fires only
-    // when `attributes` was explicitly set to false.
+    // DOM §4.3.1 observe step 4 rejects attributeOldValue: true
+    // with attributes: false.
     if init.attribute_old_value && !init.attributes {
         return Err(VmError::type_error(
             "Failed to execute 'observe' on 'MutationObserver': The options object \
@@ -673,16 +674,16 @@ fn parse_mutation_observer_init(
              or not present.",
         ));
     }
-    // §4.3.2 step 7: `attributeFilter` requires `attributes` to be
-    // true (or absent).
+    // DOM §4.3.1 observe step 5 rejects any attributeFilter
+    // with attributes: false.
     if init.attribute_filter.is_some() && !init.attributes {
         return Err(VmError::type_error(
             "Failed to execute 'observe' on 'MutationObserver': The options object \
              may only set 'attributeFilter' when 'attributes' is true or not present.",
         ));
     }
-    // §4.3.2 step 8: `characterDataOldValue: true` requires
-    // `characterData` to be true (or absent).
+    // DOM §4.3.1 observe step 6 rejects characterDataOldValue: true
+    // with characterData: false.
     if init.character_data_old_value && !init.character_data {
         return Err(VmError::type_error(
             "Failed to execute 'observe' on 'MutationObserver': The options object \

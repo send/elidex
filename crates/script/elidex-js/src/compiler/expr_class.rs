@@ -25,9 +25,11 @@ use super::expr_function::{compile_nested_function, FunctionCreation};
 ///   %Object.prototype%` (default), default ctor is BASE.
 /// - `Null`: `extends null` (literal). `ctor.__proto__ =
 ///   %Function.prototype%` (default), `ctor.prototype.__proto__ =
-///   null`, default ctor is BASE (no super call). A user `super()`
-///   call resolves to %Function.prototype%, which is not constructable
-///   → spec-mandated TypeError at runtime.
+///   null` (§15.7.14 step 8.f). VM-defined BASE synthesis here is a
+///   conformance defect (R-JS C-3). Step 18 makes the constructor
+///   derived. With the original constructor parent, the default
+///   constructor throws TypeError at step 14.a.4.iii because
+///   %Function.prototype% is not a constructor.
 /// - `Expr(super_id)`: derived class with constructor heritage.
 ///   `ctor.__proto__ = super`, `ctor.prototype.__proto__ =
 ///   super.prototype`, default ctor is DERIVED (`super(...args)`).
@@ -61,10 +63,11 @@ fn classify_heritage(prog: &Program, super_class: Option<NodeId<Expr>>) -> Class
 /// ClassDefinitionEvaluation). The function/ctor body's implicit
 /// fall-through return goes through
 /// [`crate::vm::frame::FrameKind::Function`]'s `Op::ReturnUndefined`
-/// arm (returns literal Undefined regardless of `is_class_ctor`); the
-/// `[[Construct]]`-observable substitution (§10.2.2 step 12-13/15-17)
-/// happens in `construct_synchronous` / `do_new` after that Undefined
-/// surfaces. `is_strict: true`
+/// arm (returns literal Undefined regardless of `is_class_ctor`).
+/// ECMA-262 §15.7.14 ClassDefinitionEvaluation step 14.b creates a
+/// built-in default constructor (§10.3.2 `[[Construct]]`). VM-defined
+/// JS body synthesis relies on `complete_inline_frame` or `construct_synchronous`
+/// to supply the object after that body returns. `is_strict: true`
 /// reflects ECMA-262 §15.7 ClassBody strict-mode region.
 fn synthesize_default_class_ctor(
     bytecode: Vec<u8>,
@@ -135,19 +138,18 @@ pub(super) fn compile_class(
     } else if matches!(heritage, ClassHeritage::Expr(_)) {
         // Default DERIVED constructor synthesis ([C16] §15.7.14
         // default-constructor branch when ClassHeritage is present):
-        // equivalent of `constructor(...args) { super(...args); }`.
+        // modeled on `constructor(...args) { super(...args); }`.
         // Emitted as direct bytecode (no AST round-trip) so we don't
         // duplicate the parser's NodeId arena. Rest-param packing at
         // frame entry (Stage 0) materializes the `args` array in
         // slot 0; SuperCallSpread consumes it and propagates the
         // outer NewTarget via the dispatch-class core. Trailing
         // `Pop; ReturnUndefined`: discard the super-call return value
-        // and yield literal Undefined — class-ctor frames push as
-        // [`FrameKind::Function`], so `Op::ReturnUndefined` returns
-        // literal Undefined and `construct_synchronous` substitutes
-        // the constructed instance per §10.2.2 step 12-13. The
-        // SameValue check in `upgrade.rs` (HTML §4.13.5 step 11.4)
-        // thus sees the constructed instance.
+        // and yield literal Undefined. §15.7.14 steps 14.a.4.iv and
+        // 14.a.6–7 initialize and return the object from Construct.
+        // VM-defined inline return uses new_instance updated by super().
+        // Conformance defect (R-JS-2, C-4): synchronous fallback to the
+        // original receiver can discard the object returned by super().
         let bytecode = vec![
             Op::GetLocal as u8,
             0,
@@ -166,12 +168,12 @@ pub(super) fn compile_class(
         let idx = fc.add_constant(Constant::Function(Box::new(default_derived_ctor)));
         fc.emit_u16(Op::Closure, idx);
     } else {
-        // Default BASE constructor ([C16] default-constructor branch
-        // when ClassHeritage is absent): empty body. `ReturnUndefined`
-        // yields literal Undefined because the frame pushes as
-        // [`FrameKind::Function`] (`construct_synchronous` then
-        // substitutes the constructed instance per §10.2.2 step
-        // 12-13).
+        // VM-defined BASE synthesis: empty body, then receiver substitution
+        // for Undefined. Only absent ClassHeritage takes the base path
+        // in §15.7.14 steps 14.a.5.ii and 14.a.6–7. Including literal
+        // `extends null` here is a conformance defect (R-JS C-3).
+        // Step 18 requires derived, so with the original parent the
+        // default constructor must throw TypeError (14.a.4.iii).
         let default_ctor = synthesize_default_class_ctor(
             vec![Op::ReturnUndefined as u8],
             class.name.map(|a| prog.interner.get_utf8(a)),
