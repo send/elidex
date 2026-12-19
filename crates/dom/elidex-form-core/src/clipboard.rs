@@ -70,7 +70,6 @@ pub fn clipboard_paste(state: &mut FormControlState, text: &str) {
         );
         state.cursor_pos += truncated.len();
     }
-    state.dirty_value = true;
     state.update_char_count();
 }
 
@@ -129,7 +128,6 @@ mod tests {
         s.cursor_pos = 1;
         clipboard_paste(&mut s, "b");
         assert_eq!(s.value, "abc");
-        assert!(s.dirty_value);
     }
 
     #[test]
@@ -185,7 +183,6 @@ mod tests {
         clipboard_paste(&mut s, "xyz");
         // Only "xy" should be pasted (4 - 2 = 2 available).
         assert_eq!(s.value, "abxy");
-        assert!(s.dirty_value);
     }
 
     #[test]

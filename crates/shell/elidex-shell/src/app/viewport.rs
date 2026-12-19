@@ -285,7 +285,7 @@ impl App {
                 "elidex".to_string(),
             ),
             PendingSpawn::Url(url) => {
-                let title = format!("elidex \u{2014} {url}");
+                let title = crate::chrome::window_title(&url);
                 let chrome = crate::chrome::ChromeState::new(Some(&url));
                 let thread = crate::content::spawn_content_thread_url(
                     content_ch,

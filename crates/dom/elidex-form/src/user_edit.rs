@@ -54,8 +54,14 @@ pub fn apply_user_edit<R>(
 ) -> Option<UserEdit<R>> {
     let (result, before, changed) = {
         let mut fcs = dom.world_mut().get::<&mut FormControlState>(entity).ok()?;
+        // HTML §4.10.5 and §4.10.11 use the raw value for the dirty
+        // flag. The API value used for events normalizes textarea newlines.
+        let was_dirty = fcs.dirty_value;
         let before = fcs.api_value();
+        // Reuse the event snapshot unless newline folding changed its contents.
+        let raw_before = (!was_dirty && fcs.value != before).then(|| fcs.value.clone());
         let result = edit(&mut fcs);
+        fcs.dirty_value = was_dirty || &fcs.value != raw_before.as_ref().unwrap_or(&before);
         let changed = fcs.api_value() != before;
         (result, before, changed)
     };
@@ -101,23 +107,25 @@ mod tests {
     #[test]
     fn c7f_refused_paste_is_unchanged() {
         let mut dom = EcsDom::new();
-        let readonly = focused_control(&mut dom, "ab");
-        dom.world_mut()
-            .get::<&mut FormControlState>(readonly)
-            .unwrap()
-            .readonly = true;
-        let edit = apply_user_edit(&mut dom, readonly, |f| clipboard_paste(f, "q")).unwrap();
-        assert!(!edit.changed, "readonly paste");
-        assert!(!marked(&dom, readonly));
-
-        let full = focused_control(&mut dom, "z");
-        dom.world_mut()
-            .get::<&mut FormControlState>(full)
-            .unwrap()
-            .maxlength = Some(1);
-        let edit = apply_user_edit(&mut dom, full, |f| clipboard_paste(f, "q")).unwrap();
-        assert!(!edit.changed, "full-maxlength paste");
-        assert!(!marked(&dom, full));
+        for (attr, value) in [("readonly", ""), ("maxlength", "2")] {
+            let e = crate::test_support::attached_element(
+                &mut dom,
+                "input",
+                &[("value", "ab"), (attr, value)],
+            );
+            crate::record_focus_snapshot(&mut dom, e);
+            let edit = apply_user_edit(&mut dom, e, |f| {
+                assert!(!f.dirty_value, "{attr}");
+                f.set_cursor(2);
+                clipboard_paste(f, "q");
+            })
+            .unwrap();
+            assert!(!edit.changed, "{attr}");
+            assert!(!marked(&dom, e), "{attr}");
+            let state = dom.world().get::<&FormControlState>(e).unwrap();
+            assert!(!state.dirty_value, "{attr}");
+            assert_eq!(state.value, "ab", "{attr}");
+        }
     }
 
     /// C7 (g): a cut with a selection → changed, `result` = the cut text.
@@ -141,5 +149,111 @@ mod tests {
         let mut dom = EcsDom::new();
         let e = dom.create_element_ownerless_fixture("div", Attributes::default());
         assert!(apply_user_edit(&mut dom, e, |_| ()).is_none());
+    }
+
+    #[test]
+    fn navigation_and_same_text_preserve_the_previous_dirty_flag() {
+        for kind in [FormControlKind::TextInput, FormControlKind::TextArea] {
+            for readonly in [false, true] {
+                for dirty in [false, true] {
+                    let mut dom = EcsDom::new();
+                    let e = control(&mut dom, kind, "abcd");
+                    {
+                        let mut state = dom.world_mut().get::<&mut FormControlState>(e).unwrap();
+                        state.dirty_value = dirty;
+                        state.readonly = readonly;
+                        state.set_cursor(2);
+                    }
+                    for (key, cursor) in
+                        [("ArrowLeft", 1), ("ArrowRight", 2), ("Home", 0), ("End", 4)]
+                    {
+                        let edit = apply_user_edit(&mut dom, e, |s| {
+                            crate::form_control_key_input_action(s, key, "")
+                        })
+                        .unwrap();
+                        assert_eq!(edit.result, crate::KeyAction::Consumed);
+                        assert!(!edit.changed);
+                        let state = dom.world().get::<&FormControlState>(e).unwrap();
+                        assert_eq!(state.cursor_pos(), cursor);
+                        assert_eq!(state.dirty_value, dirty);
+                    }
+                    let edit = apply_user_edit(&mut dom, e, |s| {
+                        s.set_selection(1, 2);
+                        crate::form_control_key_input_action(s, "b", "KeyB")
+                    })
+                    .unwrap();
+                    assert!(!edit.changed);
+                    let state = dom.world().get::<&FormControlState>(e).unwrap();
+                    assert_eq!(state.dirty_value, dirty);
+                    if readonly {
+                        assert_eq!(edit.result, crate::KeyAction::None);
+                        assert_eq!(state.safe_selection_range(), (1, 2));
+                        assert_eq!(state.cursor_pos(), 4);
+                    } else {
+                        assert_eq!(edit.result, crate::KeyAction::Consumed);
+                        assert_eq!(state.selection_start(), state.selection_end());
+                        assert_eq!(state.cursor_pos(), 2);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn changed_edits_dirty_a_clean_control() {
+        for key in [
+            "Backspace",
+            "Delete",
+            "x",
+            "paste",
+            "insert",
+            "backward",
+            "forward",
+            "delete selection",
+        ] {
+            let mut dom = EcsDom::new();
+            let e = crate::test_support::attached_element(&mut dom, "input", &[("value", "abcd")]);
+            let edit = apply_user_edit(&mut dom, e, |s| {
+                assert!(!s.dirty_value);
+                s.set_cursor(1);
+                s.set_selection(1, 3);
+                match key {
+                    "paste" => clipboard_paste(s, "x"),
+                    "insert" => s.insert_at_cursor("x"),
+                    "backward" => assert!(s.delete_backward()),
+                    "forward" => assert!(s.delete_forward()),
+                    "delete selection" => assert_eq!(crate::delete_selection(s), "bc"),
+                    _ => assert_eq!(
+                        crate::form_control_key_input_action(s, key, ""),
+                        crate::KeyAction::Consumed
+                    ),
+                }
+            })
+            .unwrap();
+            assert!(edit.changed, "{key}");
+            let state = dom.world().get::<&FormControlState>(e).unwrap();
+            assert!(state.dirty_value, "{key}");
+            let expected = match key {
+                "insert" => "axbcd",
+                "backward" => "bcd",
+                "forward" => "acd",
+                "x" | "paste" => "axd",
+                _ => "ad",
+            };
+            assert_eq!(state.value, expected, "{key}");
+        }
+    }
+
+    #[test]
+    fn textarea_raw_newline_change_dirties_without_an_api_value_change() {
+        let mut dom = EcsDom::new();
+        let e = crate::test_support::attached_element(&mut dom, "textarea", &[]);
+        dom.world_mut()
+            .get::<&mut FormControlState>(e)
+            .unwrap()
+            .value = "a\r\nb".into();
+        let edit = apply_user_edit(&mut dom, e, |s| s.value = "a\nb".into()).unwrap();
+        assert!(!edit.changed);
+        assert!(dom.world().get::<&FormControlState>(e).unwrap().dirty_value);
     }
 }

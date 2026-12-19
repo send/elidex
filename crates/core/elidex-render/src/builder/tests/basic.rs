@@ -1,6 +1,76 @@
 use super::*;
 
 #[test]
+fn positioned_root_fixed_button_paints_and_hits() {
+    use elidex_plugin::{ComputedStyle, CssColor, Dimension, Display, Point, Position, Size};
+    let mut dom = elidex_ecs::EcsDom::new();
+    let mut parent = dom.create_document_root();
+    for tag in ["html", "body", "form", "button"] {
+        let child = dom.create_element_ownerless_fixture(tag, Attributes::default());
+        assert!(dom.append_child(parent, child));
+        let mut style = ComputedStyle {
+            display: Display::Block,
+            ..Default::default()
+        };
+        if tag == "button" {
+            style.position = Position::Fixed;
+            style.left = Dimension::Length(0.);
+            style.top = Dimension::Length(0.);
+            style.width = Dimension::Length(160.);
+            style.height = Dimension::Length(80.);
+            style.background_color = CssColor::RED;
+        }
+        dom.world_mut().insert_one(child, style).unwrap();
+        parent = child;
+    }
+    let fonts = elidex_text::FontDatabase::new();
+    elidex_layout::layout_tree(&mut dom, Size::new(1024., 768.), &fonts);
+    let list = build_display_list(&dom, &fonts);
+    let red: Vec<_> = list
+        .iter()
+        .filter_map(|item| match item {
+            crate::display_list::DisplayItem::SolidRect { rect, color }
+                if *color == CssColor::RED =>
+            {
+                Some(*rect)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(red, [Rect::new(0., 0., 160., 80.)]);
+    assert_eq!(
+        elidex_layout::hit_test(&dom, Point::new(40., 30.)).map(|r| r.entity),
+        Some(parent)
+    );
+
+    let form = dom.get_parent(parent).unwrap();
+    let body = dom.get_parent(form).unwrap();
+    for _ in 0..2 {
+        let block = dom.create_element_ownerless_fixture("div", Attributes::default());
+        assert!(dom.append_child(body, block));
+        dom.world_mut()
+            .insert_one(
+                block,
+                ComputedStyle {
+                    display: Display::Block,
+                    height: Dimension::Length(100.),
+                    overflow_y: elidex_plugin::Overflow::Hidden,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    }
+    let pages = elidex_style::page::fixture(300., 200., 50., "");
+    let printed = crate::build_paged_display_lists_interleaved(&mut dom, &fonts, &pages);
+    assert!(printed.pages.len() >= 2);
+    for page in &printed.pages {
+        assert!(page.iter().any(|item| matches!(item,
+            crate::display_list::DisplayItem::SolidRect { rect, color }
+            if *color == CssColor::RED && *rect == Rect::new(50.,50.,160.,80.))));
+    }
+}
+
+#[test]
 fn empty_dom_empty_display_list() {
     let dom = elidex_ecs::EcsDom::new();
     let font_db = elidex_text::FontDatabase::new();

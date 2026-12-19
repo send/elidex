@@ -63,6 +63,8 @@ pub struct FragmentainerContext {
 pub struct LayoutOutcome {
     /// The layout box produced by this fragment.
     pub layout_box: LayoutBox,
+    /// Hypothetical positions in layout coordinates that still need an ancestor containing block.
+    pub static_positions: std::collections::HashMap<Entity, Point>,
     /// If layout was interrupted by a fragmentainer break, the token to resume.
     pub break_token: Option<BreakToken>,
     /// CSS Fragmentation L3 §3.1.1: propagated forced break-before from first child.
@@ -75,6 +77,7 @@ impl From<LayoutBox> for LayoutOutcome {
     fn from(lb: LayoutBox) -> Self {
         Self {
             layout_box: lb,
+            static_positions: std::collections::HashMap::new(),
             break_token: None,
             propagated_break_before: None,
             propagated_break_after: None,
