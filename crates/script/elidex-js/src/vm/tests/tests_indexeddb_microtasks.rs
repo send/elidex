@@ -196,7 +196,8 @@ fn a_transaction_committed_in_a_microtask_is_not_aborted_by_the_next_listener() 
     });
 }
 
-/// The same for an error event that nobody cancels (§5.10 step 8), here without a microtask.
+/// The same for an error event that nobody cancels (§5.10 step 8), here without a microtask. The other side, `commit()` before the
+/// event, is `explicit_commit_with_outstanding_request_error_rolls_back` in `tests_indexeddb`.
 #[test]
 fn a_transaction_committed_by_an_error_listener_is_not_aborted_by_the_error() {
     with_vm(|vm| {
@@ -206,12 +207,12 @@ fn a_transaction_committed_by_an_error_listener_is_not_aborted_by_the_error() {
              tx.oncomplete = () => log.push('complete');
              tx.onabort = () => log.push('abort');
              const store = tx.objectStore('s');
-             store.put(12, 2);
+             store.put(11, 1);
              store.add('again', 1).onerror = () => { tx.commit(); log.push('commit'); };",
         )
         .unwrap();
         assert_eq!(eval_string(vm, "log.join(',')"), "commit,complete");
-        assert_eq!(stored(vm), "10");
+        assert_eq!(stored(vm), "11");
     });
 }
 
