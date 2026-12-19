@@ -282,7 +282,7 @@ fn auto_button_type_reads_direct_html_parent_only() {
         seen.join(',');
     ",
         |dom, doc| {
-            // The VM does not expose createElementNS yet.
+            // The VM does not expose createElementNS yet (#11-vm-create-element-ns-missing).
             let owner = dom.node_document_for_new_nodes(doc);
             let select = dom.create_element_ns(
                 "select",
