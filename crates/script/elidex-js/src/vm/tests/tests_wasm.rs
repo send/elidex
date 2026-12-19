@@ -749,10 +749,11 @@ fn ctors_require_new_operator() {
     vm2.unbind();
 }
 
-/// Subclass chain via `class X extends WebAssembly.Instance {}` —
-/// new.target.prototype must be preserved on the constructed
-/// instance (ECMA-262 §10.2.2 [[Construct]] step 5.b).  Mirrors the receiver
-/// brand-promote pattern from Module/Memory/Table/Global ctors.
+/// For `new Sub(m)`, Web IDL §3.7.1 step 1.8 passes Sub as NewTarget.
+/// Its prototype is an object, so §3.8 steps 3.2 and 9 install Sub.prototype
+/// on the instance initialized by Wasm JS API §5.2 step 6. This checks
+/// the final prototype only. VM-defined receiver reuse also gives that
+/// result here despite the early lookup defect (native construct plan E-7).
 #[test]
 fn instance_ctor_preserves_subclass_prototype() {
     let (mut vm, mut session, mut dom, doc) = setup_vm_for_binding();
