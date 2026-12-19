@@ -112,7 +112,7 @@ fn repeated_finally_copies_stop_at_statement_budget() {
     let error = compile_script(&source).unwrap_err();
     eprintln!("20 nested finalizers: {:?}", start.elapsed());
     assert!(error.is_resource_limit(), "{error}");
-    assert!(error.message.contains("64 MiB"), "{error}");
+    assert!(error.message.contains("16 MiB"), "{error}");
 }
 
 fn measure(function: &CompiledFunction) -> (usize, usize, usize) {

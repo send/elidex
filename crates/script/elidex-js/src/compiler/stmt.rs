@@ -15,7 +15,7 @@ use super::{CompileError, CompileErrorKind};
 
 // VM-defined per-function budget, sampled at statement boundaries. Inlined
 // finally bodies can otherwise expand exponentially before PC validation.
-const STATEMENT_BYTECODE_LIMIT: u32 = 64 * 1024 * 1024;
+const STATEMENT_BYTECODE_LIMIT: u32 = 16 * 1024 * 1024;
 
 /// Compile a statement.
 #[allow(clippy::too_many_lines)]
@@ -29,7 +29,7 @@ pub fn compile_stmt(
     if fc.pc() > STATEMENT_BYTECODE_LIMIT {
         return Err(CompileError {
             kind: CompileErrorKind::ResourceLimit,
-            message: "function bytecode exceeds 64 MiB at statement entry".into(),
+            message: "function bytecode exceeds 16 MiB at statement entry".into(),
         });
     }
     let stmt = prog.stmts.get(stmt_id);
