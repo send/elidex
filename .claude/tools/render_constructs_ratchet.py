@@ -256,12 +256,16 @@ class Src:
         block = re.compile(
             r"(?:pub\b\s*(?:\([^)]*\)\s*)?|unsafe\b\s*|async\b\s*|default\b\s*|const\b\s*(?=(?:unsafe|async|extern|fn)\b))*"
             r"(?:fn|mod|impl|struct|enum|trait|union|extern|macro_rules)\b").match(self.masked, pos)
-        block = bool(block) or self.masked.startswith("{", pos)
+        block = bool(block) or self.masked.startswith("{", pos) or bool(self._BRACE_FORM.match(self.masked, pos))
         if not block and self._CONTROL.match(self.masked, pos):
             return self._skip_control(pos)
         return self._skip_item(pos, block)
 
     _CONTROL = re.compile(r"(?:if|match|while|for|loop|unsafe)\b")
+    # Statements that end at their first `}` with no `;`: a brace macro call, a labelled loop or block, a const / async block.
+    _BRACE_FORM = re.compile(
+        r"(?:::\s*)?(?:[A-Za-z_]\w*\s*::\s*)*[A-Za-z_]\w*\s*!\s*\{"
+        r"|'[A-Za-z_]\w*\s*:\s*(?:loop\b|while\b|for\b|\{)|(?:const|async(?:\s+move)?)\s*\{")
     _ELSE = re.compile(r"\s*else\b\s*")
 
     def _skip_control(self, pos):

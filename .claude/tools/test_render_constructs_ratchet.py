@@ -175,6 +175,9 @@ def c_item_extents(case, m=mod):
         "match statement": "    #[cfg(test)]\n    match x { 0 => dom.append_child(t0, t0), _ => dom.append_child(t1, t1) }\n    let _ = dom.append_child(a, b);\n",
         "unsafe block statement": "    #[cfg(test)]\n    unsafe { dom.append_child(t0, t0); }\n    let _ = dom.append_child(a, b);\n",
         "array element": "    let _ = [\n        #[cfg(test)]\n        g(a, b),\n        { dom.append_child(a, b) },\n    ];\n",
+        "brace macro statement": "    #[cfg(test)]\n    foo::bar! { dom.append_child(t0, t0); }\n    let _ = dom.append_child(a, b);\n",
+        "labelled loop": "    #[cfg(test)]\n    'l: loop { dom.append_child(t0, t0); break 'l; }\n    let _ = dom.append_child(a, b);\n",
+        "const block": "    #[cfg(test)]\n    const { dom.append_child(t0, t0); }\n    let _ = dom.append_child(a, b);\n",
     }
     for name, body in cases.items():
         p, _, _ = fx_hits(case, {LX: "fn f(x: u8, dom: &mut D) {\n" + body + "}\n"}, m)
