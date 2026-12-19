@@ -583,3 +583,22 @@ fn t18_control() {
     ]);
     assert_eq!(got, "true");
 }
+
+#[test]
+fn is_connected_tracks_the_tree_across_documents_and_detachment() {
+    assert_eq!(
+        cell(
+            r"
+            var parent = dp.getElementById('d'), child = dp.getElementById('s');
+            r.push(dp.isConnected, parent.isConnected, child.isConnected);
+            parent.removeChild(child);
+            r.push(child.ownerDocument === dp, child.isConnected);
+            document.body.appendChild(child);
+            r.push(child.isConnected);
+            dp2.body.appendChild(child);
+            r.push(child.isConnected);
+        "
+        ),
+        "true,true,true,true,false,true,true"
+    );
+}
