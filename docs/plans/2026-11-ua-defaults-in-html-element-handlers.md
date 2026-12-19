@@ -2485,10 +2485,9 @@ attribute-keyed unit; there the supply is known (MathML Core §2.1.4), so Δ7 la
     *update the source set* writes it (HTML §4.8.4.3.9, steps 4.1 and 5.12). Its inputs are the `img`, the parent
     `picture`, the attributes of its `source` children, the environment and the supported MIME types. No state of an
     image request is among them, and parsing `srcset` resolves no URL, so E31's data is not read either. *Condition*:
-    F4-3p-src's fact stays a query that returns the `img` itself at its base and, later, the source recorded by the
-    lander of `#11-img-responsive-source-selection` (§1.1's row). If the record were written by F6's writer set
-    instead (*update the image data*'s implementation), the writer would be a later nested PR's, and the answer would
-    no longer hold.
+    F4-3p-src waits for no writer of this value. Until one exists its query returns the `img` itself, the spec's
+    initial value, which is right while the engine selects no source (SQ-6). Whoever lands the writer re-points the
+    query to its record in their own PR (§1.1's row), whichever program that is and however it divides its work.
   - (b) **Do F4-3p-tbl or F4-3p-src need F4's identity facet? No.** F4 answers whether an element is replaced (IBP
     `:1174`). The relation from a cell to its table, and the dimension attribute source, ask only for kinds (table
     parts, `picture`, `source`, `img`) and never for replacedness. What stays open is whether a kind test takes F7's

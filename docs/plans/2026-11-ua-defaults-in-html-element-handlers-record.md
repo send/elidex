@@ -706,9 +706,10 @@ completion condition, so the map is an operative input and not record. Moved byt
   - *Inputs and status*: header and a rev 5.5 status paragraph.
 - **Rev 5.5.1** (2026-12-19): the architect's structural review of rev 5.5 (PASS; PM 1877), its notes 1 – 3.
   - *Note 1*: k6 (a) and (b) are answered no, with their grounds. The review stated (a)'s condition as "the value is
-    derived by a query". §1.1's row (rev 5.3) has the source as recorded state that a query reads, so the condition is
-    written as what the review's reason needs: the record's writer is source selection's lander
-    (`#11-img-responsive-source-selection`), not F6's writer set.
+    derived by a query", which §1.1's row (rev 5.3: recorded state that a query reads) contradicts. The architect
+    corrected it (2026-12-19): F4-3p-src waits for no writer, and the writer's lander re-points the query. Naming which
+    program writes the record was also tried and dropped: *update the image data* calls *update the source set*, so one
+    implementation may hold both writers.
   - *Note 2*: k6 (c) and F4-3b's known inputs (§5.3) say "a request state not in F4-3b's base" and name
     `#11-input-image-state`.
   - *Note 3*: §7.6, `dependency-order.md` is the architect's.
