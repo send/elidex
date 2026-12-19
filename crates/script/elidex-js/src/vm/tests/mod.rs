@@ -166,6 +166,7 @@ mod tests_request_response;
 mod tests_resize_observer;
 mod tests_resource_limit;
 mod tests_rest_param;
+mod tests_scope_entry;
 mod tests_screen;
 mod tests_selection;
 mod tests_selection_gc;
