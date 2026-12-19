@@ -217,6 +217,23 @@ fn next_row_does_not_cover_a_spanning_cell() {
 }
 
 #[test]
+fn a_cell_over_two_columns_draws_its_row_once() {
+    let p = page(
+        "<table id='t'><tr id='r1'><td id='a' colspan='2'>A</td></tr>\
+         <tr id='r2'><td id='c'>CCC</td><td id='d'>DDDD</td></tr></table>",
+        "tr { background-color: rgb(0, 255, 0) } #a { width: 90px }",
+    );
+    let wide = Rect::new(10., 10., 90., 30.);
+    let [_, _, (_, c), (_, d)] = four_cells();
+    assert_eq!(rect(&p, "a"), Some(wide));
+    assert_text_in(&p.display_list, &[(1, wide), (3, c), (4, d)]);
+    assert_eq!(
+        fills(&p.display_list),
+        [(GREEN, wide), (GREEN, c), (GREEN, d)]
+    );
+}
+
+#[test]
 fn a_point_in_a_cell_hits_the_cell() {
     let mut p = page(GROUPED, "");
     for (name, (_, cell)) in ["a", "b", "c", "d"].into_iter().zip(four_cells()) {
@@ -310,6 +327,62 @@ fn resize_observer_reports_the_size_of_a_row() {
     re_render(&mut p);
     p.deliver_layout_observations();
     assert_eq!(read(&mut p, "sizes"), "r1 90 30,r1 90 60");
+}
+
+#[test]
+fn intersection_observer_reports_the_box_of_a_row() {
+    let mut p = page(GROUPED, "");
+    eval(
+        &mut p,
+        "globalThis.seen = []; new IntersectionObserver(entries => entries.forEach(e => { \
+         const r = e.boundingClientRect; \
+         seen.push([e.target.id, e.isIntersecting, r.left, r.top, r.width, r.height].join(' ')) })) \
+         .observe(document.getElementById('r2'))",
+    );
+    re_render(&mut p);
+    p.deliver_layout_observations();
+    assert_eq!(read(&mut p, "seen"), "r2 true 10 50 90 30");
+}
+
+/// Where the rows of a table go over several pages is `#11-table-fragment-source-cursor`.
+/// On each page, the text and the row background of a cell that is there go together.
+#[test]
+fn split_table_keeps_text_and_background_of_a_cell_together() {
+    let rows: String = (0..8)
+        .map(|_| "<tr><td>A</td><td>BB</td></tr>".to_owned())
+        .collect();
+    let mut p = page(
+        &format!("<table>{rows}</table>"),
+        "tr { background-color: rgb(0, 255, 0) }",
+    );
+    let device = PageGeometry {
+        sheet: Size::new(400., 130.),
+        margins: EdgeSizes::uniform(0.),
+    };
+    let (printed, _) = build_paged_pipeline(
+        &mut p.dom,
+        &p.stylesheets,
+        &p.font_db,
+        device,
+        p.engine_mode,
+    );
+    assert!(printed.pages.len() > 1);
+    let mut painted = 0;
+    for page in &printed.pages {
+        let (runs, fills) = (runs(page), fills(page));
+        assert_eq!(runs.len(), fills.len());
+        for ((_, start), (color, cell)) in runs.iter().zip(&fills) {
+            assert_eq!(*color, GREEN);
+            assert!(
+                (start.x - cell.origin.x).abs() < 0.01
+                    && start.y > cell.origin.y
+                    && start.y < cell.bottom(),
+                "{start:?} in {cell:?}"
+            );
+        }
+        painted += runs.len();
+    }
+    assert!(painted > 0);
 }
 
 #[test]

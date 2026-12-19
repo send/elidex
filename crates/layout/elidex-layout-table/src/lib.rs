@@ -22,6 +22,7 @@ mod fixup;
 mod fragment;
 mod grid;
 mod helpers;
+mod tracks;
 
 #[cfg(test)]
 #[allow(unused_must_use)]
@@ -758,6 +759,19 @@ pub fn layout_table(
         let cell_lb = layout_child(dom, cell.entity, &cell_relayout_input).layout_box;
         dom.set_layout_box(cell.entity, cell_lb);
     }
+
+    tracks::RowTracks {
+        inline: (
+            content_x + spacing_h,
+            content_x + total_table_width - spacing_h,
+        ),
+        block_origin: cursor_y,
+        offsets: &row_y_offsets,
+        heights: &row_heights,
+        horizontal: is_horizontal_wm,
+        layout_generation: input.layout_generation,
+    }
+    .set_boxes(dom, &all_rows);
 
     // Advance cursor past the table rows.
     cursor_y += table_content_height_from_rows;

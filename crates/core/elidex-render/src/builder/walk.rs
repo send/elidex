@@ -22,6 +22,7 @@ use crate::display_list::{DisplayItem, DisplayList};
 use crate::font_cache::FontCache;
 
 use super::form::emit_form_control;
+use super::paint::emit_track_background;
 use super::slice::{
     block_axis_extent, break_edges, slice_bg_offset, sliced_box, square_broken_corners,
 };
@@ -264,7 +265,10 @@ pub(crate) fn walk(
         // N=1 path).
         let single_box = store_frags.is_empty();
         let n = if single_box { 1 } else { store_frags.len() };
-        let clips = style.clips_overflow();
+        // A row or a row group draws nothing itself (CSS Tables 3 §5.3.2), and `overflow`
+        // does not apply to it (CSS Overflow 3 §3.1).
+        let is_track = elidex_layout_block::table_parts::is_table_row_track(style.display);
+        let clips = style.clips_overflow() && !is_track;
         // On the PAGED path (`ctx.paged`, both renderers) the store fragments are not
         // consumed per-fragment (§2.8 — paged×multicol store unification is
         // committed-next), so a consumable clipping mid-break would otherwise clip its
@@ -353,7 +357,10 @@ pub(crate) fn walk(
                 Vector::<f32>::ZERO
             };
 
-            if is_visible && !skip_cell_paint {
+            if is_visible && !skip_cell_paint && !is_track {
+                if single_box && style.display == Display::TableCell {
+                    emit_backgrounds_of_tracks(ctx, entity, lb);
+                }
                 emit_background(
                     paint_box,
                     style.background_color,
@@ -472,6 +479,26 @@ pub(crate) fn walk(
 
     // CSS counter scope: pop scope on element exit.
     ctx.counter_state.pop_scope();
+}
+
+/// Draw the backgrounds of the row group and the row of a cell, below the cell's own.
+fn emit_backgrounds_of_tracks(ctx: &mut PaintContext, cell: Entity, cell_box: &LayoutBox) {
+    let world = ctx.dom.world();
+    for track in elidex_layout_block::table_parts::row_tracks_of_cell(ctx.dom, cell)
+        .into_iter()
+        .flatten()
+    {
+        let (Ok(track_box), Ok(style)) = (
+            world.get::<&LayoutBox>(track),
+            world.get::<&ComputedStyle>(track),
+        ) else {
+            continue;
+        };
+        if style.visibility == Visibility::Visible {
+            let images = world.get::<&BackgroundImages>(track).ok();
+            emit_track_background(&*track_box, cell_box, images.as_deref(), &style, ctx.dl);
+        }
+    }
 }
 
 /// Writing mode of the nearest ancestor multicol container (the entity with
