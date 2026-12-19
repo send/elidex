@@ -349,11 +349,11 @@ pub(crate) fn fire_error(
     let res = fire_idb_event(ctx, request_id, type_sid, true, true);
     if let Some(tid) = txn_id {
         // §5.6 step 5.3: a request that fails while its transaction is
-        // committing aborts it.  The spec does so in place of this event; here
-        // the event has been fired first, and cancelling it keeps the
-        // transaction (VM-defined).  Nothing has been written yet: the commit
-        // was waiting for this request.
-        if committing && !res.canceled {
+        // committing aborts it, whatever the event's listeners do.  The spec
+        // aborts instead of firing this event; here it has been fired first
+        // (VM-defined).  Nothing has been written yet: the commit was waiting
+        // for this request.
+        if committing {
             txn::abort_transaction(ctx.vm, tid, error_obj);
             return;
         }

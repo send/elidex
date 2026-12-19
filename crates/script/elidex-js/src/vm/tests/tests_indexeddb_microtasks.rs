@@ -197,7 +197,7 @@ fn a_transaction_committed_in_a_microtask_is_not_aborted_by_the_next_listener() 
 }
 
 /// The same for an error event that nobody cancels (§5.10 step 8), here without a microtask. The other side, `commit()` before the
-/// event, is `explicit_commit_with_outstanding_request_error_rolls_back` in `tests_indexeddb`.
+/// event, is `a_failure_while_committing_aborts_though_the_event_is_cancelled`.
 #[test]
 fn a_transaction_committed_by_an_error_listener_is_not_aborted_by_the_error() {
     with_vm(|vm| {
@@ -268,30 +268,85 @@ fn a_request_added_by_the_last_microtask_belongs_to_the_transaction() {
     });
 }
 
-/// `unhandledrejection` is an event of its own task (HTML "notify about rejected promises" step 4), so it does not come while
-/// the transaction is active for another event.
+/// An `unhandledrejection` listener, and a microtask it leaves, try a `put` in the transaction `t`.
+const WRITE_FROM_A_REJECTION: &str = "
+    const t = db.transaction('s', 'readwrite');
+    const s = t.objectStore('s');
+    const write = (who) => {
+        try { s.put(99, 1); log.push(who + ':put'); } catch (err) { log.push(who + ':' + err.name); }
+    };
+    document.addEventListener('unhandledrejection', (e) => {
+        e.preventDefault();
+        write('listener');
+        Promise.resolve().then(() => write('micro'));
+    }, { once: true });
+";
+
+/// `unhandledrejection` is an event of its own task (HTML "notify about rejected promises" step 4). Neither its listener nor a
+/// microtask the listener leaves runs while the transaction is active for another event, wherever the rejection was made.
 #[test]
-fn an_unhandled_rejection_is_not_reported_inside_the_dispatch() {
-    with_vm(|vm| {
-        open_seeded(vm);
-        vm.eval(
-            "const tx = db.transaction('s', 'readwrite');
-             const store = tx.objectStore('s');
-             document.addEventListener('unhandledrejection', (e) => {
-                 e.preventDefault();
-                 try { store.put(11, 1); log.push('put'); } catch (err) { log.push(err.name); }
-             });
-             const r = store.get(1);
+fn an_unhandled_rejection_and_its_microtasks_stay_outside_a_request_event() {
+    let refused = "listener:TransactionInactiveError,micro:TransactionInactiveError";
+    for (script, expected) in [
+        // Between two listeners of one event.
+        (
+            "const r = s.get(1);
              r.addEventListener('success', () => { log.push('a'); Promise.reject(1); });
              r.addEventListener('success', () => { log.push('b'); });",
-        )
-        .unwrap();
-        assert_eq!(
-            eval_string(vm, "log.join(',')"),
-            "a,b,TransactionInactiveError"
-        );
-        assert_eq!(stored(vm), "10");
-    });
+            format!("a,b,{refused}"),
+        ),
+        // In the script that made the request: the event comes after it.
+        (
+            "s.get(1).onsuccess = () => log.push('a');
+             Promise.reject(1);",
+            format!("a,{refused}"),
+        ),
+        // Between two requests of one transaction, so that it has not ended.
+        (
+            "s.get(1).onsuccess = () => {
+                 log.push('a');
+                 Promise.reject(1);
+                 s.get(1).onsuccess = () => {
+                     log.push('b');
+                     s.get(1).onsuccess = () => log.push('c');
+                 };
+             };",
+            format!("a,b,{refused},c"),
+        ),
+    ] {
+        with_vm(|vm| {
+            open_seeded(vm);
+            vm.eval(&format!("{WRITE_FROM_A_REJECTION}{script}"))
+                .unwrap();
+            assert_eq!(eval_string(vm, "log.join(',')"), expected, "{script}");
+            assert_eq!(stored(vm), "10", "{script}");
+        });
+    }
+}
+
+/// `commit()` was called before the failed request's event, so the failure aborts the transaction (IndexedDB §5.6 step 5.3). A
+/// listener cannot keep it, not at once and not in a microtask.
+#[test]
+fn a_failure_while_committing_aborts_though_the_event_is_cancelled() {
+    for cancel in [
+        "e.preventDefault(); log.push('cancel');",
+        "Promise.resolve().then(() => { e.preventDefault(); log.push('cancel'); });",
+    ] {
+        with_vm(|vm| {
+            open_seeded(vm);
+            vm.eval(&format!(
+                "const t = db.transaction('s', 'readwrite'), s = t.objectStore('s');
+                 t.onabort = () => log.push('abort');
+                 t.oncomplete = () => log.push('complete');
+                 s.put(11, 1);
+                 s.add(22, 1).onerror = (e) => {{ {cancel} }};
+                 t.commit();"
+            ))
+            .unwrap();
+            assert_eq!(eval_string(vm, "log.join(',')"), "cancel,abort", "{cancel}");
+            assert_eq!(stored(vm), "10", "{cancel}");
+        });
+    }
 }
 
 /// Three connections; the first to hear `versionchange` closes the other two and drops them, and a collection follows. They get no
@@ -309,7 +364,8 @@ fn versionchange_closes_the_others(close: &str) {
              const add = () => {{
                  indexedDB.open('vc', 1).onsuccess = (e) => {{
                      const c = e.target.result;
-                     c.onversionchange = () => {{ log.push('vc'); {close} }};
+                     // Names only the event: a handler that names `c` would keep `c` alive.
+                     c.onversionchange = (e) => {{ const me = e.target; log.push('vc'); {close} }};
                      conns.push(c);
                      if (conns.length < 3) add();
                  }};
@@ -318,21 +374,28 @@ fn versionchange_closes_the_others(close: &str) {
         ))
         .unwrap();
         assert!(eval_bool(vm, "conns.length === 3"), "control");
-        arm_gc_at_alloc(vm, 200);
+        assert_eq!(vm.inner.idb_database_states.len(), 3, "control");
+        arm_gc_at_alloc(vm, 50);
+        assert!(!armed_gc_fired(vm, 50), "control: no collection yet");
         vm.inner.deliver_idb_versionchange("vc", 1, Some(2));
-        assert!(armed_gc_fired(vm, 200), "control: a collection ran");
+        assert!(armed_gc_fired(vm, 50), "control: a collection ran");
         assert_eq!(eval_string(vm, "log.join(',')"), "vc");
+        vm.inner.collect_garbage();
+        assert!(
+            vm.inner.idb_database_states.len() <= 1,
+            "control: nothing but the delivery kept the closed connections"
+        );
     });
 }
 
 #[test]
 fn a_connection_closed_by_an_earlier_versionchange_listener_gets_no_event() {
-    versionchange_closes_the_others("closeOthers(c);");
+    versionchange_closes_the_others("closeOthers(me);");
 }
 
 #[test]
 fn a_connection_closed_in_a_microtask_of_an_earlier_versionchange_listener_gets_no_event() {
-    versionchange_closes_the_others("Promise.resolve().then(() => closeOthers(c));");
+    versionchange_closes_the_others("Promise.resolve().then(() => closeOthers(me));");
 }
 
 /// What a callback returns or throws is kept while its microtasks run, though nothing else refers to it.
@@ -349,7 +412,8 @@ fn the_result_of_a_callback_survives_a_collection_in_its_microtasks() {
                      }})"
                 ),
             );
-            arm_gc_at_alloc(vm, 200);
+            arm_gc_at_alloc(vm, 50);
+            assert!(!armed_gc_fired(vm, 50), "control: no collection yet");
             let value = match vm.inner.invoke_callback(f, JsValue::Undefined, &[]) {
                 Ok(v) if !throws => v,
                 Err(VmError {
@@ -358,7 +422,7 @@ fn the_result_of_a_callback_survives_a_collection_in_its_microtasks() {
                 }) if throws => v,
                 other => panic!("unexpected {other:?}"),
             };
-            assert!(armed_gc_fired(vm, 200), "control: a collection ran");
+            assert!(armed_gc_fired(vm, 50), "control: a collection ran");
             vm.set_global("result", value);
             assert!(eval_bool(vm, "result.tag === 7"));
         }

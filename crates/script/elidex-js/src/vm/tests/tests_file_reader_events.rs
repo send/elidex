@@ -55,7 +55,7 @@ fn a_progress_listener_cannot_start_a_read() {
         events(
             "r.addEventListener('progress', () => {
                  try { r.readAsText(new Blob(['two'])); } catch (e) { log.push(e.name); }
-             });"
+             }, { once: true });"
         ),
         "progress:null,InvalidStateError,load:one,loadend:one"
     );
