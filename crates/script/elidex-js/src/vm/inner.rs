@@ -135,22 +135,19 @@ impl VmInner {
         }
     }
 
-    /// Resolve a constructor's receiver for both `new`-mode and
-    /// call-mode invocations.
+    /// VM-defined receiver selection for native constructors. Construct
+    /// mode reuses any object supplied as `this`. Otherwise, including
+    /// every Call invocation, allocate a fresh Ordinary with `prototype`.
     ///
-    /// - `new F(...)`: caller passes [`super::value::CallMode::Construct`]
-    ///   and `do_new` supplies a pre-allocated object receiver — we
-    ///   must reuse `this` as-is so the constructor initializes the
-    ///   same instance the caller will receive.
-    /// - `F(...)` (call-mode): caller passes [`super::value::CallMode::Call`];
-    ///   allocate a fresh Ordinary with `prototype`. An explicit
-    ///   receiver passed via `F.call(obj, ...)` / `F.apply(obj, ...)`
-    ///   is *not* reused — ECMA-262 §10.1.13
-    ///   OrdinaryCreateFromConstructor always yields a new object.
+    /// For example, ECMA-262 §20.5.1.1 steps 1–2 use the active Error
+    /// function as newTarget on a plain call. OrdinaryCreateFromConstructor
+    /// (§10.1.13 steps 2 and 5) resolves the prototype and creates a new
+    /// object. This helper takes the prototype directly. §10.2.2 step 3.a
+    /// applies only to base ECMAScript function constructors.
     ///
-    /// Implements the "callable constructor" shape of ECMA-262
-    /// §10.2.2 `[[Construct]]` step 5 + §10.1.13
-    /// OrdinaryCreateFromConstructor.
+    /// Conformance defect (`#11-vm-native-ctor-receiver-promotion-admission`):
+    /// a second super() can supply an already initialized object. Reusing
+    /// it can overwrite its brand where a fresh object is required.
     ///
     /// `mode` comes from the entry frame's `NativeContext::mode`
     /// (baked by `Vm::with_call_mode` at the outer dispatch boundary)

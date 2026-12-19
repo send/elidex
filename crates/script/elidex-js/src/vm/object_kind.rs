@@ -1128,21 +1128,16 @@ pub enum ObjectKind {
     /// ShadowRoot / iframe).
     ///
     /// `window.getSelection()` and `document.getSelection()` both resolve
-    /// to this singleton — they return the SAME `ObjectId` per spec
-    /// `[SameObject]` semantics, which the host-data singleton slot
-    /// gives for free (no per-call wrapper allocation).
+    /// to this singleton — they return the SAME `ObjectId`, because
+    /// each returns the one selection associated with the document
+    /// (Selection API §2). The host-data singleton slot gives this for
+    /// free (no per-call wrapper allocation).
     ///
-    /// GC contract: trace fan-out (in `vm/gc/trace.rs`) marks the
-    /// currently-selected `Range` wrapper at
-    /// `HostData::range_instances[selection_state.current_range_id().bits()]`,
-    /// keeping the registry entry alive across sweeps even when the user
-    /// has dropped their JS Range reference.  If the wrapper has not yet
-    /// been materialised (Selection set internally via
-    /// `collapse`/`extend`/`setBaseAndExtent` without anyone calling
-    /// `getRangeAt(0)`), trace fan-out is a no-op — `getRangeAt` builds
-    /// a wrapper on demand, with the `RangeId` as the source of truth.
-    /// Sweep tail clears `HostData::selection_instance` when this
-    /// wrapper is collected.
+    /// GC contract: the wrapper and the wrapper of its associated `Range` are
+    /// roots (`HostData::gc_root_object_ids`) from creation until
+    /// `Vm::unbind`, and until the association ends, respectively. A range set
+    /// internally (`collapse` / `extend` / `setBaseAndExtent`) has no wrapper
+    /// until `getRangeAt(0)` builds one from the `RangeId`.
     #[cfg(feature = "engine")]
     Selection,
     /// `File` instance (File API §4).  Subclass of [`Self::Blob`] via

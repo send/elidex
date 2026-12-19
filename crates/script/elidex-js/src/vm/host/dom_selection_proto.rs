@@ -36,10 +36,9 @@
 //! - `selection_state: Option<SelectionState>` — engine-indep state
 //!   machine (current `RangeId`, direction bias).  Lazily created on
 //!   the first dispatcher entry that needs it.
-//! - `selection_instance: Option<ObjectId>` — canonical `[SameObject]`
+//! - `selection_instance: Option<ObjectId>` — canonical
 //!   wrapper returned by `window.getSelection()` /
-//!   `document.getSelection()`.  Cleared by GC sweep when the wrapper
-//!   becomes unreachable; next `getSelection()` call rebuilds it.
+//!   `document.getSelection()`.  A GC root until `Vm::unbind` clears it.
 //!
 //! Both are `Option<...>` (not maps) because the M4-12 VM is
 //! single-Window single-Document.  Multi-document promotion is
@@ -47,18 +46,11 @@
 //!
 //! ## GC interaction
 //!
-//! `ObjectKind::Selection` is payload-free.  Trace fan-out lives in
-//! `vm/gc/trace.rs`: when this wrapper is marked, the trace marks the
-//! cached `Range` wrapper at
-//! `range_instances[active_range_id.bits()]` so the LiveRangeRegistry
-//! entry survives across sweeps even when the user has dropped their
-//! JS Range reference — but only while this wrapper is itself marked:
-//! the Selection is not a GC root (slot
-//! `#11-selection-range-unregistered-by-gc`).  If no Range wrapper has been materialised
-//! yet (Selection set internally via `collapse(node, 0)` and
-//! `getRangeAt(0)` never called), the trace fan-out is a no-op —
-//! `getRangeAt(0)` builds a wrapper from the still-registered
-//! `RangeId` on demand.
+//! `ObjectKind::Selection` is payload-free.  The wrapper and the wrapper of
+//! its associated `Range` are GC roots (`HostData::gc_root_object_ids`), so
+//! the association holds when script keeps neither (Selection API §2).  A
+//! range set internally (`collapse(node, 0)`) has no wrapper until
+//! `getRangeAt(0)` builds one from the registered `RangeId`.
 
 #![cfg(feature = "engine")]
 
@@ -225,18 +217,19 @@ impl VmInner {
         self.globals.insert(name_sid, JsValue::Object(ctor));
     }
 
-    /// Return the per-document `Selection` `[SameObject]` wrapper,
-    /// allocating it on the first `window.getSelection()` /
+    /// Return the wrapper of the document's one `Selection`
+    /// (Selection API §2), allocating it on the first `window.getSelection()` /
     /// `document.getSelection()` call.  The wrapper itself is
     /// payload-free (`ObjectKind::Selection`); the actual state is
     /// reached via the `HostData::selection_state` singleton.
     ///
     /// Re-allocates after `Vm::unbind` (which clears
     /// `selection_instance` along with the rest of the per-document
-    /// state); a JS reference retained across rebind brand-checks
-    /// successfully but its method calls will surface
-    /// `InvalidStateError` until the next `getSelection()` call
-    /// materialises a fresh wrapper.
+    /// state). A JS reference retained across `Vm::unbind` throws
+    /// `InvalidStateError` from its methods while the VM is unbound.
+    /// After a rebind they act on the new bind's `selection_state`,
+    /// which the first access creates, although `getSelection()`
+    /// returns a different wrapper.
     pub(in crate::vm) fn alloc_or_cached_selection(&mut self) -> ObjectId {
         if let Some(host) = self.host_data.as_deref() {
             if let Some(id) = host.selection_instance {
@@ -459,9 +452,10 @@ fn arg_bool_optional(ctx: &mut NativeContext<'_>, arg: Option<JsValue>) -> Resul
 // Range wrapper materialisation (getRangeAt)
 // ---------------------------------------------------------------------------
 
-/// Build or look up the `[SameObject]` Range wrapper for `range_id`.
+/// Build or look up the Range wrapper for `range_id`.
 /// Reuses the existing `HostData::range_instances` cache so
-/// `sel.getRangeAt(0) === sel.getRangeAt(0)` holds.
+/// `sel.getRangeAt(0) === sel.getRangeAt(0)` holds: `getRangeAt()` returns
+/// the range this selection is associated with (Selection API §3).
 fn wrap_range_id(ctx: &mut NativeContext<'_>, range_id: RangeId) -> ObjectId {
     let host = ctx.host();
     if let Some(&existing) = host.range_instances.get(&range_id.0) {

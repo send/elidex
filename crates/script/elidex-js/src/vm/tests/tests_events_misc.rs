@@ -480,7 +480,7 @@ fn message_event_string_fields_round_trip() {
 #[test]
 fn message_event_source_ports_pass_through() {
     // any-pass-through — no brand check (MessagePort wrapper deferred
-    // to `#11b` M4-12 cutover residual).
+    // to `#11-messageport-transfer`).
     let out = run("var sentinel = { kind: 'window-ish' }; \
          var portsArr = [1, 2, 3]; \
          var e = new MessageEvent('message', { source: sentinel, ports: portsArr }); \
