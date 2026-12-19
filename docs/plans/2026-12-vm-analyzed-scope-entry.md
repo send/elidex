@@ -10,7 +10,7 @@ arrow の本体と、`if (…) { … }` を含む全部の block に書いた関
 `switch (k) { case 1: const y = 5; return y; }` のような普通の code が当たるので、1338 の直後、他の全部より先に入れる。
 
 順: 1338 → この PR (Try、D7、B(b) を含む、VM P4) → iterator drain → X1 (label への jump を含む) → L の parser の部分 → call spread →
-Slice E → X2 → 分岐幅 PR 1 → K。tagged template は Slice E の後。E は DOM lane が持つ。
+Slice E → X2 → 分岐幅 PR 1。K と class の field はこの PR の直後 (PM 2160)。tagged template は Slice E の後。E は DOM lane が持つ。
 loop の外の closure が一つの束縛を共有する修正 (branch vm-share-captured-bindings) は、この PR より先に単独で着地する。
 1338 (branch dom-js-const-store、`2026-12-vm-const-store.md`) が着地するまでは、その branch を base にする。いまは plan だけがある。
 1338 が先なのは、正しい scope を見ると compiler が const を見つけ、1338 の前は実行されない代入でも関数全体を拒むため。
@@ -67,6 +67,9 @@ member の関数や値より前に class の scope で訪ねさせる。この P
 文を直接 compile する (compiler/expr_class.rs:466–487) ので、
 `class C { [(class { static { try {} finally {} } }, 'k')]() {} }` はいま compile できる。表の欠落を CompileError にすると、
 key を訪ねない限りこの script 全体が拒まれる。static block が自分の scope を引く時も同じ。
+解析の深さの上限 (1024) を超えた後に深さの数が戻らない欠陥も、この PR で直す。parser は `1+1+…` を入れ子と数えないので、
+長い式の後の文は全部、解析されないままになる。表の欠落を CompileError にすると、その後に block が一つあるだけで script 全体が拒まれる。
+上限より深い所を解析しないことは変えない (stack guard の PR-1 の W-8 が持つ)。
 代入の分割 pattern も解析は訪ねないが、compiler は中の式を出さずに
 未対応の例外を出す (compiler/expr_assign.rs:272) ので欠落は起きない。
 

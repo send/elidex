@@ -276,10 +276,14 @@ impl ScopeState {
         }
     }
 
-    /// Enter a recursive visit level. Returns false if max depth exceeded.
+    /// Enter a recursive visit level.  Returns false at the maximum depth, in
+    /// which case nothing was entered and there is no level to leave.
     pub(super) fn enter_recursion(&mut self) -> bool {
+        if self.depth >= MAX_NESTING_DEPTH {
+            return false;
+        }
         self.depth += 1;
-        self.depth <= MAX_NESTING_DEPTH
+        true
     }
 
     /// Leave a recursive visit level.

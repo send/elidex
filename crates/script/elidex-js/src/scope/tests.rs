@@ -858,3 +858,22 @@ fn statement_scope_belongs_to_the_function_around_it() {
         assert_eq!(sa.scopes[parent].kind, kind, "{name}");
     }
 }
+
+/// The parser builds a left-associative chain without nesting, so a chain can be deeper
+/// than the analysis goes.  What follows it is analyzed all the same.
+#[test]
+fn statements_after_a_chain_deeper_than_the_limit() {
+    std::thread::Builder::new()
+        .stack_size(16 * 1024 * 1024)
+        .spawn(|| {
+            let chain = vec!["1"; 2000].join("+");
+            let out = parse_script(&format!("{chain}; {chain}; {{ let x; }}"));
+            assert!(out.errors.is_empty(), "{:?}", out.errors);
+            let sa = analyze_scopes(&out.program);
+            let scope = &sa.scopes[sa.stmt_scopes[&(out.program.body[2], ScopePart::Body)]];
+            assert_eq!(r(&out.program, scope.bindings[0].name), "x");
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
