@@ -123,10 +123,6 @@ pub(crate) fn parse_size_value(
     if input.try_parse(|i| i.expect_ident_matching("auto")).is_ok() {
         return Ok(CssValue::Auto);
     }
-    let value = elidex_plugin::css_resolve::strict::parse_literal_length_or_percentage(input)
-        .map_err(|()| ParseError::simple("expected background size"))?;
-    if matches!(value, CssValue::Length(v, _) | CssValue::Percentage(v) if v < 0.0) {
-        return Err(ParseError::simple("negative background size"));
-    }
-    Ok(value)
+    elidex_plugin::css_resolve::strict::parse_non_negative_length_or_percentage(input)
+        .map_err(|()| ParseError::simple("expected non-negative background size"))
 }

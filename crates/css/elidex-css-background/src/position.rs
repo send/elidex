@@ -16,7 +16,7 @@ pub(crate) fn parse_bg_position(
     let (a, first) = component(input)?;
     let (b, second) = input
         .try_parse(component)
-        .unwrap_or((Center, CssValue::Percentage(50.0)));
+        .unwrap_or_else(|_| (Center, CssValue::Keyword("center".into())));
     let pair = match (a, b) {
         (Horizontal | Center | Numeric, Vertical | Center | Numeric) => vec![first, second],
         (Vertical, Horizontal | Center) | (Center, Horizontal) => vec![second, first],
@@ -27,17 +27,16 @@ pub(crate) fn parse_bg_position(
 
 fn component(input: &mut cssparser::Parser<'_, '_>) -> Result<(Axis, CssValue), ParseError> {
     if let Ok(ident) = input.try_parse(cssparser::Parser::expect_ident_cloned) {
-        let (axis, percent) = match ident.to_ascii_lowercase().as_str() {
-            "left" => (Axis::Horizontal, 0.0),
-            "right" => (Axis::Horizontal, 100.0),
-            "top" => (Axis::Vertical, 0.0),
-            "bottom" => (Axis::Vertical, 100.0),
-            "center" => (Axis::Center, 50.0),
+        let keyword = ident.to_ascii_lowercase();
+        let axis = match keyword.as_str() {
+            "left" | "right" => Axis::Horizontal,
+            "top" | "bottom" => Axis::Vertical,
+            "center" => Axis::Center,
             _ => return Err(ParseError::simple("invalid background position keyword")),
         };
-        return Ok((axis, CssValue::Percentage(percent)));
+        return Ok((axis, CssValue::Keyword(keyword)));
     }
-    elidex_plugin::css_resolve::strict::parse_literal_length_or_percentage(input)
+    elidex_plugin::css_resolve::strict::parse_length_or_percentage(input)
         .map(|value| (Axis::Numeric, value))
         .map_err(|()| ParseError::simple("expected length or percentage"))
 }

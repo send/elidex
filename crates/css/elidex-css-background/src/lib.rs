@@ -6,7 +6,8 @@
 
 use elidex_plugin::{
     background::{
-        BackgroundImage, BgAttachment, BgPosition, BgRepeat, BgRepeatAxis, BgSize, BoxArea,
+        BackgroundImage, BackgroundList, BgAttachment, BgPosition, BgRepeat, BgRepeatAxis, BgSize,
+        BoxArea,
     },
     css_resolve::resolve_color,
     ComputedStyle, CssColor, CssPropertyHandler, CssValue, LengthUnit, ParseError,
@@ -116,7 +117,7 @@ impl CssPropertyHandler for BackgroundHandler {
         style: &mut ComputedStyle,
     ) {
         // Other background-* longhands are resolved in bulk by
-        // resolve_background_layers() in elidex-style (not per-property).
+        // resolve_background_lists() in elidex-style (not per-property).
         if name == "background-color" {
             style.background_color = resolve_color(value, style.color);
         }
@@ -145,15 +146,25 @@ impl CssPropertyHandler for BackgroundHandler {
     }
 
     fn get_computed(&self, name: &str, style: &ComputedStyle) -> CssValue {
+        fn computed<T>(list: &BackgroundList<T>, convert: impl Fn(&T) -> CssValue) -> CssValue {
+            match list.values() {
+                [single] => convert(single),
+                values => CssValue::List(values.iter().map(convert).collect()),
+            }
+        }
+        let lists = style.backgrounds();
+        let area = |v: &BoxArea| CssValue::Keyword(box_area_str(*v).into());
         match name {
             "background-color" => CssValue::Color(style.background_color),
-            "background-image" => get_computed_bg_image(style),
-            "background-position" => get_computed_bg_position(style),
-            "background-size" => get_computed_bg_size(style),
-            "background-repeat" => get_computed_bg_repeat(style),
-            "background-origin" => get_computed_bg_origin(style),
-            "background-clip" => get_computed_bg_clip(style),
-            "background-attachment" => get_computed_bg_attachment(style),
+            "background-image" => computed(&lists.images, bg_image_to_css_value),
+            "background-position" => computed(&lists.positions, position_to_css),
+            "background-size" => computed(&lists.sizes, size_to_css),
+            "background-repeat" => computed(&lists.repeats, repeat_to_css),
+            "background-origin" => computed(&lists.origins, area),
+            "background-clip" => computed(&lists.clips, area),
+            "background-attachment" => computed(&lists.attachments, |v| {
+                CssValue::Keyword(attachment_str(*v).into())
+            }),
             _ => CssValue::Initial,
         }
     }
@@ -162,21 +173,6 @@ impl CssPropertyHandler for BackgroundHandler {
 // ---------------------------------------------------------------------------
 // get_computed helpers
 // ---------------------------------------------------------------------------
-
-fn get_computed_bg_image(style: &ComputedStyle) -> CssValue {
-    let Some(ref layers) = style.background_layers else {
-        return CssValue::Keyword("none".to_string());
-    };
-    if layers.len() == 1 {
-        return bg_image_to_css_value(&layers[0].image);
-    }
-    CssValue::List(
-        layers
-            .iter()
-            .map(|l| bg_image_to_css_value(&l.image))
-            .collect(),
-    )
-}
 
 fn bg_image_to_css_value(img: &BackgroundImage) -> CssValue {
     match img {
@@ -336,75 +332,36 @@ fn serialize_angular_stops(stops: &[elidex_plugin::background::ColorStop], s: &m
     }
 }
 
-fn get_computed_bg_position(style: &ComputedStyle) -> CssValue {
-    let Some(ref layers) = style.background_layers else {
-        return BackgroundHandler.initial_value("background-position");
-    };
-    if layers.len() == 1 {
-        return position_to_css(&layers[0].position);
-    }
-    CssValue::List(
-        layers
-            .iter()
-            .map(|l| position_to_css(&l.position))
-            .collect(),
-    )
-}
-
-fn position_to_css(pos: &BgPosition) -> CssValue {
-    use elidex_plugin::background::BgPositionAxis;
-    let x = match &pos.x {
-        BgPositionAxis::Length(v) => CssValue::Length(*v, LengthUnit::Px),
-        BgPositionAxis::Percentage(p) => CssValue::Percentage(*p),
-        BgPositionAxis::Edge(_, offset) => CssValue::Length(*offset, LengthUnit::Px),
-    };
-    let y = match &pos.y {
-        BgPositionAxis::Length(v) => CssValue::Length(*v, LengthUnit::Px),
-        BgPositionAxis::Percentage(p) => CssValue::Percentage(*p),
-        BgPositionAxis::Edge(_, offset) => CssValue::Length(*offset, LengthUnit::Px),
-    };
-    CssValue::SpaceList(vec![x, y])
-}
-
-fn get_computed_bg_size(style: &ComputedStyle) -> CssValue {
-    let Some(ref layers) = style.background_layers else {
-        return BackgroundHandler.initial_value("background-size");
-    };
-    if layers.len() == 1 {
-        return size_to_css(&layers[0].size);
-    }
-    CssValue::List(layers.iter().map(|l| size_to_css(&l.size)).collect())
-}
-
-fn size_to_css(size: &BgSize) -> CssValue {
-    match size {
-        BgSize::Cover => CssValue::Keyword("cover".to_string()),
-        BgSize::Contain => CssValue::Keyword("contain".to_string()),
-        BgSize::Explicit(w, h) => {
-            use elidex_plugin::background::BgSizeDimension;
-            let w_val = match w {
-                Some(BgSizeDimension::Length(v)) => CssValue::Length(*v, LengthUnit::Px),
-                Some(BgSizeDimension::Percentage(p)) => CssValue::Percentage(*p),
-                None => CssValue::Auto,
-            };
-            let h_val = match h {
-                Some(BgSizeDimension::Length(v)) => CssValue::Length(*v, LengthUnit::Px),
-                Some(BgSizeDimension::Percentage(p)) => CssValue::Percentage(*p),
-                None => CssValue::Auto,
-            };
-            CssValue::SpaceList(vec![w_val, h_val])
+fn axis_to_css(axis: &elidex_plugin::background::BgPositionAxis) -> CssValue {
+    use elidex_plugin::{background::BgPositionAxis, CalcExpr};
+    match *axis {
+        BgPositionAxis::Length(v) => CssValue::Length(v, LengthUnit::Px),
+        BgPositionAxis::Percentage(p) => CssValue::Percentage(p),
+        BgPositionAxis::Mixed { percent, px } => {
+            let a = Box::new(CalcExpr::Percentage(percent));
+            let b = Box::new(CalcExpr::Length(px.abs(), LengthUnit::Px));
+            CssValue::Calc(Box::new(if px < 0. {
+                CalcExpr::Sub(a, b)
+            } else {
+                CalcExpr::Add(a, b)
+            }))
         }
     }
 }
 
-fn get_computed_bg_repeat(style: &ComputedStyle) -> CssValue {
-    let Some(ref layers) = style.background_layers else {
-        return CssValue::Keyword("repeat".to_string());
-    };
-    if layers.len() == 1 {
-        return repeat_to_css(&layers[0].repeat);
+fn position_to_css(pos: &BgPosition) -> CssValue {
+    CssValue::SpaceList(vec![axis_to_css(&pos.x), axis_to_css(&pos.y)])
+}
+
+fn size_to_css(size: &BgSize) -> CssValue {
+    match size {
+        BgSize::Cover => CssValue::Keyword("cover".into()),
+        BgSize::Contain => CssValue::Keyword("contain".into()),
+        BgSize::Explicit(w, h) => CssValue::SpaceList(vec![
+            w.as_ref().map_or(CssValue::Auto, axis_to_css),
+            h.as_ref().map_or(CssValue::Auto, axis_to_css),
+        ]),
     }
-    CssValue::List(layers.iter().map(|l| repeat_to_css(&l.repeat)).collect())
 }
 
 fn repeat_to_css(r: &BgRepeat) -> CssValue {
@@ -437,55 +394,10 @@ fn box_area_str(area: BoxArea) -> &'static str {
     }
 }
 
-fn get_computed_bg_origin(style: &ComputedStyle) -> CssValue {
-    let Some(ref layers) = style.background_layers else {
-        return CssValue::Keyword("padding-box".to_string());
-    };
-    if layers.len() == 1 {
-        return CssValue::Keyword(box_area_str(layers[0].origin).to_string());
-    }
-    CssValue::List(
-        layers
-            .iter()
-            .map(|l| CssValue::Keyword(box_area_str(l.origin).to_string()))
-            .collect(),
-    )
-}
-
-fn get_computed_bg_clip(style: &ComputedStyle) -> CssValue {
-    let Some(ref layers) = style.background_layers else {
-        return CssValue::Keyword("border-box".to_string());
-    };
-    if layers.len() == 1 {
-        return CssValue::Keyword(box_area_str(layers[0].clip).to_string());
-    }
-    CssValue::List(
-        layers
-            .iter()
-            .map(|l| CssValue::Keyword(box_area_str(l.clip).to_string()))
-            .collect(),
-    )
-}
-
 fn attachment_str(a: BgAttachment) -> &'static str {
     match a {
         BgAttachment::Scroll => "scroll",
         BgAttachment::Fixed => "fixed",
         BgAttachment::Local => "local",
     }
-}
-
-fn get_computed_bg_attachment(style: &ComputedStyle) -> CssValue {
-    let Some(ref layers) = style.background_layers else {
-        return CssValue::Keyword("scroll".to_string());
-    };
-    if layers.len() == 1 {
-        return CssValue::Keyword(attachment_str(layers[0].attachment).to_string());
-    }
-    CssValue::List(
-        layers
-            .iter()
-            .map(|l| CssValue::Keyword(attachment_str(l.attachment).to_string()))
-            .collect(),
-    )
 }

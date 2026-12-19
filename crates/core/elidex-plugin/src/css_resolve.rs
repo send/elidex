@@ -137,8 +137,8 @@ fn percentage_wide(base: f32, percent: f32) -> f64 {
 /// for percentage terms (e.g. containing block width).
 #[must_use]
 pub fn resolve_calc_expr(expr: &CalcExpr, percentage_base: f32, ctx: &ResolveContext) -> f32 {
-    let result = match resolve_calc_typed(expr, percentage_base, ctx) {
-        CalcResolved::Length(l) => l,
+    let result = match resolve_calc_typed(expr, ctx) {
+        CalcResolved::Length(px, percent) => px + f64::from(percentage_base) * percent / 100.0,
         CalcResolved::Scalar(_) => 0.0,
     };
     finite_length(result)
@@ -149,9 +149,9 @@ pub fn resolve_calc_expr(expr: &CalcExpr, percentage_base: f32, ctx: &ResolveCon
 pub fn resolve_flex_factor(value: &CssValue, ctx: &ResolveContext) -> Option<f32> {
     let n = match value {
         CssValue::Number(n) => f64::from(*n),
-        CssValue::Calc(expr) => match resolve_calc_typed(expr, 0.0, ctx) {
+        CssValue::Calc(expr) => match resolve_calc_typed(expr, ctx) {
             CalcResolved::Scalar(n) => n,
-            CalcResolved::Length(_) => return None,
+            CalcResolved::Length(..) => return None,
         },
         _ => return None,
     };
@@ -370,52 +370,64 @@ pub fn resolve_color(value: &CssValue, current_color: CssColor) -> CssColor {
 
 // --- Internal helpers ---
 
+/// Preserve the two coefficients of a length-percentage until its basis is known.
+/// Returns (CSS pixels, percentage points).
+#[must_use]
+pub fn calc_length_percentage(expr: &CalcExpr, ctx: &ResolveContext) -> (f32, f32) {
+    match resolve_calc_typed(expr, ctx) {
+        CalcResolved::Length(px, percent) => (finite_length(px), finite_length(percent)),
+        CalcResolved::Scalar(_) => (0.0, 0.0),
+    }
+}
+
 enum CalcResolved {
-    Length(f64),
+    Length(f64, f64),
     Scalar(f64),
 }
 
-fn resolve_calc_typed(expr: &CalcExpr, percentage_base: f32, ctx: &ResolveContext) -> CalcResolved {
+fn resolve_calc_typed(expr: &CalcExpr, ctx: &ResolveContext) -> CalcResolved {
     match expr {
-        CalcExpr::Length(v, unit) => CalcResolved::Length(resolve_length_wide(*v, *unit, ctx)),
-        CalcExpr::Percentage(p) => CalcResolved::Length(percentage_wide(percentage_base, *p)),
+        CalcExpr::Length(v, unit) => CalcResolved::Length(resolve_length_wide(*v, *unit, ctx), 0.0),
+        CalcExpr::Percentage(p) => CalcResolved::Length(0.0, f64::from(*p)),
         CalcExpr::Number(n) => CalcResolved::Scalar(f64::from(*n)),
         CalcExpr::Add(a, b) | CalcExpr::Sub(a, b) => {
             let is_sub = matches!(expr, CalcExpr::Sub(..));
-            let left = resolve_calc_typed(a, percentage_base, ctx);
-            let right = resolve_calc_typed(b, percentage_base, ctx);
+            let left = resolve_calc_typed(a, ctx);
+            let right = resolve_calc_typed(b, ctx);
             let op: fn(f64, f64) -> f64 = if is_sub { |a, b| a - b } else { |a, b| a + b };
             match (left, right) {
-                (CalcResolved::Length(l1), CalcResolved::Length(l2)) => {
-                    CalcResolved::Length(op(l1, l2))
+                (CalcResolved::Length(l1, p1), CalcResolved::Length(l2, p2)) => {
+                    CalcResolved::Length(op(l1, l2), op(p1, p2))
                 }
                 (CalcResolved::Scalar(s1), CalcResolved::Scalar(s2)) => {
                     CalcResolved::Scalar(op(s1, s2))
                 }
-                _ => CalcResolved::Length(0.0),
+                _ => CalcResolved::Length(0.0, 0.0),
             }
         }
         CalcExpr::Mul(a, b) => {
-            let left = resolve_calc_typed(a, percentage_base, ctx);
-            let right = resolve_calc_typed(b, percentage_base, ctx);
+            let left = resolve_calc_typed(a, ctx);
+            let right = resolve_calc_typed(b, ctx);
             match (left, right) {
-                (CalcResolved::Length(l), CalcResolved::Scalar(s))
-                | (CalcResolved::Scalar(s), CalcResolved::Length(l)) => CalcResolved::Length(l * s),
+                (CalcResolved::Length(px, percent), CalcResolved::Scalar(s))
+                | (CalcResolved::Scalar(s), CalcResolved::Length(px, percent)) => {
+                    CalcResolved::Length(px * s, percent * s)
+                }
                 (CalcResolved::Scalar(s1), CalcResolved::Scalar(s2)) => {
                     CalcResolved::Scalar(s1 * s2)
                 }
-                _ => CalcResolved::Length(0.0),
+                _ => CalcResolved::Length(0.0, 0.0),
             }
         }
         CalcExpr::Div(a, b) => {
-            let left = resolve_calc_typed(a, percentage_base, ctx);
-            let right = resolve_calc_typed(b, percentage_base, ctx);
+            let left = resolve_calc_typed(a, ctx);
+            let right = resolve_calc_typed(b, ctx);
             match (left, right) {
-                (CalcResolved::Length(l), CalcResolved::Scalar(s)) => {
+                (CalcResolved::Length(px, percent), CalcResolved::Scalar(s)) => {
                     if s == 0.0 {
-                        CalcResolved::Length(0.0)
+                        CalcResolved::Length(0.0, 0.0)
                     } else {
-                        CalcResolved::Length(l / s)
+                        CalcResolved::Length(px / s, percent / s)
                     }
                 }
                 (CalcResolved::Scalar(s1), CalcResolved::Scalar(s2)) => {
@@ -425,7 +437,7 @@ fn resolve_calc_typed(expr: &CalcExpr, percentage_base: f32, ctx: &ResolveContex
                         CalcResolved::Scalar(s1 / s2)
                     }
                 }
-                _ => CalcResolved::Length(0.0),
+                _ => CalcResolved::Length(0.0, 0.0),
             }
         }
     }
@@ -584,6 +596,15 @@ mod tests {
             Box::new(CalcExpr::Length(20.0, LengthUnit::Px)),
         );
         assert_eq!(resolve_calc_expr(&expr, 0.0, &ctx), 30.0);
+    }
+
+    #[test]
+    fn calc_keeps_percentage_when_pixel_coefficient_is_large() {
+        let scale = Box::new(CalcExpr::Number(2.));
+        let length = Box::new(CalcExpr::Length(1e20, LengthUnit::Px));
+        let percent = Box::new(CalcExpr::Percentage(25.));
+        let expr = CalcExpr::Div(Box::new(CalcExpr::Add(length, percent)), scale);
+        assert_eq!(calc_length_percentage(&expr, &default_ctx()), (5e19, 12.5));
     }
 
     #[test]

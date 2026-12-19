@@ -178,7 +178,7 @@ fn literal_and_substituted_background_reset_the_prior_image() {
         );
         let (mut dom, _, _, body) = build_simple_dom();
         resolve_styles(&mut dom, &[&sheet], Size::new(800., 600.));
-        assert!(get_style(&dom, body).background_layers.is_none());
+        assert!(get_style(&dom, body).background_lists.is_none());
         let sheets = [&sheet];
         let entries = super::super::cascade::collect_and_cascade(
             body,

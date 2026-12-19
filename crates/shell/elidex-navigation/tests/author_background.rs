@@ -57,7 +57,7 @@ fn loaded_author_backgrounds() {
     assert_eq!(style.break_before.as_ref(), "page");
     assert!(!style.transform.is_empty());
     assert!(matches!(
-        style.background_layers.as_ref().unwrap()[0].size,
+        style.backgrounds().sizes.values()[0],
         elidex_plugin::background::BgSize::Cover
     ));
     let anim = page
@@ -84,18 +84,14 @@ fn loaded_author_backgrounds() {
         let node = page.dom.find_by_id(page.document, id).unwrap();
         let style = page.dom.world().get::<&ComputedStyle>(node).unwrap();
         if id == "short" {
-            let repeat = &style.background_layers.as_ref().unwrap()[0].repeat;
+            let repeat = &style.backgrounds().repeats.values()[0];
             assert_eq!(repeat.x, elidex_plugin::background::BgRepeatAxis::NoRepeat);
             assert_eq!(repeat.y, elidex_plugin::background::BgRepeatAxis::NoRepeat);
         }
         if id == "external" {
             assert_eq!(style.background_color, elidex_plugin::CssColor::WHITE);
         }
-        let image = style
-            .background_layers
-            .as_ref()
-            .and_then(|layers| layers.first())
-            .map(|l| &l.image);
+        let image = style.backgrounds().images.values().first();
         if !matches!(image, Some(BackgroundImage::Url(value)) if value.ends_with(expected)) {
             failed.push(format!("{id}: {image:?}"));
         }

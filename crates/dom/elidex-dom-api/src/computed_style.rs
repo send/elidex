@@ -80,6 +80,28 @@ mod tests {
     }
 
     #[test]
+    fn computed_background_shorthand_uses_computed_lists() {
+        let mut dom = EcsDom::new();
+        let elem = connected_element(&mut dom, "html");
+        dom.set_attribute(elem, "style", "background:top left / cover, none");
+        elidex_style::resolve_styles(&mut dom, &[], elidex_plugin::Size::new(800., 600.));
+        let mut session = SessionCore::new();
+        let property = [JsValue::String("background".into())];
+        assert_eq!(
+            crate::style::StyleGetPropertyValue
+                .invoke(elem, &property, &mut session, &mut dom)
+                .unwrap(),
+            JsValue::String("left top / cover, none".into())
+        );
+        assert_eq!(
+            GetComputedStyle
+                .invoke(elem, &property, &mut session, &mut dom)
+                .unwrap(),
+            JsValue::String("0% 0% / cover, none".into())
+        );
+    }
+
+    #[test]
     fn get_computed_display() {
         let mut dom = EcsDom::new();
         let elem = connected_element(&mut dom, "div");

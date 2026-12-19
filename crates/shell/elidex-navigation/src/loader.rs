@@ -518,7 +518,7 @@ fn fetch_and_cache<S: std::hash::BuildHasher>(
     }
 }
 
-/// Fetch and attach background images for all elements with `background_layers`.
+/// Fetch and attach background images for all elements with `background_lists`.
 ///
 /// Walks all entities with a `ComputedStyle`, checks for URL-based background
 /// layers, fetches/decodes images, and inserts `BackgroundImages` components.
@@ -530,26 +530,26 @@ pub fn fetch_background_images<S: std::hash::BuildHasher>(
     url_cache: &mut std::collections::HashMap<String, Arc<ImageData>, S>,
 ) {
     // Collect entities that need background images.
-    let mut entities_with_bg: Vec<(Entity, Vec<BackgroundImage>)> = Vec::new();
+    let mut entities_with_bg = Vec::new();
     {
         let world = dom.world();
         for (entity, style) in &mut world.query::<(Entity, &ComputedStyle)>() {
-            if let Some(ref layers) = style.background_layers {
-                let images: Vec<BackgroundImage> = layers.iter().map(|l| l.image.clone()).collect();
-                entities_with_bg.push((entity, images));
+            if let Some(lists) = &style.background_lists {
+                if lists
+                    .images
+                    .values()
+                    .iter()
+                    .any(|img| matches!(img, BackgroundImage::Url(_)))
+                {
+                    entities_with_bg.push((entity, lists.images.clone()));
+                }
             }
         }
     }
 
     for (entity, images) in entities_with_bg {
-        let has_url = images
-            .iter()
-            .any(|img| matches!(img, BackgroundImage::Url(_)));
-        if !has_url {
-            continue;
-        }
-
         let layers: Vec<Option<Arc<ImageData>>> = images
+            .values()
             .iter()
             .map(|img| match img {
                 BackgroundImage::Url(url_str) => {

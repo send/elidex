@@ -33,19 +33,23 @@ fn background_shorthand_image_and_reset() {
         "red url(a.png), none",
     ] {
         let style = resolve_background(value);
-        let layers = style.background_layers.as_deref().unwrap_or_default();
+        let layers = style.backgrounds().layers().collect::<Vec<_>>();
+        let layers = layers.as_slice();
         let expected = match value {
-            "none" => layers.is_empty() && style.background_color == CssColor::TRANSPARENT,
+            "none" => {
+                matches!(layers,[layer] if *layer.image==BackgroundImage::None)
+                    && style.background_color == CssColor::TRANSPARENT
+            }
             "none none" | "red url(a.png), none" => {
-                matches!(layers, [layer] if layer.image == BackgroundImage::Url("prior.png".into()))
+                matches!(layers, [layer] if *layer.image == BackgroundImage::Url("prior.png".into()))
                     && style.background_color == CssColor::RED
             }
             "#fff url(a.png)" => {
-                matches!(layers, [layer] if layer.image == BackgroundImage::Url("a.png".into()))
+                matches!(layers, [layer] if *layer.image == BackgroundImage::Url("a.png".into()))
                     && style.background_color == CssColor::WHITE
             }
             "url(a.png) no-repeat" => {
-                matches!(layers, [layer] if layer.image == BackgroundImage::Url("a.png".into())
+                matches!(layers, [layer] if *layer.image == BackgroundImage::Url("a.png".into())
                     && layer.repeat.x == BgRepeatAxis::NoRepeat && layer.repeat.y == BgRepeatAxis::NoRepeat)
                     && style.background_color == CssColor::TRANSPARENT
             }
@@ -103,9 +107,9 @@ fn background_layers_keep_pairs_and_nested_commas() {
     let text = "linear-gradient(red, blue) center / cover content-box no-repeat repeat border-box, url(b.png) top / 20px auto repeat-x #fff";
     let style = resolve_background(text);
     assert_eq!(style.background_color, CssColor::WHITE);
-    let layers = style.background_layers.unwrap();
+    let layers = style.backgrounds().layers().collect::<Vec<_>>();
     assert_eq!(layers.len(), 2);
-    assert_eq!(layers[0].size, BgSize::Cover);
+    assert_eq!(*layers[0].size, BgSize::Cover);
     assert_eq!(layers[0].position.y, BgPositionAxis::Percentage(50.0));
     assert_eq!(layers[0].repeat.x, BgRepeatAxis::NoRepeat);
     assert_eq!(layers[0].repeat.y, BgRepeatAxis::Repeat);
@@ -147,9 +151,9 @@ fn background_substitution_and_recovery_preserve_image() {
     resolve_styles(&mut dom, &[&sheet], Size::new(800., 600.));
     let style = get_style(&dom, body);
     assert_eq!(style.color, CssColor::BLUE);
-    let layers = style.background_layers.unwrap();
-    assert_eq!(layers[0].image, BackgroundImage::Url("x.png".into()));
-    assert_eq!(layers[0].size, elidex_plugin::background::BgSize::Cover);
+    let layers = style.backgrounds().layers().collect::<Vec<_>>();
+    assert_eq!(*layers[0].image, BackgroundImage::Url("x.png".into()));
+    assert_eq!(*layers[0].size, elidex_plugin::background::BgSize::Cover);
 }
 
 #[test]
@@ -164,7 +168,7 @@ fn background_omits_initial_components_and_round_trips_all_members() {
         ("border-box border-box", "border-box"),
         ("content-box padding-box", "content-box padding-box"),
         ("0% 0% / 10px", "0% 0% / 10px auto"),
-        ("center / cover", "50% 50% / cover"),
+        ("center / cover", "center center / cover"),
         ("url(x.png) no-repeat", "url(\"x.png\") no-repeat"),
     ] {
         let style = elidex_css::parse_inline_style(&format!("background: {input}"), Some(registry));
