@@ -245,7 +245,7 @@ No spec step changes branch; each touch is on one side of the seam, and the one 
 | Web IDL §3.2.21.1 Creating a sequence from an iterable | step 4's iteration | step 1 GetIteratorFromMethod: non-Object iterator → TypeError; first `next()`; the `iter_close` on the non-empty branch is Pc's removal site (base `:1030` → `B:163`) | `ensure_empty_transfer_list` → `B` (moved) | ✓ | yes |
 | ECMA-262 §7.4.9 IteratorStep ( iteratorRecord ) | abrupt `next()` | propagated without a close (comment cite) | `ensure_empty_transfer_list` → `B` (moved) | ✓ | yes |
 | ECMA-262 §7.4.10 IteratorStepValue ( iteratorRecord ) | as §7.4.9 | same | `ensure_empty_transfer_list` → `B` (moved) | ✓ | yes |
-| ECMA-262 §7.4.11 IteratorClose ( iteratorRecord, completion ) | VM-defined, not a §7.4.11 step | the VM closes as if the completion were normal, then throws DataCloneError, so a `.return()` throw wins; step 5 ("If completion is a throw completion, return ? completion") would keep the throw — a defect against the spec, and §3.2.21.1 has no IteratorClose step; Pc deletes the call. The moved comment (base `:1024`-`:1029`) carries the same attribution: S1 (§7) | `ensure_empty_transfer_list` → `B` (moved) | ✓ | yes |
+| ECMA-262 §7.4.11 IteratorClose ( iteratorRecord, completion ) | VM-defined, not a §7.4.11 step | the VM closes as if the completion were normal, then throws DataCloneError, so a `.return()` throw wins; step 5 ("If completion is a throw completion, return ? completion") would keep the throw — a defect against the spec, and §3.2.21.1 has no IteratorClose step; Pc deletes the call. The moved comment (base `:1024`-`:1029`) carried the same attribution; S1 corrects its text, and Pc deletes it with the call (§7) | `ensure_empty_transfer_list` → `B` (moved) | ✓ | yes |
 | WHATWG HTML §9.3.3 Posting messages | transfer argument | same conversion via the shared helper | `vm/host/pending_tasks.rs:661` (call path only) | ✓ | yes |
 | WHATWG HTML §2.7.4 StructuredSerializeInternal ( value, forStorage [ , memory ] ) | cited steps | per-kind arms | `clone_recursive`, `classify`, per-kind helpers — stay in `A` (−1) | ✓ | yes |
 | WHATWG HTML §2.7.5 StructuredSerialize ( value ) | fused entry | — | `clone_value` — stays in `A` | ✓ | yes |
@@ -376,8 +376,8 @@ F edits no comment (G-2/G-3), so each pre-existing claim goes to a receiver (CLA
   (`:38`-`:41`), to a slot S1's PR registers only after a ledger check finds none; also measured: "(Phase 2 does not
   support transferables)" (`:1003`-`:1004`), the user-visible "Transferable objects are not yet supported." (~`:1035`),
   "when the GC safety token refactor lands (see `project_gc_safety_token.md`)" (`:28`-`:30`, a memory file, not a
-  slot). The IteratorClose comment (`:1024`-`:1029`, §3) is **not** S1's: Pc deletes it with the `iter_close` it
-  describes (row Pc's removal; L-2);
+  slot). The IteratorClose comment (`:1024`-`:1029`, §3): S1 corrects its text to VM-defined; Pc deletes it with the
+  `iter_close` it describes (row Pc's removal; L-2);
   (d) two visibilities wider than their consumers: `clone_value` `pub(crate)`, all of whose consumers are under
   `vm::host` (`pending_tasks.rs:53` / `:581`, `indexeddb/value.rs:382`, `B`), so `pub(super)` suffices; and
   `native_structured_clone` `pub(super)`, used only in its own file (`git grep -n -w` above). Not a defect against
@@ -397,7 +397,7 @@ F edits no comment (G-2/G-3), so each pre-existing claim goes to a receiver (CLA
   step 1 throws a TypeError for every non-Object, `null` included, and §3.2.17 step 4.1.4 hands a `null` member to
   it; `ensure_empty_transfer_list` (base `:970`) returns `Ok(())` for `null`, so `structuredClone(1, {transfer: null})`
   returns 1 and `postMessage`'s `null` transfer (via `pending_tasks.rs:661`) is accepted. Not Pc's (Pc removes the
-  `IteratorClose`, not a conversion branch) and not S1's (S1 is comments and visibility). Owner VM P4; Trigger: F's
+  `IteratorClose`, not a conversion branch) and not S1's (S1 is comments and visibility). Owner VM P4; Re-eval-date 2027-01-15 (PM 1818); Trigger: F's
   landing (the site is then `B`); a red test on both entry points comes first. Registered by the PM (Q9).
 
 ## §8. PM answers (PM 1765, 2026-12-12), and round-2 questions
