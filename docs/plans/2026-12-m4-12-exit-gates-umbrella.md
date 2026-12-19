@@ -201,7 +201,7 @@ The existing `deny` job, the weekly `audit.yml` and `codeql.yml` stay as they ar
 | Feature | Slot(s) | Observable absence |
 |---|---|---|
 | Content Security Policy directives other than `frame-ancestors`, which is enforced for iframes (I4): `script-src` with its nonces and hashes, inline handlers, `base-uri` | `#11-csp-inline-handler-enforcement`; the `base-uri` facet of `#11-document-base-url` | silent: scripts run unchecked |
-| Subresource Integrity: the `integrity` attribute of `<script>` and `<link>` is reflected to scripts and compared with nothing | none yet; the receiver is the network program (dependency-order X47), and G1-1 names the slot | silent: a script whose content does not match runs |
+| Subresource Integrity: the `integrity` attribute of `<script>` and `<link>` is reflected to scripts and compared with nothing | `#11-subresource-integrity-not-checked` (the network program, dependency-order X47) | silent: a script whose content does not match runs |
 | Trusted Types | `#11-trusted-types` | detectable (the API is absent) |
 | COEP and Integrity-Policy members of the policy container | `#11-policy-container-members` | silent: headers ignored |
 | Sandboxing flags beyond those the iframe flag set holds today (worker CSP sandbox, popup propagation) | `#11-sandbox-flag-set-sources` | silent |
