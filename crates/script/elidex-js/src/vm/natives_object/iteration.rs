@@ -102,7 +102,13 @@ pub(in super::super) fn native_object_assign(
             // A preceding setter can delete a later source key or change
             // its enumerability. Snapshot keys, then recheck each descriptor.
             let src = vm.get_object(src_id);
-            let enumerable = src.storage.get(key, &vm.shapes).map_or_else(
+            let descriptor = src.storage.get(key, &vm.shapes);
+            // A redefined array index can still have a stale dense element.
+            // Read the same descriptor that determined enumerability.
+            let array_slot = descriptor
+                .filter(|_| matches!(src.kind, ObjectKind::Array { .. }))
+                .map(|(slot, _)| *slot);
+            let enumerable = descriptor.map_or_else(
                 || match (&src.kind, key) {
                     (ObjectKind::Array { elements }, PropertyKey::String(sid)) => {
                         parse_array_index_u32(vm.strings.get(sid))
@@ -144,7 +150,11 @@ pub(in super::super) fn native_object_assign(
                 PropertyKey::String(s) => JsValue::String(s),
                 PropertyKey::Symbol(s) => JsValue::Symbol(s),
             };
-            let value = vm.get_element(source, js_key)?;
+            let value = if let Some(slot) = array_slot {
+                vm.resolve_slot(slot, source)?
+            } else {
+                vm.get_element(source, js_key)?
+            };
             // ECMA-262 §20.1.2.1 step 3.a.iii.2.b: Set with Throw=true.
             // Keep getter results live across conversions performed by Set.
             let mut scope = vm.push_stack_scope();

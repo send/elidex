@@ -831,6 +831,19 @@ fn css_supports_requires_a_supported_property_and_valid_var_syntax() {
     }
 }
 #[test]
+fn object_assign_set_style_inherited_index_setter() {
+    let out = run("var s=document.body.style, seen=0;
+         Object.defineProperty(Object.getPrototypeOf(s),'0',{set:function(v){seen=v;}});
+         s[0]=7;
+         var blocked=false;
+         try { Object.defineProperty(s,'0',{value:8}); } catch(e) { blocked=true; }
+         s.color='red';
+         try { s[0]=9; } catch(e) {}
+         seen + '/' + blocked + '/' + s[0];");
+    assert_eq!(out, "7/true/color");
+}
+
+#[test]
 fn object_assign_set_style() {
     let result = run("var s=document.body.style; \
         Object.assign(s,{backgroundColor:'red'}); \

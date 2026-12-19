@@ -322,17 +322,8 @@ impl VmInner {
         // CSSStyleProperties attributes live on the prototype (Web IDL
         // §3.7.6). Only indexed keys need special deletion behavior.
         #[cfg(feature = "engine")]
-        if matches!(
-            self.get_object(id).kind,
-            super::value::ObjectKind::CSSStyleDeclaration { .. }
-                | super::value::ObjectKind::CSSRuleStyleDeclaration { .. }
-        ) {
-            if let PropertyKey::String(sid) = pk {
-                let result = super::host::css_style_declaration::try_indexed_delete(self, id, sid);
-                if let Some(r) = result {
-                    return r;
-                }
-            }
+        if super::host::css_style_declaration::is_supported_index(self, id, pk)? {
+            return Ok(false);
         }
         // Storage named-property exotic [[Delete]] — `delete
         // localStorage.k` removes the stored entry.  Built-in method
@@ -397,6 +388,12 @@ impl VmInner {
             NoSetter,
         }
 
+        // Unsupported indices can reach an inherited setter before
+        // [[DefineOwnProperty]] is attempted on the receiver.
+        #[cfg(feature = "engine")]
+        if super::host::css_style_declaration::is_supported_index(self, id, pk)? {
+            return Err(VmError::type_error("Cannot assign to read only property"));
+        }
         // Step 1: read own descriptor on target (no mutation yet).
         let own = {
             let obj_ref = self.objects[id.0 as usize].as_ref().unwrap();
@@ -481,6 +478,8 @@ impl VmInner {
                 "Cannot add property to a non-extensible object",
             ));
         }
+        #[cfg(feature = "engine")]
+        super::host::css_style_declaration::check_index_definition(self, recv_id, pk)?;
         self.define_shaped_property(
             recv_id,
             pk,
@@ -523,8 +522,6 @@ impl VmInner {
                 return result;
             }
         }
-        #[cfg(feature = "engine")]
-        super::host::css_style_declaration::check_index_definition(self, target_id, pk)?;
         // Storage named-property exotic [[Set]] — `localStorage.k =
         // v` writes via the storage backend; setItem path enforces
         // the 5 MiB origin quota.

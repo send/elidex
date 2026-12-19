@@ -26,6 +26,16 @@ fn object_values_mixed_data_and_accessor() {
 }
 
 #[test]
+fn object_assign_set_array_getter_shadows_dense_element() {
+    assert!(eval_bool(
+        "var src=[1,3], calls=0;
+         Object.defineProperty(src,'0',{enumerable:true,get:function(){calls++;return this[1]+1;}});
+         var out=Object.assign({},src);
+         calls===1 && out[0]===4 && out[1]===3;"
+    ));
+}
+
+#[test]
 fn object_assign_set_uses_own_and_inherited_setters() {
     assert!(eval_bool(
         "var proto={}, dst=Object.create(proto), seen=''; \

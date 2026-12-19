@@ -614,21 +614,25 @@ pub(crate) fn check_index_definition(
     Ok(())
 }
 
-/// Web IDL §3.9.4 step 1: only supported indices reject deletion.
-/// CSSOM §6.6.1 item() returns the empty string for an unsupported index.
-/// All other keys use ordinary own-property deletion (steps 3–4).
-pub(crate) fn try_indexed_delete(
+/// Web IDL §3.9.1 and §3.9.4: only supported indices are own
+/// read-only properties. CSSOM §6.6.1 item() returns "" otherwise.
+pub(crate) fn is_supported_index(
     vm: &mut VmInner,
     id: ObjectId,
-    key: StringId,
-) -> Option<Result<bool, VmError>> {
-    let index = super::super::coerce_format::parse_array_index_u32(vm.strings.get(key))?;
-    let recv = decode_receiver(vm, id)?;
-    let empty = vm.well_known.empty;
-    Some(
-        indexed_get(vm, recv, index)
-            .map(|value| matches!(value, JsValue::String(sid) if sid == empty)),
-    )
+    key: super::super::value::PropertyKey,
+) -> Result<bool, VmError> {
+    let super::super::value::PropertyKey::String(sid) = key else {
+        return Ok(false);
+    };
+    let Some(recv) = decode_receiver(vm, id) else {
+        return Ok(false);
+    };
+    let Some(index) = super::super::coerce_format::parse_array_index_u32(vm.strings.get(sid))
+    else {
+        return Ok(false);
+    };
+    let value = indexed_get(vm, recv, index)?;
+    Ok(!matches!(value, JsValue::String(sid) if sid == vm.well_known.empty))
 }
 
 // ---------------------------------------------------------------------------
