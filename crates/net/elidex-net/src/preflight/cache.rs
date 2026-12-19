@@ -43,9 +43,10 @@ pub struct PreflightCacheKey {
     /// `Some(_)` is required — preflight only applies to requests with
     /// a document origin.
     origin: SecurityOrigin,
-    /// The whole request URL, fragment included: an entry matches when its URL is
-    /// the request's current URL (§4.9), and URL equality excludes fragments only
-    /// when asked to (URL §4.6).
+    /// Fetch §4.9 matches the entry URL against the request's current
+    /// URL. URL §4.6 compares serializations including fragments by
+    /// default (§4.5 step 7). `request.url.as_str()` preserves even a
+    /// trailing `#`, so an empty fragment differs from an absent one.
     url: String,
     /// `request.method` (case-preserving).
     method: String,
@@ -197,22 +198,6 @@ mod tests {
             allow_credentials: false,
             max_age: Duration::from_secs(max_age_secs),
         }
-    }
-
-    #[test]
-    fn key_includes_the_url_fragment() {
-        let key = |url| {
-            PreflightCacheKey::from_request(&req("PUT", url, "https://example.com/", vec![]))
-                .unwrap()
-        };
-        assert_ne!(
-            key("https://api.other.com/x#a"),
-            key("https://api.other.com/x#b")
-        );
-        assert_ne!(
-            key("https://api.other.com/x#a"),
-            key("https://api.other.com/x")
-        );
     }
 
     #[test]

@@ -148,11 +148,13 @@ impl HttpTransport {
 
             // Build hyper request
             let authority = build_authority(&request.url)?;
-            let path_and_query = request.url[url::Position::BeforePath..].to_string();
+            // RFC 9110 §7.1 excludes the fragment from the HTTP target.
+            // Drop it before http::Uri checks the input length.
+            let path_and_query = &request.url[url::Position::BeforePath..url::Position::AfterQuery];
 
             let mut builder = HyperRequest::builder()
                 .method(request.method.as_str())
-                .uri(&path_and_query);
+                .uri(path_and_query);
 
             // Set Host header (including port for non-default ports)
             builder = builder.header("host", &authority);
