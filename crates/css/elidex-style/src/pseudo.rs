@@ -50,8 +50,7 @@ pub(crate) fn generate_pseudo_entity(
         stylesheets.base,
     );
 
-    // CSS Generated Content §2: on pseudo-elements, `content: normal` computes
-    // to `none`.  Both `normal` and `none` suppress generation.
+    // CSS Content 3 §1: only a content list generates this pseudo-element.
     if !matches!(pe_style.content, ContentValue::Items(_)) {
         return;
     }
@@ -98,7 +97,7 @@ fn resolve_pseudo_style(
         &winners,
         parent_style,
         ctx,
-        StyleSubject::Element,
+        StyleSubject::BeforeOrAfter,
         effective_parent,
     );
 
