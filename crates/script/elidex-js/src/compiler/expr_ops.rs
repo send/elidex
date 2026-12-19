@@ -168,6 +168,20 @@ pub(super) fn compile_unary_expr(
     Ok(())
 }
 
+fn emit_const_update(fc: &mut FunctionCompiler, loc: VarLocation, op: UpdateOp) {
+    // §13.4.2.1–§13.4.5.1: ToNumeric and arithmetic precede PutValue.
+    match loc {
+        VarLocation::Local(slot) => fc.emit_u16(Op::GetLocal, slot),
+        VarLocation::Upvalue(idx) => fc.emit_u16(Op::GetUpvalue, idx),
+        _ => unreachable!("immutable lexical binding"),
+    }
+    fc.emit(match op {
+        UpdateOp::Increment => Op::IncrementNumeric,
+        UpdateOp::Decrement => Op::DecrementNumeric,
+    });
+    emit_const_error(fc);
+}
+
 /// Compile a prefix/postfix update expression (++/--).
 pub(super) fn compile_update_expr(
     fc: &mut FunctionCompiler,
@@ -189,17 +203,7 @@ pub(super) fn compile_update_expr(
         );
         let owner = fc.func_scope_idx;
         if rejects_write(fc, analysis, &func_scopes[owner], *atom, loc, Store::Assign) {
-            // §13.4.2.1–§13.4.5.1: ToNumeric and arithmetic precede PutValue.
-            match loc {
-                VarLocation::Local(slot) => fc.emit_u16(Op::GetLocal, slot),
-                VarLocation::Upvalue(idx) => fc.emit_u16(Op::GetUpvalue, idx),
-                _ => unreachable!("immutable lexical binding"),
-            }
-            fc.emit(match op {
-                UpdateOp::Increment => Op::IncrementNumeric,
-                UpdateOp::Decrement => Op::DecrementNumeric,
-            });
-            emit_const_error(fc);
+            emit_const_update(fc, loc, op);
             return Ok(());
         }
         match loc {
