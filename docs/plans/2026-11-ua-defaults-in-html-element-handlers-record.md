@@ -704,3 +704,12 @@ completion condition, so the map is an operative input and not record. Moved byt
     `IBP-classify` as the owner of a fact (its queries, its facets, F16) and not as a predecessor.
   - *Not edited*: IBP, the list-counter memo, the E26 memo. This file's §8 OQ-3 entry gains one paragraph.
   - *Inputs and status*: header and a rev 5.5 status paragraph.
+- **Rev 5.5.1** (2026-12-19): the architect's structural review of rev 5.5 (PASS; PM 1877), its notes 1 – 3.
+  - *Note 1*: k6 (a) and (b) are answered no, with their grounds. The review stated (a)'s condition as "the value is
+    derived by a query". §1.1's row (rev 5.3) has the source as recorded state that a query reads, so the condition is
+    written as what the review's reason needs: the record's writer is source selection's lander
+    (`#11-img-responsive-source-selection`), not F6's writer set.
+  - *Note 2*: k6 (c) and F4-3b's known inputs (§5.3) say "a request state not in F4-3b's base" and name
+    `#11-input-image-state`.
+  - *Note 3*: §7.6, `dependency-order.md` is the architect's.
+  - *Followed through*: §5.1's F4-3p-tbl / F4-3p-src row, k7's pointer to k6, §9.6 (34), rev 5.5's status bullet.

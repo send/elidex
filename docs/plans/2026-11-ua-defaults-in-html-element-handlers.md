@@ -5,7 +5,7 @@ a prerequisite program to the list-counter program's LC-3 since **PM 1153**, 202
 program's OQ-2: 「これは Z ですね」). The work is edge-dense (cascade origin and order × spec-status classification ×
 engine modes × shadow trees × the plugin seam × three other programs' ratified text), so by CLAUDE.md *Edge-dense
 work* it is a multi-PR program: this memo fixes the end state, the slices and their order, and each slice then gets
-its own plan-memo and `/elidex-plan-review` before code. Rev 5.5, 2026-12-19 (rev 5.4.1 is on main since #953, `eb32ceb3`; rev 5.4 is `cc2d8644`, rev 5.3 `ce8c8a0b`, rev 5.2 `86906d7a`, rev 5.1
+its own plan-memo and `/elidex-plan-review` before code. Rev 5.5.1, 2026-12-19 (rev 5.5 `d27ff582`, rev 5.4.1 is on main since #953, `eb32ceb3`; rev 5.4 is `cc2d8644`, rev 5.3 `ce8c8a0b`, rev 5.2 `86906d7a`, rev 5.1
 `3df66f29`, rev 5 `22a57d65`, rev 4.1 `b70053aa`, rev 4 `8cfc69e6`).
 Branch
 `layout-ua-defaults-handlers-plan`, worktree `wt-f4-plan`, base `fda881fb` (origin/main, merged into the branch
@@ -13,6 +13,11 @@ for rev 4, and not moved by rev 5, rev 5.1, rev 5.2, rev 5.3, rev 5.4 or rev 5.4
 `301eae83`). Rev 5.3 adds a drift record measured at origin/main `99032917` (§0.3a). Rev 5.5 is written on branch
 `layout-f4-k7-amend` at origin/main `30ef1bfa`; it does not move the coordinate frame, and it re-reads at `30ef1bfa`
 only the IBP lines its new text cites. **Docs only.**
+
+**Status (rev 5.5.1).** Rev 5.5.1 applies the notes of the architect's structural review of rev 5.5 (PASS on
+`d27ff582`, 2026-12-19; PM 1877), and nothing else. k6 answers its questions (a) and (b) with their grounds and keeps
+the report to the PM as a backstop; its (c) names `#11-input-image-state` as the receiver; §7.6 names the owner of
+`dependency-order.md`. No edge and no slice changes. Rev 5.5's status follows.
 
 **Status (rev 5.5).** Rev 5.5 records one PM ruling, **PM 1862 (2026-12-19)**, and nothing else. PM 1862 adopts the
 architect's ruling r2 of 2026-12-05 (option B′; its user gate is none) and **amends PM 1162's OQ-3 = B**, the order
@@ -26,9 +31,8 @@ of this program against `IBP-classify`. No other ruling is reopened, and no deci
   each of them), and F4-1a's base (the landing; a plan draft does not pass k7). The names and the cut of the nested
   PRs are the `IBP-classify` plan-memo's, not this memo's.
 - **LC-3 – LC-6 no longer wait for E3 or E31** (k6, which follows the chain through F4-3b). F4-1e is behind F4-3b and
-  reads F16's query, a later nested PR's, only where a force exists (k19). Three questions that per-PR plans answer
-  could each add an edge from a slice in front of LC-3 to a later nested PR; k6 names them, and a plan that answers
-  one yes reports to the PM before code.
+  reads F16's query, a later nested PR's, only where a force exists (k19). k6 takes up three questions that could have added an
+  edge from a slice in front of LC-3 (as corrected in rev 5.5.1: two are answered no, the third has a receiver).
 - **§7 keeps B as the record (PM 1162) and gives B′ as the current ruling** (§7.6, new). §7.5's re-evaluation
   condition is spent: PM 1862 is its outcome.
 - **§9.4's `IBP-classify` input lines go to the first nested PR's plan**, which states for each the form it admits
@@ -2158,7 +2162,7 @@ PM before code (k6).
 5.1, R4 Ax1 MIN-1: `FormControlState.kind` is one, derived by `from_tag_and_type_attr` in the module's own crate,
 read with `TagType` because `<button>` and `<input type=submit>` share a variant; §1.8. Whether reading it adds a
 "site" in IBP F7's sense is the plan's question.) If so: ahead. If it must map the `type` string itself, or needs `IBP-classify`'s mapping: behind `IBP-classify`'s first nested PR, which lands that mapping (k7; rev 5.5) |
-| F4-3p-tbl, F4-3p-src (the F4-3p-ecs node; each answers for itself since rev 5.1) | **not decided here** | The two queries read `TagType` and `Attributes`, and sit beside IBP's ratified element queries in `elidex-ecs` (§1.1). **(i) Does the query test an element's kind by a route `IBP-classify` moves onto the seam** (F4, F7; IBP `:1174`, `:1177`)? Both PRs answer it. **(ii) Does `img`'s dimension attribute source read `img`'s image-request state**, whose marker and writers are `IBP-classify`'s (F6, IBP `:1365`)? Only F4-3p-src answers it. Where no source selection exists the query returns the `img` itself (SQ-6), which reads neither. A PR whose answers are all no: ahead. Otherwise: behind the nested PR of `IBP-classify` that supplies what the query reads (k7; rev 5.5) — the first, for F7's mapping; a later one, for F4's identity facet under (i) or for F6 under (ii), which is the case k6 sends to the PM before code |
+| F4-3p-tbl, F4-3p-src (the F4-3p-ecs node; each answers for itself since rev 5.1) | **(ii) is answered no, and so is F4's part of (i)** (rev 5.5.1; k6 (a), (b)); F7's part of (i) is not decided here | The two queries read `TagType` and `Attributes`, and sit beside IBP's ratified element queries in `elidex-ecs` (§1.1). **(i) Does the query test an element's kind by a route `IBP-classify` moves onto the seam** (F4, F7; IBP `:1174`, `:1177`)? Both PRs answer it. **(ii) Does `img`'s dimension attribute source read `img`'s image-request state**, whose marker and writers are `IBP-classify`'s (F6, IBP `:1365`)? Only F4-3p-src answers it. Where no source selection exists the query returns the `img` itself (SQ-6), which reads neither. A PR whose answers are all no: ahead. Otherwise: behind `IBP-classify`'s first nested PR, which lands F7's mapping (k7). No answer left open here names a later nested PR; a plan that finds otherwise uses k6's backstop |
 
 A slice that stays behind **the first nested PR** changes no cell and no other slice's gate: all four PRs still
 precede F4-3b (k15), which is behind `IBP-classify`'s first nested PR in any case (k4, k7). A slice that would stay
@@ -2475,15 +2479,29 @@ attribute-keyed unit; there the supply is known (MathML Core §2.1.4), so Δ7 la
   and its lookup, and the `input` type state its Image Button mapping tests, which is F7's mapping: both are the
   first nested PR's. F4-3b's `canvas` part can wait for IBP F14, and LC-3 does not wait with it (k9). So on every
   edge this memo decides, no slice in front of LC-3 consumes a fact of a later nested PR.
-  **Three questions this memo leaves to per-PR plans could each add such an edge**, and each is conditional on a
-  fact not measured here: (a) F4-3p-src's question (ii) — whether `img`'s dimension attribute source reads the image
-  request state, F6's, on which E31 sits (§5.1's table; where elidex selects no source the query reads neither,
-  SQ-6); (b) question (i) of F4-3p-tbl and F4-3p-src, where the route the query would need is F4's identity facet
-  and not F7's mapping (§5.1's table); (c) the Image Button mapping's clause after the type state, "that either
-  represents an image or that the user expects will eventually represent an image" (§1.3), if F4-3b's plan decides
-  it from a request state that a later nested PR supplies. **A plan that answers one of them yes does not take the
-  wait silently: it names the nested PR and the fact, and reports to the PM before code**, because the edge would put
-  LC-3 back behind E3 or E31, which PM 1862 removed.
+  **Three questions that could have added such an edge** (rev 5.5.1; the architect's review of rev 5.5, adopted by
+  PM 1877). Two are answered here, and no per-PR plan reopens them while the stated condition holds:
+  - (a) **Does `img`'s dimension attribute source read the image request state (F6's, on which E31 sits)? No.** Only
+    *update the source set* writes it (HTML §4.8.4.3.9, steps 4.1 and 5.12). Its inputs are the `img`, the parent
+    `picture`, the attributes of its `source` children, the environment and the supported MIME types. No state of an
+    image request is among them, and parsing `srcset` resolves no URL, so E31's data is not read either. *Condition*:
+    F4-3p-src's fact stays a query that returns the `img` itself at its base and, later, the source recorded by the
+    lander of `#11-img-responsive-source-selection` (§1.1's row). If the record were written by F6's writer set
+    instead (*update the image data*'s implementation), the writer would be a later nested PR's, and the answer would
+    no longer hold.
+  - (b) **Do F4-3p-tbl or F4-3p-src need F4's identity facet? No.** F4 answers whether an element is replaced (IBP
+    `:1174`). The relation from a cell to its table, and the dimension attribute source, ask only for kinds (table
+    parts, `picture`, `source`, `img`) and never for replacedness. What stays open is whether a kind test takes F7's
+    route; a yes waits for the first nested PR only.
+  - (c) **The Image Button mapping's clause after the type state**, "that either represents an image or that the user
+    expects will eventually represent an image" (§1.3), stays F4-3b's decision: no specification defines its second
+    half. If that plan needs a request state that is not in F4-3b's base, the supplier is not a nested PR of
+    `IBP-classify` (F6 is `img`'s request, IBP `:1176` and `:1365`; none of them supplies an `input`'s). The receiver
+    is `#11-input-image-state`, and whether that slot's program reads the base URL is the PM's ordering question then.
+
+  **Backstop**: a plan in front of LC-3 that finds, against the above, that it needs a fact not in its base does not
+  take the wait silently. It names the supplier and the fact and reports to the PM before code, because the edge could
+  put LC-3 back behind E3 or E31, which PM 1862 removed.
 - **k7** (rewritten in rev 5.5: **PM 1862**, 2026-12-19, amending PM 1162's OQ-3 = B to B′; §7.6) — **`IBP-classify`'s
   first nested PR precedes F4-1.** This is a program order, not a cell, and it is the one place this memo states the
   order against `IBP-classify`: every other sentence points here.
@@ -2529,7 +2547,7 @@ attribute-keyed unit; there the supply is known (MathML Core §2.1.4), so Δ7 la
   - **A slice of this program that consumes a fact a later nested PR supplies waits for that PR**, by the same
     rule: an edge binds to the supplier of its fact. k7 replaces "`IBP-classify`" by "the first nested PR" only for
     the connection, the lookup and F7. F4-1e's reading of F16's query is k19's. No slice in front of LC-3 has such
-    an edge on what this memo decides, and the plan-level questions that could add one go to the PM (k6).
+    an edge on what this memo decides, and k6 answers the two questions that could have added one and names the receiver of the third.
   - **F4-1 and the later nested PRs are unordered.** Each adds facets to the one trait and registry (I12; §7.4);
     neither supplies the other a fact, and whichever lands second is written on the other's landed form.
   - F4-0 is not gated by k7, and F4-3a is not if it meets PM 1167 item 3's condition (§5.1); the same condition is
@@ -2800,8 +2818,8 @@ attribute-keyed unit; there the supply is known (MathML Core §2.1.4), so Δ7 la
   sentence**; a difference is a defect against the spec, fixed there as a **mapping delta** — the sentence, the
   cells before and after, no right cell turning wrong — or given slot text in that plan (D-12). Known inputs to
   that reading: `caption[align]` (§3's §15.3.8 row); the Image Button condition (§1.3; if deciding its clause after
-  the type state needs a fact of a later nested PR of `IBP-classify`, the plan reports that to the PM before code,
-  k6 (c), rev 5.5); the `dir` mapping's trimmed
+  the type state needs a request state not in this slice's base, the receiver is `#11-input-image-state` and the plan
+  reports to the PM before code, k6 (c)); the `dir` mapping's trimmed
   keyword match (§1.1; rev 5.1); and the pixel-length form's parser, `parse_attr_f32`, a float parse where HTML
   §15.2 has the rules for parsing non-negative integers, whose one implementation the form can call (§1.8; §0.3a
   Dr-1; rev 5.3). **Three deltas are not
@@ -3096,7 +3114,7 @@ subsection records what the ruling is, what it keeps and what it replaces.
   Z and leaves hints in two forms for a time.
 - **Not this memo's.** The nested PRs' names and cut (the `IBP-classify` plan-memo's). Whether a later nested PR is
   divided again, and where E3, E31, E4 and E7 then attach (k7 item 7; IBP's rule). The owners and estimates of E3
-  and E31 (the PM's; `#11-document-base-url` has no umbrella plan-memo on origin/main at `30ef1bfa`: `git ls-tree --name-only origin/main docs/plans/` piped to `/usr/bin/grep -c -i base-url` → 0, control `-c -i ibp-sandbox` → 4). The PM's
+  and E31 (the PM's; `#11-document-base-url` has no umbrella plan-memo on origin/main at `30ef1bfa`: `git ls-tree --name-only origin/main docs/plans/` piped to `/usr/bin/grep -c -i base-url` → 0, control `-c -i ibp-sandbox` → 4). The architect's
   `dependency-order.md`, which the ruling's record says was split accordingly.
 
 ---
@@ -3689,8 +3707,8 @@ is indifferent, and none overturns a ruling listed in §0.2.
 
 34. **The order against `IBP-classify` is B′ (PM 1862, 2026-12-19, amending PM 1162's OQ-3 = B).** k7 is rewritten
     and is the one statement of the order; §7.6 records the ruling; k6 follows LC-3's chain and finds no edge to E3
-    or E31 on what this memo decides. **What it leaves with the PM**: (a) the three plan-level questions of k6 — a
-    per-PR plan in front of LC-3 that finds it needs a fact of a later nested PR reports before code, and the PM
+    or E31 on what this memo decides. **What it leaves with the PM**: (a) k6's backstop and its question (c) — a
+    per-PR plan in front of LC-3 that finds it needs a fact not in its base reports before code, and the PM
     then sequences it or rules; (b) the return path of k7 — if the first nested PR's plan cannot show a condition,
     the question comes back for a ruling on Order A; (c) the owners and estimates of E3 and E31, which the later
     nested PRs and `IBP-layout` still wait for (§7.5). **Records it does not write**: IBP, the list-counter memo and
