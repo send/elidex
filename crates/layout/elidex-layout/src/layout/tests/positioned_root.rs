@@ -326,3 +326,58 @@ fn document_without_viewport_uses_entry_area() {
         assert_eq!(get_layout(&dom, child).content.origin, Point::new(25., 43.));
     }
 }
+
+#[test]
+fn transformed_caption_only_table_owns_absolute_once() {
+    let (mut dom, _, _, body) = build_styled_dom();
+    let outer = append(
+        &mut dom,
+        body,
+        "div",
+        ComputedStyle {
+            display: Display::Block,
+            position: Position::Relative,
+            ..Default::default()
+        },
+    );
+    let table = append(
+        &mut dom,
+        outer,
+        "table",
+        ComputedStyle {
+            display: Display::Table,
+            has_transform: true,
+            width: Dimension::Length(200.),
+            margin_left: Dimension::Length(30.),
+            ..Default::default()
+        },
+    );
+    let caption = append(
+        &mut dom,
+        table,
+        "caption",
+        ComputedStyle {
+            display: Display::TableCaption,
+            caption_side: elidex_plugin::CaptionSide::Top,
+            height: Dimension::Length(40.),
+            ..Default::default()
+        },
+    );
+    let child = append(
+        &mut dom,
+        caption,
+        "div",
+        ComputedStyle {
+            width: Dimension::Length(20.),
+            background_color: elidex_plugin::CssColor::RED,
+            ..absolute()
+        },
+    );
+    tracked_layout(&mut dom, child);
+    let origin = get_layout(&dom, table).padding_box().origin;
+    assert_ne!(origin, get_layout(&dom, outer).padding_box().origin);
+    assert_eq!(
+        get_layout(&dom, child).content,
+        Rect::new(origin.x + 5., origin.y + 3., 20., 10.)
+    );
+}

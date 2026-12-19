@@ -401,6 +401,34 @@ pub fn layout_table(
         .iter()
         .all(|c| c.col < num_cols.max(1) && c.row < num_rows.max(1)));
 
+    // A caption may contain positioned descendants even when the grid has
+    // no cells. Finish both paths against the final table padding box.
+    let finish_table = |dom: &mut EcsDom, lb: LayoutBox, y: f32| {
+        dom.set_layout_box(entity, lb.clone());
+        let positions = elidex_layout_block::positioned::collect_abspos_static_positions(
+            dom,
+            &children,
+            Point::new(content_x, y),
+        );
+        let mut outcome = elidex_layout_block::LayoutOutcome::from(lb);
+        if !input.is_probe
+            && (dom.get_parent(entity).is_none()
+                || elidex_layout_block::positioned::owns_positioned_descendants(&style))
+        {
+            let env = elidex_layout_block::LayoutEnv::from_input(input, layout_child);
+            elidex_layout_block::positioned::layout_positioned_children(
+                dom,
+                entity,
+                &outcome.layout_box.padding_box(),
+                &positions,
+                &env,
+            );
+        } else {
+            outcome.static_positions = positions;
+        }
+        outcome
+    };
+
     if num_cols == 0 || num_rows == 0 {
         // Empty table.
         let width = input.assigned.target().width.unwrap_or_else(|| {
@@ -440,8 +468,7 @@ pub fn layout_table(
             height,
             None,
         );
-        dom.set_layout_box(entity, lb.clone());
-        return lb.into();
+        return finish_table(dom, lb, cursor_y);
     }
 
     let spacing_h = if is_collapse {
@@ -906,40 +933,11 @@ pub fn layout_table(
         final_content_h,
         table_baseline,
     );
-    dom.set_layout_box(entity, lb.clone());
-
-    // Layout positioned descendants owned by this containing block.
-    // CSS 2.1 §17.2: the table establishes a CB for absolute children
-    // when it is itself positioned (or is the root).
-    // CSS Transforms L1 §2: transform establishes CB for all descendants.
-    let is_root = dom.get_parent(entity).is_none();
-    let is_cb = !input.is_probe
-        && (is_root || elidex_layout_block::positioned::owns_positioned_descendants(&style));
-    let mut static_positions = elidex_layout_block::positioned::collect_abspos_static_positions(
-        dom,
-        &children,
-        elidex_plugin::Point::new(content_x, cursor_y),
-    );
-    if is_cb {
-        let pb = lb.padding_box();
-        let pos_env = elidex_layout_block::LayoutEnv::from_input(input, layout_child);
-        elidex_layout_block::positioned::layout_positioned_children(
-            dom,
-            entity,
-            &pb,
-            &static_positions,
-            &pos_env,
-        );
-        static_positions = std::collections::HashMap::new();
-    }
-
-    elidex_layout_block::LayoutOutcome {
-        layout_box: lb,
-        static_positions,
-        break_token: result_break_token,
-        propagated_break_before,
-        propagated_break_after,
-    }
+    let mut outcome = finish_table(dom, lb, cursor_y);
+    outcome.break_token = result_break_token;
+    outcome.propagated_break_before = propagated_break_before;
+    outcome.propagated_break_after = propagated_break_after;
+    outcome
 }
 
 use fragment::compute_table_fragmentation;
