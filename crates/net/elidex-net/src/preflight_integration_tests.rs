@@ -262,6 +262,45 @@ async fn cache_credentials_false_retries_instead_of_rejecting_include() {
 }
 
 #[tokio::test]
+async fn cache_credentials_wildcard_omit_requires_fresh_include_preflight() {
+    // Fetch §4.9: cache credentials reflect the original request mode.
+    let (port, recorded) = spawn_scripted_server(vec![
+        b"HTTP/1.1 204 No Content\r\n\
+          Access-Control-Allow-Origin: *\r\n\
+          Access-Control-Allow-Methods: *\r\n\
+          Access-Control-Allow-Credentials: true\r\n\
+          Access-Control-Max-Age: 600\r\n\
+          Connection: close\r\n\r\n"
+            .to_vec(),
+        b"HTTP/1.1 204 No Content\r\n\
+          Access-Control-Allow-Origin: http://example.com\r\n\
+          Connection: close\r\n\r\n"
+            .to_vec(),
+        b"HTTP/1.1 403 Forbidden\r\n\
+          Access-Control-Allow-Origin: http://example.com\r\n\
+          Access-Control-Allow-Credentials: true\r\n\
+          Access-Control-Allow-Methods: PUT\r\n\
+          Content-Length: 0\r\nConnection: close\r\n\r\n"
+            .to_vec(),
+    ])
+    .await;
+    let client = test_client();
+    let mut request = cors_request("PUT", port, vec![]);
+    request.credentials = CredentialsMode::Omit;
+    assert_eq!(client.send(request.clone()).await.unwrap().status, 204);
+    request.credentials = CredentialsMode::Include;
+    let err = client.send(request).await.unwrap_err();
+    assert_eq!(err.kind, NetErrorKind::CorsBlocked);
+
+    let requests = recorded.lock().unwrap();
+    let methods: Vec<_> = requests
+        .iter()
+        .map(|raw| raw.split_ascii_whitespace().next().unwrap())
+        .collect();
+    assert_eq!(methods, ["OPTIONS", "PUT", "OPTIONS"]);
+}
+
+#[tokio::test]
 async fn cache_credentials_include_entry_matches_omit() {
     let methods =
         credential_cache_methods(CredentialsMode::Include, CredentialsMode::Omit, true).await;
