@@ -40,7 +40,7 @@ F-4. Earlier rulings stay folded except where PM 1174 reverses them; §8 – §8
   memo's approval PR lands (§9.3). PM 1173's text was not an input to this revision: it is cited as PM 1174, PM
   1176 and R3 Ax5's report cite it.
 
-## §8. Open questions for the PM — OQ-1 – OQ-3 ruled (PM 1162); OQ-4 (§8.4) and OQ-5 (§8.5) superseded for the compat members by PM 1224; rev 1's options kept as the record
+## §8. Open questions for the PM — OQ-1 – OQ-3 ruled (PM 1162); OQ-3 amended to B′ by PM 1862; OQ-4 (§8.4) and OQ-5 (§8.5) superseded for the compat members by PM 1224; rev 1's options kept as the record
 
 - **OQ-1 — the trait's other dead facets.** `create_element` / `ElementData`, `parse_behavior` / `ParseBehavior`,
   `accessibility_role` / `AccessibilityRole` and the plugin's `Attributes` alias have no reader (B15). F4-1 connects
@@ -111,6 +111,10 @@ F-4. Earlier rulings stay folded except where PM 1174 reverses them; §8 – §8
   A; One issue, one way is neutral. F4-0 proceeds now. F4-1 starts after `IBP-classify` lands (k7). F15's Home change
   is recorded under B (§7.3). Re-evaluation: if `IBP-classify` has no landing estimate by 2026-12-16, the PM reopens
   OQ-3 (E3 / E31 status: §7.5).
+  **Amended (PM 1862, 2026-12-19; rev 5.5): B′.** The re-evaluation condition was met and is spent. `IBP-classify` is
+  divided into nested PRs under IBP's own node rule, and F4-1 waits for the first of them only: the one that connects
+  the seam and lands F7, with a production reader, and reads neither E3's nor E31's data. The ruling above is kept as
+  the record; the rule in force is the memo's k7 (§5.2), and §7.6 records the amendment.
 
 ### §8.1 PM 1163's rulings on R1's PM-bound items (the record)
 
@@ -671,3 +675,64 @@ completion condition, so the map is an operative input and not record. Moved byt
     outside the facet's scope, e.g. a DOM with no document root at all, stops the plan and goes to the PM. PM 1416's
     ruling is not reopened.
   - *Inputs and status*: header and a rev 5.4.1 status paragraph.
+- **Rev 5.5 (2026-12-19)** — records **PM 1862 (2026-12-19)**, which adopts the architect's ruling r2 of 2026-12-05
+  (option B′; user gate none) and amends PM 1162's OQ-3 = B, and nothing else. Not a review round. Written on branch
+  `layout-f4-k7-amend` at origin/main `30ef1bfa` (rev 5.4.1 landed with #953, `eb32ceb3`); the coordinate frame is not
+  moved, and the IBP lines the new text cites were re-read at `30ef1bfa` (`:174`–`:176`, `:1174`, `:1176`, `:1177`,
+  `:1186`, `:1187`, `:1200`, `:1365`, `:1373`–`:1385`, `:1396`, `:1400`, `:1422`; none had moved).
+  - *The rule, in one place*: §5.2's **k7** is rewritten. It defines "`IBP-classify`'s first nested PR" and "the later
+    nested PRs" once, without choosing their names or cut; states what k7 supplies (one trait, registry and lookup
+    reachable from production); lists the first nested PR's acceptance conditions (PM 1862 item 3, seven items); and
+    fixes F4-1a's base as that PR's landing, a plan draft not counting.
+  - *LC-3's chain*: **k6** follows it through F4-3b and states that LC-3 – LC-6 wait for the first nested PR and for
+    neither E3 nor E31. It names three plan-level questions that could add an edge to a later nested PR (F4-3p-src's
+    (ii); question (i) of F4-3p-tbl / F4-3p-src where the route is F4's identity facet; the Image Button mapping's
+    clause after the type state) and sends a yes to the PM before code. **k19**: F16's query is a later nested PR's;
+    F4-1e reads it only where a force exists, and adds no wait of its own.
+  - *§7*: the title and a lead paragraph; §7.3 and §7.5 marked (B kept as the record; (4) superseded; the
+    re-evaluation condition spent); **§7.6 (new)** records B′ as the current ruling, with what it keeps and replaces.
+  - *Sentences re-pointed to k7*: the preamble's "What this memo decides" and scope item (6); §0.2 (a row for PM
+    1862); D-8, D-13; §1.1's sketch; I12, I18, I19; §5.1 (F4-1a's and F4-1b's rows, F4-3a's row, F4-1a's bullet, the
+    gate paragraph with a reading rule for "ahead of / behind `IBP-classify`", both undecided rows of its table, and
+    the "stays behind" paragraph, which now separates the first nested PR from a later one); §5.3 (F4-1a, F4-1b,
+    F4-3b's known inputs); T-CLS; §9.1 row 7; §9.3's pointer; §9.4 (the `IBP-classify` input lines go to the first
+    nested PR's plan; line 8; IBP's and E26's lines); §9.6 (6), (15) and a new (34); §9.7 SQ-3 and SQ-8; §10 (one new
+    line, and the folded-rulings line).
+  - *Left as written*: every earlier status paragraph, every passage quoted from a ruling (PM 1167 item 3's and PM
+    1211's "ahead of / behind `IBP-classify`"), §7.1 – §7.5's record, D-1's lens line that names "the strain on PM
+    1153 that PM 1162 accepted" (rev 5.3's reasoning, whose conclusion holds), and every phrase that names
+    `IBP-classify` as the owner of a fact (its queries, its facets, F16) and not as a predecessor.
+  - *Not edited*: IBP, the list-counter memo, the E26 memo. This file's §8 OQ-3 entry gains one paragraph.
+  - *Inputs and status*: header and a rev 5.5 status paragraph.
+- **Rev 5.5.1** (2026-12-19): the architect's structural review of rev 5.5 (PASS; PM 1877), its notes 1 – 3.
+  - *Note 1*: k6 (a) and (b) are answered no, with their grounds. The review stated (a)'s condition as "the value is
+    derived by a query", which §1.1's row (rev 5.3: recorded state that a query reads) contradicts. The architect
+    corrected it (2026-12-19): F4-3p-src waits for no writer, and the writer's lander re-points the query. Naming which
+    program writes the record was also tried and dropped: *update the image data* calls *update the source set*, so one
+    implementation may hold both writers.
+  - *Note 2*: k6 (c) and F4-3b's known inputs (§5.3) say "a request state not in F4-3b's base" and name
+    `#11-input-image-state`.
+  - *Note 3*: §7.6, `dependency-order.md` is the architect's.
+  - *Followed through*: §5.1's F4-3p-tbl / F4-3p-src row, k7's pointer to k6, §9.6 (34), rev 5.5's status bullet.
+- **Rev 5.5.2** (2026-12-19): the plan-review of the sections rev 5.5 / 5.5.1 changed, five axes on `b948f7cf`: CRIT 0,
+  IMP 6, MIN 20. PM 1890 ruled on A3-1, A3-2 and A5-1, and kept F4-3p-tbl / F4-3p-src as two PRs on Axis 2's evidence.
+  - *T-CLS could pass with nothing to compare* (A3-1): T-CLS, I18, §9.4 line 7. The type state, which the first nested
+    PR lands, is a facet with a witness at every base, so the cell adds no wait.
+  - *The writer's duty* (A3-2, A1-2): k6 (a), §1.1, §9.5; the slot's text goes to the PM.
+  - *The split's reason* (A5-1; Axis 2 question 4): the test's reading of "on different axes", §5.1, §9.6 (27).
+  - *I19's choices* (A2-1, A3-5): I19, I12, I18, k7 item 4, §9.4 line 8.
+  - *Spec* (A4-1 to A4-6): k6 (a) names the defect against HTML and limits its input list to the value; k6 (c) names
+    the base URL read and §15.4.2; "step 13" is step 14 today; §1.1's quotation.
+  - *Gate questions* (A5-2, A2-2, A2-3, A1-3): F4-3p-tbl and F4-3p-src are ahead on this base's facts; F4-3p-dir's
+    candidate component does not tell an Image Button from a Text field.
+  - *k7* (A3-3, A3-4, A3-6, A2-4, A1-1): the later nested PRs' definition, what cannot be declined, item 7, the check of
+    the landed code, what "unordered" covers and F8's contact, the query's crate (§1.8).
+  - *Conditions and pointers* (A5-3 to A5-6, A3-7): §9.6 (34), §5.1, §7.5, §9.4, §9.5.
+- **Rev 5.5.3** (2026-12-19): the delta check of rev 5.5.2 (`74aa4634`): 19 of the 26 closed, 7 partly; IMP 1 (N1), MIN 11
+  (N2 – N12). PM 1909. No slice, edge or decision changes.
+  - *T-CLS compared a query with itself* (N1; A3-1): T-CLS and I18 read each registry value through the lookup.
+  - *`FormControlState.kind` is not the type state* (N2; A1-3): §1.1, §1.8, I32, §5.1's table.
+  - *The check of the first nested PR at the program's end* (N3): §10.
+  - *The split and its gate* (N4, N5, N6; A5-1, A5-2): §5.1, §9.6 (27) and (15).
+  - *Who waits for what* (N7, N8, N12; A5-5, A3-4): §9.6 (34)(c), §5.3 F4-1b and §9.4 (D-6 falls to LC-3), k7.
+  - *Records of others* (N9, N11; A3-7): §9.6 (34)'s list, §9.5. N10 is in the slot text, which is the PM's to register.
