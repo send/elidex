@@ -40,7 +40,7 @@ F-4. Earlier rulings stay folded except where PM 1174 reverses them; §8 – §8
   memo's approval PR lands (§9.3). PM 1173's text was not an input to this revision: it is cited as PM 1174, PM
   1176 and R3 Ax5's report cite it.
 
-## §8. Open questions for the PM — OQ-1 – OQ-3 ruled (PM 1162); OQ-4 (§8.4) and OQ-5 (§8.5) superseded for the compat members by PM 1224; rev 1's options kept as the record
+## §8. Open questions for the PM — OQ-1 – OQ-3 ruled (PM 1162); OQ-3 amended to B′ by PM 1862; OQ-4 (§8.4) and OQ-5 (§8.5) superseded for the compat members by PM 1224; rev 1's options kept as the record
 
 - **OQ-1 — the trait's other dead facets.** `create_element` / `ElementData`, `parse_behavior` / `ParseBehavior`,
   `accessibility_role` / `AccessibilityRole` and the plugin's `Attributes` alias have no reader (B15). F4-1 connects
@@ -111,6 +111,10 @@ F-4. Earlier rulings stay folded except where PM 1174 reverses them; §8 – §8
   A; One issue, one way is neutral. F4-0 proceeds now. F4-1 starts after `IBP-classify` lands (k7). F15's Home change
   is recorded under B (§7.3). Re-evaluation: if `IBP-classify` has no landing estimate by 2026-12-16, the PM reopens
   OQ-3 (E3 / E31 status: §7.5).
+  **Amended (PM 1862, 2026-12-19; rev 5.5): B′.** The re-evaluation condition was met and is spent. `IBP-classify` is
+  divided into nested PRs under IBP's own node rule, and F4-1 waits for the first of them only: the one that connects
+  the seam and lands F7, with a production reader, and reads neither E3's nor E31's data. The ruling above is kept as
+  the record; the rule in force is the memo's k7 (§5.2), and §7.6 records the amendment.
 
 ### §8.1 PM 1163's rulings on R1's PM-bound items (the record)
 
@@ -671,3 +675,32 @@ completion condition, so the map is an operative input and not record. Moved byt
     outside the facet's scope, e.g. a DOM with no document root at all, stops the plan and goes to the PM. PM 1416's
     ruling is not reopened.
   - *Inputs and status*: header and a rev 5.4.1 status paragraph.
+- **Rev 5.5 (2026-12-19)** — records **PM 1862 (2026-12-19)**, which adopts the architect's ruling r2 of 2026-12-05
+  (option B′; user gate none) and amends PM 1162's OQ-3 = B, and nothing else. Not a review round. Written on branch
+  `layout-f4-k7-amend` at origin/main `30ef1bfa` (rev 5.4.1 landed with #953, `eb32ceb3`); the coordinate frame is not
+  moved, and the IBP lines the new text cites were re-read at `30ef1bfa` (`:174`–`:176`, `:1174`, `:1176`, `:1177`,
+  `:1186`, `:1187`, `:1200`, `:1365`, `:1373`–`:1385`, `:1396`, `:1400`, `:1422`; none had moved).
+  - *The rule, in one place*: §5.2's **k7** is rewritten. It defines "`IBP-classify`'s first nested PR" and "the later
+    nested PRs" once, without choosing their names or cut; states what k7 supplies (one trait, registry and lookup
+    reachable from production); lists the first nested PR's acceptance conditions (PM 1862 item 3, seven items); and
+    fixes F4-1a's base as that PR's landing, a plan draft not counting.
+  - *LC-3's chain*: **k6** follows it through F4-3b and states that LC-3 – LC-6 wait for the first nested PR and for
+    neither E3 nor E31. It names three plan-level questions that could add an edge to a later nested PR (F4-3p-src's
+    (ii); question (i) of F4-3p-tbl / F4-3p-src where the route is F4's identity facet; the Image Button mapping's
+    clause after the type state) and sends a yes to the PM before code. **k19**: F16's query is a later nested PR's;
+    F4-1e reads it only where a force exists, and adds no wait of its own.
+  - *§7*: the title and a lead paragraph; §7.3 and §7.5 marked (B kept as the record; (4) superseded; the
+    re-evaluation condition spent); **§7.6 (new)** records B′ as the current ruling, with what it keeps and replaces.
+  - *Sentences re-pointed to k7*: the preamble's "What this memo decides" and scope item (6); §0.2 (a row for PM
+    1862); D-8, D-13; §1.1's sketch; I12, I18, I19; §5.1 (F4-1a's and F4-1b's rows, F4-3a's row, F4-1a's bullet, the
+    gate paragraph with a reading rule for "ahead of / behind `IBP-classify`", both undecided rows of its table, and
+    the "stays behind" paragraph, which now separates the first nested PR from a later one); §5.3 (F4-1a, F4-1b,
+    F4-3b's known inputs); T-CLS; §9.1 row 7; §9.3's pointer; §9.4 (the `IBP-classify` input lines go to the first
+    nested PR's plan; line 8; IBP's and E26's lines); §9.6 (6), (15) and a new (34); §9.7 SQ-3 and SQ-8; §10 (one new
+    line, and the folded-rulings line).
+  - *Left as written*: every earlier status paragraph, every passage quoted from a ruling (PM 1167 item 3's and PM
+    1211's "ahead of / behind `IBP-classify`"), §7.1 – §7.5's record, D-1's lens line that names "the strain on PM
+    1153 that PM 1162 accepted" (rev 5.3's reasoning, whose conclusion holds), and every phrase that names
+    `IBP-classify` as the owner of a fact (its queries, its facets, F16) and not as a predecessor.
+  - *Not edited*: IBP, the list-counter memo, the E26 memo. This file's §8 OQ-3 entry gains one paragraph.
+  - *Inputs and status*: header and a rev 5.5 status paragraph.

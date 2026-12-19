@@ -5,12 +5,39 @@ a prerequisite program to the list-counter program's LC-3 since **PM 1153**, 202
 program's OQ-2: 「これは Z ですね」). The work is edge-dense (cascade origin and order × spec-status classification ×
 engine modes × shadow trees × the plugin seam × three other programs' ratified text), so by CLAUDE.md *Edge-dense
 work* it is a multi-PR program: this memo fixes the end state, the slices and their order, and each slice then gets
-its own plan-memo and `/elidex-plan-review` before code. Rev 5.4.1, 2026-12-06 (rev 5.4 is `cc2d8644`, rev 5.3 `ce8c8a0b`, rev 5.2 `86906d7a`, rev 5.1
+its own plan-memo and `/elidex-plan-review` before code. Rev 5.5, 2026-12-19 (rev 5.4.1 is on main since #953, `eb32ceb3`; rev 5.4 is `cc2d8644`, rev 5.3 `ce8c8a0b`, rev 5.2 `86906d7a`, rev 5.1
 `3df66f29`, rev 5 `22a57d65`, rev 4.1 `b70053aa`, rev 4 `8cfc69e6`).
 Branch
 `layout-ua-defaults-handlers-plan`, worktree `wt-f4-plan`, base `fda881fb` (origin/main, merged into the branch
 for rev 4, and not moved by rev 5, rev 5.1, rev 5.2, rev 5.3, rev 5.4 or rev 5.4.1; rev 3 was written at `c1c71c31`, revs 1 – 2 at
-`301eae83`). Rev 5.3 adds a drift record measured at origin/main `99032917` (§0.3a). **Docs only.**
+`301eae83`). Rev 5.3 adds a drift record measured at origin/main `99032917` (§0.3a). Rev 5.5 is written on branch
+`layout-f4-k7-amend` at origin/main `30ef1bfa`; it does not move the coordinate frame, and it re-reads at `30ef1bfa`
+only the IBP lines its new text cites. **Docs only.**
+
+**Status (rev 5.5).** Rev 5.5 records one PM ruling, **PM 1862 (2026-12-19)**, and nothing else. PM 1862 adopts the
+architect's ruling r2 of 2026-12-05 (option B′; its user gate is none) and **amends PM 1162's OQ-3 = B**, the order
+of this program against `IBP-classify`. No other ruling is reopened, and no decision of §0.5 changes. What changes:
+
+- **k7 is rewritten, and is the one place the order is stated** (§5.2). `IBP-classify` is divided into nested PRs
+  under IBP's own node rule (IBP `:1373`–`:1385`). Its **first nested PR** connects the `HtmlElementHandler` seam —
+  the registry, the key, the home of the built-ins — and lands F7, with a production reader, and reads neither E3's
+  nor E31's data. **F4-1 waits for that PR's landing and for nothing else of the node.** k7 states what it supplies
+  (one trait, registry and lookup reachable from production), the conditions that PR's plan shows (PM 1862 item 3,
+  each of them), and F4-1a's base (the landing; a plan draft does not pass k7). The names and the cut of the nested
+  PRs are the `IBP-classify` plan-memo's, not this memo's.
+- **LC-3 – LC-6 no longer wait for E3 or E31** (k6, which follows the chain through F4-3b). F4-1e is behind F4-3b and
+  reads F16's query, a later nested PR's, only where a force exists (k19). Three questions that per-PR plans answer
+  could each add an edge from a slice in front of LC-3 to a later nested PR; k6 names them, and a plan that answers
+  one yes reports to the PM before code.
+- **§7 keeps B as the record (PM 1162) and gives B′ as the current ruling** (§7.6, new). §7.5's re-evaluation
+  condition is spent: PM 1862 is its outcome.
+- **§9.4's `IBP-classify` input lines go to the first nested PR's plan**, which states for each the form it admits
+  or the reshape it leaves to F4-1b.
+- Every other sentence that stated the old order points to k7 (§5.1's gates and its table of the prerequisites,
+  §5.3, D-8, D-13, I12, I18, I19, T-CLS, §9.1, §9.6 (6), (15) and (34), §9.7, §10). A passage quoted from an earlier
+  ruling, and each earlier status paragraph below, is left as written.
+
+IBP, the list-counter memo and the E26 memo are not edited. Rev 5.4.1's status follows, unchanged.
 
 **Status (rev 5.4.1).** Rev 5.4.1 folds the three MINs of the focused re-check of rev 5.4 (N7 – N9), and nothing
 else. No ruling is overturned and none is asked for. The forced value's predicate reads the `HintInput` the one fill
@@ -124,14 +151,16 @@ hints enter at (§1.4, §2, §6), what a hint mapping may read and which crate o
 into shadow trees (§1.5), the placement of `details`' UA shadow sheet (§1.6), the slices and their order with the
 window table that grounds it (§5), the further amendment of E0 this program causes (§4.3), and where the program
 meets IBP's lane, which since PM 1224 is the seam memo's to state (§4.6 points to it). The order against
-`IBP-classify` is the PM's ruling (B, PM 1162; §7), recorded here, not decided by this memo. **What it does not
-decide**: any slice of the list-counter program (§9 states only what LC-3 and LC-5 get from this form), and
-`IBP-classify`'s registry shape (§7.3: this memo's registry decisions are input lines to that plan).
+`IBP-classify` is the PM's ruling (B, PM 1162, amended to B′ by PM 1862 in rev 5.5; §7, with the rule in §5.2's
+k7), recorded here, not decided by this memo. **What it does not
+decide**: any slice of the list-counter program (§9 states only what LC-3 and LC-5 get from this form),
+`IBP-classify`'s registry shape (§7.3: this memo's registry decisions are input lines to the plan of its first
+nested PR, k7), and the names and the cut of `IBP-classify`'s nested PRs (that node's plan-memo's; k7).
 
 **The PM's six scope items** are answered in: (1) the move and its form — §0.5 D-1 – D-4, D-14, §1.1 – §1.2, §5;
 (2) per-attribute status — D-5, §1.3; (3) origin, order, specificity and shadow reach — D-8, D-9, §1.4 – §1.5, §2,
 §6; (4) E0's gate and #408 — §4; (5) CV-details' UA shadow sheet and F-17 — D-11, §1.6; (6) the order against
-`IBP-classify` — §7 (ruled B, PM 1162).
+`IBP-classify` — §7 (ruled B, PM 1162; amended to B′, PM 1862, rev 5.5: §7.6 and k7).
 
 **One other plan is amended by a record in this memo**, and that record is in a plan-review's scope as a cross-plan
 change: the list-counter memo (§4.4; PM 1163 P2, PM 1168 Q2, PM 1174; withdrawn for `display` in rev 5, PM 1310 / PM
@@ -242,7 +271,11 @@ and may change them. A name marked (NEW) is a proposal for the slice that introd
   program's form; it does not re-decide D7.
 - **PM 1162 (2026-11-27)**, the rulings on rev 1's open questions and §9.6. Each is recorded where it applies, with
   rev 1's options kept as the record: OQ-1 (a) and OQ-2 (i') in the record file's §8, OQ-3 B in §7 and the record file's §8, §9.6 (1) and (2) in §4.2 and
-  §9.6.
+  §9.6. **OQ-3 = B is amended by PM 1862** (the next bullet; rev 5.5).
+- **PM 1862 (2026-12-19)**, amending PM 1162's OQ-3 = B to **B′**: `IBP-classify` is divided into nested PRs under
+  IBP's node rule, and F4-1 waits for the first of them only. It adopts the architect's ruling r2 of 2026-12-05
+  (`rulings/2026-12-05-lc3-order-oq3.md` in the PM's records; user gate none: it changes no user decision and no
+  ratified sentence of IBP). Recorded in §5.2's k7 and k6 and in §7.6 (rev 5.5).
 - **PM 1163 (2026-11-27)**, the rulings on R1's items P1 – P6. Each is recorded where it applies ("PM 1163 P*n*");
   the record file's §8.1 lists the six with the PM's lens.
 - **PM 1164 (A), PM 1167 and PM 1168 (2026-11-27)**, the rulings on rev 1.1's records, on rev 2's §9.6 (4) – (9)
@@ -816,7 +849,7 @@ Each line names the rung that decides it. Mechanism names are input (approval sc
   home** (rev 4; R3 Ax1 MIN-6): one module of `elidex-plugin`, `handlers/mathml.rs` (NEW), which holds that one
   mapping; it is no handler and declares no MathML element. `elidex-plugin` has no namespace type today (B30) and
   `Namespace` is an `elidex-ecs` type (B24), which `elidex-plugin` cannot name (B3). The registry's key type is
-  `IBP-classify`'s to shape (Order B; input line 5 of §9.4), under one constraint this memo adds to that line: the
+  `IBP-classify`'s to shape, in its first nested PR (k7; "Order B" until rev 5.5; input line 5 of §9.4), under one constraint this memo adds to that line: the
   namespace half of the key must be nameable in `elidex-plugin`. **Key and reach are two things** (R3 Ax2 MIN-1).
   The key is data and exists from creation. Whether the one lookup site consults HTML's contribution for a
   foreign element is the reach: for the contribution's rule units it is the namespace-blind reach of B11, removed
@@ -899,8 +932,9 @@ Each line names the rung that decides it. Mechanism names are input (approval sc
   PRs (F4-1a / b / c / d / e; F4-2a, the F4-2 node's one PR since rev 5; F4-3a, the three prerequisites F4-3p-dir,
   F4-3p-ecs (two PRs since rev 5.1, F4-3p-tbl and F4-3p-src) and F4-3p-dim, and F4-3b; §5.1; R1 Ax3 IMP-6, R3 Ax3
   IMP-1, R4 Ax3 IMP-6, R4 Ax2 IMP-3). §5.1 gives the reason each nested PR is a terminal slice.
-  Every PR has its own plan-memo and `/elidex-plan-review`. F4-1 starts after `IBP-classify` has landed (OQ-3 ruled
-  B, PM 1162; §5.2 k7); F4-0 does not wait for it (its predecessors are S-1 and S-dir, §5.1), and F4-3a and the three
+  Every PR has its own plan-memo and `/elidex-plan-review`. F4-1 starts after `IBP-classify`'s first nested PR has
+  landed (§5.2 k7: OQ-3 ruled B by PM 1162, amended to B′ by PM 1862, rev 5.5; rev 5.4.1 had "after `IBP-classify`
+  has landed"); F4-0 does not wait for it (its predecessors are S-1 and S-dir, §5.1), and F4-3a and the three
   F4-3 prerequisites may not have to (PM 1167 item 3; §5.1). One nested PR is out of its node's place in that order:
   **F4-1e lands after F4-3b** (k19; rev 5.3), and keeps its name.
 - **D-14 — the old forms are deleted, in the slice that moves their content.** `UA_CSS`, `ua_stylesheet` and the
@@ -983,7 +1017,7 @@ HtmlElementHandler                      (crates/core/elidex-plugin; one per elem
                                         //   *not* exposing). A member is a valued fact, not a flag (rev 5.4, F5-N2)
         shadow:  Option<UaShadowTemplate (NEW; E26 D7's)>   // shape + UA shadow sheet; rules owned by scope (D-11)
 
-HTML element registry (connected by IBP-classify, OQ-3 B; F4-1 adds the UA-default parts below)
+HTML element registry (connected by IBP-classify's first nested PR, k7; F4-1 adds the UA-default parts below)
   entry(namespace, local name) -> the handler + installed overlays (UaDefaults values from the compat crate)
     global(namespace): UaDefaults         // HTML §3.2.6: units whose subject is every HTML element (created in F4-1b, D-3);
                                         //   MathML Core §2.1.4's dir mapping for MathML elements (F4-3b; D-8, Δ7)
@@ -1346,14 +1380,14 @@ intersects, with what holds at the intersection:
 | I9 | B × D × `tt` | `tt` moves to the compat layer in the slice in which its compat unit reaches shadow trees, and not before (#408's regression: a compat `tt` that did not reach shadow trees); and in no window is `tt` without a home or with a false status | F4-1b (constraint k1) |
 | I10 | A × G | A hint mapping reads exactly its declared dependencies: its key attributes, and its declared facts with the related-element inputs each fact names (§1.1). This holds by structure: the function's input contains nothing else (D-4). An attribute that is no mapping's key, no fact's input — a hint's fact or, from F4-1e, a forced value's condition (I34) — and no selector's test is not a UA-default style input of the element (rev 5.3; R5 Ax2 MIN-1) | F4-3b; F4-1e (the condition's inputs) |
 | I11 | G × overlays | The dependency set of an element is the union, over the global contribution's, its handler's, its equivalence target's and its installed overlays' mappings, of their keys **and their facts' related-element inputs**: the `table`'s `cellpadding` for a cell; and for `dir=auto` every input §1.1's row names — descendant text, child lists and the skip list's element kinds and `dir` states; a form control's value and type state; a `slot`'s assigned nodes; the `dir` states of the host chain (R3 Ax2 MIN-4: rev 3 named descendant text only). Installing the compat contribution adds dependencies and removes none. From F4-1e the union also holds the inputs of the condition of each forced value in the element's entry (I34) | F4-3b (T-FACT has one cell per input); F4-1e |
-| I12 | F × D-1 | One trait, three programs: this program's `UaDefaults`, IBP-classify's element-kind classifications (F4's identity part, F7), E26's template. Each adds a facet; none adds a second registry or a second lookup. `IBP-classify` connects the registry and F4-1 extends it (OQ-3 ruled B, PM 1162; §7). The UA shadow sheet's units come through the same lookup, by its two tree inputs (D-8) | §7; F4-1b |
+| I12 | F × D-1 | One trait, three programs: this program's `UaDefaults`, IBP-classify's element-kind classifications (F4's identity part, F7), E26's template. Each adds a facet; none adds a second registry or a second lookup. `IBP-classify`'s first nested PR connects the registry, with the one lookup production code reaches, and F4-1 extends it (k7: OQ-3 ruled B by PM 1162, amended to B′ by PM 1862, rev 5.5; §7). No reader gets a lookup of its own: not the first reader in that PR, and not the cascade in F4-1b (k7 item 4). The UA shadow sheet's units come through the same lookup, by its two tree inputs (D-8) | §7; F4-1b |
 | I13 | F × D-11 | A UA shadow sheet's rules are declared by the host kind and by no sheet file; the E26 "no non-UA writer" check and the LC-2k `list-item` search (§9.2) read the handler modules | CV-details / F4-1, whichever is second |
 | I14 | H × D-14 | Between F4-1 and F4-3 old and new forms coexist **by source, never by element**: a given source (core sheet, legacy sheet, hint generator) is wholly in one form in every window. The generator calling a query or a conversion that an F4-3 prerequisite moved is still one source in one form: its arms are its arms until F4-3b (§5.1). What another program may add to an old form in the window is bounded by checks of the census, not by a promise (R1 Ax3 MIN-1): a rule added to the core sheet gets a census witness that matches it (I28), and every feature its selector names must be in the pinned set of *current* features (D-16); a rule added to the legacy sheet fails the pinned rule set (D-16); an arm added to the generator is found by the probe ratchet; and a UA-origin source that is none of the three is found by the source census (§5.2). **A PR outside this program that turns a census-recorded shadow-tree cell right under `IBP-ua-display`'s placement decision updates the recorded value in the same PR; that change is not a delta of this program** (rev 5; the seam memo's §4.6 (iii)) | §5 |
 | I15 | H × the census | Every census cell that is right in the window before a slice is right after it; a census cell that changes outside the delta set (D-12: Δ1 – Δ7, Δ9, Δ10, the conditional delta, and the mapping deltas the F4-3 plans name) fails the slice | every slice |
 | I16 | A × pseudo-elements | A UA rule whose selector has a pseudo-element is a unit of its originating element's handler and reaches `generate_pseudo_entity` through the same lookup. None exists at `fda881fb` (B6), so F-4 builds no route for one (rev 2 built it in F4-1b, with no user; R2 Ax3 MIN-6). The lander of the first such rule (a `::marker` rule, or `q`'s `::before`) adds the route through the lookup, and no second list | the first such rule's lander |
 | I17 | B × the dead facets | The facets B15 lists have no reader. F4-1a deletes them (OQ-1 ruled (a), PM 1162), so the connected trait has no dead half. Each concern keeps its present home (§8.0's table), and the Plugin-first defects among those homes are the PM's slots (§9.8) | F4-1a |
-| I18 | F × C (classification × mode) | An element kind's classification (`IBP-classify`'s facets) does not vary with the engine mode. The compat install adds UA-default units only: it adds no classification facet to a kind the core registry holds, and a classification query never reads what the install added. So `tt`, `center` or `font` classifies the same under both registries (R1 Ax3 IMP-5) | an input line to `IBP-classify`'s plan (§9.4); T-CLS, in each slice that lands a compat handler |
-| I19 | D-15 × `IBP-classify`'s queries | `IBP-classify`'s queries live in `elidex-ecs` and take no registry, while the registry is a per-resolution resource (D-15). The two agree only for the static core built-ins, which `elidex-ecs` can reach in `elidex-plugin`. A handler registered at run time is then invisible to a registry-less query. Which of the two gives way (the queries take a registry, or a run-time handler declares no classification) is `IBP-classify`'s decision: under Order B (PM 1162, OQ-3) that plan shapes the registry first, and this memo routes the question to it as an input line. PM 1162 ruled the order, not this question (R2 Ax3's side note). F-4 requires only that the UA-default lookup and the classification read one registry content for the built-ins | an input line to `IBP-classify`'s plan (§9.4); F4-1b re-checks at its base |
+| I18 | F × C (classification × mode) | An element kind's classification (`IBP-classify`'s facets) does not vary with the engine mode. The compat install adds UA-default units only: it adds no classification facet to a kind the core registry holds, and a classification query never reads what the install added. So `tt`, `center` or `font` classifies the same under both registries (R1 Ax3 IMP-5) | an input line to the plan of `IBP-classify`'s first nested PR (§9.4; k7; rev 5.5), binding each later nested PR that adds a classification facet as well; T-CLS, in each slice that lands a compat handler |
+| I19 | D-15 × `IBP-classify`'s queries | `IBP-classify`'s queries live in `elidex-ecs` and take no registry, while the registry is a per-resolution resource (D-15). The two agree only for the static core built-ins, which `elidex-ecs` can reach in `elidex-plugin`. A handler registered at run time is then invisible to a registry-less query. Which of the two gives way (the queries take a registry, or a run-time handler declares no classification) is `IBP-classify`'s decision, **taken by its first nested PR** (k7 item 4; PM 1862, rev 5.5): that PR's plan shapes the registry first, and this memo routes the question to it as an input line. PM 1162 ruled the order and PM 1862 which nested PR decides the question; neither ruled the question itself (R2 Ax3's side note). F-4 requires only that the UA-default lookup and the classification read one registry content for the built-ins | an input line to the plan of `IBP-classify`'s first nested PR (§9.4; k7); F4-1b re-checks at its base |
 | I20 | A × D (origin × encapsulation context) | A hint is compared with an author declaration by origin, before context: an author declaration wins from any context (the outer scope, `:host`, `::slotted()`, the style attribute). A hint is compared with a UA declaration by origin too, and wins. Context orders only declarations of one origin (CSS Cascade 5 §6.1, §6.5; D-9) | F4-3a (T-HINT4, T-HINT5) |
 | I21 | B × the declaring crate | A unit's layer has one source, its status. The crate that declares a unit is checked against the contribution's spec level when the core registry is built and when the compat contribution is installed; a mismatch builds no registry (D-5). A deprecation record is accepted only on a `Legacy` contribution | F4-1b (core build and install); F4-1d (the record); T-REJ |
 | I22 | J × C (state × entry) | A rule unit whose selector tests an element state is census-tested on an element that meets the **precondition of that state's production writer**, with the writer run at every entry, on a static DOM. A state no production writer can leave set is recorded **unreachable**, with a forced-state cell taken where no writer runs (§5.2). No census cell records "does not apply" for a reason that is not a UA default's, and none claims a state a later mutation should have changed (B18) | F4-0 |
@@ -1975,13 +2009,13 @@ one deriver, and IBP is not amended.
 | Slice | What lands | Decisions | Deletes | Gate |
 |---|---|---|---|---|
 | **F4-0** | The census (tests only): the computed result of every existing UA default, pinned; each rule tested on a witness that matches it, with the tree position and the at-rule condition it needs; each state-dependent unit tested on an element that meets its writer's precondition, or recorded unreachable; the source census; the probe ratchet over the hint generator; the pinned rule set of the legacy sheet — **the rules of eight subjects** (`strike`, `big`, `center` and the five members S-1 landed), each also witnessed inside an author shadow tree — and the pinned feature set of the core sheet, which holds **`dir`, `listing`, `plaintext` and `xmp` as four recorded subjects that are not current**, with their `block` in the document tree and inside a shadow tree (§5.2, §6.1; D-16's exception) | D-12, D-16 | — | this memo's approval (it proceeds now, independent of `IBP-classify`: OQ-3 B, PM 1162); **S-1 landed and S-dir landed** (rev 5: the edges S-1 → F4-0, the seam memo's §4.2, and S-dir → F4-0, the S-dir memo's RD-3; two small PRs with no predecessor, unordered against each other) |
-| **F4-1a** | The trait without its dead half: the facets with no reader are deleted (OQ-1 (a)) | D-14 | the plugin `CssRule`, `default_style` and its two values; the dead facets `create_element` / `ElementData`, `parse_behavior` / `ParseBehavior`, `accessibility_role` / `AccessibilityRole` and the plugin `Attributes` alias; the six sample handlers' sample bodies | F4-0; **`IBP-classify` landed** (OQ-3 ruled B, PM 1162; k7) |
-| **F4-1b** | The registry as the cascade's source of UA rules. The UA-default shape for rules (`UaDefaults`, `UaRule`, `HtmlFeatureStatus`, `layer_of`, a contribution's spec level — all (NEW)), added to the element registry `IBP-classify` connected; **both builds with their checks**: the core build, and the compat install function (NEW) in `elidex-dom-compat`; core handlers for every *current* subject of `UA_CSS`, with its rules as their units; **the HTML global contribution**, with the lookup step that reads it and its pinned population (D-3), holding whatever rule with no element subject `UA_CSS` has at this PR's base; **`tt`'s compat handler, installed** (Δ2); **the §16.3.3 core set**, with the four `display` units it holds at this base, its two checks and the test that pins its rows (D-5; the four rules are not moved to compat); the lists of the compat sheet's subjects at `ua.rs:111`–`:114` and `:249`, completed or removed with the file's rewrite; the cascade reads UA-origin candidates from the registry, in every tree; the shell's two policy readers pass a registry. Types, built-ins, the reader, the install and the deletion land in **one PR** | D-1, D-2, D-3, D-5 (the status, both checks, the set), D-6 (a), D-7, D-8 (the tree half; the namespace keys), D-9 (rules), D-10 (rules), D-15, §4.2 | `UA_CSS`, `ua_stylesheet`; the trait's `spec_level()` method | F4-1a |
+| **F4-1a** | The trait without its dead half: the facets with no reader are deleted (OQ-1 (a)) | D-14 | the plugin `CssRule`, `default_style` and its two values; the dead facets `create_element` / `ElementData`, `parse_behavior` / `ParseBehavior`, `accessibility_role` / `AccessibilityRole` and the plugin `Attributes` alias; the six sample handlers' sample bodies | F4-0; **`IBP-classify`'s first nested PR landed** (k7: OQ-3 ruled B by PM 1162, amended to B′ by PM 1862, rev 5.5; an approved plan of that PR is not its landing) |
+| **F4-1b** | The registry as the cascade's source of UA rules. The UA-default shape for rules (`UaDefaults`, `UaRule`, `HtmlFeatureStatus`, `layer_of`, a contribution's spec level — all (NEW)), added to the element registry `IBP-classify`'s first nested PR connected (k7); **both builds with their checks**: the core build, and the compat install function (NEW) in `elidex-dom-compat`; core handlers for every *current* subject of `UA_CSS`, with its rules as their units; **the HTML global contribution**, with the lookup step that reads it and its pinned population (D-3), holding whatever rule with no element subject `UA_CSS` has at this PR's base; **`tt`'s compat handler, installed** (Δ2); **the §16.3.3 core set**, with the four `display` units it holds at this base, its two checks and the test that pins its rows (D-5; the four rules are not moved to compat); the lists of the compat sheet's subjects at `ua.rs:111`–`:114` and `:249`, completed or removed with the file's rewrite; the cascade reads UA-origin candidates from the registry, in every tree; the shell's two policy readers pass a registry. Types, built-ins, the reader, the install and the deletion land in **one PR** | D-1, D-2, D-3, D-5 (the status, both checks, the set), D-6 (a), D-7, D-8 (the tree half; the namespace keys), D-9 (rules), D-10 (rules), D-15, §4.2 | `UA_CSS`, `ua_stylesheet`; the trait's `spec_level()` method | F4-1a |
 | **F4-1c** | The namespace key's reach (Δ3), if the census allows it | D-8 (the namespace half) | — | F4-1b |
 | **F4-1d** | The deprecation record (NEW; population empty): its shape, the install's admission of `Deprecated`, the check that a record sits only on a `Legacy` contribution, and the test that pins the empty population | D-5 (`Deprecated`) | — | F4-1b. The user's ruling on the sentence for design doc 07 §7.6, which it waited for (PM 1211: not the PM's to rule), is given: approved (PM 1226 (user); §9.6 (16); rev 5.1) |
 | **F4-1e** (rev 5.1; after F4-3b since rev 5.3) | D-1's forced value (NEW): the kind in `UaDefaults`, with its condition a member of the `ElementFact` set F4-3b created; the step that writes it as the computed value, after `adjust_display`; T-FORCE; and the test that pins its population — empty, unless `IBP-ua-display` built the `audio` force first, which F4-1e then moves, adding the *exposing a user interface* member with it | D-1 (the third kind; the stage and the order), D-5 | the earlier form of the `audio` force, if `IBP-ua-display` built one before F4-1e | **F4-3b** (k19; rev 5.3: rev 5.2 had F4-1b), and through it F4-1b. It keeps its name, which PM 1377 and the owed IBP annotation use, although it now lands after the F4-3 node |
 | **F4-2a** | The legacy sheet's rules as units of compat handlers — eight subjects: `strike`, `big`, `center` and the five members S-1 landed — which then reach shadow trees by the registry (Δ1, for the cells still wrong at its base). The F4-2 node's one PR since rev 5 | D-8 (compat reach of the legacy rules) | `LEGACY_UA_CSS`, `legacy_ua_stylesheet`; the `extra_ua_sheets` parameter | F4-1b. It waits for nothing outside the program (PM 1211). |
-| **F4-3a** | The hint origin (Δ5): hints leave author origin for the author presentational hint origin, compared before context | D-9 (hints) | — | F4-0. **It lands ahead of `IBP-classify` if its plan shows that it touches neither the `HtmlElementHandler` connection nor the per-element unit model** (PM 1167 item 3): it fixes the origin in the existing cascade path, which in code depends only on F4-0. If its plan finds it needs the handler, it stays behind `IBP-classify` under Order B; its gate is then the F-4 slice that lands what it needs, which its plan names (F4-1b at the earliest), and k10 holds either way. (Rev 3 added "and lands after F4-2", which PM 1167 item 3 does not say; R3 Ax5 MIN-6) |
+| **F4-3a** | The hint origin (Δ5): hints leave author origin for the author presentational hint origin, compared before context | D-9 (hints) | — | F4-0. **It lands ahead of `IBP-classify` if its plan shows that it touches neither the `HtmlElementHandler` connection nor the per-element unit model** (PM 1167 item 3): it fixes the origin in the existing cascade path, which in code depends only on F4-0. If its plan finds it needs the handler, it stays behind `IBP-classify`'s first nested PR (k7; "behind `IBP-classify` under Order B" until rev 5.5); its gate is then the F-4 slice that lands what it needs, which its plan names (F4-1b at the earliest), and k10 holds either way. (Rev 3 added "and lands after F4-2", which PM 1167 item 3 does not say; R3 Ax5 MIN-6) |
 | **F4-3p-dir** | The §3.2.6.4 module in `elidex-form-core` (NEW) and the three-valued first-strong function in `elidex-bidi` (NEW); the generator's `dir=auto` arm re-pointed onto the module; the moved walk's differences from HTML's algorithm, as mapping deltas its plan names | D-4 (the fact), D-14 | the generator's own walk (`collect_descendant_text` and its recursive helper); the two-valued `first_strong_direction` and its `elidex-text` re-export (B26) | F4-0, on PM 1167 item 3's condition (below; §9.6 (15)) |
 | **F4-3p-tbl** (the F4-3p-ecs node's first PR; rev 5.1) | The cell's-table query in `elidex-ecs` (NEW); the generator's `cellpadding` walk and `ancestor_table` re-pointed onto it | D-4 (the fact) | the generator's four-parent walk; the private `ancestor_table`, if the two are one algorithm (§1.8) | as F4-3p-dir, with its own answer to question (i) below |
 | **F4-3p-src** (the node's second PR; rev 5.1) | `img`'s dimension-attribute-source query in `elidex-ecs` (NEW); the generator's `img` arm re-pointed onto it | D-4 (the fact) | — | as F4-3p-dir, with its own answers to questions (i) and (ii) below |
@@ -2058,7 +2092,7 @@ What the test keeps whole, with the cut it rejects (rev 5.1; R4 Ax3 IMP-6):
   walk and call: the arm is then written in one PR and rewritten in the next, a two-step where a one-step without a
   fault exists (the rule below). Landing the function with no reader is a dead window.
 - **F4-1a.** Its two deletion groups (the rule facet `default_style` and the plugin `CssRule`; the dead facets and
-  the `Attributes` alias) share their gate (`IBP-classify`'s landing, k7), their predecessors and their axis (F), and
+  the `Attributes` alias) share their gate (the landing of `IBP-classify`'s first nested PR, k7), their predecessors and their axis (F), and
   neither has a reader: a cut passes the first half and fails the second.
 - **F4-3p-dim.** Its two functions move as one conversion with one gate (ahead, below) on one axis (G); the same.
 - F4-2b, the fourth slice round 4 named, is deleted (rev 5).
@@ -2106,7 +2140,16 @@ F4-3p-tbl, F4-3p-src, F4-3p-dim): a slice may land ahead of
 `IBP-classify` only if it touches neither the `HtmlElementHandler` connection nor the per-element unit model. One
 that needs to stays behind `IBP-classify` under Order B, and its gate is then the PR that lands what it needs,
 which its plan names. Rev 4 said that none of the three touches either, from the list of crates they edit. That
-list decides it for one of them. For each, which it is, or the question its per-PR plan answers first:
+list decides it for one of them. For each, which it is, or the question its per-PR plan answers first.
+
+**"Ahead of" and "behind `IBP-classify`", read by k7 since rev 5.5** (PM 1862). PM 1167 item 3 and PM 1211 ruled the
+condition when the node was one PR, and the condition is unchanged: this paragraph, F4-3a's row above, the table
+below and §9.6 (6) and (15) keep the rulings' words. What "behind" names is the PR that supplies what the slice
+needs, which its plan states. For the handler connection or the per-element unit model: `IBP-classify`'s first
+nested PR, and then the F-4 slice that lands the unit (F4-1b at the earliest). For F7's `input@type` mapping: the
+first nested PR. For F4's identity facet, F6, F8, F16 or F10: the later nested PR that supplies it — and since every
+slice named here precedes F4-3b, that answer would put LC-3 behind a later nested PR, so the plan reports it to the
+PM before code (k6).
 
 | Slice | Which it is | The deciding question for its per-PR plan |
 |---|---|---|
@@ -2114,12 +2157,14 @@ list decides it for one of them. For each, which it is, or the question its per-
 | F4-3p-dir | **not decided here** | Step 1 of HTML §3.2.6.4's *auto directionality* asks whether the element is an auto-directionality form-associated element, which depends on an `input`'s type state (§1.1). The generator's walk has no such test today (`presentational.rs:426`–`:475` reads descendant text only), so the module adds one. IBP gives "every production site that maps an `input@type` string to a kind or a predicate" to `IBP-classify`'s one mapping in `elidex-plugin`, on the seam it connects (F7, IBP `:1177`). **Does the module get the type state without adding such a site**, from a component that already holds it? (Rev
 5.1, R4 Ax1 MIN-1: `FormControlState.kind` is one, derived by `from_tag_and_type_attr` in the module's own crate,
 read with `TagType` because `<button>` and `<input type=submit>` share a variant; §1.8. Whether reading it adds a
-"site" in IBP F7's sense is the plan's question.) If so: ahead. If it must map the `type` string itself, or needs `IBP-classify`'s mapping: behind `IBP-classify` |
-| F4-3p-tbl, F4-3p-src (the F4-3p-ecs node; each answers for itself since rev 5.1) | **not decided here** | The two queries read `TagType` and `Attributes`, and sit beside IBP's ratified element queries in `elidex-ecs` (§1.1). **(i) Does the query test an element's kind by a route `IBP-classify` moves onto the seam** (F4, F7; IBP `:1174`, `:1177`)? Both PRs answer it. **(ii) Does `img`'s dimension attribute source read `img`'s image-request state**, whose marker and writers are `IBP-classify`'s (F6, IBP `:1365`)? Only F4-3p-src answers it. Where no source selection exists the query returns the `img` itself (SQ-6), which reads neither. A PR whose answers are all no: ahead. Otherwise: behind `IBP-classify` |
+"site" in IBP F7's sense is the plan's question.) If so: ahead. If it must map the `type` string itself, or needs `IBP-classify`'s mapping: behind `IBP-classify`'s first nested PR, which lands that mapping (k7; rev 5.5) |
+| F4-3p-tbl, F4-3p-src (the F4-3p-ecs node; each answers for itself since rev 5.1) | **not decided here** | The two queries read `TagType` and `Attributes`, and sit beside IBP's ratified element queries in `elidex-ecs` (§1.1). **(i) Does the query test an element's kind by a route `IBP-classify` moves onto the seam** (F4, F7; IBP `:1174`, `:1177`)? Both PRs answer it. **(ii) Does `img`'s dimension attribute source read `img`'s image-request state**, whose marker and writers are `IBP-classify`'s (F6, IBP `:1365`)? Only F4-3p-src answers it. Where no source selection exists the query returns the `img` itself (SQ-6), which reads neither. A PR whose answers are all no: ahead. Otherwise: behind the nested PR of `IBP-classify` that supplies what the query reads (k7; rev 5.5) — the first, for F7's mapping; a later one, for F4's identity facet under (i) or for F6 under (ii), which is the case k6 sends to the PM before code |
 
-A slice that stays behind changes no cell and no other slice's gate: all four PRs still precede F4-3b (k15), which
-is behind `IBP-classify` in any case (k4, k7). They are unordered against F4-3a and against one another, and all
-five precede F4-3b (k10, k15).
+A slice that stays behind **the first nested PR** changes no cell and no other slice's gate: all four PRs still
+precede F4-3b (k15), which is behind `IBP-classify`'s first nested PR in any case (k4, k7). A slice that would stay
+behind a **later** nested PR is the other case (rev 5.5): it would move F4-3b's gate, and LC-3's with it, back behind
+E3 or E31, so it is reported to the PM before code and is not taken as an ordinary wait (k6). They are unordered
+against F4-3a and against one another, and all five precede F4-3b (k10, k15).
 
 **No dead window, applied evenly** (R1 Ax3 MIN-2; R2 Ax3 MIN-6; R3 Ax3 IMP-3). Every PR lands a type together
 with its reader, and nothing lands for a user that does not exist yet. So: the equivalence table and the
@@ -2230,7 +2275,8 @@ a list of known cases:
   checks the list.
 - **The probe ratchet for hints** (R1 Ax3 IMP-3; rebuilt in rev 3, R2 Ax3 IMP-3; its dimensions and its cost
   fixed in rev 4, R3 Ax3 IMP-4). The listed cells cannot see a new generator arm, and under Order B the window
-  before mappings have declared keys is long. A probe of the generator's behaviour closes it.
+  before mappings have declared keys is long (shorter under B′, k7, and open until F4-3b all the same; rev 5.5). A
+  probe of the generator's behaviour closes it.
   - *Vocabulary* V: every string literal in every source file under `crates/dom/elidex-dom-compat/src/`, found by
     walking the directory at test time (301 at this base, B27; 306 at `99032917`, where N is 146: §0.3a Dr-6). It
     is the crate's module scope, not one file, so
@@ -2421,11 +2467,75 @@ attribute-keyed unit; there the supply is known (MathML Core §2.1.4), so Δ7 la
   form).
 - **k6** — F4-3b precedes LC-3 (the list-counter program's gate, PM 1153); F4-1 alone does not unblock it, because
   LC-3's hints need mappings (F4-3b) and its `dir[type]` overlay needs the install (F4-1b). Through k7, LC-3 – LC-6
-  therefore also wait for `IBP-classify`, and through it for E3 / E31 (§7.3, status §7.5).
-- **k7** — `IBP-classify` precedes F4-1 (OQ-3 ruled B, PM 1162). This is a program order, not a cell: `IBP-classify`
-  connects the seam (IBP `:1365`, `:1200`, kept), and F4-1 extends the registry it lands. F4-0 is not gated by k7,
-  and F4-3a is not if it meets PM 1167 item 3's condition (§5.1); the same condition is applied to each of the three
-  F4-3 prerequisites separately (PM 1211; §5.1's table).
+  therefore also wait for `IBP-classify`'s first nested PR, **and for nothing else of that node: not for E3 and not
+  for E31** (rev 5.5; PM 1862. Until rev 5.4.1: "for `IBP-classify`, and through it for E3 / E31").
+  **The chain, followed through** (rev 5.5). LC-3 ← F4-3b ← {F4-3a, F4-2a, F4-3p-dir, F4-3p-tbl, F4-3p-src,
+  F4-3p-dim} (k4, k10, k15); F4-2a ← F4-1b ← F4-1a ← {F4-0, the first nested PR} (k4, k7); F4-0 ← {S-1, S-dir}
+  (k18). F4-1e is behind F4-3b (k19) and is not in the chain. What F4-3b itself consumes of IBP's is the registry
+  and its lookup, and the `input` type state its Image Button mapping tests, which is F7's mapping: both are the
+  first nested PR's. F4-3b's `canvas` part can wait for IBP F14, and LC-3 does not wait with it (k9). So on every
+  edge this memo decides, no slice in front of LC-3 consumes a fact of a later nested PR.
+  **Three questions this memo leaves to per-PR plans could each add such an edge**, and each is conditional on a
+  fact not measured here: (a) F4-3p-src's question (ii) — whether `img`'s dimension attribute source reads the image
+  request state, F6's, on which E31 sits (§5.1's table; where elidex selects no source the query reads neither,
+  SQ-6); (b) question (i) of F4-3p-tbl and F4-3p-src, where the route the query would need is F4's identity facet
+  and not F7's mapping (§5.1's table); (c) the Image Button mapping's clause after the type state, "that either
+  represents an image or that the user expects will eventually represent an image" (§1.3), if F4-3b's plan decides
+  it from a request state that a later nested PR supplies. **A plan that answers one of them yes does not take the
+  wait silently: it names the nested PR and the fact, and reports to the PM before code**, because the edge would put
+  LC-3 back behind E3 or E31, which PM 1862 removed.
+- **k7** (rewritten in rev 5.5: **PM 1862**, 2026-12-19, amending PM 1162's OQ-3 = B to B′; §7.6) — **`IBP-classify`'s
+  first nested PR precedes F4-1.** This is a program order, not a cell, and it is the one place this memo states the
+  order against `IBP-classify`: every other sentence points here.
+  - **The two terms, defined once.** `IBP-classify` is a node of IBP, and its plan-memo divides it into nested PRs
+    under IBP's own node rule (IBP `:1373`–`:1385`; PM 1862 item 1). **`IBP-classify`'s first nested PR** is the one
+    that connects the `HtmlElementHandler` seam — the registry of handlers, the lookup key, the home of the
+    built-ins — and lands F7, with a production reader, and that reads neither E3's nor E31's data. **The later
+    nested PRs** are the rest of the node: F4 (its identity facet and the composed query), F6, F8, F16 and the
+    consumption of F10, to which E3 and E31 attach. The names and the exact cut are the `IBP-classify` plan-memo's,
+    checked by its plan-review; this memo chooses neither and uses only these two terms. IBP's sentences that the
+    node connects the seam (IBP `:1365`, `:1200`) are kept as written: the node connects it, in its first nested PR.
+  - **What k7 supplies to F4-1**: one trait, one registry and one lookup that production code reaches (I12), which
+    F4-1 extends. Nothing else of the node is a predecessor of F4-1 — not F4's facets, F6, F8, F16 or F10 — and so
+    neither E3 nor E31 is.
+  - **What the first nested PR's plan shows** (PM 1862 item 3; its acceptance conditions, each of them). If that
+    plan cannot show one, the question returns to the PM, whose next ruling is then on Order A (§7.2), which amends
+    IBP's clause and so has a user gate.
+    1. **No E3 or E31 data.** It reads neither. It builds no substitute route for an image's URL, and it does not
+       treat a Window-only migration as E31 supplied: either would touch the user's decision (2′) (IBP `:1422`)
+       and the order the ruling names as R43-B, the base-URL program before the `IBP-classify` PR that consumes it.
+    2. **A production decision uses the result of the handler lookup**: focus → the ECS query → HTML's `input`
+       handler → the canonical mapping (the reader the ruling names is DOM focus's hidden-`input` predicate).
+       Re-pointing the call to a free function does not connect the registry. The branches that exist there today —
+       a non-element, an element of the same local name in a foreign namespace, ASCII case — are cells of the
+       migration.
+    3. **F7 is the decision that every production `input@type` mapping becomes one** (IBP `:1177`; its Appendix B
+       is where the re-measurement starts). Moving focus's two sites alone does not discharge it. Of the widget,
+       devolvability and button-layout facets, each one the first nested PR does not consume is left, by name, to a
+       later nested PR.
+    4. **The trait, the registry and the lookup are one** (I12). A static lookup for focus alone, with the cascade
+       left to build another later, is not admitted. I19 — whether an ECS query is passed the registry, or a
+       handler registered at run time declares no classification — is decided by the first nested PR.
+    5. **For each input line of this memo's connection contract** (D-3, D-5, D-6, D-7, D-8, D-15 and I18; §9.4),
+       its plan states either the form it admits, or that it declines the line, with the reshape and the
+       verification cells that then fall to F4-1b (§5.3).
+    6. **It adds no F4 consumer and no F5 writer** (IBP's I1, `:1379`–`:1381`). F4's identity facet is not placed
+       while nothing reads it.
+    7. **If the later nested PRs are divided further**, E3 attaches to the PR that first uses F10, and E31 to the
+       PR in which F6's step 13 and the loader use the common base URL (IBP `:1382`–`:1384`). E4 and E7 likewise
+       release nothing downstream before their fact is supplied.
+  - **F4-1a's base is the landing of the first nested PR.** A finished plan draft of it, or an approved one, does
+    not count as passing k7.
+  - **A slice of this program that consumes a fact a later nested PR supplies waits for that PR**, by the same
+    rule: an edge binds to the supplier of its fact. k7 replaces "`IBP-classify`" by "the first nested PR" only for
+    the connection, the lookup and F7. F4-1e's reading of F16's query is k19's. No slice in front of LC-3 has such
+    an edge on what this memo decides, and the plan-level questions that could add one go to the PM (k6).
+  - **F4-1 and the later nested PRs are unordered.** Each adds facets to the one trait and registry (I12; §7.4);
+    neither supplies the other a fact, and whichever lands second is written on the other's landed form.
+  - F4-0 is not gated by k7, and F4-3a is not if it meets PM 1167 item 3's condition (§5.1); the same condition is
+    applied to each of the F4-3 prerequisites separately (PM 1211; §5.1's table, with what "behind" names there).
+  - Until rev 5.4.1 this constraint read "`IBP-classify` precedes F4-1 (OQ-3 ruled B, PM 1162)". B is kept as the
+    record (§7.3), and B′ is the current ruling (§7.6).
 - **k8** — from F4-0 until F4-2a deletes it, the legacy sheet's rule set is frozen, and no rule of a non-conforming
   element enters the core sheet (D-16; PM 1163 P6; PM 1167 item 1). This binds other programs in the window,
   `IBP-ua-display` and CV-details among them (§7.3); the two pinned sets enforce it, with D-16's named exceptions and
@@ -2499,10 +2609,16 @@ attribute-keyed unit; there the supply is known (MathML Core §2.1.4), so Δ7 la
 - **k19** (rev 5.1; rewritten in rev 5.3, R5 Ax2 IMP-1) — **F4-1e follows F4-3b**: the forced value's condition is
   a member of `ElementFact`, and that set and the path that fills a declared fact have one creator, F4-3b (D-1).
   Rev 5.2 ordered F4-1e after F4-1b only, which left the set two possible first landers. Through F4-3b it follows
-  F4-1b (the `UaDefaults` value and the lookup it extends) and `IBP-classify` (k7), whose F16 query its condition
-  reads. This is a code predecessor and no cell: no cell turns wrong in either order, and what the other order breaks
+  F4-1b (the `UaDefaults` value and the lookup it extends) and `IBP-classify`'s first nested PR (k7). **F16's query,
+  which the `audio` condition reads, is a later nested PR's** (rev 5.5; rev 5.4.1 had "and `IBP-classify` (k7), whose
+  F16 query its condition reads", written when the node was one PR). F4-1e adds no wait of its own for it. It names
+  that query only where it moves an `audio` force that `IBP-ua-display` built (§5.3), and `IBP-ua-display` follows
+  the nested PR that supplies F16 (IBP's E7, `:1400`, bound to the supplier by `:1382`–`:1384`), so the query has
+  landed at such a base; with an empty population F4-1e declares no member that names it. Where it does read F16 it
+  is behind E3 through F16's input F10 (IBP `:1187`), which is behind LC-3's gate and not in front of it.
+  This is a code predecessor and no cell: no cell turns wrong in either order, and what the other order breaks
   is "one creator in every order". Against `IBP-ua-display` it is unordered: either order has one home for the
-  `audio` force (D-1; I33). LC-3 does not wait for it (k6 is unchanged): the edge is behind F4-3b, not in front of
+  `audio` force (D-1; I33). LC-3 does not wait for it (k19 adds nothing to k6): the edge is behind F4-3b, not in front of
   it.
 
 ### §5.3 Obligations per slice (requirements; mechanism is each plan's)
@@ -2530,13 +2646,16 @@ attribute-keyed unit; there the supply is known (MathML Core §2.1.4), so Δ7 la
   as a feature set with each feature's evidence; the twelve negative controls; c15's measurement, the foreign
   `dir` cells (c15mu among them), the W0 values of c13b and c13i, and the proposed outcome of Δ3's rule; c11u's
   measurement (k9).
-- **F4-1a**: its base is `IBP-classify`'s landing (k7). The three dead facets and the `Attributes` alias are
+- **F4-1a**: its base is the landing of `IBP-classify`'s first nested PR (k7; rev 5.5 — a plan draft of that PR,
+  finished or approved, is not a base). The three dead facets and the `Attributes` alias are
   deleted (OQ-1 (a)), after a re-grep at its base of each concern's home in §8.0's table, so that the table
   holds at the deletion. `default_style` and the plugin `CssRule` go with them (nothing reads them, B1 – B3). Design
   doc 07 §7.2.
-- **F4-1b**: it extends `IBP-classify`'s registry with D-5's checks, D-7, D-8 and D-15 as far as `IBP-classify`'s
-  plan took them as input lines (§9.4). Where that plan shaped the registry otherwise, F4-1b's plan states the
-  reshape and its cells. It re-asks SQ-3 and I19 against the landed classification readers. `handlers/html/` (NEW)
+- **F4-1b**: it extends the registry `IBP-classify`'s first nested PR connected (k7; rev 5.5) with D-5's checks, D-7,
+  D-8 and D-15 as far as that PR's plan took them as input lines (§9.4). For each line that plan declined, or shaped
+  otherwise, F4-1b's plan states the reshape and its verification cells (k7 item 5). It reads through the one lookup
+  that PR landed and adds no second one (I12; k7 item 4). It re-asks SQ-3 and I19 against the landed classification
+  readers. `handlers/html/` (NEW)
   as modules by §15 subsection; **the HTML global contribution**, its lookup step, T-ORD3 and the test that pins
   its population — empty, unless `UA_CSS` holds a rule with no element subject at its base, in which case those
   rules are its members (D-3; I26); a rule inside an at-rule or with a combinator, if `UA_CSS` holds one at its
@@ -2680,7 +2799,9 @@ attribute-keyed unit; there the supply is known (MathML Core §2.1.4), so Δ7 la
   `crates/dom/elidex-dom-compat/src/tests.rs` (790 lines) migrated. **Each moved mapping is read against its spec
   sentence**; a difference is a defect against the spec, fixed there as a **mapping delta** — the sentence, the
   cells before and after, no right cell turning wrong — or given slot text in that plan (D-12). Known inputs to
-  that reading: `caption[align]` (§3's §15.3.8 row); the Image Button condition (§1.3); the `dir` mapping's trimmed
+  that reading: `caption[align]` (§3's §15.3.8 row); the Image Button condition (§1.3; if deciding its clause after
+  the type state needs a fact of a later nested PR of `IBP-classify`, the plan reports that to the PM before code,
+  k6 (c), rev 5.5); the `dir` mapping's trimmed
   keyword match (§1.1; rev 5.1); and the pixel-length form's parser, `parse_attr_f32`, a float parse where HTML
   §15.2 has the rules for parsing non-negative integers, whose one implementation the form can call (§1.8; §0.3a
   Dr-1; rev 5.3). **Three deltas are not
@@ -2790,7 +2911,7 @@ attribute-keyed unit; there the supply is known (MathML Core §2.1.4), so Δ7 la
 | T-REJ | a `rules` unit whose subject compound is not its handler's element; an overlay for an unregistered tag; **a unit of non-conforming status among the core built-ins; a unit of *current* status in the compat contribution; a contribution whose units have two layers; a deprecation record on a contribution whose status maps to core; a unit of non-conforming status in the core build whose subject and property are not a row of the §16.3.3 core set (`dir { margin: … }`; `tt`); a compat unit that declares a row's property for a row's subject (`listing { display: block }` in the compat contribution)**; from F4-1e, a forced value for a property outside the closed allow-list of admitted properties, which is `display` alone at F4-1e (a test `font-size`; D-1, rev 5.3; an allow-list since rev 5.4, F5-N3). Admitted: a core unit that is a row of the set (rev 5; I31). Not rejected: a UA shadow sheet's unit whose subject is not the host (a test template with a `:host x` rule), which is owned by scope (I23) | rejected when the registry is built / installed (I21) | F4-1b (subject, both builds, the two-layer contribution, the shadow-unit boundary), F4-1d (the record), F4-1e (the forced value's property) |
 | T-FORCE | a test handler's forced value, whose condition is a member the `ElementFact` set holds at F4-1e's base, so that a production writer can change its input; an author `!important` declaration, a hint and an inherited value for the property, one at a time; a child that inherits the property; a second property set so that `adjust_display` would transform the first (a float, a flex parent). **Dynamic** (rev 5.3): after a first resolution the condition's input is changed by its production writer, in both directions. **Where a force exists** (`audio`'s): each value of the condition at each entry, reached through the production writer of the input that gives it — `controls` through the parser and through `setAttribute` / `removeAttribute`; the scripting state through the entry's own document-root creation | condition true: the forced value is the computed value in every case, at every entry, after `adjust_display`, and the child inherits it; condition false: the cascade's value; after the input changes, the next resolution gives the other value (I34); a value an entry cannot reach is recorded unreachable with its receiver, not set by the test (I35); the pinned population of forced values equals its recorded list (empty, unless `IBP-ua-display` built the `audio` force first; D-1, I33). Rev 5.1, R4 Ax2 IMP-3; rev 5.3, R5 Ax2 IMP-2, Ax3 IMP-1 | F4-1e; the **Where a force exists** cells (the dynamic `controls` toggle through the production writer, and I35's per-entry cells) are F4-1e's if `IBP-ua-display` lands first, or `IBP-ua-display`'s PR's, if it lands after F4-1e (§9.4 line 7; rev 5.4, F5-N1) |
 | T-EQ | (LC-3's) `dir` against `ul` under each registry | every property a UA default writes computes equal on the two, overlays included (I7). `dir` has no own `display` unit after LC-3: the PR that declares the equivalence removes the set's row, so `display` has one source (rev 5; §9.2). W-DIR's `display` part is green before LC-3, from S-dir, and stays green. An author rule `ul { … }` does not apply to the `dir`. The cells of the rules that name only `ul` are the reading's (D-6 (b)): `dir`'s `counter-reset`, and `dir[type]` | LC-3 |
-| T-CLS | the kind classification of `tt`, `center` and `font` (and of a current element that has a compat overlay) under the core registry and under the compat registry | equal (I18) | F4-1b (`tt`, a test overlay), F4-2a (`center`, and one of the five members' handlers), F4-3b (`font`), against the classification `IBP-classify` landed |
+| T-CLS | the kind classification of `tt`, `center` and `font` (and of a current element that has a compat overlay) under the core registry and under the compat registry | equal (I18) | F4-1b (`tt`, a test overlay), F4-2a (`center`, and one of the five members' handlers), F4-3b (`font`), against the classification facets landed at the slice's base — F7's at the least, from `IBP-classify`'s first nested PR (k7; rev 5.5: "the classification `IBP-classify` landed" until then); a facet a later nested PR lands after the slice is held to I18 by that PR, through the same input line (§9.4, `IBP-classify` input line 7) |
 
 ### §6.3 Greps that close the program (also §10)
 
@@ -2801,7 +2922,13 @@ still owns).
 
 ---
 
-## §7. The order against `IBP-classify` (scope item 6) — ruled B (PM 1162); both orders kept as the record
+## §7. The order against `IBP-classify` (scope item 6) — ruled B (PM 1162), amended to B′ (PM 1862); the orders kept as the record
+
+**Since rev 5.5 the current ruling is B′ (PM 1862; §7.6), and the rule itself is §5.2's k7.** §7.1 – §7.5 are the
+record of PM 1162's ruling and of what it weighed, and are not rewritten. Where one of them states "`IBP-classify`
+first", or a wait of F4-1 or LC-3 on E3 / E31, as the order in force, §7.6 says what replaced it; §7.3's heading, its
+record (4) and its re-evaluation condition, §7.4's last lines and §7.5 carry a mark, and the other sentences of the
+record are read under this paragraph.
 
 ### §7.1 What the two programs share
 
@@ -2847,7 +2974,7 @@ the one `input@type` mapping) are further methods on the same trait, read throug
   decision; IBP has none). F4-1's plan takes IBP §1 (F4, F7) and Appendix B as input lines and shows the registry
   admits them; `IBP-classify`'s plan re-checks.
 
-### §7.3 Order B — `IBP-classify` first — **Ruled (PM 1162)**
+### §7.3 Order B — `IBP-classify` first — **Ruled (PM 1162)**; amended to B′ by PM 1862 (§7.6), kept as the record
 
 - **Keeps**: IBP's ratified text verbatim, including "which it connects"; E26's c5 as written.
 - **Overturns**: nothing in IBP. Rev 2 said so without counting D-16: the freeze stops `IBP-ua-display` adding
@@ -2882,6 +3009,7 @@ the one `input@type` mapping) are further methods on the same trait, read throug
   the annotation of `:1186` is owed at F4-1e's landing (§9.3). IBP is not edited by this program. (3) IBP `:1365`,
   `:1200`, `:174`–`:176` and E26's c5 are kept verbatim. (4) LC-3 – LC-6 wait for
   `IBP-classify` through F4-1 (k6, k7), which is the PM 1153 strain named above, accepted by the ruling.
+  *((4) is superseded in rev 5.5 by PM 1862: they wait for the first nested PR only, §7.6. (1) – (3) stand.)*
 - **The window under B (PM 1163 P6; PM 1167 item 1; PM 1174; R1 Ax5 IMP-1 (b)).** If `IBP-ua-display` or
   CV-details lands before F4-2a, the old compat sheet still does not reach shadow trees (B7), so a compat rule
   added to it there would repeat #408's regression. Hence D-16 / k8: from F4-0's census onward the old compat
@@ -2895,6 +3023,8 @@ the one `input@type` mapping) are further methods on the same trait, read throug
   reports to the PM, which sequences it (PM 1167 item 1).
 - **Re-evaluation condition (PM 1162).** If `IBP-classify` (gated on E3 / E31) has **no landing estimate by
   2026-12-16**, the PM reopens OQ-3. §7.5 gives the status (unchanged at rev 2, the same day).
+  **Spent (rev 5.5).** The PM reopened OQ-3, and **PM 1862 (2026-12-19) is the outcome**: B′ (§7.6). The condition
+  asks for nothing further.
 
 ### §7.4 Common to both
 
@@ -2910,12 +3040,13 @@ the one `input@type` mapping) are further methods on the same trait, read throug
   at the end. A sheet landed before F4-1b is a UA-origin source of a fourth kind; the census's source population
   and its site check find it (§5.2), so it is moved with cells, not without (R2 Ax3 IMP-4). In this form its
   `:host` units are reachable through the lookup's tree inputs (D-8), and are owned by scope (D-11).
-- F4-1 (second, under B) adds its facets to `IBP-classify`'s trait and registry; neither adds a second registry
-  (I12).
+- F4-1 (second, under B, and under B′ second to the first nested PR, k7) adds its facets to `IBP-classify`'s trait
+  and registry; neither adds a second registry (I12).
 
-**The memo did not choose; the PM ruled B (PM 1162).** The record file's §8 OQ-3 keeps the question as the record.
+**The memo did not choose; the PM ruled B (PM 1162), and amended it to B′ (PM 1862; §7.6).** The record file's §8
+OQ-3 keeps the question as the record.
 
-### §7.5 E3 / E31 status (reported for PM 1162's re-evaluation, as of 2026-11-27)
+### §7.5 E3 / E31 status (reported for PM 1162's re-evaluation, as of 2026-11-27) — the condition is spent (PM 1862; rev 5.5)
 
 | Edge | What it is (IBP) | State | Landing estimate |
 |---|---|---|---|
@@ -2924,6 +3055,49 @@ the one `input@type` mapping) are further methods on the same trait, read throug
 
 So neither edge has a landing estimate. Unless one is produced before 2026-12-16, PM 1162's condition is met on that
 date, and the PM reopens OQ-3.
+
+**Spent (rev 5.5).** The condition was met, the PM reopened OQ-3, and PM 1862 is its outcome (§7.6). The table is the
+state as of 2026-11-27 and is not re-measured in rev 5.5: neither edge is in front of F4-1 or LC-3 any more (k6, k7).
+Both still stand in front of `IBP-classify`'s later nested PRs and, through them, of `IBP-layout`; their owners and
+estimates are the PM's (PM 1862 item 4).
+
+### §7.6 Order B′ — `IBP-classify`'s first nested PR first — **the current ruling (PM 1862, 2026-12-19)**
+
+PM 1862 adopts the architect's ruling r2 of 2026-12-05 (`rulings/2026-12-05-lc3-order-oq3.md` in the PM's records)
+and amends PM 1162's OQ-3 = B. Its user gate is none. **The rule is k7's (§5.2) and is not restated here**; this
+subsection records what the ruling is, what it keeps and what it replaces.
+
+- **What it is.** `IBP-classify` is divided into nested PRs under IBP's own node rule (IBP `:1373`–`:1385`), by its
+  plan-memo and that memo's plan-review. Its first nested PR connects the seam and lands F7, with a production
+  reader, reading neither E3's nor E31's data. F4-1 waits for that PR's landing and for nothing else of the node.
+  The two terms are defined in k7.
+- **Its ground** (the ruling's, at the design-principle rung). An order edge is a data dependency. What F4-1 needs
+  of `IBP-classify` is the connection (§7.1). E3 carries F10 (IBP `:1396`) and E31 carries the base URL that F6's
+  step 13 and the loader read (IBP `:1422`); the connection reads neither. So under B the wait of F4-1, and of
+  LC-3 – LC-6 behind it, on E3 and E31 came from how the node was bundled and not from a fact F4-1 consumes. By the
+  ruling's facts LC-3 is what closes a slot marked wrong in production (`#11-list-counter-baking-ua-rule-and-hints`),
+  and neither edge had an estimate (§7.5).
+- **Keeps.** IBP's ratified text verbatim, "which it connects" included (IBP `:1365`, `:1200`, `:174`–`:176`): the
+  node connects the seam, in its first nested PR, and the division is the procedure IBP gives a node's plan-memo.
+  E26's c5 as written. PM 1153 (the user's Z). The reason PM 1162 did not take A: the registry's shape is decided
+  with `IBP-classify`'s plan in hand, since the first nested PR's plan decides it, I19 included (k7 item 4).
+- **Replaces.** PM 1162's OQ-3 = B, a PM ruling that carried its own re-evaluation condition, in one respect: what
+  F4-1 waits for. In this memo that is k7, k6 and the sentences that point to them. §7.3's record (1) – (3) stands
+  under B′: the registry decisions are input lines, now to the first nested PR's plan (§9.4); F15's Home changes as
+  recorded; IBP's sentences and c5 are kept. §7.3 (4) is superseded: LC-3 – LC-6 wait for the first nested PR only.
+  The strain on PM 1153 that B accepted is reduced to that one PR.
+- **Unchanged.** The window and the freeze (D-16, k8; §7.3's window paragraph); §7.4; §7.3's cost that F15's rules
+  are written into the sheets if `IBP-ua-display` lands before F4-1. Under B′ F4-1 no longer waits for what
+  `IBP-ua-display` waits for, the later nested PR that supplies F16 (IBP's E7), so F4-1b can land first and F15's
+  rules are then written once, as units.
+- **Not taken.** A (§7.2) stays not taken: it is where the question goes if the first nested PR's plan cannot show
+  k7's conditions, by a separate ruling with a user gate. Taking LC-3 out of the chain, by landing the list hints
+  in the generator's form or in a module of their own for F-4 to move later, is rejected by the ruling: it overturns
+  Z and leaves hints in two forms for a time.
+- **Not this memo's.** The nested PRs' names and cut (the `IBP-classify` plan-memo's). Whether a later nested PR is
+  divided again, and where E3, E31, E4 and E7 then attach (k7 item 7; IBP's rule). The owners and estimates of E3
+  and E31 (the PM's; `#11-document-base-url` has no umbrella plan-memo on origin/main at `30ef1bfa`: `git ls-tree --name-only origin/main docs/plans/` piped to `/usr/bin/grep -c -i base-url` → 0, control `-c -i ibp-sandbox` → 4). The PM's
+  `dependency-order.md`, which the ruling's record says was split accordingly.
 
 ---
 
@@ -2978,7 +3152,7 @@ names a site that rev 5 deletes, with the reason.
 | 4 | The UA rules of §15.3.7 are core in every mode; `dir`'s rules are in `ul`'s layer by §16.3.3 — #408's second exception, which a per-tag status classification cannot express | D-5 (the rules are units of current elements → core) and D-6: `ul`'s units reach `dir` by the equivalence, in `ul`'s layers, and `dir`'s own §15 rules are compat units by its status — except its `display` (and §15.3.5's `isolate`), which are core by the §16.3.3 core set (rev 5; D-5, D-6 (a)). So the "second exception" wording stands for `display`, as a row of one closed set, and is amended by §4.4's record for the rest |
 | 5 | D-6's invariant: the rule's text, layer and modes do not change with the form | D-2, D-9: the rule is the same CSS text, UA origin, on `ol`, `ul` and `menu`'s handlers (three units, one per subject), core; it reaches `dir` by D-6's equivalence, so its selector stays the spec's `ol, ul, menu` |
 | 6 | A ruling, not a design input: §16.1's obsolete-but-conforming features → compat (PM 1158) | D-5's layer function maps both obsolete classes to `Legacy`; §1.3's `img[border]` row |
-| 7 | The order against `IBP-classify` is for F-4's umbrella and the PM | §7 (both orders), OQ-3 — routed to the PM, by instruction not chosen. **Ruled B (PM 1162)**: `IBP-classify` first (§7.3, k7) |
+| 7 | The order against `IBP-classify` is for F-4's umbrella and the PM | §7 (both orders), OQ-3 — routed to the PM, by instruction not chosen. **Ruled B (PM 1162)**: `IBP-classify` first (§7.3). **Amended to B′ (PM 1862; rev 5.5)**: `IBP-classify`'s first nested PR first (k7, §7.6) |
 
 ### §9.2 What LC-3, LC-5 and LC-2k get from this form (their slices are not redesigned here)
 
@@ -3037,12 +3211,13 @@ OQ-S1's condition, PM 1236): re-point the two S-1 comments that name PF-5 throug
 (`elidex-dom-compat/src/lib.rs`) — to PF-5's registered slot ID. No such line is owed for PF-7: its slot is registered
 and S-dir's comment cites it directly. And `IBP-classify`'s lane record, or the input section of its plan when that is
 written, points to
-§9.4's eight input lines, which exist only in this memo (R2 Ax5 MIN-6).
+§9.4's eight input lines, which exist only in this memo (R2 Ax5 MIN-6). Since rev 5.5 "its plan" there is the plan
+of its first nested PR (k7; PM 1862 item 2).
 
 ### §9.4 IBP and the E26 program
 
-- IBP, under Order B (ruled, PM 1162): `:1365`, `:1200` and `:174`–`:176` are **kept**. Order A's amendment of them
-  (§7.2) is not taken. F15's Home (`:1186`) changes to the handlers' units at F4-1b's landing (§7.3), and, for its
+- IBP, under Order B (ruled, PM 1162) and unchanged under B′ (PM 1862; §7.6): `:1365`, `:1200` and `:174`–`:176`
+  are **kept**. Order A's amendment of them (§7.2) is not taken. F15's Home (`:1186`) changes to the handlers' units at F4-1b's landing (§7.3), and, for its
   "computed-value force for a non-exposing `audio`", to a forced value on `audio`'s handler at F4-1e's (D-1; rev
   5.1; decided by PM 1377 (user), rev 5.2: the content of the force is unchanged, only its home moves).
   Nothing else in IBP changes. E12, Appendix G's population and `IBP-ua-display`'s
@@ -3050,7 +3225,11 @@ written, points to
   recorded in IBP's idiom by
   the PM's decision; for the force part, PM 1377's, with the annotation of `:1186` owed at F4-1e's landing (§9.3).
   IBP is not edited by this program.
-- `IBP-classify` input lines (OQ-3 B; §7.3; R1 Ax3 IMP-4, Ax5 IMP-1 (a) — rev 1.1 had the first line only). The
+- `IBP-classify` input lines (OQ-3 B; §7.3; R1 Ax3 IMP-4, Ax5 IMP-1 (a) — rev 1.1 had the first line only).
+  **Since rev 5.5 they go to the plan of `IBP-classify`'s first nested PR** (PM 1862 item 2; k7), the PR that
+  connects the registry. For each line that plan states the form it admits, or that it declines the line with the
+  reshape and the verification cells left to F4-1b (k7 item 5). Lines 7 and 8 bind the later nested PRs too, wherever
+  one adds a classification facet or a query. The
   registry it connects must admit, or its plan says which it declines so that F4-1b can state the reshape:
   1. **D-3** — a global contribution beside the per-element entries, keyed by namespace (D-8).
   2. **D-5** — a status on every handler, a spec level per contribution derived from it (and from a deprecation
@@ -3066,7 +3245,8 @@ written, points to
   7. **I18** — a kind's classification does not vary with the mode: the compat install adds no classification
      facet, and a classification query does not read what it added (§7.2's named risk; SQ-3).
   8. **I19** — its queries take no registry while the registry is per resolution; its plan says how a handler
-     registered at run time is seen, or that it declares no classification.
+     registered at run time is seen, or that it declares no classification. The first nested PR decides it (k7
+     item 4; rev 5.5).
 - `IBP-layout` input lines (OQ-2 ruled (i'), PM 1162; PM 1163 P1). (1) The dimension hints of `embed`, `iframe`,
   `object`, `video`, `input` (Image Button) and `img` (from its dimension attribute source) are core from
   **F4-3b**, which derives their cells (§5.3). For this part, the P-1b repair the list-counter memo's §1.9 and §9
@@ -3113,7 +3293,8 @@ written, points to
      plan's choice of form is not constrained by this line (PM 1243). F4-1e follows F4-3b (k19), so "before F4-1e"
      is the likelier order; no cell is wrong in it.
 - E26 / CV-details input lines: the UA shadow sheet is declared by `details`' handler (D-11); c5 stands as written
-  (Order B, ruled); the §11 D7 check re-derived on this form (§1.6); the named risk of §1.5 item 3. **One more** (rev
+  (Order B, ruled; unchanged under B′ — which nested PR of `IBP-classify` supplies c5's fact is not this memo's to
+  state, rev 5.5); the §11 D7 check re-derived on this form (§1.6); the named risk of §1.5 item 3. **One more** (rev
   5.1; R4 Ax2 IMP-1): CV-details' instantiation is the production writer of a UA shadow tree for the census (§5.2
   item 3; I28). The PR that lands the first UA shadow sheet lands with it T-WIT's positive UA-shadow case, its
   witness built through that writer on a host created by a production path, and the matcher's `:host` non-subject
@@ -3296,7 +3477,8 @@ written, points to
    In the wait branch the hint's home is a compat overlay (k9; rev 4).
 6. **Where the hint-origin fix sits (PM 1163 P4).** **Ruled (PM 1167 item 3)**: F4-3a lands ahead of
    `IBP-classify` if it touches neither the handler connection nor the unit model, and stays behind otherwise. Its
-   plan's first step is that check (§5.1, §5.3); the window table has the column (W0a).
+   plan's first step is that check (§5.1, §5.3); the window table has the column (W0a). (Rev 5.5: what "behind"
+   names is k7's, §5.1.)
 7. **`li[value]`'s status (PM 1163 P5's definition).** **Ruled (PM 1167 item 4)**: *current*, so core. The
    attribute is among `li`'s content attributes; the parent condition is a conformance condition on the document
    (§1.3).
@@ -3353,7 +3535,7 @@ written, points to
     they may go before `IBP-classify` only if none touches `HtmlElementHandler`'s wiring or the per-element
     unit model, and one that needs to stays after it under Order B. Rev 4's "the three meet that condition"
     is withdrawn for two of them: §5.1's table says F4-3p-dim is ahead on this base's facts, and names the
-    deciding question for F4-3p-dir and for F4-3p-ecs.
+    deciding question for F4-3p-dir and for F4-3p-ecs. (Rev 5.5: what "after it" names is k7's, §5.1.)
 16. **One sentence for design doc 07 §7.6** (§4.3; R3 Ax5 MIN-4). "A deprecation record needs a `Legacy` status"
     narrows §7.7's usage-only criterion for `Deprecated`. PM 1163 P3 kept the `Deprecated` layer on the ground
     that dropping it "edits the ratified design SSoT, which needs the user"; this sentence edits the same SSoT's
@@ -3503,6 +3685,19 @@ is indifferent, and none overturns a ruling listed in §0.2.
       lands no integer rule). The two annotations of the list-counter memo's user-ruling record are no longer in
       the set: they landed with #839 (§9.3).
 
+**New in rev 5.5** (PM 1862). One ruling is recorded; no item asks for a new one.
+
+34. **The order against `IBP-classify` is B′ (PM 1862, 2026-12-19, amending PM 1162's OQ-3 = B).** k7 is rewritten
+    and is the one statement of the order; §7.6 records the ruling; k6 follows LC-3's chain and finds no edge to E3
+    or E31 on what this memo decides. **What it leaves with the PM**: (a) the three plan-level questions of k6 — a
+    per-PR plan in front of LC-3 that finds it needs a fact of a later nested PR reports before code, and the PM
+    then sequences it or rules; (b) the return path of k7 — if the first nested PR's plan cannot show a condition,
+    the question comes back for a ruling on Order A; (c) the owners and estimates of E3 and E31, which the later
+    nested PRs and `IBP-layout` still wait for (§7.5). **Records it does not write**: IBP, the list-counter memo and
+    the E26 memo are not edited by this revision; sentences of theirs that speak of the node as one PR are reported
+    with this revision's PR and are their owners' to annotate. `IBP-classify`'s plan-memo, which makes the cut, is
+    Layout's to write and takes §9.4's lines and k7's conditions as input.
+
 ### §9.7 Scout questions (facts the slices' plans need; not blocking this memo)
 
 - **SQ-1**: which SVG / MathML elements does elidex create whose local name an HTML rule names, and what does each
@@ -3511,7 +3706,8 @@ is indifferent, and none overturns a ruling listed in §0.2.
 - **SQ-2** — *answered in rev 1.1 by OQ-1's table, §8.0 here (PM 1162 replaces the question, in the record file's §8)*: where do the parser's void /
   raw-text element tables and the accessibility role table live, and how many tag-keyed branches does each have?
 - **SQ-3**: does `IBP-classify`'s Appendix B site list include any reader that would need the *compat* registry?
-  (§7.2's named risk. Under B it is an input line to `IBP-classify`'s plan, §9.4, and F4-1 re-asks it at its base.)
+  (§7.2's named risk. Under B, and under B′, it is an input line to the plan of `IBP-classify`'s first nested PR, §9.4
+  and k7, and F4-1 re-asks it at its base.)
 - **SQ-4**: what does `elidex-navigation` use from `elidex-dom-compat` (`crates/shell/elidex-navigation/Cargo.toml`
   lists it)? (F4-2a.)
 - **SQ-5** — *answered in rev 3* (B19): there is no directionality algorithm outside the hint generator, and the
@@ -3523,7 +3719,7 @@ is indifferent, and none overturns a ruling listed in §0.2.
 - **SQ-7**: what size does layout give a `canvas` that has `width` / `height` attributes, no author size and no
   drawn context, in `BrowserCore`? (c11u, k9; F4-0 measures it.)
 - **SQ-8**: do `IBP-classify`'s planned queries need a handler registered at run time to be visible (I19)? (An
-  input line to its plan, §9.4.)
+  input line to its first nested PR's plan, which decides it: §9.4; k7 item 4.)
 
 ### §9.8 Findings for the PM — slots this program found (PF-1, PF-2 and PF-7 registered; PF-4 – PF-6 proposed)
 
@@ -3723,7 +3919,8 @@ unchanged.
   1.1, PM 1162), P1 – P6's (rev 2, PM 1163), those of PM 1164 (A), PM 1167 and PM 1168 Q2 – Q5 (rev 3), those of PM
   1174 and PM 1195 (A5) (rev 4) and those of PM 1211 (rev 4.1) are folded, as superseded for the compat members by PM
   1224 (rev 5), those of PM 1225 and PM 1226 (user) (rev 5.1) and that of PM 1377 (user) (rev 5.2); round 5's
-  findings are folded (rev 5.3), with no new ruling; the two
+  findings are folded (rev 5.3), with no new ruling; PM 1862's amendment of OQ-3 to B′ is folded (rev 5.5; k7,
+  §7.6); the two
   sibling memos' rows are carried (§8.6); and design doc 07 §7.6 carries the sentence the user approved (PM 1226 (user)), in the wording
   F4-1d's plan settled. §9.8's proposed slot texts (PF-4 – PF-6), §9.5's proposals and §9.9's re-pointings are the PM's /
   pmo's to apply; PF-7 is registered.
@@ -3734,6 +3931,9 @@ unchanged.
   S-dir memo's §4.5).
 - `dir`, `listing`, `plaintext` and `xmp` compute `display: block` in every engine mode and every tree at every base
   from S-dir's landing through this program's completion (c25; I30), from one stated source at each.
+- **The registry F4-1 extended is the one `IBP-classify`'s first nested PR connected, read through that PR's one
+  lookup** (k7; I12; rev 5.5): F4-1a's base was that PR's landing, and no slice in front of LC-3 waited for a later
+  nested PR of `IBP-classify`, or one did by the PM's sequencing, recorded (k6).
 - `HtmlElementHandler` has no `create_element`, `parse_behavior` or `accessibility_role`, and `elidex-plugin` has no
   `ElementData`, `ParseBehavior`, `AccessibilityRole` or `Attributes` alias (OQ-1 (a)):
   `git grep -n -E 'ElementData|ParseBehavior|AccessibilityRole|fn parse_behavior|fn accessibility_role' -- crates`
