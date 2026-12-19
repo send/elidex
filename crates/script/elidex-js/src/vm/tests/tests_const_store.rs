@@ -145,3 +145,21 @@ fn const_store_preserves_initialization_and_mutable_shadow() {
     "
     ));
 }
+
+#[test]
+fn const_store_numeric_update_preserves_bigint() {
+    use super::super::{JsValue, Vm};
+    let mut vm = Vm::new();
+    for (increment, expected) in [(true, 2), (false, 0)] {
+        let boxed = vm
+            .eval("({ [Symbol.toPrimitive]() { return 1n; } })")
+            .unwrap();
+        let JsValue::BigInt(id) = vm.inner.update_numeric(boxed, increment).unwrap() else {
+            panic!("ToNumeric must preserve BigInt");
+        };
+        assert_eq!(
+            vm.inner.bigints.get(id),
+            &num_bigint::BigInt::from(expected)
+        );
+    }
+}

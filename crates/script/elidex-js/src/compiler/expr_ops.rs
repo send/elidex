@@ -7,7 +7,9 @@ use crate::bytecode::opcode::Op;
 use crate::scope::ScopeAnalysis;
 
 use super::expr::compile_expr;
-use super::expr_assign::{emit_unsupported, unsupported_member_target};
+use super::expr_assign::{
+    emit_const_error, emit_unsupported, rejects_write, unsupported_member_target, Store,
+};
 use super::function::FunctionCompiler;
 use super::resolve::{resolve_identifier, FunctionScope, VarLocation};
 use super::CompileError;
@@ -185,6 +187,21 @@ pub(super) fn compile_update_expr(
             func_scopes,
             analysis,
         );
+        let owner = fc.func_scope_idx;
+        if rejects_write(fc, analysis, &func_scopes[owner], *atom, loc, Store::Assign) {
+            // §13.4.2.1–§13.4.5.1: ToNumeric and arithmetic precede PutValue.
+            match loc {
+                VarLocation::Local(slot) => fc.emit_u16(Op::GetLocal, slot),
+                VarLocation::Upvalue(idx) => fc.emit_u16(Op::GetUpvalue, idx),
+                _ => unreachable!("immutable lexical binding"),
+            }
+            fc.emit(match op {
+                UpdateOp::Increment => Op::IncrementNumeric,
+                UpdateOp::Decrement => Op::DecrementNumeric,
+            });
+            emit_const_error(fc);
+            return Ok(());
+        }
         match loc {
             VarLocation::Local(slot) => {
                 let inc_op = match op {
