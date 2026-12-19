@@ -272,11 +272,12 @@ place until B1 fixes the World at construction.
    (`crates/core/elidex-ecs/src/dom/mod.rs:189`) and stored **inside the hecs World**, as a component on one dedicated
    entity whose handle the `EcsDom` keeps. A field of the `EcsDom` would not do: `EcsDom::world_mut()` (`:442`) is
    `pub`, so the inner World can be swapped or `clear`ed while the field stays. Four invariants: the dedicated entity
-   is neither a DOM node nor a root, and no DOM enumeration returns it (`EcsDom::root_entities` and the fallback scan
-   of `elidex-style`'s `find_roots` exclude it, by one shared rule); a missing or different value is refused and never
+   is neither a DOM node nor a root, and no DOM enumeration returns it (`elidex-ecs` defines once what it is for
+   an entity to take part in the tree, and `EcsDom::root_entities` and the fallback scan of `elidex-style`'s
+   `find_roots` both use that definition; it names no entity to leave out); a missing or different value is refused and never
    recreated; only `EcsDom::new` writes it, and the component type is private to `elidex-ecs`; `claim_binding` keeps
-   the shape of 1. Two hecs calls stay outside the types, `World::take` and `World::spawn_at`; neither is used, and
-   C1's trip-wire pins both at zero (the final form, a narrower `world_mut()`, belongs to
+   the shape of 1. Three hecs calls stay outside the types, `World::take`, `World::spawn_at` and
+   `World::set_freelist`; none is used, and C1's trip-wire pins all three at zero (the final form, a narrower `world_mut()`, belongs to
    `#11-ecs-component-write-capability`). `EcsDom` is not `Clone` (`:77`). Measured (same note): no path swaps the World between brackets — the shell's
    `PipelineResult` owns `dom` and `runtime` together, and the replacements replace the whole pipeline (block
    below). Re-run here: `git grep -n -P 'mem::(swap|replace|take)\([^)]*\bdom\b' -- crates/shell
@@ -964,7 +965,7 @@ against §1, the ✗ rows of §6 that name the child).
   its four invariants, with every enumeration of the World read (condition 4, PM 1904); the full set of bind entries, each claiming before a World reference is
   stored, with `HostData::bind` either receiving the binding or no longer an entry, and the wasm `HostState::bind`
   line; the trip-wire over callers of `claim_binding` and construction sites of `WorldBinding`,
-  with `World::take` and `World::spawn_at` at zero; condition 4's World-swap measurement re-run against C1's diff; the `HostDriver` `# Panics` text (D5); the class of each of
+  with `World::take`, `World::spawn_at` and `World::set_freelist` at zero; condition 4's World-swap measurement re-run against C1's diff; the `HostDriver` `# Panics` text (D5); the class of each of
   the 8 tests (§4), `tests_storage.rs:492` as a pin named for its slot; StaticRange *valid*'s home and the
   split with L3's Validity facet; the `bind_epoch` acceptance sites; the docstring rung (VM-defined); the 12
   discriminator comment sites.
