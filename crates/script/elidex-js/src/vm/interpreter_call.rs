@@ -553,16 +553,6 @@ impl VmInner {
             self.stack.resize(base + local_count, JsValue::Undefined);
         }
 
-        // Pack rest args into a fresh Array and install at slot
-        // `param_count - 1`. Performed after the resize so the slot is
-        // guaranteed to exist (local_count >= param_count by construction
-        // in compile_nested_function / compile_arrow_function).
-        if let Some(rest_vec) = rest_args_snapshot {
-            let arr_id = self.create_array_object(rest_vec);
-            let rest_slot_idx = param_count - 1;
-            self.stack[base + rest_slot_idx] = JsValue::Object(arr_id);
-        }
-
         let (tdz_bits, tdz_overflow) = CallFrame::tdz_init(local_count);
 
         let frame = CallFrame {
@@ -586,12 +576,28 @@ impl VmInner {
             pending_completion: None,
         };
 
+        // Register the frame before the first allocation: the frame can be
+        // the only holder of the receiver (`do_new`'s instance is a Rust
+        // value until here), and `alloc_object` may collect.
+        self.frames.push(frame);
+
+        // Pack rest args into a fresh Array and install at slot
+        // `param_count - 1`. Performed after the resize so the slot is
+        // guaranteed to exist (local_count >= param_count by construction
+        // in compile_nested_function / compile_arrow_function).
+        if let Some(rest_vec) = rest_args_snapshot {
+            let arr_id = self.create_array_object(rest_vec);
+            let rest_slot_idx = param_count - 1;
+            self.stack[base + rest_slot_idx] = JsValue::Object(arr_id);
+        }
+
         // Async / generator: the coroutine owns the frame and the call
         // pushes its result in place of the callee (+ receiver) — see
         // `VmInner::create_coroutine`.  An async call returns its wrapper
         // Promise; a generator call returns the Generator without running
         // the body.
         if is_async || is_generator {
+            let frame = self.frames.pop().expect("the frame pushed above");
             let (gen_id, wrapper) = self.create_coroutine(is_async, frame);
             let result = match wrapper {
                 // `make_async_coroutine_and_drive` settles the wrapper Promise
@@ -605,9 +611,7 @@ impl VmInner {
                 None => JsValue::Object(gen_id),
             };
             self.stack.push(result);
-            return Ok(());
         }
-        self.frames.push(frame);
         Ok(())
     }
 }
