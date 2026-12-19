@@ -45,7 +45,7 @@ pub struct FunctionCompiler {
     /// Reference to the function scope (local slot assignments).
     pub func_scope_idx: usize,
     /// Current lexical scope index for block-scope-aware resolution.
-    /// Starts at the function's root scope and is updated on block entry/exit.
+    /// Starts at the function's root scope; only `with_scope` changes it.
     pub current_scope_idx: usize,
     /// The `try` statements with a finalizer around the current compilation point.
     /// When `return`/`break`/`continue` is compiled inside one, the finalizers
@@ -678,7 +678,15 @@ mod tests {
     }
 
     /// Statements that have a scope to enter.
-    const SCOPED: &[&str] = &["switch (0) {}", "try {} catch (e) {}", "try {} finally {}"];
+    const SCOPED: &[&str] = &[
+        "{}",
+        "for (;;);",
+        "for (x in {});",
+        "for (x of []);",
+        "switch (0) {}",
+        "try {} catch (e) {}",
+        "try {} finally {}",
+    ];
 
     #[test]
     fn statement_without_a_recorded_scope_is_an_error() {

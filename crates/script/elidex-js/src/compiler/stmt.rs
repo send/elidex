@@ -4,11 +4,9 @@ use crate::arena::NodeId;
 #[allow(clippy::wildcard_imports)]
 use crate::ast::*;
 use crate::bytecode::opcode::Op;
-use crate::scope::{ScopeAnalysis, ScopeKind, ScopePart};
-use crate::span::Span;
+use crate::scope::{ScopeAnalysis, ScopePart};
 
 use super::expr::{compile_class, compile_expr};
-use super::expr_function::instantiate_functions;
 use super::function::{with_scope, FunctionCompiler};
 use super::resolve::FunctionScope;
 use super::stmt_destructure::{compile_destructure_pattern, compile_pattern_store};
@@ -25,8 +23,7 @@ pub fn compile_stmt(
     stmt_id: NodeId<Stmt>,
 ) -> Result<(), CompileError> {
     let stmt = prog.stmts.get(stmt_id);
-    let span = stmt.span;
-    fc.source_map.add(fc.pc(), span);
+    fc.source_map.add(fc.pc(), stmt.span);
 
     match &stmt.kind {
         // No-ops: empty, parse error, debugger, stubs, hoisted function declarations.
@@ -74,7 +71,18 @@ pub fn compile_stmt(
         }
 
         StmtKind::ForIn { left, right, body } => {
-            stmt_loop::compile_for_in(fc, prog, analysis, func_scopes, left, *right, *body, span)?;
+            with_scope(
+                fc,
+                prog,
+                analysis,
+                func_scopes,
+                (stmt_id, ScopePart::Body),
+                |_, _| {},
+                &[],
+                |fc, func_scopes| {
+                    stmt_loop::compile_for_in(fc, prog, analysis, func_scopes, left, *right, *body)
+                },
+            )?;
         }
 
         StmtKind::ForOf {
@@ -83,7 +91,18 @@ pub fn compile_stmt(
             body,
             is_await: _,
         } => {
-            stmt_loop::compile_for_of(fc, prog, analysis, func_scopes, left, *right, *body, span)?;
+            with_scope(
+                fc,
+                prog,
+                analysis,
+                func_scopes,
+                (stmt_id, ScopePart::Body),
+                |_, _| {},
+                &[],
+                |fc, func_scopes| {
+                    stmt_loop::compile_for_of(fc, prog, analysis, func_scopes, left, *right, *body)
+                },
+            )?;
         }
 
         StmtKind::With { .. } => {
@@ -134,18 +153,16 @@ pub fn compile_stmt(
         }
 
         StmtKind::Block(body) => {
-            let saved_scope = fc.current_scope_idx;
-            // Without a scope the names resolve outside the block, so its functions must
-            // not be stored.
-            if let Some(child_scope) = find_child_block_scope(analysis, fc.current_scope_idx, span)
-            {
-                fc.current_scope_idx = child_scope;
-                instantiate_functions(fc, prog, analysis, func_scopes, body)?;
-            }
-            for &s in body {
-                compile_stmt(fc, prog, analysis, func_scopes, s)?;
-            }
-            fc.current_scope_idx = saved_scope;
+            with_scope(
+                fc,
+                prog,
+                analysis,
+                func_scopes,
+                (stmt_id, ScopePart::Body),
+                |_, _| {},
+                body,
+                |fc, func_scopes| compile_statements(fc, prog, analysis, func_scopes, body),
+            )?;
         }
 
         StmtKind::If {
@@ -182,16 +199,26 @@ pub fn compile_stmt(
             update,
             body,
         } => {
-            stmt_loop::compile_for(
+            with_scope(
                 fc,
                 prog,
                 analysis,
                 func_scopes,
-                init.as_ref(),
-                *test,
-                *update,
-                *body,
-                span,
+                (stmt_id, ScopePart::Body),
+                |_, _| {},
+                &[],
+                |fc, func_scopes| {
+                    stmt_loop::compile_for(
+                        fc,
+                        prog,
+                        analysis,
+                        func_scopes,
+                        init.as_ref(),
+                        *test,
+                        *update,
+                        *body,
+                    )
+                },
             )?;
         }
 
@@ -694,24 +721,6 @@ fn compile_case_block(
     }
     fc.pop_loop();
     Ok(())
-}
-
-/// Find a child scope of `parent_idx` that is a `Block` scope matching `span`.
-///
-/// Shared: `Block` and the three scoped iteration forms in `stmt_loop`.
-pub(super) fn find_child_block_scope(
-    analysis: &ScopeAnalysis,
-    parent_idx: usize,
-    span: Span,
-) -> Option<usize> {
-    let parent = &analysis.scopes[parent_idx];
-    for &child_idx in &parent.children {
-        let child = &analysis.scopes[child_idx];
-        if child.kind == ScopeKind::Block && child.span == span {
-            return Some(child_idx);
-        }
-    }
-    None
 }
 
 /// Emit `IteratorClose` for all for-of loops in the given range of the loop stack.

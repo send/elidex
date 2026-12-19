@@ -283,9 +283,9 @@ pub fn resolve_identifier(
     analysis: &ScopeAnalysis,
 ) -> VarLocation {
     // 1. Check current function's locals, walking from current scope upward.
-    //    Block scope tracking (M4-10) ensures `current_scope_idx` is updated
-    //    on Block/For/ForIn/ForOf/Catch entry/exit, so `get_local_from_scope`
-    //    correctly limits resolution to the current scope chain.
+    //    `with_scope` updates `current_scope_idx` on entry to and exit from the
+    //    scope of a statement, so `get_local_from_scope` correctly limits
+    //    resolution to the current scope chain.
     if let Some(info) =
         func_scopes[current_func_idx].get_local_from_scope(name, current_scope_idx, analysis)
     {
