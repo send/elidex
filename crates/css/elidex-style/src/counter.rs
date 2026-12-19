@@ -227,11 +227,10 @@ const ROMAN_TABLE: &[(i32, &str, &str)] = &[
     (1, "i", "I"),
 ];
 
-/// Convert a value to a Roman numeral string. Returns the decimal
-/// representation for non-positive values (CSS Counter Styles 3 §6 Simple
-/// Predefined Counter Styles).
+/// CSS Counter Styles 3 §6.1 limits both Roman styles to 1–3999.
+/// Outside that range, use the default decimal fallback (§3.7).
 fn to_roman(value: i32, upper: bool) -> String {
-    if value <= 0 {
+    if !(1..=3999).contains(&value) {
         return value.to_string();
     }
 
