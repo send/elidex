@@ -116,13 +116,13 @@ JS の条件、update、default initializer、iterator.next、finally が closur
 
 - `while(n<2){ if(n) y; let y=1; n++ }` は 2 周目で ReferenceError。捕捉なしと overflow でも検査する。
 - try の `let y=n; fs.push(()=>y++)` と catch(n の値を受ける引数 y) の同じ closure は
-  ループ終了後に順に呼ぶと [0,1]。switch と finally の各入口で let c を置き、各 closure が
+  ループ終了後に順に呼ぶと [0,1]。同じ関数の外側の block に let c を置き、switch と finally の各入口でも let c を置き、各 closure が
   `c=(c||0)+1` を返す場合は [1,1]。修正前と F1 単独の値は実測する。
 - 二回の `fs.push(class A { static me(){ return A } })` で両方の i に対し fs[i].me() === fs[i]。
 
 ## §5. 先行条件と残る欠陥
 
-PM 1908。B(a) の解析済み scope の入口を使う。E はその着地後に発行箇所を再照合する。
+PM 1913。分岐と例外位置の32 bit 化 → 1338 の const 代入 → B(a) → E の順。B(a) の解析済み scope の入口を使う。E はその着地後に発行箇所を再照合する。
 ECMA-262 §14.7.5.6 step 2 の `for (let x of (save=()=>x,[1]))` で捕捉した RHS の x は
 初期化されず、save() は反復後も ReferenceError になるべきだが、vm/ops.rs の read_upvalue と
 Closed に TDZ が伝わらない。仕様に対する欠陥として残る。受け手は #11-vm-upvalue-tdz-check。
