@@ -540,7 +540,7 @@ fn external_shorthand_is_admitted_only_by_its_producer() {
 }
 
 #[test]
-fn inline_registry_and_builtin_shadow_grammar_are_distinct() {
+fn inline_and_shadow_share_registered_grammar_after_substitution() {
     let (mut dom, _, _, body) = build_simple_dom();
     let child = dom.create_element_ownerless_fixture("div", Attributes::default());
     dom.append_child(body, child);
@@ -555,19 +555,20 @@ fn inline_registry_and_builtin_shadow_grammar_are_distinct() {
     );
     resolve_styles(&mut dom, &[&ua], Size::new(800., 600.));
     let style = get_style(&dom, child);
-    assert!(style.transform.is_empty());
+    assert!(!style.transform.is_empty());
     assert_eq!(style.color, CssColor::RED);
-    let mut transforms = Vec::new();
+    let inline = dom.create_element_ownerless_fixture("div", Attributes::default());
+    dom.append_child(body, inline);
+    resolve_styles(&mut dom, &[&ua], Size::new(800., 600.));
+    assert!(get_style(&dom, inline).transform.is_empty());
     for input in ["transform:rotate(15deg)", "transform:var(--motion)"] {
         dom.world_mut()
-            .get::<&mut Attributes>(child)
+            .get::<&mut Attributes>(inline)
             .unwrap()
             .set("style", input);
         resolve_styles(&mut dom, &[&ua], Size::new(800., 600.));
-        transforms.push(get_style(&dom, child).transform);
+        assert_eq!(style.transform, get_style(&dom, inline).transform);
     }
-    assert!(!transforms[0].is_empty());
-    assert_eq!(transforms[0], transforms[1]);
 }
 
 #[test]
