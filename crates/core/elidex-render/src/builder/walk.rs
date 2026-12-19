@@ -12,7 +12,7 @@ use elidex_plugin::background::{BgRepeat, BgRepeatAxis};
 use elidex_plugin::transform_math::{resolve_child_perspective, Perspective};
 use elidex_plugin::{
     BorderCollapse, BoxDecorationBreak, BoxModel, ComputedStyle, Display, EmptyCells, LayoutBox,
-    ListStyleType, MulticolInfo, Rect, Visibility, WritingMode,
+    ListStyleType, MulticolInfo, Rect, Size, Visibility, WritingMode,
 };
 use elidex_plugin::{Point, Vector};
 use elidex_style::counter::{apply_implicit_list_counters_from_dom, CounterState};

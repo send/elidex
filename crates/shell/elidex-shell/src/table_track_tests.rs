@@ -338,20 +338,18 @@ fn inline_box_stays_at_its_text_when_its_block_is_shifted() {
     }
 }
 
-/// The client rects of `s`.
-fn client_rects(p: &mut PipelineResult) -> Vec<Rect> {
-    eval(
-        p,
-        "globalThis.rects = [...document.getElementById('s').getClientRects()] \
-         .map(r => [r.left, r.top, r.width, r.height].join(' ')).join()",
-    );
-    read(p, "rects")
-        .split(',')
-        .map(|rect| {
-            let n: Vec<f32> = rect.split(' ').map(|n| n.parse().unwrap()).collect();
-            Rect::new(n[0], n[1], n[2], n[3])
-        })
-        .collect()
+/// The line rectangles of `s`, or its box where it has one line.
+fn line_rects(p: &PipelineResult) -> Vec<Rect> {
+    let entity = id(p, "s");
+    if let Ok(lines) = p.dom.world().get::<&InlineClientRects>(entity) {
+        return lines.0.clone();
+    }
+    vec![p
+        .dom
+        .world()
+        .get::<&LayoutBox>(entity)
+        .unwrap()
+        .border_box()]
 }
 
 /// The lines of an inline element are in the column they were placed in, at every layout,
@@ -359,19 +357,25 @@ fn client_rects(p: &mut PipelineResult) -> Vec<Rect> {
 #[test]
 fn line_rects_stay_in_their_column_when_the_block_is_split() {
     let spans = [
-        ("<span id='s'>A\nBB</span>\nC\nD", 0.),
-        ("A\nB\n<span id='s'>C\nDD</span>", 120.),
+        (
+            "<span id='s'>AAAAAAAA BBBBBBBB</span> CCCCCCCC DDDDDDDD",
+            0.,
+        ),
+        (
+            "AAAAAAAA BBBBBBBB <span id='s'>CCCCCCCC DDDDDDDD</span>",
+            120.,
+        ),
     ];
     for fill in ["auto", "balance"] {
         for (text, x) in spans {
             let html = format!("<div id='c'><div id='b'>{text}</div></div>");
             let css = format!(
                 "#c {{ column-count: 2; column-fill: {fill}; column-gap: 20px; width: 220px; \
-                 height: 40px }} #b {{ white-space: pre; line-height: 20px }}"
+                 height: 40px; line-height: 20px }}"
             );
             let mut p = page(&html, &css);
             for layout in 0..3 {
-                let rects = client_rects(&mut p);
+                let rects = line_rects(&p);
                 let starts: Vec<Point> = rects.iter().map(|rect| rect.origin).collect();
                 assert_eq!(
                     starts,
@@ -396,8 +400,8 @@ fn line_rects_stay_in_their_column_when_the_block_is_split() {
 #[test]
 fn an_element_that_begins_on_a_later_page_has_its_box_there() {
     let mut p = page(
-        "<div id='b'>A\nBB\n<span id='s'>C\nDD</span></div>",
-        "#b { white-space: pre; line-height: 20px }",
+        "<div id='b'>AAAAAAAA BBBBBBBB <span id='s'>CCCCCCCC DDDDDDDD</span></div>",
+        "#b { width: 100px; line-height: 20px }",
     );
     let place = |p: &PipelineResult| {
         let layout = p.dom.world().get::<&LayoutBox>(id(p, "s")).unwrap();
@@ -434,7 +438,7 @@ fn line_rects_of_other_split_content_do_not_drift() {
              height: 40px; white-space: pre; line-height: 20px }",
         );
         for _ in 0..3 {
-            let starts: Vec<Point> = client_rects(&mut p).iter().map(|r| r.origin).collect();
+            let starts: Vec<Point> = line_rects(&p).iter().map(|r| r.origin).collect();
             assert_eq!(starts, [Point::new(0., 0.), Point::new(0., 20.)], "{html}");
             re_render(&mut p);
         }
