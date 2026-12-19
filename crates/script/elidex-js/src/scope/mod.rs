@@ -28,6 +28,7 @@ pub struct ScopeAnalysis {
 
 /// A single scope in the scope tree.
 #[derive(Debug)]
+#[allow(clippy::struct_excessive_bools)] // independent facts about one scope, not states of one thing
 pub struct Scope {
     pub kind: ScopeKind,
     pub bindings: Vec<Binding>,
