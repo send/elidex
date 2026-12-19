@@ -2,7 +2,7 @@
 
 `docs/plans/2026-12-form-entry-list-umbrella.md` の記録の部分を、R1.1 (`635935e7`) から**逐語で**移したもの (touch-time split、CLAUDE.md「1000-line debt」、PM 1751 / 先例 PM 1584)。設計の本文はあの memo に残る。§ の番号は memo のもの: memo の中の「§8」「M<n>」「§10」はこの file を指す。
 
-## §8. Measurements (M1-M34 は base `c6050081`、M35-M40 は base `87e08848` で 2026-12-12 に、M41-M43 は base `5e9ec0d7` で、M44-M49 は base `4e4fe923` で、M50-M53 は base `88507838` で 2026-12-13 に、M55-M60 は base `30ef1bfa` で 2026-12-19 に測った)
+## §8. Measurements (M1-M34 は base `c6050081`、M35-M40 は base `87e08848` で 2026-12-12 に、M41-M43 は base `5e9ec0d7` で、M44-M49 は base `4e4fe923` で、M50-M53 は base `88507838` で 2026-12-13 に、M55-M61 は base `30ef1bfa` で 2026-12-19 に測った)
 
 R1.3 で base を `87e08848` に移した。M1-M34 の行は測った時点 (`c6050081`) のまま残してある: 今の base での値は M35 (行番号と
 件数の差分)、M36-M40 (新しい測定) が正で、M11 / M13 / M22 / M33 / M34 は M35 / M38 / M39 が置き換える。
@@ -75,6 +75,7 @@ grep は `git grep` (`-w` か `-P`)。0 件が判定を決めるものには対�
 | M58 | (R1.8) **app-mode の load の道と reinstate** (`30ef1bfa`) | `elidex-navigation` `loader.rs:190-194` `pub fn load_document(url, network_handle, request: Option<elidex_net::Request>)` (doc comment: 「When `request` is `Some`, that request is sent instead of a default GET. This enables POST form submissions.」)。呼び出し (`git grep -n 'load_document(' 30ef1bfa -- crates/shell ':!*test*'`): `app/navigation.rs:294` (`None`)、`content/navigation.rs:216` (`request`)、`content/iframe/load.rs:136`、`content/mod.rs:658`、`document_activation.rs:67` (どれも `None`)。`app/navigation.rs:40` `navigate(&mut self, url, nav_type)`、`:47` の comment「App-mode is GET-only」。`app/mod.rs:280` `deferred_navigation: Option<(url::Url, NavigationType)>` と、その上の doc comment (「provably `None` at every iteration boundary」)。`app/drain_host/host.rs:209-228`、`app/drain_host/mod.rs:490` / `:537`。先例の test `app_failed_traversal_reinstates_the_superseded_navigation` は `app_history_drain_tests.rs:225` (`seed_cross_document_pair` と `history.back(); location.assign('#b');`)。直後の `app_failed_traversal_load_leaves_cursor_unmoved` が「cross-document の load は disconnected な harness で失敗し、cursor が動かない」を pin している |
 | M59 | (R1.8) **文書の URL の home と裁定の日付** (台帳 `project_open-defer-slots.md`、2274 行。`sed -n '656,666p'` で読んだ) | `:658` (閉じた `#11-document-url-real-navigation` の rev-61 の本文): 「the slot's own plan decides the URL's home (document component vs the 2026-06-11 ruling "current_url per-VM until B1")」。`:664` は `#11-document-base-url` の OPENED 2026-09-30 の行。`:665`: 「PM 339: the user chose (A), so the document URL's home is this program's plan」。`:666` (C1-pre の append): 「a Document's URL … is stored for no Document」(clone した文書や DOMParser の文書の URL が page の URL になる欠陥)。「2026-09-28 の (iv) は 2026-06-11 の裁定の再述」は driver の `step35-R17.md` の H2 の記述で、裁定の原文は読んでいない |
 | M60 | (R1.9。D-1 / D-2 の根拠。`30ef1bfa`、2026-12-19。`git show 30ef1bfa:<path>` と `git grep` で読んだ。実行はしていない) **`current_url` が文書の URL と違う 2 つの場合と、commit の所** | **(1) load された文書の URL**: `elidex-navigation` `loader.rs:315` `url: response.url` (`LoadedDocument`)。shell の `pipeline.rs:243` `runtime.set_current_url(Some(url.clone()))`、`:906` `url: Some(url)` (`pipeline.url`)。**(2) cross-document の commit の上書き**: `content/navigation.rs:354` `state.pipeline.runtime.set_current_url(Some(url.clone()))` (`handle_navigate` の load の `Ok` の枝。`url` は要求した URL。同じ枝の `HistoryCursorOp::Push => state.nav_controller.push(url.clone())` と `:370` の `state.notify_navigation(url)` も同じ値)。`app/navigation.rs:348` (`load_url_into_pipeline` の `Ok` の枝。`:354` `interactive.chrome.set_url(url)`)。どちらの所も `pipeline.url` は書かない: `git grep -n -E 'set_current_url\(\|pipeline\.url = \|url: Some\(' 30ef1bfa -- crates/shell ':!*test*'` は 12 行で、`pipeline.url = ` は same-document の 4 行 (`app/navigation.rs:135`、`:637`、`content/navigation.rs:432`、`:725`) だけ。**(3) load を呼ぶ所** (`git grep -n 'load_document(' 30ef1bfa -- crates/shell ':!*test*'`): `app/navigation.rs:294`、`content/navigation.rs:216`、`content/mod.rs:658` (thread-mode の最初の load。`:680` `build_pipeline_from_loaded`、`:720` `state.notify_navigation(url)`。この道に `set_current_url` の上書きは無い)、`content/iframe/load.rs:136`、`document_activation.rs:67` (`build_url_with_handle`)。`load_url_into_pipeline` (`app/navigation.rs:284`) を呼ぶのは `:68` と `:264`。**(4) same-document の書き手**: `same_document_step` (`app/navigation.rs:135` と `:139`、`content/navigation.rs:432-433`) と `pushState` の適用 (`app/navigation.rs:637` と `:664`、`content/navigation.rs:725` と `:740`) は、2 つの値を同じ URL で書く。**(5) script の fragment navigation**: VM の `location.rs:120` の `set_location` は `enqueue_navigation` を呼ぶだけで、doc comment (`:115-119`) が「Enqueue-only … leaving `current_url` unchanged until the shell commits it via `set_current_url`」と書く。**(6) redirect と fragment**: `elidex-net` `redirect.rs:166` `resolve_next_url`。`git grep -n -E 'fn resolve_next_url\|fragment' 30ef1bfa -- crates/net/elidex-net/src/redirect.rs` は定義の 1 行だけを返す (同じ式の中の対照が当たり、`fragment` は 0 件)。**(7) 旧経路の step 13 の読み**: `form_input.rs:188` `fn navigate_submission`、`:196-205` が空の action を `state` / `.pipeline` / `.url` (`:197-199`、行が分かれている) で埋める。`git grep -n 'navigate_submission' 30ef1bfa -- crates/shell` は `:168` と `:188`。**(8) 仕様** (`.claude/tools/webref`): `body html navigate` の step 16 と 21、`body html navigate-fragid` の step 13-14、`body html create-navigation-params-by-fetching` の step 21 の中の 14 / 21 / 22、`body fetch concept-response-location-url` の step 4 (memo の §9 の R1.9 の 4 行)。**(9) cell の数** (R1.9 の編集の後。§5.3 の表の行を slice の接頭辞で数えた): `fe0` 9、`fe1` 42、`fe2` 14、`fe2r` 11、`fe3` 9、`fe4a` 20、`fe4b` 39 (R1.8 は 36)、`fe5` 26、`fe6` 12、`fe7` 9。**読んでいないもの**: thread-mode の最初の load と app-mode の `navigate` / traversal が history の entry に書く URL、`build_url_with_handle` と iframe の load の後の書き手、click の経路が redirect の後に実際に load された文書の URL で解くこと (行を読んだだけ)、D-1 の「origin は影響を受けない」(`pipeline.rs:248`)。commit の所の正の一覧は redirect の PR の plan が持つ |
+| M61 | (R1.10。E-1 から E-6 と PM 1879 の根拠。`30ef1bfa`、2026-12-19。`git grep` と `git show 30ef1bfa:<path>` で読んだ。実行はしていない) **口の書き手、shell が step 16 を決める所、thread-mode の commit の順** | **(1) 口の書き手**: `git grep -n 'enqueue_navigation(' 30ef1bfa -- crates ':!*test*'` は 4 行: 定義 `vm/host/navigation.rs:214` と、呼び出し `vm/host/location.rs:121`、`:268`、`vm/host/window_dialogs.rs:236` (裁定の「production の呼び出しは 3 か所」と同じ)。**(2) shell が step 16 を決める所**: `git grep -n -E 'fn classify_navigation\|classify_navigation\(' 30ef1bfa -- crates ':!*test*'` は 4 行: 定義 `elidex-navigation` `navigation.rs:546`、`app/navigation.rs:59` (`navigate` (`:40`) の中、`nav_type != Reload` の時。`:47` の comment「App-mode is GET-only (no `documentResource` — that step-16 conjunct is vacuous)」)、`content/navigation.rs:81` (`handle_navigate` の `:77` `if request.is_none()` の中の `HistoryCursorOp::Push` の腕。`:69` の comment が `request.is_none()` = documentResource is null と書く)、`content/message_dispatch.rs:117` (`BrowserToContent::Navigate` = address bar。unload を発火するかの判定で、shell が起点)。app-mode の `navigate` と thread-mode の `handle_navigate` は、drain した要求と shell が起点の navigation の両方が通る関数である (どの呼び出しが drain の分かは、drain の 2 か所 (M57) のほかは読んでいない)。**(3) thread-mode の commit の順** (`content/navigation.rs`、`git show … \| grep -n`): `:300` `state.pipeline.run_initial_scripts()`、`:354` `state.pipeline.runtime.set_current_url(Some(url.clone()))` (要求した URL)、`:364` `super::iframe::scan_initial_iframes(state)` (E-2 の行番号と一致)。**(4) 仕様** (`.claude/tools/webref`): `body html navigate` の step 14 / 16 / 21、`body html navigate-fragid` の step 1-18 と `body html finalize-a-same-document-navigation`、`body html plan-to-navigate`、`body html submit-mutate-action`、`body html concept-form-submit` の step 12-14 と 22-26、`heading html 7.4.2.2` / `7.4.2.3.3` / `4.10.22.3` (memo の §9 の R1.10 の 4 行)。**(5) cell の数** (R1.10 の編集の後。§5.3 の表の行を slice の接頭辞で数えた): `fe0` 9、`fe1` 42、`fe2` 14、`fe2r` 11、`fe3` 9、`fe4a` 20、`fe4b` 42 (R1.9 は 39)、`fe5` 26、`fe6` 12、`fe7` 9。合計 194。**読んでいないもの / 伝聞**: E-3 が挙げる欠けた commit の所 (`app/navigation.rs:77-78` の push / replace、`:84` と `traverse_to`、`content/mod.rs:695`、`content/navigation.rs:342-352` の traversal / reload の entry の URL、`pipeline.rs:806` と `iframe/load.rs:97`、`iframe/thread.rs:303`) は driver の `step35-R19.md` の記述で、自分では読んでいない (一覧の home は redirect の PR の plan)。「redirect の branch が `:354` の上書きを消す」も同じ file による (branch は読んでいない)。裁定が「確かめたもの」に挙げる `elidex-script-session/src/navigation.rs:1-75`、`vm/host/navigation.rs:190-222`、`vm/host/location.rs:96-132`、`elidex-navigation/src/navigation.rs:512-556` の本体は読んでいない (裁定による)。先例の test `app_history_drain_tests.rs:229` の fixture (E-4) は M58 の記録と `step35-R19.md` による。`dependency-order.md` の v63 / X43、台帳、PM 1879 の記録そのものは読んでいない (裁定の「処分の記録」と `step35-R19.md` による) |
 
 確かめていないこと (R1.5 の追記): cargo は走らせていない。PM 1824 (問1、問2、H11 の数え方) と PM 1822 の文面は driver の brief の
 写しで、PM の記録そのものは読んでいない (台帳にもまだ出ていない: M47)。Step 4.5 の 3 軸の指摘は driver が書き写した file
@@ -555,3 +556,76 @@ slice、軸、辺は変わらない。M は足していない (code も仕様も
 変えなかった所: `fe4b-location-assign-then-submit` (「逆の順」で、上の cell の fixture を引く)、`fe4b-location-assign-twice` と
 `fe4b-app-mode-post-fragment-not-same-document` の対照 (form との順序を述べていない)、Q4-d の 5 の iframe の `location.assign`。
 確かめていないこと (R1.9a): PM 1871 の訂正の記録そのものは読んでいない (driver の指示による)。cargo は走らせていない。
+
+**R1.9a (`67de6a4d`) → R1.10** (2026-12-19)。入力: R1.9a の 1 回きりの re-check (CRIT 0 / IMP 1 / MIN 6。driver の
+`plan-review-fe-R19/step35-R19.md` の E-1 から E-7) と、同じ file が引く PM 1879 (architect の裁定 r1
+`handoff/architect/rulings/2026-12-19-fragment-navigation-decided-at-the-engine-navigate-entry.md` を採る)。裁定と `step35-R19.md` は
+全文を読んだ。reviewer の指摘の本文は読んでいない。base は `30ef1bfa` のまま。PM 1879 が許した 1 回の改訂で、この後は architect が
+裁定に照らして差分を見る (L3 の re-check は無い)。
+
+**直した前提は 1 つ**: 「口に step 16 で終わる navigation が入らないことは、script の `location.*` を直せば足りる」。R1.9a は辺 (b) を
+script の fragment navigation に限っていたが、form 自身の GET も step 16 に当たり得る (documentResource は null、Mutate action URL は
+fragment を残す)。裁定は、口の意味 (入るのは step 21 に届く navigation だけ) を、口に書く engine の navigate の入口 1 つが step 16 を
+先に決めることで保つとした。form の task の本体も同じ入口を呼ぶ。本 memo は不変条件 5 つを写さず、依るものだけを Q4-c の 1 に書いた。
+
+| 決定 | 内容 | 入れた所 |
+|---|---|---|
+| E-1 (IMP) + PM 1879 | form の GET が fragment navigation になる時、`fe4b` の後は form の intent が 1 枠の先の cross-document の intent を上書きする。engine の navigate の入口 1 つが step 16 を決める (O1) | header。Q4-c の 1 (口の意味、分担)、2 (順序)、3 (task の本体が入口を呼ぶ。documentResource)、4 と末尾の根拠の行。Q4-d の表の step 13 と task の行、3、4 の「前提 2 つ」、5 (shell に条件を足さない)。§1.6 の slot の行。§2 の NAV の invariant、NAV × EVENT、NAV × PATH、外との交点の 2 行。§3 の navigate の step 16 / 21 の 2 行。§4 の H6 の lens の追記、「step 12-26 の入力」の lens の追記、H11 の `fe4b` の行。§5.1 の `fe4a` / `fe4b` の行、辺の段落、辺 (a) (b) の表、「その slice が供給するものの範囲」、「日程」、制約。§5.2 の VM host と shell の行。§5.3 の新しい cell 3 つ (`fe4b-form-get-fragment-navigation`、`fe4b-location-assign-then-form-fragment`、`fe4b-two-forms-later-fragment`) と、`fe4b-two-forms-both-planned`、`fe4b-submit-then-location-assign`、`fe4b-location-assign-then-submit` の fixture と範囲。§6 F19 の (e)。§7.1 の行、§7.2 H18 / H20、§7.3、§7.4 の `fe4b` の `#11-form-navigation` の文。§9 の 4 行。M61 |
+| E-2 (MIN) | 「2 つの値が同じ」は、両方が誤っている時に通り、最初の script の `pushState` が正しく残る時に落ちる。条件は裁定の不変条件 2 | Q4-d の 4 の「前提 2 つ」(条件を不変条件 2 の形に)、Q4-d の 5 の旧経路 (base の commit の順 `:300` → `:354` → `:364`)、§6 F19 の (c) (問いと、否定の時の扱い)、§5.1 の辺 (a) の行、§4 の lens の追記、§7.2 H18 |
+| E-3 (MIN) | commit の所の一覧に欠けが在る。一覧の home は redirect の PR | §6 F19 の (c) から base の所の列挙を外し、home を redirect の PR の plan にした (読んだ範囲の記録は M60 に残る。欠けの指摘は M61)。§5.1 の辺 (a) の行 |
+| E-4 (MIN) | 2 つの cell が `location.assign('#b')` / `('#x')` に依る。辺 (b) の後は口に入らない | `fe4b-app-mode-suppress-reinstate-keeps-body` の「届くこと」(先例から借りるものを限った)。`fe4b-app-mode-post-fragment-not-same-document` を `fe4b-post-fragment-not-same-document` に書き直した (両方の mode、対照を取り下げ、条件の在る所と分担を書いた) |
+| E-5 (MIN) | 2 つの cell が「辺の無い `fe4b`」の値を base の値として書く。fragment の cell は completely loaded が要る | `fe4b-document-url-after-redirect` と `fe4b-fragment-navigation-in-submit-listener` の「base の真の状態」、後者の fixture の completely loaded (§4.10.22.3 の step 25) |
+| E-6 (MIN) | §5.1 が「`fe4b` は shell の経路に触れない」と書く | §5.1 の経路の表の後の段落 (触れるのは `fe1`、`fe4b`、`fe5`) |
+| E-7 | fragment の slot に台帳の行がまだ無い | PM の台帳の行 (本 memo は直さない)。§7.1 の行に、行がまだ無いことと、slot の本文の書き換えが memo の外であることを書いた |
+
+**R1.7 から取り下げたもの**: Q4-d の 5 の (iii) 「app-mode の `navigate` の same-document の判定に、navigate の step 16 の documentResource の
+条件を入れる」(G2 の一部)。裁定の不変条件 4 で、辺 (b) の slice の後は shell が drain した要求について step 16 を決め直さない。条件は
+step 16 の 1 つの定義の中に在り、drain した要求について評価するのは engine の navigate の入口である。取り下げた所: Q4-d の 5、§3 の
+navigate step 16 の行、§4 H11 の `fe4b` の行、§5.1 の `fe4b` の行、§5.2 の shell の行、cell (上の E-4)。memo の §7.3 の「R1.7 で変わった点」の
+文は履歴として残した。
+
+**`fe4b` の数 (§4 の H11)**: 規則を書かれたとおりに当て直して 2 のまま (NAV と PATH)。入口と step 16 の判定・適用は前提の program が
+入れる形 (規則 1)、task の本体が入口を呼ぶことは付け替え (規則 3)、documentResource を渡すことは既に数えた「口の型の拡張」の中
+(規則 4)、足した cell 3 つは検証 (規則 6)。shell の step 16 の条件を取り下げたので、NAV の「shell の drain」の instance は 1 つ減った
+(数は変わらない)。cell の数は M61 の (5): `fe4b` は 39 から 42、合計 194。
+
+**裁定と memo の間で、裁定が解いておらず、決めずに残した点** (PM に戻す): 辺 (b) が付く slice の中身。裁定の答え (1) は「不変条件 1〜4 を
+engine の側の起点について、2 つの shell の両方で成り立たせる slice」、答え (2) は「不変条件 1 と 2 を engine の側の起点について供給する
+slice」。`fe4b` は不変条件 4 に依る (取り下げた (iii) の代わり) ので、program が 1 と 2 の slice と、3 と 4 の slice を別に切った場合、どちらに
+辺と `fe4a` の merge の待ちが付くかで `fe4b` の正しさが変わる。memo は Q4-c の 1 の (i)-(iv) を「依るもの」として書き、§5.1 と §7.3 に
+この点を書いた。
+
+**決定の文面と違う所、足した所** (R1.10): (1) 新しい cell の fixture は、E-1 の例 (文書 `https://h/p?a=1#b`、action なし) ではなく、文書
+`https://h/p?a=1` と `action="#b"` にした: E-1 の例は宛先が文書の URL と等しく、navigate の step 14 で replace になるので、entry の
+期待値が「push で足される」と書けない。(2) `fe4b-location-assign-then-submit` にも fixture の限定を足した (E-1 は名指していないが、
+同じ「どちらも step 21 に届く」前提に依る)。(3) §6 F19 に (e) を足した (辺 (b) の slice の着地の後の main で `fe4b` の plan が確かめる
+こと、無い時は merge せず PM に戻すこと)。入口が documentResource を受けない形で着地していた場合、引数を通すのは `fe4b` の plan が書く、
+とした (裁定は入口の signature を決めていない)。(4) §7.4 の `fe4b` の `#11-form-navigation` の文に 1 文足した。(5) Q4-d の 3 と §5.1 の
+`fe4b` の行の「struct literal の 3 か所」に、辺 (b) の後は 1 か所になることを足した。(6) 「日程」: 始める時期は変えていない (裁定と
+PM 1879 は変えていない)。形 (umbrella → 構造 review → plan-review → per-PR plan) だけを書き替えた。(7) §3 の行は足していない (M は
+66 のまま。2 行の本文を書き替えた)。
+
+memo の全体は 2821 行から 2923 行、record は 557 行から 631 行 (この項と M61)。preflight: exit 0、§3 の M は 66、hard 0 / soft 0、
+citation verify ok 34。
+
+確かめていないこと (R1.10): cargo は走らせていない。code は `30ef1bfa` を `git grep` / `git show` で読んだだけで、fragment navigation も
+form の送信も実行していない (M61 の「読んでいないもの / 伝聞」)。新しい cell 3 つと直した cell の「base の真の状態」は code と memo の
+既存の記述 (script の入口は navigate しない) を読んだ見込みである。PM 1879 の記録、`dependency-order.md` の v63、台帳の行、redirect の PR の
+branch と plan、fragment の program の umbrella (まだ無い) は見ていない。navigate to a fragment の step 4 (Navigation API の navigate
+event) が elidex に在るかは見ていない (cell は navigate event が止めない場合で書いた)。
+写し (改訂の前): `/private/tmp/claude-501/s/924450710969/scratchpad/memo/2026-12-form-entry-list-umbrella.md.bak-r19a`、同
+`2026-12-form-entry-list-umbrella-record.md.bak-r19a`。
+
+memo の §7.3 から移した一覧 (逐語):
+
+**次の review で見てもらう点** (R1.9。R1.8 の re-check の後の 1 回の re-check、PM 1871)
+
+- 前提を直した所の全部: Q4-c の 1、Q4-d の表の step 13 と plan 1-5 の行、Q4-d の 4 の「前提 2 つ」と 5 の旧経路、§1.6 / §7.1 の
+  slot の行、§7.2 の H18 と H20、§2 の NAV × EVENT / NAV × PATH と外との交点、§4 の lens の追記。
+- §5.1 の辺 (a) (b) の表: それぞれが無い時に `fe4b` が誤ることと、`fe4a` の merge だけが前提の着地を待つこと (R1.9a)。
+  Q4-c の 2 の範囲 (step 21 に届く `location.assign`)。
+- §6 F19 の (c) の commit の所の一覧 (§8 M60)。
+- §5.3 の新しい cell 3 つ、直した 2 つ、前提の側の test との分担。
+- §4 の H11: cell の数と `fe4b` の行。
+
+(R1.8、R1.7、R1.6 の時点で書いた同じ見出しの一覧は、記録の file の §10 の R1.9 と R1.8 の項に逐語で在る。)
