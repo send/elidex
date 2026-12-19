@@ -61,10 +61,11 @@ fn classify_heritage(prog: &Program, super_class: Option<NodeId<Expr>>) -> Class
 /// ClassDefinitionEvaluation). The function/ctor body's implicit
 /// fall-through return goes through
 /// [`crate::vm::frame::FrameKind::Function`]'s `Op::ReturnUndefined`
-/// arm (returns literal Undefined regardless of `is_class_ctor`); the
-/// `[[Construct]]`-observable substitution (§10.2.2 step 12-13/15-17)
-/// happens in `construct_synchronous` / `do_new` after that Undefined
-/// surfaces. `is_strict: true`
+/// arm (returns literal Undefined regardless of `is_class_ctor`).
+/// ECMA-262 §15.7.14 ClassDefinitionEvaluation step 14.b creates a
+/// built-in default constructor (§10.3.2 `[[Construct]]`). We synthesize
+/// a JS body and rely on `complete_inline_frame` or `construct_synchronous`
+/// to supply the object after that body returns. `is_strict: true`
 /// reflects ECMA-262 §15.7 ClassBody strict-mode region.
 fn synthesize_default_class_ctor(
     bytecode: Vec<u8>,
@@ -135,19 +136,18 @@ pub(super) fn compile_class(
     } else if matches!(heritage, ClassHeritage::Expr(_)) {
         // Default DERIVED constructor synthesis ([C16] §15.7.14
         // default-constructor branch when ClassHeritage is present):
-        // equivalent of `constructor(...args) { super(...args); }`.
+        // modeled on `constructor(...args) { super(...args); }`.
         // Emitted as direct bytecode (no AST round-trip) so we don't
         // duplicate the parser's NodeId arena. Rest-param packing at
         // frame entry (Stage 0) materializes the `args` array in
         // slot 0; SuperCallSpread consumes it and propagates the
         // outer NewTarget via the dispatch-class core. Trailing
         // `Pop; ReturnUndefined`: discard the super-call return value
-        // and yield literal Undefined — class-ctor frames push as
-        // [`FrameKind::Function`], so `Op::ReturnUndefined` returns
-        // literal Undefined and `construct_synchronous` substitutes
-        // the constructed instance per §10.2.2 step 12-13. The
-        // SameValue check in `upgrade.rs` (HTML §4.13.5 step 11.4)
-        // thus sees the constructed instance.
+        // and yield literal Undefined. §15.7.14 steps 14.a.4.iv and
+        // 14.a.6–7 initialize and return the object from Construct.
+        // Here super updates the frame's new_instance for inline return.
+        // A synchronous call can lose that replacement by falling back
+        // to the original receiver (R-JS-2, C-4).
         let bytecode = vec![
             Op::GetLocal as u8,
             0,
@@ -169,9 +169,9 @@ pub(super) fn compile_class(
         // Default BASE constructor ([C16] default-constructor branch
         // when ClassHeritage is absent): empty body. `ReturnUndefined`
         // yields literal Undefined because the frame pushes as
-        // [`FrameKind::Function`] (`construct_synchronous` then
-        // substitutes the constructed instance per §10.2.2 step
-        // 12-13).
+        // [`FrameKind::Function`]. The VM supplies the receiver on
+        // return. §15.7.14 steps 14.a.5.ii and 14.a.6–7 create,
+        // initialize and return the base instance.
         let default_ctor = synthesize_default_class_ctor(
             vec![Op::ReturnUndefined as u8],
             class.name.map(|a| prog.interner.get_utf8(a)),

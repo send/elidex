@@ -251,9 +251,10 @@ impl VmInner {
     /// outer `with_call_mode` boundary that bakes `NativeContext::mode`
     /// for the entry frame) and the JS-call path (via the
     /// `push_js_call_frame` `mode` arg → `CallFrame::mode`), then
-    /// applies the explicit-Object-return-wins-else-pre-alloc
-    /// substitution that matches `[[Construct]]`'s
-    /// OrdinaryCreateFromConstructor completion semantics.
+    /// keeps an object result or falls back to the supplied instance.
+    /// For ECMAScript functions, §10.2.2 `[[Construct]]` steps 12–13
+    /// cover object returns and the base fallback. The VM also applies
+    /// this fallback to derived constructors (R-JS-2).
     ///
     /// Always invoked with [`CallMode::Construct`] in current callers
     /// (`dispatch_super_inner` and the custom-element upgrade; `do_new`
@@ -286,7 +287,7 @@ impl VmInner {
     ) -> Result<JsValue, VmError> {
         // [[Construct]] precondition: the post-call substitution at
         // the tail of this function (Object-return-wins-else-pre-alloc)
-        // is OrdinaryCreateFromConstructor-shaped — meaningless under
+        // is specific to construction and meaningless under
         // Call mode. Document the still-load-bearing precondition as
         // a type-level assert until a Call-mode caller is wired
         // intentionally (the signature accepts `CallMode` for symmetry
@@ -381,9 +382,11 @@ impl VmInner {
         });
 
         let raw = raw_result?;
-        // [[Construct]] return: explicit Object wins, else the
-        // pre-allocated instance (`new_instance`) — mirrors
-        // `complete_inline_frame`'s substitution.
+        // The caller supplied this instance before the call. A nested
+        // super() can replace the callee's binding without updating this
+        // snapshot (R-JS-2, C-4). For an explicit derived constructor
+        // returning undefined, §10.2.2 steps 14–17 read the callee's
+        // binding. Inline return uses the frame's updated new_instance.
         let final_val = if matches!(raw, JsValue::Object(_)) {
             raw
         } else if let Some(id) = pre_alloc_instance {
