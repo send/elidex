@@ -28,7 +28,9 @@ use transport::TransportConfig;
 /// strings (UTF-8-lossy) in accept order.  The function
 /// shuts down once `responses.len()` connections have been
 /// served.
-async fn spawn_scripted_server(responses: Vec<Vec<u8>>) -> (u16, StdArc<StdMutex<Vec<String>>>) {
+pub(crate) async fn spawn_scripted_server(
+    responses: Vec<Vec<u8>>,
+) -> (u16, StdArc<StdMutex<Vec<String>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let recorded: StdArc<StdMutex<Vec<String>>> = StdArc::new(StdMutex::new(Vec::new()));

@@ -311,7 +311,10 @@ pub(in crate::content) fn handle_navigate(
             });
         }
         Err(e) => {
-            eprintln!("OOP iframe navigate to {url} failed: {e}");
+            eprintln!(
+                "OOP iframe navigate to {} failed: {e}",
+                elidex_net::display_url(url)
+            );
         }
     }
 }
