@@ -114,6 +114,8 @@ with `webref heading --exact`. Run at `610c1eb6`, the method gives 4 rows in 4 m
   and the `SKILL.md` contract text for them.
 - **A-ii first**: A-ii connects the gate to the pinned map (`spec_labels.py`), the only shared answer there
   is at that point, and B3 moves that one path onto B1's entry point together with the verdict changes.
+  In this order a row B1 adds to `SPECS` gives a verdict to the gate rows with its label at B1's landing,
+  so B1 lists them.
 
 How B1's entry point lets a caller decline the fall-through is B1's plan's to state, because A-ii's plan is
 written against it; so are the reasons a caller must be able to tell apart, "catalog not consulted"
@@ -138,9 +140,9 @@ the second table is where two of them constrain the same edit.
 | I1 × I3 | "Catalog unreadable" is an answer of the one entry point, not a path beside it, and the gate's verdict for it is pinned through that path | B1 the answer, B3 the verdict |
 | I1 × I5 | The gate reaches the entry point before it takes the catalog's answers, so a caller can decline the catalog for that interval | B1 the option, A-ii its use, B3 its removal |
 | I2 × I3 | With the catalog not consulted, a level-less spelling cannot be told from an unknown one, so the two outcomes carry different reasons | B1 |
-| I2 × I5 | The pinned row `webcrypto` (label `Web Cryptography API`) names a series, and gate rows verify through it today (`docs/plans/2026-12-rsa-0-10-migration.md` §3). B1 may re-key it only so that every row that verifies today still verifies from B1's landing through A-ii; any other effect on a row is B3's and is in B3's list. How it is re-keyed is B1's plan's | B1 |
+| I2 × I5 | The pinned row `webcrypto` (label `Web Cryptography API`) names a series, and gate rows verify through it today (`docs/plans/2026-12-rsa-0-10-migration.md` §3). Re-keying the pinned row does not protect them by itself: until A-ii the gate uses its own copy and runs `webref heading --exact webcrypto <N>`, which answers only through the data layer's series step (`headings/webcrypto.json` does not exist). So until A-ii that command keeps answering, and from A-ii until B3 B1's entry point, with the catalog declined, resolves this label to the document it verifies against today. Any other effect on a row is B3's and is in B3's list. How this is done is B1's plan's; the B1 draft's Q9, under which neither the label nor `webcrypto` resolves, cannot hold in that interval | B1 |
 | I2 × I6 | A level-less citation is its own reported class: neither a match nor a miss in any population's figure | B2 |
-| I3 × I5 | Until B3 the gate does not consult the catalog, so a catalog outage changes no row; from B3 a row that needs the catalog hard-fails while it is unreadable (pin P-CSS, under "The two slots" below) | B3 |
+| I3 × I5 | Until B3 the gate does not resolve a **label** through the catalog. Reading the catalog's index to locate a data file is separate, and the `webcrypto` rows depend on it today: with the index unreadable they fail, on `main` as in the interval. Declining the catalog (the contract above) declines label resolution, not that lookup. From B3 a row that needs the catalog hard-fails while it is unreadable (pin P-CSS, under "The two slots" below) | B3 |
 | I3 × I6 | A run that could not read the catalog yields unverified citations, not a reach figure | B2 |
 | I4 × I5 | The gate keeps its own `SECTION_REF_RE` until B3; a row whose reading changes under B1's grammar is a verdict change and is in B3's list | B3 |
 
@@ -162,7 +164,8 @@ dropped *in that plan*, with the command that shows it.
 | The old B memo's two deferrals, `cleanup-webref-agent-brief-attribution` and `cleanup-webref-audited-set-provenance` | **B2**'s plan disposes of each | The first is a second whole-repo `§` scanner that attributes nothing; the second is which files the detector audits, i.e. the denominator of reach |
 | PM 777's four items, moved from A-ii to the old Slice B: the `wasm-js-api-2` row in `SPECS`; its label, spelled with its level; the rule for the frozen pins that vendor a snapshot of the map when a row is written to `SPECS`; the handling of the plan-memo rows that cite that document (the ones PM 749 covers and the VM P4 memo's) | **B1** | A memo row gains a verdict where its label first resolves at the gate, and the landing that does it lists the row (the contract above, or B3's list) |
 | PM 807's condition on the resolver: **zero silent misattribution**, ranked above the amount reported | **B1** | A spelling B1 cannot fix to one document is reported and is never attached to a neighbouring label. The case that set it: `mimesniff §4.6` read as HTML §4.6 |
-| A-i's "Owed to Slice B" paragraphs and its "Second known hole" | **B1** | The three S6 assertions that pin `coverage-map`'s fall-back label: deleted in the commit that changes that output, and B1's plan says whether B1 is that commit or where the obligation stands. `partition` and `_catalog`: the catalog API is B1's to introduce. The `@lru_cache` on `try_fetch_data`: B1 **adds** it, as the owner of the fall-through and its data access. The pinned series row `webcrypto`: "Coupled invariants" above |
+| PM 807's second condition: the gap of `#11-preflight-css-module-labels` is closed, or has an owner and a count | **B1** measures the count, **B3** owns the gap | B1's plan counts the gate rows still without a verdict after its landing, by a stated method, and hands the figure to B3 |
+| A-i's "Owed to Slice B" paragraphs and its "Second known hole" | **B1** | The first two S6 assertions, which pin `coverage-map`'s fall-back label, are conditional: deleted in the commit that changes that output, and B1's plan says whether B1 is that commit or where the obligation stands. The third (`shortname_for("CSS TEXT 3") is None`) is unconditional, and B1's plan names the slice that disposes of it (PM 831); if `shortname_for` becomes B1's entry point, the normalisation under "Constraints" makes it false at B1. `partition` and `_catalog`: the catalog API is B1's to introduce. The `@lru_cache` on `try_fetch_data`: B1 **adds** it, as the owner of the fall-through and its data access. The pinned series row `webcrypto`: "Coupled invariants" above |
 
 **The prototype is input, not a detector.** `60cf1997` does not land outside this umbrella and is not
 approved as B2: as written it would settle B1's policy by implementation. Measured on that commit
@@ -198,10 +201,13 @@ citation that is missing altogether, and dfn / anchor checks.
   layer's level choice leaves with B1.** `_data_index()` in `sources/webref_data.py` maps a series
   shortname to the series' current specification, so `main` answers a level-less spelling as if a level
   were written: at `26eae0cd`, `webref heading css-text 4.1.3` prints css-text-3's §4.1.3 and
-  `webref coverage-map css-text 4.1.3` prints a row for it. After B1 no `webref` command answers a
+  `webref coverage-map css-text 4.1.3` prints a row for it. The index is not the only path: a data file named for
+  the series is fetched directly, so `webref css css-text text-align` and `webref idl cssom StyleSheet` answer
+  without it. After B1 no `webref` command answers a
   level-less CSS shortname that way: it reports the spelling, and may list the levels. Locating a data file
   for a document already fixed is not a level choice and may stay in the data layer; B1's plan draws that
-  line and lists the commands whose answer changes. After B3, a label table or a level rule defined outside
+  line and lists the commands whose answer changes. One series answer stays past B1: `webcrypto`, for the interval
+  I2 × I5 states. After B3, a label table or a level rule defined outside
   B1's module is found nowhere in the tools tree or the gate — B3's plan turns that sentence into a check,
   scoped to what it can see: where a table or a rule is defined, not who reads it.
 
