@@ -344,6 +344,44 @@ fn import_scripts_fetches_validates_and_runs() {
     });
 }
 
+/// Every URL is converted and parsed before the first one is fetched (HTML §10.3.1 step 5).
+#[test]
+fn import_scripts_parses_every_url_first() {
+    let helper = "https://example.com/app/helper.js";
+    for (second, error) in [
+        ("'http://['", "SyntaxError"),
+        ("{ toString() { throw { name: 'thrown' } } }", "thrown"),
+    ] {
+        with_worker_vm("", WORKER_URL, true, |vm| {
+            let response = js_response(helper, "text/javascript", b"globalThis.imported = 1;");
+            let handle = Rc::new(NetworkHandle::mock_with_responses(vec![(
+                Url::parse(helper).unwrap(),
+                Ok(response),
+            )]));
+            vm.install_network_handle(handle.clone());
+            vm.eval(&format!(
+                "try {{ importScripts('helper.js', {second}); }} catch (e) {{ globalThis.e = e; }}"
+            ))
+            .unwrap();
+            assert!(
+                eval_bool_on(vm, &format!("e.name === '{error}'")),
+                "{error}"
+            );
+            assert!(
+                eval_bool_on(vm, "typeof imported === 'undefined'"),
+                "{error}"
+            );
+            assert!(handle.drain_recorded_requests().is_empty(), "{error}");
+        });
+    }
+    with_worker_vm("", WORKER_URL, true, |vm| {
+        vm.install_network_handle(Rc::new(NetworkHandle::mock_with_responses(vec![])));
+        let source = "try { importScripts('http://['); false } \
+                      catch (e) { e instanceof DOMException }";
+        assert!(eval_bool_on(vm, source));
+    });
+}
+
 #[test]
 fn import_scripts_rejects_non_js_mime() {
     let helper = "https://example.com/app/helper.js";
