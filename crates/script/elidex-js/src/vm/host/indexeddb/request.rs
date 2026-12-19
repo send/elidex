@@ -261,6 +261,12 @@ pub(crate) fn dispatch_idb_deliver(vm: &mut VmInner, request_id: ObjectId) {
             tx.request_list.retain(|&r| r != request_id);
         }
     }
+    // The task has left the queue, so nothing else keeps these two: a listener
+    // may drop its references, and the steps after the dispatch use both.
+    let mut scope = vm.push_stack_scope();
+    scope.stack.push(JsValue::Object(request_id));
+    scope.stack.extend(txn_id.map(JsValue::Object));
+    let vm = &mut *scope;
     let is_error = match outcome {
         DeferredOutcome::Success(v) => {
             let st = vm
@@ -330,12 +336,27 @@ pub(crate) fn fire_error(
     error_obj: Option<ObjectId>,
 ) {
     let type_sid = ctx.vm.well_known.error;
+    let committing = txn_id.is_some_and(|tid| {
+        ctx.vm
+            .idb_transaction_states
+            .get(&tid)
+            .is_some_and(|st| st.state == IdbTxnState::Committing)
+    });
     if let Some(tid) = txn_id {
         reactivate_if_inactive(ctx.vm, tid);
     }
     // §5.10 step 7: dispatch (error bubbles + is cancelable).
     let res = fire_idb_event(ctx, request_id, type_sid, true, true);
     if let Some(tid) = txn_id {
+        // §5.6 step 5.3: a request that fails while its transaction is
+        // committing aborts it.  The spec does so in place of this event; here
+        // the event has been fired first, and cancelling it keeps the
+        // transaction (VM-defined).  Nothing has been written yet: the commit
+        // was waiting for this request.
+        if committing && !res.canceled {
+            txn::abort_transaction(ctx.vm, tid, error_obj);
+            return;
+        }
         run_post_dispatch(ctx, tid, &res, error_obj);
     }
 }
@@ -350,64 +371,39 @@ fn reactivate_if_inactive(vm: &mut VmInner, txn_id: ObjectId) {
     }
 }
 
-/// §5.9 step 8 / §5.10 step 8: post-dispatch transaction lifecycle.  Runs
-/// only if the transaction is still `Active`.  `error_to_abort` is `Some`
-/// for the error path (§5.10): when the event was not canceled the error
-/// aborts the transaction.  Also reused by the §5.7 upgrade flow after the
-/// `upgradeneeded` event (the upgrade transaction auto-commits the same
-/// way once its request list empties).
+/// The steps after an event's dispatch that decide the transaction's fate:
+/// §5.9 step 8 and §5.10 step 8, and the same for `upgradeneeded` (§5.7 step
+/// 10.6).  `error_to_abort` is the request's error on the §5.10 path.
+///
+/// They apply only to a transaction that is still active.  One on which a
+/// listener has called `commit()` or `abort()` has its outcome already: an
+/// exception of a later listener, or an uncancelled error, does not change it.
 pub(super) fn run_post_dispatch(
     ctx: &mut NativeContext<'_>,
     txn_id: ObjectId,
     res: &FireResult,
     error_to_abort: Option<ObjectId>,
 ) {
-    // Only an Active or (explicit-commit) Committing transaction runs the
-    // post-dispatch lifecycle.  A Committing txn is one whose `commit()` was
-    // called while requests were still outstanding (§5.4 step 2.1 wait): its
-    // deferred write runs here once the list empties.
-    let (active, committing) = match ctx.vm.idb_transaction_states.get(&txn_id).map(|s| s.state) {
-        Some(IdbTxnState::Active) => (true, false),
-        Some(IdbTxnState::Committing) => (false, true),
-        _ => return,
-    };
-    // step 8.1: a still-active txn goes inactive after dispatch (a committing
-    // txn stays committing — it accepts no new requests).
-    if active {
-        if let Some(st) = ctx.vm.idb_transaction_states.get_mut(&txn_id) {
-            st.state = IdbTxnState::Inactive;
-        }
-    }
-    // step 8.2: a listener threw → abort with "AbortError".
-    if res.threw {
-        let abort_err = build_abort_error(ctx.vm);
-        txn::abort_transaction(ctx.vm, txn_id, Some(abort_err));
+    let Some(st) = ctx.vm.idb_transaction_states.get_mut(&txn_id) else {
         return;
-    }
-    // §5.10 step 8.3: error not canceled (preventDefault not called by the
-    // request OR any bubbled-to transaction/database listener) → abort the
-    // transaction with the request's error.
-    if let Some(err) = error_to_abort {
-        if !res.canceled {
-            txn::abort_transaction(ctx.vm, txn_id, Some(err));
-            return;
+    };
+    let empty = st.request_list.is_empty();
+    match st.state {
+        // §5.4 step 2.1: `commit()` was called while requests were
+        // outstanding; the last of them has now been processed.
+        IdbTxnState::Committing if empty => txn::finalize_commit(ctx.vm, txn_id),
+        IdbTxnState::Active => {
+            st.state = IdbTxnState::Inactive;
+            if res.threw {
+                let abort_err = build_abort_error(ctx.vm);
+                txn::abort_transaction(ctx.vm, txn_id, Some(abort_err));
+            } else if let Some(err) = error_to_abort.filter(|_| !res.canceled) {
+                txn::abort_transaction(ctx.vm, txn_id, Some(err));
+            } else if empty {
+                txn::commit_transaction(ctx.vm, txn_id);
+            }
         }
-    }
-    // §5.9 step 8.3 / §5.4 step 2.1: when the request list empties, commit.
-    let empty = ctx
-        .vm
-        .idb_transaction_states
-        .get(&txn_id)
-        .is_some_and(|s| s.request_list.is_empty());
-    if empty {
-        if committing {
-            // explicit commit() requested earlier; the last outstanding
-            // delivery just drained the list — do the deferred durable write.
-            txn::finalize_commit(ctx.vm, txn_id);
-        } else {
-            // normal auto-commit: flip Inactive→Committing + write.
-            txn::commit_transaction(ctx.vm, txn_id);
-        }
+        _ => {}
     }
 }
 
