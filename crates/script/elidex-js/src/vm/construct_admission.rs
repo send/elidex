@@ -127,6 +127,7 @@ impl VmInner {
         &self,
         callee: JsValue,
         entry: ConstructEntry,
+        argc: usize,
     ) -> Result<(ObjectId, Vec<JsValue>), VmError> {
         let JsValue::Object(id) = callee else {
             return Err(VmError::type_error(match entry {
@@ -134,7 +135,7 @@ impl VmInner {
                 ConstructEntry::Super => "Super constructor null is not a constructor",
             }));
         };
-        let (target, prepended) = self.unwrap_bound_function_chain(id)?;
+        let (target, prepended) = self.unwrap_bound_function_chain(id, argc)?;
         match classify_construct_target(self, target) {
             ConstructAdmission::Construct => Ok((target, prepended)),
             ConstructAdmission::NotConstructor => Err(VmError::type_error("not a constructor")),

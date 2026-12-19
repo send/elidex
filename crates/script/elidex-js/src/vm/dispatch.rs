@@ -704,40 +704,45 @@ impl VmInner {
                 }
 
                 // ── Function call ───────────────────────────────────
-                Op::Call => {
-                    let argc = self.read_u8_op() as usize;
-                    let call_ic_idx = self.read_u16_op() as usize;
-                    if let Err(e) = self.ic_call(func_id, argc, call_ic_idx) {
-                        let thrown = self.vm_error_to_thrown(&e);
-                        if self.handle_exception(thrown, entry_frame_depth) {
-                            continue;
-                        }
-                        return Err(e);
+                Op::Call | Op::CallMethod => {
+                    let argc = usize::from(self.read_u8_op());
+                    let ic = Some(usize::from(self.read_u16_op()));
+                    let result = if op == Op::Call {
+                        self.ic_call(func_id, argc, ic)
+                    } else {
+                        self.ic_call_method(func_id, argc, ic)
+                    };
+                    if let Err(e) = result {
+                        self.throw_error(e, entry_frame_depth)?;
                     }
                 }
-                Op::CallMethod => {
-                    let argc = self.read_u8_op() as usize;
-                    let call_ic_idx = self.read_u16_op() as usize;
-                    if let Err(e) = self.ic_call_method(func_id, argc, call_ic_idx) {
-                        // Must route through `vm_error_to_thrown` —
-                        // the short-cut that flattens to `JsValue::String`
-                        // drops the prototype chain on DOMException / TypeError
-                        // and breaks `catch (e) { e.name === '…' }`.
-                        let thrown = self.vm_error_to_thrown(&e);
-                        if self.handle_exception(thrown, entry_frame_depth) {
+                Op::CallSpread | Op::CallMethodSpread | Op::NewSpread | Op::SuperCallSpread => {
+                    let argc = match self.lay_out_call_args() {
+                        Ok(n) => n,
+                        Err(e) => {
+                            self.throw_error(e, entry_frame_depth)?;
                             continue;
                         }
-                        return Err(e);
+                    };
+                    let result = match op {
+                        Op::CallSpread => self.ic_call(func_id, argc, None),
+                        Op::CallMethodSpread => self.ic_call_method(func_id, argc, None),
+                        Op::NewSpread => self.do_new(argc),
+                        _ => self.op_super_call(argc),
+                    };
+                    if let Err(e) = result {
+                        self.throw_error(e, entry_frame_depth)?;
                     }
                 }
-                Op::New => {
-                    let argc = self.read_u8_op() as usize;
-                    if let Err(e) = self.do_new(argc) {
-                        let thrown = self.vm_error_to_thrown(&e);
-                        if self.handle_exception(thrown, entry_frame_depth) {
-                            continue;
-                        }
-                        return Err(e);
+                Op::New | Op::SuperCall => {
+                    let argc = usize::from(self.read_u8_op());
+                    let result = if op == Op::New {
+                        self.do_new(argc)
+                    } else {
+                        self.op_super_call(argc)
+                    };
+                    if let Err(e) = result {
+                        self.throw_error(e, entry_frame_depth)?;
                     }
                 }
                 Op::PushThis => {
@@ -887,14 +892,6 @@ impl VmInner {
                 }
 
                 // ── Stubs for remaining opcodes ─────────────────────
-                Op::CallSpread | Op::NewSpread => {
-                    self.pop()?; // args array
-                    self.pop()?; // callee/constructor
-                    self.stack.push(JsValue::Undefined);
-                }
-                Op::SuperCallSpread => {
-                    self.op_super_call_spread(entry_frame_depth)?;
-                }
                 Op::TaggedTemplate => {
                     let _count = self.read_u8_op();
                     // Simplified stub.
@@ -949,10 +946,6 @@ impl VmInner {
                     self.read_u8_op();
                     self.pop()?; // value/closure
                                  // Leave class on stack.
-                }
-                Op::SuperCall => {
-                    let argc = self.read_u8_op();
-                    self.op_super_call(argc, entry_frame_depth)?;
                 }
                 Op::SetPrototype => {
                     // `[child parent -- child]` — set child.[[Prototype]] = parent.

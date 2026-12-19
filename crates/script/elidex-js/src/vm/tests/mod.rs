@@ -25,6 +25,7 @@ mod tests_bound_call_gc;
 mod tests_cache;
 mod tests_call_shape_sanity;
 mod tests_call_spread;
+mod tests_call_spread_layout;
 mod tests_callframe_construct_mode;
 #[cfg(feature = "engine")]
 mod tests_canvas;
