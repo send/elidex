@@ -635,7 +635,7 @@ fn split_table_keeps_text_and_background_of_a_cell_together() {
         p.engine_mode,
     );
     assert!(printed.pages.len() > 1);
-    let mut painted = 0;
+    let mut count = 0;
     for page in &printed.pages {
         let (runs, fills) = (runs(page), fills(page));
         assert_eq!(runs.len(), fills.len());
@@ -648,9 +648,9 @@ fn split_table_keeps_text_and_background_of_a_cell_together() {
                 "{start:?} in {cell:?}"
             );
         }
-        painted += runs.len();
+        count += runs.len();
     }
-    assert!(painted > 0);
+    assert!(count > 0);
 }
 
 #[test]
@@ -672,9 +672,8 @@ fn print_paints_text_and_backgrounds_in_the_cells() {
     );
     assert_eq!(printed.pages.len(), 1);
     assert_text_in(&printed.pages[0], &four_cells());
-    let [a, b, c, d] = four_cells().map(|cell| cell.1);
-    assert_eq!(
-        fills(&printed.pages[0]),
-        [(GREEN, a), (GREEN, b), (GREEN, c), (GREEN, d), (RED, d)]
-    );
+    let cells = four_cells().map(|cell| cell.1);
+    let mut expected = cells.map(|cell| (GREEN, cell)).to_vec();
+    expected.push((RED, cells[3]));
+    assert_eq!(fills(&printed.pages[0]), expected);
 }
