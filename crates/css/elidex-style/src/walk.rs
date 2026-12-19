@@ -133,7 +133,7 @@ fn element_subject(dom: &EcsDom, entity: Entity, document_element: Option<Entity
 /// generates pseudo-elements, and attaches `ComputedStyle`.
 /// For non-element nodes: inherits the parent style.
 ///
-/// Returns the resolved `ComputedStyle` for use as the parent of child elements.
+/// Return the parent style and the font context for descendants.
 fn resolve_and_attach_style(
     dom: &mut EcsDom,
     entity: Entity,
@@ -141,9 +141,9 @@ fn resolve_and_attach_style(
     parent_style: &ComputedStyle,
     state: &WalkState<'_>,
     shadow_cascade: &ShadowCascade<'_>,
-) -> ComputedStyle {
+) -> (ComputedStyle, ResolveContext) {
     if !dom.is_element(entity) {
-        return parent_style.clone();
+        return (parent_style.clone(), state.ctx);
     }
 
     // Set LINK state for `<a href>` elements BEFORE cascade,
@@ -155,6 +155,7 @@ fn resolve_and_attach_style(
     // don't see generated content children.
     let pseudos_removed = remove_pseudo_entities(dom, entity);
 
+    let subject = element_subject(dom, entity, state.document_element);
     let (mut style, anim_style) = compute_element_style(
         dom,
         entity,
@@ -164,10 +165,10 @@ fn resolve_and_attach_style(
         &state.media_env,
         state.hint_generator,
         shadow_cascade,
-        element_subject(dom, entity, state.document_element),
+        subject,
         state.effective_parent,
     );
-    let element_ctx = state.ctx.with_em_base(parent_style.font_size);
+    let element_ctx = subject.after_font_size(&state.ctx, style.font_size);
     // Apply implicit list-item counters for <ol>, <ul>, <li> (CSS Lists 3 §4.6).
     crate::counter::apply_implicit_list_counters_from_dom(dom, entity, &mut style);
 
@@ -201,7 +202,7 @@ fn resolve_and_attach_style(
         }
     }
 
-    style
+    (style, element_ctx)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -329,7 +330,7 @@ fn walk_node(
     #[cfg(test)]
     crate::tests::entered_children::enter(entity);
     let own_sheet = host_stylesheet(dom, entity, state.total_shadow_css);
-    let style = resolve_and_attach_style(
+    let (style, element_ctx) = resolve_and_attach_style(
         dom,
         entity,
         sheets,
@@ -345,13 +346,7 @@ fn walk_node(
     if dom.is_element(entity) {
         state.effective_parent = child_display(style.display, saved_display);
     }
-    // CSS Values §6.1.1: rem is relative to the document element.
-    let root_font_size = if Some(entity) == state.document_element {
-        style.font_size
-    } else {
-        saved_ctx.root_font_size
-    };
-    state.ctx = saved_ctx.with_em_and_root(style.font_size, root_font_size);
+    state.ctx = element_ctx;
     state.depth += 1;
     let mut complete = true;
     if let Some(sheet) = own_sheet {

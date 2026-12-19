@@ -122,6 +122,18 @@ pub(crate) enum StyleSubject {
     UnusualHtml,
 }
 
+impl StyleSubject {
+    /// CSS Values 4 §6.1.1: only the root's own font-size uses the initial
+    /// rem basis. Its other properties, pseudos and children share this context.
+    pub(crate) fn after_font_size(self, ctx: &ResolveContext, size: f32) -> ResolveContext {
+        if self == Self::DocumentElement {
+            ctx.with_em_and_root(size, size)
+        } else {
+            ctx.with_em_base(size)
+        }
+    }
+}
+
 pub(crate) fn build_style_for_subject(
     winners: &PropertyMap<'_>,
     parent_style: &ComputedStyle,
@@ -133,7 +145,7 @@ pub(crate) fn build_style_for_subject(
     // Phase 3: Font-size first (em units in all other properties depend on it).
     let element_font_size = resolve_font_size(winners, parent_style, ctx);
     style.font_size = element_font_size;
-    let elem_ctx = ctx.with_em_base(element_font_size);
+    let elem_ctx = subject.after_font_size(ctx, element_font_size);
 
     // Phase 4: Font, text, and color properties.
     resolve_font_and_text_properties(&mut style, winners, parent_style, &elem_ctx);
