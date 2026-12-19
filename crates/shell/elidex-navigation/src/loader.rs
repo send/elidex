@@ -301,28 +301,7 @@ pub fn load_document(
     }
 
     // 6. Extract and fetch images.
-    let image_sources = extract_image_sources(&dom, document);
-    for source in &image_sources {
-        match resolve_and_fetch_binary(&response.url, &source.src, network_handle) {
-            Ok(data) => match decode_image(&data) {
-                Ok(image_data) => {
-                    let _ = dom.world_mut().insert_one(source.entity, image_data);
-                }
-                Err(e) => {
-                    tracing::warn!(
-                        "Failed to decode image {}: {e}",
-                        display_reference(&response.url, &source.src)
-                    );
-                }
-            },
-            Err(e) => {
-                tracing::warn!(
-                    "Failed to fetch image {}: {e}",
-                    display_reference(&response.url, &source.src)
-                );
-            }
-        }
-    }
+    load_images(&mut dom, document, &response.url, network_handle);
 
     // 7. Extract manifest URL (<link rel="manifest">).
     let manifest_url = extract_manifest_url(&dom, document, &response.url);
@@ -412,6 +391,38 @@ fn resolve_and_fetch(
         );
     }
     Ok(response)
+}
+
+/// Fetch and decode the images of the parsed document and attach each one to its
+/// element. An image that fails is logged and left out.
+fn load_images(
+    dom: &mut EcsDom,
+    document: Entity,
+    base: &url::Url,
+    network_handle: &NetworkHandle,
+) {
+    let image_sources = extract_image_sources(dom, document);
+    for source in &image_sources {
+        match resolve_and_fetch_binary(base, &source.src, network_handle) {
+            Ok(data) => match decode_image(&data) {
+                Ok(image_data) => {
+                    let _ = dom.world_mut().insert_one(source.entity, image_data);
+                }
+                Err(e) => {
+                    tracing::warn!(
+                        "Failed to decode image {}: {e}",
+                        display_reference(base, &source.src)
+                    );
+                }
+            },
+            Err(e) => {
+                tracing::warn!(
+                    "Failed to fetch image {}: {e}",
+                    display_reference(base, &source.src)
+                );
+            }
+        }
+    }
 }
 
 /// The URL that `reference` names, in the form for a log (`elidex_net::display_url`).
