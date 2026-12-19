@@ -7,7 +7,7 @@
   PM 1753 gives the text of the formula to Layout and fixes six invariants (§2). Ruling:
   `rulings/2026-12-12-box-generation-predicate-invariants-and-memo-ownership.md` r1.
 - This memo takes over from routed (c): the formula, the list of callers, the list of causes, and the list of values
-  box construction reads. Once it lands, routed (c) keeps a pointer here and the six invariants.
+  box construction reads. Routed (c) keeps the six invariants, the creation rule and a pointer here.
 
 ## §0. What this decides
 
@@ -67,6 +67,18 @@ Subjects: an element E, a pair (E, kind) for `::before` / `::after`, a Text T. "
 4. Cc and Cp are independent. All four combinations occur (§4.2).
 5. "Not visited" is not an answer. If the walk stops at a structural error, the subjects behind it have no answer in
    that pass; they are not P false, and nothing may treat them as having disappeared.
+
+6. A walk that also visits what is under `none` (the style pass does) passes D false when it goes down there.
+
+**Which Document is the root** is not decided here. `document_root()` returns the one `create_document_root`
+registered, until `#11-browsing-context-state-ecs-components` changes the choice inside that accessor. BX-1's
+component marks a Document as a root and does not choose among several.
+
+**Where a new cause goes.** Each is added once, where its meaning fits: N itself behaves as `none` → S, for its kind of
+subject; N is not in the flat tree → M; the content source is not the children, or the pairs are suppressed → IBP's
+decision. A cause that fits none of these (it needs another ancestor relation, acts on part of a subject, or removes
+only the own box) is not forced into a part. It is a change to this memo, and goes back to a ruling only if it changes
+an invariant or a contract with another area.
 
 **Left to later stages** (invariant 3). These are not inputs and the module does not answer them:
 
@@ -205,7 +217,7 @@ its slot as the receiver.
 |---|---|---|
 | Cp | `#11-pseudo-generation-on-replaced-originating-element`'s PR, or IBP if it lands first | for which origins it answers today. An `img` whose image is not decoded, a `video`, an `embed` and a `canvas` before its first sync are not covered by component presence, so that PR does not close the rule for them; IBP does |
 | Cc | IBP-layout, in the PR that replaces layout's early returns | the route table above, each row's value after, and why |
-| the decision | IBP-classify / IBP-layout | the four combinations: ordinary (false, false); `button`, if answered replaced (false, true); an `img` that represents its alternative text **and is not treated as replaced** (true, false): HTML §15.4.2's first matching rule makes an `img` replaced while its image is still expected, whatever its `alt`; replaced, or an `img` that represents nothing (true, true). Also `object` (fallback or not), and `canvas` (whether it represents embedded content does not depend on a drawing) |
+| the decision | IBP-classify / IBP-layout | the four combinations: ordinary (false, false); `button`, if answered replaced (false, true); an `img` that represents its alternative text **and is not treated as replaced** (true, false): HTML §15.4.2's first matching rule makes an `img` replaced while its image is still expected, whatever its `alt`; replaced, or an `img` that represents nothing (true, true). Also `object` (fallback or not), and `canvas` (whether it represents embedded content does not depend on a drawing). The table is per element: `button`, `input` by state, `textarea`, `select`, `img`, `object`, `video`, `details`, `template`, SVG, MathML |
 | upstream of S | IBP's user-agent sheet part | Two separate rules. `input type=hidden`: HTML §15.3.1, `display: none !important` in the user-agent sheet; today it has a box of size zero, so B is true and its counters count. `audio`: HTML §15.4.1 makes its `display` compute to `none`, "irrespective of CSS rules", when it is **not exposing a user interface**. The condition is not the missing `controls` attribute: with scripting disabled the user agent shows its interface without it (HTML §4.8.11.13), so an attribute selector would hide one that must show. IBP's cells: no `controls` with scripting on and off, and an author's `display: block` on a hidden one |
 
 `IframeDisplayList`, on which paint stops descending, is a fact of compositing and not a content source: an `iframe`
@@ -250,7 +262,8 @@ Both are style facts that S and B read. They go first so that BX-2 stays behavio
    `display: none` on a root stays `none`. `symbol` is renderable only as the instance root of a `use` shadow tree,
    which elidex does not build; the program that builds it adds the case. The names are from SVG 2: container element
    (`webref dfn SVG2 "container element"`, anchor `#container-element`), renderable element (`#TermRenderableElement`)
-   and text content child element (`#TermTextContentChildElement`). The shortname is `SVG2`, in capitals. "Parent" is read at each style pass, so moving the element or its parent re-decides it.
+   and text content child element (`#TermTextContentChildElement`). The shortname is `SVG2`, in capitals. "Parent" is
+   read at each style pass, so moving the element or its parent re-decides it.
 
    **What changes for a page**, beyond children no longer being hoisted: the element's own pairs are not generated, its
    counters do not count, `getComputedStyle(el).display` reads `none`, and a child with `display: inherit` gets
@@ -367,15 +380,16 @@ Unit cells run on the pure functions. Walk cells build a DOM and run box constru
 | G12 | `<div style="display: table"><div style="display: table-column"><b>x</b></div></div>` | `b`: B true before fixup **and** no membership after it. In LC-1c2, with `counter-increment` on `b`: it counts, in both drivers | walk, BX-4; LC-1c2 |
 | G13 | a visible origin with a Text and `::before { content: "x" }`, then with the pair `none`, the pair `contents`, the origin `none`, an ancestor `none`; and the shadow rows of §6.1 | entities holding the pair / boxes for it: 1 / 1; 1 / 0 (0 / 0 with a spawner that asks P); **1 / 0**; 0 / 0; 0 / 0; shadow rows 1 / 0. Both numbers are exact, not upper bounds | walk |
 | G14 | PG-1: each row of §5's table, `contents` set; `svg` in HTML and nested `svg`; `text` and `tspan`; `defs` and `g`; a standalone SVG document and a standalone MathML document; `display: none` on a root; then the element moved to a parent of the other kind | the computed `display`, read through `getComputedStyle` | style test |
-| G16 | `list-item` with `decimal` on: an `li`; its `::before`; its `::after`; `::before` of a `display: contents` element. Then one of them set to `none` | each holder has its own marker text; after the change only that one is gone | BX-3 walk |
 | G15 | PG-1 fix 1, as §5 describes | `None` for a pair in the five cases; `Items` for the control | style test |
+| G16 | `list-item` with `decimal` on: an `li`; its `::before`; its `::after`; `::before` of a `display: contents` element. Then one of them set to `none` | each holder has its own marker text; after the change only that one is gone | BX-3 walk |
 
 **Mutants**, each with the cell that must turn red: put `contents` in S → G3. Drop the pair's own `none` → G5b. Drop
 its `content` test → G5a. Answer `text` always false → G1, G9. Answer it true under the root → G7. Drop the parent's D
 from `element` → G8. Start the walk at any parentless entity → G10. Walk flattened slot lists → G10 (the `none` slot).
 Put component presence back into D → G11. Ask the Text question of a marked entity → G13 (the
 `contents` pair: held, no box). Ask B in a spawner that should ask P → G13 (the same pair: not held). Ask the origin's B
-for a pair's marker → G16. Ask about pairs only where D is true → G6c. Test Appendix B before the root → G14. Remove the SVG and MathML rows → G14. Swap Cc and Cp → G6a, G6b.
+for a pair's marker → G16. Ask about pairs only where D is true → G6c.
+Test Appendix B before the root → G14. Remove the SVG and MathML rows → G14. Swap Cc and Cp → G6a, G6b.
 
 ## §9. Out of scope, with receivers
 
@@ -392,7 +406,7 @@ This memo carves no slot.
 
 ## §10. The umbrella edit that goes with this memo
 
-In the same docs PR, all following from PM 1934 and PM 1938:
+Done in rev 2.4.11 of the umbrella, in the same docs PR (PM 1934, PM 1938, PM 1941):
 
 1. Routed (c) becomes a pointer here and the six invariants.
 2. The sentences that put Cc and Cp on "that time's replaced source": in routed (c), in §4's row "Whether an element is
