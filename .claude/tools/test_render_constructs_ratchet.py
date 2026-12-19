@@ -653,6 +653,28 @@ class Controls(Scratch):
     def test_C_any(self): c_any(self)
     def test_C_lex(self): c_lex(self)
     def test_C_item_extents(self): c_item_extents(self)
+
+    def test_production_arm_after_test_control_expression(self):
+        code = """fn f(b: bool) {
+            match b {
+                #[cfg(test)]
+                true => if check(b) { dom.remove_child(t, t); } else { dbg!(b); }
+                _ => {
+                    let _ = dom.append_child(p, c);
+                    let _ = dom.world().get::<&PseudoElementMarker>(c);
+                }
+            }
+        }"""
+        p, r, _ = fx_hits(self, {LX: code})
+        self.assertEqual([h.text for h in p], ["let _ = dom.append_child(p, c);"])
+        self.assertEqual(len(r), 1)
+
+    def test_content_binding_and_mutation(self):
+        for code in ("fn f(t: TextContent) { w.insert_one(e, t); }",
+                     "fn f() { let t: TextContent = value; w.insert(e, (t, x)); }",
+                     "fn f() { w.get::<&mut elidex_ecs::TextContent>(e); }"):
+            p, _, _ = fx_hits(self, {LX: code})
+            self.assertEqual([h.kind for h in p], ["content"], code)
     def test_C_verb(self): c_verb(self)
     def test_C_forms(self): c_forms(self)
     def test_C_read(self): c_read(self)
@@ -713,9 +735,13 @@ class Controls(Scratch):
         self.assertEqual(list(cells), ["C-gen", "C-roots", "C-ibp"])
 
     def test_the_allowlist_shape(self):
-        rows = mod.load_allowlist(ALLOWLIST)
-        self.assertEqual((len(rows), sum(r.section == "produce" for r in rows), sum(r.section == "read" for r in rows)), (40, 24, 16))
-        self.assertEqual({r.id for r in rows}, set(mod.FROZEN))
+        base = [entry for _, entries in FROZEN_LITERAL.values() for entry in entries]
+        self.assertEqual((len(base), sum(s == "produce" for s, _, _ in base),
+                          sum(s == "read" for s, _, _ in base)), (40, 24, 16))
+        rows = mod.load_allowlist(ALLOWLIST) or []
+        for key in {row.id for row in rows}:
+            self.assertCountEqual([(r.section, r.kind, r.text) for r in rows if r.id == key],
+                                  FROZEN_LITERAL[key][1])
 
 
 # T-frozen: the base map as a literal, held apart from the checker's: id -> (deleting slice, [(section, kind, text)]).

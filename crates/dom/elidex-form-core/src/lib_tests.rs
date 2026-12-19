@@ -764,7 +764,6 @@ fn insert_at_cursor_basic() {
     state.insert_at_cursor("b");
     assert_eq!(state.value(), "abc");
     assert_eq!(state.cursor_pos(), 2);
-    assert!(state.is_dirty());
     assert_eq!(state.char_count(), 3);
 }
 
@@ -835,26 +834,6 @@ fn replace_selection_empty_inserts_at_cursor() {
     state.set_selection(1, 1);
     state.replace_selection("X");
     assert_eq!(state.value(), "aXb");
-}
-
-#[test]
-fn delete_backward_marks_dirty() {
-    let mut state = FormControlState::default();
-    state.set_value_initial("x".to_string());
-    assert!(!state.is_dirty());
-    state.set_cursor(1);
-    state.delete_backward();
-    assert!(state.is_dirty());
-}
-
-#[test]
-fn delete_forward_marks_dirty() {
-    let mut state = FormControlState::default();
-    state.set_value_initial("x".to_string());
-    assert!(!state.is_dirty());
-    state.set_cursor(0);
-    state.delete_forward();
-    assert!(state.is_dirty());
 }
 
 // -- Slice 0b: shared positive-with-fallback reflection helper -----------

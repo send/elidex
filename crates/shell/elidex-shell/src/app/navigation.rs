@@ -71,17 +71,28 @@ impl App {
         let Some(interactive) = self.interactive.as_mut() else {
             return;
         };
+        // The installed pipeline carries the committed document's URL (post-redirect,
+        // `LoadedDocument::url`), not the requested `url`; a successful load always
+        // sets it.
+        let Some(committed_url) = interactive.pipeline.url.clone() else {
+            return;
+        };
         match nav_type {
             // Cross-document (the fragment path early-returned above): a fresh
             // navigation and `location.replace()` are both NEW-document events.
-            NavigationType::Push => interactive.nav_controller.push(url.clone()),
-            NavigationType::Replace => interactive.nav_controller.replace(url.clone()),
+            NavigationType::Push => interactive.nav_controller.push(committed_url),
+            NavigationType::Replace => interactive.nav_controller.replace(committed_url),
             // A reload replaces the navigable's *document* without moving the cursor
             // — re-stamp the current entry's document identity (else a neighbor entry
             // sharing its pre-reload `document_sequence` mis-classifies same-document
             // on a later traversal).
             NavigationType::Reload => {
-                interactive.nav_controller.restamp_current_document();
+                let index = interactive.nav_controller.current_index();
+                interactive.nav_controller.commit_rebuilt_document(
+                    index,
+                    committed_url,
+                    interactive.pipeline.redirected,
+                );
                 // The pre-reload scroll offset was captured onto the current entry
                 // (`capture_scroll_on_leave`) and `load_url_into_pipeline` reset
                 // `pipeline.scroll_offset` to 0; reapply it so `location.reload()` /
@@ -184,7 +195,7 @@ impl App {
             interactive.nav_controller.current_index(),
             interactive.nav_controller.len(),
         );
-        interactive.window_title = format!("elidex \u{2014} {target}");
+        interactive.window_title = crate::chrome::window_title(target);
         interactive.chrome.set_url(target);
         // Resolve the scroll offset against the current (pre-step) layout, BEFORE
         // firing popstate (below) so it reads live geometry. App-mode has no
@@ -280,7 +291,9 @@ impl App {
     /// Load a URL into the current pipeline, updating interactive state.
     ///
     /// Shared by `navigate` and `navigate_to_history_url`.
-    /// Returns `true` on success, `false` on error.
+    /// Returns `true` on success, `false` on error (the old document stays active).
+    /// On success the caller reads the committed URL and `redirected` from
+    /// `interactive.pipeline` (`LoadedDocument::url` / `LoadedDocument::redirected`).
     fn load_url_into_pipeline(&mut self, url: &url::Url) -> bool {
         // Clone the process-wide manager before the `&mut self.interactive` borrow
         // so the rebuilt (legacy inline) pipeline re-installs the SAME localStorage
@@ -331,10 +344,10 @@ impl App {
                         .after_publication(),
                     // Top-level document: no frame security (URL-derived origin).
                     None,
-                    // App-mode does not seed the rebuilt document's `history.state`
-                    // on a cross-document traversal (its value is flip-inert — boa
-                    // passes `None` on every pushState; the seed-threading lands
-                    // only on the content thread, plan §5.5). Same-document
+                    // App-mode does not seed the rebuilt document's `history.state`,
+                    // so it reads `null` after a reload or a cross-document traversal
+                    // even when the entry carries a state
+                    // (`#11-app-mode-second-navigation-driver`). Same-document
                     // traversals never reach here at all: they restore + fire in
                     // place in `same_document_step` (via `traverse_to`, which routes
                     // them there instead of rebuilding).
@@ -342,16 +355,14 @@ impl App {
                 );
                 interactive.pipeline = new_pipeline;
                 interactive.pipeline.run_initial_scripts();
-                interactive
-                    .pipeline
-                    .runtime
-                    .set_current_url(Some(url.clone()));
-                interactive.window_title = format!("elidex \u{2014} {url}");
+                if let Some(committed_url) = &interactive.pipeline.url {
+                    interactive.window_title = crate::chrome::window_title(committed_url);
+                    interactive.chrome.set_url(committed_url);
+                }
                 // Focus lives in the new pipeline's `EcsDom` (fresh document,
                 // empty by construction) — no field to reset.
                 interactive.hover_chain.clear();
                 interactive.active_chain.clear();
-                interactive.chrome.set_url(url);
                 true
             }
             Err(e) => {
@@ -442,12 +453,9 @@ impl App {
         // else the rebuilt target keeps the `document_sequence` it shared with its
         // former pushState/fragment siblings and a later traversal to such a sibling
         // mis-classifies same-document. App-mode does NOT seed the rebuilt
-        // document's `history.state` on a cross-document traversal — an ADDRESSABLE
-        // gap (the target entry carries the state; app-mode could read it exactly
-        // like content-mode), deliberately deferred because it is flip-inert (boa
-        // passes `None` on every pushState) AND app-mode's rebuild path is folded
-        // into the §8-D4 driver-unification audit, which threads it once at S5-6
-        // rather than duplicating content-mode's seed plumbing here now.
+        // document's `history.state`, although the target entry carries it: that
+        // needs one navigation driver for both modes, not a second copy of
+        // content-mode's seeding (`#11-app-mode-second-navigation-driver`).
         // Read the target entry's persisted scroll BEFORE the rebuild resets
         // `pipeline.scroll_offset`; reapply it after the commit (mirror of the
         // content-thread `restored_scroll`, R2-F3). App-mode's scroll seam is a plain
@@ -460,8 +468,16 @@ impl App {
             .and_then(|e| e.scroll_position);
         if self.navigate_to_history_url(target) {
             if let Some(interactive) = self.interactive.as_mut() {
-                interactive.nav_controller.commit_index(target_index);
-                interactive.nav_controller.restamp_current_document();
+                // The entry takes the installed document's URL (post-redirect,
+                // `LoadedDocument::url`) and drops its state on a redirect
+                // (`LoadedDocument::redirected`).
+                if let Some(committed_url) = interactive.pipeline.url.clone() {
+                    interactive.nav_controller.commit_rebuilt_document(
+                        target_index,
+                        committed_url,
+                        interactive.pipeline.redirected,
+                    );
+                }
                 if let Some((x, y)) = restored_scroll {
                     interactive.pipeline.scroll_offset =
                         crate::content::scroll::scroll_offset_from_position((x, y));
@@ -585,7 +601,7 @@ pub(super) fn handle_history_action(app: &mut App, action: &elidex_script_sessio
                 replace,
                 serialized_state.clone(),
             );
-            interactive.window_title = format!("elidex \u{2014} {resolved_url}");
+            interactive.window_title = crate::chrome::window_title(&resolved_url);
             if let Some(state) = &app.render_state {
                 state.window.set_title(&interactive.window_title);
             }
@@ -616,7 +632,9 @@ fn resolve_state_url(base: Option<&url::Url>, url_str: Option<&str>) -> Option<u
     if let Some(current) = base {
         if current.origin() != resolved.origin() {
             eprintln!(
-                "SecurityError: pushState/replaceState URL {resolved} has different origin than {current}"
+                "SecurityError: pushState/replaceState URL {} has different origin than {}",
+                elidex_net::display_url(&resolved),
+                elidex_net::display_url(current)
             );
             return None;
         }

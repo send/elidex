@@ -12,10 +12,11 @@ Population, by property, on the masked token stream (comments, strings and char 
 scripts/rust_lex.py, so a call that spans lines is one match):
   `produce`: in the five paths (PATHS), a production line of a writer call (`.verb(` for the 19 WRITER_VERBS), a
              creator call (CREATOR), a marker insert (an `insert` / `insert_one` whose argument list holds
-             AnonymousTableMarker or PseudoElementMarker) or a content write (`insert_one` holding
-             `TextContent(`, `set_text_data(`, `replace_text_data(`).
+             AnonymousTableMarker or PseudoElementMarker) or a content write (`insert` / `insert_one` naming
+             `TextContent`, a typed TextContent binding or mutable borrow, `set_text_data(`, `replace_text_data(`).
   `read`:    in `crates/**/src/**`, every production occurrence of a marker type's name that is not its `struct`
              declaration, a `use` item or a `produce` marker match.
+Limit: grouped marker aliases such as PseudoElementMarker::{self as P} escape the direct alias check.
 Production = the umbrella's counting rule: not inside a `#[cfg(test)]` / `#[cfg(all(test, ..))]` item, not in a file
 reached only through such a `mod x;` (transitively, `#[path]` resolved), not in a crate's tests/ benches/ examples/.
 File names decide nothing. `cfg(any(test, ..))` and `cfg(not(test))` count as production, and a `mod x;` that
@@ -84,7 +85,9 @@ CREATOR_NAME_FULL = re.compile(_CREATOR_NAME)
 INSERT_RE = re.compile(r"(?<![A-Za-z0-9_])(insert_one|insert)\s*\(")
 CONTENT_FN_RE = re.compile(r"(?<![A-Za-z0-9_])(?:set_text_data|replace_text_data)\s*\(")
 MARKER_TOKEN_RE = re.compile(r"(?<![A-Za-z0-9_])(?:%s)(?![A-Za-z0-9_])" % "|".join(MARKERS))
-TEXTCONTENT_RE = re.compile(r"(?<![A-Za-z0-9_])TextContent\s*\(")
+TEXTCONTENT_RE = re.compile(r"\bTextContent\b")
+# Count a typed value at its declaration, without attempting variable dataflow.
+CONTENT_BINDING = re.compile(r"(?:(?<!:):(?!:)\s*|&\s*mut\s+)(?:\w+\s*::\s*)*TextContent\b")
 IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
@@ -304,6 +307,7 @@ class Src:
                 return None
 
     _STOP = re.compile(r"[;,{(\[})\]]")
+    _ARM_START = re.compile(r"=>\s*")
     _ARROW_BEFORE = re.compile(r"=>\s*$")
 
     def _skip_item(self, pos, block):
@@ -319,6 +323,10 @@ class Src:
                 return len(self.masked)
             i = m.start()
             c = self.masked[i]
+            if not block and c in "{([":
+                arm = self._ARM_START.search(self.masked, pos, i)
+                if arm and self._CONTROL.match(self.masked, arm.end()):
+                    return self._skip_control(arm.end())
             if c == "{" and not block and self._ARROW_BEFORE.search(self.masked, pos, i):
                 return self.pairs[i] + 1
             if c in "([" or (c == "{" and not block):
@@ -596,12 +604,16 @@ def produce_hits(an):
             add("create", tok.start() if mk[m.start()] != "." else m.start(), m.end() - 1)
         for m in CONTENT_FN_RE.finditer(mk):
             add("content", m.start(), m.end() - 1)
+        for m in CONTENT_BINDING.finditer(mk):
+            if not src.in_test(m.start()):
+                out.append(Hit("produce", "content", src.path, src.line_of(m.start()),
+                               src.key_text(m.start(), m.end() - 1)))
         for m in INSERT_RE.finditer(mk):
             op = m.end() - 1
             args = mk[op + 1:src.pairs[op]]
             if MARKER_TOKEN_RE.search(args):
                 add("mark", m.start(), op)
-            if m.group(1) == "insert_one" and TEXTCONTENT_RE.search(args):
+            if TEXTCONTENT_RE.search(args):
                 add("content", m.start(), op)
     return out
 

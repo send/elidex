@@ -488,8 +488,8 @@ pub(super) fn dispatch_payload(
             // payload-slot extension matching the `message` shape
             // declared by `build_precomputed_event_shapes`.  The
             // shell-side payload struct doesn't carry `source` or
-            // `ports` yet (MessagePort lands with the M4-12
-            // cutover-residual transferable-objects work), so they
+            // `ports` yet (MessagePort lands with
+            // `#11-messageport-transfer`), so they
             // surface as `null` / fresh empty Array — the JS-visible
             // `MessageEvent` shape stays in lockstep with the
             // `dispatch_post_message` path that does carry them.

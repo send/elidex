@@ -990,9 +990,9 @@ H5 contradicts the assumption that the replaced origin suppresses child layout f
 
 ### Contract cells
 
-`cargo test -p elidex-shell --all-features render_constructs_cells -- --include-ignored --test-threads=2` ran all 57 slice cases. The 40 failures below are exactly the 40 ignored cases. The other 17 run normally. All 25 group A and the expressible portions of all 13 group B cells are represented. No cell moved to C. The C-hit wheel sub-case follows PM 1918 in §4.3. The C-root explicit-table control uses the same CSS display roles as its test so the table element’s default inset cannot affect the comparison.
+`cargo test -p elidex-shell --all-features render_constructs_cells -- --include-ignored --test-threads=2` ran all 57 slice cases. At 350c393c this gave 40 failures and 17 passes. After review BX-2 checks only the principal hit, leaving the generated and anonymous expectations in BX-3 and BX-4. This leaves 39 ignored cases and 18 regular cases. All 25 group A and the expressible portions of all 13 group B cells are represented. No cell moved to C. The C-hit wheel sub-case follows PM 1918 in §4.3. The C-root explicit-table control uses the same CSS display roles as its test so the table element’s default inset cannot affect the comparison.
 
-BX-4 starts with **C-xy (author content loss)**. The test keeps the original IDs across layout and checks document membership separately. After appending Y, lookup loses X. After prepending W, lookup loses X and Y. The explicit-row control retains all three.
+Layout BF-1 (`#11-anonymous-table-fixup-source-preservation`) receives **C-xy (author content loss)** first. BX-4 keeps the regression cell. The test keeps the original IDs across layout and checks document membership separately. After appending Y, lookup loses X. After prepending W, lookup loses X and Y. The explicit-row control retains all three.
 
 The case prefix identifies the owning slice. BX-1 repairs stale roots, BX-2 repairs the hit boundary and move, BX-3 removes generated DOM children and BX-4 removes table fixup writes. For the BX-5 standing checks, C-version depends on BX-3 (G) and C-mo and C-roots depend on BX-3 (G) and BX-4 (T). The receiver column preserves the specific slot and plan exceptions required by §4.6.
 
@@ -1007,7 +1007,7 @@ The case prefix identifies the owning slice. BX-1 repairs stale roots, BX-2 repa
 | C-a11y-section | `bx2::c_a11y_section` | green | — | — |
 | C-abs-gen | `bx2::c_abs_gen` | green | — | — |
 | C-empty-cell | `bx2::c_empty_cell` | green | — | — |
-| C-hit | `bx2::c_hit_boundary` | red | BX-2 | Hit returns an anonymous cell. |
+| C-hit | `bx2::c_hit_boundary` | principal control | BX-2 | The author paragraph or its own text is hit on both passes. |
 | C-hit-stale | `bx2::c_hit_stale_move` | red | BX-2 | Hit at the new point returns the destination parent instead of the moved child. |
 | C-root | `bx2::c_root` | green | — | — |
 | C-teardown | `bx2::c_teardown` | green | — | — |

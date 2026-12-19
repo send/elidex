@@ -41,7 +41,9 @@ fn c_roots() {
         let count = nodes(&p);
         let roots = p.dom.root_entities();
         let baseline = entities(&p);
+        let mut created = std::collections::HashSet::new();
         twice(&mut p, |p| {
+            created.extend(entities(p).difference(&baseline).copied());
             assert_eq!(nodes(p), count);
             assert_eq!(p.dom.root_entities(), roots);
         });
@@ -54,11 +56,8 @@ fn c_roots() {
             },
         );
         twice(&mut p, |p| {
-            assert!(entities(p).difference(&baseline).all(|&e| p
-                .dom
-                .world()
-                .get::<&LayoutBox>(e)
-                .is_err()));
+            let live = entities(p);
+            assert!(created.is_disjoint(&live), "render entity survived removal");
         });
     }
 }

@@ -561,8 +561,8 @@ geometry.rs` (`mod tests`), `elidex-js/src/vm/{test_helpers.rs,tests/tests_resiz
 do not gate C-4 (the trip-wire excludes test paths).
 
 BX-0 adds two shell modules gated by `#[cfg(test)]` in `elidex-shell/src/lib.rs`.
-Their paths are scanned, so the allowlist records two imports and five test reads.
-`render_constructs_cells/{bx1,bx5}.rs` check component presence and removal.
+Their paths are scanned, so the allowlist records two imports and four test reads.
+`render_constructs_cells/bx1.rs` checks component presence.
 `render_constructs_effects/hypotheses.rs` checks the generated cell and inner box
 geometry and the presence of a child box. These assertions examine layout output
 directly and introduce no production consumer.

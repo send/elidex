@@ -10,17 +10,14 @@ fn c_hit_stale_move() {
 }
 
 #[test]
-#[ignore = "#11-render-constructs-in-dom-tree C-hit: passes once BX-2 lands"]
 fn c_hit_boundary() {
-    for f in ["T", "G"] {
-        let mut p = hit_fixture(f);
-        for _ in 0..2 {
-            let target = hit(&mut p, 4., 10.).expect("hit");
-            assert!(p.dom.world().get::<&AnonymousTableMarker>(target).is_err());
-            assert!(p.dom.world().get::<&PseudoElementMarker>(target).is_err());
-            re_render(&mut p);
-        }
-    }
+    // BX-2 has an identity mapping. Generated and anonymous targets change in BX-3/4.
+    let mut p = hit_fixture("author");
+    let origin = id(&p, "p");
+    twice(&mut p, |p| {
+        let target = hit(p, 4., 10.).expect("author hit");
+        assert!(target == origin || p.dom.get_parent(target) == Some(origin));
+    });
 }
 
 #[test]

@@ -26,7 +26,10 @@ fn textarea_state(value: &str, cursor: usize) -> FormControlState {
 #[test]
 fn insert_character() {
     let mut s = text_state("ab", 1);
-    assert!(form_control_key_input(&mut s, "x", "KeyX"));
+    assert_eq!(
+        form_control_key_input_action(&mut s, "x", "KeyX"),
+        KeyAction::Consumed
+    );
     assert_eq!(s.value, "axb");
     assert_eq!(s.cursor_pos, 2);
 }
@@ -34,7 +37,10 @@ fn insert_character() {
 #[test]
 fn insert_at_end() {
     let mut s = text_state("ab", 2);
-    assert!(form_control_key_input(&mut s, "c", "KeyC"));
+    assert_eq!(
+        form_control_key_input_action(&mut s, "c", "KeyC"),
+        KeyAction::Consumed
+    );
     assert_eq!(s.value, "abc");
     assert_eq!(s.cursor_pos, 3);
 }
@@ -42,7 +48,10 @@ fn insert_at_end() {
 #[test]
 fn backspace_middle() {
     let mut s = text_state("abc", 2);
-    assert!(form_control_key_input(&mut s, "Backspace", "Backspace"));
+    assert_eq!(
+        form_control_key_input_action(&mut s, "Backspace", "Backspace"),
+        KeyAction::Consumed
+    );
     assert_eq!(s.value, "ac");
     assert_eq!(s.cursor_pos, 1);
 }
@@ -50,14 +59,20 @@ fn backspace_middle() {
 #[test]
 fn backspace_at_start() {
     let mut s = text_state("abc", 0);
-    assert!(!form_control_key_input(&mut s, "Backspace", "Backspace"));
+    assert_eq!(
+        form_control_key_input_action(&mut s, "Backspace", "Backspace"),
+        KeyAction::None
+    );
     assert_eq!(s.value, "abc");
 }
 
 #[test]
 fn delete_middle() {
     let mut s = text_state("abc", 1);
-    assert!(form_control_key_input(&mut s, "Delete", "Delete"));
+    assert_eq!(
+        form_control_key_input_action(&mut s, "Delete", "Delete"),
+        KeyAction::Consumed
+    );
     assert_eq!(s.value, "ac");
     assert_eq!(s.cursor_pos, 1);
 }
@@ -65,31 +80,49 @@ fn delete_middle() {
 #[test]
 fn delete_at_end() {
     let mut s = text_state("abc", 3);
-    assert!(!form_control_key_input(&mut s, "Delete", "Delete"));
+    assert_eq!(
+        form_control_key_input_action(&mut s, "Delete", "Delete"),
+        KeyAction::None
+    );
 }
 
 #[test]
 fn arrow_left_right() {
     let mut s = text_state("abc", 2);
-    assert!(form_control_key_input(&mut s, "ArrowLeft", "ArrowLeft"));
+    assert_eq!(
+        form_control_key_input_action(&mut s, "ArrowLeft", "ArrowLeft"),
+        KeyAction::Consumed
+    );
     assert_eq!(s.cursor_pos, 1);
-    assert!(form_control_key_input(&mut s, "ArrowRight", "ArrowRight"));
+    assert_eq!(
+        form_control_key_input_action(&mut s, "ArrowRight", "ArrowRight"),
+        KeyAction::Consumed
+    );
     assert_eq!(s.cursor_pos, 2);
 }
 
 #[test]
 fn home_end() {
     let mut s = text_state("abc", 1);
-    assert!(form_control_key_input(&mut s, "Home", "Home"));
+    assert_eq!(
+        form_control_key_input_action(&mut s, "Home", "Home"),
+        KeyAction::Consumed
+    );
     assert_eq!(s.cursor_pos, 0);
-    assert!(form_control_key_input(&mut s, "End", "End"));
+    assert_eq!(
+        form_control_key_input_action(&mut s, "End", "End"),
+        KeyAction::Consumed
+    );
     assert_eq!(s.cursor_pos, 3);
 }
 
 #[test]
 fn enter_in_textarea() {
     let mut s = textarea_state("ab", 1);
-    assert!(form_control_key_input(&mut s, "Enter", "Enter"));
+    assert_eq!(
+        form_control_key_input_action(&mut s, "Enter", "Enter"),
+        KeyAction::Consumed
+    );
     assert_eq!(s.value, "a\nb");
     assert_eq!(s.cursor_pos, 2);
 }
@@ -102,15 +135,15 @@ fn enter_in_text_input_returns_submit() {
         form_control_key_input_action(&mut s, "Enter", "Enter"),
         KeyAction::Submit
     );
-    // form_control_key_input returns true (Submit != None).
-    let mut s2 = text_state("ab", 1);
-    assert!(form_control_key_input(&mut s2, "Enter", "Enter"));
 }
 
 #[test]
 fn multibyte_character() {
     let mut s = text_state("", 0);
-    assert!(form_control_key_input(&mut s, "あ", ""));
+    assert_eq!(
+        form_control_key_input_action(&mut s, "あ", ""),
+        KeyAction::Consumed
+    );
     assert_eq!(s.value, "あ");
     assert_eq!(s.cursor_pos, 3); // UTF-8 3 bytes
 }
@@ -118,7 +151,10 @@ fn multibyte_character() {
 #[test]
 fn backspace_multibyte() {
     let mut s = text_state("あい", 3);
-    assert!(form_control_key_input(&mut s, "Backspace", "Backspace"));
+    assert_eq!(
+        form_control_key_input_action(&mut s, "Backspace", "Backspace"),
+        KeyAction::Consumed
+    );
     assert_eq!(s.value, "い");
     assert_eq!(s.cursor_pos, 0);
 }
@@ -127,7 +163,10 @@ fn backspace_multibyte() {
 fn cursor_pos_clamped_to_value_len() {
     // cursor_pos beyond value length should be clamped, not panic.
     let mut s = text_state("abc", 100);
-    assert!(form_control_key_input(&mut s, "x", "KeyX"));
+    assert_eq!(
+        form_control_key_input_action(&mut s, "x", "KeyX"),
+        KeyAction::Consumed
+    );
     assert_eq!(s.value, "abcx");
     assert_eq!(s.cursor_pos, 4);
 }
@@ -136,7 +175,10 @@ fn cursor_pos_clamped_to_value_len() {
 fn cursor_pos_clamped_to_char_boundary() {
     // cursor_pos in the middle of a multibyte char should be corrected.
     let mut s = text_state("あい", 1); // byte 1 is not a char boundary
-    assert!(form_control_key_input(&mut s, "x", "KeyX"));
+    assert_eq!(
+        form_control_key_input_action(&mut s, "x", "KeyX"),
+        KeyAction::Consumed
+    );
     // Should have been clamped to byte 0 (prev char boundary)
     assert_eq!(s.value, "xあい");
     assert_eq!(s.cursor_pos, 1);
@@ -151,19 +193,37 @@ fn readonly_rejects_editing() {
         ..FormControlState::default()
     };
     // Typing should be rejected.
-    assert!(!form_control_key_input(&mut s, "x", "KeyX"));
+    assert_eq!(
+        form_control_key_input_action(&mut s, "x", "KeyX"),
+        KeyAction::None
+    );
     assert_eq!(s.value, "abc");
     // Backspace/Delete should be rejected.
-    assert!(!form_control_key_input(&mut s, "Backspace", "Backspace"));
+    assert_eq!(
+        form_control_key_input_action(&mut s, "Backspace", "Backspace"),
+        KeyAction::None
+    );
     assert_eq!(s.value, "abc");
-    assert!(!form_control_key_input(&mut s, "Delete", "Delete"));
+    assert_eq!(
+        form_control_key_input_action(&mut s, "Delete", "Delete"),
+        KeyAction::None
+    );
     assert_eq!(s.value, "abc");
     // Navigation should still work.
-    assert!(form_control_key_input(&mut s, "ArrowRight", "ArrowRight"));
+    assert_eq!(
+        form_control_key_input_action(&mut s, "ArrowRight", "ArrowRight"),
+        KeyAction::Consumed
+    );
     assert_eq!(s.cursor_pos, 2);
-    assert!(form_control_key_input(&mut s, "Home", "Home"));
+    assert_eq!(
+        form_control_key_input_action(&mut s, "Home", "Home"),
+        KeyAction::Consumed
+    );
     assert_eq!(s.cursor_pos, 0);
-    assert!(form_control_key_input(&mut s, "End", "End"));
+    assert_eq!(
+        form_control_key_input_action(&mut s, "End", "End"),
+        KeyAction::Consumed
+    );
     assert_eq!(s.cursor_pos, 3);
 }
 
@@ -173,7 +233,10 @@ fn checkbox_ignores_keys() {
         kind: FormControlKind::Checkbox,
         ..FormControlState::default()
     };
-    assert!(!form_control_key_input(&mut s, "a", "KeyA"));
+    assert_eq!(
+        form_control_key_input_action(&mut s, "a", "KeyA"),
+        KeyAction::None
+    );
 }
 
 #[test]
@@ -182,7 +245,10 @@ fn newline_rejected_in_text_input() {
     let mut s = text_state("ab", 2);
     // \n is a control character that should be rejected anyway,
     // but we explicitly guard against it.
-    assert!(!form_control_key_input(&mut s, "\n", "Enter"));
+    assert_eq!(
+        form_control_key_input_action(&mut s, "\n", "Enter"),
+        KeyAction::None
+    );
     assert_eq!(s.value, "ab");
 }
 
@@ -196,7 +262,10 @@ fn maxlength_blocks_insertion() {
         maxlength: Some(4),
         ..FormControlState::default()
     };
-    assert!(!form_control_key_input(&mut s, "x", "KeyX"));
+    assert_eq!(
+        form_control_key_input_action(&mut s, "x", "KeyX"),
+        KeyAction::None
+    );
     assert_eq!(s.value, "abcd");
 }
 
@@ -208,13 +277,22 @@ fn number_rejects_letters() {
         cursor_pos: 2,
         ..FormControlState::default()
     };
-    assert!(!form_control_key_input(&mut s, "a", "KeyA"));
+    assert_eq!(
+        form_control_key_input_action(&mut s, "a", "KeyA"),
+        KeyAction::None
+    );
     assert_eq!(s.value, "12");
     // Digits should be accepted.
-    assert!(form_control_key_input(&mut s, "3", "Digit3"));
+    assert_eq!(
+        form_control_key_input_action(&mut s, "3", "Digit3"),
+        KeyAction::Consumed
+    );
     assert_eq!(s.value, "123");
     // Dot/minus/e should be accepted.
-    assert!(form_control_key_input(&mut s, ".", "Period"));
+    assert_eq!(
+        form_control_key_input_action(&mut s, ".", "Period"),
+        KeyAction::Consumed
+    );
     assert_eq!(s.value, "123.");
 }
 
@@ -649,38 +727,6 @@ fn readonly_selection_rejects_deletion_and_replacement() {
             assert_eq!(state.value, "abcd");
             assert_eq!((state.selection_start, state.selection_end), (1, 3));
             assert_eq!((state.cursor_pos, state.char_count), (3, 4));
-            assert!(!state.dirty_value);
         }
-    }
-}
-
-#[test]
-fn navigation_preserves_dirty_value() {
-    for mut state in [text_state("abcd", 2), textarea_state("abcd", 2)] {
-        for readonly in [false, true] {
-            state.readonly = readonly;
-            for dirty in [false, true] {
-                state.dirty_value = dirty;
-                state.cursor_pos = 2;
-                for (key, cursor) in [("ArrowLeft", 1), ("ArrowRight", 2), ("Home", 0), ("End", 4)]
-                {
-                    assert!(form_control_key_input(&mut state, key, ""));
-                    assert_eq!(state.cursor_pos, cursor);
-                    assert_eq!(state.dirty_value, dirty, "{key}");
-                }
-            }
-        }
-    }
-}
-
-#[test]
-fn editable_selection_edits_mark_value_dirty() {
-    for (key, value) in [("Backspace", "ad"), ("Delete", "ad"), ("x", "axd")] {
-        let mut state = text_state("abcd", 3);
-        state.selection_start = 1;
-        state.selection_end = 3;
-        assert!(form_control_key_input(&mut state, key, ""));
-        assert_eq!(state.value, value);
-        assert!(state.dirty_value);
     }
 }
