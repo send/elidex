@@ -241,8 +241,11 @@ place until B1 fixes the World at construction.
 
 1. **The value is not carried.** No wrapper, cache key, component or table row holds it, and no entity resolution
    reads it; only the bind entry reads it. (The distinction is not the number of comparisons: it is that the value
-   does not travel with a handle and that no reader branches on it.) *Here*: `elidex-ecs` exposes **no getter**. It
-   exposes an opaque `WorldBinding` (default = unset; no public constructor of a set value, no reset, no accessor)
+   does not travel with a handle and that no reader branches on it.) The World's own copy is the one exception by
+   nature: it is the fact itself, a component on one dedicated entity inside the World (condition 4), not a mark on a
+   held handle. *Here*: `elidex-ecs` exposes **no getter**. It
+   exposes an opaque `WorldBinding` (a named constructor for the unset state and no `Default`, since `mem::take`
+   would otherwise be a reset; no public constructor of a set value, no reset, no accessor)
    and one method, `EcsDom::claim_binding(&self, &mut WorldBinding)` (NEW), which sets an unset binding and panics
    on a set one that differs. The token value never leaves `elidex-ecs`.
 2. **No accept branch.** A different World is refused; there is no scrub-and-continue (W1). The refusal holds in
@@ -261,12 +264,20 @@ place until B1 fixes the World at construction.
    otherwise, release builds too (`vm/vm_api.rs:137-:143`). The hole that remains is `Vm::host_data()`
    (`vm/vm_api.rs:146`), `pub`, returning `Option<&mut HostData>`: `*vm.host_data().unwrap() = HostData::new()`
    compiles (the driver found 0 such writes in `crates/script` and `crates/shell`), and it would wipe a binding
-   kept in a `HostData` field. So the binding lives outside `HostData` (for example on the `Vm`'s inner state). C1's
-   plan picks the field (§5a).
+   kept in a `HostData` field. So the binding lives outside `HostData`: C1's plan puts it on `Vm` itself, not on
+   `VmInner`, which every native can write through `NativeContext`.
 4. **The value moves with the World and is never reused.** No two Worlds in a process hold the same value; if the
-   World itself is swapped between brackets, the next bind refuses. *Here*: the token is minted from a process-wide
-   atomic counter in `EcsDom::new` (`crates/core/elidex-ecs/src/dom/mod.rs:189`) and is a field of the `EcsDom`;
-   `EcsDom` is not `Clone` (`:77`). Measured (same note): no path swaps the World between brackets — the shell's
+   World itself is swapped between brackets, the next bind refuses. *Here* (PM 1904; the ruling's clarification of
+   2026-12-19): the token is minted from a process-wide atomic counter in `EcsDom::new`
+   (`crates/core/elidex-ecs/src/dom/mod.rs:189`) and stored **inside the hecs World**, as a component on one dedicated
+   entity whose handle the `EcsDom` keeps. A field of the `EcsDom` would not do: `EcsDom::world_mut()` (`:442`) is
+   `pub`, so the inner World can be swapped or `clear`ed while the field stays. Four invariants: the dedicated entity
+   is neither a DOM node nor a root, and no DOM enumeration returns it (`EcsDom::root_entities` and the fallback scan
+   of `elidex-style`'s `find_roots` exclude it, by one shared rule); a missing or different value is refused and never
+   recreated; only `EcsDom::new` writes it, and the component type is private to `elidex-ecs`; `claim_binding` keeps
+   the shape of 1. Two hecs calls stay outside the types, `World::take` and `World::spawn_at`; neither is used, and
+   C1's trip-wire pins both at zero (the final form, a narrower `world_mut()`, belongs to
+   `#11-ecs-component-write-capability`). `EcsDom` is not `Clone` (`:77`). Measured (same note): no path swaps the World between brackets — the shell's
    `PipelineResult` owns `dom` and `runtime` together, and the replacements replace the whole pipeline (block
    below). Re-run here: `git grep -n -P 'mem::(swap|replace|take)\([^)]*\bdom\b' -- crates/shell
    crates/script/elidex-script-session crates/core/elidex-ecs` = 0 lines (control: the same expression without the
@@ -275,8 +286,8 @@ place until B1 fixes the World at construction.
 5. **1–4 are held by structure, not by comment**: where the value can be read is restricted by type or visibility,
    and a structural test fixes the count. A public getter in `elidex-ecs` that anyone can store could not hold 1.
    *Here*: the opaque type of 1; the placement of 3; a trip-wire test that pins the non-test callers of
-   `claim_binding` to the bind entries C1's plan names, and the construction sites of `WorldBinding` to one (a
-   second would be a reset that type-checks, §5 C1). `HostData::bind`'s visibility (`pub` today) is part of
+   `claim_binding` to the bind entries C1's plan names, and the non-test construction sites of `WorldBinding` to one
+   (a second would be a reset that type-checks, §5 C1). `HostData::bind`'s visibility (`pub` today) is part of
    this: C1's plan settles it together with the set of bind entries (§5a).
 6. **B1 owns the deletion.** When the World is fixed at construction, the value and the check are deleted (one line
    in B1 §8, L-1). It is written as "an early check of B1's invariant", not "interim until B1". The value unlocks
@@ -461,7 +472,7 @@ is migrated by C1. Classes are defined in §5 C1; the class given here is this u
 |---|---|---|
 | `vm/tests/tests_dom_collection/cross_layer.rs:185` `live_collection_post_unbind_silent` | a held collection does not read another World's nodes | S (the unbound half is already `collection_methods_after_unbind_return_safe_defaults`) |
 | `vm/tests/tests_mutation_observer/lifecycle.rs:25` `mutation_observer_methods_after_unbind_do_not_panic` | methods of a held observer after an unbind / rebind do not panic | W (same World; the observed root despawned) |
-| `vm/tests/tests_shadow_dom/events.rs:388` `shadow_root_accessor_throws_after_unbind_and_rebind` | a held ShadowRoot whose entity bits name a non-shadow node is rejected | W (despawn and recycle) |
+| `vm/tests/tests_shadow_dom/events.rs:388` `shadow_root_accessor_throws_after_unbind_and_rebind` | a held ShadowRoot whose entity bits name a non-shadow node is rejected | W for a despawned entity whose index is reused; S for "same bits, another node", which one World cannot produce (the generation differs) |
 | `vm/tests/tests_shadow_dom/events.rs:437` `require_node_arg_rejects_shadow_root_with_destroyed_entity` | a held ShadowRoot whose entity is gone is rejected as an argument | W (despawn) |
 | `vm/tests/tests_storage.rs:492` `storage_session_cleared_on_unbind` | sessionStorage is empty after unbind — the defect of `#11-session-storage-cleared-per-turn` (Owner L3) | X → a pin named for that slot (§5 C1) |
 | `vm/tests/tests_storage.rs:555` `storage_get_item_post_unbind_returns_null` | a held `localStorage` reference after an unbind / rebind does not throw | W (same World; its comment, which relies on the per-bracket clear, is re-worded) |
@@ -516,10 +527,9 @@ Ruling 12-13 r2, approved (PM 1858). Tables: u3b. Deps: PR-0a lands first (PM Q3
   (a) `HostData::bind` is `pub` (`bind.rs:80`) and takes `&mut self` on `HostData` only, so as it is it cannot see
   a binding kept outside `HostData`; outside `Vm::bind` / `Vm::bind_worker` its only direct caller is the test at
   `bind.rs:535`. It either receives the binding (so it cannot store a World reference without the claim) or stops
-  being an entry. (b) `WorldBinding`'s public default is the unset value, so `inner.<field> =
-  WorldBinding::default()` inside elidex-js would be a reset that type-checks. The trip-wire therefore fixes the
-  construction sites of `WorldBinding` (one, at the `Vm`'s construction) as well as the non-test callers of
-  `claim_binding`.
+  being an entry. (b) Constructing a fresh unset `WorldBinding` over the field would be a reset that type-checks.
+  The type therefore has no `Default`, and the trip-wire fixes the non-test construction sites of `WorldBinding`
+  (one, at the `Vm`'s construction) as well as the non-test callers of `claim_binding`.
 - **Other holders of a World pointer.** `elidex-wasm-runtime`'s `HostState::bind`
   (`crates/script/elidex-wasm-runtime/src/host/state.rs:50`) is reached in production only from an exported call
   that passes the bound `Vm`'s session and dom (`vm/host/wasm/exported_func.rs:309`), so C1's check covers it and
@@ -561,7 +571,7 @@ Ruling 12-13 r2, approved (PM 1858). Tables: u3b. Deps: PR-0a lands first (PM Q3
   12: `vm/gc/collect.rs:456`; `vm/host/media_query.rs:135`; `vm/host/screen.rs:61`;
   `vm/host/visual_viewport.rs:80`, `:227`; `vm/host/window.rs:707`; `vm/host_data/mod.rs:90`; `LC:377`, `:391`;
   `vm/mod.rs:729`, `:753`; `vm/tests/tests_visual_viewport.rs:453`. The other 2 are C3's.
-- **Comment sweep, at least**: "Rebinding to a different world without teardown can alias reused entity bits
+- **Comment sweep**; C1's plan derives the full list by search. It includes "Rebinding to a different world without teardown can alias reused entity bits
   until … B1" (`LC:123-:125`); "a live `Vm` only ever rebinds the SAME `EcsDom`" as a comment promise
   (`LC:221-:222`, `:316-:318`, `vm/host_data/mod.rs:487-:488`).
 
@@ -949,12 +959,12 @@ Edge-dense work; terminal slices under this umbrella). The lists point at §5, w
 nothing to it. Every list also carries the common items of §5 (pins, comment sweep over `crates`, reader audit
 against §1, the ✗ rows of §6 that name the child).
 
-- **C1**: spelling and module of `WorldBinding` / `claim_binding` (§5b); the binding's field (ruling 12-13
-  condition 3) — if it goes into `vm/mod.rs`, §5b's row is re-judged and `#11-vm-inner-substruct-decomposition`
-  re-evaluated there (PM 1865 Q18); the full set of bind entries, each claiming before a World reference is
+- **C1**: spelling and module of `WorldBinding` / `claim_binding` (§5b); the binding's field on `Vm` (ruling 12-13
+  condition 3) and what it means for `#11-vm-inner-substruct-decomposition` (PM 1865 Q18); the dedicated entity and
+  its four invariants, with every enumeration of the World read (condition 4, PM 1904); the full set of bind entries, each claiming before a World reference is
   stored, with `HostData::bind` either receiving the binding or no longer an entry, and the wasm `HostState::bind`
-  line; the trip-wire over callers of `claim_binding` and construction sites of `WorldBinding`; condition 4's
-  World-swap measurement re-run against C1's diff; the `HostDriver` `# Panics` text (D5); the class of each of
+  line; the trip-wire over callers of `claim_binding` and construction sites of `WorldBinding`,
+  with `World::take` and `World::spawn_at` at zero; condition 4's World-swap measurement re-run against C1's diff; the `HostDriver` `# Panics` text (D5); the class of each of
   the 8 tests (§4), `tests_storage.rs:492` as a pin named for its slot; StaticRange *valid*'s home and the
   split with L3's Validity facet; the `bind_epoch` acceptance sites; the docstring rung (VM-defined); the 12
   discriminator comment sites.
@@ -1011,7 +1021,7 @@ Layering (CLAUDE.md Layering mandate — `vm/host/` = prototype install, brand c
 
 | Child | Files it touches over / near 1000 lines | Disposition |
 |---|---|---|
-| C1 | `vm/mod.rs` 2755 (comments `:1315`, `:729`, `:753`; and the binding's field, if C1's plan puts it there) | comment-only touches need no seam judgment. If C1's plan adds a field, that plan re-judges this row, and `#11-vm-inner-substruct-decomposition` (Owner VM P4; Re-eval 2027-01-31, or in C1's plan — PM 1865 Q18) is re-evaluated there |
+| C1 | `vm/mod.rs` 2755 (comments `:1315`, `:729`, `:753`; and the binding's field, on `Vm`) | comment-only touches need no seam judgment; the field is on `Vm`, not `VmInner`, so it is no trigger for `#11-vm-inner-substruct-decomposition` (Owner VM P4; Re-eval 2027-01-31; re-evaluated in C1's plan, PM 1865 Q18) |
 | C1, C3 | `vm/object_kind.rs` 1601 (C1: `:353` comment, `:1078-:1083` field; C3: the `DataTransfer` doc `:995`, `:1001-:1002`) | flat case table (`ObjectKind` enum `:114-:1536`) — exempt per CLAUDE.md |
 | C1 | `vm/gc/collect.rs` 1442 (comment `:456` only) | comment-only touch; the next PR that changes code in it judges |
 | C3, C4 | `vm/gc/collect.rs` 1442 (root wiring of the kept tables, `:1265-:1381`), `vm/gc/trace.rs` 1239 (`TouchList` `:1024`, `DataTransfer` `:968`, Selection arm `:1095`) | only if the child's I-gc decision changes an edge's strength; then that child's plan judges the real cohesion seam and, if one exists, splits first as a standalone prereq. The Selection arm's change belongs to `#11-selection-range-unregistered-by-gc`'s PR, which judges for itself |
@@ -1366,3 +1376,4 @@ or requirement changed inside an existing §), **C** = clerical (cite, wording, 
 | 2.5 | Re-check C4-3 (form reset as a writer and as D4 item 3's example), C4-4 (`#11-element-lifecycle-hooks`), C4-5 (bypass slot's row: BX-4, BX-3, `reset_form`) | §5 C4 (2), (3), (8); §7 deferrals, L-10 (k), (m) | D |
 | 2.5 | PM 1894: Q23–Q25 closed; the note on `#11-tree-mutation-record-pipeline` dropped | §1 Released; §4; §5 C1, C4 (8); §5a C1; §7 L-10 (o); §8 | D |
 | 2.5 | Re-check B-1: the M count in Rev 2.4's custom element row | §9 | C |
+| 2.5 | C1's plan (its §12) + PM 1904: the token is a component inside the hecs World (four invariants, two pinned calls); no `Default`; the field is on `Vm`; non-test construction sites; class of `events.rs:388`; the sweep list is C1's | §3 conditions 1, 3, 4, 5; §4; §5 C1; §5b | D |
