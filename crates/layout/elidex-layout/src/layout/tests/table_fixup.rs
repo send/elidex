@@ -292,7 +292,7 @@ fn orphan_cells_of_two_slots_stay_in_their_slots() {
     let mut p = Page::new();
     let host = p.add(p.body, Display::Block);
     let root = p.dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
-    let [(a, x), (b, y)] = ["a", "b"].map(|name| {
+    let pairs = ["a", "b"].map(|name| {
         let slot = p.slot(root, name);
         let cell = p.add(host, Display::TableCell);
         p.dom.set_attribute(cell, "slot", name);
@@ -300,8 +300,8 @@ fn orphan_cells_of_two_slots_stay_in_their_slots() {
     });
     for _ in 0..2 {
         p.layout();
-        p.assert_order(&[x, y]);
-        for (slot, cell) in [(a, x), (b, y)] {
+        p.assert_order(&pairs.map(|(_, cell)| cell));
+        for (slot, cell) in pairs {
             assert_eq!(get_layout(&p.dom, cell).content.size.height, 30.0);
             assert_eq!(p.dom.assigned_nodes(slot, true), [cell]);
         }
