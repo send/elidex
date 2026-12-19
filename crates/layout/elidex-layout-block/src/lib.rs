@@ -11,6 +11,7 @@ pub mod intrinsic;
 pub mod paint_order;
 pub mod positioned;
 pub mod source_progress;
+pub mod table_parts;
 
 // First used by the P-A0 selector after this standalone prerequisite lands.
 #[cfg_attr(not(test), allow(dead_code))]

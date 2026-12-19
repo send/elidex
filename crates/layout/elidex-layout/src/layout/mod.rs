@@ -4,8 +4,6 @@
 //! The public API is [`layout_tree`], which takes a styled DOM and produces
 //! layout boxes for the entire document.
 
-mod anonymous_table;
-
 use elidex_ecs::{EcsDom, Entity};
 use elidex_layout_block::block::stack_block_children;
 use elidex_layout_block::positioned;
@@ -145,7 +143,7 @@ fn dispatch_inner(
             | Display::Grid
             | Display::InlineGrid
     ) {
-        anonymous_table::ensure_table_wrappers(dom, entity);
+        elidex_layout_table::wrap_misparented_table_parts(dom, entity);
     }
 
     #[cfg(test)]

@@ -1,6 +1,6 @@
 //! DOM §§4.2.2.1–4, 4.2.3: direct-list publication at mutation boundaries.
 use super::{AssignedSlotHistory, EcsDom, ManualNodes, ManualSlot, SlotAssignment, SlotProjection};
-use crate::{Entity, PseudoElementMarker, ShadowRoot, SlotAssignmentMode};
+use crate::{Attributes, Entity, PseudoElementMarker, ShadowRoot, SlotAssignmentMode};
 use elidex_plugin::DomString;
 
 /// HTML §15.5.5: declared slots for the first summary and remaining light children.
@@ -272,6 +272,36 @@ impl EcsDom {
         self.set_manual_inputs([(slots.primary, primary), (slots.secondary, secondary)]);
         let changed = self.publish_slot_tree(root);
         self.note_slot_changes(changed);
+    }
+
+    /// Create an HTML element directly before `anchor`, at the place `anchor` has in
+    /// the flat tree: among the same siblings, in the node document of their parent,
+    /// and assigned to the same slot, by name (DOM §4.2.2.3 *find a slot*) or by
+    /// manual intent (HTML §4.12.4 *assign*). `None` if `anchor` has no parent.
+    pub fn create_element_in_place_before(&mut self, tag: &str, anchor: Entity) -> Option<Entity> {
+        let parent = self.get_parent(anchor)?;
+        let mut attributes = Attributes::default();
+        if let Some(name) = self.get_attribute(anchor, "slot") {
+            attributes.set("slot", name);
+        }
+        let owner = self.node_document_for_new_nodes(parent);
+        let element = self.create_element_with_owner(tag, attributes, owner);
+        if !self.insert_before(parent, element, anchor) {
+            let _ = self.destroy_entity(element);
+            return None;
+        }
+        let slot = self.world.get::<&ManualSlot>(anchor).ok().map(|s| s.0);
+        if let Some(slot) = slot {
+            let mut nodes = self
+                .world
+                .get::<&ManualNodes>(slot)
+                .map_or_else(|_| Vec::new(), |nodes| nodes.0.clone());
+            if let Some(index) = nodes.iter().position(|&node| node == anchor) {
+                nodes.insert(index, element);
+                self.set_manual_inputs([(slot, nodes)]);
+            }
+        }
+        Some(element)
     }
 
     fn note_slot_changes(&mut self, changes: Vec<Entity>) {
