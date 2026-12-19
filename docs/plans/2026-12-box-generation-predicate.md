@@ -173,7 +173,7 @@ replaced source as the two readings". Draft 1 did that, and the review showed tw
 1. **It is not neutral.** Layout stops at a control only where it runs block layout on it. Everywhere else it reads
    the children today, so an answer "does not draw its children" removes content:
 
-   | Route | Today | With component presence as the source | Draft 2 |
+   | Route | Today | With component presence as the source | This memo, BX-2 |
    |---|---|---|---|
    | an inline box (the default for `output`, `meter`, `progress`, `iframe`; `display: inline` set on `textarea`, `select`, `button`, or on `img` with data) | `collect_inline_items_inner` tests no component: the Text below it is laid out as ordinary text | the text disappears and nothing replaces it, since an inline control has no box to paint | as today |
    | script-added children of an inline `input` or `img` | the same | the same | as today |
