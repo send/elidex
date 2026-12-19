@@ -44,6 +44,27 @@ pub struct Scope {
     /// Whether a loop lies between this scope and its function (a loop's own
     /// head scope included).  Only then can one call frame enter it again.
     pub in_loop: bool,
+    /// Where the body's bindings start in `bindings`, if the function's
+    /// parameter list holds a nested scope (so a closure made there can
+    /// outlive the list).  `None` otherwise.
+    pub body_bindings_start: Option<usize>,
+}
+
+impl Scope {
+    /// Whether `name` stands for two bindings that share one local slot: one
+    /// that a closure in the parameter list sees, and a `var` or a function
+    /// of the body.  ECMA-262 §10.2.11 step 30 gives the body its own
+    /// environment when there are parameter expressions; until the analysis
+    /// does too (`#11-vm-parameter-environment-instantiation`), the slot's
+    /// closures can't be taken to see one binding.
+    #[must_use]
+    pub fn body_redeclares(&self, name: Atom) -> bool {
+        let Some(start) = self.body_bindings_start else {
+            return false;
+        };
+        self.binding_index.get(&name).is_some_and(|&i| i < start)
+            && self.bindings[start..].iter().any(|b| b.name == name)
+    }
 }
 
 /// Kind of scope.
@@ -197,6 +218,7 @@ impl ScopeState {
             is_arrow: false,
             uses_arguments: false,
             in_loop: self.loop_depths.last().is_some_and(|&depth| depth > 0),
+            body_bindings_start: None,
         });
         if let Some(parent_idx) = parent {
             self.scopes[parent_idx].children.push(idx);

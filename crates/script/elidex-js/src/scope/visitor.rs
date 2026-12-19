@@ -526,6 +526,11 @@ fn visit_params(prog: &Program, state: &mut ScopeState, params: &[Param]) {
             visit_pattern_binding(prog, state, param.pattern, BindingKind::Param);
         }
     }
+    let idx = state.current_scope();
+    let scope = &mut state.scopes[idx];
+    if !scope.children.is_empty() {
+        scope.body_bindings_start = Some(scope.bindings.len());
+    }
 }
 
 fn visit_class(prog: &Program, state: &mut ScopeState, class: &Class) {

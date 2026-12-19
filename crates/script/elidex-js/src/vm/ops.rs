@@ -6,9 +6,7 @@ use super::coerce_ops::{
     abstract_relational, op_bitwise, op_numeric_binary, BitwiseOp, NumericBinaryOp,
 };
 use super::frame::{Upvalue, UpvalueState};
-use super::value::{
-    FuncId, JsValue, ObjectKind, PropertyKey, PropertyValue, UpvalueId, VmError, VmErrorKind,
-};
+use super::value::{FuncId, JsValue, ObjectKind, PropertyKey, PropertyValue, VmError, VmErrorKind};
 use super::VmInner;
 use crate::bytecode::compiled::Constant;
 
@@ -824,18 +822,6 @@ impl VmInner {
         }
     }
 
-    /// The first cell the running frame (at `frame_base`) opened for its
-    /// local `slot`, if any.
-    fn open_upvalue(&self, frame_base: usize, slot: u16) -> Option<UpvalueId> {
-        let ids = &self.frames.last()?.local_upvalue_ids;
-        ids.iter().copied().find(|id| {
-            matches!(
-                self.upvalues[id.0 as usize].state,
-                UpvalueState::Open { frame_base: base, slot: s } if base == frame_base && s == slot
-            )
-        })
-    }
-
     pub(crate) fn create_closure(
         &mut self,
         parent_func_id: FuncId,
@@ -869,15 +855,14 @@ impl VmInner {
             let uv_id = if desc.is_local {
                 // Capture from parent's locals.  Closures over one binding
                 // share its cell (ECMA-262 §9.1: a closure keeps the
-                // environment record, not a copy).  A loop body's slot holds a
-                // new binding in each iteration, and nothing closes the cell
-                // between two of them, so there every closure still gets its
-                // own (`#11-vm-per-iteration-loop-environment`).
-                let shared = if desc.once_per_frame {
-                    self.open_upvalue(frame_base, desc.index)
-                } else {
-                    None
-                };
+                // environment record, not a copy).  Where a slot holds more
+                // than one, every closure still gets its own cell: in a loop
+                // body (`#11-vm-per-iteration-loop-environment`), and for a
+                // parameter that the body declares again
+                // (`#11-vm-parameter-environment-instantiation`).
+                let slot = usize::from(desc.index);
+                let frame = self.frames.last().unwrap();
+                let shared = frame.shared_upvalues.get(slot).copied().flatten();
                 shared.unwrap_or_else(|| {
                     let id = self.alloc_upvalue(Upvalue {
                         state: UpvalueState::Open {
@@ -885,8 +870,15 @@ impl VmInner {
                             slot: desc.index,
                         },
                     });
+                    let frame = self.frames.last_mut().unwrap();
                     // Track on the current frame so pop_frame can close it.
-                    self.frames.last_mut().unwrap().local_upvalue_ids.push(id);
+                    frame.local_upvalue_ids.push(id);
+                    if desc.one_binding {
+                        if frame.shared_upvalues.len() <= slot {
+                            frame.shared_upvalues.resize(slot + 1, None);
+                        }
+                        frame.shared_upvalues[slot] = Some(id);
+                    }
                     id
                 })
             } else {

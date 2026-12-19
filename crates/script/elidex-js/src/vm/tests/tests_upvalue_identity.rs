@@ -214,10 +214,51 @@ fn share_across_await() {
 fn a_shared_cell_survives_collections() {
     check(&[(
         "const junk = () => { for (let i = 0; i < 5000; i++) ({ i }); }; \
-         const mk = () => { let x = { n: 0 }; const a = () => ++x.n; junk(); return [a, () => x.n]; }; \
+         const mk = () => { \
+             let x = { n: 0 }; const a = () => { x = { n: 1 }; }; junk(); return [a, () => x.n]; \
+         }; \
          let p = mk(); junk(); p[0](); const read = p[1]; p = null; junk(); read();",
         1.0,
     )]);
+}
+
+/// With a closure in the parameter list, a `var` of the body with a parameter's name is another binding (ECMA-262 §10.2.11
+/// step 30), although both have one slot today. Without that `var` there is one binding, and it is shared.
+#[test]
+fn a_parameter_and_a_body_var_of_its_name_stay_apart() {
+    check(&[
+        (
+            "function f(x, read = () => x) { var x; return [read, () => ++x]; } \
+             const p = f(1); p[1](); p[0]();",
+            1.0,
+        ),
+        (
+            "const f = (x, read = () => x) => { if (x) { var x; } return [read, () => ++x]; }; \
+             const p = f(1); p[1](); p[0]();",
+            1.0,
+        ),
+        (
+            "function f([x], { read = () => x }) { var x; return [read, () => ++x]; } \
+             const p = f([1], {}); p[1](); p[0]();",
+            1.0,
+        ),
+        // One binding: no second declaration, or no closure in the list that could tell.
+        (
+            "function f(x, read = () => x) { return [read, () => ++x]; } \
+             const p = f(1); p[1](); p[0]();",
+            2.0,
+        ),
+        (
+            "function f(x, y = 1) { var x; return [() => x, () => ++x]; } \
+             const p = f(1); p[1](); p[0]();",
+            2.0,
+        ),
+        (
+            "function f(x, read = () => x) { var y = 1; return [() => y, () => ++y]; } \
+             const p = f(1); p[1](); p[0]();",
+            2.0,
+        ),
+    ]);
 }
 
 /// A slot in a loop holds a new binding in each iteration. Counters made in different iterations are independent after the
