@@ -200,7 +200,7 @@ pub fn layout_inline_context_fragmented(
             InlineItem::Text(run) => {
                 let fam = run.family_refs();
                 let p = run.measure_params(&fam);
-                measure_text(font_db, &p, "x").is_some()
+                measure_text(font_db, &p, "").is_some()
             }
             InlineItem::Atomic { .. } | InlineItem::Placeholder(_) => false,
         });
@@ -238,28 +238,30 @@ pub fn layout_inline_context_fragmented(
         is_vertical,
     };
 
-    let pack_items = pack::build_pack_items(&items);
+    let mut pack_items = pack::build_pack_items(&items);
 
     // Greedy line packing.
     let mut packer = pack::LinePacker::new(parent_entity, flow_align);
     let mut placements = Vec::new();
-    for pi in &pack_items {
+    pack_items.retain(|pi| {
         let (index, start) = pi.source();
-        if source_index
+        !source_index
             .as_ref()
             .is_some_and(|p| p.contains(parent_entity, items[index].source().0, start))
-        {
-            continue;
-        }
-
-        packer.pack(
-            pi,
+    });
+    let mut remaining = pack_items.as_slice();
+    packer.reserve_lookahead(remaining);
+    while let Some(pi) = remaining.first() {
+        let (index, start) = pi.source();
+        let consumed = packer.pack(
+            remaining,
             &items,
             dom,
             font_db,
             containing_inline_size,
             is_vertical,
         );
+        remaining = &remaining[consumed..];
         if frag_constraint.is_some() {
             placements.push((packer.placed_line, index, start));
         }

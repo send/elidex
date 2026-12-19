@@ -106,6 +106,13 @@ pub(in crate::inline) fn build_pack_items(items: &[InlineItem]) -> Vec<PackItem>
                     .map(|(offset, _)| offset)
                     .peekable();
                 for &(bp, kind) in &breaks {
+                    if matches!(
+                        run.white_space,
+                        elidex_plugin::WhiteSpace::NoWrap | elidex_plugin::WhiteSpace::Pre
+                    ) && kind != BreakOpportunity::Mandatory
+                    {
+                        continue;
+                    }
                     while clusters.peek().is_some_and(|&offset| offset < bp) {
                         clusters.next();
                     }

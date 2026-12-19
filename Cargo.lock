@@ -2282,7 +2282,9 @@ dependencies = [
  "caseless",
  "elidex-plugin",
  "fontdb",
+ "icu_properties",
  "rustybuzz",
+ "unicode-normalization",
  "unicode-segmentation",
 ]
 

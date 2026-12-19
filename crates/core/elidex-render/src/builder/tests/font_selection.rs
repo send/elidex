@@ -110,7 +110,12 @@ fn non_flow_text_uses_the_same_advances() {
 #[test]
 fn cut_width_is_recomputed_on_both_sides_of_the_limit() {
     let db = FontDatabase::from_fixture(KANA);
-    for (text, width, first) in [("あいう", 16, "あい"), ("あいあ", 14, "あ")] {
+    for (text, width, first) in [
+        ("いう", 16, "い"),
+        ("いあ", 14, "いあ"),
+        ("あいう", 16, "あいう"),
+        ("あ い", 8, "あ "),
+    ] {
         let mut dom = EcsDom::new();
         let doc = dom.create_document_root();
         let html = dom.create_element_ownerless_fixture("html", Attributes::default());
@@ -127,4 +132,35 @@ fn cut_width_is_recomputed_on_both_sides_of_the_limit() {
         let flow = dom.world().get::<&InlineFlow>(key).unwrap();
         assert_eq!(flow.fragments[0].lines[0].runs[0].text(), Some(first));
     }
+}
+
+#[test]
+fn negative_tracking_uses_final_inline_rect() {
+    let db = FontDatabase::from_fixture(KANA);
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let html = dom.create_element_ownerless_fixture("html", Attributes::default());
+    let div = dom.create_element_ownerless_fixture("div", Attributes::default());
+    let span = dom.create_element_ownerless_fixture("span", Attributes::default());
+    let text = dom.create_text_ownerless_fixture("いあ");
+    for (p, c) in [(doc, html), (html, div), (div, span), (span, text)] {
+        assert!(dom.append_child(p, c));
+    }
+    assert!(
+        dom.set_attribute(
+            span,
+            "style",
+            "font-family:Kana;font-size:10px;letter-spacing:-7px"
+        )
+        .did_set
+    );
+    let viewport = Size::new(320., 200.);
+    elidex_style::resolve_styles(&mut dom, &[], viewport);
+    elidex_layout::layout_tree(&mut dom, viewport, &db);
+    let rect = dom.world().get::<&elidex_plugin::LayoutBox>(span).unwrap();
+    assert!(
+        (rect.content.size.width - 7.).abs() < 0.01,
+        "{:?}",
+        rect.content
+    );
 }

@@ -67,10 +67,6 @@ pub(super) const DECIMAL_MARKER_GAP_FACTOR: f32 = 0.3;
 // Named constants for text metrics (R5)
 // ---------------------------------------------------------------------------
 
-/// Default descent as a fraction of `font_size` when font metrics are
-/// unavailable (negative direction).
-pub(super) const DEFAULT_DESCENT_FACTOR: f32 = 0.25;
-
 /// Underline position as a fraction of the descent below the baseline.
 ///
 /// CSS Text Decoration Level 3 section 2.2 leaves the exact position UA-defined when

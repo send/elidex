@@ -1,11 +1,67 @@
 //! CSS Fonts 4 §5.2 steps 6–8 and §5.3 whole-cluster matching.
 use crate::{
-    is_word_separator, shaping::shape_span, FontDatabase, FontId, ShapedGlyph, TextMeasureParams,
+    is_word_separator, shaping::shape_span, FontDatabase, FontId, FontMetrics, ShapedGlyph,
+    TextMeasureParams,
 };
 use elidex_plugin::{TextOrientation, WritingMode};
-use rustybuzz::{Direction, UnicodeBuffer};
+use icu_properties::{
+    props::{DefaultIgnorableCodePoint, VariationSelector},
+    CodePointSetData,
+};
+use rustybuzz::{Direction, Face, UnicodeBuffer};
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+use unicode_normalization::UnicodeNormalization;
 use unicode_segmentation::UnicodeSegmentation;
+
+fn ignorable(c: char) -> bool {
+    CodePointSetData::new::<DefaultIgnorableCodePoint>().contains(c)
+}
+fn private(c: char) -> bool {
+    matches!(u32::from(c), 0xe000..=0xf8ff | 0x000f_0000..=0x000f_fffd | 0x0010_0000..=0x0010_fffd)
+}
+
+// CSS Fonts 4 §5.3. A cmap match for the components of an emoji ZWJ sequence
+// can still precede a font with a ligature for the complete sequence.
+fn coverage(face: &Face<'_>, cluster: &str) -> usize {
+    let mut base = None;
+    for (offset, c) in cluster.char_indices() {
+        if CodePointSetData::new::<VariationSelector>().contains(c) {
+            if base.is_some_and(|b| face.glyph_variation_index(b, c).is_none()) {
+                return offset;
+            }
+        } else if !ignorable(c) {
+            if face.glyph_index(c).is_none() {
+                if c.len_utf8() != cluster.len() {
+                    let mut normalized = cluster.nfc();
+                    if normalized
+                        .next()
+                        .is_some_and(|n| face.glyph_index(n).is_some())
+                        && normalized.next().is_none()
+                    {
+                        return cluster.len();
+                    }
+                }
+                return offset;
+            }
+            base = Some(c);
+        }
+    }
+    cluster.len()
+}
+
+struct Cluster<'a> {
+    start: usize,
+    text: &'a str,
+    named_only: bool,
+    best: Option<FontId>,
+    covered: usize,
+}
+impl Cluster<'_> {
+    fn complete(&self) -> bool {
+        self.covered == self.text.len()
+    }
+}
 
 /// Axis used by both the line packer and the paint pen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,8 +102,15 @@ pub struct ShapedRun {
 #[derive(Debug)]
 pub struct ShapedTextWithFonts {
     pub first_face: FontId,
+    pub metrics: FontMetrics,
     pub runs: Vec<ShapedRun>,
     pub total_advance: f32,
+}
+
+struct Span {
+    order: usize,
+    range: Range<usize>,
+    missing: bool,
 }
 
 struct Segment<'a> {
@@ -59,15 +122,59 @@ struct Segment<'a> {
 }
 
 impl Segment<'_> {
-    fn shape(&self, id: FontId, range: Range<usize>) -> Option<ShapedRun> {
+    fn shape(
+        &self,
+        face: &mut Face<'_>,
+        id: FontId,
+        range: Range<usize>,
+        missing: bool,
+    ) -> Option<ShapedRun> {
+        // CSS Fonts 4 §5.4: even the metrics must come from .notdef if the
+        // first available font happens to map an unrequested private glyph.
+        if missing {
+            let notdef = rustybuzz::ttf_parser::GlyphId(0);
+            let scale = crate::database::pixel_scale(face, self.size)?;
+            let advance = if self.axis == ShapeAxis::Upright {
+                face.glyph_ver_advance(notdef)
+            } else {
+                face.glyph_hor_advance(notdef)
+            }
+            .map_or(self.size, |v| f32::from(v) * scale);
+            let mut glyphs = Vec::new();
+            for (offset, _) in self.text[range.clone()].grapheme_indices(true) {
+                glyphs.push(ShapedGlyph {
+                    glyph_id: 0,
+                    x_offset: 0.,
+                    y_offset: 0.,
+                    x_advance: if self.axis == ShapeAxis::Horizontal {
+                        advance
+                    } else {
+                        0.
+                    },
+                    y_advance: if self.axis == ShapeAxis::Horizontal {
+                        0.
+                    } else {
+                        advance
+                    },
+                    cluster: u32::try_from(range.start + offset).ok()?,
+                });
+            }
+            if self.direction == Direction::RightToLeft {
+                glyphs.reverse();
+            }
+            return Some(ShapedRun {
+                range,
+                font_id: id,
+                glyphs,
+            });
+        }
         let context = Some((
             self.direction,
             &self.text[..range.start],
             &self.text[range.end..],
         ));
         let mut glyphs = shape_span(
-            self.db,
-            id,
+            face,
             self.size,
             &self.text[range.clone()],
             self.axis == ShapeAxis::Upright,
@@ -88,41 +195,106 @@ impl Segment<'_> {
         })
     }
 
-    fn select(&self, faces: &[FontId], first: FontId) -> Option<Vec<ShapedRun>> {
-        let mut spans: Vec<(Range<usize>, FontId)> = Vec::new();
-        for (start, cluster) in self.text.grapheme_indices(true) {
-            let range = start..start + cluster.len();
-            let single = cluster
-                .chars()
-                .next()
-                .filter(|ch| ch.len_utf8() == cluster.len());
-            let id = faces
-                .iter()
-                .copied()
-                .find(|&id| {
-                    // Do not reject a decomposed sequence by testing its scalars.
-                    if single.is_some_and(|ch| !self.db.may_cover(id, ch)) {
-                        return false;
+    fn select(&self, p: &TextMeasureParams<'_>) -> Option<(FontId, FontMetrics, Vec<ShapedRun>)> {
+        let mut clusters: Vec<_> = self
+            .text
+            .grapheme_indices(true)
+            .map(|(start, text)| Cluster {
+                start,
+                text,
+                named_only: text.chars().any(private),
+                best: None,
+                covered: 0,
+            })
+            .collect();
+        let mut first = None;
+        let mut seen = HashSet::new();
+        let mut visit = |id,
+                         named: bool,
+                         first: &mut Option<(FontId, FontMetrics)>,
+                         clusters: &mut [Cluster<'_>]| {
+            if !seen.insert((id, named)) {
+                return;
+            }
+            let _ = self.db.with_face_data(id, |data, index| {
+                let Some(face) = Face::from_slice(data, index) else {
+                    return;
+                };
+                if first.is_none() {
+                    *first = FontMetrics::from_face(&face, self.size).map(|metrics| (id, metrics));
+                }
+                for c in clusters {
+                    if c.complete() || (c.named_only && !named) {
+                        continue;
                     }
-                    self.shape(id, range.clone())
-                        .is_some_and(|run| run.glyphs.iter().all(|g| g.glyph_id != 0))
-                })
-                .unwrap_or(first);
-            if let Some((previous, prev_id)) = spans.last_mut() {
-                if *prev_id == id {
-                    previous.end = range.end;
+                    let n = coverage(&face, c.text);
+                    if n > c.covered {
+                        c.best = Some(id);
+                        c.covered = n;
+                    }
+                }
+            });
+        };
+        for name in p.families {
+            if let Some(id) = self.db.query(&[name], p.weight, p.style) {
+                visit(
+                    id,
+                    !FontDatabase::is_generic(name),
+                    &mut first,
+                    &mut clusters,
+                );
+                if first.is_some() && clusters.iter().all(Cluster::complete) {
+                    break;
+                }
+            }
+        }
+        // Only search installed fonts for unresolved public text or to obtain
+        // first-available metrics and the missing glyph.
+        let mut unresolved = clusters.iter().any(|c| !c.named_only && !c.complete());
+        if unresolved || first.is_none() {
+            for &id in self.db.installed(p.weight, p.style).iter() {
+                visit(id, false, &mut first, &mut clusters);
+                unresolved = clusters.iter().any(|c| !c.named_only && !c.complete());
+                if !unresolved && first.is_some() {
+                    break;
+                }
+            }
+        }
+        let (first, metrics) = first?;
+        let mut by_face: HashMap<FontId, Vec<Span>> = HashMap::new();
+        let mut count = 0;
+        for c in clusters {
+            let spans = by_face.entry(c.best.unwrap_or(first)).or_default();
+            let missing = c.named_only && c.best.is_none();
+            let end = c.start + c.text.len();
+            if let Some(last) = spans.last_mut() {
+                if last.range.end == c.start && missing == last.missing {
+                    last.range.end = end;
                     continue;
                 }
             }
-            spans.push((range, id));
+            spans.push(Span {
+                order: count,
+                range: c.start..end,
+                missing,
+            });
+            count += 1;
+        }
+        // Borrow file data once per selected face for all its final spans.
+        let mut runs: Vec<_> = (0..count).map(|_| None).collect();
+        for (id, spans) in by_face {
+            self.db.with_face_data(id, |data, index| {
+                let mut face = Face::from_slice(data, index)?;
+                for span in spans {
+                    runs[span.order] = Some(self.shape(&mut face, id, span.range, span.missing)?);
+                }
+                Some(())
+            })??;
         }
         if self.direction == Direction::RightToLeft {
-            spans.reverse();
+            runs.reverse();
         }
-        spans
-            .into_iter()
-            .map(|(range, id)| self.shape(id, range))
-            .collect()
+        Some((first, metrics, runs.into_iter().collect::<Option<_>>()?))
     }
 }
 
@@ -136,25 +308,6 @@ pub fn shape_runs(
 ) -> Option<ShapedTextWithFonts> {
     if !p.font_size.is_finite() || p.font_size < 0.0 {
         return None;
-    }
-    let mut faces: Vec<_> = p
-        .families
-        .iter()
-        .filter_map(|name| db.query(&[name], p.weight, p.style))
-        .collect();
-    let mut installed = std::cell::OnceCell::new();
-    let first_face = faces.first().copied().or_else(|| {
-        installed
-            .get_or_init(|| db.installed(p.weight, p.style))
-            .first()
-            .copied()
-    })?;
-    if text.is_empty() {
-        return Some(ShapedTextWithFonts {
-            first_face,
-            runs: vec![],
-            total_advance: 0.0,
-        });
     }
     let mut buffer = UnicodeBuffer::new();
     buffer.push_str(text);
@@ -171,21 +324,18 @@ pub fn shape_runs(
         direction,
         axis,
     };
-    let mut runs = if let Some(full) = segment
-        .shape(first_face, 0..text.len())
-        .filter(|r| r.glyphs.iter().all(|g| g.glyph_id != 0))
-    {
-        vec![full]
-    } else {
-        faces.extend(
-            installed
-                .take()
-                .unwrap_or_else(|| db.installed(p.weight, p.style))
-                .iter()
-                .copied(),
-        );
-        segment.select(&faces, first_face)?
+    let (first_face, metrics, mut runs) = segment.select(p)?;
+    let visible = |cluster: u32| {
+        text.get(cluster as usize..)
+            .and_then(|s| s.chars().next())
+            .is_some_and(|c| !ignorable(c))
     };
+    let last_visible = runs
+        .iter()
+        .rev()
+        .flat_map(|r| r.glyphs.iter().rev())
+        .find(|g| visible(g.cluster))
+        .map(|g| g.cluster);
     let mut total_advance = 0.0;
     let mut glyphs = runs.iter_mut().flat_map(|r| r.glyphs.iter_mut()).peekable();
     while let Some(g) = glyphs.next() {
@@ -204,7 +354,8 @@ pub fn shape_runs(
             {
                 *advance += p.word_spacing;
             }
-            if glyphs.peek().is_some() && p.letter_spacing.is_finite() {
+            if visible(g.cluster) && Some(g.cluster) != last_visible && p.letter_spacing.is_finite()
+            {
                 *advance += p.letter_spacing;
             }
         }
@@ -212,6 +363,7 @@ pub fn shape_runs(
     }
     total_advance.is_finite().then_some(ShapedTextWithFonts {
         first_face,
+        metrics,
         runs,
         total_advance,
     })

@@ -2,7 +2,7 @@
 use caseless::Caseless;
 use fontdb::{Database, FaceInfo, Family, Source, Style, ID};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 type InstalledCache = Mutex<HashMap<(u16, Style), Arc<[ID]>>>;
 
@@ -11,7 +11,6 @@ pub(super) struct Index {
     names: Families,
     primary: Families,
     installed: InstalledCache,
-    pages: HashMap<ID, OnceLock<Box<[u64; 68]>>>,
 }
 
 fn fold(name: &str) -> String {
@@ -81,7 +80,17 @@ impl Index {
             names,
             primary,
             installed: Mutex::default(),
-            pages: db.faces().map(|f| (f.id, OnceLock::new())).collect(),
+        }
+    }
+
+    pub(crate) fn generic(name: &str) -> Option<Family<'static>> {
+        match fold(name).as_str() {
+            "serif" => Some(Family::Serif),
+            "sans-serif" => Some(Family::SansSerif),
+            "monospace" => Some(Family::Monospace),
+            "cursive" => Some(Family::Cursive),
+            "fantasy" => Some(Family::Fantasy),
+            _ => None,
         }
     }
 
@@ -92,25 +101,16 @@ impl Index {
         weight: u16,
         style: Style,
     ) -> Option<ID> {
-        let key = fold(name);
-        let generic = match key.as_str() {
-            "serif" => Family::Serif,
-            "sans-serif" => Family::SansSerif,
-            "monospace" => Family::Monospace,
-            "cursive" => Family::Cursive,
-            "fantasy" => Family::Fantasy,
-            _ => return choose(db, self.names.get(&key)?, weight, style),
-        };
-        choose(
-            db,
-            self.names.get(&fold(db.family_name(&generic)))?,
-            weight,
-            style,
-        )
+        let key = Self::generic(name)
+            .map_or_else(|| fold(name), |generic| fold(db.family_name(&generic)));
+        choose(db, self.names.get(&key)?, weight, style)
     }
 }
 
 impl super::FontDatabase {
+    pub(crate) fn is_generic(name: &str) -> bool {
+        Index::generic(name).is_some()
+    }
     pub(crate) fn installed(&self, weight: u16, style: Style) -> Arc<[ID]> {
         let key = (weight, style);
         let cache = || {
@@ -138,34 +138,5 @@ impl super::FontDatabase {
             lists.insert(key, Arc::clone(&ids));
         }
         ids
-    }
-
-    // 0x110000 scalar slots / 256 codepoints per page / 64 pages per word.
-    // Each installed face incurs at most one cmap walk per database. A hit
-    // is conservative and still needs a shaping trial.
-    pub(crate) fn may_cover(&self, id: ID, c: char) -> bool {
-        let Some(slot) = self.index.pages.get(&id) else {
-            return false;
-        };
-        let pages = slot.get_or_init(|| {
-            let mut bits = Box::new([0_u64; 68]);
-            let _ = self.db.with_face_data(id, |bytes, index| {
-                let face = rustybuzz::Face::from_slice(bytes, index)?;
-                for table in face.tables().cmap?.subtables {
-                    if table.is_unicode() {
-                        table.codepoints(|cp| {
-                            let page = (cp >> 8) as usize;
-                            if let Some(word) = bits.get_mut(page / 64) {
-                                *word |= 1 << (page % 64);
-                            }
-                        });
-                    }
-                }
-                Some(())
-            });
-            bits
-        });
-        let page = (c as usize) >> 8;
-        pages[page / 64] & (1 << (page % 64)) != 0
     }
 }

@@ -109,6 +109,8 @@ proc-macro2 = "1"
 phf = "0.14"
 phf_codegen = "0.14"
 caseless = "0.2"
+icu_properties = "2"
+unicode-normalization = "0.1"
 fontdb = "0.24"
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 rustybuzz = "0.20"

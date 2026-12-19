@@ -102,100 +102,98 @@ fn shape_with_options(
     text: &str,
     vertical: bool,
 ) -> Option<ShapedText> {
-    shape_span(db, font_id, font_size, text, vertical, None)
+    db.with_face_data(font_id, |data, index| {
+        let mut face = rustybuzz::Face::from_slice(data, index)?;
+        shape_span(&mut face, font_size, text, vertical, None)
+    })?
 }
 
 /// Face boundaries must not reset segment direction or joining context.
 pub(crate) fn shape_span(
-    db: &FontDatabase,
-    font_id: fontdb::ID,
+    face: &mut rustybuzz::Face<'_>,
     font_size: f32,
     text: &str,
     vertical: bool,
     context: Option<(rustybuzz::Direction, &str, &str)>,
 ) -> Option<ShapedText> {
-    db.with_face_data(font_id, |data, face_index| {
-        let mut face = rustybuzz::Face::from_slice(data, face_index)?;
-        // Clamp font_size to valid range: non-negative, finite, within u16 ppem range.
-        // NaN.is_finite() is false, so this also handles NaN inputs.
-        if !font_size.is_finite() || font_size < 0.0 {
-            return None;
-        }
-        let clamped_size = font_size.min(f32::from(u16::MAX));
-        let scale = pixel_scale(&face, clamped_size)?;
+    // Clamp font_size to valid range: non-negative, finite, within u16 ppem range.
+    // NaN.is_finite() is false, so this also handles NaN inputs.
+    if !font_size.is_finite() || font_size < 0.0 {
+        return None;
+    }
+    let clamped_size = font_size.min(f32::from(u16::MAX));
+    let scale = pixel_scale(face, clamped_size)?;
 
-        // Set ppem for hinting.
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let ppem = (clamped_size.round() as u16).max(1);
-        face.set_pixels_per_em(Some((ppem, ppem)));
+    // Set ppem for hinting.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let ppem = (clamped_size.round() as u16).max(1);
+    face.set_pixels_per_em(Some((ppem, ppem)));
 
-        let mut buffer = rustybuzz::UnicodeBuffer::new();
-        buffer.push_str(text);
-        if let Some((direction, pre, post)) = context {
-            buffer.set_direction(direction);
-            buffer.set_pre_context(pre);
-            buffer.set_post_context(post);
-        }
+    let mut buffer = rustybuzz::UnicodeBuffer::new();
+    buffer.push_str(text);
+    if let Some((direction, pre, post)) = context {
+        buffer.set_direction(direction);
+        buffer.set_pre_context(pre);
+        buffer.set_post_context(post);
+    }
 
-        let features;
-        let feature_slice: &[rustybuzz::Feature] = if vertical {
-            buffer.set_direction(rustybuzz::Direction::TopToBottom);
-            features =
-                rustybuzz::Feature::new(rustybuzz::ttf_parser::Tag::from_bytes(b"vert"), 1, ..);
-            std::slice::from_ref(&features)
+    let features;
+    let feature_slice: &[rustybuzz::Feature] = if vertical {
+        buffer.set_direction(rustybuzz::Direction::TopToBottom);
+        features = rustybuzz::Feature::new(rustybuzz::ttf_parser::Tag::from_bytes(b"vert"), 1, ..);
+        std::slice::from_ref(&features)
+    } else {
+        &[]
+    };
+
+    let output = rustybuzz::shape(face, feature_slice, buffer);
+
+    let infos = output.glyph_infos();
+    let positions = output.glyph_positions();
+
+    let mut glyphs = Vec::with_capacity(infos.len());
+    let mut total_advance = 0.0;
+
+    #[allow(clippy::cast_precision_loss)]
+    for (info, pos) in infos.iter().zip(positions.iter()) {
+        let x_advance = (pos.x_advance as f32) * scale;
+        let x_offset = (pos.x_offset as f32) * scale;
+
+        // rustybuzz uses font coordinate space where y-axis points upward.
+        // In TTB mode, downward advance produces negative y_advance/y_offset.
+        // Negate to convert to screen coordinates (y-axis points downward).
+        let y_advance = if vertical {
+            -((pos.y_advance as f32) * scale)
         } else {
-            &[]
+            (pos.y_advance as f32) * scale
+        };
+        let y_offset = if vertical {
+            -((pos.y_offset as f32) * scale)
+        } else {
+            (pos.y_offset as f32) * scale
         };
 
-        let output = rustybuzz::shape(&face, feature_slice, buffer);
+        // rustybuzz guarantees glyph_id <= u16::MAX.
+        debug_assert!(u16::try_from(info.glyph_id).is_ok());
+        #[allow(clippy::cast_possible_truncation)]
+        let glyph_id = info.glyph_id as u16;
 
-        let infos = output.glyph_infos();
-        let positions = output.glyph_positions();
+        glyphs.push(ShapedGlyph {
+            glyph_id,
+            x_advance,
+            y_advance,
+            x_offset,
+            y_offset,
+            cluster: info.cluster,
+        });
 
-        let mut glyphs = Vec::with_capacity(infos.len());
-        let mut total_advance = 0.0;
+        total_advance += if vertical { y_advance } else { x_advance };
+    }
 
-        #[allow(clippy::cast_precision_loss)]
-        for (info, pos) in infos.iter().zip(positions.iter()) {
-            let x_advance = (pos.x_advance as f32) * scale;
-            let x_offset = (pos.x_offset as f32) * scale;
-
-            // rustybuzz uses font coordinate space where y-axis points upward.
-            // In TTB mode, downward advance produces negative y_advance/y_offset.
-            // Negate to convert to screen coordinates (y-axis points downward).
-            let y_advance = if vertical {
-                -((pos.y_advance as f32) * scale)
-            } else {
-                (pos.y_advance as f32) * scale
-            };
-            let y_offset = if vertical {
-                -((pos.y_offset as f32) * scale)
-            } else {
-                (pos.y_offset as f32) * scale
-            };
-
-            // rustybuzz guarantees glyph_id <= u16::MAX.
-            debug_assert!(u16::try_from(info.glyph_id).is_ok());
-            #[allow(clippy::cast_possible_truncation)]
-            let glyph_id = info.glyph_id as u16;
-
-            glyphs.push(ShapedGlyph {
-                glyph_id,
-                x_advance,
-                y_advance,
-                x_offset,
-                y_offset,
-                cluster: info.cluster,
-            });
-
-            total_advance += if vertical { y_advance } else { x_advance };
-        }
-
-        Some(ShapedText {
-            glyphs,
-            total_advance,
-        })
-    })?
+    Some(ShapedText {
+        glyphs,
+        total_advance,
+    })
 }
 
 #[cfg(test)]

@@ -17,8 +17,8 @@ use super::text::shape_segment;
 use super::{
     apply_opacity, bidi_visual_order, collapse_segments, compute_text_align_offset,
     find_nearest_layout_box, place_glyphs, place_glyphs_vertical, resolve_text_align, PaintContext,
-    DECORATION_THICKNESS_DIVISOR, DEFAULT_DESCENT_FACTOR, LINE_THROUGH_POSITION_FACTOR,
-    OVERLINE_POSITION_FACTOR, UNDERLINE_POSITION_FACTOR,
+    DECORATION_THICKNESS_DIVISOR, LINE_THROUGH_POSITION_FACTOR, OVERLINE_POSITION_FACTOR,
+    UNDERLINE_POSITION_FACTOR,
 };
 use elidex_text::ShapeAxis;
 
@@ -347,9 +347,8 @@ pub(super) fn emit_text_segment(
         return;
     };
     let text_color = apply_opacity(seg.color, seg.opacity);
-    let metrics = font_db.font_metrics(shaped.first_face, seg.font_size);
-    let ascent = metrics.map_or(seg.font_size, |m| m.ascent);
-    let descent = metrics.map_or(-seg.font_size * DEFAULT_DESCENT_FACTOR, |m| m.descent);
+    let ascent = shaped.metrics.ascent;
+    let descent = shaped.metrics.descent;
     let baseline_y = line_top_y + ascent;
 
     let seg_start_x = *cursor_x;

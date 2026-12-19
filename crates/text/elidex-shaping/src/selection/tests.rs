@@ -123,3 +123,78 @@ fn composed_cluster_keeps_the_source_range_across_a_face_change() {
         assert!((result.total_advance - 14.).abs() < 0.001);
     }
 }
+
+#[test]
+fn cmap_coverage_precedes_shaper_substitutions() {
+    let db = FontDatabase::from_fixtures(&[LATIN, KANA], "Straße Å");
+    let shape = |s: &str| shape_runs(&db, &params(), s, ShapeAxis::Horizontal).unwrap();
+    let kana = db.query(&["Kana"], 400, FontStyle::Normal).unwrap();
+    for input in ["漢\u{301}", "\u{a0}", "❤\u{fe0f}"] {
+        let run = shape(input);
+        assert_eq!(run.runs[0].font_id, kana, "{input}");
+        assert_ne!(run.runs[0].glyphs[0].glyph_id, 0);
+    }
+    assert_eq!(shape("❤\u{fe0f}").runs[0].glyphs[0].glyph_id, 3);
+    assert_ne!(shape("❤").runs[0].font_id, kana);
+    assert!((shape("\u{a0}").total_advance - 8.).abs() < 0.001);
+}
+
+#[test]
+fn private_use_requires_explicit_family() {
+    for generic in ["Kana", "Straße Å"] {
+        let db = FontDatabase::from_fixtures(&[LATIN, KANA], generic);
+        let glyph = |families: &[&str]| {
+            let result = shape_runs(
+                &db,
+                &TextMeasureParams {
+                    families,
+                    ..params()
+                },
+                "\u{e001}",
+                ShapeAxis::Horizontal,
+            )
+            .unwrap();
+            let id = result.runs[0].glyphs[0].glyph_id;
+            let expected = if id == 0 { 7. } else { 8. };
+            assert!((result.total_advance - expected).abs() < 0.001);
+            id
+        };
+        assert_eq!(glyph(&["serif"]), 0);
+        assert_eq!(glyph(&["Straße Å"]), 0);
+        assert_ne!(glyph(&["serif", "Kana"]), 0);
+    }
+}
+
+#[test]
+fn ignorable_does_not_add_tracking() {
+    let db = FontDatabase::from_fixtures(&[LATIN], "Straße Å");
+    let p = TextMeasureParams {
+        letter_spacing: 2.,
+        ..params()
+    };
+    for input in ["A\u{200b}B", "\u{200b}AB", "AB\u{200b}"] {
+        let result = shape_runs(&db, &p, input, ShapeAxis::Horizontal).unwrap();
+        assert!((result.total_advance - 12.).abs() < 0.001);
+    }
+}
+
+#[test]
+fn malformed_head_does_not_supply_first_face() {
+    let mut broken = LATIN.to_vec();
+    let head = broken[12..]
+        .as_chunks::<16>()
+        .0
+        .iter()
+        .find(|table| &table[..4] == b"head")
+        .unwrap();
+    let offset = u32::from_be_bytes(head[8..12].try_into().unwrap()) as usize;
+    broken[offset + 18..offset + 20].fill(0);
+    let db = FontDatabase::from_fixtures(&[&broken, KANA], "Straße Å");
+    assert!(db.query(&["serif"], 400, FontStyle::Normal).is_some());
+    let valid = db.query(&["Kana"], 400, FontStyle::Normal).unwrap();
+    for input in ["", "漢", "A"] {
+        let shaped = shape_runs(&db, &params(), input, ShapeAxis::Horizontal).unwrap();
+        assert_eq!(shaped.first_face, valid);
+        assert!(shaped.runs.iter().all(|r| r.font_id == valid));
+    }
+}

@@ -1,5 +1,6 @@
 """Original MIT test outlines. Run with uv run --with fonttools==4.68.0."""
 from pathlib import Path
+from fontTools.ttLib.tables._c_m_a_p import CmapSubtable
 from fontTools.feaLib.builder import addOpenTypeFeaturesFromString
 from fontTools.fontBuilder import FontBuilder
 from fontTools.pens.ttGlyphPen import TTGlyphPen
@@ -38,9 +39,17 @@ def fixture(file, family, chars, advance, weight=400):
                   sTypoDescender=-200, usWinAscent=800, usWinDescent=200)
     font.setupPost()
     if file == "kana":
+        variants = CmapSubtable.newSubtable(14)
+        variants.platformID, variants.platEncID, variants.language = 0, 5, 0
+        variants.cmap = {}
+        variants.uvsDict = {0xFE0F: [(0x2764, "uni6F22")]}
+        font.font["cmap"].tables.append(variants)
         addOpenTypeFeaturesFromString(font.font, """
             languagesystem DFLT dflt;
             languagesystem kana dflt;
+            feature liga {
+                sub uni3042 uni3044 uni3046 by uni6F22;
+            } liga;
             feature kern {
                 pos uni3044 uni3046 200;
                 pos uni3044 uni3042 -200;
@@ -51,7 +60,7 @@ def fixture(file, family, chars, advance, weight=400):
     font.save(Path(__file__).with_name(file + ".ttf"))
 
 
-fixture("latin", "Straße Å", " ABאגÅ", 500)
+fixture("latin", "Straße Å", " ABאגÅ❤", 500)
 fixture("alternate", "Straße Å", " AB", 600)
 fixture("medium", "Straße Å", " AB漢", 500, 500)
-fixture("kana", "Kana", " あ漢いうב", 800)
+fixture("kana", "Kana", " あ漢いうב❤\u00a0\ue001", 800)

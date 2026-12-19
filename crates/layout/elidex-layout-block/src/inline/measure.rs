@@ -78,6 +78,8 @@ pub(super) fn measure_segment_widths(
     segment: &str,
     axis: ShapeAxis,
 ) -> (f32, f32) {
+    #[cfg(test)]
+    PACK_BYTES.with(|n| n.set(n.get() + segment.len()));
     let seg_width = measure_on_axis(font_db, params, segment, axis).map_or(0.0, |m| m.width);
     let trimmed = segment.trim_end_matches(super::is_collapsible_space);
     let trimmed_width = if trimmed.len() == segment.len() {
@@ -85,7 +87,14 @@ pub(super) fn measure_segment_widths(
     } else if trimmed.is_empty() {
         0.0
     } else {
+        #[cfg(test)]
+        PACK_BYTES.with(|n| n.set(n.get() + trimmed.len()));
         measure_on_axis(font_db, params, trimmed, axis).map_or(0.0, |m| m.width)
     };
     (seg_width, trimmed_width)
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static PACK_BYTES:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};
 }

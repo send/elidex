@@ -35,6 +35,17 @@ pub(crate) fn pixel_scale(face: &rustybuzz::Face, font_size: f32) -> Option<f32>
     Some(font_size / f32::from(upem))
 }
 
+impl FontMetrics {
+    pub(crate) fn from_face(face: &rustybuzz::Face<'_>, size: f32) -> Option<Self> {
+        let scale = pixel_scale(face, size)?;
+        Some(Self {
+            ascent: f32::from(face.ascender()) * scale,
+            descent: f32::from(face.descender()) * scale,
+            line_gap: f32::from(face.line_gap()) * scale,
+        })
+    }
+}
+
 impl FontDatabase {
     /// Creates a new font database loaded with system fonts.
     pub fn new() -> Self {
@@ -115,18 +126,7 @@ impl FontDatabase {
     pub fn font_metrics(&self, id: fontdb::ID, font_size: f32) -> Option<FontMetrics> {
         self.db.with_face_data(id, |data, face_index| {
             let face = rustybuzz::Face::from_slice(data, face_index)?;
-            let scale = pixel_scale(&face, font_size)?;
-
-            // ttf_parser::Face methods via Deref: ascender(), descender(), line_gap()
-            let ascent = f32::from(face.ascender()) * scale;
-            let descent = f32::from(face.descender()) * scale;
-            let line_gap = f32::from(face.line_gap()) * scale;
-
-            Some(FontMetrics {
-                ascent,
-                descent,
-                line_gap,
-            })
+            FontMetrics::from_face(&face, font_size)
         })?
     }
 

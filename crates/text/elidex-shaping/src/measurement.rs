@@ -55,7 +55,7 @@ pub fn measure_on_axis(
     axis: ShapeAxis,
 ) -> Option<TextMetrics> {
     let shaped = shape_runs(db, params, text, axis)?;
-    let metrics = db.font_metrics(shaped.first_face, params.font_size)?;
+    let metrics = shaped.metrics;
     Some(TextMetrics {
         width: shaped.total_advance,
         ascent: metrics.ascent,

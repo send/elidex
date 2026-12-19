@@ -19,6 +19,7 @@ use super::measure::measure_segment_widths;
 use super::InlineItem;
 
 mod boxes;
+mod fit;
 mod fragment;
 mod items;
 mod justify;
@@ -96,6 +97,7 @@ pub(super) struct LinePacker {
     /// (CSS 2.1 §10.3.7 left/right / §10.6.4 top, mapped to logical axes).
     /// Stored as `Point(inline_pos, block_pos)` in logical coordinates.
     pub static_positions: HashMap<Entity, (usize, Point)>,
+    lookahead_bytes: usize,
     current_inline: f32,
     current_line_height: f32,
     current_block_offset: f32,
@@ -181,6 +183,7 @@ impl LinePacker {
             line_boxes: Vec::new(),
             entity_bounds: HashMap::new(),
             static_positions: HashMap::new(),
+            lookahead_bytes: 0,
             current_inline: 0.0,
             current_line_height: 0.0,
             current_block_offset: 0.0,
@@ -486,29 +489,35 @@ impl LinePacker {
         }
     }
 
+    pub fn reserve_lookahead(&mut self, pieces: &[PackItem]) {
+        self.lookahead_bytes = pieces
+            .iter()
+            .map(|p| match p {
+                PackItem::Text { text, .. } => text.len(),
+                _ => 0,
+            })
+            .sum::<usize>()
+            .saturating_mul(8);
+    }
+
     // A per-PackItem dispatch (Text / Atomic / Placeholder) with baseline capture +
     // the static-vs-positioned atomic routing inline — naturally long, like the
     // sibling `layout_inline_context_fragmented` / `layout_atomic_items`.
     #[allow(clippy::too_many_lines)]
     pub fn pack(
         &mut self,
-        pi: &PackItem,
+        pieces: &[PackItem],
         items: &[InlineItem],
         dom: &EcsDom,
         font_db: &FontDatabase,
         containing_inline_size: f32,
         is_vertical: bool,
-    ) {
+    ) -> usize {
         self.placed_line = self.line_boxes.len();
-        match pi {
-            PackItem::Text {
-                item_index,
-                text,
-                break_after,
-                ..
-            } => {
+        match &pieces[0] {
+            PackItem::Text { item_index, .. } => {
                 let InlineItem::Text(run) = &items[*item_index] else {
-                    return;
+                    return 1;
                 };
                 let fam = run.family_refs();
                 let params = run.measure_params(&fam);
@@ -517,34 +526,33 @@ impl LinePacker {
                 } else {
                     run.line_height
                 };
-                // Measure the exact candidate paint will shape. Pair adjustments,
-                // ligatures and tracking can move the cut in either direction.
                 let axis = self.flow_align.axis;
-                let previous = run
-                    .group_key
-                    .filter(|_| self.last_placed_entity == Some(run.entity))
-                    .and_then(|key| self.current_line_runs.get(&key))
-                    .and_then(|bucket| bucket.last());
-                let (seg_width, trimmed_width) = if let Some(InlineFlowRun::Text {
-                    text: prefix,
-                    inline_start,
-                    ..
-                }) = previous
-                {
-                    let joined = format!("{prefix}{text}");
-                    let (full, trimmed) = measure_segment_widths(font_db, &params, &joined, axis);
-                    let prior = self.current_inline - *inline_start;
-                    if self.current_inline + (trimmed - prior) > containing_inline_size
-                        && self.on_line
-                    {
-                        self.flush_line(FlushReason::SoftWrap);
-                        measure_segment_widths(font_db, &params, text, axis)
-                    } else {
-                        (full - prior, trimmed - prior)
-                    }
+                let nowrap = matches!(run.white_space, WhiteSpace::Pre | WhiteSpace::NoWrap);
+                let limit = if nowrap {
+                    f32::INFINITY
                 } else {
-                    measure_segment_widths(font_db, &params, text, axis)
+                    containing_inline_size
                 };
+                let measure = |s: &str| measure_segment_widths(font_db, &params, s, axis);
+                let mut line = fit::fit(
+                    pieces,
+                    *item_index,
+                    limit - self.current_inline,
+                    &mut self.lookahead_bytes,
+                    measure,
+                );
+                if self.on_line && self.current_inline + line.trimmed > limit {
+                    self.flush_line(FlushReason::SoftWrap);
+                    self.on_line = false;
+                    line = fit::fit(
+                        pieces,
+                        *item_index,
+                        limit,
+                        &mut self.lookahead_bytes,
+                        measure,
+                    );
+                }
+                let text = line.text.as_str();
 
                 // Whether this segment gives the line its height (generates a box).
                 // For preserved white-space (`pre`/`pre-wrap`) every non-empty segment
@@ -576,7 +584,7 @@ impl LinePacker {
                 // suppressed collapsible-whitespace segments, so the baseline reflects
                 // the first rendered line rather than whitespace that generates no box.
                 if contributes_content && self.first_baseline.is_none() && !is_vertical {
-                    if let Some(metrics) = measure_text(font_db, &params, text) {
+                    if let Some(metrics) = measure_text(font_db, &params, "") {
                         let em_height = metrics.ascent - metrics.descent;
                         // Guard: em_height can be 0/negative (malformed font metrics) or
                         // line_height can be NaN/inf from bad CSS — sanitize to avoid
@@ -592,19 +600,23 @@ impl LinePacker {
                 }
 
                 self.place_item(
-                    seg_width,
-                    trimmed_width,
+                    line.full,
+                    line.trimmed,
                     seg_line_advance,
                     run.entity,
-                    containing_inline_size,
+                    limit,
                     contributes_content,
                     FlowMember::Text(text),
                     run.group_key,
                 );
 
-                if *break_after == Some(BreakOpportunity::Mandatory) {
+                if line.forced {
                     self.force_break();
+                } else if line.wrap {
+                    self.flush_line(FlushReason::SoftWrap);
+                    self.on_line = false;
                 }
+                return line.count;
             }
             PackItem::Atomic { item_index } => {
                 let InlineItem::Atomic {
@@ -615,7 +627,7 @@ impl LinePacker {
                     positioned,
                 } = &items[*item_index]
                 else {
-                    return;
+                    return 1;
                 };
 
                 // Capture baseline from atomic box if no text baseline yet.
@@ -679,6 +691,7 @@ impl LinePacker {
                 );
             }
         }
+        1
     }
 
     #[allow(clippy::too_many_arguments)]
