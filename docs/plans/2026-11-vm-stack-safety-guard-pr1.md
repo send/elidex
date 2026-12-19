@@ -14,6 +14,18 @@ every measurement names its log under `H/logs/`.
 section (P0 umbrella §7 L-1); the `interpreter.rs` prereq split (§5.1; discharged by #615); Slice F (§5.5); the CI/tools
 `ci.yml` PRs, for the release leg (satisfied). NativeError E1 is not ordered against PR-1 (PM 490).
 
+**Split, 2026-12-20 (PM 2162): PR-1a first, the rest later.** PR-1a is the primitive (§4) and the choke points
+CP-1 / CP-2 (§5.1), with the `rt_*`, bound and reserve cells of §8, mutants M-CP1 / M-CP2, the cost measurement
+(§10, `cb` and `gen`) and the stack-switching bans (§4.4). It lands **before** the P0 slices that are still open
+(P0a-2a, P0a-2b, P0b-VM-1, P0b-VM-2, P0b-L3): the precondition above holds for the rest of PR-1 only.
+Reason: a consumer that turns the error into a lasting wrong fact is first reached where the process aborts
+today, so no working result gets worse, and ordinary recursive code stops killing the renderer now.
+Everything else here (the walkers, the regexp front door, the cut check, the CI leg) is the rest of PR-1,
+after those slices. Until then a deep JSON value or regexp handled near the limit can still abort, and a long
+left-deep chain still does. In PR-1a `ensure_stack` takes no argument, since both callers ask for the same
+reserve; the regexp front door adds the parameter when it needs it. `From<StackExhausted> for CompileError` and
+the parser's error kind come with their first producer.
+
 **Base-case reason (single PR).** PR-1 is a narrowly scoped per-PR slice under the approved
 umbrella that passes its own plan-review; under CLAUDE.md's edge-dense rule (c) that makes it a
 terminal unit, so it is not re-split for touching the same subsystem as its siblings.

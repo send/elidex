@@ -1,0 +1,181 @@
+//! How much of the running thread's Rust stack is left.
+//!
+//! JS that recurses through a native callback, a getter, a generator or a
+//! synchronous construct nests the interpreter's `run()` on the Rust stack.
+//! Nothing in JS bounds that depth, and running out of stack kills the
+//! process.  [`ensure_stack`] asks first, so that the recursion ends in an
+//! error instead.  No spec defines the limit: ECMA-262 §17 lists no resource
+//! limit, and §9.4 gives the execution context stack no bound.
+//!
+//! The lower end of the stack is read from the OS once per thread and cached.
+//! That is sound because nothing in the engine switches stacks; `deny.toml`
+//! bans the crates that would.
+//!
+//! Plan: `docs/plans/2026-11-vm-stack-safety-guard-pr1.md` §4.
+
+use std::cell::Cell;
+
+/// Not enough Rust stack is left for the requested work.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct StackExhausted;
+
+/// The bytes an entry into the interpreter asks for.  It covers what runs
+/// before the next check, building the error and unwinding to the handler
+/// (measured: about 31 KiB in debug builds, 15 KiB in release).  The margin is
+/// for natives that recurse without a check of their own.
+const RESERVE: usize = 256 * 1024;
+
+/// Without a bound from the OS, the stack is taken to end this far below the
+/// thread's first check.  Failing early gives a catchable error; failing late
+/// gives an abort.
+const FALLBACK_SPAN: usize = 1024 * 1024;
+
+thread_local! {
+    /// The lowest address of this thread's stack; 0 until the first check.
+    static LOW: Cell<usize> = const { Cell::new(0) };
+}
+
+/// `Ok` if this thread's stack has room for one more entry into the
+/// interpreter.
+#[inline]
+pub(crate) fn ensure_stack() -> Result<(), StackExhausted> {
+    let low = match LOW.with(Cell::get) {
+        0 => init_low(),
+        low => low,
+    };
+    if stack_pointer().saturating_sub(low) < reserve() {
+        Err(StackExhausted)
+    } else {
+        Ok(())
+    }
+}
+
+/// An address in the current stack frame.
+#[inline]
+fn stack_pointer() -> usize {
+    let local = 0u8;
+    std::ptr::from_ref(std::hint::black_box(&local)).addr()
+}
+
+#[cold]
+fn init_low() -> usize {
+    let low = known_low().unwrap_or_else(|| stack_pointer().saturating_sub(FALLBACK_SPAN));
+    // 0 means "not read yet".
+    let low = low.max(1);
+    LOW.with(|cell| cell.set(low));
+    low
+}
+
+#[cfg(not(test))]
+#[inline]
+fn reserve() -> usize {
+    RESERVE
+}
+
+#[cfg(not(test))]
+fn known_low() -> Option<usize> {
+    os_low()
+}
+
+#[cfg(test)]
+use test_seam::{known_low, reserve};
+
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+fn os_low() -> Option<usize> {
+    // SAFETY: `pthread_self` is the calling thread's own handle, live for both
+    // calls, and neither call writes through a pointer.
+    let (top, size) = unsafe {
+        let thread = libc::pthread_self();
+        (
+            libc::pthread_get_stackaddr_np(thread).addr(),
+            libc::pthread_get_stacksize_np(thread),
+        )
+    };
+    if size == 0 {
+        return None;
+    }
+    top.checked_sub(size)
+}
+
+#[cfg(target_os = "linux")]
+#[allow(unsafe_code)]
+fn os_low() -> Option<usize> {
+    let mut attr = std::mem::MaybeUninit::<libc::pthread_attr_t>::uninit();
+    let mut low = std::ptr::null_mut();
+    let mut size = 0;
+    // SAFETY: `pthread_getattr_np` initializes `attr` when it returns 0, and
+    // only then is it read and destroyed (once).  `low` and `size` are live
+    // locals.
+    let status = unsafe {
+        if libc::pthread_getattr_np(libc::pthread_self(), attr.as_mut_ptr()) != 0 {
+            return None;
+        }
+        let status = libc::pthread_attr_getstack(attr.as_ptr(), &raw mut low, &raw mut size);
+        libc::pthread_attr_destroy(attr.as_mut_ptr());
+        status
+    };
+    (status == 0 && !low.is_null()).then(|| low.addr())
+}
+
+#[cfg(target_os = "windows")]
+#[allow(unsafe_code)]
+// The `Result`-like shape of the other platforms; this call cannot fail.
+#[allow(clippy::unnecessary_wraps)]
+fn os_low() -> Option<usize> {
+    let mut low = 0;
+    let mut high = 0;
+    // SAFETY: both pointers are to live locals, which the call fills in.
+    unsafe {
+        windows_sys::Win32::System::Threading::GetCurrentThreadStackLimits(
+            &raw mut low,
+            &raw mut high,
+        );
+    }
+    Some(low)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+fn os_low() -> Option<usize> {
+    None
+}
+
+/// Overrides for one test thread.
+#[cfg(test)]
+pub(crate) mod test_seam {
+    use std::cell::Cell;
+
+    thread_local! {
+        static RESERVE: Cell<usize> = const { Cell::new(super::RESERVE) };
+        static BOUND_UNKNOWN: Cell<bool> = const { Cell::new(false) };
+    }
+
+    pub(super) fn reserve() -> usize {
+        RESERVE.with(Cell::get)
+    }
+
+    pub(super) fn known_low() -> Option<usize> {
+        if BOUND_UNKNOWN.with(Cell::get) {
+            None
+        } else {
+            super::os_low()
+        }
+    }
+
+    /// Ask for `bytes` in place of the production reserve on this thread.
+    pub(crate) fn set_reserve(bytes: usize) {
+        RESERVE.with(|cell| cell.set(bytes));
+    }
+
+    /// Act as if the OS did not report this thread's stack.  Call it before the
+    /// thread's first check.
+    pub(crate) fn forget_bound() {
+        assert_eq!(super::LOW.with(Cell::get), 0, "the bound is already read");
+        BOUND_UNKNOWN.with(|cell| cell.set(true));
+    }
+
+    /// The bound the OS reports for this thread.
+    pub(crate) fn os_bound() -> Option<usize> {
+        super::os_low()
+    }
+}
