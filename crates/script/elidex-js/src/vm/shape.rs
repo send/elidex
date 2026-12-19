@@ -19,8 +19,8 @@
 //! - [`TransitionKey::Add`]: a new property is added (slot count grows by 1).
 //! - [`TransitionKey::Reconfigure`]: an existing property's attributes change
 //!   (slot count stays the same).  This covers `Object.defineProperty` attribute
-//!   changes and data↔accessor conversions without falling back to Dictionary
-//!   mode.
+//!   changes and data↔accessor conversions. Both transitions count towards
+//!   the receiver’s limit before conversion to dictionary storage.
 
 use std::collections::HashMap;
 
@@ -31,6 +31,9 @@ pub type ShapeId = u32;
 
 /// The root (empty) shape.  Always `shapes[0]`.
 pub const ROOT_SHAPE: ShapeId = 0;
+
+/// Bound the number of full property maps retained per distinct chain.
+pub(super) const TRANSITION_LIMIT: u16 = 16;
 
 /// Property attributes tracked per slot in the Shape.
 ///
@@ -172,8 +175,8 @@ impl Shape {
 
     /// Number of properties described by this shape.
     #[inline]
-    pub fn property_count(&self) -> u16 {
-        self.ordered_entries.len() as u16
+    pub fn property_count(&self) -> usize {
+        self.ordered_entries.len()
     }
 
     /// Look up a property's slot index and attributes.

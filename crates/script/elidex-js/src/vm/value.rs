@@ -262,13 +262,16 @@ where
 
 /// Property storage for an object.
 ///
-/// Shared shapes describe new objects. Deletion switches a
-/// receiver to its own insertion-ordered dictionary.
+/// New objects use shared shapes. Deletion or reaching the transition limit
+/// switches the receiver to its own insertion-ordered dictionary.
 pub enum PropertyStorage {
     /// Shape-based storage: the Shape defines property names, order and
     /// attributes; `slots[i]` holds the value for `shape.ordered_entries[i]`.
     Shaped {
         shape: super::shape::ShapeId,
+        /// Shape changes since installation. Receivers sharing a shape can
+        /// have different budgets left (e.g. an intrinsic and a plain object).
+        transitions: u16,
         slots: Vec<PropertyValue>,
     },
     /// Keyed fallback with stable insertion order.
@@ -281,6 +284,7 @@ impl PropertyStorage {
     pub fn shaped(shape: super::shape::ShapeId) -> Self {
         Self::Shaped {
             shape,
+            transitions: 0,
             slots: Vec::new(),
         }
     }
@@ -309,7 +313,7 @@ impl PropertyStorage {
         impl Iterator<Item = (PropertyKey, &'a PropertyValue, super::shape::PropertyAttrs)> + 'a,
     > {
         match self {
-            Self::Shaped { shape, slots } => {
+            Self::Shaped { shape, slots, .. } => {
                 let s = &shapes[*shape as usize];
                 PropertyIter::Shaped(
                     s.ordered_entries
@@ -350,7 +354,7 @@ impl PropertyStorage {
         shapes: &[super::shape::Shape],
     ) -> Option<(&PropertyValue, super::shape::PropertyAttrs)> {
         match self {
-            Self::Shaped { shape, slots } => {
+            Self::Shaped { shape, slots, .. } => {
                 let s = &shapes[*shape as usize];
                 s.lookup(key)
                     .map(|(idx, attrs)| (&slots[idx as usize], attrs))
@@ -366,7 +370,7 @@ impl PropertyStorage {
         shapes: &[super::shape::Shape],
     ) -> Option<(&mut PropertyValue, super::shape::PropertyAttrs)> {
         match self {
-            Self::Shaped { shape, slots } => {
+            Self::Shaped { shape, slots, .. } => {
                 let s = &shapes[*shape as usize];
                 s.lookup(key)
                     .map(move |(idx, attrs)| (&mut slots[idx as usize], attrs))
