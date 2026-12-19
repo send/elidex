@@ -349,3 +349,213 @@ fn mutation_observer_observe_null_options_uses_defaults() {
 fn mutation_observer_ctor_requires_new() {
     super::super::assert_ctor_requires_new("MutationObserver(function(){})", "MutationObserver");
 }
+
+// DOM §4.3.1 observe steps 1–2 use member presence to enable the type.
+// §4.3.2 queue a mutation record step 3.2.3 uses its value for oldValue.
+fn check_old_value_option(target: &str, kind: &str, options: &str, expected: &str) {
+    let script = format!(
+        r"
+        var el = document.createElement('div');
+        el.setAttribute('title', 'before');
+        var text = document.createTextNode('before');
+        var mo = new MutationObserver(function() {{}});
+        mo.observe({target}, {{{options}}});
+        el.setAttribute('title', 'after');
+        text.data = 'after';
+        var q = mo.takeRecords();
+        q.length === 1 && q[0].target === {target} && q[0].type === '{kind}' &&
+            q[0].oldValue === {expected} ? 'ok' : 'wrong record'
+    "
+    );
+    assert_eq!(run(&script), "ok", "{kind}, {options}");
+}
+
+#[test]
+fn observe_attribute_old_value_false_enables_omitted_attributes() {
+    check_old_value_option("el", "attributes", "attributeOldValue:false", "null");
+}
+
+#[test]
+fn observe_character_data_old_value_false_enables_omitted_character_data() {
+    check_old_value_option(
+        "text",
+        "characterData",
+        "characterDataOldValue:false",
+        "null",
+    );
+}
+
+#[test]
+fn observe_child_list_does_not_mask_implicit_attributes() {
+    check_old_value_option(
+        "el",
+        "attributes",
+        "childList:true, attributeOldValue:false",
+        "null",
+    );
+}
+
+#[test]
+fn observe_child_list_does_not_mask_implicit_character_data() {
+    check_old_value_option(
+        "text",
+        "characterData",
+        "childList:true, characterDataOldValue:false",
+        "null",
+    );
+}
+
+#[test]
+fn observe_true_old_value_delivers_the_previous_value() {
+    check_old_value_option("el", "attributes", "attributeOldValue:true", "'before'");
+    check_old_value_option(
+        "text",
+        "characterData",
+        "characterDataOldValue:true",
+        "'before'",
+    );
+}
+
+#[test]
+fn observe_explicit_false_type_stays_disabled() {
+    assert_eq!(
+        run(r"
+        var el = document.createElement('div');
+        var text = document.createTextNode('before');
+        var mo = new MutationObserver(function(){});
+        mo.observe(el, {childList:true, attributes:false, attributeOldValue:false});
+        mo.observe(text, {childList:true, characterData:false, characterDataOldValue:false});
+        el.setAttribute('title', 'after');
+        text.data = 'after';
+        mo.takeRecords().length === 0 ? 'ok' : 'unexpected record'
+    "),
+        "ok"
+    );
+}
+
+#[test]
+fn observe_empty_filter_enables_attributes_but_matches_no_names() {
+    assert_eq!(
+        run(r"
+        var el = document.createElement('div');
+        var mo = new MutationObserver(function(){});
+        mo.observe(el, {attributeFilter:[]});
+        el.setAttribute('title', 'after');
+        mo.takeRecords().length === 0 ? 'ok' : 'unexpected record'
+    "),
+        "ok"
+    );
+}
+
+#[test]
+fn observe_reads_each_member_once_and_treats_undefined_as_absent() {
+    assert_eq!(
+        run(r"
+        var a = 0, c = 0, f = 0, attrs = 0, data = 0, children = 0, subtree = 0;
+        var mo = new MutationObserver(function(){});
+        var options = {
+            get attributes() { attrs++; return undefined; },
+            get characterData() { data++; return undefined; },
+            get childList() { children++; return undefined; },
+            get subtree() { subtree++; return undefined; },
+            get attributeOldValue() { a++; return undefined; },
+            get characterDataOldValue() { c++; return undefined; },
+            get attributeFilter() { f++; return undefined; }
+        };
+        var rejected = false;
+        try { mo.observe(document, options); } catch (e) { rejected = e instanceof TypeError; }
+        rejected && a === 1 && c === 1 && f === 1 &&
+            attrs === 1 && data === 1 && children === 1 && subtree === 1 ? 'ok' : 'wrong conversion'
+    "),
+        "ok"
+    );
+}
+
+// Web IDL §3.2.17 step 4.1 interleaves each Get with its conversion.
+#[test]
+fn observe_converts_members_in_lexicographical_order() {
+    assert_eq!(
+        run(r"
+        var trace = '';
+        new MutationObserver(function(){}).observe(document, {
+            get subtree() { trace += 's'; },
+            get childList() { trace += 'l'; return true; },
+            get characterDataOldValue() { trace += 'o'; },
+            get characterData() { trace += 'c'; },
+            get attributes() { trace += 'a'; },
+            get attributeOldValue() { trace += 'v'; },
+            get attributeFilter() {
+                trace += 'f';
+                return [{ toString: function() { trace += 't'; return 'id'; } }];
+            }
+        });
+        trace
+    "),
+        "ftvacols"
+    );
+}
+
+#[test]
+fn observe_failed_filter_conversion_stops_before_later_getters() {
+    assert_eq!(
+        run(r"
+        var trace = '';
+        try {
+            new MutationObserver(function(){}).observe(document, {
+                get attributeFilter() { trace += 'filter'; return null; },
+                get attributeOldValue() { trace += 'old'; },
+                get childList() { throw 'late'; }
+            });
+        } catch (e) { trace += e instanceof TypeError ? ':TypeError' : ':wrong'; }
+        trace
+    "),
+        "filter:TypeError"
+    );
+}
+
+#[test]
+fn observe_undefined_type_is_absent_and_null_old_value_is_present() {
+    for options in [
+        "attributes:undefined, attributeOldValue:false",
+        "attributeOldValue:null",
+    ] {
+        check_old_value_option("el", "attributes", options, "null");
+    }
+    for options in [
+        "characterData:undefined, characterDataOldValue:false",
+        "characterDataOldValue:null",
+    ] {
+        check_old_value_option("text", "characterData", options, "null");
+    }
+}
+
+#[test]
+fn observe_null_type_is_explicit_false_and_undefined_filter_is_absent() {
+    assert_eq!(
+        run(r"
+        var el = document.createElement('div');
+        var text = document.createTextNode('before');
+        var mo = new MutationObserver(function(){});
+        mo.observe(el, {childList:true, attributes:null, attributeOldValue:false, attributeFilter:undefined});
+        mo.observe(text, {childList:true, characterData:null, characterDataOldValue:false});
+        el.setAttribute('title', 'after');
+        text.data = 'after';
+        mo.takeRecords().length === 0 ? 'ok' : 'unexpected record'
+    "),
+        "ok"
+    );
+}
+
+#[test]
+fn observe_null_filter_throws_even_with_child_list() {
+    assert_eq!(
+        run(r"
+        var result = 'accepted';
+        try {
+            new MutationObserver(function(){}).observe(document, {childList:true, attributeFilter:null});
+        } catch (e) { result = e instanceof TypeError ? 'TypeError' : 'wrong error'; }
+        result
+    "),
+        "TypeError"
+    );
+}

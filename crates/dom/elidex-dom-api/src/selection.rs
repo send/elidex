@@ -43,16 +43,11 @@
 //! # GC interaction
 //!
 //! `SelectionState` holds `Option<RangeId>` — a u64 — so it has no Entity
-//! references of its own to root. The VM-side wrapper layer
-//! (`vm/gc/trace.rs`) fans out from a marked `Selection` wrapper to the
-//! cached `Range` wrapper at `range_instances[active_range_id.bits()]`,
-//! which keeps the registry entry alive across sweeps only while that
-//! `Selection` wrapper is itself marked: neither the Selection state nor its
-//! wrapper is a GC root, so with both wrappers unreachable the sweep
-//! unregisters the active `RangeId` (slot
-//! `#11-selection-range-unregistered-by-gc`). If no Range wrapper has been
-//! materialised yet, `getRangeAt(0)` builds one on demand — `RangeId` is the
-//! source of truth.
+//! references of its own to root. The VM roots the `Selection` wrapper and the
+//! wrapper of the active range (`HostData::gc_root_object_ids`), so the sweep
+//! does not unregister the active `RangeId`. A range without a wrapper is
+//! never unregistered by the sweep; `getRangeAt(0)` builds its wrapper on
+//! demand — `RangeId` is the source of truth.
 
 use elidex_ecs::{EcsDom, Entity};
 use elidex_script_session::MutationRecord;
@@ -329,9 +324,8 @@ impl SelectionState {
             .with_range(id, dom, |range, dom| {
                 range_roots_are_document(range, owner_document, dom)
             })
-            // An unregistered active `RangeId` reads as "not in the document
-            // tree" here; the only known way to reach that state is the GC
-            // defect, slot `#11-selection-range-unregistered-by-gc`.
+            // The active range stays registered while the selection names it;
+            // an unregistered `RangeId` would read as "not in the document tree".
             .unwrap_or(false)
             .then_some(id)
     }
