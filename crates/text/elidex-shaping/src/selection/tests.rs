@@ -198,3 +198,21 @@ fn malformed_head_does_not_supply_first_face() {
         assert!(shaped.runs.iter().all(|r| r.font_id == valid));
     }
 }
+
+#[test]
+fn warmed_absent_page_skips_fallback_file() {
+    use crate::database::READS;
+    let db = FontDatabase::from_fixtures(&[KANA, LATIN], "Kana");
+    let latin = db.query(&["Straße Å"], 400, FontStyle::Normal).unwrap();
+    let p = TextMeasureParams {
+        families: &["Kana"],
+        ..params()
+    };
+    let missing = || shape_runs(&db, &p, "語", ShapeAxis::Horizontal).unwrap();
+    READS.with_borrow_mut(Vec::clear);
+    assert_eq!(missing().runs[0].glyphs[0].glyph_id, 0);
+    assert!(READS.with_borrow(|ids| ids.contains(&latin)));
+    READS.with_borrow_mut(Vec::clear);
+    assert_eq!(missing().runs[0].glyphs[0].glyph_id, 0);
+    assert!(!READS.with_borrow(|ids| ids.contains(&latin)));
+}

@@ -164,3 +164,97 @@ fn negative_tracking_uses_final_inline_rect() {
         rect.content
     );
 }
+
+fn split_text_case(
+    first: &str,
+    second: &str,
+    parent_css: &str,
+    span_css: &str,
+    nested: bool,
+) -> (EcsDom, elidex_ecs::Entity, elidex_ecs::Entity) {
+    let db = FontDatabase::from_fixtures(&[LATIN, KANA], "Straße Å");
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let html = dom.create_element_ownerless_fixture("html", Attributes::default());
+    let div = dom.create_element_ownerless_fixture("div", Attributes::default());
+    let span = dom.create_element_ownerless_fixture("span", Attributes::default());
+    let a = dom.create_text_ownerless_fixture(first);
+    let b = dom.create_text_ownerless_fixture(second);
+    for (p, c) in [
+        (doc, html),
+        (html, div),
+        (if nested { span } else { div }, a),
+        (div, span),
+        (span, b),
+    ] {
+        assert!(dom.append_child(p, c));
+    }
+    assert!(dom.set_attribute(div, "style", parent_css).did_set);
+    assert!(dom.set_attribute(span, "style", span_css).did_set);
+    let viewport = Size::new(320., 200.);
+    elidex_style::resolve_styles(&mut dom, &[], viewport);
+    elidex_layout::layout_tree(&mut dom, viewport, &db);
+    (dom, if nested { span } else { a }, span)
+}
+
+#[test]
+fn adjacent_nodes_keep_measured_runs() {
+    let (dom, key, span) = split_text_case(
+        "い",
+        "う",
+        "width:16px",
+        "font-family:Kana;font-size:10px",
+        true,
+    );
+    let flow = dom.world().get::<&InlineFlow>(key).unwrap();
+    let runs = &flow.fragments[0].lines[0].runs;
+    assert_eq!(runs.len(), 2);
+    assert_eq!(runs[0].text(), Some("い"));
+    assert_eq!(runs[1].text(), Some("う"));
+    assert!((runs[1].inline_start() - runs[0].inline_start() - 8.).abs() < 0.01);
+    let rect = dom.world().get::<&elidex_plugin::LayoutBox>(span).unwrap();
+    assert!((rect.content.size.width - 16.).abs() < 0.01);
+}
+
+#[test]
+fn normal_parent_can_wrap_before_unbreakable_child() {
+    for ws in ["nowrap", "pre"] {
+        let (dom, key, _) = split_text_case(
+            "A ",
+            "BB",
+            "width:10px;font-family:serif;font-size:10px",
+            &format!("white-space:{ws}"),
+            false,
+        );
+        let flow = dom.world().get::<&InlineFlow>(key).unwrap();
+        let lines = &flow.fragments[0].lines;
+        assert_eq!(lines.len(), 2, "{ws}");
+        assert_eq!(lines[1].runs[0].text(), Some("BB"));
+    }
+}
+
+#[test]
+fn negative_run_moves_pen_back_but_orders_rect_edges() {
+    let (dom, key, span) = split_text_case(
+        "あ",
+        "いあ",
+        "font-family:Kana;font-size:10px",
+        "letter-spacing:-16px",
+        false,
+    );
+    let flow = dom.world().get::<&InlineFlow>(key).unwrap();
+    let runs = &flow.fragments[0].lines[0].runs;
+    let rect = dom.world().get::<&elidex_plugin::LayoutBox>(span).unwrap();
+    assert!((rect.content.size.width - 2.).abs() < 0.01);
+    assert!((rect.content.origin.x - runs[1].inline_start() + 2.).abs() < 0.01);
+    let (other, other_key, _) = split_text_case(
+        "いあ",
+        "あ",
+        "font-family:Kana;font-size:10px;letter-spacing:-16px",
+        "letter-spacing:normal",
+        false,
+    );
+    let flow = other.world().get::<&InlineFlow>(other_key).unwrap();
+    let runs = &flow.fragments[0].lines[0].runs;
+    assert!((runs[1].inline_start() - runs[0].inline_start() + 2.).abs() < 0.01);
+}

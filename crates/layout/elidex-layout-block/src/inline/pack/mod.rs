@@ -44,6 +44,7 @@ use justify::{align_offset, bake_justify, justify_opportunity_counts, resolve_al
 /// along their inline axis.
 #[derive(Clone, Copy)]
 pub(super) struct FlowAlign {
+    pub parent_nowrap: bool,
     pub axis: elidex_text::ShapeAxis,
     pub text_align: TextAlign,
     pub direction: Direction,
@@ -139,14 +140,6 @@ pub(super) struct LinePacker {
     /// `current_line_entity_rects`), discarded on a suppressed line. The line's
     /// `text-align` offset is shared across all groups on the line (line-level).
     current_line_runs: HashMap<Entity, Vec<InlineFlowRun>>,
-    /// Entity of the most recent flow member placed on the current line (text or
-    /// atomic), or `None` at line start. Text break-pieces coalesce into one run
-    /// only when **immediately** preceded by the same entity — with per-group
-    /// buckets, a group's `last` run is no longer the globally-last placement, so a
-    /// same-entity run separated by an intervening positioned-sub-flow member (e.g.
-    /// `a` and `c` in `a<span rel>b</span>c`, both the parent's text) must NOT merge
-    /// across the gap. This tracks the contiguity the single-Vec model got for free.
-    last_placed_entity: Option<Entity>,
     /// Trailing collapsible-whitespace "hang" of the last segment placed on the
     /// current line (`full_width − trimmed_width`), subtracted from the line
     /// advance to get the trimmed line width for `text-align` (CSS Text 3 §4.1.2
@@ -194,7 +187,6 @@ impl LinePacker {
             first_baseline: None,
             flow_align,
             current_line_runs: HashMap::new(),
-            last_placed_entity: None,
             current_line_last_hang: 0.0,
             flow_lines: HashMap::new(),
             current_line_relpos_atomics: Vec::new(),
@@ -409,10 +401,6 @@ impl LinePacker {
         self.current_line_height = 0.0;
         self.current_line_last_hang = 0.0;
         self.any_rendered_content = false;
-        // New line starts a fresh run even for the same entity (its buckets were
-        // drained/cleared above, but reset explicitly so coalescing can't reach
-        // across the line break).
-        self.last_placed_entity = None;
     }
 
     /// Commit this line's inline-element rectangles into `entity_bounds` in PAINTED
@@ -528,7 +516,9 @@ impl LinePacker {
                 };
                 let axis = self.flow_align.axis;
                 let nowrap = matches!(run.white_space, WhiteSpace::Pre | WhiteSpace::NoWrap);
-                let limit = if nowrap {
+                // Suppressing internal cuts does not suppress a normal parent's
+                // break opportunity before the child (CSS Text 3 §5.5).
+                let limit = if nowrap && self.flow_align.parent_nowrap {
                     f32::INFINITY
                 } else {
                     containing_inline_size
@@ -544,13 +534,15 @@ impl LinePacker {
                 if self.on_line && self.current_inline + line.trimmed > limit {
                     self.flush_line(FlushReason::SoftWrap);
                     self.on_line = false;
-                    line = fit::fit(
-                        pieces,
-                        *item_index,
-                        limit,
-                        &mut self.lookahead_bytes,
-                        measure,
-                    );
+                    if !nowrap {
+                        line = fit::fit(
+                            pieces,
+                            *item_index,
+                            limit,
+                            &mut self.lookahead_bytes,
+                            measure,
+                        );
+                    }
                 }
                 let text = line.text.as_str();
 
@@ -727,8 +719,8 @@ impl LinePacker {
                 entity,
                 InlineLineRect {
                     ordinal: self.line_boxes.len(),
-                    inline_start: seg_inline_start,
-                    inline_end: seg_inline_start + full_width,
+                    inline_start: seg_inline_start.min(self.current_inline),
+                    inline_end: seg_inline_start.max(self.current_inline),
                     block_start: self.current_block_offset,
                     block_size: self.current_line_height,
                 },
@@ -744,18 +736,9 @@ impl LinePacker {
         //   `group_key`. Layout repositions its box preserving the offset (3p-b-2).
         // - Text / static Atomic: into the render-run-group bucket, but only with a
         //   group key (a positioned subtree with a direct block child has `None`,
-        //   records nothing → render legacy). Text coalesces contiguous same-entity
-        //   break-pieces on this line into one run so render shapes whole words rather
-        //   than per-break fragments (CSS Text 3 §5.6 Shaping Across Intra-word
-        //   Breaks). "Contiguous" = the IMMEDIATELY-previous placed member was the
-        //   same entity (`last_placed_entity`) — NOT merely the group bucket's last
-        //   run, which with sub-flows can be a same-entity run separated by an
-        //   intervening positioned member (the `a … c` gap in `a<span rel>b</span>c`).
-        //   Same entity ⟹ same group, so the bucket's last IS that previous run. A
-        //   different-entity / post-flush / atomic-interrupted segment starts a fresh
-        //   run (an atomic's entity differs from surrounding text, so the contiguity
-        //   check breaks naturally). static Atomic: its own AtomicBox member at this
-        //   position (render walk()s the entity at its repositioned LayoutBox).
+        //   records nothing → render legacy). Preserve the
+        //   exact span measured by fit, including boundaries between text
+        //   nodes sharing an entity: joining them here could change kerning.
         match member {
             FlowMember::PositionedAtomic => {
                 self.current_line_relpos_atomics
@@ -763,18 +746,14 @@ impl LinePacker {
             }
             FlowMember::Text(text) => {
                 if let Some(gk) = group_key {
-                    let coalesce = self.last_placed_entity == Some(entity);
-                    let bucket = self.current_line_runs.entry(gk).or_default();
-                    match bucket.last_mut() {
-                        Some(InlineFlowRun::Text { text: t, .. }) if coalesce => {
-                            t.push_str(text);
-                        }
-                        _ => bucket.push(InlineFlowRun::Text {
+                    self.current_line_runs
+                        .entry(gk)
+                        .or_default()
+                        .push(InlineFlowRun::Text {
                             entity,
-                            text: text.to_string(),
+                            text: text.to_owned(),
                             inline_start: seg_inline_start,
-                        }),
-                    }
+                        });
                 }
             }
             FlowMember::Atomic => {
@@ -789,9 +768,6 @@ impl LinePacker {
                 }
             }
         }
-        // Track the last placed entity for the next member's contiguity check
-        // (updated for every placed text/atomic member, recorded or not).
-        self.last_placed_entity = Some(entity);
     }
 
     fn force_break(&mut self) {

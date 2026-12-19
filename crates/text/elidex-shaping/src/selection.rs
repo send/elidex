@@ -58,6 +58,19 @@ struct Cluster<'a> {
     covered: usize,
 }
 impl Cluster<'_> {
+    // Negative pages only rule out single scalars. Multi-scalar clusters
+    // can match after NFC composition or through a format 14 mapping.
+    fn may_match(&self, db: &FontDatabase, id: FontId, named: bool) -> bool {
+        if self.complete() || (self.named_only && !named) {
+            return false;
+        }
+        let mut chars = self.text.chars();
+        let Some(ch) = chars.next() else {
+            return false;
+        };
+        chars.next().is_some() || ignorable(ch) || db.may_cover(id, ch)
+    }
+
     fn complete(&self) -> bool {
         self.covered == self.text.len()
     }
@@ -216,6 +229,9 @@ impl Segment<'_> {
             if !seen.insert((id, named)) {
                 return;
             }
+            if first.is_some() && !clusters.iter().any(|c| c.may_match(self.db, id, named)) {
+                return;
+            }
             let _ = self.db.with_face_data(id, |data, index| {
                 let Some(face) = Face::from_slice(data, index) else {
                     return;
@@ -263,6 +279,9 @@ impl Segment<'_> {
         let (first, metrics) = first?;
         let mut by_face: HashMap<FontId, Vec<Span>> = HashMap::new();
         let mut count = 0;
+        // CSS Fonts 4 §5.3 step 3: the unmatched combining suffix still
+        // shares the longest prefix's face. Independent matching and spacing
+        // across that boundary belong to #11-font-unmatched-combining-marks.
         for c in clusters {
             let spans = by_face.entry(c.best.unwrap_or(first)).or_default();
             let missing = c.named_only && c.best.is_none();

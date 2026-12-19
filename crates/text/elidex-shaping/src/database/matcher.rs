@@ -2,7 +2,7 @@
 use caseless::Caseless;
 use fontdb::{Database, FaceInfo, Family, Source, Style, ID};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 type InstalledCache = Mutex<HashMap<(u16, Style), Arc<[ID]>>>;
 
@@ -11,6 +11,7 @@ pub(super) struct Index {
     names: Families,
     primary: Families,
     installed: InstalledCache,
+    pages: HashMap<ID, OnceLock<Box<[u64; 68]>>>,
 }
 
 fn fold(name: &str) -> String {
@@ -80,6 +81,7 @@ impl Index {
             names,
             primary,
             installed: Mutex::default(),
+            pages: db.faces().map(|f| (f.id, OnceLock::new())).collect(),
         }
     }
 
@@ -138,5 +140,34 @@ impl super::FontDatabase {
             lists.insert(key, Arc::clone(&ids));
         }
         ids
+    }
+
+    // 0x110000 scalar slots / 256 codepoints per page / 64 pages per word.
+    // Each installed face incurs at most one cmap walk per database. A hit
+    // is conservative and still needs exact cmap matching.
+    pub(crate) fn may_cover(&self, id: ID, c: char) -> bool {
+        let Some(slot) = self.index.pages.get(&id) else {
+            return false;
+        };
+        let pages = slot.get_or_init(|| {
+            let mut bits = Box::new([0_u64; 68]);
+            let _ = self.with_face_data(id, |bytes, index| {
+                let face = rustybuzz::Face::from_slice(bytes, index)?;
+                for table in face.tables().cmap?.subtables {
+                    if table.is_unicode() {
+                        table.codepoints(|cp| {
+                            let page = (cp >> 8) as usize;
+                            if let Some(word) = bits.get_mut(page / 64) {
+                                *word |= 1 << (page % 64);
+                            }
+                        });
+                    }
+                }
+                Some(())
+            });
+            bits
+        });
+        let page = (c as usize) >> 8;
+        pages[page / 64] & (1 << (page % 64)) != 0
     }
 }

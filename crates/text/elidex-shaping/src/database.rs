@@ -1,6 +1,11 @@
 //! Font database wrapping [`fontdb`] for font discovery and metric queries.
 
 mod matcher;
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static READS:std::cell::RefCell<Vec<fontdb::ID>>=const{std::cell::RefCell::new(Vec::new())};
+}
 use matcher::Index;
 
 /// Wraps [`fontdb::Database`] for font lookup and metric extraction.
@@ -138,6 +143,8 @@ impl FontDatabase {
     /// Used by `elidex-render` to create Vello `FontData` instances.
     #[must_use]
     pub fn with_face_data<R>(&self, id: fontdb::ID, f: impl FnOnce(&[u8], u32) -> R) -> Option<R> {
+        #[cfg(test)]
+        READS.with_borrow_mut(|ids| ids.push(id));
         self.db.with_face_data(id, f)
     }
 }
