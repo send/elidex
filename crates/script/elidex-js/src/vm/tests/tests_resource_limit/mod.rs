@@ -12,7 +12,10 @@
 //!
 //! - [`entry`] — identity, CP-1 / CP-2 / CP-3, D-13, B-1 / B-2;
 //! - [`sink`] — D-16, the failed internal reaction step's owner;
-//! - `boundary` — the engine boundary (D-14, D-15, async start).
+//! - `boundary` — the engine boundary (D-14, D-15, async start);
+//! - `handler` — an event handler's source at its first compile (D-1, D-2) and
+//!   the VM dispatch loop's report (D-5);
+//! - `html` — `history` and the worker scope (D-6, D-7, D-10, D-11).
 
 use super::super::error::{report_count::count as count_reports, STACK_EXHAUSTED_MSG};
 use super::super::resource_limit::{count, inject, CheckKind, EntryKind, InjectAt};
@@ -84,3 +87,7 @@ mod sink;
 
 #[cfg(feature = "engine")]
 mod boundary;
+#[cfg(feature = "engine")]
+mod handler;
+#[cfg(feature = "engine")]
+mod html;

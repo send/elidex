@@ -291,7 +291,7 @@ fn add_event_listener_message_receives_in_order() {
 // ---------------------------------------------------------------------------
 
 /// Build a 200 response for `url` with `content_type` and `body`.
-fn js_response(url: &str, content_type: &str, body: &'static [u8]) -> NetResponse {
+pub(super) fn js_response(url: &str, content_type: &str, body: &'static [u8]) -> NetResponse {
     let parsed = Url::parse(url).expect("valid URL");
     NetResponse {
         status: 200,

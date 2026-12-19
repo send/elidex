@@ -12,7 +12,7 @@ use crate::engine::ElidexJsEngine;
 use crate::tests_engine_common::with_bound_ctx;
 
 /// An engine, a session and a document with one `<button>` target in it.
-fn fixture() -> (ElidexJsEngine, SessionCore, EcsDom, Entity, Entity) {
+pub(super) fn fixture() -> (ElidexJsEngine, SessionCore, EcsDom, Entity, Entity) {
     let engine = ElidexJsEngine::new();
     let session = SessionCore::new();
     let mut dom = EcsDom::new();
@@ -114,11 +114,21 @@ fn dispatch_recorded(
     target: Entity,
     ctx: &mut ScriptContext<'_>,
 ) -> Vec<Result<(), ScriptFailure>> {
+    dispatch_recorded_type(engine, "x", target, ctx)
+}
+
+/// [`dispatch_recorded`] for an event of type `event_type`.
+pub(super) fn dispatch_recorded_type(
+    engine: &mut ElidexJsEngine,
+    event_type: &str,
+    target: Entity,
+    ctx: &mut ScriptContext<'_>,
+) -> Vec<Result<(), ScriptFailure>> {
     let mut rec = Recording {
         inner: engine,
         calls: Vec::new(),
     };
-    let mut event = DispatchEvent::new_composed("x", target);
+    let mut event = DispatchEvent::new_composed(event_type, target);
     script_dispatch_event(&mut rec, &mut event, ctx);
     rec.calls
 }
