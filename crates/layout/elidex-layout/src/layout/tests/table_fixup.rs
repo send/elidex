@@ -507,12 +507,7 @@ fn author_rule_for_the_wrapper_tag_does_not_reach_the_wrapper() {
     // What a restyle does under `tr { display: block }`.
     let wrapper = p.dom.get_parent(x).unwrap();
     assert_ne!(wrapper, table);
-    let reset = p
-        .dom
-        .world()
-        .get::<&ComputedStyle>(wrapper)
-        .unwrap()
-        .clone();
+    let reset = elidex_layout_block::get_style(&p.dom, wrapper);
     assert_eq!(reset.display, Display::TableRow);
     let restyled = ComputedStyle {
         display: Display::Block,
@@ -525,12 +520,7 @@ fn author_rule_for_the_wrapper_tag_does_not_reach_the_wrapper() {
     p.layout();
     assert_eq!(p.dom.get_parent(y), Some(wrapper));
     assert_eq!(p.flat(p.body).len(), tree.len() + 1);
-    let style = p
-        .dom
-        .world()
-        .get::<&ComputedStyle>(wrapper)
-        .unwrap()
-        .clone();
+    let style = elidex_layout_block::get_style(&p.dom, wrapper);
     assert_eq!((style.display, style.height), (reset.display, reset.height));
     p.assert_one_row(&[x, y]);
 }
