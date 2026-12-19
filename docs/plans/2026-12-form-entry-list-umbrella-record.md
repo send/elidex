@@ -516,6 +516,8 @@ cell の「entry が在る」をどこで観測するかはそれに依る。(ii
 `location.assign` より後に始まり、口に残るのは form の intent」は、`location.assign` が fragment の場合には辺 (b) の後は口に
 入らないので、文は cross-document の `location.assign` についてだけ成り立つ。文は直していない (Q4-c の 1 の追記が同じことを
 述べている)。
+(R1.9a の追記: (i) と (ii) は PM 1871 の訂正 (12-19) で、(iii) は同じ指示で決着した。下の R1.9a の項。この段落の「PM 1871 の
+『`fe4b` より前の slice は待たない』」は訂正の前の文面である。)
 
 Q4-d は 140 行 / 19,198 bytes から 153 行 / 21,471 bytes。memo の全体は 2742 行から 2800 行、record は 475 行から 541 行。preflight:
 exit 0、§3 の M は 66、hard 0 / soft 0、citation verify ok 34。
@@ -539,3 +541,17 @@ memo の §7.3 から移した一覧 (逐語):
 - §4 の H11 の `fe4b` の行と、「読み方で数が変わる所」の追記。
 
 (R1.7 と R1.6 の時点で書いた同じ見出しの一覧は、記録の file の §10 の R1.8 の項に逐語で移した。)
+
+**R1.9 (`f26c52a2`) → R1.9a** (2026-12-19)。入力: driver の指示 2 点 (PM 1871 の訂正、12-19。新しい PM の決定番号は無い)。設計、
+slice、軸、辺は変わらない。M は足していない (code も仕様も新しく読んでいない。M60 は待つ / 待たないを述べていないので変えていない)。
+
+| 点 | 内容 | 入れた所 |
+|---|---|---|
+| 1 | `fe4a` の **merge だけ**が `fe4b` の前提 2 つの着地を待つ。plan / review / 実装は待たない。`fe0` から `fe3`、`fe2r`、`fe6`、`fe7` は何も待たない。理由は §5.1 の既存の規則 (3 つで待つ)。fragment の slot の単位の日程 (plan は `fe4a` の実装より前、Trigger は「`fe4a` の merge の前」、Re-eval は backstop、独自の plan-review、shell の側の受け方はその単位が設計) | header、§1.6 の slot の行、§2 の外との交点の 2 行、§5.1 (`fe4a` の行の依存の列、順序の段落、辺の段落と「日程」、制約の F4 の規則の隣)、§7.1 の行、§7.2 H20 の trigger、§7.3 |
+| 2 | Q4-c の 2 の順序の主張を、navigate の step 21 に届く (cross-document の) `location.assign` に限る | Q4-c の 2、§2 の NAV × PATH、§4 の H6 の lens の仕様の行 (語を足しただけ)、cell `fe4b-submit-then-location-assign` の期待値の注 |
+
+取り下げた文: R1.9 の「`fe4b` より前の slice (`fe0` から `fe4a`、`fe6`、`fe7`) は待たない」と「2 つの前提は form の PR ではないので
+制約の『他の form の PR』に当たらない」。R1.9 の項の (i) (ii) (iii) はこの改訂で決着した。
+変えなかった所: `fe4b-location-assign-then-submit` (「逆の順」で、上の cell の fixture を引く)、`fe4b-location-assign-twice` と
+`fe4b-app-mode-post-fragment-not-same-document` の対照 (form との順序を述べていない)、Q4-d の 5 の iframe の `location.assign`。
+確かめていないこと (R1.9a): PM 1871 の訂正の記録そのものは読んでいない (driver の指示による)。cargo は走らせていない。
