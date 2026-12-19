@@ -86,13 +86,8 @@ impl VmInner {
                         return result;
                     }
                 }
-                // CSSStyleDeclaration named-property exotic [[Get]] —
-                // `style.color` reads via `style.getPropertyValue`
-                // (Inline) / `getComputedStyle` (Computed) /
-                // `rule.style.getPropertyValue` (Rule, PR-B) per CSSOM
-                // §6.6.1.  Falls through on prototype-chain hits so
-                // `style.length` / `style.cssText` / `style.setProperty`
-                // resolve via the accessor / method chain.
+                // Named attributes use ordinary prototype lookup. Only indices
+                // are supplied directly by the CSS declaration.
                 #[cfg(feature = "engine")]
                 if matches!(
                     self.get_object(id).kind,
@@ -100,7 +95,7 @@ impl VmInner {
                         | ObjectKind::CSSRuleStyleDeclaration { .. }
                 ) {
                     if let Some(result) =
-                        super::host::css_style_declaration::try_get(self, id, JsValue::String(key))
+                        super::host::css_style_declaration::try_indexed_get(self, id, key)
                     {
                         return result;
                     }
@@ -324,9 +319,8 @@ impl VmInner {
                 }
             }
         }
-        // CSSStyleDeclaration named-property exotic [[Delete]] —
-        // `delete style.color` routes to `style.removeProperty`.
-        // Computed / Rule-source receivers silently no-op (read-only).
+        // CSSStyleProperties attributes live on the prototype (Web IDL
+        // §3.7.6). Only indexed keys need special deletion behavior.
         #[cfg(feature = "engine")]
         if matches!(
             self.get_object(id).kind,
@@ -334,8 +328,7 @@ impl VmInner {
                 | super::value::ObjectKind::CSSRuleStyleDeclaration { .. }
         ) {
             if let PropertyKey::String(sid) = pk {
-                let result =
-                    super::host::css_style_declaration::try_delete(self, id, JsValue::String(sid));
+                let result = super::host::css_style_declaration::try_indexed_delete(self, id, sid);
                 if let Some(r) = result {
                     return r;
                 }
@@ -530,24 +523,8 @@ impl VmInner {
                 return result;
             }
         }
-        // CSSStyleDeclaration named-property exotic [[Set]] —
-        // `style.color = x` routes to `style.setProperty` (Inline) /
-        // silent no-op (Computed / Rule).  Same sealed-wrapper
-        // rationale as DOMStringMap above.
         #[cfg(feature = "engine")]
-        if matches!(
-            self.get_object(target_id).kind,
-            ObjectKind::CSSStyleDeclaration { .. } | ObjectKind::CSSRuleStyleDeclaration { .. }
-        ) {
-            if let Some(result) = super::host::css_style_declaration::try_set(
-                self,
-                target_id,
-                JsValue::String(key),
-                val,
-            ) {
-                return result;
-            }
-        }
+        super::host::css_style_declaration::check_index_definition(self, target_id, pk)?;
         // Storage named-property exotic [[Set]] — `localStorage.k =
         // v` writes via the storage backend; setItem path enforces
         // the 5 MiB origin quota.

@@ -131,6 +131,9 @@ pub(in super::super) fn native_object_define_property(
         ));
     };
 
+    #[cfg(feature = "engine")]
+    super::super::host::css_style_declaration::check_index_definition(ctx.vm, obj_id, key)?;
+
     // §10.1.6.3: Validate attribute changes against existing non-configurable property.
     if let Some(existing) = ctx
         .get_object(obj_id)
