@@ -43,8 +43,9 @@ pub struct PreflightCacheKey {
     /// `Some(_)` is required — preflight only applies to requests with
     /// a document origin.
     origin: SecurityOrigin,
-    /// The request URL without its fragment (`url::Url` keeps the fragment, so
-    /// the key excludes it explicitly).
+    /// The whole request URL, fragment included: an entry matches when its URL is
+    /// the request's current URL (§4.9), and URL equality excludes fragments only
+    /// when asked to (URL §4.6).
     url: String,
     /// `request.method` (case-preserving).
     method: String,
@@ -78,7 +79,7 @@ impl PreflightCacheKey {
             .collect();
         Some(Self {
             origin,
-            url: request.url[..url::Position::AfterQuery].to_string(),
+            url: request.url.as_str().to_string(),
             method: request.method.clone(),
             header_set,
         })
@@ -199,33 +200,18 @@ mod tests {
     }
 
     #[test]
-    fn key_ignores_the_url_fragment() {
-        let with_fragment = req(
-            "PUT",
-            "https://api.other.com/x#a",
-            "https://example.com/",
-            vec![],
+    fn key_includes_the_url_fragment() {
+        let key = |url| {
+            PreflightCacheKey::from_request(&req("PUT", url, "https://example.com/", vec![]))
+                .unwrap()
+        };
+        assert_ne!(
+            key("https://api.other.com/x#a"),
+            key("https://api.other.com/x#b")
         );
-        let other_fragment = req(
-            "PUT",
-            "https://api.other.com/x#b",
-            "https://example.com/",
-            vec![],
-        );
-        let without_fragment = req(
-            "PUT",
-            "https://api.other.com/x",
-            "https://example.com/",
-            vec![],
-        );
-        let key = PreflightCacheKey::from_request(&with_fragment).unwrap();
-        assert_eq!(
-            key,
-            PreflightCacheKey::from_request(&other_fragment).unwrap()
-        );
-        assert_eq!(
-            key,
-            PreflightCacheKey::from_request(&without_fragment).unwrap()
+        assert_ne!(
+            key("https://api.other.com/x#a"),
+            key("https://api.other.com/x")
         );
     }
 

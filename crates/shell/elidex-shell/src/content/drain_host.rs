@@ -49,7 +49,7 @@ use super::ContentState;
 /// intake in `event_loop::pump_turn` — it inherits that turn's Phase-2 apply and
 /// the R9 bottom drain, so the buffered message runs OUTSIDE any held peek).
 ///
-/// This is the bounded interim guard for ONE of the TWO nav-mutating reentrancy
+/// This is the bounded interim guard for the first of the TWO nav-mutating reentrancy
 /// vectors — it is NOT a complete serialization. The peek→commit corruption window
 /// (a re-dispatched nav-mutating message mutating the entry list between a
 /// traversal's peek and its `commit_index`) is reachable from two equally-live
@@ -60,14 +60,13 @@ use super::ContentState;
 ///    `is_applying()` holds and this function BUFFERS a reentrant message instead of
 ///    dispatching it under the held peek.
 /// 2. **Chrome-direct traversals** (toolbar Back/Forward → `message_dispatch::chrome_traverse`)
-///    — PRE-EXISTING and NOT interim-guarded: `chrome_traverse` peeks `target_index`
-///    then calls `handle_navigate` WITHOUT the nested-apply bracket, so during its own
-///    SW-wait `is_applying()` is FALSE and a re-dispatched nav-mutating message
-///    dispatches SYNCHRONOUSLY, able to mutate the entry list before the stale
-///    `target_index` commits. (Pre-existing: origin/main had the same peek→commit; R15
-///    only carved this function.) Its corruption window is fenced to
-///    `#11-session-history-task-queue-model` (which names the chrome-button-traversal
-///    atomicity gap + the SW-fetch held-peek reentrancy vector).
+///    and every other navigation dispatched outside the bracket — a reload, a fresh
+///    navigation: `is_applying()` is FALSE during its SW-wait, so a re-dispatched
+///    nav-mutating message dispatches SYNCHRONOUSLY and can commit first. The earlier
+///    navigation then stops (`navigation::OngoingNavigation`), so it never writes an
+///    entry the later one committed or replaced. The steps are still not serialized:
+///    that is `#11-session-history-task-queue-model` (which names the
+///    chrome-button-traversal atomicity gap + the SW-fetch held-peek reentrancy vector).
 ///
 /// BOTH vectors close canonically in Slice 4 — the FULL serialization routing EVERY
 /// nav-mutating step (JS traversals + sync updates + direct/chrome/input navigations)

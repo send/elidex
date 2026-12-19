@@ -1,7 +1,6 @@
 //! A navigation that redirects commits the **post-redirect** URL (`LoadedDocument::url`)
 //! everywhere: the document URL the VM sees, the session-history entry, the browser
-//! notification and the title (HTML §7.4.5 *create navigation params by fetching*,
-//! redirect loop: "Set currentURL to locationURL. Set entry's URL to currentURL.").
+//! notification and the title.
 //!
 //! Oracle: [`serve_redirected_page`] makes the mock network answer a request for
 //! `requested` with a response whose `url` is `landed` (what the network layer
@@ -9,11 +8,12 @@
 //! `location.href` into the DOM, so the *initial-script* view of the URL is checked
 //! as well as the post-commit view.
 //!
-//! A redirect also clears the entry's classic history API state (step 21.17 of the
-//! same loop, `LoadedDocument::redirected`): those tests start from an entry whose
-//! state is non-null, written by the real `replaceState` drain.
+//! A redirect also clears the entry's classic history API state
+//! (`LoadedDocument::redirected`): those tests start from an entry whose state is
+//! non-null, written by the real `replaceState` drain.
 
 use elidex_navigation::DrainCoordinator;
+use elidex_script_session::HostDriver;
 
 use super::navigation::{handle_navigate, HistoryCursorOp};
 use super::test_support::{
@@ -22,13 +22,10 @@ use super::test_support::{
 };
 use super::ContentState;
 use crate::ipc::{BrowserToContent, ContentToBrowser, LocalChannel};
-
-/// Records the initial script's view of `location.href` on `#x`.
-const PAGE: &str = r#"<div id="x"></div><script>document.getElementById('x').setAttribute('boot', location.href);</script>"#;
-
-/// Calls `pushState` from an initial script.
-const PUSH_STATE_PAGE: &str =
-    r#"<div id="x"></div><script>history.pushState(null, '', '/pushed');</script>"#;
+use crate::net_test_support::{
+    credentialed_redirect, cross_origin_redirect, fragment_redirect, pages_handle,
+    same_origin_redirect, HREF_PAGE, PUSH_STATE_PAGE,
+};
 
 /// `expr` evaluated in the live VM after the commit.
 fn live(state: &mut ContentState, expr: &str) -> Option<String> {
@@ -68,11 +65,8 @@ fn seeded_at_base() -> (
 #[test]
 fn push_navigation_commits_the_post_redirect_url() {
     let (mut state, browser) = seeded_at_base();
-    let (old, new) = (
-        url("https://example.com/old"),
-        url("https://example.com/new"),
-    );
-    serve_redirected_page(&mut state, &old, &new, PAGE);
+    let (old, new) = same_origin_redirect();
+    serve_redirected_page(&mut state, &old, &new, HREF_PAGE);
     drain_browser(&browser);
 
     assert!(handle_navigate(
@@ -104,15 +98,12 @@ fn push_navigation_commits_the_post_redirect_url() {
 /// `commit_rebuilt_document`).
 #[test]
 fn traversal_to_a_redirecting_entry_commits_the_final_url() {
-    let (old, other, new) = (
-        url("https://example.com/old"),
-        url("https://example.com/other"),
-        url("https://example.com/new"),
-    );
+    let (old, new) = same_origin_redirect();
+    let other = url("https://example.com/other");
     let (mut state, browser) = build_test_content_state_with_url("<p>doc</p>", other.clone());
     state.nav_controller.push(old.clone()); // index 0
     state.nav_controller.push(other); // index 1, the cursor
-    serve_redirected_page(&mut state, &old, &new, PAGE);
+    serve_redirected_page(&mut state, &old, &new, HREF_PAGE);
     drain_browser(&browser);
 
     assert!(handle_navigate(
@@ -139,13 +130,10 @@ fn traversal_to_a_redirecting_entry_commits_the_final_url() {
 /// place and adds no entry.
 #[test]
 fn reload_of_a_redirecting_entry_commits_the_final_url() {
-    let (old, new) = (
-        url("https://example.com/old"),
-        url("https://example.com/new"),
-    );
+    let (old, new) = same_origin_redirect();
     let (mut state, browser) = build_test_content_state_with_url("<p>doc</p>", old.clone());
     state.nav_controller.push(old.clone());
-    serve_redirected_page(&mut state, &old, &new, PAGE);
+    serve_redirected_page(&mut state, &old, &new, HREF_PAGE);
     drain_browser(&browser);
 
     assert!(handle_navigate(
@@ -171,11 +159,8 @@ fn reload_of_a_redirecting_entry_commits_the_final_url() {
 #[test]
 fn location_hash_reads_the_final_urls_fragment() {
     let (mut state, browser) = seeded_at_base();
-    let (old, new) = (
-        url("https://example.com/old#s"),
-        url("https://example.com/new#t"),
-    );
-    serve_redirected_page(&mut state, &old, &new, PAGE);
+    let (old, new) = fragment_redirect();
+    serve_redirected_page(&mut state, &old, &new, HREF_PAGE);
     drain_browser(&browser);
 
     assert!(handle_navigate(
@@ -196,11 +181,8 @@ fn location_hash_reads_the_final_urls_fragment() {
 #[test]
 fn initial_script_push_state_survives_the_commit() {
     let (mut state, browser) = seeded_at_base();
-    let (old, new, pushed) = (
-        url("https://example.com/old"),
-        url("https://example.com/new"),
-        url("https://example.com/pushed"),
-    );
+    let (old, new) = same_origin_redirect();
+    let pushed = url("https://example.com/pushed");
     serve_redirected_page(&mut state, &old, &new, PUSH_STATE_PAGE);
     drain_browser(&browser);
 
@@ -230,7 +212,7 @@ fn initial_script_push_state_survives_the_commit() {
 }
 
 // ---------------------------------------------------------------------------
-// A redirect clears the entry's classic history API state (HTML §7.4.5 step 21.17)
+// A redirect clears the entry's classic history API state
 // ---------------------------------------------------------------------------
 
 /// Records the initial script's view of `history.state` (`n` of the stored object,
@@ -273,11 +255,8 @@ fn boot_state(state: &ContentState) -> Option<String> {
 /// loses its state, and a reload with no redirect keeps it `null`.
 #[test]
 fn traversal_through_a_redirect_clears_the_entry_state() {
-    let (old, other, new) = (
-        url("https://example.com/old"),
-        url("https://example.com/other"),
-        url("https://other.example/new"),
-    );
+    let (old, new) = cross_origin_redirect();
+    let other = url("https://example.com/other");
     let (mut state, browser) = state_with_seeded_entry(&old);
     state.nav_controller.push(other); // index 1, the cursor
     serve_redirected_page(&mut state, &old, &new, STATE_PAGE);
@@ -310,10 +289,7 @@ fn traversal_through_a_redirect_clears_the_entry_state() {
 /// A reload through a redirect clears the state as well.
 #[test]
 fn reload_through_a_redirect_clears_the_entry_state() {
-    let (old, new) = (
-        url("https://example.com/old"),
-        url("https://other.example/new"),
-    );
+    let (old, new) = cross_origin_redirect();
     let (mut state, _browser) = state_with_seeded_entry(&old);
     serve_redirected_page(&mut state, &old, &new, STATE_PAGE);
 
@@ -417,11 +393,8 @@ fn a_failed_load_leaves_the_entry_and_the_cursor_untouched() {
 /// URL the tab was opened with.
 #[test]
 fn first_load_commits_the_landed_url_and_back_requests_it() {
-    let (requested, landed, other) = (
-        url("https://example.com/old"),
-        url("https://example.com/new"),
-        url("https://example.com/other"),
-    );
+    let (requested, landed) = same_origin_redirect();
+    let other = url("https://example.com/other");
     let (browser, content) = crate::ipc::channel_pair::<BrowserToContent, ContentToBrowser>();
     let viewport = elidex_plugin::Size::new(
         crate::DEFAULT_VIEWPORT_WIDTH,
@@ -477,11 +450,8 @@ fn first_load_commits_the_landed_url_and_back_requests_it() {
 #[test]
 fn redirect_to_a_credentialed_url_keeps_the_credentials_out_of_the_title() {
     let (mut state, browser) = seeded_at_base();
-    let (old, new) = (
-        url("https://example.com/old"),
-        url("https://user:pw@example.com/new"),
-    );
-    serve_redirected_page(&mut state, &old, &new, PAGE);
+    let (old, new) = credentialed_redirect();
+    serve_redirected_page(&mut state, &old, &new, HREF_PAGE);
     drain_browser(&browser);
 
     assert!(handle_navigate(
@@ -499,4 +469,189 @@ fn redirect_to_a_credentialed_url_keeps_the_credentials_out_of_the_title() {
     assert_eq!(urls.last(), Some(&new));
     assert_eq!(state.pipeline.url.as_ref(), Some(&new));
     assert_eq!(state.nav_controller.current_url(), Some(&new));
+}
+
+// ---------------------------------------------------------------------------
+// Another navigation during the service-worker wait
+// ---------------------------------------------------------------------------
+
+/// The document in the service worker's scope, whose navigation waits.
+fn controlled() -> url::Url {
+    url("https://example.com/app/a")
+}
+
+/// History `[first, controlled()]` with the cursor on the second entry, whose
+/// document is controlled by a service worker. The first entry's state is `{n: 7}`.
+fn controlled_after(
+    first: &url::Url,
+) -> (
+    ContentState,
+    LocalChannel<BrowserToContent, ContentToBrowser>,
+) {
+    let (mut state, browser) = state_with_seeded_entry(first);
+    state.nav_controller.push(controlled());
+    state.pipeline.url = Some(controlled());
+    state
+        .pipeline
+        .runtime
+        .seed_sw_client(Some(url("https://example.com/app/")), &[]);
+    (state, browser)
+}
+
+/// Dispatch `first`, whose navigation then waits for the service worker and finds
+/// `second` in the channel. The browser end closes behind `second`, so a wait that
+/// goes on ends without a response.
+fn dispatch_with_a_message_during_the_wait(
+    state: &mut ContentState,
+    browser: LocalChannel<BrowserToContent, ContentToBrowser>,
+    first: BrowserToContent,
+    second: BrowserToContent,
+) {
+    browser.send(second).unwrap();
+    drop(browser);
+    super::message_dispatch::handle_message_public(first, state);
+}
+
+/// A reload of entry 1 waits; a Back to entry 0, on another origin, commits. The
+/// reload stops: entry 0 keeps its URL and state, its document stays, and entry 1 is
+/// not loaded. `landed` is where the reload would have arrived.
+fn back_during_a_reload(landed: &url::Url) {
+    let other = url("https://other.example/b");
+    let (mut state, browser) = controlled_after(&other);
+    let before = entry_state(&state, 0);
+    state.pipeline.network_handle = pages_handle(
+        &[
+            std::slice::from_ref(&other),
+            &[controlled(), landed.clone()],
+        ],
+        STATE_PAGE,
+    );
+    let network = std::rc::Rc::clone(&state.pipeline.network_handle);
+
+    dispatch_with_a_message_during_the_wait(
+        &mut state,
+        browser,
+        BrowserToContent::Reload,
+        BrowserToContent::GoBack,
+    );
+
+    assert_eq!(state.nav_controller.current_index(), 0);
+    assert_eq!(state.nav_controller.entry(0).map(|e| &e.url), Some(&other));
+    assert_eq!(entry_state(&state, 0), before);
+    assert_eq!(
+        state.nav_controller.entry(1).map(|e| &e.url),
+        Some(&controlled())
+    );
+    assert_eq!(state.pipeline.url.as_ref(), Some(&other));
+    assert_eq!(boot_state(&state).as_deref(), Some("7"));
+    let requested: Vec<_> = network
+        .drain_recorded_requests()
+        .into_iter()
+        .map(|r| r.url)
+        .collect();
+    assert_eq!(requested, [other], "the stopped reload fetches nothing");
+}
+
+#[test]
+fn a_back_during_a_redirecting_reload_stops_the_reload() {
+    back_during_a_reload(&url("https://third.example/c"));
+}
+
+#[test]
+fn a_back_during_a_reload_without_a_redirect_stops_the_reload() {
+    back_during_a_reload(&controlled());
+}
+
+/// A Back within the same document moves the cursor without a new document; it
+/// stops the reload too.
+#[test]
+fn a_same_document_back_during_a_reload_stops_the_reload() {
+    let (mut state, browser) = controlled_after(&base());
+    let pushed = url("https://example.com/app/a#x");
+    state.nav_controller.push_same_document(pushed.clone()); // index 2, the cursor
+    state.pipeline.url = Some(pushed.clone());
+    serve_page(&mut state, &pushed, STATE_PAGE);
+
+    dispatch_with_a_message_during_the_wait(
+        &mut state,
+        browser,
+        BrowserToContent::Reload,
+        BrowserToContent::GoBack,
+    );
+
+    assert_eq!(state.nav_controller.current_index(), 1);
+    assert_eq!(state.nav_controller.current_url(), Some(&controlled()));
+    assert_eq!(state.pipeline.url.as_ref(), Some(&controlled()));
+    assert_eq!(boot_state(&state), None, "the document is not loaded again");
+}
+
+/// The later navigation stops the earlier one when it starts, also when its own load
+/// then fails.
+#[test]
+fn a_failed_back_during_a_reload_still_stops_the_reload() {
+    let other = url("https://other.example/b");
+    let (mut state, browser) = controlled_after(&other);
+    serve_page(&mut state, &controlled(), STATE_PAGE);
+
+    dispatch_with_a_message_during_the_wait(
+        &mut state,
+        browser,
+        BrowserToContent::Reload,
+        BrowserToContent::GoBack,
+    );
+
+    assert_eq!(state.nav_controller.current_index(), 1);
+    assert_eq!(state.pipeline.url.as_ref(), Some(&controlled()));
+    assert_eq!(boot_state(&state), None, "the reload does not go on");
+}
+
+/// A Forward waits; a fragment navigation replaces its target entry. The Forward
+/// stops and does not write the entry that took the target's place.
+#[test]
+fn a_forward_whose_target_entry_was_replaced_stops() {
+    let (mut state, browser) = controlled_after(&base());
+    let (next, fragment) = (
+        url("https://example.com/app/next"),
+        url("https://example.com/app/a#x"),
+    );
+    state.nav_controller.push(next.clone()); // index 2
+    state.nav_controller.commit_index(1);
+    serve_page(&mut state, &next, STATE_PAGE);
+
+    dispatch_with_a_message_during_the_wait(
+        &mut state,
+        browser,
+        BrowserToContent::GoForward,
+        BrowserToContent::Navigate(fragment.clone()),
+    );
+
+    assert_eq!(state.nav_controller.current_index(), 2);
+    assert_eq!(state.nav_controller.current_url(), Some(&fragment));
+    assert_eq!(state.pipeline.url.as_ref(), Some(&fragment));
+    assert_eq!(boot_state(&state), None);
+}
+
+/// A fragment navigation does not stop a reload that waits: the reload commits the
+/// entry it started from.
+#[test]
+fn a_fragment_navigation_during_a_reload_does_not_stop_it() {
+    let (mut state, browser) = controlled_after(&base());
+    let fragment = url("https://example.com/app/a#x");
+    serve_page(&mut state, &controlled(), STATE_PAGE);
+
+    dispatch_with_a_message_during_the_wait(
+        &mut state,
+        browser,
+        BrowserToContent::Reload,
+        BrowserToContent::Navigate(fragment.clone()),
+    );
+
+    assert_eq!(boot_state(&state).as_deref(), Some("null"));
+    assert_eq!(state.pipeline.url.as_ref(), Some(&controlled()));
+    assert_eq!(state.nav_controller.current_index(), 1);
+    assert_eq!(state.nav_controller.current_url(), Some(&controlled()));
+    assert_eq!(
+        state.nav_controller.entry(2).map(|e| &e.url),
+        Some(&fragment)
+    );
 }

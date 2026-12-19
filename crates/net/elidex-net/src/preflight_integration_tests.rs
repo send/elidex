@@ -242,6 +242,41 @@ async fn preflight_cache_hit_skips_options_round_trip() {
     assert!(recorded[2].starts_with("GET "));
 }
 
+/// URLs that differ only in the fragment are different cache entries (Fetch §4.9
+/// matches the request's current URL): each one preflights.
+#[tokio::test]
+async fn preflight_cache_misses_for_another_fragment() {
+    let preflight = b"HTTP/1.1 204 No Content\r\n\
+          Access-Control-Allow-Origin: http://example.com\r\n\
+          Access-Control-Allow-Headers: x-custom\r\n\
+          Access-Control-Allow-Methods: GET\r\n\
+          Access-Control-Max-Age: 60\r\n\
+          Content-Length: 0\r\nConnection: close\r\n\r\n";
+    let actual = b"HTTP/1.1 200 OK\r\n\
+          Access-Control-Allow-Origin: http://example.com\r\n\
+          Content-Length: 2\r\nConnection: close\r\n\r\nok";
+    let (port, recorded) = spawn_scripted_server(vec![
+        preflight.to_vec(),
+        actual.to_vec(),
+        preflight.to_vec(),
+        actual.to_vec(),
+    ])
+    .await;
+
+    let client = test_client();
+    for fragment in ["a", "b"] {
+        let mut request = cors_request("GET", port, vec![("X-Custom".into(), "1".into())]);
+        request.url.set_fragment(Some(fragment));
+        client.send(request).await.unwrap();
+    }
+    let recorded = recorded.lock().unwrap();
+    let methods: Vec<_> = recorded
+        .iter()
+        .filter_map(|r| r.split(' ').next())
+        .collect();
+    assert_eq!(methods, ["OPTIONS", "GET", "OPTIONS", "GET"]);
+}
+
 /// Regression for Copilot R1 finding 6: a `mode = Cors` +
 /// `credentials = Include` request that gets redirected
 /// cross-origin must NOT persist Set-Cookie from the

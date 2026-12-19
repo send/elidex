@@ -632,7 +632,9 @@ fn resolve_state_url(base: Option<&url::Url>, url_str: Option<&str>) -> Option<u
     if let Some(current) = base {
         if current.origin() != resolved.origin() {
             eprintln!(
-                "SecurityError: pushState/replaceState URL {resolved} has different origin than {current}"
+                "SecurityError: pushState/replaceState URL {} has different origin than {}",
+                elidex_net::display_url(&resolved),
+                elidex_net::display_url(current)
             );
             return None;
         }

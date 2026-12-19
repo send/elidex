@@ -29,6 +29,74 @@ pub(super) enum HistoryCursorOp {
     Keep,
 }
 
+/// A navigation or traversal from its start to its commit, and the session-history
+/// entry it writes.
+///
+/// While one waits for the service worker, the messages it re-dispatches can start
+/// another one, which commits first. The earlier one then no longer applies
+/// ([`Self::still_applies`]) and stops before it tears down the document or reads an
+/// entry's state: HTML §7.4.5 *create navigation params by fetching* waits "until
+/// either response is non-null, or navigable's ongoing navigation changes to no
+/// longer equal navigationId", and in the latter case returns.
+pub(super) struct OngoingNavigation {
+    /// This navigation's number; the navigable's ongoing navigation is the one whose
+    /// number equals [`ContentState::last_navigation`].
+    id: u64,
+    /// The existing entry a reload or a traversal commits; `None` for a navigation
+    /// that pushes one.
+    target: Option<TargetEntry>,
+}
+
+struct TargetEntry {
+    index: usize,
+    /// The entry's `navigation_api_key`, which no other entry has. A push while this
+    /// navigation waits can put another entry at `index`. `None` when there is no
+    /// entry at `index`.
+    key: Option<String>,
+}
+
+impl OngoingNavigation {
+    /// Start a navigation or traversal, which ends the one before it. A fragment
+    /// navigation does not call this: *navigate* (§7.4.2.2) returns for it before it
+    /// sets the ongoing navigation.
+    fn begin(state: &mut ContentState, cursor_op: HistoryCursorOp) -> Self {
+        state.last_navigation += 1;
+        let index = match cursor_op {
+            HistoryCursorOp::Push => None,
+            HistoryCursorOp::Commit(index) => Some(index),
+            HistoryCursorOp::Keep => Some(state.nav_controller.current_index()),
+        };
+        Self {
+            id: state.last_navigation,
+            target: index.map(|index| TargetEntry {
+                index,
+                key: entry_key(state, index),
+            }),
+        }
+    }
+
+    /// Whether no other navigation or traversal started since, and the target entry
+    /// is still the one at its index.
+    fn still_applies(&self, state: &ContentState) -> bool {
+        self.id == state.last_navigation
+            && self
+                .target
+                .as_ref()
+                .is_none_or(|target| entry_key(state, target.index) == target.key)
+    }
+
+    fn target_index(&self) -> Option<usize> {
+        self.target.as_ref().map(|target| target.index)
+    }
+}
+
+fn entry_key(state: &ContentState, index: usize) -> Option<String> {
+    state
+        .nav_controller
+        .entry(index)
+        .map(|entry| entry.navigation_api_key.clone())
+}
+
 /// Navigate to a URL, loading the document and updating state.
 ///
 /// `cursor_op` selects how this load moves the session-history cursor (see
@@ -42,9 +110,11 @@ pub(super) enum HistoryCursorOp {
 /// Returns `true` iff the step was **handled** — a cross-document load that
 /// succeeded and replaced the pipeline (`Ok`, including a `go(0)` reload), OR a
 /// same-document step applied in place (a fresh fragment nav, or a same-document
-/// traversal that restored + fired popstate — no rebuild). Returns `false` only on
-/// load failure (`Err` — a `NavigationFailed` is sent and `state.pipeline` is left
-/// UNCHANGED, so the old document stays active). The history drain propagates this
+/// traversal that restored + fired popstate — no rebuild). Returns `false` when this
+/// step applied nothing: the load failed (`Err` — a `NavigationFailed` is sent and
+/// `state.pipeline` is left UNCHANGED, so the old document stays active), or the step
+/// stopped while it waited for the service worker (a `Shutdown`, or
+/// [`OngoingNavigation::still_applies`]). The history drain propagates this
 /// so a failed traversal load does not supersede the current document (Codex R2).
 #[allow(clippy::too_many_lines)]
 pub(super) fn handle_navigate(
@@ -74,38 +144,36 @@ pub(super) fn handle_navigate(
     //     OR a `go(0)` reload falls through to the rebuild + seed.
     //   - `Keep` (a reload) → always rebuilds.
     // A same-document step does NO fetch, so it never reaches the SW check below.
-    if request.is_none() {
-        match cursor_op {
-            HistoryCursorOp::Push => {
-                if let Some(current) = state.pipeline.url.clone() {
-                    if elidex_navigation::classify_navigation(&current, url)
-                        == elidex_navigation::NavClass::SameDocument
-                    {
-                        return same_document_step(state, &current, url, SameDocStep::FragmentNav);
-                    }
-                }
+    if request.is_none() && matches!(cursor_op, HistoryCursorOp::Push) {
+        if let Some(current) = state.pipeline.url.clone() {
+            if elidex_navigation::classify_navigation(&current, url)
+                == elidex_navigation::NavClass::SameDocument
+            {
+                return same_document_step(state, &current, url, SameDocStep::FragmentNav);
             }
-            HistoryCursorOp::Commit(target_index) => {
-                if let elidex_navigation::TraversalKind::SameDocument {
-                    state: popstate_state,
-                    scroll: scroll_position,
-                } = state.nav_controller.resolve_traversal(target_index)
-                {
-                    if let Some(current) = state.pipeline.url.clone() {
-                        return same_document_step(
-                            state,
-                            &current,
-                            url,
-                            SameDocStep::Traversal {
-                                target_index,
-                                popstate_state,
-                                scroll_position,
-                            },
-                        );
-                    }
-                }
+        }
+    }
+
+    let ongoing = OngoingNavigation::begin(state, cursor_op);
+
+    if let (None, HistoryCursorOp::Commit(target_index)) = (&request, cursor_op) {
+        if let elidex_navigation::TraversalKind::SameDocument {
+            state: popstate_state,
+            scroll: scroll_position,
+        } = state.nav_controller.resolve_traversal(target_index)
+        {
+            if let Some(current) = state.pipeline.url.clone() {
+                return same_document_step(
+                    state,
+                    &current,
+                    url,
+                    SameDocStep::Traversal {
+                        target_index,
+                        popstate_state,
+                        scroll_position,
+                    },
+                );
             }
-            HistoryCursorOp::Keep => {}
         }
     }
 
@@ -171,7 +239,7 @@ pub(super) fn handle_navigate(
                         response: Some(resp),
                     }) if resp_id == fetch_id => {
                         tracing::debug!(
-                            url = %url,
+                            url = %elidex_net::display_url(url),
                             status = resp.status,
                             "SW intercepted navigation"
                         );
@@ -192,7 +260,8 @@ pub(super) fn handle_navigate(
                         // A `Shutdown` re-dispatched here is handled IMMEDIATELY (it
                         // ran teardown + set `shutdown_requested`); stop waiting NOW
                         // rather than block to the ~30s deadline (Codex PR#469 R8).
-                        if state.shutdown_requested {
+                        // The same holds when the message ended this navigation.
+                        if state.shutdown_requested || !ongoing.still_applies(state) {
                             break;
                         }
                     }
@@ -207,6 +276,12 @@ pub(super) fn handle_navigate(
     // torn-down pipeline — return WITHOUT applying (Codex PR#469 R8). `pump_turn`
     // observes `shutdown_requested` right after the drain and breaks the loop.
     if state.shutdown_requested {
+        return false;
+    }
+    // Another navigation started during the wait, or the target entry is gone. What
+    // that one committed stays as it is. Nothing below dispatches a message, so this
+    // holds until the commit.
+    if !ongoing.still_applies(state) {
         return false;
     }
 
@@ -247,28 +322,19 @@ pub(super) fn handle_navigate(
             // document (§7.4.6.1 restore state, BEFORE "scripts may run" — J5)
             // WITHOUT firing popstate (`documentIsNew=true` — J6): a restore-only
             // seed, NOT a `deliver_history_step_events` call.
-            //   - `Commit` (a cross-document traversal — the same-document case
-            //     early-returned) reads the PEEKED TARGET entry (`entry(target_index)`),
-            //     NEVER `current()`: the cursor commits (`commit_rebuilt_document`, below) only
-            //     AFTER this rebuild, so `current()` still points at the departing
-            //     document (DR-1).
-            //   - `Keep` (a reload) re-seeds the CURRENT entry's state (a reload
-            //     restores the entry's classic state — the go(0) reload's sibling).
-            //   - `Push` (a fresh navigation) has no prior state.
-            // A redirected load seeds `None` for `Commit` / `Keep`
+            // The target entry is the PEEKED one of a cross-document traversal (the
+            // same-document case early-returned), NEVER `current()`: the cursor
+            // commits (`commit_document`, below) only AFTER this rebuild, so
+            // `current()` still points at the departing document (DR-1). For a reload
+            // it is the entry the reload started from. A fresh navigation has no
+            // target entry and no prior state. A redirected load seeds `None`
             // (`LoadedDocument::redirected`).
-            // Flip-inert value: boa passes `None` on every pushState, so the entry
-            // stores `None` on the boa-live path; only the VM path carries a real
-            // value (live at S5-6).
-            let history_seed = match cursor_op {
-                HistoryCursorOp::Commit(target_index) => state
+            let target_index = ongoing.target_index();
+            let history_seed = target_index.and_then(|index| {
+                state
                     .nav_controller
-                    .rebuild_history_state(target_index, redirected),
-                HistoryCursorOp::Keep => state
-                    .nav_controller
-                    .rebuild_history_state(state.nav_controller.current_index(), redirected),
-                HistoryCursorOp::Push => None,
-            };
+                    .rebuild_history_state(index, redirected)
+            });
             // Restore persisted scroll after layout of the new document
             // (HTML §7.4.6.2 step 7.5.2, scrollRestoration=auto). `capture_scroll_on_leave`
             // stored it on the departing entry; the return trip reapplies it — for a
@@ -276,14 +342,9 @@ pub(super) fn handle_navigate(
             // reload (the current entry). A fresh navigation (`Push`) lands at the top
             // (a new entry, no captured offset). Without this, a cross-document Back
             // rebuilds at the top even though the offset was captured (F3).
-            let restored_scroll = match cursor_op {
-                HistoryCursorOp::Commit(target_index) => state
-                    .nav_controller
-                    .entry(target_index)
-                    .and_then(|e| e.scroll_position),
-                HistoryCursorOp::Keep => state.nav_controller.current_scroll_position(),
-                HistoryCursorOp::Push => None,
-            };
+            let restored_scroll = target_index
+                .and_then(|index| state.nav_controller.entry(index))
+                .and_then(|entry| entry.scroll_position);
             let mut new_pipeline = crate::pipeline::build_pipeline_from_loaded_for_activation(
                 loaded,
                 network_handle,
@@ -337,7 +398,7 @@ pub(super) fn handle_navigate(
             // `can_go_back`/`can_go_forward` (Codex R5). A JS traversal commits
             // here (the peeked target), symmetric with the fresh-nav push — the
             // caller no longer commits after we return.
-            commit_document(state, cursor_op);
+            commit_document(state, target_index);
             state.pipeline.runtime.set_session_history(
                 state.nav_controller.current_index(),
                 state.nav_controller.len(),
@@ -371,28 +432,21 @@ pub(super) fn handle_navigate(
 /// installed, taking its URL from `state.pipeline.url` (the committed document's,
 /// `LoadedDocument::url`) and its `redirected` flag from `state.pipeline.redirected`.
 ///
-/// A `Commit` reaching the rebuild path is a CROSS-document traversal (the
-/// same-document case early-returned via `same_document_step`) OR a `go(0)`
-/// reload; `Keep` uniquely means a reload (chrome Back/Forward routes through
-/// `Commit` — see `event_loop.rs`). Either way the entry's document was just
-/// rebuilt as a FRESH document, so the cursor commits AND the entry's document
+/// `target_index` is the entry of a cross-document traversal (the same-document case
+/// early-returned via `same_document_step`) or of a reload. That entry's document was
+/// just rebuilt as a FRESH document, so the cursor commits AND the entry's document
 /// identity is re-stamped (§7.4.6.1 — a reload / traversal populates a new
 /// Document): without it a neighbor entry that shared the pre-rebuild
-/// `document_sequence` would mis-classify same-document on a later traversal.
-fn commit_document(state: &mut ContentState, cursor_op: HistoryCursorOp) {
+/// `document_sequence` would mis-classify same-document on a later traversal. `None`
+/// pushes an entry for a fresh navigation.
+fn commit_document(state: &mut ContentState, target_index: Option<usize>) {
     let Some(committed_url) = state.pipeline.url.clone() else {
         return;
     };
     let redirected = state.pipeline.redirected;
-    match cursor_op {
-        HistoryCursorOp::Push => state.nav_controller.push(committed_url),
-        HistoryCursorOp::Commit(index) => {
-            state
-                .nav_controller
-                .commit_rebuilt_document(index, committed_url, redirected);
-        }
-        HistoryCursorOp::Keep => {
-            let index = state.nav_controller.current_index();
+    match target_index {
+        None => state.nav_controller.push(committed_url),
+        Some(index) => {
             state
                 .nav_controller
                 .commit_rebuilt_document(index, committed_url, redirected);
@@ -736,7 +790,9 @@ fn apply_push_replace_state(
             let resolved_origin: url::Origin = resolved_url.origin();
             if current_origin != resolved_origin {
                 eprintln!(
-                    "SecurityError: pushState/replaceState URL {resolved_url} has different origin than {current}"
+                    "SecurityError: pushState/replaceState URL {} has different origin than {}",
+                    elidex_net::display_url(&resolved_url),
+                    elidex_net::display_url(current)
                 );
                 return;
             }

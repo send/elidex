@@ -183,7 +183,9 @@ fn resolve_next_url(
     let mut next_url = request.url.join(&location).map_err(|e| {
         NetError::with_source(
             NetErrorKind::InvalidUrl,
-            format!("invalid redirect URL: {location}"),
+            // Without the value: it does not parse, so a username and password in it
+            // could not be removed.
+            "invalid redirect URL",
             e,
         )
     })?;

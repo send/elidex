@@ -555,9 +555,8 @@ fn eviction_preserves_entry_state() {
 
 #[test]
 fn commit_rebuilt_document_writes_the_rebuilt_documents_url_and_moves_the_cursor() {
-    // A reload / traversal to an entry whose URL redirects rebuilds a document at
-    // the FINAL URL (HTML §7.4.5 create navigation params by fetching: "Set entry's
-    // URL to currentURL"). Cursor, identity and URL are written together.
+    // The URL rule on its own: the entry takes the URL it is given, whether or not a
+    // redirect was followed. Cursor, identity and URL are written together.
     let mut nav = NavigationController::new();
     nav.push(url("https://a.com/old"));
     nav.push(url("https://a.com/other"));
@@ -573,7 +572,7 @@ fn commit_rebuilt_document_writes_the_rebuilt_documents_url_and_moves_the_cursor
 
 #[test]
 fn commit_rebuilt_document_clears_state_only_when_redirected() {
-    // HTML §7.4.5 step 21.17: a redirect clears the entry's classic history API state.
+    // A redirect clears the entry's classic history API state.
     let mut nav = NavigationController::new();
     nav.push(url("https://a.com/"));
     nav.set_current_state(Some(b"s".to_vec()));

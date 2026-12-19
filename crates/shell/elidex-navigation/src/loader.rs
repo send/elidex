@@ -168,7 +168,7 @@ fn parse_body(
         tier = ?parse_result.tier,
         encoding = ?parse_result.encoding,
         "parsed {} ({} parse warning(s))",
-        url,
+        elidex_net::display_url(url),
         parse_result.errors.len(),
     );
     for err in &parse_result.errors {
@@ -203,7 +203,7 @@ pub fn load_document(
         .fetch_blocking(req)
         .map_err(|e| NetError::new(elidex_net::NetErrorKind::Other, e))?;
     if !(200..300).contains(&response.status) {
-        tracing::warn!("HTTP {}: {}", response.status, url);
+        tracing::warn!("HTTP {}: {}", response.status, elidex_net::display_url(url));
     }
 
     // 2. Extract charset from Content-Type header.
@@ -390,7 +390,11 @@ fn resolve_and_fetch(
         .fetch_blocking(make_get_request(resolved))
         .map_err(|e| NetError::new(elidex_net::NetErrorKind::Other, e))?;
     if !(200..300).contains(&response.status) {
-        tracing::warn!("HTTP {}: {}", response.status, response.url);
+        tracing::warn!(
+            "HTTP {}: {}",
+            response.status,
+            elidex_net::display_url(&response.url)
+        );
     }
     Ok(response)
 }

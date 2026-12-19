@@ -1,8 +1,6 @@
 //! App-mode (legacy inline) mirror of `content_redirect_commit_tests`: a navigation
 //! that redirects commits the **post-redirect** URL (`LoadedDocument::url`) as the VM
-//! document URL, the history entry's URL, the chrome address and the window title
-//! (HTML §7.4.5 *create navigation params by fetching*, redirect loop: "Set
-//! currentURL to locationURL. Set entry's URL to currentURL.").
+//! document URL, the history entry's URL, the chrome address and the window title.
 //!
 //! The mock network answers a request for `requested` with a response whose `url` is
 //! `landed` ([`serve_redirected_page`]).
@@ -14,9 +12,10 @@ use super::test_support::{
     history_len, pipeline_url, serve_page, serve_redirected_page, url,
 };
 use super::App;
-
-/// Records the initial script's view of `location.href` on `#x`.
-const PAGE: &str = r#"<div id="x"></div><script>document.getElementById('x').setAttribute('boot', location.href);</script>"#;
+use crate::net_test_support::{
+    credentialed_redirect, cross_origin_redirect, fragment_redirect, same_origin_redirect,
+    HREF_PAGE, PUSH_STATE_PAGE,
+};
 
 /// `expr` evaluated in the live VM after the commit.
 fn live(app: &mut App, expr: &str) -> Option<String> {
@@ -54,11 +53,8 @@ fn window_title(app: &App) -> String {
 #[test]
 fn app_push_navigation_commits_the_post_redirect_url() {
     let mut app = app_at("<p>doc</p>", base());
-    let (old, new) = (
-        url("https://example.com/old"),
-        url("https://example.com/new"),
-    );
-    serve_redirected_page(&mut app, &old, &new, PAGE);
+    let (old, new) = same_origin_redirect();
+    serve_redirected_page(&mut app, &old, &new, HREF_PAGE);
 
     app.navigate(&old, NavigationType::Push);
 
@@ -81,11 +77,8 @@ fn app_push_navigation_commits_the_post_redirect_url() {
 #[test]
 fn app_replace_navigation_commits_the_post_redirect_url() {
     let mut app = app_at("<p>doc</p>", base());
-    let (old, new) = (
-        url("https://example.com/old"),
-        url("https://example.com/new"),
-    );
-    serve_redirected_page(&mut app, &old, &new, PAGE);
+    let (old, new) = same_origin_redirect();
+    serve_redirected_page(&mut app, &old, &new, HREF_PAGE);
 
     app.navigate(&old, NavigationType::Replace);
 
@@ -100,12 +93,9 @@ fn app_replace_navigation_commits_the_post_redirect_url() {
 /// A reload of an entry whose URL now redirects rewrites that entry to the final URL.
 #[test]
 fn app_reload_of_a_redirecting_entry_commits_the_final_url() {
-    let (old, new) = (
-        url("https://example.com/old"),
-        url("https://example.com/new"),
-    );
+    let (old, new) = same_origin_redirect();
     let mut app = app_at("<p>doc</p>", old.clone());
-    serve_redirected_page(&mut app, &old, &new, PAGE);
+    serve_redirected_page(&mut app, &old, &new, HREF_PAGE);
 
     app.navigate(&old, NavigationType::Reload);
 
@@ -122,11 +112,8 @@ fn app_reload_of_a_redirecting_entry_commits_the_final_url() {
 /// URL, the chrome address and the title all carry the final URL.
 #[test]
 fn app_traversal_to_a_redirecting_entry_commits_the_final_url() {
-    let (old, other, new) = (
-        url("https://example.com/old"),
-        url("https://example.com/other"),
-        url("https://example.com/new"),
-    );
+    let (old, new) = same_origin_redirect();
+    let other = url("https://example.com/other");
     let mut app = app_at("<p>doc</p>", old.clone()); // index 0
     app.interactive
         .as_mut()
@@ -134,7 +121,7 @@ fn app_traversal_to_a_redirecting_entry_commits_the_final_url() {
         .nav_controller
         .push(other.clone()); // index 1, the cursor
     activate_seeded_entry(&mut app, other);
-    serve_redirected_page(&mut app, &old, &new, PAGE);
+    serve_redirected_page(&mut app, &old, &new, HREF_PAGE);
 
     assert!(app.traverse_to(0, &old));
 
@@ -153,20 +140,13 @@ fn app_traversal_to_a_redirecting_entry_commits_the_final_url() {
 #[test]
 fn app_location_hash_reads_the_final_urls_fragment() {
     let mut app = app_at("<p>doc</p>", base());
-    let (old, new) = (
-        url("https://example.com/old#s"),
-        url("https://example.com/new#t"),
-    );
-    serve_redirected_page(&mut app, &old, &new, PAGE);
+    let (old, new) = fragment_redirect();
+    serve_redirected_page(&mut app, &old, &new, HREF_PAGE);
 
     app.navigate(&old, NavigationType::Push);
 
     assert_eq!(live(&mut app, "location.hash").as_deref(), Some("#t"));
 }
-
-/// Calls `pushState` from an initial script.
-const PUSH_STATE_PAGE: &str =
-    r#"<div id="x"></div><script>history.pushState(null, '', '/pushed');</script>"#;
 
 /// An initial script's `pushState` survives the commit: the VM URL stays the pushed
 /// one, the entry pushed for the navigation is the loaded document's URL, and the
@@ -174,11 +154,8 @@ const PUSH_STATE_PAGE: &str =
 #[test]
 fn app_initial_script_push_state_survives_the_commit() {
     let mut app = app_at("<p>doc</p>", base());
-    let (old, new, pushed) = (
-        url("https://example.com/old"),
-        url("https://example.com/new"),
-        url("https://example.com/pushed"),
-    );
+    let (old, new) = same_origin_redirect();
+    let pushed = url("https://example.com/pushed");
     serve_redirected_page(&mut app, &old, &new, PUSH_STATE_PAGE);
 
     app.navigate(&old, NavigationType::Push);
@@ -198,7 +175,7 @@ fn app_initial_script_push_state_survives_the_commit() {
 }
 
 // ---------------------------------------------------------------------------
-// A redirect clears the entry's classic history API state (HTML §7.4.5 step 21.17)
+// A redirect clears the entry's classic history API state
 // ---------------------------------------------------------------------------
 
 /// Give the entry at `index` a non-null classic history API state. App mode seeds
@@ -228,19 +205,19 @@ fn app_reload_clears_the_entry_state_only_through_a_redirect() {
     let mut app = app_at("<p>doc</p>", a.clone());
     set_entry_state(&mut app, 0);
 
-    serve_page(&mut app, &a, PAGE);
+    serve_page(&mut app, &a, HREF_PAGE);
     app.navigate(&a, NavigationType::Reload);
     assert_eq!(entry_state(&app, 0).as_deref(), Some(b"s".as_slice()));
 
     app.interactive.as_mut().unwrap().pipeline.network_handle =
-        crate::net_test_support::redirected_page_handle(&[a.clone(), b, a.clone()], PAGE);
+        crate::net_test_support::redirected_page_handle(&[a.clone(), b, a.clone()], HREF_PAGE);
     app.navigate(&a, NavigationType::Reload);
     assert_eq!(entry_state(&app, 0), None);
     assert_eq!(current_url(&app).as_deref(), Some(a.as_str()));
 
     set_entry_state(&mut app, 0);
     let landed = url("https://other.example/new");
-    serve_redirected_page(&mut app, &a, &landed, PAGE);
+    serve_redirected_page(&mut app, &a, &landed, HREF_PAGE);
     app.navigate(&a, NavigationType::Reload);
     assert_eq!(entry_state(&app, 0), None);
     assert_eq!(current_url(&app).as_deref(), Some(landed.as_str()));
@@ -250,11 +227,8 @@ fn app_reload_clears_the_entry_state_only_through_a_redirect() {
 /// without a redirect it is kept.
 #[test]
 fn app_traversal_clears_the_entry_state_only_through_a_redirect() {
-    let (old, other, new) = (
-        url("https://example.com/old"),
-        url("https://example.com/other"),
-        url("https://other.example/new"),
-    );
+    let (old, new) = cross_origin_redirect();
+    let other = url("https://example.com/other");
     let mut app = app_at("<p>doc</p>", old.clone()); // index 0
     app.interactive
         .as_mut()
@@ -264,7 +238,7 @@ fn app_traversal_clears_the_entry_state_only_through_a_redirect() {
     activate_seeded_entry(&mut app, other.clone());
     set_entry_state(&mut app, 0);
 
-    serve_page(&mut app, &old, PAGE);
+    serve_page(&mut app, &old, HREF_PAGE);
     assert!(app.traverse_to(0, &old));
     assert_eq!(current_index(&app), 0);
     assert_eq!(entry_state(&app, 0).as_deref(), Some(b"s".as_slice()));
@@ -276,7 +250,7 @@ fn app_traversal_clears_the_entry_state_only_through_a_redirect() {
         .nav_controller
         .commit_index(1);
     activate_seeded_entry(&mut app, other);
-    serve_redirected_page(&mut app, &old, &new, PAGE);
+    serve_redirected_page(&mut app, &old, &new, HREF_PAGE);
     assert!(app.traverse_to(0, &old));
     assert_eq!(entry_state(&app, 0), None);
     assert_eq!(entry_url(&app, 0).as_deref(), Some(new.as_str()));
@@ -291,11 +265,8 @@ fn app_traversal_clears_the_entry_state_only_through_a_redirect() {
 #[test]
 fn app_redirect_to_a_credentialed_url_keeps_the_credentials_out_of_the_chrome() {
     let mut app = app_at("<p>doc</p>", base());
-    let (old, new) = (
-        url("https://example.com/old"),
-        url("https://user:pw@example.com/new"),
-    );
-    serve_redirected_page(&mut app, &old, &new, PAGE);
+    let (old, new) = credentialed_redirect();
+    serve_redirected_page(&mut app, &old, &new, HREF_PAGE);
 
     app.navigate(&old, NavigationType::Push);
 

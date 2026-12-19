@@ -98,6 +98,9 @@ struct ContentState {
     /// [`ControlFlow::Break`](std::ops::ControlFlow::Break) so `run_event_loop`
     /// exits promptly. Never cleared — a torn-down content thread is exiting.
     shutdown_requested: bool,
+    /// Number of the navigation or traversal that started last
+    /// ([`navigation::OngoingNavigation`]).
+    last_navigation: u64,
     hover_chain: Vec<Entity>,
     active_chain: Vec<Entity>,
     /// Whether the caret is currently visible (toggles every 500ms).
@@ -256,6 +259,7 @@ impl ContentState {
             traversal_queue: TraversalQueue::new(),
             deferred_reentrant_messages: Vec::new(),
             shutdown_requested: false,
+            last_navigation: 0,
             hover_chain: Vec::new(),
             active_chain: Vec::new(),
             caret_visible: true,
@@ -690,7 +694,10 @@ fn load_initial_document(
     let loaded = match elidex_navigation::load_document(url, &nh, None) {
         Ok(l) => l,
         Err(e) => {
-            eprintln!("Content thread: failed to load {url}: {e}");
+            eprintln!(
+                "Content thread: failed to load {}: {e}",
+                elidex_net::display_url(url)
+            );
             let _ = channel.send(ContentToBrowser::NavigationFailed {
                 url: url.clone(),
                 error: format!("{e}"),
