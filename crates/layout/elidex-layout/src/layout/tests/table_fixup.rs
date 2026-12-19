@@ -6,7 +6,7 @@
 //! (BX-4). No test here states that shape as right.
 
 use super::*;
-use elidex_ecs::{ShadowInit, ShadowRootMode, SlotAssignmentMode};
+use elidex_ecs::{ElementState, ShadowInit, ShadowRootMode, SlotAssignmentMode};
 use elidex_plugin::WhiteSpace;
 
 const SIZE: Size = Size {
@@ -216,10 +216,12 @@ fn orphan_cells_across_a_contents_element_keep_their_parents() {
                 assert_eq!(get_layout(&p.dom, cell).content.size.height, 30.0);
             }
         }
-        // The neighbour does not go with the element.
+        // The inner cell goes with the element, the neighbour does not.
         assert!(p.dom.remove_child(p.body, contents));
         p.layout();
-        p.assert_order(&[outer[usize::from(contents_first)]]);
+        let seen = p.flat(p.body);
+        assert!(seen.contains(&outer[usize::from(contents_first)]));
+        assert!(!seen.contains(&inner));
     }
 }
 
@@ -234,9 +236,7 @@ fn wrapped_cell_that_becomes_contents_keeps_its_children() {
         for _ in 0..2 {
             p.layout();
             p.assert_order(&[x, child]);
-            assert_eq!(p.dom.get_parent(x), Some(p.body));
-            // No wrapper is left behind.
-            assert_eq!(p.dom.children(p.body), [x]);
+            assert_eq!(p.flat(x), [x, child]);
         }
     }
 }
@@ -406,7 +406,7 @@ fn comment_between_parts_makes_no_cell() {
     }
 }
 
-/// The content boxes of the cells of an HTML-shaped table and of orphans after it.
+/// The content boxes of the cells of an HTML-shaped table.
 fn spaced_cells(kind: Gap, white_space: WhiteSpace) -> Vec<(Point, Size)> {
     let mut p = Page::new();
     let gap = |p: &mut Page, parent| {
@@ -432,7 +432,6 @@ fn spaced_cells(kind: Gap, white_space: WhiteSpace) -> Vec<(Point, Size)> {
     gap(&mut p, table);
     let group = p.add(table, Display::TableRowGroup);
     gap(&mut p, table);
-    let body = p.body;
     let mut cells = Vec::new();
     gap(&mut p, group);
     for _ in 0..2 {
@@ -443,11 +442,6 @@ fn spaced_cells(kind: Gap, white_space: WhiteSpace) -> Vec<(Point, Size)> {
             cells.push(p.add(row, Display::TableCell));
             gap(&mut p, row);
         }
-    }
-    // Orphans: the white space between two cells does not end their row.
-    for _ in 0..2 {
-        cells.push(p.add(p.body, Display::TableCell));
-        gap(&mut p, body);
     }
     p.layout();
     p.assert_order(&cells);
@@ -488,7 +482,9 @@ fn unchanged_page_is_not_written_to() {
     for display in [Display::Block, Display::TableCell, Display::Block] {
         p.add(row, display);
     }
+    let authors = p.flat(p.body);
     p.layout();
+    p.assert_order(&authors);
     let tree = p.flat(p.body);
     let version = p.dom.inclusive_descendants_version(p.body);
     for _ in 0..2 {
@@ -525,33 +521,95 @@ fn author_rule_for_the_wrapper_tag_does_not_reach_the_wrapper() {
     p.assert_one_row(&[x, y]);
 }
 
+/// What a page did with the content of a cell survives a change beside it.
 #[test]
-fn child_that_no_longer_needs_a_wrapper_leaves_it_in_place() {
+fn change_of_one_wrapped_cell_moves_no_other() {
     let mut p = Page::new();
     let nodes = [(); 3].map(|()| p.add(p.body, Display::TableCell));
     p.layout();
-    p.style(nodes[1], Display::Block);
-    p.layout();
-    p.assert_order(&nodes);
-    assert_eq!(p.dom.get_parent(nodes[1]), Some(p.body));
-    let tops = nodes.map(|node| p.origin(node).1);
-    assert!(tops[0] < tops[2], "{tops:?}");
-
-    // With no orphan left, no wrapper is left either.
-    for node in nodes {
-        p.style(node, Display::Block);
+    let row = p.dom.get_parent(nodes[2]).unwrap();
+    let input = p.add(nodes[2], Display::Block);
+    let mut focused = ElementState::default();
+    focused.insert(ElementState::FOCUS);
+    p.dom.world_mut().insert_one(input, focused).unwrap();
+    for display in [Display::Block, Display::None, Display::TableCell] {
+        p.style(nodes[1], display);
+        for _ in 0..2 {
+            p.layout();
+            p.assert_order(&nodes);
+            assert_eq!(p.dom.get_parent(nodes[0]), Some(row));
+            assert_eq!(p.dom.get_parent(nodes[2]), Some(row));
+            let state = p.dom.world().get::<&ElementState>(input).unwrap();
+            assert!(state.contains(ElementState::FOCUS));
+        }
     }
+}
+
+/// A page can hold the row, so it stays in its place when it is empty, and is used again.
+#[test]
+fn emptied_wrapper_stays() {
+    let mut p = Page::new();
+    let table = p.add(p.body, Display::Table);
+    let cell = p.add(table, Display::TableCell);
     p.layout();
-    assert_eq!(p.dom.composed_children(p.body), nodes);
+    let row = p.dom.get_parent(cell).unwrap();
+    assert!(p.dom.remove_child(row, cell));
+    p.layout();
+    assert_eq!(p.dom.composed_children(table), [row]);
+    let cell = p.add(table, Display::TableCell);
+    p.layout();
+    assert_eq!(p.dom.get_parent(cell), Some(row));
 }
 
 #[test]
-fn wrapper_goes_when_its_content_is_removed() {
+fn hidden_child_is_not_moved() {
+    // Between two cells slotted into a table: it stays assigned.
     let mut p = Page::new();
-    let cell = p.add(p.body, Display::TableCell);
-    p.layout();
-    let parent = p.dom.get_parent(cell).unwrap();
-    assert!(p.dom.remove_child(parent, cell));
-    p.layout();
-    assert!(p.dom.composed_children(p.body).is_empty());
+    let host = p.add(p.body, Display::Block);
+    let root = p.dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
+    let table = p.add(root, Display::Table);
+    let slot = p.slot(table, "");
+    let [x, hidden, y] =
+        [Display::TableCell, Display::None, Display::TableCell].map(|d| p.add(host, d));
+    for _ in 0..2 {
+        p.layout();
+        p.assert_one_row(&[x, y]);
+        assert_eq!(p.dom.get_parent(hidden), Some(host));
+        assert_eq!(p.dom.assigned_nodes(slot, false), [hidden]);
+    }
+
+    // Between siblings, in every kind of container.
+    for (container, loose) in [
+        (Display::Block, Display::TableCell),
+        (Display::Table, Display::TableCell),
+        (Display::TableRowGroup, Display::TableCell),
+        (Display::TableRow, Display::Block),
+    ] {
+        let mut p = Page::new();
+        let table = if matches!(container, Display::Block | Display::Table) {
+            p.body
+        } else {
+            p.add(p.body, Display::Table)
+        };
+        let parent = p.add(table, container);
+        let nodes = [loose, Display::None, loose].map(|d| p.add(parent, d));
+        p.layout();
+        assert_eq!(p.dom.get_parent(nodes[1]), Some(parent), "{container:?}");
+        assert_ne!(p.dom.get_parent(nodes[2]), Some(parent), "{container:?}");
+    }
+}
+
+#[test]
+fn foreign_run_stays_below_the_row_before_it() {
+    let mut p = Page::new();
+    let table = p.add(p.body, Display::Table);
+    let contents = p.add(table, Display::Contents);
+    let row = p.add(contents, Display::TableRow);
+    let first = p.add(row, Display::TableCell);
+    let cells = [contents, table].map(|parent| p.add(parent, Display::TableCell));
+    for _ in 0..2 {
+        p.layout();
+        p.assert_one_row(&cells);
+        assert!(p.origin(first).1 < p.origin(cells[0]).1);
+    }
 }
