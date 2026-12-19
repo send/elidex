@@ -311,6 +311,28 @@ fn inline_box_stays_at_its_text_at_every_layout() {
     }
 }
 
+/// The other shifts after a layout: a relative offset, and the place of a column.
+#[test]
+fn inline_box_stays_at_its_text_when_its_block_is_shifted() {
+    let relative = "<div style='position: relative; left: 7px; top: 3px'>\
+                    <span id='s'>AAAA</span></div>";
+    let columns = "<div style='column-count: 2; column-gap: 20px; width: 220px'>\
+                   <div style='height: 50px'></div>\
+                   <div style='break-before: column'><span id='s'>AAAA</span></div></div>";
+    for (html, x) in [(relative, 7.), (columns, 120.)] {
+        let mut p = page(html, "");
+        let first = rect(&p, "s").expect("a box");
+        assert_eq!(first.origin.x, x, "{html}");
+        for _ in 0..3 {
+            assert_eq!(rect(&p, "s"), Some(first), "{html}");
+            let runs = runs(&p.display_list);
+            assert_eq!(runs.len(), 1);
+            assert!(first.contains(runs[0].1), "{runs:?} in {first:?}");
+            re_render(&mut p);
+        }
+    }
+}
+
 #[test]
 fn rows_and_row_groups_without_cells_lose_their_boxes() {
     // The last cell of the table goes.
