@@ -526,6 +526,34 @@ impl VmInner {
         obj
     }
 
+    /// ECMA-262 §7.3.5 CreateDataProperty for ordinary named properties.
+    /// The requested descriptor is always configurable, enumerable and
+    /// writable. An existing accessor is replaced without calling its setter.
+    #[must_use]
+    pub(crate) fn create_data_property(
+        &mut self,
+        obj_id: ObjectId,
+        key: value::PropertyKey,
+        val: JsValue,
+    ) -> bool {
+        // ValidateAndApplyPropertyDescriptor (§10.1.6.3 steps 2.a and 5.a).
+        let obj = self.get_object(obj_id);
+        let allowed = obj
+            .storage
+            .get(key, &self.shapes)
+            .map_or(obj.extensible, |(_, attrs)| attrs.configurable);
+        if !allowed {
+            return false;
+        }
+        self.upsert_data_property(obj_id, key, val, shape::PropertyAttrs::DATA);
+        if obj_id == self.global_object {
+            if let value::PropertyKey::String(sid) = key {
+                self.globals.insert(sid, val);
+            }
+        }
+        true
+    }
+
     /// Update an existing data property or define a new one.
     pub(crate) fn upsert_data_property(
         &mut self,

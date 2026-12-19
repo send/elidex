@@ -8,6 +8,22 @@ use super::super::value::{
 };
 use super::{to_object_arg, to_property_key};
 
+/// ECMA-262 §6.2.6.5 steps 12.b and 14.b. Validate each accessor
+/// immediately, before reading another potentially observable field.
+fn validate_accessor(
+    ctx: &NativeContext<'_>,
+    value: JsValue,
+    role: &str,
+) -> Result<Option<super::super::value::ObjectId>, VmError> {
+    match value {
+        JsValue::Undefined => Ok(None),
+        JsValue::Object(id) if ctx.get_object(id).kind.is_callable() => Ok(Some(id)),
+        _ => Err(VmError::type_error(format!(
+            "Property descriptor {role} must be a function or undefined"
+        ))),
+    }
+}
+
 #[allow(clippy::too_many_lines)]
 pub(in super::super) fn native_object_define_property(
     ctx: &mut NativeContext<'_>,
@@ -37,7 +53,7 @@ pub(in super::super) fn native_object_define_property(
         let configurable_key = PropertyKey::String(ctx.vm.well_known.configurable);
         let writable_key = PropertyKey::String(ctx.vm.well_known.writable);
 
-        // §6.2.5.5 ToPropertyDescriptor: HasProperty + Get per field in
+        // §6.2.6.5 ToPropertyDescriptor: HasProperty + Get per field in
         // spec order (enumerable, configurable, value, writable, get, set).
         // No up-front snapshot — each Get sees the current state, including
         // mutations from earlier getters and inherited fields.
@@ -45,41 +61,27 @@ pub(in super::super) fn native_object_define_property(
         let has_configurable = ctx.try_get_property_value(desc_id, configurable_key)?;
         let has_value = ctx.try_get_property_value(desc_id, value_key)?;
         let has_writable = ctx.try_get_property_value(desc_id, writable_key)?;
-        let has_get = ctx.try_get_property_value(desc_id, get_key)?;
-        let has_set = ctx.try_get_property_value(desc_id, set_key)?;
-        // ToBoolean coercion for boolean descriptor fields (§6.2.5.1).
+        let has_get = ctx
+            .try_get_property_value(desc_id, get_key)?
+            .map(|v| validate_accessor(ctx, v, "get"))
+            .transpose()?;
+        let has_set = ctx
+            .try_get_property_value(desc_id, set_key)?
+            .map(|v| validate_accessor(ctx, v, "set"))
+            .transpose()?;
+        // ToBoolean coercion for boolean descriptor fields (§6.2.6.5 steps 4, 6 and 10).
         let enumerable = has_enumerable.map(|v| super::super::coerce::to_boolean(ctx.vm, v));
         let configurable = has_configurable.map(|v| super::super::coerce::to_boolean(ctx.vm, v));
 
         let has_accessor = has_get.is_some() || has_set.is_some();
         let has_data = has_value.is_some() || has_writable.is_some();
 
-        // §10.1.6.3 step 2: mixing accessor and data fields is a TypeError.
+        // §6.2.6.5 step 15: mixing accessor and data fields is a TypeError.
         if has_accessor && has_data {
             return Err(VmError::type_error(
                 "Invalid property descriptor. Cannot both specify accessors and a value or writable attribute",
             ));
         }
-
-        // §10.1.6.3 step 7-8: get/set must be callable or undefined.
-        let validate_accessor =
-            |v: JsValue, role: &str| -> Result<Option<super::super::value::ObjectId>, VmError> {
-                match v {
-                    JsValue::Undefined => Ok(None),
-                    JsValue::Object(id) => {
-                        if ctx.get_object(id).kind.is_callable() {
-                            Ok(Some(id))
-                        } else {
-                            Err(VmError::type_error(format!(
-                                "Property descriptor {role} must be a function or undefined"
-                            )))
-                        }
-                    }
-                    _ => Err(VmError::type_error(format!(
-                        "Property descriptor {role} must be a function or undefined"
-                    ))),
-                }
-            };
 
         // Look up the existing property to merge partial descriptors.
         let existing = ctx
@@ -91,14 +93,14 @@ pub(in super::super) fn native_object_define_property(
         // A generic descriptor preserves the current kind (§10.1.6.3).
         if has_accessor || (!has_data && existing.is_some_and(|p| p.attrs().is_accessor)) {
             let getter = match has_get {
-                Some(v) => validate_accessor(v, "get")?,
+                Some(getter) => getter,
                 None => existing.and_then(|p| match p.slot {
                     super::super::value::PropertyValue::Accessor { getter, .. } => getter,
                     super::super::value::PropertyValue::Data(_) => None,
                 }),
             };
             let setter = match has_set {
-                Some(v) => validate_accessor(v, "set")?,
+                Some(setter) => setter,
                 None => existing.and_then(|p| match p.slot {
                     super::super::value::PropertyValue::Accessor { setter, .. } => setter,
                     super::super::value::PropertyValue::Data(_) => None,
@@ -186,7 +188,7 @@ pub(in super::super) fn native_object_define_property(
                     }
                 }
                 // Non-configurable accessor: cannot change getter or setter
-                // unless SameValue (§10.1.6.3 step 11).
+                // unless SameValue (§10.1.6.3 step 5.d).
                 (
                     super::super::value::PropertyValue::Accessor {
                         getter: eg,

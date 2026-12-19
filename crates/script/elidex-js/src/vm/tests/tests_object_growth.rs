@@ -111,3 +111,93 @@ fn deleted_dictionary_value_is_not_traced() {
         JsValue::Boolean(true)
     ));
 }
+
+#[test]
+fn reviver_ignores_refused_data_definitions_and_deletions() {
+    // ECMA-262 §25.5.2.4, steps 5.c.ii.3–4: either operation can return false.
+    for drop in ["", "if(k==='drop')return undefined;"] {
+        for replacement in ["v", "9", "undefined"] {
+            assert!(eval_bool(&format!(
+                r#"
+                let visited=false;
+                const o=JSON.parse('{{"drop":0,"x":1,"tail":2}}',function(k,v){{
+                    {drop}
+                    if(k==='x'){{Object.freeze(this);return {replacement};}}
+                    if(k==='tail')visited=true;
+                    return v;
+                }});
+                visited && o.x===1 && o.tail===2 && Object.isFrozen(o);"#
+            )));
+        }
+    }
+}
+
+#[test]
+fn reviver_replaces_configurable_accessor_without_calling_its_setter() {
+    for drop in ["", "if(k==='drop')return undefined;"] {
+        assert!(eval_bool(&format!(
+            r#"
+            let called=false;
+            const o=JSON.parse('{{"drop":0,"x":1}}',function(k,v){{
+                {drop}
+                if(k==='x'){{
+                    Object.defineProperty(this,'x',{{configurable:true,enumerable:false,
+                        set(v){{called=true;}}}});
+                    return 42;
+                }}
+                return v;
+            }});
+            const d=Object.getOwnPropertyDescriptor(o,'x');
+            !called && d.value===42 && d.enumerable && d.writable && d.configurable;"#
+        )));
+    }
+}
+
+#[test]
+fn reviver_updates_nested_value_once_after_parent_enters_dictionary() {
+    assert!(eval_bool(
+        r#"
+        const o=JSON.parse('{"drop":0,"x":{"k":1},"tail":2}',function(k,v){
+            if(k==='drop')return undefined;
+            if(k==='x')return {k:v.k+1};
+            return v;
+        });
+        const ok=Object.keys(o).join(',')==='x,tail' && o.x.k===2;
+        delete o.x; ok && JSON.stringify(o)==='{"tail":2}';"#
+    ));
+}
+
+#[test]
+fn invalid_get_stops_before_reading_set() {
+    assert!(eval_bool(
+        "const o={drop:0,x:1}; delete o.drop;
+         let rejected=false;
+         try{Object.defineProperty(o,'x',{get:0,get set(){delete o.x;}});}
+         catch(e){rejected=e instanceof TypeError;}
+         rejected && o.x===1;"
+    ));
+}
+
+#[test]
+fn create_data_property_publishes_global_data_only_on_success() {
+    use crate::vm::value::PropertyKey;
+    let mut vm = Vm::new();
+    let global = vm.inner.global_object;
+    let name = PropertyKey::String(vm.inner.strings.intern("created"));
+    let missing = PropertyKey::String(vm.inner.strings.intern("missing"));
+    assert!(vm
+        .inner
+        .create_data_property(global, name, JsValue::Boolean(true)));
+    vm.eval("Object.defineProperty(globalThis,'created',{configurable:false}); Object.preventExtensions(globalThis);").unwrap();
+    assert!(!vm
+        .inner
+        .create_data_property(global, name, JsValue::Boolean(false)));
+    assert!(!vm
+        .inner
+        .create_data_property(global, missing, JsValue::Boolean(true)));
+    assert!(matches!(
+        vm.get_global("created"),
+        Some(JsValue::Boolean(true))
+    ));
+    assert!(vm.get_global("missing").is_none());
+}
