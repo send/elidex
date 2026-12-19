@@ -35,7 +35,6 @@ fn eval_class_method_not_enumerable() {
     // Class methods should not appear in Object.keys: ECMA-262 §15.7.13
     // ClassElementEvaluation passes `enumerable: false` to §15.4.5
     // MethodDefinitionEvaluation.
-    // Note: constructor back-link uses DefineProperty (enumerable) — accepted for now.
     // We verify the user method 'foo' is NOT in the keys.
     assert_eq!(
         eval_number("class C { foo() {} } var k = Object.keys(C.prototype); var found = false; for (var i = 0; i < k.length; i++) { if (k[i] === 'foo') found = true; } found ? 1 : 0;"),

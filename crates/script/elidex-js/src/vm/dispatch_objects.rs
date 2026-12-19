@@ -40,69 +40,49 @@ impl VmInner {
         Ok(())
     }
 
-    /// `DefineComputedProperty` — define a computed-key data property.
-    pub(crate) fn op_define_computed_property(
+    /// `DefineComputedProperty` (an object literal's, enumerable) and
+    /// `DefineComputedMethod` (a class's: ECMA-262 §15.7.13
+    /// ClassElementEvaluation passes `enumerable: false` to §15.4.5
+    /// MethodDefinitionEvaluation).  Stack: `[object key value -- object]`.
+    pub(crate) fn op_define_computed(
         &mut self,
+        attrs: super::shape::PropertyAttrs,
         entry_frame_depth: usize,
     ) -> Result<(), VmError> {
-        let val = self.pop()?;
-        let key = self.pop()?;
-        let obj_val = self.peek()?;
-        if let JsValue::Object(id) = obj_val {
-            match self.make_property_key(key) {
-                Ok(pk) => {
-                    if self.is_array_length(id, pk) {
-                        self.throw_error(
-                            VmError::type_error("Cannot redefine array length"),
-                            entry_frame_depth,
-                        )?;
-                        return Ok(());
-                    }
-                    // Sync global object writes to globals HashMap.
-                    if id == self.global_object {
-                        if let PropertyKey::String(sid) = pk {
-                            self.globals.insert(sid, val);
-                        }
-                    }
-                    self.upsert_data_property(id, pk, val, super::shape::PropertyAttrs::DATA);
-                }
-                Err(e) => {
-                    self.throw_error(e, entry_frame_depth)?;
-                }
-            }
-        }
-        Ok(())
+        let value = self.peek()?;
+        let property = super::value::Property::from_attrs(PropertyValue::Data(value), attrs);
+        self.define_under_key(entry_frame_depth, |_, _, _| property)
     }
 
-    /// `DefineComputedMethod` — like `DefineComputedProperty` but
-    /// non-enumerable: ECMA-262 §15.4.5 MethodDefinitionEvaluation defines the
-    /// method with its `enumerable` argument, and §15.7.13 ClassElementEvaluation
-    /// passes `false` for `ClassElement : MethodDefinition` /
-    /// `static MethodDefinition`.  (`compiler/expr_class.rs` is this opcode's
-    /// only producer, so every instance is a class element.)
-    pub(crate) fn op_define_computed_method(
+    /// Define the property that `property` makes from the object and the key,
+    /// with the operands `[object key operand -- object]`.  The operands stay
+    /// on the stack until the property is defined, so they are rooted while the
+    /// key's conversion runs script.  An error is thrown
+    /// where the element is evaluated (ECMA-262 §17 paragraph 1).
+    fn define_under_key(
         &mut self,
         entry_frame_depth: usize,
+        property: impl FnOnce(&mut Self, super::value::ObjectId, PropertyKey) -> super::value::Property,
     ) -> Result<(), VmError> {
-        let val = self.pop()?;
-        let key = self.pop()?;
-        let obj_val = self.peek()?;
-        if let JsValue::Object(id) = obj_val {
-            match self.make_property_key(key) {
-                Ok(pk) => {
-                    if id == self.global_object {
-                        if let PropertyKey::String(sid) = pk {
-                            self.globals.insert(sid, val);
-                        }
-                    }
-                    self.upsert_data_property(id, pk, val, super::shape::PropertyAttrs::METHOD);
-                }
-                Err(e) => {
-                    self.throw_error(e, entry_frame_depth)?;
-                }
-            }
+        let operands = self
+            .stack
+            .len()
+            .checked_sub(2)
+            .ok_or_else(|| VmError::internal("stack underflow on a computed definition"))?;
+        let key = self.stack[operands];
+        let defined = self.make_property_key(key).and_then(|key| {
+            let Some(&JsValue::Object(object)) = operands.checked_sub(1).map(|at| &self.stack[at])
+            else {
+                return Err(VmError::internal("computed definition on a non-object"));
+            };
+            let property = property(self, object, key);
+            self.define_own_property_or_throw(object, key, property)
+        });
+        self.stack.truncate(operands);
+        match defined {
+            Ok(()) => Ok(()),
+            Err(e) => self.throw_error(e, entry_frame_depth),
         }
-        Ok(())
     }
 
     /// `CreateArray` — allocate an array with `Array.prototype`.
@@ -206,19 +186,17 @@ impl VmInner {
         let closure = self.pop()?;
         let obj_val = self.peek()?;
         if let (JsValue::Object(obj_id), JsValue::Object(fn_id)) = (obj_val, closure) {
-            self.define_accessor_impl(
-                obj_id,
-                PropertyKey::String(name_id),
-                fn_id,
-                is_getter,
-                enumerable,
-            )?;
+            let key = PropertyKey::String(name_id);
+            self.set_accessor_name(fn_id, key, is_getter);
+            let property = self.with_accessor_half(obj_id, key, fn_id, is_getter, enumerable);
+            self.define_own_property_or_throw(obj_id, key, property)?;
         }
         Ok(())
     }
 
     /// Define a computed-key getter or setter accessor (object or class,
-    /// ECMA-262 §15.4.5 MethodDefinitionEvaluation `get` / `set` productions).
+    /// ECMA-262 §15.4.5 MethodDefinitionEvaluation `get` / `set` productions;
+    /// §15.7.13 ClassElementEvaluation passes `enumerable: false`).
     /// Stack: `[object key closure]` → `[object]`.
     pub(crate) fn op_define_computed_accessor(
         &mut self,
@@ -226,24 +204,13 @@ impl VmInner {
         enumerable: bool,
         entry_frame_depth: usize,
     ) -> Result<(), VmError> {
-        let closure = self.pop()?;
-        let key_val = self.pop()?;
-        let obj_val = self.peek()?;
-        if let (JsValue::Object(obj_id), JsValue::Object(fn_id)) = (obj_val, closure) {
-            // Keep both operands alive while ToPropertyKey runs user code.
-            let key = {
-                let mut roots = self.push_stack_scope();
-                roots.stack.extend([key_val, closure]);
-                roots
-                    .to_primitive(key_val, "string")
-                    .and_then(|v| roots.make_property_key(v))
-            };
-            match key {
-                Ok(pk) => self.define_accessor_impl(obj_id, pk, fn_id, is_getter, enumerable)?,
-                Err(e) => self.throw_error(e, entry_frame_depth)?,
-            }
-        }
-        Ok(())
+        let JsValue::Object(function) = self.peek()? else {
+            return Err(VmError::internal("accessor is not a function"));
+        };
+        self.define_under_key(entry_frame_depth, |vm, object, key| {
+            vm.set_accessor_name(function, key, is_getter);
+            vm.with_accessor_half(object, key, function, is_getter, enumerable)
+        })
     }
 
     // §10.2.9 SetFunctionName. Preserve UTF-16 code units in property names
@@ -276,92 +243,32 @@ impl VmInner {
         );
     }
 
-    /// Shared implementation for `DefineGetter`/`DefineSetter`/`DefineComputedGetter`/`DefineComputedSetter`.
-    fn define_accessor_impl(
-        &mut self,
-        obj_id: super::value::ObjectId,
-        pk: PropertyKey,
-        fn_id: super::value::ObjectId,
+    /// The accessor property that a `get` or `set` element defines: the other
+    /// half stays what the object's own accessor under `key` has.
+    fn with_accessor_half(
+        &self,
+        object: super::value::ObjectId,
+        key: PropertyKey,
+        function: super::value::ObjectId,
         is_getter: bool,
         enumerable: bool,
-    ) -> Result<(), VmError> {
-        enum AccessorAction {
-            Updated,
-            ReconfigureData,
-            New,
-        }
-        self.set_accessor_name(fn_id, pk, is_getter);
-        let (init_get, init_set) = if is_getter {
-            (Some(fn_id), None)
-        } else {
-            (None, Some(fn_id))
+    ) -> super::value::Property {
+        let (mut getter, mut setter) = match self.get_object(object).storage.get(key, &self.shapes)
+        {
+            Some((PropertyValue::Accessor { getter, setter }, _)) => (*getter, *setter),
+            _ => (None, None),
         };
-        let accessor_attrs = super::shape::PropertyAttrs {
+        if is_getter {
+            getter = Some(function);
+        } else {
+            setter = Some(function);
+        }
+        super::value::Property {
+            slot: PropertyValue::Accessor { getter, setter },
             writable: false,
             enumerable,
             configurable: true,
-            is_accessor: true,
-        };
-        let action = {
-            let shapes = &self.shapes;
-            let obj = self.objects[obj_id.0 as usize].as_mut().unwrap();
-            if let Some((slot, attrs)) = obj.storage.get_mut(pk, shapes) {
-                if attrs.is_accessor {
-                    if let PropertyValue::Accessor { getter, setter } = slot {
-                        if is_getter {
-                            *getter = Some(fn_id);
-                        } else {
-                            *setter = Some(fn_id);
-                        }
-                    }
-                    AccessorAction::Updated
-                } else {
-                    AccessorAction::ReconfigureData
-                }
-            } else {
-                AccessorAction::New
-            }
-        };
-        match action {
-            AccessorAction::Updated => {
-                let needs_reconfigure = {
-                    let shapes = &self.shapes;
-                    let obj = self.objects[obj_id.0 as usize].as_ref().unwrap();
-                    if let Some((_, attrs)) = obj.storage.get(pk, shapes) {
-                        attrs.enumerable != enumerable
-                    } else {
-                        false
-                    }
-                };
-                if needs_reconfigure {
-                    self.reconfigure_property(obj_id, pk, accessor_attrs, None);
-                }
-            }
-            AccessorAction::ReconfigureData => {
-                let accessor_slot = PropertyValue::Accessor {
-                    getter: init_get,
-                    setter: init_set,
-                };
-                self.reconfigure_property(obj_id, pk, accessor_attrs, Some(accessor_slot));
-            }
-            AccessorAction::New => {
-                if !self.get_object(obj_id).extensible {
-                    return Err(VmError::type_error(
-                        "Cannot define property on a non-extensible object",
-                    ));
-                }
-                self.define_shaped_property(
-                    obj_id,
-                    pk,
-                    PropertyValue::Accessor {
-                        getter: init_get,
-                        setter: init_set,
-                    },
-                    accessor_attrs,
-                );
-            }
         }
-        Ok(())
     }
 
     /// `instanceof` operator — ECMA-262 §13.10.1 Runtime Semantics: Evaluation,

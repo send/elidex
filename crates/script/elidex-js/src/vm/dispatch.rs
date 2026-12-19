@@ -675,10 +675,13 @@ impl VmInner {
                     self.op_define_property(name_id)?;
                 }
                 Op::DefineComputedProperty => {
-                    self.op_define_computed_property(entry_frame_depth)?;
+                    self.op_define_computed(super::shape::PropertyAttrs::DATA, entry_frame_depth)?;
                 }
                 Op::DefineComputedMethod => {
-                    self.op_define_computed_method(entry_frame_depth)?;
+                    self.op_define_computed(
+                        super::shape::PropertyAttrs::METHOD,
+                        entry_frame_depth,
+                    )?;
                 }
                 Op::CreateArray => self.op_create_array(),
                 Op::ArrayPush => self.op_array_push()?,

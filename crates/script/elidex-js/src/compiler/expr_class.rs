@@ -95,11 +95,10 @@ fn synthesize_default_class_ctor(
 /// Compile a class declaration or expression.
 ///
 /// Desugars the class into existing opcodes:
-/// 1. Compile the constructor (or create a default one) as a function → `Closure`
-/// 2. Create a prototype object and attach it to the constructor via `DefineProperty`
-/// 3. Define prototype methods on the prototype object
-/// 4. Define static methods on the constructor object
-/// 5. Set up the `constructor` back-link on the prototype
+/// 1. Compile the constructor (or create a default one) as a function →
+///    `Closure`, which also makes the prototype object
+/// 2. Link both to the superclass
+/// 3. Define the elements on the prototype object or the constructor
 ///
 /// Stack effect: pushes the constructor (class) value.
 #[allow(clippy::too_many_lines)]
@@ -186,17 +185,7 @@ pub(super) fn compile_class(
     }
     // Stack: [constructor]
 
-    // 2. Create a prototype object and link it:
-    //    proto.constructor = ctor; ctor.prototype = proto
-    fc.emit(Op::Dup); //                          [ctor ctor]
-    fc.emit(Op::CreateObject); //                 [ctor ctor proto]
-    fc.emit(Op::Swap); //                         [ctor proto ctor]
-    let constructor_name = fc.add_name("constructor")?;
-    fc.emit_u32(Op::DefineProperty, constructor_name); // [ctor proto]  (proto.constructor = ctor)
-    let prototype_name = fc.add_name("prototype")?;
-    fc.emit_u32(Op::DefineProperty, prototype_name); // [ctor]  (ctor.prototype = proto)
-
-    // 2b. Super-class chain setup ([C16] ClassDefinitionEvaluation —
+    // 2. Super-class chain setup ([C16] ClassDefinitionEvaluation —
     // `constructorParent` = super_class for derived classes (so
     // `MyEl.__proto__ === HTMLElement` & static-method inheritance
     // works) + `protoParent` = `super_class.prototype` (so

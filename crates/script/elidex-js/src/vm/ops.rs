@@ -836,6 +836,7 @@ impl VmInner {
         let upvalue_descs = compiled.upvalues.clone();
         let is_arrow = compiled.is_arrow;
         let generator = compiled.is_generator && !compiled.is_async;
+        let is_class_ctor = compiled.is_class_ctor;
         let observes_this_environment = compiled.observes_this_environment;
         let name = compiled.name.clone();
 
@@ -921,14 +922,19 @@ impl VmInner {
         // Root the closure before allocating its prototype.
         self.stack.push(JsValue::Object(func_obj));
         if !is_arrow {
-            self.install_closure_prototype(func_obj, generator);
+            self.install_closure_prototype(func_obj, generator, is_class_ctor);
         }
         Ok(())
     }
 
     // ECMA-262 §15.5.4. The per-function generator prototype inherits
     // %GeneratorPrototype% without an ordinary constructor backlink.
-    fn install_closure_prototype(&mut self, func_obj: super::value::ObjectId, generator: bool) {
+    fn install_closure_prototype(
+        &mut self,
+        func_obj: super::value::ObjectId,
+        generator: bool,
+        is_class_ctor: bool,
+    ) {
         let obj_proto = if generator {
             self.generator_prototype
         } else {
@@ -949,14 +955,20 @@ impl VmInner {
                 super::shape::PropertyAttrs::METHOD,
             );
         }
-        // Set .prototype on the function object (writable, non-enumerable,
-        // non-configurable per ECMA-262 §10.2.5).
+        // Set .prototype on the function object: non-enumerable,
+        // non-configurable, and writable except for a class (ECMA-262
+        // §10.2.5 MakeConstructor; §15.7.14 passes `writablePrototype`
+        // false).
         let proto_key = PropertyKey::String(self.well_known.prototype);
         self.define_shaped_property(
             func_obj,
             proto_key,
             PropertyValue::Data(JsValue::Object(proto_obj)),
-            super::shape::PropertyAttrs::WRITABLE_HIDDEN,
+            if is_class_ctor {
+                super::shape::PropertyAttrs::BUILTIN
+            } else {
+                super::shape::PropertyAttrs::WRITABLE_HIDDEN
+            },
         );
     }
 }
