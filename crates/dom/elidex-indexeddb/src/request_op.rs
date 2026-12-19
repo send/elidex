@@ -174,6 +174,7 @@ impl RequestOperation {
     /// # Errors
     ///
     /// Whatever the underlying `ops` / `index` / `cursor` algorithm returns.
+    #[allow(clippy::too_many_lines)] // a flat dispatch, one arm per operation; splitting would need unreachable arms
     pub fn execute(
         &self,
         backend: &IdbBackend,

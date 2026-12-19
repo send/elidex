@@ -62,7 +62,7 @@ pub(crate) fn create_request(
 /// request's outcome ([`outcome_of`]) and handed to [`stage_outcome`].
 ///
 /// `cursor` names the cursor the cursor variants run against (its
-/// [`IdbCursorState::backend`]); other operations ignore it.  `request`
+/// `IdbCursorState::backend`); other operations ignore it.  `request`
 /// follows [`stage_outcome`] (`Some` only for a cursor iteration re-fire).
 ///
 /// Errors are thrown synchronously, before any request exists, only for the
