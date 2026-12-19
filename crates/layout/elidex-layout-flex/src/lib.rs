@@ -553,13 +553,14 @@ pub fn layout_flex(
     // when it is itself positioned (or is the root).
     // CSS Transforms L1 §2: transform establishes CB for all descendants.
     let is_root = dom.get_parent(entity).is_none();
-    let is_cb = style.position != elidex_plugin::Position::Static || is_root || style.has_transform;
+    let is_cb = !input.is_probe
+        && (is_root || elidex_layout_block::positioned::owns_positioned_descendants(&style));
+    let mut static_positions = elidex_layout_block::positioned::collect_abspos_static_positions(
+        dom,
+        &children,
+        ctx.content_origin,
+    );
     if is_cb {
-        let static_positions = elidex_layout_block::positioned::collect_abspos_static_positions(
-            dom,
-            &children,
-            ctx.content_origin,
-        );
         let pb = lb.padding_box();
         let pos_env = elidex_layout_block::LayoutEnv::from_input(input, layout_child);
         elidex_layout_block::positioned::layout_positioned_children(
@@ -569,10 +570,12 @@ pub fn layout_flex(
             &static_positions,
             &pos_env,
         );
+        static_positions = std::collections::HashMap::new();
     }
 
     elidex_layout_block::LayoutOutcome {
         layout_box: lb,
+        static_positions,
         break_token: result_break_token,
         propagated_break_before,
         propagated_break_after,
