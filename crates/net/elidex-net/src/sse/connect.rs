@@ -378,6 +378,42 @@ mod tests {
         ));
     }
 
+    #[tokio::test]
+    async fn sse_unfolds_fields_before_checking_the_value() {
+        for continuation in [" more", "\tmore", " X-Field: more"] {
+            let fields =
+                format!("Access-Control-Allow-Origin: https://example.com\r\n{continuation}");
+            assert!(matches!(
+                check_cors_headers(&fields, false).await,
+                Err(SseConnectError::Fatal(_))
+            ));
+        }
+        let fields =
+            "Access-Control-Allow-Origin:\r\n \thttps://example.com\t\r\nX-Field: x\r\n another";
+        assert!(matches!(
+            check_cors_headers(fields, false).await,
+            Ok(SseResponseResult::Ok)
+        ));
+    }
+
+    #[tokio::test]
+    async fn sse_bounds_the_complete_response_head() {
+        let mut response = String::from("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n");
+        response.push_str(&"X: y\r\n".repeat(8_000));
+        response.push_str("X: ");
+        response.push_str(&"z".repeat(64 * 1024 - response.len() - 4));
+        response.push_str("\r\n\r\n");
+        assert!(matches!(
+            validate_sse_response(&mut BufReader::new(response.as_bytes()), None, false).await,
+            Ok(SseResponseResult::Ok)
+        ));
+        response.insert(response.len() - 4, 'z');
+        assert!(matches!(
+            validate_sse_response(&mut BufReader::new(response.as_bytes()), None, false).await,
+            Err(SseConnectError::Fatal(_))
+        ));
+    }
+
     #[test]
     fn build_sse_request_basic() {
         let url = url::Url::parse("http://example.com/events?q=1").unwrap();
