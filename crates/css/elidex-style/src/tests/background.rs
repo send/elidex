@@ -199,3 +199,74 @@ fn background_size_rejects_non_lengths() {
         );
     }
 }
+
+fn background_sheet(css: &str) -> ComputedStyle {
+    let sheet =
+        parse_stylesheet_with_registry(css, Origin::Author, default_css_property_registry());
+    let (mut dom, _, _, body) = build_simple_dom();
+    resolve_styles(&mut dom, &[&sheet], Size::new(800., 600.));
+    get_style(&dom, body)
+}
+
+#[test]
+fn computed_background_none_layers_and_shorthand() {
+    let style =
+        resolve_background("none center / cover, none right bottom no-repeat content-box red");
+    let read = |name| serialize_resolved_value(name, &style);
+    assert_eq!(read("background-image"), "none, none");
+    assert_eq!(read("background-position"), "50% 50%, 100% 100%");
+    assert_eq!(read("background-size"), "cover, auto auto");
+    assert_eq!(read("background-clip"), "border-box, content-box");
+    assert_eq!(
+        read("background"),
+        format!(
+            "50% 50% / cover, 100% 100% no-repeat content-box {}",
+            read("background-color")
+        )
+    );
+}
+
+#[test]
+fn computed_background_keeps_unmatched_lists() {
+    for images in ["none", "none, none, none"] {
+        let style = background_sheet(&format!("body {{background-image:{images};background-size:10px, cover; background-clip:content-box, padding-box; background-repeat:space}}"));
+        let read = |name| serialize_resolved_value(name, &style);
+        assert_eq!(read("background-size"), "10px auto, cover");
+        assert_eq!(read("background-clip"), "content-box, padding-box");
+        assert_eq!(read("background-repeat"), "space");
+        assert_eq!(read("background"), "");
+    }
+}
+
+#[test]
+fn computed_background_inherits_resolved_units_without_images() {
+    let style = background_sheet("html {font-size:20px; background-position:1em 2em; background-size:3em 4em} body {font-size:10px; background-position:inherit; background-size:inherit}");
+    assert_eq!(
+        serialize_resolved_value("background-position", &style),
+        "20px 40px"
+    );
+    assert_eq!(
+        serialize_resolved_value("background-size", &style),
+        "60px 80px"
+    );
+}
+
+#[test]
+fn computed_background_deferred_percentages_and_specified_keywords() {
+    let inline = elidex_css::parse_inline_style(
+        "background:top left / 10px",
+        Some(default_css_property_registry()),
+    );
+    assert_eq!(inline.get("background-position"), Some("left top"));
+    let style = background_sheet(
+        "body {font-size:20px; background:calc(50% - 1em) top / calc(25% + 2em) auto}",
+    );
+    assert_eq!(
+        serialize_resolved_value("background-position", &style),
+        "calc(50% - 20px) 0%"
+    );
+    assert_eq!(
+        serialize_resolved_value("background-size", &style),
+        "calc(25% + 40px) auto"
+    );
+}
