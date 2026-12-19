@@ -72,9 +72,13 @@ pub fn dispatch_layout_child(
     }
     let mut outcome = dispatch_inner(dom, entity, &input, &style);
     // Paged layout dispatches the document directly, including token replay.
-    if input.depth == 0 && dom.document_root() == Some(entity) {
+    if !input.is_probe
+        && input.depth == 0
+        && input.viewport.is_some()
+        && dom.document_root() == Some(entity)
+    {
         finish_initial_positions(dom, entity, &input, &outcome.static_positions);
-        outcome.static_positions.clear();
+        outcome.static_positions = std::collections::HashMap::new();
     }
     outcome
 }
@@ -155,9 +159,12 @@ fn dispatch_inner(
     }
 
     #[cfg(test)]
-    if !input.is_probe && tests::TRACK_CHILD.get() == Some(entity) {
-        tests::TRACK_DISPATCHES.set(tests::TRACK_DISPATCHES.get() + 1);
-        tests::TRACK_WIDTH.set(Some(input.containing.width));
+    if tests::TRACK_CHILD.get() == Some(entity) {
+        tests::TRACK_TOTAL.set(tests::TRACK_TOTAL.get() + 1);
+        if !input.is_probe {
+            tests::TRACK_DISPATCHES.set(tests::TRACK_DISPATCHES.get() + 1);
+            tests::TRACK_WIDTH.set(Some(input.containing.width));
+        }
     }
     let mut outcome = match style.display {
         // display: contents — element generates no box (CSS Display Level 3 §2.8).

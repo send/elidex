@@ -583,7 +583,8 @@ pub fn layout_grid(
     // children. When placement properties specify grid lines, the grid area
     // is the CB; otherwise, the container padding-box is used.
     let is_root = dom.get_parent(entity).is_none();
-    let is_cb = style.position != elidex_plugin::Position::Static || is_root || style.has_transform;
+    let is_cb = !input.is_probe
+        && (is_root || elidex_layout_block::positioned::owns_positioned_descendants(&style));
     let mut static_positions = elidex_layout_block::positioned::collect_abspos_static_positions(
         dom,
         &children,
@@ -632,7 +633,7 @@ pub fn layout_grid(
                 dom, child, &cb, sp, &pos_env,
             );
         }
-        static_positions.clear();
+        static_positions = std::collections::HashMap::new();
     }
 
     elidex_layout_block::LayoutOutcome {

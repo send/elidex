@@ -23,6 +23,7 @@ pub(super) struct DispatchObservation {
 
 thread_local! {
     pub(super) static TRACK_CHILD: std::cell::Cell<Option<Entity>> = const { std::cell::Cell::new(None) };
+    pub(super) static TRACK_TOTAL: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(super) static TRACK_DISPATCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(super) static TRACK_WIDTH: std::cell::Cell<Option<f32>> = const { std::cell::Cell::new(None) };
     pub(super) static FIRST_FORMATTER: std::cell::Cell<Option<DispatchObservation>> = const { std::cell::Cell::new(None) };

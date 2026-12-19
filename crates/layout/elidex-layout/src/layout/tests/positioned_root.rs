@@ -171,3 +171,158 @@ fn paged_initial_containing_block(position: Position) {
         "{position:?}"
     );
 }
+
+fn append(dom: &mut EcsDom, parent: Entity, tag: &str, style: ComputedStyle) -> Entity {
+    let child = dom.create_element_ownerless_fixture(tag, Attributes::default());
+    assert!(dom.append_child(parent, child));
+    dom.world_mut().insert_one(child, style).unwrap();
+    child
+}
+
+fn absolute() -> ComputedStyle {
+    ComputedStyle {
+        display: Display::Block,
+        position: Position::Absolute,
+        width: Dimension::Length(100.),
+        height: Dimension::Length(10.),
+        top: Dimension::Length(3.),
+        left: Dimension::Length(5.),
+        ..Default::default()
+    }
+}
+
+fn tracked_layout(dom: &mut EcsDom, child: Entity) -> usize {
+    TRACK_CHILD.set(Some(child));
+    TRACK_TOTAL.set(0);
+    TRACK_DISPATCHES.set(0);
+    layout_tree(dom, Size::new(800., 600.), &FontDatabase::new());
+    TRACK_CHILD.set(None);
+    assert_eq!(TRACK_DISPATCHES.get(), 1);
+    TRACK_TOTAL.get()
+}
+
+#[test]
+fn non_replaced_inline_transform_keeps_outer_owner() {
+    let (mut dom, _, _, body) = build_styled_dom();
+    let outer = append(
+        &mut dom,
+        body,
+        "div",
+        ComputedStyle {
+            display: Display::Block,
+            position: Position::Relative,
+            ..Default::default()
+        },
+    );
+    let span = append(
+        &mut dom,
+        outer,
+        "span",
+        ComputedStyle {
+            display: Display::Inline,
+            has_transform: true,
+            ..Default::default()
+        },
+    );
+    let child = append(&mut dom, span, "div", absolute());
+    tracked_layout(&mut dom, child);
+    assert_eq!(get_layout(&dom, child).content.origin, Point::new(13., 11.));
+}
+
+#[test]
+fn transformed_row_owns_absolute_once() {
+    let (mut dom, _, _, body) = build_styled_dom();
+    let table = append(
+        &mut dom,
+        body,
+        "table",
+        ComputedStyle {
+            display: Display::Table,
+            width: Dimension::Length(300.),
+            ..Default::default()
+        },
+    );
+    let mut cells = Vec::new();
+    for transformed in [false, true] {
+        let row = append(
+            &mut dom,
+            table,
+            "tr",
+            ComputedStyle {
+                display: Display::TableRow,
+                has_transform: transformed,
+                ..Default::default()
+            },
+        );
+        cells.push(append(
+            &mut dom,
+            row,
+            "td",
+            ComputedStyle {
+                display: Display::TableCell,
+                height: Dimension::Length(40.),
+                ..Default::default()
+            },
+        ));
+    }
+    let child = append(&mut dom, cells[1], "div", absolute());
+    tracked_layout(&mut dom, child);
+    let origin = get_layout(&dom, cells[1]).border_box().origin;
+    assert!(origin.y >= 48.);
+    assert_eq!(
+        get_layout(&dom, child).content.origin,
+        Point::new(origin.x + 5., origin.y + 3.)
+    );
+}
+
+#[test]
+fn nested_auto_height_measures_only_in_flow_children() {
+    let (mut dom, _, _, mut parent) = build_styled_dom();
+    for _ in 0..12 {
+        parent = append(
+            &mut dom,
+            parent,
+            "div",
+            ComputedStyle {
+                height: Dimension::Auto,
+                ..absolute()
+            },
+        );
+    }
+    assert_eq!(tracked_layout(&mut dom, parent), 2);
+}
+
+#[test]
+fn document_without_viewport_uses_entry_area() {
+    for direct in [false, true] {
+        let (mut dom, doc, _, body) = build_styled_dom();
+        let child = append(&mut dom, body, "div", absolute());
+        let fonts = FontDatabase::new();
+        let offset = Point::new(20., 40.);
+        if direct {
+            elidex_layout_block::block::layout_block(&mut dom, doc, 300., offset, &fonts);
+        } else {
+            let input = LayoutInput {
+                available_height_if_indefinite: None,
+                containing_width_definite: true,
+                item_context: elidex_layout_block::ItemContext::NormalFlow,
+                assigned: elidex_layout_block::UsedAssignment::default(),
+                containing: CssSize::definite(300., 200.),
+                containing_inline_size: 300.,
+                offset,
+                font_db: &fonts,
+                depth: 0,
+                float_ctx: None,
+                scroll_limits: elidex_layout_block::ScrollLimits::default(),
+                viewport: None,
+                fragmentainer: None,
+                break_token: None,
+                subgrid: None,
+                layout_generation: 0,
+                is_probe: false,
+            };
+            dispatch_layout_child(&mut dom, doc, &input);
+        }
+        assert_eq!(get_layout(&dom, child).content.origin, Point::new(25., 43.));
+    }
+}
