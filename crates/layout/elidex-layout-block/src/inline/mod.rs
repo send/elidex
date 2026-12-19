@@ -227,6 +227,10 @@ pub fn layout_inline_context_fragmented(
     // writing modes persist too — the packer is axis-agnostic, the origin fold swaps
     // axes.)
     let flow_align = pack::FlowAlign {
+        axis: elidex_text::ShapeAxis::from_mode(
+            parent_style.writing_mode,
+            parent_style.text_orientation,
+        ),
         text_align: parent_style.text_align,
         direction: parent_style.direction,
         containing_inline_size,

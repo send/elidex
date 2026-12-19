@@ -1,0 +1,171 @@
+//! CSS Fonts 4 §§5.1–5.2. Resolve a family to a face before asking about glyphs.
+use caseless::Caseless;
+use fontdb::{Database, FaceInfo, Family, Source, Style, ID};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::{Arc, Mutex, OnceLock};
+
+type InstalledCache = Mutex<HashMap<(u16, Style), Arc<[ID]>>>;
+
+type Families = BTreeMap<String, Vec<ID>>;
+pub(super) struct Index {
+    names: Families,
+    primary: Families,
+    installed: InstalledCache,
+    pages: HashMap<ID, OnceLock<Box<[u64; 68]>>>,
+}
+
+fn fold(name: &str) -> String {
+    name.chars().default_case_fold().collect()
+}
+
+fn source_order(a: &Source, b: &Source) -> std::cmp::Ordering {
+    match (a, b) {
+        (Source::Binary(x), Source::Binary(y)) => x.as_ref().as_ref().cmp(y.as_ref().as_ref()),
+        (Source::Binary(_), _) => std::cmp::Ordering::Less,
+        (_, Source::Binary(_)) => std::cmp::Ordering::Greater,
+        (
+            Source::File(x) | Source::SharedFile(x, _),
+            Source::File(y) | Source::SharedFile(y, _),
+        ) => x.cmp(y),
+    }
+}
+
+// The supported request has normal width and no explicit oblique angle.
+fn rank(face: &FaceInfo, weight: u16, style: Style) -> (u16, u8, u8, u16) {
+    let width = face.stretch.to_number();
+    let width_rank = if width <= 5 { 5 - width } else { width };
+    let style_rank = match (style, face.style) {
+        (a, b) if a == b => 0,
+        (Style::Normal | Style::Italic, Style::Oblique) | (Style::Oblique, Style::Italic) => 1,
+        _ => 2,
+    };
+    let w = face.weight.0;
+    let tier = if weight < 400 {
+        u8::from(w > weight)
+    } else if weight > 500 {
+        u8::from(w < weight)
+    } else if w > 500 {
+        2
+    } else {
+        u8::from(w < weight)
+    };
+    (width_rank, style_rank, tier, w.abs_diff(weight))
+}
+
+fn choose(db: &Database, ids: &[ID], weight: u16, style: Style) -> Option<ID> {
+    ids.iter()
+        .filter_map(|id| db.face(*id))
+        .min_by(|a, b| {
+            rank(a, weight, style)
+                .cmp(&rank(b, weight, style))
+                .then_with(|| a.post_script_name.cmp(&b.post_script_name))
+                .then_with(|| source_order(&a.source, &b.source))
+                .then_with(|| a.index.cmp(&b.index))
+        })
+        .map(|face| face.id)
+}
+
+impl Index {
+    pub(super) fn new(db: &Database) -> Self {
+        let mut names = Families::new();
+        let mut primary = Families::new();
+        for face in db.faces() {
+            if let Some((name, _)) = face.families.first() {
+                primary.entry(fold(name)).or_default().push(face.id);
+            }
+            for (name, _) in &face.families {
+                names.entry(fold(name)).or_default().push(face.id);
+            }
+        }
+        Self {
+            names,
+            primary,
+            installed: Mutex::default(),
+            pages: db.faces().map(|f| (f.id, OnceLock::new())).collect(),
+        }
+    }
+
+    pub(super) fn family(
+        &self,
+        db: &Database,
+        name: &str,
+        weight: u16,
+        style: Style,
+    ) -> Option<ID> {
+        let key = fold(name);
+        let generic = match key.as_str() {
+            "serif" => Family::Serif,
+            "sans-serif" => Family::SansSerif,
+            "monospace" => Family::Monospace,
+            "cursive" => Family::Cursive,
+            "fantasy" => Family::Fantasy,
+            _ => return choose(db, self.names.get(&key)?, weight, style),
+        };
+        choose(
+            db,
+            self.names.get(&fold(db.family_name(&generic)))?,
+            weight,
+            style,
+        )
+    }
+}
+
+impl super::FontDatabase {
+    pub(crate) fn installed(&self, weight: u16, style: Style) -> Arc<[ID]> {
+        let key = (weight, style);
+        let cache = || {
+            self.index
+                .installed
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        };
+        if let Some(ids) = cache().get(&key) {
+            return Arc::clone(ids);
+        }
+        let mut seen = HashSet::new();
+        let ids: Arc<[ID]> = self
+            .index
+            .primary
+            .values()
+            .filter_map(|ids| choose(&self.db, ids, weight, style))
+            .filter(|id| seen.insert(*id))
+            .collect();
+        let mut lists = cache();
+        if lists.len() >= 16 {
+            lists.clear();
+        }
+        if std::mem::size_of_val(ids.as_ref()) <= 64 * 1024 {
+            lists.insert(key, Arc::clone(&ids));
+        }
+        ids
+    }
+
+    // 0x110000 scalar slots / 256 codepoints per page / 64 pages per word.
+    // Each installed face incurs at most one cmap walk per database. A hit
+    // is conservative and still needs a shaping trial.
+    pub(crate) fn may_cover(&self, id: ID, c: char) -> bool {
+        let Some(slot) = self.index.pages.get(&id) else {
+            return false;
+        };
+        let pages = slot.get_or_init(|| {
+            let mut bits = Box::new([0_u64; 68]);
+            let _ = self.db.with_face_data(id, |bytes, index| {
+                let face = rustybuzz::Face::from_slice(bytes, index)?;
+                for table in face.tables().cmap?.subtables {
+                    if table.is_unicode() {
+                        table.codepoints(|cp| {
+                            let page = (cp >> 8) as usize;
+                            if let Some(word) = bits.get_mut(page / 64) {
+                                *word |= 1 << (page % 64);
+                            }
+                        });
+                    }
+                }
+                Some(())
+            });
+            bits
+        });
+        let page = (c as usize) >> 8;
+        pages[page / 64] & (1 << (page % 64)) != 0
+    }
+}

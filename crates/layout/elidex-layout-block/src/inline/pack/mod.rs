@@ -43,6 +43,7 @@ use justify::{align_offset, bake_justify, justify_opportunity_counts, resolve_al
 /// along their inline axis.
 #[derive(Clone, Copy)]
 pub(super) struct FlowAlign {
+    pub axis: elidex_text::ShapeAxis,
     pub text_align: TextAlign,
     pub direction: Direction,
     pub containing_inline_size: f32,
@@ -516,7 +517,34 @@ impl LinePacker {
                 } else {
                     run.line_height
                 };
-                let (seg_width, trimmed_width) = measure_segment_widths(font_db, &params, text);
+                // Measure the exact candidate paint will shape. Pair adjustments,
+                // ligatures and tracking can move the cut in either direction.
+                let axis = self.flow_align.axis;
+                let previous = run
+                    .group_key
+                    .filter(|_| self.last_placed_entity == Some(run.entity))
+                    .and_then(|key| self.current_line_runs.get(&key))
+                    .and_then(|bucket| bucket.last());
+                let (seg_width, trimmed_width) = if let Some(InlineFlowRun::Text {
+                    text: prefix,
+                    inline_start,
+                    ..
+                }) = previous
+                {
+                    let joined = format!("{prefix}{text}");
+                    let (full, trimmed) = measure_segment_widths(font_db, &params, &joined, axis);
+                    let prior = self.current_inline - *inline_start;
+                    if self.current_inline + (trimmed - prior) > containing_inline_size
+                        && self.on_line
+                    {
+                        self.flush_line(FlushReason::SoftWrap);
+                        measure_segment_widths(font_db, &params, text, axis)
+                    } else {
+                        (full - prior, trimmed - prior)
+                    }
+                } else {
+                    measure_segment_widths(font_db, &params, text, axis)
+                };
 
                 // Whether this segment gives the line its height (generates a box).
                 // For preserved white-space (`pre`/`pre-wrap`) every non-empty segment

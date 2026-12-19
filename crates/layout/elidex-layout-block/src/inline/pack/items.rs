@@ -78,7 +78,7 @@ pub(super) enum FlowMember<'a> {
 ///
 /// Text runs are split at break opportunities. Atomic boxes become single pack items.
 pub(in crate::inline) fn build_pack_items(items: &[InlineItem]) -> Vec<PackItem> {
-    use elidex_text::find_break_opportunities;
+    use elidex_text::{find_break_opportunities, UnicodeSegmentation};
     let mut pack_items = Vec::new();
     for (idx, item) in items.iter().enumerate() {
         match item {
@@ -100,7 +100,18 @@ pub(in crate::inline) fn build_pack_items(items: &[InlineItem]) -> Vec<PackItem>
                             start
                         })
                 };
+                let mut clusters = run
+                    .text
+                    .grapheme_indices(true)
+                    .map(|(offset, _)| offset)
+                    .peekable();
                 for &(bp, kind) in &breaks {
+                    while clusters.peek().is_some_and(|&offset| offset < bp) {
+                        clusters.next();
+                    }
+                    if bp != run.text.len() && clusters.peek() != Some(&bp) {
+                        continue;
+                    }
                     if bp > prev_pos {
                         pack_items.push(PackItem::Text {
                             item_index: idx,

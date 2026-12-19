@@ -3,23 +3,24 @@
 use elidex_ecs::{EcsDom, Entity, InlineFlow, PseudoElementMarker, TextContent};
 use elidex_plugin::transform_math::Perspective;
 use elidex_plugin::{
-    ComputedStyle, CssColor, Direction, Display, FontStyle as PluginFontStyle, LayoutBox, Point,
+    ComputedStyle, CssColor, Direction, Display, FontStyle as PluginFontStyle, LayoutBox,
     TextAlign, TextDecorationLine, TextDecorationStyle, TextOrientation, TextTransform, Visibility,
     WritingMode,
 };
 use elidex_text::FontDatabase;
 
-use crate::display_list::{DisplayItem, DisplayList, GlyphEntry};
+use crate::display_list::{DisplayItem, DisplayList};
 use crate::font_cache::FontCache;
 
 use super::inline_flow::{emit_inline_flow, fragment_matches_page};
+use super::text::shape_segment;
 use super::{
     apply_opacity, bidi_visual_order, collapse_segments, compute_text_align_offset,
     find_nearest_layout_box, place_glyphs, place_glyphs_vertical, resolve_text_align, PaintContext,
     DECORATION_THICKNESS_DIVISOR, DEFAULT_DESCENT_FACTOR, LINE_THROUGH_POSITION_FACTOR,
     OVERLINE_POSITION_FACTOR, UNDERLINE_POSITION_FACTOR,
 };
-use elidex_text::{shape_text, shape_text_vertical, shape_text_vertical_sideways};
+use elidex_text::ShapeAxis;
 
 /// A segment of text with its own style properties.
 ///
@@ -336,45 +337,43 @@ pub(super) fn emit_text_segment(
     font_cache: &mut FontCache,
     dl: &mut DisplayList,
 ) {
-    let Some((transformed, font_id)) = super::query_segment_font(text, seg, font_db) else {
-        return;
-    };
-    let Some(shaped) = shape_text(font_db, font_id, seg.font_size, &transformed) else {
-        return;
-    };
-    let Some((font_blob, font_index)) = font_cache.get(font_db, font_id) else {
+    let Some(shaped) = shape_segment(
+        text,
+        seg,
+        font_db,
+        ShapeAxis::Horizontal,
+        justify_extra_word_spacing,
+    ) else {
         return;
     };
     let text_color = apply_opacity(seg.color, seg.opacity);
-
-    let metrics = font_db.font_metrics(font_id, seg.font_size);
+    let metrics = font_db.font_metrics(shaped.first_face, seg.font_size);
     let ascent = metrics.map_or(seg.font_size, |m| m.ascent);
     let descent = metrics.map_or(-seg.font_size * DEFAULT_DESCENT_FACTOR, |m| m.descent);
     let baseline_y = line_top_y + ascent;
 
     let seg_start_x = *cursor_x;
-    let glyphs = place_glyphs(
-        &shaped.glyphs,
-        cursor_x,
-        baseline_y,
-        seg.letter_spacing,
-        seg.word_spacing + justify_extra_word_spacing,
-        &transformed,
-    );
-    let seg_width = *cursor_x - seg_start_x;
-
-    // `visibility: hidden`: the run reserved its advance above but paints nothing.
+    *cursor_x += shaped.total_advance;
     if !visible {
         return;
     }
-
-    dl.push(DisplayItem::Text {
-        glyphs,
-        font_blob,
-        font_index,
-        font_size: seg.font_size,
-        color: text_color,
-    });
+    let seg_width = shaped.total_advance;
+    let mut pen = 0.0;
+    for run in shaped.runs {
+        let mut glyphs = place_glyphs(&run.glyphs, &mut pen, baseline_y, 0.0, 0.0, text);
+        for glyph in &mut glyphs {
+            glyph.position.x += seg_start_x;
+        }
+        if let Some((font_blob, font_index)) = font_cache.get(font_db, run.font_id) {
+            dl.push(DisplayItem::Text {
+                glyphs,
+                font_blob,
+                font_index,
+                font_size: seg.font_size,
+                color: text_color,
+            });
+        }
+    }
 
     // Text decoration.
     let decoration_thickness = (seg.font_size / DECORATION_THICKNESS_DIVISOR).max(1.0);
@@ -437,11 +436,14 @@ fn emit_styled_segments_vertical(
         parent_style,
     } = *ctx;
 
+    let text_orientation =
+        vertical_text_orientation(parent_style.writing_mode, parent_style.text_orientation);
     // A2: Compute vertical text-align offset (container height vs total advance).
     let align_offset = compute_vertical_text_align_offset(
         parent_style.text_align,
         parent_style.direction,
         lb.content.size.height,
+        text_orientation,
         collapsed,
         segments,
         font_db,
@@ -453,9 +455,6 @@ fn emit_styled_segments_vertical(
     // text in vertical modes reads top-to-bottom (inline direction = TTB);
     // current behaviour is correct for LTR vertical text.
     let visual_order = bidi_visual_order(collapsed, parent_style.direction);
-
-    let text_orientation =
-        vertical_text_orientation(parent_style.writing_mode, parent_style.text_orientation);
 
     // Vertical: cursor_y advances downward, center_x is the column center.
     let center_x = lb.content.center().x;
@@ -522,70 +521,37 @@ pub(super) fn emit_vertical_text_segment(
     font_cache: &mut FontCache,
     dl: &mut DisplayList,
 ) {
-    let Some((transformed, font_id)) = super::query_segment_font(text, seg, font_db) else {
-        return;
-    };
-    let Some((font_blob, font_index)) = font_cache.get(font_db, font_id) else {
+    let Some(shaped) = shape_segment(
+        text,
+        seg,
+        font_db,
+        ShapeAxis::vertical(text_orientation),
+        0.0,
+    ) else {
         return;
     };
     let text_color = apply_opacity(seg.color, seg.opacity);
-
     let seg_start_y = *cursor_y;
-
-    // CSS Writing Modes Level 4 §5.1: text-orientation determines shaping.
-    // - Sideways: shape horizontally, rotate 90° CW (x-advance → y-advance).
-    // - Upright/Mixed: shape with TTB + OpenType vert feature.
-    let shaped_opt = match text_orientation {
-        TextOrientation::Sideways => {
-            shape_text_vertical_sideways(font_db, font_id, seg.font_size, &transformed)
-        }
-        _ => shape_text_vertical(font_db, font_id, seg.font_size, &transformed),
-    };
-
-    let Some(shaped) = shaped_opt else {
-        // Fallback to horizontal shaping if vertical shaping fails.
-        let Some(shaped) = shape_text(font_db, font_id, seg.font_size, &transformed) else {
-            return;
-        };
-        // Place horizontally-shaped glyphs vertically (one per line).
-        // Glyph y_offset from horizontal shaping may have incorrect sign
-        // for vertical layout (diacritics direction), but is acceptable
-        // for most Latin/CJK text.
-        for glyph in &shaped.glyphs {
-            // Advance the column cursor regardless; paint only when visible
-            // (hidden run reserves its vertical advance — CSS 2.1 §11.2).
-            if visible {
-                let x = center_x + glyph.x_offset - glyph.x_advance / 2.0;
-                let y = *cursor_y + glyph.y_offset;
-                dl.push(DisplayItem::Text {
-                    glyphs: vec![GlyphEntry {
-                        glyph_id: u32::from(glyph.glyph_id),
-                        position: Point::new(x, y),
-                    }],
-                    font_blob: font_blob.clone(),
-                    font_index,
-                    font_size: seg.font_size,
-                    color: text_color,
-                });
-            }
-            *cursor_y += glyph.x_advance;
-        }
-        return;
-    };
-    let glyphs = place_glyphs_vertical(&shaped.glyphs, center_x, cursor_y);
-
-    // `visibility: hidden`: the run reserved its vertical advance above, paints nothing.
+    *cursor_y += shaped.total_advance;
     if !visible {
         return;
     }
-
-    dl.push(DisplayItem::Text {
-        glyphs,
-        font_blob,
-        font_index,
-        font_size: seg.font_size,
-        color: text_color,
-    });
+    let mut pen = 0.0;
+    for run in shaped.runs {
+        let mut glyphs = place_glyphs_vertical(&run.glyphs, center_x, &mut pen);
+        for glyph in &mut glyphs {
+            glyph.position.y += seg_start_y;
+        }
+        if let Some((font_blob, font_index)) = font_cache.get(font_db, run.font_id) {
+            dl.push(DisplayItem::Text {
+                glyphs,
+                font_blob,
+                font_index,
+                font_size: seg.font_size,
+                color: text_color,
+            });
+        }
+    }
 
     // CSS Writing Modes Level 4 §7.1: vertical text-decoration runs vertically
     // alongside the glyph column. Placement here is writing-mode-agnostic —
@@ -648,6 +614,7 @@ fn compute_vertical_text_align_offset(
     align: TextAlign,
     direction: Direction,
     container_height: f32,
+    orientation: TextOrientation,
     collapsed: &[(String, usize)],
     segments: &[StyledTextSegment],
     font_db: &FontDatabase,
@@ -661,9 +628,10 @@ fn compute_vertical_text_align_offset(
             let total_height: f32 = collapsed
                 .iter()
                 .filter_map(|(text, idx)| {
-                    segments
-                        .get(*idx)
-                        .map(|seg| measure_segment_height(text, seg, font_db))
+                    segments.get(*idx).map(|seg| {
+                        shape_segment(text, seg, font_db, ShapeAxis::vertical(orientation), 0.0)
+                            .map_or(0.0, |s| s.total_advance)
+                    })
                 })
                 .sum();
             if !total_height.is_finite() {
@@ -676,26 +644,6 @@ fn compute_vertical_text_align_offset(
             }
         }
     }
-}
-
-/// Measure a segment's vertical advance after text-transform.
-///
-/// Tries vertical shaping first; falls back to horizontal shaping
-/// (using `x_advance` sum as the vertical extent).
-#[must_use]
-fn measure_segment_height(text: &str, seg: &StyledTextSegment, font_db: &FontDatabase) -> f32 {
-    let Some((transformed, font_id)) = super::query_segment_font(text, seg, font_db) else {
-        return 0.0;
-    };
-    // Prefer vertical shaping (total_advance = sum of y_advance).
-    if let Some(shaped) = shape_text_vertical(font_db, font_id, seg.font_size, &transformed) {
-        return shaped.total_advance;
-    }
-    // Fallback: horizontal shaping, use x_advance sum as vertical extent.
-    let Some(shaped) = shape_text(font_db, font_id, seg.font_size, &transformed) else {
-        return 0.0;
-    };
-    shaped.glyphs.iter().map(|g| g.x_advance).sum()
 }
 
 /// Emit a text decoration line using the given style.
