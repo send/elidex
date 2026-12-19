@@ -13,15 +13,16 @@ scope の個数と slot の個数は独立した不変条件にならない。F1
 親表 Ea の「C が作る record」条件は閉じた cell の ID と現在の ID を検査する条件に置換する。
 Eb の const 再代入は後続 1338 の受入に移す。E の陰性対照は var と代入左辺、陽性は const の各反復の値。
 slot-ledger.md の同 ID の pointer から測定待ちと kind の複写を除き、E の行へ向ける。
-B の Block のうち capture 分離だけを E に移す。C の表現変更後にも下の JS 試験を残す。
-下読み後、親表と pointer の変更を同じ plan branch に入れて VM-P4 umbrella checker を通す。
+B(a) は #11-vm-compiler-skips-analyzed-scopes の単独 PR を先に着地。B(c) は E、B(b) は B に残す。C の表現変更後にも下の JS 試験を残す。
+親表と pointer の変更を同じ plan branch で VM P4 に渡す。
 
 ### §0.5 根拠
 
 2026-12-19 に `.claude/tools/webref body ecma262` で照合した anchor は
 sec-runtime-semantics-forloopevaluation、sec-forbodyevaluation、sec-createperiterationenvironment、
 sec-runtime-semantics-forinofheadevaluation、sec-runtime-semantics-forin-div-ofbodyevaluation-lhs-stmt-iterator-lhskind-labelset、
-sec-block-runtime-semantics-evaluation。step は webref の多段番号で表記。
+sec-block-runtime-semantics-evaluation、sec-switch-statement-runtime-semantics-evaluation、
+sec-try-statement-runtime-semantics-evaluation、sec-runtime-semantics-catchclauseevaluation、sec-runtime-semantics-classdefinitionevaluation。step は webref の多段番号で表記。
 
 ## §1. 一つの cell を共有する期間
 
@@ -35,7 +36,11 @@ sec-block-runtime-semantics-evaluation。step は webref の多段番号で表�
   vm/ops.rs:608 の close_upvalues にその ID だけを渡し、現在の値を閉じた後に frame の追跡から外す。
   検索は capture と同じ関数を共有。ID が無い場合は割当も値変更もない。以前の closure の参照は残す。
   閉じた ID を新たな capture に使わない。全 arena の走査、反復ごとの map、closure ごとの値コピーを避ける。
-- bytecode/opcode.rs の Wide より前に置き、operand_size は 2、reads_this_environment は読まない側。
+- ResetLocalTdz (NEW) は u16 slot、stack 増減ゼロ。fresh 入口で CloseLocal の直後に発行し、
+  Frame::clear_tdz と対称に inline / overflow の該当 bit を立てる。Open が無くても実行し、
+  値には触れない。初期化時に既存 InitLocal が解除する。copy-forward は CloseLocal だけを発行。
+  閉じる対象は capture される束縛、TDZ 復元は捕捉されない lexical も含む。両命令とも
+  bytecode/opcode.rs の Wide より前に置き、operand_size は 2、reads_this_environment は読まない側。
   vm/dispatch.rs の local 操作と同じデコードを使う。slot 境界、opcode roundtrip、分岐 offset、
   bytecode walker と disassembler の全 match を確認。既存のフレーム終了と例外巻き戻しは残りの ID を閉じる。
 - vm/natives_generator.rs:54–65,271–279 は suspend 時のリストを resume に使う。反復で閉じた ID は
@@ -56,7 +61,11 @@ scope/visitor.rs:79–124 の loop ごとの Block と compiler/resolve.rs:27–
 | :286 の continue patch の直後、update の前 | let だけ閉じる | 現在値を維持。update と次の test / body は共有。update 省略でも発行 |
 | :36,72 の lexical in/of の RHS 前 | 前回の入口の cell を閉じる | HeadEvaluation 用の未初期化束縛 |
 | Next 成功後、compile_forin_left_binding の前 | let / const の全 head slot を閉じる | 旧値を使わず今回の key/value で初期化。done、next の throw では実行しない |
-| compiler/stmt.rs:135 の Block 入口 | その block に属する lexical slot だけ閉じる | 最初の宣言より前。var、引数、外側への代入は同じ cell |
+| compiler/stmt.rs:135 の Block 入口 | その block に属する lexical slot だけ閉じる | 最初の宣言より前。var、関数引数、外側への代入は同じ cell |
+| switch 判別式の後、最初の case 比較前 | CaseBlock 全体で一度閉じる | 未初期化。fallthrough で切らない |
+| try 本体、finally の各複製の入口 | B(a) の with_scope ごとにその Block を閉じる | 各入口で未初期化 |
+| catch の引数初期化前 | CatchParam と本体の lexical を閉じる | 未初期化に戻し引数を初期化。引数なしなら本体のみ |
+| compiler/expr_class.rs の compile_class 入口 | 内側の class 名の slot だけを閉じる | heritage より前に未初期化へ戻し、既存の内側の InitLocal と同じ index を使う。匿名なら不要 |
 
 break、return、throw は update を通らない。continue は既存の finally 実行を経て上記の対象へ飛ぶ。
 for-of の IteratorClose、close_flag と例外 handler の順序は維持する。次の scope 入口まで再利用されない
@@ -77,9 +86,13 @@ fresh な入口の TDZ は既存の vm/frame.rs:407–452 の inline と overflo
 | ECMA-262 §14.7.5.7 | 8.1–8.6 | done, throw, next value | iterator dispatch | sync | yes |
 | ECMA-262 §14.7.5.7 | 8.7 | var and assignment | compile_forin_left_binding | ✓ | yes |
 | ECMA-262 §14.7.5.7 | 8.8.3–8.8.7 | lexical fresh environment, pattern and identifier | compile_forin_left_binding | sync | yes |
-| ECMA-262 §14.2.2 | 2–4 | enter lexical block | compile_stmt | see §5 | yes |
+| ECMA-262 §14.2.2 | 2–4 | enter lexical block | compile_stmt | ✓ | yes |
+| ECMA-262 §14.12.4 | 3–7 | CaseBlock | with_scope | ✓ | yes |
+| ECMA-262 §14.15.3 | 1–4 | try and finalizer copies | with_scope | ✓ | yes |
+| ECMA-262 §14.15.2 | 2–7 | catch parameter and body | with_scope | ✓ | yes |
+| ECMA-262 §15.7.14 | 2–3,28 | named and anonymous class | compile_class | ✓ | yes |
 
-**Breadth** K=1、M=11。対象は既存 compiler が扱う構文。同期反復を対象にし、未実装の構文を追加しない。
+**Breadth** K=1、M=15。対象は既存 compiler が扱う構文。同期反復を対象にし、未実装の構文を追加しない。
 
 ### §3.1 User-input touch audit
 
@@ -101,14 +114,16 @@ JS の条件、update、default initializer、iterator.next、finally が closur
 - while 本体の let y、同名の外側、二重 loop の内外、65 番以上の slot、yield 前後、
   強制 GC 前後を検査。長い loop で同じ slot が frame の追跡リストに積み上がらないことも確認。
 
-## §5. VM P4 下読みで確定する境界
+- `while(n<2){ if(n) y; let y=1; n++ }` は 2 周目で ReferenceError。捕捉なしと overflow でも検査する。
+- try の `let y=n; fs.push(()=>y++)` と catch(n の値を受ける引数 y) の同じ closure は
+  ループ終了後に順に呼ぶと [0,1]。switch と finally の各入口で let c を置き、各 closure が
+  `c=(c||0)+1` を返す場合は [1,1]。修正前と F1 単独の値は実測する。
+- 二回の `fs.push(class A { static me(){ return A } })` で両方の i に対し fs[i].me() === fs[i]。
 
-1. scope/visitor.rs:125–170 は switch、try、finally、catch も登録する。compiler/stmt.rs:317,421 は
-   try と catch で scope を切り替えるが、:520 の switch と :674 の finally 複製経路は同じ形ではない。
-   try と finally は同じ span で、:635 の最初の一致では区別できない。各回の capture を base と F1 で測り、
-   現在正しい例を壊す場合は着地前にその入口も扱う。finally_stack は現在文の列だけを保持する。
-   入口の特定に scope 対応の変更が必要な場合は B / C の担当と境界を再判定する。
-2. vm/ops.rs:635 の read_upvalue は値のみを読み、Closed に未初期化フラグが無い。
-   RHS で捕捉した `for (let x of (save=()=>x,[1]))` の save は初回 store 後も ReferenceError が必要。
-   旧値を閉じるだけでは解決しない。TDZ を運ぶ表現を E に含めるか C の既存範囲かを確認し、
-   例外を undefined で代用しない。これを含めた試験の disposition が決まるまで実装に進まない。
+## §5. 先行条件と残る欠陥
+
+PM 1908。B(a) の解析済み scope の入口を使う。E はその着地後に発行箇所を再照合する。
+ECMA-262 §14.7.5.6 step 2 の `for (let x of (save=()=>x,[1]))` で捕捉した RHS の x は
+初期化されず、save() は反復後も ReferenceError になるべきだが、vm/ops.rs の read_upvalue と
+Closed に TDZ が伝わらない。仕様に対する欠陥として残る。受け手は #11-vm-upvalue-tdz-check。
+E はその表現を変更せず、誤った戻り値を期待値にしない。
