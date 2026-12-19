@@ -25,7 +25,7 @@ pub(crate) const DENSE_ARRAY_LEN_LIMIT: usize = 1 << 27;
 /// Separate from array limit since strings are denser (2 bytes/unit vs 16 bytes/JsValue).
 pub(crate) const STRING_LEN_LIMIT: usize = 1 << 24;
 
-/// VM-defined limit on effective arguments, including bound prefixes.
+/// VM-defined limit for bytecode argument layout and bound argument joins.
 pub(super) const MAX_CALL_ARGS: usize = 65_536;
 
 pub(super) fn checked_arg_count(prefix: usize, tail: usize) -> Result<usize, VmError> {

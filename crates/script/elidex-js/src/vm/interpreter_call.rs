@@ -559,7 +559,15 @@ impl VmInner {
         // guaranteed to exist (local_count >= param_count by construction
         // in compile_nested_function / compile_arrow_function).
         if let Some(rest_vec) = rest_args_snapshot {
-            let arr_id = self.create_array_object(rest_vec);
+            // do_new's receiver is not a frame root yet. This is the only
+            // VM allocation before the constructor frame is installed.
+            let arr_id = if let Some(instance) = new_instance {
+                let mut roots = self.push_stack_scope();
+                roots.stack.push(JsValue::Object(instance));
+                roots.create_array_object(rest_vec)
+            } else {
+                self.create_array_object(rest_vec)
+            };
             let rest_slot_idx = param_count - 1;
             self.stack[base + rest_slot_idx] = JsValue::Object(arr_id);
         }

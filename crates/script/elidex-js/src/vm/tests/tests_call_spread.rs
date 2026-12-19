@@ -130,7 +130,7 @@ fn generator_creation_keeps_packed_objects_rooted() {
     install_arm_gc(&mut vm);
     let answer = vm
         .eval(
-            "function* g(x) { yield x.n; }
+            "function* g() { yield arguments[0].n; }
         let it=g(...[{n:42}],__armGc()); it.next().value;",
         )
         .unwrap();
@@ -177,4 +177,41 @@ fn source_argument_limit_is_independent_of_runtime_count() {
             count == 65_535
         );
     }
+}
+
+#[test]
+fn async_call_keeps_packed_arguments_across_await() {
+    let mut vm = Vm::new();
+    install_arm_gc(&mut vm);
+    vm.eval(
+        "globalThis.out=0;
+         async function g() { await 0; globalThis.out=arguments[0].n; }
+         g(...[{n:42}],__armGc());",
+    )
+    .unwrap();
+    assert!(!vm.inner.force_gc_before_next_alloc);
+    assert_eq!(vm.get_global("out"), Some(JsValue::Number(42.0)));
+}
+
+fn check_rest_receiver(arguments: &str) {
+    let mut vm = Vm::new();
+    install_arm_gc(&mut vm);
+    let answer = vm
+        .eval(&format!(
+            "function C(...xs) {{ this.same = this === xs; }}
+         new C({arguments}, __armGc()).same;"
+        ))
+        .unwrap();
+    assert!(!vm.inner.force_gc_before_next_alloc);
+    assert_eq!(answer, JsValue::Boolean(false));
+}
+
+#[test]
+fn flat_new_roots_instance_during_rest_allocation() {
+    check_rest_receiver("1");
+}
+
+#[test]
+fn packed_new_roots_instance_during_rest_allocation() {
+    check_rest_receiver("...[1]");
 }

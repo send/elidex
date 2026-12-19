@@ -50,8 +50,8 @@ impl VmInner {
             .len()
             .checked_sub(argc)
             .ok_or_else(|| VmError::internal("super call: stack underflow"))?;
-        let args = self.stack.drain(start..).collect::<Vec<_>>();
-        self.dispatch_super_inner(&args)
+        let values = self.stack.drain(start..).collect::<Vec<_>>();
+        self.dispatch_super_inner(&values)
     }
 
     fn dispatch_super_inner(&mut self, args: &[JsValue]) -> Result<(), VmError> {

@@ -55,7 +55,8 @@ pub(super) enum CallSite {
 }
 
 /// ECMA-262 §13.3.8.1 ArgumentListEvaluation. The callee and any receiver
-/// are already on the stack. Evaluate each argument exactly once, draining
+/// are on the stack except for super, which resolves the parent from the
+/// current frame (§13.3.7.1). Evaluate each argument exactly once, draining
 /// each spread before evaluating the next argument.
 pub(super) fn compile_arguments(
     fc: &mut FunctionCompiler,
