@@ -11,7 +11,11 @@ use crate::{CredentialsMode, RedirectMode, Request, RequestMode};
 ///
 /// The preflight is always:
 /// - method = `OPTIONS`
-/// - URL = original request's URL (fragment dropped by `url::Url`)
+/// - URL = a clone of the current URL, including any fragment. Fetch
+///   §4.8 step 1 clones the URL list. This builder carries its last URL.
+///   The HTTP target excludes the fragment (RFC 9110 §7.1). The transport
+///   relies on `http::Uri` to strip it, so a long fragment can incorrectly
+///   fail URI length validation before stripping.
 /// - body = empty
 /// - mode = `NoCors` (the preflight is internal — never itself
 ///   subject to CORS gating)
