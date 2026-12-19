@@ -5,7 +5,9 @@ use super::pipeline::build_paged_pipeline;
 use super::{build_pipeline_interactive, re_render, PipelineResult};
 use elidex_ecs::Entity;
 use elidex_layout::HitTestQuery;
-use elidex_plugin::{EdgeSizes, InlineClientRects, PageGeometry, Point, Rect, Size, Vector};
+use elidex_plugin::{
+    EdgeSizes, InlineClientRects, LayoutBox, PageGeometry, Point, Rect, Size, Vector,
+};
 use elidex_render::{DisplayItem, DisplayList};
 
 /// Two 40px columns and 10px spacing: cells start at x 10 and 60, rows at y 10 and 50.
@@ -387,6 +389,34 @@ fn line_rects_stay_in_their_column_when_the_block_is_split() {
             }
         }
     }
+}
+
+/// An element that begins on the second page has the box of that page, not the one it had
+/// before the pages were made.
+#[test]
+fn an_element_that_begins_on_a_later_page_has_its_box_there() {
+    let mut p = page(
+        "<div id='b'>A\nBB\n<span id='s'>C\nDD</span></div>",
+        "#b { white-space: pre; line-height: 20px }",
+    );
+    let place = |p: &PipelineResult| {
+        let layout = p.dom.world().get::<&LayoutBox>(id(p, "s")).unwrap();
+        (layout.content.origin.y, layout.content.size.height)
+    };
+    assert_eq!(place(&p), (40., 40.));
+    let device = PageGeometry {
+        sheet: Size::new(400., 40.),
+        margins: EdgeSizes::uniform(0.),
+    };
+    let (printed, _) = build_paged_pipeline(
+        &mut p.dom,
+        &p.stylesheets,
+        &p.font_db,
+        device,
+        p.engine_mode,
+    );
+    assert_eq!(printed.pages.len(), 2);
+    assert_eq!(place(&p), (0., 40.));
 }
 
 /// A block that is split deeper, or text directly in the columns: no rectangle moves to
