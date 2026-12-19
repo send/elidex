@@ -133,6 +133,7 @@ mod tests_json_shortcut_date;
 mod tests_location;
 mod tests_m4_10_2;
 mod tests_m4_11;
+mod tests_markup_scripts;
 mod tests_match_media;
 mod tests_match_media_keepalive;
 mod tests_math;

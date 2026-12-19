@@ -338,30 +338,28 @@ fn completed_tree_is_independent_of_backend_feed_boundaries() {
         let input = markup(fixture);
         let (mode, encoded) = Transport::prepare((&input).into());
         for is_fragment in [true, false] {
-            let mut parser = if is_fragment {
-                html5ever::parse_fragment(
-                    RcDom::default(),
-                    decoded_options(true),
-                    html5ever::QualName::new(None, html5ever::ns!(html), "div".into()),
-                    Vec::new(),
-                    true,
-                )
+            let parser = if is_fragment {
+                let sink = markup5ever_rcdom::RcDom::default();
+                let name = html5ever::QualName::new(None, html5ever::ns!(html), "div".into());
+                let context = html5ever::tree_builder::create_element(&sink, name, Vec::new());
+                Recovery::fragment(sink, decoded_options(true), context, true, None)
             } else {
-                parse_document(RcDom::default(), decoded_options(true))
+                Recovery::document(decoded_options(true))
             };
             for c in encoded.chars() {
-                parser.process(c.to_string().into());
+                parser.feed(c.to_string().into());
             }
             let rc = parser.finish();
             if is_fragment {
                 let mut dom = EcsDom::new();
                 let root = dom.create_element_ownerless_fixture("html", Attributes::default());
                 convert::convert_fragment_top_level(
-                    &rc.document.children.borrow()[0],
+                    &rc.rc_dom.document.children.borrow()[0],
                     root,
                     &mut dom,
                     ParseFragmentOptions::default(),
                     mode,
+                    &mut ConvertedScripts::default(),
                 );
                 let (whole, roots) = fragment(fixture);
                 let children = dom.children(root);
@@ -575,6 +573,7 @@ fn recovered_attribute_derived_data_and_nested_destinations() {
             ParseFragmentOptions {
                 allow_declarative_shadow: true,
                 scripting_disabled: false,
+                whole_document: false,
             },
         );
         let shadow = dom.get_shadow_root(roots[0]);

@@ -21,7 +21,8 @@
 //! `form → dom-api → script-session → ecs`, so none of these calls inverts
 //! layering (script-session / dom-api do not depend on form — no cycle).
 
-use elidex_ecs::{Attributes, EcsDom, Entity};
+use elidex_ecs::{Attributes, EcsDom, Entity, ScriptState};
+use elidex_plugin::SandboxingFlagSet;
 use elidex_script_session::{apply_set_inner_html, SetInnerHtmlOptions};
 use url::Url;
 
@@ -143,9 +144,24 @@ pub fn parse_into_inert_document(
         &markup,
         SetInnerHtmlOptions {
             scripting_disabled: true,
+            whole_document: true,
             ..SetInnerHtmlOptions::default()
         },
     );
+
+    // HTML §13.2.6.4.8 prepares each script at its end tag. None runs, but one
+    // that is empty or of an unknown type does not count as started, so it may
+    // run after it has been filled in and moved to another document.
+    for entity in crate::init::collect_template_inclusive_descendants(dom, doc) {
+        if dom.world().get::<&ScriptState>(entity).is_ok() {
+            let prepared =
+                elidex_script_element::prepare(dom, entity, None, SandboxingFlagSet::unsandboxed());
+            debug_assert!(
+                prepared.is_none(),
+                "no script runs without a browsing context"
+            );
+        }
+    }
 
     // === Inert-document STRUCTURAL-FACT finalization (see fn docs) ===
 
@@ -285,5 +301,52 @@ mod tests {
             .get::<&FormControlState>(input)
             .expect("FormControlState attached to parsed input");
         assert_eq!(fcs.value(), "x");
+    }
+
+    /// No script of the document runs, and one counts as started only if
+    /// *prepare the script element* got that far. The others run once they are
+    /// complete and in the page.
+    #[test]
+    fn parse_into_inert_document_prepares_its_scripts() {
+        let mut dom = EcsDom::new();
+        let page = dom.create_document_root();
+        let caller = Url::parse("https://example.com/").unwrap();
+        let doc = parse_into_inert_document(
+            &mut dom,
+            "<body><script id=full>a</script><script id=empty></script>\
+             <script id=unknown type=x>b</script>\
+             <template><script id=template>c</script></template></body>",
+            &caller,
+        );
+        let scripts: std::collections::HashMap<String, Entity> =
+            crate::init::collect_template_inclusive_descendants(&dom, doc)
+                .into_iter()
+                .filter(|&e| dom.has_tag(e, "script"))
+                .map(|e| (dom.get_attribute(e, "id").unwrap().to_scalar().into(), e))
+                .collect();
+        assert_eq!(scripts.len(), 4);
+        for (id, &script) in &scripts {
+            let state = (*dom.world().get::<&ScriptState>(script).unwrap()).clone();
+            if id == "full" {
+                assert!(state.already_started);
+            } else {
+                assert_eq!(state, ScriptState::default(), "{id}");
+            }
+        }
+
+        let owner = dom.node_document_for_new_nodes(page);
+        let text = dom.create_text_with_owner("d", owner);
+        assert!(dom.append_child(scripts["empty"], text));
+        dom.set_attribute(scripts["unknown"], "type", "");
+        for (id, script) in scripts {
+            assert!(dom.append_child(page, script));
+            let prepared = elidex_script_element::prepare(
+                &mut dom,
+                script,
+                Some(page),
+                elidex_plugin::SandboxingFlagSet::unsandboxed(),
+            );
+            assert_eq!(prepared.is_some(), id != "full", "{id}");
+        }
     }
 }

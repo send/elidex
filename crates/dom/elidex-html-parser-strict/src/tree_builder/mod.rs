@@ -42,7 +42,7 @@ mod tests_html5lib_tree;
 
 use elidex_ecs::{EcsDom, Entity, Namespace};
 
-use crate::result::{ParseFragmentOptions, ParseResult, ParseTier};
+use crate::result::{ParseFragmentOptions, ParseResult, ParseTier, ParsedScripts};
 use crate::tokenizer::states::{State, Tokenizer};
 use crate::tokenizer::token::Token;
 use crate::StrictParseError;
@@ -92,6 +92,8 @@ pub(crate) struct TreeBuilder<'d> {
     /// [`crate::ParseFragmentOptions::allow_declarative_shadow`] (the HTML
     /// fragment parsing algorithm's allowDeclarativeShadowRoots argument).
     allow_declarative_shadow: bool,
+    /// The script elements created so far.
+    scripts: ParsedScripts,
 }
 
 impl<'d> TreeBuilder<'d> {
@@ -105,6 +107,7 @@ impl<'d> TreeBuilder<'d> {
         document: Entity,
         state: ParseState,
         allow_declarative_shadow: bool,
+        scripts: ParsedScripts,
     ) -> Self {
         TreeBuilder {
             tokenizer: Tokenizer::new(html),
@@ -114,6 +117,7 @@ impl<'d> TreeBuilder<'d> {
             pending_text: String::new(),
             pending_table_text: String::new(),
             allow_declarative_shadow,
+            scripts,
         }
     }
 
@@ -130,17 +134,20 @@ impl<'d> TreeBuilder<'d> {
     ) -> Result<ParseResult, StrictParseError> {
         let mut dom = EcsDom::new();
         let document = dom.create_document_root();
-        TreeBuilder::new(
+        let mut tb = TreeBuilder::new(
             html,
             &mut dom,
             document,
             ParseState::new(),
             allow_declarative_shadow,
-        )
-        .drive()?;
+            ParsedScripts::of_document(document),
+        );
+        tb.drive()?;
+        let scripts = tb.scripts.into_elements();
         Ok(ParseResult {
             dom,
             document,
+            scripts,
             errors: Vec::new(),
             encoding: None,
             tier: ParseTier::Clean,
@@ -220,7 +227,15 @@ impl<'d> TreeBuilder<'d> {
         if dom.namespace_of(context) == Namespace::Html && dom.has_tag(context, "template") {
             state.template_modes.push(InsertionMode::InTemplate);
         }
-        let mut tb = TreeBuilder::new(html, dom, document, state, opts.allow_declarative_shadow);
+        let scripts = ParsedScripts::of_fragment(dom, context, opts);
+        let mut tb = TreeBuilder::new(
+            html,
+            dom,
+            document,
+            state,
+            opts.allow_declarative_shadow,
+            scripts,
+        );
         tb.set_fragment_tokenizer_state(context); // §13.4: tokenization stage state
         tb.reset_insertion_mode_appropriately(); // §13.4: reset the insertion mode
         tb.set_fragment_form_pointer(context); // §13.4: the form element pointer

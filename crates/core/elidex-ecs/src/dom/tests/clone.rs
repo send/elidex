@@ -212,3 +212,24 @@ fn clone_node_shallow_and_subtree_return_none_for_kindless_source() {
     let owner = dom.node_document_for_new_nodes(src);
     assert_eq!(dom.clone_node_shallow(src, owner), None);
 }
+
+#[test]
+fn clone_takes_over_only_that_a_script_has_started() {
+    use crate::ScriptState;
+    let mut dom = EcsDom::new();
+    let document = dom.create_document_root();
+    for (state, expected) in [
+        (ScriptState::started(), Some(ScriptState::started())),
+        (ScriptState::parsed_in(document), None),
+    ] {
+        let parent = dom.create_element_ownerless_fixture("div", Attributes::default());
+        let script = dom.create_element_ownerless_fixture("script", Attributes::default());
+        assert!(dom.append_child(parent, script));
+        dom.world_mut().insert_one(script, state).unwrap();
+        let owner = dom.node_document_for_new_nodes(parent);
+        let clone = dom.clone_subtree(parent, &mut Vec::new(), owner).unwrap();
+        let script = dom.children(clone)[0];
+        let state = dom.world().get::<&ScriptState>(script).ok();
+        assert_eq!(state.as_deref(), expected.as_ref());
+    }
+}
