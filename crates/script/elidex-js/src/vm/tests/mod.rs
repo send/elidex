@@ -21,6 +21,7 @@ mod tests_body_interface;
 mod tests_body_mixin;
 mod tests_bound_accessor;
 mod tests_bound_call_gc;
+mod tests_branch_width;
 #[cfg(feature = "engine")]
 mod tests_cache;
 mod tests_call_shape_sanity;
