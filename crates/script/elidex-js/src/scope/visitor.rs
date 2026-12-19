@@ -9,7 +9,7 @@ use crate::arena::NodeId;
 use crate::ast::*;
 use crate::span::Span;
 
-use super::{has_use_strict, BindingKind, ScopeKind, ScopeState};
+use super::{has_use_strict, BindingKind, ScopeKind, ScopePart, ScopeState};
 
 /// Visit a statement for scope analysis.
 #[allow(clippy::too_many_lines)]
@@ -71,7 +71,7 @@ pub(super) fn visit_stmt(prog: &Program, state: &mut ScopeState, stmt_id: NodeId
         }
 
         StmtKind::Block(body) => {
-            state.push_scope(ScopeKind::Block, state.is_strict(), span);
+            state.push_stmt_scope(stmt_id, ScopePart::Body, ScopeKind::Block, span);
             for &s in body {
                 visit_stmt(prog, state, s);
             }
@@ -85,7 +85,7 @@ pub(super) fn visit_stmt(prog: &Program, state: &mut ScopeState, stmt_id: NodeId
             body,
         } => {
             state.visit_loop(|state| {
-                state.push_scope(ScopeKind::Block, state.is_strict(), span);
+                state.push_stmt_scope(stmt_id, ScopePart::Body, ScopeKind::Block, span);
                 if let Some(init) = init {
                     match init {
                         ForInit::Declaration { kind, declarators } => {
@@ -116,7 +116,7 @@ pub(super) fn visit_stmt(prog: &Program, state: &mut ScopeState, stmt_id: NodeId
             left, right, body, ..
         } => {
             state.visit_loop(|state| {
-                state.push_scope(ScopeKind::Block, state.is_strict(), span);
+                state.push_stmt_scope(stmt_id, ScopePart::Body, ScopeKind::Block, span);
                 match left {
                     ForInOfLeft::Declaration { kind, pattern } => {
                         visit_pattern_binding(prog, state, *pattern, (*kind).into());
@@ -134,7 +134,7 @@ pub(super) fn visit_stmt(prog: &Program, state: &mut ScopeState, stmt_id: NodeId
             cases,
         } => {
             visit_expr(prog, state, *discriminant);
-            state.push_scope(ScopeKind::Block, state.is_strict(), span);
+            state.push_stmt_scope(stmt_id, ScopePart::Body, ScopeKind::Block, span);
             for case in cases {
                 if let Some(t) = case.test {
                     visit_expr(prog, state, t);
@@ -151,14 +151,14 @@ pub(super) fn visit_stmt(prog: &Program, state: &mut ScopeState, stmt_id: NodeId
             handler,
             finalizer,
         } => {
-            state.push_scope(ScopeKind::Block, state.is_strict(), span);
+            state.push_stmt_scope(stmt_id, ScopePart::TryBlock, ScopeKind::Block, span);
             for &s in block {
                 visit_stmt(prog, state, s);
             }
             state.pop_scope();
 
             if let Some(h) = handler {
-                state.push_scope(ScopeKind::Catch, state.is_strict(), h.span);
+                state.push_stmt_scope(stmt_id, ScopePart::Catch, ScopeKind::Catch, h.span);
                 if let Some(p) = h.param {
                     visit_pattern_binding(prog, state, p, BindingKind::CatchParam);
                 }
@@ -169,7 +169,7 @@ pub(super) fn visit_stmt(prog: &Program, state: &mut ScopeState, stmt_id: NodeId
             }
 
             if let Some(f) = finalizer {
-                state.push_scope(ScopeKind::Block, state.is_strict(), span);
+                state.push_stmt_scope(stmt_id, ScopePart::Finalizer, ScopeKind::Block, span);
                 for &s in f {
                     visit_stmt(prog, state, s);
                 }

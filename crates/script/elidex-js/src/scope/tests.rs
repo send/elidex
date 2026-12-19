@@ -787,3 +787,74 @@ fn arguments_in_a_computed_class_key() {
         .iter()
         .any(|e| e.message.contains("'arguments' is not allowed")));
 }
+
+// ── The scopes of statements ──
+
+/// The scope that binds `name`.
+fn scope_binding(program: &Program, sa: &ScopeAnalysis, name: &str) -> usize {
+    sa.scopes
+        .iter()
+        .position(|s| s.bindings.iter().any(|b| r(program, b.name) == name))
+        .unwrap_or_else(|| panic!("no scope binds {name}"))
+}
+
+#[test]
+fn statement_scopes_are_found_by_statement() {
+    for statement in [
+        "{ let x; }",
+        "for (let x = 0; ; ) {}",
+        "for (let x in o) {}",
+        "for (let x of o) {}",
+        "switch (0) { case 0: let x; }",
+    ] {
+        let out = parse_script(statement);
+        let sa = analyze_scopes(&out.program);
+        assert!(sa.errors.is_empty(), "{statement}: {:?}", sa.errors);
+        assert_eq!(
+            sa.stmt_scopes
+                .get(&(out.program.body[0], ScopePart::Body))
+                .copied(),
+            Some(scope_binding(&out.program, &sa, "x")),
+            "{statement}"
+        );
+    }
+}
+
+#[test]
+fn parts_of_a_try_have_scopes_of_their_own() {
+    let out = parse_script("try { let a; } catch (b) { let c; } finally { let d; }");
+    let sa = analyze_scopes(&out.program);
+    assert!(sa.errors.is_empty(), "{:?}", sa.errors);
+    let mut parts = std::collections::HashSet::new();
+    for (part, name) in [
+        (ScopePart::TryBlock, "a"),
+        (ScopePart::Catch, "b"),
+        (ScopePart::Catch, "c"),
+        (ScopePart::Finalizer, "d"),
+    ] {
+        let scope = sa.stmt_scopes[&(out.program.body[0], part)];
+        assert_eq!(scope, scope_binding(&out.program, &sa, name), "{part:?}");
+        parts.insert(scope);
+    }
+    assert_eq!(parts.len(), 3);
+    assert_eq!(sa.stmt_scopes.len(), 3);
+}
+
+#[test]
+fn statement_scope_belongs_to_the_function_around_it() {
+    let out =
+        parse_script("function f() { { let x; } } class C { static { { let y; } } } { let z; }");
+    let sa = analyze_scopes(&out.program);
+    assert!(sa.errors.is_empty(), "{:?}", sa.errors);
+    assert_eq!(sa.stmt_scopes.len(), 3);
+    for (name, kind) in [
+        ("x", ScopeKind::Function),
+        ("y", ScopeKind::StaticBlock),
+        ("z", ScopeKind::Global),
+    ] {
+        let scope = scope_binding(&out.program, &sa, name);
+        assert!(sa.stmt_scopes.values().any(|&s| s == scope), "{name}");
+        let parent = sa.scopes[scope].parent.unwrap();
+        assert_eq!(sa.scopes[parent].kind, kind, "{name}");
+    }
+}

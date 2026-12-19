@@ -24,6 +24,19 @@ use crate::span::Span;
 pub struct ScopeAnalysis {
     pub scopes: Vec<Scope>,
     pub errors: Vec<JsParseError>,
+    /// The scopes a statement makes, as indices into `scopes`.  A `try` makes
+    /// several with one span, so neither span nor order tells them apart.
+    pub stmt_scopes: HashMap<(NodeId<Stmt>, ScopePart), usize>,
+}
+
+/// Which of a statement's scopes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ScopePart {
+    /// The only scope of a block, a `for` statement or a `switch`.
+    Body,
+    TryBlock,
+    Catch,
+    Finalizer,
 }
 
 /// A single scope in the scope tree.
@@ -160,6 +173,7 @@ pub(crate) fn analyze(program: &Program) -> ScopeAnalysis {
     ScopeAnalysis {
         scopes: state.scopes,
         errors: state.errors,
+        stmt_scopes: state.stmt_scopes,
     }
 }
 
@@ -169,6 +183,7 @@ pub(super) struct ScopeState {
     pub(super) scopes: Vec<Scope>,
     pub(super) scope_stack: Vec<usize>,
     pub(super) errors: Vec<JsParseError>,
+    stmt_scopes: HashMap<(NodeId<Stmt>, ScopePart), usize>,
     pub(super) depth: u32,
     /// Number of loops around the visited node, one entry per function (or
     /// script) on the scope stack.
@@ -185,6 +200,7 @@ impl ScopeState {
             scopes: Vec::new(),
             scope_stack: Vec::new(),
             errors: Vec::new(),
+            stmt_scopes: HashMap::new(),
             depth: 0,
             loop_depths: Vec::new(),
             exported_names: std::collections::HashSet::new(),
@@ -226,6 +242,18 @@ impl ScopeState {
         }
         self.scope_stack.push(idx);
         idx
+    }
+
+    /// Push a scope that a statement makes, as strict as the one around it.
+    pub(super) fn push_stmt_scope(
+        &mut self,
+        stmt: NodeId<Stmt>,
+        part: ScopePart,
+        kind: ScopeKind,
+        span: Span,
+    ) {
+        let idx = self.push_scope(kind, self.is_strict(), span);
+        self.stmt_scopes.insert((stmt, part), idx);
     }
 
     pub(super) fn pop_scope(&mut self) {
