@@ -215,6 +215,13 @@ pub(super) fn handle_navigate(
 
     match elidex_navigation::load_document(url, &network_handle, request) {
         Ok(loaded) => {
+            // The committed document's URL: the post-redirect `loaded.url`, not the
+            // requested `url` (HTML §7.4.5 *create navigation params by fetching*
+            // redirect loop: "Set currentURL to locationURL. Set entry's URL to
+            // currentURL"). The pipeline builder installs it as the VM's document
+            // URL; the history entry, the browser notification and the title below
+            // use the same value. Taken before `loaded` moves into the builder.
+            let committed_url = loaded.url.clone();
             // Document teardown on the OUTGOING pipeline before it is replaced
             // (cross-document navigation / history-traversal rebuild both funnel
             // through this single `handle_navigate` chokepoint): force-close
@@ -329,7 +336,7 @@ pub(super) fn handle_navigate(
             // here (the peeked target), symmetric with the fresh-nav push — the
             // caller no longer commits after we return.
             match cursor_op {
-                HistoryCursorOp::Push => state.nav_controller.push(url.clone()),
+                HistoryCursorOp::Push => state.nav_controller.push(committed_url.clone()),
                 // A `Commit` reaching this rebuild path is a CROSS-document traversal
                 // (the same-document case early-returned via `same_document_step`) OR
                 // a `go(0)` reload — either way the target entry was just rebuilt as
@@ -341,7 +348,9 @@ pub(super) fn handle_navigate(
                 // a swapped URL).
                 HistoryCursorOp::Commit(index) => {
                     state.nav_controller.commit_index(index);
-                    state.nav_controller.restamp_current_document();
+                    state
+                        .nav_controller
+                        .restamp_current_document(committed_url.clone());
                 }
                 // `Keep` uniquely means a reload (chrome Back/Forward routes through
                 // `Commit` — see `event_loop.rs`): a reload replaces the navigable's
@@ -349,9 +358,10 @@ pub(super) fn handle_navigate(
                 // else a neighbor entry that shared its pre-reload `document_sequence`
                 // would mis-classify same-document on a later traversal (§7.4.6.1
                 // reload populates a new Document).
-                HistoryCursorOp::Keep => state.nav_controller.restamp_current_document(),
+                HistoryCursorOp::Keep => state
+                    .nav_controller
+                    .restamp_current_document(committed_url.clone()),
             }
-            state.pipeline.runtime.set_current_url(Some(url.clone()));
             state.pipeline.runtime.set_session_history(
                 state.nav_controller.current_index(),
                 state.nav_controller.len(),
@@ -367,7 +377,7 @@ pub(super) fn handle_navigate(
                     super::scroll::scroll_offset_from_position((x, y));
                 state.re_render();
             }
-            state.notify_navigation(url);
+            state.notify_navigation(&committed_url);
             true
         }
         Err(e) => {

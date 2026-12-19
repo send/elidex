@@ -65,23 +65,26 @@ impl App {
             }
         }
 
-        if !self.load_url_into_pipeline(url) {
+        // The committed document's URL (post-redirect), not the requested `url`.
+        let Some(committed_url) = self.load_url_into_pipeline(url) else {
             return;
-        }
+        };
         let Some(interactive) = self.interactive.as_mut() else {
             return;
         };
         match nav_type {
             // Cross-document (the fragment path early-returned above): a fresh
             // navigation and `location.replace()` are both NEW-document events.
-            NavigationType::Push => interactive.nav_controller.push(url.clone()),
-            NavigationType::Replace => interactive.nav_controller.replace(url.clone()),
+            NavigationType::Push => interactive.nav_controller.push(committed_url),
+            NavigationType::Replace => interactive.nav_controller.replace(committed_url),
             // A reload replaces the navigable's *document* without moving the cursor
             // — re-stamp the current entry's document identity (else a neighbor entry
             // sharing its pre-reload `document_sequence` mis-classifies same-document
             // on a later traversal).
             NavigationType::Reload => {
-                interactive.nav_controller.restamp_current_document();
+                interactive
+                    .nav_controller
+                    .restamp_current_document(committed_url);
                 // The pre-reload scroll offset was captured onto the current entry
                 // (`capture_scroll_on_leave`) and `load_url_into_pipeline` reset
                 // `pipeline.scroll_offset` to 0; reapply it so `location.reload()` /
@@ -260,13 +263,9 @@ impl App {
     /// own-context action, and a trailing straddle `SyncUpdate` still applies
     /// coherently against the (still-active) call-time entry instead of being
     /// canceled.
-    pub(super) fn navigate_to_history_url(&mut self, url: &url::Url) -> bool {
-        if !self.load_url_into_pipeline(url) {
-            return false;
-        }
-        let Some(interactive) = self.interactive.as_mut() else {
-            return false;
-        };
+    pub(super) fn navigate_to_history_url(&mut self, url: &url::Url) -> Option<url::Url> {
+        let committed_url = self.load_url_into_pipeline(url)?;
+        let interactive = self.interactive.as_mut()?;
         interactive.pipeline.runtime.set_session_history(
             interactive.nav_controller.current_index(),
             interactive.nav_controller.len(),
@@ -274,25 +273,29 @@ impl App {
         if let Some(state) = &self.render_state {
             state.window.set_title(&interactive.window_title);
         }
-        true
+        Some(committed_url)
     }
 
     /// Load a URL into the current pipeline, updating interactive state.
     ///
     /// Shared by `navigate` and `navigate_to_history_url`.
-    /// Returns `true` on success, `false` on error.
-    fn load_url_into_pipeline(&mut self, url: &url::Url) -> bool {
+    /// Returns the committed document's URL on success — the post-redirect
+    /// `LoadedDocument::url` (HTML §7.4.5 *create navigation params by fetching*:
+    /// "Set entry's URL to currentURL"), which the pipeline builder installed as the
+    /// VM's document URL and which the caller records on the history entry — or
+    /// `None` on error (the old document stays active).
+    fn load_url_into_pipeline(&mut self, url: &url::Url) -> Option<url::Url> {
         // Clone the process-wide manager before the `&mut self.interactive` borrow
         // so the rebuilt (legacy inline) pipeline re-installs the SAME localStorage
         // backend (F14).
         let web_storage = std::sync::Arc::clone(&self.web_storage);
-        let Some(interactive) = &mut self.interactive else {
-            return false;
-        };
+        let interactive = self.interactive.as_mut()?;
         let network_handle = std::rc::Rc::clone(&interactive.pipeline.network_handle);
         let font_db = std::sync::Arc::clone(&interactive.pipeline.font_db);
         match elidex_navigation::load_document(url, &network_handle, None) {
             Ok(loaded) => {
+                // Taken before `loaded` moves into the pipeline builder.
+                let committed_url = loaded.url.clone();
                 let cookie_jar = interactive.pipeline.cookie_jar.clone();
                 // Rebuild at the current viewport + device facts, not `DEFAULT`
                 // (C1/C3 — same as the content-thread navigation path). The fresh
@@ -342,21 +345,17 @@ impl App {
                 );
                 interactive.pipeline = new_pipeline;
                 interactive.pipeline.run_initial_scripts();
-                interactive
-                    .pipeline
-                    .runtime
-                    .set_current_url(Some(url.clone()));
-                interactive.window_title = format!("elidex \u{2014} {url}");
+                interactive.window_title = format!("elidex \u{2014} {committed_url}");
                 // Focus lives in the new pipeline's `EcsDom` (fresh document,
                 // empty by construction) — no field to reset.
                 interactive.hover_chain.clear();
                 interactive.active_chain.clear();
-                interactive.chrome.set_url(url);
-                true
+                interactive.chrome.set_url(&committed_url);
+                Some(committed_url)
             }
             Err(e) => {
                 eprintln!("Navigation error: {e}");
-                false
+                None
             }
         }
     }
@@ -458,10 +457,12 @@ impl App {
             .as_ref()
             .and_then(|i| i.nav_controller.entry(target_index))
             .and_then(|e| e.scroll_position);
-        if self.navigate_to_history_url(target) {
+        if let Some(committed_url) = self.navigate_to_history_url(target) {
             if let Some(interactive) = self.interactive.as_mut() {
                 interactive.nav_controller.commit_index(target_index);
-                interactive.nav_controller.restamp_current_document();
+                interactive
+                    .nav_controller
+                    .restamp_current_document(committed_url);
                 if let Some((x, y)) = restored_scroll {
                     interactive.pipeline.scroll_offset =
                         crate::content::scroll::scroll_offset_from_position((x, y));

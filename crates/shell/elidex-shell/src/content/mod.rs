@@ -676,6 +676,10 @@ fn content_thread_main_url(
     let (viewport, build_seq, build_facts_seq) = (snapshot.size, snapshot.seq, snapshot.facts_seq);
     // Extract manifest URL before pipeline builder consumes LoadedDocument.
     let manifest_url = loaded.manifest_url.clone();
+    // The committed document's URL is the post-redirect `loaded.url` (HTML §7.4.5
+    // *create navigation params by fetching*: "Set entry's URL to currentURL"), not
+    // the requested `url`; the history entry and the browser notification use it.
+    let committed_url = loaded.url.clone();
     let font_db = std::sync::Arc::new(elidex_text::FontDatabase::new());
     let pipeline = crate::build_pipeline_from_loaded(
         loaded,
@@ -692,7 +696,7 @@ fn content_thread_main_url(
     );
 
     let mut nav_controller = NavigationController::new();
-    nav_controller.push(url.clone());
+    nav_controller.push(committed_url.clone());
 
     let mut state = ContentState::new(
         channel,
@@ -717,7 +721,7 @@ fn content_thread_main_url(
     // Scan for <iframe> elements present in the initial parsed DOM.
     iframe::scan_initial_iframes(&mut state);
     state.re_render();
-    state.notify_navigation(url);
+    state.notify_navigation(&committed_url);
     event_loop::run_event_loop(&mut state);
 }
 

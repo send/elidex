@@ -160,9 +160,10 @@ pub async fn follow_redirects(
 /// Resolve the redirect target URL from a 3xx response's
 /// `Location` header against the current request URL, then run
 /// SSRF revalidation on the resolved URL (skipped when the
-/// transport is configured for private-IP testing).  Returns a
-/// `NetError` of kind `Other` when no `Location` is present and
-/// `InvalidUrl` for unparseable Locations.
+/// transport is configured for private-IP testing).  A Location without a
+/// fragment inherits the current request URL's fragment (Fetch location URL
+/// step 4).  Returns a `NetError` of kind `Other` when no `Location` is
+/// present and `InvalidUrl` for unparseable Locations.
 fn resolve_next_url(
     request: &Request,
     response: &Response,
@@ -186,6 +187,15 @@ fn resolve_next_url(
             e,
         )
     })?;
+    // Fetch §2.2.6 "location URL" step 4: a Location without a fragment inherits the
+    // request's current URL fragment (HTTP-redirect fetch passes it as
+    // `requestFragment`). The fragment is never sent on the wire (hyper's
+    // `PathAndQuery` drops it), so this only carries the document URL's fragment
+    // through the redirect chain.
+    let mut next_url = next_url;
+    if next_url.fragment().is_none() {
+        next_url.set_fragment(request.url.fragment());
+    }
     // SSRF re-validation on the redirect target (defense-in-depth).
     // This is a URL-level check only — the real DNS-level guard is
     // in `Connector::resolve_and_validate()`, which validates

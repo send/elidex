@@ -135,7 +135,12 @@ pub(in crate::vm::host) fn create_response_from_net(
     let url_sid = if opaque_shape {
         g2.well_known.empty
     } else {
-        g2.strings.intern(response.url.as_str())
+        // The `url` getter serializes the response URL with the fragment excluded
+        // (Fetch §2.2.6 "url" getter). The net layer keeps it on `response.url`
+        // (a redirect inherits the request's fragment — location URL step 4).
+        let mut public_url = response.url.clone();
+        public_url.set_fragment(None);
+        g2.strings.intern(public_url.as_str())
     };
     let status_text_sid = g2.well_known.empty;
     let redirected = response.url_list.len() > 1;

@@ -436,8 +436,9 @@ fn resolve_traversal_rebuilds_across_documents_and_same_url_different_doc() {
     nav3.push(url("https://a.com/")); // doc 1, index 0
     nav3.push_same_document(url("https://a.com/#x")); // doc 1, index 1
     nav3.commit_index(0); // back to base
-    nav3.restamp_current_document(); // reload the base → doc 2 at index 0
-                                     // From reloaded base (doc 2, index 0), forward to #x (still doc 1) → Rebuild.
+                          // reload the base → doc 2 at index 0
+    nav3.restamp_current_document(url("https://a.com/"));
+    // From reloaded base (doc 2, index 0), forward to #x (still doc 1) → Rebuild.
     assert_eq!(nav3.resolve_traversal(1), TraversalKind::Rebuild);
 }
 
@@ -490,7 +491,7 @@ fn reload_restamp_preserves_scroll_for_restore() {
     nav.push(url("https://a.com/"));
     nav.set_current_scroll((10.0, 20.0));
     let seq_before = nav.entry(0).unwrap().document_sequence;
-    nav.restamp_current_document();
+    nav.restamp_current_document(url("https://a.com/"));
     assert_eq!(
         nav.current_scroll_position(),
         Some((10.0, 20.0)),
@@ -518,7 +519,7 @@ fn rebuild_traversal_restamps_target_so_siblings_stay_cross_document() {
     assert_eq!(nav.resolve_traversal(1), TraversalKind::Rebuild);
     // The shell rebuilds /a2 fresh, then commits + re-stamps.
     nav.commit_index(1);
-    nav.restamp_current_document();
+    nav.restamp_current_document(url("https://a.com/a2"));
     // back() to A (index 0): A's document was destroyed → must be Rebuild. Without
     // the re-stamp above, entry[1] would still be D1 == entry[0] D1 → a wrong
     // SameDocument (stale /a2 content shown under the /a URL).
@@ -551,4 +552,18 @@ fn eviction_preserves_entry_state() {
         last.classic_history_api_state.as_deref(),
         Some(format!("{{\"i\":{MAX_HISTORY_ENTRIES}}}").as_bytes())
     );
+}
+
+#[test]
+fn restamp_current_document_writes_the_rebuilt_documents_url() {
+    // A reload / traversal to an entry whose URL redirects rebuilds a document at
+    // the FINAL URL (HTML §7.4.5 create navigation params by fetching: "Set entry's
+    // URL to currentURL"). Identity and URL are written together.
+    let mut nav = NavigationController::new();
+    nav.push(url("https://a.com/old"));
+    let seq_before = nav.entry(0).unwrap().document_sequence;
+    nav.restamp_current_document(url("https://a.com/new"));
+    assert_eq!(nav.current_url(), Some(&url("https://a.com/new")));
+    assert_ne!(nav.entry(0).unwrap().document_sequence, seq_before);
+    assert_eq!(nav.len(), 1, "no entry is created");
 }

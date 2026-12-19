@@ -225,16 +225,26 @@ impl NavigationController {
         }
     }
 
-    /// Re-stamp the current entry with a fresh `document_sequence` — a reload
-    /// replaces the navigable's *document* (`isSameDocument=false`) without moving
-    /// the cursor or creating an entry, so a neighbor entry that shared the
-    /// pre-reload id must NOT mis-classify same-document against the reloaded entry
-    /// on a later traversal (WHATWG HTML §7.4.6.1 — reload populates a new
-    /// Document). No-op when no page is loaded.
-    pub fn restamp_current_document(&mut self) {
+    /// Commit a rebuilt document onto the **current** entry: write the document's
+    /// identity (a fresh `document_sequence`) AND its URL together, so no caller
+    /// can restamp one without the other.
+    ///
+    /// A reload or a cross-document traversal replaces the navigable's *document*
+    /// (`isSameDocument=false`) without creating an entry, so a neighbor entry that
+    /// shared the pre-rebuild id must NOT mis-classify same-document against the
+    /// rebuilt entry on a later traversal (WHATWG HTML §7.4.6.1 — the rebuild
+    /// populates a new Document). `url` is the rebuilt document's URL (the
+    /// post-redirect `LoadedDocument::url`): *create navigation params by
+    /// fetching* (HTML §7.4.5) mutates the entry in its redirect loop — "Set
+    /// currentURL to locationURL. Set entry's URL to currentURL." — so a traversal
+    /// or reload of an entry whose URL now redirects stores the redirect target. The
+    /// entry's captured scroll and `history.state` are left untouched (the caller
+    /// reads them back for restore-on-arrive). No-op when no page is loaded.
+    pub fn restamp_current_document(&mut self, url: url::Url) {
         if let Some(idx) = self.index {
             let seq = self.next_document_sequence();
             self.entries[idx].document_sequence = seq;
+            self.entries[idx].url = url;
         }
     }
 
