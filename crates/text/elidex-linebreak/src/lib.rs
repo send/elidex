@@ -40,6 +40,20 @@ pub fn find_break_opportunities(text: &str) -> Vec<(usize, BreakOpportunity)> {
         .collect()
 }
 
+/// Whether `text` ends in a character after which UAX #14 (LB4, LB5) requires a break.
+///
+/// [`find_break_opportunities`] leaves the end of the text out, because only the caller
+/// knows whether anything follows it.
+#[must_use]
+pub fn ends_with_mandatory_break(text: &str) -> bool {
+    let Some(last) = text.chars().next_back() else {
+        return false;
+    };
+    // The break at the end of a text is always mandatory, so ask with a letter after it.
+    let followed = format!("{last}a");
+    find_break_opportunities(&followed).contains(&(last.len_utf8(), BreakOpportunity::Mandatory))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -62,6 +76,17 @@ mod tests {
             r.contains(&(6, Mandatory)),
             "expected mandatory at 6: {r:?}"
         );
+    }
+
+    #[test]
+    fn a_mandatory_break_at_the_end_is_reported_separately() {
+        for text in ["a\n", "\n", "a\r", "a\r\n", "a\u{2028}", "a\u{2029}"] {
+            assert!(ends_with_mandatory_break(text), "{text:?}");
+            assert!(!find_break_opportunities(text).contains(&(text.len(), Mandatory)));
+        }
+        for text in ["", "a", "a ", "a-", "a\nb", "漢"] {
+            assert!(!ends_with_mandatory_break(text), "{text:?}");
+        }
     }
 
     #[test]

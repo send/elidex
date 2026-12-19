@@ -521,8 +521,8 @@ impl LinePacker {
                 // Whether this segment gives the line its height (generates a box).
                 // For preserved white-space (`pre`/`pre-wrap`) every non-empty segment
                 // is rendered content and occupies a line — including a lone preserved
-                // segment break (`"\n"`), whose end-of-text break is filtered out of
-                // `find_break_opportunities` so `force_break` never runs (e.g.
+                // segment break (`"\n"`) that ends the content, after which
+                // `build_pack_items` makes no break so `force_break` never runs (e.g.
                 // `<pre>\n</pre>`). For collapsible white-space a segment of only
                 // collapsible white space hangs / collapses away and generates no box
                 // (CSS 2 §9.2.2.1); rendered content is "has a non-collapsible character
