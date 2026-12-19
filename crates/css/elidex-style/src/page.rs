@@ -250,8 +250,10 @@ pub fn fixture(width: f32, height: f32, margin: f32, css: &str) -> PreparedPages
         elidex_css::Origin::Author,
         Some(crate::default_css_property_registry()),
     );
+    let mut dom = elidex_ecs::EcsDom::new();
+    dom.create_document_root();
     prepare_print_style(
-        &mut elidex_ecs::EcsDom::new(),
+        &mut dom,
         &[&sheet],
         &[],
         &|_, _| Vec::new(),
