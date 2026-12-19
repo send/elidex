@@ -6,8 +6,9 @@
 use crate::backend::{BackendError, IdbBackend};
 use crate::key::IdbKey;
 use crate::key_range::IdbKeyRange;
+use crate::source::RecordSource;
 
-/// Cursor iteration direction (W3C `IndexedDB` 3.0 §2.9).
+/// Cursor iteration direction (W3C `IndexedDB` 3.0 §2.10).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CursorDirection {
     /// Iterate in ascending key order.
@@ -49,36 +50,6 @@ impl CursorDirection {
     }
 }
 
-/// Source of a cursor — either an object store or an index.
-#[derive(Debug, Clone)]
-pub enum CursorSource {
-    ObjectStore {
-        db_name: String,
-        store_name: String,
-    },
-    Index {
-        db_name: String,
-        store_name: String,
-        index_name: String,
-    },
-}
-
-impl CursorSource {
-    fn db_and_store(&self) -> (&str, &str) {
-        match self {
-            Self::ObjectStore {
-                db_name,
-                store_name,
-            }
-            | Self::Index {
-                db_name,
-                store_name,
-                ..
-            } => (db_name.as_str(), store_name.as_str()),
-        }
-    }
-}
-
 /// A single cursor position entry.
 #[derive(Debug, Clone)]
 pub struct CursorEntry {
@@ -92,7 +63,7 @@ pub struct CursorEntry {
 
 /// Cursor state — tracks position, direction, and whether the cursor is exhausted.
 pub struct IdbCursorState {
-    source: CursorSource,
+    source: RecordSource,
     direction: CursorDirection,
     range: Option<IdbKeyRange>,
     key_only: bool,
@@ -116,7 +87,7 @@ impl IdbCursorState {
     }
 
     /// Returns the source.
-    pub fn source(&self) -> &CursorSource {
+    pub fn source(&self) -> &RecordSource {
         &self.source
     }
 
@@ -124,16 +95,15 @@ impl IdbCursorState {
     pub fn is_key_only(&self) -> bool {
         self.key_only
     }
-}
 
-impl IdbCursorState {
-    /// Build an unpositioned cursor over `source` (W3C `IndexedDB` 3.0 §6.7
-    /// "open a cursor" steps 1-6: the cursor's source, range, direction and
-    /// key-only flag).  The cursor holds no record until
+    /// Build an unpositioned cursor over `source`: the cursor creation of
+    /// W3C `IndexedDB` 3.0 §4.5 (store) / §4.6 (index) `openCursor()` /
+    /// `openKeyCursor()` step 6 (its source, range, direction and key-only
+    /// flag; the cursor has no position yet).  It holds no record until
     /// [`Self::position_first`] runs (the position is a backend read).
     #[must_use]
     pub fn new(
-        source: CursorSource,
+        source: RecordSource,
         range: Option<IdbKeyRange>,
         direction: CursorDirection,
         key_only: bool,
@@ -149,8 +119,9 @@ impl IdbCursorState {
     }
 
     /// Position the cursor on its first record in range and direction order
-    /// (or leave it exhausted when there is none) — the backend read of
-    /// "open a cursor".  Both store and index cursors share the row fetch of
+    /// (or leave it exhausted when there is none) — the operation of
+    /// `openCursor()` / `openKeyCursor()` step 7, §6.7 "iterate a cursor" run
+    /// with an undefined position.  Both store and index cursors share the row fetch of
     /// `advance_one` from "no current record".
     pub fn position_first(&mut self, backend: &IdbBackend) -> Result<(), BackendError> {
         self.current = None;
@@ -219,7 +190,7 @@ pub fn continue_primary_key(
     primary_key: &IdbKey,
 ) -> Result<(), BackendError> {
     // Must be an index cursor
-    if matches!(state.source, CursorSource::ObjectStore { .. }) {
+    if matches!(state.source, RecordSource::ObjectStore { .. }) {
         return Err(BackendError::InvalidAccessError(
             "continuePrimaryKey only valid on index cursors".into(),
         ));
@@ -376,7 +347,7 @@ fn advance_one(
     };
 
     let rows = match &state.source {
-        CursorSource::ObjectStore {
+        RecordSource::ObjectStore {
             db_name,
             store_name,
         } => {
@@ -403,7 +374,7 @@ fn advance_one(
                 )?
             }
         }
-        CursorSource::Index {
+        RecordSource::Index {
             db_name,
             store_name,
             index_name,
@@ -694,7 +665,7 @@ mod tests {
         direction: CursorDirection,
         key_only: bool,
     ) -> Result<IdbCursorState, BackendError> {
-        let source = CursorSource::ObjectStore {
+        let source = RecordSource::ObjectStore {
             db_name: db.to_owned(),
             store_name: store.to_owned(),
         };
@@ -709,7 +680,7 @@ mod tests {
         b.create_object_store("db", "items", None, false).unwrap();
         for i in 1..=5 {
             #[allow(clippy::cast_precision_loss)]
-            ops::put(
+            ops::test_support::put(
                 &b,
                 "db",
                 "items",
@@ -910,12 +881,12 @@ mod tests {
 
         for (id, age) in [(1.0, 30.0), (2.0, 20.0), (3.0, 25.0)] {
             let val = format!(r#"{{"id":{id},"age":{age}}}"#);
-            let key = ops::put(&b, "db", "users", None, &val).unwrap();
+            let key = ops::test_support::put(&b, "db", "users", None, &val).unwrap();
             index::update_indexes_for_put(&b, "db", "users", &key, &val).unwrap();
         }
 
         let mut cur = IdbCursorState::new(
-            CursorSource::Index {
+            RecordSource::Index {
                 db_name: "db".into(),
                 store_name: "users".into(),
                 index_name: "by_age".into(),

@@ -331,7 +331,7 @@ fn dispatch_event_returns_false_for_precanceled_event_with_no_listeners() {
 #[test]
 fn inline_store_explicit_key_rejects_before_running_value_side_effects() {
     with_vm(|vm| {
-        // R10 #2 / §10.2.4: the inline-key DataError is thrown BEFORE the value
+        // R10 #2 / §4.5 add or put step 6: the inline-key DataError is thrown BEFORE the value
         // is cloned, so the value's `toJSON` / getter side effects never run.
         vm.eval(
             "globalThis.__log = [];

@@ -1182,6 +1182,22 @@ draft 6 は step 11 の評価 (§7.1・§7.2) を host の `value.rs` に置い�
   | `crates/script/elidex-js/src/regexp/parser.rs` | private な `is_id_start` (`:15-18`) を消して lexer の `is_id_start` を呼ぶ、`:550` の `unicode_ident::is_xid_continue` を lexer の `is_id_continue` に (group name の振る舞いは変わらない — D10、PM 1763) | 578 |
   | `crates/script/elidex-js/src/vm/tests/tests_indexeddb_scheduling.rs` | X0・X1・X7・X16 の反転、X2・X3・X5・X6・X8〜X15・X17〜X21 (X6・X10・X15・X16 は版を足す) | (C-1 で NEW) |
 
+- **C-1 の review から受け取る入力** (PM 1994。C-2 の着手前の plan-review で設計と期待値を決める。どれも C-1 より前からある仕様に対する欠陥で、C-1 は振る舞いを変えない):
+  - (R-1) 削除済みの record への `cursor.update()` / `cursor.delete()`: base は crate の `got_deleted` で同期の InvalidStateError。仕様は §4.9 の
+    どちらの method の step にもこの検査が無く、update の NOTE は「if the record has been deleted since the cursor moved to it, a new record
+    will be created」、2 回目の delete は record の無い範囲の削除で error にならない。
+  - (R-2) `cursor.update()` の書き込みと index の更新が SAVEPOINT の外 (crate の `update_current`。put / add は `write_and_index` の中):
+    unique index の違反の error event を `preventDefault` すると、record だけが書き換わって残る見込み (コードを読んだだけで、走らせていない)。
+    仕様は §5.6 step 5.4「If result is an error, then revert all changes made by operation」。**直しを決める前に赤い test で再現を確かめる**。
+  - (R-3) 反復 (`continue` / `advance` / `continuePrimaryKey`) の間の backend の失敗を同期に throw する。仕様では操作の失敗で、request の
+    error event (§5.6 step 5.6.3)。複数歩の反復は途中の読みの失敗の前に位置が動いている。
+  - C-1 の実装で D4 と形が違う所: `check_put_key_post` は検査済みの入力 `ops::PutRecord` (値・key の決定・検査した metadata) を返し、
+    `RequestOperation::Put` / `Add` はそれを持つ (値の JSON を 2 度解析しない。検査していない入力は公開の書き込みの入口に渡せない)。D4 の
+    「取り出した key を所有データとして操作に渡す」はこの型の中で行う。index の読みの variant は store の variant と 1 つで、出所を
+    `RecordSource` で持つ。clone の後に store の metadata を読み直し、その失敗は key の検査より先に request の error で届く (clone の中の
+    `deleteDatabase` の削除が、その error の abort で戻る。経路は C-3 で消える)。
+  - X15 (ii) の例の own getter は、今の VM の clone が own accessor を飛ばすので順序を区別しない (`structured_clone.rs` の `clone_ordinary`)。
+    test は clone で DataCloneError になる値と、継承した `toJSON` を使う。X15 (iv) など getter に頼る例も C-2 で同じ点を確かめる。
 - **DoD**: (1) host に eager な `BEGIN` が無い (`git grep -n 'IdbTransaction::begin' -- crates/script/elidex-js/src` が
   `dispatch_start_transaction` の 1 か所だけ。upgrade の `BEGIN` は crate の `begin_upgrade` の中。base の対照は 2 か所 — §10)。
   (2) X0・X1・X7・X16 の期待値を反転して緑、X2・X3・X5・X6・X8〜X15・X17〜X21 が緑。

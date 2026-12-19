@@ -16,6 +16,7 @@ mod key;
 mod key_range;
 pub mod ops;
 mod request_op;
+mod source;
 mod transaction;
 pub(crate) mod util;
 
@@ -24,6 +25,7 @@ pub use database::{IdbDatabaseHandle, IdbOpenResult};
 pub use index::IndexMeta;
 pub use key::IdbKey;
 pub use key_range::IdbKeyRange;
-pub use ops::DeleteTarget;
-pub use request_op::{KeyQuery, RequestOperation, RequestResult};
+pub use ops::PutRecord;
+pub use request_op::{RequestOperation, RequestResult};
+pub use source::{KeyQuery, RecordSource};
 pub use transaction::{IdbTransaction, IdbTransactionMode, TransactionState};

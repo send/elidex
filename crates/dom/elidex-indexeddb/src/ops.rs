@@ -8,7 +8,7 @@ use rusqlite::params;
 use crate::backend::{BackendError, IdbBackend};
 use crate::key::IdbKey;
 use crate::key_range::IdbKeyRange;
-
+use crate::source::KeyQuery;
 use crate::util;
 
 /// Extract a key from a JSON value using a dot-separated key path.
@@ -57,7 +57,12 @@ fn set_path(val: &mut serde_json::Value, path: &str, new_val: serde_json::Value)
 /// `has_key` is whether the call supplied an explicit key.
 ///
 /// The caller runs this BEFORE cloning the value, so a rejected `add()` /
-/// `put()` never runs the value's `toJSON` / getters.
+/// `put()` never runs the script that the clone step can run (an inherited
+/// `toJSON`).  Scope: without a generator, an invalid key is also a
+/// `DataError` here (it cannot be generated); with a generator, steps 11.2 and
+/// 11.4.2 (a key that fails to convert, a value the generated key cannot be
+/// injected into) are not checked yet, so a failed injection still arrives as
+/// a request error (plan C-2 fixes that).
 ///
 /// # Errors
 ///
@@ -82,90 +87,115 @@ pub fn check_put_key_pre(
     Ok(())
 }
 
-/// §4.5 "add or put" step 11.4.1: an in-line-key store without a generator
-/// whose key path yields no key from the value is a `DataError`.
+/// How a [`PutRecord`] gets its key.
+#[derive(Debug, Clone)]
+enum PutKey {
+    /// The call supplied the key (out-of-line-key store).
+    Explicit(IdbKey),
+    /// The store's key path yielded this key from the value.
+    Inline(IdbKey),
+    /// The store's key generator supplies the key (and injects it when the
+    /// store has a key path).
+    Generate,
+}
+
+/// A value checked for `add()` / `put()` against the metadata of the store it
+/// is written to: the JSON storage form of the cloned value, the key decision
+/// (§4.5 "add or put" steps 6, 7 and 11), and the metadata it was checked
+/// against.  [`check_put_key_post`] is the only constructor, so the write API
+/// cannot be handed a combination the synchronous `DataError` checks refuse.
+#[derive(Debug, Clone)]
+pub struct PutRecord {
+    value: String,
+    key: PutKey,
+    key_path: Option<String>,
+    auto_increment: bool,
+}
+
+/// Build a [`PutRecord`]: run [`check_put_key_pre`] on the given metadata
+/// (steps 6 / 7), then §4.5 "add or put" step 11.4.1: an in-line-key store
+/// without a generator whose key path yields no key from the value is a
+/// `DataError`.
 ///
 /// `value` is the JSON storage form of the cloned value; the key path is
-/// evaluated on it with [`extract_key_from_value`] (the same evaluation
-/// [`resolve_key`] runs).  The caller runs this after the clone and the
-/// post-clone active re-check, before the request is created, so the error is
-/// thrown synchronously.  Backend-free; steps 11.2 / 11.4.2 are not covered
-/// here.
+/// evaluated on it once, with [`extract_key_from_value`].  The caller runs this
+/// after the clone and the post-clone active re-check, on metadata read after
+/// the clone, before the request is created, so the error is thrown
+/// synchronously.  Backend-free; steps 11.2 / 11.4.2 are not covered here.
 ///
 /// # Errors
 ///
-/// `DataError` when `key_path` is set, there is no explicit key, the store has
-/// no generator, and the key path does not resolve to a valid key.
+/// `DataError` for steps 6 / 7 (see [`check_put_key_pre`]), or when `key_path`
+/// is set, there is no explicit key, the store has no generator, and the key
+/// path does not resolve to a valid key.
 pub fn check_put_key_post(
     key_path: Option<&str>,
     auto_increment: bool,
-    has_key: bool,
-    value: &str,
-) -> Result<(), BackendError> {
-    if has_key || auto_increment {
-        return Ok(());
-    }
-    match key_path {
-        Some(kp) if extract_key_from_value(value, kp).is_none() => Err(BackendError::DataError(
-            "no key provided and store has no keyPath or autoIncrement".into(),
-        )),
-        _ => Ok(()),
-    }
+    key: Option<IdbKey>,
+    value: String,
+) -> Result<PutRecord, BackendError> {
+    check_put_key_pre(key_path, auto_increment, key.is_some())?;
+    let decision = match (key, key_path) {
+        (Some(k), _) => PutKey::Explicit(k),
+        (None, Some(kp)) => match extract_key_from_value(&value, kp) {
+            Some(k) => PutKey::Inline(k),
+            None if auto_increment => PutKey::Generate,
+            None => {
+                return Err(BackendError::DataError(
+                    "no key provided and store has no keyPath or autoIncrement".into(),
+                ))
+            }
+        },
+        (None, None) => PutKey::Generate,
+    };
+    Ok(PutRecord {
+        value,
+        key: decision,
+        key_path: key_path.map(str::to_owned),
+        auto_increment,
+    })
 }
 
 /// Resolve the effective key for a put/add operation.
 ///
 /// Priority: explicit key > key extracted from value via `key_path` > auto-increment.
 ///
-/// The `DataError` checks of §4.5 steps 6-7 and 11.4.1 are not made here: the
-/// caller runs [`check_put_key_pre`] / [`check_put_key_post`] first (they are
-/// synchronous throws, decided before the request exists).  A call that skips
-/// them and reaches the end without a key gets an `Internal` error.
-pub fn resolve_key(
+/// The store's metadata is read first (a deleted store is `NotFoundError`),
+/// and a `record` checked against different metadata is an `Internal` error.
+/// Then the counter bump / generation / injection run.
+fn resolve_key(
     backend: &IdbBackend,
     db_name: &str,
     store_name: &str,
-    explicit_key: Option<IdbKey>,
-    value: &str,
+    record: &PutRecord,
 ) -> Result<(IdbKey, Option<String>), BackendError> {
     let (key_path, auto_increment) = backend.get_store_meta(db_name, store_name)?;
-
-    // 1. Explicit key provided
-    if let Some(key) = explicit_key {
-        // If auto-increment, bump the counter
-        if auto_increment {
-            backend.maybe_bump_auto_key(db_name, store_name, &key)?;
-        }
-        return Ok((key, None));
+    if key_path != record.key_path || auto_increment != record.auto_increment {
+        return Err(BackendError::Internal(
+            "the store's metadata changed after the record was checked".into(),
+        ));
     }
 
-    // 2. Extract key from value via key_path
-    if let Some(kp) = &key_path {
-        if let Some(key) = extract_key_from_value(value, kp) {
+    match &record.key {
+        PutKey::Explicit(key) | PutKey::Inline(key) => {
             if auto_increment {
-                backend.maybe_bump_auto_key(db_name, store_name, &key)?;
+                backend.maybe_bump_auto_key(db_name, store_name, key)?;
             }
-            return Ok((key, None));
+            Ok((key.clone(), None))
         }
-        // key_path set but key not found in value — fall through to auto-increment
-    }
-
-    // 3. Auto-increment
-    if auto_increment {
-        let key = backend.next_auto_key(db_name, store_name)?;
-        // If key_path exists, inject auto key into value
-        if let Some(kp) = &key_path {
-            let new_value = inject_key_into_value(value, kp, &key).ok_or_else(|| {
-                BackendError::Internal("Failed to inject auto key into value".into())
-            })?;
-            return Ok((key, Some(new_value)));
+        PutKey::Generate => {
+            let key = backend.next_auto_key(db_name, store_name)?;
+            // If key_path exists, inject auto key into value
+            if let Some(kp) = &key_path {
+                let new_value =
+                    inject_key_into_value(&record.value, kp, &key).ok_or_else(|| {
+                        BackendError::Internal("Failed to inject auto key into value".into())
+                    })?;
+                return Ok((key, Some(new_value)));
+            }
+            Ok((key, None))
         }
-        return Ok((key, None));
     }
-
-    Err(BackendError::Internal(
-        "no key resolved: check_put_key_pre / check_put_key_post were not run".into(),
-    ))
 }
 
 /// INSERT OR REPLACE a record. Returns the inserted key.
@@ -173,11 +203,10 @@ pub fn put(
     backend: &IdbBackend,
     db_name: &str,
     store_name: &str,
-    key: Option<IdbKey>,
-    value: &str,
+    record: &PutRecord,
 ) -> Result<IdbKey, BackendError> {
-    let (resolved_key, new_value) = resolve_key(backend, db_name, store_name, key, value)?;
-    let final_value = new_value.as_deref().unwrap_or(value);
+    let (resolved_key, new_value) = resolve_key(backend, db_name, store_name, record)?;
+    let final_value = new_value.as_deref().unwrap_or(&record.value);
     let key_bytes = resolved_key.serialize();
     let table = backend.data_table(db_name, store_name);
 
@@ -207,11 +236,10 @@ pub fn add(
     backend: &IdbBackend,
     db_name: &str,
     store_name: &str,
-    key: Option<IdbKey>,
-    value: &str,
+    record: &PutRecord,
 ) -> Result<IdbKey, BackendError> {
-    let (resolved_key, new_value) = resolve_key(backend, db_name, store_name, key, value)?;
-    let final_value = new_value.as_deref().unwrap_or(value);
+    let (resolved_key, new_value) = resolve_key(backend, db_name, store_name, record)?;
+    let final_value = new_value.as_deref().unwrap_or(&record.value);
     let key_bytes = resolved_key.serialize();
     let table = backend.data_table(db_name, store_name);
 
@@ -409,7 +437,7 @@ pub fn delete(
     backend: &IdbBackend,
     db_name: &str,
     store_name: &str,
-    target: &DeleteTarget,
+    query: &KeyQuery,
 ) -> Result<(), BackendError> {
     let table = backend.data_table(db_name, store_name);
     // Index removal + data delete are atomic (savepoint): the range variant
@@ -418,8 +446,8 @@ pub fn delete(
     // removal must roll back with it (both helpers no-op when the store has no
     // indexes).
     with_savepoint(backend, || {
-        match target {
-            DeleteTarget::Key(key) => {
+        match query {
+            KeyQuery::Key(key) => {
                 crate::index::remove_indexes_for_delete(backend, db_name, store_name, key)?;
                 let key_bytes = key.serialize();
                 backend.conn().execute(
@@ -427,7 +455,7 @@ pub fn delete(
                     params![key_bytes],
                 )?;
             }
-            DeleteTarget::Range(range) => {
+            KeyQuery::Range(range) => {
                 crate::index::remove_indexes_for_range(backend, db_name, store_name, range)?;
                 let (where_clause, where_params) = range.to_sql_clause("key_data");
                 let param_refs: Vec<&dyn rusqlite::types::ToSql> = where_params
@@ -481,11 +509,42 @@ pub fn count(
     Ok(n as u64)
 }
 
-/// Target for a delete operation: a single key or a key range.
-#[derive(Debug, Clone)]
-pub enum DeleteTarget {
-    Key(IdbKey),
-    Range(IdbKeyRange),
+/// Test-only raw writes: read the store's metadata, check the value against
+/// it, write.  No production code uses these.
+#[cfg(test)]
+pub(crate) mod test_support {
+    use super::{check_put_key_post, BackendError, IdbBackend, IdbKey};
+
+    fn checked(
+        b: &IdbBackend,
+        db: &str,
+        store: &str,
+        key: Option<IdbKey>,
+        value: &str,
+    ) -> Result<super::PutRecord, BackendError> {
+        let (key_path, auto_increment) = b.get_store_meta(db, store)?;
+        check_put_key_post(key_path.as_deref(), auto_increment, key, value.to_owned())
+    }
+
+    pub(crate) fn put(
+        b: &IdbBackend,
+        db: &str,
+        store: &str,
+        key: Option<IdbKey>,
+        value: &str,
+    ) -> Result<IdbKey, BackendError> {
+        super::put(b, db, store, &checked(b, db, store, key, value)?)
+    }
+
+    pub(crate) fn add(
+        b: &IdbBackend,
+        db: &str,
+        store: &str,
+        key: Option<IdbKey>,
+        value: &str,
+    ) -> Result<IdbKey, BackendError> {
+        super::add(b, db, store, &checked(b, db, store, key, value)?)
+    }
 }
 
 /// Convert an optional key range to a SQL WHERE clause + params.
@@ -500,6 +559,7 @@ use rusqlite::OptionalExtension;
 
 #[cfg(test)]
 mod tests {
+    use super::test_support::{add, put};
     use super::*;
     use crate::IdbBackend;
 
@@ -533,24 +593,34 @@ mod tests {
 
     #[test]
     fn check_put_key_post_table() {
-        // (key_path, auto_increment, has_key, value) -> is_err
-        let cases: [(Option<&str>, bool, bool, &str, bool); 8] = [
-            (Some("id"), false, false, r#"{"id":1}"#, false),
-            (Some("id"), false, false, r#"{"x":1}"#, true), // 11.4.1
-            (Some("id"), false, false, r#"{"id":{}}"#, true), // base: invalid == failure
-            (Some("id"), false, false, r#"{"id":null}"#, true),
-            (Some("id"), true, false, r#"{"x":1}"#, false), // generator injects
-            (None, false, false, r#"{"x":1}"#, false),      // pre owns this case
-            (None, false, true, r#"{"x":1}"#, false),
-            (Some("a.b"), false, false, r#"{"a":{"b":"k"}}"#, false),
+        /// (key path, auto increment, explicit key, value, refused)
+        type Case = (
+            Option<&'static str>,
+            bool,
+            Option<IdbKey>,
+            &'static str,
+            bool,
+        );
+        let k1 = || Some(IdbKey::Number(1.0));
+        let cases: [Case; 13] = [
+            (Some("id"), false, None, r#"{"id":1}"#, false),
+            (Some("id"), false, None, r#"{"x":1}"#, true), // 11.4.1
+            (Some("id"), false, None, r#"{"id":{}}"#, true), // base: invalid == failure
+            (Some("id"), false, None, r#"{"id":null}"#, true),
+            (Some("id"), true, None, r#"{"x":1}"#, false), // generator injects
+            (Some("a.b"), false, None, r#"{"a":{"b":"k"}}"#, false),
+            (None, false, k1(), r#"{"x":1}"#, false),
+            (None, true, None, r#"{"x":1}"#, false),
+            // pre runs inside post: steps 6 / 7
+            (None, false, None, r#"{"x":1}"#, true),
+            (Some("id"), false, k1(), r#"{"id":1}"#, true),
+            (Some("id"), true, k1(), r#"{"id":1}"#, true),
+            (Some("id"), true, k1(), r#"{"x":1}"#, true),
+            (None, false, None, r#"{"id":1}"#, true),
         ];
-        for (kp, auto, has_key, value, is_err) in cases {
-            let r = check_put_key_post(kp, auto, has_key, value);
-            assert_eq!(
-                r.is_err(),
-                is_err,
-                "post({kp:?}, {auto}, {has_key}, {value})"
-            );
+        for (kp, auto, key, value, is_err) in cases {
+            let r = check_put_key_post(kp, auto, key.clone(), value.to_owned());
+            assert_eq!(r.is_err(), is_err, "post({kp:?}, {auto}, {key:?}, {value})");
             if let Err(e) = r {
                 assert!(matches!(e, BackendError::DataError(_)));
             }
@@ -558,17 +628,43 @@ mod tests {
     }
 
     #[test]
-    fn check_put_key_post_agrees_with_resolve_key() {
-        // The extraction `check_put_key_post` runs is the one `resolve_key`
-        // runs: whenever post passes with no generator, the put resolves.
+    fn explicit_key_on_an_inline_store_with_a_generator_is_refused_before_the_counter_moves() {
+        let b = setup();
+        b.create_object_store("db", "s", Some("id"), true).unwrap();
+        let err = put(&b, "db", "s", Some(IdbKey::Number(50.0)), r#"{"x":1}"#);
+        assert!(matches!(err, Err(BackendError::DataError(_))));
+        // The refused call did not bump the generator: the next key is 1.
+        let k = put(&b, "db", "s", None, r#"{"x":1}"#).unwrap();
+        assert_eq!(k, IdbKey::Number(1.0));
+    }
+
+    #[test]
+    fn a_record_checked_against_other_metadata_is_refused() {
         let b = setup();
         b.create_object_store("db", "s", Some("id"), false).unwrap();
-        for value in [r#"{"id":7}"#, r#"{"id":"k"}"#] {
-            assert!(check_put_key_post(Some("id"), false, false, value).is_ok());
-            assert!(resolve_key(&b, "db", "s", None, value).is_ok());
-        }
-        let missing = r#"{"x":1}"#;
-        assert!(check_put_key_post(Some("id"), false, false, missing).is_err());
+        // Checked against an out-of-line store, written to an in-line one.
+        let rec = check_put_key_post(None, false, Some(IdbKey::Number(1.0)), "1".into()).unwrap();
+        assert!(matches!(
+            super::put(&b, "db", "s", &rec),
+            Err(BackendError::Internal(_))
+        ));
+        assert!(matches!(
+            super::add(&b, "db", "s", &rec),
+            Err(BackendError::Internal(_))
+        ));
+        // Same key path, different generator flag.
+        let rec = check_put_key_post(Some("id"), true, None, r#"{"x":1}"#.into()).unwrap();
+        assert!(matches!(
+            super::put(&b, "db", "s", &rec),
+            Err(BackendError::Internal(_))
+        ));
+        assert_eq!(count(&b, "db", "s", None).unwrap(), 0);
+        // A deleted store is still NotFoundError (metadata is read first).
+        let rec = check_put_key_post(None, false, Some(IdbKey::Number(1.0)), "1".into()).unwrap();
+        assert!(matches!(
+            super::put(&b, "db", "gone", &rec),
+            Err(BackendError::NotFoundError(_))
+        ));
     }
 
     #[test]
@@ -721,7 +817,7 @@ mod tests {
         put(&b, "db", "s", Some(key.clone()), r#""v""#).unwrap();
         assert!(get(&b, "db", "s", &key).unwrap().is_some());
 
-        delete(&b, "db", "s", &DeleteTarget::Key(key.clone())).unwrap();
+        delete(&b, "db", "s", &KeyQuery::Key(key.clone())).unwrap();
         assert!(get(&b, "db", "s", &key).unwrap().is_none());
     }
 
@@ -744,7 +840,7 @@ mod tests {
 
         let range =
             IdbKeyRange::bound(IdbKey::Number(2.0), IdbKey::Number(4.0), false, false).unwrap();
-        delete(&b, "db", "s", &DeleteTarget::Range(range)).unwrap();
+        delete(&b, "db", "s", &KeyQuery::Range(range)).unwrap();
 
         let remaining = get_all_keys(&b, "db", "s", None, None).unwrap();
         assert_eq!(remaining, vec![IdbKey::Number(1.0), IdbKey::Number(5.0)]);
@@ -812,7 +908,7 @@ mod tests {
             crate::index::index_count(&b, "db", "users", "by_name", None).unwrap(),
             2
         );
-        delete(&b, "db", "users", &DeleteTarget::Key(IdbKey::Number(1.0))).unwrap();
+        delete(&b, "db", "users", &KeyQuery::Key(IdbKey::Number(1.0))).unwrap();
         assert_eq!(
             crate::index::index_count(&b, "db", "users", "by_name", None).unwrap(),
             1

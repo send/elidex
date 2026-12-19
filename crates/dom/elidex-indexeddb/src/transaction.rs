@@ -171,12 +171,12 @@ mod tests {
 
     /// X4 (prereq C plan §6, U14): `IdbBackend` has one connection, so a second
     /// `IdbTransaction::begin` while a first is open fails (the SQLite `BEGIN`
-    /// inside a transaction).  A backend fact: the connection queue (C-2) never
+    /// inside a transaction).  A backend fact: the transaction queue (C-2) never
     /// lets a second `begin` reach it.
     #[test]
     fn second_begin_while_first_open_is_err() {
         let b = setup();
-        let first = IdbTransaction::begin(
+        let mut first = IdbTransaction::begin(
             b.conn(),
             "db",
             vec!["users".into()],
@@ -193,7 +193,8 @@ mod tests {
             second.is_err(),
             "a second BEGIN on one connection must fail"
         );
-        assert_eq!(first.state(), TransactionState::Active);
+        // The first transaction is still usable: it commits.
+        first.commit(b.conn()).unwrap();
     }
 
     #[test]
@@ -341,7 +342,7 @@ mod tests {
         .unwrap();
 
         // Write inside transaction
-        crate::ops::put(
+        crate::ops::test_support::put(
             &b,
             "db",
             "users",

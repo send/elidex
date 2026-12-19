@@ -4,7 +4,7 @@
 //! operations (`get` / `getKey` / `getAll` / `getAllKeys` / `count`) and
 //! cursor openers mirror the `IDBObjectStore` one-shot pattern (brand-check →
 //! `require_active` → range/key marshal → an owned `RequestOperation` →
-//! `request::async_execute`), differing only in the index operation variants
+//! `request::issue`), differing only in the index operation variants
 //! and the index cursor source.
 //!
 //! Handle identity (§4.5 `index()` NOTE — `store.index("x") ===
@@ -21,8 +21,7 @@ use super::super::super::value::{
 use super::super::super::VmInner;
 use super::value;
 use super::{cursor, object_store, request, IdbIndexState};
-use elidex_indexeddb::cursor::CursorSource;
-use elidex_indexeddb::RequestOperation;
+use elidex_indexeddb::{RecordSource, RequestOperation};
 
 /// Allocate a bare `IDBIndex` wrapper + side-store state (no caching).  Used
 /// directly by the `createIndex` async-abort path (DR-4): the index was rolled
@@ -241,13 +240,15 @@ pub(crate) fn native_index_get(
     let (db, store, index, txn) = op_ctx(ctx, index_id, "get")?;
     let arg = value::require_arg(args, 0, "IDBIndex", "get", 1)?;
     let query = value::js_to_query(ctx, arg)?;
-    let op = RequestOperation::IndexGet {
-        db_name: db,
-        store_name: store,
-        index_name: index,
+    let op = RequestOperation::Get {
+        source: RecordSource::Index {
+            db_name: db,
+            store_name: store,
+            index_name: index,
+        },
         query,
     };
-    issue(ctx, index_id, txn, &op)
+    request::issue(ctx, index_id, txn, &op)
 }
 
 /// `index.getKey(query)` (§6.3): primary key of the first matching record.
@@ -260,13 +261,15 @@ pub(crate) fn native_index_get_key(
     let (db, store, index, txn) = op_ctx(ctx, index_id, "getKey")?;
     let arg = value::require_arg(args, 0, "IDBIndex", "getKey", 1)?;
     let query = value::js_to_query(ctx, arg)?;
-    let op = RequestOperation::IndexGetKey {
-        db_name: db,
-        store_name: store,
-        index_name: index,
+    let op = RequestOperation::GetKey {
+        source: RecordSource::Index {
+            db_name: db,
+            store_name: store,
+            index_name: index,
+        },
         query,
     };
-    issue(ctx, index_id, txn, &op)
+    request::issue(ctx, index_id, txn, &op)
 }
 
 /// `index.getAll(query?, count?)` (§6.3).
@@ -279,14 +282,16 @@ pub(crate) fn native_index_get_all(
     let (db, store, index, txn) = op_ctx(ctx, index_id, "getAll")?;
     let range = object_store::optional_range(ctx, args.first().copied())?;
     let count = object_store::optional_count(ctx, args.get(1).copied())?;
-    let op = RequestOperation::IndexGetAll {
-        db_name: db,
-        store_name: store,
-        index_name: index,
+    let op = RequestOperation::GetAll {
+        source: RecordSource::Index {
+            db_name: db,
+            store_name: store,
+            index_name: index,
+        },
         range,
         count,
     };
-    issue(ctx, index_id, txn, &op)
+    request::issue(ctx, index_id, txn, &op)
 }
 
 /// `index.getAllKeys(query?, count?)` (§6.3).
@@ -299,14 +304,16 @@ pub(crate) fn native_index_get_all_keys(
     let (db, store, index, txn) = op_ctx(ctx, index_id, "getAllKeys")?;
     let range = object_store::optional_range(ctx, args.first().copied())?;
     let count = object_store::optional_count(ctx, args.get(1).copied())?;
-    let op = RequestOperation::IndexGetAllKeys {
-        db_name: db,
-        store_name: store,
-        index_name: index,
+    let op = RequestOperation::GetAllKeys {
+        source: RecordSource::Index {
+            db_name: db,
+            store_name: store,
+            index_name: index,
+        },
         range,
         count,
     };
-    issue(ctx, index_id, txn, &op)
+    request::issue(ctx, index_id, txn, &op)
 }
 
 /// `index.count(query?)` (§6.3).
@@ -318,13 +325,15 @@ pub(crate) fn native_index_count(
     let index_id = require_index_this(ctx, this, "count")?;
     let (db, store, index, txn) = op_ctx(ctx, index_id, "count")?;
     let range = object_store::optional_range(ctx, args.first().copied())?;
-    let op = RequestOperation::IndexCount {
-        db_name: db,
-        store_name: store,
-        index_name: index,
+    let op = RequestOperation::Count {
+        source: RecordSource::Index {
+            db_name: db,
+            store_name: store,
+            index_name: index,
+        },
         range,
     };
-    issue(ctx, index_id, txn, &op)
+    request::issue(ctx, index_id, txn, &op)
 }
 
 // ---------------------------------------------------------------------------
@@ -348,7 +357,7 @@ fn open_cursor(
     let range = object_store::optional_range(ctx, args.first().copied())?;
     let direction = cursor::parse_direction(ctx, args.get(1).copied())?;
     let state = elidex_indexeddb::cursor::IdbCursorState::new(
-        CursorSource::Index {
+        RecordSource::Index {
             db_name: db,
             store_name: store,
             index_name: index,
@@ -357,7 +366,7 @@ fn open_cursor(
         direction,
         key_only,
     );
-    cursor::create_cursor(ctx, index_id, txn, state, key_only)
+    cursor::create_cursor(ctx, index_id, txn, state)
 }
 
 /// `index.openCursor(query?, direction?)` (§4.6).
@@ -376,21 +385,4 @@ pub(crate) fn native_index_open_key_cursor(
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     open_cursor(ctx, this, args, true)
-}
-
-/// Issue a one-shot index request sourced at `index_id` (§5.6).
-fn issue(
-    ctx: &mut NativeContext<'_>,
-    index_id: ObjectId,
-    txn: ObjectId,
-    op: &RequestOperation,
-) -> Result<JsValue, VmError> {
-    Ok(JsValue::Object(request::async_execute(
-        ctx,
-        Some(index_id),
-        Some(txn),
-        op,
-        None,
-        None,
-    )?))
 }

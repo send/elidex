@@ -50,25 +50,65 @@ pub(crate) fn create_request(
     id
 }
 
+/// Issue a plain store / index request sourced at `source` (a store or index
+/// handle) in `txn`: [`async_execute`] with no cursor and no existing request,
+/// returning the new `IDBRequest` as the method's result (§5.6).
+pub(crate) fn issue(
+    ctx: &mut NativeContext<'_>,
+    source: ObjectId,
+    txn: ObjectId,
+    op: &RequestOperation,
+) -> Result<JsValue, VmError> {
+    Ok(JsValue::Object(async_execute(
+        ctx,
+        Some(source),
+        Some(txn),
+        op,
+        None,
+        None,
+    )?))
+}
+
+/// A new request (`source`, `transaction`) whose outcome is the `error`
+/// `DOMException` for `err`: the way a backend failure that is not thrown at
+/// the call site reaches script (§5.6 step 5.6.3 delivers it as an `error`
+/// event; uncancelled, that aborts the transaction, §5.10).
+pub(crate) fn failed_request(
+    ctx: &mut NativeContext<'_>,
+    source: Option<ObjectId>,
+    transaction: Option<ObjectId>,
+    err: &elidex_indexeddb::BackendError,
+) -> ObjectId {
+    let exc = value::backend_error_to_dom_exception(ctx.vm, err);
+    stage_outcome(
+        ctx.vm,
+        source,
+        transaction,
+        DeferredOutcome::Error(exc),
+        None,
+    )
+}
+
 /// Run a request's backend operation and stage the request that delivers its
-/// result — the one entry for every store / index / cursor request (§5.6;
-/// prereq C plan D4).
+/// result — the one entry for every store / index / cursor request (§5.6 step
+/// 5.2; prereq C plan D4).
 ///
 /// The method's synchronous steps (brand / active / writable checks, key
-/// conversion, value clone, `DataError` checks) have already run at the call
-/// site; what reaches here is the backend-touching part as owned data.  Under
-/// the current in-line scheduling the operation runs at once
-/// ([`RequestOperation::execute`]); the result is converted into the
-/// request's outcome ([`outcome_of`]) and handed to [`stage_outcome`].
+/// conversion, value clone, the `add()` / `put()` `DataError` checks) have
+/// already run at the call site; what reaches here is the backend-touching
+/// part as owned data.  Under the current in-line scheduling the operation
+/// runs at once ([`RequestOperation::execute`]); the result is converted into
+/// the request's outcome ([`outcome_of`]) and handed to [`stage_outcome`].
 ///
 /// `cursor` names the cursor the cursor variants run against (its
 /// `IdbCursorState::backend`); other operations ignore it.  `request`
-/// follows [`stage_outcome`] (`Some` only for a cursor iteration re-fire).
+/// follows [`stage_outcome`] (`Some` for a cursor iteration re-fire and for
+/// the open of a cursor whose request was created first).
 ///
-/// Errors are thrown synchronously, before any request exists, only for the
-/// operations whose spec step throws ([`throws_synchronously`]); every other
-/// backend error becomes the request's `error` outcome.  A failed cursor open
-/// leaves no cursor behind: its (unpositioned) state is dropped.
+/// Errors are thrown synchronously, before any request exists, only where
+/// [`RequestOperation::throws_synchronously`] says so (it separates the
+/// spec's throws from two VM-defined departures); every other backend error
+/// becomes the request's `error` outcome.
 pub(crate) fn async_execute(
     ctx: &mut NativeContext<'_>,
     source: Option<ObjectId>,
@@ -86,41 +126,12 @@ pub(crate) fn async_execute(
     };
     let outcome = match result {
         Ok(r) => outcome_of(ctx.vm, r, cursor),
-        Err(e) if throws_synchronously(op, &e) => {
+        Err(e) if op.throws_synchronously(&e) => {
             return Err(value::backend_error_as_throw(ctx, &e));
         }
-        Err(e) => {
-            if matches!(op, RequestOperation::CursorOpen) {
-                if let Some(c) = cursor {
-                    ctx.vm.idb_cursor_states.remove(&c);
-                }
-            }
-            DeferredOutcome::Error(value::backend_error_to_dom_exception(ctx.vm, &e))
-        }
+        Err(e) => DeferredOutcome::Error(value::backend_error_to_dom_exception(ctx.vm, &e)),
     };
     Ok(stage_outcome(ctx.vm, source, transaction, outcome, request))
-}
-
-/// Whether `err` from `op` is thrown at the call site (no request is
-/// created): the operation's synchronous `DataError` / `InvalidStateError`
-/// (§4.5 add or put, §4.9 update / delete) and every iteration error
-/// (§4.9 continue / advance / continuePrimaryKey, checked before the cursor
-/// position is committed).
-fn throws_synchronously(op: &RequestOperation, err: &elidex_indexeddb::BackendError) -> bool {
-    use elidex_indexeddb::BackendError as E;
-    match op {
-        RequestOperation::Put { .. } | RequestOperation::Add { .. } => {
-            matches!(err, E::DataError(_))
-        }
-        RequestOperation::CursorUpdate { .. } => {
-            matches!(err, E::DataError(_) | E::InvalidStateError(_))
-        }
-        RequestOperation::CursorDelete => matches!(err, E::InvalidStateError(_)),
-        RequestOperation::CursorContinue { .. }
-        | RequestOperation::CursorAdvance { .. }
-        | RequestOperation::CursorContinuePrimaryKey { .. } => true,
-        _ => false,
-    }
 }
 
 /// Marshal an operation's owned [`RequestResult`] into the request's staged
@@ -158,6 +169,18 @@ fn outcome_of(
                 .and_then(|c| vm.idb_cursor_states.get(&c))
                 .map_or(JsValue::Undefined, |c| c.primary_key),
         ),
+        // `expect` (release-abort entry, axes.md Axis 3): reachable only if a
+        // `CursorMoved` result arrives with no cursor.  `CursorMoved` is
+        // returned only by the cursor variants of `RequestOperation::execute`,
+        // each after `require_cursor` succeeded, i.e. after `async_execute`
+        // passed a cursor whose state exists; every host caller of those
+        // variants passes `Some(cursor_id)`.  Check:
+        //   /usr/bin/grep -n "CursorMoved\|require_cursor(cursor)" \
+        //     crates/dom/elidex-indexeddb/src/request_op.rs
+        // (each `CursorMoved` line follows a `require_cursor` line), and
+        //   /usr/bin/grep -n "RequestOperation::Cursor" \
+        //     crates/script/elidex-js/src/vm/host/indexeddb/*.rs
+        // (every site passes `Some(cursor_id)` as the cursor argument).
         RequestResult::CursorMoved => DeferredOutcome::CursorIteration {
             cursor_id: cursor.expect("a cursor operation names its cursor"),
         },
