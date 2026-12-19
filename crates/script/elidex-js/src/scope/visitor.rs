@@ -552,6 +552,17 @@ fn visit_class(prog: &Program, state: &mut ScopeState, class: &Class) {
 
 fn visit_class_body(prog: &Program, state: &mut ScopeState, body: &[ClassMember]) {
     for member in body {
+        if let ClassMemberKind::Method {
+            key: PropertyKey::Computed(key),
+            ..
+        }
+        | ClassMemberKind::Property {
+            key: PropertyKey::Computed(key),
+            ..
+        } = &member.kind
+        {
+            visit_expr(prog, state, *key);
+        }
         match &member.kind {
             ClassMemberKind::Method { function: f, .. }
             | ClassMemberKind::PrivateMethod { function: f, .. } => {

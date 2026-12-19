@@ -743,3 +743,47 @@ fn function_arguments_name_error() {
         out.errors, sa.errors
     );
 }
+
+// ── Computed class keys ──
+
+#[test]
+fn computed_class_key_is_visited_in_the_class_scope() {
+    for member in [
+        "[(() => 0)()]() {}",
+        "static [(() => 0)()];",
+        "[(() => 0)()] = 1;",
+    ] {
+        let out = parse_script(&format!("class C {{ {member} }}"));
+        let sa = analyze_scopes(&out.program);
+        assert!(sa.errors.is_empty(), "{member}: {:?}", sa.errors);
+        let arrow = sa.scopes.iter().find(|s| s.is_arrow);
+        let parent = arrow.expect("the arrow of the key").parent.unwrap();
+        assert!(
+            sa.scopes[parent]
+                .bindings
+                .iter()
+                .any(|b| r(&out.program, b.name) == "C" && b.kind == BindingKind::Class),
+            "{member}"
+        );
+        assert_eq!(sa.scopes[parent].kind, ScopeKind::Block, "{member}");
+    }
+}
+
+#[test]
+fn arguments_in_a_computed_class_key() {
+    let out = parse_script("function f() { class C { [arguments[0]]() {} } }");
+    let sa = analyze_scopes(&out.program);
+    let function = sa
+        .scopes
+        .iter()
+        .find(|s| s.kind == ScopeKind::Function)
+        .unwrap();
+    assert!(function.uses_arguments);
+
+    let out = parse_script("class C { static { class D { [arguments[0]]() {} } } }");
+    let sa = analyze_scopes(&out.program);
+    assert!(sa
+        .errors
+        .iter()
+        .any(|e| e.message.contains("'arguments' is not allowed")));
+}
