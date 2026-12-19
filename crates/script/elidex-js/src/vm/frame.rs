@@ -283,8 +283,8 @@ impl VmInner {
 /// Frame-level discriminator separating script/`eval` completion-value
 /// semantics (ECMA-262 §16.1.6 ScriptEvaluation step 13.a + 13.b + 17 /
 /// §19.2.1.1 PerformEval step 29.a + 30.a + 33) from function/ctor body
-/// return semantics (§10.2.1 `[[Call]]` step 8 / §10.2.2 `[[Construct]]`
-/// step 11-13/15-17, with the body completion modeled by §10.2.1.4
+/// return semantics (§10.2.1 `[[Call]]` steps 8–10 / §10.2.2 `[[Construct]]`
+/// steps 10–17, with the body completion modeled by §10.2.1.4
 /// OrdinaryCallEvaluateBody + §15.2.3 EvaluateFunctionBody step 4
 /// `ReturnCompletion(undefined)`).
 ///
@@ -342,9 +342,12 @@ pub struct CallFrame {
     /// Stack position to truncate to on return (accounts for callee/receiver
     /// slots below `base` that the caller left on the stack).
     pub cleanup_base: usize,
-    /// For `new` calls: the constructed instance to return if the constructor
-    /// does not return an object. Not ECMAScript `new.target` (which refers
-    /// to the constructor function).
+    /// VM-defined fallback for non-object returns, updated by `super()`.
+    /// Distinct from `new.target`. Using this for derived constructors
+    /// is a conformance defect (R-JS-2). ECMA-262 §10.2.2 steps 13–17
+    /// reserve thisArg for base. Derived requires TypeError for a primitive
+    /// other than undefined and GetThisBinding for undefined, throwing
+    /// ReferenceError if uninitialized (§9.1.1.3.3 step 2).
     pub new_instance: Option<ObjectId>,
     /// `[[Call]]` vs `[[Construct]]` discipline for this frame
     /// (ECMA-262 §10.2.1 / §10.2.2). Replaces the pre-D-17b-r1
