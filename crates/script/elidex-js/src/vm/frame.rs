@@ -323,6 +323,9 @@ pub struct CallFrame {
     pub upvalue_ids: Arc<[UpvalueId]>,
     /// Upvalues that capture *this* frame's local slots (closed on frame pop).
     pub local_upvalue_ids: Vec<UpvalueId>,
+    /// Those of `local_upvalue_ids` that later closures share, indexed by
+    /// local slot (shorter than the frame's slots when the rest has none).
+    pub shared_upvalues: Vec<Option<UpvalueId>>,
     /// The this-environment record GetThisEnvironment reaches from this
     /// frame: inline for a non-arrow frame until an arrow observes it, a
     /// shared cell after that and for an observing arrow's frame (see
