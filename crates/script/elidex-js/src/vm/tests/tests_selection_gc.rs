@@ -64,6 +64,45 @@ fn get_range_at_returns_the_added_object_after_gc() {
     vm.unbind();
 }
 
+/// `getSelection()` returns "the selection associated with this": the same
+/// object on every call, with the properties script has set on it.
+#[test]
+fn get_selection_returns_the_same_object_after_gc() {
+    let (mut session, mut dom) = (SessionCore::new(), EcsDom::new());
+    let mut vm = selected_vm(&mut session, &mut dom);
+    vm.eval("getSelection().tag = 'same';").unwrap();
+
+    vm.inner.collect_garbage();
+
+    assert_eq!(eval_str(&mut vm, "getSelection().tag"), "same");
+    assert_eq!(
+        eval_str(&mut vm, "String(getSelection() instanceof Selection)"),
+        "true"
+    );
+    vm.unbind();
+}
+
+/// A `Selection` kept from an earlier bind sets the range although no
+/// `getSelection()` call of this bind has created a wrapper.
+#[test]
+fn range_added_through_a_retained_selection_survives_gc() {
+    let (mut session, mut dom) = (SessionCore::new(), EcsDom::new());
+    let mut vm = Vm::new();
+    let doc = dom.create_document_root();
+    unsafe { bind_vm(&mut vm, &mut session, &mut dom, doc) };
+    vm.eval("globalThis.kept = getSelection();").unwrap();
+    vm.unbind();
+    unsafe { bind_vm(&mut vm, &mut session, &mut dom, doc) };
+    vm.eval(&SELECT_AND_DROP.replace("getSelection()", "kept"))
+        .unwrap();
+
+    vm.inner.collect_garbage();
+
+    assert_eq!(eval_num(&mut vm, "kept.rangeCount"), 1.0);
+    assert_eq!(eval_str(&mut vm, "kept.toString()"), "el");
+    vm.unbind();
+}
+
 /// The association is what keeps the range: once it ends, the range is
 /// collectable.
 #[test]
