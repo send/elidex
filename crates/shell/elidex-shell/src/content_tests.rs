@@ -927,3 +927,31 @@ fn visibilitychange_fires_at_document_with_bubbles_true() {
         "true,true,false,false"
     );
 }
+
+#[test]
+fn hidden_repaint_keeps_page_timer_script_and_ipc_running() {
+    let (mut state, browser) = build_test_content_state("<body><div id='probe'></div></body>", "");
+    super::test_support::drain_browser(&browser);
+    browser
+        .send(BrowserToContent::VisibilityChanged { visible: false })
+        .unwrap();
+    let mut last_frame = std::time::Instant::now();
+    assert!(super::event_loop::pump_turn(&mut state, &mut last_frame).is_continue());
+    assert!(!state.system_visible);
+    super::test_support::drain_browser(&browser);
+    let result = state.pipeline.eval_script(
+        "setTimeout(()=>document.getElementById('probe').setAttribute('data-fired','yes'),0);",
+    );
+    assert!(result.outcome.is_ok());
+    for _ in 0..10 {
+        if state.pipeline.runtime.next_timer_deadline().is_none() {
+            break;
+        }
+        assert!(super::event_loop::pump_turn(&mut state, &mut last_frame).is_continue());
+    }
+    assert_eq!(
+        probe_attr(&state.pipeline, "probe", "data-fired").as_deref(),
+        Some("yes")
+    );
+    assert!(super::test_support::count_display_lists(&browser) > 0);
+}
