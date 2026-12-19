@@ -1,12 +1,12 @@
 //! CSS text and font property handler plugin (font-*, text-*, line-height,
-//! white-space, color, writing-mode, direction, unicode-bidi, list-style-type).
+//! white-space, color, writing-mode, direction, unicode-bidi, list-style-type, list-style-position).
 
 use elidex_plugin::{
     css_resolve::{keyword_from, parse_length_unit, resolve_length},
     parse_css_keyword as parse_keyword, ComputedStyle, CssColor, CssPropertyHandler, CssValue,
-    Direction, FontStyle, LengthUnit, LineHeight, ListStyleType, ParseError, PropertyDeclaration,
-    ResolveContext, TextAlign, TextDecorationLine, TextDecorationStyle, TextOrientation,
-    TextTransform, UnicodeBidi, WhiteSpace, WritingMode,
+    Direction, FontStyle, LengthUnit, LineHeight, ListStylePosition, ListStyleType, ParseError,
+    PropertyDeclaration, ResolveContext, TextAlign, TextDecorationLine, TextDecorationStyle,
+    TextOrientation, TextTransform, UnicodeBidi, WhiteSpace, WritingMode,
 };
 
 /// All property names handled by this handler.
@@ -30,6 +30,7 @@ const PROPERTY_NAMES: &[&str] = &[
     "direction",
     "unicode-bidi",
     "list-style-type",
+    "list-style-position",
 ];
 
 /// CSS text and font property handler.
@@ -92,6 +93,7 @@ impl CssPropertyHandler for TextHandler {
                 ],
             )?,
             "list-style-type" => elidex_plugin::parse_list_style_type(input)?,
+            "list-style-position" => elidex_plugin::parse_list_style_position(input)?,
             _ => return Ok(vec![]),
         };
         Ok(vec![PropertyDeclaration::new(name, value)])
@@ -169,6 +171,13 @@ impl CssPropertyHandler for TextHandler {
             "unicode-bidi" => {
                 elidex_plugin::resolve_keyword!(value, style.unicode_bidi, UnicodeBidi);
             }
+            "list-style-position" => {
+                elidex_plugin::resolve_keyword!(
+                    value,
+                    style.list_style_position,
+                    ListStylePosition
+                );
+            }
             "list-style-type" => {
                 elidex_plugin::resolve_keyword!(value, style.list_style_type, ListStyleType);
             }
@@ -192,6 +201,7 @@ impl CssPropertyHandler for TextHandler {
             "text-orientation" => CssValue::Keyword("mixed".to_string()),
             "direction" => CssValue::Keyword("ltr".to_string()),
             "list-style-type" => CssValue::Keyword("disc".to_string()),
+            "list-style-position" => keyword_from(&ListStylePosition::default()),
             _ => CssValue::Initial,
         }
     }
@@ -209,6 +219,7 @@ impl CssPropertyHandler for TextHandler {
                 | "text-align"
                 | "white-space"
                 | "list-style-type"
+                | "list-style-position"
                 | "writing-mode"
                 | "text-orientation"
                 | "direction"
@@ -283,6 +294,7 @@ impl CssPropertyHandler for TextHandler {
             "direction" => keyword_from(&style.direction),
             "unicode-bidi" => keyword_from(&style.unicode_bidi),
             "list-style-type" => keyword_from(&style.list_style_type),
+            "list-style-position" => keyword_from(&style.list_style_position),
             _ => CssValue::Initial,
         }
     }

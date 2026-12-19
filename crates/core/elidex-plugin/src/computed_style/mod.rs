@@ -104,8 +104,8 @@ pub use paged::{
 };
 pub use table::{BorderCollapse, CaptionSide, EmptyCells, TableLayout};
 pub use text::{
-    FontStyle, LineHeight, ListStyleType, TextAlign, TextDecorationLine, TextDecorationStyle,
-    TextTransform, WhiteSpace,
+    FontStyle, LineHeight, ListStylePosition, ListStyleType, TextAlign, TextDecorationLine,
+    TextDecorationStyle, TextTransform, WhiteSpace,
 };
 pub use writing_mode::{Direction, TextOrientation, UnicodeBidi, WritingMode};
 
@@ -176,6 +176,8 @@ pub struct ComputedStyle {
     pub white_space: WhiteSpace,
     /// List style type. Initial: `Disc`.
     pub list_style_type: ListStyleType,
+    /// Inherited marker position (CSS Lists 3 §3.5).
+    pub list_style_position: ListStylePosition,
     /// Writing mode. Initial: `HorizontalTb`. **Inherited.**
     pub writing_mode: WritingMode,
     /// Text orientation. Initial: `Mixed`. **Inherited.**
@@ -468,6 +470,7 @@ impl Default for ComputedStyle {
             text_align: TextAlign::default(),
             white_space: WhiteSpace::default(),
             list_style_type: ListStyleType::default(),
+            list_style_position: ListStylePosition::default(),
             writing_mode: WritingMode::default(),
             text_orientation: TextOrientation::default(),
             direction: Direction::default(),

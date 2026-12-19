@@ -59,7 +59,11 @@ fn list_style_type_admission_and_computed_names() {
                     let declarations =
                         elidex_css::parse_declaration_block_with_registry(&css, handlers);
                     let value = match declarations.as_slice() {
-                        [decl] if decl.property == "list-style-type" && !decl.important => {
+                        [rest @ .., decl]
+                            if decl.property == "list-style-type"
+                                && !decl.important
+                                && rest.len() == usize::from(name == "list-style") =>
+                        {
                             Some(&decl.value)
                         }
                         _ => None,
@@ -84,6 +88,52 @@ fn list_style_type_admission_and_computed_names() {
 }
 
 #[test]
+fn list_style_position_cssom_values() {
+    use elidex_css::parse_value_for_property;
+    use elidex_plugin::CssPropertyRegistry;
+
+    let mut registry = CssPropertyRegistry::new();
+    TextHandler::register(&mut registry);
+    let name = "list-style-position";
+    for handlers in [None, Some(&registry)] {
+        let parsed = parse_value_for_property(name, "InSiDe", handlers).unwrap();
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].property, name);
+        assert_eq!(parsed[0].value, CssValue::Keyword("inside".into()));
+        for invalid in ["", "none", "disc", "inside outside", "inside !important"] {
+            assert!(
+                parse_value_for_property(name, invalid, handlers).is_none(),
+                "{invalid}"
+            );
+        }
+        let expanded = parse_value_for_property("list-style", "none outside", handlers).unwrap();
+        assert_eq!(expanded.len(), 2);
+        assert_eq!(expanded[1].value, CssValue::Keyword("none".into()));
+        assert_eq!(expanded[0].property, name);
+        assert_eq!(expanded[0].value, CssValue::Keyword("outside".into()));
+    }
+}
+
+#[test]
+fn list_style_position_handler() {
+    let name = "list-style-position";
+    assert!(TextHandler.property_names().contains(&name));
+    assert!(TextHandler.is_inherited(name));
+    assert!(TextHandler.affects_layout(name));
+    assert_eq!(
+        TextHandler.initial_value(name),
+        CssValue::Keyword("outside".into())
+    );
+    let mut style = ComputedStyle::default();
+    for (input, expected) in [(r"\69 nSiDe", "inside"), ("Outside", "outside")] {
+        let value = parse_value(name, input);
+        assert_eq!(value, CssValue::Keyword(expected.into()));
+        TextHandler.resolve(name, &value, &ResolveContext::default(), &mut style);
+        assert_eq!(TextHandler.get_computed(name, &style), value);
+    }
+}
+
+#[test]
 fn list_style_type_handler_consumes_one_identifier() {
     let mut input = cssparser::ParserInput::new("upper-roman inside");
     let mut parser = cssparser::Parser::new(&mut input);
@@ -98,7 +148,7 @@ fn list_style_type_handler_consumes_one_identifier() {
 
 #[test]
 fn property_names_count() {
-    assert_eq!(TextHandler.property_names().len(), 19);
+    assert_eq!(TextHandler.property_names().len(), 20);
 }
 
 #[test]

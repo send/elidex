@@ -241,6 +241,7 @@ pub const ANIMATABLE_PROPERTIES: &[&str] = &[
     "column-gap",
     // Miscellaneous
     "list-style-type",
+    "list-style-position",
     "visibility",
     "vertical-align",
     "column-count",
@@ -682,6 +683,19 @@ mod tests {
         let from = CssValue::Time(0.0);
         let to = CssValue::Time(1.0);
         assert_eq!(interpolate(&from, &to, 0.5, ""), Some(CssValue::Time(0.5)));
+    }
+
+    #[test]
+    fn list_style_position_is_discrete() {
+        let property = "list-style-position";
+        assert!(is_animatable(property));
+        let from = CssValue::Keyword("outside".into());
+        let to = CssValue::Keyword("inside".into());
+        assert_eq!(
+            interpolate(&from, &to, 0.49, property).as_ref(),
+            Some(&from)
+        );
+        assert_eq!(interpolate(&from, &to, 0.5, property).as_ref(), Some(&to));
     }
 
     #[test]

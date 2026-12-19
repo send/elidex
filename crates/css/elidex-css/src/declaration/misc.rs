@@ -1,5 +1,5 @@
 //! Miscellaneous property parsers (border-radius, opacity, text-decoration,
-//! text-align, gap, overflow, max-dimension, content,
+//! text-align, gap, overflow, max-dimension, list-style, content,
 //! border-spacing, background).
 
 use cssparser::{Parser, Token};
@@ -406,6 +406,48 @@ pub(super) fn parse_max_dimension(input: &mut Parser, name: &str) -> Vec<Declara
         return single_decl(name, val);
     }
     parse_value_property(input, name, parse_non_negative_length_or_percentage)
+}
+
+/// CSS Lists 3 §3.6. Assign none to unfilled roles only after reading
+/// explicit components. Only none can occupy the image slot until the
+/// shared image parser lands (list-style plan §2).
+pub(super) fn parse_list_style_shorthand(input: &mut Parser) -> Vec<Declaration> {
+    use elidex_plugin::{css_resolve::keyword_from, ListStylePosition, ListStyleType};
+
+    let mut position = None;
+    let mut kind = None;
+    let mut none_count = 0;
+    while let Ok(ident) = input.try_parse(cssparser::Parser::expect_ident_cloned) {
+        if let Some(value) = ListStylePosition::from_keyword(&ident) {
+            if position.replace(value).is_some() {
+                return Vec::new();
+            }
+        } else {
+            match ListStyleType::from_keyword(&ident) {
+                Some(ListStyleType::None) if none_count < 2 => none_count += 1,
+                Some(ListStyleType::None) | None => return Vec::new(),
+                Some(value) if kind.is_none() => kind = Some(value),
+                Some(_) => return Vec::new(),
+            }
+        }
+    }
+    // The declaration parser validates remaining tokens and priority.
+    if none_count == 0 && position.is_none() && kind.is_none() {
+        return Vec::new();
+    }
+    if none_count == 2 && kind.is_some() {
+        return Vec::new();
+    }
+    if none_count > 0 {
+        kind.get_or_insert(ListStyleType::None);
+    }
+    vec![
+        Declaration::new(
+            "list-style-position",
+            keyword_from(&position.unwrap_or_default()),
+        ),
+        Declaration::new("list-style-type", keyword_from(&kind.unwrap_or_default())),
+    ]
 }
 
 // --- Content property ---

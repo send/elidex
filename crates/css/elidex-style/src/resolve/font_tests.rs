@@ -220,6 +220,11 @@ fn list_style_type_preserves_aliases_and_inherited_values() {
     ] {
         let declarations =
             elidex_css::parse_declaration_block(&format!("list-style-type: {tokens}"));
+        assert_eq!(
+            declarations.len(),
+            usize::from(!tokens.is_empty()),
+            "{tokens}"
+        );
         let mut winners = PropertyMap::new();
         for decl in &declarations {
             winners.insert("list-style-type", &decl.value);

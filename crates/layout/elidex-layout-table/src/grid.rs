@@ -102,6 +102,7 @@ pub fn inherit_for_anonymous(parent_style: &ComputedStyle, display: Display) -> 
         text_align: parent_style.text_align,
         white_space: parent_style.white_space,
         list_style_type: parent_style.list_style_type,
+        list_style_position: parent_style.list_style_position,
         writing_mode: parent_style.writing_mode,
         text_orientation: parent_style.text_orientation,
         direction: parent_style.direction,

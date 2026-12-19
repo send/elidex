@@ -138,6 +138,7 @@ mod tests {
         let px = |v| CssValue::Length(v, LengthUnit::Px);
         for (name, a, b, starts) in [
             ("list-style-type", kw("circle"), kw("disc"), false),
+            ("list-style-position", kw("outside"), kw("inside"), false),
             ("font-style", kw("normal"), kw("italic"), false),
             ("width", px(10.0), CssValue::Auto, false),
             ("width", px(10.0), px(20.0), true),

@@ -464,7 +464,13 @@ fn builtin_parser(name: &str) -> Option<BuiltinParser> {
         "max-width" | "max-height" => |name, input| misc::parse_max_dimension(input, name),
 
         // --- List style ---
-        "list-style-type" | "list-style" => |_, input| {
+        "list-style" => |_, input| misc::parse_list_style_shorthand(input),
+        "list-style-position" => |name, input| {
+            parse_value_property(input, name, |i| {
+                elidex_plugin::parse_list_style_position(i).map_err(|_| ())
+            })
+        },
+        "list-style-type" => |_, input| {
             parse_value_property(input, "list-style-type", |i| {
                 elidex_plugin::parse_list_style_type(i).map_err(|_| ())
             })
@@ -766,7 +772,10 @@ pub fn shorthand_longhands(name: &str) -> Vec<String> {
             "text-decoration-color".to_string(),
         ],
         "gap" => vec!["row-gap".to_string(), "column-gap".to_string()],
-        "list-style" => vec!["list-style-type".to_string()],
+        "list-style" => vec![
+            "list-style-position".to_string(),
+            "list-style-type".to_string(),
+        ],
         "font" => vec![
             "font-style".to_string(),
             "font-weight".to_string(),
