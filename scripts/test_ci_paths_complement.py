@@ -33,6 +33,7 @@ import unittest
 from pathlib import Path
 
 from ci_paths import irregular, matches, read_filters_file
+from rust_lex import UnterminatedSpan, rust_spans
 
 REPO = Path(__file__).resolve().parents[1]
 FILTER_FILE = ".github/ci-paths.yml"
@@ -62,6 +63,7 @@ NOT_CARGO_INPUT = (
     ("scripts/python_suites_fixtures.py", "fixtures of the Python suites (`tools`)"),
     ("scripts/python_suites_guard.py", "offline guard of the Python suites (`tools`)"),
     ("scripts/python_suites_readers.py", "workflow / mise readers of the Python suites (`tools`)"),
+    ("scripts/rust_lex.py", "the one Rust scanner (comments, strings, char literals), read by `test_ci_paths_complement.py` and `.claude/tools/render_constructs_ratchet.py` (`tools`)"),
     ("scripts/test_ci_change_set.py", "suite for the local change set's CLI and `scripts/doc-changed.sh` (`tools`)"),
     ("scripts/test_ci_lock.py", "suite for the local CI lock (`tools`)"),
     ("scripts/test_ci_paths.py", "suite: filter grammar, matcher, replay (`tools`)"),
@@ -395,54 +397,29 @@ def p3_problems(text, filters, tracked, read, closures=None):
 # ----------------------------------------------------------------------------------------------
 # P4: `crates/` does not read outside `crates/`.
 
-_RS_TOKEN = re.compile(r"//[^\n]*|/\*|(?<![A-Za-z0-9_])(?:br|cr|r)(#*)\"|\"|'")
-_RS_STRING = re.compile(r"\"((?:[^\"\\]|\\.)*)\"", re.S)
-_RS_CHAR = re.compile(r"'(?:[^'\\\n]|\\(?:u\{[0-9A-Fa-f_]+\}|x[0-9A-Fa-f]{2}|.))'")
 _INCLUDE_BEFORE = re.compile(r"\binclude(?:_bytes|_str)?!\s*\(\s*(?:concat!\s*\(\s*)?\Z")
 _PATH_ATTR_BEFORE = re.compile(r"#\[[^\]\n]*\bpath\s*=\s*\Z")
 
 
 def rust_literals(text):
     """[(literal text as written, line, the 200 characters before it)] of every string literal
-    (plain, byte, C, raw) outside comments and doc comments; a char literal or lifetime is not one."""
+    (plain, byte, C, raw) outside comments and doc comments; a char literal or lifetime is not one.
+    The scan is `rust_lex.rust_spans`; a text with an unterminated span yields the literals before it."""
+    try:
+        spans = rust_spans(text)
+    except UnterminatedSpan as e:
+        spans = e.spans
     out = []
-    pos = 0
-    n = len(text)
-    while True:
-        m = _RS_TOKEN.search(text, pos)
-        if m is None:
-            return out
-        tok = m.group(0)
-        if tok.startswith("//"):
-            pos = m.end()
-        elif tok == "/*":
-            depth, i = 1, m.end()
-            while depth and i < n:
-                a, b = text.find("/*", i), text.find("*/", i)
-                if b < 0:
-                    i = n
-                    break
-                if 0 <= a < b:
-                    depth, i = depth + 1, a + 2
-                else:
-                    depth, i = depth - 1, b + 2
-            pos = i
-        elif tok == "'":
-            cm = _RS_CHAR.match(text, m.start())
-            pos = cm.end() if cm else m.end()
-        elif tok == '"':
-            sm = _RS_STRING.match(text, m.start())
-            if sm is None:
-                return out
-            out.append((sm.group(1), text.count("\n", 0, m.start()) + 1, text[max(0, m.start() - 200) : m.start()]))
-            pos = sm.end()
-        else:  # a raw string: r#"..."#
-            hashes = m.group(1)
-            end = text.find('"' + hashes, m.end())
-            if end < 0:
-                return out
-            out.append((text[m.end() : end], text.count("\n", 0, m.start()) + 1, text[max(0, m.start() - 200) : m.start()]))
-            pos = end + 1 + len(hashes)
+    for kind, start, end in spans:
+        if kind == "string":
+            lit = text[start + 1 : end - 1]
+        elif kind == "raw_string":
+            q = text.index('"', start)
+            lit = text[q + 1 : end - 1 - len(text[start:q].lstrip("bcr"))]
+        else:
+            continue
+        out.append((lit, text.count("\n", 0, start) + 1, text[max(0, start - 200) : start]))
+    return out
 
 
 def climb(literal):
@@ -816,6 +793,13 @@ class TestSyntheticRed(unittest.TestCase):
     def test_rust_literals_lines(self):
         lits = rust_literals('let a = "x";\n// "no"\nlet b = br#"y"z"#;\nlet c = b"w";\n')
         self.assertEqual([(l, n) for l, n, _ in lits], [("x", 1), ('y"z', 3), ("w", 4)])
+
+    def test_rust_literals_unterminated_keeps_the_literals_before_it(self):
+        for text in ('f("a");\nlet s = "open', 'f("a");\nlet s = r#"open', 'f("a");\n/* open'):
+            with self.assertRaises(UnterminatedSpan) as cm:
+                rust_spans(text)
+            self.assertEqual(cm.exception.line, 2)
+            self.assertEqual([lit for lit, _, _ in rust_literals(text)], ["a"])
 
 
 if __name__ == "__main__":
