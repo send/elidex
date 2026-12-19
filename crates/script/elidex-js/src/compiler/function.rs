@@ -1,5 +1,9 @@
 //! Per-function compilation state and bytecode emit helpers.
 
+use std::hash::{BuildHasher, RandomState};
+
+use hashbrown::{hash_table::Entry, HashTable};
+
 use crate::arena::NodeId;
 use crate::ast::{Program, Stmt};
 use crate::bytecode::compiled::{CompiledFunction, Constant, ExceptionHandler, UpvalueDesc};
@@ -20,13 +24,32 @@ fn checked_length(len: usize) -> Result<u32, CompileError> {
     })
 }
 
+/// Only numbers and strings share constant slots. Compare exact bits and
+/// code units, including signed zero, NaN payloads and lone surrogates.
+#[derive(PartialEq, Eq, Hash)]
+enum ConstantKey<'a> {
+    Number(u64),
+    String(&'a [u16]),
+}
+
+fn constant_key(value: &Constant) -> Option<ConstantKey<'_>> {
+    match value {
+        Constant::Number(n) => Some(ConstantKey::Number(n.to_bits())),
+        Constant::Wtf16(units) => Some(ConstantKey::String(units)),
+        _ => None,
+    }
+}
+
 /// Per-function compilation state.
 #[allow(clippy::struct_excessive_bools)]
 pub struct FunctionCompiler {
     /// Bytecode being built.
     bytecode: Vec<u8>,
     /// Constant pool being built.
-    pub constants: Vec<Constant>,
+    constants: Vec<Constant>,
+    /// Index into the append-only pool. Strings live only in the pool.
+    constant_slots: HashTable<u32>,
+    constant_hasher: RandomState,
     /// Source map entries.
     pub source_map: SourceMap,
     /// Exception handler entries.
@@ -68,6 +91,8 @@ impl FunctionCompiler {
         Self {
             bytecode: Vec::new(),
             constants: Vec::new(),
+            constant_slots: HashTable::new(),
+            constant_hasher: RandomState::new(),
             source_map: SourceMap::new(),
             exception_handlers: Vec::new(),
             regions: Vec::new(),
@@ -251,31 +276,27 @@ impl FunctionCompiler {
     /// Add a constant to the pool, returning its index.
     /// Deduplicates numbers and strings.
     pub fn add_constant(&mut self, constant: Constant) -> Result<u32, CompileError> {
-        // Dedup for numbers and strings.
-        match &constant {
-            Constant::Number(n) => {
-                for (i, c) in self.constants.iter().enumerate() {
-                    if let Constant::Number(existing) = c {
-                        if n.to_bits() == existing.to_bits() {
-                            return Self::constant_index(i);
-                        }
-                    }
+        let key = constant_key(&constant);
+        let index = if key.is_some() {
+            let pool = &self.constants;
+            let hasher = &self.constant_hasher;
+            match self.constant_slots.entry(
+                hasher.hash_one(&key),
+                |&i| constant_key(&pool[i as usize]) == key,
+                |&i| hasher.hash_one(constant_key(&pool[i as usize])),
+            ) {
+                Entry::Occupied(entry) => return Ok(*entry.get()),
+                Entry::Vacant(entry) => {
+                    let index = Self::constant_index(pool.len())?;
+                    entry.insert(index);
+                    index
                 }
             }
-            Constant::Wtf16(s) => {
-                for (i, c) in self.constants.iter().enumerate() {
-                    if let Constant::Wtf16(existing) = c {
-                        if s == existing {
-                            return Self::constant_index(i);
-                        }
-                    }
-                }
-            }
-            _ => {}
-        }
-        let idx = Self::constant_index(self.constants.len())?;
+        } else {
+            Self::constant_index(self.constants.len())?
+        };
         self.constants.push(constant);
-        Ok(idx)
+        Ok(index)
     }
 
     fn constant_index(index: usize) -> Result<u32, CompileError> {
@@ -688,6 +709,31 @@ mod tests {
         // After patching, the jump offset should skip the two Pop instructions.
         let offset = crate::bytecode::control::word(&fc.bytecode, 1).cast_signed();
         assert_eq!(offset, 2); // skip 2 bytes (2 x Pop)
+    }
+
+    #[test]
+    fn index_width_pool_preserves_exact_keys_across_growth() {
+        let mut fc = FunctionCompiler::new(0, 0, false);
+        let numbers = [
+            0.0,
+            -0.0,
+            f64::from_bits(0x7ff8_0000_0000_0001),
+            f64::from_bits(0x7ff8_0000_0000_0002),
+        ];
+        for pass in 0..2 {
+            for (i, n) in numbers.into_iter().enumerate() {
+                assert_eq!(fc.add_constant(Constant::Number(n)).unwrap() as usize, i);
+            }
+            assert_eq!(fc.add_name_u16(&[0xd800]).unwrap(), 4);
+            assert_eq!(fc.add_name_u16(&[0xfffd]).unwrap(), 5);
+            for i in 0..1024 {
+                assert_eq!(fc.add_name(&format!("name{i}")).unwrap(), 6 + i);
+            }
+            assert_eq!(
+                fc.add_constant(Constant::BigInt("0".into())).unwrap(),
+                1030 + pass
+            );
+        }
     }
 
     #[test]
