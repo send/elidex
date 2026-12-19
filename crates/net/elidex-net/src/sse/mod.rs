@@ -11,6 +11,8 @@ mod connect;
 mod framing;
 #[cfg(test)]
 mod framing_tests;
+#[cfg(test)]
+pub(crate) mod test_io;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;

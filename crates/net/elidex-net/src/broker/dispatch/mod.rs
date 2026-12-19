@@ -20,6 +20,8 @@ use super::{
     BrokerRequest, FetchId, NetworkProcessControl, NetworkToRenderer, RendererToNetwork, Request,
 };
 
+#[cfg(test)]
+mod sse_tests;
 mod teardown;
 #[cfg(test)]
 mod ws_tests;

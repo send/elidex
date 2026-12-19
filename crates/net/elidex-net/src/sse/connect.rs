@@ -100,10 +100,24 @@ async fn connect_sse_single(
     origin: Option<&str>,
     with_credentials: bool,
 ) -> Result<SseConnectResult, SseConnectError> {
-    let scheme = url.scheme();
     let host = url
         .host_str()
         .ok_or_else(|| SseConnectError::Recoverable("SSE: URL has no host".to_string()))?;
+    let stream = open_stream(url, host).await?;
+    let req_buf = build_sse_request(url, host, headers, origin);
+    // Send HTTP request and validate response (shared for TLS and plain TCP).
+    send_and_validate_sse(stream, &req_buf, origin, with_credentials).await
+}
+
+async fn open_stream(
+    url: &url::Url,
+    host: &str,
+) -> Result<Box<dyn AsyncReadWrite>, SseConnectError> {
+    #[cfg(test)]
+    if let Some(io) = super::test_io::take(url) {
+        return Ok(Box::new(io));
+    }
+    let scheme = url.scheme();
     let default_port: u16 = if scheme == "https" { 443 } else { 80 };
     let port = url.port().unwrap_or(default_port);
 
@@ -126,8 +140,6 @@ async fn connect_sse_single(
         }
     }
 
-    let req_buf = build_sse_request(url, host, headers, origin);
-
     // Build the stream: TLS for https, plain TCP otherwise.
     let stream: Box<dyn AsyncReadWrite> = if scheme == "https" {
         let tls_config = crate::tls::build_tls_config();
@@ -145,8 +157,7 @@ async fn connect_sse_single(
         Box::new(tcp)
     };
 
-    // Send HTTP request and validate response (shared for TLS and plain TCP).
-    send_and_validate_sse(stream, &req_buf, origin, with_credentials).await
+    Ok(stream)
 }
 
 /// Send the HTTP request on a connected stream, validate the response, and
