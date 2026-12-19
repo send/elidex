@@ -161,17 +161,19 @@ pub(super) fn compile_body(
 
 // ── Nested function compilation ────────────────────────────────────
 
-/// Find the `func_scopes` index for a function/arrow with the given span.
+/// Find the `func_scopes` index for a function, arrow or static block with the
+/// given span.
 ///
-/// Searches `analysis.scopes` for a `Function` scope whose span matches,
+/// Searches `analysis.scopes` for a scope of that kind whose span matches,
 /// then maps that scope index back to its owning `func_scopes` entry.
 fn find_func_scope_for_span(
     analysis: &ScopeAnalysis,
     func_scopes: &[FunctionScope],
+    kind: ScopeKind,
     span: Span,
 ) -> Option<usize> {
     for (scope_idx, scope) in analysis.scopes.iter().enumerate() {
-        if scope.kind == ScopeKind::Function && scope.span == span {
+        if scope.kind == kind && scope.span == span {
             for (fi, fs) in func_scopes.iter().enumerate() {
                 if fs.scope_indices.first() == Some(&scope_idx) {
                     return Some(fi);
@@ -236,10 +238,11 @@ pub(super) fn compile_nested_function(
     creation: FunctionCreation,
 ) -> Result<crate::bytecode::compiled::CompiledFunction, CompileError> {
     let child_func_idx =
-        find_func_scope_for_span(analysis, func_scopes, func.span).ok_or_else(|| CompileError {
-            kind: CompileErrorKind::Syntax,
-            message: format!("no function scope found for span {:?}", func.span),
-        })?;
+        find_func_scope_for_span(analysis, func_scopes, ScopeKind::Function, func.span)
+            .ok_or_else(|| CompileError {
+                kind: CompileErrorKind::Syntax,
+                message: format!("no function scope found for span {:?}", func.span),
+            })?;
 
     let root_scope_idx = func_scopes[child_func_idx].scope_indices[0];
     let is_strict = analysis.scopes[root_scope_idx].is_strict;
@@ -303,12 +306,11 @@ pub(super) fn compile_arrow_function(
     arrow: &ArrowFunction,
 ) -> Result<crate::bytecode::compiled::CompiledFunction, CompileError> {
     let child_func_idx =
-        find_func_scope_for_span(analysis, func_scopes, arrow.span).ok_or_else(|| {
-            CompileError {
+        find_func_scope_for_span(analysis, func_scopes, ScopeKind::Function, arrow.span)
+            .ok_or_else(|| CompileError {
                 kind: CompileErrorKind::Syntax,
                 message: format!("no function scope found for arrow span {:?}", arrow.span),
-            }
-        })?;
+            })?;
 
     let root_scope_idx = func_scopes[child_func_idx].scope_indices[0];
     let is_strict = analysis.scopes[root_scope_idx].is_strict;
@@ -336,4 +338,31 @@ pub(super) fn compile_arrow_function(
     compiled.param_count = arrow.params.len() as u16;
     compiled.has_rest_param = arrow.params.last().is_some_and(|p| p.rest);
     Ok(compiled)
+}
+
+/// Compile the body of a class static block as a function without parameters
+/// (ECMA-262 §15.7.12 EvaluateClassStaticBlockBody).  `span` is the span of the
+/// class member.
+pub(super) fn compile_static_block(
+    prog: &Program,
+    analysis: &ScopeAnalysis,
+    func_scopes: &mut [FunctionScope],
+    statements: &[NodeId<Stmt>],
+    span: Span,
+) -> Result<crate::bytecode::compiled::CompiledFunction, CompileError> {
+    let child_func_idx =
+        find_func_scope_for_span(analysis, func_scopes, ScopeKind::StaticBlock, span).ok_or_else(
+            || CompileError {
+                kind: CompileErrorKind::Syntax,
+                message: format!("no function scope found for static block span {span:?}"),
+            },
+        )?;
+
+    let root_scope_idx = func_scopes[child_func_idx].scope_indices[0];
+    let is_strict = analysis.scopes[root_scope_idx].is_strict;
+
+    let mut child_fc = FunctionCompiler::new(child_func_idx, root_scope_idx, is_strict);
+    initialize_var_slots(&mut child_fc, func_scopes, 0);
+    compile_body(&mut child_fc, prog, analysis, func_scopes, statements)?;
+    Ok(child_fc.finish(&func_scopes[child_func_idx]))
 }
