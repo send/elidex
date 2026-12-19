@@ -1,25 +1,26 @@
 # C1 — World binding and bind-time refusal; delete `bind_epoch`
 
 Per-PR plan of child **C1** of `docs/plans/2026-12-vm-unbind-held-object-state.md` ("the umbrella", Rev 2.5; `U§n` below).
-Slot `#11-unbind-clears-held-object-state`, Owner VM P4. **Rev 6**, 2026-12-20, code read with `origin/main` `375aeb19` merged (line numbers are those of `3504ad0a`).
-Status: Rev 4 got REVISE (CRIT 0 / IMP 1 / MIN 1, `gate-d7c26bff.md`); Rev 5 answers both (§14, PM 1948); Rev 6 states where the World's value is read as a property and lists what a Vm places in a World (PM 1956). No change of design since Rev 5. No code before the user's answer on the dispatcher's entry. Edge-dense by U§2, so this plan is mandatory.
-Lands after **PR-0a** (PM Q3), the roots change (§0a) and the split of `tests_file_api.rs` (§6). Gates of the implementation PR: an Astra gate, a Sol gate and
+Slot `#11-unbind-clears-held-object-state`, Owner VM P4. **Rev 7**, 2026-12-20, code read with `origin/main` `375aeb19` merged (line numbers are those of `3504ad0a`).
+Status: Rev 7 narrows C1 to the check at bind (§14): the check at the mutation dispatcher is out (PM 2012), the roots PR is out (PM 1982), and closing the public entries goes to the ownership stage (§1.5, proposed to the PM). Edge-dense by U§2, so this plan is mandatory.
+Lands after **PR-0a** (PM Q3) and **BX-1** (§0a). Gates of the implementation PR: an Astra gate, a Sol gate and
 Claude Stages 3–5, all on the same head (PM 1910).
 
+"**The ownership stage**" below is the program that makes one value create and hold World, engine and session (PM 2015, decided by the user; ruling `2026-12-20-cross-world-reach-through-vm.md` r2; Owner VM P4, its own plan). It comes before C2, C3 and C4. No edge to C1.
+
 **Settled, not reopened here**: W2′ and the six conditions of ruling 12-13 r2 (PM 1858; U§3, "condition n" below); the token as a
-component inside the hecs World (PM 1904); D5 (the one-World rule goes into `HostDriver`); D8 (no `HostData` moves between Vms, §1.5);
-D9 (the root enumeration is a prerequisite PR, §0a); Q24 as answered by PM 1894 (§7).
+component inside the hecs World (PM 1904); D5 (the one-World rule goes into `HostDriver`); Q24 as answered by PM 1894 (§7).
 
 Path shorthand: `vm/` = `crates/script/elidex-js/src/vm/`; `ecs/` = `crates/core/elidex-ecs/src/`. Evidence labels: **[read]** in code
-at this tree; **[grep]** command given; **[predicted]** needs cargo, **not yet run** (commands in §0a and §8).
+at this tree; **[grep]** command given; **[predicted]** needs cargo, **not yet run** (commands in §8).
 
 ## §0. Scope
 
-**In**: the World's token, `WorldBinding`, `claim_binding`; the binding's field; the bind entries; the entry of the mutation dispatcher; what code outside the crate can reach of a Vm's heap and `HostData`; the `HostDriver` `# Panics` text; StaticRange
+**In**: the World's token, `WorldBinding`, `claim_binding`; the binding's field; the bind entries; the `HostDriver` `# Panics` text; StaticRange
 validity without `bind_epoch`; the 8 tests that bind a second World; a trip-wire; the comments C1 makes false; the
 repo-file landing edits of U§7 L-1, L-4, L-5.
 
-**Out**: every row-retention change (C2, C3, C4); any unbound outcome (U§1 I-unbound: C1 changes none); L3's removal
+**Out**: any check in the mutation dispatcher (§1.4); the public ways into a Vm's heap and `HostData` (§1.5); every row-retention change (C2, C3, C4); any unbound outcome (U§1 I-unbound: C1 changes none); L3's removal
 of the non-IDL `isValid()`; the bracket guard of `teardown_document` (PR-0a); anything in `release_document_state`
 (NEW, PR-0a) — C1 adds nothing to it.
 
@@ -34,65 +35,17 @@ path binds a second World (U§3 reachability block).
 | ECS-native first | Entity bits have meaning only inside one World, so the World is the grain of the check; document, epoch and address are not. Against `bind_epoch` |
 | Side-store → component rule | A binding is a fact about a holder of entity handles, not a per-entity fact: no component. The token is a fact about the World, so it lives in the World: a component on one dedicated entity |
 | Layering mandate | *valid* (§5.5) is a DOM algorithm → `elidex-dom-api`; brand check, unbound gate → `vm/host/` |
-| Security by structure | The token inside the World, over a wire on the accessor that lends it; panic inside `claim_binding` over a `Result` the caller could ignore; a parameter of `HostData::bind` over "remember to claim first"; no public way into a Vm's heap or `HostData` over more comparisons at bind (§1.4); a type-resolved lint over a regular expression (§5) |
+| Security by structure | The token inside the World, over a wire on the accessor that lends it; panic inside `claim_binding` over a `Result` the caller could ignore; a parameter of `HostData::bind` over "remember to claim first"; one owner over one comparison per pair of parts, so no second check is added here (§1.4); a type-resolved lint over a regular expression (§5) |
 | One issue, one way | One claim site (`HostData::bind`) over one per entry; `bind_epoch` deleted, not kept beside the binding |
 | Phase design | The check is an early form of B1's invariant; B1 deletes it (L-1) |
 
-## §0a. Prerequisite PR: roots are entities that take part in the tree (D9)
+## §0a. C1's base contains BX-1
 
-A standalone PR, worth landing alone: the enumeration of roots already returns entities that are in no tree, and the token's entity (§1.1)
-would be one more.
+BX-1 (Owner L3, `docs/plans/2026-12-render-constructs-bx1-document-root.md`) lands first (PM 1982). It deletes `EcsDom::root_entities` and the three `find_roots`; style, layout, paint and the hit test start from
+`document_root()`, the entity that carries a marker only `create_document_root` writes. The two enumerations that would have returned the token's entity (§1.3) are then gone, and C1 changes no root enumeration.
+BX-1's cell R5 pins it with "an entity with one private component", which is what the token's entity is; C1 repeats it with the real entity (T11).
 
-**It is not started until it is known which lands first, it or BX-1 (PM 1912).** BX-1 (Owner L3, `docs/plans/2026-12-render-constructs-out-of-dom-tree.md`
-§5) owns the final definition, which is stricter: a root is a Document, selected by the component that makes an entity a document root. No edge.
-
-Two separate questions:
-
-- *When to start this PR*: asked of the PM when C1 is otherwise ready, so that the same lines are not written twice.
-- *What C1 may merge on*: **C1's base contains either this PR or BX-1's change to both scans** (`root_entities` and `find_roots`). "BX-1 is close" does not satisfy it: with neither
-  in the base, T11 fails.
-
-If BX-1 comes first, this PR is dropped and C1 takes over those red tests below that BX-1 lacks, but **not** the control "a parentless `<ol>` is still a root and styled": under BX-1 a DOM
-without a Document has no root. Every Document carries `TreeRelation`, so BX-1 only narrows this PR's rule and both call sites stay. Roots are never widened back from Documents.
-
-**Today [read]**: `EcsDom::root_entities` (`ecs/dom/tree/navigation.rs:471-484`) returns every parentless entity minus DocumentFragments and the inert
-template document. An entity without `TreeRelation` has no parent either, so the Window, the worker scope, each main-side `Worker` entity, every
-OffscreenCanvas and every attribute node come back as roots. `find_roots` in `elidex-style` (`crates/css/elidex-style/src/walk.rs:82-94`) is a second copy
-of the scan with no exclusion, for a DOM without a document root.
-
-**Rule**: *an entity takes part in the tree iff it carries `TreeRelation`.* It is written on that component's doc (`ecs/components.rs:137`).
-`root_entities` queries `(Entity, &TreeRelation)` and keeps those whose `parent` is `None`; its two exclusions stay. `find_roots` becomes
-`document_root()`, else `dom.root_entities()`. No clause names an entity to leave out. `elidex-ecs` does not export `TreeRelation`, so no other crate
-can make an entity take part. **[principle: One issue, one way; ECS-native first]**
-
-The rule does not answer "is this a DOM node"; that stays `NodeKind::is_node`, true of an attribute node, which is in no tree. A removed parentless
-element stays a root until BX-1.
-
-| Reader | What changes |
-|---|---|
-| render `find_roots` (`crates/core/elidex-render/src/builder/mod.rs:182`), paged included | nothing: it keeps only roots with a `LayoutBox` or a child |
-| layout `find_roots` (`crates/layout/elidex-layout/src/layout/mod.rs:450`), the first root of `layout_paged` included | nothing: it needs `ComputedStyle` or a child, and style gives `ComputedStyle` to elements only (`walk.rs:146`) |
-| `hit_test_with_scroll` (`crates/layout/elidex-layout/src/hit_test.rs:86`) | same results; stops visiting Windows, Workers, OffscreenCanvases and attribute nodes, none of which has a box |
-| style walk and generated content, with a document root | nothing: the scan is not reached. Both parser backends create the root (`elidex-html-parser` `convert.rs:20`, `elidex-html-parser-strict` `tree_builder/mod.rs:132`) |
-| the same without a document root (fixtures) | contents of a detached DocumentFragment and of the inert template document are no longer styled, as layout and render already ignore them; order by entity instead of by archetype |
-
-**Fixtures.** Tests that `spawn` a raw entity on a World are in `elidex-ecs`, `elidex-dom-api`, `elidex-layout-block` (`shift_probe_guard.rs:44`, `:62`) and
-`elidex-script-session`; none of them enumerates roots, and style, render, layout and shell tests have none. Every hit of this search was read; no fixture
-is expected to change **[predicted]**.
-
-```
-git grep -n -P '(world(_mut\(\))?|\bw|\bdom)\s*\.\s*spawn(_batch|_at)?\s*\(|^\s*\.spawn\(' -- 'crates/*.rs'
-```
-
-**Tests.**
-
-- Red, `ecs/dom/tests/traversal.rs`: a document root, a Window, a worker scope and an attribute node; `root_entities()` equals `[document]`. Today it returns all four.
-- Red, `elidex-style`: no document root, a detached DocumentFragment with an element child; after `resolve_styles` the child has no `ComputedStyle`. Today it has one.
-- Controls: in the same style test a parentless `<ol>` is still a root and styled; existing `counters_independent_across_roots`,
-  `root_entities_excludes_detached_template_content_fragment` and `u6_root_entities_excludes_the_inert_document`.
-
-Comments made false: the docs of `root_entities` (`navigation.rs:442-470`) and of `find_roots`. File sizes: `navigation.rs` 485, `walk.rs` 637, `traversal.rs` 611.
-Not yet run: `cargo test -p elidex-ecs -p elidex-style -p elidex-layout -p elidex-render --all-features`, then `mise run ci`.
+**Merge condition**: `git grep -n -P 'fn (root_entities|find_roots)\b' -- 'crates/*.rs'` = 0 at C1's base (control: 4 today).
 
 ## §1. Mechanism
 
@@ -131,7 +84,7 @@ impl EcsDom {                       // private field: world_identity: Entity, th
 
 **The four invariants of PM 1904:**
 
-1. *Neither a DOM node nor a root; no DOM enumeration returns it.* The entity carries `WorldToken` only: no `NodeKind`, no `TreeRelation`. Roots: §0a. Every
+1. *Neither a DOM node nor a root; no DOM enumeration returns it.* The entity carries `WorldToken` only: no `NodeKind`, no `TreeRelation`, not BX-1's marker. Roots: §0a. Every
    other enumeration: §1.3.
 2. *A missing or different value is refused, never recreated.* Table above. A despawn of the entity therefore fails closed; nothing in production despawns it.
 3. *Only `EcsDom::new` writes it.* The component type is private to the module, whose one writer has one caller (§5 check 4).
@@ -169,7 +122,7 @@ generation 1) in every `EcsDom`; only the token tells Worlds apart.
 | a DOM entity is despawned and its index reused | accepted; not C1's case. The generation differs, `contains` rejects the old handle |
 
 **Inside a bracket** `*hd.dom() = EcsDom::new()` (or the same through `bound_dom_mut()`) changes the World while bound. The next bind refuses; until
-then held bits resolve in the new World, except that the Vm's dispatcher refuses its events (§1.4). C1 does not close this; the searches below show no use.
+then held bits resolve in the new World. C1 does not close this, and neither does the ownership stage, which goes on lending `&mut EcsDom`; the check at the next bind is what catches it. The searches below show no use.
 
 **What the types do not cover**: hecs calls that write a chosen entity handle, or move an entity's components out without naming their types. Every
 `pub fn` of `World` and `CommandBuffer` in 0.11.4 was checked; four are in the class: `World::take`, `World::spawn_at`,
@@ -203,7 +156,7 @@ git ls-files 'crates/*.rs' | xargs perl -0777 -ne 's{//[^\n]*}{}g; while(/EXPR/g
 | EXPR | Hits | With the dedicated entity |
 |---|---|---|
 | `\.\s*(query\|query_mut\|view\|view_mut)\s*::\s*<` | 70 (also the control) | 68 name a non-optional component it lacks **[read]** |
-| the same with no `&` in the type | 2: `navigation.rs:474`, `walk.rs:88` | gone with §0a (or BX-1) |
+| the same with no `&` in the type | 2: `navigation.rs:474`, `walk.rs:88` | gone with BX-1 (§0a) |
 | `\bworld(_mut)?\s*(\(\s*\))?\s*\.\s*iter(_mut)?\s*\(` | 3 | `invalidate_world_projections` (`ecs/dom/slot/evidence.rs:35`) changes nothing on it **[read]**; two test helpers (`elidex-dom-api` `child_node/tests/mutations.rs:473`, `elidex-html-parser` `tests_template_owner.rs:17`) filter by a node predicate |
 | `\bworld(_mut)?\s*(\(\s*\))?\s*\.\s*(len\|is_empty)\s*\(` | 26 | 6 are production loop bounds (`tree/mod.rs:52`, `mutation.rs:318`, `navigation.rs:167`, `select/mod.rs:201`, `:350`, `animation/frame.rs:25`), each one larger; 20 are tests comparing before and after, none absolute |
 | `\.\s*(archetypes\|archetypes_generation\|find_entity_from_id\|freelist)\s*\(` | 0 | — |
@@ -217,12 +170,7 @@ is expected to depend on an absolute id **[predicted]**.
 
 ### 1.4 What is guaranteed, and where the binding lives (condition 3)
 
-**Guarantee.** Safe code outside `elidex-js` cannot make a `Vm` resolve entities it holds in another World, or `ObjectId`s it holds in another heap (PM 1931). It rests on three things:
-
-1. *Between brackets, the only thing such code can move is a whole `Vm`.* Nothing public hands out `&mut Object` or `&mut HostData`, or takes an `Object`, an `ObjectId`, a `JsValue` or a `HostData` (§1.5).
-   Heap, `HostData` and binding therefore always move together, and a `HostData` stays with the heap whose `ObjectId`s it stores.
-2. *At each bind, the binding refuses another World* (§1.1).
-3. *At each mutation event, the Vm's dispatcher refuses another World* (below). It is the one part of a Vm's state that the World holds (table below), so it can move without the `Vm`.
+**Guarantee.** A `Vm` that was bound to one World is refused at every later bind to another. So a bracket never starts with entities of one World held by a `Vm` that resolves them in another.
 
 **One binding, on `Vm`:**
 
@@ -233,79 +181,25 @@ pub struct Vm { pub(crate) inner: VmInner, #[cfg(feature = "engine")] world_bind
 It is not reachable through `&mut HostData`, and not through `&mut VmInner`, which every native holds through `NativeContext` **[read]**. So neither a replacement of host state nor a native undoes it. It has no setter.
 `&mut self.world_binding` and `self.inner.host_data.as_deref_mut()` are disjoint fields. It holds no `ObjectId`, so `vm/gc/` has nothing to trace. It is made in the one `Vm { … }` literal (`vm/init.rs:196`).
 
-**The mutation dispatcher is a second holder** (gate on `d7c26bff`). `Vm::bind` puts a `ConsumerDispatcher` into the `EcsDom`. It shares the live ranges, the NodeIterator states and the custom element reaction queue with the Vm, and
-`EcsDom::take_mutation_dispatcher` / `set_mutation_dispatcher` are public. So with two bound Vms, outside code can install A's dispatcher in B, and a removal in B writes B's entity into a Range of A. It therefore keeps the World it was made for:
+**Where the value is read: a property, not a count** (PM 1956). *The World's value is read only where a World is handed to a Vm.* It is not read where a held entity is resolved; no handle, key, row or component carries it; no reader branches on it.
+Today that is one place, `HostData::bind`, the one store of a World reference that a caller fills (first search of §1.5).
 
-```rust
-pub struct ConsumerDispatcher { world_binding: WorldBinding, /* the seven consumers, as today */ }
+**One question, not all of them.** World, engine, session and the dispatcher that a bind puts into the World are four parts, and "do these two belong together?" is a question for each pair. The check answers one: does this engine belong to this World?
+It does not see a second engine on the same World, a session of another World (`session.flush(dom)` runs before the bind), or a dispatcher moved from one `EcsDom` to another. Answering each with a check of its own needs one check per pair, and the next part
+adds more. These are closed by structure instead **[principle: Security by structure; One issue, one way]** (ruling r2, PM 2012, PM 2015):
 
-pub fn new(dom: &EcsDom, /* as today */) -> Self {      // Vm::bind passes the World it has just claimed
-    let mut world_binding = WorldBinding::unbound();
-    dom.claim_binding(&mut world_binding);              // set here, so `dispatch` never sees an unset one
-    …
-}
+| Not seen by the check | Closed by |
+|---|---|
+| another engine, session or World put together from outside | the ownership stage: the parts are made together and have no public way apart |
+| the dispatcher of one World, whose live ranges, NodeIterator states and reaction queue are shared with its Vm, installed in another | a PR of its own before C4: that state moves into the World, field by field. What names a Vm's objects (a NodeIterator's filter, a custom element's constructor) stays in the Vm |
+| a World replaced through a lent `&mut EcsDom` | this check, at the next bind. The ownership stage keeps it for that |
 
-fn dispatch(&mut self, event: &MutationEvent<'_>, dom: &mut EcsDom) {
-    dom.claim_binding(&mut self.world_binding);         // first statement: panics on another World
-    self.live_range.handle(event, dom);
-    …
-}
-```
+All of them need Rust code written in this workspace; none can be caused by page content (U§3 reachability block). Rev 5 and 6 had a second check in `ConsumerDispatcher::dispatch`; what they measured about the state a Vm places in a World is in §1.4 of `e01fff5b`, for the plan of that PR.
 
-- **One place for all seven consumers.** `LiveRangeBridge`, `NodeIteratorAdjuster` and `CustomElementReactionConsumer` are private fields, `handle` is called from nowhere else in production, and the box gives outside code only `dispatch`. A direct call on a box
-  that was taken out meets the same check. A check in `set_mutation_dispatcher` would miss that call, and also the next case.
-- **It also sees the World move under the dispatcher**: after a swap of the two inner Worlds through `world_mut()` while bound, the first mutation event is refused. Withholding the box from outside code would not see that; it would also need a new form for the
-  windows below, which span three crates, and would leave `set` public.
-- **Windows.** `despawn_subtree`, the detached fragment parse (`ecs/dom/tree/teardown.rs:273`, `:365`) and the inert document (`elidex-form/src/inert_document.rs:116`) take the box out of an `EcsDom` and put it back into the same one. Nothing is dispatched in
-  between, and taking and setting check nothing, so they are unchanged.
-- **C4** keeps the dispatcher installed between brackets. The check asks which World the event comes from, not whether the `Vm` is bound, so it holds there unchanged; with C4 the dispatcher is made once, at the bind that makes the Vm's claim. B1 deletes it with the
-  rest (§10).
-- **On a refusal** no consumer has run, so A's state is untouched; `RestoreDispatcher` puts the box back while unwinding. The mutation in B has already been made: the caller broke the contract of `take`, which owes the box to the `EcsDom` it came from.
-- **Cost**: one component read and one comparison per mutation event.
+**Outside the guarantee until the ownership stage**: code outside the crate that moves the contents of a heap or a `HostData` from one Vm to another (§1.5). **Outside it for good**: code inside `elidex-js` that does so by hand (PM 1931), and an `Entity` passed as an argument
+to a public call, which the caller names for the World that is bound now.
 
-**Where the value is read: a property, not a count** (PM 1956). *The World's value is read only where a World meets the state of a Vm: where a World is handed to the Vm, and where the World calls state that the Vm has placed in it.* It is not
-read where a held entity is resolved; no handle, key, row or component carries it; no reader branches on it. A new place that fits neither half is wrong, however many places there are. A new place that fits one must claim there. Today each half has one place:
-
-- *A World is handed to the Vm*: `HostData::bind`, the one store of a World reference that a caller fills (first search of §1.5). `ConsumerDispatcher::new` runs inside the same bind, on the World just claimed, and only sets the dispatcher's copy.
-- *The World calls state the Vm placed in it*: `ConsumerDispatcher::dispatch`. It is the one production `impl MutationDispatcher` (`git grep -n 'impl MutationDispatcher for' -- crates`: 32 hits, the other 31 in test code), and the table shows that nothing else qualifies.
-
-**What a Vm places in a World** (measured at `35591a39`):
-
-| Placed | What it holds of the Vm | Can it be moved without the `Vm`? |
-|---|---|---|
-| the dispatcher, in `EcsDom`'s dispatcher slot | shares the live ranges, the NodeIterator states, the custom element registry and the reaction queue (`Arc<Mutex<…>>`); its other four consumers hold no state of a Vm | **yes**, by `take_mutation_dispatcher` / `set_mutation_dispatcher`. It claims |
-| entities: the Window entity (`create_window_root`), Worker entities, everything script creates | nothing; the Vm holds their bits | no; held bits are what the binding is for |
-| components that **name** a row of a Vm's table: `EventListeners` (`ListenerId`), the three `*ObservedBy` (observer ids), `WorkerRef` (`WorkerId`) | a number. The reader looks it up in **its own** table, so it can only find its own objects | `EventListeners` only: it is public and `Clone`. A `ListenerId` comes from one process-wide counter, so another Vm's table has no such row. The other four types are private to their modules |
-| every other component a native or an engine-independent handler writes | plain data; sharing is of immutable values only (next paragraph) | harmless |
-
-The other places where an `EcsDom` keeps something to call are not filled by a Vm: `set_before_despawn` takes a plain `fn` without state and its one production caller is the shell (`animation/frame.rs`); `observe_next_unlink_fixture` is fixture-only.
-`git grep -n -P '\bdyn\b|\bfn\(&' -- crates/core/elidex-ecs/src/dom/mod.rs` shows these three and their types, nothing else.
-
-*No component shares a changeable value or code with a Vm.* A hecs component is `Send + Sync`, so it could do so only through a lock, an atomic, a once-cell, a channel, a thread handle, a trait object or a `fn` pointer.
-`handoff/vm-p4/c1-shared-components.py` (PM folder) lists the 65 non-test types that declare one, then each component type that reaches one through its fields. The 77 component types found by typed access reach three:
-
-- `ComponentValues`' lazily built text (`OnceLock<String>`), in `ComputedStyle`, `ActiveAnimations` and `CollectedStylesheet`: written once, text only;
-- `Stylesheet::grammar_registry` (`Arc<CssPropertyRegistry>`), in `CollectedStylesheet`: parsers, no entity, no Vm;
-- `PendingAnimationEvents`, whose `fn` field is `cfg(test)`, written by the shell.
-
-The control is in the same output: `HostData` and its registries are among the 65, and no component reaches them. Limit: the script reads text; it does not follow a generic parameter or a type made by a macro.
-
-Not a matter of Worlds, so not C1's: a *second* `Vm` bound to the **same** World after the first would read the observer ids that the first left on its nodes, and these counters are per Vm. Production makes one engine per World.
-
-A dispatcher that is taken out and not put back makes its own World's ranges stale. That is the same World and today's contract of `take_mutation_dispatcher`, not part of this guarantee.
-
-**Withdrawn: a second binding inside `HostData`** (Rev 3). It compares Worlds, so it could not see two things: a swap of two `HostData` of the same World, whose rows hold the other heap's `ObjectId`s, and a swap of
-two objects' `kind`. Once point 1 holds, no outside code can do either and the second binding has nothing left to refuse. **[principle: One issue, one way]**
-
-**Outside the guarantee:**
-
-- *Code inside `elidex-js`* that moves a heap's contents, `inner` or a `HostData` from one `Vm` to another by hand. C1 adds no check for it (PM 1931). Searched today:
-  `git grep -n -P 'mem::(swap|take|replace)\(&mut (self|vm)\.inner[,)]|host_data\.(take|replace|insert)\(' -- crates/script/elidex-js/src` = 0 (the one write of `host_data` is in `install_host_data`).
-- *An `Entity` passed as an argument* to a public call, such as the target of a `DispatchEvent` or a node in a `MutationEvent` given to a dispatcher by hand. The caller names it for the World that is bound now, as with every method of `EcsDom`. It is not something the `Vm` held.
-- *The World replaced while bound*, through `bound_dom_mut()` (§1.2): refused at the next bind, or earlier at the first mutation event that reaches the Vm's dispatcher.
-- *A `SessionCore`* reused with another World (§1.5).
-
-### 1.5 Bind entries, and who can hold a `HostData` (condition 2)
+### 1.5 Bind entries (condition 2)
 
 Places that store a `*mut EcsDom` beyond a call, over `crates` — `git grep -n -P '\b(session_ptr|dom_ptr): \*mut' -- crates`
 gives two structs (plus two test locals in `bind.rs:526-527`):
@@ -334,38 +228,15 @@ Both halves are needed. With the parameter, no caller can store a World referenc
 `dom`, and before the writes. The `# Safety` text now on `HostData::bind` moves to `Vm::bind`, the public entry, which today only links to it
 (`vm/vm_api.rs:200`).
 
-**What the claim covers**: the Vm's heap and its `HostData`. `SessionCore` also holds entities (`IdentityMap`, `pending`, `cssom_sheets`) and enters at the
-same bind as its own pointer, so a session reused with another World is **outside the claim**. In production one struct owns session, dom and engine (U§3).
+**What the claim covers**: the `Vm` that holds the binding. `SessionCore` also holds entities (`IdentityMap`, `pending`, `cssom_sheets`) and enters at the
+same bind as its own pointer, so a session reused with another World is **outside the claim**. In production one struct owns session, dom and engine (U§3); the ownership stage makes that the only way.
 
-**No public way into a heap or a `HostData` (D8).** Today there are three:
+**The public ways into a heap or a `HostData` go to the ownership stage** (proposed; was D8 here). Outside code can today move contents between Vms: `install_host_data` and `host_data()` together, a swap through two `get_object_mut`, and `alloc_object` with chosen bits.
+C1 planned to close them by visibility, with helper types for the two benches. The ownership stage decides what is public at all: it puts one owner in front of the `Vm`, so the same methods, benches and doctests would be decided a second time there.
+Closing them once, there, is the shorter way **[principle: One issue, one way]**. Its plan takes over, from §1.5 and T12 of `e01fff5b`: the table of items and their users, and the eight `compile_fail` cases. With them goes the split of `tests_file_api.rs`, which only the changed
+argument of `install_host_data` needed.
 
-- `install_host_data(hd)` (`vm/vm_api.rs:137`) and `host_data()` (`:146`) are `pub` and `HostData` is `Default`, so `b.install_host_data(mem::take(a.host_data().unwrap()))` type-checks.
-- `get_object_mut` is `pub`: `mem::swap(&mut a.get_object_mut(ia).kind, &mut b.get_object_mut(ib).kind)` puts a StaticRange of World A into `b`.
-- `alloc_object(Object { kind: …, … })` is `pub`, and `Object` and `ObjectKind` have public fields. It writes chosen entity bits, or another heap's `ObjectId`s, into a new object. It and `get_object_mut` are the only ways to give a `Vm` a native
-  from outside, so closing both closes every `NativeContext` method to outside code.
-
-| Item | Becomes | Users outside `elidex-js/src` (measured at `375aeb19`) |
-|---|---|---|
-| `Vm::install_host_data(hd)` | `install_host_data(&mut self)`: builds the value itself; its assert stays | two benches; all 29 call sites pass `HostData::new()` |
-| `Vm::host_data()`; `NativeContext::host`, `host_opt`, `host_if_bound` | `pub(crate)` | none |
-| `get_object_mut`, `alloc_object`, on `Vm` and on `NativeContext` | `pub(crate)` | none |
-| `Vm::get_object`, `set_global`, `set_global_checked`, `register_function`, `get_compiled`, `alloc_upvalue` | `pub(crate)`, or deleted if nothing in the crate calls it | none |
-| `Vm::call`, `get_global`, `create_element_wrapper`, `create_event_object` | `pub(crate)` | the two benches only; see below |
-| `HostData::new` | `pub(in crate::vm)` | the same two benches |
-| `Default` for `HostData`, the no-`engine` stub's derive included | deleted | none |
-
-```
-git grep -n -P '\.(alloc_object|register_function|alloc_upvalue|set_global|set_global_checked|get_global|get_object|get_object_mut|create_element_wrapper|create_event_object|get_compiled|host_data|install_host_data)\(' -- crates ':!crates/script/elidex-js/src'
-```
-
-returns the two benches and one unrelated `get_global` of wasmtime (`elidex-wasm-runtime/src/instance.rs:140`). `engine.rs` and two crate-root test modules rule out `pub(in crate::vm)` for the accessors. Items that the build without `engine` then
-leaves unused get `#[cfg(feature = "engine")]`; which ones is read off the clippy run without `engine` (§8).
-
-**The benches** measure calls made from Rust, so they need a function object and an event target across iterations. `vm/test_helpers.rs` (public, `#[doc(hidden)]`) gets two small types that keep the handle inside and borrow the `Vm`:
-`BoundFunction<'vm>` (NEW; from a global's name, with `call()`) and `EventObjects<'vm>` (NEW; from an element, with `create(&DispatchEvent)`). No `ObjectId` crosses the API, so a handle cannot be used on another `Vm`. The measured code is
-the same call.
-
-The rule goes into the docs of `Vm`: *a public method neither takes nor lends out mutably a handle into the heap*. `eval` and `run_script` still return a `JsValue`; nothing public accepts one.
+What this leaves open, if C1 lands first: until the ownership stage, the three ways above exist as they do today. Outside `elidex-js/src` only the two benches call any of these methods (search in §1.5 of `e01fff5b`), and never across two Vms.
 
 **State after a refused bind.** `is_bound()` is false; the binding, `HostData` and the second `EcsDom` are untouched (no window
 entity is created, no dispatcher installed — both come after `hd.bind` in `Vm::bind`). In `with_bound` the `UnbindGuard` is built
@@ -391,10 +262,10 @@ Axes: **B** binding (I-world), **S** StaticRange validity, **H** host-state repl
 
 - **B × S** — without `bind_epoch`, entity bits in a StaticRange are trustworthy only because a second World is refused. The deletion
   must not land before the claim: same PR, later commit (§10). Test T9.
-- **B × H** — host state replaced in place leaves the binding set (T3). Outside the crate neither host state nor heap contents can move to another Vm, of the same World or another (§1.5, T12).
+- **B × H** — host state replaced in place leaves the binding set (T3).
 - **B × R** — release does not unset the binding. After a release the same World may be bound again. Tests T2, C1b.
 - **B × U** — a refused bind leaves the Vm in the ordinary unbound state, so every unbound outcome applies. Test T8.
-- **B × D** — the claim precedes the dispatcher install, so a refused World never gets a dispatcher (T8). An installed one refuses the events of another World (T13).
+- **B × D** — the claim precedes the dispatcher install, so a refused World never gets a dispatcher (T8). An installed one is not checked (§1.4).
 - **B × G** — a closed Worker keeps its wrapper registration across brackets (`WrapperKind::ClosedWorker`); refusal is what keeps
   it from resolving in another World. Test T7.
 - **S × U** — `isValid()` while unbound stays `false` (the unbound gate stays before the predicate). Existing behavior, pinned in T9.
@@ -463,9 +334,9 @@ Comment lines are stripped as `native-ctor-guard-trip-wire.sh` does.
 
 | # | Fixes | Expression (`git grep -n -P`) and population | Expected |
 |---|---|---|---|
-| 1 | claim callers | `\bclaim_binding\b` over `crates`, minus `crates/core/elidex-ecs` | exactly 3 lines: `vm/host_data/engine_feature/bind.rs`, and `vm/consumer_dispatcher.rs` × 2 (`new`, `dispatch`) |
-| 2 | construction = possible reset | `\bWorldBinding\s*::` over `crates`, minus `crates/core/elidex-ecs` | exactly 3: `vm/init.rs`, `ConsumerDispatcher::new`, and the in-file test of `bind.rs` |
-| 3 | who touches the fields | `\bworld_binding\b` over `crates/script` | only in `vm/mod.rs` (declaration), `vm/init.rs`, `vm/vm_api.rs` (the two binds) and `vm/consumer_dispatcher.rs`; the script fixes the count per file from the landed code |
+| 1 | claim callers | `\bclaim_binding\b` over `crates`, minus `crates/core/elidex-ecs` | exactly 1 line, in `vm/host_data/engine_feature/bind.rs` |
+| 2 | construction = possible reset | `\bWorldBinding\s*::` over `crates`, minus `crates/core/elidex-ecs` | exactly 2: `vm/init.rs`, and the in-file test of `bind.rs` |
+| 3 | who touches the field | `\bworld_binding\b` over `crates/script` | exactly 4: `vm/mod.rs` (declaration), `vm/init.rs`, `vm/vm_api.rs` × 2 (the two binds) |
 | 4 | the types' surface and the token's one writer | in the new ecs module: `derive\(.*\b(Default\|Clone\|Copy)\b`, `impl\b.*\bfor World(Binding\|Token)`, `pub fn\|pub const fn`; over `crates/core/elidex-ecs/src`: `\bspawn_world_identity\b` | no such derive, no trait impl; exactly `unbound` and `claim_binding`; exactly 2 lines (definition, `EcsDom::new`) |
 | 5 | the lint below is not switched off | `\bdisallowed_methods\b`, over `crates` and `Cargo.toml`; `\b(allow\|expect)\s*\(.*\b(warnings\|clippy::(all\|style))\b`, over `crates` | exactly the 4 lines of its control test; none (today 0) |
 
@@ -505,22 +376,18 @@ types; it does not replace them.
 
 | Responsibility | Layer |
 |---|---|
-| World identity, refusal; which entities take part in the tree (§0a) | `elidex-ecs` (does not know the Vm) |
+| World identity, refusal | `elidex-ecs` (does not know the Vm) |
 | one World per engine, as contract | `elidex-script-session` `HostDriver` |
 | holding the binding, presenting it at bind | `elidex-js` `Vm`, `HostData::bind` |
-| refusing another World's mutation events | `elidex-js` `ConsumerDispatcher` (it owns the consumers; `elidex-ecs` does not know them) |
 | StaticRange *valid* | `elidex-dom-api` `range` |
 | StaticRange brand check, unbound gate | `vm/host/static_range_proto.rs` |
 
 | File (lines, `wc -l`) | C1's change | Split first? |
 |---|---|---|
-| `vm/tests/tests_file_api.rs` 1761 | one argument in its `fr_vm` helper | **Yes, as its own PR before C1** (gate F6). The FileReader tests (from the "FileReader — interface, ctor…" heading to the "DataTransfer 3-site wiring" heading, with `fr_vm`) move to `tests_file_reader.rs` (NEW); File and DataTransfer stay. A pure move. The other test files that call `install_host_data` are under 1,000 lines (`git grep -l -P 'install_host_data\(' -- crates/script/elidex-js \| xargs wc -l`) |
 | `vm/mod.rs` 2755 | one field on `Vm`; three comments | No. The seam is `VmInner`'s decomposition, a slot of its own; C1 does not touch `VmInner`. This is the re-evaluation PM 1865 Q18 allowed here: `#11-vm-inner-substruct-decomposition` keeps Re-eval 2027-01-31 |
 | `vm/object_kind.rs` 1601 | delete one variant field, two comments | No: flat case table (CLAUDE.md exemption) |
 | `vm/gc/collect.rs` 1442 | one comment | No: comment only |
 | `crates/core/elidex-ecs/src/dom/mod.rs` 949 | about 5 lines | No: the new code has its own module |
-| `vm/consumer_dispatcher.rs` | one field, one parameter, two claims | under 1000 |
-| `vm/test_helpers.rs`, `benches/dom_collection.rs`, `benches/event_dispatch.rs` | the two helper types and their use (§1.5) | under 1000 |
 | `vm/vm_api.rs` 776, `vm/host_data/mod.rs` 692, `bind.rs` 573, `static_range_proto.rs` 402, `init.rs` 868, `lifecycle.rs` 635 | — | under 1000 |
 | tests: `tests_storage.rs` 641, `tests_worker_parent.rs` 517, shell `tests.rs` 786 | — | under 1000; new tests get their own file |
 
@@ -569,17 +436,13 @@ Panics are asserted with `expected = "belongs to another World"` ("has no identi
 | T9 | shell: `sr.isValid()` is `true` in one `eval_script` and still `true` in the next one, and inside a handler run by a later `dispatch_event` | second read is `false` (U§4 u3b, measured by the driver) |
 | T9u | on the `Vm`, since both shell calls above run inside a bracket: `sr` kept in a global; right after `unbind` `sr.isValid()` is `false`, and after a rebind to the same World `true`. Removing the unbound gate turns the first half red | the last read is `false` |
 | T10 | `elidex-dom-api` unit tests of `static_range_is_valid`: each condition false alone; detached live subtree valid; unrelated roots not valid; despawned container not valid; despawned container whose index is reused not valid | does not compile (new API) |
-| T11 | `elidex-ecs` unit tests: the four rows of §1.1's table; a counter at its last value panics on two successive mints and issues nothing; two `EcsDom::new()` never share a binding; two bindings claim one World; dedicated entity despawned → refused, and still refused after its id is reused; the entity is in none of `root_entities()`, `window_entity()`, `worker_scope_entity()`, `query_by_tag()`, and has no `NodeKind` and no parent | does not compile (new API) |
-| T12 | doctests on `Vm`, `compile_fail`, from outside the crate, each alone and beside a compiling example on the same two Vms: (a) `vm.host_data()`; (b) `install_host_data(HostData::new())`; (c) the swap of two objects' `kind` through `get_object_mut`; (d) the swap of two `HostData` **of the same World**; (e) `alloc_object(…)`; (f) `set_global(name, value)` with a value of another Vm; (g) a native that calls `ctx.host()`, `ctx.host_opt()`, `ctx.host_if_bound()` or `ctx.get_object_mut(…)`; (h) `b.call(f, JsValue::Undefined, &[value])` alone, with `f` from `b.eval` and `value` from `a.eval`, so that no other closed item can make it fail. Precedent: `FetchId`, `elidex-net` `broker/mod.rs`; CI runs `cargo test --doc` | all compile, so `compile_fail` fails |
+| T11 | `elidex-ecs` unit tests: the four rows of §1.1's table; a counter at its last value panics on two successive mints and issues nothing; two `EcsDom::new()` never share a binding; two bindings claim one World; dedicated entity despawned → refused, and still refused after its id is reused; the entity is in none of `document_root()`, `window_entity()`, `worker_scope_entity()`, `query_by_tag()`, and has no `NodeKind` and no parent | does not compile (new API) |
 
-| T13 | Two bound Vms, A and B, with the same tree built in the same order, so the entity bits agree; A holds a Range with both ends in `c`. A's dispatcher is installed in B through the public calls and `c` is removed in B. `catch_unwind`: the panic says "belongs to another World". After both boxes are back, A's `r.startContainer` is still `c`. Also, each alone: the same with a NodeIterator whose reference is `c`; the same with `c` a custom element of A, whose reaction queue stays empty; `dispatch` called directly on the box that was taken out, with B's `EcsDom`; the two inner Worlds swapped through `world_mut()` while bound, then the removal | no panic; `r.startContainer` is `p` (by reading, reviewer's example) |
-
-Positive controls, green before and after, so T1–T8 and T13 cannot pass by refusing everything:
+Positive controls, green before and after, so T1–T8 cannot pass by refusing everything:
 
 - **C1a** same World, two brackets: accepted, a global is kept.
 - **C1b** same World with `teardown_document` in between: accepted.
 - **C1c** the `EcsDom` is moved to another address (into a `Box`) between brackets: accepted.
-- **C1d** A's own dispatcher, taken out and put back, then `c` removed in A: `r.startContainer` becomes `p`. The same after `despawn_subtree` of another subtree and after a `DOMParser` parse.
 
 No control binds two Vms to one World: B1 says that state never exists, and it leaves two Window entities. That the rule is per holder is T11's.
 
@@ -588,10 +451,8 @@ No control binds two Vms to one World: B1 says that state never exists, and it l
 ```
 cargo test -p elidex-ecs --all-features world_binding
 cargo test -p elidex-dom-api --all-features static_range
-cargo test -p elidex-js --all-features            # incl. the 8 tests, T1–T8, T13 and the doctests of T12
+cargo test -p elidex-js --all-features            # incl. the 8 tests and T1–T8
 cargo test -p elidex-js --all-features --release world_binding   # the refusal is not a debug_assert
-cargo clippy -p elidex-js --all-targets -- -D warnings           # without `engine` (§1.5)
-cargo bench -p elidex-js --features engine --no-run             # the benches build on the new helpers
 python3 scripts/test_ci_paths_complement.py                       # the RUST_ONLY row of clippy.toml
 cargo test -p elidex-shell --all-features static_range
 cargo clippy --workspace --all-targets --all-features -- -D warnings  # the lint of §5 and its control
@@ -600,7 +461,7 @@ bash scripts/trip-wires.sh
 
 **If L3 removes `isValid()` from JS first**, T9 and T9u do not apply: the function alone has neither a bracket nor an epoch, so nothing in the old code makes them red. T10 then covers validity.
 
-T1–T9u use existing API only (apart from the argument `install_host_data` loses), so they are first run against the unchanged code and the red output goes into the PR body. If any test
+T1–T9u use existing API only, so they are first run against the unchanged code and the red output goes into the PR body. If any test
 beyond the 8 panics at the refusal, that is a finding about U§4's list: stop and report, do not adapt the test.
 
 ## §9. `bind_epoch` sites and the comment sweep
@@ -651,10 +512,10 @@ exception (a) stays true, and B1 owns its revision.
 
 ## §10. Commits and landing
 
-First the roots change (§0a: that PR, or BX-1) and the split of `tests_file_api.rs` (§6). Then one PR, each commit green by itself:
+One PR on a base that contains BX-1 (§0a), each commit green by itself:
 
 1. `elidex-ecs`: the token and its entity, `WorldBinding`, `claim_binding`, T11; `clippy.toml`, its control and its `RUST_ONLY` row.
-2. `elidex-js` + `HostDriver` docs: the field, the claim in `HostData::bind`, the claim in `ConsumerDispatcher` (§1.4), the closed public API and the benches' helpers (§1.5), T1–T8, T12, T13 and controls, the 8 tests. The claim and the 8 cannot be separated:
+2. `elidex-js` + `HostDriver` docs: the field, the claim in `HostData::bind`, T1–T8 and controls, the 8 tests. The claim and the 8 cannot be separated:
    the 8 panic as soon as the claim exists.
 3. `elidex-dom-api` + `elidex-js`: `static_range_is_valid`, `bind_epoch` deleted, T9, T9u, T10.
 4. The trip-wire and its registration.
@@ -674,7 +535,7 @@ First the roots change (§0a: that PR, or BX-1) and the split of `tests_file_api
 
 **Ledger text for the PM** (applied by pmo at C1's landing):
 
-- `#11-unbind-clears-held-object-state`: "C1 landed (PR #…, `<sha>`): one Vm ↔ one World, checked at bind (`WorldBinding`); `bind_epoch` deleted. Remaining: C2, C3 (deps met), C4 (after RC-1a and the edges of `dependency-order.md`)."
+- `#11-unbind-clears-held-object-state`: "C1 landed (PR #…, `<sha>`): one Vm ↔ one World, checked at bind (`WorldBinding`); `bind_epoch` deleted. Remaining: C2, C3 (after the ownership stage), C4 (after that, the PR that moves the dispatcher's state into the World, RC-1a and the edges of `dependency-order.md`)."
 - `#11-wrapper-cache-cross-dom-discriminator`: "C1 landed: a Vm cannot be rebound to another `EcsDom`, so the slot's premise is gone on the batch path. 12 of the 14 sites (verified 2026-12-19) rewritten; 2 remain with C3 (`intersection/mod.rs:241`, `lifecycle.rs:292`). Re-read the scope now (PM 1835 Q9); close when C3 lands, if nothing else is left."
 - `#11-cross-batch-wrapper-identity`: "Trigger fired (L-7 (a)): after C1 only same-World rebinds exist; re-evaluate the placement 'structural repair is B1'."
 - `#11-range-interface-prototype-chain`, Validity facet: "C1 moved DOM §5.5 *valid* to `elidex_dom_api::range::static_range_is_valid` (NEW) and corrected the detached-container comment. Left for L3: remove the non-IDL `isValid()` and test through that function."
@@ -682,7 +543,7 @@ First the roots change (§0a: that PR, or BX-1) and the split of `tests_file_api
 - `#11-vm-inner-substruct-decomposition`: "Re-evaluated in C1's plan (PM 1865 Q18): C1 adds its field to `Vm`, not `VmInner`; not a trigger. Re-eval 2027-01-31." The row still shows 2026-12-15; U§7 L-10 (h) asks for the same date.
 - `#11-dom-api-attr-entity-model-unification`: "Precondition C1 of the 'keep the `Attr` row' half is met."
 - `#11-ecs-component-write-capability`: "C1 pins hecs `World::take`, `World::spawn_at`, `World::spawn_column_batch_at` and `World::set_freelist` at zero uses by `disallowed-methods` in `clippy.toml` (limits: C1's plan §5); the capability that replaces `EcsDom::world_mut()` exposes none of them and then retires those entries."
-- `dependency-order.md`: mark the node C1 landed; its out-edges (→ C2, C3, C4, the `Attr` half) are satisfied on C1's side.
+- `dependency-order.md`: mark the node C1 landed; its out-edges (→ C2, C3, C4, the `Attr` half) are satisfied on C1's side. The edges from the ownership stage and from the dispatcher-state PR are the PM's to add.
 
 No new slot. **C4's order**: nothing in C1 depends on it.
 
@@ -697,25 +558,36 @@ Rev 1's seven corrections and PM 1904 are in the umbrella since its Rev 2.5 (`3d
 
 These are edited in C1's own PR:
 
-1. **U§5 C1**, "Two routes around the binding": a third route is missing, the public `&mut HostData`, `&mut Object` and `Object` through which contents move between Vms, of one World too. C1 closes it by visibility (§1.5).
-2. **U§3, condition 4, "Here"**, **U§5 C1** and the C1 line of the routing list: the four hecs calls are held at zero by clippy's `disallowed-methods` with a control test, not by the trip-wire; with the limits of §5.
+1. **U§3, condition 4, "Here"**, **U§5 C1** and the C1 line of the routing list: the four hecs calls are held at zero by clippy's `disallowed-methods` with a control test, not by the trip-wire; with the limits of §5.
+2. **U§3, condition 1**: "only the bind entry reads it" stays. Added after it: it says which engine belongs to which World and nothing about the other pairs (§1.4).
+3. **U§5 C1 "Roots"** and §7's routing of the same: BX-1 lands first and C1 changes no root enumeration; the standalone PR (D9) is withdrawn.
 
-3. **U§3, condition 1**: "only the bind entry reads it" becomes "it is read only where a World meets the state of a Vm: where a World is handed to the Vm (bind), and where the World calls state that the Vm has placed in it. It is not read where a held entity
-   is resolved, and no handle, key, row or component carries it". No count: §1.4 shows today's places. What the ruling says makes the difference is kept (its clarification of 2026-12-19, PM 1953). **Waits for the user's answer**, which approved a check at bind only.
-4. **U§3, condition 5, "Here"**, and **U§5 C1** (b): non-test callers of `claim_binding` are the bind entry and `ConsumerDispatcher` (`new`, `dispatch`); non-test construction sites are two, the `Vm`'s and the dispatcher's. Neither is a reset of the Vm's binding.
-5. **U§5 C4** (1): the dispatcher carries its World (C1), and the one made at the first bind is kept.
+These belong to the umbrella's next revision, with the ownership stage's plan, not to C1's PR:
 
-Conditions 2, 3 and 6 stay as the umbrella has them.
+4. A new child before C2, C3 and C4: the ownership stage.
+5. A new child before C4: the state the dispatcher shares moves into the World, field by field; only `elidex-ecs`'s mutation chokepoints make a `MutationEvent`, and only `EcsDom` calls the dispatcher.
+6. **U§5 C1**, "Two routes around the binding": a third route, contents moved through public `&mut HostData`, `&mut Object` and `Object`, is closed by the ownership stage (§1.5).
+
+Conditions 2, 3, 5 and 6 stay as the umbrella has them.
 
 ## §13. Verified and not verified
 
-- **Read in code here**: the dispatcher slot, its three windows and `ConsumerDispatcher`; the bind entries and their order; `with_bound`'s guard order; `Vm` / `NativeContext` reach; both root scans and their callers; the `world.iter()` and `world.len()` hits; the component lists of the typed queries;
+- **Read in code here**: the bind entries and their order; `with_bound`'s guard order; `Vm` / `NativeContext` reach; the `world.iter()` and `world.len()` hits; the component lists of the typed queries;
   hecs 0.11.4 `spawn`, `spawn_at`, `spawn_column_batch_at`, `insert`, `take`, `clear`, `set_freelist`; the bodies of the 8 tests; `static_range_proto.rs`; the trip-wire runner and its control precedent.
-- **Run here**: every search quoted with a count; the script of §1.4 (its output read in full); the webref lookups (Rev 1).
-- **Not run**: anything needing cargo — that the red tests of §0a and §8 are red today in the stated form and green after, that the W rewrites reach their branch, that the build without `engine` is clean (§1.5), that the closed items have no other user in any feature set (§1.5), that clippy resolves the four hecs paths in this workspace (§5; the reviewer saw it on an isolated build), that no test depends on an absolute entity id (§1.3),
+- **Read as a plan, not as code**: BX-1 (`9d4ce3f7`). If it lands in another shape, §0a and T11 are checked again.
+- **Run here**: every search quoted with a count; the webref lookups (Rev 1).
+- **Not run**: anything needing cargo — that the red tests of §8 are red today in the stated form and green after, that the W rewrites reach their branch, that clippy resolves the four hecs paths in this workspace (§5; the reviewer saw it on an isolated build), that no test depends on an absolute entity id (§1.3),
   and that exactly these 8 tests bind a second World (the driver's Step 0 figure, taken as given).
 
 ## §14. Answers to the gates
+
+**Rev 7** (PM 1982, PM 2012, PM 2015)
+
+| Decision | Where | Change |
+|---|---|---|
+| the check stays at bind only; none at the dispatcher (PM 2012) | §1.4, §2, §5 checks 1–3, §6, §8, §12 | the claim in `ConsumerDispatcher`, T13 and C1d are out. The gate's example (IMP 1 on `d7c26bff`) is answered by the PR that moves the state, before C4 |
+| BX-1 lands before C1 and deletes the root enumerations (PM 1982) | §0a, §1.3, T11, §10 | the standalone PR (D9) is withdrawn |
+| one value will own World, engine and session (PM 2015) | §1.4, §1.5, §6, §8, §10 | **proposed**: closing the public entries, T12, the benches' helpers and the split of `tests_file_api.rs` move there. IMP 1 and IMP 2 on `398b30fc` and F1 on `d6077872` are then answered there, not here |
 
 **Rev 6** (PM 1956, the architect's two conditions)
 
@@ -723,6 +595,8 @@ Conditions 2, 3 and 6 stay as the umbrella has them.
 |---|---|---|
 | the rule as a property, not a count | §1.4, §12 item 3 | stated by its two halves; a search shows one place in each today |
 | what a Vm places in a World; only the dispatcher can move alone | §1.4 | table and script; no other shared value found, so the design is unchanged |
+
+The tables below describe the revision they name. Their section, test and item numbers are that revision's.
 
 **Rev 5 against `d7c26bff`** (PM 1948)
 
