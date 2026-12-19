@@ -101,17 +101,14 @@ impl VmErrorKind {
 
 impl VmInner {
     /// The entry point of HTML *report an exception* (§8.1.4.6) that P0a-1's
-    /// three callers use, for an error that has no caller to surface to: a
-    /// listener that threw, a promise reaction whose owner is already settled,
+    /// callers use, for an error that has no caller to surface to: a
+    /// listener that threw, an event handler whose source does not parse, a promise reaction whose owner is already settled,
     /// an `unhandledrejection` listener that threw.  Reporters that still
     /// print directly are the remainder of `#11-html-report-an-exception`: the
     /// `queueMicrotask` callback (`natives_promise.rs` `run_callback`), the
     /// timer callback (`natives_timer.rs`), custom-element callbacks
     /// (`host/custom_elements/flush.rs`), observer callbacks
-    /// (`host/observer_common.rs`), the `Uncaught (in promise)` line, and
-    /// listener throws on the VM dispatch walk (`host/event_target_dispatch.rs`
-    /// `invoke_listeners_shared`: script `dispatchEvent`, IDB, `AbortSignal`),
-    /// which are dropped without a report.
+    /// (`host/observer_common.rs`) and the `Uncaught (in promise)` line.
     ///
     /// Implements step 7.3 only in part: the developer-console report, whose
     /// stand-in is one `[<origin>] <`[`Self::exception_text`]`>` line on

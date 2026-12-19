@@ -34,8 +34,8 @@ use super::events::{
 ///
 /// Return contract: `Ok(!default_prevented)` on normal completion;
 /// errors are surfaced only if the VM itself cannot continue
-/// (e.g. allocator failure). Listener exceptions leave the walk running.
-/// See #11-html-report-an-exception.
+/// (e.g. allocator failure). A listener's exception is reported and leaves
+/// the walk running ([`invoke_listeners_shared`]).
 #[allow(clippy::too_many_lines)] // single capture/target/bubble walk — splitting would scatter the §2.9 flow
 pub(super) fn dispatch_script_event(
     ctx: &mut NativeContext<'_>,
@@ -408,7 +408,9 @@ fn sync_flags_from_event(
 ///
 /// Returns whether a listener threw. IDB uses that flag to decide whether to
 /// abort the transaction (§5.9/§5.10 step 8.2). The Node walk ignores it.
-/// See #11-html-report-an-exception for reporting to the callback's global.
+/// Each error is reported through `VmInner::report_exception` (DOM §2.9 inner
+/// invoke step 2.13.1); reporting it at the callback's global is
+/// #11-html-report-an-exception.
 ///
 /// `drain_after_each` runs a microtask checkpoint after each listener.  The
 /// Node script/UA dispatch does this (established elidex behavior, mirroring
@@ -447,8 +449,16 @@ pub(super) fn invoke_listeners_shared(
         // listener can't add to this plan but removeEventListener / abort
         // signals can drop planned entries).  Silent continue matches
         // §2.9 inner invoke step 2 (the removed-field / removed-flag check).
-        let Some(func_obj_id) = home.resolve_callable(ctx, entry) else {
-            continue;
+        // An error is a handler whose source could not be compiled for want of
+        // stack: the same report as a listener that throws.
+        let func_obj_id = match home.resolve_callable(ctx, entry) {
+            Ok(Some(id)) => id,
+            Ok(None) => continue,
+            Err(error) => {
+                ctx.vm.report_exception("JS Listener Error", &error);
+                threw = true;
+                continue;
+            }
         };
 
         // WHATWG DOM §2.9 inner invoke: passive is a per-listener bit,
@@ -462,16 +472,14 @@ pub(super) fn invoke_listeners_shared(
         // call_value instead.
         set_event_passive(ctx.vm, event_id, entry.passive);
         // Invoke the listener with currentTarget as its receiver (DOM §2.9).
-        // Record a failed call for IDB's transaction-abort check and continue.
-        // See #11-html-report-an-exception.
-        if ctx
-            .call_value(
-                JsValue::Object(func_obj_id),
-                current_target,
-                &[JsValue::Object(event_id)],
-            )
-            .is_err()
-        {
+        // Report a failed call, record it for IDB's transaction-abort check
+        // and continue (steps 2.13.1 and 2.13.2).
+        if let Err(error) = ctx.call_value(
+            JsValue::Object(func_obj_id),
+            current_target,
+            &[JsValue::Object(event_id)],
+        ) {
+            ctx.vm.report_exception("JS Listener Error", &error);
             threw = true;
         }
         // Restore the slot to `false` so post-dispatch `preventDefault()`

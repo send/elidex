@@ -242,9 +242,14 @@ impl ScriptEngine for ElidexJsEngine {
         // invocation, so the callable the reconcile leaves is invoked as is.
         // No-op for `addEventListener` listeners.
         if is_handler {
-            self.vm
+            if let Err(error) = self
+                .vm
                 .inner
-                .ensure_event_handler_current(current_target, listener_id);
+                .ensure_event_handler_current(current_target, listener_id)
+            {
+                self.vm.inner.report_exception("JS Listener Error", &error);
+                return Err(ScriptFailure);
+            }
         }
 
         // 1. Resolve the listener function ObjectId from HostData's

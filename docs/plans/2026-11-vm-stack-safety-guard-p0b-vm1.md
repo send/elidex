@@ -1,5 +1,21 @@
 # VM stack-safety guard — P0b-VM-1 plan (history and worker consumers, WHATWG HTML)
 
+**As built (2026-12-20, PM 2166). This section replaces what it contradicts below.**
+
+- The slice no longer waits for the checker (P0a-2a / P0a-2b are out of the order). There is no allowlist to edit:
+  §6 and the census rows of §2 do not apply. The places searched, with the command, are in the PR body.
+- The slice takes over D-1, D-2, D-5 and the not-parsable arm of HTML §8.1.8.1 step 3.7 from P0b-L3.
+  `reconcile_event_handler` reads the source and `complete_event_handler_compile` (elidex-script-session) writes the
+  outcome: gone after steps 3.7.1 and 3.12, kept when the compile ran out of stack. Every dispatch path reports the
+  error; the IDL getter throws it.
+- A handler body that closes the wrapping function (`}), f(), (function () {`) is not a FunctionBody and takes the
+  step-3.7 arm. Before, its code ran during the compile.
+- §5.1: the bytes are deserialized just before the first write, after the URL checks, not right after step 3.
+  Nothing is written in between, and the value needs no root across the URL parse.
+- §5.3 (the two dropped dispatch results) is not done: with D-5, `dispatch_script_event` has no path that returns an
+  `Err`, so a report there could not be reached or tested. P0b-VM-2 decides whether its `Result` goes.
+- The cells are in `vm/tests/tests_resource_limit/html.rs` and `handler.rs`, beside P0a-1's.
+
 Status: **plan (pre-implementation)**, per-PR slice of the [P0 umbrella](2026-11-vm-stack-safety-guard-p0.md)
 (PM 509; split from the former P0b-VM by PM 513 (a)); `/elidex-plan-review` required before code. Owner:
 VM P4 (PM 509 item 2). Base: `ce603c74`; every code anchor below is at that commit. Requires

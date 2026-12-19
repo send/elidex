@@ -588,7 +588,10 @@ fn dispatch_unhandled_rejection_event(
         // no-op until that slot moves the target to the Window. No-op for
         // `addEventListener` listeners.
         if entry.is_handler {
-            vm.ensure_event_handler_current(document, entry.id);
+            if let Err(error) = vm.ensure_event_handler_current(document, entry.id) {
+                vm.report_exception("JS unhandledrejection Listener Error", &error);
+                continue;
+            }
         }
         let Some(func_id) = vm
             .host_data

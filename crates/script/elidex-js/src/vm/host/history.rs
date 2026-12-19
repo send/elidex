@@ -174,9 +174,10 @@ fn state_mutate(
     };
 
     // HTML §7.2.5 step 3 serializes the state for storage before checking the URL.
-    // The interim encoder continues with absent bytes on failure; see structured_serialize.
+    // The interim encoder continues with absent bytes on failure, except the resource
+    // limit; see structured_serialize.
     let serialized_state =
-        super::structured_serialize::structured_serialize_for_storage(ctx, state);
+        super::structured_serialize::structured_serialize_for_storage(ctx, state)?;
 
     // §7.2.5 step 5/6: newURL is the document URL when `url` is null OR the **empty
     // string** — the historical empty-string special case, which (per step 6's note)
@@ -232,12 +233,18 @@ fn state_mutate(
     // same-script `location.href` / `history.state` read observes them (unlike boa,
     // which is enqueue-only and reads stale). §7.4.4 restores the history object state
     // from the NEW entry AFTER serialization, so `history.state` is the serialized
-    // SNAPSHOT (`seed_history_state` = `StructuredDeserialize(bytes)`, or `null` for a
+    // SNAPSHOT (`StructuredDeserialize(bytes)`, or `null` for a
     // JSON-unrepresentable value), NOT the live `state` object — else `history.state`
     // would observe post-pushState mutations of the passed object (`o.n = 2`) or keep
     // a value a later traversal/reload restores differently (R2-F2 / Codex R2).
+    // Deserialized before the first write: running out of stack here throws with the
+    // URL, the state and the entry list as they were.
+    let restored_state = match &serialized_state {
+        Some(bytes) => super::structured_serialize::structured_deserialize(ctx.vm, bytes)?,
+        None => JsValue::Null,
+    };
     ctx.vm.navigation.current_url = new_url;
-    ctx.vm.seed_history_state(serialized_state.clone());
+    ctx.vm.navigation.current_state = restored_state;
 
     // `pushState` appends a new entry after the current one, discarding any
     // forward entries, and moves to it — so synchronously (§7.4.4) the current

@@ -1,5 +1,10 @@
 # VM stack-safety guard — P0 umbrella (resource-limit Err contract, Err-consumer census)
 
+**Order since PM 2166 (2026-12-20)**: P0a-1 (landed) → P0b-VM-1, which takes over P0b-L3's rows (D-1, D-2, D-5, step
+3.7's arm) → P0b-VM-2 (error handling only) → the rest of PR-1. The checker (P0a-2a, the classification, P0a-2b) is
+out of the order; each slice lists by hand the places it searched. Where §1's edges and schedule, or a "checked by" in
+§2, name the checker as a precondition, this paragraph replaces them.
+
 Status: **plan (pre-implementation), P0 umbrella**, split per PM 509; each per-PR slice takes its own
 `/elidex-plan-review` before code. Owner: VM P4. Parent: [umbrella U](2026-11-vm-stack-safety-guard.md).
 Lands **before** [PR-1](2026-11-vm-stack-safety-guard-pr1.md) and

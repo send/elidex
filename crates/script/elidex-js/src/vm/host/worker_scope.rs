@@ -360,7 +360,8 @@ fn native_worker_post_message(
 /// The interim JSON encoder propagates user exceptions from getters and
 /// `toJSON` calls. HTML reads an ordinary object's enumerable string properties:
 /// a getter can throw, but a callable value is rejected without invoking it.
-/// Codec representation failures, including cycles, become `DataCloneError`.
+/// Codec representation failures, including cycles, become `DataCloneError`;
+/// running out of stack stays the `RangeError` it is.
 ///
 /// The guarded encoder rejects Date objects during the walk before calling
 /// their JSON hook. Other values can still lose information: for example,
@@ -375,7 +376,7 @@ pub(in crate::vm) fn serialize_message(
     match super::super::natives_json::stringify_for_structured_shortcut(ctx, data) {
         Ok(Some(json)) => Ok(json),
         Ok(None) => Ok("null".to_string()),
-        Err(e) if matches!(e.kind, VmErrorKind::ThrowValue(_)) => Err(e),
+        Err(e) if matches!(e.kind, VmErrorKind::ThrowValue(_)) || e.is_resource_limit() => Err(e),
         Err(_) => Err(VmError::dom_exception(
             ctx.vm.well_known.dom_exc_data_clone_error,
             "Failed to serialize message",
@@ -468,6 +469,9 @@ pub(in crate::vm) fn native_import_scripts(
         .map_err(|e| VmError::type_error(format!("NetworkError: {e}")))?;
 
         let script = crate::compiler::compile_script(&source).map_err(|e| {
+            if e.is_resource_limit() {
+                return VmError::resource_limit();
+            }
             VmError::type_error(format!(
                 "importScripts: failed to compile {resolved}: {e:?}"
             ))
