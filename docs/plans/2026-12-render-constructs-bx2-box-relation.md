@@ -1,7 +1,7 @@
 # BX-2: the box relation, its single entry, and fixup's invocation (per-PR plan-memo)
 
-- **Draft 3**, 2026-12-20. The review of draft 2 (`4529e5b26`) returned 12 IMP and 1 MIN, all accepted (PM 1961); §11
-  says where each landed. Owner: Layout; L3 reviews the accessibility readers and gives the answer type. Base:
+- **Draft 4**, 2026-12-20. The review of draft 3 (`9f075e4de`) returned 5 IMP and 1 MIN, all accepted (PM 1986); the one
+  of draft 2 (`4529e5b26`) 12 IMP and 1 MIN (PM 1961). §11 says where each landed. Owner: Layout; L3 reviews the accessibility readers and gives the answer type. Base:
   `428263f9d` for §4 to §6, `375aeb19d` for §7 on; what draft 3 adds was read at `d1692a60f`.
 - Parent: `2026-12-render-constructs-out-of-dom-tree.md`, row BX-2 of §5, with §4, §5.3 and §5.4. The question "does
   this get a box" is `2026-12-box-generation-predicate.md` ("the predicate memo"), which has passed review (PM 1941).
@@ -85,7 +85,8 @@ the relation as `Principal` members. BX-3 and BX-4 take them out.
 ### §3.1 User-input touch audit
 
 Tree shape, `display` and depth come from the page. Construction and the fixup walk use an explicit stack, so a deep
-tree does not overflow the program stack; layout, paint and hit test keep their own depth limits.
+tree does not overflow the program stack. Today's limits stay: the one on nested `contents` elements in construction
+(§7.4), and those of layout, paint and hit test.
 ## §4. Fixup's invocation
 
 ### §4.1 What each write reads
@@ -125,9 +126,15 @@ transformed static inline drops the fixed boxes below it, and a replaced inline 
 |---|---|---|
 | the Document; a block container; a flex or grid container; a multicol container | its block-level in-flow children, floats and items | the flat child list and the display tests the algorithm uses |
 | a container with inline content | the atomic inlines inside it, at any depth of inline elements | the rule of `collect_inline_items_inner`, taken out as a function both call |
-| a box that lays out positioned descendants (positioned, transformed, or the root) | the two lists | `collect_positioned_descendants` itself, with the same entity; for a fixed box also the condition on `env.viewport` in `layout_positioned_children` |
+| a box that lays out positioned descendants (positioned, transformed, or the owner of the initial containing block) | the two lists | `collect_positioned_descendants` itself, with the same entity; for a fixed box also the condition on `env.viewport` in `layout_positioned_children` |
 | a table | captions, then the cells **of the grid** | the table crate returns them from the function that did the fixup: rows past `MAX_TABLE_ROWS` or the occupancy budget and cells past `MAX_TABLE_COLS` are not in it |
 | an element laid out as replaced | nothing | `is_replaced`, made visible to `elidex-layout` for this |
+
+**The initial containing block has no working owner on `main`.** `layout_root` never lays out positioned descendants, and
+`layout_block_inner` treats only a parentless element as the root, which `html` is not. So in a parsed document an
+absolutely positioned or fixed box with only static ancestors gets no box. L1 fixes this first: `layout_root` and the
+paged entry become the owner (PM 1995). **BF-2 lands after that fix**, and its walk starts in the same two places. Orphan
+table parts in such boxes are then reached and wrapped, by the fix and not by the walk (F2c).
 
 Dispatch therefore does not reach a non-atomic block inside an inline element: `<span><div><p style="display:
 table-cell">` is not wrapped today. The first three rows give that without a rule of their own.
@@ -171,16 +178,20 @@ own PR, with a red test and the rule that decides it.
 
 - **BF-1 is the open slot `#11-anonymous-table-fixup-source-preservation`** (owner Layout; its two reproductions are the
   first two rows, and its trigger is the next change to this code). All three wrapping functions are reduced to one
-  rule: the wanted runs are computed from the children with the marked wrappers looked through, and the tree is written
-  only where it differs. So an unchanged page is not written to, which F5 needs. BX-4 replaces the writes; the
-  acceptance cells stay.
+  rule, `fixup` in the table crate: the wanted runs are computed from the children with the marked wrappers looked
+  through, and the tree is written only where it differs. So an unchanged page is not written to, which F5 needs. A
+  wrapper then stands where its children were, not at the end, so the same PR applies §2.2.1's steps 1.3 and 1.4:
+  otherwise white space would put empty cells between the real ones (PM 1998). BX-4 replaces the writes; the acceptance
+  cells stay. §4.1 and class B name the functions as they are on `main`; BX-2b's census runs after BF-1.
+- **What BF-1 does for the umbrella's C-xy**: X, Y and W stay in the document. The cell also asks that their DOM parent is
+  still the table, so it stays red as a whole until BX-4.
 - **BF-2 is the walk of §4.2, called at the start of layout and of the paged entry, with the old calls left in place.**
   Nothing measured can then run before fixup. This needs no second rule for measuring, which BX-2b would have to delete
   again, and it makes BX-2b a pure removal: the calls it deletes have been shown to write nothing.
 - **BF-3 to BF-5 do not depend on each other**, nor on BF-1 and BF-2. Each edits readers that BX-2c then moves; their
   cells stay.
 - **K1c moves from F3's PR to BF-5**: the same function, and one definition of "empty" (§10).
-- Slots: BF-1 has one. Proposed for the others: BF-2 `#11-intrinsic-measured-before-table-fixup`; BF-3
+- Slots: BF-1 has one. The others, registered by PM 1981: BF-2 `#11-intrinsic-measured-before-table-fixup`; BF-3
   `#11-table-column-behind-contents-or-slot`; BF-4 `#11-layout-parent-reads-skip-box-tree`; BF-5
   `#11-empty-cells-content-test`.
 
@@ -246,7 +257,7 @@ with no `display: contents` members.
 | K1c | `is_cell_empty` | the same; a cell that is a shadow host is judged by its light DOM children | Box | **Yes**, and not only for shadow hosts: BF-5 |
 | K2 | `collect_col_info` | light DOM children of a column group | Box | **Yes**, for a `contents` element or a slot inside a column group: BF-3 |
 | K3 | `collect_all_rows`, `build_cell_grid` | not flattened: a `contents` element in a row group or row is one child, which fixup has already put in an anonymous row or cell | the same list | **No.** `wrap_non_matching_children` wraps every child that is neither the wanted kind nor `none`, so after fixup no `contents` element is a direct child of a row group or a row. Flattened and direct lists are equal there, and the `none` children the relation leaves out are skipped by both readers. Below the anonymous cell, block layout reads a flattened list already |
-| K4 | `collect_inline_items_inner`, `collect_styled_inline_text` | a `contents` element is treated as an inline element: its own style is the parent style for its Text, and a `position` on it opens a sub-flow | its children belong to the enclosing box | **Yes.** `position: relative` on a `contents` element must have no effect, since there is no box. The Text's own style must come from its flat-tree parent. The collection passes the style of the element it descends through, so after the move it must look the flat parent up, or the Text loses the style of the `contents` element |
+| K4 | `collect_inline_items_inner`, `collect_styled_inline_text`, `collect_inner`, `bubble_up` | a `contents` element is treated as a box: its own style is the parent style for its Text, and a `position` on it opens a sub-flow. `collect_inner` looks through it only for `static`, `relative` and `sticky`; an `absolute` or `fixed` one is collected, the search stops there, and the layout of a `contents` element places no child, so positioned boxes inside it are lost | its children belong to the enclosing box | **Yes.** `position`, with any value, on a `contents` element must have no effect, since there is no box (CSS Display 3 §2.5). The Text's own style must come from its flat-tree parent. The collection passes the style of the element it descends through, so after the move it must look the flat parent up, or the Text loses the style of the `contents` element |
 | K5 | `shift_descendants_inner` and its callers' `composed_children` | visits a `contents` element, finds no box to move, goes on to its children | Box | No: the same boxes move |
 | K6 | layer-6 sort in paint and hit test (`tree_order_cmp`) | light DOM order, through physical parents | order of the box tree | **Yes** for slotted content: two positioned boxes assigned to slots in the reverse of their light DOM order paint in light DOM order today. CSS 2 Appendix E orders by tree order, and the rendered tree is the flat tree |
 | K7 | `multicol_container_writing_mode`, `find_nearest_layout_box`, `shift_descendants_inner` (parent), `compute_table_fragmentation`, `collect_row_group_infos` | physical parent, so a slotted box is asked about its host and not about its slot | box parent | **Yes**, with a slot, and for the shift also with a `contents` element whose writing mode differs: BF-4 |
@@ -269,7 +280,7 @@ so that BX-2 can claim neutrality for them. L1 writes the PRs of K1a, K1b with K
 | Item | PR | Slot |
 |---|---|---|
 | K1a | F3's PR | `#11-layout-physical-children-in-shadow-hosts` |
-| K1c | was with K1a; now BF-5 (§4.3) | proposed there |
+| K1c | was with K1a; now BF-5 (§4.3) | `#11-empty-cells-content-test` |
 | K1b and K6 | one PR: collection and the layer-6 sort have to agree | a cell of `#11-shadow-slot-assignment-flat-tree` (PM 764) |
 | K4 | its own | `#11-inline-contents-element-treated-as-box` |
 
@@ -297,8 +308,11 @@ BX-3 removes that branch together with the marker.
 **The sort (K6)** needs the flat-tree parent of each ancestor. `flat_tree_parent` answers `None` for exactly those
 marked pairs, so the comparison takes their DOM parent, the origin, and places them before or after its children.
 
-**K4 reaches `bubble_up` too**: it takes a `position` on a `contents` element at face value and pushes the element into
-layer 6. The fix belongs to K4's PR.
+**K4 reaches `bubble_up` and `collect_inner` too.** `bubble_up` takes a `position` on a `contents` element at face value
+and pushes the element into layer 6. `collect_inner` stops at an absolutely positioned or fixed one. Moving it to the
+direct composed children (K1a) would keep that stop, and BX-2c would then place the inner box for the first time. So
+both belong to K4's PR: they look through a `contents` element whatever its `position`. Cell K4p checks the set that
+BF-2's walk visits and the placement; the two ask the same collector, so K4's PR and BF-2 have no order between them.
 
 **`order` (PM 1934): `#11-flex-grid-order-lost-in-layer6-sort`, in the K1b + K6 PR with its own red test.** For a flex
 or grid container, `collect_sc_participants` sorts by `order`, and then paint and hit test sort layer 6 again by tree
@@ -309,10 +323,14 @@ the fix, for two reasons:
 - The first sort reads each collected box's **own** `order`. A box that bubbled up from inside an item is not an item,
   so its `order` has no effect; its place is that of the item it is in.
 
-The comparison is one: flat-tree order, except that two boxes under different items of the same container compare by
-the `order` of those items first. Cells: two positioned items with reversed `order`; one `z-index: 0` and one `auto`
+The comparison is one: flat-tree order, except that two boxes under different children of the same flex or grid container
+compare first by the key of those children. **The key is the child's `order` if it is an item, and 0 if it is absolutely
+positioned or fixed**: CSS Display 3 §3 treats such a child as having `order: 0` for its painting order. Every child of the
+container therefore has a key. With a key for items only, A (item, `order: 1`), B (absolute) and C (item, `order: -1`)
+would give A before B, B before C and C before A, and `sort_by` needs a total order. Cells: two positioned items with reversed `order`; one `z-index: 0` and one `auto`
 item with reversed `order`; a positioned box inside a static item, where the box's own `order` must change nothing and
-the item's must.
+the item's must; and the A, B, C above, all with `z-index: auto`: painted C, B, A, whatever `order` B has, and a hit
+where they overlap gives A.
 
 ## §7. Design
 
@@ -399,6 +417,12 @@ Today its text is not drawn, but an absolutely positioned one is laid out and pa
 physical children (§6.1). To stay neutral, construction adds such a pair only if it is absolutely positioned, `::before`
 first and `::after` last. Adding the in-flow ones too would change a page before BX-3, whose cell C-host-gen this is.
 
+**The limit on nested `contents` elements stays.** Today `flatten_contents_impl` counts them from the container and returns
+nothing at `MAX_LAYOUT_DEPTH` (1000), so a block below 1000 nested ones is not laid out, painted or hit. The walk carries
+the same count, reset at each member, and does not go below the limit. The style walk's own limit is 10000, so without
+this the block would appear. Cell R6 holds the boundary. Changing the limit is
+`#11-render-pipeline-recursion-depth-abort`'s.
+
 A control's children are members although block layout does not lay them out: the relation says who has a box by the
 predicate, and the early returns stay (the predicate memo, §4.2).
 
@@ -414,21 +438,35 @@ then styles, samples, lays out and builds the display list. A hit must not fire 
 - **The initial build has no animation phase.** It creates the `DocumentTimeline` after its display list. The entry
   runs the animation phase only if the Document has that component. This is a question about the document's state and
   not a mode of the entry, so the initial build keeps its first frame (cell H4).
-- **The hit boundary**, `PipelineResult::hit_test`, calls the entry if there is no valid view or no completed screen
-  geometry, then tests. Its own preparation of the projection goes away.
+- **The hit boundary** publishes if there is no valid view or no completed screen geometry, then tests. Its own
+  preparation of the projection goes away.
+- **Publishing outside the frame has a fixed order.** New layout can move the end of the scroll range, and the offset is
+  part of a hit query. Today only the frame recomputes the range after layout. So one function of the pipeline,
+  `bring_layout_up_to_date` (NEW), takes the document's scroll state, if it has one, and does: (1) if there is no valid
+  view, call the entry; (2) recompute the scroll range; (3) clamp the offset; (4) if it moved, store it in the pipeline
+  and tell the script side (today's `echo_viewport_scroll`). **Only then** is the query or a list built. The frame's
+  own code for (2) to (4) becomes a call of the same steps, so there is one order. Nothing in it runs a script; a
+  `scroll` event is the frame's, as today.
+- **A caller of the hit test cannot get the order wrong**: `PipelineResult::hit_test` takes the point and that same scroll
+  state, does the steps, and reads the offset itself. It has seven callers today, and each builds the query from an
+  offset it read before. Three are in the content thread (wheel, click, move) and one is for an iframe in the same
+  process; these four have a scroll state. The other three, two in the single-threaded shell and one in the iframe
+  process, pass zero: they have no scroll state, and only step (1) applies.
 - **A rebuild of the display list is the second reader of this kind.** `ContentState::re_render` runs the resize and
   intersection callbacks after the frame's layout, and rebuilds the list if an iframe changed. A callback may have
   changed the tree, and then there is no view. **Decision: publish again, then build.** Keeping the finished list would
   lose the iframe, which is the only reason to rebuild. Building on the old geometry would show the new tree at old
   places, and in HTML's *update the rendering* layout is recalculated after resize callbacks too, before painting. The
-  entry runs no script, so there is no loop. So one function, `rebuild_display_list` (NEW), does "if no valid view, call
-  the entry; then build", and all rebuilds outside the frame go through it.
-- **The wheel path.** `handle_wheel` reads the viewport overflow, hits, and patches or rebuilds the list. The hit may now
-  publish. So it reads the overflow after the hit, and it patches the list only if the list was built from the current
-  layout; otherwise it calls the function above. The pipeline keeps with its list the number of the publication it was
+  entry runs no script, so there is no loop. So one function, `rebuild_display_list` (NEW), does
+  `bring_layout_up_to_date`, then builds, and all rebuilds outside the frame go through it.
+- **The wheel path.** `handle_wheel` reads the offset and the viewport overflow, hits, scrolls, and patches or rebuilds the
+  list. It now brings layout up to date first and reads both after that. Otherwise content that a script just added
+  could not be scrolled to: the old range would turn the movement into zero, and the list would not be rebuilt either.
+  After shrinking, the old offset would hit another point. The list is patched only if it was built from the current
+  layout; if it was not, it is rebuilt by the function above, also when the wheel moved nothing. The pipeline keeps with its list the number of the publication it was
   built from. The early exit on an overflow that does not scroll stays before the hit, as today.
-- **Named change.** Like the hit, such a rebuild now shows the page as the callback left it (cell H6). Nothing else
-  that this slice does is visible.
+- **Named change.** Like the hit, such a rebuild now shows the page as the callback left it (cell H6). The umbrella's C-neutral names
+  both, and only these two: an ordinary frame, with no change between its layout and its list, stays equal to the base.
 - **Public target.** L3's note gives the type (`2026-12-hit-public-target-answer-type.md`, `f65a2a57`; it travels in
   this memo's PR). `BoxTree::public_target(member)` (NEW) returns an `Option<PublicTarget>`, and only this crate can make
   one. **Checked against this design, and it fits**: `None` for an entity that is not a member is what a view can say,
@@ -468,12 +506,14 @@ covered, as today: a change that moves neither version (§7.3, the limit).
 238 calls in the tests of the layout crates and `elidex-render` reach an algorithm without `layout_tree` (count of
 matching lines at `375aeb19d`, verified 2026-12-19 via `grep -rnE` for the nine algorithm names over test files; an
 upper bound). Many build a tree with no Document. They need a relation before the call. The crate offers one fixture
-function, under a `fixtures` feature as `elidex-ecs` has, which builds the relation from a given element. It same walk, so a fixture cannot get a shape that a page cannot.
+function, under a `fixtures` feature as `elidex-ecs` has, which builds the relation from a given element.
 
 **Fixup needs the same, one PR earlier.** BX-2b removes the calls inside dispatch and table layout, and a test that calls
 `layout_table` directly has no other. So BX-2b brings a fixture function that runs the fixup walk from a given element,
 and BX-2c's function calls it first. The two paged stages of `pipeline/page_unit_tests.rs` (layout, then the display
-lists) both need the view, so that test goes through the paged entry., so a fixture cannot get a shape that a page cannot.
+lists) both need the view, so that test goes through the paged entry.
+
+Both functions run the production walks, so a fixture cannot get a shape that a page cannot.
 
 ### §7.7 The sweep of old boxes is inherited, with its key
 
@@ -506,6 +546,8 @@ change in this memo's PR.
 | F2 | `<span><div><p style="display: table-cell">`; the same with the `div` in an `inline-block` that holds it as a block child | not wrapped; wrapped. The cell directly in the `inline-block` is not wrapped (§4.2, the display filter) | BF-2 |
 | F3 | a `button` with `display: block` and a cell child that holds a block with a cell child; then the `button` becomes `flex`. A second `button` that is `flex` from the start, with a block child that holds a cell | `block`: the direct child is wrapped, the inner one is not. After the change the wrapper of `block` is still there, and the inner one is wrapped too. Second button: a direct cell computes to `block` and gets no wrapper; the cell in the block child gets one | BF-2 |
 | F2b | an orphan cell in an absolutely positioned box, whose parent is: a static inline; a `position: relative` inline; a `position: relative` block | wrapped; not wrapped; wrapped | BF-2 |
+| F2c | a parsed page, after L1's fix: an orphan cell in an absolutely positioned and in a fixed box whose ancestors are all static | wrapped, on screen and in print; the walk visits both boxes | BF-2 |
+| K4p | a relatively positioned block with a `contents` element that is `absolute`, and the same with `fixed`; inside it an absolutely positioned and a fixed box, each with an orphan cell | the inner boxes are collected, laid out and painted as if the `contents` element had no `position`; the walk visits the same set | K4's PR; the walk's half in whichever of it and BF-2 is second |
 | F4 | an orphan row in a positioned box, a float, a grid item, a caption, a nested cell | tree and wrappers equal to the base | BF-2 |
 | F5 | a page laid out twice; with probes (scroll container, shrink-to-fit) | the second run writes nothing; the old calls write nothing (BF-2); no tree write from the start of construction to the end of layout (**run again in BX-2c**, where there is a stamp) | BF-2, BX-2b, BX-2c |
 | R1 | the umbrella's C-neutral, per reader family of §5 | same sequence and same output as the base. **And** the family calls no accessor of the tree: a source check per crate, with an allowlist of classes B and F. Equal output alone would pass a reader that still reads the DOM | BX-2c |
@@ -513,6 +555,7 @@ change in this memo's PR.
 | R3 | `<tbody><div style="display: contents"><tr>`, with one and with two rows | geometry equal to the base (K3) | BX-2c |
 | R4 | an absolutely positioned `host::before`, and an in-flow one | first: laid out and painted as before; second: absent as before | BX-2c |
 | R5 | every probe of the layout crates (the grid min and max, flex, table, shrink-to-fit), with slotted descendants | every `ComputedStyle` equal before and after | BX-2b |
+| R6 | a coloured block below 999 and below 1000 nested `contents` elements in a block; the same with an orphan cell in place of the block | 999: wrapped, laid out, painted and hit; 1000: none of the four, as today | BX-2b (fixup), BX-2c |
 | N6 | an inline run whose first child is a `none` element; the same with a comment; then that child shown, and hidden again. In a plain run and in a relatively positioned inline | the run's flow is on its first member and paint consumes it (the fallback path is not taken); no text painted while it is hidden; the right text after (K9) | BX-2c |
 | S1 | build; then insert, remove, move to another root, change a slot assignment, destroy one member, destroy a subtree; **and change only a detached tree** | no view after each, the last included (it costs a rebuild) | BX-2c |
 | S1b | build; then (a) register another document root while the old one stays alive, and nothing else; (b) destroy the Document, and nothing else | no view. (a) fails if `document_root()` is not compared. In (b) the stamp goes with the entity, so it guards the lookup and no condition of its own | BX-2c |
@@ -526,6 +569,7 @@ change in this memo's PR.
 | H4 | the initial build through the entry, with a CSS animation and a transition on the page | styles, boxes and display list equal to the base; the animation starts where it starts today | BX-2a |
 | H5 | an iframe gets a smaller viewport that a media query hides an element under, then a click before its next frame | the element is hit, as today (§7.3's limit) | BX-2c |
 | H6 | a resize callback that moves an element and adds an iframe, in one frame; and a wheel after a script change, at offset 0 and at another offset | the list shows the element at its new place, and the iframe; never an empty list. The wheel's list is built from the layout its hit published | BX-2c |
+| H7 | the page is scrolled to its end. (a) A script adds content, then a wheel down with no frame between. (b) A script removes content, then a wheel, and a click | (a) the offset moves into the new content, and the list shows it. (b) the offset is clamped first, the element under the point at the clamped offset is hit, and `scrollY` read by a script afterwards is the clamped one | BX-2c |
 | E2 | a test caller holding the parts only, while the script engine is borrowed, at a fixed time: change a style by script, call the entry twice **for a parent and once for its iframe between the two**, then run a frame | fresh geometry after the first call; one transition start per change; every number of the shared generation given once; no event from any call; the frame's styles equal those of the last call | BX-2a |
 | P1 | a `button` with `display: flex` and a child; then `display: block` | first: **the child has a box**; after the change it is gone, although the child is a member | BX-2c |
 | W1 | manifests and sources | §7.2, condition 1. **And** `layout_tree` and `screen_layout_pass` have the publishing entry as their only production caller outside their own crates: both are public, and the count of `rebuild` callers does not see them | BX-2c |
@@ -540,7 +584,8 @@ F3. Skip the wrappers just made → F4. Stamp before fixup → F5 in BX-2c. Keep
 family). Drop the positioned pair → R4; add the in-flow one → R4. Write a style in a probe → R5. Move the writer of the
 flow key and not its reader → N6. Use the root's own version → S1's last case. Leave components on former members → S3.
 Compare no root → S1b (a). Use membership as the sweep's key → P1. Let a hit call the whole frame → H2. Give each
-document its own generation → E2. Build without publishing → H6.
+document its own generation → E2. Build without publishing → H6. Build the query before the clamp → H7 (b). Keep the old
+range → H7 (a). Drop the count of nested `contents` elements → R6. Stop at a positioned `contents` element → K4p.
 
 ## §9. Cut (PM 1951)
 
@@ -549,7 +594,7 @@ Three PRs, each with its own gate:
 | | PR | Why it can land alone | Waits for |
 |---|---|---|---|
 | BX-2a | the publishing entry (§7.5): `re_render` and the initial build call one function. No hit change | it has two callers at once | nothing. If X01 has created the entry, BX-2a adds these callers only |
-| BX-2b | the rest of the hoist: the old fixup calls go, with the re-prepares inside table layout if W3 passes, the blockify write and the style save and restore (K8) | the seam the umbrella admits; after BF-2 it removes calls that write nothing | BF-1, BF-2 |
+| BX-2b | the rest of the hoist: the old fixup calls go, with the re-prepares inside table layout if W3 passes, the blockify write and the style save and restore (K8) | the seam the umbrella admits; after BF-2 it removes calls that write nothing | BF-1, BF-2 (which waits for L1's fix of the initial containing block, §4.2) |
 | BX-2c | crate, predicate, relation, stamp, all readers of class A, the hit boundary, the paged entry | readers must not be split over two relations | BX-2a **landed, with the frame and the initial build calling the entry**; BX-2b; BF-3, BF-4, BF-5; PG-1 of the predicate memo, because construction asks about a pair; §10 |
 
 **It is not enough for BX-2c that the entry exists.** If X01 makes it first, the frame and the initial build still lay
@@ -573,7 +618,8 @@ more than a call changes.
 |---|---|---|
 | PM, architect | the cut | adopted, PM 1951 |
 | PM | §7.7: the sweep keeps its mark | agreed, PM 1955 |
-| PM | who writes BF-1 to BF-5, their slots (§4.3), and K1c's move from F3's PR to BF-5 | **open** |
+| PM | who writes BF-1 to BF-5, their slots (§4.3), and K1c's move from F3's PR to BF-5 | answered, PM 1981: Layout writes BF-1 and BF-2, L1 BF-3 to BF-5; all slots registered; K1c moves |
+| L1 | an owner for the initial containing block (§4.2), before BF-2 | in work, PM 1995 |
 | L3 | the read accessor and what a destroy does to the counter | answered, PM 1952 (§7.3) |
 | L3 | the public-target answer type (PM 1406) | `f65a2a57`; passed by the architect, checked here (§7.5) |
 | L1 | the sample stage and the style generation (PM 1950) | **no longer a requirement**: the sample writes nothing that construction reads today, and a test watches the two lists (§7.3) |
@@ -581,7 +627,20 @@ more than a call changes.
 | L1 | before BX-2c, in this order (PM 1915): the `InlineClientRects` shift PR, the PR of §7.7, K1a. Then the PRs of K1b with K6, and of K4 (§6) | planned |
 | L3 | BX-1, positive roots, before BX-2c | umbrella |
 
-## §11. Where the findings of draft 2's review landed
+## §11. Where the findings of the reviews landed
+
+Draft 3 (`9f075e4de`):
+
+| Finding | Place |
+|---|---|
+| 1 the comparison with an absolutely positioned child is circular | §6.1, the key of every child; the A, B, C cell |
+| 2 an absolutely positioned `contents` element stops the search | §6 K4 and the paragraph on K4 in §6.1; K4p |
+| 3 the limit on nested `contents` elements | §7.4, §3.1; R6 |
+| 4 scroll range and offset after publishing for a hit | §7.5, the fixed order and the wheel path; H7 |
+| 5 the umbrella's C-neutral | the umbrella's row BX-2, §5.4 and C-neutral; §7.5, named change |
+| 6 repeated words | §7.6 |
+
+Draft 2 (`4529e5b26`):
 
 | Finding | Place |
 |---|---|
