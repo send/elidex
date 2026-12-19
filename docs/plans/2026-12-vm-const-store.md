@@ -1,6 +1,6 @@
 # VM 1338 — const への書き込みを実行時に拒む
 
-PM 1913、f234e343a。#11-vm-const-assignment-runtime-throw。分岐幅 PR の後、scope 入口の前。
+PM 1913、f234e343a。#11-vm-const-assignment-runtime-throw。PM 1935 の順で X1 の前に着地する。
 親は 2026-07-vm-p4-slot-ledger.md の同 slot。以下のパスは crates/script/elidex-js/src 相対。
 
 ## §1. 書き込み時の判定
