@@ -710,7 +710,7 @@ handler の中の kind の分岐 (`event_handlers.rs:150`) 1 つなので、`but
      - **app-mode**: `app/drain_host/host.rs` の `handle_navigation` (`:209-228`)。`resolve_nav_url` の後、suppress なら
        `deferred_navigation` (`app/mod.rs:280`。型は `Option<(Url, NavigationType)>`) に置き、そうでなければ
        `navigate(&target_url, nav_type)` (`app/navigation.rs:40`) を呼ぶ。`navigate` は GET だけで (comment が「App-mode is
-       GET-only」と書く、`:46`)、`reinstate_deferred_navigation` (`app/drain_host/mod.rs:490`。`:537-538`) も URL と種類だけで
+       GET-only」と書く、`:47`)、`reinstate_deferred_navigation` (`app/drain_host/mod.rs:490`。`:537-538`) も URL と種類だけで
        navigate し直す。base では口に body が載らないので正しい。**`fe4b` の後は、そのままだと app-mode の POST の送信が body を
        黙って落とす** (`fe4b` が作る新しい道)。`fe4b` が直す 3 点: (i) app-mode の `navigate` と、その先の load の道
        (`load_url_into_pipeline`) が POST の resource を受ける (§6 F20)。(ii) `deferred_navigation` は解決した request の全部
@@ -928,7 +928,7 @@ handler の中の kind の分岐 (`event_handlers.rs:150`) 1 つなので、`but
 
 **step 3 の tree order と `#11-form-owner-ecs-component` の関係 (PM 1739 の問い) — 結論: facet である。**
 台帳の本文 (`project_open-defer-slots.md` の `#11-form-owner-ecs-component` の行) は、form owner を持つ ECS の state が無く 3 つの resolver が
-読むたびに計算し直すことを欠陥とし、その (3) を「`submit.rs:337-341` の文字列の逆引き query
+読むたびに計算し直すことを欠陥とし、その (3) を「`submit.rs:334-338` の文字列の逆引き query
 (`fcs.form_owner == form id`)」と名指している。base ではこの query は `submit.rs:347-364` にあり (X38 V の後は
 `Option<DomString>` 同士の比較: `fcs.form_owner.as_ref() == Some(id)`、`:358`)、D6 の「末尾に
 来る」「2 回入る」「別の form の control が入る」はすべて、子孫の walk とこの query を足し合わせる構造から出る。
@@ -2420,7 +2420,7 @@ member と接点の表は §1.6。台帳 (`project_open-defer-slots.md`) の状�
   per-PR plan を書く時に、その plan の中で次を行う。
   その memo には R1.5 で PM 1767 (B) を引く pointer を 3 行置いた (`:168`、`:200`、`:230`。A3-2、Q1-g): 下の (1) (2) の行を
   Slice 1 の plan が書き換える時に、pointer を消して本文に入れる。下の行番号は pointer を足した後のもの。
-  (1) §8 の test plan の「Slice 2: `submit.rs` entry list excludes a fieldset-disabled control」の行 (`:232`) を Slice 1 に
+  (1) §8 の test plan の「Slice 2: `submit.rs` entry list excludes a fieldset-disabled control」の行 (`:229`) を Slice 1 に
   直す (同じ memo の §4.1 の `collect_control_entry` の行 `:159` と §6 の Slice 1 の行 `:194` は Slice 1 と書いていて、
   食い違っている)。
   (2) **slice の切り方の変更 (PM 1767 (B))**: constraint validation の候補の判定の collapse を Slice 2 から Slice 1 に
@@ -2435,7 +2435,7 @@ member と接点の表は §1.6。台帳 (`project_open-defer-slots.md`) の状�
   `#11-constraint-validation-candidate-coverage` のもので、Slice 1 は足さない。
   (3) 本 umbrella との辺 (Slice 1 → `fe1`) と、`fe1` が `collect_control_entry` を `collect_entry_list` に置き換える
   ことを §6 に書く。
-  (4) その memo の code の行番号は古い (§4.1 の `submit.rs:356` は base では `:383`、`validation/mod.rs:29,43` は
+  (4) その memo の code の行番号は古い (§4.1 の `submit.rs:353` は base では `:383`、`validation/mod.rs:29,43` は
   `:27` / `:41`。§8 M43、M44): Slice 1 の plan が base で引き直す。
   (5) (R1.5、A5-6) 述語の置き場と 1000 行: `elidex-form-core` `lib.rs` は 996 行で、述語をそこに置くと超える。Slice 1 の plan
   が、述語を `lib.rs` の外 (`is_fieldset_disabled` の在る `fieldset.rs`、117 行) に置くか、`lib.rs` の単独の prereq split を
@@ -2475,7 +2475,7 @@ member と接点の表は §1.6。台帳 (`project_open-defer-slots.md`) の状�
   submit button を候補に戻す直しは、その 1 行を『submit button でない button』に狭めることで、送信の側に影響しない。
   datalist の祖先の事実は `elidex-form-core` の `has_datalist_ancestor` の 1 つで、候補の判定が同じ関数を読む」(R1.5、Q1-j。
   R1.4 の文は「entry の構築は `is_submittable` を読まない」だった)。
-  `#11-form-owner-ecs-component` の本文: 読み手 (3) (台帳の本文が引く `submit.rs:337-341` の逆引き query。base では `:347-364`) を「`fe1` で削除。
+  `#11-form-owner-ecs-component` の本文: 読み手 (3) (台帳の本文が引く `submit.rs:334-338` の逆引き query。base では `:347-364`) を「`fe1` で削除。
   逆向きの列挙は `form_owned_controls` の 1 つ」に替え、読み手の一覧に `form_owned_controls` を足し、Q1-e の契約
   3 つと §1.6 の「仕様と違う既知の場合」4 つを facet として追記。
   **APPEND** `#11-input-image-state`: 「step 5.2 の位置は `collect_entry_list` の 1 か所 (slot ID 付きの comment)。
