@@ -476,7 +476,7 @@ fn log(vm: &mut Vm) -> String {
 }
 
 /// Each listener is a page callback with nothing running below it, so its microtasks run before the next listener (HTML
-/// §8.1.4.4 clean up after running script). A rejection made during the report gets a task of its own.
+/// §8.1.4.4 clean up after running script). A rejection made during the report waits for the next turn.
 #[test]
 fn the_report_is_a_task_with_its_own_checkpoints() {
     with_logging_vm(|vm| {
@@ -492,8 +492,44 @@ fn the_report_is_a_task_with_its_own_checkpoints() {
         )
         .unwrap();
         // `message` was queued by the script, `first` at the checkpoint after it.
+        assert_eq!(log(vm), "message,first,micro,last");
+        // `second` waited for the next turn, which the line above was.
         assert_eq!(log(vm), "message,first,micro,last,second,last");
     });
+}
+
+/// A listener that rejects a promise every time does not keep the turn from ending, wherever in the turn it does so: in the
+/// listener, in a microtask of it, or in a custom-element reaction it causes. Each turn reports one more.
+#[test]
+fn a_listener_that_always_rejects_does_not_hang_the_turn() {
+    for body in [
+        "Promise.reject('again');",
+        "Promise.resolve().then(() => { Promise.reject('again'); });",
+        "(async () => { missing(); })();",
+        "root.appendChild(document.createElement('x-again'));",
+    ] {
+        with_logging_vm(|vm| {
+            vm.eval(&format!(
+                "customElements.define('x-again', class extends HTMLElement {{
+                     connectedCallback() {{ Promise.reject('again'); }}
+                 }});
+                 globalThis.root = document.createElement('div');
+                 document.appendChild(root);
+                 globalThis.calls = 0;
+                 document.addEventListener('unhandledrejection', () => {{ calls++; {body} }});
+                 Promise.reject('first');"
+            ))
+            .unwrap();
+            // Each `eval` reads the count before its own turn's report.
+            for expected in [1.0, 2.0, 3.0] {
+                assert_eq!(
+                    vm.eval("calls").unwrap(),
+                    JsValue::Number(expected),
+                    "{body}"
+                );
+            }
+        });
+    }
 }
 
 /// A promise that gets a handler before the task runs is not reported (step 4.1.1).

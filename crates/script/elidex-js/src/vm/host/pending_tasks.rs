@@ -227,19 +227,22 @@ impl VmInner {
         self.task_drain_depth = self.task_drain_depth.saturating_sub(1);
     }
 
-    /// Run the queued tasks, then the custom-element reactions, until neither
-    /// leaves a task: a reaction can queue one (`postMessage`, a rejected
-    /// promise), and no loop is woken for it.
+    /// The end of an engine turn: run the queued tasks, then the custom-element
+    /// reactions, until neither leaves a task: a reaction can queue one
+    /// (`postMessage`, a rejected promise), and no loop is woken for it.
     pub(crate) fn settle_tasks_and_reactions(&mut self) {
         loop {
             self.drain_tasks();
             self.flush_ce_reactions();
-            // Inside a running task the drain above did nothing; the outer
-            // one continues.
-            if self.pending_tasks.is_empty() || self.task_drain_depth > 0 {
+            if self.task_drain_depth > 0 {
+                // Inside a running task: its own turn continues.
+                return;
+            }
+            if self.pending_tasks.is_empty() {
                 break;
             }
         }
+        self.rejections_reported_this_turn = false;
     }
 
     #[allow(clippy::needless_pass_by_value)] // task is destructured then dropped; ownership matches a one-shot run
@@ -308,6 +311,7 @@ impl VmInner {
                 super::history_events::dispatch_hashchange_task(self, old_url_sid, new_url_sid);
             }
             PendingTask::NotifyRejectedPromises { promises } => {
+                self.rejections_reported_this_turn = true;
                 super::super::natives_promise::report_rejected_promises(self, &promises);
             }
         }

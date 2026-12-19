@@ -403,10 +403,15 @@ fn drain_queue_pass(vm: &mut VmInner) {
 }
 
 /// HTML §8.1.4.7 "notify about rejected promises": empty the list and queue
-/// one task for what was on it.  A promise rejected while that task runs is on
-/// the list again by the checkpoint after it, which queues the next task.
+/// one task for what was on it.  A promise rejected from that task on stays on
+/// the list until the turn has ended (VM-defined, see
+/// [`VmInner::rejections_reported_this_turn`]).
 fn notify_about_rejected_promises(vm: &mut VmInner) {
     if vm.pending_rejections.is_empty() {
+        return;
+    }
+    #[cfg(feature = "engine")]
+    if vm.rejections_reported_this_turn {
         return;
     }
     let promises = std::mem::take(&mut vm.pending_rejections);
