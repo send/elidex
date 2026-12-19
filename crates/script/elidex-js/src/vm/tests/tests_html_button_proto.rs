@@ -192,3 +192,85 @@ fn button_form_enctype_invalid_reflects_urlencoded() {
          b.setAttribute('formenctype', 'application/json'); b.formEnctype;");
     assert_eq!(out, "application/x-www-form-urlencoded");
 }
+
+// HTML §4.10.6. A change to Auto need not change the control's display kind.
+#[test]
+fn auto_button_type_reads_live_attributes() {
+    let out = run(r"
+        var b = document.createElement('button'), seen = [];
+        document.body.appendChild(b);
+        b.setAttribute('commandfor', '');
+        seen.push(b.type);
+        b.setAttribute('command', 'show-popover');
+        b.removeAttribute('commandfor');
+        seen.push(b.type);
+        b.removeAttribute('command');
+        seen.push(b.type);
+        b.setAttribute('command', '');
+        b.type = 'SuBmIt';
+        seen.push(b.type);
+        b.type = 'bogus';
+        seen.push(b.type);
+        b.type = 'submit';
+        seen.push(b.type);
+        b.removeAttribute('type');
+        seen.push(b.type);
+        seen.join(',');
+    ");
+    assert_eq!(out, "button,button,submit,submit,button,submit,button");
+}
+
+#[test]
+fn auto_button_type_preserves_invalid_content_attribute() {
+    let out = run(r"
+        var b = document.createElement('button'), seen = [];
+        document.body.appendChild(b);
+        ['', ' submit ', 'bogus', '\uD800'].forEach(function(value) {
+            b.setAttribute('type', value);
+            seen.push(b.type);
+            b.setAttribute('commandfor', 'missing');
+            seen.push(b.type, b.getAttribute('type') === value);
+            b.removeAttribute('commandfor');
+        });
+        seen.join(',');
+    ");
+    assert_eq!(out, ["submit,button,true"; 4].join(","));
+}
+
+#[test]
+fn auto_button_type_reads_direct_html_parent_only() {
+    let out = run(r"
+        var b = document.createElement('button'), s = document.createElement('select');
+        var f = document.createElement('form'), d = document.createElement('div');
+        var svg = document.createElementNS('http://www.w3.org/2000/svg', 'select');
+        document.body.appendChild(f);
+        f.appendChild(s);
+        f.appendChild(b);
+        var seen = [b.type];
+        s.appendChild(b);
+        seen.push(b.type);
+        s.appendChild(d);
+        s.appendChild(b);
+        seen.push(b.type);
+        b.setAttribute('command', '');
+        b.setAttribute('commandfor', '');
+        b.type = 'SuBmIt';
+        seen.push(b.type);
+        b.removeAttribute('type');
+        b.removeAttribute('command');
+        b.removeAttribute('commandfor');
+        d.appendChild(b);
+        seen.push(b.type);
+        svg.appendChild(b);
+        seen.push(b.type);
+        f.appendChild(b);
+        seen.push(b.type);
+        f.removeChild(b);
+        seen.push(b.type);
+        seen.join(',');
+    ");
+    assert_eq!(
+        out,
+        "submit,button,button,submit,submit,submit,submit,submit"
+    );
+}
