@@ -2,7 +2,7 @@
 //! atomic boxes into the ordered [`InlineItem`] list an IFC is packed from.
 
 use elidex_ecs::{EcsDom, Entity, PseudoElementMarker, TextContent};
-use elidex_plugin::{ComputedStyle, Display, Position, TextTransform};
+use elidex_plugin::{ComputedStyle, Display, Position, TextTransform, WhiteSpace};
 use elidex_text::apply_text_transform;
 
 use super::whitespace::collapse_inline_whitespace;
@@ -302,6 +302,20 @@ fn collect_inline_items_inner(
                         )));
                     }
                 }
+                continue;
+            }
+            // `br { display-outside: newline }` (HTML §15.3.4): the element is a forced
+            // line break and its children generate nothing (CSS Display 3, appendix B).
+            // `pre-line` gives the break the white-space rules of a preserved segment
+            // break (CSS Text 3 §4.1.1) whatever the element's own `white-space` is.
+            // No group key: a break has no glyph to paint.
+            if style.display == Display::Inline
+                && dom.has_tag(child, "br")
+                && dom.is_html_namespace(child)
+            {
+                let mut run = StyledRun::from_style(child, child, String::from("\n"), &style, None);
+                run.white_space = WhiteSpace::PreLine;
+                items.push(InlineItem::Text(run));
                 continue;
             }
             // Inline element: use its own style for its children. Every inline
