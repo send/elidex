@@ -622,49 +622,32 @@ fn parse_mutation_observer_init(
     let wk_attribute_filter = ctx.vm.well_known.attribute_filter;
     let wk_length = ctx.vm.well_known.length;
 
-    let mut attributes_explicit = false;
-    let mut character_data_explicit = false;
-
-    if let Some(v) = super::observer_common::read_dict_field(ctx, opts_id, wk_child_list)? {
-        init.child_list = ctx.to_boolean(v);
-    }
-    if let Some(v) = super::observer_common::read_dict_field(ctx, opts_id, wk_attributes)? {
-        init.attributes = ctx.to_boolean(v);
-        attributes_explicit = true;
-    }
-    if let Some(v) = super::observer_common::read_dict_field(ctx, opts_id, wk_character_data)? {
-        init.character_data = ctx.to_boolean(v);
-        character_data_explicit = true;
-    }
-    if let Some(v) = super::observer_common::read_dict_field(ctx, opts_id, wk_subtree)? {
-        init.subtree = ctx.to_boolean(v);
-    }
-    if let Some(v) = super::observer_common::read_dict_field(ctx, opts_id, wk_attribute_old_value)?
-    {
-        init.attribute_old_value = ctx.to_boolean(v);
-    }
-    if let Some(v) =
-        super::observer_common::read_dict_field(ctx, opts_id, wk_character_data_old_value)?
-    {
-        init.character_data_old_value = ctx.to_boolean(v);
-    }
+    // Web IDL §3.2.17 step 4.1: Get and convert each member in
+    // lexicographical order before invoking the next getter.
     if let Some(value) = super::observer_common::read_dict_field(ctx, opts_id, wk_attribute_filter)?
     {
         init.attribute_filter = Some(parse_attribute_filter(ctx, value, wk_length)?);
     }
 
-    // DOM §4.3.1 observe step 1 enables omitted attributes when
-    // attributeOldValue or attributeFilter is present. The VM violates
-    // step 1 for attributeOldValue: false without a filter.
-    if !attributes_explicit && (init.attribute_old_value || init.attribute_filter.is_some()) {
-        init.attributes = true;
-    }
-    // DOM §4.3.1 observe step 2 enables omitted characterData when
-    // characterDataOldValue is present. The VM violates step 2 for
-    // characterDataOldValue: false.
-    if !character_data_explicit && init.character_data_old_value {
-        init.character_data = true;
-    }
+    let mut read_bool = |key| -> Result<Option<bool>, VmError> {
+        Ok(super::observer_common::read_dict_field(ctx, opts_id, key)?
+            .map(|value| ctx.to_boolean(value)))
+    };
+    let attribute_old_value = read_bool(wk_attribute_old_value)?;
+    let attributes = read_bool(wk_attributes)?;
+    let character_data = read_bool(wk_character_data)?;
+    let character_data_old_value = read_bool(wk_character_data_old_value)?;
+    init.child_list = read_bool(wk_child_list)?.unwrap_or(false);
+    init.subtree = read_bool(wk_subtree)?.unwrap_or(false);
+
+    // DOM §4.3.1 observe steps 1–2 use member presence, including false,
+    // to enable an omitted mutation type. Only true requests old data.
+    init.attributes =
+        attributes.unwrap_or(attribute_old_value.is_some() || init.attribute_filter.is_some());
+    init.character_data = character_data.unwrap_or(character_data_old_value.is_some());
+    init.attribute_old_value = attribute_old_value.unwrap_or(false);
+    init.character_data_old_value = character_data_old_value.unwrap_or(false);
+
     // DOM §4.3.1 observe step 4 rejects attributeOldValue: true
     // with attributes: false.
     if init.attribute_old_value && !init.attributes {
