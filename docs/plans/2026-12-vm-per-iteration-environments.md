@@ -108,7 +108,7 @@ scope/visitor.rs:79–124 の loop ごとの Block と compiler/resolve.rs:27–
 これらは func_scopes[fc.func_scope_idx].scope_indices[0] の scope にあり、FunctionCompiler::new がその index で始まるので
 with_scope を通らない。with_scope は対象が scope_indices[0] でないことを debug_assert で確かめる。
 種別が Function かどうかだけでは区別できないので、区別は scope で行う。
-対象が別の関数に属する入口 (static block、B(a) §2) では命令を出さない。2b が所有を直すと同じ分類がそのまま効く。
+static block の直下の束縛も同じ (B(a) が自分の関数の scope を持たせる)。中の block は他の関数の中の block と同じに扱う。
 
 with_scope は B(a) の時点で Block、3 種類の for、switch、try 本体、catch、finally の全複製 (compile_finalizer) を既に受け持つ。
 E は入口を足さず、with_scope の 2 の位置を埋めるだけ。例外は with_scope を通らない compile_class と、for、for-in / for-of の頭部で反復ごとに出す命令 (下の表)。

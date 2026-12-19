@@ -1,7 +1,8 @@
 # VM P4 B(a)、B(b) — 字句スコープの入口と、入口での関数宣言の初期化
 
 2026-12-20、f234e343a、PM 1908、#11-vm-compiler-skips-analyzed-scopes と
-#11-vm-block-declaration-instantiation を閉じる。VM P4 の lane が実装する。
+#11-vm-block-declaration-instantiation を閉じ、#11-step9-class-extras の static block の関数の scope (2b の前半) を引き取る。
+VM P4 の lane が実装する。
 
 **いまページに見える症状** (a04371f5 で実測、§4)。`switch` の本体か `finally` の本体に書いた let、const、`for (let …)` は、
 入れ子の block や loop の中でも、使うと ReferenceError になる。外側に同じ名前の変数があれば、例外なしにその値を書き換える。
@@ -27,7 +28,8 @@ try と finally は兄弟で span が同じなので、span や兄弟の順序�
 
 - 文の NodeId と部分から scope index を引く表、全部の形の入口 (Block、3 種類の for、switch、try 本体、catch、finally の全複製)。
 - 全部の scope の関数宣言を、その scope に入る時に初期化すること: Block、try 本体、catch 本体 (引数を束縛した後)、
-  finally の全複製、switch の全 case、関数の本体 (script、関数、arrow)。例外は class の static block だけ (§2)。
+  finally の全複製、switch の全 case、関数の本体 (script、関数、arrow、class の static block)。
+- static block の子 compiler が、自分の関数の scope で名前を引き、自分の scope で finish すること。
 - class の計算された key を解析が訪ねること (X1 の D7)。
 
 loop の外の upvalue 共有は先行の branch で済んでいる。反復間の capture 分離 B(c) と、「間に loop が無い時だけ共有する」条件の
@@ -42,7 +44,7 @@ DOM lane はこの節から X1 (`2026-12-vm-abrupt-exit-x1-region-stack.md`、e1
 |---|---|---|
 | §1 の欠陥の表 | **D4**、**D4b**、**D7** の行と、表の下の D7 の段落。三つともこの PR で閉じる | D1、D1b、D2、D2b、D3、D5、D6 |
 | §2 の region の表 | Finalizer の「one finalizer entry」= この PR の compile_finalizer。region が持つのは Try の NodeId だけで足りる | region stack と walk。finally_stack と emit_pending_finally_bodies を region に置き換え、walk から compile_finalizer を呼ぶ |
-| §2.4 | 全部: 表、Try の三つの部分、compile_finalizer、欠落時の CompileError、計算された key、static block の例外、1338 が先の理由、catch 節 | 「Split with the scope-entry plan」をこの節への参照に替える |
+| §2.4 | 全部: 表、Try の三つの部分、compile_finalizer、欠落時の CompileError、計算された key、1338 が先の理由、catch 節。static block の例外は無くなる (§2) | 「Split with the scope-entry plan」をこの節への参照に替え、static block の例外の文を消す |
 | §3 | §14.2.2 の行、§14.15.2 の 2 行 (M は 14 から 11) | 残りの行 |
 | §4 の試験 | T5、T16、T17、T18、T19 の全部 | T1–T4、T6–T15 |
 | §4 の「一度は赤を見る」表 | finalizer の scope を外側から取る行 (T5)、finally_ip をずらす行 (T16)、key を訪ねない行 (T19) | 残りの行。X1 の後も T5、T16–T19 は緑のまま |
@@ -64,7 +66,8 @@ member の関数や値より前に class の scope で訪ねさせる。この P
 いまも「no function scope found」の CompileError になる。しかし key の中の class の static block は、関数の scope を引かずに
 文を直接 compile する (compiler/expr_class.rs:466–487) ので、
 `class C { [(class { static { try {} finally {} } }, 'k')]() {} }` はいま compile できる。表の欠落を CompileError にすると、
-key を訪ねない限りこの script 全体が拒まれる。代入の分割 pattern も解析は訪ねないが、compiler は中の式を出さずに
+key を訪ねない限りこの script 全体が拒まれる。static block が自分の scope を引く時も同じ。
+代入の分割 pattern も解析は訪ねないが、compiler は中の式を出さずに
 未対応の例外を出す (compiler/expr_assign.rs:272) ので欠落は起きない。
 
 **with_scope (NEW、compiler/function.rs)**。文の NodeId、部分、呼び出し側の束縛 (catch の引数だけ)、
@@ -78,18 +81,8 @@ key を訪ねない限りこの script 全体が拒まれる。代入の分割 p
 5. 処理。
 6. Result の成否を問わず index を復元する。
 
-- **別の関数に属する index**。static block の子 compiler (compiler/expr_class.rs:473) は、現状親の関数を借りている。
-  表の index が func_scopes[fc.func_scope_idx].scope_indices に無ければ、1 の切替も 4 の初期化もせず、入った時の index のまま
-  3 と 5 だけを行う。既存の解決を維持し、借りた関数の同名の束縛へ書かない。これは「index はあるが別の関数のもの」の例外で、
-  欠落とは別。static block は 2b が所有関数を、class 本体は K が入口を直した後に適用し、この PR の完了範囲に含めない。
-- **static block の関数宣言は 2b (#11-step9-class-extras) に残る**。直下のものも、その中の block のものも、2b なしでは正しくできない。
-  子 compiler は囲む関数の func_scope_idx と current_scope_idx で名前を引き、finish も囲む関数の FunctionScope
-  (local の数、upvalue の表) を使う (compiler/expr_class.rs:473–484)。解析は static block を独立した関数の境界とするので、
-  g の slot は static block の FunctionScope の番号で決まる。関数を作っても、本体の `g()` は囲む関数の表を引いて g を見つけない。
-  その番号の slot に書けば、囲む関数の番号で動く frame の別の束縛に当たる。さらに、その関数が外側を捕捉すると
-  create_upvalue_chain は static block の表に upvalue を足すが、finish は囲む関数の表を写すので、実行時の番号が合わない。
-  直すには二つの index と finish の引数を static block のものに替える必要があり、それは 2b の成果物そのもの。
-  2b がそこを替えて本体を compile_body に通せば、直下も中の block もこの PR の仕組みで初期化される。
+- 表の index が func_scopes[fc.func_scope_idx].scope_indices に無ければ、これも CompileError とする。
+  static block が自分の関数の scope を持つ (下) ので、別の関数の index を引く入口は残らず、例外を置かない。
 - 全部の入口を with_scope に集め、find_child_block_scope と find_child_catch_scope を両方消す。
   終わった時、fc.current_scope_idx への代入は with_scope の中だけに残る。
 
@@ -118,11 +111,25 @@ compiler/expr_function.rs:207–248 にある同じ loop をここへ移す。�
 Closure、SetLocal (script では今と同じく SetGlobal もある)、Pop を出す。stack の増減はゼロで、switch の判別式が下に残っていてもよい。
 compiler/stmt.rs:31–39 の宣言の位置は何もしないまま残す。
 
+- var と関数の slot を undefined にする同じ loop も三つある (compiler/mod.rs:88–103、compiler/expr_function.rs の二か所)。
+  initialize_var_slots (NEW、同 file) 一つにし、引数の処理の前という今の位置で呼ぶ。
 - 関数の本体は compile_body (NEW、同 file) 一つで compile する。instantiate_functions、文の並び、末尾の ReturnUndefined の順で、
   いま script、compile_nested_function、arrow の block 本体に同じ形が三つある。呼び出し側は引数と arguments の準備だけを持つ。
   instantiate_functions を呼ぶのは compile_body と with_scope の二か所になる。
 - **arrow**: compile_arrow_function には初期化の loop が無く、`() => { return g(); function g(){} }` の g は undefined のまま。
   compile_body を通すと直る。式だけの本体は変わらない。
+- **static block**: 子 compiler (compiler/expr_class.rs:473–484) は、
+  解析が static block を関数の境界としている (scope/visitor.rs:555) のに、
+  囲む関数の二つの index で名前を引き、囲む関数の scope で finish する。この三つを自分のものに替える。
+  find_func_scope_for_span が ScopeKind を引数に取り (NEW)、ScopeKind::StaticBlock と member.span で引く。見つからなければ CompileError。
+  本体は initialize_var_slots と compile_body で compile する (§15.7.12 step 2–3)。
+  **呼び出しは変えない**。いまも class の評価ごとに Op::Closure が新しい関数を作り、upvalue は囲む frame から取るので、
+  finish が写す表が正しくなれば外側の変数はそのまま捕捉される。Op::CallMethod は constructor を receiver にして呼ぶので this は class のまま、
+  普通の呼び出しなので new.target は undefined のまま。home object は frame にいまも無く、super の読み書きと一緒に 2b と super の子に残る。
+  static block の中の `new.target` を parser が拒むこと (parser/primary.rs:468–478) も変えない。
+- **static block から読む class 自身の名前** (`class C { static { C.x = 1 } }`) は、この PR の後も動かない。いまは必ず ReferenceError。
+  後は内側の束縛を捕捉するが、compile_class がそれを初期化するのは全 member の後 (compiler/expr_class.rs:496–520) なので undefined が読める。
+  順を直すのは親表の K。`this.x = 1` は動く。
 - 並びは、Block、try 本体、catch、finally が本体の文、switch が全 case と default の consequent を渡す。
   3 種類の for の頭部の scope に関数宣言は無いので、for だけが空の並びを渡す。
 - 関数の名前は block の scope にだけ束縛する。block の外へ写す処理 (§14.2.3 と §10.2.11 の Normative Optional の段) は
@@ -144,7 +151,8 @@ compiler/stmt.rs:31–39 の宣言の位置は何もしないまま残す。
 | ECMA-262 §14.15.2 | 1–5,7–9 | identifier parameter, then the functions and statements of the body | with_scope | ✓, patterns and step 6 are row 0bc | yes |
 | ECMA-262 §14.15.2 | 1 | catch without parameter | with_scope | ✓ | yes |
 | ECMA-262 §14.15.3 | 1–6 | the scope of the finalizer on every way into it | compile_finalizer | scope only, how often and in which order is X1 | yes |
-| ECMA-262 §10.2.11 | 37 | functions of a function body, arrows included | compile_body, instantiate_functions | static blocks are 2b | yes |
+| ECMA-262 §10.2.11 | 37 | functions of a function body, arrows included | compile_body, instantiate_functions | ✓ | yes |
+| ECMA-262 §15.7.12 | 2–3 | functions and statements of a static block, no arguments | initialize_var_slots, compile_body | step 6 is not lowered anywhere | yes |
 
 ### §3.1 User-input touch audit
 
@@ -152,8 +160,9 @@ case 式、宣言の初期化、loop の RHS、finally の本体が同名の束�
 webref body ecma262 で sec-switch-statement-runtime-semantics-evaluation、sec-block-runtime-semantics-evaluation、
 sec-blockdeclarationinstantiation、sec-runtime-semantics-catchclauseevaluation、sec-try-statement-runtime-semantics-evaluation、
 sec-runtime-semantics-caseblockevaluation、sec-runtime-semantics-caseclauseisselected、
-sec-runtime-semantics-forloopevaluation、sec-runtime-semantics-forinofheadevaluation、sec-functiondeclarationinstantiation を照合。
-K=1、M=13。
+sec-runtime-semantics-forloopevaluation、sec-runtime-semantics-forinofheadevaluation、sec-functiondeclarationinstantiation、
+sec-runtime-semantics-evaluateclassstaticblockbody を照合。
+K=1、M=14。
 
 ## §4. 実装前の赤と対照
 
@@ -194,7 +203,7 @@ catch 本体の `const k = 4; r = k` は 4、`const k = 9; try { const k = 4; } 
 
 - **T5**: 外側、try 本体、catch の引数、finally のそれぞれに番兵の x を置き、finalizer から直接と closure で読み書きする。
   各々が自分の x だけを見る。finalizer へは正常終了、return、break、continue、throw で入り、二重の finalizer、static block の中
-  (前後で同じ) でも見る。`catch (x)` と外側の x は、外側が不変。
+  でも見る。`catch (x)` と外側の x は、外側が不変。
   `let x = 0; try {} finally { const x = 2; if (false) x = 3 } return 1` は 1、代入が実行される形は TypeError (1338 が前提)。
   X1 の前なので、残った handler (D1)、throw する finalizer の二重実行 (D3)、try の中だけの jump (D5) を踏まない形にする:
   break と continue の対象は try の外の while か for、脱出で入る finalizer は throw せず、脱出の後に同じ frame で throw しない。
@@ -208,12 +217,33 @@ catch 本体の `const k = 4; r = k` は 4、`const k = 9; try { const k = 4; } 
 **表と解析** (Rust と JS)
 
 - Block、3 種類の loop、switch、Try の三つの部分の index と所有関数、正常時とエラー時の復帰を照合。
-  try と finally の index は別。表の欠落は CompileError で、別所有者の例外と区別する。
+  try と finally の index は別。表の欠落も、別の関数の index も CompileError。
 - **T19** (D7): `class C { [(() => 'k')()]() {} }` が動き method が k を持つ。key だけで使う arguments が届く。
   static block の中の key の arguments は早期エラー。key の中の class の static block に try / finally、block、for、switch を置いた
   上の例が compile でき、static の field の key でも同じ。この static block の例はいま compile できるので、退行の対照でもある。
-- `function f(){var localOnly; class C {static { {localOnly;} }} return 1} f()` は 1 のまま。
-  static block 内の switch と finally でも異なる関数の index を誤って使わず、case に関数宣言があっても外側の同名の束縛に書かない。
+
+**static block** (現状は code の読み、* は親表の 2b の行の実測)
+
+- `function f(){var localOnly; class C {static { {localOnly;} }} return 1} f()` は 1 のまま。localOnly は upvalue になる。
+- 隔離: `function f() { var v = 'outer'; class C { static { var v = 'inner' } } return v }` は 'outer' のまま (*)。
+  `let v = 1; class C { static { let v = 2; globalThis.out = v } }` の out は 2 で、外側の v は 1 のまま。
+- 捕捉: `var out = ''; class C { static { out = 'ran' } } out` は "ran" (現状 "" *)。`let n = 0; class C { static { n = 1 } } n` は 1
+  (現状 ReferenceError *)。`function g() { let x = 'outer'; let read; class C { static { let x = 'inner'; read = () => x } } return [x, read()] }` は
+  ['outer', 'inner'] (現状 ReferenceError *)。二段の関数の外の変数も、static block の中の arrow から読み書きできる。
+- 関数: 下の「関数の本体」の組を、直下と、中の Block、switch、try、catch、finally で試す。宣言より前の呼び出し、generator、async、
+  外から見えないこと。`class C { static { globalThis.out = typeof g; function g(){} } }` の out は "function" (現状 "undefined")。
+  case に関数宣言があっても外側の同名の束縛に書かない。
+- this は class、中の arrow の this も class。入れ子の class の static block は自分の this を見る。
+- loop の中の class: 各回の static block は自分の frame を持つので、`for (…) { class C { static { let c = 0; r.push(() => ++c) } } }` の
+  二つの closure は [1,1]。同じ static block の中の二つの closure は c を共有する (先行の共有の規則で、static block は loop の深さを 0 から
+  数え直す)。loop の中で static block の外にある let は、E までの間 closure ごとの cell のまま (#11-vm-per-iteration-loop-environment)。
+- `arguments` の早期エラーは解析が出すので変わらない (直下と arrow の中は SyntaxError、中の普通の関数では使える)。`await` の早期エラーは
+  親表の A の子のもの。module mode に入れない今は、この PR で届くようにはならない。
+- **class 自身の名前** (K までの値を記録する試験): `class C { static { globalThis.out = typeof C } }` の out は仕様では "function"、
+  この PR の後は "undefined"。K がこの期待値を替える。
+- **初期化前の読み** (一つの後退を記録する試験、#11-vm-upvalue-tdz-check を名指す): `{ class C { static { x } } let x = 1 }` は仕様では
+  ReferenceError。いまは囲む関数の let と class をいつ読んでも ReferenceError になるので、この形だけ偶然正しい。この PR の後は、普通の関数からの
+  読みと同じく undefined が読める。
 
 **関数の本体**
 
@@ -229,7 +259,7 @@ catch 本体の `const k = 4; r = k` は 4、`const k = 9; try { const k = 4; } 
 
 緑の対照も同じ実行から取る: 普通の関数、object の method、class の constructor の直下の関数宣言は呼べて 1。
 
-次の各場所で同じ組を試す: Block、arrow の本体、try 本体、catch 本体、finally (全部の入り方)、switch。
+次の各場所で同じ組を試す: Block、arrow の本体、try 本体、catch 本体、finally (全部の入り方)、switch、static block (上)。
 
 - 宣言より前の呼び出しが動く。generator の宣言は next() が、async の宣言は Promise が返る。
 - 場所の外では名前が見えない。外側に束縛が無ければ `typeof g` は "undefined"、外側に `g = 1` があれば 1 のまま。
@@ -238,10 +268,6 @@ catch 本体の `const k = 4; r = k` は 4、`const k = 9; try { const k = 4; } 
 - **loop** (既知の欠陥を記録する試験、#11-vm-per-iteration-loop-environment を名指す):
   `(function(){ const r=[]; for (let i=0;i<2;i++) { function g(){ return i } r.push(() => g) } return r[0]() === r[1]() })()` は
   仕様では false、E までは true (code の読み)。E がこの期待値を false に替える。
-- **static block** (今の値を記録する試験、#11-step9-class-extras の 2b を名指す):
-  `class C { static { globalThis.out = typeof g; function g(){} } }` と、中の block に置いた
-  `class C { static { { globalThis.out = typeof g; function g(){} } } }` の out は、仕様では "function"、code の読みでは今もこの PR の後も "undefined"。
-  直に呼ぶ形は今は ReferenceError。2b が期待値を替える。
 - 対照: script と関数の直下の関数宣言は、compile_body へ移す前後で bytecode が同じ。
 
 ### §4.1 分岐の限界
@@ -271,34 +297,36 @@ byte 数をこの節に書く。commit 1 が main で、最後の commit がこ�
 
 ## §5. 実装の commit の順
 
-どの commit でも、いま正しい結果を誤りに変えず、一つの文の中で宣言と読みが別の scope を見る状態も作らない。順はこの二つで決まる。
+どの commit でも、いま正しい結果を誤りに変えず (例外は §4 の static block の初期化前の読みだけ)、一つの文の中で宣言と読みが別の scope を見る状態も作らない。順はこの二つで決まる。
 
-- **block、try、catch の関数宣言 (6) を、switch (7) と finally (8) より前に置く**。最後に置くと途中で退行する。
+- **block、try、catch の関数宣言 (6) を、static block (7)、switch (8)、finally (9) より前に置く**。最後に置くと途中で退行する。
   switch と finally の中の block は、いま span の検索で見つからず外側の scope のまま compile されるので、
   `function f(g){ switch(0){ case 0: { return typeof g; function g(){} } } } f(()=>0)` は外側の g を読んで "function" になる。
-  7 が CaseBlock に入ると中の block も見つかり、初期化されない内側の g を読んで "undefined" に変わる。6 が先にあれば "function" のまま。
-  finally の中の block、try、catch でも同じことが 8 で起きる。
-- **finally の直下の関数宣言は 8 の中で渡す**。8 が finalizer の scope に入るのと同時でないと、同じ退行が直下の宣言で起きる。
-- **switch と finally の切替 (7、8) を、Block と loop を表へ移す 9 より先に置く**。先に表へ移すと、switch の中の block だけが CaseBlock を
-  見て、case の宣言はまだ外側に書かれる。7 と 8 の後なら、表への移行で bytecode は変わらない。
+  8 が CaseBlock に入ると中の block も見つかり、初期化されない内側の g を読んで "undefined" に変わる。6 が先にあれば "function" のまま。
+  finally の中の block、try、catch でも同じことが 9 で起き、static block の中の block では 7 で起きる。
+- **static block の所有を直す 7 を、with_scope (8) より前に置く**。後に置くと、別の関数の index の例外を一度作って消すことになる。
+- **finally の直下の関数宣言は 9 の中で渡す**。9 が finalizer の scope に入るのと同時でないと、同じ退行が直下の宣言で起きる。
+- **switch と finally の切替 (8、9) を、Block と loop を表へ移す 10 より先に置く**。先に表へ移すと、switch の中の block だけが CaseBlock を
+  見て、case の宣言はまだ外側に書かれる。8 と 9 の後なら、表への移行で bytecode は変わらない。
 
 | # | 内容 | 振る舞い | file |
 |---|---|---|---|
 | 1 | §4 の赤と対照、§4.1 の生成器と main での測定。出力は PR の本文に置く | 変えない | vm/tests/ の新しい file、vm/tests/mod.rs |
 | 2 | 計算された key を訪ねる (D7、T19 の JS の部分) | 変わる | scope/visitor.rs、scope/tests.rs |
 | 3 | 表 stmt_scopes を全部の形で埋める。compiler はまだ読まない | 同じ | scope/mod.rs、scope/visitor.rs、scope/tests.rs |
-| 4 | instantiate_functions と compile_body。script と関数だけ移す | bytecode が同じ | compiler/mod.rs、compiler/expr_function.rs |
+| 4 | initialize_var_slots、instantiate_functions、compile_body。script と関数を移し、arrow は initialize_var_slots だけ | bytecode が同じ | compiler/mod.rs、compiler/expr_function.rs |
 | 5 | arrow の block 本体を compile_body に通す | 変わる | compiler/expr_function.rs |
 | 6 | Block、try 本体、catch が、今の入口のまま instantiate_functions を呼ぶ。span の検索で scope が見つからない時 (switch と finally の中、static block) は呼ばない | 変わる | compiler/stmt.rs |
-| 7 | with_scope と switch、case の関数宣言 | 変わる | compiler/function.rs、compiler/stmt.rs |
-| 8 | Try の三つの部分を with_scope に、compile_finalizer、finalizer の関数宣言、finally_stack の要素。find_child_catch_scope を消す | 変わる | compiler/stmt.rs |
-| 9 | Block と 3 種類の for を with_scope に移し、find_child_block_scope を消す。§4.1 の PR での測定と、この memo の表への記入 | bytecode が同じ | compiler/stmt.rs、compiler/stmt_loop.rs、この memo |
+| 7 | static block が自分の関数の scope を使い、compile_body を通る | 変わる | compiler/expr_class.rs、compiler/expr_function.rs |
+| 8 | with_scope と switch、case の関数宣言 | 変わる | compiler/function.rs、compiler/stmt.rs |
+| 9 | Try の三つの部分を with_scope に、compile_finalizer、finalizer の関数宣言、finally_stack の要素。find_child_catch_scope を消す | 変わる | compiler/stmt.rs |
+| 10 | Block と 3 種類の for を with_scope に移し、find_child_block_scope を消す。§4.1 の PR での測定と、この memo の表への記入 | bytecode が同じ | compiler/stmt.rs、compiler/stmt_loop.rs、この memo |
 
-7 と 8 は 2 と 3 の後でなければならない (表の欠落が CompileError になるため)。
+7 は 2 の、8 と 9 は 2 と 3 の後でなければならない (表の欠落が CompileError になるため)。
 先行の共有の修正 (branch vm-share-captured-bindings) も scope/mod.rs と scope/visitor.rs の loop を変えるので、その着地後の main から始める。
 
 **行数**。compiler/stmt.rs は 708 行。二つの検索関数、保存と復元、finalizer の 4 か所の loop が消え、compile_finalizer と
 with_scope の呼び出しが増える。差はおよそ数十行以内の見込みで、1,000 行を超えない。compiler/function.rs は 504 行、
-scope/visitor.rs は 675 行、compiler/expr_function.rs は 336 行で、どれも超えない。先行の分割は要らない。
+scope/visitor.rs は 675 行、compiler/expr_class.rs は 657 行、compiler/expr_function.rs は 336 行で、どれも超えない。先行の分割は要らない。
 
 host、DOM、ECS には触れない。解析と compiler の内部だけを変える。
