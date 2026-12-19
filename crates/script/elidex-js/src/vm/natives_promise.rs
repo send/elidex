@@ -325,7 +325,7 @@ impl VmInner {
     ///
     /// HTML §8.1.7.3 "perform a microtask checkpoint".  It runs at the end of
     /// a task or an embedder call, and after a page callback when nothing runs
-    /// below it ([`Self::invoke_callback`]).
+    /// below it (`invoke_callback`).
     pub(crate) fn drain_microtasks(&mut self) {
         if self.microtask_drain_depth > 0 {
             return;
@@ -405,7 +405,7 @@ fn drain_queue_pass(vm: &mut VmInner) {
 /// HTML §8.1.4.7 "notify about rejected promises": empty the list and queue
 /// one task for what was on it.  A promise rejected from that task on stays on
 /// the list until the turn has ended (VM-defined, see
-/// [`VmInner::rejections_reported_this_turn`]).
+/// `rejections_reported_this_turn`).
 fn notify_about_rejected_promises(vm: &mut VmInner) {
     if vm.pending_rejections.is_empty() {
         return;
