@@ -980,7 +980,7 @@ handler の中の kind の分岐 (`event_handlers.rs:150`) 1 つなので、`but
 | `#11-button-type-auto-state` | **member** (`fe0` で閉じる) | §1.5 |
 | `#11-form-requestsubmit-reentrancy-guard` | **member** (`fe2` で constructing の marker と、構築の再入が null を返すこと。`fe4a` で requestSubmit の step 2 と firing の marker。`fe4a` で閉じる) | 2 つの flag は Q2 の決定そのもの。別にすると同じ component を 2 つの plan が定義する |
 | `#11-form-validation-snapshot-before-invalid-events` | **member** (`fe3` で閉じる)。PM 1739 の列挙に無い slot だったが、PM 1746 が member を認めた (§7.3 OQ-2) | Q4-f: driver が validation を呼ぶには algorithm が elidex-form に要る。移す時に仕様どおりに書けば閉じる |
-| `#11-implicit-submission-default-button-and-field-count` (Owner: Layout → **L3**、PM 1746。Layout への連絡は PM。Re-eval は台帳の見出しで 2027-01-15) | **member** (`fe5` で閉じる)。PM 1746 が認めた (§7.3 OQ-2) | slot の trigger (「`handle_form_submit` か form-submission algorithm に触る PR」) は **`fe0` で発火する** (R1.3、L10: `fe0` は `build_form_submission` の中の submit button の判定 (`submit.rs:173`) を `is_submit_button` に替える。これは form-submission algorithm に触る PR である。R1.2 は `fe1`、R1.1 は `fe5` と書いていた)。閉じるのは `fe5`: Enter が driver に渡す submitter を決めないと `fe5` は書けない (今は text control を submitter として渡しており、SubmitEvent.submitter に出てしまう) |
+| `#11-implicit-submission-default-button-and-field-count` (Owner: Layout → **L3**、PM 1746。Layout への連絡は PM。Re-eval は台帳の見出しで 2027-01-15) | **member** (`fe5` で閉じる)。PM 1746 が認めた (§7.3 OQ-2) | slot の trigger (「`handle_form_submit` か form-submission algorithm に触る PR」) は **`fe1` で発火する** (PM 1902: `submit.rs:173` の末尾追加は「submitter が button か」を問う所で、`fe0` は替えない。§6 F1。末尾追加を削除し、entry list の構築を置き換える `fe1` が form-submission algorithm に触る PR である)。閉じるのは `fe5`: Enter が driver に渡す submitter を決めないと `fe5` は書けない (今は text control を submitter として渡しており、SubmitEvent.submitter に出てしまう) |
 | `#11-form-navigation` | **一部 member、残りは接点** | member: `requestSubmit` / `submit()` が navigation に届くこと (Q4-c。口が drain される文書で: iframe の文書は下の `#11-browsing-context-model-window-open-postmessage` の行)、step 12-17 と urlencoded の serialize を送信の algorithm の中 (plan の段) で仕様の順に行うこと (Q4-d。R1.7: action の解析の時点はここで閉じる)、step 1 / 5.9 / 9 の cannot navigate、`submit()` 経由の §4.10.22.3 step 4 (IBP-sandbox memo が A96 としてこの slot に付けた義務)。script の入口の分は `fe4a` (cannot navigate、step 4) と `fe4b` (navigation に届くこと、serialize) で入る。shell の click の経路で cannot navigate が効くのは `fe5` (その経路が driver を通る時) で、A96 の義務が全部の入口で解けるのも `fe5` (R1.2、J20)。PM 1746 が slot を狭める案を認めた (§7.3 OQ-4)。接点 (slot に残る): multipart / text/plain の encoder (multipart は VM host の既存の encoder を engine に依らない crate に移して共有する facet、PM 1842 (5))、step 6 の encoding の選択、target / noopener / navigable の選択 (step 18-23)、scheme の表 (step 26 の http(s) 以外の行)、historyHandling、navigate の formDataEntryList (Q4-d の 6)。解析の base は `#11-document-base-url` (下の行)。base の shell の tail に在る multipart → urlencoded の黙った代替 (`form_input.rs:261-266`、slot ID が無い) は、`fe4b` が serialize と一緒に elidex-form に移し、この slot の ID の comment を付ける。slot の本文の書き換えは §7.4 |
 | `#11-form-urlencoded-crlf` (PM 1832、Owner L3。台帳に行が在る。R1.6、PM 1836。R1.7、PM 1842) | **接点** | urlencoded の serializer が name と value の改行を CRLF に正規化しない (HTML §4.10.22.6 の step 2.1 / 2.3)。`fe4b` は serializer を呼ぶ場所を shell の tail から elidex-form の driver に移すが、**serializer の中身は変えない** (Q4-d の 1。入れない理由も同じ所: PM 1836 の末尾の文)。受け手はこの slot の単位で、Trigger は `fe4b` の着地、Re-eval は 2027-01-31 (PM 1842 (2)-(4))。その単位は、form の側の serializer を URLSearchParams と同じ URL §5.2 の実装に替えることも含む (PM 1842 (5): engine に 2 つ在る urlencoded の serializer の一本化)。ID の comment は CS の PR (#1021 `207d83d1`) が置いた。`fe1` と `fe4b` が運ぶ (§5.1、PM 1842 (7))。`fe4b` の cell は改行を含む値の serialize の結果を期待値に固定しない |
 | `#11-document-base-url` (Owner Layout、Re-eval 2027-01-31) | **接点** | 2 つ。(1) §4.10.22.3 step 14 の解析の base (submitter の node document の document base URL) と encoding (その文書の character encoding)。`fe4b` の driver は base の tail と同じく文書の URL を base にして解析し、`<base>` を読まない (Q4-d の 4)。(2) step 13-14 の文書の URL を読む sink の一時の口 `document_url` を消すこと: 文書の URL の home はこの slot の plan が決め (台帳 `:658`、`:665`、PM 339)、決まった時に driver の読みを home の読みに替える。この slot は document base URL を全部の読み手が読む 1 つの事実にする program で、読み手を性質で定める (seed の grep に base の `form_input.rs:225` が当たる)。`fe4b` は解析の位置と `document_url` の doc comment にこの ID を書く。elidex-form の中に 2 つ目の導出を作らず、ECS の側に URL の写しも作らない |
@@ -1878,8 +1878,8 @@ step 2 の判定の関数を先に作る案は採らない: `fe4a` の driver �
 - **1000 行の file** (R1.5 で `4e4fe923` で測り直し、test の file を足した: A5-6、§8 M46。R1.6: `88507838` までに行数が変わったのは
   `submit.rs` と `submit_tests.rs` だけ、§8 M50)。source: `elidex-form-core`
   `lib.rs` は 996 行、shell の `event_handlers.rs` は 953 行、VM の `event_target_dispatch.rs` は 874 行。`lib.rs` に触れるのは
-  `fe0` (kind の分類) と **`fe1`** (`from_element` の `form_owner` の初期化、`is_submittable`) の両方で、`fe5` は
-  `event_handlers.rs` に触れる。この 3 つの plan は、行を足す前に CLAUDE.md「1000-line debt」の判断 (cohesion seam があれば
+  `fe0` (kind の分類) と **`fe1`** (`from_element` の `form_owner` の初期化、`is_submittable`) の両方で、`event_handlers.rs` に
+  触れるのは `fe0` (click の submit の枝を `is_submit_button` で選ぶ) と `fe5` の両方である。この 3 つの plan は、行を足す前に CLAUDE.md「1000-line debt」の判断 (cohesion seam があれば
   単独の prereq split) を書く。
   **`elidex-form-core` に足す関数の置き場** (R1.7、G9。R1.6 は `fe0` / `fe1` / `fe6` が `lib.rs` に関数を足す前提のまま、置き場を
   書いていなかった): `lib.rs` は残り 4 行なので、新しい関数は `lib.rs` に置かない。`is_submit_button` (`fe0`、P0-b)、
@@ -2210,7 +2210,7 @@ per-PR plan を書く前に scout に回す問い。umbrella の決定はこれ�
 
 | # | 問い | 要る slice | 否定だった時 |
 |---|---|---|---|
-| F1 | `SubmitButton` の production の出現 23 件 (§8 M6) のうち、意味として「submit button か」を問うのはどれか (候補: `submit.rs:173`、`:306`、`event_handlers.rs:150`、`validation/mod.rs:153`)。R1.3 (L10): `submit.rs:173` は `build_form_submission` の中に在る (R1.4: この行は D17 の末尾追加の判定で、`fe1` が末尾追加ごと削除する。`fe0` が先に `is_submit_button` に替えることは変わらない)。`fe0` がこれを `is_submit_button` に替えると form-submission algorithm に触る PR になり、2 つの slot の trigger が `fe0` で発火する (§1.6、§7.4 の `fe0`) | `fe0` | — (分類の問い。`submit.rs:173` を意味の読み手に数えない結果になった場合だけ、trigger の発火は `fe1` に移る) |
+| F1 | `SubmitButton` の production の出現 23 件 (§8 M6) のうち、意味として「submit button か」を問うのはどれか (候補: `submit.rs:173`、`:306`、`event_handlers.rs:150`、`validation/mod.rs:153`)。**答え (PM 1902)**: `submit.rs:306` (述語の定義そのもの。`elidex-form-core` に移す) と `event_handlers.rs:150` の 2 つ。`submit.rs:173` は意味の読み手ではない: 末尾追加の条件で、HTML §4.10.22.4 の step 5.1 が外すのは「button で submitter でない」field だけなので、問うのは「submitter が button か」である (§2 の CONTENT × PRED)。述語に替えると、`submit` の listener が submitter に `commandfor` を足した時に、送るべき submitter の entry が落ちる。kind の読みのまま残し、`fe1` が末尾追加ごと削除する (D17)。`validation/mod.rs:153` は値ごとの検査が無い kind の枝で、述語を問わない | `fe0` | — (分類の問い。答えは左の列) |
 | F2 | shadow tree に入らず、深さの cap の無い tree order の walker は `elidex-ecs` `dom/tree/walkers.rs` のどれか。tree-model program の `tc` の着地の状態で名前が変わっていないか | `fe1` | 無ければ `fe1` が `form_owned_controls` の中に shadow root を踏まない walk を書く (cap なし)。`tc` が後からその読みを自分の accessor に替える (§2 の外との交点) |
 | F3 | VM に File object を bytes なしで作る host の関数があるか (`fe1-file-empty` の値を作る)。`form_data.rs` の `build_entry` が File を File のまま保つこと | `fe1`、`fe2` | 無ければ `fe1` が host に足す (File の生成は engine-bound な marshalling) |
 | F4 | `dispatch_script_event` は、script が stack に無い呼び出しで listener ごとに microtask checkpoint を走らせるか。`deliver_history_step_events` は発火の後に自分で `drain_microtasks` を呼んでいる (`history_events.rs`)。**測り方** (R1.3、L5): `fe4a` の plan が、`fe5` に依らない probe を書いて走らせる。VM の test から、script が stack に無い状態で `dispatch_script_event` (またはそれを同じ条件で通る既存の engine の入口) を直接呼び、2 つの listener のうち 1 つ目が microtask を queue して、2 つ目の listener との前後を記録する。shell の入口は `fe5` まで driver を通らないので、`fe5` の cell を red で走らせる測り方では `fe4a` の merge の前に答えが出ない | `fe4a` (probe)、`fe5` | 受け手は 2 段ある (R1.2、J4)。確かめる側は `#11-cs-routing-unverified-vm-p4` の「synchronous dispatch の間の listener ごとの microtask checkpoint」の項 (Owner VM P4。存在を確かめるための slot で、直す slot ではない)。直す側は、その確認で作られる `#11-microtask-checkpoint-stack-empty` (台帳の同じ行の Action: owner の probe で confirmed なら新 slot。まだ台帳に無い)。VM P4 の lane は停止中なので、その lane の probe を待たない: `fe4a` の plan の probe の結果を証拠として PM に渡し、直す側の slot の登録と持ち主を求める。`fe4a-microtask-order-api` / `fe5-microtask-order-shell` は red のまま残し、その修正が着地するまで `fe4a` / `fe4b` / `fe5` を merge しない (§5.1 の制約。辺が要ることを PM 経由で architect に上げる)。form 専用の checkpoint の呼び出しを sink に足して cell を通すことはしない |
@@ -2628,13 +2628,10 @@ member と接点の表は §1.6。台帳 (`project_open-defer-slots.md`) の状�
   そこで発火する: 記録は Slice 1 の landing (下の `fe0` の項と同じ内容)。
 - `fe0`: `#11-button-type-auto-state` を閉じる。`#11-invoker-commands` (PM 1754 で登録済み) に「`fe0` の後、
   form owner のある Auto の button は送信しない」を追記。
-  **trigger の記録** (R1.2 の J23 を、R1.3 の L10 で `fe1` から移した): `#11-implicit-submission-default-button-and-field-count`
-  と `#11-form-owner-ecs-component` は、どちらも trigger が `fe0` で発火する (前者: form-submission algorithm に触る PR —
-  `fe0` は `build_form_submission` の中の submit button の判定を替える。後者: L3 の form の program の次の slice。
-  reconciliation の Slice 1 が先に着地していれば、後者はそちらで発火済み)。`fe0` の landing で、発火したことと、閉じる /
-  引き継ぐ slice (前者は `fe5` で閉じる、Owner は Layout → L3 (PM 1746)。後者は本 umbrella では閉じず、`fe1` で本文を
-  直す) を記録する。Re-eval は上の承認の時の項で設定する。§6 F1 の分類が `submit.rs:173` を意味の読み手に数えなかった
-  場合だけ、前者の記録は `fe1` に移る。
+  **trigger の記録**: `#11-form-owner-ecs-component` の trigger (L3 の form の program の次の slice) が `fe0` で発火する
+  (reconciliation の Slice 1 が先に着地していれば、そちらで発火済み)。`fe0` の landing で、発火したことと、本 umbrella では
+  閉じず `fe1` で本文を直すことを記録する。Re-eval は上の承認の時の項で設定する。
+  `#11-implicit-submission-default-button-and-field-count` の記録は `fe1` の項にある (PM 1902、§6 F1)。
 - `fe1`: `#11-form-entry-hidden-charset`、`#11-form-requestsubmit-submitter-entry` を閉じる。
   R1.4: `#11-form-entry-datalist-ancestor` (PM 1813。step 5.1 の最初の条件)、
   `#11-form-disabled-submitter-entry` (PM 1775。`build_form_submission` の末尾追加を削除し、submitter は step 5.1 を通る)
@@ -2668,7 +2665,10 @@ member と接点の表は §1.6。台帳 (`project_open-defer-slots.md`) の状�
   「select の作業の単位」の項。R1.4 の文は「`fe1` が `init_select_options` に足した」だった)。
   form derived-state reconciliation の umbrella (§4.1 の `collect_control_entry` の行): 「`fe1` で `collect_control_entry` は
   `collect_entry_list` に置き換わった。step 5.1 の述語の読みは同じ」を追記 (R1.3、L1: 述語を作るのと読み手の切り替えは
-  Slice 1 で済んでいる。trigger の記録は `fe0` に移した: L10)。
+  Slice 1 で済んでいる)。
+  **trigger の記録** (PM 1902): `#11-implicit-submission-default-button-and-field-count` の trigger (form-submission algorithm に
+  触る PR) が `fe1` で発火する (末尾追加の削除と entry list の構築の置き換え)。`fe1` の landing で、発火したことと、`fe5` で
+  閉じること (Owner は Layout → L3、PM 1746) を記録する。
   D15 (textarea の wrapping transformation) は `fe1` では閉じない (R1.5、PM 1824 問1: `fe7`)。
   **`#11-form-entry-dirname` は閉じない** (R1.6。閉じるのは `fe6`)。base の ID の comment 2 つ (`submit.rs:187-189` の末尾追加の
   中、`:374-378` の `collect_control_entry` の doc comment) は、`fe1` が関数ごと消す所に在る: `fe1` は comment を
