@@ -28,7 +28,9 @@ use transport::TransportConfig;
 /// strings (UTF-8-lossy) in accept order.  The function
 /// shuts down once `responses.len()` connections have been
 /// served.
-async fn spawn_scripted_server(responses: Vec<Vec<u8>>) -> (u16, StdArc<StdMutex<Vec<String>>>) {
+pub(crate) async fn spawn_scripted_server(
+    responses: Vec<Vec<u8>>,
+) -> (u16, StdArc<StdMutex<Vec<String>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let recorded: StdArc<StdMutex<Vec<String>>> = StdArc::new(StdMutex::new(Vec::new()));
@@ -202,6 +204,39 @@ async fn preflight_acao_mismatch_blocks_request() {
     let request = cors_request("PUT", port, vec![]);
     let err = client.send(request).await.unwrap_err();
     assert_eq!(err.kind, NetErrorKind::CorsBlocked);
+}
+
+#[tokio::test]
+async fn preflight_fragments_distinguish_cache_keys_but_never_reach_http_targets() {
+    // The fragment alone exceeds http::Uri's length limit in the last case.
+    let long = "x".repeat(65_536);
+    let fragments = [None, Some(""), Some("part"), Some(long.as_str())];
+    let response = b"HTTP/1.1 204 No Content\r\n\
+        Access-Control-Allow-Origin: http://example.com\r\n\
+        Access-Control-Allow-Methods: PUT\r\n\
+        Access-Control-Max-Age: 60\r\n\
+        Connection: close\r\n\r\n";
+    let (port, recorded) =
+        spawn_scripted_server(vec![response.to_vec(); fragments.len() * 2]).await;
+    let client = test_client();
+    let mut keys = std::collections::HashSet::new();
+    for fragment in fragments {
+        let mut request = cors_request("PUT", port, vec![]);
+        request.url.set_query(Some("q=%23"));
+        request.url.set_fragment(fragment);
+        assert_eq!(build_preflight_request(&request).url, request.url);
+        assert!(keys.insert(PreflightCacheKey::from_request(&request).unwrap()));
+        assert_eq!(client.send(request).await.unwrap().status, 204);
+    }
+
+    // Each distinct current URL requires OPTIONS. RFC 9110 §7.1 excludes
+    // the fragment from both request targets, preserving the encoded '#'.
+    let recorded = recorded.lock().unwrap();
+    assert_eq!(recorded.len(), fragments.len() * 2);
+    for [options, put] in recorded.as_chunks::<2>().0 {
+        assert_eq!(options.lines().next(), Some("OPTIONS /data?q=%23 HTTP/1.1"));
+        assert_eq!(put.lines().next(), Some("PUT /data?q=%23 HTTP/1.1"));
+    }
 }
 
 #[tokio::test]

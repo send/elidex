@@ -63,7 +63,7 @@ impl App {
                         if let Some(ref db) = self.browser_db {
                             let title = &tab.window_title;
                             if let Err(e) = db.history().record_visit(
-                                &url,
+                                &elidex_net::display_url(&url),
                                 title,
                                 elidex_storage_core::browser_db::history::TransitionType::Link,
                             ) {
@@ -72,7 +72,10 @@ impl App {
                         }
                     }
                     ContentToBrowser::NavigationFailed { url, error } => {
-                        eprintln!("Navigation to {url} failed: {error}");
+                        eprintln!(
+                            "Navigation to {} failed: {error}",
+                            elidex_net::display_url(&url)
+                        );
                     }
                     ContentToBrowser::OpenNewTab(url) => {
                         new_tab_urls.push(url);
@@ -188,7 +191,7 @@ impl App {
                             .post_message_to_worker(&scope, data, origin, client_id);
                     }
                     ContentToBrowser::ManifestDiscovered { url } => {
-                        tracing::debug!(manifest_url = %url, "manifest discovered");
+                        tracing::debug!(manifest_url = %elidex_net::display_url(&url), "manifest discovered");
                         // TODO(M4-8): fetch manifest JSON, parse, apply to window
                     }
                     ContentToBrowser::StorageEstimate { origin_url } => {
@@ -371,7 +374,7 @@ impl App {
         // (cf. `open_new_tab`) → slot #11-window-level-tab-bar-position.
         for url in new_tab_urls {
             let (browser_chan, content_chan) = crate::ipc::channel_pair();
-            let title = format!("elidex \u{2014} {url}");
+            let title = crate::chrome::window_title(&url);
             let chrome = crate::chrome::ChromeState::new(Some(&url));
             if let Some(np) = &self.network_process {
                 let nh = np.create_renderer_handle();
