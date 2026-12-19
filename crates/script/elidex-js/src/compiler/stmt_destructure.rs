@@ -74,12 +74,10 @@ pub(super) fn compile_destructure_pattern(
                 fc.emit(Op::PopExceptionHandler);
                 let normal = fc.emit_jump(Op::Jump);
                 fc.patch_exception_handler(patch, Some(fc.pc()), None);
-                // Save the exception across user code in return(). A throw
-                // from return itself follows the shared IteratorClose policy
-                // tracked by #11-vm-iteratorclose-precedence-convention.
+                // Save the incoming throw before return() can run user code.
                 fc.emit(Op::PushException);
                 fc.emit(Op::Swap); // [exception iterator]
-                fc.emit(Op::IteratorClose);
+                fc.emit(Op::IteratorCloseThrow);
                 fc.emit(Op::Throw);
                 fc.patch_jump(normal);
             }

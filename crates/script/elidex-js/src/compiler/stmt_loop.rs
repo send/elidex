@@ -118,16 +118,6 @@ pub(super) fn compile_for_of(
 
     // Catch handler: gate IteratorClose on close_flag, then re-throw the
     // original exception.
-    //
-    // ⚠ A throw from `Op::IteratorClose` skips the re-throw below, so
-    // `.return()`'s error wins.  §7.4.11 IteratorClose says the opposite: step
-    // 5 returns the *original* `completion` when it is a throw, and only a
-    // non-throw completion reaches step 6 where `innerResult`'s error is
-    // surfaced.  This handler only ever runs on a throw, so the original should
-    // always win.  Pre-existing, moved verbatim from `stmt.rs`; owned by
-    // `#11-vm-iteratorclose-precedence-convention`, which carries the same
-    // inversion at 15 sites and must change `iter_close`'s signature to fix it
-    // completion-kind-dependently rather than per-site.
     let catch_ip = fc.pc();
     // Save the incoming throw before return() can handle another exception
     // and overwrite current_exception (ECMA-262 §7.4.11 step 5).
@@ -135,7 +125,7 @@ pub(super) fn compile_for_of(
     fc.emit_u16(Op::GetLocal, close_flag_slot);
     let skip_close = fc.emit_jump(Op::JumpIfFalse);
     fc.emit_u16(Op::GetLocal, iter_slot);
-    fc.emit(Op::IteratorClose);
+    fc.emit(Op::IteratorCloseThrow);
     fc.patch_jump(skip_close);
     fc.emit(Op::Throw);
 

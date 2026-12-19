@@ -139,7 +139,7 @@ pub(super) fn compile_yield_star(
     fc.emit_u16(Op::GetLocal, close_flag_slot);
     let skip_close = fc.emit_jump(Op::JumpIfFalse);
     fc.emit_u16(Op::GetLocal, iter_slot);
-    fc.emit(Op::IteratorClose);
+    fc.emit(Op::IteratorCloseThrow);
     fc.patch_jump(skip_close);
     fc.emit(Op::Throw);
 

@@ -2,9 +2,16 @@
 
 use super::coerce::{get_property, PROTO_CHAIN_LIMIT};
 use super::value::{
-    ForInState, JsValue, Object, ObjectKind, PropertyKey, PropertyStorage, VmError,
+    ForInState, JsValue, Object, ObjectKind, PropertyKey, PropertyStorage, VmError, VmErrorKind,
 };
 use super::VmInner;
+
+/// ECMA-262 §7.4.11 distinguishes incoming throws from every other completion.
+#[derive(Clone, Copy)]
+pub(super) enum CloseCompletion {
+    Throw,
+    NonThrow,
+}
 
 /// Format a `usize` into a stack-allocated buffer, returning a `&str`.
 /// Avoids heap allocation from `i.to_string()`.
@@ -328,48 +335,61 @@ impl VmInner {
     }
 
     /// `Op::IteratorClose` — keep the record rooted across the return getter and call.
-    pub(super) fn op_iterator_close(&mut self) -> Result<(), VmError> {
+    pub(super) fn op_iterator_close(&mut self, completion: CloseCompletion) -> Result<(), VmError> {
         let (iterator, _, done) = self.iterator_parts()?;
         let result = if done {
             Ok(())
         } else {
             self.mark_iterator_done()?;
-            self.iter_close(iterator)
+            self.iter_close(iterator, completion)
         };
         self.pop()?;
         result
     }
 
-    /// IteratorClose (§7.4.11) on an iterator value already held by the
-    /// caller — does not pop from the stack.  Invokes `iterator.return()`
-    /// if present; no-op for non-object iterators.  Used by abrupt
-    /// completion paths (e.g. `collect_iterator` / `op_iterator_rest`
-    /// aborting on `DENSE_ARRAY_LEN_LIMIT`) where the spec requires
-    /// closing the iterator and, if `.return()` itself throws, having
-    /// that new throw take precedence over the triggering abrupt
-    /// completion.
-    ///
-    /// `iter_val` is rooted on `self.stack` for the duration of the
-    /// `.return()` call — without this the iterator would only be
-    /// held in a Rust local, and a user-defined `.return()` that
-    /// triggers GC could collect it mid-call.  Callers therefore do
-    /// not need to root the iterator themselves.
-    pub(crate) fn iter_close(&mut self, iter_val: JsValue) -> Result<(), VmError> {
-        let JsValue::Object(iter_id) = iter_val else {
+    /// Native callers keep their original error in Rust. Root any thrown
+    /// JS value just as IteratorCloseThrow does on the operand stack.
+    pub(super) fn close_on_throw(&mut self, iterator: JsValue, error: VmError) -> VmError {
+        let mut frame = self.push_stack_scope();
+        if let VmErrorKind::ThrowValue(value) = error.kind {
+            frame.stack.push(value);
+        }
+        let _ = frame.iter_close(iterator, CloseCompletion::Throw);
+        error
+    }
+
+    /// ECMA-262 §7.4.11 IteratorClose. GetMethod and Call run even on a
+    /// throw. Step 5 preserves it before either the error or object check.
+    fn iter_close(
+        &mut self,
+        iterator: JsValue,
+        completion: CloseCompletion,
+    ) -> Result<(), VmError> {
+        let mut frame = self.push_stack_scope();
+        frame.stack.push(iterator);
+        let inner = frame.call_iterator_return(iterator);
+        if matches!(completion, CloseCompletion::Throw) {
             return Ok(());
+        }
+        match inner? {
+            None | Some(JsValue::Object(_)) => Ok(()),
+            Some(_) => Err(VmError::type_error(
+                "iterator.return() must return an object",
+            )),
+        }
+    }
+
+    /// GetMethod (§7.3.10) treats null and undefined as absent. Keep a
+    /// present method's result distinct even when it returns undefined.
+    fn call_iterator_return(&mut self, iterator: JsValue) -> Result<Option<JsValue>, VmError> {
+        let JsValue::Object(id) = iterator else {
+            return Err(VmError::type_error("iterator must be an object"));
         };
-        self.stack.push(iter_val);
-        let return_key = PropertyKey::String(self.well_known.return_str);
-        let result = match get_property(self, iter_id, return_key) {
-            Some(return_result) => match self.resolve_property(return_result, iter_val) {
-                // §7.4.11 step 4.b and §7.3.10 step 2: an absent return method.
-                Ok(method) if method.is_nullish() => Ok(()),
-                Ok(return_fn) => self.call_value(return_fn, iter_val, &[]).map(|_| ()),
-                Err(e) => Err(e),
-            },
-            None => Ok(()),
-        };
-        self.stack.pop();
-        result
+        let key = PropertyKey::String(self.well_known.return_str);
+        let method = self.get_property_value(id, key)?;
+        if method.is_nullish() {
+            return Ok(None);
+        }
+        self.call_value(method, iterator, &[]).map(Some)
     }
 }

@@ -119,11 +119,8 @@ where
         if index >= cap {
             // Cap exceeded is an abrupt completion from OUR loop body
             // (not from `iter_next_with_method` itself), so `IteratorClose` runs.
-            // A `.return()` throw wins over the cap error.
-            let close_err = ctx.vm.iter_close(iter).err();
-            return Err(
-                close_err.unwrap_or_else(|| VmError::type_error(cap_exceeded_msg.to_owned()))
-            );
+            let error = VmError::type_error(cap_exceeded_msg.to_owned());
+            return Err(ctx.vm.close_on_throw(iter, error));
         }
         ctx.vm.stack.push(elem);
         out.push(validator(&mut ctx, index, elem)?);
