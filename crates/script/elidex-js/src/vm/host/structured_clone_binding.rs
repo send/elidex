@@ -54,10 +54,8 @@ fn native_structured_clone(
         ));
     };
 
-    // `options.transfer` validation — `undefined` / missing is the
-    // only pass through path (VM-defined: no transferable is supported).
-    // Empty array is also OK.  Any other truthy object triggers
-    // DataCloneError.
+    // Only a transfer list that converts to an empty list is accepted; see
+    // `ensure_empty_transfer_list` for each input's outcome.
     let options = args.get(1).copied().unwrap_or(JsValue::Undefined);
     validate_transfer(ctx, options)?;
 
@@ -89,13 +87,19 @@ fn validate_transfer(ctx: &mut NativeContext<'_>, options: JsValue) -> Result<()
 /// Validate a transfer-list argument as a WebIDL
 /// `sequence<object>` that resolves to an empty list.
 ///
-/// VM-defined restriction: the VM supports no transferable (receivers
-/// `#11-messageport-transfer`, `#11-offscreen-canvas-worker-transfer`), so
-/// a non-empty list throws `DataCloneError`.  A
-/// non-iterable Object (e.g. a plain `{}`, or an Object whose
-/// `@@iterator` is undefined) throws `TypeError` per WebIDL §3.2.21
-/// step 3, mirroring the TypeError thrown for non-Object
-/// primitives.  Shared by `structuredClone`'s
+/// - Accepted: `undefined` (the argument or member is missing), an empty
+///   Array, and any other iterable whose first `next()` reports done.
+/// - `null` is also accepted, a defect against WebIDL §3.2.21 step 1 (a
+///   value that is not an Object throws a `TypeError`): slot
+///   `#11-webidl-sequence-null-transfer`.
+/// - A non-empty list throws `DataCloneError`. VM-defined restriction: the VM
+///   supports no transferable (receivers `#11-messageport-transfer`,
+///   `#11-offscreen-canvas-worker-transfer`).
+/// - A non-iterable Object (e.g. a plain `{}`, or an Object whose
+///   `@@iterator` is undefined) throws `TypeError` per WebIDL §3.2.21 step 3,
+///   and any other primitive throws `TypeError` per step 1.
+///
+/// Shared by `structuredClone`'s
 /// `StructuredSerializeOptions.transfer` and
 /// `window.postMessage`'s transfer argument (legacy and dict form).
 pub(super) fn ensure_empty_transfer_list(
@@ -158,12 +162,13 @@ pub(super) fn ensure_empty_transfer_list(
             if ctx.vm.iter_next(iter)?.is_none() {
                 Ok(())
             } else {
-                // Non-empty iteration is an abrupt completion
-                // from OUR loop body (not the iterator
-                // itself), so `IteratorClose` must run before
-                // surfacing the no-transferable restriction (§7.4.11
-                // IteratorClose).  A `.return()` throw takes
-                // precedence over the triggering abrupt.
+                // The close and the order of exceptions are VM-defined:
+                // WebIDL §3.2.21.1 iterates to completion and has no
+                // IteratorClose step. The VM stops at the first item, calls
+                // `.return()`, and lets a throw from it win over the
+                // DataCloneError. ECMA-262 §7.4.11 step 5 would keep the
+                // original throw completion instead (slot
+                // `#11-vm-iteratorclose-precedence-convention`).
                 if let Some(close_err) = ctx.vm.iter_close(iter).err() {
                     return Err(close_err);
                 }

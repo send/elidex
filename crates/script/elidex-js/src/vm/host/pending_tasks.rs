@@ -2,11 +2,10 @@
 //! §9.3.3).
 //!
 //! The HTML event loop's *task queue* (§8.1.7.1 "Task"), restricted to
-//! the single JavaScript realm that Phase 2 supports.  The only
-//! producer currently implemented is `Window::postMessage`; future
-//! producers include `Worker.postMessage`, `MessageChannel` /
-//! `MessagePort` (`#11-messageport-transfer`), `BroadcastChannel`, and `fetch()` once the async
-//! refactor lands.  A task is drained at the end of every top-level
+//! the VM's single JavaScript realm.  Each [`PendingTask`] variant names
+//! its producer (`window.postMessage`, FileReader, IndexedDB, the Cache API,
+//! same-document history steps).  `MessagePort` is not implemented
+//! (`#11-messageport-transfer`).  A task is drained at the end of every top-level
 //! [`super::super::VmInner::eval`] — after the script's stack
 //! unwinds, after all microtasks have been flushed, matching the
 //! spec's "perform a microtask checkpoint" step between each task.
@@ -27,18 +26,17 @@
 //! For `Window` targets, the propagation path is target-only in
 //! practice: Window is a leaf in the composed-path walk and
 //! `MessageEvent.bubbles === false` per spec, so capture / bubble
-//! phases have no listeners.  The shared machinery still handles
-//! future non-leaf dispatch (cross-window / Worker, plan §Deferred
-//! #15 / PR5d) without further rewiring.
+//! phases have no listeners.
 //!
 //! ## GC contract
 //!
 //! [`PendingTask`] variants hold `JsValue` / `ObjectId`s that would
 //! otherwise become unreachable between the queue and the drain
-//! step.  `mark_pending_tasks` in `gc.rs` traces every queued
-//! task's payload (data, target, source, ports) so the message
-//! payload survives a GC cycle triggered between `postMessage`
-//! returning and the eval-boundary drain.
+//! step.  `mark_roots` in `gc/roots.rs` marks the GC handles each queued
+//! task carries (for `PostMessage`: target, data, and the source when there
+//! is one), so they survive a GC cycle between enqueue and the
+//! eval-boundary drain.  A queued message carries no ports:
+//! `dispatch_post_message` allocates the empty `ports` Array at drain time.
 
 #![cfg(feature = "engine")]
 
@@ -148,7 +146,7 @@ pub(crate) enum PendingTask {
     /// ([`super::history_events::dispatch_hashchange_task`]) builds a trusted
     /// `HashChangeEvent { oldURL, newURL }` and fires it at the Window. Both
     /// slots are interned `StringId`s (permanent StringPool entries, not GC
-    /// objects), so `mark_pending_tasks` in `gc/roots.rs` is a no-op arm.
+    /// objects), so its arm in `mark_roots` (`gc/roots.rs`) is a no-op.
     HashChange {
         old_url_sid: StringId,
         new_url_sid: StringId,
@@ -706,10 +704,9 @@ fn validate_target_origin(
 /// order) against own origin.
 ///
 /// - `"*"` / `"/"` (`None`) → match: `"*"` always matches; `"/"` means
-///   "restrict the message to the same origin as the source", and Phase 2
+///   "restrict the message to the same origin as the source", and this path
 ///   is same-window only (source and target share the settings object),
-///   so the comparison is trivially satisfied.  Cross-window postMessage
-///   (PR5d) adds the actual own-vs-target comparison.
+///   so the comparison is trivially satisfied.
 /// - a parsed URL → compare its origin to own origin.
 fn match_target_origin(
     ctx: &mut NativeContext<'_>,

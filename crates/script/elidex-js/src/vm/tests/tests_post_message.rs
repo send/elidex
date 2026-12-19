@@ -561,7 +561,7 @@ fn message_event_data_payload_survives_gc_during_dispatch() {
     setup_bound_vm!(vm, session, dom, doc);
     // Queue the task WITHOUT triggering the implicit drain — split
     // into two evals.  The queued `PendingTask::PostMessage.data`
-    // is GC-rooted via `mark_pending_tasks`; the risk is AFTER
+    // is GC-rooted by `mark_roots`; the risk is AFTER
     // drain_tasks extracts `data` and passes it to
     // `dispatch_post_message`, where it's only in a Rust local
     // until the slot install.  An explicit `collect_garbage()`

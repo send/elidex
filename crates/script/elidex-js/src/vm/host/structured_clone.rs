@@ -5,10 +5,13 @@
 //! global (HTML §2.7.11) and its WebIDL binding live in
 //! `super::structured_clone_binding`.
 //!
-//! The clone is *same-realm* only (VM-defined) — every produced object's
-//! prototype is the target realm's corresponding intrinsic (which here equals
-//! the source realm's, since there is exactly one realm).  Cross-realm /
-//! worker clone is owned by `#11-history-state-structured-serialize-fidelity`.
+//! The clone is *same-realm* only (VM-defined): source and target are the
+//! VM's one realm. A clone gets that realm's intrinsic prototype for its
+//! type, except an Error, which keeps the source object's current prototype
+//! (`clone_error`) — a defect against HTML §2.7.7 step 22, which picks the
+//! intrinsic by the serialized name; slot `#11-vm-native-error-prototypes`.
+//! Cross-realm / worker clone is owned by
+//! `#11-history-state-structured-serialize-fidelity`.
 //!
 //! ## Algorithm
 //!
@@ -50,8 +53,9 @@
 //!   `#11-offscreen-canvas-worker-transfer`.  The VM supports no transferable
 //!   (VM-defined restriction against §2.7.8 StructuredSerializeWithTransfer
 //!   step 2, which admits a non-empty transfer list), so
-//!   `options.transfer` is restricted to `undefined` / `[]` and a non-empty
-//!   list throws `DataCloneError`.
+//!   a non-empty `options.transfer` list throws `DataCloneError`. The
+//!   accepted values are listed at
+//!   `super::structured_clone_binding::ensure_empty_transfer_list`.
 
 #![cfg(feature = "engine")]
 
