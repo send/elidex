@@ -674,7 +674,10 @@ pub fn layout_block_inner(
     }
 
     // Layout positioned descendants owned by this containing block.
-    let is_root = dom.get_parent(entity).is_none();
+    // Standalone element layout has no document entry. Document layout
+    // passes unresolved positions up to the initial containing block.
+    let is_root =
+        input.depth == 0 && dom.document_root() != Some(entity) && dom.get_parent(entity).is_none();
     let is_cb = style.position != Position::Static || is_root || style.has_transform;
     if is_cb {
         let pb = lb.padding_box();
@@ -686,6 +689,7 @@ pub fn layout_block_inner(
             &static_positions_stash,
             &pos_env,
         );
+        static_positions_stash.clear();
     }
 
     // Inline-only fragmentation break: return directly without wrapping
@@ -693,6 +697,7 @@ pub fn layout_block_inner(
     if let Some((first, progress)) = inline_progress {
         return crate::LayoutOutcome {
             layout_box: lb,
+            static_positions: static_positions_stash,
             break_token: Some(crate::BreakToken {
                 entity,
                 consumed_block_size: inline_content_block + block_start_pb,
@@ -711,6 +716,7 @@ pub fn layout_block_inner(
         child_bt.consumed_block_size += block_start_pb;
         return crate::LayoutOutcome {
             layout_box: lb,
+            static_positions: static_positions_stash,
             break_token: Some(child_bt),
             propagated_break_before,
             propagated_break_after,
@@ -719,6 +725,7 @@ pub fn layout_block_inner(
 
     crate::LayoutOutcome {
         layout_box: lb,
+        static_positions: static_positions_stash,
         break_token: None,
         propagated_break_before,
         propagated_break_after,

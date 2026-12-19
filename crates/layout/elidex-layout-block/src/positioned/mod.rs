@@ -212,17 +212,9 @@ fn collect_inner(
                 // handled by its own layout_positioned_children call.
             }
             Position::Static => {
-                if style.has_transform && style.display != Display::Contents {
-                    // CSS Transforms L1 §2: a transform establishes a containing
-                    // block for all descendants, including fixed-positioned ones.
-                    // Stop fixed collection here — this element will handle its own
-                    // fixed descendants via layout_positioned_children.
-                    // Absolute children are also owned by this transform element,
-                    // but we still collect them for the nearest positioned ancestor
-                    // since absolute CB resolution is position-based in current arch.
-                    collect_inner(dom, child, abs, &mut Vec::new(), depth + 1);
-                } else {
-                    // Static child → transparent, continue scan.
+                // A transformed box owns both lists. Descending here would
+                // lay out its absolute descendants a second time at the root.
+                if !style.has_transform || style.display == Display::Contents {
                     collect_inner(dom, child, abs, fixed, depth + 1);
                 }
             }

@@ -357,6 +357,7 @@ pub fn stack_block_children(
             }
         };
         let child_outcome = layout_child(dom, child, &child_input);
+        static_positions.extend(child_outcome.static_positions);
         let child_box = child_outcome.layout_box;
 
         // --- Fragmentation: propagate child's break token upward ---
