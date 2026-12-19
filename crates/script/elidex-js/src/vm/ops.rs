@@ -722,8 +722,8 @@ impl VmInner {
     }
 
     /// `new` constructor call. For JS constructors, pushes a frame inline
-    /// with `new_instance` set (single dispatcher); the Return opcode handles
-    /// the "if constructor returns non-object, use instance" logic.
+    /// with `new_instance` set. See `complete_inline_frame` for the VM-defined
+    /// return fallback and its derived constructor conformance defect (R-JS-2).
     /// For native constructors, calls synchronously.
     pub(crate) fn do_new(&mut self, argc: usize) -> Result<(), VmError> {
         let args_start = self.stack.len() - argc;
