@@ -5,7 +5,10 @@ by #526 at rev 73; "the parent", "IBP"). The parent's decisions bind here (its a
 memo applies the parent's node rule (parent `:1375-1386`) to the node: it **divides it into five nested PRs** and
 binds each parent edge to the nested PR that supplies or consumes the edge's fact.
 
-**Draft 1** (2026-12-19). Not yet plan-reviewed. Written after PM 1862 (the architect's ruling r2 of 2026-12-05,
+**Draft 2** (2026-12-19). Not yet plan-reviewed. Draft 1 (`9e6065f09`) passed the architect's structural review on one
+condition, the wording of KD-6 and KD-7, and with five notes; PM 1883 answered OQ-K2, K3 and K4. Draft 2 applies all of
+them, moves the additive layer out of CL1 (KD-4), and takes in the requirements of the box-generation predicate's memo
+(§5.6). The cut, the edges and the owners are unchanged. Written after PM 1862 (the architect's ruling r2 of 2026-12-05,
 `rulings/2026-12-05-lc3-order-oq3.md` in the PM's records, adopted as written), which rules that the node is divided
 so that the F-4 program waits for the node's **first nested PR** only, and lists what that PR's plan must show (its
 item 3). §4 answers item 3 condition by condition.
@@ -83,24 +86,32 @@ Each carries its rung (CLAUDE.md's order: (1) specification, (2) elidex's design
   a one-string key. *Rung 1*: HTML §2.1.3 — "The term element type is used to refer to the set of elements that have
   a given local name and namespace" (`webref body html xml`): a one-string key cannot say which element type a
   handler is for. *Rung 2*: One issue, one way (no second HTML registry beside the generic one; I12); 後方互換性は
-  維持しない.
-- **KD-4 — the registry is a value with two layers: a closed core layer of built-ins, static-dispatched, and an
-  additive layer of trait objects.** The core layer is the enum-backed `HtmlBuiltin` (NEW), an opaque handle that
-  only the lookup produces; it implements `HtmlElementHandler`. The additive layer holds
-  `Arc<dyn HtmlElementHandler>` under the same key and **cannot hold a key the core layer holds**
-  (`HtmlElementRegistry::register` (NEW) rejects it). `HtmlElementRegistry::core` (NEW) returns the process-wide
-  immutable value with an empty additive layer. *Rung 2*: Plugin-first — "static enum dispatch for built-ins +
-  dynamic trait object for runtime extension", "Hot path built-in は static dispatch"; the parent's Home grounds
-  (`:1200`). At `610c1eb6` the static half is a name only: both maps hold trait objects (KP-2).
+  維持しない. *The alternative, widening the generic type* to take a key type and a static-dispatched layer, is what
+  design doc 07 §7.3.3 draws ("static table first, then dynamic"), and `PluginRegistry` does not do it at `610c1eb6`
+  (KP-2). It is not taken **here**: its other users are the CSS, layout, network, DOM API and CSSOM traits, whose keys
+  and built-in sets are not this node's population. The shape of KD-4 is the one §7.3.3 asks for, so this is the first
+  trait to reach it and not a second mechanism to keep. Bringing the others to it needs a receiver: §8, OQ-K5.
+- **KD-4 — the registry is a value whose core layer is a closed, static-dispatched set of built-ins. The additive layer
+  for trait objects is not in CL1: F4-1b adds it, with its first writer.** The core layer is the enum-backed
+  `HtmlBuiltin` (NEW), an opaque handle that only the lookup produces; it implements `HtmlElementHandler`.
+  `HtmlElementRegistry::core` (NEW) returns the process-wide immutable value. Draft 1 also had `register`, a map of
+  `Arc<dyn HtmlElementHandler>` and an `Extension` arm of the result. Nothing in production would write or read them
+  before F4-1b's compat install, so KD-10's rule leaves them there. What CL1 fixes is enough for that: one method,
+  `lookup`, on a registry value. Adding the layer widens the method's result, and at CL1 one caller reads it
+  (`EcsDom::html_builtin`). **Requirement on F4-1b**: the layer cannot hold a key the core layer holds, and `register`
+  (NEW) refuses one. *Rung 2*: Plugin-first — "static enum dispatch for built-ins + dynamic trait object for runtime
+  extension", "Hot path built-in は static dispatch"; the parent's Home grounds (`:1200`); "dead code は接続するか削除".
 - **KD-5 — the key is `ElementKey { namespace, local_name }` (NEW), and its namespace half is the existing
   `Namespace` enum, moved into `elidex-plugin` and re-exported by `elidex-ecs`.** One type, three variants, the same
   hecs component as today. §4.5.
-- **KD-6 — I19: a classification query takes no registry and reads the core layer; a handler registered at run time
-  declares no classification, by structure.** §4.4.
-- **KD-7 — classification is declared on the closed built-in set and reached through the lookup's result; the open
-  trait gains no classification method.** In CL1 the one declared fact is the `input` element's type state. §4.4
-  gives the alternative (a trait method whose only out-of-crate value is "ordinary") and why it loses. OQ-K1 asks
-  the architect to confirm the reading of the parent's Home-grounds sentence this rests on.
+- **KD-6 — I19: a classification query takes no registry, and at this node it reads the core layer.** No element kind
+  that has a classification is registered at run time today, so there is nothing else to read. This is a statement about
+  the present population and not a rule that a run-time handler can never have a classification. §4.4.
+- **KD-7 — classification is declared on the closed built-in set and reached through the lookup's result; this node adds
+  no classification method to the open trait.** In CL1 the one declared fact is the `input` element's type state. A
+  method on the trait that no query reads would be a declaration that is silently ignored; §4.4 gives the form that
+  stays open for an extension and the slot that owns the choice. The architect confirmed the reading of the parent's
+  Home-grounds sentence this rests on (§8, OQ-K1).
 - **KD-8 — F7's mapping is `InputTypeState` (NEW), the 22 states of HTML §4.10.5's table, derived by §2.3.3's
   algorithm; every one of the seven production sites that map an `input@type` string moves onto it in CL1** (§5.3).
   No site keeps a string match. *Rung 1*: HTML §4.10.5 — "It is an enumerated attribute with the following keywords
@@ -110,7 +121,7 @@ Each carries its rung (CLAUDE.md's order: (1) specification, (2) elidex's design
   `FormControlKind` gets a total match over `InputTypeState`. Two of the slot's three wrong arms disappear with the
   string match (`select-one` and `textarea` are not keywords of §4.10.5, so they take the invalid value default,
   Text). The third stays as one named arm, Image Button → `TextInput`, outcome-preserving, with the slot on the same
-  line — if the PM takes OQ-K2's recommendation. *Rung 1* for the two; *rung 2* for the third (設計優先: a new
+  line (PM 1883). *Rung 1* for the two; *rung 2* for the third (設計優先: a new
   `FormControlKind` variant changes validation, submission, sizing, paint and the accessibility role, which is the
   form program's population, not F7's).
 - **KD-10 — a facet is placed in the nested PR that holds its first reader inside the node** (§5.4). CL1 places no
@@ -170,8 +181,8 @@ Pairs (each intersection in one line; "—" where the two do not meet):
 | KI-1 × KI-4 | A site obtains a type state only through a looked-up `HtmlBuiltin`; the handle is opaque, so re-pointing a site to a free string function is not expressible (PM 1862 item 3's "free な関数に付け替えるだけ") |
 | KI-2 × KI-3 | An HTML-namespace element whose local name is not the exact name (`INPUT` made by `createElementNS`) and a foreign element of the same local name resolve to no built-in, so they classify as ordinary. MC-b, MC-c |
 | KI-2 × KI-4 | Two case rules meet and stay apart: the local name is exact (the key's), the keyword is an ASCII case-insensitive match (§2.3.3 step 2, the mapping's). MC-c, MC-d |
-| KI-3 × D-7 (F-4) | The compat install adds entries to the additive layer of a new value; `register` refuses a core key, so `lookup(k)` returns the same built-in on the core and the compat value for every core key — a classification cannot vary with the mode |
-| KI-3 × KD-7 | A run-time handler cannot declare a classification because the open trait has no such method; the cell is a test-registered handler the lookup returns and no classification query sees (§4.4) |
+| KI-3 × D-7 (F-4) | The compat install (F4-1b) adds entries to an additive layer of a new value; `register` refuses a core key (KD-4's requirement), so `lookup(k)` returns the same built-in on the core and the compat value for every core key — a classification cannot vary with the mode |
+| KI-3 × KD-7 | A run-time handler has no place to declare a classification at this node, so none is ignored; when an element kind with a classification becomes a run-time handler, the choice of form is the slot's (§4.4) |
 | KI-4 × KI-5 | `FormControlKind` is computed from the state at the two points that compute it today (creation, the `type` reconcile); CL1 adds no new cache and does not repair the cached kind's staleness (`crates/dom/elidex-form-core/src/input.rs:786-791` records it) |
 | KI-4 × KI-8 | The IDL `type` getter returns `InputTypeState::keyword` (NEW), the canonical keyword of the state (HTML §2.6.1, limited to only known values); the host holds no keyword list |
 | KI-6 × KI-9 | F6 cannot be cut so that a part lands before E31: the loader's writer and step 13 resolve against one base (parent `:1176`), so CL4 is whole and gated |
@@ -241,11 +252,9 @@ border and background declarations.
 | `Namespace` (moved) | the existing enum and its `uri`, unchanged | `elidex-plugin`; re-exported by `elidex-ecs` under its present path |
 | `ElementKey` (NEW) | `struct ElementKey<'a> { namespace: Namespace, local_name: &'a str }` | `elidex-plugin` |
 | `HtmlBuiltin` (NEW) | opaque `Copy` handle over a private enum of the built-in kinds (the six at `610c1eb6` and `input`); `impl HtmlElementHandler for HtmlBuiltin` by `match` | `elidex-plugin`, module `handlers::html` (a directory from CL1 on; `input`'s state in its own file) |
-| `HtmlHandlerRef` (NEW) | `enum HtmlHandlerRef<'r> { Builtin(HtmlBuiltin), Extension(&'r dyn HtmlElementHandler) }` | `elidex-plugin` |
-| `HtmlElementRegistry` (NEW) | a struct: the additive map `(Namespace, String) → Arc<dyn HtmlElementHandler>`; the core layer is code, not data | `elidex-plugin` |
+| `HtmlElementRegistry` (NEW) | a struct with no field in CL1: the core layer is code, not data | `elidex-plugin` |
 | `HtmlElementRegistry::core` (NEW) | `fn core() -> &'static HtmlElementRegistry` — the immutable core value | `elidex-plugin` |
-| `HtmlElementRegistry::lookup` (NEW) | `fn lookup(&self, key: ElementKey<'_>) -> Option<HtmlHandlerRef<'_>>` — the core layer first, then the additive layer | `elidex-plugin` |
-| `HtmlElementRegistry::register` (NEW) | `fn register(&mut self, namespace: Namespace, local_name: String, handler: Box<dyn HtmlElementHandler>) -> Result<(), …>` — an error for a key the core layer holds | `elidex-plugin` |
+| `HtmlElementRegistry::lookup` (NEW) | `fn lookup(&self, key: ElementKey<'_>) -> Option<HtmlBuiltin>` — the core layer. F4-1b adds the additive layer behind it and widens the result | `elidex-plugin` |
 | `InputTypeState` (NEW) | the 22 states; `InputTypeState::keyword` (NEW) gives the canonical keyword | `elidex-plugin` |
 | `HtmlBuiltin::input_type_state` (NEW) | `fn input_type_state(self, type_attr: Option<&DomString>) -> Option<InputTypeState>` — `Some` only for the `input` built-in; §2.3.3's steps | `elidex-plugin` |
 | `EcsDom::html_builtin` (NEW) | `fn html_builtin(&self, entity: Entity) -> Option<HtmlBuiltin>` — `None` for a non-element; else the lookup on `core` with the entity's key | `elidex-ecs`, `dom/classify.rs` |
@@ -284,10 +293,10 @@ devolvability → CL3; the button-layout class → CL5.
 **R3-4 — the trait, the registry and the lookup are one; I19 is decided here.** *Met.* KD-3 (one registry type),
 KI-1 (one lookup), KD-6 (I19, §4.4). There is no focus-only lookup: the query calls `HtmlElementRegistry::lookup`
 on `HtmlElementRegistry::core`, and F4-1b's cascade calls the same method on the value the shell passes it.
-*Stated plainly for the plan-review*: in CL1 production code calls the registry and the lookup, and reaches the
-trait only as the type the lookup's result implements — no trait **method** has a production caller until F4-1b
-adds one, since every present method is one F4-1a deletes or F4-1b replaces. If the review reads k7's "one trait …
-that production code reaches" as requiring a production trait-method call in CL1, that is OQ-K1's second half.
+*Stated plainly*: in CL1 production code calls the registry and the lookup, and reaches the trait only as the type the
+lookup's result implements. No trait **method** has a production caller until F4-1b adds one, since every present
+method is one F4-1a deletes or F4-1b replaces. The architect confirmed that this meets the condition: it asks for the
+identity of the seam, not for a method call (OQ-K1, second half).
 
 **R3-5 — each input line of F-4's connection contract.** *Met*: §4.3 gives, per line, the form admitted or the
 decline with what falls to F4-1b.
@@ -308,13 +317,13 @@ No condition fails; nothing returns to the PM on item 3.
 | Line | Form admitted by CL1, or the decline | What falls to F4-1b |
 |---|---|---|
 | 1 — D-3, a global contribution keyed by namespace | **Admitted in form, not placed.** The registry is a struct, so `global(namespace)` is one more member keyed by the same `Namespace`; CL1 creates no contribution (D-3 itself gives its creation, with its reader and pinned population, to F4-1b) | the member, its accessor, its reader, T-ORD3 |
-| 2 — D-5, a status on every handler; a spec level per contribution; a check where the registry is built | **Declined for the core layer in its run-time form; admitted for the additive layer.** The core layer is code with no build step, so "building the core registry rejects a unit" becomes a test that iterates every built-in (CL1 exposes that iteration for tests). `register` is the one additive entry, where the run-time check goes. CL1 adds no status type (nothing in CL1 reads one) | `HtmlFeatureStatus`, `layer_of`, the iteration test's status assertion, the `register` check; F-4 re-reads D-5's "rejects" against a test-time check (§10) |
+| 2 — D-5, a status on every handler; a spec level per contribution; a check where the registry is built | **Declined for the core layer in its run-time form; admitted for the additive layer, which F4-1b adds.** The core layer is code with no build step, so "building the core registry rejects a unit" becomes a test that iterates every built-in (CL1 exposes that iteration for tests). F4-1b's `register` is the one additive entry, where the run-time check goes. CL1 adds no status type (nothing in CL1 reads one) | `HtmlFeatureStatus`, `layer_of`, the iteration test's status assertion, the `register` check; F-4 re-reads D-5's "rejects" against a test-time check (§10) |
 | 3 — D-6, the equivalence table | **Admitted in form, not placed.** An equivalence is a key → key step in front of `lookup`, applied by the reader that wants rendering equivalence. A classification query does not apply it: it looks up the element's own key (named risk, §5.5) | the table and its reader (with LC-3, by F-4's own schedule) |
-| 4 — D-7, an install step giving a second registry value | **Admitted.** The registry is a value; an install is a function from the core value to a new value through `register`. A compat handler cannot shadow a core key. Overlays are not handlers and get their own additive member | the install function, the overlay member, the status checks |
+| 4 — D-7, an install step giving a second registry value | **Admitted in form, not placed.** The registry is a value, so an install is a function from the core value to a new one. CL1 has no additive layer (KD-4). A compat handler must not shadow a core key. Overlays are not handlers and get their own additive member | the additive layer, `register` and its refusal of a core key, the wider result of `lookup`, the install function, the overlay member, the status checks |
 | 5 — D-8, the key and the two tree inputs | **Key admitted as KD-5** (one `Namespace` type, moved). **Tree inputs: not in the lookup's signature.** They select units of a UA shadow sheet, which is a read on the resolved entry; `lookup` resolves the key only, and classification has no tree input | the two arguments on the UA-default read; the cell of an element inside one kind's UA shadow tree that hosts another's |
 | 6 — D-15, the registry is a per-resolution resource, not entity state | **Admitted.** No registry is stored on an entity or in `EcsDom`; the cascade is passed a value. The classification queries use the constant core value, which is code (§4.4) | passing the chosen value at both of the shell's readers |
 | 7 — I18, classification does not vary with the mode | **Admitted, by structure** (KI-3 × D-7): `lookup` returns the same built-in for a core key on every value, and the query reads the core value | T-CLS, in each slice that lands a compat handler |
-| 8 — I19 | **Decided: KD-6** (§4.4) | F4-1b re-checks at its base that the UA-default read and the classification resolve a built-in through the same `lookup` |
+| 8 — I19 | **Decided: KD-6** (§4.4) | F4-1b re-checks at its base that the UA-default read and the classification resolve a built-in through the same `lookup`; it also takes the cell of §4.4, since it adds the layer the cell needs |
 
 ### §4.4 I19 — the classification queries and run-time handlers (KD-6, KD-7)
 
@@ -324,12 +333,15 @@ way?
 
 *Rung 1 (specification).* Which elements are replaced, which are widgets and which use button layout is stated by
 HTML for the element types it defines (§15.4, §15.5.x), each an element type in the sense of §2.1.3. The
-specifications give an element type they do not define no such class. So in core a handler for any other key has
-nothing to declare: its classification is "ordinary" by the specification, not by an elidex default.
+specifications give an element type they do not define no such class, so a handler for such a key has nothing to
+declare: "ordinary" is then the specification's answer and not an elidex default. **This does not cover one case**: an
+element type that HTML defines and whose support has moved from the core to an extension. Design doc 07 allows that move
+(§7.7: a removed static plugin can live on as a dynamic extension) and says the only difference is how the plugin is
+registered (§7.1). Such an element would keep its class by the specification. The population is empty today.
 
 *Rung 2 (lens — which alternative each principle selects).*
 
-| Principle | (a) every query takes a registry | (b) queries read the core layer; a run-time handler declares none | (c) the registry is stored in `EcsDom` |
+| Principle | (a) every query takes a registry | (b) queries read the core layer; no run-time handler declares one at this node | (c) the registry is stored in `EcsDom` |
 |---|---|---|---|
 | ECS-native first | rejects: the answer depends on a value outside the World, so two readers in one pass can hold different registries and get different answers for one entity | **selects**: the answer is a function of the entity's components and of constants of the specification | rejects: session state placed in the DOM to make a query look parameterless |
 | The parent's I1 (one answer) | rejects: one answer per predicate cannot be enforced by types | **selects** | rejects: the stored value can be swapped between two reads |
@@ -338,20 +350,28 @@ nothing to declare: its classification is "ordinary" by the specification, not b
 | Side-store rule, exception (b) (F-4's D-15) | allows | **selects** | rejects: a session-level resource is not entity state |
 | One issue, one way | rejects: every consumer crate threads an argument that changes nothing for the standard's elements | **selects** | allows |
 
-Every row selects (b) or allows it; none ranks another above it. **Decision (b)**, at rung 1 with rung 2 agreeing.
+Every row selects (b) or allows it; none ranks another above it. **Decision (b)** for this node, at rung 1 for the
+element types with no class and at rung 2 otherwise.
 
-*How (b) is structural* (KD-7). The classification facts are inherent to `HtmlBuiltin`; `HtmlElementHandler`, the
-open trait, has no classification method. A run-time or compat handler therefore *cannot* declare one, and
-`register` cannot replace a built-in. A query needs no "ignore the additive layer" rule: it matches on
-`HtmlHandlerRef::Builtin` (NEW) and treats anything else as ordinary.
+*A fourth form, (d): the class of an extension's element is data in the World* — a component, written where the
+extension's element is created or its handler installed, when no other component holds the fact. This is the rule KI-5 ×
+KI-9 already uses for F6. The queries would still take no registry. (d) does not compete with (b) today: it has no
+writer and no reader, so it is **not built**. It is recorded because it shows that (b) does not close the door.
 
-*The alternative inside (b)*: a trait method whose return type only `elidex-plugin` can construct beyond
-"ordinary". It keeps the facet on the trait in the letter of I12 ("each adds a facet"), but no query would ever
-call it on a trait object: a dynamic dispatch surface with no caller (CLAUDE.md "dead code は接続するか削除").
-Rejected. OQ-K1 asks the architect to confirm.
+*Who decides later.* Slot `#11-runtime-handler-element-classification` (named in the architect's review; registration is
+the PM's). Trigger: the first time an element kind that has a classification is registered as a run-time handler, the
+move of design doc 07 §7.7 included. Its owner chooses the form, (d) or another.
 
-*Cell* (CL1): a handler registered in a test under a key the core lacks is returned by `lookup` on that value; the
-same entity's `EcsDom::html_builtin` (NEW) is `None`; registering under `input`'s key is an error.
+*How this looks in the code* (KD-7). The classification facts are inherent to `HtmlBuiltin`; `HtmlElementHandler`, the
+open trait, has no classification method.
+
+*Rejected for good*: a trait method whose return type only `elidex-plugin` can construct beyond "ordinary". It keeps the
+facet on the trait in the letter of I12 ("each adds a facet"), but no query would call it on a trait object. An
+extension author could write it and nothing would read it.
+
+*Cell* (F4-1b, with the layer): a handler registered in a test under a key the core lacks is returned by `lookup` on that
+value; the same entity's `EcsDom::html_builtin` (NEW) is `None`; registering under `input`'s key is an error. In CL1 the
+second half alone is a cell: an element the core has no built-in for has no type state.
 
 ### §4.5 The key's namespace half (KD-5)
 
@@ -374,7 +394,7 @@ three variants, so an element in any other namespace, or in none, has no represe
 
 | Nested PR | Scope | Owner facts | Gate |
 |---|---|---|---|
-| **CL1 `IBP-classify-seam`** | The seam: `Namespace` moved, `ElementKey`, `HtmlBuiltin`, `HtmlElementRegistry` with `core` / `lookup` / `register`, the built-ins' home. F7's mapping: `InputTypeState`, the two `EcsDom` queries, all seven sites moved (§5.3), `from_type_str` and `KNOWN_INPUT_TYPES` deleted. Reader: the focus predicate | F7 (the mapping); the seam the parent's Home grounds say the node connects | own plan-memo + review; **no parent in-edge** (the split file it edits, `dom/classify.rs`, exists: KP-7) |
+| **CL1 `IBP-classify-seam`** | The seam: `Namespace` moved, `ElementKey`, `HtmlBuiltin`, `HtmlElementRegistry` with `core` and `lookup`, the built-ins' home (no additive layer, KD-4). F7's mapping: `InputTypeState`, the two `EcsDom` queries, all seven sites moved (§5.3), `from_type_str` and `KNOWN_INPUT_TYPES` deleted. Reader: the focus predicate | F7 (the mapping); the seam the parent's Home grounds say the node connects | own plan-memo + review; **no parent in-edge** (the split file it edits, `dom/classify.rs`, exists: KP-7) |
 | **CL2 `IBP-classify-media`** | F16: one `EcsDom` query, "this media element exposes a user interface" — `controls` present or scripting disabled for the element (F10 through F10r). The `audio` and `video` built-ins | F16 | own plan-memo + review; **E3** (IBP-sandbox's N8, KP-8) |
 | **CL3 `IBP-classify-widget`** | F7's widget class and devolvability per §15.5.x, declared on the built-ins; `EcsDom::is_native_widget` (NEW). F8: the devolution input in `ComputedStyle`, written by the cascade, with the author-origin cascaded value after `revert` / `revert-layer` rollback (the parent's G8) | F7 (widget, devolvability), F8 | own plan-memo + review; no parent in-edge |
 | **CL4 `IBP-classify-image`** | F6: `ImageRequestBroken` (NEW) with its whole writer set — the loader's outcome, *update the image data* steps 11 / 13 / 18 from HTML §4.8.4.3.2's relevant mutations verbatim, the clone row, the reconcile seam's widened contract; `EcsDom::image_request_state` (NEW). Step 13 and the loader read the base URL through `#11-document-base-url`'s canonical path | F6 | own plan-memo + review; **E31** (the program's gate, user decision (2′)) |
@@ -407,7 +427,7 @@ Acyclic. **Parent and sibling edges, bound to a nested PR:**
 | **k7** (F-4; → F4-1a) | one trait, registry and lookup production reaches; F7's mapping | from **CL1** | F4-1a's base is CL1's landing |
 | **k19** (F-4; F4-1e) | F16's query | from **CL2** | only where an `audio` force exists |
 | k6's three questions (F-4) | F6; F4's identity facet | CL4; CL5 | a slice that answers one of them yes waits for that PR and reports to the PM first (F-4's rule) |
-| **c5** (E26's; → CV-details) | the connected `HtmlElementHandler` seam on which `details`' kind declares its UA shadow template (E26 D7) | from **CL1** | D7 reads no classification, so nothing of CL2 – CL5. CV-details stays behind E20 and E22 by its own D9 |
+| **c5** (E26's; → CV-details) | the connected `HtmlElementHandler` seam on which `details`' kind declares its UA shadow template (E26 D7) | from **CL1** | D7 reads no classification, so nothing of CL2 – CL5. This is this memo's reading of D7: E26's plan (CV-details) confirms it at its base. CV-details stays behind E20 and E22 by its own D9 |
 | E19, E25, E30 | — | not this node's | IBP-layout's in-edges, unchanged |
 
 The node has no edge to or from `IBP-css-machinery` (parent `:876-878`); a nested PR that finds it needs CSS
@@ -415,8 +435,9 @@ machinery builds it (the parent's item 7).
 
 **Cell test (parent §0.6 item 7).** Each nested PR's plan applies it to its own new outputs × their readers. For
 CL1 this memo did: its outputs are the two queries, read by the seven sites; the changed cells are MC-b, MC-c and
-MC-f, each wrong at CL1's base and right after it, so CL1 exposes no defect and takes no own deferral — unless
-OQ-K2 is answered otherwise.
+MC-f, each wrong at CL1's base and right after it, so CL1 exposes no defect and takes no own deferral (OQ-K2 is
+answered as recommended). **CL1's plan shows each changed cell as a failing test first**, MC-c with its three sites
+(S4, S5, S6) one by one.
 
 ### §5.3 F7's population, re-measured, and CL1's migration cells
 
@@ -490,7 +511,8 @@ sites. It is not an `input@type` site, so F7 does not move it; it is the same ki
 
 - **CL2.** *Scope*: §5.1. *Edges*: ke1 in, ke2 out; E3 in, E7 and k19 out. *Open*: (1) the query has no production
   reader at its landing — its readers are CL5 and `IBP-ua-display`'s F15; the alternative, bundling it into CL5, is
-  rejected by KD-12, and the plan states the pins that stand in for a reader. (2) F16 is stated for a media element;
+  rejected by KD-12, and the plan states the pins that stand in for a reader. The plan also writes when that window
+  closes: at CL5 (ke2) or at `IBP-ua-display` (E7), whichever lands first. (2) F16 is stated for a media element;
   the plan says whether the query answers for `video` as well as `audio` (F4 reads it for `audio` only).
 - **CL3.** *Scope*: §5.1. *Edges*: ke1 in, ke3 out; part of E4 out. *Open*: (1) whether the cascade change that
   keeps the winner's origin through rollback (the parent's G8) is a behaviour-free PR in front of F8 — the likely
@@ -509,6 +531,22 @@ sites. It is not an `input@type` site, so F7 does not move it; it is the same ki
 - **I18 and I19 bind CL2 – CL5** (F-4's §9.4 lines 7 – 8): each class is declared on `HtmlBuiltin` and read from the
   core value; none adds a trait method for classification or a query that takes a registry.
 
+### §5.6 What the box-generation predicate asks of this program
+
+`2026-12-box-generation-predicate.md` §4.2 ("the predicate memo") names IBP as the home of one decision, an element's
+effective content source, and reads it in two ways: **Cc**, the content is not the element's flat-tree children, and
+**Cp**, its `::before` and `::after` are suppressed. They are independent. The memo's table of who brings what applies
+to this program as follows:
+
+| Requirement | Lands in | How it meets this node |
+|---|---|---|
+| The per-element table of (Cc, Cp): `button`, `input` by state, `textarea`, `select`, `img`, `object`, `video`, `details`, `template`, SVG, MathML | the facts come from CL5 (F4, button layout), CL3 (widgets) and CL4 (the image state); the composed decision lands with its first reader | F4's single answer "is replaced" does not give it. CL5's plan-memo writes the table, and shows that its facts are enough for all four combinations |
+| `img` that represents its alternative text and is not treated as replaced: (true, false) | CL5, from CL4's state | HTML §15.4.2's rules in order: an `img` whose image is still expected is replaced by the earlier rule, whatever its `alt` |
+| `button`, if answered replaced: (false, true) | CL5 | the probe decides the second value. The first is fixed: its children are its content (the parent's I1) |
+| Cc's first use | IBP-layout, in the PR that replaces layout's early returns | outside this node; no Cc method is added here without a reader (KD-10) |
+| Cp's first use | `#11-pseudo-generation-on-replaced-originating-element`, or IBP if it is first | the same |
+| `audio` with no user interface, and `input` in the Hidden state, have no box | IBP-ua-display and IBP-layout | F16 (CL2) answers for `audio`: the question is whether it **exposes a user interface**, with scripting disabled included, not whether `controls` is present. F16 already reads it so |
+
 ---
 
 ## §6. ECS-native and layering checks (seed; input)
@@ -525,7 +563,7 @@ independent and in `elidex-plugin`; `elidex-css`, `elidex-form-core`, `elidex-fo
 depend on `elidex-ecs` and `elidex-plugin` (their `Cargo.toml`s), so CL1 adds no dependency edge.
 
 Supported-surface testing (CL1; the per-PR plan fixes the cells): engine-independent unit tests for the mapping (22
-keywords, the defaults, MC-d, MC-e), the lookup (MC-a – MC-c, the additive layer and the refusal of a core key) and
+keywords, the defaults, MC-d, MC-e), the lookup (MC-a – MC-c) and
 each migrated site's existing tests; no new WPT subset is claimed.
 
 ---
@@ -533,7 +571,7 @@ each migrated site's existing tests; no new WPT subset is claimed.
 ## §7. Out of scope, dispositions, records
 
 - **`FormControlKind` gaining an Image Button variant** — not CL1's (KD-9); `#11-input-type-keyword-state-mapping`
-  keeps that half, re-worded by the PM if OQ-K2 is answered as recommended.
+  keeps that half, re-worded by the PM at CL1's landing (PM 1883).
 - **`button@type`** — outside F7's property (§5.3); reported (§10).
 - **The six other labelable tags' and `FormControlState::from_element`'s namespace tests** — stay with
   `#11-html-element-type-tests-without-namespace`; CL1 discharges only the `input` part (MC-b).
@@ -547,34 +585,19 @@ each migrated site's existing tests; no new WPT subset is claimed.
 
 ---
 
-## §8. Questions for the PM or the architect
+## §8. Questions: answered, and one open
 
-- **OQ-K1 (architect) — does the parent's Home-grounds sentence ratify extension-declared classification?** The
-  sentence (parent `:1200`): the seam is "the home of the element-identity classifications … static-dispatched for
-  built-ins, dynamic for extensions". *Options*: (A) it describes the seam's two dispatch forms and leaves open
-  what an extension may declare — then KD-6 / KD-7 stand; (B) it ratifies that a run-time handler's classification
-  is seen by the queries — then the queries must take a registry (§4.4's (a)), which changes the signature of every
-  parent query and is a change to a ratified row. *Second half*: under (A), is it acceptable that CL1's production
-  path calls the registry and the lookup but no trait method (§4.2 R3-4)? *Recommendation*: (A), and yes.
-  *Deciding principle*: rung 1 (the specifications give no class to an element type they do not define), then
-  ECS-native first and the parent's I1 (§4.4's table). *Precedents on both sides*: for (A), F-4's I19 ("neither
-  ruled the question itself") and PM 1862 item 3 ("実行時の handler は分類を宣言しないか" is listed as a possible
-  outcome); for (B), the parent's sentence read literally and F-4's I12 ("each adds a facet"). (A) keeps every
-  parent signature and I18; it overturns nothing. (B) keeps the literal sentence and overturns the registry-less
-  form of F1, F4, F7 and F12's composition.
-- **OQ-K2 (PM) — the slot `#11-input-type-keyword-state-mapping`, whose trigger CL1 fires.** *Options*: (a) CL1
-  discharges it whole, adding a `FormControlKind` variant for Image Button and moving its consumers; (b) CL1
-  discharges the mapping half (the state exists; `select-one` / `textarea` fixed) and the slot keeps the kind half
-  with a new trigger; (c) a form-lane PR adds the variant before CL1. *Recommendation*: (b). *Deciding principle*:
-  the order rule — no reader on the chain behind CL1 consumes an Image Button **kind** (F-4's F4-3b reads the type
-  state, its k6) — and 設計優先: the variant's population (validation, submission, sizing, paint, role) is the form
-  program's. Under (a) CL1 stops being a narrow slice (§1). The slot's ledger text was not read (§11).
-- **OQ-K3 (PM) — F4-1a before CL1?** CL1 re-homes six built-ins and adds one while the trait still has the methods
-  F4-1a deletes, so `input` implements a method that is deleted next. *Options*: keep k7's order; or let F4-1a's
-  deletion precede CL1. *Recommendation*: keep the order — the cost is one line, and k7 is F-4's to state.
-  *Deciding principle*: the order rule (F4-1a consumes CL1's registry shape; CL1 consumes nothing of F4-1a).
-- **OQ-K4 (PM) — E3's and E31's owners and estimates** now gate CL2 and CL4 separately. Not a design question;
-  listed so that the two are tracked apart (`dependency-order.md` X31).
+- **OQ-K1 (architect) — answered, 2026-12-19**, in the structural review of draft 1. (1) The parent's Home-grounds
+  sentence describes the seam's two dispatch forms; it does not ratify that a query sees a classification declared by a
+  run-time handler. The queries keep their signatures. The condition is the wording of KD-6, KD-7 and §4.4, applied here.
+  (2) CL1 meets k7 without a production call of a trait method.
+- **OQ-K2 (PM 1883)** — CL1 closes the mapping half of `#11-input-type-keyword-state-mapping`. The slot keeps the Image
+  Button control kind and the stale `default_value` path, with a new trigger, rewritten at CL1's landing; owner L3.
+- **OQ-K3 (PM 1883)** — the order of k7 stays: CL1, then F4-1a.
+- **OQ-K4 (PM 1883)** — E3 (→ CL2) and E31 (→ CL4) are tracked apart. LC-3 waits for CL1 only.
+- **OQ-K5 (PM) — open: who brings the other traits to the shape of design doc 07 §7.3.3?** `PluginRegistry` is still the
+  registry of the CSS, layout, network, DOM API and CSSOM traits, and its static half holds trait objects. *Recommendation*:
+  a slot of its own, since none of those traits is on this program's path. It does not block CL1.
 
 ---
 
@@ -611,9 +634,9 @@ each migrated site's existing tests; no new WPT subset is claimed.
    core registry. Under KD-4 the core layer is code; the check is a test over every built-in (§4.3 line 2). F-4's
    owner re-reads D-5 and its F4-1b cells against that.
 5. **F-4 umbrella, I12** — "each adds a facet" to the one trait. Under KD-7 this node's classifications are declared
-   on the built-in set, not as trait methods. Needs a sentence once OQ-K1 is answered.
+   on the built-in set, not as trait methods. Needs a sentence there (OQ-K1 is answered).
 6. **F-4 umbrella, §1.1's sketch** — `entry(namespace, local name) -> the handler + installed overlays` reads as one
-   map; under KD-4 it is a core layer plus additive members. Wording only.
+   map; under KD-4 it is a core layer, to which F4-1b adds its members. Wording only.
 7. **`docs/plans/2026-10-content-visibility.md:697` (c5)** — "IBP-classify → CV-details". Correct as written; after
    approval it reads "from CL1" (§5.2). An annotation.
 8. **The fact survey** (`second-opinion/2026-12-05-ibp-seam-fact.md`) — its code lines are `94f9308f` ones (for
