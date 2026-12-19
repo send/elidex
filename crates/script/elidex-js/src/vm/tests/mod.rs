@@ -167,6 +167,7 @@ mod tests_resource_limit;
 mod tests_rest_param;
 mod tests_screen;
 mod tests_selection;
+mod tests_selection_gc;
 mod tests_selection_preconditions;
 #[cfg(feature = "engine")]
 mod tests_service_worker;

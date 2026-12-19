@@ -680,7 +680,7 @@ fn native_message_event_constructor(
             let origin_sid = read_string(ctx, opts_id, k_origin)?;
             let last_sid = read_string(ctx, opts_id, k_last)?;
             // `source: MessageEventSource? = null` — `any` pass-through
-            // (no brand check; MessagePort wrapper deferred to `#11b`).
+            // (no brand check; MessagePort wrapper deferred to `#11-messageport-transfer`).
             let source_val = read_any(ctx, opts_id, k_source, JsValue::Null)?;
             // `ports: sequence<MessagePort> = []` — `any` pass-through;
             // missing key materialises a fresh empty Array via
