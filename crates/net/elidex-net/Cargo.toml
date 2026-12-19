@@ -14,6 +14,7 @@ categories = ["web-programming"]
 [dependencies]
 bytes.workspace = true
 cookie.workspace = true
+elidex-api-ws.workspace = true
 elidex-plugin.workspace = true
 futures-util.workspace = true
 http.workspace = true

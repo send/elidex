@@ -2203,6 +2203,7 @@ dependencies = [
  "bytes",
  "cookie",
  "crossbeam-channel",
+ "elidex-api-ws",
  "elidex-plugin",
  "futures-util",
  "http",

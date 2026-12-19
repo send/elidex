@@ -167,16 +167,18 @@ pub fn validate_ws_protocols(protocols: &[String]) -> Result<(), String> {
             ));
         }
     }
-    // O(n²) duplicate detection. The list length is script-controlled, so a huge list costs
-    // the page quadratic time; that is the page's own cost (it can spin a loop as easily),
-    // the scan was moved unchanged, and for the usual short lists a HashSet would allocate
-    // more than it saves.
-    for (i, a) in protocols.iter().enumerate() {
-        for b in &protocols[i + 1..] {
-            if a == b {
-                return Err(format!("duplicate sub-protocol '{a}'"));
-            }
+    // The broker shares time across pages. Keep expected work linear in the
+    // input size. Scanning backwards leaves the earliest repeated entry in
+    // list order, even when another value has its second occurrence first.
+    let mut seen = std::collections::HashSet::new();
+    let mut duplicate = None;
+    for protocol in protocols.iter().rev() {
+        if !seen.insert(protocol.as_str()) {
+            duplicate = Some(protocol);
         }
+    }
+    if let Some(value) = duplicate {
+        return Err(format!("duplicate sub-protocol '{value}'"));
     }
     Ok(())
 }
