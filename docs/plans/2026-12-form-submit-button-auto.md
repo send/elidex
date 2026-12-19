@@ -172,7 +172,9 @@ button が select の最初の要素の子かどうかで決まる inert と sub
   同じ座標の hit test で対象を確認する。submit listener がキャンセルし回数を記録する。
   VM の click() だけで shell の分岐を通ったことにはしない。
 - tail / override の shell 試験は `build_test_content_state_with_url` にローカルの受信側を基準とする
-  文書 URL を渡し、同じ MouseClickEvent を通す。submit をキャンセルせず、受信側で method と
+  文書 URL を渡す。クリックの前に `test_network()` が返す NetworkHandle を Rc に包んで
+  `state.pipeline.network_handle` の切断済みハンドルと差し替え、受信確認まで NetworkProcessHandle を保持する。
+  同じ MouseClickEvent を通す。submit をキャンセルせず、受信側で method と
   path/query を記録する。submit listener 内で command または commandfor を追加した場合は、
   修正前の POST /override が GET /base?b=v に変わることを確認する。
   command を click 中に付けたときは activation の前なので submit 自体が 0 回になる。
