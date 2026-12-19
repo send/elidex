@@ -1,8 +1,8 @@
 # C1 — World binding and bind-time refusal; delete `bind_epoch`
 
 Per-PR plan of child **C1** of `docs/plans/2026-12-vm-unbind-held-object-state.md` ("the umbrella", Rev 2.5; `U§n` below).
-Slot `#11-unbind-clears-held-object-state`, Owner VM P4. **Rev 5**, 2026-12-19, code read with `origin/main` `375aeb19` merged (line numbers are those of `3504ad0a`).
-Status: Rev 4 got REVISE (CRIT 0 / IMP 1 / MIN 1, `gate-d7c26bff.md`); Rev 5 answers both (§14, PM 1948). No code before the delta passes. Edge-dense by U§2, so this plan is mandatory.
+Slot `#11-unbind-clears-held-object-state`, Owner VM P4. **Rev 6**, 2026-12-20, code read with `origin/main` `375aeb19` merged (line numbers are those of `3504ad0a`).
+Status: Rev 4 got REVISE (CRIT 0 / IMP 1 / MIN 1, `gate-d7c26bff.md`); Rev 5 answers both (§14, PM 1948); Rev 6 states where the World's value is read as a property and lists what a Vm places in a World (PM 1956). No change of design since Rev 5. No code before the user's answer on the dispatcher's entry. Edge-dense by U§2, so this plan is mandatory.
 Lands after **PR-0a** (PM Q3), the roots change (§0a) and the split of `tests_file_api.rs` (§6). Gates of the implementation PR: an Astra gate, a Sol gate and
 Claude Stages 3–5, all on the same head (PM 1910).
 
@@ -222,7 +222,7 @@ is expected to depend on an absolute id **[predicted]**.
 1. *Between brackets, the only thing such code can move is a whole `Vm`.* Nothing public hands out `&mut Object` or `&mut HostData`, or takes an `Object`, an `ObjectId`, a `JsValue` or a `HostData` (§1.5).
    Heap, `HostData` and binding therefore always move together, and a `HostData` stays with the heap whose `ObjectId`s it stores.
 2. *At each bind, the binding refuses another World* (§1.1).
-3. *At each mutation event, the Vm's dispatcher refuses another World* (below). It is the one part of a Vm's state that the World holds, so it can move without the `Vm`.
+3. *At each mutation event, the Vm's dispatcher refuses another World* (below). It is the one part of a Vm's state that the World holds (table below), so it can move without the `Vm`.
 
 **One binding, on `Vm`:**
 
@@ -262,6 +262,35 @@ fn dispatch(&mut self, event: &MutationEvent<'_>, dom: &mut EcsDom) {
   rest (§10).
 - **On a refusal** no consumer has run, so A's state is untouched; `RestoreDispatcher` puts the box back while unwinding. The mutation in B has already been made: the caller broke the contract of `take`, which owes the box to the `EcsDom` it came from.
 - **Cost**: one component read and one comparison per mutation event.
+
+**Where the value is read: a property, not a count** (PM 1956). *The World's value is read only where a World meets the state of a Vm: where a World is handed to the Vm, and where the World calls state that the Vm has placed in it.* It is not
+read where a held entity is resolved; no handle, key, row or component carries it; no reader branches on it. A new place that fits neither half is wrong, however many places there are. A new place that fits one must claim there. Today each half has one place:
+
+- *A World is handed to the Vm*: `HostData::bind`, the one store of a World reference that a caller fills (first search of §1.5). `ConsumerDispatcher::new` runs inside the same bind, on the World just claimed, and only sets the dispatcher's copy.
+- *The World calls state the Vm placed in it*: `ConsumerDispatcher::dispatch`. It is the one production `impl MutationDispatcher` (`git grep -n 'impl MutationDispatcher for' -- crates`: 32 hits, the other 31 in test code), and the table shows that nothing else qualifies.
+
+**What a Vm places in a World** (measured at `35591a39`):
+
+| Placed | What it holds of the Vm | Can it be moved without the `Vm`? |
+|---|---|---|
+| the dispatcher, in `EcsDom`'s dispatcher slot | shares the live ranges, the NodeIterator states, the custom element registry and the reaction queue (`Arc<Mutex<…>>`); its other four consumers hold no state of a Vm | **yes**, by `take_mutation_dispatcher` / `set_mutation_dispatcher`. It claims |
+| entities: the Window entity (`create_window_root`), Worker entities, everything script creates | nothing; the Vm holds their bits | no; held bits are what the binding is for |
+| components that **name** a row of a Vm's table: `EventListeners` (`ListenerId`), the three `*ObservedBy` (observer ids), `WorkerRef` (`WorkerId`) | a number. The reader looks it up in **its own** table, so it can only find its own objects | `EventListeners` only: it is public and `Clone`. A `ListenerId` comes from one process-wide counter, so another Vm's table has no such row. The other four types are private to their modules |
+| every other component a native or an engine-independent handler writes | plain data; sharing is of immutable values only (next paragraph) | harmless |
+
+The other places where an `EcsDom` keeps something to call are not filled by a Vm: `set_before_despawn` takes a plain `fn` without state and its one production caller is the shell (`animation/frame.rs`); `observe_next_unlink_fixture` is fixture-only.
+`git grep -n -P '\bdyn\b|\bfn\(&' -- crates/core/elidex-ecs/src/dom/mod.rs` shows these three and their types, nothing else.
+
+*No component shares a changeable value or code with a Vm.* A hecs component is `Send + Sync`, so it could do so only through a lock, an atomic, a once-cell, a channel, a thread handle, a trait object or a `fn` pointer.
+`handoff/vm-p4/c1-shared-components.py` (PM folder) lists the 65 non-test types that declare one, then each component type that reaches one through its fields. The 77 component types found by typed access reach three:
+
+- `ComponentValues`' lazily built text (`OnceLock<String>`), in `ComputedStyle`, `ActiveAnimations` and `CollectedStylesheet`: written once, text only;
+- `Stylesheet::grammar_registry` (`Arc<CssPropertyRegistry>`), in `CollectedStylesheet`: parsers, no entity, no Vm;
+- `PendingAnimationEvents`, whose `fn` field is `cfg(test)`, written by the shell.
+
+The control is in the same output: `HostData` and its registries are among the 65, and no component reaches them. Limit: the script reads text; it does not follow a generic parameter or a type made by a macro.
+
+Not a matter of Worlds, so not C1's: a *second* `Vm` bound to the **same** World after the first would read the observer ids that the first left on its nodes, and these counters are per Vm. Production makes one engine per World.
 
 A dispatcher that is taken out and not put back makes its own World's ranges stale. That is the same World and today's contract of `take_mutation_dispatcher`, not part of this guarantee.
 
@@ -671,8 +700,8 @@ These are edited in C1's own PR:
 1. **U§5 C1**, "Two routes around the binding": a third route is missing, the public `&mut HostData`, `&mut Object` and `Object` through which contents move between Vms, of one World too. C1 closes it by visibility (§1.5).
 2. **U§3, condition 4, "Here"**, **U§5 C1** and the C1 line of the routing list: the four hecs calls are held at zero by clippy's `disallowed-methods` with a control test, not by the trip-wire; with the limits of §5.
 
-3. **U§3, condition 1**: "only the bind entry reads it" becomes "only the two entries at which a World meets the state of a Vm read it: the bind entry and the entry of the Vm's mutation dispatcher". What the ruling says makes the difference is kept: the value
-   does not travel with a handle, no entity resolution reads it, and no reader branches on it; a mismatch is only ever refused. **The sentence is the ruling's (r2), so this one needs the PM's and the architect's word before it is edited.**
+3. **U§3, condition 1**: "only the bind entry reads it" becomes "it is read only where a World meets the state of a Vm: where a World is handed to the Vm (bind), and where the World calls state that the Vm has placed in it. It is not read where a held entity
+   is resolved, and no handle, key, row or component carries it". No count: §1.4 shows today's places. What the ruling says makes the difference is kept (its clarification of 2026-12-19, PM 1953). **Waits for the user's answer**, which approved a check at bind only.
 4. **U§3, condition 5, "Here"**, and **U§5 C1** (b): non-test callers of `claim_binding` are the bind entry and `ConsumerDispatcher` (`new`, `dispatch`); non-test construction sites are two, the `Vm`'s and the dispatcher's. Neither is a reset of the Vm's binding.
 5. **U§5 C4** (1): the dispatcher carries its World (C1), and the one made at the first bind is kept.
 
@@ -682,11 +711,18 @@ Conditions 2, 3 and 6 stay as the umbrella has them.
 
 - **Read in code here**: the dispatcher slot, its three windows and `ConsumerDispatcher`; the bind entries and their order; `with_bound`'s guard order; `Vm` / `NativeContext` reach; both root scans and their callers; the `world.iter()` and `world.len()` hits; the component lists of the typed queries;
   hecs 0.11.4 `spawn`, `spawn_at`, `spawn_column_batch_at`, `insert`, `take`, `clear`, `set_freelist`; the bodies of the 8 tests; `static_range_proto.rs`; the trip-wire runner and its control precedent.
-- **Run here**: every search quoted with a count; the webref lookups (Rev 1).
+- **Run here**: every search quoted with a count; the script of §1.4 (its output read in full); the webref lookups (Rev 1).
 - **Not run**: anything needing cargo — that the red tests of §0a and §8 are red today in the stated form and green after, that the W rewrites reach their branch, that the build without `engine` is clean (§1.5), that the closed items have no other user in any feature set (§1.5), that clippy resolves the four hecs paths in this workspace (§5; the reviewer saw it on an isolated build), that no test depends on an absolute entity id (§1.3),
   and that exactly these 8 tests bind a second World (the driver's Step 0 figure, taken as given).
 
 ## §14. Answers to the gates
+
+**Rev 6** (PM 1956, the architect's two conditions)
+
+| Condition | Where | Answer |
+|---|---|---|
+| the rule as a property, not a count | §1.4, §12 item 3 | stated by its two halves; a search shows one place in each today |
+| what a Vm places in a World; only the dispatcher can move alone | §1.4 | table and script; no other shared value found, so the design is unchanged |
 
 **Rev 5 against `d7c26bff`** (PM 1948)
 
