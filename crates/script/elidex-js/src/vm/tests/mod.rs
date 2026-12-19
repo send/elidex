@@ -91,6 +91,7 @@ mod tests_events_misc;
 mod tests_events_modern;
 mod tests_events_modern_touch;
 mod tests_exception_text;
+mod tests_exit_cleanup;
 mod tests_fetch;
 mod tests_file_api;
 mod tests_file_reader_events;
