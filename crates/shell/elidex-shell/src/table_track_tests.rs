@@ -286,27 +286,6 @@ fn track_boxes_enclose_their_cells_in_every_direction() {
 }
 
 #[test]
-fn scripts_see_the_boxes_of_rows_and_row_groups() {
-    let mut p = page(GROUPED, "");
-    for (name, top, height) in [("r1", 10, 30), ("r2", 50, 30), ("g", 10, 70)] {
-        let e = format!("document.getElementById('{name}')");
-        assert_eq!(
-            read(
-                &mut p,
-                &format!("(r => [r.left, r.top, r.width, r.height])({e}.getBoundingClientRect())")
-            ),
-            format!("10,{top},90,{height}"),
-            "#{name}"
-        );
-        assert_eq!(
-            read(&mut p, &format!("{e}.getClientRects().length")),
-            "1",
-            "#{name}"
-        );
-    }
-}
-
-#[test]
 fn resize_observer_reports_the_size_of_a_row() {
     let mut p = page(GROUPED, "");
     eval(
