@@ -662,64 +662,65 @@ fn backend_swap_aborts_pending_requests_in_place() {
 }
 
 #[test]
-fn cleanup_deactivates_non_empty_transaction_and_exempts_upgrade() {
+fn cleanup_takes_only_transactions_whose_cleanup_event_loop_is_set() {
     use super::super::host::indexeddb::{IdbTransactionState, IdbTxnState};
     use super::super::value::ObjectId;
     with_vm(|vm| {
-        // R20 §2.7.1: the microtask-checkpoint cleanup must DEACTIVATE every
-        // active script-created transaction — INCLUDING ones with pending
-        // requests — so a later task in the same drain cannot issue requests
-        // against them (`require_active` then throws TransactionInactiveError);
-        // a request event later reactivates them.  A versionchange (upgrade)
-        // transaction has no "cleanup event loop" and stays Active (its
-        // lifecycle runs via `run_post_dispatch` after `upgradeneeded`).
-        //
-        // White-box (cf. `backend_swap_aborts_pending_requests_in_place`): the
-        // divergence is not behaviorally constructable — the single-connection
-        // backend serializes transactions, so a later task cannot observe a
-        // sibling txn mid-drain (same constraint documented at R17).
-        let synthetic =
-            |request_list: Vec<ObjectId>, upgrade_request: Option<ObjectId>| IdbTransactionState {
-                state: IdbTxnState::Active,
-                mode: elidex_indexeddb::IdbTransactionMode::ReadWrite,
-                db_name: String::new(),
-                scope: Vec::new(),
-                db: None,
-                backend_txn: None,
-                request_list,
-                error: None,
-                upgrade_request,
-                upgrade_handle: None,
-                upgrade_old_version: 0,
-            };
-        // A normal txn with a pending request (non-empty) and an upgrade txn.
-        let pending = ObjectId(7001);
+        // IndexedDB §2.7.1.  White-box: the single-connection backend refuses a
+        // second transaction while one is open, so these states cannot be set
+        // up side by side from script.
+        let synthetic = |state: IdbTxnState,
+                         request_list: Vec<ObjectId>,
+                         upgrade_request: Option<ObjectId>,
+                         cleanup_pending: bool| IdbTransactionState {
+            state,
+            mode: elidex_indexeddb::IdbTransactionMode::ReadWrite,
+            db_name: String::new(),
+            scope: Vec::new(),
+            db: None,
+            backend_txn: None,
+            request_list,
+            error: None,
+            upgrade_request,
+            upgrade_handle: None,
+            upgrade_old_version: 0,
+            cleanup_pending,
+        };
+        let request = || vec![ObjectId(8001)];
+        let active = IdbTxnState::Active;
+        let created = ObjectId(7001);
         let upgrade = ObjectId(7002);
-        vm.inner
-            .idb_transaction_states
-            .insert(pending, synthetic(vec![ObjectId(8001)], None));
-        vm.inner
-            .idb_transaction_states
-            .insert(upgrade, synthetic(Vec::new(), Some(ObjectId(9001))));
+        let dispatching = ObjectId(7003);
+        let committing = ObjectId(7004);
+        let states = &mut vm.inner.idb_transaction_states;
+        states.insert(created, synthetic(active, request(), None, true));
+        states.insert(
+            upgrade,
+            synthetic(active, Vec::new(), Some(ObjectId(9001)), false),
+        );
+        // Cleaned up before, and active again for an event of its request,
+        // which has left the list.
+        states.insert(dispatching, synthetic(active, Vec::new(), None, false));
+        // `commit()` in the creating task, with a request outstanding.
+        states.insert(
+            committing,
+            synthetic(IdbTxnState::Committing, request(), None, true),
+        );
 
         vm.inner.idb_cleanup_transactions();
+        // A second checkpoint finds nothing to do.
+        vm.inner.idb_cleanup_transactions();
 
-        assert_eq!(
-            vm.inner
-                .idb_transaction_states
-                .get(&pending)
-                .map(|s| s.state),
-            Some(IdbTxnState::Inactive),
-            "a non-empty active transaction must be deactivated by the cleanup"
-        );
-        assert_eq!(
-            vm.inner
-                .idb_transaction_states
-                .get(&upgrade)
-                .map(|s| s.state),
-            Some(IdbTxnState::Active),
-            "an upgrade transaction has no cleanup event loop and stays Active"
-        );
+        for (id, expected, why) in [
+            (created, IdbTxnState::Inactive, "just created"),
+            (upgrade, active, "no cleanup event loop"),
+            (dispatching, active, "its event is being dispatched"),
+            (committing, IdbTxnState::Committing, "commit() is waiting"),
+        ] {
+            let st = &vm.inner.idb_transaction_states[&id];
+            assert_eq!(st.state, expected, "{why}");
+            assert!(!st.cleanup_pending, "{why}");
+        }
     });
 }
 

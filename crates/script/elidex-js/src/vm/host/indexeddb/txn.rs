@@ -249,8 +249,9 @@ pub(crate) fn dispatch_abort_done(vm: &mut VmInner, txn_id: ObjectId) {
 // ---------------------------------------------------------------------------
 
 /// Allocate a normal (non-upgrade) `IDBTransaction` wrapper (created by
-/// `IDBDatabase.transaction`, §4.4).
-/// Created `Active`; auto-commits when control returns to the event loop.
+/// `IDBDatabase.transaction`, §4.4).  Created `Active`, with its cleanup event
+/// loop set (§4.4 `transaction()`), so the next microtask checkpoint sets it
+/// inactive (`VmInner::idb_cleanup_transactions`).
 pub(crate) fn create_transaction(
     vm: &mut VmInner,
     db: ObjectId,
@@ -267,7 +268,10 @@ pub(crate) fn create_transaction(
     });
     vm.idb_transaction_states.insert(
         id,
-        IdbTransactionState::new_active(mode, db, db_name, scope, backend_txn),
+        IdbTransactionState {
+            cleanup_pending: true,
+            ..IdbTransactionState::new_active(mode, db, db_name, scope, backend_txn)
+        },
     );
     id
 }
