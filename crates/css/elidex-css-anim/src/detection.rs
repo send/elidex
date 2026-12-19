@@ -1,6 +1,6 @@
 //! Transition detection — detects style changes that should trigger transitions.
 
-use crate::interpolate::is_animatable;
+use crate::interpolate::{is_animatable, transitionable_pair};
 use crate::style::{AnimStyle, TransitionProperty};
 use crate::timing::TimingFunction;
 use elidex_plugin::CssValue;
@@ -23,18 +23,6 @@ pub struct DetectedTransition {
     pub delay: f32,
     /// Timing function.
     pub timing_function: TimingFunction,
-}
-
-/// CSS Transitions 1 §3: normal transitions require a transitionable pair.
-pub(crate) fn transitionable_pair(property: &str, before: &CssValue, after: &CssValue) -> bool {
-    if property == "transform" {
-        return crate::interpolate::transform_transitionable(before, after);
-    }
-    property != "z-index"
-        || matches!(
-            (before, after),
-            (CssValue::Integer(_), CssValue::Integer(_))
-        )
 }
 
 /// Detect transitions that should be triggered when computed values change.
@@ -141,6 +129,40 @@ mod tests {
             transition_timing_function: vec![TimingFunction::Linear],
             transition_delay: vec![0.0],
             ..AnimStyle::default()
+        }
+    }
+
+    #[test]
+    fn normal_transitions_require_interpolable_endpoints() {
+        let kw = |s: &str| CssValue::Keyword(s.into());
+        let px = |v| CssValue::Length(v, LengthUnit::Px);
+        for (name, a, b, starts) in [
+            ("list-style-type", kw("circle"), kw("disc"), false),
+            ("font-style", kw("normal"), kw("italic"), false),
+            ("width", px(10.0), CssValue::Auto, false),
+            ("width", px(10.0), px(20.0), true),
+            ("z-index", CssValue::Integer(1), CssValue::Auto, false),
+            ("z-index", CssValue::Integer(1), CssValue::Integer(2), true),
+            ("visibility", kw("hidden"), kw("collapse"), false),
+            ("visibility", kw("hidden"), kw("visible"), true),
+            ("visibility", kw("visible"), kw("collapse"), true),
+        ] {
+            assert!(is_animatable(name));
+            for property in [
+                TransitionProperty::Property(name.into()),
+                TransitionProperty::All,
+            ] {
+                let mut style = make_anim_style(name, 1.0);
+                style.transition_property = vec![property];
+                for (from, to) in [(&a, &b), (&b, &a)] {
+                    let changes = [(name.into(), from.clone(), to.clone())];
+                    assert_eq!(
+                        detect_transitions(&style, &changes).len(),
+                        usize::from(starts),
+                        "{name} {from:?} -> {to:?}"
+                    );
+                }
+            }
         }
     }
 

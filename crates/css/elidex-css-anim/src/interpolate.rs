@@ -6,74 +6,96 @@
 use elidex_plugin::transform_math::MatrixPair;
 mod transform_lists;
 use elidex_plugin::{weighted_sum, CssColor, CssValue, TransformFunction};
-pub(crate) use transform_lists::transform_transitionable;
+use transform_lists::transform_transitionable;
 
-/// Interpolate between two CSS values at progress `t` (0.0..=1.0).
-///
-/// Continuous interpolation for numeric types (Number, Length, Percentage,
-/// Color, Time). Falls back to discrete interpolation (flip at 50%) for
-/// non-numeric or mismatched types.
-///
-/// The `property` parameter enables property-specific interpolation rules
-/// (e.g. `visibility` uses special interpolation per CSS Transitions Level 1).
-#[must_use]
-pub fn interpolate(from: &CssValue, to: &CssValue, t: f64, property: &str) -> Option<CssValue> {
-    // CSS Transitions Level 1: visibility has special interpolation.
-    // Any value between `visible` and another value produces `visible`;
-    // it only flips to the non-visible value at the endpoint.
-    if property == "visibility" {
-        if let (CssValue::Keyword(a), CssValue::Keyword(b)) = (from, to) {
-            if a == "visible" && b != "visible" {
-                return Some(if t < 1.0 { from.clone() } else { to.clone() });
-            }
-            if b == "visible" && a != "visible" {
-                return Some(if t > 0.0 { to.clone() } else { from.clone() });
+// Use the same endpoint classification for transition creation, retargeting
+// and sampling. A discrete pair can still be sampled by a keyframe effect.
+enum Pair<'a> {
+    Number(f32, f32),
+    Integer(i32, i32),
+    Length(f32, f32, elidex_plugin::LengthUnit),
+    Percentage(f32, f32),
+    Color(&'a CssColor, &'a CssColor),
+    Time(f32, f32),
+    FromVisible,
+    ToVisible,
+    Transform,
+    Discrete,
+}
+
+fn classify<'a>(property: &str, from: &'a CssValue, to: &'a CssValue) -> Pair<'a> {
+    match (from, to) {
+        (CssValue::Number(a), CssValue::Number(b)) => Pair::Number(*a, *b),
+        (CssValue::Integer(a), CssValue::Integer(b)) => Pair::Integer(*a, *b),
+        (CssValue::Length(a, ua), CssValue::Length(b, ub)) if ua == ub => Pair::Length(*a, *b, *ua),
+        (CssValue::Percentage(a), CssValue::Percentage(b)) => Pair::Percentage(*a, *b),
+        (CssValue::Color(a), CssValue::Color(b)) => Pair::Color(a, b),
+        (CssValue::Time(a), CssValue::Time(b)) => Pair::Time(*a, *b),
+        (CssValue::TransformList(_), _) | (_, CssValue::TransformList(_)) => Pair::Transform,
+        // Web Animations 1 #animating-visibility: if neither endpoint is
+        // visible the ordinary discrete rule applies.
+        (CssValue::Keyword(a), CssValue::Keyword(b)) if property == "visibility" && a != b => {
+            if a == "visible" {
+                Pair::FromVisible
+            } else if b == "visible" {
+                Pair::ToVisible
+            } else {
+                Pair::Discrete
             }
         }
+        _ => Pair::Discrete,
     }
+}
 
-    match (from, to) {
-        (CssValue::Number(a), CssValue::Number(b)) => Some(CssValue::Number(lerp(*a, *b, t))),
-        (CssValue::Integer(a), CssValue::Integer(b)) => {
-            let n = weighted_sum(f64::from(*a), f64::from(*b), t);
+/// CSS Transitions 1 §3 and CSS Transitions 2 §2.5: normal transitions exclude discrete
+/// pairs even when the property admits other, interpolable values.
+pub(crate) fn transitionable_pair(property: &str, from: &CssValue, to: &CssValue) -> bool {
+    let pair = classify(property, from, to);
+    match property {
+        "transform" => transform_transitionable(from, to),
+        "z-index" => matches!(pair, Pair::Integer(..)),
+        _ => !matches!(pair, Pair::Discrete | Pair::Transform),
+    }
+}
+
+/// Sample a pair of computed values, including discrete keyframe pairs.
+#[must_use]
+pub fn interpolate(from: &CssValue, to: &CssValue, t: f64, property: &str) -> Option<CssValue> {
+    Some(match classify(property, from, to) {
+        Pair::Number(a, b) => CssValue::Number(lerp(a, b, t)),
+        Pair::Integer(a, b) => {
+            let n = weighted_sum(f64::from(a), f64::from(b), t);
             // CSS Values 4 §§5.2–5.2.1: round to nearest, with ties toward +∞.
             let rounded = if n.fract() == -0.5 {
                 n.ceil()
             } else {
                 n.round()
             };
-            // The integer computed fields support i32; this conversion saturates.
+            // Conversion saturates at the i32 limits of computed integer fields.
             #[allow(clippy::cast_possible_truncation)]
-            Some(CssValue::Integer(rounded as i32))
+            CssValue::Integer(rounded as i32)
         }
-
-        // Length ↔ Length (same unit)
-        (CssValue::Length(a, ua), CssValue::Length(b, ub)) if ua == ub => {
-            Some(CssValue::Length(lerp(*a, *b, t), *ua))
+        Pair::Length(a, b, unit) => CssValue::Length(lerp(a, b, t), unit),
+        Pair::Percentage(a, b) => CssValue::Percentage(lerp(a, b, t)),
+        Pair::Color(a, b) => CssValue::Color(interpolate_color(a, b, t)),
+        Pair::Time(a, b) => CssValue::Time(lerp(a, b, t)),
+        Pair::FromVisible => {
+            if t < 1.0 {
+                from.clone()
+            } else {
+                to.clone()
+            }
         }
-
-        // Percentage ↔ Percentage
-        (CssValue::Percentage(a), CssValue::Percentage(b)) => {
-            Some(CssValue::Percentage(lerp(*a, *b, t)))
+        Pair::ToVisible => {
+            if t > 0.0 {
+                to.clone()
+            } else {
+                from.clone()
+            }
         }
-
-        // Color ↔ Color (RGBA interpolation, premultiplied alpha)
-        (CssValue::Color(a), CssValue::Color(b)) => {
-            Some(CssValue::Color(interpolate_color(a, b, t)))
-        }
-
-        // Time ↔ Time
-        (CssValue::Time(a), CssValue::Time(b)) => Some(CssValue::Time(lerp(*a, *b, t))),
-
-        (CssValue::TransformList(_), _) | (_, CssValue::TransformList(_)) => {
-            Some(transform_lists::sample(from, to, t))
-        }
-
-        // Discrete interpolation for non-animatable types (auto, keywords,
-        // strings, mismatched types). Per CSS Transitions L1 §4, these
-        // flip at the 50% point rather than smoothly interpolating.
-        _ => Some(discrete(from, to, t)),
-    }
+        Pair::Transform => transform_lists::sample(from, to, t),
+        Pair::Discrete => discrete(from, to, t),
+    })
 }
 
 /// Discrete interpolation: returns `from` before 50%, `to` at/after 50%.

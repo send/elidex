@@ -270,7 +270,7 @@ impl ActiveAnimations {
         let current = transition.current_value().unwrap_or(before);
         if matches
             && &current != after
-            && crate::detection::transitionable_pair(property, &current, after)
+            && crate::interpolate::transitionable_pair(property, &current, after)
         {
             return Some(current);
         }
