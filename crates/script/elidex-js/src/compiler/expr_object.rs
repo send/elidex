@@ -66,7 +66,7 @@ pub(super) fn compile_object_expr(
                     fc.emit(Op::PushUndefined);
                 }
                 if let Some(idx) = name {
-                    fc.emit_u16(Op::DefineProperty, idx);
+                    fc.emit_u32(Op::DefineProperty, idx);
                 } else {
                     fc.emit(Op::DefineComputedProperty);
                 }
@@ -87,7 +87,7 @@ pub(super) fn compile_object_expr(
                 )?;
                 let get = matches!(prop.kind, PropertyKind::Get);
                 if let Some(idx) = name {
-                    fc.emit_u16_u8(
+                    fc.emit_u32_u8(
                         if get {
                             Op::DefineGetter
                         } else {

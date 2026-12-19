@@ -22,14 +22,14 @@ pub(super) fn compile_identifier_load(
     analysis: &ScopeAnalysis,
     func_scopes: &mut [FunctionScope],
     atom: Atom,
-) {
+) -> Result<(), CompileError> {
     let loc = resolve_identifier(
         atom,
         fc.func_scope_idx,
         fc.current_scope_idx,
         func_scopes,
         analysis,
-    );
+    )?;
     match loc {
         VarLocation::Local(slot) => {
             // Check TDZ if needed — use scope-aware lookup to respect shadowing.
@@ -47,11 +47,12 @@ pub(super) fn compile_identifier_load(
         VarLocation::Upvalue(idx) => fc.emit_u16(Op::GetUpvalue, idx),
         VarLocation::Global => {
             let name = prog.interner.get(atom);
-            let idx = fc.add_name_u16(name);
-            fc.emit_u16(Op::GetGlobal, idx);
+            let idx = fc.add_name_u16(name)?;
+            fc.emit_u32(Op::GetGlobal, idx);
         }
         VarLocation::Module(idx) => fc.emit_u16(Op::GetModuleVar, idx),
     }
+    Ok(())
 }
 
 /// Declaration initialization and PutValue differ for the same lexical slot.
@@ -97,8 +98,8 @@ pub(super) fn rejects_write(
     }
 }
 
-pub(super) fn emit_const_error(fc: &mut FunctionCompiler) {
-    emit_type_error(fc, "Assignment to constant variable");
+pub(super) fn emit_const_error(fc: &mut FunctionCompiler) -> Result<(), CompileError> {
+    emit_type_error(fc, "Assignment to constant variable")
 }
 
 pub(super) fn compile_identifier_store(
@@ -108,19 +109,19 @@ pub(super) fn compile_identifier_store(
     func_scopes: &mut [FunctionScope],
     atom: Atom,
     store: Store,
-) {
+) -> Result<(), CompileError> {
     let owner = fc.func_scope_idx;
-    let loc = resolve_identifier(atom, owner, fc.current_scope_idx, func_scopes, analysis);
+    let loc = resolve_identifier(atom, owner, fc.current_scope_idx, func_scopes, analysis)?;
     if rejects_write(fc, analysis, &func_scopes[owner], atom, loc, store) {
-        emit_const_error(fc);
-        return;
+        emit_const_error(fc)?;
+        return Ok(());
     }
     match loc {
         VarLocation::Local(slot) => fc.emit_u16(Op::SetLocal, slot),
         VarLocation::Upvalue(idx) => fc.emit_u16(Op::SetUpvalue, idx),
         VarLocation::Global => {
-            let idx = fc.add_name_u16(prog.interner.get(atom));
-            fc.emit_u16(Op::SetGlobal, idx);
+            let idx = fc.add_name_u16(prog.interner.get(atom))?;
+            fc.emit_u32(Op::SetGlobal, idx);
         }
         // Slot: `#11-vm-assignment-target-completeness`.
         VarLocation::Module(_) => emit_unsupported(
@@ -129,8 +130,9 @@ pub(super) fn compile_identifier_store(
                 Store::Initialize(_) => "binding to an imported name is not supported",
                 Store::Assign => "assignment to an imported binding is not supported",
             },
-        ),
+        )?,
     }
+    Ok(())
 }
 
 /// The short-circuit jump for a logical assignment operator (`&&=`, `||=`,
@@ -157,7 +159,7 @@ enum LogicalStore {
     /// Computed member: `[object key value -- value]`, 2 reference slots.
     Elem,
     /// Named member: `[object value -- value]`, 1 reference slot.
-    Prop { name_idx: u16, ic: u16 },
+    Prop { name_idx: u32, ic: u32 },
 }
 
 impl LogicalStore {
@@ -204,10 +206,10 @@ fn emit_logical_assign_tail(
     compile_expr(fc, prog, analysis, func_scopes, right)?;
     match store {
         LogicalStore::Ident(atom) => {
-            compile_identifier_store(fc, prog, analysis, func_scopes, atom, Store::Assign);
+            compile_identifier_store(fc, prog, analysis, func_scopes, atom, Store::Assign)?;
         }
         LogicalStore::Elem => fc.emit(Op::SetElem),
-        LogicalStore::Prop { name_idx, ic } => fc.emit_u16_u16(Op::SetProp, name_idx, ic),
+        LogicalStore::Prop { name_idx, ic } => fc.emit_u32_u32(Op::SetProp, name_idx, ic),
     }
     // Short-circuit path: drop the reference slots under the retained value in
     // one instruction rather than an `n`-fold `Swap; Pop` dance.  An identifier
@@ -243,7 +245,7 @@ pub(super) fn compile_assignment(
                     // Logical assignment short-circuits (ECMA-262 §13.15.2) —
                     // one lowering for every target shape.
                     if let Some(jump_op) = logical_assign_jump(op) {
-                        compile_identifier_load(fc, prog, analysis, func_scopes, *atom);
+                        compile_identifier_load(fc, prog, analysis, func_scopes, *atom)?;
                         return emit_logical_assign_tail(
                             fc,
                             prog,
@@ -257,13 +259,20 @@ pub(super) fn compile_assignment(
 
                     if op != AssignOp::Assign {
                         // Compound: load current value first.
-                        compile_identifier_load(fc, prog, analysis, func_scopes, *atom);
+                        compile_identifier_load(fc, prog, analysis, func_scopes, *atom)?;
                     }
                     compile_expr(fc, prog, analysis, func_scopes, right)?;
                     if op != AssignOp::Assign {
                         fc.emit(compound_op_to_opcode(op));
                     }
-                    compile_identifier_store(fc, prog, analysis, func_scopes, *atom, Store::Assign);
+                    compile_identifier_store(
+                        fc,
+                        prog,
+                        analysis,
+                        func_scopes,
+                        *atom,
+                        Store::Assign,
+                    )?;
                 }
                 ExprKind::Member {
                     object,
@@ -290,7 +299,7 @@ pub(super) fn compile_assignment(
                 // `#11-vm-assignment-target-completeness` normalises
                 // `ExprKind::Paren` away.
                 _ => {
-                    emit_unsupported(fc, "assignment to this target is not yet supported");
+                    emit_unsupported(fc, "assignment to this target is not yet supported")?;
                 }
             }
         }
@@ -302,7 +311,7 @@ pub(super) fn compile_assignment(
             // leaves one, so a statement-position destructure underflowed the
             // following discard.
             // Owned by `#11-vm-assignment-target-completeness`.
-            emit_unsupported(fc, "destructuring assignment is not yet supported");
+            emit_unsupported(fc, "destructuring assignment is not yet supported")?;
         }
     }
     Ok(())
@@ -391,13 +400,17 @@ pub(super) fn unsupported_member_target(
 /// compiler signal. The owning `#11-*` slot is named in a comment near the
 /// rejection instead — either at the call site or on the gate arm that supplied
 /// the message.
-pub(super) fn emit_unsupported(fc: &mut FunctionCompiler, message: &str) {
-    emit_type_error(fc, message);
+pub(super) fn emit_unsupported(
+    fc: &mut FunctionCompiler,
+    message: &str,
+) -> Result<(), CompileError> {
+    emit_type_error(fc, message)
 }
 
-fn emit_type_error(fc: &mut FunctionCompiler, message: &str) {
-    let idx = fc.add_constant(Constant::Wtf16(message.encode_utf16().collect()));
-    fc.emit_u16(Op::ThrowTypeError, idx);
+fn emit_type_error(fc: &mut FunctionCompiler, message: &str) -> Result<(), CompileError> {
+    let idx = fc.add_constant(Constant::Wtf16(message.encode_utf16().collect()))?;
+    fc.emit_u32(Op::ThrowTypeError, idx);
+    Ok(())
 }
 
 /// Compile assignment to a member target (`o.p = v`, `o[k] += v`, `o.p ??= v`).
@@ -425,7 +438,7 @@ fn compile_member_assignment(
 ) -> Result<(), CompileError> {
     // ONE admissibility decision, before the computed/non-computed split.
     if let Some(message) = unsupported_member_target(prog, object, property, computed) {
-        emit_unsupported(fc, message);
+        emit_unsupported(fc, message)?;
         return Ok(());
     }
 
@@ -478,12 +491,12 @@ fn compile_member_assignment(
         compile_expr(fc, prog, analysis, func_scopes, object)?;
         fc.emit(Op::Dup);
         let name_u16 = prog.interner.get(*name);
-        let get_idx = fc.add_name_u16(name_u16);
-        let get_ic = fc.alloc_ic_slot();
-        fc.emit_u16_u16(Op::GetProp, get_idx, get_ic);
+        let get_idx = fc.add_name_u16(name_u16)?;
+        let get_ic = fc.alloc_ic_slot()?;
+        fc.emit_u32_u32(Op::GetProp, get_idx, get_ic);
         let store = LogicalStore::Prop {
-            name_idx: fc.add_name_u16(name_u16),
-            ic: fc.alloc_ic_slot(),
+            name_idx: fc.add_name_u16(name_u16)?,
+            ic: fc.alloc_ic_slot()?,
         };
         return emit_logical_assign_tail(fc, prog, analysis, func_scopes, right, jump_op, store);
     }
@@ -499,9 +512,9 @@ fn compile_member_assignment(
         fc.emit(compound_op_to_opcode(op));
     }
     let name_u16 = prog.interner.get(*prop_name);
-    let idx = fc.add_name_u16(name_u16);
-    let ic = fc.alloc_ic_slot();
-    fc.emit_u16_u16(Op::SetProp, idx, ic);
+    let idx = fc.add_name_u16(name_u16)?;
+    let ic = fc.alloc_ic_slot()?;
+    fc.emit_u32_u32(Op::SetProp, idx, ic);
     Ok(())
 }
 
@@ -552,12 +565,12 @@ mod tests {
     fn const_store_distinguishes_initialization_for_both_locations() {
         let program = parse_script("const x=1; function f(){return x}").program;
         let analysis = analyze_scopes(&program);
-        let (mut scopes, _) = build_function_scopes(&analysis);
+        let (mut scopes, _) = build_function_scopes(&analysis).unwrap();
         let name = program.interner.lookup("x");
         for owner in [0, 1] {
             let index = scopes[owner].scope_indices[0];
             let mut fc = FunctionCompiler::new(owner, index, true);
-            let loc = resolve_identifier(name, owner, index, &mut scopes, &analysis);
+            let loc = resolve_identifier(name, owner, index, &mut scopes, &analysis).unwrap();
             assert_eq!(matches!(loc, VarLocation::Upvalue(_)), owner == 1);
             assert!(!rejects_write(
                 &mut fc,

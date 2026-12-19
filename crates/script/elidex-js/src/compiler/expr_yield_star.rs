@@ -48,12 +48,9 @@ pub(super) fn compile_yield_star(
 
     // Temp locals: iter + received (resume value passed to iter.next)
     // + close_flag (gate for IteratorClose on throw — see below).
-    let iter_slot = func_scopes[fc.func_scope_idx].next_local;
-    func_scopes[fc.func_scope_idx].next_local += 1;
-    let received_slot = func_scopes[fc.func_scope_idx].next_local;
-    func_scopes[fc.func_scope_idx].next_local += 1;
-    let close_flag_slot = func_scopes[fc.func_scope_idx].next_local;
-    func_scopes[fc.func_scope_idx].next_local += 1;
+    let iter_slot = func_scopes[fc.func_scope_idx].reserve_slot()?;
+    let received_slot = func_scopes[fc.func_scope_idx].reserve_slot()?;
+    let close_flag_slot = func_scopes[fc.func_scope_idx].reserve_slot()?;
 
     fc.emit_u16(Op::SetLocal, iter_slot);
     fc.emit(Op::Pop);
@@ -83,8 +80,8 @@ pub(super) fn compile_yield_star(
     let handler_patch_pos = fc.emit_exception_handler();
 
     // Property-name constants (reused across the IC slots).
-    let done_name = fc.add_name("done");
-    let value_name = fc.add_name("value");
+    let done_name = fc.add_name("done")?;
+    let value_name = fc.add_name("value")?;
 
     let loop_start = fc.pc();
     // Reset close_flag = false right before iter.next; if iter.next
@@ -98,8 +95,8 @@ pub(super) fn compile_yield_star(
     fc.emit_u16(Op::GetLocal, iter_slot);
     fc.emit(Op::UnpackIterator);
     fc.emit_u16(Op::GetLocal, received_slot);
-    let call_ic = fc.alloc_call_ic_slot();
-    fc.emit_u8_u16(Op::CallMethod, 1, call_ic);
+    let call_ic = fc.alloc_call_ic_slot()?;
+    fc.emit_u8_u32(Op::CallMethod, 1, call_ic);
 
     // iter.next succeeded → set close_flag = true.  Subsequent throws
     // (e.g. from `Yield` resumed via outer `.throw()`) will route to
@@ -111,13 +108,13 @@ pub(super) fn compile_yield_star(
     // Check result.done.  If true, exit; result stays on stack for
     // result.value retrieval as the expression result.
     fc.emit(Op::Dup);
-    let done_ic = fc.alloc_ic_slot();
-    fc.emit_u16_u16(Op::GetProp, done_name, done_ic);
+    let done_ic = fc.alloc_ic_slot()?;
+    fc.emit_u32_u32(Op::GetProp, done_name, done_ic);
     let exit_patch = fc.emit_jump(Op::JumpIfTrue);
 
     // Not done: yield result.value; on resume, save the arg.
-    let value_ic = fc.alloc_ic_slot();
-    fc.emit_u16_u16(Op::GetProp, value_name, value_ic);
+    let value_ic = fc.alloc_ic_slot()?;
+    fc.emit_u32_u32(Op::GetProp, value_name, value_ic);
     fc.emit(Op::Yield);
     fc.emit_u16(Op::SetLocal, received_slot);
     fc.emit(Op::Pop);
@@ -125,8 +122,8 @@ pub(super) fn compile_yield_star(
 
     // ── Done: result on stack; result.value is the yield* expr value ──
     fc.patch_jump(exit_patch);
-    let final_value_ic = fc.alloc_ic_slot();
-    fc.emit_u16_u16(Op::GetProp, value_name, final_value_ic);
+    let final_value_ic = fc.alloc_ic_slot()?;
+    fc.emit_u32_u32(Op::GetProp, value_name, final_value_ic);
     fc.emit(Op::PopExceptionHandler);
     let end_jump = fc.emit_jump(Op::Jump);
 

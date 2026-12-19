@@ -188,7 +188,7 @@ fn set_and_pop(slot: u8) -> [u8; 4] {
 #[test]
 fn entry_bytecode_of_scripts_and_functions() {
     let undefined = [Op::PushUndefined as u8];
-    let closure = [Op::Closure as u8, 0, 0];
+    let closure = [Op::Closure as u8, 0, 0, 0, 0];
 
     let script = compile_script("function g() {}").unwrap();
     let expected = [

@@ -101,6 +101,10 @@ pub(super) fn compile_destructure_pattern(
         PatternKind::Object { properties, rest } => {
             // §14.3.3.1. Reuse constant names and save the converted key
             // for dynamic names. Rest must never re-evaluate a key.
+            enum Excluded {
+                Constant(u32),
+                Local(u16),
+            }
             let mut excluded = Vec::new();
             let limit = || CompileError {
                 kind: super::CompileErrorKind::Syntax,
@@ -111,18 +115,16 @@ pub(super) fn compile_destructure_pattern(
                 if let Some(idx) = compile_property_key(fc, prog, analysis, func_scopes, &prop.key)?
                 {
                     if rest.is_some() {
-                        excluded.push((Op::PushConst, idx));
+                        excluded.push(Excluded::Constant(idx));
                     }
-                    let ic = fc.alloc_ic_slot();
-                    fc.emit_u16_u16(Op::GetProp, idx, ic);
+                    let ic = fc.alloc_ic_slot()?;
+                    fc.emit_u32_u32(Op::GetProp, idx, ic);
                 } else {
                     fc.emit(Op::ToPropertyKey);
                     if rest.is_some() {
-                        let next = &mut func_scopes[fc.func_scope_idx].next_local;
-                        let slot = *next;
-                        *next = slot.checked_add(1).ok_or_else(limit)?;
+                        let slot = func_scopes[fc.func_scope_idx].reserve_slot()?;
                         fc.emit_u16(Op::SetLocal, slot); // leaves the key for GetElem
-                        excluded.push((Op::GetLocal, slot));
+                        excluded.push(Excluded::Local(slot));
                     }
                     fc.emit(Op::GetElem);
                 }
@@ -133,8 +135,11 @@ pub(super) fn compile_destructure_pattern(
                 fc.emit(Op::Dup);
                 fc.emit(Op::CreateObject);
                 fc.emit(Op::Swap); // [value rest_obj value]
-                for (op, idx) in excluded {
-                    fc.emit_u16(op, idx);
+                for key in excluded {
+                    match key {
+                        Excluded::Constant(idx) => fc.emit_u32(Op::PushConst, idx),
+                        Excluded::Local(slot) => fc.emit_u16(Op::GetLocal, slot),
+                    }
                 }
                 fc.emit_u16(Op::SpreadObject, count);
                 compile_destructure_pattern(fc, prog, analysis, func_scopes, *rest_pat, var_kind)?;
@@ -163,7 +168,6 @@ pub(super) fn compile_destructure_pattern(
 }
 
 /// Store a value (on top of stack) to a variable binding.
-#[allow(clippy::unnecessary_wraps)] // Result kept for consistency with other compile_* fns
 pub(super) fn compile_pattern_store(
     fc: &mut FunctionCompiler,
     prog: &Program,
@@ -179,7 +183,7 @@ pub(super) fn compile_pattern_store(
         func_scopes,
         atom,
         Store::Initialize(kind),
-    );
+    )?;
     fc.emit(Op::Pop);
     Ok(())
 }

@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 
+use super::CompileError;
 use crate::atom::Atom;
 use crate::scope::{BindingKind, ScopeAnalysis, ScopeKind};
 
@@ -89,15 +90,22 @@ impl FunctionScope {
     /// the incoming argument, and the parameter prologue reads it by slot
     /// index (`GetLocal i`) before destructuring — it is never resolved by
     /// name, so no `locals` entry is created.
-    pub fn reserve_slot(&mut self) -> u16 {
+    pub fn reserve_slot(&mut self) -> Result<u16, CompileError> {
         let slot = self.next_local;
-        self.next_local += 1;
-        slot
+        self.next_local = slot
+            .checked_add(1)
+            .ok_or_else(|| CompileError::limit("local slot count"))?;
+        Ok(slot)
     }
 
     /// Allocate a local slot for a binding in a specific scope.
-    pub fn add_local(&mut self, scope_idx: usize, name: Atom, kind: BindingKind) -> u16 {
-        let slot = self.reserve_slot();
+    pub fn add_local(
+        &mut self,
+        scope_idx: usize,
+        name: Atom,
+        kind: BindingKind,
+    ) -> Result<u16, CompileError> {
+        let slot = self.reserve_slot()?;
         let needs_tdz = matches!(
             kind,
             BindingKind::Let | BindingKind::Const | BindingKind::Class
@@ -110,7 +118,7 @@ impl FunctionScope {
                 needs_tdz,
             },
         );
-        slot
+        Ok(slot)
     }
 
     /// Look up a local by name, searching from a specific scope outward
@@ -155,15 +163,21 @@ impl FunctionScope {
     }
 
     /// Add an upvalue capture, returning its index. Deduplicates.
-    pub fn add_upvalue(&mut self, scope_idx: usize, name: Atom, info: UpvalueInfo) -> u16 {
+    pub fn add_upvalue(
+        &mut self,
+        scope_idx: usize,
+        name: Atom,
+        info: UpvalueInfo,
+    ) -> Result<u16, CompileError> {
         let key = (scope_idx, name);
         if let Some(&idx) = self.upvalue_map.get(&key) {
-            return idx;
+            return Ok(idx);
         }
-        let idx = self.upvalues.len() as u16;
+        let idx =
+            u16::try_from(self.upvalues.len()).map_err(|_| CompileError::limit("upvalue index"))?;
         self.upvalues.push(info);
         self.upvalue_map.insert(key, idx);
-        idx
+        Ok(idx)
     }
 }
 
@@ -177,10 +191,12 @@ impl FunctionScope {
 /// (script/module body). Nested functions are added in order of
 /// appearance. `scope_to_func` maps each scope index to its owning
 /// function index for O(1) lookup.
-pub fn build_function_scopes(analysis: &ScopeAnalysis) -> (Vec<FunctionScope>, Vec<usize>) {
+pub fn build_function_scopes(
+    analysis: &ScopeAnalysis,
+) -> Result<(Vec<FunctionScope>, Vec<usize>), CompileError> {
     let scopes = &analysis.scopes;
     if scopes.is_empty() {
-        return (vec![FunctionScope::new(false)], vec![]);
+        return Ok((vec![FunctionScope::new(false)], vec![]));
     }
 
     // Map each scope index to its owning function index.
@@ -223,7 +239,7 @@ pub fn build_function_scopes(analysis: &ScopeAnalysis) -> (Vec<FunctionScope>, V
         // they fall outside the `0..arity` positional region.
         for binding in &scope.bindings {
             if binding.is_param_placeholder() {
-                func.reserve_slot();
+                func.reserve_slot()?;
                 continue;
             }
             if binding.kind != BindingKind::Param {
@@ -232,7 +248,7 @@ pub fn build_function_scopes(analysis: &ScopeAnalysis) -> (Vec<FunctionScope>, V
             if func.locals.contains_key(&(scope_idx, binding.name)) {
                 continue;
             }
-            func.add_local(scope_idx, binding.name, binding.kind);
+            func.add_local(scope_idx, binding.name, binding.kind)?;
         }
     }
     for (scope_idx, scope) in scopes.iter().enumerate() {
@@ -258,11 +274,15 @@ pub fn build_function_scopes(analysis: &ScopeAnalysis) -> (Vec<FunctionScope>, V
             {
                 continue;
             }
-            func.add_local(scope_idx, binding.name, binding.kind);
+            func.add_local(scope_idx, binding.name, binding.kind)?;
         }
     }
 
-    (func_scopes, scope_to_func)
+    Ok((func_scopes, scope_to_func))
+}
+
+fn module_index(index: usize) -> Result<u16, CompileError> {
+    u16::try_from(index).map_err(|_| CompileError::limit("module binding index"))
 }
 
 /// Resolve an identifier reference to its storage location.
@@ -287,7 +307,7 @@ pub fn resolve_identifier(
     current_scope_idx: usize,
     func_scopes: &mut [FunctionScope],
     analysis: &ScopeAnalysis,
-) -> VarLocation {
+) -> Result<VarLocation, CompileError> {
     // 1. Check current function's locals, walking from current scope upward.
     //    `with_scope` updates `current_scope_idx` on entry to and exit from the
     //    scope of a statement, so `get_local_from_scope` correctly limits
@@ -295,7 +315,7 @@ pub fn resolve_identifier(
     if let Some(info) =
         func_scopes[current_func_idx].get_local_from_scope(name, current_scope_idx, analysis)
     {
-        return VarLocation::Local(info.slot);
+        return Ok(VarLocation::Local(info.slot));
     }
 
     // 2. Walk enclosing functions outward.
@@ -331,14 +351,14 @@ pub fn resolve_identifier(
             if let Some(&binding_idx) = root_scope.binding_index.get(&name) {
                 let binding = &root_scope.bindings[binding_idx];
                 if binding.kind == BindingKind::Import {
-                    return VarLocation::Module(binding_idx as u16);
+                    return Ok(VarLocation::Module(module_index(binding_idx)?));
                 }
             }
         }
     }
 
     // 4. Not found — it's a global.
-    VarLocation::Global
+    Ok(VarLocation::Global)
 }
 
 /// Create upvalue chain from the function where the binding lives
@@ -353,13 +373,13 @@ fn create_upvalue_chain(
     target_func_idx: usize,
     func_scopes: &mut [FunctionScope],
     analysis: &ScopeAnalysis,
-) -> VarLocation {
+) -> Result<VarLocation, CompileError> {
     // Build the chain of function indices from source to target.
     let chain = build_func_chain(source_func_idx, target_func_idx, func_scopes, analysis);
 
     if chain.len() < 2 {
         // Same function — shouldn't happen (would have been found as local).
-        return VarLocation::Local(source_slot);
+        return Ok(VarLocation::Local(source_slot));
     }
 
     let source_scope = &analysis.scopes[source_scope_idx];
@@ -376,12 +396,12 @@ fn create_upvalue_chain(
             kind: source_kind,
             one_binding,
         };
-        let uv_idx = func_scopes[func_idx].add_upvalue(source_scope_idx, name, uv_info);
+        let uv_idx = func_scopes[func_idx].add_upvalue(source_scope_idx, name, uv_info)?;
         prev_index = uv_idx;
         is_local = false; // subsequent captures are from upvalues, not locals
     }
 
-    VarLocation::Upvalue(prev_index)
+    Ok(VarLocation::Upvalue(prev_index))
 }
 
 /// Build the chain of function indices from source (outer) to target (inner).
@@ -481,7 +501,7 @@ mod tests {
             "scope errors: {:?}",
             analysis.errors
         );
-        let (func_scopes, scope_to_func) = build_function_scopes(&analysis);
+        let (func_scopes, scope_to_func) = build_function_scopes(&analysis).unwrap();
         (analysis, func_scopes, scope_to_func)
     }
 
@@ -522,7 +542,7 @@ mod tests {
         assert!(output.errors.is_empty());
         let analysis = analyze_scopes(&output.program);
         assert!(analysis.errors.is_empty());
-        let (mut func_scopes, _) = build_function_scopes(&analysis);
+        let (mut func_scopes, _) = build_function_scopes(&analysis).unwrap();
         assert!(func_scopes.len() >= 3);
 
         // Use the program's interner to find the exact Atom for "x".
@@ -535,7 +555,7 @@ mod tests {
         );
 
         let root_scope = func_scopes[2].scope_indices[0];
-        let loc = resolve_identifier(x_atom, 2, root_scope, &mut func_scopes, &analysis);
+        let loc = resolve_identifier(x_atom, 2, root_scope, &mut func_scopes, &analysis).unwrap();
         assert!(matches!(loc, VarLocation::Upvalue(_)));
     }
 
@@ -554,5 +574,40 @@ mod tests {
         for info in func_scopes[1].locals.values() {
             assert!(!info.needs_tdz);
         }
+    }
+
+    #[test]
+    fn index_width_local_count_and_module_index() {
+        let mut scope = FunctionScope::new(false);
+        scope.next_local = u16::MAX - 1;
+        assert_eq!(scope.reserve_slot().unwrap(), u16::MAX - 1);
+        assert!(scope
+            .add_local(0, Atom(1), BindingKind::Let)
+            .unwrap_err()
+            .is_resource_limit());
+        assert_eq!(scope.next_local, u16::MAX);
+        assert!(scope.locals.is_empty());
+        assert_eq!(module_index(65_535).unwrap(), u16::MAX);
+        assert!(module_index(65_536).unwrap_err().is_resource_limit());
+    }
+
+    #[test]
+    fn index_width_last_capture_can_be_reused_when_full() {
+        let mut scope = FunctionScope::new(false);
+        let info = UpvalueInfo {
+            is_local: true,
+            index: 0,
+            kind: BindingKind::Let,
+            one_binding: true,
+        };
+        scope.upvalues.resize(65_535, info);
+        for _ in 0..2 {
+            assert_eq!(scope.add_upvalue(0, Atom(1), info).unwrap(), u16::MAX);
+        }
+        assert!(scope
+            .add_upvalue(0, Atom(2), info)
+            .unwrap_err()
+            .is_resource_limit());
+        assert_eq!(scope.upvalues.len(), 65_536);
     }
 }

@@ -41,7 +41,7 @@ fn compile_param_prologue(
     params: &[Param],
 ) -> Result<(), CompileError> {
     for (i, param) in params.iter().enumerate() {
-        let slot = i as u16;
+        let slot = parameter_count(i)?;
         if let Some(default_expr) = param.default {
             fc.emit_u16(Op::GetLocal, slot);
             fc.emit(Op::PushUndefined);
@@ -131,19 +131,19 @@ pub(super) fn instantiate_functions(
             func,
             FunctionCreation::Ordinary,
         )?;
-        let const_idx = fc.add_constant(Constant::Function(Box::new(compiled)));
-        fc.emit_u16(Op::Closure, const_idx);
+        let const_idx = fc.add_constant(Constant::Function(Box::new(compiled)))?;
+        fc.emit_u32(Op::Closure, const_idx);
         match resolve_identifier(
             name,
             fc.func_scope_idx,
             fc.current_scope_idx,
             func_scopes,
             analysis,
-        ) {
+        )? {
             VarLocation::Local(slot) => fc.emit_u16(Op::SetLocal, slot),
             VarLocation::Global => {
-                let name_idx = fc.add_name_u16(prog.interner.get(name));
-                fc.emit_u16(Op::SetGlobal, name_idx);
+                let name_idx = fc.add_name_u16(prog.interner.get(name))?;
+                fc.emit_u32(Op::SetGlobal, name_idx);
             }
             VarLocation::Upvalue(_) | VarLocation::Module(_) => {}
         }
@@ -236,6 +236,10 @@ impl FunctionCreation {
     }
 }
 
+fn parameter_count(len: usize) -> Result<u16, CompileError> {
+    u16::try_from(len).map_err(|_| CompileError::limit("parameter count"))
+}
+
 /// Compile a nested `Function` (declaration or expression) into a `CompiledFunction`.
 ///
 /// This is `pub(super)` so that `stmt.rs` can call it for `FunctionDeclaration`.
@@ -249,6 +253,7 @@ pub(super) fn compile_nested_function(
     func: &Function,
     creation: FunctionCreation,
 ) -> Result<crate::bytecode::compiled::CompiledFunction, CompileError> {
+    let param_count = parameter_count(func.params.len())?;
     let child_func_idx =
         find_func_scope_for_span(analysis, func_scopes, ScopeKind::Function, func.span)
             .ok_or_else(|| CompileError {
@@ -298,7 +303,7 @@ pub(super) fn compile_nested_function(
     compile_body(&mut child_fc, prog, analysis, func_scopes, &func.body)?;
 
     let mut compiled = child_fc.finish(&func_scopes[child_func_idx])?;
-    compiled.param_count = func.params.len() as u16;
+    compiled.param_count = param_count;
     compiled.has_rest_param = func.params.last().is_some_and(|p| p.rest);
     compiled.has_construct = creation.has_construct(func);
     // User-written class constructor: marks `home_class` threading
@@ -317,6 +322,7 @@ pub(super) fn compile_arrow_function(
     func_scopes: &mut [FunctionScope],
     arrow: &ArrowFunction,
 ) -> Result<crate::bytecode::compiled::CompiledFunction, CompileError> {
+    let param_count = parameter_count(arrow.params.len())?;
     let child_func_idx =
         find_func_scope_for_span(analysis, func_scopes, ScopeKind::Function, arrow.span)
             .ok_or_else(|| CompileError {
@@ -347,7 +353,7 @@ pub(super) fn compile_arrow_function(
     }
 
     let mut compiled = child_fc.finish(&func_scopes[child_func_idx])?;
-    compiled.param_count = arrow.params.len() as u16;
+    compiled.param_count = param_count;
     compiled.has_rest_param = arrow.params.last().is_some_and(|p| p.rest);
     Ok(compiled)
 }
@@ -377,4 +383,10 @@ pub(super) fn compile_static_block(
     initialize_var_slots(&mut child_fc, func_scopes, 0);
     compile_body(&mut child_fc, prog, analysis, func_scopes, statements)?;
     child_fc.finish(&func_scopes[child_func_idx])
+}
+
+#[test]
+fn index_width_parameter_count() {
+    assert_eq!(parameter_count(65_535).unwrap(), u16::MAX);
+    assert!(parameter_count(65_536).unwrap_err().is_resource_limit());
 }

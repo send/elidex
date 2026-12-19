@@ -58,7 +58,7 @@ pub fn compile_stmt(
                     fc.current_scope_idx,
                     func_scopes,
                     analysis,
-                );
+                )?;
                 match loc {
                     super::resolve::VarLocation::Local(slot) => {
                         // Clear TDZ for the outer class declaration binding.
@@ -68,8 +68,8 @@ pub fn compile_stmt(
                     }
                     super::resolve::VarLocation::Global => {
                         let name_u16 = prog.interner.get(*name);
-                        let name_idx = fc.add_name_u16(name_u16);
-                        fc.emit_u16(Op::SetGlobal, name_idx);
+                        let name_idx = fc.add_name_u16(name_u16)?;
+                        fc.emit_u32(Op::SetGlobal, name_idx);
                         fc.emit(Op::Pop);
                     }
                     _ => {
@@ -481,22 +481,20 @@ fn bind_catch_parameter(
     fc: &mut FunctionCompiler,
     prog: &Program,
     analysis: &ScopeAnalysis,
-    func_scopes: &mut [FunctionScope],
+    func_scopes: &[FunctionScope],
     catch: &CatchClause,
 ) {
     fc.emit(Op::PushException);
     if let Some(param_id) = catch.param {
         let pattern = prog.patterns.get(param_id);
         if let PatternKind::Identifier(atom) = &pattern.kind {
-            let loc = super::resolve::resolve_identifier(
+            // Catch initialization can only target this frame.
+            if let Some(local) = func_scopes[fc.func_scope_idx].get_local_from_scope(
                 *atom,
-                fc.func_scope_idx,
                 fc.current_scope_idx,
-                func_scopes,
                 analysis,
-            );
-            if let super::resolve::VarLocation::Local(slot) = loc {
-                fc.emit_u16(Op::SetLocal, slot);
+            ) {
+                fc.emit_u16(Op::SetLocal, local.slot);
             }
         }
     }

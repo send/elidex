@@ -44,13 +44,20 @@ pub enum CompileErrorKind {
     /// source-size / AST-node limits and `MAX_NESTING_DEPTH` — the same
     /// source fails the same way at any depth; P0a-1 §4.1 item 4).
     Syntax,
-    /// A probe found too little stack while compiling: not a verdict about
+    /// Insufficient compilation resources or bytecode capacity: not a verdict about
     /// the source (ECMA-262 §17 paragraph 3: not an early error).  Every
     /// caller inside the VM maps it to `VmErrorKind::ResourceLimit`.
     ResourceLimit,
 }
 
 impl CompileError {
+    fn limit(resource: &str) -> Self {
+        Self {
+            kind: CompileErrorKind::ResourceLimit,
+            message: format!("{resource} exceeds bytecode limit"),
+        }
+    }
+
     /// True for [`CompileErrorKind::ResourceLimit`] only.
     pub fn is_resource_limit(&self) -> bool {
         self.kind == CompileErrorKind::ResourceLimit
@@ -79,7 +86,7 @@ pub fn compile(
     analysis: &ScopeAnalysis,
     source: &str,
 ) -> Result<CompiledScript, CompileError> {
-    let (mut func_scopes, _scope_to_func) = build_function_scopes(analysis);
+    let (mut func_scopes, _scope_to_func) = build_function_scopes(analysis)?;
 
     let is_strict = analysis.scopes.first().is_some_and(|s| s.is_strict);
 

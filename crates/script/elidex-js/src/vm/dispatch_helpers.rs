@@ -151,7 +151,7 @@ impl VmInner {
         frame.ip = new_ip;
     }
 
-    pub(crate) fn load_constant(&mut self, func_id: FuncId, idx: u16) -> Result<JsValue, VmError> {
+    pub(crate) fn load_constant(&mut self, func_id: FuncId, idx: u32) -> Result<JsValue, VmError> {
         let constant = self.compiled_functions[func_id.0 as usize]
             .constants
             .get(idx as usize)
@@ -219,7 +219,7 @@ impl VmInner {
     pub(crate) fn constant_to_string_id(
         &mut self,
         func_id: FuncId,
-        idx: u16,
+        idx: u32,
     ) -> Result<StringId, VmError> {
         let constant = self.compiled_functions[func_id.0 as usize]
             .constants
@@ -393,7 +393,7 @@ impl VmInner {
 
     /// Build a catchable TypeError only at the executed instruction.
     pub(super) fn op_throw_type_error(&mut self, func_id: FuncId) -> VmError {
-        let idx = self.read_u16_op();
+        let idx = self.read_u32_op();
         match self.load_constant(func_id, idx) {
             Ok(JsValue::String(id)) => {
                 VmError::type_error(String::from_utf16_lossy(self.strings.get(id)))

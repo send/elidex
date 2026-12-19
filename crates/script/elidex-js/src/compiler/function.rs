@@ -50,9 +50,9 @@ pub struct FunctionCompiler {
     /// Starts at the function's root scope; only `with_scope` changes it.
     pub current_scope_idx: usize,
     /// Number of property IC slots allocated so far.
-    pub ic_slot_count: u16,
+    pub ic_slot_count: u32,
     /// Number of call IC slots allocated so far.
-    pub call_ic_slot_count: u16,
+    pub call_ic_slot_count: u32,
     /// Whether an op emitted into this function reads the this-environment
     /// record, directly or through an arrow child (`push_op`).  Copied into
     /// `CompiledFunction::observes_this_environment` for arrows only.
@@ -86,24 +86,20 @@ impl FunctionCompiler {
         }
     }
 
-    /// Allocate a property IC slot, returning its index.
-    pub fn alloc_ic_slot(&mut self) -> u16 {
-        let idx = self.ic_slot_count;
-        self.ic_slot_count = self
-            .ic_slot_count
+    fn allocate_cache(count: &mut u32) -> Result<u32, CompileError> {
+        let index = *count;
+        *count = index
             .checked_add(1)
-            .expect("too many property IC slots in a single function");
-        idx
+            .ok_or_else(|| CompileError::limit("inline cache count"))?;
+        Ok(index)
     }
 
-    /// Allocate a call IC slot, returning its index.
-    pub fn alloc_call_ic_slot(&mut self) -> u16 {
-        let idx = self.call_ic_slot_count;
-        self.call_ic_slot_count = self
-            .call_ic_slot_count
-            .checked_add(1)
-            .expect("too many call IC slots in a single function");
-        idx
+    pub fn alloc_ic_slot(&mut self) -> Result<u32, CompileError> {
+        Self::allocate_cache(&mut self.ic_slot_count)
+    }
+
+    pub fn alloc_call_ic_slot(&mut self) -> Result<u32, CompileError> {
+        Self::allocate_cache(&mut self.call_ic_slot_count)
     }
 
     /// Current bytecode offset (program counter).
@@ -124,12 +120,12 @@ impl FunctionCompiler {
     /// `None` or names no function (unknown -> capture).  Only an arrow
     /// child carries the flag, so propagation stops at the nearest
     /// non-arrow function.
-    fn push_op(&mut self, op: Op, operand: Option<u16>) {
+    fn push_op(&mut self, op: Op, operand: Option<u32>) {
         let reads = match op.reads_this_environment() {
             ThisEnvRead::Reads => true,
             ThisEnvRead::No => false,
             ThisEnvRead::ByChildConstant => {
-                match operand.and_then(|idx| self.constants.get(usize::from(idx))) {
+                match operand.and_then(|idx| self.constants.get(idx as usize)) {
                     Some(Constant::Function(child)) => child.observes_this_environment,
                     _ => true,
                 }
@@ -158,32 +154,34 @@ impl FunctionCompiler {
         self.bytecode.push(val);
     }
 
-    /// Emit an opcode with a u16 operand (little-endian).
     pub fn emit_u16(&mut self, op: Op, val: u16) {
-        self.push_op(op, Some(val));
+        self.push_op(op, None);
         self.bytecode.extend_from_slice(&val.to_le_bytes());
     }
 
-    /// Emit an opcode with a u16 + u8 operand.
-    pub fn emit_u16_u8(&mut self, op: Op, val: u16, flag: u8) {
-        self.push_op(op, Some(val));
-        self.bytecode.extend_from_slice(&val.to_le_bytes());
+    pub fn emit_u16_u8(&mut self, op: Op, slot: u16, flag: u8) {
+        self.emit_u16(op, slot);
         self.bytecode.push(flag);
     }
 
-    /// Emit an opcode with a u8 + u16 operand (e.g., Call with argc + call_ic_idx).
-    pub fn emit_u8_u16(&mut self, op: Op, val: u8, ic: u16) {
-        // The u16 is a call IC index, not a constant.
-        self.push_op(op, None);
-        self.bytecode.push(val);
+    pub fn emit_u32(&mut self, op: Op, val: u32) {
+        self.push_op(op, Some(val));
+        self.bytecode.extend_from_slice(&val.to_le_bytes());
+    }
+
+    pub fn emit_u32_u8(&mut self, op: Op, name: u32, flag: u8) {
+        self.emit_u32(op, name);
+        self.bytecode.push(flag);
+    }
+
+    pub fn emit_u8_u32(&mut self, op: Op, argc: u8, ic: u32) {
+        self.emit_u8(op, argc);
         self.bytecode.extend_from_slice(&ic.to_le_bytes());
     }
 
-    /// Emit an opcode with two u16 operands.
-    pub fn emit_u16_u16(&mut self, op: Op, a: u16, b: u16) {
-        self.push_op(op, Some(a));
-        self.bytecode.extend_from_slice(&a.to_le_bytes());
-        self.bytecode.extend_from_slice(&b.to_le_bytes());
+    pub fn emit_u32_u32(&mut self, op: Op, name: u32, ic: u32) {
+        self.emit_u32(op, name);
+        self.bytecode.extend_from_slice(&ic.to_le_bytes());
     }
 
     /// Whether the last emitted op is a return (`Return` / `ReturnUndefined`).
@@ -252,15 +250,14 @@ impl FunctionCompiler {
 
     /// Add a constant to the pool, returning its index.
     /// Deduplicates numbers and strings.
-    #[allow(clippy::cast_possible_truncation)]
-    pub fn add_constant(&mut self, constant: Constant) -> u16 {
+    pub fn add_constant(&mut self, constant: Constant) -> Result<u32, CompileError> {
         // Dedup for numbers and strings.
         match &constant {
             Constant::Number(n) => {
                 for (i, c) in self.constants.iter().enumerate() {
                     if let Constant::Number(existing) = c {
                         if n.to_bits() == existing.to_bits() {
-                            return i as u16;
+                            return Self::constant_index(i);
                         }
                     }
                 }
@@ -269,26 +266,30 @@ impl FunctionCompiler {
                 for (i, c) in self.constants.iter().enumerate() {
                     if let Constant::Wtf16(existing) = c {
                         if s == existing {
-                            return i as u16;
+                            return Self::constant_index(i);
                         }
                     }
                 }
             }
             _ => {}
         }
-        let idx = self.constants.len();
+        let idx = Self::constant_index(self.constants.len())?;
         self.constants.push(constant);
-        idx as u16
+        Ok(idx)
+    }
+
+    fn constant_index(index: usize) -> Result<u32, CompileError> {
+        u32::try_from(index).map_err(|_| CompileError::limit("constant index"))
     }
 
     /// Add a name (identifier) constant from a UTF-8 `&str` and return its index.
-    pub fn add_name(&mut self, name: &str) -> u16 {
+    pub fn add_name(&mut self, name: &str) -> Result<u32, CompileError> {
         let units: Vec<u16> = name.encode_utf16().collect();
         self.add_constant(Constant::Wtf16(units))
     }
 
     /// Add a name (identifier) constant from a WTF-16 `&[u16]` and return its index.
-    pub fn add_name_u16(&mut self, name: &[u16]) -> u16 {
+    pub fn add_name_u16(&mut self, name: &[u16]) -> Result<u32, CompileError> {
         self.add_constant(Constant::Wtf16(name.to_vec()))
     }
 
@@ -393,7 +394,7 @@ mod tests {
     #[test]
     fn scope_is_left_after_success_and_after_an_error() {
         let (program, analysis) = analyze("{ let x; }");
-        let (mut func_scopes, _) = build_function_scopes(&analysis);
+        let (mut func_scopes, _) = build_function_scopes(&analysis).unwrap();
         let block = (program.body[0], ScopePart::Body);
         for succeeds in [true, false] {
             let mut fc = FunctionCompiler::new(0, 0, true);
@@ -441,7 +442,7 @@ mod tests {
                         !matches!(program.stmts.get(*stmt).kind, StmtKind::Switch { .. })
                     });
                 }
-                let (mut func_scopes, _) = build_function_scopes(&analysis);
+                let (mut func_scopes, _) = build_function_scopes(&analysis).unwrap();
                 let mut fc = FunctionCompiler::new(0, 0, true);
                 let result = compile_stmt(
                     &mut fc,
@@ -491,7 +492,7 @@ mod tests {
             ),
         ] {
             let (program, analysis) = analyze(source);
-            let (mut func_scopes, _) = build_function_scopes(&analysis);
+            let (mut func_scopes, _) = build_function_scopes(&analysis).unwrap();
             let x = program.interner.lookup("x");
             let slot = analysis
                 .stmt_scopes
@@ -520,7 +521,7 @@ mod tests {
     #[test]
     fn functions_are_initialized_after_the_binding_of_the_caller() {
         let (program, analysis) = analyze("{ function g() {} }");
-        let (mut func_scopes, _) = build_function_scopes(&analysis);
+        let (mut func_scopes, _) = build_function_scopes(&analysis).unwrap();
         let block = program.body[0];
         let StmtKind::Block(statements) = &program.stmts.get(block).kind else {
             panic!("not a block");
@@ -545,6 +546,8 @@ mod tests {
             [
                 Op::PushTrue as u8,
                 Op::Closure as u8,
+                0,
+                0,
                 0,
                 0,
                 Op::SetLocal as u8,
@@ -602,7 +605,7 @@ mod tests {
         for statement in SCOPED {
             let source = format!("{statement} function f() {{}}");
             let (program, mut analysis) = analyze(&source);
-            let (func_scopes, _) = build_function_scopes(&analysis);
+            let (func_scopes, _) = build_function_scopes(&analysis).unwrap();
             let other = func_scopes[1].scope_indices[0];
             for scope_idx in analysis.stmt_scopes.values_mut() {
                 *scope_idx = other;
@@ -624,10 +627,10 @@ mod tests {
     }
 
     #[test]
-    fn emit_u16() {
+    fn emit_u32() {
         let mut fc = FunctionCompiler::new(0, 0, false);
-        fc.emit_u16(Op::PushConst, 0x0102);
-        assert_eq!(fc.bytecode, vec![Op::PushConst as u8, 0x02, 0x01]);
+        fc.emit_u32(Op::PushConst, 0x0102);
+        assert_eq!(fc.bytecode, vec![Op::PushConst as u8, 0x02, 0x01, 0, 0]);
     }
 
     #[test]
@@ -690,14 +693,14 @@ mod tests {
     #[test]
     fn constant_dedup() {
         let mut fc = FunctionCompiler::new(0, 0, false);
-        let a = fc.add_constant(Constant::Number(42.0));
-        let b = fc.add_constant(Constant::Number(42.0));
+        let a = fc.add_constant(Constant::Number(42.0)).unwrap();
+        let b = fc.add_constant(Constant::Number(42.0)).unwrap();
         assert_eq!(a, b);
         assert_eq!(fc.constants.len(), 1);
 
         let hello: Vec<u16> = "hello".encode_utf16().collect();
-        let c = fc.add_constant(Constant::Wtf16(hello.clone()));
-        let d = fc.add_constant(Constant::Wtf16(hello));
+        let c = fc.add_constant(Constant::Wtf16(hello.clone())).unwrap();
+        let d = fc.add_constant(Constant::Wtf16(hello)).unwrap();
         assert_eq!(c, d);
         assert_eq!(fc.constants.len(), 2);
     }
@@ -716,5 +719,59 @@ mod tests {
         fc.finish_target(); // patches break to after Pop
         let offset = crate::bytecode::control::word(&fc.bytecode, 1).cast_signed();
         assert_eq!(offset, 1); // skip 1 byte (Pop)
+    }
+
+    #[test]
+    fn index_width_closure_checks_the_actual_child() {
+        let mut fc = FunctionCompiler::new(0, 0, false);
+        fc.constants.resize_with(65_536, || Constant::Number(0.0));
+        for observes in [false, true] {
+            let mut child = CompiledFunction::new();
+            child.is_arrow = true;
+            child.observes_this_environment = observes;
+            let index = fc
+                .add_constant(Constant::Function(Box::new(child)))
+                .unwrap();
+            fc.emit_u32(Op::Closure, index);
+            assert_eq!(fc.observes_this_environment, observes);
+        }
+    }
+
+    #[test]
+    fn index_width_cache_limit_rejects_before_increment() {
+        let mut fc = FunctionCompiler::new(0, 0, false);
+        fc.ic_slot_count = u32::MAX - 1;
+        fc.call_ic_slot_count = u32::MAX - 1;
+        assert_eq!(fc.alloc_ic_slot().unwrap(), u32::MAX - 1);
+        assert_eq!(fc.alloc_call_ic_slot().unwrap(), u32::MAX - 1);
+        assert!(fc.alloc_ic_slot().unwrap_err().is_resource_limit());
+        assert!(fc.alloc_call_ic_slot().unwrap_err().is_resource_limit());
+        assert_eq!(
+            (fc.ic_slot_count, fc.call_ic_slot_count),
+            (u32::MAX, u32::MAX)
+        );
+    }
+
+    #[test]
+    fn index_width_reuses_high_constants() {
+        let mut fc = FunctionCompiler::new(0, 0, false);
+        fc.constants.resize_with(65_536, || Constant::Number(0.0));
+        for _ in 0..2 {
+            assert_eq!(fc.add_name("high").unwrap(), 65_536);
+            assert_eq!(fc.add_constant(Constant::Number(1.0)).unwrap(), 65_537);
+        }
+        assert_eq!(fc.constants.len(), 65_538);
+    }
+
+    #[test]
+    #[cfg(target_pointer_width = "64")]
+    fn index_width_constant_overflow() {
+        assert_eq!(
+            FunctionCompiler::constant_index(u32::MAX as usize).unwrap(),
+            u32::MAX
+        );
+        assert!(FunctionCompiler::constant_index(u32::MAX as usize + 1)
+            .unwrap_err()
+            .is_resource_limit());
     }
 }
