@@ -60,7 +60,7 @@ impl OngoingNavigation {
     /// navigation does not call this: *navigate* (§7.4.2.2) returns for it before it
     /// sets the ongoing navigation.
     fn begin(state: &mut ContentState, cursor_op: HistoryCursorOp) -> Self {
-        state.last_navigation += 1;
+        end_ongoing_navigation(state);
         let index = match cursor_op {
             HistoryCursorOp::Push => None,
             HistoryCursorOp::Commit(index) => Some(index),
@@ -88,6 +88,16 @@ impl OngoingNavigation {
     fn target_index(&self) -> Option<usize> {
         self.target.as_ref().map(|target| target.index)
     }
+}
+
+/// End the navigation that waits, if there is one. A cross-document navigation calls
+/// this before it asks `beforeunload`: *navigate* (§7.4.2.2) sets the ongoing
+/// navigation in step 21 and checks for cancelation in step 25.1, so a canceled one
+/// has already ended the one before it. A reload or a traversal does not: *apply the
+/// history step* (§7.4.6.1) checks in step 5 and sets the ongoing navigation in
+/// step 8.4, so a canceled one ends nothing.
+pub(super) fn end_ongoing_navigation(state: &mut ContentState) {
+    state.last_navigation += 1;
 }
 
 fn entry_key(state: &ContentState, index: usize) -> Option<String> {

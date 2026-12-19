@@ -382,6 +382,8 @@ fn a_failed_load_leaves_the_entry_and_the_cursor_untouched() {
     assert_eq!(state.nav_controller.entry(0).map(|e| &e.url), Some(&old));
     assert_eq!(entry_state(&state, 0), before);
     assert_eq!(state.nav_controller.current_url(), Some(&other));
+    // The document is the one at `old`: the fixture moved only the cursor.
+    assert_vm_at(&state, &old);
 }
 
 // ---------------------------------------------------------------------------
@@ -442,6 +444,104 @@ fn first_load_commits_the_landed_url_and_back_requests_it() {
 }
 
 // ---------------------------------------------------------------------------
+// URL, origin and cookies of the new document
+// ---------------------------------------------------------------------------
+
+/// Records the initial script's URL, cookies and `localStorage` value on `#x`, and
+/// writes a cookie.
+const WHO_PAGE: &str = r#"<div id="x"></div><script>
+var x = document.getElementById('x');
+x.setAttribute('boot', [location.href, document.cookie, localStorage.getItem('who')].join('|'));
+document.cookie = 'written=1';
+</script>"#;
+
+/// Each host has a cookie and a `localStorage` value that name it.
+fn per_host_data(
+    storage: &elidex_storage_core::WebStorageManager,
+    hosts: [&url::Url; 2],
+) -> std::sync::Arc<elidex_net::CookieJar> {
+    let jar = elidex_net::CookieJar::new();
+    for at in hosts {
+        let host = at.host_str().unwrap();
+        jar.set_cookie_from_script(at, &format!("who={host}"));
+        storage
+            .local_set(&at.origin().ascii_serialization(), "who", host)
+            .unwrap();
+    }
+    std::sync::Arc::new(jar)
+}
+
+/// The document at `landed` sees its own URL, origin, cookies and storage, in its
+/// first script and later, and its writes reach `landed` only.
+fn assert_landed(
+    state: &mut ContentState,
+    jar: &elidex_net::CookieJar,
+    requested: &url::Url,
+    landed: &url::Url,
+) {
+    let host = landed.host_str().unwrap();
+    assert_eq!(
+        probe_attr(&state.pipeline, "x", "boot"),
+        Some(format!("{landed}|who={host}|{host}"))
+    );
+    eval(&mut state.pipeline, "document.cookie = 'late=1'");
+    assert_eq!(
+        live(
+            state,
+            "[location.href, document.cookie, localStorage.getItem('who')].join('|')"
+        ),
+        Some(format!("{landed}|who={host}; written=1; late=1|{host}"))
+    );
+    assert_vm_at(state, landed);
+    assert_eq!(
+        jar.cookies_for_script(requested),
+        format!("who={}", requested.host_str().unwrap())
+    );
+}
+
+/// A redirect to another origin, in both directions, for a first load and for a
+/// navigation from a document at the requested origin.
+#[test]
+fn a_redirected_document_has_the_landed_origins_url_and_data() {
+    let (a, b) = cross_origin_redirect();
+    for (requested, landed) in [(&a, &b), (&b, &a)] {
+        let chain = [requested.clone(), landed.clone()];
+
+        let (_browser, content) = crate::ipc::channel_pair::<BrowserToContent, ContentToBrowser>();
+        let storage = test_web_storage();
+        let jar = per_host_data(&storage, [requested, landed]);
+        let mut state = super::load_initial_document(
+            content,
+            crate::net_test_support::redirected_page_handle(&chain, WHO_PAGE),
+            std::sync::Arc::clone(&jar),
+            storage,
+            requested,
+            crate::ipc::ViewportCell::new(elidex_plugin::Size::new(
+                crate::DEFAULT_VIEWPORT_WIDTH,
+                crate::DEFAULT_VIEWPORT_HEIGHT,
+            )),
+            Box::new(|| {}),
+        )
+        .expect("the first load succeeds");
+        assert_landed(&mut state, &jar, requested, landed);
+
+        let (mut state, _browser) =
+            build_test_content_state_with_url("<p>doc</p>", requested.clone());
+        state.nav_controller.push(requested.clone());
+        let jar = per_host_data(&state.web_storage, [requested, landed]);
+        state.pipeline.cookie_jar = Some(std::sync::Arc::clone(&jar));
+        serve_redirected_page(&mut state, requested, landed, WHO_PAGE);
+        assert!(handle_navigate(
+            &mut state,
+            requested,
+            HistoryCursorOp::Push,
+            None
+        ));
+        assert_landed(&mut state, &jar, requested, landed);
+    }
+}
+
+// ---------------------------------------------------------------------------
 // No credentials where the URL is shown
 // ---------------------------------------------------------------------------
 
@@ -480,8 +580,12 @@ fn controlled() -> url::Url {
     url("https://example.com/app/a")
 }
 
+/// The controlled document: `doc` tells it from a document that was loaded again.
+const CONTROLLED_PAGE: &str = r#"<div id="x" doc="controlled"></div>"#;
+
 /// History `[first, controlled()]` with the cursor on the second entry, whose
-/// document is controlled by a service worker. The first entry's state is `{n: 7}`.
+/// document was loaded by a navigation and is controlled by a service worker. The
+/// first entry's state is `{n: 7}`.
 fn controlled_after(
     first: &url::Url,
 ) -> (
@@ -489,13 +593,39 @@ fn controlled_after(
     LocalChannel<BrowserToContent, ContentToBrowser>,
 ) {
     let (mut state, browser) = state_with_seeded_entry(first);
-    state.nav_controller.push(controlled());
-    state.pipeline.url = Some(controlled());
+    serve_page(&mut state, &controlled(), CONTROLLED_PAGE);
+    assert!(handle_navigate(
+        &mut state,
+        &controlled(),
+        HistoryCursorOp::Push,
+        None
+    ));
     state
         .pipeline
         .runtime
         .seed_sw_client(Some(url("https://example.com/app/")), &[]);
+    assert_still_controlled(&state, &controlled());
+    drain_browser(&browser);
     (state, browser)
+}
+
+/// The document [`controlled_after`] loaded is still the current one, at `at`.
+fn assert_still_controlled(state: &ContentState, at: &url::Url) {
+    assert_eq!(
+        probe_attr(&state.pipeline, "x", "doc").as_deref(),
+        Some("controlled")
+    );
+    assert_eq!(state.pipeline.url.as_ref(), Some(at));
+    assert_vm_at(state, at);
+}
+
+/// The VM has the URL `at` and its origin.
+fn assert_vm_at(state: &ContentState, at: &url::Url) {
+    assert_eq!(state.pipeline.runtime.current_url().as_ref(), Some(at));
+    assert_eq!(
+        state.pipeline.runtime.origin(),
+        elidex_plugin::SecurityOrigin::from_url(at)
+    );
 }
 
 /// Dispatch `first`, whose navigation then waits for the service worker and finds
@@ -543,6 +673,7 @@ fn back_during_a_reload(landed: &url::Url) {
         Some(&controlled())
     );
     assert_eq!(state.pipeline.url.as_ref(), Some(&other));
+    assert_vm_at(&state, &other);
     assert_eq!(boot_state(&state).as_deref(), Some("7"));
     let requested: Vec<_> = network
         .drain_recorded_requests()
@@ -568,8 +699,10 @@ fn a_back_during_a_reload_without_a_redirect_stops_the_reload() {
 fn a_same_document_back_during_a_reload_stops_the_reload() {
     let (mut state, browser) = controlled_after(&base());
     let pushed = url("https://example.com/app/a#x");
-    state.nav_controller.push_same_document(pushed.clone()); // index 2, the cursor
-    state.pipeline.url = Some(pushed.clone());
+    eval(&mut state.pipeline, "history.pushState(null, '', '#x')");
+    let _ = DrainCoordinator::drain_synchronous_phase(&mut state);
+    assert_eq!(state.nav_controller.current_index(), 2);
+    assert_still_controlled(&state, &pushed);
     serve_page(&mut state, &pushed, STATE_PAGE);
 
     dispatch_with_a_message_during_the_wait(
@@ -581,8 +714,7 @@ fn a_same_document_back_during_a_reload_stops_the_reload() {
 
     assert_eq!(state.nav_controller.current_index(), 1);
     assert_eq!(state.nav_controller.current_url(), Some(&controlled()));
-    assert_eq!(state.pipeline.url.as_ref(), Some(&controlled()));
-    assert_eq!(boot_state(&state), None, "the document is not loaded again");
+    assert_still_controlled(&state, &controlled());
 }
 
 /// The later navigation stops the earlier one when it starts, also when its own load
@@ -601,8 +733,86 @@ fn a_failed_back_during_a_reload_still_stops_the_reload() {
     );
 
     assert_eq!(state.nav_controller.current_index(), 1);
-    assert_eq!(state.pipeline.url.as_ref(), Some(&controlled()));
-    assert_eq!(boot_state(&state), None, "the reload does not go on");
+    assert_still_controlled(&state, &controlled());
+}
+
+/// Cancel every `beforeunload` after the first.
+const CANCEL_THE_SECOND: &str = "let asked = 0; \
+     window.addEventListener('beforeunload', e => { if (++asked > 1) e.preventDefault(); });";
+
+/// A reload waits; the `beforeunload` of `second` cancels it. Returns the state after.
+fn canceled_during_a_reload(second: BrowserToContent) -> ContentState {
+    let (mut state, browser) = controlled_after(&url("https://other.example/b"));
+    eval(&mut state.pipeline, CANCEL_THE_SECOND);
+    serve_page(&mut state, &controlled(), STATE_PAGE);
+    dispatch_with_a_message_during_the_wait(&mut state, browser, BrowserToContent::Reload, second);
+    assert_eq!(state.nav_controller.current_index(), 1);
+    state
+}
+
+/// *navigate* sets the ongoing navigation (step 21) before it checks for cancelation
+/// (step 25.1): a canceled navigation still ends the reload that waits.
+#[test]
+fn a_canceled_navigation_during_a_reload_still_stops_the_reload() {
+    let next = url("https://third.example/c");
+    let state = canceled_during_a_reload(BrowserToContent::Navigate(next));
+    assert_still_controlled(&state, &controlled());
+}
+
+/// *apply the history step* checks (step 5) before it sets the ongoing navigation
+/// (step 8.4): a canceled Back or reload ends nothing, and the first reload goes on.
+#[test]
+fn a_canceled_history_step_during_a_reload_does_not_stop_it() {
+    for second in [BrowserToContent::GoBack, BrowserToContent::Reload] {
+        let state = canceled_during_a_reload(second);
+        assert_eq!(boot_state(&state).as_deref(), Some("null"));
+        assert_vm_at(&state, &controlled());
+    }
+}
+
+/// Only the response to this navigation's own request ends the wait.
+#[test]
+fn the_wait_ends_with_its_own_response_only() {
+    let (mut state, browser) = controlled_after(&base());
+    serve_page(&mut state, &controlled(), STATE_PAGE);
+    let answer = std::thread::spawn(move || {
+        let asked = loop {
+            match browser.recv_timeout(std::time::Duration::from_secs(20)) {
+                Ok(ContentToBrowser::SwFetchRequest { fetch_id, .. }) => break fetch_id,
+                Ok(_) => {}
+                Err(_) => panic!("no request to the service worker"),
+            }
+        };
+        let respond = |fetch_id| {
+            browser
+                .send(BrowserToContent::SwFetchResponse {
+                    fetch_id,
+                    response: None,
+                })
+                .unwrap();
+        };
+        respond(asked + 1000);
+        browser
+            .send(BrowserToContent::Navigate(url(
+                "https://example.com/app/a#x",
+            )))
+            .unwrap();
+        respond(asked);
+        browser
+    });
+    let start = std::time::Instant::now();
+
+    super::message_dispatch::handle_message_public(BrowserToContent::Reload, &mut state);
+
+    assert!(start.elapsed() < std::time::Duration::from_secs(20));
+    let _browser = answer.join().unwrap();
+    assert_eq!(
+        state.nav_controller.len(),
+        3,
+        "the message between the two responses was handled during the wait"
+    );
+    assert_eq!(boot_state(&state).as_deref(), Some("null"));
+    assert_vm_at(&state, &controlled());
 }
 
 /// A Forward waits; a fragment navigation replaces its target entry. The Forward
@@ -627,8 +837,7 @@ fn a_forward_whose_target_entry_was_replaced_stops() {
 
     assert_eq!(state.nav_controller.current_index(), 2);
     assert_eq!(state.nav_controller.current_url(), Some(&fragment));
-    assert_eq!(state.pipeline.url.as_ref(), Some(&fragment));
-    assert_eq!(boot_state(&state), None);
+    assert_still_controlled(&state, &fragment);
 }
 
 /// A fragment navigation does not stop a reload that waits: the reload commits the
