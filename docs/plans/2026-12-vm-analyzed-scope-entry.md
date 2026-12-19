@@ -70,6 +70,9 @@ key を訪ねない限りこの script 全体が拒まれる。static block が�
 解析の深さの上限 (1024) を超えた後に深さの数が戻らない欠陥も、この PR で直す。parser は `1+1+…` を入れ子と数えないので、
 長い式の後の文は全部、解析されないままになる。表の欠落を CompileError にすると、その後に block が一つあるだけで script 全体が拒まれる。
 上限より深い所を解析しないことは変えない (stack guard の PR-1 の W-8 が持つ)。
+実測 (2026-12-20、1,100 項と 5,000 項で同じ): 修正前は、式の後の関数が CompileError で script ごと拒まれ、block の let は ReferenceError に
+なるか、外側の同名の変数を書き換えた。この PR の scope の表だけを入れると、block も CompileError になる。修正後はどれも正しい値。
+1,000 項では前後とも正しい。
 代入の分割 pattern も解析は訪ねないが、compiler は中の式を出さずに
 未対応の例外を出す (compiler/expr_assign.rs:272) ので欠落は起きない。
 
@@ -290,9 +293,13 @@ byte 数をこの節に書く。commit 1 が main で、最後の commit がこ�
 
 | 形 | 最小になる見込みの理由 | main で通る最大 | PR で panic する最小 |
 |---|---|---|---|
-| (i) 入れ子の finally: `try{}finally{` を d 段重ね、最も内側に `let x=0;` と `x;` を m 個。x は引数にもある | 複製が段ごとに 2 倍になるので、source が最も短いと見込む | 未測定 | 未測定 |
-| (ii) loop の中の一つの finally: `while(c){try{if(a)break; …}finally{let x=0;x;…}}`、break が k 個、`x;` が m 個 | 入れ子なしでは k と m の積で増える | 未測定 | 未測定 |
-| (iii) 一つの block: `if(c){function a0(){} …}` か、一つの case に `let x` と `x;` | 複製なし。7 byte × およそ 4,700 で 32 KiB | 未測定 | 未測定 |
+| (i) 入れ子の finally: `try{}finally{` を d 段重ね、最も内側に `let x=0;` と `x;` を m 個。x は引数にもある | 複製が段ごとに 2 倍になるので、source が最も短いと見込む | 10 段で m=10 (183 byte) | 10 段で m=7 (177 byte、handler の位置 65,607) |
+| (ii) loop の中の一つの finally: `while(c){try{if(a)break; …}finally{let x=0;x;…}}`、break が k 個、`x;` が m 個 | 入れ子なしでは k と m の積で増える | k=27 で m=277 (902 byte) | k=27 で m=159 (666 byte、jump −32,802) |
+| (iii) 一つの block: `if(c){function a0(){} …}` か、一つの case に `let x` と `x;` | 複製なし。7 byte × およそ 4,700 で 32 KiB | 関数 8,192 個 (走査の上限、限界に届かない)。case の読み 8,188 個 (16,419 byte) | 関数 4,682 個 (83,188 byte、jump 32,774)。case の読み 4,680 個 (9,403 byte、jump 32,773) |
+
+実測は 2026-12-20、`scope_entry_branch_limits` を commit 1 (9b339f5a8) と 022f4b023 で走らせた。複製が無い時と k が 1 の時、
+通る `x;` の数はおよそ 4/7 になる (case で 8,188 → 4,679、脱出 1 つの finally で 2,725 → 1,557)。4 byte の読みが 7 byte になる計算と合う。
+main でも名前を正しく引けていた普通の block の let は、前から 7 byte なので変わらない。
 
 (i) の形は人も道具もまず書かない。(ii) は、早い脱出が多く後始末の長い関数を bundler が一つにまとめた時の形に近い。
 測った最小の例が、bundler が普通に出し得る形なら、分岐幅 PR 1 をこの PR の近くへ前倒しする。その判断は PM に上げる。
