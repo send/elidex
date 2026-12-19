@@ -1,7 +1,8 @@
 //! The scopes of a `try` statement (ECMA-262 §14.15.3): the body, the catch
 //! clause and the finalizer have one each, whichever way the finalizer is entered.
 //!
-//! An exit out of a `try` still leaves its exception handler behind, so nothing here throws in
+//! An exit out of a `try` still leaves its exception handler behind
+//! (`#11-vm-abrupt-exit-leaves-handler-and-operands`), so nothing here throws in
 //! the same frame after such an exit.
 
 use super::{check_bodies, check_declarations, check_settled};

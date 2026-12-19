@@ -151,8 +151,9 @@ fn arguments_belongs_to_functions_inside() {
     )]);
 }
 
-/// Known defect: the inner binding of the class name is initialized after the static blocks
-/// have run.  ECMA-262 §15.7.14 initializes it first, so "function".
+/// Known defect (`#11-vm-class-name-binding-initialization-order`): the inner binding of the
+/// class name is initialized after the static blocks have run.  ECMA-262 §15.7.14 initializes
+/// it first, so "function".
 #[test]
 fn class_name_is_not_initialized_yet() {
     check_bodies(&[(
