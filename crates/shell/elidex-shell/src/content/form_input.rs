@@ -260,13 +260,13 @@ fn execute_submission(
     } else if method == "post" {
         if enctype == "multipart/form-data" {
             tracing::warn!(
-                url = %target_url,
+                url = %elidex_net::display_url(target_url),
                 "multipart/form-data enctype not yet supported, falling back to urlencoded"
             );
         }
         let encoded = elidex_form::encode_form_urlencoded(data);
         tracing::debug!(
-            url = %target_url,
+            url = %elidex_net::display_url(target_url),
             entries = data.len(),
             "POST form submission"
         );
