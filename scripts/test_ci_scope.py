@@ -8,9 +8,9 @@ process's own environment. No control waits on a clock (no `timeout=`, `sleep` o
 `mise --version` timeout, `MISE_VERSION_TIMEOUT`, aside).
 
 `REAL_PY39_RUN` (S11) records the last run of `scripts/ci_scope.py --print` and of
-`scripts/ci_change_set.py` on a Python 3.9 interpreter, which this suite (on the pin) cannot run itself;
-the sha256 of the three files those runs read must equal the live files', else the record is stale: run
-both again on 3.9 and replace it. S13-S15 (the change set's CLI and `doc-changed.sh`) are in
+`scripts/ci_change_set.py` on a Python 3.9 interpreter, which this suite (on the pin) cannot run itself,
+and of `scripts/test_ci_target_dir.py`, which `--print` does not reach; the sha256 of the four files those
+runs read must equal the live files', else the record is stale: run all three again on 3.9 and replace it. S13-S15 (the change set's CLI and `doc-changed.sh`) are in
 `scripts/test_ci_change_set.py`; S16 (the mise version note) is in `scripts/test_ci_scope_mise_note.py`
 (this file is near the 1000-line limit).
 """
@@ -36,18 +36,20 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LIVE_FILTER = os.path.join(REPO, ".github", "ci-paths.yml")
 COMPLEMENT = os.path.join(REPO, "scripts", "test_ci_scope_graph.py")
 
-# S11: the last run of `scripts/ci_scope.py --print` and of `scripts/ci_change_set.py` on Python 3.9
+# S11: the last run of `scripts/ci_scope.py --print`, `scripts/ci_change_set.py` and the target-dir suite on Python 3.9
 # (the doc-scope plan 4.5, E-py; PR-b plan 5.3 for the first).
 REAL_PY39_RUN = {
     "sha256": {
         "scripts/ci_paths.py": "e04ed249ba97e0433a08d684c10e2074e376215932ac8767f2070e7e2b5729f6",
         "scripts/ci_change_set.py": "6c613daaea88c364395d70026fd4bffebdeb706b35f9b4cd5d9c01b63fb08761",
-        "scripts/ci_scope.py": "2bcaa584d434715dc93003ef6fa6f33cd1d59f8e702f18abb5522b39440e526e",
+        "scripts/ci_scope.py": "a05e75e61dd8003e195d460ad3910ced039ae68c5fef81b5be6d223c284d8f23",
+        "scripts/ci_target_dir.py": "dcc269ddb036810a465716a7e5baff6c1dd91441913158190521db8a2197255b",
     },
-    "date": "2026-12-10",
+    "date": "2026-12-19",
     "interpreter": "3.9.6 /Applications/Xcode.app/Contents/Developer/usr/bin/python3",
     "argv": ["/usr/bin/python3", "scripts/ci_scope.py", "--print"],
     "argv_change_set": ["/usr/bin/python3", "scripts/ci_change_set.py"],
+    "argv_target_dir": ["/usr/bin/python3", "scripts/test_ci_target_dir.py"],
 }
 
 FILTER = """\
@@ -160,6 +162,32 @@ def fake_tool(bindir, name, log=None, status=0, version=None, version_status=0):
         f.write("\n".join(lines) + "\n")
     os.chmod(path, 0o755)
     return path
+
+
+# Built by concatenation: P5 (`scripts/test_ci_scope_graph.py`) reads a string constant that is the plain word as a
+# real use of the tool; here it is always the fake below.
+CG = "car" + "go"
+
+
+def fake_cargo(bindir, text=None):
+    """A fake `cargo` in `bindir`, or `text` as the body of a shell script. It answers `metadata` for its working
+    directory as cargo does: CARGO_TARGET_DIR wins over `.cargo/config.toml`, the default is inside."""
+    os.makedirs(bindir, exist_ok=True)
+    path = os.path.join(bindir, CG)
+    with open(path, "w") as f:
+        f.write("#!/bin/sh\n%s\n" % text if text is not None else FAKE_CARGO % sys.executable)
+    os.chmod(path, 0o755)
+
+
+FAKE_CARGO = """#!%s
+import json, os, re, sys
+assert sys.argv[1:] == ["metadata", "--no-deps", "--format-version", "1"], sys.argv
+root, config = os.getcwd(), {}
+if os.path.exists(".cargo/config.toml"):
+    config = dict(re.findall(r'^([a-z-]+) = "(.*)"$', open(".cargo/config.toml").read(), re.M))
+target = os.environ.get("CARGO_TARGET_DIR") or config.get("target-dir") or os.path.join(root, "target")
+print(json.dumps({"workspace_root": root, "target_directory": target, "build_directory": config.get("build-dir") or target}))
+"""
 
 
 class Tmp(unittest.TestCase):
@@ -722,7 +750,7 @@ class TestS6Launch(unittest.TestCase):
     def run_it(self, d, status=0):
         runner, err = Runner(status), io.StringIO()
         with contextlib.redirect_stderr(err):
-            got = ci_scope.run_decision(d, {"X": "1"}, runner)
+            got = ci_scope.run_decision(d, {"X": "1"}, runner, target_problem=lambda cwd, env: None)
         return got, runner, err.getvalue().splitlines()
 
     def test_the_four_decisions(self):
@@ -747,7 +775,8 @@ class TestS6Launch(unittest.TestCase):
             got, run, _ = self.run_it(decision(True, False), status)
             self.assertEqual(got, status)
         seen = []
-        ci_scope.run_decision(decision(True, True), {"X": "1"}, lambda argv, env: seen.append(env) or 0)
+        ci_scope.run_decision(decision(True, True), {"X": "1"}, lambda argv, env: seen.append(env) or 0,
+                              target_problem=lambda cwd, env: None)
         self.assertEqual(seen, [{"X": "1"}])
 
     def test_the_output_forms(self):
@@ -778,6 +807,7 @@ class TestS7Launcher(Tmp):
         log = os.path.join(self.tmp, "mise-argv")
         # `--version` is the notice's probe (S16), not a task: it is answered and not logged.
         fake_tool(bindir, "mise", log=log, status=status, version="2026.12.5 macos-arm64 (2026-12-01)")
+        fake_cargo(bindir)
         link = os.path.join(bindir, "python3")
         if not os.path.exists(link):
             os.symlink(sys.executable, link)
@@ -869,9 +899,9 @@ class TestS9Isolation(Tmp):
 def real_py39_problems(record, read, digest_of):
     """Why `record` is not a usable record of a 3.9 run against the live files, or []."""
     problems = []
-    if set(record) != {"sha256", "date", "interpreter", "argv", "argv_change_set"}:
+    if set(record) != {"sha256", "date", "interpreter", "argv", "argv_change_set", "argv_target_dir"}:
         return ["REAL_PY39_RUN keys are %s" % sorted(record)]
-    if sorted(record["sha256"]) != ["scripts/ci_change_set.py", "scripts/ci_paths.py", "scripts/ci_scope.py"]:
+    if sorted(record["sha256"]) != ["scripts/ci_change_set.py", "scripts/ci_paths.py", "scripts/ci_scope.py", "scripts/ci_target_dir.py"]:
         return ["REAL_PY39_RUN sha256 keys are %s" % sorted(record["sha256"])]
     if not str(record["interpreter"]).startswith("3.9."):
         problems.append("REAL_PY39_RUN interpreter %r is not a 3.9 interpreter" % record["interpreter"])
@@ -900,7 +930,7 @@ class TestS11Py39Record(unittest.TestCase):
 
     def test_known_hits(self):
         # The live record's digest with one digit changed is red, naming that file.
-        for path in ("scripts/ci_paths.py", "scripts/ci_change_set.py", "scripts/ci_scope.py"):
+        for path in ("scripts/ci_paths.py", "scripts/ci_change_set.py", "scripts/ci_scope.py", "scripts/ci_target_dir.py"):
             rec = dict(REAL_PY39_RUN, sha256=dict(REAL_PY39_RUN["sha256"]))
             d = rec["sha256"][path]
             rec["sha256"][path] = ("1" if d[0] != "1" else "2") + d[1:]

@@ -81,9 +81,10 @@ pub(super) fn native_wasm_module_constructor(
         Err(e) => return Err(super::errors::wasm_error_to_vm_error(ctx, &e)),
     };
 
-    // §5.1 — allocate Module wrapper with brand `ObjectKind::WasmModule`
-    // chained to `WebAssembly.Module.prototype`; insert payload into
-    // side-store.
+    // Wasm JS API §5.1 step 7 sets this.[[Module]]. VM-defined receiver
+    // reuse keeps the existing prototype, which can be a subclass
+    // prototype (Web IDL §3.8 steps 3.2 and 9). The early lookup
+    // conformance defect also applies here (native construct plan E-7).
     let proto = ctx.vm.wasm_module_prototype.expect(
         "wasm_module_prototype populated by register_wasm_namespace during register_globals",
     );
@@ -91,7 +92,7 @@ pub(super) fn native_wasm_module_constructor(
     let JsValue::Object(id) = receiver else {
         unreachable!("ensure_instance_or_alloc returns an Object");
     };
-    // Promote the receiver from `Ordinary` to `WasmModule` so brand
+    // VM-defined promotion sets the kind to `WasmModule` so brand
     // checks at the static methods land correctly.  The shaped
     // storage is preserved (caller may have allocated with
     // `ROOT_SHAPE`); per-property writes below add no enumerable
