@@ -436,13 +436,22 @@ pub(in crate::vm) fn native_import_scripts(
         ));
     };
 
+    // WebIDL converts every argument, then §10.3.1 step 5 parses every URL, before step 6
+    // fetches the first one.
+    let mut urls = Vec::with_capacity(args.len());
     for arg in args {
-        let url_sid = super::super::coerce::to_string(ctx.vm, *arg)?;
-        let url_str = ctx.vm.strings.get_utf8(url_sid);
-        let resolved = base
-            .join(&url_str)
-            .map_err(|e| VmError::type_error(format!("importScripts: invalid URL: {e}")))?;
+        let url = super::super::coerce::to_string(ctx.vm, *arg)?;
+        urls.push(ctx.vm.strings.get_utf8(url));
+    }
+    let syntax_error = ctx.vm.well_known.dom_exc_syntax_error;
+    let parse = |url: &String| {
+        let invalid = |e| format!("importScripts: invalid URL '{url}': {e}");
+        let parsed = base.join(url);
+        parsed.map_err(|e| VmError::dom_exception(syntax_error, invalid(e)))
+    };
+    let urls = urls.iter().map(parse).collect::<Result<Vec<_>, _>>()?;
 
+    for resolved in urls {
         let request = elidex_net::Request {
             method: "GET".to_string(),
             url: resolved.clone(),

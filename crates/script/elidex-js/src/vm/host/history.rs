@@ -18,7 +18,7 @@
 //!   `#11-history-state-traversal-popstate-fidelity`).
 //! - `pushState()` / `replaceState()` (§7.2.5 "shared history push/replace state
 //!   steps" → the "URL and history update steps" (§7.4.4)) run **synchronously**: the
-//!   URL-rewrite gate (§7.2.5 step 6.3 — "can have its URL rewritten", a
+//!   URL-rewrite gate (§7.2.5 step 5.3 — "can have its URL rewritten", a
 //!   document-URL check), then an in-place `current_url` + `history.state` update
 //!   (and, for `pushState`, the current index + length: `length = index + 1`),
 //!   then an **enqueue** for the shell to persist.
@@ -138,7 +138,7 @@ pub(super) fn native_history_go(
 // ---------------------------------------------------------------------------
 
 /// Shared body for `pushState` / `replaceState` (WHATWG HTML §7.2.5 "shared
-/// history push/replace state steps").  Runs the URL-rewrite gate (step 6.3 —
+/// history push/replace state steps").  Runs the URL-rewrite gate (step 5.3 —
 /// [`can_have_url_rewritten`]), then the synchronous URL-and-history-update half
 /// (§7.4.4) — updating `current_url` + `history.state` in place so a same-script
 /// read observes them — then enqueues a [`HistoryAction`] for the shell to
@@ -179,14 +179,14 @@ fn state_mutate(
     let serialized_state =
         super::structured_serialize::structured_serialize_for_storage(ctx, state)?;
 
-    // §7.2.5 step 5/6: newURL is the document URL when `url` is null OR the **empty
-    // string** — the historical empty-string special case, which (per step 6's note)
+    // §7.2.5 steps 4 and 5: newURL is the document URL when `url` is null OR the **empty
+    // string** — the historical empty-string special case, which (per step 5's note)
     // is NOT parsed, unlike `location.href = ""`.  Otherwise parse the (already
     // coerced) string relative to the document URL and run the gate.
     let new_url = if let Some(input) = url_string.filter(|s| !s.is_empty()) {
-        // §7.2.5 step 6.1: parse `url` relative to the current document URL.
+        // §7.2.5 step 5.1: parse `url` relative to the current document URL.
         let Ok(parsed) = ctx.vm.navigation.current_url.join(&input) else {
-            // §7.2.5 step 6.2: "If newURL is failure, throw a SecurityError" —
+            // §7.2.5 step 5.2: "If newURL is failure, throw a SecurityError" —
             // pushState/replaceState report **SecurityError** (not SyntaxError)
             // on a URL that fails to parse, unlike the `location.href =` setter
             // (§7.2.4 href-setter step 3, which throws SyntaxError).
@@ -198,7 +198,7 @@ fn state_mutate(
                 ),
             ));
         };
-        // §7.2.5 step 6.3: "If document cannot have its URL rewritten to
+        // §7.2.5 step 5.3: "If document cannot have its URL rewritten to
         // newURL, throw a SecurityError".  This is the document-URL-rewrite
         // check ([`can_have_url_rewritten`]), NOT an origin comparison: they
         // diverge for an inherited-origin `about:blank`/`srcdoc` document,
