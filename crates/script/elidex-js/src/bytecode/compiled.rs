@@ -161,6 +161,9 @@ pub struct UpvalueDesc {
     pub is_local: bool,
     /// Index into either the parent's locals or parent's upvalues.
     pub index: u16,
+    /// Whether the slot holds one binding for the whole call frame, so that
+    /// every closure made in that frame captures the same one.
+    pub one_binding: bool,
 }
 
 /// Exception handler entry (try/catch/finally).
@@ -232,6 +235,7 @@ mod tests {
         let uv = UpvalueDesc {
             is_local: true,
             index: 42,
+            one_binding: true,
         };
         assert!(uv.is_local);
         assert_eq!(uv.index, 42);

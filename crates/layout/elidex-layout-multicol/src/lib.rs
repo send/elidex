@@ -310,7 +310,8 @@ pub fn layout_multicol(
 
     // --- Layout positioned descendants ---
     let is_root = dom.get_parent(entity).is_none();
-    let is_cb = style.position != Position::Static || is_root || style.has_transform;
+    let is_cb = !input.is_probe
+        && (is_root || elidex_layout_block::positioned::owns_positioned_descendants(&style));
     if is_cb {
         let pb = lb.padding_box();
         let pos_env = elidex_layout_block::LayoutEnv::from_input(input, layout_child);

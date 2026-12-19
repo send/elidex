@@ -206,24 +206,30 @@ fn finalize_test_content_state(
 
 /// Serve one HTML response and record requests issued by this content state.
 pub(super) fn serve_page(state: &mut ContentState, url: &url::Url, html: &'static str) {
-    let response = elidex_net::Response {
-        status: 200,
-        headers: vec![("content-type".into(), "text/html".into())],
-        body: html.into(),
-        url: url.clone(),
-        version: elidex_net::HttpVersion::H1,
-        url_list: vec![url.clone()],
-        is_redirect_tainted: false,
-        credentialed_network: false,
-    };
-    state.pipeline.network_handle = std::rc::Rc::new(
-        elidex_net::broker::NetworkHandle::mock_with_responses(vec![(url.clone(), Ok(response))]),
-    );
+    state.pipeline.network_handle =
+        crate::net_test_support::redirected_page_handle(std::slice::from_ref(url), html);
+}
+
+/// Serve one HTML response whose **final** URL (`landed`) differs from the requested
+/// one (a single redirect, [`crate::net_test_support::redirected_page_handle`] with
+/// the two-URL chain).
+pub(super) fn serve_redirected_page(
+    state: &mut ContentState,
+    requested: &url::Url,
+    landed: &url::Url,
+    html: &'static str,
+) {
+    state.pipeline.network_handle =
+        crate::net_test_support::redirected_page_handle(&[requested.clone(), landed.clone()], html);
 }
 
 /// The top-level document URL the content test modules build against.
 pub(super) fn base() -> url::Url {
     url::Url::parse("https://example.com/").unwrap()
+}
+
+pub(super) fn url(s: &str) -> url::Url {
+    url::Url::parse(s).unwrap()
 }
 
 /// Discard every message currently queued on the browser channel end so a later
@@ -343,6 +349,7 @@ pub(super) fn synth_loaded(html: &str, url: &str) -> elidex_navigation::LoadedDo
         stylesheets: Vec::new(),
         scripts,
         url: url::Url::parse(url).expect("test URL should parse"),
+        redirected: false,
         response_headers: std::collections::HashMap::new(),
         manifest_url: None,
     }

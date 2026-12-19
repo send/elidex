@@ -242,7 +242,9 @@ fn paged_single_page_fits_all_content() {
 #[test]
 fn paged_multi_page_break() {
     let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
     let parent = dom.create_element_ownerless_fixture("div", Attributes::default());
+    dom.append_child(doc, parent);
     dom.world_mut().insert_one(
         parent,
         ComputedStyle {
@@ -282,7 +284,9 @@ fn paged_selector_first() {
     use elidex_plugin::PageSelector as PS;
 
     let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
     let div = dom.create_element_ownerless_fixture("div", Attributes::default());
+    dom.append_child(doc, div);
     dom.world_mut().insert_one(
         div,
         ComputedStyle {
@@ -319,7 +323,9 @@ fn paged_blank_page_from_forced_break() {
     use elidex_plugin::BreakValue;
 
     let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
     let parent = dom.create_element_ownerless_fixture("div", Attributes::default());
+    dom.append_child(doc, parent);
     dom.world_mut().insert_one(
         parent,
         ComputedStyle {
@@ -374,7 +380,9 @@ fn paged_size_from_rule() {
 #[test]
 fn paged_counter_page_increments() {
     let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
     let parent = dom.create_element_ownerless_fixture("div", Attributes::default());
+    dom.append_child(doc, parent);
     dom.world_mut().insert_one(
         parent,
         ComputedStyle {
@@ -407,7 +415,9 @@ fn paged_counter_page_increments() {
 #[test]
 fn paged_two_pass_counter_pages() {
     let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
     let parent = dom.create_element_ownerless_fixture("div", Attributes::default());
+    dom.append_child(doc, parent);
     dom.world_mut().insert_one(
         parent,
         ComputedStyle {
@@ -440,7 +450,9 @@ fn paged_two_pass_counter_pages() {
 #[test]
 fn new_paged_run_starts_at_first_child_after_style_change() {
     let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
     let parent = dom.create_element_ownerless_fixture("div", Attributes::default());
+    assert!(dom.append_child(doc, parent));
     let style = |height| ComputedStyle {
         display: Display::Block,
         height,

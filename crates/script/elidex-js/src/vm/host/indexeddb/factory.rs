@@ -137,7 +137,7 @@ pub(crate) fn native_idb_open(
     match elidex_indexeddb::database::open_database(&backend, &name, version) {
         Ok(elidex_indexeddb::IdbOpenResult::Success(handle)) => {
             let db = database::create_database_wrapper(ctx.vm, handle.name(), handle.version());
-            request::async_execute(
+            request::stage_outcome(
                 ctx.vm,
                 None,
                 None,
@@ -196,7 +196,7 @@ pub(crate) fn native_idb_open(
                     let _ =
                         elidex_indexeddb::database::abort_upgrade(&backend, &handle, old_version);
                     let exc = value::backend_error_to_dom_exception(ctx.vm, &e);
-                    request::async_execute(
+                    request::stage_outcome(
                         ctx.vm,
                         None,
                         None,
@@ -208,7 +208,7 @@ pub(crate) fn native_idb_open(
         }
         Err(e) => {
             let exc = value::backend_error_to_dom_exception(ctx.vm, &e);
-            request::async_execute(ctx.vm, None, None, DeferredOutcome::Error(exc), Some(req));
+            request::stage_outcome(ctx.vm, None, None, DeferredOutcome::Error(exc), Some(req));
         }
     }
     Ok(JsValue::Object(req))
@@ -258,7 +258,7 @@ pub(crate) fn native_idb_delete_database(
             if old_version > 0 {
                 enqueue_versionchange(ctx.vm, req, &name, old_version, None);
             }
-            request::async_execute(
+            request::stage_outcome(
                 ctx.vm,
                 None,
                 None,
@@ -268,7 +268,7 @@ pub(crate) fn native_idb_delete_database(
         }
         Err(e) => {
             let exc = value::backend_error_to_dom_exception(ctx.vm, &e);
-            request::async_execute(ctx.vm, None, None, DeferredOutcome::Error(exc), Some(req));
+            request::stage_outcome(ctx.vm, None, None, DeferredOutcome::Error(exc), Some(req));
         }
     }
     Ok(JsValue::Object(req))
