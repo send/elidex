@@ -5,10 +5,11 @@ by #526 at rev 73; "the parent", "IBP"). The parent's decisions bind here (its a
 memo applies the parent's node rule (parent `:1375-1386`) to the node: it **divides it into five nested PRs** and
 binds each parent edge to the nested PR that supplies or consumes the edge's fact.
 
-**Draft 3** (2026-12-20). Draft 1 (`9e6065f09`) passed the architect's structural review on one condition, the wording
+**Draft 4** (2026-12-20). Draft 1 (`9e6065f09`) passed the architect's structural review on one condition, the wording
 of KD-6 and KD-7, and with five notes; PM 1883 answered OQ-K2, K3 and K4; draft 2 applied them, moved the additive
 layer out of CL1 (KD-4) and took in the requirements of the box-generation predicate's memo (§5.6). The plan-review of
-draft 2 (`a20e24b84`) returned seven findings, all accepted (PM 1959); §13 says where each landed. The cut, the edges
+draft 2 (`a20e24b84`) returned seven findings, all accepted (PM 1959), and that of draft 3 (`603c2ccd0`) three text
+findings (PM 1974); §13 says where each landed. The cut, the edges
 and the owners are unchanged. Written after PM 1862 (the architect's ruling r2 of 2026-12-05,
 `rulings/2026-12-05-lc3-order-oq3.md` in the PM's records, adopted as written), which rules that the node is divided
 so that the F-4 program waits for the node's **first nested PR** only, and lists what that PR's plan must show (its
@@ -523,8 +524,9 @@ the same form over `crates/dom`, `crates/shell`, `crates/layout`, `crates/core`,
 `vm/host/html_*.rs`. Read file by file: it adds **no** mapping to command 1's.
 
 **What neither command sees**: a read through a variable key or through `iter()` with a computed name
-(`git grep -n -E 'type_attr' 610c1eb6 -- 'crates/**/*.rs'` → 0 lines in production; the parent named an interned
-`well_known.type_attr`, which is no longer there — a zero with no control, so recorded as not established, §11); a
+(`git grep -n -E 'type_attr' 610c1eb6 -- 'crates/**/*.rs'` → 13 lines; the interned name the parent gave as its
+example is still there, `type_attr => "type"` at `well_known.rs:1065`, and `html_input_proto.rs` uses it to register
+the accessor. It names an IDL member and reads no attribute, so it adds no mapping); a
 mapping that matches only keywords outside both sets; and consumers of the already-mapped `FormControlKind`, which
 are outside the property (they hold a kind, not a string).
 
@@ -579,7 +581,7 @@ three has no representation (SQ-K2) and no cell:
 | MC-g | `type=image` | S1: `TextInput`; S2: `list` does not apply; S7: `"image"` — the sites disagree | the state is Image Button at every site; S2 and S7 unchanged; the kind projection keeps `TextInput` on one named arm (KD-9, OQ-K2) |
 | MC-h | an `input` whose stored kind and whose `type` disagree, since the attribute was written without the event | S4 trusts the stored kind: Text state, then `hidden` written → labelable; Hidden state, then `type` removed → not labelable | S4 reads the attribute (HTML §4.10.2): not labelable; labelable. **S4 changes, in both directions** |
 | MC-h2 | `type` written, then removed, with the event | — | S1's kind, S2, S4, S5, S6 and S7 agree after each step; for `image` with MC-g's one difference. A guard, not a change |
-| MC-i | `HTMLInputElement` members on an SVG or MathML `input`, and on an HTML `INPUT` | prototype: `HTMLInputElement.prototype`. A borrowed `type` getter on an SVG `type=radio`: `"radio"`. `list` with a `datalist` in the same tree: the `datalist` | another prototype; the borrowed getter throws a TypeError; `resolve_input_list` gives none. **All three change** (§4.7). A real `input` with no `type`: `"text"`, unchanged |
+| MC-i | `HTMLInputElement` members on an SVG or MathML `input`, and on an HTML `INPUT` | prototype: `HTMLInputElement.prototype`. A borrowed `type` getter on an SVG `type=radio`: `"radio"`. `list` on **a second element**, with no `type` (and once with `type=text`) and a `list` that names the `id` of a `datalist` in the same tree: the `datalist`. `radio` cannot show this one, `list` does not apply to it at the base either | another prototype; the borrowed getter throws a TypeError; `resolve_input_list` gives none. **All three change** (§4.7). A real `input` with no `type`: `"text"`, unchanged |
 | MC-j | a connected HTML `INPUT` with `disabled` and `tabindex=0` | not focusable | focusable: no element type of that name can be disabled. **Changes**. The same on `input`: not focusable, unchanged |
 | MC-k | an HTML `input` created by each entry of §4.6 and by the parser; a foreign one | a state; none | the same |
 | MC-l | `button` with `type` absent, `reset`, `button`, an unknown word, at creation and by the attribute change | its present kinds | the same (§4.6's split) |
@@ -650,7 +652,7 @@ nothing inside this node reads either value (KD-10, KI-7).
 | `img`, broken, `alt` empty | (true, true) | the fourth rule: replaced, of size 0 |
 | `audio` exposing a user interface | (true, true) | F16 (CL2) |
 | `audio` not exposing one | no box | IBP-ua-display. The question is whether it **exposes a user interface**, with scripting disabled included, not whether `controls` is present; F16 reads it so |
-| outermost `svg` | (true, true) | SVG2 §5.1.3 |
+| outermost `svg` (SVG2 §5.1.3) | (probe, probe) | **not decided**. CL5's probe decides whether it is replaced, and CL5's plan fixes both values from that. Replaced: (true, true), and the parent's pinned `foreignObject` cell (parent `:1097-1102`) fires at IBP-layout, where the text inside stops being painted and hit. Not replaced: its children are still walked, its Cp comes from the same probe, and that cell does not fire. CL5's plan says which, in so many words |
 | an element below it; MathML | (false, false) here | F4 does not answer for them; how SVG and MathML draw is not this program's |
 
 "Broken" includes a null selected source (no `src`, or an empty one), which is the parent's F6 order.
@@ -710,7 +712,7 @@ each migrated site's existing tests; no new WPT subset is claimed.
 
 ---
 
-## §8. Questions: answered, and one open
+## §8. Questions, all answered
 
 - **OQ-K1 (architect) — answered, 2026-12-19**, in the structural review of draft 1. (1) The parent's Home-grounds
   sentence describes the seam's two dispatch forms; it does not ratify that a query sees a classification declared by a
@@ -722,10 +724,10 @@ each migrated site's existing tests; no new WPT subset is claimed.
 - **OQ-K4 (PM 1883)** — E3 (→ CL2) and E31 (→ CL4) are tracked apart. LC-3 waits for CL1 only.
 - **OQ-K5 (PM 1955)** — the other traits' move to design doc 07 §7.3.3's shape has its own slot,
   `#11-plugin-registry-static-dispatch-shape`. `#11-runtime-handler-element-classification` (§4.4) is registered too.
-- **OQ-K6 (PM) — open: who makes attribute selectors follow HTML §4.16.2?** The values of the attributes on its list,
-  `type` among them, compare ASCII case-insensitively on an HTML element in an HTML document. The matcher never does.
-  *Recommendation*: a slot of its own (proposed name `#11-selector-html-attribute-value-case`), owner the selector work;
-  trigger: the next change to `match_attribute`. It does not block CL1.
+- **OQ-K6 (PM 1973)** — attribute selectors and HTML §4.16.2: the values of the attributes on its list, `type` among
+  them, compare ASCII case-insensitively on an HTML element in an HTML document, and the matcher never does. Slot
+  `#11-selector-html-attribute-value-case`, owner L1, trigger the next change to `match_attribute`, Re-eval-date
+  2027-01-31. Its rule needs the element's namespace as well as the attribute's name. It does not block CL1.
 
 ---
 
@@ -750,8 +752,8 @@ each migrated site's existing tests; no new WPT subset is claimed.
 
 1. **Parent (IBP), Appendix B `:1828` and §4.1 `:1609-1612`** — every F7 code coordinate is stale at `610c1eb6`
    (for example `lib.rs:232-279` → `:255-303`; `matching.rs:401` → `:523-535`; `reconciler.rs:130` → `:325-336`;
-   `html_input_proto.rs:783-806` → `:823-846`), and the blind-spot example `well_known.type_attr`
-   (`well_known.rs:1071`) no longer exists. Needs an annotation pointing to §5.3, in the parent's
+   `html_input_proto.rs:783-806` → `:823-846`; the blind-spot example `well_known.type_attr`,
+   `well_known.rs:1071` → `:1065`, still there). Line numbers only. Needs an annotation pointing to §5.3, in the parent's
    "recorded, not edited" idiom, at this memo's approval.
 2. **Parent, Appendix B** — does not record that the sites disagree on **namespace** and on the **case of the local
    name** (MC-b, MC-c), only on keywords. Annotation as (1).
@@ -788,7 +790,6 @@ each migrated site's existing tests; no new WPT subset is claimed.
   memo's later amendments.
 - The ledger text of `#11-input-type-keyword-state-mapping` and `#11-html-element-type-tests-without-namespace`
   (read only where the code names them, and in a lane note for the first's trigger).
-- The zero for `type_attr` in §5.3 has no positive control.
 - Command 2's reading was done file by file over the dom, css-selector, shell, core and `vm/host/html_*` files; the
   remaining files of its 268 lines were classified by path and not opened.
 - Live branches' touch sets (SQ-K3); the creation paths of MC-c (SQ-K1).
@@ -821,3 +822,11 @@ each migrated site's existing tests; no new WPT subset is claimed.
 | F5 the hand-over of the content source | §5.6, rewritten; the predicate memo's §4.2 |
 | F6 the edge of the population | §5.3 "The edge of the population", MC-b's wording, §7, OQ-K6 |
 | F7 the built-ins' own rules and old tests | §4.1 "The rules the built-ins own", §4.4's cell |
+
+Draft 3's review (PM 1974):
+
+| Finding | Place |
+|---|---|
+| the outermost `svg` was fixed before the probe | §5.6, its row |
+| the interned `type` name is still there | §5.3 "What neither command sees"; §10 (1); §11's bullet removed |
+| MC-i could not fail for `list` | MC-i, a second element |
