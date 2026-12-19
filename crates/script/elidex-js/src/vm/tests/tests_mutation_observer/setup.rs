@@ -470,3 +470,92 @@ fn observe_reads_each_member_once_and_treats_undefined_as_absent() {
         "ok"
     );
 }
+
+// Web IDL §3.2.17 step 4.1 interleaves each Get with its conversion.
+#[test]
+fn observe_converts_members_in_lexicographical_order() {
+    assert_eq!(
+        run(r"
+        var trace = '';
+        new MutationObserver(function(){}).observe(document, {
+            get subtree() { trace += 's'; },
+            get childList() { trace += 'l'; return true; },
+            get characterDataOldValue() { trace += 'o'; },
+            get characterData() { trace += 'c'; },
+            get attributes() { trace += 'a'; },
+            get attributeOldValue() { trace += 'v'; },
+            get attributeFilter() {
+                trace += 'f';
+                return [{ toString: function() { trace += 't'; return 'id'; } }];
+            }
+        });
+        trace
+    "),
+        "ftvacols"
+    );
+}
+
+#[test]
+fn observe_failed_filter_conversion_stops_before_later_getters() {
+    assert_eq!(
+        run(r"
+        var trace = '';
+        try {
+            new MutationObserver(function(){}).observe(document, {
+                get attributeFilter() { trace += 'filter'; return null; },
+                get attributeOldValue() { trace += 'old'; },
+                get childList() { throw 'late'; }
+            });
+        } catch (e) { trace += e instanceof TypeError ? ':TypeError' : ':wrong'; }
+        trace
+    "),
+        "filter:TypeError"
+    );
+}
+
+#[test]
+fn observe_undefined_type_is_absent_and_null_old_value_is_present() {
+    for options in [
+        "attributes:undefined, attributeOldValue:false",
+        "attributeOldValue:null",
+    ] {
+        check_old_value_option("el", "attributes", options, "null");
+    }
+    for options in [
+        "characterData:undefined, characterDataOldValue:false",
+        "characterDataOldValue:null",
+    ] {
+        check_old_value_option("text", "characterData", options, "null");
+    }
+}
+
+#[test]
+fn observe_null_type_is_explicit_false_and_undefined_filter_is_absent() {
+    assert_eq!(
+        run(r"
+        var el = document.createElement('div');
+        var text = document.createTextNode('before');
+        var mo = new MutationObserver(function(){});
+        mo.observe(el, {childList:true, attributes:null, attributeOldValue:false, attributeFilter:undefined});
+        mo.observe(text, {childList:true, characterData:null, characterDataOldValue:false});
+        el.setAttribute('title', 'after');
+        text.data = 'after';
+        mo.takeRecords().length === 0 ? 'ok' : 'unexpected record'
+    "),
+        "ok"
+    );
+}
+
+#[test]
+fn observe_null_filter_throws_even_with_child_list() {
+    assert_eq!(
+        run(r"
+        var result = 'accepted';
+        try {
+            new MutationObserver(function(){}).observe(document, {childList:true, attributeFilter:null});
+        } catch (e) { result = e instanceof TypeError ? 'TypeError' : 'wrong error'; }
+        result
+    "),
+        "TypeError"
+    );
+}

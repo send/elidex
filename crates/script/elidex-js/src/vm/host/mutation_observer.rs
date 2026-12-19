@@ -622,22 +622,23 @@ fn parse_mutation_observer_init(
     let wk_attribute_filter = ctx.vm.well_known.attribute_filter;
     let wk_length = ctx.vm.well_known.length;
 
-    // Preserve absence until the observe defaults have been applied.
-    // Convert each field before reading the next potentially scripted getter.
-    let mut read_bool = |key| -> Result<Option<bool>, VmError> {
-        Ok(super::observer_common::read_dict_field(ctx, opts_id, key)?
-            .map(|value| ctx.to_boolean(value)))
-    };
-    init.child_list = read_bool(wk_child_list)?.unwrap_or(false);
-    let attributes = read_bool(wk_attributes)?;
-    let character_data = read_bool(wk_character_data)?;
-    init.subtree = read_bool(wk_subtree)?.unwrap_or(false);
-    let attribute_old_value = read_bool(wk_attribute_old_value)?;
-    let character_data_old_value = read_bool(wk_character_data_old_value)?;
+    // Web IDL §3.2.17 step 4.1: Get and convert each member in
+    // lexicographical order before invoking the next getter.
     if let Some(value) = super::observer_common::read_dict_field(ctx, opts_id, wk_attribute_filter)?
     {
         init.attribute_filter = Some(parse_attribute_filter(ctx, value, wk_length)?);
     }
+
+    let mut read_bool = |key| -> Result<Option<bool>, VmError> {
+        Ok(super::observer_common::read_dict_field(ctx, opts_id, key)?
+            .map(|value| ctx.to_boolean(value)))
+    };
+    let attribute_old_value = read_bool(wk_attribute_old_value)?;
+    let attributes = read_bool(wk_attributes)?;
+    let character_data = read_bool(wk_character_data)?;
+    let character_data_old_value = read_bool(wk_character_data_old_value)?;
+    init.child_list = read_bool(wk_child_list)?.unwrap_or(false);
+    init.subtree = read_bool(wk_subtree)?.unwrap_or(false);
 
     // DOM §4.3.1 observe steps 1–2 use member presence, including false,
     // to enable an omitted mutation type. Only true requests old data.
