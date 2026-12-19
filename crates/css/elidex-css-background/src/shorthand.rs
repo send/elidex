@@ -121,10 +121,6 @@ pub(super) fn serialize(pairs: &[(&str, &str)]) -> Option<String> {
         .iter()
         .map(|name| BackgroundHandler.initial_value(name).to_css_string())
         .collect();
-    let color = elidex_plugin::CssColor::parse_str(color)
-        .and_then(|c| c.shortest_keyword())
-        .filter(|name| name.len() < color.len())
-        .unwrap_or(color);
     let mut result = Vec::new();
     for i in 0..images.len() {
         let mut layer = Vec::new();

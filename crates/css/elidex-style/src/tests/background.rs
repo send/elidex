@@ -156,9 +156,10 @@ fn background_substitution_and_recovery_preserve_image() {
 fn background_omits_initial_components_and_round_trips_all_members() {
     let registry = default_css_property_registry();
     for (input, expected) in [
-        ("red", "red"),
+        ("red", "{color}"),
+        ("#f00", "{color}"),
         ("none", "none"),
-        ("none, none red", "none, red"),
+        ("none, none red", "none, {color}"),
         ("padding-box border-box", "none"),
         ("border-box border-box", "border-box"),
         ("content-box padding-box", "content-box padding-box"),
@@ -171,7 +172,8 @@ fn background_omits_initial_components_and_round_trips_all_members() {
             style.get(key).map(|s| (s.to_owned(), false))
         })
         .unwrap();
-        assert_eq!(value, expected, "{input}");
+        let color = style.get("background-color").unwrap();
+        assert_eq!(value, expected.replace("{color}", color), "{input}");
         let parse = |text| {
             elidex_css::parse_value_for_property("background", text, Some(registry)).unwrap()
         };
