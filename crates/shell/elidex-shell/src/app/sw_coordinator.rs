@@ -94,6 +94,9 @@ impl SwClientBroadcast {
 pub struct SwCoordinator {
     store: SwRegistrationStore,
     persistence: Option<SwPersistence>,
+    // Saving the same scope twice still leaves one row (INSERT OR REPLACE).
+    #[cfg(test)]
+    registration_saves: usize,
     handles: HashMap<String, SwHandle>,
     update_checker: UpdateChecker,
     sync_manager: SyncManager,
@@ -111,6 +114,8 @@ impl SwCoordinator {
         Self {
             store: SwRegistrationStore::new(),
             persistence: None,
+            #[cfg(test)]
+            registration_saves: 0,
             handles: HashMap::new(),
             update_checker: UpdateChecker::new(),
             sync_manager: SyncManager::new(),
@@ -134,6 +139,8 @@ impl SwCoordinator {
             store,
             persistence: Some(persistence),
             client_states: HashMap::new(),
+            #[cfg(test)]
+            registration_saves: 0,
             handles: HashMap::new(),
             update_checker: UpdateChecker::new(),
             sync_manager: SyncManager::new(),
@@ -198,6 +205,10 @@ impl SwCoordinator {
         self.store.register(reg.clone());
 
         if let Some(ref persistence) = self.persistence {
+            #[cfg(test)]
+            {
+                self.registration_saves += 1;
+            }
             let _ = persistence.save(&reg);
         }
 
@@ -750,7 +761,8 @@ mod tests {
                 &browser,
             );
             let saved = coord.persistence.as_ref().unwrap().load_all().unwrap();
-            assert_eq!((opens, saved.len(), starts), expected);
+            assert_eq!((opens, coord.registration_saves, starts), expected);
+            assert_eq!(saved.len(), expected.1);
             assert_eq!(coord.store.all().len(), expected.1);
             assert_eq!(coord.handles.len(), expected.2);
             let Ok(crate::ipc::BrowserToContent::SwRegistered(reply)) = content.try_recv() else {
