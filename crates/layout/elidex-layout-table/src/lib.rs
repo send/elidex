@@ -166,7 +166,6 @@ pub fn layout_table(
     layout_child: ChildLayoutFn,
     grid: elidex_layout_block::intrinsic::GridIntrinsicFn,
 ) -> elidex_layout_block::LayoutOutcome {
-    let containing_width = input.containing.width;
     let containing_height = input.basis.size.height;
     let offset_x = input.offset.x;
     let offset_y = input.offset.y;
@@ -227,7 +226,7 @@ pub fn layout_table(
     let (assigned_inline, assigned_block) = input.assigned.axes(is_horizontal_wm);
     // Resolve table width.
     let content_width = assigned_inline.unwrap_or_else(|| {
-        elidex_layout_block::resolve_content_width(&style, containing_width, h_pb, h_margin)
+        elidex_layout_block::resolve_content_width(&style, input, h_pb, h_margin)
     });
 
     if depth >= MAX_LAYOUT_DEPTH {
@@ -247,8 +246,9 @@ pub fn layout_table(
         return lb.into();
     }
 
-    let explicit_height =
-        elidex_layout_block::resolve_explicit_height(&style, containing_height, &padding, &border);
+    let explicit_height = || {
+        elidex_layout_block::resolve_explicit_height(&style, containing_height, &padding, &border)
+    };
 
     let content_x = offset_x + margin.left + border.left + padding.left;
     let mut cursor_y = offset_y + margin.top + border.top + padding.top;
@@ -401,7 +401,7 @@ pub fn layout_table(
             let natural = if is_horizontal_wm {
                 content_width
             } else if style.width != elidex_plugin::Dimension::Auto {
-                elidex_layout_block::resolve_content_width(&style, containing_width, h_pb, h_margin)
+                elidex_layout_block::resolve_content_width(&style, input, h_pb, h_margin)
             } else {
                 0.0
             };
@@ -415,7 +415,7 @@ pub fn layout_table(
             )
         });
         let height = input.assigned.target().height.unwrap_or_else(|| {
-            let natural = explicit_height
+            let natural = explicit_height()
                 .unwrap_or(caption_top_height)
                 .max(caption_top_height);
             helpers::constrain_empty_extent(
@@ -538,7 +538,7 @@ pub fn layout_table(
     // Pre-compute the table's explicit content height for cell percentage-height
     // resolution (CSS 2.1 §17.5.3). If the table has an explicit height, cell
     // percentage heights resolve against the content-box height; otherwise auto.
-    let table_explicit_height = assigned_block.or(explicit_height);
+    let table_explicit_height = assigned_block.or_else(explicit_height);
 
     // Compute row heights by laying out each cell with its resolved column width.
     let mut row_heights = vec![0.0_f32; num_rows];

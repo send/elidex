@@ -300,12 +300,7 @@ pub fn layout_flex(
 
     let h_pb = horizontal_pb(&padding, &border);
     let content_width = input.assigned.target().width.unwrap_or_else(|| {
-        elidex_layout_block::resolve_content_width(
-            &style,
-            containing_width,
-            h_pb,
-            margin_left + margin_right,
-        )
+        elidex_layout_block::resolve_content_width(&style, input, h_pb, margin_left + margin_right)
     });
     let content_x = offset_x + margin_left + border.left + padding.left;
     let content_y = offset_y + margin_top + border.top + padding.top;

@@ -106,8 +106,6 @@ pub fn layout_grid(
     input: &LayoutInput<'_>,
     layout_child: ChildLayoutFn,
 ) -> elidex_layout_block::LayoutOutcome {
-    let containing_width = input.containing.width;
-    let containing_height = input.containing.height;
     let offset_x = input.offset.x;
     let offset_y = input.offset.y;
     let depth = input.depth;
@@ -128,12 +126,7 @@ pub fn layout_grid(
 
     let h_pb = horizontal_pb(&padding, &border);
     let content_width = input.assigned.target().width.unwrap_or_else(|| {
-        elidex_layout_block::resolve_content_width(
-            &style,
-            containing_width,
-            h_pb,
-            margin_left + margin_right,
-        )
+        elidex_layout_block::resolve_content_width(&style, input, h_pb, margin_left + margin_right)
     });
     let content_x = offset_x + margin_left + border.left + padding.left;
     let content_y = offset_y + margin_top + border.top + padding.top;
@@ -153,28 +146,18 @@ pub fn layout_grid(
         // Vertical: inline = height (physical Y), block = width (physical X)
         let v_pb = elidex_layout_block::vertical_pb(&padding, &border);
         let v_margin = margin_top + margin_bottom;
-        let inline_h = {
+        let inline_h = input.assigned.target().height.unwrap_or_else(|| {
             let available = input.available_height().unwrap_or(containing_inline);
-            let auto_val = (available - v_pb - v_margin).max(0.0);
-            let explicit = match style.height {
-                elidex_plugin::Dimension::Length(px) => Some(px),
-                elidex_plugin::Dimension::Percentage(pct) => {
-                    containing_height.map(|height| height * pct / 100.)
-                }
-                elidex_plugin::Dimension::Auto => None,
-            };
-            explicit.map_or(auto_val, |height| {
-                let height = elidex_layout_block::sanitize(height);
-                if style.box_sizing == elidex_plugin::BoxSizing::BorderBox {
-                    (height - v_pb).max(0.)
-                } else {
-                    height
-                }
-            })
-        };
+            let auto = (available - v_pb - v_margin).max(0.);
+            elidex_layout_block::block::AxisSizing::new(&style, false).preferred(
+                input.basis.size.height,
+                auto,
+                v_pb,
+            )
+        });
         // Block available = content_width (physical width = block direction).
         (
-            input.assigned.target().height.unwrap_or(inline_h),
+            inline_h,
             input.assigned.target().width.or_else(|| {
                 (style.width != elidex_plugin::Dimension::Auto).then_some(content_width)
             }),

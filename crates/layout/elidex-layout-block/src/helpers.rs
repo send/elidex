@@ -2,8 +2,7 @@
 
 use elidex_ecs::{EcsDom, Entity, ImageData};
 use elidex_plugin::{
-    AlignItems, AlignSelf, BoxSizing, ComputedStyle, Dimension, Display, EdgeSizes, Size,
-    WritingModeContext,
+    AlignItems, AlignSelf, ComputedStyle, Dimension, Display, EdgeSizes, Size, WritingModeContext,
 };
 
 use super::MAX_LAYOUT_DEPTH;
@@ -251,22 +250,12 @@ pub fn total_gap(count: usize, gap: f32) -> f32 {
 #[must_use]
 pub fn resolve_content_width(
     style: &ComputedStyle,
-    containing_width: f32,
+    input: &crate::LayoutInput<'_>,
     h_pb: f32,
     h_margin: f32,
 ) -> f32 {
-    let auto_value = (containing_width - h_margin - h_pb).max(0.0);
-    let mut w = sanitize(resolve_dimension_value(
-        style.width,
-        containing_width,
-        auto_value,
-    ));
-    if style.box_sizing == BoxSizing::BorderBox {
-        if let Dimension::Length(_) | Dimension::Percentage(_) = style.width {
-            w = (w - h_pb).max(0.0);
-        }
-    }
-    w
+    let auto = (input.containing.width - h_margin - h_pb).max(0.);
+    crate::block::AxisSizing::new(style, true).preferred(input.basis.size.width, auto, h_pb)
 }
 
 /// Adjust min/max constraint values for `box-sizing: border-box`.
