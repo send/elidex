@@ -6,34 +6,6 @@ use elidex_plugin::{EventPayload, MouseEventInit};
 use elidex_render::DisplayItem;
 use elidex_script_session::DispatchEvent;
 
-// Count even short-lived clones that would disappear before script returns.
-thread_local! {
-    pub(crate) static READ_CLONES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-pub(super) struct ReadEngine(pub(super) AnimationEngine);
-
-impl Clone for ReadEngine {
-    fn clone(&self) -> Self {
-        READ_CLONES.set(READ_CLONES.get() + 1);
-        Self(self.0.clone())
-    }
-}
-
-impl std::ops::Deref for ReadEngine {
-    type Target = AnimationEngine;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl std::ops::DerefMut for ReadEngine {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
-
 fn find_by_id(result: &PipelineResult, tag: &str, id: &str) -> Option<Entity> {
     let entities = result.dom.query_by_tag(tag);
     entities.into_iter().find(|&e| {

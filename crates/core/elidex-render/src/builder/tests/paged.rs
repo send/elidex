@@ -424,3 +424,63 @@ fn precomputed_blank_page_paints_only_its_number() {
         assert!(commands.next().is_none());
     }
 }
+
+#[test]
+fn continued_percentage_width_tracks_the_page_in_count_and_paint() {
+    use elidex_plugin::{ComputedStyle, CssColor, Dimension, Display};
+    let fonts = elidex_text::FontDatabase::new();
+    // Use the continued element itself as the fragment root so that the count
+    // pass returns its box, not the full-width anonymous document box.
+    let mut dom = elidex_ecs::EcsDom::new();
+    let root = dom.create_element_ownerless_fixture("div", Attributes::default());
+    dom.world_mut()
+        .insert(
+            root,
+            (
+                ComputedStyle {
+                    display: Display::Block,
+                    width: Dimension::Percentage(50.),
+                    ..Default::default()
+                },
+                elidex_plugin::LayoutBox::default(),
+            ),
+        )
+        .unwrap();
+    for color in [CssColor::RED, CssColor::BLUE] {
+        let child = dom.create_element_ownerless_fixture("div", Attributes::default());
+        assert!(dom.append_child(root, child));
+        dom.world_mut()
+            .insert_one(
+                child,
+                ComputedStyle {
+                    display: Display::Block,
+                    height: Dimension::Length(60.),
+                    overflow_y: elidex_plugin::Overflow::Hidden,
+                    background_color: color,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    }
+    let first = make_page_ctx(200., 160.);
+    let later = make_page_ctx(300., 160.);
+    let ctx = elidex_plugin::PreparedPages::from_first(
+        first.select(1, false).clone(),
+        |number, blank| later.select(number, blank).clone(),
+    );
+    let counted = elidex_layout::layout_paged(&mut dom, &ctx, &fonts);
+    let painted = crate::build_paged_display_lists_interleaved(&mut dom, &fonts, &ctx);
+    assert_eq!((counted.len(), painted.pages.len()), (2, 2));
+    for (i, (width, color)) in [(50., CssColor::RED), (100., CssColor::BLUE)]
+        .into_iter()
+        .enumerate()
+    {
+        assert_eq!(counted[i].page_number, i + 1);
+        assert_eq!(counted[i].layout_box.content.size.width, width);
+        assert!(painted.pages[i].iter().any(|item| matches!(item, DisplayItem::SolidRect{rect,color:c} if *c==color && rect.size.width==width)));
+    }
+    assert_eq!(
+        dom.world().get::<&ComputedStyle>(root).unwrap().width,
+        Dimension::Percentage(50.)
+    );
+}

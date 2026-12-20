@@ -121,7 +121,7 @@ pub fn build_paged_display_lists(
 ///
 /// # Two-phase approach
 ///
-/// - **Phase 1**: `layout_fragmented_with_tokens()` determines page count and
+/// - **Phase 1**: `layout_pages_with_tokens()` determines page count and
 ///   captures the break token chain. Page count is needed for `counter(pages)`.
 /// - **Phase 2**: For each page, re-layout with a unique generation, then
 ///   walk (skipping non-matching generations) and render margin boxes.
@@ -142,44 +142,9 @@ pub fn build_paged_display_lists_interleaved(
         };
     };
 
-    let area = page_ctx.select(1, false).geometry.area();
-    let content_width = area.size.width;
-    let content_height = area.size.height;
-    if content_height <= 0.0 || content_width <= 0.0 {
-        return PagedDisplayList {
-            pages: Vec::new(),
-            page_size: page_ctx.select(1, false).geometry.sheet,
-        };
-    }
-
-    let frag_ctx = elidex_layout_block::FragmentainerContext {
-        available_block_size: content_height,
-        fragmentation_type: elidex_layout_block::FragmentationType::Page,
-    };
-
-    let base_input = elidex_layout_block::LayoutInput {
-        available_height_if_indefinite: None,
-        containing_width_definite: true,
-        item_context: elidex_layout_block::ItemContext::NormalFlow,
-        assigned: elidex_layout_block::UsedAssignment::default(),
-        containing: elidex_plugin::CssSize::definite(content_width, content_height),
-        containing_inline_size: content_width,
-        offset: area.origin,
-        font_db,
-        depth: 0,
-        float_ctx: None,
-        scroll_limits: elidex_layout_block::ScrollLimits::default(),
-        viewport: Some(area.size),
-        fragmentainer: None,
-        break_token: None,
-        subgrid: None,
-        layout_generation: 0,
-        is_probe: false,
-    };
-
-    // Phase 1: determine page count + break token chain.
+    let mode = elidex_layout::principal_writing_mode(dom);
     let (phase1_fragments, tokens) =
-        elidex_layout::layout_fragmented_with_tokens(dom, root, &base_input, frag_ctx);
+        elidex_layout::layout_pages_with_tokens(dom, root, page_ctx, font_db, mode);
     let total_pages = phase1_fragments.len();
 
     // Phase 2: interleaved layout + render per page.
@@ -193,14 +158,11 @@ pub fn build_paged_display_lists_interleaved(
         let generation = page_num as u32;
 
         // Re-layout this fragment with the correct generation stamp.
-        let frag_input = elidex_layout_block::LayoutInput {
-            fragmentainer: Some(&frag_ctx),
-            break_token: prev_token,
-            layout_generation: generation,
-            is_probe: false,
-            ..base_input
-        };
-        let outcome = elidex_layout::dispatch_layout_child(dom, root, &frag_input);
+        let area = page_ctx.select(page_num, false).geometry.area();
+        let outcome = elidex_layout::layout_page_entry(
+            dom, root, area, font_db, prev_token, generation, mode,
+        )
+        .expect("the count pass accepted this page area");
         let is_blank = outcome.layout_box.content.size.height < 0.5
             && outcome.layout_box.content.size.width < 0.5;
 

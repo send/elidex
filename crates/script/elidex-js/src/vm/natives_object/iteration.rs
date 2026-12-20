@@ -117,51 +117,23 @@ pub(in super::super) fn native_object_from_entries(
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let iterable = args.first().copied().unwrap_or(JsValue::Undefined);
-    let JsValue::Object(iter_id) = iterable else {
+    if iterable.is_nullish() {
         return Err(VmError::type_error(
             "Object.fromEntries requires an iterable",
         ));
-    };
+    }
     let obj_id = ctx.alloc_object(Object {
         kind: ObjectKind::Ordinary,
         storage: PropertyStorage::shaped(super::super::shape::ROOT_SHAPE),
         prototype: ctx.vm.object_prototype,
         extensible: true,
     });
-    // §23.1.5.2.1: ToPropertyKey can change the input length.
-    // Keep the partial result alive and fetch each pair from the current array.
     let mut roots = ctx.vm.push_stack_scope();
     roots.stack.extend([iterable, JsValue::Object(obj_id)]);
-    for i in 0.. {
-        let Some(len) = roots.get_object(iter_id).kind.array_len() else {
-            return Err(VmError::type_error(
-                "Object.fromEntries requires an iterable",
-            ));
-        };
-        if i >= len {
-            break;
-        }
-        let pair_val =
-            roots.get_element(iterable, super::super::natives_array::index_to_number(i))?;
-        let JsValue::Object(_) = pair_val else {
-            return Err(VmError::type_error(
-                "Iterator value is not an entry-like object",
-            ));
-        };
-        // §24.1.1.2 AddEntriesFromIterable: either Get can run a getter.
-        let mut pair = roots.push_stack_scope();
-        pair.stack.push(pair_val);
-        let key_val = pair.get_element(pair_val, JsValue::Number(0.0))?;
-        pair.stack.push(key_val);
-        let val_val = pair.get_element(pair_val, JsValue::Number(1.0))?;
-        pair.stack.push(val_val);
-        let pk = to_property_key(&mut NativeContext::new_call(&mut pair), key_val)?;
-        pair.upsert_data_property(
-            obj_id,
-            pk,
-            val_val,
-            super::super::shape::PropertyAttrs::DATA,
-        );
-    }
+    roots.add_entries_from_iterable(iterable, |vm, key, value| {
+        let pk = to_property_key(&mut NativeContext::new_call(vm), key)?;
+        vm.upsert_data_property(obj_id, pk, value, super::super::shape::PropertyAttrs::DATA);
+        Ok(())
+    })?;
     Ok(JsValue::Object(obj_id))
 }

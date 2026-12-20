@@ -16,7 +16,9 @@ pub(super) fn populate<const MAP: bool>(
     }
     frame.stack.push(adder);
     if MAP {
-        frame.add_entries_from_iterable(target, input, adder)
+        frame.add_entries_from_iterable(input, |vm, key, value| {
+            vm.call_value(adder, target, &[key, value]).map(|_| ())
+        })
     } else {
         drain(&mut frame, input, |vm, item| {
             vm.call_value(adder, target, &[item]).map(|_| ())
@@ -28,9 +30,8 @@ impl VmInner {
     /// §24.1.1.2 AddEntriesFromIterable. The caller roots target and adder.
     pub(in crate::vm) fn add_entries_from_iterable(
         &mut self,
-        target: JsValue,
         input: JsValue,
-        adder: JsValue,
+        mut add: impl FnMut(&mut VmInner, JsValue, JsValue) -> Result<(), VmError>,
     ) -> Result<(), VmError> {
         drain(self, input, |vm, item| {
             if !matches!(item, JsValue::Object(_)) {
@@ -40,7 +41,7 @@ impl VmInner {
             vm.stack.push(key);
             let value = vm.get_element(item, JsValue::Number(1.0))?;
             vm.stack.push(value);
-            vm.call_value(adder, target, &[key, value]).map(|_| ())
+            add(vm, key, value)
         })
     }
 }

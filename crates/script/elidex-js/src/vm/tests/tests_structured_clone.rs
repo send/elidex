@@ -109,16 +109,15 @@ fn shared_reference_preserves_identity_in_clone() {
 }
 
 #[test]
-fn accessor_properties_are_skipped() {
+fn accessor_properties_become_data() {
     let mut vm = Vm::new();
-    // This fixture pins the VM's accessor gap: HTML §2.7.4 step 28.4 reads g
-    // and copies 99, while the current walker omits the property.
+    // HTML §2.7.4 reads the getter and §2.7.7 creates a data property.
     assert!(eval_bool(
         &mut vm,
         "var a = {x: 7};
          Object.defineProperty(a, 'g', {get: function(){ return 99; }, enumerable: true});
          var b = structuredClone(a);
-         b.x === 7 && !('g' in b);",
+         b.x === 7 && Object.getOwnPropertyDescriptor(b, 'g').value === 99;",
     ));
 }
 
@@ -648,5 +647,121 @@ fn clone_reads_current_index_data_before_recursing() {
         b!==a && b.length===5 && b[0]===2 && b[1]===b && b.tag===b &&
             !(2 in b) && !(3 in b) && b[4]===4 && Object.keys(b).join()==='0,1,4,tag';
     "
+    ));
+}
+
+#[test]
+fn clone_live_array_keys_and_length() {
+    assert!(eval_bool(
+        &mut Vm::new(),
+        "
+        let a = [1,2,3], hits = 0;
+        a[Symbol('ignored')] = () => {};
+        Object.defineProperty(a, 'tag', {enumerable:true, get(){return this.length;}});
+        Object.defineProperty(a, '0', {enumerable:true, get(){
+            hits++; this.length = 1; this.late = 4; return 7;
+        }});
+        let b = structuredClone(a);
+        hits === 1 && b[0] === 7 && b.length === 3 && b.tag === 1 &&
+        !(1 in b) && !(2 in b) && !('late' in b) &&
+        Object.getOwnPropertySymbols(b).length === 0;"
+    ));
+}
+
+#[test]
+fn clone_live_ordinary_keys() {
+    assert!(eval_bool(
+        &mut Vm::new(),
+        "
+        let o = {get a(){
+            delete this.b;
+            Object.defineProperty(this,'c',{enumerable:false,value:9});
+            this.late = 4;
+            return this;
+        }, b:2, c:3};
+        o[Symbol('s')] = () => {};
+        let b = structuredClone(o);
+        b.a === b && b.c === 9 && !('b' in b) &&
+        !('late' in b) && Object.getOwnPropertySymbols(b).length === 0;"
+    ));
+}
+
+#[test]
+fn clone_live_throw_identity() {
+    assert!(eval_bool(
+        &mut Vm::new(),
+        "
+        let sentinel = {}, same = false, touched = false;
+        try { structuredClone({get a(){throw sentinel;},get b(){touched=true;}}); }
+        catch(e){same = e === sentinel;}
+        same && !touched && structuredClone({x:1}).x === 1;"
+    ));
+}
+
+#[test]
+fn clone_live_map_snapshot_across_gc() {
+    let mut vm = Vm::new();
+    let gc = vm.inner.create_native_function("gc", |ctx, _, _| {
+        ctx.vm.collect_garbage();
+        Ok(JsValue::Undefined)
+    });
+    vm.set_global("gc", JsValue::Object(gc));
+    assert!(eval_bool(
+        &mut vm,
+        "
+        let m = new Map();
+        m.set('a', {get x(){m.clear();gc();return m;}});
+        m.set('b', {n:42});
+        let b = structuredClone(m);
+        m.size === 0 && b.size === 2 && b.get('a').x === b && b.get('b').n === 42;"
+    ));
+}
+
+#[test]
+fn clone_reentry_transfer_detach_order() {
+    let mut vm = Vm::new();
+    let detach = vm.inner.create_native_function("detach", |ctx, _, args| {
+        let JsValue::Object(id) = args[0] else {
+            panic!()
+        };
+        crate::vm::host::array_buffer::array_buffer_detach(ctx.vm, id);
+        Ok(JsValue::Undefined)
+    });
+    vm.set_global("detach", JsValue::Object(detach));
+    assert!(eval_bool(
+        &mut vm,
+        "
+        let b = new ArrayBuffer(4), ran = 0, err;
+        try { structuredClone({get x(){ran++;detach(b);return 1;}},{transfer:[b]}); }
+        catch(e){err=e.name;}
+        ran === 1 && b.detached && err === 'DataCloneError';"
+    ));
+
+    for view in ["Uint8Array", "DataView"] {
+        assert!(eval_bool(
+            &mut vm,
+            &format!(
+                "(function(){{
+            let buffer = new ArrayBuffer(4), view = new {view}(buffer);
+            try {{ structuredClone({{buffer, get x(){{detach(buffer);return 1;}}, view}}); }}
+            catch(e) {{return e.name === 'DataCloneError';}}
+            return false;
+        }})()"
+            )
+        ));
+    }
+    assert!(eval_bool(
+        &mut vm,
+        "
+        (function(){
+            let b = new ArrayBuffer(4), hits = 0, message = {get x(){hits++;throw 42;}};
+            try { structuredClone(message,{transfer:[b,b]}); } catch(e){
+                if(e.name !== 'DataCloneError' || hits !== 0) return false;
+            }
+            try { structuredClone(message,{transfer:[b]}); } catch(e){
+                return hits === 1 && e === 42 && !b.detached;
+            }
+            return false;
+        })()"
     ));
 }

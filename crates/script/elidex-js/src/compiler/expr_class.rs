@@ -477,14 +477,10 @@ pub(super) fn compile_class(
     // with the class span that contains a Class binding for the name.
     if let Some(name) = class.name {
         // Find the inner block scope for this class (ScopeKind::Block with class.span).
-        let inner_scope_idx = analysis.scopes.iter().enumerate().find_map(|(idx, scope)| {
-            if scope.kind == ScopeKind::Block && scope.span == class.span {
-                Some(idx)
-            } else {
-                None
-            }
-        });
-        if let Some(inner_idx) = inner_scope_idx {
+        if let Some(&inner_idx) = analysis
+            .expression_scopes
+            .get(&(ScopeKind::Block, class.span))
+        {
             if let Some(info) = func_scopes[fc.func_scope_idx]
                 .locals
                 .get(&(inner_idx, name))

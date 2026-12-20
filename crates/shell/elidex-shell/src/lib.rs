@@ -291,10 +291,7 @@ struct ScreenRead {
     viewport: Size,
     mode: EngineMode,
     fonts: Arc<FontDatabase>,
-    #[cfg(not(test))]
     animations: AnimationEngine,
-    #[cfg(test)]
-    animations: tests::ReadEngine,
 }
 
 impl std::fmt::Debug for ScreenRead {
@@ -364,10 +361,7 @@ impl PipelineResult {
             viewport: self.viewport,
             mode: self.engine_mode,
             fonts: Arc::clone(&self.font_db),
-            #[cfg(not(test))]
             animations: self.animation_engine.clone(),
-            #[cfg(test)]
-            animations: tests::ReadEngine(self.animation_engine.clone()),
         });
     }
 

@@ -16,7 +16,7 @@ pub fn resolve_margin(dim: Dimension, containing_width: f32) -> f32 {
 /// Apply inline-axis `margin: auto` centering (CSS 2.1 §10.3.3).
 ///
 /// Generalized for writing modes: accepts inline-start and inline-end margin
-/// dimensions directly, along with the inline-axis containing size and used size.
+/// values (`None` for auto), along with the inline-axis containing size and used size.
 ///
 /// `used_inline` = `content_inline` + inline padding + inline border (already sanitized).
 /// When the box is overconstrained:
@@ -25,18 +25,15 @@ pub fn resolve_margin(dim: Dimension, containing_width: f32) -> f32 {
 ///
 /// Returns `(margin_inline_start, margin_inline_end)`.
 pub(super) fn apply_margin_auto_centering(
-    margin_start_dim: Dimension,
-    margin_end_dim: Dimension,
+    start: Option<f32>,
+    end: Option<f32>,
     containing_inline: f32,
     used_inline: f32,
     direction: Direction,
 ) -> (f32, f32) {
     let remaining = containing_inline - used_inline;
-    let start_auto = matches!(margin_start_dim, Dimension::Auto);
-    let end_auto = matches!(margin_end_dim, Dimension::Auto);
-
-    match (start_auto, end_auto) {
-        (true, true) => {
+    match (start, end) {
+        (None, None) => {
             if remaining >= 0.0 {
                 (remaining / 2.0, remaining / 2.0)
             } else {
@@ -48,28 +45,12 @@ pub(super) fn apply_margin_auto_centering(
                 }
             }
         }
-        (true, false) => {
-            let me = resolve_margin(margin_end_dim, containing_inline);
-            (remaining - me, me)
-        }
-        (false, true) => {
-            let ms = resolve_margin(margin_start_dim, containing_inline);
-            (ms, remaining - ms)
-        }
-        (false, false) => {
-            // CSS 2.1 §10.3.3: no margins auto, over-constrained.
-            // Normal: end margin recalculated. Reversed: start margin recalculated.
-            match direction {
-                Direction::Ltr => {
-                    let ms = resolve_margin(margin_start_dim, containing_inline);
-                    (ms, containing_inline - used_inline - ms)
-                }
-                Direction::Rtl => {
-                    let me = resolve_margin(margin_end_dim, containing_inline);
-                    (containing_inline - used_inline - me, me)
-                }
-            }
-        }
+        (None, Some(me)) => (remaining - me, me),
+        (Some(ms), None) => (ms, remaining - ms),
+        (Some(ms), Some(me)) => match direction {
+            Direction::Ltr => (ms, remaining - ms),
+            Direction::Rtl => (remaining - me, me),
+        },
     }
 }
 

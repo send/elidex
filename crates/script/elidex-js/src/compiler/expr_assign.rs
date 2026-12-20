@@ -565,10 +565,10 @@ mod tests {
     fn const_store_distinguishes_initialization_for_both_locations() {
         let program = parse_script("const x=1; function f(){return x}").program;
         let analysis = analyze_scopes(&program);
-        let (mut scopes, _) = build_function_scopes(&analysis).unwrap();
+        let mut scopes = build_function_scopes(&analysis).unwrap();
         let name = program.interner.lookup("x");
         for owner in [0, 1] {
-            let index = scopes[owner].scope_indices[0];
+            let index = analysis.function_roots[owner];
             let mut fc = FunctionCompiler::new(owner, index, true);
             let loc = resolve_identifier(name, owner, index, &mut scopes, &analysis).unwrap();
             assert_eq!(matches!(loc, VarLocation::Upvalue(_)), owner == 1);

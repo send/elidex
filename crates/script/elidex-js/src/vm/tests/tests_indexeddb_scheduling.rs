@@ -197,10 +197,8 @@ fn x15_i_missing_inline_key_is_a_synchronous_data_error() {
 }
 
 /// Install the `toJSON` hook on `Object.prototype` around `body` (removed
-/// even when `body` throws).  The hook records `globalThis.__ran`.  An own
-/// accessor would prove nothing: this VM's clone skips own accessors, and the
-/// script that the clone step can run is an inherited `toJSON`, called when
-/// the clone is serialized.
+/// even when `body` throws).  The hook records `globalThis.__ran`. This checks
+/// the later JSON serialization step independently of own getters.
 fn with_to_json_hook(body: &str) -> String {
     format!(
         "Object.prototype.toJSON = function () {{ globalThis.__ran = true; return {{}}; }};

@@ -269,6 +269,9 @@ pub fn fill_columns_sequential(
     fragments
 }
 
+#[cfg(test)]
+thread_local! {pub(crate) static BALANCE_LIMIT: std::cell::Cell<(bool, Option<f32>)> = const { std::cell::Cell::new((false, None)) };}
+
 /// Fill columns with balanced heights (column-fill: balance).
 ///
 /// Uses binary search to find the minimum column height at which the content
@@ -302,6 +305,8 @@ pub fn fill_columns_balanced(
     env: &ColumnFillEnv<'_>,
     max_height: Option<f32>,
 ) -> (Vec<ColumnFragment>, f32) {
+    #[cfg(test)]
+    BALANCE_LIMIT.set((true, max_height));
     if children.is_empty() {
         return (Vec::new(), 0.0);
     }
@@ -397,6 +402,11 @@ fn probe_total_height(dom: &mut EcsDom, children: &[Entity], env: &ColumnFillEnv
         },
         offset: col_pos,
         viewport: env.input.viewport,
+        basis: elidex_layout_block::PercentageBasis::new(
+            is_horizontal.then_some(env.geom.width),
+            (!is_horizontal).then_some(env.geom.width),
+            env.col_ctx.wm.writing_mode,
+        ),
         ..LayoutInput::probe(env.env, env.geom.width)
     };
 
@@ -476,7 +486,19 @@ fn build_column_input<'a>(
     let is_horizontal = wm.is_horizontal();
     LayoutInput {
         available_height_if_indefinite: None,
-        containing_width_definite: true,
+        basis: elidex_layout_block::PercentageBasis::new(
+            Some(if is_horizontal {
+                geom.width
+            } else {
+                frag_ctx.available_block_size
+            }),
+            Some(if is_horizontal {
+                frag_ctx.available_block_size
+            } else {
+                geom.width
+            }),
+            wm.writing_mode,
+        ),
         item_context: elidex_layout_block::ItemContext::NormalFlow,
         assigned: elidex_layout_block::UsedAssignment::default(),
         containing: CssSize {
@@ -493,7 +515,6 @@ fn build_column_input<'a>(
                 Some(geom.width)
             },
         },
-        containing_inline_size: geom.width,
         offset: col_pos,
         font_db: input.font_db,
         depth: input.depth + 1,

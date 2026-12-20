@@ -71,8 +71,6 @@ fn collections_brands_and_properties() {
 #[cfg(feature = "engine")]
 #[test]
 fn collections_clone_preserves_graph() {
-    // Add a nested getter that changes the source collection when
-    // #11-structured-clone-accessor-get closes.
     check(
         "var m=new Map(), s=new Set(), k={};
         m.set(k, s).set(m, k); s.add(s).add(k); m.extra=1;
@@ -228,6 +226,7 @@ fn collections_clone_stack_limit() {
                 "new Set().add(x)",
                 "new Map().set(1,x)",
                 "({child:x})",
+                "((v) => ({get child(){return v;}}))(x)",
                 "[x]",
             ] {
                 let mut vm = Vm::new();

@@ -75,7 +75,7 @@ import	crates/dom/elidex-dom-api/src/element/layout_query.rs	use elidex_plugin::
 import	crates/layout/elidex-layout-block/src/block/children/helpers.rs	BoxSizing, Dimension, Display, EdgeSizes, Float, LayoutBox, Point, WritingModeContext,
 producer	crates/layout/elidex-layout-block/src/block/children/helpers.rs	let lb = LayoutBox {
 producer	crates/layout/elidex-layout-block/src/block/mod.rs	) -> LayoutBox {
-import	crates/layout/elidex-layout-block/src/block/mod.rs	BoxSizing, CssSize, Dimension, Display, EdgeSizes, Float, LayoutBox, LogicalEdges, Overflow,
+import	crates/layout/elidex-layout-block/src/block/mod.rs	CssSize, Dimension, Display, EdgeSizes, Float, LayoutBox, LogicalEdges, Overflow, Point,
 producer	crates/layout/elidex-layout-block/src/block/mod.rs	let lb = LayoutBox {
 type-def	crates/layout/elidex-layout-block/src/inline/mod.rs	pub(crate) use elidex_plugin::LayoutBox;
 producer	crates/layout/elidex-layout-block/src/inline/pack/boxes.rs	let lb = LayoutBox {
@@ -107,7 +107,7 @@ producer	crates/layout/elidex-layout-grid/src/position.rs	fn item_baseline(lb: &
 producer	crates/layout/elidex-layout-multicol/src/fill.rs	if let Ok(lb) = dom.world().get::<&LayoutBox>(child) {
 producer	crates/layout/elidex-layout-multicol/src/fill.rs	let lb = dom.world().get::<&LayoutBox>(entity).ok()?;
 import	crates/layout/elidex-layout-multicol/src/fill.rs	use elidex_plugin::{ComputedStyle, CssSize, LayoutBox, Overflow, Point, WritingModeContext};
-import	crates/layout/elidex-layout-multicol/src/lib.rs	Float, InlineClientRects, LayoutBox, MulticolInfo, Point, Position, Rect, Size, Vector,
+import	crates/layout/elidex-layout-multicol/src/lib.rs	LayoutBox, MulticolInfo, Point, Position, Rect, Size, Vector, WritingModeContext,
 producer	crates/layout/elidex-layout-multicol/src/lib.rs	let lb = LayoutBox {
 producer	crates/layout/elidex-layout-table/src/cell_box.rs	cell_box: &mut LayoutBox,
 producer	crates/layout/elidex-layout-table/src/cell_box.rs	pub(crate) fn block_extent(cell: &LayoutBox, horizontal: bool) -> f32 {
