@@ -528,3 +528,48 @@ fn headers_init_captures_next_once_at_both_sequence_levels() {
         }; } }; }
         new Headers(sequence([sequence(['x','v'])])).get('x') === 'v' && reads === 2;"));
 }
+
+#[test]
+fn record_stops_materializing_dense_names_at_first_throw() {
+    let mut vm = Vm::new();
+    assert!(vm.inner.strings.lookup("4137").is_none());
+    assert!(eval_bool(
+        &mut vm,
+        "var input = [], marker = {}, caught = false;
+         for (var i = 0; i < 4200; ++i) input.push('ok');
+         Object.defineProperty(input, Symbol.iterator, {value:null});
+         Object.defineProperty(input, '0', {enumerable:true, get(){ throw marker; }});
+         try { new Headers(input); } catch (e) { caught = e === marker; }
+         caught;"
+    ));
+    assert!(vm.inner.strings.lookup("4137").is_none());
+}
+
+#[test]
+fn record_rechecks_dense_indices_after_byte_string_conversion() {
+    let mut vm = Vm::new();
+    assert!(eval_bool(
+        &mut vm,
+        "var input = [{toString() {
+            delete input[1];
+            Object.defineProperty(input, '2', {enumerable:true, value:'changed'});
+            input[3] = 'late';
+            return 'first';
+        }}, 'removed', 'old'];
+        Object.defineProperty(input, Symbol.iterator, {value:null});
+        var h = new Headers(input);
+        h.get('0') === 'first' && !h.has('1') && h.get('2') === 'changed' && !h.has('3');"
+    ));
+}
+
+#[test]
+fn record_rejects_invalid_byte_string_key_before_get() {
+    let mut vm = Vm::new();
+    assert!(eval_bool(
+        &mut vm,
+        "var input = {}, calls = 0, rejected = false;
+         Object.defineProperty(input, 'Ā', {enumerable:true, get(){ calls++; return 'x'; }});
+         try { new Headers(input); } catch(e) { rejected = e instanceof TypeError; }
+         rejected && calls === 0;"
+    ));
+}
