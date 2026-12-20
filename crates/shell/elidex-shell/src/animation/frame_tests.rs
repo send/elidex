@@ -200,6 +200,42 @@ fn integer_transport_auto_transition_eligibility() {
 }
 
 #[test]
+fn layout_reads_leave_transition_start_and_baseline_to_the_frame() {
+    for reads in 0..=2 {
+        let mut p = build_pipeline_interactive(
+            "<div id='t'></div>",
+            "div {opacity:0;transition:opacity 1s linear} .mid {opacity:.75} .show {opacity:1}",
+        );
+        let origin = clock(&mut p);
+        let target = p.dom.query_by_tag("div")[0];
+        eval(
+            &mut p,
+            "var t=document.getElementById('t'); t.setAttribute('class','mid')",
+        );
+        if reads == 2 {
+            eval(&mut p, "getComputedStyle(t).width");
+        }
+        eval(&mut p, "t.setAttribute('class','show')");
+        if reads > 0 {
+            eval(&mut p, "getComputedStyle(t).getPropertyValue('width')");
+        }
+        assert!(!p
+            .dom
+            .world()
+            .get::<&ActiveAnimations>(target)
+            .is_ok_and(|effects| !effects.active_transitions().is_empty()));
+        re_render(&mut p);
+        assert!(p.dom.world().get::<&BeforeChange>(target).is_err());
+        let opacity =
+            |p: &PipelineResult| p.dom.world().get::<&ComputedStyle>(target).unwrap().opacity;
+        assert!(opacity_matches(opacity(&p), 0.), "{reads} reads");
+        p.advance_animation_frame(origin + Duration::from_millis(500));
+        apply_active_animations(&mut p);
+        assert!(opacity_matches(opacity(&p), 0.5), "{reads} reads");
+    }
+}
+
+#[test]
 fn element_transition_samples_all_four_cubic_arguments() {
     let mut p = build_pipeline_interactive(
         "<div id='t'></div>",
@@ -485,7 +521,8 @@ fn selected_document_ticks_and_publishes_only_its_own_targets() {
         assert_eq!(p.has_running_animations(), doc == first);
     }
     TARGET_VISITS.replace(Some(Vec::new()));
-    let before = collect_old_anim_styles(&p.dom, first);
+    capture_before_change(&mut p.dom, first);
+    let before = take_before_change(&mut p.dom, first);
     sync_css_animations(&mut p, &before);
     assert!(p.advance_animation_frame(origin + Duration::from_millis(500)));
     assert!(p
@@ -813,7 +850,8 @@ fn adoption_retires_the_original_effect_before_the_new_document_can_start_it() {
     assert!(p.dom.world().get::<&ActiveAnimations>(x).is_err());
     p.document = new_document;
     assert!(frames(&p).is_empty());
-    let before = collect_old_anim_styles(&p.dom, new_document);
+    capture_before_change(&mut p.dom, new_document);
+    let before = take_before_change(&mut p.dom, new_document);
     sync_css_animations(&mut p, &before);
     let effects = p.dom.world().get::<&ActiveAnimations>(x).unwrap();
     assert_ne!(effects.active_animations()[0].id, old_id);

@@ -61,8 +61,8 @@ use elidex_text::FontDatabase;
 use winit::event_loop::EventLoop;
 
 use animation::{
-    apply_active_animations, collect_computed_without_anim, collect_old_anim_styles,
-    detect_and_start_transitions, sync_css_animations,
+    apply_active_animations, capture_before_change, detect_and_start_transitions,
+    sync_css_animations, take_before_change,
 };
 
 use app::App;
@@ -687,8 +687,8 @@ pub(crate) fn re_render(result: &mut PipelineResult) {
     // Phase 1: Save old computed values for entities with AnimStyle (transition detection).
     // Also snapshot entities without AnimStyle but with ComputedStyle, so that
     // entities gaining AnimStyle in this render cycle have a baseline for transitions.
-    let old_styles = collect_old_anim_styles(&result.dom, result.document);
-    let old_computed_no_anim = collect_computed_without_anim(&result.dom, result.document);
+    capture_before_change(&mut result.dom, result.document);
+    let old_styles = take_before_change(&mut result.dom, result.document);
 
     // Phase 2: Re-resolve styles.
     //
@@ -727,7 +727,7 @@ pub(crate) fn re_render(result: &mut PipelineResult) {
 
     // Phase 3: Detect transitions by comparing old vs new computed values.
     // Includes entities that newly gained AnimStyle (transition-* properties).
-    detect_and_start_transitions(result, &old_styles, &old_computed_no_anim);
+    detect_and_start_transitions(result, &old_styles);
 
     // Phase 3b: Start/cancel CSS animations based on animation-name changes.
     // CSS Animations L1 §4.2: when animation-name changes, old names are cancelled
