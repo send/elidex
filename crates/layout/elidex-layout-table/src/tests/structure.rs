@@ -915,6 +915,6 @@ fn anonymous_table_boxes_inherit_computed_custom_properties() {
     ] {
         parent.custom_properties.insert(name.into(), value);
     }
-    let child = crate::grid::inherit_for_anonymous(&parent, elidex_plugin::Display::TableCell);
+    let child = crate::fixup::inherit_for_anonymous(&parent, elidex_plugin::Display::TableCell);
     assert_eq!(child.custom_properties, parent.custom_properties);
 }
