@@ -213,22 +213,23 @@ fn repeated_tiles_start_at_the_first_visible_one() {
 #[test]
 fn background_of_a_block_is_filled_to_its_end() {
     use elidex_ecs::{Attributes, BackgroundImages, EcsDom, ImageData};
-    use elidex_plugin::background::{BackgroundImage, BackgroundLayer, BgPosition, BgPositionAxis};
+    use elidex_plugin::background::{
+        BackgroundImage, BackgroundList, BackgroundLists, BgPosition, BgPositionAxis,
+    };
     let mut dom = EcsDom::new();
     let root = dom.create_document_root();
     let block = dom.create_element_ownerless_fixture("div", Attributes::default());
     assert!(dom.append_child(root, block));
-    let layer = BackgroundLayer {
-        image: BackgroundImage::Url("tile.png".into()),
-        position: BgPosition {
-            x: BgPositionAxis::Length(-0.5),
-            y: BgPositionAxis::Length(-0.5),
-        },
-        ..Default::default()
-    };
     let style = elidex_plugin::ComputedStyle {
         display: elidex_plugin::Display::Block,
-        background_layers: Some(Box::new([layer])),
+        background_lists: Some(Arc::new(BackgroundLists {
+            images: BackgroundList::single(BackgroundImage::Url("tile.png".into())),
+            positions: BackgroundList::single(BgPosition {
+                x: BgPositionAxis::Length(-0.5),
+                y: BgPositionAxis::Length(-0.5),
+            }),
+            ..BackgroundLists::initial().clone()
+        })),
         ..Default::default()
     };
     let layout = elidex_plugin::LayoutBox {
@@ -628,6 +629,7 @@ fn infinite_calc_offsets_produce_bounded_tiles() {
                 &Rect::new(0., 0., 100., 100.),
                 &Point::new(origin, 0.),
                 &Size::new(16., 16.),
+                &Size::ZERO,
                 &BgRepeat::default(),
             );
             tx.send(tiles.len()).unwrap();
