@@ -601,7 +601,10 @@ fn eval_destructuring_null_default() {
 
 #[test]
 fn eval_const_reassign_error() {
-    assert!(eval("const x = 1; x = 2;").is_err());
+    assert_eq!(
+        eval_string("const x = 1; try { x = 2; } catch (e) { e.name + ':' + x; }"),
+        "TypeError:1"
+    );
 }
 
 // Note: under the `engine` feature, `Vm` is always `!Send` because

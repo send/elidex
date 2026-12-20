@@ -2741,6 +2741,12 @@ pub(crate) struct VmInner {
     /// drain-depth invariant.
     #[cfg(feature = "engine")]
     pub(crate) task_drain_depth: u32,
+    /// Set from the task that reports rejected promises to the end of the
+    /// turn that runs it ([`Self::settle_tasks_and_reactions`]): promises
+    /// rejected meanwhile are reported in a later turn, so that a listener
+    /// that rejects a promise each time cannot keep the turn from ending.
+    #[cfg(feature = "engine")]
+    pub(crate) rejections_reported_this_turn: bool,
 }
 
 /// The elidex-js bytecode VM.

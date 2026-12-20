@@ -629,6 +629,11 @@ impl Vm {
         self.inner.sw_message_buffer.clear();
         self.inner.sw_client_outgoing.clear();
 
+        // HTML "destroy a document" step 5: remove its tasks without running
+        // them.  The promises that wait for a report go with them.
+        self.inner.pending_tasks.clear();
+        self.inner.pending_rejections.clear();
+
         // Un-bind the pointers + drop the per-turn caches as the final step.
         self.unbind();
     }

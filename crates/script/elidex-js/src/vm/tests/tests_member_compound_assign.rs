@@ -163,7 +163,7 @@ fn private_name_assign_is_rejected_not_a_panic_and_not_silent() {
 /// scoped: it yields no bytecode for the whole script, so one unsupported store
 /// anywhere would take every unrelated statement in the file down with it —
 /// strictly worse than the pre-slice behaviour for `=` and `+=`, which at least
-/// let the rest of the script run.  `Op::ThrowUnsupported` keeps it local.
+/// let the rest of the script run.  `Op::ThrowTypeError` keeps it local.
 #[test]
 fn private_name_assign_throws_at_runtime_not_at_compile_time() {
     // Unrelated statements still run, and the script's value is unaffected — the

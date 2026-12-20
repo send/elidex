@@ -33,6 +33,8 @@ pub(crate) use pipeline::{
 pub mod quota;
 
 #[cfg(test)]
+mod forced_break_tests;
+#[cfg(test)]
 mod net_test_support;
 #[cfg(test)]
 mod slot_projection_tests;
@@ -381,6 +383,19 @@ impl PipelineResult {
                 engine.drain_reactions(ctx);
             });
         }
+    }
+
+    /// Run the tasks this document's script left queued, if there are any, and
+    /// say whether there were.  An embedded document needs this once per loop
+    /// turn: it has no network tick, and a rendering update only queues
+    /// (HTML §8.1.7.3: the update is one task, and the tasks it queues are
+    /// later ones).
+    pub(crate) fn run_queued_tasks(&mut self) -> bool {
+        if !self.runtime.has_queued_tasks() {
+            return false;
+        }
+        self.deliver_records_and_drain(&[]);
+        true
     }
 
     /// Flush every dirty `<canvas>` into its display-list source (HTML §4.12.5),

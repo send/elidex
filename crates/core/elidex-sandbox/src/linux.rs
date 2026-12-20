@@ -75,16 +75,16 @@ fn build_filter(policy: &SandboxPolicy) -> Result<SeccompFilter, BackendError> {
         libc::SYS_getpid,
         libc::SYS_gettid,
         libc::SYS_tgkill,
-        libc::SYS_poll,
+        libc::SYS_ppoll,
         libc::SYS_epoll_create1,
         libc::SYS_epoll_ctl,
-        libc::SYS_epoll_wait,
+        libc::SYS_epoll_pwait,
         libc::SYS_eventfd2,
         libc::SYS_pipe2,
         libc::SYS_getrandom,
         libc::SYS_mremap,
         libc::SYS_dup,
-        libc::SYS_dup2,
+        libc::SYS_dup3,
         libc::SYS_fcntl,
         libc::SYS_ioctl,
         libc::SYS_lseek,
@@ -131,22 +131,25 @@ fn build_filter(policy: &SandboxPolicy) -> Result<SeccompFilter, BackendError> {
     // Filesystem: open/openat only if filesystem access is not None.
     if policy.filesystem != elidex_plugin::process_sandbox::FilesystemAccess::None {
         rules.insert(libc::SYS_openat, vec![]);
-        rules.insert(libc::SYS_access, vec![]);
-        rules.insert(libc::SYS_stat, vec![]);
-        rules.insert(libc::SYS_readlink, vec![]);
+        rules.insert(libc::SYS_faccessat, vec![]);
+        rules.insert(libc::SYS_readlinkat, vec![]);
         rules.insert(libc::SYS_getcwd, vec![]);
 
         if policy.filesystem == elidex_plugin::process_sandbox::FilesystemAccess::ReadWrite {
-            rules.insert(libc::SYS_unlink, vec![]);
-            rules.insert(libc::SYS_rename, vec![]);
-            rules.insert(libc::SYS_mkdir, vec![]);
-            rules.insert(libc::SYS_rmdir, vec![]);
+            // unlinkat also removes directories (AT_REMOVEDIR).
+            rules.insert(libc::SYS_unlinkat, vec![]);
+            rules.insert(libc::SYS_renameat, vec![]);
+            rules.insert(libc::SYS_renameat2, vec![]);
+            rules.insert(libc::SYS_mkdirat, vec![]);
             rules.insert(libc::SYS_ftruncate, vec![]);
             rules.insert(libc::SYS_fallocate, vec![]);
             rules.insert(libc::SYS_fsync, vec![]);
             rules.insert(libc::SYS_fdatasync, vec![]);
         }
     }
+
+    #[cfg(target_arch = "x86_64")]
+    allow_older_forms(policy, &mut rules);
 
     // Blocked by default (never allowed for Renderer):
     // - execve, fork (process creation)
@@ -165,6 +168,28 @@ fn build_filter(policy: &SandboxPolicy) -> Result<SeccompFilter, BackendError> {
         SeccompAction::Errno(libc::EPERM.cast_unsigned()),
         arch,
     )
+}
+
+/// x86_64 also has older forms of the file, poll and dup calls that
+/// [`build_filter`] allows; they are allowed under the same conditions. arm64
+/// Linux never had them, so there is no number to name there.
+#[cfg(target_arch = "x86_64")]
+fn allow_older_forms(policy: &SandboxPolicy, rules: &mut BTreeMap<i64, Vec<SeccompRule>>) {
+    use elidex_plugin::process_sandbox::FilesystemAccess;
+
+    let mut older = vec![libc::SYS_poll, libc::SYS_epoll_wait, libc::SYS_dup2];
+    if policy.filesystem != FilesystemAccess::None {
+        older.extend([libc::SYS_access, libc::SYS_stat, libc::SYS_readlink]);
+    }
+    if policy.filesystem == FilesystemAccess::ReadWrite {
+        older.extend([
+            libc::SYS_unlink,
+            libc::SYS_rename,
+            libc::SYS_mkdir,
+            libc::SYS_rmdir,
+        ]);
+    }
+    rules.extend(older.into_iter().map(|syscall| (syscall, vec![])));
 }
 
 fn target_arch() -> TargetArch {
