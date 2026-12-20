@@ -117,13 +117,13 @@ pub struct GridItemSizing {
 
 impl GridItemSizing {
     pub(crate) fn resolve(self, style: &ComputedStyle, input: &LayoutInput<'_>) -> UsedAssignment {
-        let area = input.containing;
+        let area = input.basis.size;
         let inline = input.basis.inline().unwrap_or(0.0);
         let padding = crate::resolve_padding(style, inline);
         let border = crate::sanitize_border(style);
         let margin = crate::resolve_margins(style, inline);
         let axis = |width,
-                    available: f32,
+                    available: Option<f32>,
                     pb: f32,
                     stretch: bool,
                     measured: Option<f32>,
@@ -131,6 +131,11 @@ impl GridItemSizing {
                     end_dim,
                     start: f32,
                     end: f32| {
+            // CSS Grid 2 §12.1: a row contribution has a definite column
+            // span, but no row extent to stretch into or resolve percentages.
+            let Some(available) = available else {
+                return (None, Some(start), Some(end));
+            };
             let sizing = AxisSizing::new(style, width);
             let start_auto = start_dim == Dimension::Auto;
             let end_auto = end_dim == Dimension::Auto;
@@ -187,7 +192,7 @@ impl GridItemSizing {
         );
         let (height, top, bottom) = axis(
             false,
-            area.height.expect("definite grid area"),
+            area.height,
             padding.vertical() + border.vertical(),
             self.stretch.height,
             self.measured.height,

@@ -308,3 +308,66 @@ fn auto_block_margins_exclude_the_item_from_the_shared_row_baseline() {
         }
     }
 }
+
+#[test]
+fn mixed_row_baselines_are_relative_to_the_grid_after_measurement() {
+    use elidex_plugin::AlignItems;
+    let grid = |n| ComputedStyle {
+        display: Display::Grid,
+        align_items: AlignItems::Baseline,
+        grid_template_columns: GridTrackList::Explicit(TrackSection::from_tracks(
+            vec![TrackSize::Length(100.); n],
+        )),
+        ..Default::default()
+    };
+    let block = || ComputedStyle {
+        display: Display::Block,
+        ..Default::default()
+    };
+    let mut reference = None;
+    for offset in [0., 37., 83.] {
+        let (mut dom, _, _, body) = build_styled_dom();
+        let root = add(
+            &mut dom,
+            Some(body),
+            ComputedStyle {
+                margin_top: Length(offset),
+                margin_left: Length(offset),
+                ..grid(3)
+            },
+        );
+        let text = add(&mut dom, Some(root), block());
+        let padded = |mut style: ComputedStyle, px| {
+            style.padding.top = Length(px);
+            style
+        };
+        let image = add(&mut dom, Some(root), padded(block(), 3.));
+        dom.world_mut()
+            .insert_one(
+                image,
+                elidex_ecs::ImageData {
+                    width: 40,
+                    height: 20,
+                    pixels: vec![0; 3200].into(),
+                },
+            )
+            .unwrap();
+        let nested = add(&mut dom, Some(root), padded(grid(1), 6.));
+        let inner = add(&mut dom, Some(nested), block());
+        for parent in [text, inner] {
+            let node = dom.create_text_ownerless_fixture("Grid");
+            assert!(dom.append_child(parent, node));
+        }
+        layout_tree(&mut dom, Size::new(600., 500.), &FONTS);
+        let row = get_layout(&dom, root);
+        let shared = row.first_baseline.unwrap();
+        let items = [text, image, nested].map(|id| get_layout(&dom, id));
+        let readings = (shared, items.each_ref().map(|item| item.first_baseline));
+        assert_eq!(readings, *reference.get_or_insert(readings));
+        for item in items {
+            let baseline = item.first_baseline.unwrap_or(item.content.size.height);
+            let relative = item.content.origin.y - row.content.origin.y + baseline;
+            assert!((relative - shared).abs() < 0.001);
+        }
+    }
+}

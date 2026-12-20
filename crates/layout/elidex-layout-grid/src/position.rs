@@ -272,18 +272,25 @@ fn item_baseline(lb: &LayoutBox, x_axis: bool) -> f32 {
     }
 }
 
-fn measure_in_area<'a>(
+pub(super) fn area_input<'a>(
     dom: &mut EcsDom,
     item: &GridItem,
     env: &LayoutEnv<'a>,
-    rect: elidex_plugin::Rect,
-    subgrid: Option<&SubgridContext>,
     owner_mode: WritingMode,
-    style: &elidex_plugin::ComputedStyle,
-) -> (LayoutInput<'a>, LayoutBox) {
+    origin: Point,
+    inline: f32,
+    block: Option<f32>,
+) -> (LayoutInput<'a>, elidex_layout_block::block::GridItemSizing) {
     let is_horizontal_wm = owner_mode.is_horizontal();
-    let (area_width, area_height) = (rect.size.width, rect.size.height);
-    let area = CssSize::definite(area_width, area_height);
+    let (width, height) = if is_horizontal_wm {
+        (Some(inline), block)
+    } else {
+        (block, Some(inline))
+    };
+    let area = CssSize {
+        width: width.unwrap_or(0.),
+        height,
+    };
     let natural = elidex_layout_block::get_intrinsic_size(dom, item.entity);
     let inline_stretch = item.justify == JustifyItems::Stretch
         || (item.justify == JustifyItems::Normal && natural.is_none());
@@ -320,20 +327,68 @@ fn measure_in_area<'a>(
     };
     let prelim_input = LayoutInput {
         item_context: elidex_layout_block::ItemContext::GridArea(sizing),
-        basis: elidex_layout_block::PercentageBasis::from_size(area, owner_mode),
+        basis: elidex_layout_block::PercentageBasis::new(width, height, owner_mode),
         containing: area,
-        offset: rect.origin,
-        ..LayoutInput::probe(env, area_width)
+        offset: origin,
+        ..LayoutInput::probe(env, area.width)
     };
-    let mut prelim_lb = (env.layout_child)(
-        dom,
-        item.entity,
-        &LayoutInput {
-            subgrid,
-            ..prelim_input
-        },
-    )
-    .layout_box;
+    (prelim_input, sizing)
+}
+
+fn measure_in_area<'a>(
+    dom: &mut EcsDom,
+    item: &GridItem,
+    env: &LayoutEnv<'a>,
+    rect: elidex_plugin::Rect,
+    subgrid: Option<&SubgridContext>,
+    owner_mode: WritingMode,
+    style: &elidex_plugin::ComputedStyle,
+) -> (LayoutInput<'a>, LayoutBox) {
+    let horizontal = owner_mode.is_horizontal();
+    let (inline, block, dims) = if horizontal {
+        (
+            rect.size.width,
+            rect.size.height,
+            [style.height, style.min_height, style.max_height],
+        )
+    } else {
+        (
+            rect.size.height,
+            rect.size.width,
+            [style.width, style.min_width, style.max_width],
+        )
+    };
+    let (prelim_input, sizing) =
+        area_input(dom, item, env, owner_mode, rect.origin, inline, Some(block));
+    // The column span already governed inline sizing during row measurement.
+    // Only reuse the box when a definite row cannot change its block size.
+    let cached = item.row_measurement.as_ref().filter(|(span, _)| {
+        span.to_bits() == inline.to_bits()
+            && subgrid.is_none()
+            && !dims
+                .iter()
+                .any(|dim| matches!(dim, elidex_plugin::Dimension::Percentage(_)))
+            && (dims[0] != elidex_plugin::Dimension::Auto
+                || prelim_input
+                    .resolve_item(style)
+                    .assigned
+                    .axis(!horizontal)
+                    .used
+                    .is_none())
+    });
+    let mut prelim_lb = if let Some((_, lb)) = cached {
+        lb.clone()
+    } else {
+        (env.layout_child)(
+            dom,
+            item.entity,
+            &LayoutInput {
+                subgrid,
+                ..prelim_input
+            },
+        )
+        .layout_box
+    };
     let sizing = elidex_layout_block::block::GridItemSizing {
         measured: Size {
             width: Some(prelim_lb.content.size.width),
@@ -350,6 +405,77 @@ fn measure_in_area<'a>(
     .resolve_item(style);
     prelim_lb.margin = measured.assigned.margins(prelim_lb.margin);
     (measured, prelim_lb)
+}
+
+/// CSS Grid 2 §11.2: an item at the physical start needs no extra
+/// measurement for alignment. Reversed or scroll-limited edges may need
+/// the margin box, unless the assignment fills the area exactly.
+fn start_input<'a>(
+    dom: &mut EcsDom,
+    item: &GridItem,
+    placement: &GridPlacement<'_>,
+    env: &LayoutEnv<'a>,
+    rect: elidex_plugin::Rect,
+) -> Option<LayoutInput<'a>> {
+    use elidex_layout_block::ScrollEdge;
+    if item.is_subgrid_cols
+        || item.is_subgrid_rows
+        || !matches!(
+            item.align,
+            AlignItems::Start | AlignItems::FlexStart | AlignItems::Normal | AlignItems::Stretch
+        )
+        || !matches!(
+            item.justify,
+            JustifyItems::Start | JustifyItems::Normal | JustifyItems::Stretch
+        )
+    {
+        return None;
+    }
+    let style = elidex_layout_block::get_style(dom, item.entity);
+    if [
+        style.margin_left,
+        style.margin_right,
+        style.margin_top,
+        style.margin_bottom,
+    ]
+    .contains(&elidex_plugin::Dimension::Auto)
+    {
+        return None;
+    }
+    let mode = placement.writing_mode;
+    let (inline, block) = if mode.is_horizontal() {
+        (rect.size.width, rect.size.height)
+    } else {
+        (rect.size.height, rect.size.width)
+    };
+    let (input, _) = area_input(dom, item, env, mode, rect.origin, inline, Some(block));
+    let input = input.resolve_item(&style);
+    if mode == WritingMode::VerticalRl
+        || placement.direction == Direction::Rtl
+        || matches!(env.scroll_limits.x, Some(ScrollEdge::High(_)))
+        || matches!(env.scroll_limits.y, Some(ScrollEdge::High(_)))
+    {
+        let padding = elidex_layout_block::resolve_padding(&style, inline);
+        let border = elidex_layout_block::sanitize_border(&style);
+        let margin = input.assigned.resolved_margins(&style, inline);
+        let width = input.assigned.axis(true).used?
+            + padding.horizontal()
+            + border.horizontal()
+            + margin.horizontal();
+        let height = input.assigned.axis(false).used?
+            + padding.vertical()
+            + border.vertical()
+            + margin.vertical();
+        if Size::new(width, height) != rect.size {
+            return None;
+        }
+    }
+    Some(LayoutInput {
+        viewport: None,
+        layout_generation: env.layout_generation,
+        is_probe: env.is_probe,
+        ..input
+    })
 }
 
 /// Position each item within its grid area and perform final layout.
@@ -409,6 +535,10 @@ pub(crate) fn position_items(
         // In horizontal: column → X, row → Y.
         // In vertical: column → Y (inline axis), row → X (block axis).
         let rect = placement.area(item);
+        if let Some(input) = start_input(dom, item, placement, env, rect) {
+            (env.layout_child)(dom, item.entity, &input);
+            continue;
+        }
         let (area_width, area_height) = (rect.size.width, rect.size.height);
         let (col_size, row_size) = if is_horizontal_wm {
             (area_width, area_height)
@@ -522,7 +652,7 @@ pub(crate) fn position_items(
 ///
 /// Gaps between spanned tracks are included naturally because track positions
 /// already account for gaps.
-fn cell_span_size(
+pub(super) fn cell_span_size(
     tracks: &[track::ResolvedTrack],
     positions: &[f32],
     start: usize,
