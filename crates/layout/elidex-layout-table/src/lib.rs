@@ -307,6 +307,10 @@ pub fn layout_table(
         for &cap in &captions_top {
             let cap_input = LayoutInput {
                 available_height_if_indefinite: None,
+                basis: elidex_layout_block::PercentageBasis::from_size(
+                    CssSize::width_only(content_width),
+                    style.writing_mode,
+                ),
                 containing_width_definite: true,
                 item_context: elidex_layout_block::ItemContext::NormalFlow,
                 assigned: elidex_layout_block::UsedAssignment::default(),
@@ -552,6 +556,13 @@ pub fn layout_table(
         // heights resolve correctly (CSS 2.1 §17.5.3).
         let cell_input = LayoutInput {
             available_height_if_indefinite: None,
+            basis: elidex_layout_block::PercentageBasis::from_size(
+                CssSize {
+                    width: cell_width,
+                    height: table_explicit_height,
+                },
+                style.writing_mode,
+            ),
             containing_width_definite: true,
             item_context: elidex_layout_block::ItemContext::NormalFlow,
             assigned: cell_box::assignment(
@@ -765,6 +776,10 @@ pub fn layout_table(
         // Re-layout cell at correct position.
         let cell_relayout_input = LayoutInput {
             available_height_if_indefinite: None,
+            basis: elidex_layout_block::PercentageBasis::from_size(
+                CssSize::definite(cell_phys_w, cell_phys_h),
+                style.writing_mode,
+            ),
             containing_width_definite: true,
             item_context: elidex_layout_block::ItemContext::NormalFlow,
             assigned: cell_box::assignment(
@@ -870,6 +885,10 @@ pub fn layout_table(
         for &cap in &captions_bottom {
             let cap_input = LayoutInput {
                 available_height_if_indefinite: None,
+                basis: elidex_layout_block::PercentageBasis::from_size(
+                    CssSize::width_only(content_width),
+                    style.writing_mode,
+                ),
                 containing_width_definite: true,
                 item_context: elidex_layout_block::ItemContext::NormalFlow,
                 assigned: elidex_layout_block::UsedAssignment::default(),

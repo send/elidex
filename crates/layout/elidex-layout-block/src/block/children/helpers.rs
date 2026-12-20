@@ -300,6 +300,7 @@ pub(super) fn layout_float(
         } else {
             None
         },
+        basis: input.basis,
         containing_width_definite: is_horizontal || input.containing_width_definite,
         item_context: crate::ItemContext::NormalFlow,
         assigned: crate::UsedAssignment::default(),

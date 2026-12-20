@@ -36,13 +36,16 @@ pub fn layout_positioned_children(
     }
     let (abs_children, fixed_children) = super::collect_positioned_descendants(dom, entity);
 
+    let owner_mode = try_get_style(dom, entity)
+        .map(|s| s.writing_mode)
+        .unwrap_or_default();
     // Layout absolute children against this element's padding box.
     for child in abs_children {
         let sp = static_positions
             .get(&child)
             .copied()
             .unwrap_or(cb_padding_box.origin);
-        layout_absolutely_positioned(dom, child, cb_padding_box, sp, env);
+        layout_absolutely_positioned(dom, child, cb_padding_box, owner_mode, sp, env);
     }
 
     // Layout fixed children.
@@ -80,6 +83,11 @@ pub fn layout_positioned_children(
             dom,
             child,
             &cb,
+            if has_transform {
+                owner_mode
+            } else {
+                elidex_plugin::WritingMode::HorizontalTb
+            },
             sp,
             &crate::LayoutEnv {
                 scroll_limits,
@@ -102,6 +110,7 @@ pub fn layout_absolutely_positioned(
     dom: &mut EcsDom,
     entity: Entity,
     cb: &Rect,
+    owner_mode: elidex_plugin::WritingMode,
     static_position: Point,
     env: &crate::LayoutEnv<'_>,
 ) {
@@ -369,6 +378,10 @@ pub fn layout_absolutely_positioned(
     let content_block_from_layout = if block_size_specified.is_none() {
         let child_input = LayoutInput {
             viewport: env.viewport,
+            basis: crate::PercentageBasis::from_size(
+                elidex_plugin::CssSize::definite(cb.size.width, cb.size.height),
+                owner_mode,
+            ),
             ..LayoutInput::probe(env, content_inline)
         };
         let lb = (env.layout_child)(dom, entity, &child_input).layout_box;
@@ -513,6 +526,10 @@ pub fn layout_absolutely_positioned(
     };
     let child_input = LayoutInput {
         available_height_if_indefinite: None,
+        basis: crate::PercentageBasis::from_size(
+            elidex_plugin::CssSize::definite(cb.size.width, cb.size.height),
+            owner_mode,
+        ),
         containing_width_definite: true,
         item_context: crate::ItemContext::NormalFlow,
         assigned: crate::UsedAssignment::default(),

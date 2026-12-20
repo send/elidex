@@ -311,7 +311,7 @@ pub fn layout_grid(
             dom,
             &mut items,
             container_inline_size,
-            is_horizontal_wm,
+            style.writing_mode,
             input,
             layout_child,
         );
@@ -614,7 +614,12 @@ pub fn layout_grid(
             let cb = resolve_grid_abspos_cb(dom, child, &col_axis, &row_axis, content_origin, &pb);
             let sp = static_positions.get(&child).copied().unwrap_or(cb.origin);
             elidex_layout_block::positioned::layout_absolutely_positioned(
-                dom, child, &cb, sp, &pos_env,
+                dom,
+                child,
+                &cb,
+                style.writing_mode,
+                sp,
+                &pos_env,
             );
         }
 
@@ -630,7 +635,16 @@ pub fn layout_grid(
             };
             let sp = static_positions.get(&child).copied().unwrap_or(sp_default);
             elidex_layout_block::positioned::layout_absolutely_positioned(
-                dom, child, &cb, sp, &pos_env,
+                dom,
+                child,
+                &cb,
+                if has_transform {
+                    style.writing_mode
+                } else {
+                    elidex_plugin::WritingMode::HorizontalTb
+                },
+                sp,
+                &pos_env,
             );
         }
         static_positions = std::collections::HashMap::new();

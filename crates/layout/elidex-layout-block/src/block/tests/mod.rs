@@ -89,6 +89,7 @@ fn make_block_child_with_break(
 fn base_input(font_db: &FontDatabase) -> crate::LayoutInput<'_> {
     crate::LayoutInput {
         available_height_if_indefinite: None,
+        basis: crate::PercentageBasis::horizontal(elidex_plugin::CssSize::definite(400.0, 1000.0)),
         containing_width_definite: true,
         item_context: crate::ItemContext::NormalFlow,
         assigned: crate::UsedAssignment::default(),

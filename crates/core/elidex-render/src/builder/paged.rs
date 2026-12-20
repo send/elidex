@@ -159,6 +159,10 @@ pub fn build_paged_display_lists_interleaved(
 
     let base_input = elidex_layout_block::LayoutInput {
         available_height_if_indefinite: None,
+        basis: elidex_layout_block::PercentageBasis::horizontal(elidex_plugin::CssSize::definite(
+            content_width,
+            content_height,
+        )),
         containing_width_definite: true,
         item_context: elidex_layout_block::ItemContext::NormalFlow,
         assigned: elidex_layout_block::UsedAssignment::default(),

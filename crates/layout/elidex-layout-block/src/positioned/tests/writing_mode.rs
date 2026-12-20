@@ -680,6 +680,7 @@ fn vertical_rl_fixed_positioning() {
     // Use viewport 1024x768.
     let input = LayoutInput {
         available_height_if_indefinite: None,
+        basis: crate::PercentageBasis::horizontal(elidex_plugin::CssSize::width_only(1024.0)),
         containing_width_definite: true,
         item_context: crate::ItemContext::NormalFlow,
         assigned: crate::UsedAssignment::default(),

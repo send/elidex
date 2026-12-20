@@ -82,6 +82,7 @@ pub fn layout_block(
 ) -> LayoutBox {
     let input = LayoutInput {
         available_height_if_indefinite: None,
+        basis: crate::PercentageBasis::horizontal(CssSize::width_only(containing_width)),
         containing_width_definite: true,
         item_context: crate::ItemContext::NormalFlow,
         assigned: crate::UsedAssignment::default(),
@@ -116,6 +117,10 @@ pub fn layout_block_with_height(
 ) -> LayoutBox {
     let input = LayoutInput {
         available_height_if_indefinite: None,
+        basis: crate::PercentageBasis::horizontal(CssSize {
+            width: containing_width,
+            height: containing_height,
+        }),
         containing_width_definite: true,
         item_context: crate::ItemContext::NormalFlow,
         assigned: crate::UsedAssignment::default(),
@@ -474,6 +479,11 @@ pub fn layout_block_inner(
             } else {
                 None
             },
+            basis: crate::PercentageBasis::new(
+                child_width_definite.then_some(child_phys_width),
+                child_phys_height,
+                style.writing_mode,
+            ),
             containing_width_definite: child_width_definite,
             item_context: crate::ItemContext::NormalFlow,
             assigned: crate::UsedAssignment::default(),

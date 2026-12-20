@@ -28,6 +28,7 @@ fn make_font_db() -> FontDatabase {
 fn make_input(font_db: &FontDatabase) -> LayoutInput<'_> {
     LayoutInput {
         available_height_if_indefinite: None,
+        basis: elidex_layout_block::PercentageBasis::horizontal(CssSize::definite(600.0, 800.0)),
         containing_width_definite: true,
         item_context: elidex_layout_block::ItemContext::NormalFlow,
         assigned: elidex_layout_block::UsedAssignment::default(),

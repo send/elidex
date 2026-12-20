@@ -237,6 +237,11 @@ pub(crate) fn layout_items_cross(
             },
             containing_inline_size: child_inline,
             viewport: env.viewport,
+            basis: elidex_layout_block::PercentageBasis::new(
+                Some(ctx.content_width),
+                ctx.resolved_height,
+                ctx.writing_mode,
+            ),
             ..LayoutInput::probe(env, child_containing)
         };
         let child_lb = (env.layout_child)(dom, item.entity, &child_input).layout_box;
@@ -457,6 +462,11 @@ fn relayout_item_at_position(
     };
     let child_input = LayoutInput {
         available_height_if_indefinite: None,
+        basis: elidex_layout_block::PercentageBasis::new(
+            Some(ctx.content_width),
+            ctx.resolved_height,
+            ctx.writing_mode,
+        ),
         containing_width_definite: true,
         item_context: elidex_layout_block::ItemContext::Independent,
         assigned: elidex_layout_block::UsedAssignment {

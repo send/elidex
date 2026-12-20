@@ -58,6 +58,10 @@ fn do_layout_table(
 ) -> LayoutBox {
     let input = LayoutInput {
         available_height_if_indefinite: None,
+        basis: elidex_layout_block::PercentageBasis::horizontal(CssSize {
+            width: containing_width,
+            height: containing_height,
+        }),
         containing_width_definite: true,
         item_context: elidex_layout_block::ItemContext::NormalFlow,
         assigned: elidex_layout_block::UsedAssignment::default(),

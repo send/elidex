@@ -196,7 +196,7 @@ pub fn layout_inline_context_fragmented(
         containing_block_size,
         content_origin,
         env,
-        is_vertical,
+        parent_style.writing_mode,
     );
 
     // Verify at least one text run has a usable font (atomics don't need fonts).

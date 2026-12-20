@@ -113,6 +113,7 @@ fn vertical_rl_padding_percent_resolves_against_inline_size() {
     let containing_inline_size = 400.0;
     let input = LayoutInput {
         available_height_if_indefinite: None,
+        basis: elidex_layout_block::PercentageBasis::horizontal(CssSize::definite(800.0, 400.0)),
         containing_width_definite: true,
         item_context: elidex_layout_block::ItemContext::NormalFlow,
         assigned: elidex_layout_block::UsedAssignment::default(),
@@ -279,6 +280,7 @@ fn vertical_rl_margin_pct_resolves_against_inline_size() {
     let font_db = elidex_text::FontDatabase::new();
     let input = LayoutInput {
         available_height_if_indefinite: None,
+        basis: elidex_layout_block::PercentageBasis::horizontal(CssSize::definite(800.0, 600.0)),
         containing_width_definite: true,
         item_context: elidex_layout_block::ItemContext::NormalFlow,
         assigned: elidex_layout_block::UsedAssignment::default(),
@@ -338,6 +340,7 @@ fn vertical_lr_padding_percent_resolves_against_inline_size() {
     let containing_inline_size = 600.0;
     let input = LayoutInput {
         available_height_if_indefinite: None,
+        basis: elidex_layout_block::PercentageBasis::horizontal(CssSize::definite(800.0, 600.0)),
         containing_width_definite: true,
         item_context: elidex_layout_block::ItemContext::NormalFlow,
         assigned: elidex_layout_block::UsedAssignment::default(),

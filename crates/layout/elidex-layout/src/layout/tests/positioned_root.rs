@@ -304,6 +304,9 @@ fn document_without_viewport_uses_entry_area() {
         } else {
             let input = LayoutInput {
                 available_height_if_indefinite: None,
+                basis: elidex_layout_block::PercentageBasis::horizontal(CssSize::definite(
+                    300., 200.,
+                )),
                 containing_width_definite: true,
                 item_context: elidex_layout_block::ItemContext::NormalFlow,
                 assigned: elidex_layout_block::UsedAssignment::default(),

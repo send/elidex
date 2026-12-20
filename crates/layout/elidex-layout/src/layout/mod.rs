@@ -304,6 +304,10 @@ pub fn layout_paged(
 
     let input = LayoutInput {
         available_height_if_indefinite: None,
+        basis: elidex_layout_block::PercentageBasis::horizontal(CssSize::definite(
+            content_width,
+            content_height,
+        )),
         containing_width_definite: true,
         item_context: elidex_layout_block::ItemContext::NormalFlow,
         assigned: elidex_layout_block::UsedAssignment::default(),
@@ -492,6 +496,10 @@ fn layout_root(dom: &mut EcsDom, root: Entity, viewport: Size, font_db: &FontDat
 
     let root_input = LayoutInput {
         available_height_if_indefinite: None,
+        basis: elidex_layout_block::PercentageBasis::horizontal(CssSize::definite(
+            viewport.width,
+            viewport.height,
+        )),
         containing_width_definite: true,
         item_context: elidex_layout_block::ItemContext::NormalFlow,
         assigned: elidex_layout_block::UsedAssignment::default(),

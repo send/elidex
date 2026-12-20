@@ -314,9 +314,23 @@ pub(crate) fn compute_column_widths(
             .map(|(i, cell)| {
                 // Layout cell with a very small width to get min-content,
                 // and with a very large width to get max-content.
-                let min_input = LayoutInput::probe(env, 1.0);
+                let min_input = LayoutInput {
+                    basis: elidex_layout_block::PercentageBasis::new(
+                        None,
+                        None,
+                        params.style.writing_mode,
+                    ),
+                    ..LayoutInput::probe(env, 1.0)
+                };
                 let min_lb = (env.layout_child)(dom, cell.entity, &min_input).layout_box;
-                let max_input = LayoutInput::probe(env, f32::MAX / 4.0);
+                let max_input = LayoutInput {
+                    basis: elidex_layout_block::PercentageBasis::new(
+                        None,
+                        None,
+                        params.style.writing_mode,
+                    ),
+                    ..LayoutInput::probe(env, f32::MAX / 4.0)
+                };
                 let max_lb = (env.layout_child)(dom, cell.entity, &max_input).layout_box;
                 let cs = elidex_layout_block::get_style(dom, cell.entity);
                 let p = elidex_layout_block::resolve_padding(&cs, params.inline_containing);

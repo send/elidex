@@ -142,12 +142,12 @@ pub(crate) fn measure_item_content(
     dom: &mut EcsDom,
     items: &mut [GridItem],
     container_inline: f32,
-    horizontal_inline: bool,
+    owner_mode: elidex_plugin::WritingMode,
     input: &LayoutInput<'_>,
     layout_child: ChildLayoutFn,
 ) {
     let probe_area = |inline| {
-        if horizontal_inline {
+        if owner_mode.is_horizontal() {
             CssSize {
                 width: inline,
                 height: input.containing.height,
@@ -190,6 +190,7 @@ pub(crate) fn measure_item_content(
         let saved_styles = elidex_layout_block::save_descendant_styles(dom, item.entity);
         let min_input = LayoutInput {
             item_context: elidex_layout_block::ItemContext::Independent,
+            basis: elidex_layout_block::PercentageBasis::from_size(probe_area(1.), owner_mode),
             containing: probe_area(1.),
             subgrid: probe_subgrid,
             ..LayoutInput::probe(&probe_env, 1.0)
@@ -205,6 +206,10 @@ pub(crate) fn measure_item_content(
         // Max-content probe: layout at container width.
         let max_input = LayoutInput {
             item_context: elidex_layout_block::ItemContext::Independent,
+            basis: elidex_layout_block::PercentageBasis::from_size(
+                probe_area(container_inline),
+                owner_mode,
+            ),
             containing: probe_area(container_inline),
             subgrid: probe_subgrid,
             ..LayoutInput::probe(&probe_env, container_inline)

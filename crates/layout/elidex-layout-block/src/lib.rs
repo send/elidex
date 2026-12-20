@@ -345,9 +345,59 @@ pub enum ItemContext {
     GridArea(block::GridItemSizing),
 }
 
+/// Physical percentage bases selected by the containing block, before the
+/// formatting algorithm chooses its available space. An indefinite axis has
+/// no reference, even when the algorithm needs a finite working dimension.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PercentageBasis {
+    /// Physical width and height, including definite zeroes.
+    pub size: elidex_plugin::Size<Option<f32>>,
+    /// The containing block establishes the axis for percentage edges.
+    pub writing_mode: elidex_plugin::WritingMode,
+}
+
+impl PercentageBasis {
+    /// Select an independently definite reference on each physical axis.
+    #[must_use]
+    pub fn new(
+        width: Option<f32>,
+        height: Option<f32>,
+        writing_mode: elidex_plugin::WritingMode,
+    ) -> Self {
+        Self {
+            size: elidex_plugin::Size { width, height },
+            writing_mode,
+        }
+    }
+
+    /// A definite width and optional height from the owning formatting context.
+    #[must_use]
+    pub fn from_size(size: CssSize, writing_mode: elidex_plugin::WritingMode) -> Self {
+        Self::new(Some(size.width), size.height, writing_mode)
+    }
+
+    /// Horizontal initial containing block.
+    #[must_use]
+    pub fn horizontal(size: CssSize) -> Self {
+        Self::from_size(size, elidex_plugin::WritingMode::HorizontalTb)
+    }
+
+    /// CSS Box 4 §4.1: percentage padding uses the containing inline size.
+    #[must_use]
+    pub fn inline(self) -> Option<f32> {
+        if self.writing_mode.is_horizontal() {
+            self.size.width
+        } else {
+            self.size.height
+        }
+    }
+}
+
 /// Contextual parameters for a single child layout invocation.
 #[derive(Debug, Clone, Copy)]
 pub struct LayoutInput<'a> {
+    /// Containing block references, independent of the available space.
+    pub basis: PercentageBasis,
     /// Available physical height when the percentage reference in `containing.height` is indefinite.
     pub available_height_if_indefinite: Option<f32>,
     /// Whether the available physical width is a definite percentage reference.
@@ -439,6 +489,7 @@ impl<'a> LayoutInput<'a> {
     pub fn probe(env: &LayoutEnv<'a>, containing_width: f32) -> Self {
         Self {
             available_height_if_indefinite: None,
+            basis: crate::PercentageBasis::horizontal(CssSize::width_only(containing_width)),
             containing_width_definite: true,
             item_context: crate::ItemContext::NormalFlow,
             assigned: UsedAssignment::default(),

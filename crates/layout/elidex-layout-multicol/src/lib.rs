@@ -227,6 +227,19 @@ pub fn layout_multicol(
                 };
                 let spanner_input = LayoutInput {
                     available_height_if_indefinite: None,
+                    basis: elidex_layout_block::PercentageBasis::new(
+                        if is_horizontal {
+                            Some(content_inline)
+                        } else {
+                            input.basis.size.width
+                        },
+                        if is_horizontal {
+                            input.basis.size.height
+                        } else {
+                            Some(content_inline)
+                        },
+                        style.writing_mode,
+                    ),
                     containing_width_definite: true,
                     item_context: elidex_layout_block::ItemContext::NormalFlow,
                     assigned: elidex_layout_block::UsedAssignment::default(),

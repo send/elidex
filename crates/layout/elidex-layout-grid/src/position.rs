@@ -259,9 +259,10 @@ fn measure_in_area<'a>(
     env: &LayoutEnv<'a>,
     rect: elidex_plugin::Rect,
     subgrid: Option<&SubgridContext>,
-    is_horizontal_wm: bool,
+    owner_mode: WritingMode,
     style: &elidex_plugin::ComputedStyle,
 ) -> (LayoutInput<'a>, LayoutBox) {
+    let is_horizontal_wm = owner_mode.is_horizontal();
     let (area_width, area_height) = (rect.size.width, rect.size.height);
     let area = CssSize::definite(area_width, area_height);
     let item_inline_size = if is_horizontal_wm {
@@ -305,6 +306,7 @@ fn measure_in_area<'a>(
     };
     let prelim_input = LayoutInput {
         item_context: elidex_layout_block::ItemContext::GridArea(sizing),
+        basis: elidex_layout_block::PercentageBasis::from_size(area, owner_mode),
         containing: area,
         containing_inline_size: item_inline_size,
         offset: rect.origin,
@@ -359,7 +361,7 @@ pub(crate) fn position_items(
             env,
             rect,
             subgrid.as_ref(),
-            is_horizontal_wm,
+            placement.writing_mode,
             &style,
         );
         (input, lb, subgrid)

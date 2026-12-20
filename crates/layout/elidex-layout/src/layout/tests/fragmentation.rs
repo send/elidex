@@ -23,6 +23,7 @@ fn layout_fragmented_single_fragment_when_content_fits() {
     };
     let input = elidex_layout_block::LayoutInput {
         available_height_if_indefinite: None,
+        basis: elidex_layout_block::PercentageBasis::horizontal(CssSize::definite(400.0, 1000.0)),
         containing_width_definite: true,
         item_context: elidex_layout_block::ItemContext::NormalFlow,
         assigned: elidex_layout_block::UsedAssignment::default(),
@@ -76,6 +77,7 @@ fn layout_fragmented_two_fragments_on_overflow() {
     };
     let input = elidex_layout_block::LayoutInput {
         available_height_if_indefinite: None,
+        basis: elidex_layout_block::PercentageBasis::horizontal(CssSize::definite(400.0, 1000.0)),
         containing_width_definite: true,
         item_context: elidex_layout_block::ItemContext::NormalFlow,
         assigned: elidex_layout_block::UsedAssignment::default(),
@@ -147,6 +149,7 @@ fn layout_fragmented_forced_break_produces_two_fragments() {
     };
     let input = elidex_layout_block::LayoutInput {
         available_height_if_indefinite: None,
+        basis: elidex_layout_block::PercentageBasis::horizontal(CssSize::definite(400.0, 1000.0)),
         containing_width_definite: true,
         item_context: elidex_layout_block::ItemContext::NormalFlow,
         assigned: elidex_layout_block::UsedAssignment::default(),
@@ -187,6 +190,7 @@ fn layout_fragmented_without_fragmentainer_returns_one() {
     };
     let input = elidex_layout_block::LayoutInput {
         available_height_if_indefinite: None,
+        basis: elidex_layout_block::PercentageBasis::horizontal(CssSize::definite(400.0, 1000.0)),
         containing_width_definite: true,
         item_context: elidex_layout_block::ItemContext::NormalFlow,
         assigned: elidex_layout_block::UsedAssignment::default(),
