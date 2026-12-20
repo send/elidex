@@ -33,9 +33,19 @@ impl App {
             Vec::new();
         for tab in mgr.tabs_mut() {
             let mut drained = 0;
-            while drained < Self::MAX_DRAIN_PER_TAB {
-                let Ok(msg) = tab.channel.try_recv() else {
-                    break;
+            while tab.connected && drained < Self::MAX_DRAIN_PER_TAB {
+                let msg = match tab.channel.try_recv() {
+                    Ok(msg) => msg,
+                    Err(crossbeam_channel::TryRecvError::Empty) => break,
+                    Err(crossbeam_channel::TryRecvError::Disconnected) => {
+                        // Keep the last frame and the tab itself available for closing.
+                        tab.connected = false;
+                        tab.current_origin = None;
+                        redraw |= tab.can_go_back || tab.can_go_forward;
+                        tab.can_go_back = false;
+                        tab.can_go_forward = false;
+                        break;
+                    }
                 };
                 drained += 1;
                 match msg {
@@ -481,5 +491,41 @@ mod tests {
         let before = wakes.load(Ordering::SeqCst);
         assert!(content.send(Msg::FocusWindow).is_err());
         assert_eq!(wakes.load(Ordering::SeqCst), before);
+    }
+
+    #[test]
+    fn quiet_content_disconnect_wakes_before_thread_exit() {
+        for hidden in [false, true] {
+            for panic_on_exit in [false, true] {
+                let mut app = app_at("<p>idle</p>", base());
+                let (browser, raw) = channel_pair();
+                let (wake, events, release) = crate::app::test_support::held_exit_wake();
+                let endpoint = BrowserChannel::new(raw, wake);
+                let thread = std::thread::spawn(move || {
+                    let _endpoint = endpoint;
+                    assert!(!panic_on_exit, "simulated content failure");
+                });
+                let mut tabs = TabManager::new();
+                tabs.create_tab(
+                    browser,
+                    thread,
+                    crate::chrome::ChromeState::new(None),
+                    String::new(),
+                );
+                app.tab_manager = Some(tabs);
+                let mut repaint = Repaint::default();
+                repaint.set_occluded(hidden);
+                events
+                    .recv_timeout(std::time::Duration::from_secs(5))
+                    .unwrap();
+                repaint.after_messages(app.pump_browser_messages(), || panic!("unexpected redraw"));
+                let tab = app.tab_manager.as_ref().unwrap().active_tab().unwrap();
+                assert!(!tab.thread.is_finished());
+                assert!(!tab.connected);
+                release.send(()).unwrap();
+                app.tab_manager.take().unwrap().shutdown_all();
+                assert!(events.is_empty());
+            }
+        }
     }
 }

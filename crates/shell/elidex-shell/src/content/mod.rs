@@ -499,6 +499,7 @@ pub(crate) fn spawn_content_thread(
     viewport_cell: std::sync::Arc<crate::ipc::ViewportCell>,
     wake: crate::WakeHandle,
 ) -> JoinHandle<()> {
+    let channel = BrowserChannel::new(channel, wake);
     std::thread::spawn(move || {
         content_thread_main(
             channel,
@@ -508,7 +509,6 @@ pub(crate) fn spawn_content_thread(
             &html,
             &css,
             viewport_cell,
-            wake,
         );
     })
 }
@@ -525,6 +525,7 @@ pub(crate) fn spawn_content_thread_url(
     viewport_cell: std::sync::Arc<crate::ipc::ViewportCell>,
     wake: crate::WakeHandle,
 ) -> JoinHandle<()> {
+    let channel = BrowserChannel::new(channel, wake);
     std::thread::spawn(move || {
         content_thread_main_url(
             channel,
@@ -533,7 +534,6 @@ pub(crate) fn spawn_content_thread_url(
             web_storage,
             &url,
             viewport_cell,
-            wake,
         );
     })
 }
@@ -549,6 +549,7 @@ pub(crate) fn spawn_content_thread_blank(
     viewport_cell: std::sync::Arc<crate::ipc::ViewportCell>,
     wake: crate::WakeHandle,
 ) -> JoinHandle<()> {
+    let channel = BrowserChannel::new(channel, wake);
     std::thread::spawn(move || {
         content_thread_main(
             channel,
@@ -558,21 +559,19 @@ pub(crate) fn spawn_content_thread_blank(
             crate::BLANK_TAB_HTML,
             crate::BLANK_TAB_CSS,
             viewport_cell,
-            wake,
         );
     })
 }
 
 #[allow(clippy::too_many_arguments)]
 fn content_thread_main(
-    channel: LocalChannel<ContentToBrowser, BrowserToContent>,
+    channel: BrowserChannel,
     network_handle: elidex_net::broker::NetworkHandle,
     cookie_jar: std::sync::Arc<elidex_net::CookieJar>,
     web_storage: std::sync::Arc<elidex_storage_core::WebStorageManager>,
     html: &str,
     css: &str,
     viewport_cell: std::sync::Arc<crate::ipc::ViewportCell>,
-    wake: crate::WakeHandle,
 ) {
     if let Err(e) = elidex_sandbox::apply_sandbox(&elidex_plugin::PlatformSandbox::Unsandboxed) {
         eprintln!("Sandbox enforcement failed (fatal): {e}");
@@ -599,7 +598,7 @@ fn content_thread_main(
         snapshot.facts,
     );
     let mut state = ContentState::new(
-        BrowserChannel::new(channel, wake),
+        channel,
         NavigationController::new(),
         pipeline,
         web_storage,
@@ -621,13 +620,12 @@ fn content_thread_main(
 }
 
 fn content_thread_main_url(
-    channel: LocalChannel<ContentToBrowser, BrowserToContent>,
+    channel: BrowserChannel,
     network_handle: elidex_net::broker::NetworkHandle,
     cookie_jar: std::sync::Arc<elidex_net::CookieJar>,
     web_storage: std::sync::Arc<elidex_storage_core::WebStorageManager>,
     url: &url::Url,
     viewport_cell: std::sync::Arc<crate::ipc::ViewportCell>,
-    wake: crate::WakeHandle,
 ) {
     if let Err(e) = elidex_sandbox::apply_sandbox(&elidex_plugin::PlatformSandbox::Unsandboxed) {
         eprintln!("Sandbox enforcement failed (fatal): {e}");
@@ -641,7 +639,6 @@ fn content_thread_main_url(
         web_storage,
         url,
         viewport_cell,
-        wake,
     ) else {
         return;
     };
@@ -655,15 +652,13 @@ fn content_thread_main_url(
 /// The entry and the notifications take the installed pipeline's URL (the
 /// post-redirect `LoadedDocument::url`), not the requested `url`.
 fn load_initial_document(
-    channel: LocalChannel<ContentToBrowser, BrowserToContent>,
+    channel: BrowserChannel,
     nh: std::rc::Rc<elidex_net::broker::NetworkHandle>,
     cookie_jar: std::sync::Arc<elidex_net::CookieJar>,
     web_storage: std::sync::Arc<elidex_storage_core::WebStorageManager>,
     url: &url::Url,
     viewport_cell: std::sync::Arc<crate::ipc::ViewportCell>,
-    wake: crate::WakeHandle,
 ) -> Option<ContentState> {
-    let channel = BrowserChannel::new(channel, wake);
     let loaded = match elidex_navigation::load_document(
         url,
         &nh,

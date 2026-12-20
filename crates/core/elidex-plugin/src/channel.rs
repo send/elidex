@@ -13,24 +13,41 @@ use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, TryRecvError};
 pub struct LocalChannel<S, R> {
     tx: Sender<S>,
     rx: Receiver<R>,
-    wake: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
+    // Fields drop in declaration order. The receiver must see Disconnected
+    // when the final notification runs, even during thread unwinding.
+    wake: WakeOnClose,
+}
+
+#[derive(Default)]
+struct WakeOnClose(Option<std::sync::Arc<dyn Fn() + Send + Sync>>);
+
+impl WakeOnClose {
+    fn notify(&self) {
+        if let Some(wake) = &self.0 {
+            wake();
+        }
+    }
+}
+
+impl Drop for WakeOnClose {
+    fn drop(&mut self) {
+        self.notify();
+    }
 }
 
 impl<S, R> LocalChannel<S, R> {
-    /// Wake a sleeping receiver after each successful enqueue, including
-    /// messages sent before the receiver first starts waiting.
+    /// Wake the receiver after each successful enqueue and once after
+    /// disconnection. The callback can run during unwinding and must not panic.
     #[must_use]
     pub fn with_send_wake(mut self, wake: std::sync::Arc<dyn Fn() + Send + Sync>) -> Self {
-        self.wake = Some(wake);
+        self.wake.0 = Some(wake);
         self
     }
 
     /// Send a message. Returns `Err` if the other end is disconnected.
     pub fn send(&self, msg: S) -> Result<(), crossbeam_channel::SendError<S>> {
         self.tx.send(msg)?;
-        if let Some(wake) = &self.wake {
-            wake();
-        }
+        self.wake.notify();
         Ok(())
     }
 
@@ -79,12 +96,12 @@ pub fn channel_pair<A: Send, B: Send>() -> (LocalChannel<A, B>, LocalChannel<B, 
         LocalChannel {
             tx: tx_a,
             rx: rx_b,
-            wake: None,
+            wake: WakeOnClose::default(),
         },
         LocalChannel {
             tx: tx_b,
             rx: rx_a,
-            wake: None,
+            wake: WakeOnClose::default(),
         },
     )
 }
