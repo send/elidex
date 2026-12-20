@@ -133,6 +133,7 @@ impl VmInner {
     pub(crate) fn create_coroutine(
         &mut self,
         is_async: bool,
+        callee: Option<ObjectId>,
         mut frame: CallFrame,
     ) -> (ObjectId, Option<ObjectId>) {
         let locals_end = self.stack.len();
@@ -145,7 +146,18 @@ impl VmInner {
             if let Some(w) = wrapper {
                 scope.stack.push(JsValue::Object(w));
             }
-            let proto = scope.generator_prototype;
+            // Generator functions have a writable, non-configurable data
+            // property. Read the current value on each invocation (§15.5).
+            let proto = if is_async {
+                scope.generator_prototype
+            } else {
+                let id = callee.expect("generator function");
+                let key = PropertyKey::String(scope.well_known.prototype);
+                match super::coerce::get_property(&scope, id, key) {
+                    Some(super::coerce::PropertyResult::Data(JsValue::Object(p))) => Some(p),
+                    _ => scope.generator_prototype,
+                }
+            };
             let gen_id = scope.alloc_object(Object {
                 kind: ObjectKind::Generator(Box::new(super::value::GeneratorState {
                     status: GeneratorStatus::SuspendedStart,
@@ -534,15 +546,6 @@ pub(super) fn native_generator_throw(
         .resume_generator(gen_id, FrameCompletion::Throw(reason))?;
     let obj = ctx.vm.create_iter_result(v, done);
     Ok(JsValue::Object(obj))
-}
-
-/// `Generator.prototype[Symbol.iterator]` returns `this`.
-pub(super) fn native_generator_iterator_self(
-    _ctx: &mut NativeContext<'_>,
-    this: JsValue,
-    _args: &[JsValue],
-) -> Result<JsValue, VmError> {
-    Ok(this)
 }
 
 // ---------------------------------------------------------------------------

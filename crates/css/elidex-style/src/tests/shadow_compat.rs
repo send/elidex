@@ -98,7 +98,7 @@ fn a2_host_rule_applied_to_shadow_host() {
     let sr = setup_shadow_with_style(
         &mut dom,
         host,
-        ":host { color: red; background-image: url(local.png); column-count: 2; }",
+        ":host { color: red; background: url(local.png) no-repeat; column-count: 2; }",
     );
     let inner = dom.create_element_ownerless_fixture("span", Attributes::default());
     dom.append_child(sr, inner);

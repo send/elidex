@@ -1,73 +1,43 @@
-//! Background position parsing.
+//! CSS Backgrounds 3 §2.6: one- and two-component background positions.
 
-use elidex_plugin::{CssValue, LengthUnit, ParseError, PropertyDeclaration};
+use elidex_plugin::{CssValue, ParseError};
 
-/// Parse `background-position` value and return as a declaration.
-pub(crate) fn parse_bg_position_declaration(
-    input: &mut cssparser::Parser<'_, '_>,
-) -> Result<Vec<PropertyDeclaration>, ParseError> {
-    let first = parse_position_component(input)?;
-
-    // Try second component
-    let second = input.try_parse(parse_position_component).ok();
-
-    let value = match second {
-        Some(s) => CssValue::List(vec![first, s]),
-        None => {
-            // 1-value: first is x, y defaults to center (50%)
-            CssValue::List(vec![first, CssValue::Percentage(50.0)])
-        }
-    };
-
-    Ok(vec![PropertyDeclaration::new("background-position", value)])
+enum Axis {
+    Horizontal,
+    Vertical,
+    Center,
+    Numeric,
 }
 
-fn parse_position_component(input: &mut cssparser::Parser<'_, '_>) -> Result<CssValue, ParseError> {
-    // Try keyword
+pub(crate) fn parse_bg_position(
+    input: &mut cssparser::Parser<'_, '_>,
+) -> Result<CssValue, ParseError> {
+    use Axis::{Center, Horizontal, Numeric, Vertical};
+    let (a, first) = component(input)?;
+    let (b, second) = input
+        .try_parse(component)
+        .unwrap_or((Center, CssValue::Percentage(50.0)));
+    let pair = match (a, b) {
+        (Horizontal | Center | Numeric, Vertical | Center | Numeric) => vec![first, second],
+        (Vertical, Horizontal | Center) | (Center, Horizontal) => vec![second, first],
+        _ => return Err(ParseError::simple("invalid background position axes")),
+    };
+    Ok(CssValue::SpaceList(pair))
+}
+
+fn component(input: &mut cssparser::Parser<'_, '_>) -> Result<(Axis, CssValue), ParseError> {
     if let Ok(ident) = input.try_parse(cssparser::Parser::expect_ident_cloned) {
-        let lower = ident.to_ascii_lowercase();
-        return match lower.as_str() {
-            "left" | "top" => Ok(CssValue::Percentage(0.0)),
-            "center" => Ok(CssValue::Percentage(50.0)),
-            "right" | "bottom" => Ok(CssValue::Percentage(100.0)),
-            _ => Err(ParseError {
-                property: "background-position".into(),
-                input: lower,
-                message: "invalid position keyword".into(),
-            }),
+        let (axis, percent) = match ident.to_ascii_lowercase().as_str() {
+            "left" => (Axis::Horizontal, 0.0),
+            "right" => (Axis::Horizontal, 100.0),
+            "top" => (Axis::Vertical, 0.0),
+            "bottom" => (Axis::Vertical, 100.0),
+            "center" => (Axis::Center, 50.0),
+            _ => return Err(ParseError::simple("invalid background position keyword")),
         };
+        return Ok((axis, CssValue::Percentage(percent)));
     }
-
-    // Try percentage
-    if let Ok(pct) = input.try_parse(cssparser::Parser::expect_percentage) {
-        return Ok(CssValue::Percentage(pct * 100.0));
-    }
-
-    // Try length
-    let tok = input.next().map_err(|_| ParseError {
-        property: "background-position".into(),
-        input: String::new(),
-        message: "expected position value".into(),
-    })?;
-    match tok {
-        cssparser::Token::Dimension { value, unit, .. } => {
-            let unit_lower = unit.to_ascii_lowercase();
-            let lu = match unit_lower.as_str() {
-                "em" => LengthUnit::Em,
-                "rem" => LengthUnit::Rem,
-                "vw" => LengthUnit::Vw,
-                "vh" => LengthUnit::Vh,
-                _ => LengthUnit::Px,
-            };
-            Ok(CssValue::Length(*value, lu))
-        }
-        cssparser::Token::Number { value, .. } if *value == 0.0 => {
-            Ok(CssValue::Length(0.0, LengthUnit::Px))
-        }
-        _ => Err(ParseError {
-            property: "background-position".into(),
-            input: String::new(),
-            message: "expected length or percentage".into(),
-        }),
-    }
+    elidex_plugin::css_resolve::strict::parse_literal_length_or_percentage(input)
+        .map(|value| (Axis::Numeric, value))
+        .map_err(|()| ParseError::simple("expected length or percentage"))
 }
