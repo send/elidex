@@ -622,40 +622,38 @@ fn map_group_by_roots_transient_keys_and_values() {
 }
 
 #[test]
-fn group_by_property_keys_coerce_and_close() {
-    let mut vm = Vm::new();
-    let items = vm
-        .eval("globalThis.items=[1,'1',Symbol.iterator];items;")
-        .unwrap();
-    let callback = vm
-        .eval("(x=>({[Symbol.toPrimitive](){return x;}}))")
-        .unwrap();
-    vm.inner
-        .group_by::<true>(items, callback, |vm, groups| {
-            assert_eq!(groups.len(), 2);
-            assert_eq!(groups[0].0, JsValue::String(vm.strings.intern("1")));
-            assert_eq!(groups[0].1.len(), 2);
-            assert_eq!(groups[1].0, JsValue::Symbol(vm.well_known_symbols.iterator));
-            Ok(JsValue::Undefined)
-        })
-        .unwrap();
+fn object_group_by_own_data_properties() {
+    check(
+        "const group=Object.groupBy;
+        const result=group(['__proto__',10,'constructor',2,'2','__proto__'],x=>x);
+        const desc=Object.getOwnPropertyDescriptor(result,'__proto__');
+        group.name==='groupBy' && group.length===2 &&
+        Object.getPrototypeOf(result)===null &&
+        Object.getPrototypeOf(group([],x=>x))===null &&
+        Object.keys(result).join(',')==='2,10,__proto__,constructor' &&
+        desc.enumerable && desc.writable && desc.configurable &&
+        Array.isArray(desc.value) && desc.value.join(',')==='__proto__,__proto__' &&
+        result.constructor[0]==='constructor' && result[2][0]===2 && result[2][1]==='2';",
+    );
+}
 
-    let source = vm
-        .eval(
-            "globalThis.groupCloseCount=0;
-        globalThis.source={[Symbol.iterator](){return {
-            next(){return {value:1};},return(){groupCloseCount++;throw 2;}
-        };}};source;",
-        )
-        .unwrap();
-    let callback = vm.eval("(()=>({toString(){throw 1;}}))").unwrap();
-    let err = vm
-        .inner
-        .group_by::<true>(source, callback, |_, _| panic!())
-        .unwrap_err();
-    assert!(matches!(
-        err.kind,
-        super::super::value::VmErrorKind::ThrowValue(JsValue::Number(1.0))
-    ));
-    assert_eq!(vm.eval("groupCloseCount").unwrap(), JsValue::Number(1.0));
+#[test]
+fn object_group_by_property_keys_coerce_and_close() {
+    check(
+        "const key=Symbol('k'), other=Symbol('k');
+        const result=Object.groupBy([key,other,key],x=>({
+            [Symbol.toPrimitive](hint){if(hint!=='string')throw 1;return x;}
+        }));
+        Object.keys(result).length===0 && Object.getOwnPropertySymbols(result).length===2 &&
+        result[key].length===2 && result[other][0]===other;",
+    );
+    check(
+        "let closed=0, caught=false;
+        const source={[Symbol.iterator](){return {
+            next(){return {value:1};},return(){closed++;throw 2;}
+        };}};
+        try{Object.groupBy(source,()=>({toString(){throw 1;}}));}
+        catch(e){caught=e===1;}
+        caught && closed===1;",
+    );
 }
