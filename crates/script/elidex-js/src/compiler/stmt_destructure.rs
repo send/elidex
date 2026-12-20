@@ -9,7 +9,7 @@ use crate::atom::Atom;
 use crate::bytecode::opcode::Op;
 use crate::scope::ScopeAnalysis;
 
-use super::expr::compile_expr;
+use super::expr::{compile_expr, compile_property_key};
 use super::expr_assign::{compile_identifier_store, Store};
 use super::function::FunctionCompiler;
 use super::resolve::FunctionScope;
@@ -99,84 +99,44 @@ pub(super) fn compile_destructure_pattern(
             }
         }
         PatternKind::Object { properties, rest } => {
-            // Stack: [value]
-            // When rest is present, save computed key values to temp locals
-            // so we can exclude them from the rest object later.
-            let has_rest = rest.is_some();
-            let mut computed_key_slots: Vec<u16> = Vec::new();
-
+            // §14.3.3.1. Reuse constant names and save the converted key
+            // for dynamic names. Rest must never re-evaluate a key.
+            let mut excluded = Vec::new();
+            let limit = || CompileError {
+                kind: super::CompileErrorKind::Syntax,
+                message: "too many object binding keys".into(),
+            };
             for prop in properties {
-                fc.emit(Op::Dup); // [value value]
-                match &prop.key {
-                    PropertyKey::Identifier(atom) => {
-                        let name = prog.interner.get(*atom);
-                        let idx = fc.add_name_u16(name);
-                        let ic = fc.alloc_ic_slot();
-                        fc.emit_u16_u16(Op::GetProp, idx, ic); // [value prop_value]
+                fc.emit(Op::Dup);
+                if let Some(idx) = compile_property_key(fc, prog, analysis, func_scopes, &prop.key)?
+                {
+                    if rest.is_some() {
+                        excluded.push((Op::PushConst, idx));
                     }
-                    PropertyKey::Literal(Literal::String(atom)) => {
-                        let name = prog.interner.get(*atom);
-                        let idx = fc.add_name_u16(name);
-                        let ic = fc.alloc_ic_slot();
-                        fc.emit_u16_u16(Op::GetProp, idx, ic);
+                    let ic = fc.alloc_ic_slot();
+                    fc.emit_u16_u16(Op::GetProp, idx, ic);
+                } else {
+                    fc.emit(Op::ToPropertyKey);
+                    if rest.is_some() {
+                        let next = &mut func_scopes[fc.func_scope_idx].next_local;
+                        let slot = *next;
+                        *next = slot.checked_add(1).ok_or_else(limit)?;
+                        fc.emit_u16(Op::SetLocal, slot); // leaves the key for GetElem
+                        excluded.push((Op::GetLocal, slot));
                     }
-                    PropertyKey::Computed(expr) => {
-                        compile_expr(fc, prog, analysis, func_scopes, *expr)?;
-                        if has_rest {
-                            // Save computed key to a temp local for rest exclusion.
-                            let slot = func_scopes[fc.func_scope_idx].next_local;
-                            func_scopes[fc.func_scope_idx].next_local += 1;
-                            fc.emit(Op::Dup); // [value key key]
-                            fc.emit_u16(Op::SetLocal, slot); // [value key key]
-                            fc.emit(Op::Pop); // [value key]
-                            computed_key_slots.push(slot);
-                        }
-                        fc.emit(Op::GetElem);
-                    }
-                    _ => {
-                        fc.emit(Op::PushUndefined);
-                    }
+                    fc.emit(Op::GetElem);
                 }
-                // Stack: [value prop_value]
                 compile_destructure_pattern(fc, prog, analysis, func_scopes, prop.value, var_kind)?;
             }
-
             if let Some(rest_pat) = rest {
-                // Create a new object with all enumerable own properties EXCEPT
-                // the keys already destructured above.
-                fc.emit(Op::Dup); // [value value]
-                fc.emit(Op::CreateObject); // [value value rest_obj]
+                let count = u16::try_from(excluded.len()).map_err(|_| limit())?;
+                fc.emit(Op::Dup);
+                fc.emit(Op::CreateObject);
                 fc.emit(Op::Swap); // [value rest_obj value]
-                fc.emit(Op::SpreadObject); // [value rest_obj] (copies all props)
-                                           // Delete the already-destructured keys from rest_obj.
-                for prop in properties {
-                    match &prop.key {
-                        PropertyKey::Identifier(atom) => {
-                            let name = prog.interner.get(*atom);
-                            let idx = fc.add_name_u16(name);
-                            fc.emit(Op::Dup); // [value rest_obj rest_obj]
-                            fc.emit_u16(Op::DeleteProp, idx); // [value rest_obj bool]
-                            fc.emit(Op::Pop); // [value rest_obj]
-                        }
-                        PropertyKey::Literal(Literal::String(atom)) => {
-                            let name = prog.interner.get(*atom);
-                            let idx = fc.add_name_u16(name);
-                            fc.emit(Op::Dup);
-                            fc.emit_u16(Op::DeleteProp, idx);
-                            fc.emit(Op::Pop);
-                        }
-                        // Computed/other keys: handled below via temp locals
-                        _ => {}
-                    }
+                for (op, idx) in excluded {
+                    fc.emit_u16(op, idx);
                 }
-                // Delete computed keys from rest_obj using saved temp locals.
-                for slot in &computed_key_slots {
-                    fc.emit(Op::Dup); // [value rest_obj rest_obj]
-                    fc.emit_u16(Op::GetLocal, *slot); // [value rest_obj rest_obj key]
-                    fc.emit(Op::DeleteElem); // [value rest_obj bool]
-                    fc.emit(Op::Pop); // [value rest_obj]
-                }
-                // Stack: [value rest_obj]
+                fc.emit_u16(Op::SpreadObject, count);
                 compile_destructure_pattern(fc, prog, analysis, func_scopes, *rest_pat, var_kind)?;
             }
 

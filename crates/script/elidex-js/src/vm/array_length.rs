@@ -5,7 +5,7 @@ use super::coerce::{to_number, to_uint32};
 use super::natives_array::{check_len, index_to_number};
 use super::object_kind::ElementIntegrity;
 use super::ops::parse_array_index_u16;
-use super::value::{JsValue, ObjectId, ObjectKind, PropertyKey, VmError};
+use super::value::{JsValue, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage, VmError};
 use super::VmInner;
 
 impl ObjectKind {
@@ -25,7 +25,7 @@ impl ObjectKind {
         )
     }
 
-    pub(crate) fn array(elements: Vec<JsValue>) -> Self {
+    fn array(elements: Vec<JsValue>) -> Self {
         Self::Array {
             elements,
             length_writable: true,
@@ -52,6 +52,111 @@ fn read_only() -> VmError {
 }
 
 impl VmInner {
+    // Account for actual storage installed by builders, including spare
+    // capacity. Collection can only run at the next object allocation.
+    fn charge_array_capacity(&mut self, slots: usize) {
+        self.gc_bytes_since_last = self
+            .gc_bytes_since_last
+            .saturating_add(slots * size_of::<JsValue>());
+    }
+
+    /// Allocate an `ObjectKind::Array` with the standard prototype.
+    pub(crate) fn create_array_object(&mut self, elements: Vec<JsValue>) -> ObjectId {
+        // `alloc_object` can trigger GC *before* the new object is
+        // inserted into `self.objects`.  At that point `elements` lives
+        // only in the Rust-local `Object` struct — not a GC root — so
+        // any `JsValue::Object` entries could be collected mid-call.
+        // Push a temporary rooted copy onto the VM stack for the
+        // allocation window; GC scans `self.stack`, so every element
+        // stays alive.  After the new object is installed in
+        // `self.objects`, its elements are reachable via the object
+        // and the stack copy can go.
+        let capacity = elements.capacity();
+        let stack_root = self.stack.len();
+        self.stack.extend_from_slice(&elements);
+        let obj = self.alloc_object(Object {
+            kind: ObjectKind::array(elements),
+            storage: PropertyStorage::shaped(super::shape::ROOT_SHAPE),
+            prototype: self.array_prototype,
+            extensible: true,
+        });
+        self.stack.truncate(stack_root);
+        self.charge_array_capacity(capacity);
+        obj
+    }
+
+    /// Promote an existing Ordinary instance into an Array in place.  Same
+    /// motivation as `promote_to_string_wrapper`: reuse the object slot
+    /// pre-allocated by `do_new` instead of allocating a fresh array.
+    pub(crate) fn promote_to_array(&mut self, obj_id: ObjectId, elements: Vec<JsValue>) {
+        self.charge_array_capacity(elements.capacity());
+        let obj = self.get_object_mut(obj_id);
+        obj.kind = ObjectKind::array(elements);
+    }
+
+    pub(super) fn write_array_index(
+        &mut self,
+        id: ObjectId,
+        idx: usize,
+        val: JsValue,
+    ) -> Result<(), VmError> {
+        if let Some(len) = self.get_object(id).kind.array_len() {
+            if idx >= len {
+                self.array_set_length(id, LengthWrite::Resize(idx + 1))?;
+            }
+        }
+        let ObjectKind::Array { elements, .. } = &mut self.get_object_mut(id).kind else {
+            unreachable!()
+        };
+        elements[idx] = val;
+        Ok(())
+    }
+
+    /// Copy into a fresh result. Split borrows prevent script or collection
+    /// between selecting the source run and installing the copied values.
+    pub(super) fn append_dense_run(
+        &mut self,
+        id: ObjectId,
+        dest: ObjectId,
+        range: std::ops::Range<u64>,
+    ) -> Result<usize, VmError> {
+        let [source, result] = self
+            .objects
+            .get_disjoint_mut([id.0 as usize, dest.0 as usize])
+            .expect("distinct source and result");
+        let run = dense_run(&source.as_ref().expect("rooted source").kind, range, false);
+        if run.is_empty() {
+            return Ok(0);
+        }
+        let ObjectKind::Array { elements, .. } = &mut result.as_mut().expect("rooted result").kind
+        else {
+            unreachable!()
+        };
+        let count = run.len();
+        check_len(elements.len() + count)?;
+        let before = elements.capacity();
+        elements
+            .try_reserve(count)
+            .map_err(|_| VmError::range_error("Array allocation failed"))?;
+        elements.extend_from_slice(run);
+        let growth = elements.capacity() - before;
+        self.charge_array_capacity(growth);
+        Ok(count)
+    }
+
+    /// Populate an unpublished builder with capacity charged at creation.
+    #[cfg(feature = "engine")]
+    pub(super) fn append_reserved_element(&mut self, id: ObjectId, value: JsValue) {
+        let ObjectKind::Array { elements, .. } = &mut self.get_object_mut(id).kind else {
+            unreachable!()
+        };
+        assert!(
+            elements.len() < elements.capacity(),
+            "builder exhausted its reservation"
+        );
+        elements.push(value);
+    }
+
     pub(super) fn is_array_length(&self, id: ObjectId, key: PropertyKey) -> bool {
         key == PropertyKey::String(self.well_known.length)
             && matches!(self.get_object(id).kind, ObjectKind::Array { .. })
@@ -284,6 +389,23 @@ impl VmInner {
             if let Some(sid) = self.strings.lookup(&i.to_string()) {
                 return Some(self.delete_array_index(id, PropertyKey::String(sid), i));
             }
+        }
+        Some(self.delete_dense_slot(id, i))
+    }
+
+    // Preserve DeleteElem fallback for holes, out-of-bounds keys and
+    // arrays with named index descriptors.
+    pub(super) fn delete_present_dense(&mut self, id: ObjectId, i: usize) -> Option<bool> {
+        let ObjectKind::Array {
+            indexed_descriptors: 0,
+            elements,
+            ..
+        } = &self.get_object(id).kind
+        else {
+            return None;
+        };
+        if elements.get(i)?.is_empty() {
+            return None;
         }
         Some(self.delete_dense_slot(id, i))
     }

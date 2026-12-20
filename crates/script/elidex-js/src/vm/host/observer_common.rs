@@ -155,10 +155,7 @@ pub(crate) struct ObserverBinding {
 /// `marshal` receives the same `&mut VmInner` the helper is using —
 /// the implicit rooting is via the temp-root stack, not an explicit
 /// `&mut VmTempRoot` parameter, so closures stay simple.  The outer
-/// array's `ObjectKind::Array { elements }` is pushed-to directly via
-/// `get_object_mut` rather than going through `Array.prototype.push`,
-/// matching the existing `build_mutation_records_array` discipline
-/// (no user-visible side effects, no length recompute).
+/// array is filled from its reservation without invoking user code.
 pub(crate) fn build_marshalled_array<T, F>(vm: &mut VmInner, items: &[T], mut marshal: F) -> JsValue
 where
     F: FnMut(&mut VmInner, &T) -> JsValue,
@@ -167,17 +164,7 @@ where
     let mut guard = vm.push_temp_root(JsValue::Object(outer));
     for item in items {
         let value = marshal(&mut guard, item);
-        let ObjectKind::Array {
-            ref mut elements, ..
-        } = guard.get_object_mut(outer).kind
-        else {
-            // `create_array_object` returns an `ObjectKind::Array` by
-            // construction; a divergence here would silently drop
-            // entries and corrupt observer payloads.  Fail loudly so
-            // a future refactor cannot regress the invariant.
-            unreachable!("create_array_object must yield ObjectKind::Array");
-        };
-        elements.push(value);
+        guard.append_reserved_element(outer, value);
     }
     drop(guard);
     JsValue::Object(outer)

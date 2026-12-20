@@ -310,3 +310,42 @@ fn entries_get_pair_fields_before_coercion() {
         var x=Object.fromEntries(a).x; log+'-'+x"),"abc-7");
     expect_type_error("Object.fromEntries([7])");
 }
+
+#[test]
+fn array_builder_charges_reserved_capacity() {
+    let mut vm = Vm::new();
+    vm.inner.gc_enabled = false;
+    let before = vm.inner.gc_bytes_since_last;
+    let slots = Vec::with_capacity(32);
+    let bytes = slots.capacity() * size_of::<JsValue>();
+    vm.inner.create_array_object(slots);
+    assert_eq!(
+        vm.inner.gc_bytes_since_last - before,
+        super::super::VmInner::object_alloc_estimate() + bytes
+    );
+
+    let id = vm.inner.create_object_with_methods(&[]);
+    let before = vm.inner.gc_bytes_since_last;
+    let slots = vec![JsValue::Empty; 32];
+    let bytes = slots.capacity() * size_of::<JsValue>();
+    vm.inner.promote_to_array(id, slots);
+    assert_eq!(vm.inner.gc_bytes_since_last - before, bytes);
+}
+
+#[test]
+fn array_builder_charges_bulk_copy_once() {
+    let mut vm = Vm::new();
+    let src = vm.inner.create_array_object(vec![JsValue::Undefined; 32]);
+    let dest = vm.inner.create_array_object(Vec::new());
+    let before = vm.inner.gc_bytes_since_last;
+    let mut ctx = super::super::value::NativeContext::new_call(&mut vm.inner);
+    super::super::array_like::copy(&mut ctx, src, 0..32, JsValue::Object(dest)).unwrap();
+    let ObjectKind::Array { elements, .. } = &vm.inner.get_object(dest).kind else {
+        panic!()
+    };
+    assert_eq!(elements.len(), 32);
+    assert_eq!(
+        vm.inner.gc_bytes_since_last - before,
+        elements.capacity() * size_of::<JsValue>()
+    );
+}

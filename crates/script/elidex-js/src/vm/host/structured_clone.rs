@@ -570,26 +570,16 @@ fn clone_array(
             }
         }
     }
-    let new_id = vm.alloc_object(Object {
-        kind: ObjectKind::array(Vec::with_capacity(src_elements.len())),
-        storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
-        prototype: vm.array_prototype,
-        extensible: true,
-    });
+    let new_id = vm.create_array_object(Vec::with_capacity(src_elements.len()));
     memo.insert(src, new_id);
-
-    let mut cloned_elements = Vec::with_capacity(src_elements.len());
-    for v in src_elements {
-        // Holes (Empty) carry over literally — cloning a sparse array
-        // must preserve hole positions, not densify them.
-        if v.is_empty() {
-            cloned_elements.push(JsValue::Empty);
+    for value in src_elements {
+        // Preserve holes in place and resolve cycles through the memo.
+        let cloned = if value.is_empty() {
+            JsValue::Empty
         } else {
-            cloned_elements.push(clone_recursive(vm, v, memo)?);
-        }
-    }
-    if let ObjectKind::Array { elements, .. } = &mut vm.get_object_mut(new_id).kind {
-        *elements = cloned_elements;
+            clone_recursive(vm, value, memo)?
+        };
+        vm.append_reserved_element(new_id, cloned);
     }
 
     // Named own enumerable data properties (e.g. `arr.tag = "x"`).
