@@ -1,0 +1,234 @@
+//! ECMA-262 §§24.1–2 Map and Set intrinsics.
+use super::collections::{Brand, Collection};
+use super::shape::{PropertyAttrs, ROOT_SHAPE};
+use super::value::{
+    JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage,
+    PropertyValue, VmError,
+};
+use super::{NativeFn, VmInner};
+
+impl Brand {
+    pub(super) fn prototype(self, vm: &VmInner) -> Option<ObjectId> {
+        match self {
+            Self::Map => vm.map_prototype,
+            Self::Set => vm.set_prototype,
+        }
+    }
+    fn name(self) -> &'static str {
+        match self {
+            Self::Map => "Map",
+            Self::Set => "Set",
+        }
+    }
+}
+
+impl VmInner {
+    pub(super) fn alloc_keyed_collection(
+        &mut self,
+        brand: Brand,
+        prototype: Option<ObjectId>,
+    ) -> ObjectId {
+        self.alloc_object(Object {
+            kind: ObjectKind::Collection(Box::new(Collection::new(brand))),
+            storage: PropertyStorage::shaped(ROOT_SHAPE),
+            prototype,
+            extensible: true,
+        })
+    }
+
+    // Internal registration only until iterable construction and traversal are available.
+    pub(super) fn register_collections(&mut self) {
+        self.map_prototype = Some(self.collection_prototype(
+            Brand::Map,
+            construct::<true>,
+            size::<true>,
+            &[
+                ("get", get, 1),
+                ("set", set, 2),
+                ("delete", delete::<true>, 1),
+                ("has", has::<true>, 1),
+                ("clear", clear::<true>, 0),
+            ],
+        ));
+        self.set_prototype = Some(self.collection_prototype(
+            Brand::Set,
+            construct::<false>,
+            size::<false>,
+            &[
+                ("add", add, 1),
+                ("delete", delete::<false>, 1),
+                ("has", has::<false>, 1),
+                ("clear", clear::<false>, 0),
+            ],
+        ));
+    }
+
+    fn collection_prototype(
+        &mut self,
+        brand: Brand,
+        constructor: NativeFn,
+        size_getter: NativeFn,
+        methods: &[(&str, NativeFn, u8)],
+    ) -> ObjectId {
+        let proto = self.create_object_with_methods(&[]);
+        let ctor = self.create_constructor_only_function(brand.name(), constructor);
+        self.collection_length(ctor, 0);
+        self.link_constructor_prototype(ctor, proto);
+        let tag = self.strings.intern(brand.name());
+        self.define_shaped_property(
+            proto,
+            PropertyKey::Symbol(self.well_known_symbols.to_string_tag),
+            PropertyValue::Data(JsValue::String(tag)),
+            PropertyAttrs {
+                writable: false,
+                ..PropertyAttrs::METHOD
+            },
+        );
+        for &(name, func, length) in methods {
+            let sid = self.strings.intern(name);
+            let id = self.install_native_method(proto, sid, func, PropertyAttrs::METHOD);
+            self.collection_length(id, length);
+        }
+        let size_key = PropertyKey::String(self.strings.intern("size"));
+        let getters: [(_, _, _, NativeFn); 2] = [
+            (proto, size_key, "get size", size_getter),
+            (
+                ctor,
+                PropertyKey::Symbol(self.well_known_symbols.species),
+                "get [Symbol.species]",
+                species,
+            ),
+        ];
+        for (id, key, name, func) in getters {
+            let getter = self.create_native_function(name, func);
+            self.collection_length(getter, 0);
+            self.define_shaped_property(
+                id,
+                key,
+                PropertyValue::Accessor {
+                    getter: Some(getter),
+                    setter: None,
+                },
+                PropertyAttrs::ES_BUILTIN_ACCESSOR,
+            );
+        }
+        proto
+    }
+
+    fn collection_length(&mut self, id: ObjectId, length: u8) {
+        self.define_shaped_property(
+            id,
+            PropertyKey::String(self.well_known.length),
+            PropertyValue::Data(JsValue::Number(f64::from(length))),
+            PropertyAttrs {
+                writable: false,
+                ..PropertyAttrs::METHOD
+            },
+        );
+    }
+
+    #[cfg(test)]
+    pub(super) fn expose_collections_for_test(&mut self) {
+        for brand in [Brand::Map, Brand::Set] {
+            let ctor = self
+                .get_property_value(
+                    brand.prototype(self).unwrap(),
+                    PropertyKey::String(self.well_known.constructor),
+                )
+                .unwrap();
+            self.globals.insert(self.strings.intern(brand.name()), ctor);
+        }
+    }
+}
+
+fn brand<const MAP: bool>() -> Brand {
+    if MAP {
+        Brand::Map
+    } else {
+        Brand::Set
+    }
+}
+
+fn construct<const MAP: bool>(
+    ctx: &mut NativeContext<'_>,
+    _: JsValue,
+    args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    let target = ctx
+        .new_target()
+        .ok_or_else(|| VmError::type_error("Collection constructor requires new"))?;
+    let proto =
+        match ctx.get_property_value(target, PropertyKey::String(ctx.vm.well_known.prototype))? {
+            JsValue::Object(id) => Some(id),
+            _ => brand::<MAP>().prototype(ctx.vm),
+        };
+    if !arg(args, 0).is_nullish() {
+        return Err(VmError::type_error("Iterable construction unavailable"));
+    }
+    Ok(JsValue::Object(
+        ctx.vm.alloc_keyed_collection(brand::<MAP>(), proto),
+    ))
+}
+
+fn arg(args: &[JsValue], i: usize) -> JsValue {
+    args.get(i).copied().unwrap_or(JsValue::Undefined)
+}
+
+fn receiver<const MAP: bool>(vm: &mut VmInner, this: JsValue) -> Result<&mut Collection, VmError> {
+    vm.keyed_receiver(this, brand::<MAP>())
+}
+
+#[allow(clippy::unnecessary_wraps)] // NativeFn signature.
+fn species(_: &mut NativeContext<'_>, this: JsValue, _: &[JsValue]) -> Result<JsValue, VmError> {
+    Ok(this)
+}
+
+fn size<const MAP: bool>(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    _: &[JsValue],
+) -> Result<JsValue, VmError> {
+    Ok(super::natives_array::index_to_number(
+        receiver::<MAP>(ctx.vm, this)?.len(),
+    ))
+}
+fn get(ctx: &mut NativeContext<'_>, this: JsValue, args: &[JsValue]) -> Result<JsValue, VmError> {
+    Ok(receiver::<true>(ctx.vm, this)?
+        .get(arg(args, 0))
+        .unwrap_or(JsValue::Undefined))
+}
+fn set(ctx: &mut NativeContext<'_>, this: JsValue, args: &[JsValue]) -> Result<JsValue, VmError> {
+    ctx.vm
+        .insert_keyed_entry(this, arg(args, 0), Some(arg(args, 1)))?;
+    Ok(this)
+}
+fn add(ctx: &mut NativeContext<'_>, this: JsValue, args: &[JsValue]) -> Result<JsValue, VmError> {
+    ctx.vm.insert_keyed_entry(this, arg(args, 0), None)?;
+    Ok(this)
+}
+fn has<const MAP: bool>(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    Ok(JsValue::Boolean(
+        receiver::<MAP>(ctx.vm, this)?.has(arg(args, 0)),
+    ))
+}
+fn delete<const MAP: bool>(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    Ok(JsValue::Boolean(
+        receiver::<MAP>(ctx.vm, this)?.delete(arg(args, 0)),
+    ))
+}
+fn clear<const MAP: bool>(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    _: &[JsValue],
+) -> Result<JsValue, VmError> {
+    receiver::<MAP>(ctx.vm, this)?.clear();
+    Ok(JsValue::Undefined)
+}
