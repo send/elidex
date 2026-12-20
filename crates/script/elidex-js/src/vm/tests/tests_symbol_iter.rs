@@ -749,3 +749,33 @@ fn collections_generators_inherit_iterator_through_function_prototype() {
          Object.getPrototypeOf(first) === p && Object.getPrototypeOf(g()) === gp;"
     ));
 }
+
+#[test]
+fn string_iterator_coerces_once_at_creation() {
+    assert!(eval_bool(
+        "const boxed = new String('ab');
+         const it = boxed[Symbol.iterator]();
+         it.next().value === 'a' && it.next().value === 'b' && it.next().done;"
+    ));
+    assert!(eval_bool(
+        "let n = 0;
+         const obj = {toString() { ++n; return 'xy'; }};
+         const it = String.prototype[Symbol.iterator].call(obj);
+         n === 1 && it.next().value === 'x' && it.next().value === 'y' && n === 1;"
+    ));
+}
+
+#[test]
+fn string_iterator_preserves_errors_and_instance_override() {
+    assert!(eval_bool(
+        "const iter = String.prototype[Symbol.iterator];
+         function err(x) { try { iter.call(x); } catch(e) { return e; } }
+         err(null) instanceof TypeError && err(undefined) instanceof TypeError &&
+         err(Symbol()) instanceof TypeError && err({toString(){throw 7}}) === 7;"
+    ));
+    assert!(eval_bool(
+        "const s = new String('ab');
+         s[Symbol.iterator] = function() { return ['override'].values(); };
+         [...s].join() === 'override';"
+    ));
+}
