@@ -674,7 +674,7 @@ impl VmInner {
         Ok((frame, next))
     }
 
-    /// ECMA-262 §7.4.10 IteratorStepValue with a captured [[NextMethod]].
+    /// ECMA-262 §7.4.10 IteratorStepValue with a captured `[[NextMethod]]`.
     pub(crate) fn iter_next_with_method(
         &mut self,
         iter_val: JsValue,
