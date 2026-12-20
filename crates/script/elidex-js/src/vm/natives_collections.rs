@@ -1,6 +1,7 @@
 //! ECMA-262 §§24.1–2 Map and Set intrinsics.
 mod construct;
 mod set_operations;
+pub(super) mod weak;
 use set_operations::Operation;
 pub(super) mod iteration;
 use super::collections::{Brand, Collection};
@@ -41,6 +42,7 @@ impl VmInner {
     }
 
     pub(super) fn register_collections(&mut self) {
+        self.register_weak_collections();
         self.map_prototype = Some(self.collection_prototype(
             Brand::Map,
             construct::<true>,
@@ -99,25 +101,7 @@ impl VmInner {
         size_getter: NativeFn,
         methods: &[(&str, NativeFn, u8)],
     ) -> ObjectId {
-        let proto = self.create_object_with_methods(&[]);
-        let ctor = self.create_constructor_only_function(brand.name(), constructor);
-        self.collection_length(ctor, 0);
-        self.wire_constructor_global(brand.name(), ctor, proto);
-        let tag = self.strings.intern(brand.name());
-        self.define_shaped_property(
-            proto,
-            PropertyKey::Symbol(self.well_known_symbols.to_string_tag),
-            PropertyValue::Data(JsValue::String(tag)),
-            PropertyAttrs {
-                writable: false,
-                ..PropertyAttrs::METHOD
-            },
-        );
-        for &(name, func, length) in methods {
-            let sid = self.strings.intern(name);
-            let id = self.install_native_method(proto, sid, func, PropertyAttrs::METHOD);
-            self.collection_length(id, length);
-        }
+        let (proto, ctor) = self.collection_pair(brand.name(), constructor, methods);
         let size_key = PropertyKey::String(self.strings.intern("size"));
         let getters: [(_, _, _, NativeFn); 2] = [
             (proto, size_key, "get size", size_getter),
@@ -142,6 +126,34 @@ impl VmInner {
             );
         }
         proto
+    }
+
+    fn collection_pair(
+        &mut self,
+        name: &str,
+        constructor: NativeFn,
+        methods: &[(&str, NativeFn, u8)],
+    ) -> (ObjectId, ObjectId) {
+        let proto = self.create_object_with_methods(&[]);
+        let ctor = self.create_constructor_only_function(name, constructor);
+        self.collection_length(ctor, 0);
+        self.wire_constructor_global(name, ctor, proto);
+        let tag = self.strings.intern(name);
+        self.define_shaped_property(
+            proto,
+            PropertyKey::Symbol(self.well_known_symbols.to_string_tag),
+            PropertyValue::Data(JsValue::String(tag)),
+            PropertyAttrs {
+                writable: false,
+                ..PropertyAttrs::METHOD
+            },
+        );
+        for &(name, func, length) in methods {
+            let sid = self.strings.intern(name);
+            let id = self.install_native_method(proto, sid, func, PropertyAttrs::METHOD);
+            self.collection_length(id, length);
+        }
+        (proto, ctor)
     }
 
     fn collection_length(&mut self, id: ObjectId, length: u8) {
