@@ -1,0 +1,81 @@
+use super::super::{value::JsValue, Vm};
+
+fn check(source: &str) {
+    let mut vm = Vm::new();
+    vm.inner.expose_collections_for_test();
+    assert_eq!(vm.eval(source).unwrap(), JsValue::Boolean(true), "{source}");
+}
+
+#[test]
+fn collections_leave_feature_detection_to_polyfills() {
+    assert!(super::eval_bool(
+        "typeof Map === 'undefined' && typeof Set === 'undefined';"
+    ));
+}
+
+#[test]
+fn collections_keys_and_returns() {
+    check(
+        "var m = new Map(), s = new Set(), a = {}, b = {};
+        var x = Symbol('s'), y = Symbol('s');
+        m.set(a, 1).set(b, 2).set(x, 3).set(y, 4).set(NaN, 5).set(-0, -0);
+        s.add(a).add(b).add(x).add(y).add(NaN).add(NaN).add(-0).add(0);
+        m.size === 6 && m.get(a) === 1 && m.get(b) === 2 && m.get(x) === 3 &&
+        m.get(y) === 4 && m.get(NaN) === 5 && 1/m.get(0) === -Infinity &&
+        s.size === 6 && s.has(NaN) && s.has(0) && s.add(a) === s &&
+        m.set(undefined, undefined) === m && m.has(undefined) &&
+        m.delete(undefined) && !m.delete(undefined) && !m.has(undefined) &&
+        s.delete(x) && !s.has(x) && s.has(y) &&
+        s.clear() === undefined && m.clear() === undefined && !s.size && !m.size;",
+    );
+    check(
+        "var m = new Map(null), s = new Set(undefined);
+        var p = 'ab'; m.set(p + 'c', 1); m.set('abc', 2);
+        s.add(1).add(1n).add(true).add(null).add(undefined).add('1');
+        m.size === 1 && m.get('abc') === 2 && s.size === 6 && s.has(1n);",
+    );
+}
+
+#[test]
+fn collections_brands_and_properties() {
+    check(
+        "var m = new Map(), s = new Set();
+        var size = Object.getOwnPropertyDescriptor(Map.prototype,'size');
+        m.extra = 1; m.set('hidden', 2);
+        m.constructor === Map && s.constructor === Set && Map[Symbol.species] === Map &&
+        Set[Symbol.species] === Set && Map.prototype.set.length === 2 &&
+        Set.prototype.add.length === 1 && !size.enumerable && size.configurable &&
+        size.set === undefined && size.get.call(m) === 1 &&
+        Object.prototype.toString.call(m) === '[object Map]' &&
+        JSON.stringify(m) === '{\"extra\":1}' && JSON.stringify(s) === '{}';",
+    );
+    for expr in [
+        "Map()",
+        "Set()",
+        "Map.prototype.get(1)",
+        "Set.prototype.has(1)",
+        "Map.prototype.clear.call(new Set())",
+        "Set.prototype.delete.call(new Map(),1)",
+    ] {
+        check(&format!("var caught=false; try {{ {expr}; }} catch(e) {{ caught=e instanceof TypeError; }} caught;"));
+    }
+}
+
+#[cfg(feature = "engine")]
+#[test]
+fn collections_clone_preserves_graph() {
+    // Add a nested getter that changes the source collection when
+    // #11-structured-clone-accessor-get closes.
+    check(
+        "var m=new Map(), s=new Set(), k={};
+        m.set(k, s).set(m, k); s.add(s).add(k); m.extra=1;
+        var c=structuredClone(m), key=c.get(c), t=c.get(key);
+        c !== m && key !== k && t !== s && t.has(t) && t.has(key) &&
+        c.size === 2 && t.size === 2 && !c.has(k) && !('extra' in c);",
+    );
+    check(
+        "var caught=false;
+        try { structuredClone(new Map().set(1, function(){})); }
+        catch (e) { caught = e.name === 'DataCloneError'; } caught;",
+    );
+}
