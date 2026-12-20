@@ -48,11 +48,10 @@ impl EcsDom {
     ///
     /// Consumers (e.g. `LiveRangeRegistry`) MUST tolerate dangling boundary
     /// container references and lazily collapse such Ranges on next access
-    /// (e.g. by checking [`Self::contains`] before use). Shadow roots are
-    /// suppressed explicitly per the light-tree-only contract: although
-    /// `attach_shadow` sets `TreeRelation.parent = Some(host)`, shadow
-    /// roots are not exposed as DOM children, and shadow-tree boundaries
-    /// are the consumer's responsibility per DOM §5.6 Interface Range.
+    /// (e.g. by checking [`Self::contains`] before use). Destroying a
+    /// shadow root fires nothing: although `attach_shadow` sets
+    /// `TreeRelation.parent = Some(host)`, a shadow root is not a child of
+    /// its host (DOM §4.8).
     ///
     /// Returns `false` if the entity does not exist.
     #[must_use = "returns false if the entity does not exist"]

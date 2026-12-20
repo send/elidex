@@ -84,7 +84,7 @@ pub(crate) enum CorsOutcome {
     NetworkError,
 }
 
-/// Classify a broker response per WHATWG Fetch §3.2.5 / §4.4.
+/// Classify a broker response per WHATWG Fetch §4.10 / §4.4.
 ///
 /// - **Same-origin → `Basic`** when the final response URL
 ///   matches the initiator origin AND the broker's
@@ -107,7 +107,7 @@ pub(crate) enum CorsOutcome {
 ///     `Access-Control-Allow-Origin` matches request origin or
 ///     is `*` → `Cors`; else `NetworkError`.
 ///   - For credentialed requests (`credentials: "include"`):
-///     `*` is rejected (spec §3.2.5); ACAO must match the
+///     `*` is rejected (spec §4.10); ACAO must match the
 ///     request origin **exactly** AND `Access-Control-Allow-
 ///     Credentials: true` must be present (Copilot R3 finding
 ///     5).
@@ -135,7 +135,7 @@ pub(crate) enum CorsOutcome {
 /// `credentialed_network` is the broker's authoritative answer to
 /// "did the **final-hop** request carry credentials?" — see
 /// [`elidex_net::Response::credentialed_network`].  Drives the
-/// §3.2.5 strict-credentialed CORS rules (`ACAO: *` rejected,
+/// §4.10 strict-credentialed CORS rules (`ACAO: *` rejected,
 /// `ACAC: true` required) so that an `Include`-mode fetch that
 /// was downgraded to `SameOrigin` on a cross-origin redirect
 /// does not mis-apply those rules even though the actual
@@ -222,7 +222,7 @@ pub(crate) fn classify_response_type(
             opaque_shape: true,
         }),
         RequestMode::Cors | RequestMode::Navigate => {
-            // WHATWG Fetch §3.2.5 "CORS check" — the response must
+            // WHATWG Fetch §4.10 "CORS check" — the response must
             // carry an `Access-Control-Allow-Origin` whose value
             // is `*` or matches the request's origin, and for
             // credentialed cross-origin requests the additional
@@ -247,56 +247,14 @@ pub(crate) fn classify_response_type(
     }
 }
 
-/// WHATWG Fetch §3.2.5 "CORS check" — verify the response's
-/// `Access-Control-Allow-Origin` header against the request
-/// origin.  When the request was sent with credentials
-/// (`credentialed_network = true`), the spec mandates stricter
-/// rules:
-///
-/// - `Access-Control-Allow-Origin: *` is **rejected** (the
-///   wildcard is incompatible with credentials).
-/// - The ACAO value must match the request origin **exactly**
-///   (case-insensitive serialised form).
-/// - `Access-Control-Allow-Credentials: true` must be present.
-///
-/// For non-credentialed requests, `*` is accepted as before.
+/// Delegate the Fetch §4.10 CORS check to the network layer.
 fn cors_check_passes(
     source: &SecurityOrigin,
     response_headers: &[(String, String)],
     credentialed_network: bool,
 ) -> bool {
-    let allowed = response_headers
-        .iter()
-        .find(|(k, _)| k.eq_ignore_ascii_case("access-control-allow-origin"))
-        .map(|(_, v)| v.trim());
-    match allowed {
-        None => false,
-        Some("*") => {
-            // Credentialed requests cannot use the `*` wildcard
-            // (Copilot R3 finding 5).  Without this gate, a
-            // cross-origin server returning `ACAO: *` would let
-            // a `credentials: 'include'` response slip through
-            // and expose the response to script.
-            !credentialed_network
-        }
-        Some(value) => {
-            let serialised = source.serialize();
-            if !value.eq_ignore_ascii_case(&serialised) {
-                return false;
-            }
-            // Origin matches; for credentialed requests the spec
-            // additionally requires `Access-Control-Allow-
-            // Credentials: true` on the response.
-            if credentialed_network {
-                response_headers
-                    .iter()
-                    .find(|(k, _)| k.eq_ignore_ascii_case("access-control-allow-credentials"))
-                    .is_some_and(|(_, v)| v.trim().eq_ignore_ascii_case("true"))
-            } else {
-                true
-            }
-        }
-    }
+    elidex_net::cors::cors_check(&source.serialize(), response_headers, credentialed_network)
+        .is_ok()
 }
 
 /// Apply the CORS-mode header filter (WHATWG Fetch §3.1.5 +
@@ -387,6 +345,38 @@ mod tests {
     /// the classifier's `request_origin` parameter.
     fn origin(s: &str) -> SecurityOrigin {
         SecurityOrigin::from_url(&url(s))
+    }
+
+    #[test]
+    fn cors_acao_rejects_case_difference() {
+        let headers = vec![(
+            "Access-Control-Allow-Origin".into(),
+            "https://EXAMPLE.com".into(),
+        )];
+        assert!(!cors_check_passes(
+            &origin("https://example.com"),
+            &headers,
+            false
+        ));
+    }
+
+    #[test]
+    fn cors_acac_requires_exact_true() {
+        let source = origin("https://example.com");
+        for value in ["TRUE", "True", " true", "true\u{a0}"] {
+            let headers = vec![
+                ("Access-Control-Allow-Origin".into(), source.serialize()),
+                ("Access-Control-Allow-Credentials".into(), value.into()),
+            ];
+            assert!(!cors_check_passes(&source, &headers, true));
+        }
+    }
+
+    #[test]
+    fn cors_rejects_duplicate_origin() {
+        let source = origin("https://example.com");
+        let headers = vec![("Access-Control-Allow-Origin".into(), source.serialize()); 2];
+        assert!(!cors_check_passes(&source, &headers, false));
     }
 
     #[test]
@@ -672,7 +662,7 @@ mod tests {
 
     /// Copilot R3 regression (finding 5): credentialed CORS
     /// requests must reject `Access-Control-Allow-Origin: *`
-    /// (spec §3.2.5).
+    /// (spec §4.10).
     #[test]
     fn credentialed_cors_rejects_wildcard_acao() {
         let source = origin("http://example.com/page");

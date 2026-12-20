@@ -340,21 +340,8 @@ fn passive_listener_cannot_prevent_default() {
 
 #[test]
 fn pending_rejections_drained_after_dispatch() {
-    // Smoke test for the structural fix in `process_pending_rejections`:
-    // it used to `mem::take(pending_rejections)` before dispatching,
-    // moving the Promise ObjectIds out of the GC root set.  An
-    // alloc-triggered GC inside `dispatch_unhandled_rejection_event`
-    // could then reclaim a Promise whose only reachability was
-    // pending_rejections (e.g. `Promise.reject('x')` with no JS
-    // reference), leaving `e.promise` pointing at a freed slot.
-    //
-    // The fix iterates `pending_rejections` by index without `take`,
-    // then `drain(..initial_count)` at the end.  This test verifies
-    // the visible behaviour: after dispatch, `pending_rejections` is
-    // empty (the loop completed and drained).  We can't trivially
-    // force the GC-race window here without test-only infrastructure
-    // (no JS `gc()` global), so this test guards the structural
-    // invariant rather than the precise UAF symptom.
+    // The list is empty once its promises have been handed to the task that
+    // reports them.
     let mut vm = Vm::new();
     let mut session = SessionCore::new();
     let mut dom = EcsDom::new();
@@ -379,7 +366,7 @@ fn pending_rejections_drained_after_dispatch() {
     );
     assert!(
         vm.inner.pending_rejections.is_empty(),
-        "pending_rejections must be drained after process_pending_rejections completes"
+        "pending_rejections must be empty after the report"
     );
 
     vm.unbind();
@@ -458,4 +445,232 @@ fn no_listener_silently_falls_back_no_panic() {
     assert!(res.is_ok(), "rejection without listener must not panic");
 
     vm.unbind();
+}
+
+/// A `document` with a listener that logs the reasons, and a `log`.
+fn with_logging_vm(f: impl FnOnce(&mut Vm)) {
+    let mut vm = Vm::new();
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    #[allow(unsafe_code)]
+    unsafe {
+        bound_vm(&mut vm, &mut session, &mut dom);
+    }
+    vm.eval(
+        "globalThis.log = [];
+         document.addEventListener('unhandledrejection', (e) => {
+             e.preventDefault();
+             log.push(String(e.reason));
+         });",
+    )
+    .unwrap();
+    f(&mut vm);
+    vm.unbind();
+}
+
+fn log(vm: &mut Vm) -> String {
+    let JsValue::String(sid) = vm.eval("log.join(',')").unwrap() else {
+        panic!("log is not a string");
+    };
+    vm.inner.strings.get_utf8(sid)
+}
+
+/// Each listener is a page callback with nothing running below it, so its microtasks run before the next listener (HTML
+/// §8.1.4.4 clean up after running script). A rejection made during the report waits for the next turn.
+#[test]
+fn the_report_is_a_task_with_its_own_checkpoints() {
+    with_logging_vm(|vm| {
+        vm.eval(
+            "document.addEventListener('unhandledrejection', (e) => {
+                 Promise.resolve().then(() => log.push('micro'));
+                 Promise.reject('second');
+             }, { once: true });
+             document.addEventListener('unhandledrejection', () => log.push('last'));
+             window.addEventListener('message', (e) => log.push(e.data));
+             Promise.reject('first');
+             window.postMessage('message', '*');",
+        )
+        .unwrap();
+        // `message` was queued by the script, `first` at the checkpoint after it.
+        assert_eq!(log(vm), "message,first,micro,last");
+        // `second` waited for the next turn, which the line above was.
+        assert_eq!(log(vm), "message,first,micro,last,second,last");
+    });
+}
+
+/// A listener that rejects a promise every time does not keep the turn from ending, wherever in the turn it does so: in the
+/// listener, in a microtask of it, or in a custom-element reaction it causes. Each turn reports one more.
+#[test]
+fn a_listener_that_always_rejects_does_not_hang_the_turn() {
+    for body in [
+        "Promise.reject('again');",
+        "Promise.resolve().then(() => { Promise.reject('again'); });",
+        "(async () => { missing(); })();",
+        "root.appendChild(document.createElement('x-again'));",
+    ] {
+        with_logging_vm(|vm| {
+            vm.eval(&format!(
+                "customElements.define('x-again', class extends HTMLElement {{
+                     connectedCallback() {{ Promise.reject('again'); }}
+                 }});
+                 globalThis.root = document.createElement('div');
+                 document.appendChild(root);
+                 globalThis.calls = 0;
+                 document.addEventListener('unhandledrejection', () => {{ calls++; {body} }});
+                 Promise.reject('first');"
+            ))
+            .unwrap();
+            // Each `eval` reads the count before its own turn's report.
+            for expected in [1.0, 2.0, 3.0] {
+                assert_eq!(
+                    vm.eval("calls").unwrap(),
+                    JsValue::Number(expected),
+                    "{body}"
+                );
+            }
+        });
+    }
+}
+
+/// A promise that gets a handler before the task runs is not reported (step 4.1.1).
+#[test]
+fn a_promise_handled_before_the_report_is_not_reported() {
+    with_logging_vm(|vm| {
+        vm.eval(
+            "window.addEventListener('message', () => { p.catch(() => {}); });
+             window.postMessage('x', '*');
+             globalThis.p = Promise.reject('late');
+             Promise.reject('other');",
+        )
+        .unwrap();
+        assert_eq!(log(vm), "other");
+    });
+}
+
+/// `then` without a rejection handler passes the rejection on: the derived promise is reported, if nothing handles it, and not
+/// the one it came from (ECMA-262 PerformPromiseThen step 12).
+#[test]
+fn a_rejection_passed_on_by_then_is_reported_once_for_the_derived_promise() {
+    for (chain, expected) in [
+        ("p.then().catch(() => {});", ""),
+        ("globalThis.q = p.then();", "derived"),
+        ("globalThis.q = p.then(() => {});", "derived"),
+        ("globalThis.q = p.finally(() => {});", "derived"),
+    ] {
+        with_logging_vm(|vm| {
+            vm.eval(&format!(
+                "globalThis.q = null;
+                 document.addEventListener('unhandledrejection', (e) => {{
+                     log.push(e.promise === p ? 'source' : e.promise === q ? 'derived' : 'other');
+                 }});
+                 window.addEventListener('message', () => {{ {chain} }}, {{ once: true }});
+                 globalThis.p = Promise.reject(1);
+                 window.postMessage('go', '*');"
+            ))
+            .unwrap();
+            vm.eval("0").unwrap();
+            let got = log(vm);
+            let got: Vec<_> = got.split(',').filter(|entry| *entry != "1").collect();
+            assert_eq!(got.join(","), expected, "{chain}");
+        });
+    }
+}
+
+/// A queued report outlives the bracket it was queued in, but not its document (HTML "destroy a document" step 5).
+#[test]
+#[allow(unsafe_code)]
+fn a_queued_report_stays_with_its_document() {
+    for destroy in [false, true] {
+        let mut vm = Vm::new();
+        let mut session = SessionCore::new();
+        let (mut dom_a, mut dom_b) = (EcsDom::new(), EcsDom::new());
+        let (root_a, root_b) = (dom_a.create_document_root(), dom_b.create_document_root());
+        unsafe { bind_vm(&mut vm, &mut session, &mut dom_a, root_a) };
+        let JsValue::Object(reject) = vm
+            .eval("globalThis.got = []; (() => { Promise.reject('A'); })")
+            .unwrap()
+        else {
+            panic!("not a function");
+        };
+        vm.inner.call(reject, JsValue::Undefined, &[]).unwrap();
+        vm.inner.drain_microtasks();
+        vm.inner.call(reject, JsValue::Undefined, &[]).unwrap();
+        assert_eq!(vm.inner.pending_tasks.len(), 1, "control: one is queued");
+        assert_eq!(vm.inner.pending_rejections.len(), 1, "control: one waits");
+        if destroy {
+            vm.teardown_document();
+            unsafe { bind_vm(&mut vm, &mut session, &mut dom_b, root_b) };
+        } else {
+            vm.unbind();
+            unsafe { bind_vm(&mut vm, &mut session, &mut dom_a, root_a) };
+        }
+        vm.eval("document.addEventListener('unhandledrejection', (e) => { e.preventDefault(); got.push(e.reason); });")
+            .unwrap();
+        assert_eq!(
+            vm.eval("got.length").unwrap(),
+            JsValue::Number(if destroy { 0.0 } else { 2.0 }),
+            "destroy: {destroy}"
+        );
+        vm.unbind();
+    }
+}
+
+/// Nothing refers to the promises but the list, then the queued task, then the report itself. Each step survives a collection.
+#[test]
+fn the_rejected_promises_survive_collections_until_they_are_reported() {
+    with_logging_vm(|vm| {
+        vm.eval(
+            "globalThis.ok = [];
+             document.addEventListener('unhandledrejection', (e) => {
+                 for (let i = 0; i < 2000; i++) ({ i });
+                 ok.push(e.promise instanceof Promise && e.reason.tag);
+             });
+             window.addEventListener('message', () => { for (let i = 0; i < 2000; i++) ({ i }); });
+             window.postMessage('x', '*');
+             for (let i = 1; i < 4; i++) Promise.reject({ tag: i });",
+        )
+        .unwrap();
+        assert_eq!(
+            vm.eval("ok.join(',') === '1,2,3'").unwrap(),
+            JsValue::Boolean(true)
+        );
+    });
+}
+
+/// Every way a turn of an event loop ends runs the report, also when no other task is waiting: a timer, a custom-element
+/// reaction (which runs after the tasks), and the pump of the worker and service-worker loops.
+#[test]
+fn every_turn_runs_the_report() {
+    with_logging_vm(|vm| {
+        vm.eval("setTimeout(() => { Promise.reject('timer'); }, 0);")
+            .unwrap();
+        let later = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        vm.inner.drain_timers(later);
+        assert_eq!(log(vm), "timer");
+
+        vm.eval(
+            "customElements.define('x-reject', class extends HTMLElement {
+                 connectedCallback() { Promise.reject('reaction'); }
+             });
+             globalThis.log = [];
+             const root = document.createElement('div');
+             document.appendChild(root);
+             root.appendChild(document.createElement('x-reject'));",
+        )
+        .unwrap();
+        assert!(vm.inner.pending_tasks.is_empty(), "left for a later turn");
+        assert_eq!(log(vm), "reaction");
+
+        let JsValue::Object(f) = vm
+            .eval("globalThis.log = []; (() => { Promise.reject('pump'); })")
+            .unwrap()
+        else {
+            panic!("not a function");
+        };
+        vm.inner.call(f, JsValue::Undefined, &[]).unwrap();
+        vm.inner.drain_microtasks();
+        assert_eq!(vm.inner.pending_tasks.len(), 1, "control: queued, not run");
+        vm.inner.pump_once();
+        assert_eq!(log(vm), "pump");
+    });
 }
