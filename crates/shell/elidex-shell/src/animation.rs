@@ -25,6 +25,19 @@ fn eligible_for_effects(dom: &elidex_ecs::EcsDom, entity: Entity, document: Enti
         && dom.world().get::<&RestartCssEffects>(entity).is_err()
 }
 
+/// Sampling can precede reattachment in the same frame. Leave cancellation
+/// to the style change event and skip both ticking and applying while detached.
+fn can_sample(
+    dom: &elidex_ecs::EcsDom,
+    entity: Entity,
+    document: Entity,
+    effects: &ActiveAnimations,
+) -> bool {
+    effects.document == document.to_bits().get()
+        && dom.node_document(entity) == Some(document)
+        && dom.is_connected(entity)
+}
+
 /// Run once after the frame cascade. Shadow children precede the host's
 /// light children, so the assigned slot's visibility is known at each child.
 /// Connected unassigned children still inherit eligibility from their host.
@@ -568,7 +581,7 @@ pub(crate) fn apply_samples(
 
     let mut samples = Vec::new();
     for (entity, effects) in &mut dom.world().query::<(Entity, &ActiveAnimations)>() {
-        if effects.document != document.to_bits().get() || !effects.has_active() {
+        if !effects.has_active() || !can_sample(dom, entity, document, effects) {
             continue;
         }
         #[cfg(test)]

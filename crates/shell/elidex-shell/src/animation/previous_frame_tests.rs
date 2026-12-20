@@ -2,6 +2,78 @@
 use super::*;
 
 #[test]
+fn sampling_detached_targets_defers_cancellation_until_cascade() {
+    for read in [false, true] {
+        for reattach_before_cascade in [true, false] {
+            let mut p = build_pipeline_interactive(
+                "<div id='target'></div>",
+                "@keyframes tint {to{color:red}} div{width:30px;opacity:0;transition:opacity 1s linear;animation:tint 2s linear}",
+            );
+            let origin = clock(&mut p);
+            let target = p.dom.query_by_tag("div")[0];
+            let id = |p: &PipelineResult| {
+                p.dom
+                    .world()
+                    .get::<&ActiveAnimations>(target)
+                    .unwrap()
+                    .active_animations()[0]
+                    .id
+            };
+            let first = id(&p);
+            eval(
+                &mut p,
+                r"
+                var t=document.getElementById('target');
+                t.setAttribute('events','');
+                t.addEventListener('animationstart',()=>t.setAttribute('events',t.getAttribute('events')+'s'));
+                t.addEventListener('animationcancel',()=>{
+                    t.setAttribute('events',t.getAttribute('events')+'c');
+                    document.body.appendChild(t);
+                });
+            ",
+            );
+            p.advance_animation_frame(origin + Duration::from_millis(100));
+            let parent = p.dom.get_parent(target).unwrap();
+            assert!(p.dom.remove_child(parent, target));
+            if read {
+                eval(&mut p, "getComputedStyle(document.body).width");
+            }
+            p.advance_animation_frame(origin + Duration::from_millis(200));
+            assert_eq!(p.dom.get_parent(target), None);
+            assert_eq!(p.dom.get_attribute(target, "events"), Some("s".into()));
+            if reattach_before_cascade {
+                assert!(p.dom.append_child(parent, target));
+                p.dom.set_attribute(target, "style", "opacity:1");
+            }
+            re_render(&mut p);
+            p.advance_animation_frame(origin + Duration::from_millis(300));
+            assert_eq!(p.dom.get_parent(target), Some(parent));
+            if reattach_before_cascade {
+                assert_eq!(id(&p), first);
+                assert_eq!(
+                    p.dom
+                        .world()
+                        .get::<&ActiveAnimations>(target)
+                        .unwrap()
+                        .active_transitions()
+                        .len(),
+                    1
+                );
+            } else {
+                assert_eq!(p.dom.get_attribute(target, "events"), Some("sc".into()));
+            }
+            for ms in [400, 500] {
+                re_render(&mut p);
+                p.advance_animation_frame(origin + Duration::from_millis(ms));
+            }
+            let expected = if reattach_before_cascade { "s" } else { "scs" };
+            assert_eq!(p.dom.get_attribute(target, "events"), Some(expected.into()));
+            assert_eq!(id(&p) == first, reattach_before_cascade);
+        }
+    }
+}
+
+#[test]
 fn revealing_an_initially_hidden_animation_starts_it_once() {
     for read in [false, true] {
         let mut p = build_pipeline_interactive(
