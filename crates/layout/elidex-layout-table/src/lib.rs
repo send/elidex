@@ -516,6 +516,25 @@ pub fn layout_table(
         content_width
     };
 
+    // CSS 2 §§8.4, 10.1, 17.4: the table wrapper contains static cells.
+    // Column slots supply available space, while the wrapper encloses the grid.
+    let wrapper_inline = content_width + if is_horizontal_wm { h_pb } else { v_pb };
+    let cell_basis = |block| {
+        if is_horizontal_wm {
+            elidex_layout_block::PercentageBasis::new(
+                Some(wrapper_inline),
+                block,
+                style.writing_mode,
+            )
+        } else {
+            elidex_layout_block::PercentageBasis::new(
+                block,
+                Some(wrapper_inline),
+                style.writing_mode,
+            )
+        }
+    };
+
     // Pre-compute the table's explicit content height for cell percentage-height
     // resolution (CSS 2.1 §17.5.3). If the table has an explicit height, cell
     // percentage heights resolve against the content-box height; otherwise auto.
@@ -534,23 +553,12 @@ pub fn layout_table(
         // heights resolve correctly (CSS 2.1 §17.5.3).
         let cell_input = LayoutInput {
             available_height_if_indefinite: None,
-            basis: if is_horizontal_wm {
-                elidex_layout_block::PercentageBasis::new(
-                    Some(cell_width),
-                    table_explicit_height,
-                    style.writing_mode,
-                )
-            } else {
-                elidex_layout_block::PercentageBasis::new(
-                    table_explicit_height,
-                    Some(cell_width),
-                    style.writing_mode,
-                )
-            },
+            basis: cell_basis(table_explicit_height),
             item_context: elidex_layout_block::ItemContext::NormalFlow,
             assigned: cell_box::assignment(
                 &cell_styles[i],
                 cell_width,
+                wrapper_inline,
                 is_horizontal_wm,
                 is_collapse.then(|| cell_box::collapsed_edges(&collapsed_borders[i])),
             ),
@@ -756,14 +764,12 @@ pub fn layout_table(
         // Re-layout cell at correct position.
         let cell_relayout_input = LayoutInput {
             available_height_if_indefinite: None,
-            basis: elidex_layout_block::PercentageBasis::from_size(
-                CssSize::definite(cell_phys_w, cell_phys_h),
-                style.writing_mode,
-            ),
+            basis: cell_basis(Some(cell_height)),
             item_context: elidex_layout_block::ItemContext::NormalFlow,
             assigned: cell_box::assignment(
                 &cell_styles[i],
                 cell_width,
+                wrapper_inline,
                 is_horizontal_wm,
                 is_collapse.then(|| cell_box::collapsed_edges(&collapsed_borders[i])),
             ),

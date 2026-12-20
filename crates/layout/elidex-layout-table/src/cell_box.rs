@@ -20,10 +20,11 @@ pub(super) fn collapsed_edges(winner: &crate::algo::CollapsedBorders) -> EdgeSiz
 pub(crate) fn assignment(
     style: &ComputedStyle,
     inline_slot: f32,
+    wrapper_inline: f32,
     horizontal: bool,
     collapsed_border: Option<EdgeSizes>,
 ) -> UsedAssignment {
-    let padding = resolve_padding(style, inline_slot);
+    let padding = resolve_padding(style, wrapper_inline);
     let border = collapsed_border.unwrap_or_else(|| sanitize_border(style));
     let mut assigned = UsedAssignment {
         collapsed_border,

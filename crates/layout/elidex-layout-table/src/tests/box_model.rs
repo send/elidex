@@ -834,6 +834,53 @@ fn table_root_resolves_percentage_padding_before_border_box_height() {
 }
 
 #[test]
+fn cell_padding_uses_the_wrapper_in_both_passes() {
+    thread_local! {static VISITS:std::cell::Cell<[usize;2]>=const{std::cell::Cell::new([0;2])};}
+    for table_layout in [TableLayout::Auto, TableLayout::Fixed] {
+        let (mut dom, table, cells) = create_simple_table(
+            1,
+            2,
+            ComputedStyle {
+                width: Dimension::Length(200.),
+                table_layout,
+                border_spacing_h: 0.,
+                border_spacing_v: 0.,
+                ..default_table_style()
+            },
+        );
+        for &cell in &cells {
+            let mut style = dom.world().get::<&mut ComputedStyle>(cell).unwrap();
+            style.padding.left = Dimension::Percentage(10.);
+            style.border_right.width = 4.;
+            style.border_right.style = BorderStyle::Solid;
+        }
+        VISITS.set([0; 2]);
+        do_layout_table(
+            &mut dom,
+            table,
+            200.,
+            None,
+            Point::ZERO,
+            &FontDatabase::new(),
+            0,
+            |dom, cell, input| {
+                assert_eq!(input.basis.inline(), Some(200.));
+                assert_eq!(input.assigned.content.width, Some(76.));
+                let out = test_layout_child(dom, cell, input);
+                assert_eq!(out.layout_box.padding.left, 20.);
+                assert_eq!(out.layout_box.content.size.width, 76.);
+                let mut visits = VISITS.get();
+                visits[usize::from(input.is_probe)] += 1;
+                VISITS.set(visits);
+                out
+            },
+        );
+        assert_eq!(VISITS.get(), [2, 2]);
+        assert_eq!(get_layout(&dom, cells[1]).content.origin.x, 120.);
+    }
+}
+
+#[test]
 fn real_cell_content_sets_minimum_width() {
     let (mut dom, table, cells) = create_simple_table(
         1,
