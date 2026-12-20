@@ -21,13 +21,13 @@ Rust line it adds sits inside a `#[cfg(test)]` item (J-neutral, §2).
 of §1.5 and the hypotheses of §9 on a bound DOM with a dispatcher-entry counter and a positive control. Run the
 reader census of §5.3, both directions, with the counting rule of §1, and record the population as BX-2's input.
 Land the §6 cells in the form L3 uses for 'passes once fixed' cells that reference the slot. No behaviour change."
-Removes nothing; freezes W1–W15, E1–E5. PM 1833 widens the freeze to the compensating readers K1–K8 (§1.3, §4.1).
+The pre-landing baseline follows BF-1 (#1068, `b9cdd3ffb`). It freezes W1–W3, W12–W15, E1, E4 and E5. PM 1833 widens the freeze to the compensating readers K1–K8 (§1.3, §4.1).
 
 **Four deliverables, one PR.**
 
 1. *The ratchet* (§4.1, §4.2): a checker in the CI `tools` job, an allowlist in two sections, and its control and
-   mutant tests. Section `produce` holds the 24 production lines that W1–W15 and E1–E5 consist of at the base;
-   section `read` holds the 16 production marker-read lines, K1–K8's 12 among them (PM 1833). The checker also lints
+   mutant tests. Section `produce` holds 12 production lines after BF-1;
+   section `read` holds the 16 production marker-read lines, K1–K8's 13 among them (PM 1833). The checker also lints
    the `#[ignore]` form of the red cells (PM 1833).
 2. *Executed effects* (§4.3, §4.4): every row of the umbrella's §1.5 and every hypothesis its §9 / record §9.1 / §5.3 /
    §7 proposal 1 / §5 "Routed" (c) hands to BX-0, run as a test on a bound DOM, with a dispatcher-entry counter
@@ -104,6 +104,19 @@ production (E5).
 
 24 lines, 20 IDs. W14 and W15 have the same text (`let _ = dom.append_child(entity, pe_entity);`), so the ratchet
 compares a multiset (§4.1).
+
+**Landing baseline after BF-1.** The table above records the original census at `2271f123`.
+Before BX-0 landed, #1068 replaced 19 rows (W1–W11 and E1–E3 including the two reads)
+with seven. Freeze the following rows in their place. Retire W4–W11 and E2–E3.
+The scanner still checks all five paths. The matching rule and the requirement to delete whole IDs remain unchanged.
+
+| ID | Site at `b9cdd3ffb` | Kind | Receiver |
+|---|---|---|---|
+| W1 | `elidex-layout-table/src/fixup.rs:216` places the members | write | BX-4 |
+| W2 | `fixup.rs:332` inserts a wrapper | write | BX-4 |
+| W3 | `fixup.rs:333` destroys a wrapper on failed insertion | write | BX-4 |
+| E1 | `fixup.rs:331,338,121` creates, marks and recognizes a wrapper | create, mark, read | BX-4 |
+| K6 | `elidex-layout-block/src/table_parts.rs:44` distinguishes generated boxes from text | read | BX-3 |
 
 ### §1.3 Compensating readers (umbrella §1.3) — 12 lines at the base, frozen by PM 1833
 
@@ -198,7 +211,7 @@ Six invariants hold at once in BX-0. Their 15 pairs are tabled below.
   rendering paths, that match the writer, creator, marker or content expressions (section `produce`), and in
   `crates/**/src/**`, every production use of a marker type's name that is not its declaration, an import or a
   producer (section `read`, §4.1). It is not defined by file names.
-- **J-shrink** — the allowlist only shrinks. Every row carries an ID of the frozen set {W1…W15, E1…E5, K1…K8}. In
+- **J-shrink** — the allowlist only shrinks. Every row carries an ID of the frozen set {W1…W3, W12…W15, E1, E4, E5, K1…K8}. In
   each section the live multiset equals the allowlist's, in both directions. There is no command that appends rows.
 - **J-neutral** — BX-0 adds no production line. The same counting rule, applied to BX-0's diff, finds every added
   `.rs` line in a test item.
@@ -215,7 +228,7 @@ Six invariants hold at once in BX-0. Their 15 pairs are tabled below.
 |---|---|
 | J-pop × J-shrink | The allowlist is keyed by content (path, normalised text), so a moved line does not churn it and an edited line forces a row change. Because the population is defined by property, a producer slice that renames a file or moves a write into a test helper still fails the check unless the write leaves production. |
 | J-pop × J-neutral | The checker that classifies the tree is also the one that shows BX-0's own diff adds no production line (§5, A-3) and the one that writes the reader census (§4.5). One classifier, three uses: a defect in it shows in all three. |
-| J-pop × J-measure | The executed effects use the producers J-pop names (fixtures that run W1–W11 in layout, W12–W15 / E4 / E5 in style). A fixture that reached no W-row would measure nothing, so each execution asserts that its producer ran. When that assertion cannot hold on the PR's head, the row is decided by §4.3 "The generic branch" and by nothing here. |
+| J-pop × J-measure | The executed effects use the producers J-pop names (fixtures that exercise table fixup in layout, W12–W15 / E4 / E5 in style). A fixture that reached no W-row would measure nothing, so each execution asserts that its producer ran. When that assertion cannot hold on the PR's head, the row is decided by §4.3 "The generic branch" and by nothing here. |
 | J-pop × J-cell | The cells' fixtures are the umbrella's, which exercise the same W/E rows. When a producer slice deletes its rows, its cells' form changes in the same commit (§4.6). |
 | J-pop × J-regime | Whether a W-row runs does not depend on the regime; what it triggers does. The ratchet counts sites, not effects, so it needs no regime. |
 | J-shrink × J-neutral | Landing the allowlist is a test-tooling change, so it has no production effect. Deleting a row is legal only in the commit that deletes the producer line. |
@@ -264,7 +277,7 @@ the-details-and-summary-elements` (rev 4, 2026-12-13); the base and form-owner a
 ### §3.1 User-input touch audit
 
 BX-0 adds no production code, so no author input reaches anything new. Author-controlled inputs reach its tests as
-fixtures only: `display`, `content`, `slot` and the table markup that drives W1–W15. Adjacent pre-existing surface
+fixtures only: `display`, `content`, `slot` and the table markup that drives the frozen writers. Adjacent pre-existing surface
 that its executions **observe** without changing it: `Node.parentNode`, `childNodes`, `textContent`,
 `Text.wholeText` (H7), `matches(':empty')`, `Range`, `NodeIterator`, `MutationObserver`, custom element reactions,
 `document.activeElement`, the hit entity and the accessibility tree / name. Exposure changes: none.
@@ -349,13 +362,10 @@ line, so a call that spans lines is one match.
     `elidex-dom-api/src/char_data/mod.rs:30-32`, `elidex-form/src/select/mod.rs:489-490` and
     `elidex-layout-table/src/lib.rs:25-27`.
 
-  The 16 lines are the 12 of K1–K8 and four producer-side reads, `elidex-style/src/pseudo.rs:17` (W12's own line, the marker test before its
-  `destroy_entity`), `generated_content.rs:159` (the marker test before E5, which BX-3's Removes column names),
-  `elidex-layout-table/src/grid.rs:411` (in `find_or_create_anonymous`, E2's creator) and `:449` (in
-  `collect_anonymous_pool`, which feeds E3's `take_or_create_anonymous`). The four are not compensating readers:
-  they belong to producers already frozen. They carry their producer's ID (W12, E5, E2, E3) with kind `read`, so
-  they add no ID, and they go with their producer. Leaving them out by path would define the section by file, not
-  by property.
+  After BF-1 the 16 reads comprise 13 compensating readers (K1–K8, including the new K6
+  classification in `table_parts.rs`) and three producer reads. W12 checks the marker before
+  destruction, E5 checks before updating generated text, and E1 checks a wrapper in
+  `fixup.rs:121`. Each producer read is removed with its producer.
 
 Classification follows §1.1's rule in both sections, with these conservative choices:
 - The live scan treats `test` and `feature = "fixtures"` as test-only. The fixture boundary script checks
@@ -368,9 +378,8 @@ Comment-only lines are dropped, as in `layout-box-reader-trip-wire.sh`'s `strip_
 **Allowlist format.** It follows the ECS-mission precedent, a header of `#` lines and TAB-separated rows:
 `section id kind path normalised_text`. `section` ∈ {`produce`, `read`}; `id` ∈ the frozen set; `kind` ∈ {`write`,
 `create`, `mark`, `content`} in `produce` and `read` in `read`; `normalised_text` is the key text: the call's
-lines in `produce` (Population above), the token's line in `read`, with whitespace runs collapsed. There are 40 rows at the base: 24 in `produce` (§1.2 table; E1–E4 have one `create` and one `mark` row
-each; W14 and W15 have equal text) and 16 in `read` (§1.3 table's 12 and the four producer-side reads; K2's
-`:254` and `:294` have equal text, which the multiset allows). The header says: edited by hand only to delete
+lines in `produce` (Population above), the token's line in `read`, with whitespace runs collapsed. There are 28 rows after BF-1, with 12 in `produce` and 16 in `read`. W14 and W15 have equal text,
+as do two K2 rows. The multiset preserves both occurrences. The header says: edited by hand only to delete
 rows; a deletion lands in the commit that deletes or rewrites the line; BX-3 and BX-4 empty the file, and BX-5
 deletes it (rule L3). Freezing K1–K8 widens
 the umbrella's ruling, whose ratchet covers W1–W15 and E1–E5 only (umbrella §5 BX-0 row), by PM 1833. It is the
@@ -382,8 +391,8 @@ caught either.
    - A live match without a row fails, naming file:line, the section and the umbrella's "Exit criterion (ruling,
      adopted)" (§0, umbrella `:41` at `b0a270cd`); the rest of the message is the checker's own wording.
    - A row without a live line fails as "stale row: delete it in this commit", naming the row's ID.
-2. Every `id` is in `FROZEN` (NEW). `FROZEN` maps each of the 28 IDs to the multiset of its rows' (section, kind,
-   normalised text) at the base and to the slice that deletes it: BX-3 for W12–W15, E4, E5 and K1–K8, BX-4 for W1–W11 and E1–E3 (§1.3,
+2. Every `id` is in `FROZEN` (NEW). `FROZEN` maps each of the 18 IDs to the multiset of its rows' (section, kind,
+   normalised text) at the base and to the slice that deletes it: BX-3 for W12–W15, E4, E5 and K1–K8, BX-4 for W1–W3 and E1 (§1.3,
    "How producer slices delete rows" below). `FROZEN` is where the corrected BX-3 Removes column lives (K1–K8, not
    "K1–K5 and K7"). The umbrella's column is not edited, because the umbrella is at 999 lines.
 3. An ID is present whole or not at all: for every ID the allowlist holds, the multiset of its rows' (section,
@@ -452,7 +461,7 @@ Each attribute in scope must pass three rules:
   `#[ignore]`"). Whether a slice has landed is derived from the allowlist file and `FROZEN`:
   - BX-3 (or BX-4) has landed when the file is absent, or when no row carries an ID whose `FROZEN` slice is BX-3 (or
     BX-4);
-  - BX-5 has landed when the file is absent. BX-3 and BX-4 together delete all 40 rows (below), so "no row" is
+  - BX-5 has landed when the file is absent. BX-3 and BX-4 together delete all 28 rows (below), so "no row" is
     their landing, not BX-5's: the file is then present and empty, and BX-5 has not landed. BX-5's own signal is
     deleting the file. With the file absent, the allowed multiset is empty in both sections, so every live match is
     a finding: that is the umbrella's "empty and absolute". Deleting the file early is therefore never green while a
@@ -470,10 +479,10 @@ Exit 1 means findings. Exit 2 means it could not scan: a parse error, an untermi
 zero or two cell tables.
 That is the same "2 = unscanned, not clean" convention as `plan-memo-umbrella-check.py`.
 
-**How producer slices delete rows.** BX-3 deletes, in `produce`, W12–W15, E4 and E5 (seven rows, counting E4's two;
-rev 1 said eleven, a miscount) and, in `read`, K1–K8 and the W12 and E5 reads (fourteen rows): 21 in all. BX-4
-deletes, in `produce`, W1–W11 and E1–E3 (seventeen rows) and, in `read`, the E2 and E3 reads (two rows): 19 in all.
-21 + 19 = 40. BX-2 deletes none: it moves the invocation of W1–W11, not the lines. If BX-2's hoist moves a
+**How producer slices delete rows.** BX-3 deletes seven production rows (W12–W15, E4, E5)
+and 15 reads (K1–K8, W12 and E5). BX-4 deletes five production rows (W1–W3 and E1)
+and the E1 read. Together these remove 22 + 6 = 28 rows. BX-2 changes the invocation of
+table fixup and deletes no rows. If BX-2's hoist moves a
 W-line to another file, the row's path changes in the same commit. That is a path edit of an existing row, not an
 addition, so the test pins that the ID and text stay equal (T-move, §4.2). After BX-3 and BX-4 the file is present
 and empty; BX-5 deletes it (rule L3), which is the umbrella's "empty and absolute". `FROZEN`, `PLAN_NAMES` and
@@ -490,12 +499,12 @@ rather than unseen. What remains, each with its receiver:
   `#11-render-tree-write-through-out-of-path-callee` (registered by PM 1839; §6). The BX-0 PR cites it only after
   its ledger row exists (the PMO writes it from PM 1839).
 - A new caller, in the five paths, of a function that contains a frozen W row (for example a second call of
-  `ensure_table_wrappers`, `elidex-layout/src/layout/mod.rs:148`). The W line is frozen and counted once, however
+  `fixup`, `elidex-layout-table/src/fixup.rs:157`). The W line is frozen and counted once, however
   many callers reach it, so a new caller adds reach without adding a line. The receiver is the slice that deletes
-  the row's producer: BX-4 for W1–W11, BX-3 for W12–W15, whose cutovers remove the function's writes for every
+  the row's producer: BX-4 for W1–W3, BX-3 for W12–W15, whose cutovers remove the function's writes for every
   caller.
 - The same for a creator: a new caller, in the five paths, of a function that contains a frozen E row (for example a
-  second call of E2's `find_or_create_anonymous`). The receiver is BX-4 for E1–E3 and BX-3 for E4–E5.
+  second call of E1's `create_wrapper`). The receiver is BX-4 for E1 and BX-3 for E4–E5.
 - A new caller of a reader that is already frozen (for example K4's `child_text_content`). The reader's line is
   frozen; BX-3 deletes it (§1.3), and its callers get whatever replaces it. The receiver is BX-3.
 - An `#[ignore]` naming BX-1 or BX-2 in the window between that slice's landing and the first landing of BX-3 or
@@ -641,8 +650,8 @@ If a file passes 800 lines in the PR, it is split by row group before review.
     `runtime.with_bound` (the bracket the shell's tests use, `animation/frame_tests.rs:607`), with `EntryCounter`
     installed. That is the reach umbrella §5.1's X01 row names: once a script read forces layout, every W-row runs
     inside a script task.
-- **Fixtures.** (T) a block with an orphan cell, and a table with direct cells, which run W1–W11 and E1–E3 in layout.
-  Both are built with `display`, which the producers key on (`anonymous_table.rs:48`): a cell is a `div` with
+- **Fixtures.** (T) a block with an orphan cell, and a table with direct cells, which exercise W1, W2 and E1 in layout (W3 handles insertion failure).
+  Both are built with `display`, which the producers key on (`fixup.rs:227`): a cell is a `div` with
   `display: table-cell`, under a block parent or under a `div` with `display: table`. The tag forms cannot be parsed:
   a `td` start tag in body is ignored (HTML §13.2.6.4.7 The "in body" insertion mode, "Parse error. Ignore the
   token."), and a `td` in `table` gets a `tbody` (§13.2.6.4.9 The "in table" insertion mode); `webref body html
@@ -663,7 +672,7 @@ If a file passes 800 lines in the PR, it is split by row group before review.
 | M4 | `<base>`, form-control, handler-attribute and canvas consumers | form control: a `select` whose `option` has `option::before { content: "x" }` (fixture (G)); the test writes a sentinel string into that option's cached label, `FormControlState.options[i].text` on the `select` (a test-only write) | whether the sentinel survives the pass. The field is re-derived on every Insert or Remove under an option: `FormControlReconciler::handle`'s Insert / Remove arms (`elidex-form/src/reconciler.rs:43-47`) → `sync_child_text` (`:71-72`) → `refresh_ancestor_labels` → `refresh_display_label` (`select/mod.rs:348-372`). Base and handler consumers: via M0 (below) | form control: script inserts a Text under the option → the sentinel is replaced. Base, handler: M0's control |
 | M5 | focus cleared without a dispatcher | focused `input` inside the orphan cell | `document.activeElement` before / after | script removal of the focused input → focus reset (HTML §2.1.4 step 2) |
 | M6 | `inclusive_descendants_version` on both parents | versions of the author parent and the wrapper | advances during the pass | script edit → advance |
-| M7 | slot re-derivation; a slotted light child moved under a wrapper | host with a `display: table-cell` light child assigned to a slot | `assignedNodes()`, the child's DOM parent, slot-change signals | script move of the child → assignment changes |
+| M7 | slot re-derivation; a slotted light child moved under a wrapper | `display: table` host with a `display: table-cell` light child assigned to a slot | `assignedNodes()`, the child's DOM parent, slot-change signals | script move of the child → assignment changes |
 | M8 | UA summary-slot evaluation | the production shape: (T)'s orphan cell under a parsed `<details open>`, that is `<details open><div style="display: table-cell">` (one execution; a fixture-built host is not used, below) | no count at the base (generic branch, below). At the re-measure: `summary_evaluations_fixture(details)` delta during the pass (`elidex-ecs/src/dom/slot/mutation.rs:20`; `fixtures` feature on in `elidex-shell`'s dev-dependencies, `Cargo.toml:56`) | none at the base (generic branch, below) |
 | M9 | MutationObserver records: none | subtree observer over the table and over `p` | records after a microtask checkpoint | script edit → ≥ 1 record |
 
@@ -745,7 +754,7 @@ about; M8 is therefore one execution. The path from a shadowed host to W3 / W4, 
 | H3 | §5.3 "Hit results" last sentence; record §9.1 #3 | `PipelineResult::hit_test` at a point inside generated text and inside an anonymous cell's padding | whether the hit entity carries `PseudoElementMarker` / `AnonymousTableMarker`; the hover chain's first entity | a point in author text → its Text / element |
 | H4 | record §9.1 #6 (the C-version base reading) | version before / after `re_render` on (G), twice with no DOM change; the content state's `last_render_dom_version` comparison (`content/event_loop.rs:445`) | advances per pass; whether the next tick compares equal | a script edit → the comparison is unequal |
 | H5 | §5 "Routed" (c): "Whether layout lays out a replaced element's children today" | `<img>`, `<input>` and `<video>`, each given a child element by script, then laid out | whether the child holds `LayoutBox` or a fragment (geometry seam) | the same child under a `div` → laid out |
-| H6 | §7 proposal 1 facets | (i) W2's pool: after a run is removed and the table is laid out again, a parentless wrapper element exists, and whether `root_entities()` yields it; (ii) `cell.parentNode.tagName` after layout of (T); (iii) `p.matches(':empty')` (Selectors 4 §13.2 `:empty` pseudo-class) after a style pass on (G); (iv) the accessibility tree has a `TextRun` "x" under `p`, and the name of `<span role=button>` with `::before` "x" / `::after` "z" around "y" (ACCNAME 1.2 §4.3.2 Computation steps, the umbrella's §3 row) | each value | (ii) / (iii) before any pass; (iv) a real child "x" |
+| H6 | §7 proposal 1 facets | (i) after a run is removed and the table is laid out again, whether a wrapper loses its parent and whether `root_entities()` yields it; (ii) `cell.parentNode.tagName` after layout of (T); (iii) `p.matches(':empty')` (Selectors 4 §13.2 `:empty` pseudo-class) after a style pass on (G); (iv) the accessibility tree has a `TextRun` "x" under `p`, and the name of `<span role=button>` with `::before` "x" / `::after` "z" around "y" (ACCNAME 1.2 §4.3.2 Computation steps, the umbrella's §3 row) | each value | (ii) / (iii) before any pass; (iv) a real child "x" |
 | H7 | §3.1 adjacent surface (PM 12-12: `Text.wholeText` is in the list) | `<p>y</p>` with `p::before { content: "x" }`; `p.lastChild.wholeText` (DOM §4.11 Interface Text, `#dom-text-wholetext`) before and after a style pass (`GetWholeText`, `elidex-dom-api/src/char_data/char_data_handlers.rs:58`) | the string | two author Text siblings → joined |
 
 **Disposition of results (acceptance A-4, §5).** A result that agrees with the umbrella's reading is recorded in
@@ -852,7 +861,7 @@ record half runs now, and its dispatcher-entry half carries the attribute with B
 - `mise run ci` before push.
 
 **Acceptance.**
-- A-1. The ratchet exits 0 on the head with 40 rows (24 in `produce`, 16 in `read`), no cell-lint finding and no
+- A-1. The ratchet exits 0 on the head with 28 rows (12 in `produce`, 16 in `read`), no cell-lint finding and no
   name-ban finding (N1–N3).
   Every control and mutant of §4.2 behaves as stated, and the `tools` job is green.
 - A-2. Each §4.3 row and §4.4 hypothesis has run in each regime that applies to it. Either it is measured (its
@@ -930,11 +939,11 @@ No question is open.
 
 ## §8. Results (filled in by the BX-0 PR at its head)
 
-Measured at `507e396b818c6688de1a4d2e63cc4fc065ac20e5` with separate worktree build directories. The subsequent census and memo commit leaves `crates/` unchanged.
+Effects and contract cells remeasured at `bac66e923a1cb00a62ba13d8fac7cdcd8d1ff03e` after BF-1. The fixtures share a font family list across platforms. M7 uses a table host because BF-1 skips assigned nodes under ordinary blocks. The test checks that the shadow root receives the anonymous row. C-slot retains the block case.
 
 ### Effects and hypotheses
 
-`cargo test -p elidex-shell --all-features render_constructs -- --nocapture --test-threads=2` ran 36 tests successfully with 40 contract cases ignored. The following lines are sorted by row. M4 base URL and handler attributes are via M0. The producer and applicable positive-control assertions passed.
+`cargo test -p elidex-shell --all-features render_constructs -- --nocapture --test-threads=2` ran 41 tests successfully with 35 contract cases ignored. The following lines are sorted by row. M4 base URL and handler attributes are via M0. The producer and applicable positive-control assertions passed.
 
 ```text
 BX0 H-bound R-frame G false
@@ -943,14 +952,14 @@ BX0 H2 R-bound G 0
 BX0 H2 R-bound T 0
 BX0 H2 R-frame G 0
 BX0 H2 R-frame T 0
-BX0 H3 R-frame G target=Some(9v1) pseudo=true anonymous=false hover=Some(9v1)
-BX0 H3 R-frame T target=Some(12v1) pseudo=false anonymous=true hover=Some(12v1)
+BX0 H3 R-frame G target=Some(11v1) pseudo=true anonymous=false hover=Some(11v1)
+BX0 H3 R-frame T target=Some(14v1) pseudo=false anonymous=true hover=Some(14v1)
 BX0 H4 R-frame G before/after/equal=[(11, 13, true), (13, 15, true)]
 BX0 H5 R-frame img box/fragment=(true, true)
 BX0 H5 R-frame input box/fragment=(false, false)
 BX0 H5 R-frame video box/fragment=(true, true)
 BX0 H6 R-frame G empty=false text_run=true name="x y z"
-BX0 H6 R-frame T live=true parentless=true root=true parent=TR
+BX0 H6 R-frame T live=true parentless=false root=false parent=TR
 BX0 H7 R-frame G y->xy
 BX0 M0 R-bound G insert/remove/text/replace/split/merge/attr/clone/adopt=[1, 0, 0, 0, 0, 0, 0, 0, 0]
 BX0 M0 R-bound G-empty insert/remove/text/replace/split/merge/attr/clone/adopt=[1, 0, 0, 0, 0, 0, 0, 0, 0]
@@ -959,7 +968,7 @@ BX0 M0 R-frame G insert/remove/text/replace/split/merge/attr/clone/adopt=[0, 0, 
 BX0 M0 R-frame G-empty insert/remove/text/replace/split/merge/attr/clone/adopt=[0, 0, 0, 0, 0, 0, 0, 0, 0]
 BX0 M0 R-frame T insert/remove/text/replace/split/merge/attr/clone/adopt=[0, 0, 0, 0, 0, 0, 0, 0, 0]
 BX0 M1 R-bound G true/1/true/1->true/2/true/2
-BX0 M1 R-bound T true/1/true/1->true/0/true/0
+BX0 M1 R-bound T true/1/true/1->true/1/true/1
 BX0 M1 R-frame G no-control: Range detached at unbind before and after render; receiver: unbind umbrella C4
 BX0 M1 R-frame T no-control: Range detached at unbind before and after render; receiver: unbind umbrella C4
 BX0 M2 R-bound T true/DIV/false->false/TABLE/false
@@ -970,12 +979,12 @@ BX0 M4 R-bound G sentinel_survived=false
 BX0 M4 R-frame G sentinel_survived=true
 BX0 M5 R-bound T focused=true->false
 BX0 M5 R-frame T focused=true->false
-BX0 M6 R-bound G author=7->9 new_child=absent->0
-BX0 M6 R-bound T author=14->26 new_child=absent->26
-BX0 M6 R-frame G author=7->9 new_child=absent->0
-BX0 M6 R-frame T author=14->26 new_child=absent->26
-BX0 M7 R-bound T 1/true/true/0->1/false/false/0
-BX0 M7 R-frame T 1/true/true/0->1/false/false/0
+BX0 M6 R-bound G author=9->11 new_child=absent->0
+BX0 M6 R-bound T author=16->28 new_child=absent->28
+BX0 M6 R-frame G author=9->11 new_child=absent->0
+BX0 M6 R-frame T author=16->28 new_child=absent->28
+BX0 M7 R-bound T 1/true/true/0->0/false/false/0
+BX0 M7 R-frame T 1/true/true/0->0/false/false/0
 BX0 M8 R-bound T no-control: a parsed details has no shadow root and no SummarySlots; receiver: CV-details
 BX0 M8 R-frame T no-control: a parsed details has no shadow root and no SummarySlots; receiver: CV-details
 BX0 M9 R-bound G 0
@@ -988,13 +997,13 @@ PM 1930 accepted the generic branch (t2) for M1 (T, G) and M2 (T) under R-frame.
 
 If C4 lands first, it makes the detachment assertion fail and its PR remeasures the affected R-frame cases. If BX-3 removes the G producer or BX-4 removes the T producer first, that slice removes the corresponding R-frame cases because there is no longer a producer to measure.
 
-H5 contradicts the assumption that the replaced origin suppresses child layout for img and video. Both children have a box and a fragment. The input child has neither. The receiver is the BX-3 predicate memo (§4.4). Both H3 hit targets are render-only, M9 yields zero records, and the measured dispatcher effects occur under R-bound. H6 finds a live parentless pooled wrapper in the root set. H4 records two version advances while the next tick still compares equal.
+H5 contradicts the assumption that the replaced origin suppresses child layout for img and video. Both children have a box and a fragment. The input child has neither. The receiver is the BX-3 predicate memo (§4.4). Both H3 hit targets are render-only, M9 yields zero records, and the measured dispatcher effects occur under R-bound. H6 finds a live wrapper still attached to its parent and absent from the root set. H4 records two version advances while the next tick still compares equal.
 
 ### Contract cells
 
-`cargo test -p elidex-shell --all-features render_constructs_cells -- --include-ignored --test-threads=2` ran all 57 slice cases. At 350c393c this gave 40 failures and 17 passes. After review BX-2 checks only the principal hit, leaving the generated and anonymous expectations in BX-3 and BX-4. This leaves 39 ignored cases and 18 regular cases. All 25 group A and the expressible portions of all 13 group B cells are represented. No cell moved to C. The C-hit wheel sub-case follows PM 1918 in §4.3. The C-root explicit-table control uses the same CSS display roles as its test so the table element’s default inset cannot affect the comparison.
+`cargo test -p elidex-shell --all-features render_constructs_cells -- --include-ignored --test-threads=2` ran all 57 slice cases. At 350c393c this gave 40 failures and 17 passes. After review BX-2 checks only the principal hit, leaving the generated and anonymous expectations in BX-3 and BX-4. BF-1 also makes C-roots (pool), C-slot, C-range (table) and C-focus pass. The new run has 22 regular passes and 35 expected failures, all ignored in the normal suite. All 25 group A and the expressible portions of all 13 group B cells are represented. No cell moved to C. The C-hit wheel sub-case follows PM 1918 in §4.3. The C-root explicit-table control uses the same CSS display roles as its test so the table element’s default inset cannot affect the comparison.
 
-Layout BF-1 (`#11-anonymous-table-fixup-source-preservation`) receives **C-xy (author content loss)** first. BX-4 keeps the regression cell. The test keeps the original IDs across layout and checks document membership separately. After appending Y, lookup loses X. After prepending W, lookup loses X and Y. The explicit-row control retains all three.
+Layout BF-1 (#1068) restores the original X and Y identities after append and prepend. C-xy retains the same IDs for X, XY and WXY over two passes each. Glyph placement, document membership, accessibility roles and hits match the explicit-row control. Only the parent differs, so BX-4 keeps this cell.
 
 The case prefix identifies the owning slice. BX-1 repairs stale roots, BX-2 repairs the hit boundary and move, BX-3 removes generated DOM children and BX-4 removes table fixup writes. For the BX-5 standing checks, C-version depends on BX-3 (G) and C-mo and C-roots depend on BX-3 (G) and BX-4 (T). The receiver column preserves the specific slot and plan exceptions required by §4.6.
 
@@ -1002,7 +1011,7 @@ The case prefix identifies the owning slice. BX-1 repairs stale roots, BX-2 repa
 |---|---|---|---|---|
 | C-hit-stale | `bx1::c_hit_stale_removed` | red | BX-1 | Hit still returns the removed element. |
 | C-roots | `bx1::c_roots_display` | red | BX-1 | The removed element remains in root_entities(). |
-| C-roots | `bx1::c_roots_pool` | red | BX-1 | A surplus anonymous table from the reuse pool is enumerated as a root. |
+| C-roots | `bx1::c_roots_pool` | green | — | Passes after BF-1. |
 | C-roots | `bx1::c_roots_removed_geometry` | red | #11-layout-box-retained-after-display-none | The removed element keeps its LayoutBox, one fragment and 3000 px extent vs 91.2 px in the control. |
 | C-a11y-contents | `bx2::c_a11y_contents` | green | — | — |
 | C-a11y-labelledby-hidden | `bx2::c_a11y_labelledby_hidden` | green | — | — |
@@ -1036,31 +1045,31 @@ The case prefix identifies the owning slice. BX-1 repairs stale roots, BX-2 repa
 | C-scroll-gen | `bx3::c_scroll_gen` | green | — | — |
 | C-slot-gen | `bx3::c_slot_gen` | green | — | — |
 | C-unassigned-gen | `bx3::c_unassigned_gen` | green | — | — |
-| C-xy | `bx4::c_xy` | red | BX-4 | Appending Y loses X from document ID lookup. Prepending W then loses both X and Y. Parent, paint, accessibility and hit answers diverge from the explicit row. |
+| C-xy | `bx4::c_xy` | red | BX-4 | Only parent identity differs at X, XY and WXY. |
 | C-a11y-anon | `bx4::c_a11y_anon` | red | BX-4 | The cell is absent from its author parent's accessible children. |
 | C-ce | `bx4::c_ce` | red | BX-4 | The connected custom element logs two disconnect/connect pairs. |
-| C-focus | `bx4::c_focus` | red | BX-4 | The input loses focus on layout after appending Y. |
+| C-focus | `bx4::c_focus` | green | — | Passes after BF-1. |
 | C-hit | `bx4::c_hit` | red | BX-4 | Hit in the margin returns the anonymous cell instead of the author row. |
 | C-idem | `bx4::c_idem` | green | — | — |
 | C-iter | `bx4::c_iter` | red | BX-4 | The iterator reference moves from the author's DIV to a TABLE. |
-| C-probe | `bx4::c_probe` | red | BX-4 | Layout dispatches 11 events and advances the document version from 15 to 26. |
-| C-range | `bx4::c_range` | red | BX-4 | Both boundaries at offset 1 move to 0. |
+| C-probe | `bx4::c_probe` | red | BX-4 | Layout dispatches 11 events and advances the document version from 17 to 28. |
+| C-range | `bx4::c_range` | green | — | Passes after BF-1. |
 | C-range | `bx4::c_range_title` | red | BX-4 | The Page range leaves its Text and collapses to offset 0. |
-| C-reach | `bx4::c_reach` | red | BX-4 | The orphan cell changes parent in both cases. The contents case also loses ACB paint order. |
+| C-reach | `bx4::c_reach` | red | BX-4 | The orphan cell changes parent in both cases. Both cases now retain ACB paint order. |
 | C-reach-script | `bx4::c_reach_script` | red | BX-4 | X loses its table parent and both row queries see an extra tr. |
 | C-root | `bx4::c_root` | green | — | — |
 | C-rows | `bx4::c_rows` | red | BX-4 | The second thead introduces one row. |
-| C-slot | `bx4::c_slot` | red | BX-4 | The original assignment and light parent are lost. |
+| C-slot | `bx4::c_slot` | green | — | Passes after BF-1. |
 | C-tbl-walk | `bx4::c_tbl_walk` | red | BX-4 | The cell's direct parent becomes the anonymous row. |
 | C-title | `bx4::c_title` | red | BX-4 | Both title strings become empty and Page loses its title parent. |
 | C-mo | `bx5::c_mo_entries` | red | BX-5 | Render reaches the dispatcher 11 times even with zero observer records. |
 | C-mo | `bx5::c_mo_records` | green | — | — |
-| C-roots | `bx5::c_roots` | red | BX-5 | The number of node entities grows from 17 to 20. |
-| C-version | `bx5::c_version` | red | BX-5 | The warmed document version advances from 8 to 10. |
+| C-roots | `bx5::c_roots` | red | BX-5 | The number of node entities grows from 19 to 22. |
+| C-version | `bx5::c_version` | red | BX-5 | The warmed document version advances from 10 to 12. |
 
 ### Reader census
 
-`python3 .claude/tools/render_constructs_ratchet.py --reader-census` counted 108 production lines in 42 files (78 child, 28 parent, 2 order). The TSV header records the measured commit above. The classifier found zero production lines among the 1,870 nonblank Rust additions.
+`python3 .claude/tools/render_constructs_ratchet.py --reader-census` counted 108 production lines in 42 files (78 child, 28 parent, 2 order). The historical TSV remains pinned to `507e396b`. BF-1 removed `anonymous_table.rs`. The TSV control pins its five retired rows exactly and still checks all other paths against the index. The classifier found zero production lines among the 1,870 nonblank Rust additions.
 
 ## §9. Plan-review dispositions
 

@@ -5,7 +5,7 @@ Plan of record: docs/plans/2026-12-render-constructs-bx0-census-ratchet.md (sect
 docs/plans/2026-12-render-constructs-out-of-dom-tree.md. The allowlist is `render-constructs-allowlist.tsv`:
 header of `#` lines, then TAB-separated rows `section id kind path normalised_text`. It is edited by hand only to
 delete rows, in the commit that deletes or rewrites the line; BX-3 and BX-4 empty it and BX-5 deletes it. There
-is no command that appends a row. `FROZEN` below is the frozen set of IDs (W1-W15, E1-E5, K1-K8) with each ID's
+is no command that appends a row. `FROZEN` below is the frozen set of IDs (W1-W3, W12-W15, E1, E4-E5, K1-K8) with each ID's
 rows and the slice that deletes it; it cannot grow (T-frozen pins it).
 
 Population, by property, on the masked token stream (comments, strings and char literals blanked by
@@ -93,37 +93,13 @@ IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 # The frozen set: id -> (the slice that deletes it, the multiset of its rows' (section, kind, text) at the base).
 FROZEN = {
     "W1": ("BX-4", (
-        ('produce', 'write', 'let _ = dom.insert_before(parent, c, anon);'),
+        ('produce', 'write', 'let inserted = dom.insert_children_before(wrapper, &members, reference);'),
     )),
     "W2": ("BX-4", (
-        ('produce', 'write', 'let _ = dom.remove_child(parent, anon);'),
+        ('produce', 'write', 'if !dom.insert_children_before(home, &[wrapper], reference) {'),
     )),
     "W3": ("BX-4", (
-        ('produce', 'write', 'let _ = dom.insert_before(parent, entity, children[0]);'),
-    )),
-    "W4": ("BX-4", (
-        ('produce', 'write', 'let _ = dom.insert_before(parent, w, children[0]);'),
-    )),
-    "W5": ("BX-4", (
-        ('produce', 'write', 'let _ = dom.append_child(wrapper, child);'),
-    )),
-    "W6": ("BX-4", (
-        ('produce', 'write', 'let _ = dom.append_child(anon, c);'),
-    )),
-    "W7": ("BX-4", (
-        ('produce', 'write', 'let _ = dom.append_child(anon, c);'),
-    )),
-    "W8": ("BX-4", (
-        ('produce', 'write', 'let _ = dom.append_child(parent, anon);'),
-    )),
-    "W9": ("BX-4", (
-        ('produce', 'write', 'let _ = dom.append_child(parent, anon);'),
-    )),
-    "W10": ("BX-4", (
-        ('produce', 'write', 'let _ = dom.remove_child(entity, child);'),
-    )),
-    "W11": ("BX-4", (
-        ('produce', 'write', 'let _ = dom.append_child(anon_row, cell);'),
+        ('produce', 'write', 'let _ = dom.destroy_entity(wrapper);'),
     )),
     "W12": ("BX-3", (
         ('produce', 'write', 'if dom.world().get::<&PseudoElementMarker>(child).is_ok() && !dom.destroy_entity(child) {'),
@@ -139,18 +115,9 @@ FROZEN = {
         ('produce', 'write', 'let _ = dom.append_child(entity, pe_entity);'),
     )),
     "E1": ("BX-4", (
-        ('produce', 'create', 'let w = dom.create_element_with_owner(tag, elidex_ecs::Attributes::default(), owner);'),
-        ('produce', 'mark', '.insert(w, (AnonymousTableMarker, anon_style));'),
-    )),
-    "E2": ("BX-4", (
-        ('produce', 'create', 'let anon = dom.create_element_with_owner(tag, Attributes::default(), owner);'),
-        ('produce', 'mark', 'let _ = dom.world_mut().insert(anon, (AnonymousTableMarker, style));'),
-        ('read', 'read', 'let has_marker = dom.world().get::<&AnonymousTableMarker>(child).is_ok();'),
-    )),
-    "E3": ("BX-4", (
-        ('produce', 'create', 'let anon = dom.create_element_with_owner(tag, Attributes::default(), owner);'),
-        ('produce', 'mark', 'let _ = dom.world_mut().insert(anon, (AnonymousTableMarker, style));'),
-        ('read', 'read', 'dom.world().get::<&AnonymousTableMarker>(child).is_ok()'),
+        ('produce', 'create', 'let wrapper = dom.create_element_with_owner(tag, Attributes::default(), owner);'),
+        ('produce', 'mark', '.insert(wrapper, (AnonymousTableMarker, style));'),
+        ('read', 'read', 'dom.world().get::<&AnonymousTableMarker>(node).is_ok()'),
     )),
     "E4": ("BX-3", (
         ('produce', 'create', 'let pe_entity = dom.create_text_with_owner(String::new(), owner);'),
@@ -179,6 +146,7 @@ FROZEN = {
         ('read', 'read', 'dom.world().get::<&PseudoElementMarker>(entity).is_ok()'),
     )),
     "K6": ("BX-3", (
+        ('read', 'read', 'let generated = dom.world().get::<&PseudoElementMarker>(child).is_ok();'),
         ('read', 'read', 'if dom.world().get::<&PseudoElementMarker>(entity).is_ok() {'),
         ('read', 'read', 'if dom.world().get::<&PseudoElementMarker>(child).is_ok() {'),
     )),
@@ -946,7 +914,7 @@ def frozen_findings(rows):
         by_id[r.id].append(r)
     for i, rs in sorted(by_id.items()):
         if i not in FROZEN:
-            out.append("row %s: `%s` is not in the frozen set (W1-W15, E1-E5, K1-K8); the allowlist cannot grow" % (rs[0].lineno, i))
+            out.append("row %s: `%s` is not in the frozen set (W1-W3, W12-W15, E1, E4-E5, K1-K8); the allowlist cannot grow" % (rs[0].lineno, i))
             continue
         have = collections.Counter((r.section, r.kind, r.text) for r in rs)
         want = collections.Counter(FROZEN[i][1])

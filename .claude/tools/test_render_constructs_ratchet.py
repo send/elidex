@@ -629,7 +629,15 @@ def c_census_tsv(case):
         and known["hit-result-consumer"] == 5, known)
     chk(not [r for r in rows if r[0] == HIT_TEST and int(r[1]) >= 277], "a line of hit_test.rs's test module is in the TSV")
     tracked = set(mod.git_tracked(REPO))
-    chk(all(r[0] in tracked for r in rows), "a row's path is not tracked")
+    # BF-1 removed this file after the pinned measurement. Check the exact
+    # retired rows even in a shallow checkout without the measurement commit.
+    retired = "crates/layout/elidex-layout/src/layout/anonymous_table.rs"
+    missing = [tuple(r) for r in rows if r[0] not in tracked]
+    expected = [(retired, line, accessor, "child", "elidex-layout", "layout", "five-helper")
+                for line, accessor in (("44", "composed_children_flat"), ("62", "composed_children_flat"),
+                                       ("84", "composed_children_flat"), ("104", "composed_children"),
+                                       ("113", "composed_children_flat"))]
+    chk(missing == expected, ("unexpected untracked census rows", missing))
 
 
 def c_census_cli(case):
@@ -748,7 +756,7 @@ class Controls(Scratch):
     def test_the_allowlist_shape(self):
         base = [entry for _, entries in FROZEN_LITERAL.values() for entry in entries]
         self.assertEqual((len(base), sum(s == "produce" for s, _, _ in base),
-                          sum(s == "read" for s, _, _ in base)), (40, 24, 16))
+                          sum(s == "read" for s, _, _ in base)), (28, 12, 16))
         rows = mod.load_allowlist(ALLOWLIST) or []
         for key in {row.id for row in rows}:
             self.assertCountEqual([(r.section, r.kind, r.text) for r in rows if r.id == key],
@@ -758,37 +766,13 @@ class Controls(Scratch):
 # T-frozen: the base map as a literal, held apart from the checker's: id -> (deleting slice, [(section, kind, text)]).
 FROZEN_LITERAL = {
     "W1": ("BX-4", [
-        ('produce', 'write', 'let _ = dom.insert_before(parent, c, anon);'),
+        ('produce', 'write', 'let inserted = dom.insert_children_before(wrapper, &members, reference);'),
     ]),
     "W2": ("BX-4", [
-        ('produce', 'write', 'let _ = dom.remove_child(parent, anon);'),
+        ('produce', 'write', 'if !dom.insert_children_before(home, &[wrapper], reference) {'),
     ]),
     "W3": ("BX-4", [
-        ('produce', 'write', 'let _ = dom.insert_before(parent, entity, children[0]);'),
-    ]),
-    "W4": ("BX-4", [
-        ('produce', 'write', 'let _ = dom.insert_before(parent, w, children[0]);'),
-    ]),
-    "W5": ("BX-4", [
-        ('produce', 'write', 'let _ = dom.append_child(wrapper, child);'),
-    ]),
-    "W6": ("BX-4", [
-        ('produce', 'write', 'let _ = dom.append_child(anon, c);'),
-    ]),
-    "W7": ("BX-4", [
-        ('produce', 'write', 'let _ = dom.append_child(anon, c);'),
-    ]),
-    "W8": ("BX-4", [
-        ('produce', 'write', 'let _ = dom.append_child(parent, anon);'),
-    ]),
-    "W9": ("BX-4", [
-        ('produce', 'write', 'let _ = dom.append_child(parent, anon);'),
-    ]),
-    "W10": ("BX-4", [
-        ('produce', 'write', 'let _ = dom.remove_child(entity, child);'),
-    ]),
-    "W11": ("BX-4", [
-        ('produce', 'write', 'let _ = dom.append_child(anon_row, cell);'),
+        ('produce', 'write', 'let _ = dom.destroy_entity(wrapper);'),
     ]),
     "W12": ("BX-3", [
         ('produce', 'write', 'if dom.world().get::<&PseudoElementMarker>(child).is_ok() && !dom.destroy_entity(child) {'),
@@ -804,18 +788,9 @@ FROZEN_LITERAL = {
         ('produce', 'write', 'let _ = dom.append_child(entity, pe_entity);'),
     ]),
     "E1": ("BX-4", [
-        ('produce', 'create', 'let w = dom.create_element_with_owner(tag, elidex_ecs::Attributes::default(), owner);'),
-        ('produce', 'mark', '.insert(w, (AnonymousTableMarker, anon_style));'),
-    ]),
-    "E2": ("BX-4", [
-        ('produce', 'create', 'let anon = dom.create_element_with_owner(tag, Attributes::default(), owner);'),
-        ('produce', 'mark', 'let _ = dom.world_mut().insert(anon, (AnonymousTableMarker, style));'),
-        ('read', 'read', 'let has_marker = dom.world().get::<&AnonymousTableMarker>(child).is_ok();'),
-    ]),
-    "E3": ("BX-4", [
-        ('produce', 'create', 'let anon = dom.create_element_with_owner(tag, Attributes::default(), owner);'),
-        ('produce', 'mark', 'let _ = dom.world_mut().insert(anon, (AnonymousTableMarker, style));'),
-        ('read', 'read', 'dom.world().get::<&AnonymousTableMarker>(child).is_ok()'),
+        ('produce', 'create', 'let wrapper = dom.create_element_with_owner(tag, Attributes::default(), owner);'),
+        ('produce', 'mark', '.insert(wrapper, (AnonymousTableMarker, style));'),
+        ('read', 'read', 'dom.world().get::<&AnonymousTableMarker>(node).is_ok()'),
     ]),
     "E4": ("BX-3", [
         ('produce', 'create', 'let pe_entity = dom.create_text_with_owner(String::new(), owner);'),
@@ -844,6 +819,7 @@ FROZEN_LITERAL = {
         ('read', 'read', 'dom.world().get::<&PseudoElementMarker>(entity).is_ok()'),
     ]),
     "K6": ("BX-3", [
+        ('read', 'read', 'let generated = dom.world().get::<&PseudoElementMarker>(child).is_ok();'),
         ('read', 'read', 'if dom.world().get::<&PseudoElementMarker>(child).is_ok() {'),
         ('read', 'read', 'if dom.world().get::<&PseudoElementMarker>(entity).is_ok() {'),
     ]),
@@ -879,7 +855,7 @@ class Frozen(unittest.TestCase):
             elif what == "drop a row":
                 f["K2"] = ("BX-3", f["K2"][1][:-1])
             else:
-                f["W5"] = ("BX-4", (("produce", "write", "let _ = dom.append_child(wrapper, kid);"),))
+                f["W1"] = ("BX-4", (("produce", "write", "let _ = dom.append_child(wrapper, kid);"),))
             with self.assertRaises(AssertionError, msg=what):
                 c_frozen_literal(f)
 
