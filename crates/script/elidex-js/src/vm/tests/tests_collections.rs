@@ -657,3 +657,61 @@ fn object_group_by_property_keys_coerce_and_close() {
         caught && closed===1;",
     );
 }
+
+#[test]
+fn set_predicates_membership_and_brand() {
+    check(
+        "const a=new Set([NaN,-0]), b=new Set([0,NaN,3]), c=new Set([4]);
+        let branded=false;
+        try{Set.prototype.isSubsetOf.call({}, {get size(){throw 1;}});}
+        catch(e){branded=e instanceof TypeError;}
+        branded && a.isSubsetOf.length===1 && a.isSupersetOf.length===1 &&
+        a.isDisjointFrom.length===1 && a.isSubsetOf(b) && b.isSupersetOf(a) &&
+        !a.isSupersetOf(b) && !b.isSubsetOf(a) && !a.isDisjointFrom(b) &&
+        b.isDisjointFrom(c) && c.isDisjointFrom(b) && new Set().isSubsetOf(a);",
+    );
+}
+
+#[test]
+fn set_predicates_size_shortcuts_and_live_has() {
+    check(
+        "const s=new Set([1,2]);let log='';
+        const other={get size(){log+='s';return 1;},
+          get has(){log+='h';return ()=>{throw 1;};},
+          get keys(){log+='k';return ()=>{throw 2;};}};
+        !s.isSubsetOf(other) && !new Set().isSupersetOf(other) && log==='shkshk';",
+    );
+    check(
+        "function test(method,want) {
+            const s=new Set([1,2]);let log='';
+            const other={size:2,keys(){throw 1;},has(k){
+                if(this!==other)throw 2;
+                log+=k;if(k===1){s.delete(2);s.add(3);}
+                return k===1?want:!want;
+            }};
+            return !s[method](other) && log==='13';
+        }
+        test('isSubsetOf',true) && test('isDisjointFrom',false);",
+    );
+}
+
+#[test]
+fn set_predicates_iterator_close() {
+    check(
+        "const s=new Set([1,2]);let closed=0;
+        function test(name,key,finish) {
+            const other={size:1,has(){throw 1;},keys(){
+                if(this!==other)throw 2;
+                let once=false;
+                return {next(){if(once)return {done:true};once=true;return {value:key};},
+                        return(){closed++;return finish();}};
+            }};
+            try{return s[name](other);}catch(e){return e;}
+        }
+        test('isSupersetOf',1,()=>{})===true && test('isDisjointFrom',3,()=>{})===true &&
+        closed===0 && test('isSupersetOf',3,()=>({}))===false &&
+        test('isDisjointFrom',1,()=>({}))===false &&
+        test('isSupersetOf',3,()=>{throw 42;})===42 &&
+        test('isDisjointFrom',1,()=>0) instanceof TypeError && closed===4;",
+    );
+}
