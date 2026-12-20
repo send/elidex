@@ -608,3 +608,44 @@ fn physical_shorthands_expand_all_supported_members() {
     }
     assert!(mismatches.is_empty(), "{mismatches:#?}");
 }
+
+#[test]
+fn inset_assigns_physical_sides_in_order() {
+    let sides = ["top", "right", "bottom", "left"];
+    for (text, expected) in [
+        ("0", ["0px"; 4]),
+        ("auto -2px", ["auto", "-2px", "auto", "-2px"]),
+        ("1px 25% auto", ["1px", "25%", "auto", "25%"]),
+        (
+            "calc(1px + 2px) 2em -3% auto",
+            ["calc(1px + 2px)", "2em", "-3%", "auto"],
+        ),
+        ("inherit", ["inherit"; 4]),
+        ("unset", ["unset"; 4]),
+    ] {
+        let decls = parse_single("inset", &format!("{text} !important"));
+        assert_eq!(decls.len(), 4, "{text}");
+        for ((d, side), v) in decls.iter().zip(sides).zip(expected) {
+            assert_eq!(d.property, side);
+            assert_eq!(d.value.to_css_string(), v);
+            assert!(d.important);
+        }
+    }
+}
+
+#[test]
+fn invalid_inset_is_discarded_as_a_whole() {
+    for text in [
+        "",
+        "1",
+        "auto, 1px",
+        "1px auto 0 0 5px",
+        "1px bogus",
+        "auto inherit",
+        "unset 0",
+        "calc(2px + 3)",
+        "1foo",
+    ] {
+        assert!(parse_single("inset", text).is_empty(), "{text}");
+    }
+}
