@@ -135,6 +135,7 @@ impl VmInner {
 
         // Iterator prototypes (array + string)
         self.register_iterator_prototypes();
+        self.register_collection_iterators(self.iterator_prototype.expect("iterator intrinsic"));
 
         // String.prototype
         self.register_string_prototype();
