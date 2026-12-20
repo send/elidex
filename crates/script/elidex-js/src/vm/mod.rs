@@ -84,6 +84,8 @@ pub(crate) mod wasm_payload;
 #[cfg(feature = "engine")]
 mod webidl_record;
 pub(crate) mod webidl_sequence;
+#[cfg(feature = "engine")]
+mod webidl_string;
 mod well_known;
 #[cfg(feature = "engine")]
 pub(crate) mod worker_thread;

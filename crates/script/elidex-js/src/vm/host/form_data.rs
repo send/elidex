@@ -51,6 +51,7 @@ use super::super::value::{
     JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage,
     PropertyValue, StringId, VmError,
 };
+use super::super::webidl_string::to_usv_string;
 use super::super::{NativeFn, VmInner};
 use super::pair_iterator::{Kind, Source};
 
@@ -466,15 +467,15 @@ fn take_name_arg(
             "Failed to execute '{method}' on 'FormData': 1 argument required, but only 0 present."
         )));
     }
-    super::super::coerce::to_string(ctx.vm, args[0])
+    to_usv_string(ctx, args[0])
 }
 
 /// Build a `FormDataEntry` from an `(name, value, filename?)`
 /// argument tuple. This representation differs from HTML §4.10.22.4
 /// (`#create-an-entry`) in how it stores Blob values:
-/// - `name` is `ToString`-coerced.
+/// - XHR §4 converts names, string values and supplied filenames to USVString.
 /// - A value with VM brand `ObjectKind::Blob` is kept as `FormDataValue::Blob`,
-///   and `filename` (when supplied) is `ToString`-coerced.  The
+///   and `filename` (when supplied) uses the same conversion.  The
 ///   default filename `"blob"` is supplied lazily by the multipart
 ///   encoder when no explicit filename was set.
 /// - All other values, including those with VM brand `ObjectKind::File`,
@@ -490,19 +491,19 @@ fn build_entry(
             args.len()
         )));
     }
-    let name_sid = super::super::coerce::to_string(ctx.vm, args[0])?;
+    let name_sid = to_usv_string(ctx, args[0])?;
     let value_arg = args[1];
 
     let (value, filename) = match value_arg {
         JsValue::Object(obj_id) if matches!(ctx.vm.get_object(obj_id).kind, ObjectKind::Blob) => {
             let filename = match args.get(2).copied() {
                 Some(JsValue::Undefined) | None => None,
-                Some(v) => Some(super::super::coerce::to_string(ctx.vm, v)?),
+                Some(v) => Some(to_usv_string(ctx, v)?),
             };
             (FormDataValue::Blob(obj_id), filename)
         }
         _ => {
-            let sid = super::super::coerce::to_string(ctx.vm, value_arg)?;
+            let sid = to_usv_string(ctx, value_arg)?;
             (FormDataValue::String(sid), None)
         }
     };

@@ -60,6 +60,7 @@ use super::super::value::{
 };
 use super::super::webidl_record::convert_string_record;
 use super::super::webidl_sequence::{webidl_iter_to_vec, webidl_sequence_to_vec, SeqMessages};
+use super::super::webidl_string::to_usv_string;
 use super::super::{NativeFn, VmInner};
 use super::pair_iterator::{Kind, Source};
 
@@ -191,18 +192,6 @@ fn native_url_search_params_constructor(
     Ok(JsValue::Object(id))
 }
 
-/// Web IDL §3.2.12. Replace unpaired surrogates before comparing keys
-/// or exposing values, even when the query is never serialized.
-fn to_usv_string(ctx: &mut NativeContext<'_>, value: JsValue) -> Result<StringId, VmError> {
-    let id = super::super::coerce::to_string(ctx.vm, value)?;
-    let units = ctx.vm.strings.get(id);
-    if char::decode_utf16(units.iter().copied()).all(|unit| unit.is_ok()) {
-        return Ok(id);
-    }
-    let scalar = ctx.vm.strings.get_utf8(id);
-    Ok(ctx.vm.strings.intern(&scalar))
-}
-
 /// URL §6.2 constructor and Web IDL §3.2.25 step 11.
 fn parse_init_entries(
     ctx: &mut NativeContext<'_>,
@@ -307,7 +296,7 @@ fn native_usp_delete(
     let name_sid = take_name_arg(ctx, args, "delete")?;
     let value_sid = match args.get(1).copied() {
         Some(JsValue::Undefined) | None => None,
-        Some(v) => Some(super::super::coerce::to_string(ctx.vm, v)?),
+        Some(v) => Some(to_usv_string(ctx, v)?),
     };
     if let Some(state) = ctx.vm.url_search_params_states.get_mut(&id) {
         match value_sid {
@@ -370,7 +359,7 @@ fn native_usp_has(
     let name_sid = take_name_arg(ctx, args, "has")?;
     let value_sid = match args.get(1).copied() {
         Some(JsValue::Undefined) | None => None,
-        Some(v) => Some(super::super::coerce::to_string(ctx.vm, v)?),
+        Some(v) => Some(to_usv_string(ctx, v)?),
     };
     let present = ctx
         .vm
@@ -537,8 +526,8 @@ fn take_name_value_args(
             args.len()
         )));
     }
-    let name_sid = super::super::coerce::to_string(ctx.vm, args[0])?;
-    let value_sid = super::super::coerce::to_string(ctx.vm, args[1])?;
+    let name_sid = to_usv_string(ctx, args[0])?;
+    let value_sid = to_usv_string(ctx, args[1])?;
     Ok((name_sid, value_sid))
 }
 
@@ -552,7 +541,7 @@ fn take_name_arg(
             "Failed to execute '{method}' on 'URLSearchParams': 1 argument required, but only 0 present."
         )));
     }
-    super::super::coerce::to_string(ctx.vm, args[0])
+    to_usv_string(ctx, args[0])
 }
 
 pub(super) fn pair(vm: &VmInner, id: ObjectId, index: usize) -> Option<(JsValue, JsValue)> {
