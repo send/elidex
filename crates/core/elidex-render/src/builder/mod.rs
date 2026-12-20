@@ -8,6 +8,7 @@
 //! to a single space. Whitespace-only text is discarded.
 
 mod bidi;
+mod canvas;
 mod form;
 mod glyph;
 mod inline;
@@ -140,6 +141,10 @@ pub fn build_display_list_with_scroll(
     let mut font_cache = FontCache::new();
     let has_scroll = scroll_offset.x.abs() > f32::EPSILON || scroll_offset.y.abs() > f32::EPSILON;
 
+    let canvas = canvas::Canvas::select(dom);
+    if let Some(canvas) = &canvas {
+        canvas.paint_color(&mut dl);
+    }
     if has_scroll {
         dl.push(DisplayItem::PushScrollOffset { scroll_offset });
     }
@@ -153,6 +158,7 @@ pub fn build_display_list_with_scroll(
         scroll_offset,
         counter_state: CounterState::new(),
         paged: false,
+        canvas_source: canvas.map(|c| c.source),
         expected_generation: None,
         continuation_entities: None,
     };

@@ -63,6 +63,7 @@ pub fn build_paged_display_lists(
                 scroll_offset: elidex_plugin::Vector::<f32>::ZERO,
                 counter_state,
                 paged: true,
+                canvas_source: None,
                 expected_generation: None,
                 continuation_entities: None,
             };
@@ -232,6 +233,7 @@ pub fn build_paged_display_lists_interleaved(
                 scroll_offset: elidex_plugin::Vector::<f32>::ZERO,
                 counter_state,
                 paged: true,
+                canvas_source: None,
                 expected_generation: Some(generation),
                 continuation_entities: if continuations.is_empty() {
                     None

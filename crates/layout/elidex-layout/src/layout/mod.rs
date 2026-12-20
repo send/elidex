@@ -417,6 +417,11 @@ pub fn layout_fragmented_with_tokens(
     (fragments, tokens)
 }
 
+/// Initial containing block for the most recent screen layout. The document
+/// has no element box, and the root element may be smaller than the viewport.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScreenViewport(pub Size);
+
 /// Layout the entire DOM tree.
 ///
 /// Each element that participates in layout receives a [`LayoutBox`] ECS
@@ -451,6 +456,11 @@ pub fn layout_tree(dom: &mut EcsDom, viewport: Size, font_db: &FontDatabase) {
     // `FragmentTree::publish_completed_screen` is `pub(crate)` to `elidex-ecs`
     // (Codex PR#488 R6).
     dom.screen_layout_pass(|dom| {
+        if let Some(document) = dom.document_root() {
+            let _ = dom
+                .world_mut()
+                .insert_one(document, ScreenViewport(viewport));
+        }
         let roots = find_roots(dom);
         for root in roots {
             layout_root(dom, root, viewport, font_db);
