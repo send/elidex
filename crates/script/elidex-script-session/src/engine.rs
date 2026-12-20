@@ -350,6 +350,13 @@ pub trait HostDriver {
     #[must_use]
     fn next_timer_deadline(&self) -> Option<Instant>;
 
+    /// Whether a task, or a rejected promise that the next checkpoint turns
+    /// into one, waits for a turn of the event loop (WHATWG HTML §8.1.7).
+    /// Peek, don't consume: [`drain_reactions`](ScriptEngine::drain_reactions)
+    /// runs them.
+    #[must_use]
+    fn has_queued_tasks(&self) -> bool;
+
     /// The `navigator.serviceWorker.controller`'s registration scope
     /// (WHATWG SW §3.4.1), or `None` when the page is uncontrolled.
     #[must_use]

@@ -98,6 +98,9 @@ struct ContentState {
     /// [`ControlFlow::Break`](std::ops::ControlFlow::Break) so `run_event_loop`
     /// exits promptly. Never cleared — a torn-down content thread is exiting.
     shutdown_requested: bool,
+    /// Number of the navigation or traversal that started last
+    /// ([`navigation::OngoingNavigation`]).
+    last_navigation: u64,
     hover_chain: Vec<Entity>,
     active_chain: Vec<Entity>,
     /// Whether the caret is currently visible (toggles every 500ms).
@@ -204,10 +207,14 @@ impl ContentState {
 
     /// Send all post-navigation notifications to the browser thread
     /// (title, URL, navigation state, display list).
-    fn notify_navigation(&self, url: &url::Url) {
-        let title = format!("elidex \u{2014} {url}");
-        self.send_title(title);
-        self.send_url_changed(url);
+    ///
+    /// Title and URL come from the installed pipeline's URL (the committed
+    /// document's, `LoadedDocument::url`); with no URL they are skipped.
+    fn notify_navigation(&self) {
+        if let Some(url) = &self.pipeline.url {
+            self.send_title(crate::chrome::window_title(url));
+            self.send_url_changed(url);
+        }
         self.send_navigation_state();
         self.send_display_list();
     }
@@ -252,6 +259,7 @@ impl ContentState {
             traversal_queue: TraversalQueue::new(),
             deferred_reentrant_messages: Vec::new(),
             shutdown_requested: false,
+            last_navigation: 0,
             hover_chain: Vec::new(),
             active_chain: Vec::new(),
             caret_visible: true,
@@ -654,16 +662,47 @@ fn content_thread_main_url(
         return;
     }
 
-    let nh = std::rc::Rc::new(network_handle);
+    let Some(mut state) = load_initial_document(
+        channel,
+        std::rc::Rc::new(network_handle),
+        cookie_jar,
+        web_storage,
+        url,
+        viewport_cell,
+        wake,
+    ) else {
+        return;
+    };
+    event_loop::run_event_loop(&mut state);
+}
+
+/// Load `url` as the tab's first document: build its pipeline, push the history
+/// entry, and send the first-load notifications. `None` after sending
+/// `NavigationFailed` when the load fails.
+///
+/// The entry and the notifications take the installed pipeline's URL (the
+/// post-redirect `LoadedDocument::url`), not the requested `url`.
+fn load_initial_document(
+    channel: LocalChannel<ContentToBrowser, BrowserToContent>,
+    nh: std::rc::Rc<elidex_net::broker::NetworkHandle>,
+    cookie_jar: std::sync::Arc<elidex_net::CookieJar>,
+    web_storage: std::sync::Arc<elidex_storage_core::WebStorageManager>,
+    url: &url::Url,
+    viewport_cell: std::sync::Arc<crate::ipc::ViewportCell>,
+    wake: crate::WakeHandle,
+) -> Option<ContentState> {
     let loaded = match elidex_navigation::load_document(url, &nh, None) {
         Ok(l) => l,
         Err(e) => {
-            eprintln!("Content thread: failed to load {url}: {e}");
+            eprintln!(
+                "Content thread: failed to load {}: {e}",
+                elidex_net::display_url(url)
+            );
             let _ = channel.send(ContentToBrowser::NavigationFailed {
                 url: url.clone(),
                 error: format!("{e}"),
             });
-            return;
+            return None;
         }
     };
     // Read the cell **after** the blocking load returns, so a resize that landed
@@ -692,7 +731,9 @@ fn content_thread_main_url(
     );
 
     let mut nav_controller = NavigationController::new();
-    nav_controller.push(url.clone());
+    if let Some(committed_url) = &pipeline.url {
+        nav_controller.push(committed_url.clone());
+    }
 
     let mut state = ContentState::new(
         channel,
@@ -717,8 +758,8 @@ fn content_thread_main_url(
     // Scan for <iframe> elements present in the initial parsed DOM.
     iframe::scan_initial_iframes(&mut state);
     state.re_render();
-    state.notify_navigation(url);
-    event_loop::run_event_loop(&mut state);
+    state.notify_navigation();
+    Some(state)
 }
 
 // run_event_loop + pump_turn are in event_loop.rs; the BrowserToContent dispatch
@@ -800,6 +841,10 @@ mod test_support;
 mod content_tests;
 
 #[cfg(test)]
+#[path = "../content_button_tests.rs"]
+mod button_tests;
+
+#[cfg(test)]
 #[path = "../content_iframe_security_tests.rs"]
 mod iframe_security_tests;
 
@@ -810,6 +855,10 @@ mod eh_attrs_bind_tests;
 #[cfg(test)]
 #[path = "../content_window_open_tests.rs"]
 mod window_open_tests;
+
+#[cfg(test)]
+#[path = "../content_redirect_commit_tests.rs"]
+mod redirect_commit_tests;
 
 #[cfg(test)]
 #[path = "../content_history_drain_tests.rs"]

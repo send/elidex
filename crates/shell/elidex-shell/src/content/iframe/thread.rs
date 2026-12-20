@@ -125,7 +125,8 @@ pub(super) fn iframe_thread_main(
             Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
         }
 
-        // Frame tick: drain timers.
+        // Frame tick: run queued tasks, drain timers.
+        pipeline.run_queued_tasks();
         let now = Instant::now();
         if pipeline
             .runtime
@@ -311,7 +312,10 @@ pub(in crate::content) fn handle_navigate(
             });
         }
         Err(e) => {
-            eprintln!("OOP iframe navigate to {url} failed: {e}");
+            eprintln!(
+                "OOP iframe navigate to {} failed: {e}",
+                elidex_net::display_url(url)
+            );
         }
     }
 }

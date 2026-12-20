@@ -9,7 +9,7 @@ use crate::arena::NodeId;
 use crate::ast::*;
 use crate::span::Span;
 
-use super::{has_use_strict, BindingKind, ScopeKind, ScopeState};
+use super::{has_use_strict, BindingKind, ScopeKind, ScopePart, ScopeState};
 
 /// Visit a statement for scope analysis.
 #[allow(clippy::too_many_lines)]
@@ -49,8 +49,10 @@ pub(super) fn visit_stmt(prog: &Program, state: &mut ScopeState, stmt_id: NodeId
         }
 
         StmtKind::While { test, body } | StmtKind::DoWhile { body, test } => {
-            visit_expr(prog, state, *test);
-            visit_stmt(prog, state, *body);
+            state.visit_loop(|state| {
+                visit_expr(prog, state, *test);
+                visit_stmt(prog, state, *body);
+            });
         }
         StmtKind::With { object, body } => {
             visit_expr(prog, state, *object);
@@ -69,7 +71,7 @@ pub(super) fn visit_stmt(prog: &Program, state: &mut ScopeState, stmt_id: NodeId
         }
 
         StmtKind::Block(body) => {
-            state.push_scope(ScopeKind::Block, state.is_strict(), span);
+            state.push_stmt_scope(stmt_id, ScopePart::Body, ScopeKind::Block, span);
             for &s in body {
                 visit_stmt(prog, state, s);
             }
@@ -82,45 +84,49 @@ pub(super) fn visit_stmt(prog: &Program, state: &mut ScopeState, stmt_id: NodeId
             update,
             body,
         } => {
-            state.push_scope(ScopeKind::Block, state.is_strict(), span);
-            if let Some(init) = init {
-                match init {
-                    ForInit::Declaration { kind, declarators } => {
-                        let bk = BindingKind::from(*kind);
-                        for d in declarators {
-                            visit_pattern_binding(prog, state, d.pattern, bk);
-                            if let Some(i) = d.init {
-                                visit_expr(prog, state, i);
+            state.visit_loop(|state| {
+                state.push_stmt_scope(stmt_id, ScopePart::Body, ScopeKind::Block, span);
+                if let Some(init) = init {
+                    match init {
+                        ForInit::Declaration { kind, declarators } => {
+                            let bk = BindingKind::from(*kind);
+                            for d in declarators {
+                                visit_pattern_binding(prog, state, d.pattern, bk);
+                                if let Some(i) = d.init {
+                                    visit_expr(prog, state, i);
+                                }
                             }
                         }
+                        ForInit::Expression(e) => visit_expr(prog, state, *e),
                     }
-                    ForInit::Expression(e) => visit_expr(prog, state, *e),
                 }
-            }
-            if let Some(t) = test {
-                visit_expr(prog, state, *t);
-            }
-            if let Some(u) = update {
-                visit_expr(prog, state, *u);
-            }
-            visit_stmt(prog, state, *body);
-            state.pop_scope();
+                if let Some(t) = test {
+                    visit_expr(prog, state, *t);
+                }
+                if let Some(u) = update {
+                    visit_expr(prog, state, *u);
+                }
+                visit_stmt(prog, state, *body);
+                state.pop_scope();
+            });
         }
 
         StmtKind::ForIn { left, right, body }
         | StmtKind::ForOf {
             left, right, body, ..
         } => {
-            state.push_scope(ScopeKind::Block, state.is_strict(), span);
-            match left {
-                ForInOfLeft::Declaration { kind, pattern } => {
-                    visit_pattern_binding(prog, state, *pattern, (*kind).into());
+            state.visit_loop(|state| {
+                state.push_stmt_scope(stmt_id, ScopePart::Body, ScopeKind::Block, span);
+                match left {
+                    ForInOfLeft::Declaration { kind, pattern } => {
+                        visit_pattern_binding(prog, state, *pattern, (*kind).into());
+                    }
+                    ForInOfLeft::Pattern(e) => visit_expr(prog, state, *e),
                 }
-                ForInOfLeft::Pattern(e) => visit_expr(prog, state, *e),
-            }
-            visit_expr(prog, state, *right);
-            visit_stmt(prog, state, *body);
-            state.pop_scope();
+                visit_expr(prog, state, *right);
+                visit_stmt(prog, state, *body);
+                state.pop_scope();
+            });
         }
 
         StmtKind::Switch {
@@ -128,7 +134,7 @@ pub(super) fn visit_stmt(prog: &Program, state: &mut ScopeState, stmt_id: NodeId
             cases,
         } => {
             visit_expr(prog, state, *discriminant);
-            state.push_scope(ScopeKind::Block, state.is_strict(), span);
+            state.push_stmt_scope(stmt_id, ScopePart::Body, ScopeKind::Block, span);
             for case in cases {
                 if let Some(t) = case.test {
                     visit_expr(prog, state, t);
@@ -145,14 +151,14 @@ pub(super) fn visit_stmt(prog: &Program, state: &mut ScopeState, stmt_id: NodeId
             handler,
             finalizer,
         } => {
-            state.push_scope(ScopeKind::Block, state.is_strict(), span);
+            state.push_stmt_scope(stmt_id, ScopePart::TryBlock, ScopeKind::Block, span);
             for &s in block {
                 visit_stmt(prog, state, s);
             }
             state.pop_scope();
 
             if let Some(h) = handler {
-                state.push_scope(ScopeKind::Catch, state.is_strict(), h.span);
+                state.push_stmt_scope(stmt_id, ScopePart::Catch, ScopeKind::Catch, h.span);
                 if let Some(p) = h.param {
                     visit_pattern_binding(prog, state, p, BindingKind::CatchParam);
                 }
@@ -163,7 +169,7 @@ pub(super) fn visit_stmt(prog: &Program, state: &mut ScopeState, stmt_id: NodeId
             }
 
             if let Some(f) = finalizer {
-                state.push_scope(ScopeKind::Block, state.is_strict(), span);
+                state.push_stmt_scope(stmt_id, ScopePart::Finalizer, ScopeKind::Block, span);
                 for &s in f {
                     visit_stmt(prog, state, s);
                 }
@@ -285,9 +291,21 @@ pub(super) fn visit_expr(prog: &Program, state: &mut ScopeState, expr_id: NodeId
             }
         }
 
-        ExprKind::Binary { left, right, .. } | ExprKind::Logical { left, right, .. } => {
-            visit_expr(prog, state, *left);
-            visit_expr(prog, state, *right);
+        // The parser builds `a + b + …` without nesting, so the left operands can be deeper
+        // than the recursion limit.
+        ExprKind::Binary { .. } | ExprKind::Logical { .. } => {
+            let mut leftmost = expr_id;
+            let mut rights = Vec::new();
+            while let ExprKind::Binary { left, right, .. } | ExprKind::Logical { left, right, .. } =
+                &prog.exprs.get(leftmost).kind
+            {
+                leftmost = *left;
+                rights.push(*right);
+            }
+            visit_expr(prog, state, leftmost);
+            for right in rights.into_iter().rev() {
+                visit_expr(prog, state, right);
+            }
         }
 
         ExprKind::DynamicImport { source, options } => {
@@ -520,6 +538,11 @@ fn visit_params(prog: &Program, state: &mut ScopeState, params: &[Param]) {
             visit_pattern_binding(prog, state, param.pattern, BindingKind::Param);
         }
     }
+    let idx = state.current_scope();
+    let scope = &mut state.scopes[idx];
+    if !scope.children.is_empty() {
+        scope.body_bindings_start = Some(scope.bindings.len());
+    }
 }
 
 fn visit_class(prog: &Program, state: &mut ScopeState, class: &Class) {
@@ -541,6 +564,17 @@ fn visit_class(prog: &Program, state: &mut ScopeState, class: &Class) {
 
 fn visit_class_body(prog: &Program, state: &mut ScopeState, body: &[ClassMember]) {
     for member in body {
+        if let ClassMemberKind::Method {
+            key: PropertyKey::Computed(key),
+            ..
+        }
+        | ClassMemberKind::Property {
+            key: PropertyKey::Computed(key),
+            ..
+        } = &member.kind
+        {
+            visit_expr(prog, state, *key);
+        }
         match &member.kind {
             ClassMemberKind::Method { function: f, .. }
             | ClassMemberKind::PrivateMethod { function: f, .. } => {

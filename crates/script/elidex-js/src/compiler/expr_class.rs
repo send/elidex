@@ -12,7 +12,7 @@ use super::{CompileError, CompileErrorKind};
 use crate::scope::{ScopeAnalysis, ScopeKind};
 
 use super::expr::compile_expr;
-use super::expr_function::{compile_nested_function, FunctionCreation};
+use super::expr_function::{compile_nested_function, compile_static_block, FunctionCreation};
 
 // ── Class compilation ──────────────────────────────────────────────
 
@@ -470,15 +470,7 @@ pub(super) fn compile_class(
                 // Stack: [ctor]
                 fc.emit(Op::Dup); // [ctor ctor] — keep ctor, use copy as this
 
-                let mut child_fc =
-                    FunctionCompiler::new(fc.func_scope_idx, fc.current_scope_idx, true);
-                for &stmt_id in stmts {
-                    super::stmt::compile_stmt(&mut child_fc, prog, analysis, func_scopes, stmt_id)?;
-                }
-                child_fc.emit(Op::PushUndefined);
-                child_fc.emit(Op::Return);
-
-                let child = child_fc.finish(&func_scopes[fc.func_scope_idx]);
+                let child = compile_static_block(prog, analysis, func_scopes, stmts, member.span)?;
                 let const_idx = fc.add_constant(Constant::Function(Box::new(child)));
                 fc.emit_u16(Op::Closure, const_idx); // [ctor ctor closure]
                 {

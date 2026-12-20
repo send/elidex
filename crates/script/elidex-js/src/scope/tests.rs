@@ -693,17 +693,26 @@ fn use_strict_destructured_params_error() {
     );
 }
 
-// ── E6: duplicate function declarations in strict mode ──
+// ── Functions of one name ──
 
+/// They are like `var` at the top of a script, a function or a static block, and lexical
+/// in a block and at the top of a module (ECMA-262 §8.2.6, §8.2.10).
 #[test]
-fn duplicate_function_declaration_error() {
-    let out = crate::parse_script("function f() {} function f() {}");
-    let sa = analyze(&out.program);
-    assert!(
-        sa.errors.iter().any(|e| e.message.contains("Duplicate")),
-        "Expected duplicate function error: {:?}",
-        sa.errors
-    );
+fn duplicate_function_declarations() {
+    let twice = "function f() {} function f() {}";
+    for (source, rejected) in [
+        (twice.to_owned(), false),
+        (format!("function g() {{ {twice} }}"), false),
+        (format!("(() => {{ {twice} }})"), false),
+        (format!("class C {{ static {{ {twice} }} }}"), false),
+        (format!("{{ {twice} }}"), true),
+        (format!("{twice} let f;"), true),
+    ] {
+        let errors = analyze(&crate::parse_script(&source).program).errors;
+        assert_eq!(!errors.is_empty(), rejected, "{source}: {errors:?}");
+    }
+    let errors = analyze(&parse_module(twice).program).errors;
+    assert_eq!(errors.len(), 1, "{errors:?}");
 }
 
 #[test]
@@ -742,4 +751,138 @@ fn function_arguments_name_error() {
         "Expected arguments binding error: parser={:?}, scope={:?}",
         out.errors, sa.errors
     );
+}
+
+// ── Computed class keys ──
+
+#[test]
+fn computed_class_key_is_visited_in_the_class_scope() {
+    for member in [
+        "[(() => 0)()]() {}",
+        "static [(() => 0)()];",
+        "[(() => 0)()] = 1;",
+    ] {
+        let out = parse_script(&format!("class C {{ {member} }}"));
+        let sa = analyze_scopes(&out.program);
+        assert!(sa.errors.is_empty(), "{member}: {:?}", sa.errors);
+        let arrow = sa.scopes.iter().find(|s| s.is_arrow);
+        let parent = arrow.expect("the arrow of the key").parent.unwrap();
+        assert!(
+            sa.scopes[parent]
+                .bindings
+                .iter()
+                .any(|b| r(&out.program, b.name) == "C" && b.kind == BindingKind::Class),
+            "{member}"
+        );
+        assert_eq!(sa.scopes[parent].kind, ScopeKind::Block, "{member}");
+    }
+}
+
+#[test]
+fn arguments_in_a_computed_class_key() {
+    let out = parse_script("function f() { class C { [arguments[0]]() {} } }");
+    let sa = analyze_scopes(&out.program);
+    let function = sa
+        .scopes
+        .iter()
+        .find(|s| s.kind == ScopeKind::Function)
+        .unwrap();
+    assert!(function.uses_arguments);
+
+    let out = parse_script("class C { static { class D { [arguments[0]]() {} } } }");
+    let sa = analyze_scopes(&out.program);
+    assert!(sa
+        .errors
+        .iter()
+        .any(|e| e.message.contains("'arguments' is not allowed")));
+}
+
+// ── The scopes of statements ──
+
+/// The scope that binds `name`.
+fn scope_binding(program: &Program, sa: &ScopeAnalysis, name: &str) -> usize {
+    sa.scopes
+        .iter()
+        .position(|s| s.bindings.iter().any(|b| r(program, b.name) == name))
+        .unwrap_or_else(|| panic!("no scope binds {name}"))
+}
+
+#[test]
+fn statement_scopes_are_found_by_statement() {
+    for statement in [
+        "{ let x; }",
+        "for (let x = 0; ; ) {}",
+        "for (let x in o) {}",
+        "for (let x of o) {}",
+        "switch (0) { case 0: let x; }",
+    ] {
+        let out = parse_script(statement);
+        let sa = analyze_scopes(&out.program);
+        assert!(sa.errors.is_empty(), "{statement}: {:?}", sa.errors);
+        assert_eq!(
+            sa.stmt_scopes
+                .get(&(out.program.body[0], ScopePart::Body))
+                .copied(),
+            Some(scope_binding(&out.program, &sa, "x")),
+            "{statement}"
+        );
+    }
+}
+
+#[test]
+fn parts_of_a_try_have_scopes_of_their_own() {
+    let out = parse_script("try { let a; } catch (b) { let c; } finally { let d; }");
+    let sa = analyze_scopes(&out.program);
+    assert!(sa.errors.is_empty(), "{:?}", sa.errors);
+    let mut parts = std::collections::HashSet::new();
+    for (part, name) in [
+        (ScopePart::TryBlock, "a"),
+        (ScopePart::Catch, "b"),
+        (ScopePart::Catch, "c"),
+        (ScopePart::Finalizer, "d"),
+    ] {
+        let scope = sa.stmt_scopes[&(out.program.body[0], part)];
+        assert_eq!(scope, scope_binding(&out.program, &sa, name), "{part:?}");
+        parts.insert(scope);
+    }
+    assert_eq!(parts.len(), 3);
+    assert_eq!(sa.stmt_scopes.len(), 3);
+}
+
+#[test]
+fn statement_scope_belongs_to_the_function_around_it() {
+    let out =
+        parse_script("function f() { { let x; } } class C { static { { let y; } } } { let z; }");
+    let sa = analyze_scopes(&out.program);
+    assert!(sa.errors.is_empty(), "{:?}", sa.errors);
+    assert_eq!(sa.stmt_scopes.len(), 3);
+    for (name, kind) in [
+        ("x", ScopeKind::Function),
+        ("y", ScopeKind::StaticBlock),
+        ("z", ScopeKind::Global),
+    ] {
+        let scope = scope_binding(&out.program, &sa, name);
+        assert!(sa.stmt_scopes.values().any(|&s| s == scope), "{name}");
+        let parent = sa.scopes[scope].parent.unwrap();
+        assert_eq!(sa.scopes[parent].kind, kind, "{name}");
+    }
+}
+
+/// The parser builds a left-associative chain without nesting, so a chain can be deeper
+/// than the analysis goes.  What follows it is analyzed all the same.
+#[test]
+fn statements_after_a_chain_deeper_than_the_limit() {
+    std::thread::Builder::new()
+        .stack_size(16 * 1024 * 1024)
+        .spawn(|| {
+            let chain = vec!["1"; 2000].join("+");
+            let out = parse_script(&format!("{chain}; {chain}; {{ let x; }}"));
+            assert!(out.errors.is_empty(), "{:?}", out.errors);
+            let sa = analyze_scopes(&out.program);
+            let scope = &sa.scopes[sa.stmt_scopes[&(out.program.body[2], ScopePart::Body)]];
+            assert_eq!(r(&out.program, scope.bindings[0].name), "x");
+        })
+        .unwrap()
+        .join()
+        .unwrap();
 }

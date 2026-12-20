@@ -2076,12 +2076,14 @@ dependencies = [
  "encoding_rs",
  "getrandom 0.4.4",
  "hashbrown 0.17.2",
+ "libc",
  "num-bigint",
  "num-traits",
  "regress",
  "unicode-ident",
  "url",
  "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

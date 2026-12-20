@@ -249,3 +249,25 @@ fn request_submit_novalidate_skips_validation() {
          trace.join(',');");
     assert_eq!(out, "submit,formdata");
 }
+
+// HTML §4.10.3 requestSubmit steps 1.1–1.2. Use connected forms here.
+#[test]
+fn auto_button_request_submit_checks_type_before_owner() {
+    let out = run(r"
+        var f = document.createElement('form'), other = document.createElement('form');
+        var b = document.createElement('button'), seen = [];
+        document.body.appendChild(f);
+        document.body.appendChild(other);
+        other.appendChild(b);
+        function observe(e) { seen.push('submit'); e.preventDefault(); }
+        f.addEventListener('submit', observe);
+        other.addEventListener('submit', observe);
+        b.setAttribute('command', '');
+        try { f.requestSubmit(b); } catch (e) { seen.push(e instanceof TypeError); }
+        b.removeAttribute('command');
+        try { f.requestSubmit(b); } catch (e) { seen.push(e.name); }
+        other.requestSubmit(b);
+        seen.join(',');
+    ");
+    assert_eq!(out, "true,NotFoundError,submit");
+}

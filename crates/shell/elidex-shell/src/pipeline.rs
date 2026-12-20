@@ -621,6 +621,7 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
         stylesheets,
         font_db,
         url: None,
+        redirected: false,
         network_handle: Rc::new(elidex_net::broker::NetworkHandle::disconnected()),
         cookie_jar: None,
         credentialless: false,
@@ -706,6 +707,7 @@ pub(crate) fn build_pipeline_interactive_with_network(
         stylesheets,
         font_db,
         url: None,
+        redirected: false,
         network_handle,
         cookie_jar: Some(cookie_jar),
         credentialless: false,
@@ -804,6 +806,7 @@ pub(crate) fn build_pipeline_interactive_shared(
         stylesheets,
         font_db,
         url,
+        redirected: false,
         network_handle,
         cookie_jar,
         credentialless,
@@ -860,6 +863,7 @@ pub(crate) fn build_pipeline_from_loaded_for_activation(
         stylesheets,
         scripts,
         url,
+        redirected,
         response_headers: _, // Used by iframe loading for CSP/X-Frame-Options checks.
         manifest_url: _,     // Handled by content thread → IPC → browser thread.
     } = loaded;
@@ -904,6 +908,7 @@ pub(crate) fn build_pipeline_from_loaded_for_activation(
         stylesheets,
         font_db,
         url: Some(url),
+        redirected,
         network_handle,
         cookie_jar,
         credentialless,

@@ -3,6 +3,44 @@
 use crate::util::{next_char_boundary, prev_char_boundary};
 use crate::FormControlState;
 
+/// Errors from the HTML §4.10.20 range replacement steps.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SetRangeTextError {
+    UnsupportedControl,
+    ReversedRange,
+}
+
+impl FormControlState {
+    /// HTML §4.10.20 steps 1–10, after Web IDL argument conversion.
+    /// Explicit offsets are UTF-16 code units. The stored selection is in bytes.
+    ///
+    /// # Errors
+    /// Unsupported controls fail before setting the dirty flag. A reversed
+    /// explicit range fails after setting it, before clamping either offset.
+    pub fn set_range_text(
+        &mut self,
+        replacement: &elidex_plugin::DomString,
+        start: Option<usize>,
+        end: Option<usize>,
+    ) -> Result<(), SetRangeTextError> {
+        if !self.kind.supports_selection() {
+            return Err(SetRangeTextError::UnsupportedControl);
+        }
+        self.dirty_value = true;
+        if matches!((start, end), (Some(a), Some(b)) if a > b) {
+            return Err(SetRangeTextError::ReversedRange);
+        }
+        let (current_start, current_end) = self.safe_selection_range();
+        let value = self.value();
+        let offset = |u| crate::util::utf16_to_byte_offset(&value, u);
+        let start = start.map_or(current_start, offset);
+        let end = end.map_or(current_end, offset);
+        self.set_selection(start, end);
+        self.replace_selection_units(replacement);
+        Ok(())
+    }
+}
+
 /// Extend selection in the given direction.
 ///
 /// Per HTML §4.10.20: updates `selectionDirection` to "forward" or "backward".
@@ -112,7 +150,10 @@ mod tests {
             if paste {
                 crate::clipboard_paste(&mut state, "B");
             } else {
-                assert!(crate::form_control_key_input(&mut state, "B", "KeyB"));
+                assert_eq!(
+                    crate::form_control_key_input_action(&mut state, "B", "KeyB"),
+                    crate::KeyAction::Consumed
+                );
             }
             assert_eq!(
                 state.value.units().collect::<Vec<_>>(),

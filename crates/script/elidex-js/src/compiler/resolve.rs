@@ -37,7 +37,7 @@ pub struct FunctionScope {
     /// Next available local slot.
     pub next_local: u16,
     /// Scope indices (in ScopeAnalysis.scopes) that belong to this function.
-    /// The first is the function's own scope.
+    /// The first is the function's own scope.  Ascending.
     pub scope_indices: Vec<usize>,
     /// Whether this function is strict mode.
     pub is_strict: bool,
@@ -64,6 +64,9 @@ pub struct UpvalueInfo {
     pub index: u16,
     /// The binding kind being captured.
     pub kind: BindingKind,
+    /// Whether the slot holds one binding for the whole call frame, so that
+    /// every closure made in that frame captures the same one.
+    pub one_binding: bool,
 }
 
 impl FunctionScope {
@@ -134,7 +137,7 @@ impl FunctionScope {
     ) -> Option<(usize, &LocalInfo)> {
         let mut current = Some(scope_idx);
         while let Some(idx) = current {
-            if !self.scope_indices.contains(&idx) {
+            if !self.owns(idx) {
                 break;
             }
             if let Some(info) = self.locals.get(&(idx, name)) {
@@ -143,6 +146,12 @@ impl FunctionScope {
             current = analysis.scopes[idx].parent;
         }
         None
+    }
+
+    /// Whether the scope with this index belongs to this function.
+    #[must_use]
+    pub fn owns(&self, scope_idx: usize) -> bool {
+        self.scope_indices.binary_search(&scope_idx).is_ok()
     }
 
     /// Add an upvalue capture, returning its index. Deduplicates.
@@ -280,9 +289,9 @@ pub fn resolve_identifier(
     analysis: &ScopeAnalysis,
 ) -> VarLocation {
     // 1. Check current function's locals, walking from current scope upward.
-    //    Block scope tracking (M4-10) ensures `current_scope_idx` is updated
-    //    on Block/For/ForIn/ForOf/Catch entry/exit, so `get_local_from_scope`
-    //    correctly limits resolution to the current scope chain.
+    //    `with_scope` updates `current_scope_idx` on entry to and exit from the
+    //    scope of a statement, so `get_local_from_scope` correctly limits
+    //    resolution to the current scope chain.
     if let Some(info) =
         func_scopes[current_func_idx].get_local_from_scope(name, current_scope_idx, analysis)
     {
@@ -353,6 +362,9 @@ fn create_upvalue_chain(
         return VarLocation::Local(source_slot);
     }
 
+    let source_scope = &analysis.scopes[source_scope_idx];
+    let one_binding = !source_scope.in_loop && !source_scope.body_redeclares(name);
+
     // First link: capture from source function's local.
     let mut prev_index = source_slot;
     let mut is_local = true;
@@ -362,6 +374,7 @@ fn create_upvalue_chain(
             is_local,
             index: prev_index,
             kind: source_kind,
+            one_binding,
         };
         let uv_idx = func_scopes[func_idx].add_upvalue(source_scope_idx, name, uv_info);
         prev_index = uv_idx;
@@ -409,7 +422,7 @@ fn build_func_chain(
 /// Find which function scope owns a given scope index.
 fn find_func_for_scope(scope_idx: usize, func_scopes: &[FunctionScope]) -> usize {
     for (i, fs) in func_scopes.iter().enumerate() {
-        if fs.scope_indices.contains(&scope_idx) {
+        if fs.owns(scope_idx) {
             return i;
         }
     }

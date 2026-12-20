@@ -142,8 +142,12 @@ pub enum Constant {
     Wtf16(Vec<u16>),
     /// BigInt literal (string representation, parsed lazily by VM).
     BigInt(String),
-    /// Nested compiled function (for closures, class methods).
+    /// Nested compiled function (for closures, class methods), as the compiler
+    /// emits it.  Registration replaces it with [`Self::RegisteredFunction`].
     Function(Box<CompiledFunction>),
+    /// A nested function the VM has registered: every closure evaluated from
+    /// this constant shares that one code.
+    RegisteredFunction(crate::vm::value::FuncId),
     /// RegExp pattern + flags.
     RegExp { pattern: String, flags: String },
     /// Template object (cooked + raw arrays for tagged templates).
@@ -161,6 +165,9 @@ pub struct UpvalueDesc {
     pub is_local: bool,
     /// Index into either the parent's locals or parent's upvalues.
     pub index: u16,
+    /// Whether the slot holds one binding for the whole call frame, so that
+    /// every closure made in that frame captures the same one.
+    pub one_binding: bool,
 }
 
 /// Exception handler entry (try/catch/finally).
@@ -232,6 +239,7 @@ mod tests {
         let uv = UpvalueDesc {
             is_local: true,
             index: 42,
+            one_binding: true,
         };
         assert!(uv.is_local);
         assert_eq!(uv.index, 42);
