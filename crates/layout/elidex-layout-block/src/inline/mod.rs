@@ -206,7 +206,7 @@ pub fn layout_inline_context_fragmented(
             InlineItem::Text(run) => {
                 let fam = run.family_refs();
                 let p = run.measure_params(&fam);
-                measure_text(font_db, &p, "x").is_some()
+                measure_text(font_db, &p, "").is_some()
             }
             InlineItem::Atomic { .. } | InlineItem::Placeholder(_) => false,
         });
@@ -233,6 +233,14 @@ pub fn layout_inline_context_fragmented(
     // writing modes persist too — the packer is axis-agnostic, the origin fold swaps
     // axes.)
     let flow_align = pack::FlowAlign {
+        parent_nowrap: matches!(
+            parent_style.white_space,
+            elidex_plugin::WhiteSpace::NoWrap | elidex_plugin::WhiteSpace::Pre
+        ),
+        axis: elidex_text::ShapeAxis::from_mode(
+            parent_style.writing_mode,
+            parent_style.text_orientation,
+        ),
         text_align: parent_style.text_align,
         direction: parent_style.direction,
         containing_inline_size,
@@ -240,33 +248,38 @@ pub fn layout_inline_context_fragmented(
         is_vertical,
     };
 
-    let pack_items = pack::build_pack_items(&items);
+    let mut pack_items = pack::build_pack_items(&items);
 
     // Greedy line packing.
     let mut packer = pack::LinePacker::new(parent_entity, flow_align);
     let mut placements = Vec::new();
-    // The elements with content in an earlier fragment.
+    // Record elements that already contributed text in a previous fragment.
     let mut begun = std::collections::HashSet::new();
-    for pi in &pack_items {
+    pack_items.retain(|pi| {
         let (index, start) = pi.source();
-        if source_index
+        let skipped = source_index
             .as_ref()
-            .is_some_and(|p| p.contains(parent_entity, items[index].source().0, start))
-        {
+            .is_some_and(|p| p.contains(parent_entity, items[index].source().0, start));
+        if skipped {
             if let InlineItem::Text(run) = &items[index] {
                 begun.insert(run.entity);
             }
-            continue;
         }
-
-        packer.pack(
-            pi,
+        !skipped
+    });
+    let mut remaining = pack_items.as_slice();
+    packer.reserve_lookahead(remaining);
+    while let Some(pi) = remaining.first() {
+        let (index, start) = pi.source();
+        let consumed = packer.pack(
+            remaining,
             &items,
             dom,
             font_db,
             containing_inline_size,
             is_vertical,
         );
+        remaining = &remaining[consumed..];
         if frag_constraint.is_some() {
             placements.push((packer.placed_line, index, start));
         }

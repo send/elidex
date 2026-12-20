@@ -7,6 +7,7 @@ use elidex_plugin::{EdgeSizes, Rect};
 mod basic;
 mod counter;
 mod display_types;
+mod font_selection;
 mod fragment_walk;
 mod inline_flow;
 mod input_button;
