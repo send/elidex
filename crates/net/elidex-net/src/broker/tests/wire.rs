@@ -65,10 +65,12 @@ async fn broker_delivers_the_serialized_request_to_its_origin_and_reply_to_its_c
         .await
         .unwrap()
         .unwrap();
-    let NetworkToRenderer::FetchResponse(received, Ok(response)) = reply else {
+    let mut delivered = Vec::new();
+    requester.process_response(reply, &mut |event| delivered.push(event));
+    let [NetworkToRenderer::FetchResponse(received, Ok(response))] = delivered.as_slice() else {
         panic!("expected successful fetch");
     };
-    assert_eq!(received, id);
+    assert_eq!(*received, id);
     assert_eq!(response.status, 200);
     assert_eq!(response.body.as_ref(), b"ok");
     broker.shutdown();
