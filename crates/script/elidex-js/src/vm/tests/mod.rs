@@ -37,6 +37,7 @@ mod tests_clone_node;
 mod tests_closure_resolution;
 mod tests_coerce;
 mod tests_console;
+mod tests_const_store;
 mod tests_construct_isconstructor;
 mod tests_cookie_referrer;
 mod tests_core_eval;

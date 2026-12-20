@@ -14,7 +14,9 @@ use crate::scope::ScopeAnalysis;
 use crate::span::Span;
 
 use super::expr::compile_expr;
-use super::expr_assign::{emit_unsupported, unsupported_member_target};
+use super::expr_assign::{
+    compile_identifier_store, emit_unsupported, unsupported_member_target, Store,
+};
 use super::function::FunctionCompiler;
 use super::resolve::FunctionScope;
 use super::stmt::{compile_stmt, find_child_block_scope};
@@ -325,37 +327,8 @@ fn compile_forin_left_binding(
             // Assignment target (e.g. `for (x in obj)`).
             let expr = prog.exprs.get(*expr_id);
             if let ExprKind::Identifier(atom) = &expr.kind {
-                // Store the value to the identifier.
-                let loc = super::resolve::resolve_identifier(
-                    *atom,
-                    fc.func_scope_idx,
-                    fc.current_scope_idx,
-                    func_scopes,
-                    analysis,
-                );
-                match loc {
-                    super::resolve::VarLocation::Local(slot) => {
-                        fc.emit_u16(Op::SetLocal, slot);
-                        fc.emit(Op::Pop);
-                    }
-                    super::resolve::VarLocation::Upvalue(idx) => {
-                        fc.emit_u16(Op::SetUpvalue, idx);
-                        fc.emit(Op::Pop);
-                    }
-                    super::resolve::VarLocation::Global => {
-                        let name = prog.interner.get(*atom);
-                        let idx = fc.add_name_u16(name);
-                        fc.emit_u16(Op::SetGlobal, idx);
-                        fc.emit(Op::Pop);
-                    }
-                    // No store path for an import binding, so the value was
-                    // discarded and the loop ran with the target unwritten.
-                    // Slot: `#11-vm-assignment-target-completeness`.
-                    super::resolve::VarLocation::Module(_) => {
-                        fc.emit(Op::Pop);
-                        emit_unsupported(fc, "assignment to an imported binding is not supported");
-                    }
-                }
+                compile_identifier_store(fc, prog, analysis, func_scopes, *atom, Store::Assign);
+                fc.emit(Op::Pop);
             } else {
                 // A for-in/of head is a third *lowering* of an assignment
                 // target, not a third set of targets. ECMA-262 §14.7.5.7
