@@ -200,6 +200,99 @@ fn integer_transport_auto_transition_eligibility() {
 }
 
 #[test]
+fn read_barrier_detached_child_keeps_its_transition_baseline() {
+    for read in [false, true] {
+        let mut p = build_pipeline_interactive(
+            "<div id='parentBox'><p id='target'></p></div>",
+            "div{width:200px} p{opacity:0;transition:opacity 1s linear} .end{opacity:1}",
+        );
+        let origin = clock(&mut p);
+        let target = p.dom.query_by_tag("p")[0];
+        let getter = if read {
+            "if(getComputedStyle(par).width!=='200px')throw Error('parent width');"
+        } else {
+            ""
+        };
+        eval(&mut p,&format!("var par=document.getElementById('parentBox'),kid=document.getElementById('target');par.removeChild(kid);{getter}par.appendChild(kid);kid.setAttribute('class','end')"));
+        re_render(&mut p);
+        p.advance_animation_frame(origin + Duration::from_millis(500));
+        apply_active_animations(&mut p);
+        assert!(
+            opacity_matches(
+                p.dom.world().get::<&ComputedStyle>(target).unwrap().opacity,
+                0.5
+            ),
+            "read={read}"
+        );
+    }
+}
+
+#[test]
+fn read_barrier_transient_hidden_style_does_not_retire_animation() {
+    for read in [false, true] {
+        let mut p=build_pipeline_interactive("<div id='target'></div>","@keyframes fade {from{opacity:0}to{opacity:1}} div{width:100px;height:40px;animation:fade 10s linear}");
+        let origin = clock(&mut p);
+        let target = p.dom.query_by_tag("div")[0];
+        let id = p
+            .dom
+            .world()
+            .get::<&ActiveAnimations>(target)
+            .unwrap()
+            .active_animations()[0]
+            .id;
+        let getter = if read {
+            "seen=getComputedStyle(t).width;"
+        } else {
+            "seen='100px';"
+        };
+        eval(&mut p,&format!("var t=document.getElementById('target'),seen='';new ResizeObserver(()=>{{t.style.display='none';{getter}t.style.display='block';document.body.setAttribute('seen',seen)}}).observe(t)"));
+        p.deliver_layout_observations();
+        eval(&mut p, "var seen=document.body.getAttribute('seen');if(seen!=='100px') throw Error('observer '+seen)");
+        p.advance_animation_frame(origin + Duration::from_millis(500));
+        re_render(&mut p);
+        let effects = p.dom.world().get::<&ActiveAnimations>(target).unwrap();
+        assert_eq!(effects.active_animations()[0].id, id, "read={read}");
+    }
+}
+
+#[test]
+fn layout_reads_leave_transition_start_and_baseline_to_the_frame() {
+    for reads in 0..=2 {
+        let mut p = build_pipeline_interactive(
+            "<div id='t'></div>",
+            "div {width:100px;opacity:0;transition:opacity 1s linear} .mid {width:125px;opacity:.75} .show {width:150px;opacity:1}",
+        );
+        let origin = clock(&mut p);
+        let target = p.dom.query_by_tag("div")[0];
+        eval(
+            &mut p,
+            &format!(
+                r"
+            var t=document.getElementById('t');
+            t.setAttribute('class','mid');
+            if ({reads} === 2 && getComputedStyle(t).width !== '125px') throw Error('mid width');
+            t.setAttribute('class','show');
+            if ({reads} > 0 && getComputedStyle(t).getPropertyValue('width') !== '150px') throw Error('final width');
+        "
+            ),
+        );
+        assert!(!p
+            .dom
+            .world()
+            .get::<&ActiveAnimations>(target)
+            .is_ok_and(|effects| !effects.active_transitions().is_empty()));
+        re_render(&mut p);
+        assert!(p.dom.world().get::<&BeforeChange>(target).is_err());
+        let opacity =
+            |p: &PipelineResult| p.dom.world().get::<&ComputedStyle>(target).unwrap().opacity;
+        assert!(opacity_matches(opacity(&p), 0.), "{reads} reads");
+        p.advance_animation_frame(origin + Duration::from_millis(500));
+        apply_active_animations(&mut p);
+        assert!(opacity_matches(opacity(&p), 0.5), "{reads} reads");
+    }
+}
+
+#[test]
 fn element_transition_samples_all_four_cubic_arguments() {
     let mut p = build_pipeline_interactive(
         "<div id='t'></div>",
@@ -485,7 +578,8 @@ fn selected_document_ticks_and_publishes_only_its_own_targets() {
         assert_eq!(p.has_running_animations(), doc == first);
     }
     TARGET_VISITS.replace(Some(Vec::new()));
-    let before = collect_old_anim_styles(&p.dom, first);
+    capture_before_change(&mut p.dom, first);
+    let before = take_before_change(&mut p.dom, first);
     sync_css_animations(&mut p, &before);
     assert!(p.advance_animation_frame(origin + Duration::from_millis(500)));
     assert!(p
@@ -813,7 +907,9 @@ fn adoption_retires_the_original_effect_before_the_new_document_can_start_it() {
     assert!(p.dom.world().get::<&ActiveAnimations>(x).is_err());
     p.document = new_document;
     assert!(frames(&p).is_empty());
-    let before = collect_old_anim_styles(&p.dom, new_document);
+    capture_before_change(&mut p.dom, new_document);
+    let before = take_before_change(&mut p.dom, new_document);
+    p.reconcile_animation_targets();
     sync_css_animations(&mut p, &before);
     let effects = p.dom.world().get::<&ActiveAnimations>(x).unwrap();
     assert_ne!(effects.active_animations()[0].id, old_id);
@@ -936,6 +1032,9 @@ fn document_initialization_preserves_a_running_clock_and_clear_is_scoped() {
         Some(4.0)
     );
 }
+
+#[path = "previous_frame_tests.rs"]
+mod previous_frame_tests;
 
 #[path = "event_matrix_tests.rs"]
 mod event_matrix_tests;

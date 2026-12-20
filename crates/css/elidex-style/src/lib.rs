@@ -290,6 +290,74 @@ pub fn serialize_resolved_value(property: &str, style: &ComputedStyle) -> String
     }
 }
 
+/// CSSOM §9 and CSS Transforms 1 §4. Other properties retain the style projection.
+#[must_use]
+pub fn needs_screen_geometry(property: &str) -> bool {
+    matches!(property, "width" | "transform-origin")
+}
+
+/// Read the target's current screen box after a rendering owner has refreshed it.
+/// A missing replacement classification means there is no current layout pass.
+#[must_use]
+pub fn resolved_value_for_element(
+    property: &str,
+    style: &ComputedStyle,
+    dom: &EcsDom,
+    target: Entity,
+    replaced: Option<bool>,
+) -> String {
+    use elidex_plugin::{BoxModel, BoxSizing, Display, LengthUnit};
+    let fallback = || serialize_resolved_value(property, style);
+    if !needs_screen_geometry(property)
+        || replaced.is_none()
+        || matches!(style.display, Display::None | Display::Contents)
+        || (style.display == Display::Inline && replaced == Some(false))
+    {
+        return fallback();
+    }
+    let Some(fragment) = dom
+        .screen_geometry()
+        .and_then(|view| view.principal_fragment(target))
+    else {
+        return fallback();
+    };
+    let border = fragment.border_box();
+    let px = |n| CssValue::Length(n, LengthUnit::Px);
+    match property {
+        "width"
+            if !matches!(
+                style.display,
+                Display::TableRow
+                    | Display::TableRowGroup
+                    | Display::TableHeaderGroup
+                    | Display::TableFooterGroup
+            ) =>
+        {
+            let width = if style.box_sizing == BoxSizing::BorderBox {
+                border.size.width
+            } else {
+                fragment.content.size.width
+            };
+            px(width).to_css_string()
+        }
+        "transform-origin"
+            if !matches!(
+                style.display,
+                Display::TableColumn | Display::TableColumnGroup
+            ) =>
+        {
+            let (x, y, z) = style.transform_origin;
+            let local = elidex_plugin::transform_math::local_origin_pair(&(x, y), border.size);
+            let mut axes = vec![px(local.x), px(local.y)];
+            if z.abs() > f32::EPSILON {
+                axes.push(px(z));
+            }
+            CssValue::List(axes).to_css_string()
+        }
+        _ => fallback(),
+    }
+}
+
 use resolve::ResolveContext;
 use walk::{find_roots, walk_tree, WalkState};
 

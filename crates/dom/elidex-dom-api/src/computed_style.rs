@@ -3,6 +3,7 @@
 use elidex_ecs::{EcsDom, Entity};
 use elidex_plugin::{ComputedStyle, JsValue};
 use elidex_script_session::{DomApiError, DomApiErrorKind, DomApiHandler, SessionCore};
+#[cfg(test)]
 use elidex_style::serialize_resolved_value;
 
 use crate::util::require_string_arg;
@@ -32,10 +33,15 @@ impl DomApiHandler for GetComputedStyle {
         &self,
         this: Entity,
         args: &[JsValue],
-        _session: &mut SessionCore,
+        session: &mut SessionCore,
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
         let property = require_string_arg(args, 0)?;
+        let replaced = if elidex_style::needs_screen_geometry(&property) {
+            session.refresh_layout(dom, this)
+        } else {
+            None
+        };
         // CSSOM §7.2 step 5 requires flat-tree participation at the time of the read.
         if !dom.in_document_flat_tree(this) {
             return Ok(JsValue::String(String::new().into()));
@@ -61,7 +67,7 @@ impl DomApiHandler for GetComputedStyle {
         // resolved-value transform and reconstructs the background shorthand
         // from resolved longhands (CSSOM §6.7.2).
         Ok(JsValue::String(
-            serialize_resolved_value(&property, &style).into(),
+            elidex_style::resolved_value_for_element(&property, &style, dom, this, replaced).into(),
         ))
     }
 }
