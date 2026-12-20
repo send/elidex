@@ -528,3 +528,100 @@ fn headers_init_captures_next_once_at_both_sequence_levels() {
         }; } }; }
         new Headers(sequence([sequence(['x','v'])])).get('x') === 'v' && reads === 2;"));
 }
+
+#[test]
+fn record_stops_materializing_dense_names_at_first_throw() {
+    let mut vm = Vm::new();
+    assert!(vm.inner.strings.lookup("4137").is_none());
+    assert!(eval_bool(
+        &mut vm,
+        "var input = [], marker = {}, caught = false;
+         for (var i = 0; i < 4200; ++i) input.push('ok');
+         Object.defineProperty(input, Symbol.iterator, {value:null});
+         Object.defineProperty(input, '0', {enumerable:true, get(){ throw marker; }});
+         try { new Headers(input); } catch (e) { caught = e === marker; }
+         caught;"
+    ));
+    assert!(vm.inner.strings.lookup("4137").is_none());
+}
+
+#[test]
+fn record_rechecks_dense_indices_after_byte_string_conversion() {
+    let mut vm = Vm::new();
+    assert!(eval_bool(
+        &mut vm,
+        "var input = [{toString() {
+            delete input[1];
+            Object.defineProperty(input, '2', {enumerable:true, value:'changed'});
+            input[3] = 'late';
+            return 'first';
+        }}, 'removed', 'old'];
+        Object.defineProperty(input, Symbol.iterator, {value:null});
+        var h = new Headers(input);
+        h.get('0') === 'first' && !h.has('1') && h.get('2') === 'changed' && !h.has('3');"
+    ));
+}
+
+#[test]
+fn record_rejects_invalid_byte_string_key_before_get() {
+    let mut vm = Vm::new();
+    assert!(eval_bool(
+        &mut vm,
+        "var input = {}, calls = 0, rejected = false;
+         Object.defineProperty(input, 'Ā', {enumerable:true, get(){ calls++; return 'x'; }});
+         try { new Headers(input); } catch(e) { rejected = e instanceof TypeError; }
+         rejected && calls === 0;"
+    ));
+}
+
+#[test]
+fn record_keeps_source_across_gc_during_value_conversion() {
+    use super::super::{coerce, value::NativeContext, webidl_record::convert_string_record};
+
+    // Native dispatch disables GC. Exercise the shared converter directly.
+    let mut vm = Vm::new();
+    let JsValue::Object(source) = vm
+        .eval(
+            "({
+                get a() { return {toString() { return ({value:'A'}).value; }}; },
+                get b() { return this.last; },
+                last: 'B'
+            })",
+        )
+        .unwrap()
+    else {
+        panic!("expected a record");
+    };
+    vm.inner.gc_enabled = true;
+    let before = vm.inner.stack.len();
+    let entries = convert_string_record(
+        &mut NativeContext::new_call(&mut vm.inner),
+        source,
+        |ctx, value| {
+            if matches!(value, JsValue::Object(_)) {
+                ctx.vm.force_gc_before_next_alloc = true;
+                let result = coerce::to_string(ctx.vm, value)?;
+                assert!(!ctx.vm.force_gc_before_next_alloc);
+                return Ok(result);
+            }
+            coerce::to_string(ctx.vm, value)
+        },
+    )
+    .unwrap();
+    assert_eq!(vm.inner.stack.len(), before);
+    assert_eq!(entries.len(), 3);
+    assert_eq!(vm.get_string(entries[0].1), "A");
+    assert_eq!(vm.get_string(entries[1].1), "B");
+}
+
+#[test]
+fn record_includes_boxed_string_indices() {
+    let mut vm = Vm::new();
+    assert!(eval_bool(
+        &mut vm,
+        "var input = new String('ab');
+         Object.defineProperty(input, Symbol.iterator, {value:null});
+         var h = new Headers(input);
+         h.get('0') === 'a' && h.get('1') === 'b' && !h.has('length');"
+    ));
+}

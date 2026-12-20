@@ -1,8 +1,8 @@
 //! Font, text, and inherited keyword-enum property resolution.
 
 use elidex_plugin::{
-    ComputedStyle, CssColor, CssValue, FontStyle, LineHeight, ListStyleType, TextAlign,
-    TextDecorationLine, TextDecorationStyle, TextTransform, WhiteSpace,
+    ComputedStyle, CssColor, CssValue, FontStyle, LineHeight, ListStylePosition, ListStyleType,
+    TextAlign, TextDecorationLine, TextDecorationStyle, TextTransform, WhiteSpace,
 };
 
 use super::helpers::{
@@ -84,6 +84,13 @@ pub(super) fn resolve_font_and_text_properties(
         parent_style,
         parent_style.list_style_type,
         ListStyleType::from_keyword,
+    );
+    style.list_style_position = resolve_inherited_keyword_enum(
+        "list-style-position",
+        winners,
+        parent_style,
+        parent_style.list_style_position,
+        ListStylePosition::from_keyword,
     );
     // text-decoration-line is non-inherited.
     resolve_text_decoration_line(style, winners, parent_style);
