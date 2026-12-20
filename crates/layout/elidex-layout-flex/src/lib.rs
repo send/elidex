@@ -228,7 +228,7 @@ pub(crate) struct FlexContext {
     pub(crate) align_items: AlignItems,
     pub(crate) align_content: AlignContent,
     pub(crate) containing: CssSize,
-    /// Containing block's inline size (for margin/padding % resolution).
+    /// Flex items resolve percentage edges against the container content box.
     pub(crate) inline_containing: f32,
     /// The container's own definite height (for children's percentage height resolution).
     pub(crate) resolved_height: Option<f32>,
@@ -363,7 +363,13 @@ pub fn layout_flex(
             width: containing_width,
             height: containing_height,
         },
-        inline_containing,
+        inline_containing: elidex_layout_block::PercentageBasis::new(
+            Some(content_width),
+            resolved_height,
+            style.writing_mode,
+        )
+        .inline()
+        .unwrap_or(0.),
         resolved_height,
         gap_main,
         gap_cross,

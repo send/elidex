@@ -259,15 +259,29 @@ fn compute_automatic_minimum(
         return 0.0;
     }
 
-    // Content-based minimum: probe layout at near-zero width.
+    // CSS Flexbox §4.5: a preferred percentage main size must not set
+    // the content size suggestion. Preserve the cross-axis reference.
+    let preferred = if ctx.horizontal {
+        child_style.width
+    } else {
+        child_style.height
+    };
+    let mut basis = elidex_layout_block::PercentageBasis::new(
+        Some(ctx.content_width),
+        ctx.resolved_height,
+        ctx.writing_mode,
+    );
+    if matches!(preferred, Dimension::Percentage(_)) {
+        if ctx.horizontal {
+            basis.size.width = None;
+        } else {
+            basis.size.height = None;
+        }
+    }
     let probe_input = LayoutInput {
         item_context: elidex_layout_block::ItemContext::Independent,
         viewport: env.viewport,
-        basis: elidex_layout_block::PercentageBasis::new(
-            Some(ctx.content_width),
-            ctx.resolved_height,
-            ctx.writing_mode,
-        ),
+        basis,
         ..LayoutInput::probe(env, 1.0)
     };
     let probe_lb = (env.layout_child)(dom, child, &probe_input).layout_box;
@@ -281,12 +295,7 @@ fn compute_automatic_minimum(
     // Comes from the item's computed main size property (width/height),
     // NOT from flex-basis.
     let specified_suggestion = {
-        let dim = if ctx.horizontal {
-            child_style.width
-        } else {
-            child_style.height
-        };
-        match dim {
+        match preferred {
             Dimension::Length(px) if px.is_finite() => {
                 if child_style.box_sizing == BoxSizing::BorderBox {
                     (px - pb_main).max(0.0)
