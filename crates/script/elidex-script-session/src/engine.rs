@@ -57,7 +57,11 @@ impl<'a> ScriptContext<'a> {
 /// [`HostDriver`] trait, not here: executing a script and driving the shell
 /// pipeline are two different kinds of processing with two cohesive homes.
 pub trait ScriptEngine {
-    /// Evaluate a JavaScript source string.
+    /// Evaluate a JavaScript source string as a classic script.
+    ///
+    /// The engine reports a failure itself (HTML §8.1.4.4 *run a classic
+    /// script* step 8.3.1), so the caller must not report it again;
+    /// `EvalResult::error` is for a caller that needs the outcome.
     fn eval(&mut self, source: &str, ctx: &mut ScriptContext<'_>) -> EvalResult;
 
     /// Invoke a single event listener by ID.
@@ -349,6 +353,13 @@ pub trait HostDriver {
     /// timers are skipped), not merely the heap head.
     #[must_use]
     fn next_timer_deadline(&self) -> Option<Instant>;
+
+    /// Whether a task, or a rejected promise that the next checkpoint turns
+    /// into one, waits for a turn of the event loop (WHATWG HTML §8.1.7).
+    /// Peek, don't consume: [`drain_reactions`](ScriptEngine::drain_reactions)
+    /// runs them.
+    #[must_use]
+    fn has_queued_tasks(&self) -> bool;
 
     /// The `navigator.serviceWorker.controller`'s registration scope
     /// (WHATWG SW §3.4.1), or `None` when the page is uncontrolled.

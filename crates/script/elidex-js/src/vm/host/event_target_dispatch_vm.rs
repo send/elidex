@@ -244,9 +244,6 @@ fn vm_walk_phase(
             JsValue::Object(*node_id),
             DispatchTarget::VmObject(*node_id),
             listener_entries,
-            // VM UA-fire: defer the microtask checkpoint to post-dispatch
-            // (preserves the IDB transaction-active window / AbortSignal
-            // one-shot timing).
             false,
         );
     }

@@ -34,7 +34,7 @@ pub(super) struct GcRoots<'a> {
     /// moved the storage to this dedicated stack.
     pub(super) saved_completion_stack: &'a [JsValue],
     pub(super) current_exception: JsValue,
-    pub(super) proto_roots: [Option<ObjectId>; 199],
+    pub(super) proto_roots: [Option<ObjectId>; 201],
     /// Per-subclass TypedArray prototype slots, addressed by
     /// [`super::super::value::ElementKind::index`].  Held as a borrowed
     /// slice rather than inlined into `proto_roots` so all eleven
@@ -513,6 +513,11 @@ pub(super) fn mark_roots(
             // `StringId`s (permanent StringPool entries), never a GC object —
             // nothing to trace between enqueue and drain.
             super::super::host::pending_tasks::PendingTask::HashChange { .. } => {}
+            super::super::host::pending_tasks::PendingTask::NotifyRejectedPromises { promises } => {
+                for &id in promises {
+                    mark_object(id, obj_marks, work);
+                }
+            }
         }
     }
 

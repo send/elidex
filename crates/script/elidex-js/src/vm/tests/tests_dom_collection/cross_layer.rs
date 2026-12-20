@@ -277,3 +277,19 @@ fn options_length_shrink_adjusts_range_in_last_wide_option() {
     ");
     assert_eq!(out, "true,10001");
 }
+
+#[test]
+fn child_nodes_ends_track_removal_through_saved_and_fresh_lists() {
+    let result = run(r"
+        var p=document.body, saved=p.childNodes, log='';
+        for (var i=0;i<4;i++) p.appendChild(document.createTextNode(''+i));
+        while (saved.length) {
+            var first=saved[0], last=p.childNodes[p.childNodes.length-1];
+            if(first!==p.firstChild || last!==p.lastChild || saved.item(saved.length-1)!==last)
+                throw Error('endpoints disagree');
+            log+=p.removeChild(saved.length%2 ? first : last).data;
+        }
+        log+':'+saved[0]+':'+saved.item(0);
+    ");
+    assert_eq!(result, "3021:undefined:null");
+}

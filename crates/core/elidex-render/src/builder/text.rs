@@ -1,11 +1,10 @@
 //! Text measurement, alignment, and transformation.
 
-use std::borrow::Cow;
-
 use super::{families_as_refs, StyledTextSegment};
 use elidex_plugin::{Direction, TextAlign};
 use elidex_text::{
-    apply_text_transform, measure_text, to_fontdb_style, FontDatabase, TextMeasureParams,
+    apply_text_transform, shape_runs, to_fontdb_style, FontDatabase, ShapeAxis,
+    ShapedTextWithFonts, TextMeasureParams,
 };
 
 /// Resolve `text-align: start/end` to physical `left/right` based on direction.
@@ -136,33 +135,14 @@ fn count_word_gaps(collapsed: &[(String, usize)], segments: &[StyledTextSegment]
     count
 }
 
-/// Transform text and query the matching font for a segment.
-///
-/// Shared setup for [`measure_segment_width`] and `measure_segment_height`.
-/// Returns the transformed text and font ID, or `None` if no font matches.
-#[must_use]
-pub(crate) fn query_segment_font<'a>(
-    text: &'a str,
-    seg: &StyledTextSegment,
-    font_db: &FontDatabase,
-) -> Option<(Cow<'a, str>, elidex_text::FontId)> {
-    let transformed = apply_text_transform(text, seg.text_transform);
-    let families = families_as_refs(&seg.font_family);
-    let style = to_fontdb_style(seg.font_style);
-    let font_id = font_db.query(&families, seg.font_weight, style)?;
-    Some((transformed, font_id))
-}
-
-/// Measure a segment's text width after text-transform, including spacing.
-///
-/// Uses `elidex_text::measure_text` which includes per-cluster letter-spacing
-/// and word-spacing via `compute_spacing_extra()`, matching `place_glyphs()`.
-#[must_use]
-pub(crate) fn measure_segment_width(
+/// Resolve the transformed segment once, including final spacing on both axes.
+pub(super) fn shape_segment(
     text: &str,
     seg: &StyledTextSegment,
     font_db: &FontDatabase,
-) -> f32 {
+    axis: ShapeAxis,
+    extra: f32,
+) -> Option<ShapedTextWithFonts> {
     let transformed = apply_text_transform(text, seg.text_transform);
     let families = families_as_refs(&seg.font_family);
     let params = TextMeasureParams {
@@ -171,7 +151,17 @@ pub(crate) fn measure_segment_width(
         weight: seg.font_weight,
         style: to_fontdb_style(seg.font_style),
         letter_spacing: seg.letter_spacing,
-        word_spacing: seg.word_spacing,
+        word_spacing: seg.word_spacing + extra,
     };
-    measure_text(font_db, &params, &transformed).map_or(0.0, |m| m.width)
+    shape_runs(font_db, &params, &transformed, axis)
+}
+
+#[must_use]
+pub(crate) fn measure_segment_width(
+    text: &str,
+    seg: &StyledTextSegment,
+    font_db: &FontDatabase,
+) -> f32 {
+    shape_segment(text, seg, font_db, ShapeAxis::Horizontal, 0.0)
+        .map_or(0.0, |shaped| shaped.total_advance)
 }

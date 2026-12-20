@@ -11,6 +11,7 @@
 mod components;
 mod dom;
 mod fragment_tree;
+mod script_state;
 
 /// The placeholder `about:blank` base URL used while
 /// `#11-document-url-real-navigation` slot is pending (no real
@@ -47,6 +48,7 @@ pub use dom::{
     SlotOrigin, StructuralStop, SummarySlots, TemplateContentsWalk, MAX_ANCESTOR_DEPTH,
 };
 pub use fragment_tree::{BoxFragment, FragmentContent, FragmentId, FragmentNode, FragmentTree};
+pub use script_state::ScriptState;
 
 // Re-export hecs Entity for downstream consumers.
 pub use hecs::Entity;

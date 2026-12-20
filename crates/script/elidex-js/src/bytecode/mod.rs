@@ -5,6 +5,7 @@
 //! (see [`crate::compiler`]) and consumed by the interpreter (M4-10).
 
 pub mod compiled;
+pub(crate) mod control;
 pub mod disasm;
 pub mod opcode;
 pub mod source_map;

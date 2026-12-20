@@ -3,6 +3,9 @@
 //! All values are handle-based: strings and objects are indices into
 //! VM-owned tables, making `JsValue` `Copy` and trivially `Send + Sync`.
 
+mod dictionary;
+pub use dictionary::PropertyDictionary;
+
 use std::fmt;
 use std::sync::Arc;
 
@@ -259,20 +262,20 @@ where
 
 /// Property storage for an object.
 ///
-/// New objects start in [`Shaped`](PropertyStorage::Shaped) mode with the root
-/// shape.  The only operation that triggers a fallback to
-/// [`Dictionary`](PropertyStorage::Dictionary) mode is property deletion.
-/// Attribute changes (including data↔accessor conversion) use Shape
-/// reconfigure transitions and stay in Shaped mode.
+/// New objects use shared shapes. Deletion or a transition that would exceed
+/// the limit switches the receiver to its own insertion-ordered dictionary.
 pub enum PropertyStorage {
     /// Shape-based storage: the Shape defines property names, order and
     /// attributes; `slots[i]` holds the value for `shape.ordered_entries[i]`.
     Shaped {
         shape: super::shape::ShapeId,
+        /// Shape changes since installation. Receivers sharing a shape can
+        /// have different budgets left (e.g. an intrinsic and a plain object).
+        transitions: u16,
         slots: Vec<PropertyValue>,
     },
-    /// Dictionary fallback after `delete`: identical to the old `Vec` storage.
-    Dictionary(Vec<(PropertyKey, Property)>),
+    /// Keyed fallback with stable insertion order.
+    Dictionary(Box<PropertyDictionary>),
 }
 
 impl PropertyStorage {
@@ -281,6 +284,7 @@ impl PropertyStorage {
     pub fn shaped(shape: super::shape::ShapeId) -> Self {
         Self::Shaped {
             shape,
+            transitions: 0,
             slots: Vec::new(),
         }
     }
@@ -288,7 +292,7 @@ impl PropertyStorage {
     /// Create a new empty Dictionary storage.
     #[inline]
     pub fn dictionary() -> Self {
-        Self::Dictionary(Vec::new())
+        Self::Dictionary(Box::default())
     }
 
     /// Return the shape ID if in Shaped mode.
@@ -309,7 +313,7 @@ impl PropertyStorage {
         impl Iterator<Item = (PropertyKey, &'a PropertyValue, super::shape::PropertyAttrs)> + 'a,
     > {
         match self {
-            Self::Shaped { shape, slots } => {
+            Self::Shaped { shape, slots, .. } => {
                 let s = &shapes[*shape as usize];
                 PropertyIter::Shaped(
                     s.ordered_entries
@@ -318,8 +322,8 @@ impl PropertyStorage {
                         .map(move |(i, (key, attrs))| (*key, &slots[i], *attrs)),
                 )
             }
-            Self::Dictionary(vec) => {
-                PropertyIter::Dictionary(vec.iter().map(|(k, p)| (*k, &p.slot, p.attrs())))
+            Self::Dictionary(dict) => {
+                PropertyIter::Dictionary(dict.iter().map(|(k, p)| (*k, &p.slot, p.attrs())))
             }
         }
     }
@@ -337,8 +341,8 @@ impl PropertyStorage {
                 let s = &shapes[*shape as usize];
                 PropertyIter::Shaped(s.ordered_entries.iter().copied())
             }
-            Self::Dictionary(vec) => {
-                PropertyIter::Dictionary(vec.iter().map(|(k, p)| (*k, p.attrs())))
+            Self::Dictionary(dict) => {
+                PropertyIter::Dictionary(dict.iter().map(|(k, p)| (*k, p.attrs())))
             }
         }
     }
@@ -350,15 +354,12 @@ impl PropertyStorage {
         shapes: &[super::shape::Shape],
     ) -> Option<(&PropertyValue, super::shape::PropertyAttrs)> {
         match self {
-            Self::Shaped { shape, slots } => {
+            Self::Shaped { shape, slots, .. } => {
                 let s = &shapes[*shape as usize];
                 s.lookup(key)
                     .map(|(idx, attrs)| (&slots[idx as usize], attrs))
             }
-            Self::Dictionary(vec) => vec
-                .iter()
-                .find(|(k, _)| *k == key)
-                .map(|(_, p)| (&p.slot, p.attrs())),
+            Self::Dictionary(dict) => dict.get(key).map(|p| (&p.slot, p.attrs())),
         }
     }
 
@@ -369,12 +370,12 @@ impl PropertyStorage {
         shapes: &[super::shape::Shape],
     ) -> Option<(&mut PropertyValue, super::shape::PropertyAttrs)> {
         match self {
-            Self::Shaped { shape, slots } => {
+            Self::Shaped { shape, slots, .. } => {
                 let s = &shapes[*shape as usize];
                 s.lookup(key)
                     .map(move |(idx, attrs)| (&mut slots[idx as usize], attrs))
             }
-            Self::Dictionary(vec) => vec.iter_mut().find(|(k, _)| *k == key).map(|(_, p)| {
+            Self::Dictionary(dict) => dict.get_mut(key).map(|p| {
                 let attrs = p.attrs();
                 (&mut p.slot, attrs)
             }),
@@ -385,53 +386,7 @@ impl PropertyStorage {
     pub fn has(&self, key: PropertyKey, shapes: &[super::shape::Shape]) -> bool {
         match self {
             Self::Shaped { shape, .. } => shapes[*shape as usize].has(key),
-            Self::Dictionary(vec) => vec.iter().any(|(k, _)| *k == key),
-        }
-    }
-
-    /// Push a property in Dictionary mode.
-    ///
-    /// # Panics
-    /// Panics if not in Dictionary mode.
-    pub fn push_dict(&mut self, key: PropertyKey, prop: Property) {
-        match self {
-            Self::Dictionary(vec) => vec.push((key, prop)),
-            Self::Shaped { .. } => panic!("push_dict called on Shaped storage"),
-        }
-    }
-
-    /// Remove a property by position in Dictionary mode.
-    ///
-    /// # Panics
-    /// Panics if not in Dictionary mode.
-    pub fn remove_dict(&mut self, pos: usize) -> (PropertyKey, Property) {
-        match self {
-            Self::Dictionary(vec) => vec.remove(pos),
-            Self::Shaped { .. } => panic!("remove_dict called on Shaped storage"),
-        }
-    }
-
-    /// Write a value to a specific slot (by index).
-    pub fn set_slot_value(&mut self, index: u16, val: PropertyValue) {
-        match self {
-            Self::Shaped { slots, .. } => slots[index as usize] = val,
-            Self::Dictionary(_) => panic!("set_slot_value called on Dictionary storage"),
-        }
-    }
-
-    /// Find a property's position in Dictionary mode (for deletion).
-    pub fn dict_position(&self, key: PropertyKey) -> Option<usize> {
-        match self {
-            Self::Dictionary(vec) => vec.iter().position(|(k, _)| *k == key),
-            Self::Shaped { .. } => None,
-        }
-    }
-
-    /// Get a property by position in Dictionary mode.
-    pub fn dict_get(&self, pos: usize) -> &Property {
-        match self {
-            Self::Dictionary(vec) => &vec[pos].1,
-            Self::Shaped { .. } => panic!("dict_get called on Shaped storage"),
+            Self::Dictionary(dict) => dict.get(key).is_some(),
         }
     }
 }
@@ -943,10 +898,10 @@ pub const ARRAY_ITER_KIND_VALUES: ArrayIterKind = 0;
 
 /// State for an array/iterable iterator.
 pub struct ArrayIterState {
-    /// The array being iterated.
-    pub array_id: ObjectId,
-    /// Current index.
-    pub index: usize,
+    /// Iterated object, released permanently on completion.
+    pub array_id: Option<ObjectId>,
+    /// Current safe-integer index, including on 32-bit builds.
+    pub index: u64,
     /// 0 = Values, 1 = Keys, 2 = Entries.
     pub kind: ArrayIterKind,
 }

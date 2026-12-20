@@ -36,6 +36,7 @@ use super::super::VmInner;
 use super::event_target_dispatch::dispatch_script_event;
 use super::events::EventInit;
 use super::pending_tasks::PendingTask;
+use super::structured_serialize::restore_history_state;
 
 /// A history-step UA event never bubbles and is never cancelable (§7.4.6.2 uses
 /// the bare "fire an event", whose defaults are all `false`).
@@ -82,7 +83,7 @@ impl VmInner {
         //    step 7.3 "restore the history object's state", then step 7.4.3
         //    "fire an event").
         if let Some(state_opt) = popstate_state {
-            let state = reconstruct_history_state(self, state_opt);
+            let state = restore_history_state(self, state_opt);
             // Step 7.3: restore `history.state` to the reconstructed value
             // BEFORE firing popstate — a fragment nav resets it to null
             // (§7.4.2.3.3 step 12.1 for push: "Set history's state to null"), so a
@@ -100,7 +101,7 @@ impl VmInner {
 
         // 2. hashchange — ENQUEUED (§7.4.6.2 step 7.4.5 "queue a global task on
         //    the DOM manipulation task source"). Enqueue then settle it within
-        //    this turn, AFTER the synchronous popstate. `drain_tasks` runs a
+        //    this turn, AFTER the synchronous popstate. The drain runs a
         //    microtask checkpoint after the task and is reentrancy-guarded +
         //    idempotent, so a later shell task-drain is a safe no-op.
         if let Some((old_url, new_url)) = hashchange {
@@ -110,7 +111,7 @@ impl VmInner {
                 old_url_sid,
                 new_url_sid,
             });
-            self.drain_tasks();
+            self.settle_tasks_and_reactions();
         }
     }
 
@@ -186,21 +187,6 @@ impl VmInner {
         let mut ctx = NativeContext::new_call(self);
         let _ = dispatch_script_event(&mut ctx, event_id, window_entity);
         self.dispatched_events.remove(&event_id);
-    }
-}
-
-/// Reconstruct the `history.state` JS value a popstate fires with (the *restore
-/// the history object state* step, WHATWG HTML §7.4.6.2 step 7.3 → its step 2
-/// `StructuredDeserialize`).
-///
-/// - `None` means there are no restorable state bytes, so `history.state` is null.
-/// - `Some(bytes)` = a **traversal** to a pushState'd entry: the restored state,
-///   `StructuredDeserialize(bytes)` (a decode failure → `null` per the restore
-///   step's "If this throws an exception, catch it and let state be null").
-fn reconstruct_history_state(vm: &mut VmInner, state: Option<Vec<u8>>) -> JsValue {
-    match state {
-        None => JsValue::Null,
-        Some(bytes) => super::structured_serialize::structured_deserialize(vm, &bytes),
     }
 }
 

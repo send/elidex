@@ -9,7 +9,7 @@
 - **TLS**: rustls with ring provider, webpki-roots, TLS 1.2/1.3, ALPN `h2, http/1.1`.
 - **CookieJar**: RFC 6265bis §5.7 compliant. `generation()` / `snapshot()` / `load()` for decoupled persistence sync. `cookie_details_for_script()` returns full `CookieSnapshot` for CookieStore API. `Set-Cookie` parsing via `cookie` crate. Domain/path matching. `SameSite=Lax` default. Third-party blocking (simplified domain comparison). Thread-safe via `Mutex`. **Cookie deletion**: `Max-Age=0` returns cookie with `expires = UNIX_EPOCH` + `persistent = false` (not `None`). Caller's `retain()` removes existing cookie. **Host-only matching**: `cookie_domain_matches()` uses exact match for `host_only = true`. **`stored_to_snapshot()`**: Shared conversion, lowercase `same_site`.
 - **Redirect**: Follows 301/302/303/307/308 up to max 20. 301-303 change to GET. SSRF re-validation on each hop (skipped when `allow_private_ips`).
-- **CORS**: `validate_cors()` checks `Access-Control-Allow-Origin` against request origin.
+- **CORS**: `cors::cors_check()` applies Fetch §4.10 to VM responses, preflight responses and SSE streams. It compares the serialized request origin and credential permission against combined response header values.
 - **HTTPS upgrade**: `upgrade_to_https()` rewrites HTTP URLs to HTTPS.
 - **MiddlewareChain**: Adapts plugin `NetworkMiddleware` trait to internal Request/Response types.
 - **data_url**: RFC 2397 parser (plain text + base64).
