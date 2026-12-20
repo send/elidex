@@ -1,5 +1,8 @@
 //! ECMA-262 §§24.1–2 Map and Set intrinsics.
 mod construct;
+mod set_operations;
+pub(super) mod weak;
+use set_operations::Operation;
 pub(super) mod iteration;
 use super::collections::{Brand, Collection};
 use super::shape::{PropertyAttrs, ROOT_SHAPE};
@@ -39,12 +42,15 @@ impl VmInner {
     }
 
     pub(super) fn register_collections(&mut self) {
+        self.register_weak_collections();
         self.map_prototype = Some(self.collection_prototype(
             Brand::Map,
             construct::<true>,
             size::<true>,
             &[
                 ("get", get, 1),
+                ("getOrInsert", get_or_insert::<false>, 2),
+                ("getOrInsertComputed", get_or_insert::<true>, 2),
                 ("set", set, 2),
                 ("delete", delete::<true>, 1),
                 ("has", has::<true>, 1),
@@ -57,6 +63,28 @@ impl VmInner {
             construct::<false>,
             size::<false>,
             &[
+                (
+                    "difference",
+                    |ctx, this, args| Operation::Difference.apply(ctx.vm, this, arg(args, 0)),
+                    1,
+                ),
+                (
+                    "intersection",
+                    |ctx, this, args| Operation::Intersection.apply(ctx.vm, this, arg(args, 0)),
+                    1,
+                ),
+                (
+                    "symmetricDifference",
+                    |ctx, this, args| {
+                        Operation::SymmetricDifference.apply(ctx.vm, this, arg(args, 0))
+                    },
+                    1,
+                ),
+                (
+                    "union",
+                    |ctx, this, args| Operation::Union.apply(ctx.vm, this, arg(args, 0)),
+                    1,
+                ),
                 ("add", add, 1),
                 ("delete", delete::<false>, 1),
                 ("has", has::<false>, 1),
@@ -73,25 +101,7 @@ impl VmInner {
         size_getter: NativeFn,
         methods: &[(&str, NativeFn, u8)],
     ) -> ObjectId {
-        let proto = self.create_object_with_methods(&[]);
-        let ctor = self.create_constructor_only_function(brand.name(), constructor);
-        self.collection_length(ctor, 0);
-        self.wire_constructor_global(brand.name(), ctor, proto);
-        let tag = self.strings.intern(brand.name());
-        self.define_shaped_property(
-            proto,
-            PropertyKey::Symbol(self.well_known_symbols.to_string_tag),
-            PropertyValue::Data(JsValue::String(tag)),
-            PropertyAttrs {
-                writable: false,
-                ..PropertyAttrs::METHOD
-            },
-        );
-        for &(name, func, length) in methods {
-            let sid = self.strings.intern(name);
-            let id = self.install_native_method(proto, sid, func, PropertyAttrs::METHOD);
-            self.collection_length(id, length);
-        }
+        let (proto, ctor) = self.collection_pair(brand.name(), constructor, methods);
         let size_key = PropertyKey::String(self.strings.intern("size"));
         let getters: [(_, _, _, NativeFn); 2] = [
             (proto, size_key, "get size", size_getter),
@@ -116,6 +126,34 @@ impl VmInner {
             );
         }
         proto
+    }
+
+    fn collection_pair(
+        &mut self,
+        name: &str,
+        constructor: NativeFn,
+        methods: &[(&str, NativeFn, u8)],
+    ) -> (ObjectId, ObjectId) {
+        let proto = self.create_object_with_methods(&[]);
+        let ctor = self.create_constructor_only_function(name, constructor);
+        self.collection_length(ctor, 0);
+        self.wire_constructor_global(name, ctor, proto);
+        let tag = self.strings.intern(name);
+        self.define_shaped_property(
+            proto,
+            PropertyKey::Symbol(self.well_known_symbols.to_string_tag),
+            PropertyValue::Data(JsValue::String(tag)),
+            PropertyAttrs {
+                writable: false,
+                ..PropertyAttrs::METHOD
+            },
+        );
+        for &(name, func, length) in methods {
+            let sid = self.strings.intern(name);
+            let id = self.install_native_method(proto, sid, func, PropertyAttrs::METHOD);
+            self.collection_length(id, length);
+        }
+        (proto, ctor)
     }
 
     fn collection_length(&mut self, id: ObjectId, length: u8) {
@@ -187,6 +225,32 @@ fn get(ctx: &mut NativeContext<'_>, this: JsValue, args: &[JsValue]) -> Result<J
         .get(arg(args, 0))
         .unwrap_or(JsValue::Undefined))
 }
+
+/// ECMA-262 §§24.1.3.7–8. Validate the callback even on a hit.
+fn get_or_insert<const COMPUTED: bool>(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    receiver::<true>(ctx.vm, this)?;
+    let init = arg(args, 1);
+    if COMPUTED && !matches!(init, JsValue::Object(id) if ctx.get_object(id).kind.is_callable()) {
+        return Err(VmError::type_error("Expected a callable"));
+    }
+    let key = super::collections::canonical_key(arg(args, 0));
+    if let Some(value) = receiver::<true>(ctx.vm, this)?.get(key) {
+        return Ok(value);
+    }
+    let value = if COMPUTED {
+        ctx.vm.call_value(init, JsValue::Undefined, &[key])?
+    } else {
+        init
+    };
+    // Reacquire the store and replace in place if the callback inserted key.
+    ctx.vm.insert_keyed_entry(this, key, Some(value))?;
+    Ok(value)
+}
+
 fn set(ctx: &mut NativeContext<'_>, this: JsValue, args: &[JsValue]) -> Result<JsValue, VmError> {
     ctx.vm
         .insert_keyed_entry(this, arg(args, 0), Some(arg(args, 1)))?;

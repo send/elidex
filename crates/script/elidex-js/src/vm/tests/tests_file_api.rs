@@ -1,7 +1,7 @@
 //! `File` interface tests (File API §4, slot `#11-file-api` Phase 1).
 //!
 //! Covers ctor (bits + name + options), `name` / `lastModified`
-//! accessors, `/ → :` sanitisation, `endings: "native"` line-ending
+//! accessors, filename preservation, `endings: "native"` line-ending
 //! normalisation, prototype-chain inheritance (`instanceof File` /
 //! `instanceof Blob`), and Blob accessor reuse via brand widening
 //! (`require_blob_or_file_this`).
@@ -138,7 +138,7 @@ fn ctor_rejects_string_primitive_file_bits() {
     // string primitive (not an Object) is a TypeError before it can be
     // iterated per code point — `new File('abc', 'n.txt')` must reject, not
     // build a 3-byte File from the characters.  File shares Blob's
-    // `collect_blob_parts_bytes_with_endings`, so the shared converter's
+    // `convert_blob_parts`, so the shared converter's
     // step-1 guard covers this entry point too (sibling of
     // `tests_blob::ctor_rejects_string_primitive_blob_parts`).
     let mut vm = Vm::new();
@@ -177,13 +177,75 @@ fn name_empty_string_allowed() {
 }
 
 #[test]
-fn name_slash_replaced_with_colon() {
+fn name_preserves_slashes() {
     let mut vm = Vm::new();
-    // This test records the VM’s slash-to-colon filename conversion.
     assert_eq!(
         eval_string(&mut vm, "new File([], 'a/b/c.txt').name;"),
-        "a:b:c.txt"
+        "a/b/c.txt"
     );
+}
+
+#[test]
+fn name_converts_to_usv_string() {
+    let mut vm = Vm::new();
+    assert!(eval_bool(
+        &mut vm,
+        r"new File([], '\uD800\uD83D\uDE00\uDC00').name === '\uFFFD😀\uFFFD';"
+    ));
+}
+
+#[test]
+fn file_converts_bits_then_name_then_inherited_options() {
+    let mut vm = Vm::new();
+    assert_eq!(
+        eval_string(
+            &mut vm,
+            r#"
+        var log = [];
+        var f = new File([{toString(){log.push("bits"); return "a\r\nb";}}],
+            {toString(){log.push("name"); return "x";}}, {
+                get type(){ log.push("type"); return ""; },
+                get lastModified(){ log.push("last"); return 1; },
+                get endings(){ log.push("endings"); return "native"; }
+            });
+        log.push(f.size);
+        log.join(",");
+    "#
+        ),
+        "bits,name,endings,type,last,3"
+    );
+}
+
+#[test]
+fn file_name_throw_skips_options() {
+    let mut vm = Vm::new();
+    assert_eq!(
+        eval_string(
+            &mut vm,
+            r#"
+        var log = "";
+        try { new File([], {toString(){throw "name";}}, {get type(){log += "type";}}); }
+        catch(e){log += e;}
+        log;
+    "#
+        ),
+        "name"
+    );
+}
+
+#[test]
+fn file_copies_buffer_after_options() {
+    let mut vm = Vm::new();
+    vm.eval(
+        r#"
+        var view = new Uint8Array([65]);
+        var f = new File([view], "x", {get type(){view[0]=66; return "";}});
+        globalThis.reader = new FileReader();
+        reader.readAsText(f);
+    "#,
+    )
+    .unwrap();
+    assert_eq!(eval_string(&mut vm, "reader.result;"), "B");
 }
 
 #[test]
