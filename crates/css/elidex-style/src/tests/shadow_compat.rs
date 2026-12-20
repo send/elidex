@@ -108,7 +108,7 @@ fn a2_host_rule_applied_to_shadow_host() {
     let style = get_style(&dom, host);
     assert_eq!(style.color, CssColor::RED);
     assert_eq!(style.column_count, Some(2));
-    assert!(matches!(&style.background_layers.unwrap()[0].image,
+    assert!(matches!(&style.backgrounds().images.values()[0],
         elidex_plugin::background::BackgroundImage::Url(url) if url.ends_with("local.png")));
 }
 

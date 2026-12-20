@@ -70,7 +70,7 @@ impl OwnKey {
         }
     }
 
-    fn current(self, vm: &VmInner, id: ObjectId) -> Option<Property> {
+    pub(super) fn current(self, vm: &VmInner, id: ObjectId) -> Option<Property> {
         match self {
             Self::Named(key) => own_property(vm, id, key),
             Self::Dense(i)
@@ -88,6 +88,25 @@ impl OwnKey {
                 Some(sid) => own_property(vm, id, PropertyKey::String(sid)),
                 None => dense_property(vm, id, i),
             },
+        }
+    }
+
+    /// Resolve the checked descriptor before any further script can run.
+    /// Array Get through get_element still prefers stale dense data for
+    /// redefined indices. Other exotic receivers keep their own Get hooks.
+    pub(super) fn get(
+        self,
+        vm: &mut VmInner,
+        id: ObjectId,
+        prop: Property,
+    ) -> Result<JsValue, VmError> {
+        let source = JsValue::Object(id);
+        match vm.get_object(id).kind {
+            ObjectKind::Array { .. } | ObjectKind::Ordinary => vm.resolve_slot(prop.slot, source),
+            _ => {
+                let raw = self.as_value(vm, id);
+                vm.get_element(source, raw)
+            }
         }
     }
 }
@@ -134,6 +153,11 @@ impl OwnSnapshot {
         }
     }
 
+    #[cfg(feature = "engine")]
+    pub(super) fn into_keys(self) -> impl Iterator<Item = OwnKey> {
+        self.remaining
+    }
+
     pub(super) fn enumerable_strings(self, vm: &mut VmInner) -> Vec<super::value::StringId> {
         self.remaining
             .filter_map(|key| {
@@ -165,18 +189,7 @@ impl OwnSnapshot {
             if !prop.enumerable {
                 continue;
             }
-            let source = JsValue::Object(self.source);
-            // Array Get through get_element still prefers dense data over a
-            // redefined index. Resolve the current own descriptor in that case.
-            let value = match vm.get_object(self.source).kind {
-                ObjectKind::Array { .. } | ObjectKind::Ordinary => {
-                    vm.resolve_slot(prop.slot, source)?
-                }
-                _ => {
-                    let raw = key.as_value(vm, self.source);
-                    vm.get_element(source, raw)?
-                }
-            };
+            let value = key.get(vm, self.source, prop)?;
             return Ok(Some((key, value)));
         }
         Ok(None)

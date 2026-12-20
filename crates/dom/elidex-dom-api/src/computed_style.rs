@@ -64,7 +64,8 @@ impl DomApiHandler for GetComputedStyle {
         // CSSOM-1 §9: a color longhand's resolved value is its used value,
         // serialized in the `rgb()`/`rgba()` form (CSS Color 4 §16.2.2) — NOT
         // the declared `#rrggbb` form. `serialize_resolved_value` applies that
-        // resolved-value transform; non-color properties are unchanged.
+        // resolved-value transform and reconstructs the background shorthand
+        // from resolved longhands (CSSOM §6.7.2).
         Ok(JsValue::String(
             elidex_style::resolved_value_for_element(&property, &style, dom, this, replaced).into(),
         ))
@@ -83,6 +84,28 @@ mod tests {
         let element = dom.create_element_ownerless_fixture(tag, Attributes::default());
         assert!(dom.append_child(document, element));
         element
+    }
+
+    #[test]
+    fn computed_background_shorthand_uses_computed_lists() {
+        let mut dom = EcsDom::new();
+        let elem = connected_element(&mut dom, "html");
+        dom.set_attribute(elem, "style", "background:top left / cover, none");
+        elidex_style::resolve_styles(&mut dom, &[], elidex_plugin::Size::new(800., 600.));
+        let mut session = SessionCore::new();
+        let property = [JsValue::String("background".into())];
+        assert_eq!(
+            crate::style::StyleGetPropertyValue
+                .invoke(elem, &property, &mut session, &mut dom)
+                .unwrap(),
+            JsValue::String("left top / cover, none".into())
+        );
+        assert_eq!(
+            GetComputedStyle
+                .invoke(elem, &property, &mut session, &mut dom)
+                .unwrap(),
+            JsValue::String("0% 0% / cover, none".into())
+        );
     }
 
     #[test]

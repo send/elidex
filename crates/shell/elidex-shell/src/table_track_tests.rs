@@ -513,6 +513,25 @@ fn rows_have_room_for_percentage_padding() {
     }
 }
 
+/// CSS Backgrounds 3 §2.1 and CSS Tables 3 §5.3.2. The first image is
+/// closest to the viewer in both cells of the row.
+#[test]
+fn row_background_layers_paint_back_to_front_in_each_cell() {
+    let p = page(GROUPED, "#r1 { background-image: linear-gradient(red, red), linear-gradient(blue, blue); background-repeat: no-repeat }");
+    let colors: Vec<_> = p
+        .display_list
+        .iter()
+        .filter_map(|item| match item {
+            DisplayItem::LinearGradient { stops, .. } => {
+                let color = stops.first().expect("gradient stop").1;
+                Some([color.r, color.g, color.b])
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(colors, [BLUE, RED, BLUE, RED]);
+}
+
 /// CSS Tables 3 §5.3.2: an image is positioned and sized on the row, and drawn in all of
 /// the cell, which repeats it below the row.
 #[test]

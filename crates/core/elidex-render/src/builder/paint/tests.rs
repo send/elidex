@@ -1,5 +1,5 @@
 use super::*;
-use elidex_plugin::background::PositionEdge;
+use elidex_plugin::background::{BackgroundList, BackgroundLists, BgSizeDimension};
 
 fn area(w: f32, h: f32) -> Rect {
     Rect::new(0.0, 0.0, w, h)
@@ -114,8 +114,14 @@ fn bg_position_length() {
 fn bg_position_right_bottom_edge() {
     let pos = resolve_bg_position(
         &BgPosition {
-            x: BgPositionAxis::Edge(PositionEdge::Right, 10.0),
-            y: BgPositionAxis::Edge(PositionEdge::Bottom, 20.0),
+            x: BgPositionAxis::Mixed {
+                percent: 100.,
+                px: -10.,
+            },
+            y: BgPositionAxis::Mixed {
+                percent: 100.,
+                px: -20.,
+            },
         },
         &area(400.0, 300.0),
         Size::new(100.0, 50.0),
@@ -124,6 +130,50 @@ fn bg_position_right_bottom_edge() {
     // bottom 20px → 300 - 50 - 20 = 230
     assert!((pos.x - 290.0).abs() < 0.1);
     assert!((pos.y - 230.0).abs() < 0.1);
+}
+
+#[test]
+fn background_color_cycles_short_clip_list_over_none_slots() {
+    let (mut lb, mut style) = make_bordered_box(4., BorderStyle::Solid, CssColor::RED);
+    lb.padding = elidex_plugin::EdgeSizes::uniform(3.);
+    style.background_lists = Some(Arc::new(BackgroundLists {
+        images: BackgroundList::from_values(vec![BackgroundImage::None; 4].into_iter()).unwrap(),
+        clips: BackgroundList::from_values([BoxArea::BorderBox, BoxArea::ContentBox].into_iter())
+            .unwrap(),
+        ..BackgroundLists::initial().clone()
+    }));
+    let mut dl = DisplayList::default();
+    emit_background(
+        &lb,
+        CssColor::RED,
+        [10.; 4],
+        1.,
+        None,
+        &style,
+        Vector::<f32>::ZERO,
+        &mut dl,
+    );
+    assert_eq!(dl.len(), 1);
+    let DisplayItem::RoundedRect { rect, radii, .. } = dl.iter().next().unwrap() else {
+        panic!("missing rounded color fill")
+    };
+    assert_eq!(*rect, lb.content);
+    assert!(radii.iter().all(|v| (*v - 3.).abs() < f32::EPSILON));
+}
+
+#[test]
+fn background_size_clamps_mixed_lengths_after_substitution() {
+    let dimension = BgSizeDimension::Mixed {
+        percent: 50.,
+        px: -60.,
+    };
+    let size = resolve_bg_size(
+        &BgSize::Explicit(Some(dimension.clone()), Some(dimension)),
+        &area(200., 100.),
+        100,
+        100,
+    );
+    assert_eq!(size, Size::new(40., 0.));
 }
 
 // --- compute_inner_radii ---

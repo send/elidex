@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use elidex_ecs::{BackgroundImages, EcsDom, Entity};
 use elidex_plugin::background::{
-    BackgroundImage, BackgroundLayer, BgPosition, BgPositionAxis, BgSize, BgSizeDimension,
+    BackgroundImage, BackgroundLayer, BgPosition, BgPositionAxis, BgSize, BoxArea,
 };
 use elidex_plugin::{
     BorderStyle, BoxModel, ComputedStyle, CssColor, LayoutBox, ListStyleType, Point, Rect, Size,
@@ -52,7 +52,7 @@ pub(crate) fn apply_opacity(color: CssColor, opacity: f32) -> CssColor {
 /// slice` fragment it carries `-cumulative_block_extent` along the block axis so
 /// the image's tiling phase stays continuous across the fragmentation break, as if
 /// painted on the unbroken composite box. The background COLOR fills each fragment's
-/// own border box (uniform, offset-independent). Zero (`Vector::ZERO`) on the
+/// own clip box (uniform, offset-independent). Zero (`Vector::ZERO`) on the
 /// common single-box / `clone` path — byte-identical to the pre-C-1 behavior.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_background(
@@ -65,10 +65,27 @@ pub(crate) fn emit_background(
     decoration_offset: Vector,
     dl: &mut DisplayList,
 ) {
-    // 1. Background color
+    // The source style and the destination box are independent.
+    let lists = style.backgrounds();
+    // CSS Backgrounds 3 §2.2: the last image slot determines the color clip.
     let color = apply_opacity(bg, opacity);
     if color.a > 0 {
-        let rect = lb.border_box();
+        let (rect, border_radii) = match lists.color_clip() {
+            BoxArea::BorderBox => (lb.border_box(), border_radii),
+            BoxArea::PaddingBox => (
+                lb.padding_box(),
+                compute_inner_radii(border_radii, &lb.border()),
+            ),
+            BoxArea::ContentBox => {
+                let mut inset = lb.border();
+                let padding = lb.padding();
+                inset.left += padding.left;
+                inset.right += padding.right;
+                inset.top += padding.top;
+                inset.bottom += padding.bottom;
+                (lb.content(), compute_inner_radii(border_radii, &inset))
+            }
+        };
         let has_radius = border_radii.iter().any(|r| *r > 0.0);
         if has_radius {
             dl.push(DisplayItem::RoundedRect {
@@ -81,15 +98,15 @@ pub(crate) fn emit_background(
         }
     }
 
-    // 2. Background image layers (bottom-most first, CSS Backgrounds §2.11.1)
-    let Some(ref layers) = style.background_layers else {
+    // CSS Backgrounds 3 §2.1: paint back to front without renumbering URL slots.
+    if style.background_lists.is_none() {
         return;
-    };
+    }
     let painting_area = lb.padding_box();
 
-    for (i, layer) in layers.iter().enumerate() {
+    for (i, layer) in lists.layers().enumerate().rev() {
         emit_bg_layer(
-            layer,
+            &layer,
             i,
             painting_area,
             opacity,
@@ -129,14 +146,8 @@ fn resolve_bg_size(size: &BgSize, painting_area: &Rect, img_w: u32, img_h: u32) 
             Size::new(iw * scale, ih * scale)
         }
         BgSize::Explicit(w, h) => {
-            let resolved_w = w.as_ref().map(|d| match d {
-                BgSizeDimension::Length(v) => *v,
-                BgSizeDimension::Percentage(p) => pw * *p / 100.0,
-            });
-            let resolved_h = h.as_ref().map(|d| match d {
-                BgSizeDimension::Length(v) => *v,
-                BgSizeDimension::Percentage(p) => ph * *p / 100.0,
-            });
+            let resolved_w = w.as_ref().map(|d| resolve_position_axis(d, pw, 0.).max(0.));
+            let resolved_h = h.as_ref().map(|d| resolve_position_axis(d, ph, 0.).max(0.));
             match (resolved_w, resolved_h) {
                 (Some(w), Some(h)) => Size::new(w, h),
                 (Some(w), None) => {
@@ -175,13 +186,7 @@ fn resolve_position_axis(axis: &BgPositionAxis, area_dim: f32, img_dim: f32) -> 
     match axis {
         BgPositionAxis::Length(v) => *v,
         BgPositionAxis::Percentage(p) => (area_dim - img_dim) * *p / 100.0,
-        BgPositionAxis::Edge(edge, offset) => {
-            use elidex_plugin::background::PositionEdge;
-            match edge {
-                PositionEdge::Left | PositionEdge::Top => *offset,
-                PositionEdge::Right | PositionEdge::Bottom => area_dim - img_dim - *offset,
-            }
-        }
+        BgPositionAxis::Mixed { percent, px } => (area_dim - img_dim) * *percent / 100. + *px,
     }
 }
 
@@ -191,7 +196,7 @@ fn resolve_position_axis(axis: &BgPositionAxis, area_dim: f32, img_dim: f32) -> 
 /// `box-decoration-break: slice` fragment's tiling phase stays continuous across
 /// the break; `Vector::ZERO` on the common path leaves the position unchanged.
 fn emit_bg_layer(
-    layer: &BackgroundLayer,
+    layer: &BackgroundLayer<'_>,
     index: usize,
     painting_area: Rect,
     opacity: f32,
@@ -199,18 +204,18 @@ fn emit_bg_layer(
     decoration_offset: Vector,
     dl: &mut DisplayList,
 ) {
-    match &layer.image {
+    match layer.image {
         BackgroundImage::Url(_) => {
             if let Some(bg_imgs) = bg_images {
                 if let Some(Some(img_data)) = bg_imgs.layers.get(index) {
                     if img_data.width > 0 && img_data.height > 0 {
                         let size = resolve_bg_size(
-                            &layer.size,
+                            layer.size,
                             &painting_area,
                             img_data.width,
                             img_data.height,
                         );
-                        let position = resolve_bg_position(&layer.position, &painting_area, size)
+                        let position = resolve_bg_position(layer.position, &painting_area, size)
                             + decoration_offset;
                         dl.push(DisplayItem::Image {
                             painting_area,

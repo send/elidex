@@ -27,7 +27,7 @@ pub(crate) fn emit_track_background(
     if color.a > 0 {
         dl.push(DisplayItem::SolidRect { rect: part, color });
     }
-    let Some(layers) = &style.background_layers else {
+    let Some(lists) = &style.background_lists else {
         return;
     };
     let area = track.padding_box();
@@ -38,9 +38,9 @@ pub(crate) fn emit_track_background(
         rect: part,
         radii: [0.0; 4],
     });
-    for (i, layer) in layers.iter().enumerate() {
+    for (i, layer) in lists.layers().enumerate().rev() {
         if matches!(layer.image, BackgroundImage::Url(_)) {
-            emit_image(layer, i, area, part, style.opacity, bg_images, dl);
+            emit_image(&layer, i, area, part, style.opacity, bg_images, dl);
             continue;
         }
         // `emit_bg_layer` draws a gradient as one tile that is as large as the area.
@@ -54,7 +54,7 @@ pub(crate) fn emit_track_background(
             .flat_map(|y| xs.iter().map(move |&x| Vector::new(x, y)));
         for tile in tiles.take(MAX_TILES) {
             emit_bg_layer(
-                layer,
+                &layer,
                 i,
                 Rect::from_origin_size(area.origin + tile, area.size),
                 style.opacity,
@@ -69,7 +69,7 @@ pub(crate) fn emit_track_background(
 
 /// Draw an image layer in `part`. The renderer repeats the tile.
 fn emit_image(
-    layer: &BackgroundLayer,
+    layer: &BackgroundLayer<'_>,
     index: usize,
     area: Rect,
     part: Rect,
@@ -85,7 +85,7 @@ fn emit_image(
     if image.width == 0 || image.height == 0 {
         return;
     }
-    let size = resolve_bg_size(&layer.size, &area, image.width, image.height);
+    let size = resolve_bg_size(layer.size, &area, image.width, image.height);
     if size.width <= 0.0 || size.height <= 0.0 {
         return;
     }
@@ -93,7 +93,7 @@ fn emit_image(
         rounded(layer.repeat.x, size.width, area.size.width),
         rounded(layer.repeat.y, size.height, area.size.height),
     );
-    let first = resolve_bg_position(&layer.position, &area, size);
+    let first = resolve_bg_position(layer.position, &area, size);
     let from = part.origin - area.origin;
     let xs = Axis::new(layer.repeat.x, first.x, size.width, area.size.width);
     let ys = Axis::new(layer.repeat.y, first.y, size.height, area.size.height);
