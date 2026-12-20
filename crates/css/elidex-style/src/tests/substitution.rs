@@ -6,6 +6,66 @@ fn computed_custom(declarations: &str, property: &str) -> String {
 }
 
 #[test]
+fn list_style_type_substitution_and_inheritance() {
+    use elidex_plugin::ListStyleType;
+    for name in ["list-style-type", "list-style"] {
+        for (tokens, expected) in [
+            ("upper-latin", ListStyleType::UpperLatin),
+            ("square inside inside", ListStyleType::LowerAlpha),
+        ] {
+            let (_, _, style) = resolve_single(&format!(
+                "body {{ list-style-type: lower-alpha }} div {{ --s: {tokens}; {name}: disc; {name}: var(--s) }}"
+            ));
+            assert_eq!(style.list_style_type, expected, "{name}: {tokens}");
+        }
+    }
+}
+
+#[test]
+fn list_style_position_inheritance_and_resets() {
+    for (css, position, kind) in [
+        ("", "inside", "circle"),
+        ("list-style: inherit", "inside", "circle"),
+        ("list-style: unset", "inside", "circle"),
+        ("list-style: initial", "outside", "disc"),
+        ("list-style-position: initial", "outside", "circle"),
+        ("list-style-position: outside inside", "inside", "circle"),
+        ("list-style: square", "outside", "square"),
+        ("list-style: inside", "inside", "disc"),
+        (
+            "list-style-position: outside !important; list-style: inside none",
+            "outside",
+            "none",
+        ),
+        (
+            "list-style: none outside; list-style-position: InSiDe",
+            "inside",
+            "none",
+        ),
+        ("--s: outside none; list-style: var(--s)", "outside", "none"),
+        (
+            "list-style: outside; list-style: var(--missing)",
+            "inside",
+            "circle",
+        ),
+    ] {
+        let (_, _, style) = resolve_single(&format!(
+            "body {{ list-style-position: inside; list-style-type: circle }} div {{ {css} }}"
+        ));
+        assert_eq!(
+            serialize_resolved_value("list-style-position", &style),
+            position,
+            "{css}"
+        );
+        assert_eq!(
+            serialize_resolved_value("list-style-type", &style),
+            kind,
+            "{css}"
+        );
+    }
+}
+
+#[test]
 fn substitutions_preserve_token_boundaries_and_source() {
     for (declarations, expected) in [
         ("--x:a/*b*/; --m:var(--x)*", "a/*b*/*"),

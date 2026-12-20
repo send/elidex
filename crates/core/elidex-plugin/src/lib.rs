@@ -48,8 +48,8 @@ pub use computed_style::{
     ContentItem, ContentValue, CounterResetEntry, Dimension, Direction, Display, EmptyCells,
     FlexBasis, FlexDirection, FlexWrap, Float, FontStyle, GridAutoFlow, GridLine,
     GridTemplateAreas, GridTrackList, JustifyContent, JustifyItems, JustifySelf, LineHeight,
-    ListStyleType, MarginBoxContent, MulticolInfo, NamedPageSize, Overflow, PageGeometry,
-    PageSelector, Position, PreparedPage, PreparedPages, TableLayout, TextAlign,
+    ListStylePosition, ListStyleType, MarginBoxContent, MulticolInfo, NamedPageSize, Overflow,
+    PageGeometry, PageSelector, Position, PreparedPage, PreparedPages, TableLayout, TextAlign,
     TextDecorationLine, TextDecorationStyle, TextOrientation, TextTransform, TrackBreadth,
     TrackSection, TrackSize, UnicodeBidi, VerticalAlign, ViewportOverflow, Visibility, WhiteSpace,
     WritingMode,
@@ -239,6 +239,37 @@ pub fn register_css_handler<H: CssPropertyHandler + Clone + 'static>(
     for name in names {
         registry.register_dynamic(name, Box::new(handler.clone()));
     }
+}
+
+/// Parse one represented list-style-type identifier (CSS Lists 3 §3.4).
+/// The caller owns declaration boundaries and priority.
+pub fn parse_list_style_type(
+    input: &mut cssparser::Parser<'_, '_>,
+) -> Result<CssValue, ParseError> {
+    parse_marker_keyword(input, ListStyleType::from_keyword)
+}
+
+/// Parse one marker position identifier (CSS Lists 3 §3.5).
+pub fn parse_list_style_position(
+    input: &mut cssparser::Parser<'_, '_>,
+) -> Result<CssValue, ParseError> {
+    parse_marker_keyword(input, ListStylePosition::from_keyword)
+}
+
+fn parse_marker_keyword<T: AsRef<str>>(
+    input: &mut cssparser::Parser<'_, '_>,
+    decode: fn(&str) -> Option<T>,
+) -> Result<CssValue, ParseError> {
+    let ident = input
+        .expect_ident()
+        .map_err(|_| ParseError::simple("expected identifier"))?;
+    decode(ident)
+        .map(|kind| css_resolve::keyword_from(&kind))
+        .ok_or_else(|| ParseError {
+            property: String::new(),
+            input: ident.to_ascii_lowercase(),
+            message: "unexpected keyword".into(),
+        })
 }
 
 /// Parse a CSS keyword from the input, accepting only values in `allowed`.
