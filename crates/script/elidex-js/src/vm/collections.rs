@@ -175,8 +175,7 @@ mod tests {
     #[test]
     fn collections_live_limit_during_for_each() {
         let mut vm = crate::vm::Vm::new();
-        vm.inner.expose_collections_for_test();
-        let set = vm.eval("new Set().add(0)").unwrap();
+        let set = vm.eval("new Set([0])").unwrap();
         vm.inner.keyed_receiver(set, Brand::Set).unwrap().limit = 4;
         vm.set_global("s", set);
         let result = vm

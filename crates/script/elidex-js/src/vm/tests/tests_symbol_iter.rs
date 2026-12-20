@@ -735,7 +735,7 @@ fn collections_generators_inherit_iterator_through_function_prototype() {
         "function* g() { yield 7; }
          var it = g(), gp = Object.getPrototypeOf(g.prototype);
          var parent = Object.getPrototypeOf(gp), sym = Symbol.iterator;
-         var shared = [].values()[sym];
+         var shared = new Set().values()[sym];
          Object.getPrototypeOf(it) === g.prototype &&
          Object.getPrototypeOf(g.call(null)) === g.prototype &&
          !g.prototype.hasOwnProperty(sym) && !gp.hasOwnProperty(sym) &&
