@@ -118,7 +118,6 @@ fn borrowed_array_iterator_advances_before_get() {
 fn borrowed_array_direct_gc_runs_during_result_allocation() {
     use super::super::{
         array_like::{dispatch, Method},
-        natives_array,
         value::{JsValue, NativeContext},
         Vm,
     };
@@ -132,7 +131,6 @@ fn borrowed_array_direct_gc_runs_during_result_allocation() {
         source,
         &[],
         Method::Slice,
-        natives_array::native_array_slice,
     )
     .unwrap();
     assert!(!vm.inner.force_gc_before_next_alloc);
@@ -260,4 +258,75 @@ fn borrowed_array_iterator_keeps_receiver_through_reentrant_length() {
     vm.set_global("it", iterator);
     assert_eq!(vm.eval("result.value").unwrap(), JsValue::Number(7.0));
     assert_eq!(vm.eval("it.next().done").unwrap(), JsValue::Boolean(true));
+}
+
+#[test]
+fn live_array_map_observes_updates_deletion_and_initial_length() {
+    assert!(eval_bool(
+        r"
+        var a = [1,2,3];
+        var result = a.map(function(v, i, source) {
+            if (i === 0) { source[1] = 7; delete source[2]; source.push(4); }
+            return v;
+        });
+        result.length === 3 && result[1] === 7 && !(2 in result);
+        "
+    ));
+}
+
+#[test]
+fn live_array_flat_can_reenter_the_same_source_through_a_getter() {
+    assert!(eval_bool(
+        r"
+        var a = Array(1), n = 0;
+        Object.defineProperty(a, '0', { get: function() { return n++ === 0 ? a : 7; } });
+        var result = [].flat.call({0: a, length: 1}, Infinity);
+        n === 2 && result.length === 1 && result[0] === 7;
+        "
+    ));
+}
+
+#[test]
+fn array_runs_resume_after_inherited_getter_in_both_directions() {
+    assert!(eval_bool(
+        r"
+        var a = [1,2,,4,5], hits = 0;
+        var proto = Object.create(Array.prototype);
+        Object.defineProperty(proto, '2', { get: function() {
+            hits++;
+            this[1] = 9;
+            this[3] = 8;
+            return 7;
+        }});
+        Object.setPrototypeOf(a, proto);
+        var early = a.indexOf(2) === 1 && a.lastIndexOf(4) === 3 && hits === 0;
+        var forward = a.indexOf(8) === 3 && hits === 1;
+        a[1] = 2;
+        var backward = a.lastIndexOf(9) === 1 && hits === 2;
+        a[3] = 4;
+        var copy = a.slice(1, 4);
+        a[3] = 4;
+        var joined = [0].concat(a);
+        early && forward && backward && hits === 4 &&
+            copy.join() === '9,7,8' && joined.join() === '0,1,9,7,8,5';
+        "
+    ));
+}
+
+#[test]
+fn array_runs_use_current_storage_with_the_original_range() {
+    assert!(eval_bool(
+        r"
+        var a = [1,2,3], b = [1,2,3], c = [1,2,3];
+        var forward = a.indexOf(3, {valueOf(){ a.pop(); a.pop(); return 0; }});
+        var back = b.lastIndexOf(1, {valueOf(){ b.pop(); b.pop(); return 2; }});
+        var copy = c.slice({valueOf(){ c.pop(); c.pop(); return 0; }});
+        var sparse = [1,2,,NaN,5];
+        forward === -1 && back === 0 && copy.length === 3 &&
+            copy[0] === 1 && !(1 in copy) && !(2 in copy) &&
+            sparse.includes(NaN) && sparse.indexOf(NaN) === -1 &&
+            sparse.includes(undefined) && sparse.lastIndexOf(undefined) === -1 &&
+            !(2 in sparse.slice()) && !(2 in sparse.concat());
+        "
+    ));
 }

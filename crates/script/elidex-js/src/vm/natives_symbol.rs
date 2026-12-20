@@ -138,29 +138,6 @@ pub(super) fn native_iterator_self(
 
 // -- Array iterator (Symbol.iterator protocol) --------------------------------
 
-/// `Array.prototype[Symbol.iterator]()` — creates an ArrayIterator.
-///
-/// Methods (`next`, `@@iterator`) live on the shared array iterator
-/// prototype registered during VM initialisation, so individual
-/// iterator objects carry no per-instance function allocations.
-pub(super) fn native_array_values(
-    ctx: &mut NativeContext<'_>,
-    this: JsValue,
-    _args: &[JsValue],
-) -> Result<JsValue, VmError> {
-    let JsValue::Object(arr_id) = this else {
-        return Err(VmError::type_error(
-            "Array.prototype[Symbol.iterator] called on non-object",
-        ));
-    };
-    if !matches!(ctx.get_object(arr_id).kind, ObjectKind::Array { .. }) {
-        return Err(VmError::type_error(
-            "Array.prototype[Symbol.iterator] called on non-array",
-        ));
-    }
-    Ok(super::natives_array_hof::array_iterator(ctx, arr_id, 0))
-}
-
 /// `ArrayIterator.prototype.next()` — returns `{ value, done }`.
 pub(super) fn native_array_iterator_next(
     ctx: &mut NativeContext<'_>,

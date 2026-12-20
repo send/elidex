@@ -18,7 +18,7 @@
 //!   `#11-history-state-traversal-popstate-fidelity`).
 //! - `pushState()` / `replaceState()` (§7.2.5 "shared history push/replace state
 //!   steps" → the "URL and history update steps" (§7.4.4)) run **synchronously**: the
-//!   URL-rewrite gate (§7.2.5 step 6.3 — "can have its URL rewritten", a
+//!   URL-rewrite gate (§7.2.5 step 5.3 — "can have its URL rewritten", a
 //!   document-URL check), then an in-place `current_url` + `history.state` update
 //!   (and, for `pushState`, the current index + length: `length = index + 1`),
 //!   then an **enqueue** for the shell to persist.
@@ -138,7 +138,7 @@ pub(super) fn native_history_go(
 // ---------------------------------------------------------------------------
 
 /// Shared body for `pushState` / `replaceState` (WHATWG HTML §7.2.5 "shared
-/// history push/replace state steps").  Runs the URL-rewrite gate (step 6.3 —
+/// history push/replace state steps").  Runs the URL-rewrite gate (step 5.3 —
 /// [`can_have_url_rewritten`]), then the synchronous URL-and-history-update half
 /// (§7.4.4) — updating `current_url` + `history.state` in place so a same-script
 /// read observes them — then enqueues a [`HistoryAction`] for the shell to
@@ -174,18 +174,19 @@ fn state_mutate(
     };
 
     // HTML §7.2.5 step 3 serializes the state for storage before checking the URL.
-    // The interim encoder continues with absent bytes on failure; see structured_serialize.
+    // The interim encoder continues with absent bytes on failure, except the resource
+    // limit; see structured_serialize.
     let serialized_state =
-        super::structured_serialize::structured_serialize_for_storage(ctx, state);
+        super::structured_serialize::structured_serialize_for_storage(ctx, state)?;
 
-    // §7.2.5 step 5/6: newURL is the document URL when `url` is null OR the **empty
-    // string** — the historical empty-string special case, which (per step 6's note)
+    // §7.2.5 steps 4 and 5: newURL is the document URL when `url` is null OR the **empty
+    // string** — the historical empty-string special case, which (per step 5's note)
     // is NOT parsed, unlike `location.href = ""`.  Otherwise parse the (already
     // coerced) string relative to the document URL and run the gate.
     let new_url = if let Some(input) = url_string.filter(|s| !s.is_empty()) {
-        // §7.2.5 step 6.1: parse `url` relative to the current document URL.
+        // §7.2.5 step 5.1: parse `url` relative to the current document URL.
         let Ok(parsed) = ctx.vm.navigation.current_url.join(&input) else {
-            // §7.2.5 step 6.2: "If newURL is failure, throw a SecurityError" —
+            // §7.2.5 step 5.2: "If newURL is failure, throw a SecurityError" —
             // pushState/replaceState report **SecurityError** (not SyntaxError)
             // on a URL that fails to parse, unlike the `location.href =` setter
             // (§7.2.4 href-setter step 3, which throws SyntaxError).
@@ -197,7 +198,7 @@ fn state_mutate(
                 ),
             ));
         };
-        // §7.2.5 step 6.3: "If document cannot have its URL rewritten to
+        // §7.2.5 step 5.3: "If document cannot have its URL rewritten to
         // newURL, throw a SecurityError".  This is the document-URL-rewrite
         // check ([`can_have_url_rewritten`]), NOT an origin comparison: they
         // diverge for an inherited-origin `about:blank`/`srcdoc` document,
@@ -232,12 +233,18 @@ fn state_mutate(
     // same-script `location.href` / `history.state` read observes them (unlike boa,
     // which is enqueue-only and reads stale). §7.4.4 restores the history object state
     // from the NEW entry AFTER serialization, so `history.state` is the serialized
-    // SNAPSHOT (`seed_history_state` = `StructuredDeserialize(bytes)`, or `null` for a
+    // SNAPSHOT (`StructuredDeserialize(bytes)`, or `null` for a
     // JSON-unrepresentable value), NOT the live `state` object — else `history.state`
     // would observe post-pushState mutations of the passed object (`o.n = 2`) or keep
     // a value a later traversal/reload restores differently (R2-F2 / Codex R2).
+    // Deserialized before the first write: running out of stack here throws with the
+    // URL, the state and the entry list as they were.
+    let restored_state = match &serialized_state {
+        Some(bytes) => super::structured_serialize::structured_deserialize(ctx.vm, bytes)?,
+        None => JsValue::Null,
+    };
     ctx.vm.navigation.current_url = new_url;
-    ctx.vm.seed_history_state(serialized_state.clone());
+    ctx.vm.navigation.current_state = restored_state;
 
     // `pushState` appends a new entry after the current one, discarding any
     // forward entries, and moves to it — so synchronously (§7.4.4) the current

@@ -57,7 +57,11 @@ impl<'a> ScriptContext<'a> {
 /// [`HostDriver`] trait, not here: executing a script and driving the shell
 /// pipeline are two different kinds of processing with two cohesive homes.
 pub trait ScriptEngine {
-    /// Evaluate a JavaScript source string.
+    /// Evaluate a JavaScript source string as a classic script.
+    ///
+    /// The engine reports a failure itself (HTML §8.1.4.4 *run a classic
+    /// script* step 8.3.1), so the caller must not report it again;
+    /// `EvalResult::error` is for a caller that needs the outcome.
     fn eval(&mut self, source: &str, ctx: &mut ScriptContext<'_>) -> EvalResult;
 
     /// Invoke a single event listener by ID.

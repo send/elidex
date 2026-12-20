@@ -37,13 +37,7 @@ impl VmInner {
         // D-13 (P0a-1 §4.1 item 3): the compile channel's kind is kept — a
         // resource limit is not a parse error (HTML §8.1.4.3 *create a
         // classic script* steps 10-11; ECMA-262 §17 paragraph 3).
-        let script = crate::compiler::compile_script(source).map_err(|e| match e.kind {
-            crate::compiler::CompileErrorKind::ResourceLimit => VmError::resource_limit(),
-            crate::compiler::CompileErrorKind::Syntax => VmError {
-                kind: VmErrorKind::CompileError,
-                message: e.message,
-            },
-        })?;
+        let script = crate::compiler::compile_script(source)?;
         let result = self.run_script(script);
         // The result value crosses the drains below, which run user JS (and
         // so may collect): the root keeps it (GC safety) — the `Ok` value and

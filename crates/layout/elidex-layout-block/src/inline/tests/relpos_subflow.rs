@@ -311,12 +311,10 @@ fn static_atomic_inside_relpos_subflow_repositions() {
             _ => None,
         })
         .expect("the inline-block is an AtomicBox member of the SUB-flow");
-    // The atomic is placed away from the sub-flow IFC origin — either after `a` on
-    // the same line or (as `layout_block_only` sizes it to the full container width)
-    // wrapped onto its own line below `a`. Either makes the per-group reposition
+    // The atomic follows `a` on the same line, which makes the per-group reposition
     // observable.
     assert!(
-        atomic_block > 0.0 || atomic_inline > 0.0,
+        atomic_block == 0.0 && atomic_inline > 0.0,
         "atomic placed away from the sub-flow origin, got ({atomic_inline}, {atomic_block})"
     );
     let lb = dom
@@ -650,10 +648,8 @@ fn relpos_atomic_persists_and_repositions_not_a_flow_member() {
     // for `a` and `c`, the relpos atomic is NOT an `AtomicBox` flow member (render
     // Layer 6 paints it — a member would double-paint with Layer 5), and its
     // `LayoutBox` is repositioned off the IFC origin to its on-line position.
-    // (`layout_block_only` sizes the inline-block to the full container width — so it
-    // wraps onto its own line below `a`, like `static_atomic_inside_relpos_subflow_*`
-    // — and bakes no relative offset; the precise in-flow gap + offset preservation
-    // need the real dispatcher and live in the `elidex-layout` integration test.)
+    // (`layout_block_only` bakes no relative offset; offset preservation needs the
+    // real dispatcher and lives in the `elidex-layout` integration test.)
     // Inverts the old `gate_excludes_relative_positioned_atomic`.
     let Some((mut dom, parent, style, font_db)) = setup_inline_test("a") else {
         return;
@@ -698,14 +694,13 @@ fn relpos_atomic_persists_and_repositions_not_a_flow_member() {
          member would double-paint) — members: {members:?}"
     );
     // The relpos atomic's box was repositioned away from the IFC origin where
-    // `layout_atomic_items` placed it (on-line after `a`, or — full-width under
-    // `layout_block_only` — wrapped onto its own line below `a`).
+    // `layout_atomic_items` placed it, to its place on the line after `a`.
     let lb = dom
         .world()
         .get::<&LayoutBox>(ib)
         .expect("the relpos atomic has a LayoutBox");
     assert!(
-        lb.content.origin.x > 0.0 || lb.content.origin.y > 0.0,
+        lb.content.origin.x > 0.0 && lb.content.origin.y == 0.0,
         "the relpos atomic was repositioned off the IFC origin, got ({}, {})",
         lb.content.origin.x,
         lb.content.origin.y

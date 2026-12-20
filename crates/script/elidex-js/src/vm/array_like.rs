@@ -1,8 +1,8 @@
-//! ECMA-262 §23.1.3. Borrowed Array methods read live properties, even
+//! ECMA-262 §23.1.3. Array methods read live properties, even
 //! when the length was captured before a callback mutated the receiver.
 
 use super::value::{JsValue, NativeContext, ObjectId, ObjectKind, VmError};
-use super::{coerce, natives_array, natives_array_hof, NativeFn, VmInner};
+use super::{coerce, natives_array, natives_array_hof, VmInner};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Method {
@@ -73,12 +73,7 @@ pub(super) fn dispatch(
     this: JsValue,
     args: &[JsValue],
     method: Method,
-    old: NativeFn,
 ) -> Output {
-    if matches!(this,JsValue::Object(id) if matches!(ctx.get_object(id).kind,ObjectKind::Array{..}))
-    {
-        return old(ctx, this, args);
-    }
     boxed(ctx, this, |ctx, id| {
         ctx.vm.stack.extend_from_slice(args);
         match method {
@@ -140,7 +135,7 @@ pub(super) fn at(ctx: &mut NativeContext<'_>, this: JsValue, args: &[JsValue]) -
     })
 }
 
-/// §10.4.2.3 non-array branch. The fresh result cannot escape until
+/// §10.4.2.3 default Array result. The fresh result cannot escape until
 /// return. Populate own slots directly, bypassing inherited setters.
 fn result_array(ctx: &mut NativeContext<'_>, len: u64) -> Output {
     // ArrayCreate (§10.4.2.2) checks logical length. append() checks
@@ -173,18 +168,78 @@ fn slice(ctx: &mut NativeContext<'_>, id: ObjectId, len: u64, args: &[JsValue]) 
     Ok(out)
 }
 
+/// A contiguous run from the next index in traversal order. A hole may
+/// invoke inherited code, so never carry a run across a property lookup.
+/// The returned slice is always in storage order, even for lastIndexOf.
+fn dense_run(kind: &ObjectKind, range: std::ops::Range<u64>, reverse: bool) -> &[JsValue] {
+    let ObjectKind::Array { elements } = kind else {
+        return &[];
+    };
+    let start = usize::try_from(range.start).unwrap_or(usize::MAX);
+    let end = usize::try_from(range.end).unwrap_or(usize::MAX);
+    // A coercion or getter can shrink the source after length was read.
+    let end = if reverse {
+        end
+    } else {
+        end.min(elements.len())
+    };
+    let Some(slice) = elements.get(start..end) else {
+        return &[];
+    };
+    if reverse {
+        let first = slice
+            .iter()
+            .rposition(|v| v.is_empty())
+            .map_or(0, |i| i + 1);
+        &slice[first..]
+    } else {
+        let count = slice
+            .iter()
+            .position(|v| v.is_empty())
+            .unwrap_or(slice.len());
+        &slice[..count]
+    }
+}
+
 fn copy(
     ctx: &mut NativeContext<'_>,
     id: ObjectId,
-    range: std::ops::Range<u64>,
+    mut range: std::ops::Range<u64>,
     out: JsValue,
 ) -> Result<(), VmError> {
-    for i in range {
+    let JsValue::Object(dest) = out else {
+        unreachable!()
+    };
+    while !range.is_empty() {
+        // The result is fresh and rooted. Only a Rust Vec may allocate
+        // while the two objects are borrowed, never the VM or user code.
+        let [source, result] = ctx
+            .vm
+            .objects
+            .get_disjoint_mut([id.0 as usize, dest.0 as usize])
+            .expect("source and fresh result are distinct");
+        let run = dense_run(
+            &source.as_ref().expect("rooted source").kind,
+            range.clone(),
+            false,
+        );
+        if !run.is_empty() {
+            let ObjectKind::Array { elements } = &mut result.as_mut().expect("rooted result").kind
+            else {
+                unreachable!()
+            };
+            natives_array::check_len(elements.len() + run.len())?;
+            elements.reserve(run.len());
+            elements.extend_from_slice(run);
+            range.start += run.len() as u64;
+            continue;
+        }
         let item = ctx
             .vm
-            .get_present_index(id, number(i))?
+            .get_present_index(id, number(range.start))?
             .unwrap_or(JsValue::Empty);
         append(ctx, out, item)?;
+        range.start += 1;
     }
     Ok(())
 }
@@ -250,26 +305,44 @@ fn search(
         return Ok(miss);
     }
     let first = nonnegative(start);
-    let range = if reverse {
+    let mut range = if reverse {
         0..len.min(first + 1)
     } else {
         first..len
     };
-    for offset in range.clone() {
-        let index = if reverse {
-            range.end - 1 - offset
-        } else {
-            offset
-        };
-        let item = ctx.vm.get_present_index(id, number(index))?;
-        if !includes && item.is_none() {
-            continue;
-        }
-        let value = item.unwrap_or(JsValue::Undefined);
-        if coerce::strict_eq(ctx.vm, value, target)
+    let matches = |vm: &VmInner, value: JsValue| {
+        coerce::strict_eq(vm, value, target)
             || (includes
                 && matches!((value, target), (JsValue::Number(x), JsValue::Number(y)) if x.is_nan() && y.is_nan()))
-        {
+    };
+    while !range.is_empty() {
+        let run = dense_run(&ctx.get_object(id).kind, range.clone(), reverse);
+        let found = if run.is_empty() {
+            let index = if reverse {
+                range.next_back()
+            } else {
+                range.next()
+            }
+            .expect("nonempty range");
+            let value = match ctx.vm.get_present_index(id, number(index))? {
+                Some(value) => value,
+                None if includes => JsValue::Undefined,
+                None => continue,
+            };
+            matches(ctx.vm, value).then_some(index)
+        } else if reverse {
+            range.end -= run.len() as u64;
+            run.iter()
+                .rposition(|&v| matches(ctx.vm, v))
+                .map(|i| range.end + i as u64)
+        } else {
+            let start = range.start;
+            range.start += run.len() as u64;
+            run.iter()
+                .position(|&v| matches(ctx.vm, v))
+                .map(|i| start + i as u64)
+        };
+        if let Some(index) = found {
             return Ok(if includes {
                 JsValue::Boolean(true)
             } else {
@@ -384,17 +457,11 @@ fn flatten(
     let mut sources = vec![(id, 0..len, depth)];
     let frame_limit = super::ops::DENSE_ARRAY_LEN_LIMIT
         / (std::mem::size_of_val(&sources[0]) + std::mem::size_of::<JsValue>());
-    // Only an unbounded traversal needs cycle detection. A finite depth
-    // can legitimately visit the same array again.
-    let mut active = (depth == u64::MAX).then(|| std::collections::HashSet::from([id]));
     let mut roots = ctx.vm.push_stack_scope();
     roots.stack.push(JsValue::Object(id));
     let mut sub = NativeContext::new_call(&mut roots);
     while let Some((source, indices, remaining)) = sources.last_mut() {
         let Some(i) = indices.next() else {
-            if let Some(path) = &mut active {
-                path.remove(source);
-            }
             sources.pop();
             sub.vm.stack.pop();
             continue;
@@ -404,10 +471,9 @@ fn flatten(
         };
         if *remaining > 0 {
             if let Some(child) = as_array(&sub, value) {
-                let next = if let Some(path) = &mut active {
-                    if !path.insert(child) {
-                        return Err(VmError::range_error("Cyclic array in flat"));
-                    }
+                // §23.1.3.13.1 step 4.c.v: another visit may observe a
+                // different getter result, including at infinite depth.
+                let next = if *remaining == u64::MAX {
                     u64::MAX
                 } else {
                     *remaining - 1
