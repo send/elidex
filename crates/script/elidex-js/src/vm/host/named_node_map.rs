@@ -156,10 +156,7 @@ fn require_named_node_map_receiver(
 // Attribute-list accessors (shared by every method)
 // -------------------------------------------------------------------------
 
-/// Snapshot the owner's attribute names at call time, preserving
-/// insertion order.  The Vec is short-lived; HTML documents
-/// typically carry a handful of attributes per element, so the
-/// per-access clone is negligible.
+/// Only the iterator snapshots all names. Individual reads borrow one entry.
 fn attribute_names_snapshot(dom: &EcsDom, owner: Entity) -> Vec<elidex_plugin::DomString> {
     dom.world()
         .get::<&Attributes>(owner)
@@ -199,7 +196,7 @@ fn native_nnm_length_get(
         host.dom()
             .world()
             .get::<&Attributes>(owner)
-            .map_or(0, |a| a.iter().count())
+            .map_or(0, |a| a.len())
     });
     #[allow(clippy::cast_precision_loss)]
     Ok(JsValue::Number(count as f64))
@@ -232,8 +229,12 @@ fn native_nnm_item(
         }
         None => return Ok(JsValue::Null),
     };
-    let names = attribute_names_snapshot_if_bound(ctx, owner);
-    let Some(name) = names.get(index).cloned() else {
+    let name = ctx.host_if_bound().and_then(|host| {
+        let attrs = host.dom().world().get::<&Attributes>(owner).ok()?;
+        let (name, _) = attrs.iter().nth(index)?;
+        Some(name.clone())
+    });
+    let Some(name) = name else {
         return Ok(JsValue::Null);
     };
     let qname_sid = ctx.vm.strings.intern_dom(&name);
@@ -643,7 +644,7 @@ fn native_nnm_symbol_iterator(
 }
 
 // -------------------------------------------------------------------------
-// Indexed + named property access (called from `ops_property::get_element`)
+// Indexed + named property access (called from `ops_element::get_element`)
 // -------------------------------------------------------------------------
 
 /// Try to resolve `nnm[key]` for a NamedNodeMap receiver.
@@ -666,17 +667,12 @@ pub(crate) fn try_indexed_get(
     key: JsValue,
 ) -> Option<(Entity, StringId)> {
     let owner = *vm.named_node_map_states.get(&id)?;
-    let names = attribute_names_snapshot(dom, owner);
+    let names = dom.world().get::<&Attributes>(owner).ok()?;
 
     match key {
-        JsValue::Number(n) if n.is_finite() => {
-            let trunc = n.trunc();
-            if (trunc - n).abs() > f64::EPSILON || trunc < 0.0 {
-                return None;
-            }
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            let idx = trunc as usize;
-            let name = names.get(idx)?;
+        JsValue::Number(n) => {
+            let idx = super::super::ops::try_as_array_index(n)?;
+            let (name, _) = names.iter().nth(idx)?;
             let qname_sid = vm.strings.intern_dom(name);
             Some((owner, qname_sid))
         }
@@ -689,9 +685,12 @@ pub(crate) fn try_indexed_get(
             let key_units = vm.strings.get(sid);
             if let Some(idx_u32) = super::super::coerce_format::parse_array_index_u32(key_units) {
                 let idx = idx_u32 as usize;
-                let name = names.get(idx)?;
+                let (name, _) = names.iter().nth(idx)?;
                 let qname_sid = vm.strings.intern_dom(name);
                 return Some((owner, qname_sid));
+            }
+            if !super::named_property_exotic::visible_for_get(vm, id, sid) {
+                return None;
             }
             let key_str = vm.strings.dom_string(sid);
             // Bracket access uses the original ID without HTML case folding.

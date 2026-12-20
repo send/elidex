@@ -627,15 +627,8 @@ fn native_class_list_iterator(
 // Indexed property access — dispatched from `ops_element::get_element`.
 // ---------------------------------------------------------------------------
 
-/// Handle `tokens[i]` for a DOMTokenList receiver.  Returns
-/// `Some(JsValue)` for a valid integer index — token string for
-/// in-range, `Undefined` for out-of-range (the spec's indexed-getter
-/// semantics mean an out-of-range integer key is *not* an own
-/// property; falling through to the prototype chain would surface
-/// inherited `Object.prototype` members at numeric indices, which
-/// browsers do not).  Returns `None` for non-numeric /
-/// non-canonical-string keys so `.length` / `.item` resolve via the
-/// accessor chain.
+/// Return the token for supported indices. Every other key falls
+/// through to ordinary lookup, including inherited numeric keys.
 ///
 /// Mirrors [`super::dom_collection::try_indexed_get`]'s shape so the
 /// `ops_element::get_element` dispatch can branch by `ObjectKind`

@@ -157,12 +157,107 @@ fn borrowed_array_iterator_length_throw_preserves_index() {
 fn borrowed_array_callback_throw_restores_roots() {
     let mut vm = super::super::Vm::new();
     let before = vm.inner.stack.len();
-    assert!(vm
-        .eval("[].reduce.call({0:{},1:1,length:2},function(){throw 9;});")
-        .is_err());
+    assert_eq!(
+        vm.eval("var calls=0, thrown; try { [].reduce.call({0:{},1:1,length:2},function(){calls++;throw 9;}); } catch(e){thrown=e;} calls===1 && thrown===9;").unwrap(),
+        super::super::value::JsValue::Boolean(true)
+    );
     assert_eq!(vm.inner.stack.len(), before);
     assert_eq!(
         vm.eval("[].at.call({0:1,length:1},0)").unwrap(),
         super::super::value::JsValue::Number(1.0)
     );
+}
+
+#[test]
+fn borrowed_array_flat_uses_an_explicit_stack() {
+    assert!(eval_bool(
+        r"
+        var v=7; for(var i=0;i<101;i++)v=[v];
+        var cycle=[]; cycle[0]=cycle;
+        var error='';
+        try{[].flat.call({0:cycle,length:1},Infinity);}catch(e){error=e.name;}
+        var a=[1], both=[].flat.call({0:a,1:a,length:2},Infinity);
+        error==='RangeError' && [].flat.call({0:v,length:1},101)[0]===7 &&
+        [].flat.call({0:cycle,length:1},1)[0]===cycle && both.join()==='1,1';
+    "
+    ));
+}
+
+#[test]
+fn borrowed_array_checks_logical_length_before_reading() {
+    assert_eq!(
+        eval_string(
+            r"
+        var x={length:134217728}, log='';
+        Object.defineProperty(x,'0',{get:function(){throw 17;}});
+        function check(){
+            try{[].map.call(x,v=>v);}catch(e){log+=e.name||e;}
+            try{[].slice.call(x);}catch(e){log+=e.name||e;}
+        }
+        check(); x.length=4294967296; check(); log;
+    "
+        ),
+        "1717RangeErrorRangeError"
+    );
+}
+
+#[test]
+fn borrowed_array_missing_indices_do_not_fill_the_pool() {
+    let mut vm = super::super::Vm::new();
+    assert!(vm.inner.strings.lookup("12345").is_none());
+    let result = vm.eval("[].indexOf.call({length:13000,'':42},42)").unwrap();
+    assert_eq!(result, super::super::value::JsValue::Number(-1.0));
+    assert!(vm.inner.strings.lookup("12345").is_none());
+}
+
+#[test]
+fn borrowed_array_join_checks_each_append_in_order() {
+    assert_eq!(
+        eval_string(
+            r"
+        var x={length:18}, sep='x'.repeat(1048576), log='';
+        Object.defineProperty(x,'17',{get:function(){throw 3;}});
+        try{[].join.call(x,sep);}catch(e){log+=e.name;}
+        Object.defineProperty(x,'0',{get:function(){throw 7;}});
+        try{[].join.call(x,sep);}catch(e){log+=e;}
+        log;
+    "
+        ),
+        "RangeError7"
+    );
+}
+
+#[test]
+fn borrowed_array_iterator_keeps_receiver_through_reentrant_length() {
+    use super::super::{
+        natives_symbol::native_array_iterator_next,
+        value::{JsValue, NativeContext},
+        Vm,
+    };
+    let mut vm = Vm::new();
+    let iterator = vm
+        .eval(
+            r"
+        var n=0, it=[].values.call({0:7, get length(){
+            if(n++)return 0;
+            it.next();
+            var t={};
+            return 1;
+        }});
+        it;
+    ",
+        )
+        .unwrap();
+    let before = vm.inner.stack.len();
+    vm.inner.gc_enabled = true;
+    vm.inner.force_gc_before_next_alloc = true;
+    let result =
+        native_array_iterator_next(&mut NativeContext::new_call(&mut vm.inner), iterator, &[])
+            .unwrap();
+    assert!(!vm.inner.force_gc_before_next_alloc);
+    assert_eq!(before, vm.inner.stack.len());
+    vm.set_global("result", result);
+    vm.set_global("it", iterator);
+    assert_eq!(vm.eval("result.value").unwrap(), JsValue::Number(7.0));
+    assert_eq!(vm.eval("it.next().done").unwrap(), JsValue::Boolean(true));
 }

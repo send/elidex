@@ -563,12 +563,13 @@ pub(super) fn native_array_to_string(
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let JsValue::Object(obj_id) = this else {
+    if !matches!(this, JsValue::Object(_)) {
         return native_array_join(ctx, this, &[]);
-    };
-    let join_key = super::value::PropertyKey::String(ctx.vm.well_known.join);
-    let join_fn = ctx.try_get_property_value(obj_id, join_key)?;
-    if let Some(JsValue::Object(fn_id)) = join_fn {
+    }
+    let join_fn = ctx
+        .vm
+        .get_element(this, JsValue::String(ctx.vm.well_known.join))?;
+    if let JsValue::Object(fn_id) = join_fn {
         if ctx.get_object(fn_id).kind.is_callable() {
             return ctx.call_function(fn_id, this, &[]);
         }
@@ -641,9 +642,13 @@ pub(super) fn locale_string(
     // the lookup).  `try_get_property_value` resolves getters
     // with `this = Object(obj_id)` — wrong for strict-mode
     // user getters on `Number.prototype.toLocaleString`.
-    let method = match super::coerce::get_property(sub_ctx.vm, obj_id, to_locale_key) {
-        Some(prop) => Some(sub_ctx.vm.resolve_property(prop, receiver)?),
-        None => None,
+    let method = if matches!(receiver, JsValue::Object(_)) {
+        let key = JsValue::String(sub_ctx.vm.well_known.to_locale_string);
+        Some(sub_ctx.vm.get_element(receiver, key)?)
+    } else {
+        super::coerce::get_property(sub_ctx.vm, obj_id, to_locale_key)
+            .map(|prop| sub_ctx.vm.resolve_property(prop, receiver))
+            .transpose()?
     };
     let str_sid = match method {
         Some(JsValue::Object(fn_id)) if sub_ctx.get_object(fn_id).kind.is_callable() => {
@@ -654,8 +659,7 @@ pub(super) fn locale_string(
         // throws TypeError when the resolved property is either
         // present-but-non-callable OR absent (GetV returns
         // undefined → Call rejects undefined as not-a-function).
-        // Reachable only if the user has deleted
-        // `Object.prototype.toLocaleString` from the chain.
+        // An own property can also shadow the inherited method.
         Some(_) | None => {
             return Err(VmError::type_error(
                 "Failed to execute 'toLocaleString' on 'Array': \

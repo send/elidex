@@ -178,6 +178,10 @@ pub(super) fn native_array_iterator_next(
         return create_iter_result(ctx, JsValue::Undefined, true);
     };
     let (index, kind) = (state.index, state.kind);
+    // A reentrant length getter can finish the iterator and clear array_id.
+    let mut roots = ctx.vm.push_stack_scope();
+    roots.stack.extend([this, JsValue::Object(id)]);
+    let ctx = &mut NativeContext::new_call(&mut roots);
     // ECMA-262 §23.1.5.2.1. Length can throw before the index advances.
     let len = match ctx.get_object(id).kind {
         ObjectKind::Array { ref elements } => elements.len() as u64,
@@ -205,8 +209,6 @@ pub(super) fn native_array_iterator_next(
     // A throwing or reentrant getter must see the advanced cursor.
     state.index = index + 1;
     let key = super::array_like::number(index);
-    let mut roots = ctx.vm.push_stack_scope();
-    roots.stack.push(JsValue::Object(id));
     let value = if kind == 1 {
         key
     } else {

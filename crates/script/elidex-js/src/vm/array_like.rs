@@ -50,8 +50,10 @@ fn nonnegative(n: f64) -> u64 {
 /// §7.3.18 LengthOfArrayLike. Use exotic Get, including dataset.length.
 pub(super) fn length(vm: &mut VmInner, id: ObjectId) -> Result<u64, VmError> {
     let v = vm.get_element(JsValue::Object(id), JsValue::String(vm.well_known.length))?;
+    let mut roots = vm.push_stack_scope();
+    roots.stack.push(v);
     Ok(nonnegative(coerce::to_integer_or_infinity(
-        coerce::to_number(vm, v)?,
+        coerce::to_number(&mut roots, v)?,
     )))
 }
 
@@ -78,6 +80,7 @@ pub(super) fn dispatch(
         return old(ctx, this, args);
     }
     boxed(ctx, this, |ctx, id| {
+        ctx.vm.stack.extend_from_slice(args);
         match method {
             Method::ToString => {
                 return natives_array::native_array_to_string(ctx, JsValue::Object(id), args)
@@ -105,7 +108,14 @@ pub(super) fn dispatch(
             Method::Flat => {
                 let depth = match arg(args, 0) {
                     JsValue::Undefined => 1,
-                    v => nonnegative(coerce::to_integer_or_infinity(ctx.to_number(v)?)),
+                    v => {
+                        let n = coerce::to_integer_or_infinity(ctx.to_number(v)?);
+                        if n == f64::INFINITY {
+                            u64::MAX
+                        } else {
+                            nonnegative(n)
+                        }
+                    }
                 };
                 let result = result_array(ctx, 0)?;
                 flatten(ctx, id, len, depth, result)?;
@@ -133,7 +143,11 @@ pub(super) fn at(ctx: &mut NativeContext<'_>, this: JsValue, args: &[JsValue]) -
 /// §10.4.2.3 non-array branch. The fresh result cannot escape until
 /// return. Populate own slots directly, bypassing inherited setters.
 fn result_array(ctx: &mut NativeContext<'_>, len: u64) -> Output {
-    natives_array::check_len(usize::try_from(len).unwrap_or(usize::MAX))?;
+    // ArrayCreate (§10.4.2.2) checks logical length. append() checks
+    // the dense storage budget only after reading each source property.
+    if len > u64::from(u32::MAX) {
+        return Err(VmError::range_error("Invalid array length"));
+    }
     let result = natives_array::create_array(ctx, Vec::new());
     ctx.vm.stack.push(result);
     Ok(result)
@@ -358,7 +372,7 @@ fn as_array(ctx: &NativeContext<'_>, value: JsValue) -> Option<ObjectId> {
     }
 }
 
-/// §23.1.3.13 FlattenIntoArray. Keep a VM root for each active source,
+/// §23.1.3.13.1 FlattenIntoArray. Keep a VM root for each active source,
 /// without recursing on the Rust stack or retaining completed branches.
 fn flatten(
     ctx: &mut NativeContext<'_>,
@@ -368,11 +382,19 @@ fn flatten(
     out: JsValue,
 ) -> Result<(), VmError> {
     let mut sources = vec![(id, 0..len, depth)];
+    let frame_limit = super::ops::DENSE_ARRAY_LEN_LIMIT
+        / (std::mem::size_of_val(&sources[0]) + std::mem::size_of::<JsValue>());
+    // Only an unbounded traversal needs cycle detection. A finite depth
+    // can legitimately visit the same array again.
+    let mut active = (depth == u64::MAX).then(|| std::collections::HashSet::from([id]));
     let mut roots = ctx.vm.push_stack_scope();
     roots.stack.push(JsValue::Object(id));
     let mut sub = NativeContext::new_call(&mut roots);
     while let Some((source, indices, remaining)) = sources.last_mut() {
         let Some(i) = indices.next() else {
+            if let Some(path) = &mut active {
+                path.remove(source);
+            }
             sources.pop();
             sub.vm.stack.pop();
             continue;
@@ -382,18 +404,35 @@ fn flatten(
         };
         if *remaining > 0 {
             if let Some(child) = as_array(&sub, value) {
-                let next = *remaining - 1;
-                sub.vm.stack.push(value);
-                let size = length(sub.vm, child)?;
-                if sources.len() >= super::natives_array_hof::MAX_FLAT_DEPTH {
+                let next = if let Some(path) = &mut active {
+                    if !path.insert(child) {
+                        return Err(VmError::range_error("Cyclic array in flat"));
+                    }
+                    u64::MAX
+                } else {
+                    *remaining - 1
+                };
+                // Budget one byte of traversal scratch per permitted dense
+                // element (128 MiB), including a root for each active source.
+                if sources.len() >= frame_limit {
                     return Err(VmError::range_error("Maximum flattening depth exceeded"));
                 }
+                sub.vm.stack.push(value);
+                let size = length(sub.vm, child)?;
                 sources.push((child, 0..size, next));
                 continue;
             }
         }
         append(&mut sub, out, value)?;
     }
+    Ok(())
+}
+
+fn append_units(out: &mut Vec<u16>, part: &[u16]) -> Result<(), VmError> {
+    if part.len() > super::ops::STRING_LEN_LIMIT - out.len() {
+        return Err(VmError::range_error("Invalid string length"));
+    }
+    out.extend_from_slice(part);
     Ok(())
 }
 
@@ -415,7 +454,7 @@ fn join(
     ctx.vm.stack.push(JsValue::Undefined);
     for i in 0..len {
         if i > 0 {
-            units.extend_from_slice(&sep);
+            append_units(&mut units, &sep)?;
         }
         let item = ctx.vm.get_element(JsValue::Object(id), number(i))?;
         if item.is_nullish() {
@@ -427,7 +466,7 @@ fn join(
         } else {
             ctx.to_string_val(item)?
         };
-        units.extend_from_slice(ctx.get_u16(sid));
+        append_units(&mut units, ctx.get_u16(sid))?;
     }
     Ok(JsValue::String(ctx.intern_utf16(&units)))
 }

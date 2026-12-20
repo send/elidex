@@ -383,7 +383,7 @@ impl VmInner {
             // (`style.color`) reads via `style.getPropertyValue`
             // (Inline) or `getComputedStyle` (Computed).  The indexed-
             // getter path (`style[0]`) returns the i-th declared
-            // property name for Inline, empty string for Computed.
+            // property name for supported indices only.
             // Symbol / non-coercible keys fall through to the
             // prototype chain.
             #[cfg(feature = "engine")]
@@ -406,7 +406,7 @@ impl VmInner {
             }
             // CSSOM §§6.4.1 and 6.2.2 define the supported list indices.
             // Web IDL §3.9.1 invokes the indexed getter for a supported index.
-            // These handlers also intercept out-of-bounds array indices.
+            // Unsupported indices continue through the prototype chain.
             #[cfg(feature = "engine")]
             if matches!(self.get_object(id).kind, ObjectKind::CSSRuleList { .. }) {
                 if let Some(result) =
@@ -441,8 +441,20 @@ impl VmInner {
                     None => Ok(missing),
                 };
             }
-            // Fall back to string key property lookup.
-            let key_id = to_string(self, key)?;
+            // Indexed exotics have already had their turn. Ordinary storage
+            // can only contain interned keys. Probing a hole must not create
+            // a permanent entry (#11-vm-wtf16-interner-exhaustion).
+            let key_id = match key {
+                JsValue::Number(n) if n.is_finite() => {
+                    let mut name = String::with_capacity(24);
+                    super::coerce_format::write_number_es(n, &mut name);
+                    let Some(sid) = self.strings.lookup(&name) else {
+                        return Ok(missing);
+                    };
+                    sid
+                }
+                _ => to_string(self, key)?,
+            };
             // StringWrapper: index access and length
             if let ObjectKind::StringWrapper(sid) = self.get_object(id).kind {
                 if key_id == self.well_known.length {

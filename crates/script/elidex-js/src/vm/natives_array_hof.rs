@@ -292,7 +292,7 @@ pub(super) fn native_array_find_index(
 }
 
 /// Practical recursion depth limit for `flat()` to prevent stack overflow.
-pub(super) const MAX_FLAT_DEPTH: usize = 100;
+const MAX_FLAT_DEPTH: usize = 100;
 
 /// `Array.prototype.flat(depth?)` — flatten nested arrays.
 pub(super) fn native_array_flat(

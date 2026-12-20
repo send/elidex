@@ -990,3 +990,23 @@ fn borrowed_array_select_and_attributes() {
     ");
     assert_eq!(value, "selected:id");
 }
+
+#[test]
+fn borrowed_array_named_property_visibility() {
+    let out = run(r"
+        var e=document.createElement('div');
+        e.setAttribute('length','a');
+        var attrs=[].slice.call(e.attributes);
+        e.setAttribute('data-length','1');
+        e.setAttribute('data-0','own');
+        e.setAttribute('data-to-locale-string','x');
+        e.setAttribute('data-join','x');
+        var d=e.dataset, proto=Object.getPrototypeOf(d), error='';
+        proto[0]='inherited';
+        proto.join=function(){return 42;};
+        try { [].toLocaleString.call({0:d,length:1}); } catch(e){error=e.name;}
+        [attrs.length,attrs[0].value,[].at.call(d,0),error,
+         [].toString.call(d)===Object.prototype.toString.call(d)].join(':');
+    ");
+    assert_eq!(out, "1:a:own:TypeError:true");
+}

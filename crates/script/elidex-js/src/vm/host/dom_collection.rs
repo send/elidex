@@ -708,7 +708,7 @@ pub(crate) fn try_indexed_get(
                 // only `namedItem` below).
                 None
             } else {
-                if !named_property_visible(vm, id, sid) {
+                if !super::named_property_exotic::visible_for_get(vm, id, sid) {
                     return None;
                 }
                 vm.live_collection_states
@@ -718,17 +718,4 @@ pub(crate) fn try_indexed_get(
         }
         _ => None,
     }
-}
-
-/// Web IDL named property visibility, steps 2–5, for HTMLCollection.
-pub(super) fn named_property_visible(
-    vm: &VmInner,
-    id: ObjectId,
-    sid: super::super::value::StringId,
-) -> bool {
-    vm.get_object(id)
-        .storage
-        .get(PropertyKey::String(sid), &vm.shapes)
-        .is_none()
-        && !super::named_property_exotic::key_on_prototype_chain(vm, id, sid)
 }
