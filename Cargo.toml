@@ -271,7 +271,7 @@ accesskit_winit = "0.33"
 #   modules built with atomics still compile.
 # - `backtrace`, `demangle`: a trap's `RuntimeError` message carries the
 #   wasm backtrace with demangled names, as before.
-wasmtime = { version = "50", default-features = false, features = [
+wasmtime = { version = "51", default-features = false, features = [
     "runtime",
     "std",
     "cranelift",
