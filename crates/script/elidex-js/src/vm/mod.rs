@@ -1639,6 +1639,12 @@ pub(crate) struct VmInner {
     /// consumer (Fetch API surface) is itself engine-only.
     #[cfg(feature = "engine")]
     pub(crate) headers_prototype: Option<ObjectId>,
+    #[cfg(feature = "engine")]
+    pub(crate) headers_iterator_prototype: Option<ObjectId>,
+    #[cfg(feature = "engine")]
+    pub(crate) params_iterator_prototype: Option<ObjectId>,
+    #[cfg(feature = "engine")]
+    pub(crate) form_iterator_prototype: Option<ObjectId>,
     /// Per-`Headers` out-of-band state, keyed by the instance's own
     /// `ObjectId`.  Same pattern as [`Self::abort_signal_states`]:
     /// payload lives here so [`ObjectKind::Headers`](value::ObjectKind::Headers) stays

@@ -55,12 +55,13 @@
 
 use super::super::shape::{self, PropertyAttrs};
 use super::super::value::{
-    ArrayIterState, JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyKey,
-    PropertyStorage, PropertyValue, StringId, VmError,
+    JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage,
+    PropertyValue, StringId, VmError,
 };
 use super::super::webidl_record::convert_string_record;
 use super::super::webidl_sequence::{webidl_iter_to_vec, webidl_sequence_to_vec, SeqMessages};
 use super::super::{NativeFn, VmInner};
+use super::pair_iterator::{Kind, Source};
 
 // ---------------------------------------------------------------------------
 // Registration
@@ -472,38 +473,7 @@ fn native_usp_for_each(
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let id = require_usp_this(ctx, this, "forEach")?;
-    let callback = match args.first().copied().unwrap_or(JsValue::Undefined) {
-        JsValue::Object(cb_id) if ctx.vm.get_object(cb_id).kind.is_callable() => cb_id,
-        _ => {
-            return Err(VmError::type_error(
-                "Failed to execute 'forEach' on 'URLSearchParams': \
-                 parameter 1 is not of type 'Function'.",
-            ));
-        }
-    };
-    let this_arg = args.get(1).copied().unwrap_or(JsValue::Undefined);
-    // Snapshot the entry list so callback-side mutations do not
-    // affect the remaining iteration (matches `Map.prototype.forEach`
-    // / `Headers.prototype.forEach` precedent).
-    let entries: Vec<(StringId, StringId)> = ctx
-        .vm
-        .url_search_params_states
-        .get(&id)
-        .cloned()
-        .unwrap_or_default();
-    let usp_val = JsValue::Object(id);
-    for (name_sid, value_sid) in entries {
-        ctx.call_function(
-            callback,
-            this_arg,
-            &[
-                JsValue::String(value_sid),
-                JsValue::String(name_sid),
-                usp_val,
-            ],
-        )?;
-    }
-    Ok(JsValue::Undefined)
+    Source::Params.for_each(ctx, id, args)
 }
 
 fn native_usp_keys(
@@ -512,13 +482,7 @@ fn native_usp_keys(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let id = require_usp_this(ctx, this, "keys")?;
-    let arr: Vec<JsValue> = ctx
-        .vm
-        .url_search_params_states
-        .get(&id)
-        .map(|s| s.iter().map(|(n, _)| JsValue::String(*n)).collect())
-        .unwrap_or_default();
-    Ok(wrap_in_array_iterator(ctx, arr))
+    Ok(Source::Params.iterator(ctx, id, Kind::Keys))
 }
 
 fn native_usp_values(
@@ -527,13 +491,7 @@ fn native_usp_values(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let id = require_usp_this(ctx, this, "values")?;
-    let arr: Vec<JsValue> = ctx
-        .vm
-        .url_search_params_states
-        .get(&id)
-        .map(|s| s.iter().map(|(_, v)| JsValue::String(*v)).collect())
-        .unwrap_or_default();
-    Ok(wrap_in_array_iterator(ctx, arr))
+    Ok(Source::Params.iterator(ctx, id, Kind::Values))
 }
 
 fn native_usp_entries(
@@ -542,22 +500,7 @@ fn native_usp_entries(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let id = require_usp_this(ctx, this, "entries")?;
-    let entries: Vec<(StringId, StringId)> = ctx
-        .vm
-        .url_search_params_states
-        .get(&id)
-        .cloned()
-        .unwrap_or_default();
-    let pairs: Vec<JsValue> = entries
-        .into_iter()
-        .map(|(n, v)| {
-            JsValue::Object(
-                ctx.vm
-                    .create_array_object(vec![JsValue::String(n), JsValue::String(v)]),
-            )
-        })
-        .collect();
-    Ok(wrap_in_array_iterator(ctx, pairs))
+    Ok(Source::Params.iterator(ctx, id, Kind::Entries))
 }
 
 // ---------------------------------------------------------------------------
@@ -612,27 +555,9 @@ fn take_name_arg(
     super::super::coerce::to_string(ctx.vm, args[0])
 }
 
-/// Wrap a snapshot `Vec<JsValue>` in an `ArrayIterator` (kind=0 =
-/// Values).  Same shape + GC rooting contract as
-/// `super::headers::wrap_in_array_iterator`; duplicated here
-/// because the helper is `fn`-private to its module.  See that
-/// module's docstring for the GC rationale.
-fn wrap_in_array_iterator(ctx: &mut NativeContext<'_>, elements: Vec<JsValue>) -> JsValue {
-    let arr_id = ctx.vm.create_array_object(elements);
-    let iter_proto = ctx.vm.array_iterator_prototype;
-    let mut rooted = ctx.vm.push_temp_root(JsValue::Object(arr_id));
-    let iter_id = rooted.alloc_object(Object {
-        kind: ObjectKind::ArrayIterator(ArrayIterState {
-            array_id: Some(arr_id),
-            index: 0,
-            kind: 0, // Values
-        }),
-        storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
-        prototype: iter_proto,
-        extensible: true,
-    });
-    drop(rooted);
-    JsValue::Object(iter_id)
+pub(super) fn pair(vm: &VmInner, id: ObjectId, index: usize) -> Option<(JsValue, JsValue)> {
+    let &(name, value) = vm.url_search_params_states.get(&id)?.get(index)?;
+    Some((JsValue::String(name), JsValue::String(value)))
 }
 
 /// Serialise a list of `(name, value)` pairs per WHATWG URL §5.2

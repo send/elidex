@@ -282,6 +282,8 @@ pub(super) fn trace_work_list(
                 mark_value(*iterator, obj_marks, work);
                 mark_value(*next, obj_marks, work);
             }
+            #[cfg(feature = "engine")]
+            ObjectKind::PairIterator(cursor) => mark_object(cursor.target, obj_marks, work),
             ObjectKind::ArrayIterator(state) => {
                 if let Some(id) = state.array_id {
                     mark_object(id, obj_marks, work);

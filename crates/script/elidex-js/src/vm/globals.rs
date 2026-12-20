@@ -757,6 +757,8 @@ impl VmInner {
         // Fetch surface is itself engine-only.
         #[cfg(feature = "engine")]
         self.register_headers_global();
+        #[cfg(feature = "engine")]
+        self.register_pair_iterators();
 
         // `Request` / `Response` constructors + prototypes (WHATWG
         // Fetch §5.3 / §5.5).  Must run after
