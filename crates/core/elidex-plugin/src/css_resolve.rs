@@ -380,21 +380,72 @@ pub fn resolve_color(value: &CssValue, current_color: CssColor) -> CssColor {
 
 // --- Internal helpers ---
 
+/// Property range for a computed length-percentage (CSS Values 4 §10.12).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LengthRange {
+    /// Negative used values are allowed, as for margins.
+    All,
+    /// Clamp the sum, never its individual terms, as for widths.
+    NonNegative,
+}
+
+/// A simplified calculation before substitution of a percentage basis.
+///
+/// CSS Values 4 §§10.11–10.13: even a cancelled percentage term still
+/// depends on the basis. The receiving property supplies the range.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ComputedLengthPercentage {
+    px: Option<f64>,
+    percent: Option<f64>,
+    range: LengthRange,
+}
+
+impl ComputedLengthPercentage {
+    /// Simplify a dimensional expression, retaining binary64 coefficients.
+    /// A unitless scalar has no length-percentage representation.
+    #[must_use]
+    pub fn from_calc(expr: &CalcExpr, ctx: &ResolveContext, range: LengthRange) -> Option<Self> {
+        let CalcResolved::Length(mut px, mut percent) = resolve_calc_typed(expr, ctx, None) else {
+            return None;
+        };
+        // CSS Values 4 §10.7.2: censor NaN only at the outer boundary.
+        if px.is_some_and(f64::is_nan) || percent.is_some_and(f64::is_nan) {
+            px = px.map(|_| 0.);
+            percent = percent.map(|_| 0.);
+        }
+        Some(Self { px, percent, range })
+    }
+
+    /// CSS pixels, absent for a pure percentage.
+    #[must_use]
+    pub fn pixels(self) -> Option<f64> {
+        self.px
+    }
+
+    /// Percentage points. A present zero is distinct from an absent term.
+    #[must_use]
+    pub fn percentage(self) -> Option<f64> {
+        self.percent
+    }
+
+    /// Range to apply after combining the two terms.
+    #[must_use]
+    pub fn range(self) -> LengthRange {
+        self.range
+    }
+}
+
 /// Preserve the two coefficients of a length-percentage until its basis is known.
 /// CSS Values 4 §§10.11, 10.13: absent terms differ from zero terms.
 /// Returns (CSS pixels, percentage points).
 #[must_use]
 pub fn calc_length_percentage(expr: &CalcExpr, ctx: &ResolveContext) -> (Option<f32>, Option<f32>) {
-    match resolve_calc_typed(expr, ctx, None) {
-        CalcResolved::Length(px, percent) => {
-            if px.is_some_and(f64::is_nan) || percent.is_some_and(f64::is_nan) {
-                (px.map(|_| 0.), percent.map(|_| 0.))
-            } else {
-                (px.map(calc_result), percent.map(calc_result))
-            }
-        }
-        CalcResolved::Scalar(_) => (None, None),
-    }
+    ComputedLengthPercentage::from_calc(expr, ctx, LengthRange::All).map_or((None, None), |value| {
+        (
+            value.pixels().map(calc_result),
+            value.percentage().map(calc_result),
+        )
+    })
 }
 
 enum CalcResolved {
@@ -615,6 +666,47 @@ mod tests {
             Box::new(CalcExpr::Length(20.0, LengthUnit::Px)),
         );
         assert_eq!(resolve_calc_expr(&expr, 0.0, &ctx), 30.0);
+    }
+
+    #[test]
+    fn computed_terms_retain_precision_range_and_cancelled_percentages() {
+        let ctx = default_ctx();
+        let px = |v| Box::new(CalcExpr::Length(v, LengthUnit::Px));
+        let pct = || Box::new(CalcExpr::Percentage(100.));
+        let wide = CalcExpr::Add(px(16_777_216.), px(1.));
+        let zero = CalcExpr::Sub(pct(), pct());
+        let expr = CalcExpr::Sub(Box::new(zero), Box::new(wide));
+        let value =
+            ComputedLengthPercentage::from_calc(&expr, &ctx, LengthRange::NonNegative).unwrap();
+        assert_eq!(value.pixels(), Some(-16_777_217.));
+        assert_eq!(value.percentage(), Some(0.));
+        assert_eq!(value.range(), LengthRange::NonNegative);
+        assert_eq!(
+            calc_length_percentage(&expr, &ctx),
+            (Some(-16_777_216.), Some(0.))
+        );
+        assert_eq!(absolute_calc(&expr, &ctx), None);
+    }
+
+    #[test]
+    fn coefficient_projection_preserves_the_existing_output() {
+        let ctx = default_ctx();
+        let px = |v| CalcExpr::Length(v, LengthUnit::Px);
+        let pct = |v| CalcExpr::Percentage(v);
+        let div_zero = |a| CalcExpr::Div(Box::new(a), Box::new(CalcExpr::Number(0.)));
+        let add = |a, b| CalcExpr::Add(Box::new(a), Box::new(b));
+        for (expr, expected) in [
+            (CalcExpr::Number(1.), (None, None)),
+            (px(2.), (Some(2.), None)),
+            (pct(0.), (None, Some(0.))),
+            (add(px(-20.), pct(100.)), (Some(-20.), Some(100.))),
+            (div_zero(px(1.)), (Some(f32::MAX), None)),
+            (div_zero(pct(-1.)), (None, Some(f32::MIN))),
+            (add(div_zero(px(0.)), pct(50.)), (Some(0.), Some(0.))),
+            (add(px(3.), div_zero(pct(0.))), (Some(0.), Some(0.))),
+        ] {
+            assert_eq!(calc_length_percentage(&expr, &ctx), expected);
+        }
     }
 
     #[test]
