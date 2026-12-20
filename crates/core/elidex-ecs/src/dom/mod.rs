@@ -105,6 +105,7 @@ pub struct EcsDom {
     /// render. Cleared + rebuilt each layout pass. See
     /// [`crate::FragmentTree`].
     fragment_tree: crate::FragmentTree,
+    screen_generation: u64,
     /// Last inclusive-descendant version issued, including for detached trees.
     descendants_version: u64,
     last_dispatch_edit: u64,
@@ -198,6 +199,7 @@ impl EcsDom {
             prepare_despawn: None,
             dispatch_depth: 0,
             fragment_tree: crate::FragmentTree::default(),
+            screen_generation: 0,
             descendants_version: 0,
             last_dispatch_edit: 0,
             projection_recovery_pending: false,

@@ -35,18 +35,17 @@ pub struct WptTestResult {
 /// Run a single test case and return the result.
 #[must_use]
 pub fn run_test_case(test: &WptTestCase) -> WptTestResult {
-    let parsed = parse_html(&test.html);
-    let mut dom = parsed.dom;
+    let mut parsed = parse_html(&test.html);
+    run_on_document(test, &mut parsed.dom, parsed.document)
+}
+
+fn run_on_document(test: &WptTestCase, dom: &mut EcsDom, document: Entity) -> WptTestResult {
     let stylesheet = parse_stylesheet_with_registry(
         &test.css,
         Origin::Author,
         elidex_style::default_css_property_registry(),
     );
-    resolve_styles(
-        &mut dom,
-        &[&stylesheet],
-        elidex_plugin::Size::new(1280.0, 720.0),
-    );
+    resolve_styles(dom, &[&stylesheet], elidex_plugin::Size::new(1280.0, 720.0));
 
     let needs_layout = test.expected.values().any(|props| {
         props
@@ -55,7 +54,7 @@ pub fn run_test_case(test: &WptTestCase) -> WptTestResult {
     });
     if needs_layout {
         elidex_layout::layout_tree(
-            &mut dom,
+            dom,
             elidex_plugin::Size::new(1280., 720.),
             &elidex_text::FontDatabase::new(),
         );
@@ -63,7 +62,7 @@ pub fn run_test_case(test: &WptTestCase) -> WptTestResult {
     let mut failures = Vec::new();
 
     for (selector_str, props) in &test.expected {
-        let entity = find_element_by_selector(&dom, parsed.document, selector_str);
+        let entity = find_element_by_selector(dom, document, selector_str);
         let Some(entity) = entity else {
             failures.push(format!("selector '{selector_str}' matched no element"));
             continue;
@@ -97,9 +96,9 @@ pub fn run_test_case(test: &WptTestCase) -> WptTestResult {
             let computed_str = resolved_value_for_element(
                 prop,
                 &style,
-                &dom,
+                dom,
                 entity,
-                needs_layout.then(|| elidex_layout::is_replaced(&dom, entity)),
+                needs_layout.then(|| elidex_layout::is_replaced(dom, entity)),
             );
             if computed_str != *expected_str {
                 failures.push(format!(
@@ -271,6 +270,32 @@ mod tests {
         );
         let result = run_test_case(&test);
         assert!(result.passed, "{:?}", result.failures);
+    }
+
+    #[test]
+    fn moving_the_same_box_preserves_local_origin() {
+        use elidex_plugin::BoxModel;
+        let mut test = case(
+            "local origin",
+            "<div></div>",
+            "",
+            &[("div", "transform-origin", "25px, 20px")],
+        );
+        let mut parsed = parse_html(&test.html);
+        let target = find_element_by_selector(&parsed.dom, parsed.document, "div").unwrap();
+        for (x, y) in [(11., 13.), (31., 7.)] {
+            test.css = format!("div{{position:absolute;left:{x}px;top:{y}px;width:100px;height:40px;transform-origin:25% 50%;transform:scale(2)}}");
+            let result = run_on_document(&test, &mut parsed.dom, parsed.document);
+            assert!(result.passed, "{:?}", result.failures);
+            let rect = parsed
+                .dom
+                .screen_geometry()
+                .unwrap()
+                .principal_fragment(target)
+                .unwrap()
+                .border_box();
+            assert_eq!((rect.origin.x, rect.origin.y), (x, y));
+        }
     }
 
     #[test]

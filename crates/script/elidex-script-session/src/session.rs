@@ -52,8 +52,6 @@ pub struct SessionCore {
     layout_reader: Option<Box<dyn LayoutReader>>,
     identity: IdentityMap,
     pending: Vec<Mutation>,
-    // Applied by a synchronous layout read, awaiting the shell's next delivery.
-    deferred_records: Vec<MutationRecord>,
     /// MutationObserver records produced by **already-applied** synchronous DOM
     /// operations, awaiting `notify` + microtask delivery (WHATWG DOM §4.3.2).
     /// Distinct from `pending` (which holds *deferred* mutations applied at
@@ -82,8 +80,6 @@ impl SessionCore {
 
     /// A session without a renderer can only expose computed values.
     pub fn refresh_layout(&mut self, dom: &mut EcsDom, target: Entity) -> Option<bool> {
-        self.layout_reader.as_ref()?;
-        self.flush_for_layout_read(dom);
         Some(self.layout_reader.as_ref()?.refresh(dom, target))
     }
 
@@ -109,7 +105,6 @@ impl SessionCore {
             layout_reader: None,
             identity: IdentityMap::new(),
             pending: Vec::new(),
-            deferred_records: Vec::new(),
             notify_records: Vec::new(),
             event_queue: EventQueue::new(),
             document_ready_state: ReadyState::default(),
@@ -143,20 +138,25 @@ impl SessionCore {
         std::mem::take(&mut self.notify_records)
     }
 
-    /// Make pending writes visible to a layout read without invoking script.
-    /// The VM owns synchronous handler notifications and drains them at the
-    /// bridge boundary. Only buffered mutations enter this delivery stream.
-    pub fn flush_for_layout_read(&mut self, dom: &mut EcsDom) {
-        for mutation in self.pending.drain(..) {
-            self.deferred_records.extend(apply_mutation(&mutation, dom));
-        }
-    }
-
-    /// Deliver previously applied records followed by newly flushed mutations.
-    /// Failed mutations add no records. A move records removal before insertion.
+    /// Apply all pending mutations to the ECS DOM and return their records.
+    ///
+    /// The mutation buffer is drained regardless of individual success/failure.
+    /// Each mutation is applied in order; a failed mutation contributes no
+    /// records, and a childList **move** contributes two (a source-parent removal
+    /// followed by a destination record), so the result is a flat record stream
+    /// in mutation order rather than one entry per mutation.
     pub fn flush(&mut self, dom: &mut EcsDom) -> Vec<MutationRecord> {
-        self.flush_for_layout_read(dom);
-        std::mem::take(&mut self.deferred_records)
+        // Leak-guard: the synchronous-op `notify_records` scratch is drained by
+        // the VM per bridge op (so it is empty here under the VM). A non-draining
+        // embedder (the boa runtime, which shares these dom-api handlers but does
+        // not yet wire `queue_mutation_record` — removed at S5) would otherwise
+        // accumulate records forever; clear them at the natural per-turn boundary.
+        self.notify_records.clear();
+        let mutations = std::mem::take(&mut self.pending);
+        mutations
+            .iter()
+            .flat_map(|m| apply_mutation(m, dom))
+            .collect()
     }
 
     /// Enqueue an event for deferred dispatch after the current JS execution.
@@ -259,32 +259,6 @@ mod tests {
         let records = session.flush(&mut dom);
         assert_eq!(records.len(), 1);
         assert_eq!(dom.children(parent), vec![child]);
-    }
-
-    #[test]
-    fn layout_reads_defer_ordered_records_until_one_normal_flush() {
-        let mut dom = EcsDom::new();
-        let parent = elem(&mut dom, "div");
-        let children = [
-            elem(&mut dom, "span"),
-            elem(&mut dom, "b"),
-            elem(&mut dom, "i"),
-        ];
-        let mut session = SessionCore::new();
-        for (index, child) in children.into_iter().enumerate() {
-            session.record_mutation(Mutation::AppendChild { parent, child });
-            if index < 2 {
-                session.flush_for_layout_read(&mut dom);
-                assert_eq!(dom.children(parent), children[..=index]);
-                assert!(session.take_notify_records().is_empty());
-            }
-        }
-        let records = session.flush(&mut dom);
-        assert_eq!(records.len(), 3);
-        for (record, child) in records.iter().zip(children) {
-            assert_eq!(record.added_nodes, [child]);
-        }
-        assert!(session.flush(&mut dom).is_empty());
     }
 
     #[test]

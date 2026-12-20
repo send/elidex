@@ -260,21 +260,22 @@ fn layout_reads_leave_transition_start_and_baseline_to_the_frame() {
     for reads in 0..=2 {
         let mut p = build_pipeline_interactive(
             "<div id='t'></div>",
-            "div {opacity:0;transition:opacity 1s linear} .mid {opacity:.75} .show {opacity:1}",
+            "div {width:100px;opacity:0;transition:opacity 1s linear} .mid {width:125px;opacity:.75} .show {width:150px;opacity:1}",
         );
         let origin = clock(&mut p);
         let target = p.dom.query_by_tag("div")[0];
         eval(
             &mut p,
-            "var t=document.getElementById('t'); t.setAttribute('class','mid')",
+            &format!(
+                r"
+            var t=document.getElementById('t');
+            t.setAttribute('class','mid');
+            if ({reads} === 2 && getComputedStyle(t).width !== '125px') throw Error('mid width');
+            t.setAttribute('class','show');
+            if ({reads} > 0 && getComputedStyle(t).getPropertyValue('width') !== '150px') throw Error('final width');
+        "
+            ),
         );
-        if reads == 2 {
-            eval(&mut p, "getComputedStyle(t).width");
-        }
-        eval(&mut p, "t.setAttribute('class','show')");
-        if reads > 0 {
-            eval(&mut p, "getComputedStyle(t).getPropertyValue('width')");
-        }
         assert!(!p
             .dom
             .world()

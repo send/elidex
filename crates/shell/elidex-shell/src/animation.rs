@@ -63,13 +63,7 @@ pub(crate) fn capture_before_change(dom: &mut elidex_ecs::EcsDom, document: Enti
         .world()
         .query::<(Entity, &ComputedStyle, Option<&AnimStyle>)>()
         .iter()
-        .filter(|(entity, _, anim)| match anim {
-            Some(style) => {
-                (!style.transition_property.is_empty() || !style.animation_name.is_empty())
-                    && eligible_for_effects(dom, *entity, document)
-            }
-            None => dom.node_document(*entity) == Some(document),
-        })
+        .filter(|(entity, _, _)| dom.node_document(*entity) == Some(document))
         .map(|(entity, computed, anim)| {
             (
                 entity,

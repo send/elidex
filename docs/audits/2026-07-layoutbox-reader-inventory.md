@@ -114,6 +114,11 @@ Producer-crate test-only reads are noted separately in the appendix.
 7. Only the serialized string survives the read.
 8. The basis is untransformed. Paint adds the reference box position to the local pivot.
 
+The C1a tests in `elidex-wpt/src/harness.rs` and `elidex-shell/src/tests/resolved_geometry.rs`
+read the same principal fragment after each screen layout. Both require an existing box for one
+target, compare its untransformed border origin in document CSS pixels before and after movement,
+and keep only the coordinates for assertions. Neither test retains a fragment across layouts.
+
 ### `elidex-dom-api` — CSSOM-View geometry → **C-3b** (4 reader sites, one family)
 
 All CSSOM-View handlers in `element/layout_query.rs` source their box geometry from **four**

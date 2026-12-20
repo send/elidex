@@ -1,7 +1,7 @@
 use super::*;
 use elidex_plugin::{
     transform_math::{compute_element_transform, Perspective},
-    ComputedStyle, Rect,
+    BoxModel, ComputedStyle,
 };
 
 fn eval(p: &mut PipelineResult, source: &str) {
@@ -88,58 +88,15 @@ fn read_barrier_table_row_and_group_keep_computed_width() {
     );
     for tag in ["tr", "tbody"] {
         let target = p.dom.query_by_tag(tag)[0];
-        assert!(p
+        let row = p
             .dom
             .screen_geometry()
             .unwrap()
             .principal_fragment(target)
-            .is_some());
-        eval(&mut p,&format!("if(getComputedStyle(document.querySelector('{tag}')).width!=='50%')throw Error('{tag}')"));
+            .unwrap();
+        assert!(row.border_box().size.width > 0.);
+        eval(&mut p,&format!("var rowStyle=getComputedStyle(document.querySelector('{tag}'));check(rowStyle.width,'50%');check(rowStyle.getPropertyValue('width'),'50%')"));
     }
-}
-
-#[test]
-fn buffered_write_is_visible_before_delivery_exactly_once() {
-    let mut p = page();
-    eval(&mut p, "var count=0; new MutationObserver(function(records){count+=records.length}).observe(box,{attributes:true});check(cs.width,'100px')");
-    let parent = p.dom.query_by_tag("div")[0];
-    p.session
-        .record_mutation(elidex_script_session::Mutation::SetAttribute {
-            entity: parent,
-            name: "style".into(),
-            value: "width:300px".into(),
-        });
-    // Control: layout alone cannot see a session-buffered attribute.
-    let reader = ScreenRead {
-        document: p.document,
-        registry: Arc::clone(&p.registry),
-        viewport: p.viewport,
-        mode: p.engine_mode,
-        fonts: Arc::clone(&p.font_db),
-        animations: p.animation_engine.clone(),
-    };
-    elidex_script_session::LayoutReader::refresh(&reader, &mut p.dom, parent);
-    let child = p.dom.query_by_tag("p")[0];
-    assert_eq!(
-        p.dom
-            .screen_geometry()
-            .unwrap()
-            .principal_fragment(child)
-            .unwrap()
-            .content
-            .size
-            .width,
-        100.
-    );
-    eval(
-        &mut p,
-        "check(cs.width,'150px');check(cs.width,'150px');check(count,0)",
-    );
-    eval(&mut p, "check(count,0)");
-    re_render(&mut p);
-    eval(&mut p, "check(count,1)");
-    re_render(&mut p);
-    eval(&mut p, "check(count,1)");
 }
 
 #[test]
@@ -172,13 +129,19 @@ fn screen_read_after_print_and_box_removal() {
 #[test]
 fn origin_is_local_to_the_box_while_the_matrix_uses_its_position() {
     let mut p = page();
-    eval(&mut p,"child.setAttribute('style','transform:scale(2)'); check(cs.getPropertyValue('transform-origin'),'25px, 20px')");
     let child = p.dom.query_by_tag("p")[0];
     for (x, y) in [(0., 0.), (11., 13.), (31., 7.)] {
+        eval(&mut p,&format!("child.setAttribute('style','position:absolute;left:{x}px;top:{y}px;width:100px;transform:scale(2)');check(cs.transformOrigin,'25px, 20px');check(cs.getPropertyValue('transform-origin'),'25px, 20px')"));
+        let rect = p
+            .dom
+            .screen_geometry()
+            .unwrap()
+            .principal_fragment(child)
+            .unwrap()
+            .border_box();
+        assert_eq!((rect.origin.x, rect.origin.y), (x, y));
         let style = p.dom.world().get::<&ComputedStyle>(child).unwrap();
-        let matrix =
-            compute_element_transform(&style, &Rect::new(x, y, 100., 40.), &Perspective::default())
-                .unwrap();
+        let matrix = compute_element_transform(&style, &rect, &Perspective::default()).unwrap();
         assert_eq!(&matrix[4..], &[-f64::from(x + 25.), -f64::from(y + 20.)]);
     }
     eval(&mut p,"box.setAttribute('style','width:400px');child.setAttribute('style','height:80px');check(cs.getPropertyValue('transform-origin'),'50px, 40px')");

@@ -185,6 +185,13 @@ impl PipelineResult {
     }
 
     pub(super) fn reconcile_animation_targets(&mut self) {
+        self.retire_ineligible_targets(eligible_for_effects);
+    }
+
+    fn retire_ineligible_targets(
+        &mut self,
+        eligible: fn(&elidex_ecs::EcsDom, Entity, Entity) -> bool,
+    ) {
         let document = self.document;
         let ended: Vec<_> = self
             .dom
@@ -195,7 +202,7 @@ impl PipelineResult {
                 let owner = self.dom.node_document(*entity);
                 (target.document == document.to_bits().get() || owner == Some(document))
                     && (owner.map(|e| e.to_bits().get()) != Some(target.document)
-                        || !eligible_for_effects(&self.dom, *entity, document))
+                        || !eligible(&self.dom, *entity, document))
             })
             .map(|(e, _)| e)
             .collect();
@@ -270,7 +277,9 @@ impl PipelineResult {
             return false;
         };
         let running = self.has_running_animations();
-        self.reconcile_animation_targets();
+        // A synchronous read may have cascaded a transient display:none.
+        // Recheck display only after the frame cascade in detect_and_start_transitions.
+        self.retire_ineligible_targets(|dom, entity, _| dom.is_connected(entity));
         self.produce_animation_events(time);
         #[cfg(test)]
         {
