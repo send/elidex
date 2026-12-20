@@ -209,6 +209,97 @@ impl VmInner {
         Ok((!value.is_empty()).then_some(value))
     }
 
+    // Web IDL §3.9.1. A missing virtual property falls through to
+    // ordinary lookup, including when the wrapper is a prototype.
+    #[cfg(feature = "engine")]
+    pub(super) fn try_host_property(
+        &mut self,
+        id: super::value::ObjectId,
+        key: JsValue,
+    ) -> Option<Result<JsValue, VmError>> {
+        use super::host;
+        match self.get_object(id).kind {
+            ObjectKind::HtmlCollection | ObjectKind::NodeList | ObjectKind::NamedNodeMap => {
+                let is_live_collection =
+                    !matches!(self.get_object(id).kind, ObjectKind::NamedNodeMap);
+                // Two-phase lookup:
+                //
+                //   1. With a shared `&EcsDom` borrow (obtained
+                //      through a raw-pointer detach from
+                //      `HostData::dom_shared`), call the typed
+                //      helper to produce an `Entity` (for live
+                //      collections) or `(owner, qname_sid)`
+                //      (for NamedNodeMap).  The helper must not
+                //      itself allocate wrappers — doing so
+                //      would mutably reborrow `host_data`
+                //      (`wrapper_cache` / `attr_states`) while
+                //      the `&EcsDom` derived from the same
+                //      `HostData` reborrow chain is still live,
+                //      a Stacked Borrows violation.
+                //   2. Drop the `&EcsDom` borrow, then allocate
+                //      the wrapper on the clean `&mut VmInner`.
+                //
+                // `dom_shared()` panics when `HostData` is
+                // unbound.  Collection wrappers can outlive
+                // `Vm::unbind()` when they remain reachable
+                // from ordinary JS roots (e.g. `globalThis.hc
+                // = ...`); the side tables
+                // (`live_collection_states` /
+                // `named_node_map_states`) are NOT GC roots —
+                // they are pruned after the mark phase based on
+                // whether the key `ObjectId` was itself marked.
+                // Post-unbind indexed access on a retained
+                // wrapper therefore falls through to normal
+                // prototype lookup rather than panicking.
+                let entity_hit: Option<elidex_ecs::Entity>;
+                let nnm_hit: Option<(elidex_ecs::Entity, super::value::StringId)>;
+                if let Some(hd) = self.host_data.as_deref().filter(|h| h.is_bound()) {
+                    #[allow(unsafe_code)]
+                    let dom_ptr: *const elidex_ecs::EcsDom = hd.dom_shared();
+                    #[allow(unsafe_code)]
+                    let dom = unsafe { &*dom_ptr };
+                    if is_live_collection {
+                        entity_hit =
+                            super::host::dom_collection::try_indexed_get(self, dom, id, key);
+                        nnm_hit = None;
+                    } else {
+                        entity_hit = None;
+                        nnm_hit = super::host::named_node_map::try_indexed_get(self, dom, id, key);
+                    }
+                    // `dom` / `dom_ptr` fall out of scope here
+                    // — subsequent wrapper allocation runs with
+                    // no outstanding DOM borrow aliasing
+                    // `host_data`.
+                } else {
+                    entity_hit = None;
+                    nnm_hit = None;
+                }
+                if let Some(e) = entity_hit {
+                    return Some(Ok(JsValue::Object(self.create_element_wrapper(e))));
+                }
+                if let Some((owner, qname_sid)) = nnm_hit {
+                    let attr_id = self.cached_or_alloc_attr_live(owner, qname_sid);
+                    return Some(Ok(JsValue::Object(attr_id)));
+                }
+                None
+            }
+            ObjectKind::DOMTokenList { .. } => host::class_list::try_indexed_get(self, id, key),
+            ObjectKind::DOMStringMap { .. } => host::dataset::try_get(self, id, key),
+            ObjectKind::CSSStyleDeclaration { .. } | ObjectKind::CSSRuleStyleDeclaration { .. } => {
+                host::css_style_declaration::try_indexed_get(self, id, key)
+            }
+            ObjectKind::CSSRuleList { .. } => {
+                host::cssom_sheet::try_indexed_get_rule_list(self, id, key)
+            }
+            ObjectKind::StyleSheetList { .. } => {
+                host::cssom_sheet::try_indexed_get_style_sheet_list(self, id, key)
+            }
+            #[cfg(feature = "compat-webapi")]
+            ObjectKind::Storage { .. } => host::storage::try_get(self, id, key),
+            _ => None,
+        }
+    }
+
     #[allow(clippy::too_many_lines)]
     fn lookup_element(
         &mut self,
@@ -278,105 +369,6 @@ impl VmInner {
                 }
             }
 
-            // PR5b §C3: HTMLCollection / NodeList indexed + legacy
-            // named property access.  Delegates to a shared helper
-            // that re-traverses the backing filter and resolves
-            // both numeric indices and (HTMLCollection-only)
-            // `id` / HTML-namespace `name` lookups.  Falls through
-            // to the standard property / prototype lookup on miss
-            // so that `.length` / `.item` still see the prototype
-            // accessor / method.
-            #[cfg(feature = "engine")]
-            {
-                let kind_snapshot = &self.get_object(id).kind;
-                let is_live_collection = matches!(
-                    kind_snapshot,
-                    ObjectKind::HtmlCollection | ObjectKind::NodeList
-                );
-                let is_named_node_map = matches!(kind_snapshot, ObjectKind::NamedNodeMap);
-                if is_live_collection || is_named_node_map {
-                    // Two-phase lookup:
-                    //
-                    //   1. With a shared `&EcsDom` borrow (obtained
-                    //      through a raw-pointer detach from
-                    //      `HostData::dom_shared`), call the typed
-                    //      helper to produce an `Entity` (for live
-                    //      collections) or `(owner, qname_sid)`
-                    //      (for NamedNodeMap).  The helper must not
-                    //      itself allocate wrappers — doing so
-                    //      would mutably reborrow `host_data`
-                    //      (`wrapper_cache` / `attr_states`) while
-                    //      the `&EcsDom` derived from the same
-                    //      `HostData` reborrow chain is still live,
-                    //      a Stacked Borrows violation.
-                    //   2. Drop the `&EcsDom` borrow, then allocate
-                    //      the wrapper on the clean `&mut VmInner`.
-                    //
-                    // `dom_shared()` panics when `HostData` is
-                    // unbound.  Collection wrappers can outlive
-                    // `Vm::unbind()` when they remain reachable
-                    // from ordinary JS roots (e.g. `globalThis.hc
-                    // = ...`); the side tables
-                    // (`live_collection_states` /
-                    // `named_node_map_states`) are NOT GC roots —
-                    // they are pruned after the mark phase based on
-                    // whether the key `ObjectId` was itself marked.
-                    // Post-unbind indexed access on a retained
-                    // wrapper therefore falls through to normal
-                    // prototype lookup rather than panicking.
-                    let entity_hit: Option<elidex_ecs::Entity>;
-                    let nnm_hit: Option<(elidex_ecs::Entity, super::value::StringId)>;
-                    if let Some(hd) = self.host_data.as_deref().filter(|h| h.is_bound()) {
-                        #[allow(unsafe_code)]
-                        let dom_ptr: *const elidex_ecs::EcsDom = hd.dom_shared();
-                        #[allow(unsafe_code)]
-                        let dom = unsafe { &*dom_ptr };
-                        if is_live_collection {
-                            entity_hit =
-                                super::host::dom_collection::try_indexed_get(self, dom, id, key);
-                            nnm_hit = None;
-                        } else {
-                            entity_hit = None;
-                            nnm_hit =
-                                super::host::named_node_map::try_indexed_get(self, dom, id, key);
-                        }
-                        // `dom` / `dom_ptr` fall out of scope here
-                        // — subsequent wrapper allocation runs with
-                        // no outstanding DOM borrow aliasing
-                        // `host_data`.
-                    } else {
-                        entity_hit = None;
-                        nnm_hit = None;
-                    }
-                    if let Some(e) = entity_hit {
-                        return Ok(JsValue::Object(self.create_element_wrapper(e)));
-                    }
-                    if let Some((owner, qname_sid)) = nnm_hit {
-                        let attr_id = self.cached_or_alloc_attr_live(owner, qname_sid);
-                        return Ok(JsValue::Object(attr_id));
-                    }
-                }
-            }
-
-            // Unsupported token indices continue through ordinary lookup.
-            #[cfg(feature = "engine")]
-            if matches!(self.get_object(id).kind, ObjectKind::DOMTokenList { .. }) {
-                if let Some(result) = super::host::class_list::try_indexed_get(self, id, key) {
-                    return result;
-                }
-            }
-            // DOMStringMap (HTMLElement.dataset) named-property
-            // exotic [[Get]] — `dataset.fooBar` reads through to the
-            // backing `data-foo-bar` attribute via the
-            // `dataset.get` handler.  Symbol keys fall through to
-            // the prototype chain (so `Symbol.iterator` / etc.
-            // resolve via `Object.prototype`).
-            #[cfg(feature = "engine")]
-            if matches!(self.get_object(id).kind, ObjectKind::DOMStringMap { .. }) {
-                if let Some(result) = super::host::dataset::try_get(self, id, key) {
-                    return result;
-                }
-            }
             // Resolve the key once even when a CSSStyleProperties attribute
             // misses and the wrapper's ordinary properties supply the value.
             #[cfg(feature = "engine")]
@@ -384,47 +376,16 @@ impl VmInner {
                 self.get_object(id).kind,
                 ObjectKind::CSSStyleDeclaration { .. } | ObjectKind::CSSRuleStyleDeclaration { .. }
             ) {
-                let key = match key {
+                match key {
                     JsValue::Number(_) | JsValue::String(_) | JsValue::Symbol(_) => key,
                     _ => JsValue::String(to_string(self, key)?),
-                };
-                if let Some(result) =
-                    super::host::css_style_declaration::try_indexed_get(self, id, key)
-                {
-                    return result;
                 }
-                key
             } else {
                 key
             };
-            // CSSOM §§6.4.1 and 6.2.2 define the supported list indices.
-            // Web IDL §3.9.1 invokes the indexed getter for a supported index.
-            // Unsupported indices continue through the prototype chain.
             #[cfg(feature = "engine")]
-            if matches!(self.get_object(id).kind, ObjectKind::CSSRuleList { .. }) {
-                if let Some(result) =
-                    super::host::cssom_sheet::try_indexed_get_rule_list(self, id, key)
-                {
-                    return result;
-                }
-            }
-            #[cfg(feature = "engine")]
-            if matches!(self.get_object(id).kind, ObjectKind::StyleSheetList { .. }) {
-                if let Some(result) =
-                    super::host::cssom_sheet::try_indexed_get_style_sheet_list(self, id, key)
-                {
-                    return result;
-                }
-            }
-            // Storage named-property exotic [[Get]] — bracket-form
-            // `localStorage["k"]` reads the stored value, falling
-            // through to the prototype chain for built-in method
-            // names.
-            #[cfg(all(feature = "engine", feature = "compat-webapi"))]
-            if matches!(self.get_object(id).kind, ObjectKind::Storage { .. }) {
-                if let Some(result) = super::host::storage::try_get(self, id, key) {
-                    return result;
-                }
+            if let Some(result) = self.try_host_property(id, key) {
+                return result;
             }
             // Symbol key -> direct property lookup.
             if let JsValue::Symbol(sid) = key {
@@ -443,8 +404,7 @@ impl VmInner {
                     super::coerce_format::write_number_es(n, &mut name);
                     let Some(sid) = self.strings.lookup(&name) else {
                         if let Some(i) = try_as_array_index(n) {
-                            if let Some(p) =
-                                super::array_index::lookup(self, Some(id), i, None).property()
+                            if let Some(p) = super::array_index::lookup_for_get(self, id, i, None)?
                             {
                                 return self.resolve_slot(p.slot, obj);
                             }
@@ -508,7 +468,7 @@ impl VmInner {
             }
             let pk = PropertyKey::String(key_id);
             if let Some(i) = parse_array_index_u16(self.strings.get(key_id)) {
-                return match super::array_index::lookup(self, Some(id), i, Some(pk)).property() {
+                return match super::array_index::lookup_for_get(self, id, i, Some(pk))? {
                     Some(p) => self.resolve_slot(p.slot, obj),
                     None => Ok(missing),
                 };

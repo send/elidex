@@ -1010,3 +1010,47 @@ fn borrowed_array_named_property_visibility() {
     ");
     assert_eq!(out, "1:a:own:TypeError:true");
 }
+
+#[test]
+fn borrowed_array_reads_inherited_host_indices() {
+    assert_eq!(
+        run(r"
+            var p=document.createElement('div');
+            p.className='first second';
+            p.appendChild(document.createElement('a'));
+            p.appendChild(document.createElement('b'));
+            p.setAttribute('data-0','data');
+            function borrow(proto, length) {
+                var a=Object.create(proto);
+                Object.defineProperty(a,'length',{value:length});
+                return a;
+            }
+            var list=borrow(p.childNodes,2);
+            var names=[].map.call(list,n=>n.tagName).join();
+            var items=[].slice.call(borrow(p.children,2));
+            var tokens=[].join.call(borrow(p.classList,2));
+            var attr=[].map.call(borrow(p.attributes,1),a=>a.name).join();
+            var data=[].join.call(borrow(p.dataset,1));
+            [names,items[1]===p.lastChild,tokens,attr,data].join(':');
+        "),
+        "A,B:true:first,second:class:data"
+    );
+}
+
+#[test]
+fn borrowed_array_rechecks_inherited_indices_between_callbacks() {
+    assert_eq!(
+        run(r"
+            var p=document.createElement('div');
+            p.className='first second third';
+            var a=Object.create(p.classList);
+            Object.defineProperty(a,'length',{value:3});
+            Object.defineProperty(a,'0',{value:'own'});
+            Object.defineProperty(Object.getPrototypeOf(p.classList),'2',{
+                get(){return this===a?'fallback':'wrong'}
+            });
+            [].map.call(a,(v,i)=>{if(i===1)p.className='changed';return v}).join();
+        "),
+        "own,second,fallback"
+    );
+}

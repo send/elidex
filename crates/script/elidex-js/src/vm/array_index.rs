@@ -184,26 +184,66 @@ impl Lookup {
 // index has never been interned, a prototype can supply a virtual slot.
 pub(super) fn lookup(
     vm: &mut VmInner,
-    mut current: Option<ObjectId>,
+    current: Option<ObjectId>,
     index: usize,
     key: Option<PropertyKey>,
 ) -> Lookup {
+    // Set must never invoke an indexed getter.
+    let Ok(found) = walk(vm, current, index, key, |_, _| {
+        Ok::<_, std::convert::Infallible>(None)
+    });
+    found
+}
+
+pub(super) fn lookup_for_get(
+    vm: &mut VmInner,
+    receiver: ObjectId,
+    index: usize,
+    key: Option<PropertyKey>,
+) -> Result<Option<Property>, VmError> {
+    #[cfg(feature = "engine")]
+    let host = |vm: &mut VmInner, id| {
+        // lookup_element already checked the receiver itself.
+        if id == receiver {
+            return Ok(None);
+        }
+        let raw = match key {
+            Some(PropertyKey::String(s)) => JsValue::String(s),
+            _ => super::natives_array::index_to_number(index),
+        };
+        vm.try_host_property(id, raw).transpose()
+    };
+    #[cfg(not(feature = "engine"))]
+    let host = |_: &mut VmInner, _| Ok::<_, VmError>(None);
+    Ok(walk(vm, Some(receiver), index, key, host)?.property())
+}
+
+fn walk<E>(
+    vm: &mut VmInner,
+    mut current: Option<ObjectId>,
+    index: usize,
+    key: Option<PropertyKey>,
+    mut host: impl FnMut(&mut VmInner, ObjectId) -> Result<Option<JsValue>, E>,
+) -> Result<Lookup, E> {
     for _ in 0..super::coerce::PROTO_CHAIN_LIMIT {
         let Some(id) = current else { break };
+        if let Some(value) = host(vm, id)? {
+            return Ok(Lookup::Found(Property::data(value)));
+        }
         let own = match key {
             Some(k) => own_property(vm, id, k),
             None => dense_property(vm, id, index),
         };
         if let Some(p) = own {
-            return Lookup::Found(p);
+            return Ok(Lookup::Found(p));
         }
         #[cfg(feature = "engine")]
         if matches!(vm.get_object(id).kind, ObjectKind::TypedArray { .. }) {
-            return Lookup::InvalidTypedIndex;
+            return Ok(Lookup::InvalidTypedIndex);
         }
         current = vm.get_object(id).prototype;
     }
-    Lookup::Missing
+    Ok(Lookup::Missing)
 }
 
 /// Keep dense indices numeric until a caller needs an observable property name.

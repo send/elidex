@@ -639,3 +639,14 @@ fn storage_opaque_origin_per_vm_isolation() {
 fn storage_event_ctor_requires_new() {
     super::assert_ctor_requires_new("StorageEvent('storage')", "StorageEvent");
 }
+
+#[test]
+fn borrowed_array_reads_inherited_storage_index() {
+    let out = run(r"
+        localStorage.setItem('0','stored');
+        var o=Object.create(localStorage);
+        Object.defineProperty(o,'length',{value:1});
+        [].map.call(o,v=>v).join();
+    ");
+    assert_eq!(out, "stored");
+}
