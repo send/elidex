@@ -124,32 +124,51 @@ pub(crate) struct GridPlacement<'a> {
 // ---------------------------------------------------------------------------
 
 impl GridPlacement<'_> {
+    /// Map logical lines to physical edges before filling auto sides
+    /// from the padding box (CSS Grid 2 §10.1).
+    pub(super) fn abspos_area(
+        &self,
+        columns: (Option<f32>, Option<f32>),
+        rows: (Option<f32>, Option<f32>),
+        padding: &elidex_plugin::Rect,
+    ) -> elidex_plugin::Rect {
+        let physical = |(start, end): (Option<f32>, Option<f32>), extent: f32, reversed: bool| {
+            if reversed {
+                (end.map(|x| extent - x), start.map(|x| extent - x))
+            } else {
+                (start, end)
+            }
+        };
+        let inline = physical(
+            columns,
+            self.container_inline_size,
+            self.direction == Direction::Rtl,
+        );
+        let block = physical(
+            rows,
+            self.block_extent,
+            self.writing_mode == WritingMode::VerticalRl,
+        );
+        let ((left, right), (top, bottom)) = if self.writing_mode.is_horizontal() {
+            (inline, block)
+        } else {
+            (block, inline)
+        };
+        let x = left.map_or(padding.origin.x, |v| self.content_origin.x + v);
+        let y = top.map_or(padding.origin.y, |v| self.content_origin.y + v);
+        let right = right.map_or(padding.right(), |v| self.content_origin.x + v);
+        let bottom = bottom.map_or(padding.bottom(), |v| self.content_origin.y + v);
+        elidex_plugin::Rect::new(x, y, (right - x).max(0.), (bottom - y).max(0.))
+    }
+
     fn area(&self, item: &GridItem) -> elidex_plugin::Rect {
+        let (col, cols, row, rows) = (item.col_start, item.col_span, item.row_start, item.row_span);
         let is_rtl = self.direction == Direction::Rtl;
         let is_horizontal_wm = self.writing_mode.is_horizontal();
-        let col_pos = self
-            .col_positions
-            .get(item.col_start)
-            .copied()
-            .unwrap_or(0.0);
-        let col_size = cell_span_size(
-            self.col_tracks,
-            self.col_positions,
-            item.col_start,
-            item.col_span,
-        );
-        let row_pos = self
-            .row_positions
-            .get(item.row_start)
-            .copied()
-            .unwrap_or(0.0);
-        let row_size = cell_span_size(
-            self.row_tracks,
-            self.row_positions,
-            item.row_start,
-            item.row_span,
-        );
-
+        let col_pos = self.col_positions.get(col).copied().unwrap_or(0.);
+        let col_size = cell_span_size(self.col_tracks, self.col_positions, col, cols);
+        let row_pos = self.row_positions.get(row).copied().unwrap_or(0.);
+        let row_size = cell_span_size(self.row_tracks, self.row_positions, row, rows);
         let (area_x, area_y, area_width, area_height) = if is_horizontal_wm {
             // RTL: mirror column position so columns flow right-to-left.
             let area_x = if is_rtl {
@@ -259,16 +278,12 @@ fn measure_in_area<'a>(
     env: &LayoutEnv<'a>,
     rect: elidex_plugin::Rect,
     subgrid: Option<&SubgridContext>,
-    is_horizontal_wm: bool,
+    owner_mode: WritingMode,
     style: &elidex_plugin::ComputedStyle,
 ) -> (LayoutInput<'a>, LayoutBox) {
+    let is_horizontal_wm = owner_mode.is_horizontal();
     let (area_width, area_height) = (rect.size.width, rect.size.height);
     let area = CssSize::definite(area_width, area_height);
-    let item_inline_size = if is_horizontal_wm {
-        area_width
-    } else {
-        area_height
-    };
     let natural = elidex_layout_block::get_intrinsic_size(dom, item.entity);
     let inline_stretch = item.justify == JustifyItems::Stretch
         || (item.justify == JustifyItems::Normal && natural.is_none());
@@ -305,8 +320,8 @@ fn measure_in_area<'a>(
     };
     let prelim_input = LayoutInput {
         item_context: elidex_layout_block::ItemContext::GridArea(sizing),
+        basis: elidex_layout_block::PercentageBasis::from_size(area, owner_mode),
         containing: area,
-        containing_inline_size: item_inline_size,
         offset: rect.origin,
         ..LayoutInput::probe(env, area_width)
     };
@@ -359,7 +374,7 @@ pub(crate) fn position_items(
             env,
             rect,
             subgrid.as_ref(),
-            is_horizontal_wm,
+            placement.writing_mode,
             &style,
         );
         (input, lb, subgrid)

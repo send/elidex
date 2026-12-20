@@ -10,10 +10,10 @@ use elidex_plugin::{ComputedStyle, EdgeSizes, LayoutBox, Vector};
 pub(crate) fn assignment(
     style: &ComputedStyle,
     inline_slot: f32,
-    inline_containing: f32,
+    wrapper_inline: f32,
     horizontal: bool,
 ) -> UsedAssignment {
-    let padding = resolve_padding(style, inline_containing);
+    let padding = resolve_padding(style, wrapper_inline);
     let border = sanitize_border(style);
     let mut assigned = UsedAssignment {
         margin: EdgeSizes {

@@ -135,6 +135,11 @@ pub(crate) fn collect_flex_items(
             let child_input = LayoutInput {
                 item_context: elidex_layout_block::ItemContext::Independent,
                 viewport: env.viewport,
+                basis: elidex_layout_block::PercentageBasis::new(
+                    ctx.resolved_width,
+                    ctx.resolved_height,
+                    ctx.writing_mode,
+                ),
                 ..LayoutInput::probe(env, probe_width)
             };
             let child_lb = (env.layout_child)(dom, child, &child_input).layout_box;
@@ -156,7 +161,7 @@ pub(crate) fn collect_flex_items(
             )
         } else {
             // Column direction: items' containing block is the flex container itself.
-            let ch = ctx.resolved_height.unwrap_or(0.0);
+            let ch = ctx.resolved_height;
             (
                 child_style.min_height,
                 resolve_min_max(child_style.max_height, ch, f32::INFINITY),
@@ -180,13 +185,13 @@ pub(crate) fn collect_flex_items(
             (
                 child_style.min_height,
                 child_style.max_height,
-                ctx.resolved_height.unwrap_or(0.0),
+                ctx.resolved_height,
             )
         } else {
             (
                 child_style.min_width,
                 child_style.max_width,
-                ctx.content_width,
+                ctx.resolved_width,
             )
         };
         let mut min_cross = resolve_min_max(cross_min, cross_basis, 0.0);
@@ -254,10 +259,29 @@ fn compute_automatic_minimum(
         return 0.0;
     }
 
-    // Content-based minimum: probe layout at near-zero width.
+    // CSS Flexbox §4.5: a preferred percentage main size must not set
+    // the content size suggestion. Preserve the cross-axis reference.
+    let preferred = if ctx.horizontal {
+        child_style.width
+    } else {
+        child_style.height
+    };
+    let mut basis = elidex_layout_block::PercentageBasis::new(
+        ctx.resolved_width,
+        ctx.resolved_height,
+        ctx.writing_mode,
+    );
+    if matches!(preferred, Dimension::Percentage(_)) {
+        if ctx.horizontal {
+            basis.size.width = None;
+        } else {
+            basis.size.height = None;
+        }
+    }
     let probe_input = LayoutInput {
         item_context: elidex_layout_block::ItemContext::Independent,
         viewport: env.viewport,
+        basis,
         ..LayoutInput::probe(env, 1.0)
     };
     let probe_lb = (env.layout_child)(dom, child, &probe_input).layout_box;
@@ -271,12 +295,7 @@ fn compute_automatic_minimum(
     // Comes from the item's computed main size property (width/height),
     // NOT from flex-basis.
     let specified_suggestion = {
-        let dim = if ctx.horizontal {
-            child_style.width
-        } else {
-            child_style.height
-        };
-        match dim {
+        match preferred {
             Dimension::Length(px) if px.is_finite() => {
                 if child_style.box_sizing == BoxSizing::BorderBox {
                     (px - pb_main).max(0.0)

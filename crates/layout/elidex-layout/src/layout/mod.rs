@@ -13,6 +13,37 @@ use elidex_plugin::{
 };
 use elidex_text::FontDatabase;
 
+#[cfg(test)]
+thread_local! {static PRINCIPAL_SCANS:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};}
+
+/// CSS Writing Modes 4 §§8, 8.1: the viewport and initial containing block
+/// share the root's used mode. HTML can propagate it from the first body.
+/// CSS Containment 1 §2 suppresses propagation across containment.
+pub fn principal_writing_mode(dom: &EcsDom) -> elidex_plugin::WritingMode {
+    #[cfg(test)]
+    PRINCIPAL_SCANS.set(PRINCIPAL_SCANS.get() + 1);
+    let Some(root) = dom
+        .document_root()
+        .and_then(|doc| dom.first_element_child(doc))
+    else {
+        return elidex_plugin::WritingMode::HorizontalTb;
+    };
+    let style = elidex_layout_block::get_style(dom, root);
+    if !style.contain_stacking && dom.is_html_namespace(root) && dom.has_tag(root, "html") {
+        if let Some(body) = std::iter::successors(dom.first_element_child(root), |&node| {
+            dom.next_element_sibling(node)
+        })
+        .find(|&node| dom.is_html_namespace(node) && dom.has_tag(node, "body"))
+        {
+            let body_style = elidex_layout_block::get_style(dom, body);
+            if body_style.display != Display::None && !body_style.contain_stacking {
+                return body_style.writing_mode;
+            }
+        }
+    }
+    style.writing_mode
+}
+
 /// Dispatch child layout based on the element's display type.
 ///
 /// This is the [`ChildLayoutFn`](elidex_layout_block::ChildLayoutFn) provided
@@ -102,7 +133,7 @@ fn shrink_to_fit_input<'a>(
             input.assigned.content.height,
             input
                 .available_height()
-                .unwrap_or(input.containing_inline_size),
+                .unwrap_or(input.basis.inline().unwrap_or(0.0)),
         )
     };
     if matches!(
@@ -289,44 +320,8 @@ pub fn layout_paged(
     // Use the first root for layout (typically the document root).
     let root = roots[0];
 
-    let area = page_ctx.select(1, false).geometry.area();
-    let content_width = area.size.width;
-    let content_height = area.size.height;
-
-    if content_height <= 0.0 || content_width <= 0.0 {
-        return Vec::new();
-    }
-
-    let frag_ctx = elidex_layout_block::FragmentainerContext {
-        available_block_size: content_height,
-        fragmentation_type: elidex_layout_block::FragmentationType::Page,
-    };
-
-    let input = LayoutInput {
-        available_height_if_indefinite: None,
-        containing_width_definite: true,
-        item_context: elidex_layout_block::ItemContext::NormalFlow,
-        assigned: elidex_layout_block::UsedAssignment::default(),
-        containing: CssSize::definite(content_width, content_height),
-        containing_inline_size: content_width,
-        offset: area.origin,
-        font_db,
-        depth: 0,
-        float_ctx: None,
-        scroll_limits: elidex_layout_block::ScrollLimits::default().for_scrollport(
-            &elidex_layout_block::get_style(dom, root),
-            area,
-            true,
-        ),
-        viewport: Some(area.size),
-        fragmentainer: None,
-        break_token: None,
-        subgrid: None,
-        layout_generation: 0,
-        is_probe: false,
-    };
-
-    let fragments = layout_fragmented(dom, root, &input, frag_ctx);
+    let mode = principal_writing_mode(dom);
+    let (fragments, _) = layout_pages_with_tokens(dom, root, page_ctx, font_db, mode);
 
     let mut pages = Vec::with_capacity(fragments.len());
     for (i, frag) in fragments.into_iter().enumerate() {
@@ -386,6 +381,100 @@ pub fn layout_fragmented_with_tokens(
     Vec<elidex_layout_block::LayoutOutcome>,
     Vec<Option<elidex_layout_block::BreakToken>>,
 ) {
+    fragment_chain(|_, token| {
+        let frag_input = LayoutInput {
+            fragmentainer: Some(&fragmentainer),
+            break_token: token,
+            ..*input
+        };
+        Some(dispatch_layout_child(dom, entity, &frag_input))
+    })
+}
+
+type FragmentChain = (
+    Vec<elidex_layout_block::LayoutOutcome>,
+    Vec<Option<elidex_layout_block::BreakToken>>,
+);
+
+/// Count pages with the same page geometry that will be used for replay.
+pub fn layout_pages_with_tokens(
+    dom: &mut EcsDom,
+    root: Entity,
+    page_ctx: &PreparedPages,
+    font_db: &FontDatabase,
+    mode: elidex_plugin::WritingMode,
+) -> FragmentChain {
+    fragment_chain(|number, token| {
+        layout_page_entry(
+            dom,
+            root,
+            page_ctx.select(number, false).geometry.area(),
+            font_db,
+            token,
+            0,
+            mode,
+        )
+    })
+}
+
+/// Lay out a single page. Both counting and painting select the area before
+/// dispatch so a continuation never inherits the previous page's dimensions.
+pub fn layout_page_entry(
+    dom: &mut EcsDom,
+    root: Entity,
+    area: elidex_plugin::Rect,
+    font_db: &FontDatabase,
+    token: Option<&elidex_layout_block::BreakToken>,
+    generation: u32,
+    mode: elidex_plugin::WritingMode,
+) -> Option<elidex_layout_block::LayoutOutcome> {
+    let content_width = area.size.width;
+    let content_height = area.size.height;
+
+    if content_height <= 0.0 || content_width <= 0.0 {
+        return None;
+    }
+
+    let frag_ctx = elidex_layout_block::FragmentainerContext {
+        available_block_size: content_height,
+        fragmentation_type: elidex_layout_block::FragmentationType::Page,
+    };
+
+    let input = LayoutInput {
+        available_height_if_indefinite: None,
+        basis: elidex_layout_block::PercentageBasis::from_size(
+            CssSize::definite(content_width, content_height),
+            mode,
+        ),
+        item_context: elidex_layout_block::ItemContext::NormalFlow,
+        assigned: elidex_layout_block::UsedAssignment::default(),
+        containing: CssSize::definite(content_width, content_height),
+        offset: area.origin,
+        font_db,
+        depth: 0,
+        float_ctx: None,
+        scroll_limits: elidex_layout_block::ScrollLimits::root(
+            mode,
+            &elidex_layout_block::get_style(dom, root),
+            area,
+        ),
+        viewport: Some(area.size),
+        fragmentainer: Some(&frag_ctx),
+        break_token: token,
+        subgrid: None,
+        layout_generation: generation,
+        is_probe: false,
+    };
+
+    Some(dispatch_layout_child(dom, root, &input))
+}
+
+fn fragment_chain(
+    mut dispatch: impl FnMut(
+        usize,
+        Option<&elidex_layout_block::BreakToken>,
+    ) -> Option<elidex_layout_block::LayoutOutcome>,
+) -> FragmentChain {
     // Provenance (terminal-Z C-3a §2): NO explicit mark here, and none needed. Whatever
     // this pass writes invalidates itself — `LayoutBox` through
     // `EcsDom::set_layout_box`/`layout_box_mut`, store contents through a `FragmentTree`
@@ -398,14 +487,11 @@ pub fn layout_fragmented_with_tokens(
     let mut tokens = Vec::new();
     let mut current_token: Option<elidex_layout_block::BreakToken> = None;
 
-    for _ in 0..MAX_FRAGMENTS {
-        tokens.push(current_token.clone());
-        let frag_input = LayoutInput {
-            fragmentainer: Some(&fragmentainer),
-            break_token: current_token.as_ref(),
-            ..*input
+    for number in 1..=MAX_FRAGMENTS {
+        let Some(mut outcome) = dispatch(number, current_token.as_ref()) else {
+            break;
         };
-        let mut outcome = dispatch_layout_child(dom, entity, &frag_input);
+        tokens.push(current_token.take());
         current_token = outcome.break_token.take();
         let has_more = current_token.is_some();
         fragments.push(outcome);
@@ -462,8 +548,9 @@ pub fn layout_tree(dom: &mut EcsDom, viewport: Size, font_db: &FontDatabase) {
                 .insert_one(document, ScreenViewport(viewport));
         }
         let roots = find_roots(dom);
+        let mode = principal_writing_mode(dom);
         for root in roots {
-            layout_root(dom, root, viewport, font_db);
+            layout_root(dom, root, viewport, font_db, mode);
         }
     });
 }
@@ -483,7 +570,13 @@ fn find_roots(dom: &EcsDom) -> Vec<Entity> {
 /// If the root has a `ComputedStyle` (is an element), layout it directly
 /// via the display-type dispatcher. Otherwise (document root), layout its
 /// children as block-level elements.
-fn layout_root(dom: &mut EcsDom, root: Entity, viewport: Size, font_db: &FontDatabase) {
+fn layout_root(
+    dom: &mut EcsDom,
+    root: Entity,
+    viewport: Size,
+    font_db: &FontDatabase,
+    mode: elidex_plugin::WritingMode,
+) {
     let root_display = dom
         .world()
         .get::<&ComputedStyle>(root)
@@ -492,19 +585,21 @@ fn layout_root(dom: &mut EcsDom, root: Entity, viewport: Size, font_db: &FontDat
 
     let root_input = LayoutInput {
         available_height_if_indefinite: None,
-        containing_width_definite: true,
+        basis: elidex_layout_block::PercentageBasis::from_size(
+            CssSize::definite(viewport.width, viewport.height),
+            mode,
+        ),
         item_context: elidex_layout_block::ItemContext::NormalFlow,
         assigned: elidex_layout_block::UsedAssignment::default(),
         containing: CssSize::definite(viewport.width, viewport.height),
-        containing_inline_size: viewport.width,
         offset: elidex_plugin::Point::ZERO,
         font_db,
         depth: 0,
         float_ctx: None,
-        scroll_limits: elidex_layout_block::ScrollLimits::default().for_scrollport(
+        scroll_limits: elidex_layout_block::ScrollLimits::root(
+            mode,
             &elidex_layout_block::get_style(dom, root),
             elidex_plugin::Rect::from_origin_size(elidex_plugin::Point::ZERO, viewport),
-            true,
         ),
         viewport: Some(viewport),
         fragmentainer: None,

@@ -61,8 +61,9 @@ pub fn stack_block_children(
     // CSS 2.1 §9.5: BFC-establishing elements create their own FloatContext.
     // FloatContext works in abstract 2D space: "containing_width" = inline-axis size,
     // "y" positions = block-axis positions.
-    let inline_containing = input.containing_inline_size;
-    let local_ctx = RefCell::new(FloatContext::new(inline_containing));
+    let inline_containing = input.basis.inline().unwrap_or(0.0);
+    let used_inline = super::helpers::used_inline_size(input, wm);
+    let local_ctx = RefCell::new(FloatContext::new(used_inline));
     let float_ctx: &RefCell<FloatContext> = if let Some(ancestor_ctx) = input.float_ctx {
         if is_bfc {
             &local_ctx
@@ -278,8 +279,10 @@ pub fn stack_block_children(
         }
 
         // Margin collapse between adjacent block siblings (CSS 2.1 §8.3.1).
-        let child_margin_block_start =
-            resolve_margin(child_margin_block_start_dim, input.containing_inline_size);
+        let child_margin_block_start = resolve_margin(
+            child_margin_block_start_dim,
+            input.basis.inline().unwrap_or(0.0),
+        );
         if first_child_margin_block_start.is_none() && !has_clearance {
             first_child_margin_block_start = Some(child_margin_block_start);
         }
@@ -341,7 +344,7 @@ pub fn stack_block_children(
         } else {
             None
         };
-        let child_input = if is_horizontal {
+        let mut child_input = if is_horizontal {
             LayoutInput {
                 offset: elidex_plugin::Point::new(input.offset.x, cursor_block),
                 float_ctx: Some(float_ctx),
@@ -356,6 +359,23 @@ pub fn stack_block_children(
                 ..*input
             }
         };
+        // Resolve both physical axes together before handing the box to its formatter.
+        if let Some(natural) = crate::helpers::replaced_size(dom, child, None) {
+            let padding = crate::resolve_padding(&child_style, inline_containing);
+            let border = crate::sanitize_border(&child_style);
+            let used = crate::block::used_replaced_size(
+                &child_style,
+                natural,
+                child_input.assigned,
+                child_input.basis.size,
+                &padding,
+                &border,
+            );
+            child_input.assigned.content = elidex_plugin::Size {
+                width: Some(used.width),
+                height: Some(used.height),
+            };
+        }
         let child_outcome = layout_child(dom, child, &child_input);
         let mut pending = child_outcome.static_positions;
         if pending.len() > static_positions.len() {

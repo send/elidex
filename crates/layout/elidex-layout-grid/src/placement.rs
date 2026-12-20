@@ -242,7 +242,7 @@ fn compute_span(
 ///
 /// CSS Grid §8.3.1: When `span <custom-ident> <integer>` is on the end side,
 /// count named lines forward from the definite start position.
-fn resolve_span_named_forward(
+pub(super) fn resolve_span_named_forward(
     name: &str,
     n: u32,
     start_index: usize,
@@ -267,7 +267,7 @@ fn resolve_span_named_forward(
 ///
 /// CSS Grid §8.3.1: When `span <custom-ident> <integer>` is on the start side,
 /// count named lines backward from the definite end position.
-fn resolve_span_named_backward(
+pub(super) fn resolve_span_named_backward(
     name: &str,
     n: u32,
     end_index: usize,

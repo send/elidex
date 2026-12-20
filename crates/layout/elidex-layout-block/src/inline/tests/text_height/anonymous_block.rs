@@ -35,11 +35,10 @@ fn mixed_block_inline_anonymous_box() {
     let children_list = dom.composed_children(parent);
     let input = crate::LayoutInput {
         available_height_if_indefinite: None,
-        containing_width_definite: true,
+        basis: crate::PercentageBasis::horizontal(elidex_plugin::CssSize::width_only(800.0)),
         item_context: crate::ItemContext::NormalFlow,
         assigned: crate::UsedAssignment::default(),
         containing: elidex_plugin::CssSize::width_only(800.0),
-        containing_inline_size: 800.0,
         offset: Point::ZERO,
         font_db: &font_db,
         depth: 0,
@@ -102,11 +101,10 @@ fn block_only_children_no_anonymous_boxes() {
     let children_list = dom.composed_children(parent);
     let input = crate::LayoutInput {
         available_height_if_indefinite: None,
-        containing_width_definite: true,
+        basis: crate::PercentageBasis::horizontal(elidex_plugin::CssSize::width_only(800.0)),
         item_context: crate::ItemContext::NormalFlow,
         assigned: crate::UsedAssignment::default(),
         containing: elidex_plugin::CssSize::width_only(800.0),
-        containing_inline_size: 800.0,
         offset: Point::ZERO,
         font_db: &font_db,
         depth: 0,
@@ -168,11 +166,10 @@ fn display_none_skipped_in_block_context() {
     let children_list = dom.composed_children(parent);
     let input = crate::LayoutInput {
         available_height_if_indefinite: None,
-        containing_width_definite: true,
+        basis: crate::PercentageBasis::horizontal(elidex_plugin::CssSize::width_only(800.0)),
         item_context: crate::ItemContext::NormalFlow,
         assigned: crate::UsedAssignment::default(),
         containing: elidex_plugin::CssSize::width_only(800.0),
-        containing_inline_size: 800.0,
         offset: Point::ZERO,
         font_db: &font_db,
         depth: 0,

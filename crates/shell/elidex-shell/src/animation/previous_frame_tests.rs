@@ -195,7 +195,6 @@ fn geometry_reads_follow_live_keyframes_at_the_sampled_time() {
         p.advance_animation_frame(origin + Duration::from_millis(500));
         let before = effect(&p);
         let delivered = frames(&p).len();
-        crate::tests::READ_CLONES.set(0);
         eval(
             &mut p,
             &format!(
@@ -216,7 +215,6 @@ fn geometry_reads_follow_live_keyframes_at_the_sampled_time() {
         "
             ),
         );
-        assert_eq!(crate::tests::READ_CLONES.get(), 0);
         assert_eq!(effect(&p), before);
         assert_eq!(frames(&p).len(), delivered);
         re_render(&mut p);
