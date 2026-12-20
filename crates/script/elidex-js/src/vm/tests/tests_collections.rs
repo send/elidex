@@ -430,3 +430,109 @@ fn collections_gc_during_reentrant_callbacks() {
         .unwrap();
     assert_eq!(result, JsValue::Boolean(true));
 }
+
+#[test]
+fn map_insertion_hits_and_validation() {
+    check(
+        "const m = new Map([[NaN,undefined]]);
+         let calls=0, rejected=false;
+         try { m.getOrInsertComputed(NaN, null); } catch(e) { rejected=e.name==='TypeError'; }
+         rejected && m.getOrInsert(NaN,42)===undefined &&
+         m.getOrInsertComputed(NaN,()=>++calls)===undefined && calls===0 &&
+         m.getOrInsert('new',7)===7 && m.get('new')===7 &&
+         m.getOrInsert.length===2 && m.getOrInsertComputed.length===2;",
+    );
+}
+
+#[test]
+fn map_insertion_reentrant_and_abrupt() {
+    check(
+        "const m = new Map();
+         let zero=false;
+         const value=m.getOrInsertComputed(-0,function(k){
+             zero=1/k===Infinity;
+             m.set(k,1).set('b',2);
+             return 3;
+         });
+         const token={};
+         let caught;
+         try { m.getOrInsertComputed('c',k=>{ m.set(k,4); throw token; }); }
+         catch(e) { caught=e; }
+         zero && value===3 && m.get(0)===3 && m.get('c')===4 &&
+         caught===token && [...m.keys()].join()==='0,b,c';",
+    );
+}
+
+#[test]
+fn set_operations_record_order_and_errors() {
+    check(
+        "const s=new Set([1,2]); let log='';
+         const other={
+           get size(){log+='s'; return {valueOf(){log+='n';return 2;}}},
+           get has(){log+='h';return function(k){if(this!==other) throw 0;log+=k;return k===1;};},
+           get keys(){log+='k';return function(){throw 7;};}
+         };
+         [...s.intersection(other)].join()==='1' && log==='snhk12';",
+    );
+    check(
+        "const s=new Set();
+         function error(size,has,keys){
+           try { s.union({size,has,keys}); } catch(e){return e.name;}
+         }
+         const f=()=>[].values();
+         error(NaN,f,f)==='TypeError' && error(-1,f,f)==='RangeError' &&
+         error(-0.5,f,f)===undefined && error(Infinity,null,f)==='TypeError' &&
+         error(0,f,1)==='TypeError';",
+    );
+}
+
+#[test]
+fn set_operations_select_live_or_copied_receiver() {
+    check(
+        "function run(op){
+           const s=new Set([1,2]);
+           const other={size:2,keys(){throw 7;},has(x){
+             if(x===1){s.delete(2);s.add(3);}
+             return x!==2;
+           }};
+           return [...s[op](other)].join();
+         }
+         run('difference')==='2' && run('intersection')==='1,3';",
+    );
+    check(
+        "function run(op){
+           const s=new Set([1,2,3]);
+           const other={size:1,has(){throw 7;},keys(){
+             s.add(4);
+             return [3,3,2,5,5].values();
+           }};
+           return [...s[op](other)].join();
+         }
+         run('difference')==='1' && run('intersection')==='3,2' &&
+         run('union')==='1,2,3,4,5' && run('symmetricDifference')==='1,4,5';",
+    );
+}
+
+#[test]
+fn set_operations_cache_next_and_use_intrinsic_result() {
+    check(
+        "const s=new Set([1,2]);
+         const proto=Set.prototype;
+         const add=proto.add;
+         let reads=0;
+         const other={size:1,has(){},keys(){
+           return {get next(){
+             reads++; add.call(s,3); let i=0;
+             return function(){
+               if(i++===0){s.delete(2);return {value:2};}
+               return {done:true};
+             };
+           }};
+         }};
+         Set.prototype.add=function(){throw 9;};
+         globalThis.Set=function(){throw 8;};
+         const result=s.symmetricDifference(other);
+         result!==s && Object.getPrototypeOf(result)===proto &&
+         [...result].join()==='1,2,3' && reads===1;",
+    );
+}

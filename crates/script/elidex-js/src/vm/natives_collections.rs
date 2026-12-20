@@ -1,5 +1,7 @@
 //! ECMA-262 §§24.1–2 Map and Set intrinsics.
 mod construct;
+mod set_operations;
+use set_operations::Operation;
 pub(super) mod iteration;
 use super::collections::{Brand, Collection};
 use super::shape::{PropertyAttrs, ROOT_SHAPE};
@@ -45,6 +47,8 @@ impl VmInner {
             size::<true>,
             &[
                 ("get", get, 1),
+                ("getOrInsert", get_or_insert::<false>, 2),
+                ("getOrInsertComputed", get_or_insert::<true>, 2),
                 ("set", set, 2),
                 ("delete", delete::<true>, 1),
                 ("has", has::<true>, 1),
@@ -57,6 +61,28 @@ impl VmInner {
             construct::<false>,
             size::<false>,
             &[
+                (
+                    "difference",
+                    |ctx, this, args| Operation::Difference.apply(ctx.vm, this, arg(args, 0)),
+                    1,
+                ),
+                (
+                    "intersection",
+                    |ctx, this, args| Operation::Intersection.apply(ctx.vm, this, arg(args, 0)),
+                    1,
+                ),
+                (
+                    "symmetricDifference",
+                    |ctx, this, args| {
+                        Operation::SymmetricDifference.apply(ctx.vm, this, arg(args, 0))
+                    },
+                    1,
+                ),
+                (
+                    "union",
+                    |ctx, this, args| Operation::Union.apply(ctx.vm, this, arg(args, 0)),
+                    1,
+                ),
                 ("add", add, 1),
                 ("delete", delete::<false>, 1),
                 ("has", has::<false>, 1),
@@ -187,6 +213,32 @@ fn get(ctx: &mut NativeContext<'_>, this: JsValue, args: &[JsValue]) -> Result<J
         .get(arg(args, 0))
         .unwrap_or(JsValue::Undefined))
 }
+
+/// ECMA-262 §§24.1.3.7–8. Validate the callback even on a hit.
+fn get_or_insert<const COMPUTED: bool>(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    receiver::<true>(ctx.vm, this)?;
+    let init = arg(args, 1);
+    if COMPUTED && !matches!(init, JsValue::Object(id) if ctx.get_object(id).kind.is_callable()) {
+        return Err(VmError::type_error("Expected a callable"));
+    }
+    let key = super::collections::canonical_key(arg(args, 0));
+    if let Some(value) = receiver::<true>(ctx.vm, this)?.get(key) {
+        return Ok(value);
+    }
+    let value = if COMPUTED {
+        ctx.vm.call_value(init, JsValue::Undefined, &[key])?
+    } else {
+        init
+    };
+    // Reacquire the store and replace in place if the callback inserted key.
+    ctx.vm.insert_keyed_entry(this, key, Some(value))?;
+    Ok(value)
+}
+
 fn set(ctx: &mut NativeContext<'_>, this: JsValue, args: &[JsValue]) -> Result<JsValue, VmError> {
     ctx.vm
         .insert_keyed_entry(this, arg(args, 0), Some(arg(args, 1)))?;
