@@ -108,7 +108,8 @@ fn authored_grid_uses_nearest_scroll_origin_after_relayout() {
             ("safe end", "unsafe end", [20., 20., 45.]),
         ] {
             let mut dom = EcsDom::new();
-            let root = add(&mut dom, None, ComputedStyle::default());
+            let doc = dom.create_document_root();
+            let root = add(&mut dom, Some(doc), ComputedStyle::default());
             let scroller = add(&mut dom, Some(root), ComputedStyle::default());
             let grid = add(&mut dom, Some(scroller), ComputedStyle::default());
             let item = add(&mut dom, Some(grid), ComputedStyle::default());
@@ -146,7 +147,8 @@ fn authored_self_values_preserve_serialization_through_placement() {
             ("unsafe end", 120, -20.),
         ] {
             let mut dom = EcsDom::new();
-            let grid = add(&mut dom, None, ComputedStyle::default());
+            let doc = dom.create_document_root();
+            let grid = add(&mut dom, Some(doc), ComputedStyle::default());
             let item = add(&mut dom, Some(grid), ComputedStyle::default());
             dom.set_attribute(grid, "id", "grid");
             dom.set_attribute(item, "id", "item");
@@ -401,9 +403,10 @@ fn vertical_inline_grid_shrinks_its_auto_height_with_definite_width() {
     use elidex_plugin::TrackSize;
     for paged in [false, true] {
         let mut dom = EcsDom::new();
+        let doc = dom.create_document_root();
         let grid = add(
             &mut dom,
-            None,
+            Some(doc),
             ComputedStyle {
                 display: Display::InlineGrid,
                 writing_mode: WritingMode::VerticalRl,

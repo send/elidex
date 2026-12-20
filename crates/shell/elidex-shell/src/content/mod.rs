@@ -841,6 +841,10 @@ mod test_support;
 mod content_tests;
 
 #[cfg(test)]
+#[path = "../content_button_tests.rs"]
+mod button_tests;
+
+#[cfg(test)]
 #[path = "../content_iframe_security_tests.rs"]
 mod iframe_security_tests;
 
