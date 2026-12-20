@@ -132,8 +132,8 @@ pub(super) fn compile_class(
                 function,
                 FunctionCreation::ClassConstructor,
             )?;
-            let idx = fc.add_constant(Constant::Function(Box::new(child)));
-            fc.emit_u16(Op::Closure, idx);
+            let idx = fc.add_constant(Constant::Function(Box::new(child)))?;
+            fc.emit_u32(Op::Closure, idx);
         }
     } else if matches!(heritage, ClassHeritage::Expr(_)) {
         // Default DERIVED constructor synthesis ([C16] §15.7.14
@@ -165,8 +165,8 @@ pub(super) fn compile_class(
             /* local_count */ 1, // slot 0 for args
             /* has_rest_param */ true,
         );
-        let idx = fc.add_constant(Constant::Function(Box::new(default_derived_ctor)));
-        fc.emit_u16(Op::Closure, idx);
+        let idx = fc.add_constant(Constant::Function(Box::new(default_derived_ctor)))?;
+        fc.emit_u32(Op::Closure, idx);
     } else {
         // VM-defined BASE synthesis: empty body, then receiver substitution
         // for Undefined. Only absent ClassHeritage takes the base path
@@ -181,8 +181,8 @@ pub(super) fn compile_class(
             /* local_count */ 0,
             /* has_rest_param */ false,
         );
-        let idx = fc.add_constant(Constant::Function(Box::new(default_ctor)));
-        fc.emit_u16(Op::Closure, idx);
+        let idx = fc.add_constant(Constant::Function(Box::new(default_ctor)))?;
+        fc.emit_u32(Op::Closure, idx);
     }
     // Stack: [constructor]
 
@@ -191,10 +191,10 @@ pub(super) fn compile_class(
     fc.emit(Op::Dup); //                          [ctor ctor]
     fc.emit(Op::CreateObject); //                 [ctor ctor proto]
     fc.emit(Op::Swap); //                         [ctor proto ctor]
-    let constructor_name = fc.add_name("constructor");
-    fc.emit_u16(Op::DefineProperty, constructor_name); // [ctor proto]  (proto.constructor = ctor)
-    let prototype_name = fc.add_name("prototype");
-    fc.emit_u16(Op::DefineProperty, prototype_name); // [ctor]  (ctor.prototype = proto)
+    let constructor_name = fc.add_name("constructor")?;
+    fc.emit_u32(Op::DefineProperty, constructor_name); // [ctor proto]  (proto.constructor = ctor)
+    let prototype_name = fc.add_name("prototype")?;
+    fc.emit_u32(Op::DefineProperty, prototype_name); // [ctor]  (ctor.prototype = proto)
 
     // 2b. Super-class chain setup ([C16] ClassDefinitionEvaluation —
     // `constructorParent` = super_class for derived classes (so
@@ -217,9 +217,9 @@ pub(super) fn compile_class(
             // IsConstructor(%Function.prototype%) is false — before
             // Construct (step 6); spec-mandated.
             fc.emit(Op::Dup); //                          [ctor ctor]
-            let proto_name = fc.add_name("prototype");
-            let ic1 = fc.alloc_ic_slot();
-            fc.emit_u16_u16(Op::GetProp, proto_name, ic1); // [ctor ctor.prototype]
+            let proto_name = fc.add_name("prototype")?;
+            let ic1 = fc.alloc_ic_slot()?;
+            fc.emit_u32_u32(Op::GetProp, proto_name, ic1); // [ctor ctor.prototype]
             fc.emit(Op::PushNull); //                     [ctor ctor.prototype null]
             fc.emit(Op::SetPrototype); //                 [ctor ctor.prototype]
             fc.emit(Op::Pop); //                          [ctor]
@@ -231,8 +231,7 @@ pub(super) fn compile_class(
             // splices below read from it instead of re-emitting (and
             // re-evaluating) the expression — fixes the duplicate
             // side-effect bug Copilot R6-1 flagged.
-            let super_slot = func_scopes[fc.func_scope_idx].next_local;
-            func_scopes[fc.func_scope_idx].next_local += 1;
+            let super_slot = func_scopes[fc.func_scope_idx].reserve_slot()?;
 
             // Stack: [ctor]
             compile_expr(fc, prog, analysis, func_scopes, super_id)?; // [ctor super]
@@ -263,13 +262,13 @@ pub(super) fn compile_class(
             fc.emit(Op::Pop); //                          [ctor]
                               // First splice: ctor.prototype.__proto__ = super.prototype.
             fc.emit(Op::Dup); //                          [ctor ctor]
-            let proto_name = fc.add_name("prototype");
-            let ic1 = fc.alloc_ic_slot();
-            fc.emit_u16_u16(Op::GetProp, proto_name, ic1); // [ctor ctor.prototype]
+            let proto_name = fc.add_name("prototype")?;
+            let ic1 = fc.alloc_ic_slot()?;
+            fc.emit_u32_u32(Op::GetProp, proto_name, ic1); // [ctor ctor.prototype]
             fc.emit_u16(Op::GetLocal, super_slot); //       [ctor ctor.prototype super]
-            let proto_name2 = fc.add_name("prototype");
-            let ic2 = fc.alloc_ic_slot();
-            fc.emit_u16_u16(Op::GetProp, proto_name2, ic2); // [ctor ctor.prototype super.prototype]
+            let proto_name2 = fc.add_name("prototype")?;
+            let ic2 = fc.alloc_ic_slot()?;
+            fc.emit_u32_u32(Op::GetProp, proto_name2, ic2); // [ctor ctor.prototype super.prototype]
             fc.emit(Op::SetPrototype); //                 [ctor ctor.prototype]
             fc.emit(Op::Pop); //                          [ctor]
 
@@ -287,9 +286,9 @@ pub(super) fn compile_class(
                               // ctor.prototype.[[Prototype]] = null; ctor.__proto__
                               // defaults to %Function.prototype% so no second splice.
             fc.emit(Op::Dup); //                          [ctor ctor]
-            let proto_name3 = fc.add_name("prototype");
-            let ic3 = fc.alloc_ic_slot();
-            fc.emit_u16_u16(Op::GetProp, proto_name3, ic3); // [ctor ctor.prototype]
+            let proto_name3 = fc.add_name("prototype")?;
+            let ic3 = fc.alloc_ic_slot()?;
+            fc.emit_u32_u32(Op::GetProp, proto_name3, ic3); // [ctor ctor.prototype]
             fc.emit(Op::PushNull); //                     [ctor ctor.prototype null]
             fc.emit(Op::SetPrototype); //                 [ctor ctor.prototype]
             fc.emit(Op::Pop); //                          [ctor]
@@ -320,7 +319,7 @@ pub(super) fn compile_class(
                     function,
                     FunctionCreation::Method,
                 )?;
-                let const_idx = fc.add_constant(Constant::Function(Box::new(child)));
+                let const_idx = fc.add_constant(Constant::Function(Box::new(child)))?;
 
                 if *is_static {
                     // Static method: define on the constructor itself.
@@ -341,10 +340,10 @@ pub(super) fn compile_class(
                     // Prototype method: define on constructor.prototype.
                     // Stack: [ctor]
                     fc.emit(Op::Dup); // [ctor ctor]
-                    let proto_name = fc.add_name("prototype");
+                    let proto_name = fc.add_name("prototype")?;
                     {
-                        let ic = fc.alloc_ic_slot();
-                        fc.emit_u16_u16(Op::GetProp, proto_name, ic);
+                        let ic = fc.alloc_ic_slot()?;
+                        fc.emit_u32_u32(Op::GetProp, proto_name, ic);
                     } // [ctor proto]
                     emit_class_method_define(
                         fc,
@@ -373,34 +372,34 @@ pub(super) fn compile_class(
                     function,
                     FunctionCreation::Method,
                 )?;
-                let const_idx = fc.add_constant(Constant::Function(Box::new(child)));
+                let const_idx = fc.add_constant(Constant::Function(Box::new(child)))?;
                 let name_u16 = prog.interner.get(*name);
 
                 if *is_static {
                     fc.emit(Op::Dup); // [ctor ctor]
-                    fc.emit_u16(Op::Closure, const_idx); // [ctor ctor method]
+                    fc.emit_u32(Op::Closure, const_idx); // [ctor ctor method]
                     let define_op = match kind {
                         MethodKind::Get => Op::DefineGetter,
                         MethodKind::Set => Op::DefineSetter,
                         _ => Op::DefineProperty,
                     };
-                    let idx = fc.add_name_u16(name_u16);
+                    let idx = fc.add_name_u16(name_u16)?;
                     emit_define_op(fc, define_op, idx);
                     fc.emit(Op::Pop); // [ctor]
                 } else {
                     fc.emit(Op::Dup); // [ctor ctor]
-                    let proto_name = fc.add_name("prototype");
+                    let proto_name = fc.add_name("prototype")?;
                     {
-                        let ic = fc.alloc_ic_slot();
-                        fc.emit_u16_u16(Op::GetProp, proto_name, ic);
+                        let ic = fc.alloc_ic_slot()?;
+                        fc.emit_u32_u32(Op::GetProp, proto_name, ic);
                     } // [ctor proto]
-                    fc.emit_u16(Op::Closure, const_idx); // [ctor proto method]
+                    fc.emit_u32(Op::Closure, const_idx); // [ctor proto method]
                     let define_op = match kind {
                         MethodKind::Get => Op::DefineGetter,
                         MethodKind::Set => Op::DefineSetter,
                         _ => Op::DefineProperty,
                     };
-                    let idx = fc.add_name_u16(name_u16);
+                    let idx = fc.add_name_u16(name_u16)?;
                     emit_define_op(fc, define_op, idx);
                     fc.emit(Op::Pop); // [ctor]
                 }
@@ -423,7 +422,7 @@ pub(super) fn compile_class(
                         fc.emit(Op::PushUndefined);
                     }
                     if let Some(idx) = name {
-                        fc.emit_u16(Op::DefineProperty, idx);
+                        fc.emit_u32(Op::DefineProperty, idx);
                     } else {
                         fc.emit(Op::DefineComputedProperty);
                     }
@@ -445,8 +444,8 @@ pub(super) fn compile_class(
                         fc.emit(Op::PushUndefined);
                     }
                     let name_u16 = prog.interner.get(*name);
-                    let idx = fc.add_name_u16(name_u16);
-                    fc.emit_u16(Op::DefineProperty, idx); // [ctor ctor]
+                    let idx = fc.add_name_u16(name_u16)?;
+                    fc.emit_u32(Op::DefineProperty, idx); // [ctor ctor]
                     fc.emit(Op::Pop); // [ctor]
                 }
             }
@@ -459,11 +458,11 @@ pub(super) fn compile_class(
                 fc.emit(Op::Dup); // [ctor ctor] — keep ctor, use copy as this
 
                 let child = compile_static_block(prog, analysis, func_scopes, stmts, member.span)?;
-                let const_idx = fc.add_constant(Constant::Function(Box::new(child)));
-                fc.emit_u16(Op::Closure, const_idx); // [ctor ctor closure]
+                let const_idx = fc.add_constant(Constant::Function(Box::new(child)))?;
+                fc.emit_u32(Op::Closure, const_idx); // [ctor ctor closure]
                 {
-                    let call_ic = fc.alloc_call_ic_slot();
-                    fc.emit_u8_u16(Op::CallMethod, 0, call_ic);
+                    let call_ic = fc.alloc_call_ic_slot()?;
+                    fc.emit_u8_u32(Op::CallMethod, 0, call_ic);
                 } // [ctor result] — this=ctor
                 fc.emit(Op::Pop); // [ctor] — discard result
             }
@@ -513,10 +512,10 @@ fn emit_class_method_define(
     func_scopes: &mut [FunctionScope],
     key: &PropertyKey,
     kind: MethodKind,
-    closure_const_idx: u16,
+    closure_const_idx: u32,
 ) -> Result<(), CompileError> {
     let name = compile_property_key(fc, prog, analysis, func_scopes, key)?;
-    fc.emit_u16(Op::Closure, closure_const_idx);
+    fc.emit_u32(Op::Closure, closure_const_idx);
     // §15.7.13 ClassElementEvaluation passes enumerable=false.
     if let Some(idx) = name {
         let op = match kind {
@@ -524,7 +523,7 @@ fn emit_class_method_define(
             MethodKind::Set => Op::DefineSetter,
             _ => Op::DefineMethod,
         };
-        fc.emit_u16_u8(op, idx, 0);
+        fc.emit_u32_u8(op, idx, 0);
     } else {
         match kind {
             MethodKind::Get => fc.emit_u8(Op::DefineComputedGetter, 0),
@@ -537,10 +536,10 @@ fn emit_class_method_define(
 
 /// Emit a class-member define op with its name operand. DefineGetter /
 /// DefineSetter carry a flags byte: class accessors are non-enumerable (0).
-fn emit_define_op(fc: &mut FunctionCompiler, op: Op, name_idx: u16) {
+fn emit_define_op(fc: &mut FunctionCompiler, op: Op, name_idx: u32) {
     if matches!(op, Op::DefineGetter | Op::DefineSetter) {
-        fc.emit_u16_u8(op, name_idx, 0);
+        fc.emit_u32_u8(op, name_idx, 0);
     } else {
-        fc.emit_u16(op, name_idx);
+        fc.emit_u32(op, name_idx);
     }
 }

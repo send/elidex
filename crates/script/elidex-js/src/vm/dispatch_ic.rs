@@ -14,7 +14,7 @@ impl VmInner {
     pub(super) fn ic_get_prop(
         &mut self,
         func_id: FuncId,
-        name_idx: u16,
+        name_idx: u32,
         ic_idx: usize,
         obj_val: JsValue,
     ) -> Result<JsValue, VmError> {
@@ -126,7 +126,7 @@ impl VmInner {
     pub(super) fn ic_set_prop(
         &mut self,
         func_id: FuncId,
-        name_idx: u16,
+        name_idx: u32,
         ic_idx: usize,
         obj_val: JsValue,
         val: JsValue,

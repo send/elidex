@@ -38,8 +38,8 @@ pub enum VmErrorKind {
     InternalError,
     /// Compilation error.
     CompileError,
-    /// A resource limit: a probe found too little stack for the step it
-    /// guards, and the step was interrupted there (a throw completion; P0
+    /// A stack probe failed or compilation exceeded a bytecode limit.
+    /// The step was interrupted there (a throw completion; P0
     /// umbrella §4 C-1, `docs/plans/2026-11-vm-stack-safety-guard-p0.md`).
     /// Built by [`VmError::resource_limit`], and from a compiler error of
     /// that kind, whose text it keeps; nothing rewrites it, so

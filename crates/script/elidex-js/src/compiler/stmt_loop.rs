@@ -66,8 +66,7 @@ pub(super) fn compile_for_of(
     compile_expr(fc, prog, analysis, func_scopes, right)?;
     fc.emit(Op::GetIterator);
     // Save iterator to a temp local so return/throw can close it.
-    let iter_slot = func_scopes[fc.func_scope_idx].next_local;
-    func_scopes[fc.func_scope_idx].next_local += 1;
+    let iter_slot = func_scopes[fc.func_scope_idx].reserve_slot()?;
     fc.emit(Op::Dup);
     fc.emit_u16(Op::SetLocal, iter_slot);
     fc.emit(Op::Pop);
@@ -80,8 +79,7 @@ pub(super) fn compile_for_of(
     // catch handler's IteratorClose on `close_flag`, set true
     // after each successful IteratorNext and reset to false
     // before the next step.
-    let close_flag_slot = func_scopes[fc.func_scope_idx].next_local;
-    func_scopes[fc.func_scope_idx].next_local += 1;
+    let close_flag_slot = func_scopes[fc.func_scope_idx].reserve_slot()?;
     fc.emit(Op::PushFalse);
     fc.emit_u16(Op::SetLocal, close_flag_slot);
     fc.emit(Op::Pop);
@@ -296,7 +294,7 @@ fn compile_forin_left_binding(
             // Assignment target (e.g. `for (x in obj)`).
             let expr = prog.exprs.get(*expr_id);
             if let ExprKind::Identifier(atom) = &expr.kind {
-                compile_identifier_store(fc, prog, analysis, func_scopes, *atom, Store::Assign);
+                compile_identifier_store(fc, prog, analysis, func_scopes, *atom, Store::Assign)?;
                 fc.emit(Op::Pop);
             } else {
                 // A for-in/of head is a third *lowering* of an assignment
@@ -343,7 +341,7 @@ fn compile_forin_left_binding(
                     _ => "this for-in/of assignment target is not yet supported",
                 };
                 fc.emit(Op::Pop);
-                emit_unsupported(fc, message);
+                emit_unsupported(fc, message)?;
             }
         }
     }

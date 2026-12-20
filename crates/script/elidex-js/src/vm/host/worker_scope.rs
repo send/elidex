@@ -477,14 +477,7 @@ pub(in crate::vm) fn native_import_scripts(
         )
         .map_err(|e| VmError::type_error(format!("NetworkError: {e}")))?;
 
-        let script = crate::compiler::compile_script(&source).map_err(|e| {
-            if e.is_resource_limit() {
-                return e.into();
-            }
-            VmError::type_error(format!(
-                "importScripts: failed to compile {resolved}: {e:?}"
-            ))
-        })?;
+        let script = crate::compiler::compile_script(&source)?;
         ctx.vm.run_script(script)?;
     }
 

@@ -23,9 +23,9 @@ pub(super) fn compile_member_property(
     match property {
         MemberProp::Identifier(name) if !computed => {
             let name_u16 = prog.interner.get(*name);
-            let idx = fc.add_name_u16(name_u16);
-            let ic = fc.alloc_ic_slot();
-            fc.emit_u16_u16(Op::GetProp, idx, ic);
+            let idx = fc.add_name_u16(name_u16)?;
+            let ic = fc.alloc_ic_slot()?;
+            fc.emit_u32_u32(Op::GetProp, idx, ic);
         }
         MemberProp::Expression(e) => {
             compile_expr(fc, prog, analysis, func_scopes, *e)?;
@@ -34,14 +34,14 @@ pub(super) fn compile_member_property(
         MemberProp::Identifier(name) => {
             // computed identifier — compile as string key
             let name_u16 = prog.interner.get(*name);
-            let idx = fc.add_name_u16(name_u16);
-            fc.emit_u16(Op::PushConst, idx);
+            let idx = fc.add_name_u16(name_u16)?;
+            fc.emit_u32(Op::PushConst, idx);
             fc.emit(Op::GetElem);
         }
         MemberProp::PrivateIdentifier(name) => {
             let name_u16 = prog.interner.get(*name);
-            let idx = fc.add_name_u16(name_u16);
-            fc.emit_u16(Op::GetPrivate, idx);
+            let idx = fc.add_name_u16(name_u16)?;
+            fc.emit_u32(Op::GetPrivate, idx);
         }
     }
     Ok(())
@@ -97,8 +97,8 @@ pub(super) fn compile_arguments(
             } else {
                 Op::Call
             };
-            let ic = fc.alloc_call_ic_slot();
-            fc.emit_u8_u16(op, n, ic);
+            let ic = fc.alloc_call_ic_slot()?;
+            fc.emit_u8_u32(op, n, ic);
         }
     }
     Ok(())

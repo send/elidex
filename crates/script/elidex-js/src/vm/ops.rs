@@ -818,7 +818,7 @@ impl VmInner {
     pub(crate) fn create_closure(
         &mut self,
         parent_func_id: FuncId,
-        const_idx: u16,
+        const_idx: u32,
     ) -> Result<(), VmError> {
         // Get the CompiledFunction from the parent's constant pool.
         let constant = self.compiled_functions[parent_func_id.0 as usize]

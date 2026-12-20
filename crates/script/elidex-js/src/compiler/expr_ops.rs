@@ -123,11 +123,11 @@ pub(super) fn compile_unary_expr(
                 fc.current_scope_idx,
                 func_scopes,
                 analysis,
-            );
+            )?;
             if loc == VarLocation::Global {
                 let name = prog.interner.get(*atom);
-                let idx = fc.add_name_u16(name);
-                fc.emit_u16(Op::TypeOfGlobal, idx);
+                let idx = fc.add_name_u16(name)?;
+                fc.emit_u32(Op::TypeOfGlobal, idx);
                 return Ok(());
             }
         }
@@ -144,8 +144,8 @@ pub(super) fn compile_unary_expr(
             if !computed {
                 if let MemberProp::Identifier(prop_atom) = property {
                     let prop_name = prog.interner.get(*prop_atom);
-                    let name_idx = fc.add_name_u16(prop_name);
-                    fc.emit_u16(Op::DeleteProp, name_idx);
+                    let name_idx = fc.add_name_u16(prop_name)?;
+                    fc.emit_u32(Op::DeleteProp, name_idx);
                 } else {
                     // Private field delete — always returns true per spec stub.
                     fc.emit(Op::Pop);
@@ -168,7 +168,11 @@ pub(super) fn compile_unary_expr(
     Ok(())
 }
 
-fn emit_const_update(fc: &mut FunctionCompiler, loc: VarLocation, op: UpdateOp) {
+fn emit_const_update(
+    fc: &mut FunctionCompiler,
+    loc: VarLocation,
+    op: UpdateOp,
+) -> Result<(), CompileError> {
     // §13.4.2.1–§13.4.5.1: ToNumeric and arithmetic precede PutValue.
     match loc {
         VarLocation::Local(slot) => fc.emit_u16(Op::GetLocal, slot),
@@ -179,7 +183,8 @@ fn emit_const_update(fc: &mut FunctionCompiler, loc: VarLocation, op: UpdateOp) 
         UpdateOp::Increment => Op::IncrementNumeric,
         UpdateOp::Decrement => Op::DecrementNumeric,
     });
-    emit_const_error(fc);
+    emit_const_error(fc)?;
+    Ok(())
 }
 
 /// Compile a prefix/postfix update expression (++/--).
@@ -200,10 +205,10 @@ pub(super) fn compile_update_expr(
             fc.current_scope_idx,
             func_scopes,
             analysis,
-        );
+        )?;
         let owner = fc.func_scope_idx;
         if rejects_write(fc, analysis, &func_scopes[owner], *atom, loc, Store::Assign) {
-            emit_const_update(fc, loc, op);
+            emit_const_update(fc, loc, op)?;
             return Ok(());
         }
         match loc {
@@ -217,15 +222,15 @@ pub(super) fn compile_update_expr(
             }
             VarLocation::Global => {
                 let name = prog.interner.get(*atom);
-                let load_idx = fc.add_name_u16(name);
-                let store_idx = fc.add_name_u16(name);
+                let load_idx = fc.add_name_u16(name)?;
+                let store_idx = fc.add_name_u16(name)?;
                 emit_update_sequence(
                     fc,
                     op,
                     prefix,
-                    |f| f.emit_u16(Op::GetGlobal, load_idx),
+                    |f| f.emit_u32(Op::GetGlobal, load_idx),
                     |f| {
-                        f.emit_u16(Op::SetGlobal, store_idx);
+                        f.emit_u32(Op::SetGlobal, store_idx);
                         f.emit(Op::Pop);
                     },
                 );
@@ -246,7 +251,7 @@ pub(super) fn compile_update_expr(
             }
             // Slot: `#11-vm-assignment-target-completeness`.
             VarLocation::Module(_) => {
-                emit_unsupported(fc, "assignment to an imported binding is not supported");
+                emit_unsupported(fc, "assignment to an imported binding is not supported")?;
                 return Ok(());
             }
         }
@@ -271,7 +276,7 @@ pub(super) fn compile_update_expr(
         // postfix over a `LeftHandSideExpression` (§13.4.2.1 / §13.4.3.1),
         // prefix over a `UnaryExpression` (§13.4.4.1 / §13.4.5.1).
         if let Some(message) = unsupported_member_target(prog, *object, property, *computed) {
-            emit_unsupported(fc, message);
+            emit_unsupported(fc, message)?;
             return Ok(());
         }
         compile_expr(fc, prog, analysis, func_scopes, *object)?;
@@ -292,12 +297,12 @@ pub(super) fn compile_update_expr(
             };
             // Static property: use IncProp/DecProp.
             let prop_name = prog.interner.get(*prop_atom);
-            let name_idx = fc.add_name_u16(prop_name);
+            let name_idx = fc.add_name_u16(prop_name)?;
             let inc_op = match op {
                 UpdateOp::Increment => Op::IncProp,
                 UpdateOp::Decrement => Op::DecProp,
             };
-            fc.emit_u16_u8(inc_op, name_idx, u8::from(prefix));
+            fc.emit_u32_u8(inc_op, name_idx, u8::from(prefix));
         }
     } else {
         // A parenthesized or call target (`(x)++`, `f()++`).  Previously this
@@ -305,7 +310,7 @@ pub(super) fn compile_update_expr(
         // the same silent-no-op shape the member gate above rejects.
         // Owned by `#11-vm-assignment-target-completeness`; the slot id stays
         // out of the message, which page script reads as `e.message`.
-        emit_unsupported(fc, "update of this target is not yet supported");
+        emit_unsupported(fc, "update of this target is not yet supported")?;
     }
     Ok(())
 }

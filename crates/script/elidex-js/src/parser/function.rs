@@ -186,6 +186,10 @@ impl Parser<'_> {
                 span: param_start.merge(end),
             });
 
+            if self.check_list_limit(params.len(), "parameters") {
+                break;
+            }
+
             if rest {
                 // Rest must be last
                 if matches!(self.at(), TokenKind::Comma) {
@@ -194,10 +198,6 @@ impl Parser<'_> {
                         "Rest parameter must be last".into(),
                     );
                 }
-                break;
-            }
-
-            if self.check_list_limit(params.len(), "parameters") {
                 break;
             }
 
