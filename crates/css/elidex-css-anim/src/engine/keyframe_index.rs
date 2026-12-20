@@ -85,13 +85,6 @@ impl IndexedRule {
                             elidex_plugin::css_resolve::resolve_length(*v, *unit, reference),
                             LengthUnit::Px,
                         ),
-                        CssValue::Calc(expr)
-                            if name == "flex-basis" && !expr.contains_percentage() =>
-                        {
-                            let px =
-                                elidex_plugin::css_resolve::resolve_calc_expr(expr, 0., reference);
-                            CssValue::Length(px.max(0.), LengthUnit::Px)
-                        }
                         CssValue::TransformList(functions) => CssValue::TransformList(
                             functions
                                 .iter()
@@ -106,6 +99,9 @@ impl IndexedRule {
                             CssValue::Number(elidex_plugin::css_resolve::resolve_flex_factor(
                                 value, reference,
                             )?)
+                        }
+                        CssValue::Calc(expr) => {
+                            computed_math(name, expr, reference).unwrap_or_else(|| value.clone())
                         }
                         _ => value.clone(),
                     })
@@ -145,6 +141,39 @@ impl IndexedRule {
             .filter(|(_, value)| !matches!(value, CssValue::Pending(_)))
             .collect()
     }
+}
+
+// CSS Values 4 §§10.11–12: compute endpoints before interpolation. Only
+// font-relative percentages have their basis here.
+fn computed_math(
+    name: &str,
+    expr: &elidex_plugin::CalcExpr,
+    reference: &elidex_plugin::ResolveContext,
+) -> Option<CssValue> {
+    use elidex_plugin::css_resolve::{absolute_calc, resolve_calc_expr};
+    let px = if matches!(name, "font-size" | "line-height") {
+        resolve_calc_expr(expr, reference.em_base, reference)
+    } else {
+        absolute_calc(expr, reference)?
+    };
+    let signed = name.starts_with("margin-")
+        || matches!(
+            name,
+            "top"
+                | "right"
+                | "bottom"
+                | "left"
+                | "vertical-align"
+                | "outline-offset"
+                | "text-indent"
+                | "letter-spacing"
+                | "word-spacing"
+                | "background-position"
+        );
+    Some(CssValue::Length(
+        if signed { px } else { px.max(0.) },
+        LengthUnit::Px,
+    ))
 }
 
 #[cfg(test)]

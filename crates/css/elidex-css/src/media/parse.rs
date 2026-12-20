@@ -449,10 +449,9 @@ fn parse_mf_value(input: &mut Parser<'_, '_>) -> Result<RawMfValue, ()> {
     // length parser — MQ4 §1.2/§1.3 defers `<mf-value>` types/units to CSS
     // Values, so there is one calc grammar, not a hand-rolled second one. A
     // non-`calc()` leading token makes the closure return `Err`, so `try_parse`
-    // rewinds to the token path below (which also covers the CSS absolute units
-    // `parse_length` omits). Only a length-typed `calc()` survives here; a
+    // rewinds to the token path below. Only a length-typed `calc()` survives here; a
     // number-typed one (e.g. `calc(40)`) is filtered at coercion per feature.
-    // The unsupported tail (abs-unit/resolution-unit `calc()`, `min`/`max`/
+    // The unsupported tail (resolution-unit `calc()`, `min`/`max`/
     // `clamp`) is the carved slot `#11-media-css-values-fidelity`.
     if let Ok(expr) =
         input.try_parse(

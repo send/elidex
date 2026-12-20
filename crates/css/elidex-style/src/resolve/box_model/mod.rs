@@ -20,7 +20,7 @@ pub(super) fn resolve_box_dimensions(
     parent_style: &ComputedStyle,
     ctx: &ResolveContext,
 ) {
-    let dim = |v: &CssValue| resolve_dimension(v, ctx);
+    let dim = |v: &CssValue| elidex_plugin::css_resolve::resolve_non_negative_dimension(v, ctx);
     resolve_prop("width", winners, parent_style, dim, |d| style.width = d);
     resolve_prop("height", winners, parent_style, dim, |d| {
         style.height = d;
@@ -37,6 +37,7 @@ pub(super) fn resolve_box_dimensions(
     resolve_prop("max-height", winners, parent_style, dim, |d| {
         style.max_height = d;
     });
+    let dim = |v: &CssValue| resolve_dimension(v, ctx);
     for (prop, setter) in [
         (
             "margin-top",
@@ -50,11 +51,7 @@ pub(super) fn resolve_box_dimensions(
     }
     // CSS Box Model §4: padding cannot be negative. Preserve percentages for
     // layout-time resolution (CSS 2.1 §8.4: % refers to containing block width).
-    let dim_nn = |v: &CssValue| match resolve_dimension(v, ctx) {
-        Dimension::Length(px) => Dimension::Length(px.max(0.0)),
-        Dimension::Percentage(p) => Dimension::Percentage(p.max(0.0)),
-        Dimension::Auto => Dimension::ZERO, // padding cannot be auto
-    };
+    let dim_nn = |v: &CssValue| elidex_plugin::css_resolve::resolve_spacing_dimension(v, ctx);
     for (prop, setter) in [
         (
             "padding-top",
@@ -134,11 +131,7 @@ pub(super) fn resolve_gap_properties(
     parent_style: &ComputedStyle,
     ctx: &ResolveContext,
 ) {
-    let dim_nn = |v: &CssValue| match resolve_dimension(v, ctx) {
-        Dimension::Length(px) => Dimension::Length(px.max(0.0)),
-        Dimension::Percentage(p) => Dimension::Percentage(p.max(0.0)),
-        Dimension::Auto => Dimension::ZERO,
-    };
+    let dim_nn = |v: &CssValue| elidex_plugin::css_resolve::resolve_spacing_dimension(v, ctx);
     resolve_prop("row-gap", winners, parent_style, dim_nn, |d| {
         style.row_gap = d;
     });

@@ -28,7 +28,7 @@ pub fn apply_animated_value(style: &mut ComputedStyle, property: &str, value: &C
         }
         "perspective" => {
             if let CssValue::Length(v, LengthUnit::Px) | CssValue::Number(v) = value {
-                if v.is_finite() && *v > 0.0 {
+                if v.is_finite() && *v >= 0.0 {
                     style.perspective = Some(*v);
                     style.has_perspective = true;
                 }

@@ -180,8 +180,14 @@ mod tests {
             assert_eq!(result, JsValue::Bool(expected), "{value}");
         };
         check("1in", true);
+        for unit in "svw svh svmin svmax dvw dvh dvmin dvmax".split_whitespace() {
+            check(&format!("1{unit}"), true);
+            check(&format!("calc(1{unit})"), true);
+        }
         check("var(--x)", true);
-        for unit in "ex rex cap rcap ch rch ic ric lh rlh vi vb lvi lvb svw svh svi svb svmin svmax dvw dvh dvi dvb dvmin dvmax".split_whitespace() {
+        for unit in
+            "ex rex cap rcap ch rch ic ric lh rlh vi vb lvi lvb svi svb dvi dvb".split_whitespace()
+        {
             check(&format!("1{unit}"), false);
             check(&format!("calc(1{unit})"), false);
         }

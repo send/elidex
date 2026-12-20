@@ -2,7 +2,7 @@
 //! white-space, color, writing-mode, direction, unicode-bidi, list-style-type, list-style-position).
 
 use elidex_plugin::{
-    css_resolve::{keyword_from, parse_length_unit, resolve_length},
+    css_resolve::{keyword_from, resolve_length, strict::parse_length_unit},
     parse_css_keyword as parse_keyword, ComputedStyle, CssColor, CssPropertyHandler, CssValue,
     Direction, FontStyle, LengthUnit, LineHeight, ListStylePosition, ListStyleType, ParseError,
     PropertyDeclaration, ResolveContext, TextAlign, TextDecorationLine, TextDecorationStyle,
@@ -337,7 +337,8 @@ fn parse_font_size(input: &mut cssparser::Parser<'_, '_>) -> Result<CssValue, Pa
     }
 
     // Try length/percentage/number.
-    parse_length_percentage_number(input, "font-size")
+    elidex_plugin::css_resolve::strict::parse_non_negative_length_or_percentage(input)
+        .map_err(|()| ParseError::simple("expected font-size"))
 }
 
 fn parse_font_weight(input: &mut cssparser::Parser<'_, '_>) -> Result<CssValue, ParseError> {
@@ -388,23 +389,15 @@ fn parse_line_height(input: &mut cssparser::Parser<'_, '_>) -> Result<CssValue, 
         return Ok(CssValue::Keyword("normal".to_string()));
     }
 
-    // Try number/length/percentage.
-    let token = input
-        .next()
-        .map_err(|_| ParseError::simple("expected line-height value"))?;
-    match *token {
-        cssparser::Token::Number { value, .. } => Ok(CssValue::Number(value)),
-        cssparser::Token::Dimension {
-            value, ref unit, ..
-        } => {
-            let unit = parse_length_unit(unit);
-            Ok(CssValue::Length(value, unit))
-        }
-        cssparser::Token::Percentage { unit_value, .. } => {
-            Ok(CssValue::Percentage(unit_value * 100.0))
-        }
-        _ => Err(ParseError::simple("expected line-height value")),
+    if let Ok(n) = input.try_parse(cssparser::Parser::expect_number) {
+        return if n >= 0. {
+            Ok(CssValue::Number(n))
+        } else {
+            Err(ParseError::simple("negative line-height"))
+        };
     }
+    elidex_plugin::css_resolve::strict::parse_non_negative_length_or_percentage(input)
+        .map_err(|()| ParseError::simple("expected line-height value"))
 }
 
 fn parse_spacing(input: &mut cssparser::Parser<'_, '_>) -> Result<CssValue, ParseError> {
@@ -424,7 +417,8 @@ fn parse_spacing(input: &mut cssparser::Parser<'_, '_>) -> Result<CssValue, Pars
         cssparser::Token::Dimension {
             value, ref unit, ..
         } => {
-            let unit = parse_length_unit(unit);
+            let unit = parse_length_unit(unit)
+                .map_err(|()| ParseError::simple("unsupported length unit"))?;
             Ok(CssValue::Length(value, unit))
         }
         cssparser::Token::Number { value: 0.0, .. } => Ok(CssValue::Length(0.0, LengthUnit::Px)),
@@ -470,34 +464,6 @@ fn parse_text_decoration_line(
     }
 }
 
-fn parse_length_percentage_number(
-    input: &mut cssparser::Parser<'_, '_>,
-    property: &str,
-) -> Result<CssValue, ParseError> {
-    let token = input.next().map_err(|_| ParseError {
-        property: property.into(),
-        input: String::new(),
-        message: "expected value".into(),
-    })?;
-    match *token {
-        cssparser::Token::Dimension {
-            value, ref unit, ..
-        } => {
-            let unit = parse_length_unit(unit);
-            Ok(CssValue::Length(value, unit))
-        }
-        cssparser::Token::Percentage { unit_value, .. } => {
-            Ok(CssValue::Percentage(unit_value * 100.0))
-        }
-        cssparser::Token::Number { value: 0.0, .. } => Ok(CssValue::Length(0.0, LengthUnit::Px)),
-        _ => Err(ParseError {
-            property: property.into(),
-            input: String::new(),
-            message: "expected length, percentage, or number".into(),
-        }),
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Resolution helpers
 // ---------------------------------------------------------------------------
@@ -509,6 +475,9 @@ const LARGER_FACTOR: f32 = 6.0 / 5.0;
 
 fn resolve_font_size(value: &CssValue, style: &ComputedStyle, ctx: &ResolveContext) -> f32 {
     match value {
+        CssValue::Calc(expr) => {
+            elidex_plugin::css_resolve::resolve_calc_expr(expr, ctx.em_base, ctx).max(0.)
+        }
         CssValue::Length(v, unit) => {
             // For font-size, em is relative to parent (ctx.em_base already set
             // to parent font-size by the caller in elidex-style).
@@ -606,6 +575,9 @@ fn resolve_line_height(value: &CssValue, style: &mut ComputedStyle, ctx: &Resolv
     style.line_height = match value {
         CssValue::Keyword(ref k) if k == "normal" => LineHeight::Normal,
         CssValue::Number(n) => LineHeight::Number(*n),
+        CssValue::Calc(expr) => LineHeight::Px(
+            elidex_plugin::css_resolve::resolve_calc_expr(expr, style.font_size, ctx).max(0.),
+        ),
         CssValue::Length(v, unit) => LineHeight::Px(resolve_length(*v, *unit, ctx)),
         CssValue::Percentage(p) => LineHeight::Px(style.font_size * p / 100.0),
         _ => style.line_height,
