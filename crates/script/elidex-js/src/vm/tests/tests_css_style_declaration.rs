@@ -350,6 +350,35 @@ fn get_property_value_reconstructs_shorthand() {
     assert_eq!(out, "10px|10px");
 }
 
+#[test]
+fn registered_background_shorthand_exposes_cssom_accessors() {
+    let out = run(r"
+        var style = document.createElement('div').style;
+        var exposed = 'background' in style;
+        style.background = 'red';
+        [exposed, style.background, style.backgroundColor, CSS.supports('background', 'red')].join('|');
+    ");
+    assert_eq!(out, "true|#ff0000|#ff0000|true");
+}
+
+#[test]
+fn background_shorthand_cssom_readback() {
+    let out = run(r"
+        var d = document.createElement('div');
+        var s = d.style;
+        s.background = 'url(a.png) no-repeat';
+        var image = s.getPropertyValue('background-image');
+        var before = s.background;
+        var repeat = s.getPropertyValue('background-repeat');
+        s.background = 'var(--bg)';
+        var pending = s.background;
+        s.background = 'none';
+        [pending, s.background.indexOf('var(') < 0, image.indexOf('a.png') >= 0, repeat, before.indexOf('a.png') >= 0,
+         s.getPropertyValue('background-image'), s.background.length > 0].join('|');
+    ");
+    assert_eq!(out, "var(--bg)|true|true|no-repeat|true|none|true");
+}
+
 /// Non-uniform longhands serialize to the collapsed 1-4 value form.
 #[test]
 fn get_property_value_shorthand_collapse_form() {

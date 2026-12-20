@@ -29,15 +29,15 @@ fn loaded_author_backgrounds() {
             "text/html",
             r#"<!doctype html>
         <link rel="stylesheet" href="../css/main.css">
-        <style>#inline {background-image:url(local.png); background-size:cover; transform: translateX(12px);
+        <style>#short {background:url(short.png) no-repeat} #inline {background-image:url(local.png); background-size:cover; transform: translateX(12px);
         transition: opacity 2s; animation: pulse 3s; column-count:3; break-before:page}
         @keyframes pulse {from {transform:scale(1)} to {transform:scale(2)}}</style>
-        <div id="inline"></div><div id="linked"></div>"#,
+        <div id="short"></div><div id="external"></div><div id="inline"></div><div id="linked"></div>"#,
         ),
         response(
             &sheet,
             "text/css",
-            "#linked {background-image:url(link.png)}",
+            "#linked {background-image:url(link.png)} #external {background:#fff url(external.png)}",
         ),
     ]);
     let mut page = load_document(&url, &handle, None, SandboxingFlagSet::unsandboxed()).unwrap();
@@ -75,9 +75,22 @@ fn loaded_author_backgrounds() {
         )]
     );
     let mut failed = Vec::new();
-    for (id, expected) in [("inline", "local.png"), ("linked", "link.png")] {
+    for (id, expected) in [
+        ("inline", "local.png"),
+        ("linked", "link.png"),
+        ("short", "short.png"),
+        ("external", "external.png"),
+    ] {
         let node = page.dom.find_by_id(page.document, id).unwrap();
         let style = page.dom.world().get::<&ComputedStyle>(node).unwrap();
+        if id == "short" {
+            let repeat = &style.background_layers.as_ref().unwrap()[0].repeat;
+            assert_eq!(repeat.x, elidex_plugin::background::BgRepeatAxis::NoRepeat);
+            assert_eq!(repeat.y, elidex_plugin::background::BgRepeatAxis::NoRepeat);
+        }
+        if id == "external" {
+            assert_eq!(style.background_color, elidex_plugin::CssColor::WHITE);
+        }
         let image = style
             .background_layers
             .as_ref()

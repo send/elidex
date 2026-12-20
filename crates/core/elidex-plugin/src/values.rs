@@ -60,6 +60,8 @@ pub enum CssValue {
     Unset,
     /// A list of CSS values (e.g. `font-family: Arial, sans-serif`).
     List(Vec<CssValue>),
+    /// Space-separated components of one value, e.g. a background position.
+    SpaceList(Vec<CssValue>),
     /// An admitted ordinary declaration awaiting computed-time substitution.
     Pending(crate::component_values::ComponentValues),
     /// Specified value of an unregistered custom property.
@@ -617,6 +619,11 @@ impl CssValue {
                     "unsafe"
                 }
             ),
+            Self::SpaceList(items) => items
+                .iter()
+                .map(Self::to_css_string)
+                .collect::<Vec<_>>()
+                .join(" "),
             Self::List(items) => items
                 .iter()
                 .map(Self::to_css_string)

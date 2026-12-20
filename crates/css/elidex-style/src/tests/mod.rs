@@ -62,6 +62,7 @@ fn registered_sheet_preserves_builtin_admission() {
     }
 }
 
+mod background;
 mod cascade;
 pub(crate) mod entered_children;
 mod flex_grammar;
