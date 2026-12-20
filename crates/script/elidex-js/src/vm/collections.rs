@@ -27,7 +27,7 @@ fn canonical(value: JsValue) -> (Key, JsValue) {
         JsValue::Undefined => Key::Undefined,
         JsValue::Null => Key::Null,
         JsValue::Boolean(b) => Key::Boolean(b),
-        JsValue::Number(n) if n == 0.0 => return (Key::Number(0), JsValue::Number(0.0)),
+        JsValue::Number(0.0) => return (Key::Number(0), JsValue::Number(0.0)),
         JsValue::Number(n) => Key::Number(if n.is_nan() {
             f64::NAN.to_bits()
         } else {

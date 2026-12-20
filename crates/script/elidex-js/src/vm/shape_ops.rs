@@ -336,7 +336,6 @@ impl VmInner {
     /// `strings.get_utf8(...)` allocation a caller would need to feed
     /// the `&str`-form sibling.  Used by the TypedArray + DataView
     /// install paths where every method name is pre-interned.
-    #[cfg(feature = "engine")]
     pub(crate) fn create_native_function_with_sid(
         &mut self,
         name_id: StringId,
@@ -458,7 +457,6 @@ impl VmInner {
     /// constructor statics.  The returned id lets a caller alias the
     /// same function under a second key (e.g.
     /// `Headers.prototype[Symbol.iterator] === Headers.prototype.entries`).
-    #[cfg(feature = "engine")]
     pub(crate) fn install_native_method(
         &mut self,
         target: ObjectId,
