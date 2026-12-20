@@ -180,12 +180,12 @@ mod tests {
             let owner = vm.alloc_keyed_collection(brand, brand.prototype(vm));
             vm.stack.push(JsValue::Object(owner));
             let key = vm.create_array_object(vec![JsValue::Boolean(true)]);
-            let ObjectKind::Collection(store) = &mut vm.get_object_mut(owner).kind else {
-                panic!()
-            };
-            store
-                .insert(JsValue::Object(key), map.then_some(JsValue::Null))
-                .unwrap();
+            vm.insert_keyed_entry(
+                JsValue::Object(owner),
+                JsValue::Object(key),
+                map.then_some(JsValue::Null),
+            )
+            .unwrap();
             let source = JsValue::Object(owner);
             let cursor = if map {
                 create::<true>(vm, source, Projection::Pair)

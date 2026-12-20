@@ -92,11 +92,12 @@ fn collections_strong_edges_until_removal() {
         inner.stack.push(JsValue::Object(key));
         let value =
             (brand == Brand::Map).then(|| inner.create_array_object(vec![JsValue::Boolean(false)]));
-        let ObjectKind::Collection(store) = &mut inner.get_object_mut(owner).kind else {
-            panic!()
-        };
-        store
-            .insert(JsValue::Object(key), value.map(JsValue::Object))
+        inner
+            .insert_keyed_entry(
+                JsValue::Object(owner),
+                JsValue::Object(key),
+                value.map(JsValue::Object),
+            )
             .unwrap();
         inner.stack.pop();
         assert!(inner.gc_enabled);
@@ -124,6 +125,123 @@ fn collections_strong_edges_until_removal() {
             assert!(inner.objects[id.0 as usize].is_none());
         }
     }
+}
+
+#[test]
+fn collections_general_bigints_wtf16_and_species() {
+    check(
+        r"new Set().add(42n).add(41n+1n).size === 1 &&
+        new Set().add('\uD800').add('\uD801').size === 2 &&
+        Object.getOwnPropertyDescriptor(Map, Symbol.species).get.call(7) === 7 &&
+        Object.getOwnPropertyDescriptor(Set, Symbol.species).get.call(8) === 8;",
+    );
+}
+
+#[test]
+fn collections_alternate_new_target() {
+    use super::super::value::VmErrorKind;
+    for name in ["Map", "Set"] {
+        let mut vm = Vm::new();
+        vm.inner.expose_collections_for_test();
+        let JsValue::Object(ctor) = vm.eval(name).unwrap() else {
+            panic!()
+        };
+        let JsValue::Object(proto) = vm
+            .eval("globalThis.custom = {}; globalThis.custom;")
+            .unwrap()
+        else {
+            panic!()
+        };
+        let fallback = if name == "Map" {
+            vm.inner.map_prototype
+        } else {
+            vm.inner.set_prototype
+        };
+        for (expr, expected) in [
+            ("({prototype:globalThis.custom})", Some(proto)),
+            ("({prototype:17})", fallback),
+        ] {
+            let JsValue::Object(target) = vm.eval(expr).unwrap() else {
+                panic!()
+            };
+            let JsValue::Object(out) = vm
+                .inner
+                .call_construct_native(ctor, JsValue::Undefined, &[], target)
+                .unwrap()
+            else {
+                panic!()
+            };
+            assert_eq!(vm.inner.get_object(out).prototype, expected);
+        }
+        let JsValue::Object(target) = vm
+            .eval("({get prototype(){throw globalThis.custom;}})")
+            .unwrap()
+        else {
+            panic!()
+        };
+        let err = vm
+            .inner
+            .call_construct_native(ctor, JsValue::Undefined, &[], target)
+            .unwrap_err();
+        assert!(matches!(err.kind,VmErrorKind::ThrowValue(JsValue::Object(v)) if v==proto));
+    }
+}
+
+#[test]
+fn collections_new_entries_drive_collection() {
+    use super::super::collections::Brand;
+    let mut vm = Vm::new();
+    let vm = &mut vm.inner;
+    for _ in 0..3 {
+        vm.collect_garbage();
+        let id = vm.alloc_keyed_collection(Brand::Map, vm.map_prototype);
+        let map = JsValue::Object(id);
+        let before = vm.gc_bytes_since_last;
+        for i in 0..8192 {
+            vm.insert_keyed_entry(map, JsValue::Number(f64::from(i)), Some(JsValue::Undefined))
+                .unwrap();
+        }
+        let after = vm.gc_bytes_since_last;
+        assert!(after > before && after >= vm.gc_threshold);
+        vm.insert_keyed_entry(map, JsValue::Number(0.0), Some(JsValue::Null))
+            .unwrap();
+        assert_eq!(vm.gc_bytes_since_last, after);
+        // Leave the map unrooted. The next allocation must trigger a collection.
+        let _ = vm.create_array_object(Vec::new());
+        assert!(vm.gc_bytes_since_last < after);
+    }
+}
+
+#[cfg(feature = "engine")]
+#[test]
+fn collections_clone_stack_limit() {
+    std::thread::Builder::new()
+        .stack_size(2 * 1024 * 1024)
+        .spawn(|| {
+            for node in [
+                "new Set().add(x)",
+                "new Map().set(1,x)",
+                "({child:x})",
+                "[x]",
+            ] {
+                let mut vm = Vm::new();
+                vm.inner.expose_collections_for_test();
+                let err = vm
+                    .eval(&format!(
+                        "var x=null; for(var i=0;i<16384;i++) x={node}; structuredClone(x);"
+                    ))
+                    .unwrap_err();
+                assert!(err.is_resource_limit(), "{node}: {err:?}");
+                assert_eq!(
+                    vm.eval("var a={}; a.self=a; var b=structuredClone(a); b !== a && b.self===b;")
+                        .unwrap(),
+                    JsValue::Boolean(true)
+                );
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
 }
 
 #[test]
