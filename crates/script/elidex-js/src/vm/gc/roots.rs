@@ -513,6 +513,11 @@ pub(super) fn mark_roots(
             // `StringId`s (permanent StringPool entries), never a GC object —
             // nothing to trace between enqueue and drain.
             super::super::host::pending_tasks::PendingTask::HashChange { .. } => {}
+            super::super::host::pending_tasks::PendingTask::NotifyRejectedPromises { promises } => {
+                for &id in promises {
+                    mark_object(id, obj_marks, work);
+                }
+            }
         }
     }
 

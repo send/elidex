@@ -7,8 +7,10 @@ fn sheet(css: &str, origin: Origin) -> Stylesheet {
 }
 
 fn prepare(sheets: &[&Stylesheet]) -> PreparedPages {
+    let mut dom = elidex_ecs::EcsDom::new();
+    dom.create_document_root();
     prepare_print_style(
-        &mut elidex_ecs::EcsDom::new(),
+        &mut dom,
         sheets,
         &[],
         &|_, _| Vec::new(),
