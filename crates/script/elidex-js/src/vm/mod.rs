@@ -258,6 +258,8 @@ pub(crate) struct VmInner {
     pub(crate) rng_state: u64,
     /// Hidden class (Shape) table.  `shapes[0]` is always the root (empty) shape.
     pub(crate) shapes: Vec<shape::Shape>,
+    /// Fixed intrinsic layouts are installed before charging transitions.
+    shape_transition_limit: Option<u16>,
     // -- GC state --
     /// Mark bits for objects (one bit per `objects` slot).
     pub(crate) gc_object_marks: Vec<u64>,
