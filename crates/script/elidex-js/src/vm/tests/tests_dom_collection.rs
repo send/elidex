@@ -928,3 +928,65 @@ fn cache_persists_across_iter_constructions() {
 }
 
 mod cross_layer;
+
+#[test]
+fn borrowed_array_dom_lists_and_dataset() {
+    assert_eq!(
+        run(r"
+    var p=document.body;
+    p.appendChild(document.createElement('a'));
+    p.appendChild(document.createElement('b'));
+    var list=document.querySelectorAll('body > *'), log='';
+    [].forEach.call(list,function(n){log+=n.tagName;});
+    var copy=[].slice.call(list);
+    var pos=[].indexOf.call(p.children,copy[1]);
+    p.setAttribute('data-length','1');
+    p.setAttribute('data-0','ok');
+    log+':'+pos+':'+[].join.call(p.dataset);
+ "),
+        "AB:1:ok"
+    );
+}
+
+#[test]
+fn borrowed_array_token_list_miss_reaches_prototype() {
+    assert_eq!(
+        run(r"
+    var e=document.createElement('div');
+    e.className='a b';
+    var tokens=e.classList;
+    Object.getPrototypeOf(tokens)[1]='inherited';
+    [].map.call(tokens,function(v,i){if(!i)e.className='a';return v;}).join();
+ "),
+        "a,inherited"
+    );
+}
+
+#[test]
+fn borrowed_array_live_list_skips_deleted_tail() {
+    let result = run("
+       var p=document.body;
+       p.appendChild(document.createElement('a'));
+       p.appendChild(document.createElement('b'));
+       var log='';
+       [].forEach.call(p.childNodes, function(node,i,list){
+          log+=node.tagName;
+          if(!i)p.removeChild(p.lastChild);
+       });
+       log;
+    ");
+    assert_eq!(result, "A");
+}
+
+#[test]
+fn borrowed_array_select_and_attributes() {
+    let value = run("
+       var select=document.createElement('select');
+       var option=document.createElement('option');
+       option.id='selected';
+       select.appendChild(option);
+       var attrs=[].slice.call(option.attributes);
+       [].map.call(select.options, n=>n.id).join()+':'+attrs[0].name;
+    ");
+    assert_eq!(value, "selected:id");
+}

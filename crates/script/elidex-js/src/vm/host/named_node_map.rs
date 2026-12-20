@@ -631,7 +631,7 @@ fn native_nnm_symbol_iterator(
     let proto = ctx.vm.array_iterator_prototype;
     let iter_obj = ctx.vm.alloc_object(Object {
         kind: ObjectKind::ArrayIterator(super::super::value::ArrayIterState {
-            array_id,
+            array_id: Some(array_id),
             index: 0,
             kind: ARRAY_ITER_KIND_VALUES,
         }),

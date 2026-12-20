@@ -3,8 +3,7 @@
 //! Higher-order (callback), iterator, and static methods live in
 //! `natives_array_hof.rs`.
 //!
-//! All methods operate on `ObjectKind::Array` only (generic array-like
-//! objects are not supported in P0 — see plan).
+//! Borrowed reads use the shared dispatch in `array_like`.
 
 use super::coerce;
 use super::ops::DENSE_ARRAY_LEN_LIMIT;
@@ -599,17 +598,11 @@ pub(super) fn native_array_to_locale_string(
     let id = this_object_id(this)?;
     array_len(ctx, id)?;
     let elements = clone_elements(ctx, id);
-    let to_locale_key = super::value::PropertyKey::String(ctx.vm.well_known.to_locale_string);
     // Build the two arguments once and reuse them for each element.
     let invoke_args = [
         args.first().copied().unwrap_or(JsValue::Undefined),
         args.get(1).copied().unwrap_or(JsValue::Undefined),
     ];
-
-    let mut frame = ctx.vm.push_stack_scope();
-    let wrapper_slot = frame.saved_len();
-    frame.stack.push(JsValue::Undefined);
-    let mut sub_ctx = NativeContext::new_call(&mut frame);
 
     let mut result: Vec<u16> = Vec::new();
     for (i, v) in elements.iter().enumerate() {
@@ -619,42 +612,56 @@ pub(super) fn native_array_to_locale_string(
         if v.is_empty() || v.is_nullish() {
             continue;
         }
-        let (obj_id, receiver) = match *v {
-            JsValue::Object(obj_id) => (obj_id, *v),
-            primitive => (super::coerce::to_object(sub_ctx.vm, primitive)?, primitive),
-        };
-        sub_ctx.vm.stack[wrapper_slot] = JsValue::Object(obj_id);
-        // GetV(V, P) (§7.3.3): an accessor getter must see the
-        // original primitive `receiver` as `this`, not the boxed
-        // wrapper (which is only the prototype-chain anchor for
-        // the lookup).  `try_get_property_value` resolves getters
-        // with `this = Object(obj_id)` — wrong for strict-mode
-        // user getters on `Number.prototype.toLocaleString`.
-        let method = match super::coerce::get_property(sub_ctx.vm, obj_id, to_locale_key) {
-            Some(prop) => Some(sub_ctx.vm.resolve_property(prop, receiver)?),
-            None => None,
-        };
-        let str_sid = match method {
-            Some(JsValue::Object(fn_id)) if sub_ctx.get_object(fn_id).kind.is_callable() => {
-                let ret = sub_ctx.call_function(fn_id, receiver, &invoke_args)?;
-                sub_ctx.to_string_val(ret)?
-            }
-            // Per `Invoke` semantics (§7.3.20) `?Call(?GetV(V, P), …)`
-            // throws TypeError when the resolved property is either
-            // present-but-non-callable OR absent (GetV returns
-            // undefined → Call rejects undefined as not-a-function).
-            // Reachable only if the user has deleted
-            // `Object.prototype.toLocaleString` from the chain.
-            Some(_) | None => {
-                return Err(VmError::type_error(
-                    "Failed to execute 'toLocaleString' on 'Array': \
-                     element's toLocaleString is not callable",
-                ));
-            }
-        };
-        result.extend_from_slice(sub_ctx.vm.strings.get(str_sid));
+        let str_sid = locale_string(ctx, *v, &invoke_args)?;
+        result.extend_from_slice(ctx.vm.strings.get(str_sid));
     }
-    drop(frame);
     let sid = ctx.vm.strings.intern_utf16(&result);
     Ok(JsValue::String(sid))
+}
+
+pub(super) fn locale_string(
+    ctx: &mut NativeContext<'_>,
+    v: JsValue,
+    invoke_args: &[JsValue],
+) -> Result<super::value::StringId, VmError> {
+    let to_locale_key = super::value::PropertyKey::String(ctx.vm.well_known.to_locale_string);
+    let mut frame = ctx.vm.push_stack_scope();
+    let wrapper_slot = frame.saved_len();
+    frame.stack.push(JsValue::Undefined);
+    let mut sub_ctx = NativeContext::new_call(&mut frame);
+
+    let (obj_id, receiver) = match v {
+        JsValue::Object(obj_id) => (obj_id, v),
+        primitive => (super::coerce::to_object(sub_ctx.vm, primitive)?, primitive),
+    };
+    sub_ctx.vm.stack[wrapper_slot] = JsValue::Object(obj_id);
+    // GetV(V, P) (§7.3.3): an accessor getter must see the
+    // original primitive `receiver` as `this`, not the boxed
+    // wrapper (which is only the prototype-chain anchor for
+    // the lookup).  `try_get_property_value` resolves getters
+    // with `this = Object(obj_id)` — wrong for strict-mode
+    // user getters on `Number.prototype.toLocaleString`.
+    let method = match super::coerce::get_property(sub_ctx.vm, obj_id, to_locale_key) {
+        Some(prop) => Some(sub_ctx.vm.resolve_property(prop, receiver)?),
+        None => None,
+    };
+    let str_sid = match method {
+        Some(JsValue::Object(fn_id)) if sub_ctx.get_object(fn_id).kind.is_callable() => {
+            let ret = sub_ctx.call_function(fn_id, receiver, invoke_args)?;
+            sub_ctx.to_string_val(ret)?
+        }
+        // Per `Invoke` semantics (§7.3.20) `?Call(?GetV(V, P), …)`
+        // throws TypeError when the resolved property is either
+        // present-but-non-callable OR absent (GetV returns
+        // undefined → Call rejects undefined as not-a-function).
+        // Reachable only if the user has deleted
+        // `Object.prototype.toLocaleString` from the chain.
+        Some(_) | None => {
+            return Err(VmError::type_error(
+                "Failed to execute 'toLocaleString' on 'Array': \
+                     element's toLocaleString is not callable",
+            ));
+        }
+    };
+    Ok(str_sid)
 }

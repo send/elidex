@@ -266,7 +266,9 @@ pub(super) fn trace_work_list(
                 }
             }
             ObjectKind::ArrayIterator(state) => {
-                mark_object(state.array_id, obj_marks, work);
+                if let Some(id) = state.array_id {
+                    mark_object(id, obj_marks, work);
+                }
             }
             ObjectKind::Arguments { values } => {
                 for &v in values {

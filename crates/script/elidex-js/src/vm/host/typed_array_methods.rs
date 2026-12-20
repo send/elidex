@@ -305,7 +305,7 @@ fn create_typed_array_iterator(
     let parts = require_typed_array_parts(ctx, this, method)?;
     let iter_id = ctx.vm.alloc_object(Object {
         kind: ObjectKind::ArrayIterator(ArrayIterState {
-            array_id: parts.id,
+            array_id: Some(parts.id),
             index: 0,
             kind,
         }),

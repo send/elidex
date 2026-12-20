@@ -193,9 +193,29 @@ impl VmInner {
         Ok((key, value))
     }
 
-    #[allow(clippy::too_many_lines)]
     pub(crate) fn get_element(&mut self, obj: JsValue, key: JsValue) -> Result<JsValue, VmError> {
-        // §7.2.1 RequireObjectCoercible: `null[key]` / `undefined[key]` throw.
+        self.lookup_element(obj, key, JsValue::Undefined)
+    }
+
+    /// ECMA-262 §7.3.11 followed immediately by §7.3.2. A single lookup
+    /// distinguishes holes from present undefined without probing host
+    /// collections twice. Only a present property invokes its getter.
+    pub(super) fn get_present_index(
+        &mut self,
+        id: super::value::ObjectId,
+        key: JsValue,
+    ) -> Result<Option<JsValue>, VmError> {
+        let value = self.lookup_element(JsValue::Object(id), key, JsValue::Empty)?;
+        Ok((!value.is_empty()).then_some(value))
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn lookup_element(
+        &mut self,
+        obj: JsValue,
+        key: JsValue,
+        missing: JsValue,
+    ) -> Result<JsValue, VmError> {
         super::coerce::require_object_coercible(obj)?;
         if let JsValue::Object(id) = obj {
             // A Number key on a TypedArray uses indexed access before ordinary
@@ -214,7 +234,9 @@ impl VmInner {
                         TypedArrayStringKey::IntegerIndex(i) => {
                             let len_elem =
                                 byte_length / u32::from(element_kind.bytes_per_element());
-                            if i < len_elem {
+                            if i < len_elem
+                                && !super::host::array_buffer::is_detached_buffer(self, buffer_id)
+                            {
                                 return Ok(super::host::typed_array::read_element_raw(
                                     self,
                                     buffer_id,
@@ -223,9 +245,9 @@ impl VmInner {
                                     element_kind,
                                 ));
                             }
-                            return Ok(JsValue::Undefined);
+                            return Ok(missing);
                         }
-                        TypedArrayStringKey::CanonicalNonInteger => return Ok(JsValue::Undefined),
+                        TypedArrayStringKey::CanonicalNonInteger => return Ok(missing),
                         TypedArrayStringKey::NotNumeric => {}
                     }
                 }
@@ -336,14 +358,7 @@ impl VmInner {
                 }
             }
 
-            // DOMTokenList (Element.classList) indexed-property
-            // exotic — `tokens[i]` returns the i-th token string for
-            // an in-range integer index.  Out-of-range integer
-            // indices short-circuit to `Undefined` (browsers do not
-            // surface inherited `Object.prototype` members at numeric
-            // indices); only non-canonical numeric or non-numeric
-            // keys fall through to the regular `Object` property
-            // dispatch / prototype chain.
+            // Unsupported token indices continue through ordinary lookup.
             #[cfg(feature = "engine")]
             if matches!(self.get_object(id).kind, ObjectKind::DOMTokenList { .. }) {
                 if let Some(result) = super::host::class_list::try_indexed_get(self, id, key) {
@@ -423,7 +438,7 @@ impl VmInner {
                 let pk = PropertyKey::Symbol(sid);
                 return match get_property(self, id, pk) {
                     Some(result) => self.resolve_property(result, obj),
-                    None => Ok(JsValue::Undefined),
+                    None => Ok(missing),
                 };
             }
             // Fall back to string key property lookup.
@@ -459,7 +474,9 @@ impl VmInner {
                         TypedArrayStringKey::IntegerIndex(i) => {
                             let len_elem =
                                 byte_length / u32::from(element_kind.bytes_per_element());
-                            if i < len_elem {
+                            if i < len_elem
+                                && !super::host::array_buffer::is_detached_buffer(self, buffer_id)
+                            {
                                 return Ok(super::host::typed_array::read_element_raw(
                                     self,
                                     buffer_id,
@@ -468,10 +485,10 @@ impl VmInner {
                                     element_kind,
                                 ));
                             }
-                            return Ok(JsValue::Undefined);
+                            return Ok(missing);
                         }
                         TypedArrayStringKey::CanonicalNonInteger => {
-                            return Ok(JsValue::Undefined);
+                            return Ok(missing);
                         }
                         TypedArrayStringKey::NotNumeric => {}
                     }
@@ -498,7 +515,7 @@ impl VmInner {
             let pk = PropertyKey::String(key_id);
             match get_property(self, id, pk) {
                 Some(result) => self.resolve_property(result, obj),
-                None => Ok(JsValue::Undefined),
+                None => Ok(missing),
             }
         } else if let JsValue::String(sid) = obj {
             // String bracket access: str[index] returns a single UTF-16 code unit.
