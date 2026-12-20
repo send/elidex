@@ -464,7 +464,11 @@ impl App {
             interactive: None,
             pending_focus: false,
             network_process: Some(np),
-            sw_coordinator: sw_coordinator::SwCoordinator::new(),
+            sw_coordinator: {
+                let mut coordinator = sw_coordinator::SwCoordinator::new();
+                coordinator.wake = Some(Self::wake_from_proxy(&wake_proxy).into());
+                coordinator
+            },
             browser_db: None,
             origin_storage: None,
             // ONE process-wide manager, cloned to each content thread at spawn so
@@ -715,19 +719,14 @@ impl ApplicationHandler<crate::WakeEvent> for App {
         event_loop.set_control_flow(flow);
     }
 
-    /// A content thread asked for a repaint (a content-initiated frame is
-    /// pending: timer / rAF / animation / async DOM / `SetViewport` round-trip).
-    /// Schedule a redraw; the redraw handler drains the pending content messages
-    /// (`drain_content_messages`) before presenting, satisfying the
-    /// wake→redraw→drain→paint ordering. Best-effort: if the window is not yet
-    /// created (`render_state` is `None`, e.g. a wake arriving before `resumed`),
-    /// this no-ops — `resumed` issues its own `request_redraw` and the channel is
-    /// the source of truth for the pending frame, so no frame is lost.
     fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: crate::WakeEvent) {
         match event {
             crate::WakeEvent::Repaint => {
+                let changed = self.pump_browser_messages();
                 if let Some(state) = &self.render_state {
-                    state.window.request_redraw();
+                    state
+                        .repaint
+                        .after_messages(changed, || state.window.request_redraw());
                 }
             }
         }

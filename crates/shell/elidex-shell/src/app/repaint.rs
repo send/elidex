@@ -24,6 +24,12 @@ pub(super) struct Repaint {
 }
 
 impl Repaint {
+    pub(super) fn after_messages(&self, changed: bool, request: impl FnOnce()) {
+        if changed && !self.occluded {
+            request();
+        }
+    }
+
     /// Wake on exposure even when inline mode has no interactive chrome.
     pub(super) fn set_occluded(&mut self, hidden: bool) -> bool {
         self.occluded = hidden;

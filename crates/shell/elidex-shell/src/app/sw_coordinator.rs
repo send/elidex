@@ -92,6 +92,8 @@ impl SwClientBroadcast {
 
 #[allow(dead_code)]
 pub struct SwCoordinator {
+    /// Worker replies can arrive after the last content or display update.
+    pub(super) wake: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
     store: SwRegistrationStore,
     persistence: Option<SwPersistence>,
     // Saving the same scope twice still leaves one row (INSERT OR REPLACE).
@@ -112,6 +114,7 @@ impl SwCoordinator {
     /// Create a new coordinator (without persistence — in-memory only).
     pub fn new() -> Self {
         Self {
+            wake: None,
             store: SwRegistrationStore::new(),
             persistence: None,
             #[cfg(test)]
@@ -136,6 +139,7 @@ impl SwCoordinator {
         }
 
         Self {
+            wake: None,
             store,
             persistence: Some(persistence),
             client_states: HashMap::new(),
@@ -228,6 +232,10 @@ impl SwCoordinator {
         // Spawn SW thread.
         let nh = create_network_handle();
         let (browser_ch, sw_ch) = elidex_plugin::channel_pair();
+        let sw_ch = match &self.wake {
+            Some(wake) => sw_ch.with_send_wake(wake.clone()),
+            None => sw_ch,
+        };
         let sw_script_url = script_url.clone();
         let sw_scope = scope.clone();
         let thread = std::thread::spawn(move || {

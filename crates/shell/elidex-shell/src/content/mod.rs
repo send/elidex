@@ -3,6 +3,8 @@
 //! The content thread runs a message loop, processing events from the browser
 //! thread and sending back display list updates.
 
+mod browser_channel;
+pub(crate) use browser_channel::BrowserChannel;
 mod drain_host;
 mod event_handlers;
 mod event_loop;
@@ -60,7 +62,7 @@ struct ContentState {
     /// the PostMessage arm lands (2e-b), `ContentToSw::PostMessage.client_id` —
     /// the ONE generator so all SW client-id reads agree (§6.4).
     client_id: String,
-    channel: LocalChannel<ContentToBrowser, BrowserToContent>,
+    channel: BrowserChannel,
     nav_controller: NavigationController,
     /// The traversable's **session history traversal queue** (WHATWG HTML
     /// §7.3.1.1) — the deferred Phase-2 traversal-apply queue the
@@ -137,15 +139,6 @@ struct ContentState {
     /// so a navigation racing rapid DPI/theme changes does not replay an obsolete
     /// color-scheme/dppx backward.
     applied_facts_seq: u64,
-    /// Wake the browser event loop to schedule a repaint after a
-    /// display/chrome-affecting send. Under `ControlFlow::Wait` a content-initiated
-    /// frame (timer / rAF / animation / async DOM / `SetViewport` round-trip)
-    /// would otherwise paint only on the next OS event; calling `wake()` schedules
-    /// a redraw so the frame reaches a rendering opportunity (WHATWG HTML
-    /// §8.1.7.3). Windowing-agnostic
-    /// (`crate::WakeHandle = Box<dyn Fn() + Send>`) so the content thread stays
-    /// winit-free.
-    wake: crate::WakeHandle,
     /// The document-root `inclusive_descendants_version` as of the last completed
     /// `re_render` — the §4.3.8 version-delta baseline replacing the boa
     /// flush-record stream + `needs_render` bool.
@@ -157,26 +150,8 @@ struct ContentState {
 }
 
 impl ContentState {
-    /// Send a `ContentToBrowser` message AND wake the browser event loop so a
-    /// content-initiated UI change reaches a rendering opportunity (WHATWG HTML
-    /// §8.1.7.3) rather than stalling under `ControlFlow::Wait`.
-    ///
-    /// The chokepoint for every **rendering / chrome / window-action** variant —
-    /// `DisplayListReady`, `TitleChanged`, `UrlChanged`, `NavigationState` (via the
-    /// `send_*` helpers below) plus `OpenNewTab` / `FocusWindow` (routed at their
-    /// call sites). Defined by `ContentToBrowser` *variant* (the read contract),
-    /// not by which helper was called.
-    ///
-    /// Pure **non-rendering coordination** messages (`StorageChanged` /
-    /// `IdbVersionChangeRequest` / `SwRegister` / `IdbConnectionsClosed` /
-    /// `ManifestDiscovered`) keep the bare `self.channel.send`: they change no
-    /// on-screen state, so they need no repaint. Their delivery latency under
-    /// `ControlFlow::Wait` (processed on the next drain rather than an immediate
-    /// wake) is a pre-existing, separate concern — slot
-    /// `#11-content-message-coordination-wake`.
     fn notify_browser(&self, msg: ContentToBrowser) {
         let _ = self.channel.send(msg);
-        (self.wake)();
     }
 
     /// Send the current display list to the browser thread (+ wake).
@@ -242,11 +217,10 @@ impl ContentState {
     // cohesive content-pipeline signature; a params struct is a separate refactor
     #[allow(clippy::too_many_arguments)]
     fn new(
-        channel: LocalChannel<ContentToBrowser, BrowserToContent>,
+        channel: BrowserChannel,
         nav_controller: NavigationController,
         pipeline: PipelineResult,
         web_storage: std::sync::Arc<elidex_storage_core::WebStorageManager>,
-        wake: crate::WakeHandle,
         viewport_cell: std::sync::Arc<crate::ipc::ViewportCell>,
         applied_viewport_seq: u64,
         applied_facts_seq: u64,
@@ -273,7 +247,6 @@ impl ContentState {
             client_id: uuid::Uuid::new_v4().to_string(),
             iframes: iframe::IframeRegistry::new(),
             focused_iframe: None,
-            wake,
             viewport_cell,
             applied_viewport_seq,
             applied_facts_seq,
@@ -626,11 +599,10 @@ fn content_thread_main(
         snapshot.facts,
     );
     let mut state = ContentState::new(
-        channel,
+        BrowserChannel::new(channel, wake),
         NavigationController::new(),
         pipeline,
         web_storage,
-        wake,
         viewport_cell,
         build_seq,
         build_facts_seq,
@@ -691,6 +663,7 @@ fn load_initial_document(
     viewport_cell: std::sync::Arc<crate::ipc::ViewportCell>,
     wake: crate::WakeHandle,
 ) -> Option<ContentState> {
+    let channel = BrowserChannel::new(channel, wake);
     let loaded = match elidex_navigation::load_document(
         url,
         &nh,
@@ -745,7 +718,6 @@ fn load_initial_document(
         nav_controller,
         pipeline,
         web_storage,
-        wake,
         viewport_cell,
         build_seq,
         build_facts_seq,

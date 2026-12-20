@@ -112,24 +112,28 @@ impl App {
         }
     }
 
+    /// Publish settled viewport facts before any window.open spawn. Both a
+    /// browser wake and a redraw drain the same queue before presentation.
+    pub(super) fn pump_browser_messages(&mut self) -> bool {
+        self.refresh_viewport_cell();
+        let redraw = self.drain_content_messages();
+        self.sync_cookies_if_dirty();
+        // Apply pending window.focus() request.
+        if self.pending_focus {
+            self.pending_focus = false;
+            if let Some(state) = &self.render_state {
+                state.window.focus_window();
+            }
+        }
+
+        redraw
+    }
+
     /// Handle `RedrawRequested` in threaded mode.
     ///
     /// Returns `true` if a redraw is needed (due to chrome actions).
     fn handle_redraw_threaded(&mut self, event_loop: &ActiveEventLoop) -> bool {
-        // Refresh the viewport cell to this frame's settled state **before** draining
-        // content messages (Codex R2): `drain_content_messages` processes `window.open()`
-        // spawns that clone `viewport_cell` as their construction-input pull source, so the
-        // cell must already hold the settled state when the drain runs (if the publish ran
-        // *after* the drain, as originally, a spawn in a frame following a resize/DPI change
-        // would be born at the stale pre-resize `innerWidth`/`devicePixelRatio`).
-        self.refresh_viewport_cell();
-
-        // Drain content→browser messages (incl. `window.open()` spawns, which read the
-        // cell just refreshed above as their construction input) and sync cookies — after
-        // the settled-state publish, before the render below consumes the drained display
-        // lists.
-        self.drain_content_messages();
-        self.sync_cookies_if_dirty();
+        self.pump_browser_messages();
 
         let content = self
             .viewport
@@ -141,14 +145,6 @@ impl App {
                 // `ContentAreaPlacement::scale_f32`).
                 scale: p.scale_f32(),
             });
-
-        // Apply pending window.focus() request.
-        if self.pending_focus {
-            self.pending_focus = false;
-            if let Some(state) = &self.render_state {
-                state.window.focus_window();
-            }
-        }
 
         let tab_infos = self.tab_bar_infos();
         let position = self.tab_bar_position();
