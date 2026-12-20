@@ -175,14 +175,7 @@ fn arg(args: &[JsValue], i: usize) -> JsValue {
 }
 
 fn receiver<const MAP: bool>(vm: &mut VmInner, this: JsValue) -> Result<&mut Collection, VmError> {
-    if let JsValue::Object(id) = this {
-        if let ObjectKind::Collection(store) = &mut vm.get_object_mut(id).kind {
-            if store.brand == brand::<MAP>() {
-                return Ok(store);
-            }
-        }
-    }
-    Err(VmError::type_error("Incompatible collection receiver"))
+    vm.keyed_receiver(this, brand::<MAP>())
 }
 
 #[allow(clippy::unnecessary_wraps)] // NativeFn signature.
@@ -205,11 +198,12 @@ fn get(ctx: &mut NativeContext<'_>, this: JsValue, args: &[JsValue]) -> Result<J
         .unwrap_or(JsValue::Undefined))
 }
 fn set(ctx: &mut NativeContext<'_>, this: JsValue, args: &[JsValue]) -> Result<JsValue, VmError> {
-    receiver::<true>(ctx.vm, this)?.insert(arg(args, 0), Some(arg(args, 1)))?;
+    ctx.vm
+        .insert_keyed_entry(this, arg(args, 0), Some(arg(args, 1)))?;
     Ok(this)
 }
 fn add(ctx: &mut NativeContext<'_>, this: JsValue, args: &[JsValue]) -> Result<JsValue, VmError> {
-    receiver::<false>(ctx.vm, this)?.insert(arg(args, 0), None)?;
+    ctx.vm.insert_keyed_entry(this, arg(args, 0), None)?;
     Ok(this)
 }
 fn has<const MAP: bool>(

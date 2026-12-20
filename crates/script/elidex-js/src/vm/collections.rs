@@ -1,5 +1,6 @@
 //! ECMA-262 §§24.1, 24.2. A lookup index and a live sequence for insertion order.
-use super::value::{BigIntId, JsValue, ObjectId, StringId, SymbolId, VmError};
+use super::value::{BigIntId, JsValue, ObjectId, ObjectKind, StringId, SymbolId, VmError};
+use super::VmInner;
 use std::collections::{BTreeMap, HashMap};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -75,18 +76,18 @@ impl Collection {
         self.order.get(self.index.get(&canonical(key).0)?)?.1
     }
 
-    pub(super) fn insert(&mut self, key: JsValue, value: Option<JsValue>) -> Result<(), VmError> {
+    fn insert(&mut self, key: JsValue, value: Option<JsValue>) -> Result<bool, VmError> {
         debug_assert_eq!(self.brand == Brand::Map, value.is_some());
         let (lookup, key) = canonical(key);
         if let Some(pos) = self.index.get(&lookup) {
             self.order.get_mut(pos).expect("live index").1 = value;
-        } else {
-            let pos = self.next;
-            self.next = pos.checked_add(1).ok_or_else(VmError::resource_limit)?;
-            self.index.insert(lookup, pos);
-            self.order.insert(pos, (key, value));
+            return Ok(false);
         }
-        Ok(())
+        let pos = self.next;
+        self.next = pos.checked_add(1).ok_or_else(VmError::resource_limit)?;
+        self.index.insert(lookup, pos);
+        self.order.insert(pos, (key, value));
+        Ok(true)
     }
 
     pub(super) fn delete(&mut self, key: JsValue) -> bool {
@@ -103,6 +104,44 @@ impl Collection {
     pub(super) fn clear(&mut self) {
         self.index = HashMap::new();
         self.order.clear();
+    }
+}
+
+impl VmInner {
+    pub(super) fn keyed_receiver(
+        &mut self,
+        this: JsValue,
+        brand: Brand,
+    ) -> Result<&mut Collection, VmError> {
+        if let JsValue::Object(id) = this {
+            if let ObjectKind::Collection(store) = &mut self.get_object_mut(id).kind {
+                if store.brand == brand {
+                    return Ok(store);
+                }
+            }
+        }
+        Err(VmError::type_error("Incompatible collection receiver"))
+    }
+
+    /// Count a new index and ordered record once, including during structured
+    /// clone. As for object allocation, this estimates pressure, not capacity.
+    pub(super) fn insert_keyed_entry(
+        &mut self,
+        this: JsValue,
+        key: JsValue,
+        value: Option<JsValue>,
+    ) -> Result<(), VmError> {
+        const ENTRY_BYTES: usize = std::mem::size_of::<(Key, u64)>()
+            + std::mem::size_of::<(u64, JsValue, Option<JsValue>)>();
+        let brand = if value.is_some() {
+            Brand::Map
+        } else {
+            Brand::Set
+        };
+        if self.keyed_receiver(this, brand)?.insert(key, value)? {
+            self.gc_bytes_since_last = self.gc_bytes_since_last.saturating_add(ENTRY_BYTES);
+        }
+        Ok(())
     }
 }
 

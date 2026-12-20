@@ -98,6 +98,8 @@ fn clone_recursive(
     input: JsValue,
     memo: &mut HashMap<ObjectId, ObjectId>,
 ) -> Result<JsValue, VmError> {
+    // W-6: every recursive edge enters here, including collection entries.
+    crate::stack_guard::ensure_stack().map_err(|_| VmError::resource_limit())?;
     let src_id = match input {
         // Strings and BigInts use permanent pool handles.
         JsValue::Empty
@@ -533,10 +535,7 @@ fn clone_collection(
     for (key, value) in entries {
         let key = clone_recursive(vm, key, memo)?;
         let value = value.map(|v| clone_recursive(vm, v, memo)).transpose()?;
-        let ObjectKind::Collection(output) = &mut vm.get_object_mut(dest).kind else {
-            unreachable!()
-        };
-        output.insert(key, value)?;
+        vm.insert_keyed_entry(JsValue::Object(dest), key, value)?;
     }
     Ok(JsValue::Object(dest))
 }
