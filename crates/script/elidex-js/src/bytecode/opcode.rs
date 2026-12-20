@@ -9,7 +9,7 @@
 /// - No suffix: zero operands (1-byte instruction)
 /// - `u8`: one byte operand
 /// - `u16`: two-byte operand (little-endian)
-/// - `i16`: signed two-byte operand (jump offsets)
+/// - `i32`: relative branch offset, `u32`: absolute handler position
 /// - `Wide` prefix: doubles operand widths to u32/i32
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
@@ -209,15 +209,15 @@ pub enum Op {
     DecElem,
 
     // ── Control flow ────────────────────────────────────────────────
-    /// Operand: i16 (relative offset). Unconditional jump.
+    /// Operand: i32 (relative offset). Unconditional jump.
     Jump,
-    /// Operand: i16. `[cond -- ]` Jump if falsy (pops).
+    /// Operand: i32. `[cond -- ]` Jump if falsy (pops).
     JumpIfFalse,
-    /// Operand: i16. `[cond -- ]` Jump if truthy (pops).
+    /// Operand: i32. `[cond -- ]` Jump if truthy (pops).
     JumpIfTrue,
-    /// Operand: i16. `[val -- val]` Jump if nullish (does NOT pop).
+    /// Operand: i32. `[val -- val]` Jump if nullish (does NOT pop).
     JumpIfNullish,
-    /// Operand: i16. `[val -- val]` Jump if NOT nullish (does NOT pop).
+    /// Operand: i32. `[val -- val]` Jump if NOT nullish (does NOT pop).
     JumpIfNotNullish,
 
     // ── Function operations ─────────────────────────────────────────
@@ -276,13 +276,15 @@ pub enum Op {
     TaggedTemplate,
 
     // ── Destructuring ───────────────────────────────────────────────
-    /// `[iterable -- iterator]`
+    /// `[iterable -- record]`
     GetIterator,
-    /// `[iterator -- iterator value done]`
+    /// `[record -- iterator next]` for yield delegation.
+    UnpackIterator,
+    /// `[record -- record value done]`
     IteratorNext,
-    /// `[iterator -- ]`
+    /// `[record -- ]`
     IteratorClose,
-    /// `[iterator -- array]`
+    /// `[record -- array]`
     IteratorRest,
     /// Operand: u16 (constant index for name). `[object -- object value]`
     DestructureProp,
@@ -290,11 +292,11 @@ pub enum Op {
     DestructureElem,
     /// Operand: u16 (count of already-destructured keys). `[object key0..keyN -- rest_object]`
     ObjectRest,
-    /// Operand: i16 (jump offset). `[value -- value_or_replaced]`
+    /// Operand: i32 (jump offset). `[value -- value_or_replaced]`
     DefaultIfUndefined,
 
     // ── Exception handling ──────────────────────────────────────────
-    /// Operand: u16 (catch offset), u16 (finally offset; 0xFFFF = none).
+    /// Operand: u32 catch PC, u32 finally PC (u32::MAX = absent).
     PushExceptionHandler,
     /// `[ -- ]`
     PopExceptionHandler,
@@ -538,6 +540,7 @@ impl Op {
             | Self::TemplateConcat
             | Self::TaggedTemplate
             | Self::GetIterator
+            | Self::UnpackIterator
             | Self::IteratorNext
             | Self::IteratorClose
             | Self::IteratorRest
@@ -633,6 +636,7 @@ impl Op {
             | Self::ArraySpread
             | Self::ArrayHole
             | Self::GetIterator
+            | Self::UnpackIterator
             | Self::IteratorNext
             | Self::IteratorClose
             | Self::IteratorRest
@@ -668,7 +672,7 @@ impl Op {
             | Self::IncElem
             | Self::DecElem => 1,
 
-            // 2-byte operand (u16 or i16)
+            // 2-byte operand (u16)
             Self::PushConst
             | Self::GetLocal
             | Self::SetLocal
@@ -685,17 +689,11 @@ impl Op {
             | Self::GetSuperProp
             | Self::SetSuperProp
             | Self::TypeOfGlobal
-            | Self::Jump
-            | Self::JumpIfFalse
-            | Self::JumpIfTrue
-            | Self::JumpIfNullish
-            | Self::JumpIfNotNullish
             | Self::Closure
             | Self::DefineProperty
             | Self::TemplateConcat
             | Self::DestructureProp
             | Self::ObjectRest
-            | Self::DefaultIfUndefined
             | Self::CreateClass
             | Self::GetModuleVar
             | Self::ThrowTypeError
@@ -713,8 +711,15 @@ impl Op {
             | Self::DefineGetter
             | Self::DefineSetter => 3,
 
-            // 4-byte operand (u16 + u16)
-            Self::GetProp | Self::SetProp | Self::PushExceptionHandler => 4,
+            Self::Jump
+            | Self::JumpIfFalse
+            | Self::JumpIfTrue
+            | Self::JumpIfNullish
+            | Self::JumpIfNotNullish
+            | Self::DefaultIfUndefined
+            | Self::GetProp
+            | Self::SetProp => 4,
+            Self::PushExceptionHandler => 8,
         }
     }
 }

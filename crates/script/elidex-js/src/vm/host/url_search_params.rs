@@ -309,24 +309,27 @@ fn validate_pair_entry(
             ));
         }
     };
-    let mut values: Vec<JsValue> = Vec::with_capacity(2);
-    while let Some(v) = ctx.vm.iter_next(iter)? {
-        values.push(v);
-        if values.len() > 2 {
-            let close_err = ctx.vm.iter_close(iter).err();
+    let (mut frame, next) = ctx.vm.root_iterator(iter)?;
+    let start = frame.stack.len();
+    while let Some(v) = frame.iter_next_with_method(iter, next)? {
+        frame.stack.push(v);
+        if frame.stack.len() - start > 2 {
+            let close_err = frame.iter_close(iter).err();
             let arity_err = VmError::type_error(
                 "Failed to construct 'URLSearchParams': Sequence init must contain iterables of length 2",
             );
             return Err(close_err.unwrap_or(arity_err));
         }
     }
-    if values.len() != 2 {
+    if frame.stack.len() - start != 2 {
         return Err(VmError::type_error(
             "Failed to construct 'URLSearchParams': Sequence init must contain iterables of length 2",
         ));
     }
-    let name_sid = super::super::coerce::to_string(ctx.vm, values[0])?;
-    let value_sid = super::super::coerce::to_string(ctx.vm, values[1])?;
+    let name = frame.stack[start];
+    let value = frame.stack[start + 1];
+    let name_sid = super::super::coerce::to_string(&mut frame, name)?;
+    let value_sid = super::super::coerce::to_string(&mut frame, value)?;
     Ok((name_sid, value_sid))
 }
 

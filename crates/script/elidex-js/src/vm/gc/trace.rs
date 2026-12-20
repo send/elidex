@@ -265,6 +265,10 @@ pub(super) fn trace_work_list(
                     mark_value(v, obj_marks, work);
                 }
             }
+            ObjectKind::IteratorRecord { iterator, next } => {
+                mark_value(*iterator, obj_marks, work);
+                mark_value(*next, obj_marks, work);
+            }
             ObjectKind::ArrayIterator(state) => {
                 if let Some(id) = state.array_id {
                     mark_object(id, obj_marks, work);
