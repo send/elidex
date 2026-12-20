@@ -637,24 +637,6 @@ impl VmInner {
         self.write_array_index(id, idx, val)
     }
 
-    pub(super) fn write_array_index(
-        &mut self,
-        id: super::value::ObjectId,
-        idx: usize,
-        val: JsValue,
-    ) -> Result<(), VmError> {
-        if let Some(len) = self.get_object(id).kind.array_len() {
-            if idx >= len {
-                self.array_set_length(id, super::array_length::LengthWrite::Resize(idx + 1))?;
-            }
-        }
-        let ObjectKind::Array { elements, .. } = &mut self.get_object_mut(id).kind else {
-            unreachable!()
-        };
-        elements[idx] = val;
-        Ok(())
-    }
-
     /// TypedArray integer-indexed-write fast path (ECMA-262 §10.4.5.18
     /// `TypedArraySetElement`).  Returns `Some(Ok(()))` when the
     /// receiver handles the indexed assignment successfully, including the

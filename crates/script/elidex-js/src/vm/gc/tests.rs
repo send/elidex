@@ -130,12 +130,7 @@ fn gc_collects_unreachable_upvalue() {
 fn gc_traces_array_elements() {
     let mut vm = test_vm();
     let elem = vm.inner.alloc_object(ordinary(None));
-    let arr = vm.inner.alloc_object(Object {
-        kind: ObjectKind::array(vec![JsValue::Object(elem)]),
-        storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
-        prototype: None,
-        extensible: true,
-    });
+    let arr = vm.inner.create_array_object(vec![JsValue::Object(elem)]);
     vm.inner.stack.push(JsValue::Object(arr));
     vm.inner.collect_garbage();
     assert!(

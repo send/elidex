@@ -8,6 +8,17 @@ use super::value::{JsValue, ObjectId, ObjectKind, Property, PropertyKey, VmError
 use super::VmInner;
 
 impl ObjectKind {
+    pub(super) fn restrict_array_elements(&mut self, integrity: ElementIntegrity) {
+        if let Self::Array {
+            element_integrity, ..
+        } = self
+        {
+            if *element_integrity != ElementIntegrity::Frozen {
+                *element_integrity = integrity;
+            }
+        }
+    }
+
     fn dense_slots(&self) -> Option<&[JsValue]> {
         match self {
             Self::Array { elements, .. } => Some(elements),
@@ -39,20 +50,6 @@ impl ObjectKind {
         )
     }
 
-    pub(super) fn dense_delete_allowed(&self, index: usize) -> Option<bool> {
-        match self {
-            Self::Array {
-                elements,
-                indexed_descriptors: 0,
-                element_integrity,
-                ..
-            } if !elements.get(index)?.is_empty() => {
-                Some(*element_integrity == ElementIntegrity::Ordinary)
-            }
-            _ => None,
-        }
-    }
-
     pub(super) fn has_configurable_elements(&self) -> bool {
         matches!(
             self,
@@ -81,6 +78,18 @@ fn dense(vm: &VmInner, id: ObjectId) -> &[JsValue] {
 }
 
 impl VmInner {
+    pub(super) fn note_index_descriptor(&mut self, obj_id: ObjectId, key: PropertyKey) {
+        if self.array_index_key(obj_id, key).is_some() {
+            if let ObjectKind::Array {
+                indexed_descriptors,
+                ..
+            } = &mut self.get_object_mut(obj_id).kind
+            {
+                *indexed_descriptors += 1;
+            }
+        }
+    }
+
     // An argument stays in its original slot until deletion or successful
     // promotion to a named descriptor. Empty slots never shadow that descriptor.
     pub(super) fn argument_slot_mut(

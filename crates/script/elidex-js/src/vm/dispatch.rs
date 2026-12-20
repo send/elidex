@@ -639,23 +639,15 @@ impl VmInner {
                         _ => None,
                     };
                     // Fast path: array element present → set to Empty.
-                    if let Some((idx, allowed)) = arr_idx.and_then(|idx| {
-                        self.get_object(id)
-                            .kind
-                            .dense_delete_allowed(idx)
-                            .map(|ok| (idx, ok))
-                    }) {
+                    if let Some(allowed) =
+                        arr_idx.and_then(|idx| self.delete_present_dense(id, idx))
+                    {
                         if !allowed {
                             self.throw_error(
                                 VmError::type_error(NON_CONFIGURABLE_DELETE_MSG),
                                 entry_frame_depth,
                             )?;
                             continue;
-                        }
-                        if let ObjectKind::Array { elements, .. } =
-                            &mut self.get_object_mut(id).kind
-                        {
-                            elements[idx] = JsValue::Empty;
                         }
                         self.stack.push(JsValue::Boolean(true));
                     } else {

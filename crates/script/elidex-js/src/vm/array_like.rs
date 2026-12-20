@@ -197,28 +197,9 @@ pub(super) fn copy(
         unreachable!()
     };
     while !range.is_empty() {
-        // The result is fresh and rooted. Only a Rust Vec may allocate
-        // while the two objects are borrowed, never the VM or user code.
-        let [source, result] = ctx
-            .vm
-            .objects
-            .get_disjoint_mut([id.0 as usize, dest.0 as usize])
-            .expect("source and fresh result are distinct");
-        let run = super::array_length::dense_run(
-            &source.as_ref().expect("rooted source").kind,
-            range.clone(),
-            false,
-        );
-        if !run.is_empty() {
-            let ObjectKind::Array { elements, .. } =
-                &mut result.as_mut().expect("rooted result").kind
-            else {
-                unreachable!()
-            };
-            natives_array::check_len(elements.len() + run.len())?;
-            elements.reserve(run.len());
-            elements.extend_from_slice(run);
-            range.start += run.len() as u64;
+        let copied = ctx.vm.append_dense_run(id, dest, range.clone())?;
+        if copied != 0 {
+            range.start += copied as u64;
             continue;
         }
         let item = ctx
