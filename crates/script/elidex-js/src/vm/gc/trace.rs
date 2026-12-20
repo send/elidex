@@ -236,7 +236,7 @@ pub(super) fn trace_work_list(
 
         // ObjectKind — exhaustive, no wildcard
         match &obj.kind {
-            ObjectKind::Array { elements } => {
+            ObjectKind::Array { elements, .. } => {
                 for &v in elements {
                     mark_value(v, obj_marks, work);
                 }

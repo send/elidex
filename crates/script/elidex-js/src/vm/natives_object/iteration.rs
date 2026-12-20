@@ -43,7 +43,7 @@ fn assign_source_keys(
     src_id: super::super::value::ObjectId,
 ) -> Vec<PropertyKey> {
     let elem_indices: Vec<usize> = match &vm.get_object(src_id).kind {
-        ObjectKind::Array { ref elements } => elements
+        ObjectKind::Array { ref elements, .. } => elements
             .iter()
             .enumerate()
             .filter(|(_, e)| !e.is_empty())
@@ -88,7 +88,6 @@ pub(in super::super) fn native_object_assign(
 ) -> Result<JsValue, VmError> {
     let target_id = to_object_arg(ctx, args)?;
     let target = JsValue::Object(target_id);
-    let array_target = matches!(ctx.get_object(target_id).kind, ObjectKind::Array { .. });
     // A boxed target must survive re-entrant source getters and target setters.
     let mut vm = ctx.vm.push_stack_scope();
     vm.stack.push(target);
@@ -110,7 +109,7 @@ pub(in super::super) fn native_object_assign(
                 .map(|(slot, _)| *slot);
             let enumerable = descriptor.map_or_else(
                 || match (&src.kind, key) {
-                    (ObjectKind::Array { elements }, PropertyKey::String(sid)) => {
+                    (ObjectKind::Array { elements, .. }, PropertyKey::String(sid)) => {
                         parse_array_index_u32(vm.strings.get(sid))
                             .and_then(|i| elements.get(i as usize))
                             .is_some_and(|v| !v.is_empty())
@@ -120,30 +119,6 @@ pub(in super::super) fn native_object_assign(
                 |(_, attrs)| attrs.enumerable,
             );
             if !enumerable {
-                continue;
-            }
-            if array_target {
-                // Keep the existing Array transfer until dense and named
-                // properties agree (#11-vm-array-index-property-single-store).
-                let value = vm.get_property_value(src_id, key)?;
-                let dst = vm.get_object(target_id);
-                if !dst.extensible && !dst.storage.has(key, &vm.shapes) {
-                    return Err(VmError::type_error(
-                        "Cannot add property to a non-extensible object",
-                    ));
-                }
-                if let PropertyKey::String(sid) = key {
-                    if let Some(index) = parse_array_index_u32(vm.strings.get(sid)) {
-                        vm.set_element(target, JsValue::Number(f64::from(index)), value)?;
-                        continue;
-                    }
-                }
-                vm.upsert_data_property(
-                    target_id,
-                    key,
-                    value,
-                    super::super::shape::PropertyAttrs::DATA,
-                );
                 continue;
             }
             let js_key = match key {
@@ -200,51 +175,33 @@ pub(in super::super) fn native_object_from_entries(
         prototype: ctx.vm.object_prototype,
         extensible: true,
     });
-    // Fast path: array of [key, value] pairs — index-based to avoid cloning.
-    let len = match &ctx.get_object(iter_id).kind {
-        ObjectKind::Array { elements } => Some(elements.len()),
-        _ => None,
-    };
-    let Some(len) = len else {
-        return Err(VmError::type_error(
-            "Object.fromEntries requires an iterable",
-        ));
-    };
-    for i in 0..len {
-        let pair_val = {
-            let elems = match &ctx.get_object(iter_id).kind {
-                ObjectKind::Array { elements } => elements[i].or_undefined(),
-                _ => JsValue::Undefined,
-            };
-            elems
+    // §23.1.5.2.1: ToPropertyKey can change the input length.
+    // Keep the partial result alive and fetch each pair from the current array.
+    let mut roots = ctx.vm.push_stack_scope();
+    roots.stack.extend([iterable, JsValue::Object(obj_id)]);
+    for i in 0.. {
+        let ObjectKind::Array { elements, .. } = &roots.get_object(iter_id).kind else {
+            return Err(VmError::type_error(
+                "Object.fromEntries requires an iterable",
+            ));
         };
-        let JsValue::Object(pair_id) = pair_val else {
+        let Some(&pair_val) = elements.get(i) else {
+            break;
+        };
+        let JsValue::Object(_) = pair_val else {
             return Err(VmError::type_error(
                 "Iterator value is not an entry-like object",
             ));
         };
-        let pair_obj = ctx.get_object(pair_id);
-        let (key_val, val_val) = match &pair_obj.kind {
-            ObjectKind::Array { elements: elems } => (
-                elems
-                    .first()
-                    .copied()
-                    .unwrap_or(JsValue::Undefined)
-                    .or_undefined(),
-                elems
-                    .get(1)
-                    .copied()
-                    .unwrap_or(JsValue::Undefined)
-                    .or_undefined(),
-            ),
-            _ => {
-                return Err(VmError::type_error(
-                    "Iterator value is not an entry-like object",
-                ))
-            }
-        };
-        let pk = to_property_key(ctx, key_val)?;
-        ctx.vm.upsert_data_property(
+        // §24.1.1.2 AddEntriesFromIterable: either Get can run a getter.
+        let mut pair = roots.push_stack_scope();
+        pair.stack.push(pair_val);
+        let key_val = pair.get_element(pair_val, JsValue::Number(0.0))?;
+        pair.stack.push(key_val);
+        let val_val = pair.get_element(pair_val, JsValue::Number(1.0))?;
+        pair.stack.push(val_val);
+        let pk = to_property_key(&mut NativeContext::new_call(&mut pair), key_val)?;
+        pair.upsert_data_property(
             obj_id,
             pk,
             val_val,
