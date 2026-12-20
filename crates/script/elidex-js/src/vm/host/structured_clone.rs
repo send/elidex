@@ -48,10 +48,8 @@
 //!   `#11-offscreen-canvas-worker-transfer`.  The VM supports no transferable
 //!   (VM-defined restriction against §2.7.8 StructuredSerializeWithTransfer
 //!   step 2, which admits a non-empty transfer list), so
-//!   a non-empty `options.transfer` list is rejected; how each input is
-//!   judged empty (an Array by its stored elements, any other Object by its
-//!   iterator) is on
-//!   `super::structured_clone_binding::ensure_empty_transfer_list`.
+//!   a non-empty list is rejected after Web IDL sequence conversion
+//!   by `super::structured_clone_binding::TransferList`.
 
 #![cfg(feature = "engine")]
 

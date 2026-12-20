@@ -272,18 +272,18 @@ pub(super) fn require_websocket_this(
 // Constructor — `new WebSocket(url, protocols?)`
 // ---------------------------------------------------------------------------
 
-/// `new WebSocket(url, protocols?)` per WHATWG WebSockets §9.3.1.
+/// `new WebSocket(url, protocols?)` per WHATWG WebSockets §3.1.
 ///
 /// Steps:
-/// 1. Coerce `url` arg via `ToString`; parse via `url::Url::parse` —
-///    SyntaxError on parse failure (§9.3.1 "throw a SyntaxError").
+/// 1. Convert both arguments before parsing the URL —
+///    SyntaxError on parse failure (WebSockets §3.1).
 /// 2. `elidex_api_ws::normalize_ws_url(&mut url)` — `http`→`ws` /
 ///    `https`→`wss` promotion (WebSockets §3.1 constructor steps 4–5).
 /// 3. `elidex_api_ws::validate_ws_url(&url)` checks the scheme and fragment
 ///    (WebSockets §3.1 constructor steps 6–7) and applies an engine-local SSRF
 ///    check. The VM raises an ECMAScript SyntaxError for validation failures.
 ///    Steps 6–7 require a SyntaxError DOMException (#11-host-syntaxerror-domexception).
-/// 4. Parse `protocols` arg (`DOMString | sequence<DOMString>`) and
+/// 4. Take the converted protocol list and
 ///    validate it with `elidex_api_ws::validate_ws_protocols` (WebSockets
 ///    §3.1 constructor step 9).  Empty / non-token / duplicate → SyntaxError.
 /// 5. Mixed-content gate via `is_mixed_content(document_origin(), ws_url)`
@@ -311,7 +311,7 @@ fn native_websocket_constructor(
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    // Step 1: required `url` arg + parse.
+    // Convert the required URL and optional protocols in argument order.
     let url_arg = args.first().copied().ok_or_else(|| {
         VmError::type_error(
             "Failed to construct 'WebSocket': 1 argument required, but only 0 present.",
@@ -319,6 +319,11 @@ fn native_websocket_constructor(
     })?;
     let url_sid = super::super::coerce::to_string(ctx.vm, url_arg)?;
     let url_str = ctx.vm.strings.get_utf8(url_sid);
+    // WebSockets §3.1 defaults protocols to an empty sequence.
+    let protocols = match args.get(1).copied() {
+        None | Some(JsValue::Undefined) => Vec::new(),
+        Some(input) => super::super::webidl_sequence::dom_string_or_sequence(ctx, input)?,
+    };
     let mut url = url::Url::parse(&url_str).map_err(|e| {
         VmError::syntax_error(format!(
             "Failed to construct 'WebSocket': The URL '{url_str}' is invalid: {e}"
@@ -331,9 +336,9 @@ fn native_websocket_constructor(
     elidex_api_ws::validate_ws_url(&url)
         .map_err(|e| VmError::syntax_error(format!("Failed to construct 'WebSocket': {e}")))?;
 
-    // Step 4: protocols coercion + token-ABNF validation.
-    let protocols_arg = args.get(1).copied().unwrap_or(JsValue::Undefined);
-    let protocols = parse_protocols(ctx, protocols_arg)?;
+    // WebSockets §3.1 step 9. See #11-host-syntaxerror-domexception.
+    elidex_api_ws::validate_ws_protocols(&protocols)
+        .map_err(|e| VmError::syntax_error(format!("Failed to construct 'WebSocket': {e}")))?;
 
     // Step 5: mixed-content gate.  Gated on the document's **installed origin**
     // trustworthiness (a secure context = a potentially-trustworthy client
@@ -422,66 +427,6 @@ fn native_websocket_constructor(
     }
 
     Ok(JsValue::Object(inst_id))
-}
-
-/// Parse `protocols` argument per WebIDL `DOMString | sequence<DOMString>`.
-///
-/// - `undefined` / `null` / missing → empty list.
-/// - `ObjectKind::Array` (fast path) → iterate the backing `elements`
-///   `Vec` directly; matches the `blob.rs::collect_blob_parts_bytes`
-///   precedent.  Note this is NOT a full iterator-protocol consumer
-///   (Set / Map / user iterables fall through to the String branch
-///   below — Phase 1 accepts Array literals + DOMString only, the
-///   real-world case for `new WebSocket(url, protocols)`; the WebIDL
-///   sequence conversion is `#11-webidl-sequence-dense-array-fast-path`'s).
-/// - Any other value (String, number, plain Object, etc.) → coerce
-///   via `ToString` and treat as a single-element list, per WebIDL
-///   union-type resolution against the `DOMString` arm.
-///
-/// The collected list is validated by `elidex_api_ws::validate_ws_protocols`
-/// (WebSockets §3.1 constructor step 9); its `Err` becomes a `SyntaxError`.
-fn parse_protocols(ctx: &mut NativeContext<'_>, arg: JsValue) -> Result<Vec<String>, VmError> {
-    let mut out: Vec<String> = Vec::new();
-
-    match arg {
-        JsValue::Undefined | JsValue::Null => return Ok(out),
-        JsValue::Object(obj_id) => {
-            // Array fast path — same shape as `blob.rs` collects
-            // BlobParts.  `coerce::get_property` does NOT auto-index
-            // ObjectKind::Array dense `elements`, so the
-            // mutation_observer-style indexed-property loop would
-            // silently read `undefined` for each slot.  Cloning the
-            // `elements` Vec is necessary because we then call back
-            // into the VM (to_string) which may mutate the heap.
-            if let ObjectKind::Array { ref elements, .. } = ctx.vm.get_object(obj_id).kind {
-                let snapshot = elements.clone();
-                for item in snapshot {
-                    let s_sid = super::super::coerce::to_string(ctx.vm, item)?;
-                    out.push(ctx.vm.strings.get_utf8(s_sid));
-                }
-            } else {
-                // Plain Object (`{ length: 0 }` etc.) — WebIDL would
-                // try the sequence arm via the iterator protocol.
-                // Phase 1 falls back to ToString single-element to
-                // keep the dependency surface small.
-                let s_sid = super::super::coerce::to_string(ctx.vm, arg)?;
-                out.push(ctx.vm.strings.get_utf8(s_sid));
-            }
-        }
-        _ => {
-            // Primitive (string / number / boolean) → DOMString
-            // single-element per WebIDL union resolution.
-            let s_sid = super::super::coerce::to_string(ctx.vm, arg)?;
-            out.push(ctx.vm.strings.get_utf8(s_sid));
-        }
-    }
-
-    // An ECMAScript SyntaxError, where WebSockets §3.1 step 9 throws a "SyntaxError"
-    // DOMException: `#11-host-syntaxerror-domexception`.
-    elidex_api_ws::validate_ws_protocols(&out)
-        .map_err(|e| VmError::syntax_error(format!("Failed to construct 'WebSocket': {e}")))?;
-
-    Ok(out)
 }
 
 // ---------------------------------------------------------------------------

@@ -593,3 +593,40 @@ fn crypto_key_clone_preserves_non_extractable() {
     assert!(!eval_bool(&mut vm, "globalThis.ext"));
     assert_eq!(eval_string(&mut vm, "globalThis.r"), "InvalidAccessError");
 }
+
+#[test]
+fn sequence_binding_transfer_drain_and_error_order() {
+    assert!(eval_bool(
+        &mut Vm::new(),
+        "let n=0, closed=0;
+         const transfer = [];
+         transfer[Symbol.iterator] = function(){return {
+             next(){ if (++n===1) return {value:{}}; throw 7; },
+             return(){closed++; throw 8;}
+         };};
+         function error(t){try { structuredClone(1,{transfer:t}); } catch(e){return e;} }
+         error(transfer)===7 && n===2 && closed===0 &&
+         error([{},1]).name==='TypeError' && error(null).name==='TypeError' &&
+         error([{}]).name==='DataCloneError';"
+    ));
+    assert!(eval_bool(
+        &mut Vm::new(),
+        "let reads=0;
+         const transfer=[{}];
+         Object.defineProperty(transfer, Symbol.iterator, {get() {
+            reads++; return function(){return [].values();};
+         }});
+         structuredClone(42,{transfer})===42 && reads===1;"
+    ));
+}
+
+#[test]
+fn sequence_binding_nonempty_transfer_precedes_message_getter() {
+    assert!(eval_bool(
+        &mut Vm::new(),
+        "let reads=0, error;
+         try { structuredClone({get x(){reads++; throw 7;}},{transfer:[{}]}); }
+         catch(e){error=e;}
+         reads===0 && error.name==='DataCloneError';"
+    ));
+}

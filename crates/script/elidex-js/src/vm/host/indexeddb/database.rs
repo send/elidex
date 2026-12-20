@@ -177,34 +177,15 @@ pub(crate) fn native_db_delete_object_store(
 /// Parse the `storeNames` argument (a `DOMString` or sequence) into a
 /// scope list.
 fn parse_store_names(ctx: &mut NativeContext<'_>, v: JsValue) -> Result<Vec<String>, VmError> {
-    if let JsValue::Object(id) = v {
-        let elements = match &ctx.get_object(id).kind {
-            ObjectKind::Array { elements, .. } => Some(elements.clone()),
-            _ => None,
-        };
-        if let Some(elems) = elements {
-            let mut names = Vec::with_capacity(elems.len());
-            for e in elems {
-                let sid = ctx.to_string_val(e)?;
-                names.push(ctx.get_utf8(sid));
-            }
-            // §4.4 transaction(): the scope is the SET of unique store names —
-            // `db.transaction(['s', 's'])` must not duplicate `s` in the scope
-            // (`tx.objectStoreNames` would expose the duplicate and the backend
-            // would receive a duplicated scope).  Sort + dedup yields the
-            // canonical sorted-unique set (matching the sorted
-            // `objectStoreNames` list).
-            names.sort();
-            names.dedup();
-            return Ok(names);
-        }
-    }
-    let sid = ctx.to_string_val(v)?;
-    Ok(vec![ctx.get_utf8(sid)])
+    let mut names = crate::vm::webidl_sequence::dom_string_or_sequence(ctx, v)?;
+    // IndexedDB §4.4 exposes a sorted set of unique store names.
+    names.sort();
+    names.dedup();
+    Ok(names)
 }
 
-/// Parse the transaction `mode` argument (default `"readonly"`;
-/// `"versionchange"` is not constructible via `transaction()` → TypeError).
+/// Web IDL §3.2.18 converts the full IDBTransactionMode enum.
+/// IndexedDB §4.4 transaction step 6 restricts it after scope validation.
 fn parse_mode(
     ctx: &mut NativeContext<'_>,
     arg: Option<JsValue>,
@@ -216,6 +197,7 @@ fn parse_mode(
             match ctx.get_utf8(sid).as_str() {
                 "readonly" => Ok(elidex_indexeddb::IdbTransactionMode::ReadOnly),
                 "readwrite" => Ok(elidex_indexeddb::IdbTransactionMode::ReadWrite),
+                "versionchange" => Ok(elidex_indexeddb::IdbTransactionMode::VersionChange),
                 other => Err(VmError::type_error(format!(
                     "IDBDatabase.transaction: invalid mode '{other}'"
                 ))),
@@ -231,6 +213,10 @@ pub(crate) fn native_db_transaction(
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let db_id = require_db_this(ctx, this, "transaction")?;
+    // Argument conversion can close the connection. Read its state afterwards.
+    let store_names_arg = value::require_arg(args, 0, "IDBDatabase", "transaction", 1)?;
+    let names = parse_store_names(ctx, store_names_arg)?;
+    let mode = parse_mode(ctx, args.get(1).copied())?;
     let (db_name, closed, upgrading) = {
         let s = ctx
             .vm
@@ -239,13 +225,6 @@ pub(crate) fn native_db_transaction(
             .ok_or_else(|| VmError::type_error("IDBDatabase state missing"))?;
         (s.db_name.clone(), s.closed, s.upgrade_txn.is_some())
     };
-    if closed {
-        return Err(value::dom_exc(
-            ctx,
-            "InvalidStateError",
-            "IDBDatabase.transaction: the connection is closed",
-        ));
-    }
     if upgrading {
         return Err(value::dom_exc(
             ctx,
@@ -253,16 +232,13 @@ pub(crate) fn native_db_transaction(
             "IDBDatabase.transaction: a version change transaction is running",
         ));
     }
-    let store_names_arg = value::require_arg(args, 0, "IDBDatabase", "transaction", 1)?;
-    let names = parse_store_names(ctx, store_names_arg)?;
-    if names.is_empty() {
+    if closed {
         return Err(value::dom_exc(
             ctx,
-            "InvalidAccessError",
-            "IDBDatabase.transaction: the store names list is empty",
+            "InvalidStateError",
+            "IDBDatabase.transaction: the connection is closed",
         ));
     }
-    let mode = parse_mode(ctx, args.get(1).copied())?;
     let backend = ctx.vm.require_idb_backend()?;
     let existing = backend
         .list_store_names(&db_name)
@@ -275,6 +251,18 @@ pub(crate) fn native_db_transaction(
                 format!("IDBDatabase.transaction: no object store named '{n}'"),
             ));
         }
+    }
+    if names.is_empty() {
+        return Err(value::dom_exc(
+            ctx,
+            "InvalidAccessError",
+            "IDBDatabase.transaction: the store names list is empty",
+        ));
+    }
+    if mode == elidex_indexeddb::IdbTransactionMode::VersionChange {
+        return Err(VmError::type_error(
+            "IDBDatabase.transaction: invalid mode 'versionchange'",
+        ));
     }
     // §3.1.1: transaction creation eagerly opens the backend `BEGIN`.  On the
     // single shared SQLite connection this means a second overlapping
