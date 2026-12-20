@@ -60,7 +60,7 @@ fn virtual_length(vm: &VmInner, id: ObjectId) -> usize {
             element_kind,
             ..
         } if !array_buffer::is_detached_buffer(vm, buffer_id) => {
-            (*byte_length / u32::from(element_kind.bytes_per_element())) as usize
+            (byte_length / u32::from(element_kind.bytes_per_element())) as usize
         }
         _ => 0,
     }
