@@ -393,3 +393,40 @@ fn collections_entry_access_and_return_precedence() {
            caught && closed===1;",
     );
 }
+
+#[test]
+fn collections_gc_during_reentrant_callbacks() {
+    use super::super::value::{NativeContext, VmError};
+
+    fn collect(
+        ctx: &mut NativeContext<'_>,
+        _this: JsValue,
+        _args: &[JsValue],
+    ) -> Result<JsValue, VmError> {
+        ctx.vm.collect_garbage();
+        Ok(JsValue::Undefined)
+    }
+
+    let mut vm = Vm::new();
+    let gc = vm.inner.create_native_function("gc", collect);
+    vm.set_global("gc", JsValue::Object(gc));
+    let result = vm
+        .eval(
+            "var seen = '';
+             new Map().set({n:1},{n:2}).forEach(function(v,k,m) {
+               m.clear();
+               gc();
+               seen += this.prefix + k.n + v.n;
+               if (k.n === 1) m.set({n:3},{n:4});
+             }, {prefix:'m'});
+             new Set().add({n:5}).forEach(function(v,k,s) {
+               s.delete(k);
+               gc();
+               seen += this.prefix + v.n;
+               if (k.n === 5) s.add({n:6});
+             }, {prefix:'s'});
+             seen === 'm12m34s5s6';",
+        )
+        .unwrap();
+    assert_eq!(result, JsValue::Boolean(true));
+}
