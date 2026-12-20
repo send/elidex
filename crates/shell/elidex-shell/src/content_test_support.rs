@@ -188,11 +188,10 @@ fn finalize_test_content_state(
 ) -> ContentState {
     let viewport_cell = crate::ipc::ViewportCell::new(viewport);
     let mut state = ContentState::new(
-        content,
+        super::BrowserChannel::new(content, Box::new(|| {})),
         elidex_navigation::NavigationController::new(),
         pipeline,
         test_web_storage(),
-        Box::new(|| {}),
         viewport_cell,
         0,
         0,

@@ -90,6 +90,7 @@ pub(super) fn try_init_render_state(event_loop: &ActiveEventLoop) -> Option<Rend
         gpu,
         renderer,
         blitter,
+        repaint: super::repaint::Repaint::default(),
         egui_ctx,
         egui_state,
         egui_renderer,
@@ -224,7 +225,8 @@ fn with_frame<T: Default>(
     let width = state.gpu.surface_config.width;
     let height = state.gpu.surface_config.height;
 
-    if width == 0 || height == 0 {
+    // Keep draining content outside this function while presentation is paused.
+    if !state.repaint.begin_frame() || width == 0 || height == 0 {
         return T::default();
     }
 
@@ -256,8 +258,11 @@ fn with_frame<T: Default>(
             state.window.request_redraw();
             return T::default();
         }
-        wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
-            state.window.request_redraw();
+        // wgpu 29 CurrentSurfaceTexture: retry a timeout later. Occlusion
+        // waits for an external redraw (exposure, resize, input or content).
+        wgpu::CurrentSurfaceTexture::Occluded => return T::default(),
+        wgpu::CurrentSurfaceTexture::Timeout => {
+            state.repaint.retry_timeout(std::time::Instant::now());
             return T::default();
         }
         wgpu::CurrentSurfaceTexture::Validation => {
@@ -291,6 +296,9 @@ fn with_frame<T: Default>(
         }
     });
 
+    state
+        .repaint
+        .after_frame(&full_output, std::time::Instant::now());
     render_egui_output(state, &mut encoder, &frame_view, full_output);
 
     state.gpu.queue.submit(std::iter::once(encoder.finish()));

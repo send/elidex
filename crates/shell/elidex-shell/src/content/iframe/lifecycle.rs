@@ -504,7 +504,7 @@ mod tests {
         ]);
         let (_browser, content) = crate::ipc::channel_pair();
         let state = crate::content::load_initial_document(
-            content,
+            crate::content::BrowserChannel::new(content, Box::new(|| {})),
             std::rc::Rc::new(handle),
             std::sync::Arc::new(elidex_net::CookieJar::new()),
             crate::content::test_support::test_web_storage(),
@@ -513,7 +513,6 @@ mod tests {
                 crate::DEFAULT_VIEWPORT_WIDTH,
                 crate::DEFAULT_VIEWPORT_HEIGHT,
             )),
-            Box::new(|| {}),
         )
         .expect("the first load succeeds");
 

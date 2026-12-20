@@ -403,7 +403,7 @@ fn first_load_commits_the_landed_url_and_back_requests_it() {
         crate::DEFAULT_VIEWPORT_HEIGHT,
     );
     let mut state = super::load_initial_document(
-        content,
+        crate::content::BrowserChannel::new(content, Box::new(|| {})),
         crate::net_test_support::redirected_page_handle(
             &[requested.clone(), landed.clone()],
             "<p>first</p>",
@@ -412,7 +412,6 @@ fn first_load_commits_the_landed_url_and_back_requests_it() {
         test_web_storage(),
         &requested,
         crate::ipc::ViewportCell::new(viewport),
-        Box::new(|| {}),
     )
     .expect("the first load succeeds");
 
@@ -511,7 +510,7 @@ fn a_redirected_document_has_the_landed_origins_url_and_data() {
         let storage = test_web_storage();
         let jar = per_host_data(&storage, [requested, landed]);
         let mut state = super::load_initial_document(
-            content,
+            crate::content::BrowserChannel::new(content, Box::new(|| {})),
             crate::net_test_support::redirected_page_handle(&chain, WHO_PAGE),
             std::sync::Arc::clone(&jar),
             storage,
@@ -520,7 +519,6 @@ fn a_redirected_document_has_the_landed_origins_url_and_data() {
                 crate::DEFAULT_VIEWPORT_WIDTH,
                 crate::DEFAULT_VIEWPORT_HEIGHT,
             )),
-            Box::new(|| {}),
         )
         .expect("the first load succeeds");
         assert_landed(&mut state, &jar, requested, landed);
