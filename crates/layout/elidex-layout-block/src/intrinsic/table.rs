@@ -1,5 +1,6 @@
 //! Table intrinsic sizing (CSS 2.1 §17.5.2).
 
+use crate::table_parts::table_part_boxes;
 use crate::{get_style, total_gap, IntrinsicSizes, LayoutEnv};
 use elidex_ecs::{EcsDom, Entity};
 use elidex_plugin::Display;
@@ -58,8 +59,9 @@ pub(super) fn compute_table_intrinsic(
     // Colspan-aware intrinsic sizing: spanning cells distribute their intrinsic
     // width equally across spanned columns.
     for &row in &rows {
-        // #11-intrinsic-contribution-producer: leading whitespace can count as a table column.
-        let cells = participating_children(dom, row);
+        let mut cells = participating_children(dom, row);
+        let mut boxes = table_part_boxes(dom, &cells, true).into_iter();
+        cells.retain(|_| boxes.next().flatten().is_some());
         let mut col_idx = 0;
         for &cell in &cells {
             // Read colspan from HTML attribute.

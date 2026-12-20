@@ -18,8 +18,10 @@ What it does:
    variable never lets a run skip the lock: a forged value can only make it refuse.
 4. The lock file cannot be opened: exit 73 without running the command (fail closed; there is
    no second path, so there is one queue).
-5. LOCK_EX | LOCK_NB first; when that fails, one `waiting` line naming the holder from the
-   holder record, then a blocking LOCK_EX. No handler of our own is installed while waiting:
+5. Order of arrival: the run takes a ticket in `<lock file>.queue/` and waits for every earlier
+   one ("Order" below). Then LOCK_EX | LOCK_NB; when a ticket is ahead or that fails, one
+   `waiting` line naming the holder from the holder record and the number of runs ahead, then
+   a blocking LOCK_EX. No handler of our own is installed while waiting:
    unless SIGINT was inherited as ignored, it arrives as KeyboardInterrupt (Python's default
    SIGINT handler, installed only when the parent did not ignore it -- Python-defined, Python
    docs "signal", General rules), caught here: one line, exit 130. Unless inherited as ignored
@@ -57,6 +59,18 @@ Signals during waits. A waiting process can be woken by a signal (OS-defined, ma
 flock(2), NOTES). While the child runs, the forwarding handler returns without raising, and
 Python retries the interrupted wait (PEP 475, Python 3.5+ -- Python-defined, Python docs
 "exceptions", InterruptedError).
+
+Order. The kernel promises no order among the waiters of one flock, so a later run could
+overtake an earlier one. A ticket is an empty file named by a number, and the flock its owner
+holds on it is what counts: it goes with the process, so a run that died blocks nobody and its
+file is removed by the next run that meets it. Number and flock are taken together under a
+flock on the directory, so a visible ticket without a flock is always dead. The number is one
+above the highest present, so while a run waits, no ticket at or below its own can appear:
+the earlier ones are a fixed set, and removing one by name cannot hit a new one. The run waits
+for all of them, not only for the one before it, since that one can die first. The ticket is
+given up once the lock is held. Only the lock excludes: when the queue cannot be used, one
+line says so and the run goes on with the lock alone. A worktree with an older version of this
+file takes no ticket and can still overtake.
 
 Python 3.9 compatible, standard library only. The interpreter pin is checked by tools-test,
 not here.
@@ -138,6 +152,58 @@ def remove_holder(lock_path):
         pass
 
 
+def queue_path(lock_path):
+    return lock_path + ".queue"
+
+
+def take_ticket(fcntl, lock_path):
+    """Join the queue. Returns (path, descriptor) of this run's ticket and the paths of the
+    earlier ones."""
+    queue = queue_path(lock_path)
+    os.makedirs(queue, exist_ok=True)
+    gate = os.open(queue, os.O_RDONLY)
+    try:
+        fcntl.flock(gate, fcntl.LOCK_EX)
+        earlier = sorted(int(name) for name in os.listdir(queue) if name.isdigit())
+        path = os.path.join(queue, str(earlier[-1] + 1 if earlier else 1))
+        fd = os.open(path, os.O_RDONLY | os.O_CREAT | os.O_EXCL, 0o644)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    finally:
+        os.close(gate)
+    return (path, fd), [os.path.join(queue, str(n)) for n in earlier]
+
+
+def passed(fcntl, path, block):
+    """Whether the run that owns the ticket `path` has left the queue; with `block`, wait for it."""
+    try:
+        fd = os.open(path, os.O_RDONLY)
+    except FileNotFoundError:
+        return True
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH if block else fcntl.LOCK_SH | fcntl.LOCK_NB)
+        drop_ticket(path, None)
+        return True
+    except BlockingIOError:
+        return False
+    finally:
+        os.close(fd)
+
+
+def drop_ticket(path, fd):
+    """Remove a ticket (best-effort: a file left behind has no flock and blocks nobody); with
+    `fd`, our own, whose flock goes last."""
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+    if fd is not None:
+        os.close(fd)
+
+
+def say_unordered(lock_path, error):
+    say("cannot use the queue %s: %s; order of arrival is not kept" % (queue_path(lock_path), error))
+
+
 def acquire(fcntl, lock_path):
     """Steps 3-5. Returns None once the lock is held, else the exit status."""
     real = os.path.realpath(lock_path)
@@ -149,23 +215,38 @@ def acquire(fcntl, lock_path):
     except OSError as e:
         say("cannot open %s: %s; not running" % (lock_path, e))
         return EXIT_REFUSED
+    ticket, ahead = None, []
+    try:
+        ticket, earlier = take_ticket(fcntl, lock_path)
+        ahead = [path for path in earlier if not passed(fcntl, path, block=False)]
+    except OSError as e:
+        say_unordered(lock_path, e)
     waited_since = None
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        say("waiting for %s; %s" % (lock_path, describe_holder(lock_path)))
-        waited_since = time.monotonic()
-        try:
+        if not ahead:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                waited_since = time.monotonic()
+        else:
+            waited_since = time.monotonic()
+        if waited_since is not None:
+            say("waiting for %s; %s; %d ahead in the queue" % (lock_path, describe_holder(lock_path), len(ahead)))
+            try:
+                for path in ahead:
+                    passed(fcntl, path, block=True)
+            except OSError as e:
+                say_unordered(lock_path, e)
             fcntl.flock(fd, fcntl.LOCK_EX)
-        except KeyboardInterrupt:
-            say("interrupted while waiting")
-            return EXIT_INTERRUPTED
-        except OSError as e:
-            say("cannot lock %s: %s; not running" % (lock_path, e))
-            return EXIT_REFUSED
+    except KeyboardInterrupt:
+        say("interrupted while waiting")
+        return EXIT_INTERRUPTED
     except OSError as e:
         say("cannot lock %s: %s; not running" % (lock_path, e))
         return EXIT_REFUSED
+    finally:
+        if ticket is not None:
+            drop_ticket(*ticket)
     # `fd` stays open (and the lock held) until this process ends.
     try:
         # A precaution: keep a held file from looking stale to a periodic /tmp cleaner, should

@@ -179,6 +179,7 @@ pub(super) fn mark_frame(
     let CallFrame {
         upvalue_ids,
         local_upvalue_ids,
+        shared_upvalues,
         this_env,
         actual_args,
         new_instance,
@@ -204,6 +205,8 @@ pub(super) fn mark_frame(
     #[allow(clippy::borrowed_box)] // pin the exact type; `&[u64]` would accept any slice deref
     let _: &Box<[u64]> = tdz_overflow;
     let _: &usize = cleanup_base;
+    // Each of these is in `local_upvalue_ids` too, which is marked below.
+    let _: &Vec<Option<UpvalueId>> = shared_upvalues;
     let _: &FrameKind = kind;
     match kind {
         FrameKind::Eval | FrameKind::Function => {}

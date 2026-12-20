@@ -120,7 +120,7 @@ pub(super) fn handle_click(state: &mut ContentState, click: &crate::ipc::MouseCl
         dispatch_state_change_events(state, hit_entity);
     }
 
-    // Read FormControlState once for radio/select/submit/reset dispatch (R14).
+    // HTML §4.10.6: click listeners can change submit status without changing kind.
     if click.button == 0 && !click_prevented {
         let control_kind = state
             .pipeline
@@ -147,7 +147,7 @@ pub(super) fn handle_click(state: &mut ContentState, click: &crate::ipc::MouseCl
                     fcs.dropdown_open = !fcs.dropdown_open;
                 }
             }
-            Some(FormControlKind::SubmitButton) => {
+            Some(_) if elidex_form::is_submit_button(&state.pipeline.dom, hit_entity) => {
                 handle_form_submit(state, hit_entity);
             }
             Some(FormControlKind::ResetButton) => {
