@@ -24,6 +24,7 @@ impl ObjectKind {
             elements,
             length_writable: true,
             element_integrity: ElementIntegrity::Ordinary,
+            indexed_descriptors: 0,
         }
     }
 }
@@ -99,6 +100,7 @@ impl VmInner {
             elements,
             length_writable,
             element_integrity,
+            indexed_descriptors,
         } = &self.get_object(id).kind
         else {
             return Err(VmError::type_error("Expected array"));
@@ -121,7 +123,11 @@ impl VmInner {
                     actual = new + last + 1;
                 }
             }
-            actual = self.delete_array_tail(id, actual, old);
+            if *indexed_descriptors != 0 {
+                actual = self.delete_array_tail(id, actual, old);
+            }
+        } else if new > elements.capacity() {
+            self.reserve_array_growth(id, new, elements.capacity())?;
         }
         let ObjectKind::Array {
             elements,
@@ -136,24 +142,134 @@ impl VmInner {
             elements[actual..].fill(JsValue::Empty);
             return Err(read_only());
         }
-        let before = elements.capacity();
-        if actual > old {
-            elements
-                .try_reserve(actual - old)
-                .map_err(|_| VmError::range_error("Array allocation failed"))?;
-        }
         // Retain capacity across length=0/refill. The GC allocation
         // counter tracks newly reserved bytes, not live element count.
         elements.resize(actual, JsValue::Empty);
         if writable == Some(false) {
             *length_writable = false;
         }
-        let bytes = (elements.capacity() - before) * size_of::<JsValue>();
-        self.gc_bytes_since_last = self.gc_bytes_since_last.saturating_add(bytes);
         if actual != new {
             return Err(VmError::type_error("Cannot delete array element"));
         }
         Ok(())
+    }
+
+    // Plan geometric growth explicitly so the collection threshold and
+    // charge are checked before reserving or initializing the new slots.
+    fn reserve_array_growth(
+        &mut self,
+        id: ObjectId,
+        new: usize,
+        capacity: usize,
+    ) -> Result<(), VmError> {
+        let target = new.max((capacity * 2).clamp(4, super::ops::DENSE_ARRAY_LEN_LIMIT - 1));
+        let bytes = (target - capacity) * size_of::<JsValue>();
+        if self.gc_enabled && self.gc_bytes_since_last.saturating_add(bytes) >= self.gc_threshold {
+            let mut roots = self.push_stack_scope();
+            roots.stack.push(JsValue::Object(id));
+            roots.collect_garbage();
+        }
+        let before = self.gc_bytes_since_last;
+        self.gc_bytes_since_last = before.saturating_add(bytes);
+        let ObjectKind::Array { elements, .. } = &mut self.get_object_mut(id).kind else {
+            unreachable!()
+        };
+        if elements.try_reserve_exact(target - elements.len()).is_err() {
+            self.gc_bytes_since_last = before;
+            return Err(VmError::range_error("Array allocation failed"));
+        }
+        let extra = (elements.capacity() - target) * size_of::<JsValue>();
+        self.gc_bytes_since_last = self.gc_bytes_since_last.saturating_add(extra);
+        Ok(())
+    }
+
+    pub(super) fn array_index_key(&self, id: ObjectId, key: PropertyKey) -> Option<usize> {
+        if !matches!(self.get_object(id).kind, ObjectKind::Array { .. }) {
+            return None;
+        }
+        let PropertyKey::String(s) = key else {
+            return None;
+        };
+        parse_array_index_u16(self.strings.get(s))
+    }
+
+    // §7.3.5 requests a fully mutable data property. Never invoke an
+    // existing setter. A configurable named index moves to dense storage.
+    pub(super) fn create_array_index(
+        &mut self,
+        id: ObjectId,
+        key: PropertyKey,
+        i: usize,
+        val: JsValue,
+    ) -> Result<bool, VmError> {
+        let obj = self.get_object(id);
+        let ObjectKind::Array {
+            elements,
+            element_integrity,
+            length_writable,
+            ..
+        } = &obj.kind
+        else {
+            unreachable!()
+        };
+        let named = obj
+            .storage
+            .get(key, &self.shapes)
+            .map(|(_, a)| a.configurable);
+        let dense = elements.get(i).is_some_and(|v| !v.is_empty());
+        if named == Some(false)
+            || (dense && *element_integrity != ElementIntegrity::Ordinary)
+            || (!dense && named.is_none() && !obj.extensible)
+            || (i >= elements.len() && !length_writable)
+        {
+            return Ok(false);
+        }
+        self.write_array_index(id, i, val)?;
+        if named.is_some() {
+            self.remove_index_descriptor(id, key);
+        }
+        Ok(true)
+    }
+
+    pub(super) fn delete_array_index(&mut self, id: ObjectId, key: PropertyKey, i: usize) -> bool {
+        let obj = self.get_object(id);
+        let named = obj
+            .storage
+            .get(key, &self.shapes)
+            .map(|(_, a)| a.configurable);
+        if named == Some(false) {
+            return false;
+        }
+        let ObjectKind::Array {
+            elements,
+            element_integrity,
+            ..
+        } = &mut self.get_object_mut(id).kind
+        else {
+            unreachable!()
+        };
+        if let Some(slot) = elements.get_mut(i) {
+            if !slot.is_empty() && *element_integrity != ElementIntegrity::Ordinary {
+                return false;
+            }
+            *slot = JsValue::Empty;
+        }
+        if named.is_some() {
+            self.remove_index_descriptor(id, key);
+        }
+        true
+    }
+
+    pub(super) fn remove_index_descriptor(&mut self, id: ObjectId, key: PropertyKey) {
+        let ObjectKind::Array {
+            indexed_descriptors,
+            ..
+        } = &mut self.get_object_mut(id).kind
+        else {
+            unreachable!()
+        };
+        *indexed_descriptors -= 1;
+        self.convert_to_dictionary(id).remove(key);
     }
 
     // §10.4.2.4 steps 18–19. Only named descriptors can individually
@@ -178,7 +294,7 @@ impl VmInner {
             if !configurable {
                 return i + 1;
             }
-            self.convert_to_dictionary(id).remove(key);
+            self.remove_index_descriptor(id, key);
         }
         start
     }

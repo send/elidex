@@ -128,6 +128,8 @@ pub enum ObjectKind {
         elements: Vec<JsValue>,
         length_writable: bool,
         element_integrity: ElementIntegrity,
+        /// Numeric names in storage pending the single index store (4b).
+        indexed_descriptors: usize,
     },
     /// A compiled JS function (closure).
     Function(FunctionObject),

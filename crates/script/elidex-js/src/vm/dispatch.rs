@@ -639,11 +639,11 @@ impl VmInner {
                     };
                     // Fast path: array element present → set to Empty.
                     let fast = arr_idx.and_then(|idx| match &self.get_object(id).kind {
-                        ObjectKind::Array { elements, .. }
-                            if idx < elements.len() && !elements[idx].is_empty() =>
-                        {
-                            Some(idx)
-                        }
+                        ObjectKind::Array {
+                            elements,
+                            indexed_descriptors: 0,
+                            ..
+                        } if idx < elements.len() && !elements[idx].is_empty() => Some(idx),
                         _ => None,
                     });
                     if let Some(idx) = fast {

@@ -623,7 +623,10 @@ impl VmInner {
     ) -> Result<(), VmError> {
         if let ObjectKind::Array { elements, .. } = &self.get_object(id).kind {
             if idx >= elements.len() {
-                self.array_set_length(id, super::array_length::LengthWrite::Resize(idx + 1))?;
+                // The bytecode may already have popped the RHS when growth collects.
+                let mut roots = self.push_stack_scope();
+                roots.stack.push(val);
+                roots.array_set_length(id, super::array_length::LengthWrite::Resize(idx + 1))?;
             }
         }
         let ObjectKind::Array { elements, .. } = &mut self.get_object_mut(id).kind else {

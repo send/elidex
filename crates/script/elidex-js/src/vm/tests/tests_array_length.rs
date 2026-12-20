@@ -1,10 +1,18 @@
 //! ECMA-262 §10.4.2.4 ArraySetLength.
+use super::super::value::VmErrorKind;
 use super::super::{
     array_length::LengthWrite,
     value::{JsValue, ObjectKind, PropertyKey},
     Vm,
 };
-use super::{eval_bool, eval_string, eval_throws};
+use super::{eval, eval_bool, eval_string};
+
+fn expect_type_error(source: &str) {
+    assert!(
+        matches!(eval(source).unwrap_err().kind, VmErrorKind::TypeError),
+        "{source}"
+    );
+}
 
 #[test]
 fn truncate_and_refill() {
@@ -71,7 +79,7 @@ fn descriptor_and_freeze() {
         "Object.assign(a,{length:1})",
         "Object.defineProperty(a,'length',{writable:true})",
     ] {
-        eval_throws(&format!(
+        expect_type_error(&format!(
             "'use strict';var a=[1,2];Object.defineProperty(a,'length',{{writable:false}});{write}"
         ));
     }
@@ -80,23 +88,31 @@ fn descriptor_and_freeze() {
         "{enumerable:true}",
         "{get:undefined}",
     ] {
-        eval_throws(&format!("Object.defineProperty([],'length',{desc})"));
+        expect_type_error(&format!("Object.defineProperty([],'length',{desc})"));
     }
 }
 
 #[test]
 fn conversions_reread_and_failures() {
     assert!(eval_bool("var a=[1];var n=0;a.length={valueOf:function(){n++;a.push(2);return 1;}}; n===2 && a.length===1 && !(1 in a)"));
-    assert!(eval_bool("var a=[1];var n=0;try {a.length={valueOf:function(){return ++n;}};}catch(e){} n===2 && a.length===1"));
-    assert!(eval_bool("var a=[1];var n=0;try {a.length={valueOf:function(){n++;Object.freeze(a);return 2;}};}catch(e){} n===2 && a.length===1"));
+    assert!(eval_bool("var a=[1];var n=0, caught=false;try {a.length={valueOf:function(){return ++n;}};}catch(e){caught=e instanceof RangeError} caught && n===2 && a.length===1"));
+    assert!(eval_bool("var a=[1];var n=0, caught=false;try {a.length={valueOf:function(){n++;Object.freeze(a);return 2;}};}catch(e){caught=e instanceof TypeError} caught && n===2 && a.length===1"));
     for value in ["-1", "1.5", "NaN", "Infinity", "4294967296", "134217728"] {
-        eval_throws(&format!("var a=[];a.length={value}"));
+        assert!(
+            matches!(
+                eval(&format!("var a=[];a.length={value}"))
+                    .unwrap_err()
+                    .kind,
+                VmErrorKind::RangeError
+            ),
+            "{value}"
+        );
     }
 }
 
 #[test]
 fn blocked_shrink_commits_prior_deletions_and_read_only() {
-    assert!(eval_bool("var a=[1,2,3,4];Object.defineProperty(a,'1',{configurable:false});var failed=false;try{Object.defineProperty(a,'length',{value:0,writable:false});}catch(e){failed=true;} failed && a.length===2 && !(2 in a) && !Object.getOwnPropertyDescriptor(a,'length').writable"));
+    assert!(eval_bool("var a=[1,2,3,4];Object.defineProperty(a,'1',{configurable:false});var failed=false;try{Object.defineProperty(a,'length',{value:0,writable:false});}catch(e){failed=e instanceof TypeError;} failed && a.length===2 && !(2 in a) && !Object.getOwnPropertyDescriptor(a,'length').writable"));
     assert!(eval_bool(
         "var a=[1,2,,]; Object.seal(a); try{a.length=0;}catch(e){} a.length===2"
     ));
@@ -156,5 +172,101 @@ fn truncation_removes_configurable_descriptors_above_blocker() {
         Object.defineProperty(a,'4',{value:9,configurable:true});
         var old=a.length; try {a.length=0;} catch(e){}
         old===5 && a.length===3 && a[2]===7 && !(4 in a)"
+    ));
+}
+
+#[test]
+fn from_entries_rechecks_length_after_key_conversion() {
+    assert!(eval_bool(
+        "var a=[[{toString(){a.length=0;return 'x'}},1],['y',2]];
+        var r=Object.fromEntries(a);r.x===1 && !('y' in r)"
+    ));
+    assert!(eval_bool(
+        "var a=[[{toString(){a.push(['y',2]);return 'x'}},1]];
+        var r=Object.fromEntries(a);r.x===1 && r.y===2"
+    ));
+}
+
+#[test]
+fn array_length_precedes_cached_prototype() {
+    assert!(eval_bool(
+        "function f(o){return o.length} var p={length:9},a=[1];
+        Object.setPrototypeOf(a,p);f(Object.create(p))===9 && f(a)===1"
+    ));
+}
+
+#[test]
+fn reviver_write_back_observes_current_array() {
+    for (change, expected) in [
+        ("this.length=0", "[7]"),
+        ("Object.freeze(this)", "[1]"),
+        ("Object.seal(this)", "[1]"),
+        ("Object.preventExtensions(this)", "[7]"),
+        ("this.length=0; Object.preventExtensions(this)", "[]"),
+        (
+            "this.length=0; Object.defineProperty(this,'length',{writable:false})",
+            "[]",
+        ),
+    ] {
+        assert_eq!(eval_string(&format!("JSON.stringify(JSON.parse('[1]',function(k,v){{if(k==='0'){{{change};return 7}}return v}}))")), expected, "{change}");
+    }
+    assert_eq!(eval_string("JSON.stringify(JSON.parse('[1]',function(k,v){if(k==='0'){Object.freeze(this);return undefined}return v}))"),"[1]");
+}
+
+#[test]
+fn assign_non_extensible_existing_index() {
+    assert!(eval_bool(
+        "var a=[1];Object.preventExtensions(a);Object.assign(a,{0:7});a[0]===7"
+    ));
+}
+
+#[test]
+fn growth_collects_before_reservation_and_keeps_receiver_and_rhs() {
+    let mut vm = Vm::new();
+    let id = vm.inner.create_array_object(Vec::new());
+    let rhs = vm.inner.create_array_object(vec![JsValue::Number(42.0)]);
+    let dead = vm.inner.create_array_object(Vec::new());
+    vm.inner.gc_enabled = true;
+    vm.inner.gc_threshold = 1;
+    vm.inner
+        .write_array_index(id, 3, JsValue::Object(rhs))
+        .unwrap();
+    assert!(vm.inner.objects[dead.0 as usize].is_none());
+    assert!(vm.inner.objects[rhs.0 as usize].is_some());
+    assert!(
+        matches!(&vm.inner.get_object(id).kind,ObjectKind::Array{elements,..}
+        if matches!(elements.get(3),Some(JsValue::Object(r)) if *r==rhs))
+    );
+    assert!(vm.inner.gc_bytes_since_last >= 4 * size_of::<JsValue>());
+}
+
+#[test]
+fn named_index_count_tracks_redefinition_deletion_and_shrink() {
+    let mut vm = Vm::new();
+    let JsValue::Object(id) = vm
+        .eval(
+            "globalThis.a=[1]; a.x=9;
+        Object.defineProperty(a,'2',{value:2,configurable:true});
+        Object.defineProperty(a,'2',{value:3});a",
+        )
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert!(matches!(
+        vm.inner.get_object(id).kind,
+        ObjectKind::Array {
+            indexed_descriptors: 1,
+            ..
+        }
+    ));
+    vm.eval("delete a[2];Object.defineProperty(a,'4',{value:4,configurable:true});a.length=0;")
+        .unwrap();
+    assert!(matches!(
+        vm.inner.get_object(id).kind,
+        ObjectKind::Array {
+            indexed_descriptors: 0,
+            ..
+        }
     ));
 }

@@ -360,6 +360,9 @@ impl VmInner {
         if self.is_array_length(id, pk) {
             return Ok(false);
         }
+        if let Some(i) = self.array_index_key(id, pk) {
+            return Ok(self.delete_array_index(id, pk, i));
+        }
         // Check existence and configurability while still in Shaped mode
         // to avoid unnecessary Dictionary conversion.
         {
