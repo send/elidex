@@ -92,6 +92,10 @@ fn weak_collections_dead_owner_and_reverse_chain() {
     else {
         panic!()
     };
+    // Check the slot before the chain allocations can trigger GC and reuse it.
+    vm.inner.collect_garbage();
+    assert!(vm.inner.objects[dead.0 as usize].is_none());
+
     vm.eval(
         "globalThis.rootMap=new WeakMap();globalThis.edges=new WeakMap();
         (function(){
@@ -102,7 +106,6 @@ fn weak_collections_dead_owner_and_reverse_chain() {
     )
     .unwrap();
     vm.inner.collect_garbage();
-    assert!(vm.inner.objects[dead.0 as usize].is_none());
     assert_eq!(
         vm.eval(
             "let node=rootMap.get(key).next;
