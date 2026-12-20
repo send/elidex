@@ -351,6 +351,17 @@ fn get_property_value_reconstructs_shorthand() {
 }
 
 #[test]
+fn registered_background_shorthand_exposes_cssom_accessors() {
+    let out = run(r"
+        var style = document.createElement('div').style;
+        var exposed = 'background' in style;
+        style.background = 'red';
+        [exposed, style.background, style.backgroundColor, CSS.supports('background', 'red')].join('|');
+    ");
+    assert_eq!(out, "true|#ff0000|#ff0000|true");
+}
+
+#[test]
 fn background_shorthand_cssom_readback() {
     let out = run(r"
         var d = document.createElement('div');
