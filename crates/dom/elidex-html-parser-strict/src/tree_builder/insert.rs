@@ -63,6 +63,7 @@ impl TreeBuilder<'_> {
         // redirects to the context's).
         let owner = self.dom.node_document_for_new_nodes(parent);
         let element = self.dom.create_element_with_owner(tag, attributes, owner);
+        self.scripts.element_created(self.dom, element);
         self.append(parent, element);
         self.state.open_elements.push(element);
         element
@@ -114,6 +115,7 @@ impl TreeBuilder<'_> {
         let element = self
             .dom
             .create_element_ns(tag, namespace, attributes, owner);
+        self.scripts.element_created(self.dom, element);
         self.append(parent, element);
         self.state.open_elements.push(element);
         element
@@ -249,6 +251,14 @@ impl TreeBuilder<'_> {
             self.state.template_content_targets.remove(&entity);
         }
         popped
+    }
+
+    /// Pop the current node because of its own end tag (or its self-closing
+    /// start tag), and record it if it is a script element.
+    pub(super) fn pop_ended(&mut self) {
+        if let Some(element) = self.pop() {
+            self.scripts.element_ended(self.dom, element);
+        }
     }
 
     /// Pop elements off the stack until an element with tag name `tag` has

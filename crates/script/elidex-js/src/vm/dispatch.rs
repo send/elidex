@@ -475,32 +475,32 @@ impl VmInner {
 
                 // ── Control flow ────────────────────────────────────
                 Op::Jump => {
-                    let offset = self.read_i16_op();
+                    let offset = self.read_u32_op().cast_signed();
                     self.jump_relative(offset);
                 }
                 Op::JumpIfFalse => {
-                    let offset = self.read_i16_op();
+                    let offset = self.read_u32_op().cast_signed();
                     let val = self.pop()?;
                     if !to_boolean(self, val) {
                         self.jump_relative(offset);
                     }
                 }
                 Op::JumpIfTrue => {
-                    let offset = self.read_i16_op();
+                    let offset = self.read_u32_op().cast_signed();
                     let val = self.pop()?;
                     if to_boolean(self, val) {
                         self.jump_relative(offset);
                     }
                 }
                 Op::JumpIfNullish => {
-                    let offset = self.read_i16_op();
+                    let offset = self.read_u32_op().cast_signed();
                     let val = self.peek()?;
                     if val.is_nullish() {
                         self.jump_relative(offset);
                     }
                 }
                 Op::JumpIfNotNullish => {
-                    let offset = self.read_i16_op();
+                    let offset = self.read_u32_op().cast_signed();
                     let val = self.peek()?;
                     if !val.is_nullish() {
                         self.jump_relative(offset);
@@ -757,20 +757,14 @@ impl VmInner {
 
                 // ── Exception handling ───────────────────────────────
                 Op::PushExceptionHandler => {
-                    let catch_ip = self.read_u16_op();
-                    let finally_ip = self.read_u16_op();
-                    // Compiler encodes "no slot" as 0xFFFF; decode to
-                    // `None` here so downstream callers
-                    // (`handle_exception`, `route_to_next_finally`,
-                    // `resume_generator`'s `has_finally` check) work
-                    // with a type-safe sentinel.
-                    let decode =
-                        |ip: u16| -> Option<u32> { (ip != 0xFFFF).then_some(u32::from(ip)) };
+                    use crate::bytecode::control::handler_pc;
+                    let catch_ip = handler_pc(self.read_u32_op());
+                    let finally_ip = handler_pc(self.read_u32_op());
                     let stack_depth = self.stack.len();
                     let frame = self.frames.last_mut().unwrap();
                     frame.exception_handlers.push(HandlerEntry {
-                        catch_ip: decode(catch_ip),
-                        finally_ip: decode(finally_ip),
+                        catch_ip,
+                        finally_ip,
                         stack_depth,
                     });
                 }
@@ -928,7 +922,10 @@ impl VmInner {
                 Op::DestructureElem | Op::Debugger => {
                     // Destructuring stubs / no-op instructions.
                 }
-                Op::DestructureProp | Op::ObjectRest | Op::DefaultIfUndefined => {
+                Op::DefaultIfUndefined => {
+                    self.read_u32_op();
+                }
+                Op::DestructureProp | Op::ObjectRest => {
                     self.read_u16_op();
                 }
 

@@ -1994,6 +1994,7 @@ dependencies = [
  "elidex-ecs",
  "elidex-form-core",
  "elidex-plugin",
+ "elidex-script-element",
  "elidex-script-session",
  "elidex-style",
  "url",
@@ -2176,6 +2177,7 @@ dependencies = [
  "elidex-html-parser",
  "elidex-net",
  "elidex-plugin",
+ "elidex-script-element",
  "elidex-script-session",
  "elidex-style",
  "image",
@@ -2252,6 +2254,15 @@ dependencies = [
  "libc",
  "seccompiler",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "elidex-script-element"
+version = "0.1.0"
+dependencies = [
+ "elidex-ecs",
+ "elidex-plugin",
+ "elidex-script-session",
 ]
 
 [[package]]

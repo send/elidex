@@ -174,22 +174,8 @@ impl EcsDom {
             }
         }
 
-        // Orphan all children: clear their parent and sibling links so
-        // they do not hold dangling references to the destroyed entity.
-        // Runs AFTER the hook fire so the descendant walk above sees
-        // intact parent chains.
-        self.invalidate_slot_routes(entity);
-        self.invalidate_projection_source(entity);
-        let first_child = self.read_rel(entity, |rel| rel.first_child);
-        let mut child = first_child;
-        while let Some(c) = child {
-            let next = self.get_next_sibling(c);
-            self.invalidate_slot_routes(c);
-            self.invalidate_projection_source(c);
-            self.clear_rel(c);
-            child = next;
-        }
-
+        // Keep parent chains intact through the removal hook above.
+        self.orphan_children_before_despawn(entity);
         if let Some(capture) = capture {
             capture(self);
         }
@@ -212,6 +198,30 @@ impl EcsDom {
         }
 
         true
+    }
+
+    fn orphan_children_before_despawn(&mut self, entity: Entity) {
+        self.invalidate_slot_routes(entity);
+        self.invalidate_projection_source(entity);
+        let first_child = self.read_rel(entity, |rel| rel.first_child);
+        let mut child = first_child;
+        while let Some(c) = child {
+            let next = self.get_next_sibling(c);
+            self.invalidate_slot_routes(c);
+            self.invalidate_projection_source(c);
+            self.clear_rel(c);
+            child = next;
+        }
+
+        if first_child.is_some() {
+            // A despawn callback can read both a new list and a saved snapshot.
+            self.update_rel(entity, |rel| {
+                rel.first_child = None;
+                rel.last_child = None;
+                rel.exposed_child_count = 0;
+            });
+            self.rev_version(entity);
+        }
     }
 
     /// Despawn `root` and its entire subtree (shadow-including), returning

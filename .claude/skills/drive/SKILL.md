@@ -96,9 +96,9 @@ driver が書くのは lane SSoT の冒頭 block と、自分の PR・branch・p
 ## 3. Push gate
 
 1. `/pre-push` を通す (段と各段の判定は skill が正)。skill の「On completion」の提案先は PM (§2)。
-2. **CI の判定は log で**: `EXIT=0` かつ log に `ERROR task failed` が無いこと。背景タスクの通知の exit code は
+2. **手元の検査は repo `CLAUDE.md`「Push 前」の項**、判定は log で: `EXIT=0` かつ log に `ERROR task failed` が無いこと。背景タスクの通知の exit code は
    最後の文の値なので判定に使わない (memory `feedback_background-task-exit-code-is-the-last-command.md`)。
-   赤い local CI のまま push しない。signal で死んだ run は void — pass でも失敗でもなく、走らせ直す (§8)。
+   手元の検査が赤いまま push しない。signal で死んだ run は void — pass でも失敗でもなく、走らせ直す (§8)。
 3. **review の段**: `/pre-push` Stage 4 の表が正。表から外れる段は `/pm` §2 の review の段の行に従う。
 4. push の go を PM に求める: gate の結果 (段ごとの結果と skip の理由)、head の sha、
    `git log --oneline origin/main..HEAD` を添える。

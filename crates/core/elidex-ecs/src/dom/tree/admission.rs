@@ -1,7 +1,8 @@
 //! Prove the ownership edges of a teardown phase before changing its topology.
 use super::EcsDom;
 use crate::components::{
-    AssociatedInertTemplateDocument, InertTemplateDocument, ShadowHost, TemplateHost,
+    AssociatedInertTemplateDocument, InertTemplateDocument, ShadowHost, ShadowRoot, TemplateHost,
+    TreeRelation,
 };
 use hecs::Entity;
 use std::collections::HashSet;
@@ -90,6 +91,16 @@ impl EcsDom {
     }
 
     pub(super) fn admit_hierarchy(&mut self, node: Entity, parent: Entity) -> bool {
+        // Reject non-tree entities before adoption or removal changes either tree.
+        // DOM §4.2.3 and §4.8: the internal shadow link belongs only to its host.
+        if self.world.get::<&TreeRelation>(node).is_err()
+            || self
+                .world
+                .get::<&ShadowRoot>(node)
+                .is_ok_and(|root| root.host != parent)
+        {
+            return false;
+        }
         if let Some(cycle) = self.host_including_ancestry(node, parent) {
             return !cycle;
         }

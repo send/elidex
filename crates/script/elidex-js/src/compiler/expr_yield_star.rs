@@ -80,8 +80,7 @@ pub(super) fn compile_yield_star(
     //                    `.return(v)` injection only fires after at
     //                    least one step has happened, so the close is
     //                    appropriate there).
-    let handler_patch_pos = fc.pc() + 1; // skip opcode byte
-    fc.emit_u16_u16(Op::PushExceptionHandler, 0, 0);
+    let handler_patch_pos = fc.emit_exception_handler();
 
     // Property-name constants (reused across the IC slots).
     let done_name = fc.add_name("done");

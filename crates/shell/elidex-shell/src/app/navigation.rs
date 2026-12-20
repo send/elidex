@@ -304,7 +304,12 @@ impl App {
         };
         let network_handle = std::rc::Rc::clone(&interactive.pipeline.network_handle);
         let font_db = std::sync::Arc::clone(&interactive.pipeline.font_db);
-        match elidex_navigation::load_document(url, &network_handle, None) {
+        match elidex_navigation::load_document(
+            url,
+            &network_handle,
+            None,
+            elidex_plugin::SandboxingFlagSet::unsandboxed(),
+        ) {
             Ok(loaded) => {
                 let cookie_jar = interactive.pipeline.cookie_jar.clone();
                 // Rebuild at the current viewport + device facts, not `DEFAULT`
