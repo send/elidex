@@ -85,7 +85,7 @@ pub use arena::{Arena, NodeId};
 pub use ast::{Program, ProgramKind};
 pub use atom::{Atom, StringInterner};
 pub use error::{JsParseError, JsParseErrorKind, ParseOutput};
-pub use scope::{Binding, BindingKind, Scope, ScopeAnalysis, ScopeKind};
+pub use scope::{Binding, BindingKind, Scope, ScopeAnalysis, ScopeKind, ScopePart};
 pub use span::Span;
 
 /// Parse source as a Script. Always returns a `Program` (possibly with Error nodes).

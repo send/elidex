@@ -17,14 +17,13 @@ mod stmt;
 mod stmt_destructure;
 mod stmt_loop;
 
-use crate::ast::{Program, StmtKind};
-use crate::bytecode::compiled::{CompiledScript, Constant};
-use crate::bytecode::opcode::Op;
-use crate::scope::{BindingKind, ScopeAnalysis};
+use crate::ast::Program;
+use crate::bytecode::compiled::CompiledScript;
+use crate::scope::ScopeAnalysis;
 
+use expr_function::{compile_body, initialize_var_slots};
 use function::FunctionCompiler;
 use resolve::build_function_scopes;
-use stmt::compile_stmt;
 
 /// Compilation error.
 #[derive(Debug)]
@@ -87,71 +86,8 @@ pub fn compile(
     let mut fc = FunctionCompiler::new(0, 0, is_strict);
     fc.name = Some("<script>".to_string());
 
-    // Initialize var-declared locals to undefined (ECMA-262 §10.2.11 FunctionDeclarationInstantiation).
-    // Sort by slot index for deterministic bytecode output.
-    let mut var_slots: Vec<u16> = func_scopes[0]
-        .locals
-        .values()
-        .filter(|info| matches!(info.kind, BindingKind::Var | BindingKind::Function))
-        .map(|info| info.slot)
-        .collect();
-    var_slots.sort_unstable();
-    for slot in var_slots {
-        fc.emit(Op::PushUndefined);
-        fc.emit_u16(Op::SetLocal, slot);
-        fc.emit(Op::Pop);
-    }
-
-    // Hoist function declarations: compile and store before executing any statements.
-    for &stmt_id in &program.body {
-        let stmt = program.stmts.get(stmt_id);
-        if let StmtKind::FunctionDeclaration(func) = &stmt.kind {
-            if let Some(name) = &func.name {
-                let child_func = expr::compile_nested_function(
-                    &mut fc,
-                    program,
-                    analysis,
-                    &mut func_scopes,
-                    func,
-                    expr::FunctionCreation::Ordinary,
-                )?;
-                let idx = fc.add_constant(Constant::Function(Box::new(child_func)));
-                fc.emit_u16(Op::Closure, idx);
-                let loc = resolve::resolve_identifier(
-                    *name,
-                    fc.func_scope_idx,
-                    fc.current_scope_idx,
-                    &mut func_scopes,
-                    analysis,
-                );
-                match loc {
-                    resolve::VarLocation::Local(slot) => {
-                        fc.emit_u16(Op::SetLocal, slot);
-                        fc.emit(Op::Pop);
-                    }
-                    resolve::VarLocation::Global => {
-                        let name_u16 = program.interner.get(*name);
-                        let name_idx = fc.add_name_u16(name_u16);
-                        fc.emit_u16(Op::SetGlobal, name_idx);
-                        fc.emit(Op::Pop);
-                    }
-                    _ => {
-                        fc.emit(Op::Pop);
-                    }
-                }
-            }
-        }
-    }
-
-    // Compile top-level statements.
-    for &stmt_id in &program.body {
-        compile_stmt(&mut fc, program, analysis, &mut func_scopes, stmt_id)?;
-    }
-
-    // Ensure the function ends with a return.
-    if !fc.ends_with_return() {
-        fc.emit(Op::ReturnUndefined);
-    }
+    initialize_var_slots(&mut fc, &func_scopes, 0);
+    compile_body(&mut fc, program, analysis, &mut func_scopes, &program.body)?;
 
     let top_level = fc.finish(&func_scopes[0]);
 
