@@ -193,7 +193,10 @@ pub fn layout_block_inner(
     // CSS Box Model Level 3 §5.3: padding/margin percentages refer to the
     // containing block's **inline size** (containing_inline_size).
     let padding = crate::resolve_padding(&style, containing_inline);
-    let border = sanitize_border(&style);
+    let border = input
+        .assigned
+        .collapsed_border
+        .unwrap_or_else(|| sanitize_border(&style));
     let i_pb = crate::inline_pb(&wm, &padding, &border);
     let l_padding = LogicalEdges::from_physical(padding, wm);
     let l_border = LogicalEdges::from_physical(border, wm);

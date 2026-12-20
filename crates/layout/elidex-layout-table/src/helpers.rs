@@ -253,7 +253,7 @@ pub(crate) fn compute_column_widths(
                 if is_collapse {
                     raw.map(|w| {
                         let cb = &collapsed_borders[i];
-                        (w - f32::midpoint(cb.left, cb.right)).max(0.0)
+                        (w - crate::cell_box::collapsed_edges(cb).horizontal()).max(0.0)
                     })
                 } else {
                     raw
@@ -296,19 +296,15 @@ pub(crate) fn compute_column_widths(
                         ..LayoutInput::probe(env, available)
                     };
                     let lb = (env.layout_child)(dom, cell.entity, &input).layout_box;
-                    lb.content.size.width + horizontal_pb(&lb.padding, &lb.border)
+                    let border = if is_collapse {
+                        crate::cell_box::collapsed_edges(&collapsed_borders[i])
+                    } else {
+                        lb.border
+                    };
+                    lb.content.size.width + horizontal_pb(&lb.padding, &border)
                 };
-                let mut min_w = measure(1.);
-                let mut max_w = measure(f32::MAX / 4.);
-
-                // In the collapsing border model, subtract collapsed border half-widths
-                // from intrinsic sizes (CSS 2.1 §17.6.2).
-                if is_collapse {
-                    let cb = &collapsed_borders[i];
-                    let border_adj = f32::midpoint(cb.left, cb.right);
-                    min_w = (min_w - border_adj).max(0.0);
-                    max_w = (max_w - border_adj).max(0.0);
-                }
+                let min_w = measure(1.);
+                let max_w = measure(f32::MAX / 4.);
                 (min_w.max(0.0), max_w.max(min_w))
             })
             .collect();

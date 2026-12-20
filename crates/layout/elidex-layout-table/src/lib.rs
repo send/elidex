@@ -547,7 +547,12 @@ pub fn layout_table(
                 )
             },
             item_context: elidex_layout_block::ItemContext::NormalFlow,
-            assigned: cell_box::assignment(&cell_styles[i], cell_width, is_horizontal_wm),
+            assigned: cell_box::assignment(
+                &cell_styles[i],
+                cell_width,
+                is_horizontal_wm,
+                is_collapse.then(|| cell_box::collapsed_edges(&collapsed_borders[i])),
+            ),
             containing: CssSize {
                 width: cell_width,
                 height: table_explicit_height,
@@ -755,7 +760,12 @@ pub fn layout_table(
                 style.writing_mode,
             ),
             item_context: elidex_layout_block::ItemContext::NormalFlow,
-            assigned: cell_box::assignment(&cell_styles[i], cell_width, is_horizontal_wm),
+            assigned: cell_box::assignment(
+                &cell_styles[i],
+                cell_width,
+                is_horizontal_wm,
+                is_collapse.then(|| cell_box::collapsed_edges(&collapsed_borders[i])),
+            ),
             containing: CssSize::definite(cell_phys_w, cell_phys_h),
             offset: Point::new(cell_x, cell_y),
             font_db,
