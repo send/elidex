@@ -197,3 +197,42 @@ fn unknown_gradient_units_invalidate_the_declaration() {
         );
     }
 }
+
+#[test]
+fn calculated_keyframes_compute_before_interpolation_and_apply() {
+    use elidex_css_anim::{
+        engine::{AnimationEngine, KeyframeTarget},
+        instance::KeyframeSample,
+        timing::TimingFunction,
+    };
+    let registry = Some(default_css_property_registry());
+    let mut engine = AnimationEngine::new();
+    engine.register_keyframes_with_registry(
+        elidex_css_anim::parse::parse_keyframes_with_registry(
+            "depth",
+            "from {perspective:calc(100px);margin-left:calc(-30px);flex-grow:calc(1 + 1)}
+         to {perspective:calc(300px);margin-left:calc(10px);flex-grow:calc(2 + 2)}",
+            registry,
+        ),
+        registry,
+    );
+    let ctx = elidex_plugin::ResolveContext::default();
+    let target = KeyframeTarget {
+        underlying: None,
+        lengths: &ctx,
+        font_lengths: &ctx,
+        defaulted: &|_, _| unreachable!(),
+    };
+    let mut style = style_for("perspective:50px");
+    for (name, value) in engine.keyframe_values_for_target(
+        "depth",
+        KeyframeSample::Progress(0.5),
+        Some(&TimingFunction::Linear),
+        &target,
+    ) {
+        elidex_css_anim::apply::apply_animated_value(&mut style, &name, &value);
+    }
+    assert_eq!(style.perspective, Some(200.));
+    assert_eq!(style.margin_left, Dimension::Length(-10.));
+    assert_eq!(style.flex_grow, 3.);
+}

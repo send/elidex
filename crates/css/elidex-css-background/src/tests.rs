@@ -480,6 +480,34 @@ fn parse_repeating_linear_gradient() {
 }
 
 #[test]
+fn gradient_position_and_stops_keep_the_specified_length_units() {
+    let CssValue::Gradient(g) = parse_value(
+        "background-image",
+        "radial-gradient(at 10svw 10dvh,red 1rem,blue 1in)",
+    ) else {
+        panic!()
+    };
+    let elidex_plugin::GradientValue::Radial {
+        position, stops, ..
+    } = *g
+    else {
+        panic!()
+    };
+    assert_eq!(
+        position,
+        Some(vec![
+            CssValue::Length(10., LengthUnit::Svw),
+            CssValue::Length(10., LengthUnit::Dvh)
+        ])
+    );
+    assert_eq!(
+        stops[0].position,
+        Some(CssValue::Length(1., LengthUnit::Rem))
+    );
+    assert_eq!(stops[1].position.as_ref().unwrap().to_css_string(), "1in");
+}
+
+#[test]
 fn parse_radial_gradient_basic() {
     let v = parse_value("background-image", "radial-gradient(red, blue)");
     assert!(matches!(v, CssValue::Gradient(_)));

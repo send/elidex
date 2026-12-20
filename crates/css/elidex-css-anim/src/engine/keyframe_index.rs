@@ -182,30 +182,6 @@ mod tests {
     use crate::{engine::AnimationEngine, parse::parse_keyframes};
 
     #[test]
-    fn perspective_calculations_interpolate_as_lengths() {
-        let mut engine = AnimationEngine::new();
-        let mut rule = parse_keyframes("depth", "from {opacity:0} to {opacity:1}");
-        for (frame, px) in rule.keyframes.iter_mut().zip([100., 300.]) {
-            let declaration = &mut frame.declarations[0];
-            declaration.property = "perspective".into();
-            declaration.value = CssValue::Calc(Box::new(elidex_plugin::CalcExpr::Length(
-                px,
-                LengthUnit::Px,
-            )));
-        }
-        engine.register_keyframes(rule);
-        assert_eq!(
-            engine.keyframe_values(
-                "depth",
-                KeyframeSample::Progress(0.5),
-                Some(&TimingFunction::Linear),
-                None
-            ),
-            vec![("perspective".into(), CssValue::Length(200., LengthUnit::Px))]
-        );
-    }
-
-    #[test]
     fn backwards_fill_uses_last_declaration_at_start_offset() {
         let mut rule = parse_keyframes("fade", "from {opacity:0} to {opacity:1}");
         let mut later = rule.keyframes[0].clone();
