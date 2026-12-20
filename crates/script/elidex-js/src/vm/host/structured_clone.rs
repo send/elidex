@@ -276,6 +276,7 @@ fn classify(kind: &ObjectKind) -> CloneKind {
         | ObjectKind::ForInIterator(_)
         | ObjectKind::CollectionIterator(_)
         | ObjectKind::ArrayIterator(_)
+        | ObjectKind::PairIterator(_)
         | ObjectKind::StringIterator(_) => CloneKind::Unclonable("Iterator"),
         ObjectKind::Arguments { .. } => CloneKind::Unclonable("Arguments"),
         ObjectKind::AbortSignal | ObjectKind::AbortController { .. } => {

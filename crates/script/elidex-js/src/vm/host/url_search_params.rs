@@ -55,11 +55,14 @@
 
 use super::super::shape::{self, PropertyAttrs};
 use super::super::value::{
-    ArrayIterState, JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyKey,
-    PropertyStorage, PropertyValue, StringId, VmError,
+    JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage,
+    PropertyValue, StringId, VmError,
 };
-use super::super::webidl_sequence::webidl_iter_to_vec;
+use super::super::webidl_record::convert_string_record;
+use super::super::webidl_sequence::{webidl_iter_to_vec, webidl_sequence_to_vec, SeqMessages};
+use super::super::webidl_string::to_usv_string;
 use super::super::{NativeFn, VmInner};
+use super::pair_iterator::{Kind, Source};
 
 // ---------------------------------------------------------------------------
 // Registration
@@ -189,148 +192,51 @@ fn native_url_search_params_constructor(
     Ok(JsValue::Object(id))
 }
 
-/// Parse `init` per WHATWG URL §6.2 "URLSearchParams(init)" into
-/// the entry list.  Accepts `undefined` / `null` / `String` /
-/// `URLSearchParams` / array of pairs / generic iterable of pairs /
-/// record (object).
+/// URL §6.2 constructor and Web IDL §3.2.25 step 11.
 fn parse_init_entries(
     ctx: &mut NativeContext<'_>,
     init: JsValue,
 ) -> Result<Vec<(StringId, StringId)>, VmError> {
-    match init {
-        JsValue::Undefined | JsValue::Null => Ok(Vec::new()),
-        JsValue::String(sid) => {
-            let raw = ctx.vm.strings.get_utf8(sid);
-            Ok(parse_query_string(ctx.vm, &raw))
+    let JsValue::Object(id) = init else {
+        if matches!(init, JsValue::Undefined) {
+            return Ok(Vec::new());
         }
-        JsValue::Object(obj_id) => {
-            // Source `URLSearchParams` (clone entries directly).
-            if matches!(ctx.vm.get_object(obj_id).kind, ObjectKind::URLSearchParams) {
-                return Ok(ctx
-                    .vm
-                    .url_search_params_states
-                    .get(&obj_id)
-                    .cloned()
-                    .unwrap_or_default());
-            }
-            // Iterable-of-pairs (sequence) vs. record union, per
-            // WebIDL §3.2.25: probe `@@iterator` first; if callable,
-            // take the sequence branch via the shared helper.  Arrays
-            // carry `Array.prototype[@@iterator]` so they reach this
-            // path too — strict spec compliance, no dense-Array fast
-            // path (overridden Array iterators must be honoured).
-            let iter_key = PropertyKey::Symbol(ctx.vm.well_known_symbols.iterator);
-            let iter_method = ctx.get_property_value(obj_id, iter_key)?;
-            let iter_fn = match iter_method {
-                JsValue::Undefined | JsValue::Null => None,
-                JsValue::Object(id) if ctx.vm.get_object(id).kind.is_callable() => {
-                    Some(iter_method)
-                }
-                _ => {
-                    return Err(VmError::type_error(
-                        "Failed to construct 'URLSearchParams': @@iterator is not callable",
-                    ));
-                }
-            };
-            if let Some(fn_val) = iter_fn {
-                let iter = ctx.vm.call_value(fn_val, init, &[])?;
-                if !matches!(iter, JsValue::Object(_)) {
-                    return Err(VmError::type_error(
-                        "Failed to construct 'URLSearchParams': @@iterator must return an object",
-                    ));
-                }
-                return webidl_iter_to_vec(
-                    ctx,
-                    iter,
-                    usize::MAX,
-                    "Failed to construct 'URLSearchParams': sequence exceeds the maximum supported length",
-                    |ctx, _idx, pair| validate_pair_entry(ctx, pair),
-                );
-            }
-            // Record branch: own enumerable string keys + `ToString`
-            // each value.
-            let keys = super::super::coerce_format::collect_own_keys_es_order(ctx.vm, obj_id)?;
-            let mut out = Vec::with_capacity(keys.len());
-            for key_sid in keys {
-                let value = ctx.get_property_value(obj_id, PropertyKey::String(key_sid))?;
-                let value_sid = super::super::coerce::to_string(ctx.vm, value)?;
-                out.push((key_sid, value_sid));
-            }
-            Ok(out)
-        }
-        // Other primitives (number / boolean / symbol-throws) fall
-        // through to ToString — matches browsers' forgiving init.
-        _ => {
-            let sid = super::super::coerce::to_string(ctx.vm, init)?;
-            let raw = ctx.vm.strings.get_utf8(sid);
-            Ok(parse_query_string(ctx.vm, &raw))
-        }
-    }
-}
+        let sid = to_usv_string(ctx, init)?;
+        let raw = ctx.vm.strings.get_utf8(sid);
+        return Ok(parse_query_string(ctx.vm, &raw));
+    };
 
-/// Extract `[name, value]` from an inner pair — fast-path on Array,
-/// fall back to the iterator protocol for any other iterable.
-fn validate_pair_entry(
-    ctx: &mut NativeContext<'_>,
-    pair: JsValue,
-) -> Result<(StringId, StringId), VmError> {
-    let JsValue::Object(pair_id) = pair else {
-        return Err(VmError::type_error(
-            "Failed to construct 'URLSearchParams': Sequence init must contain iterables of length 2",
-        ));
+    // Read the method once, including on another URLSearchParams object.
+    let key = PropertyKey::Symbol(ctx.vm.well_known_symbols.iterator);
+    let method = ctx.get_property_value(id, key)?;
+    if matches!(method, JsValue::Null | JsValue::Undefined) {
+        return convert_string_record(ctx, id, to_usv_string);
+    }
+
+    let iter = ctx.vm.call_value(method, init, &[])?;
+    let msgs = SeqMessages {
+        not_iterable: "URLSearchParams entry must be iterable",
+        iter_not_object: "URLSearchParams iterator must return an object",
+        cap_exceeded: "URLSearchParams sequence is too long",
     };
-    // ⚠ Same inner-pair dense-Array read as `headers::parse_init`, with the
-    // same §3.2.21 step 2 divergence. Slot:
-    // `#11-webidl-sequence-dense-array-fast-path`.
-    if let ObjectKind::Array { elements, .. } = &ctx.vm.get_object(pair_id).kind {
-        if elements.len() != 2 {
-            return Err(VmError::type_error(
-                "Failed to construct 'URLSearchParams': Sequence init must contain iterables of length 2",
-            ));
-        }
-        // Snapshot the two values before passing `&mut ctx.vm` to
-        // `to_string` (each call may grow the string pool, which
-        // re-borrows `vm`).
-        let (a, b) = (elements[0], elements[1]);
-        let name_sid = super::super::coerce::to_string(ctx.vm, a)?;
-        let value_sid = super::super::coerce::to_string(ctx.vm, b)?;
-        return Ok((name_sid, value_sid));
-    }
-    let iter = match ctx.vm.resolve_iterator(pair)? {
-        Some(iter @ JsValue::Object(_)) => iter,
-        Some(_) => {
-            return Err(VmError::type_error(
-                "Failed to construct 'URLSearchParams': @@iterator must return an object",
-            ));
-        }
-        None => {
-            return Err(VmError::type_error(
-                "Failed to construct 'URLSearchParams': Sequence init must contain iterables of length 2",
-            ));
-        }
-    };
-    let (mut frame, next) = ctx.vm.root_iterator(iter)?;
-    let start = frame.stack.len();
-    while let Some(v) = frame.iter_next_with_method(iter, next)? {
-        frame.stack.push(v);
-        if frame.stack.len() - start > 2 {
-            let close_err = frame.iter_close(iter).err();
-            let arity_err = VmError::type_error(
-                "Failed to construct 'URLSearchParams': Sequence init must contain iterables of length 2",
-            );
-            return Err(close_err.unwrap_or(arity_err));
-        }
-    }
-    if frame.stack.len() - start != 2 {
-        return Err(VmError::type_error(
-            "Failed to construct 'URLSearchParams': Sequence init must contain iterables of length 2",
-        ));
-    }
-    let name = frame.stack[start];
-    let value = frame.stack[start + 1];
-    let name_sid = super::super::coerce::to_string(&mut frame, name)?;
-    let value_sid = super::super::coerce::to_string(&mut frame, value)?;
-    Ok((name_sid, value_sid))
+    let rows = webidl_iter_to_vec(ctx, iter, usize::MAX, msgs.cap_exceeded, |ctx, _, row| {
+        webidl_sequence_to_vec(ctx, row, usize::MAX, &msgs, |ctx, _, value| {
+            to_usv_string(ctx, value)
+        })
+    })?;
+
+    // URL §6.2 initialize step 1.1 runs after Web IDL §3.2.21.1 has
+    // converted every row. A later conversion error takes precedence.
+    rows.into_iter()
+        .map(|row| {
+            let [name, value] = row.as_slice() else {
+                return Err(VmError::type_error(
+                    "Failed to construct 'URLSearchParams': Sequence init must contain iterables of length 2",
+                ));
+            };
+            Ok((*name, *value))
+        })
+        .collect()
 }
 
 /// Parse a URL query string per WHATWG URL §5.1 "application/
@@ -390,7 +296,7 @@ fn native_usp_delete(
     let name_sid = take_name_arg(ctx, args, "delete")?;
     let value_sid = match args.get(1).copied() {
         Some(JsValue::Undefined) | None => None,
-        Some(v) => Some(super::super::coerce::to_string(ctx.vm, v)?),
+        Some(v) => Some(to_usv_string(ctx, v)?),
     };
     if let Some(state) = ctx.vm.url_search_params_states.get_mut(&id) {
         match value_sid {
@@ -453,7 +359,7 @@ fn native_usp_has(
     let name_sid = take_name_arg(ctx, args, "has")?;
     let value_sid = match args.get(1).copied() {
         Some(JsValue::Undefined) | None => None,
-        Some(v) => Some(super::super::coerce::to_string(ctx.vm, v)?),
+        Some(v) => Some(to_usv_string(ctx, v)?),
     };
     let present = ctx
         .vm
@@ -556,38 +462,7 @@ fn native_usp_for_each(
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let id = require_usp_this(ctx, this, "forEach")?;
-    let callback = match args.first().copied().unwrap_or(JsValue::Undefined) {
-        JsValue::Object(cb_id) if ctx.vm.get_object(cb_id).kind.is_callable() => cb_id,
-        _ => {
-            return Err(VmError::type_error(
-                "Failed to execute 'forEach' on 'URLSearchParams': \
-                 parameter 1 is not of type 'Function'.",
-            ));
-        }
-    };
-    let this_arg = args.get(1).copied().unwrap_or(JsValue::Undefined);
-    // Snapshot the entry list so callback-side mutations do not
-    // affect the remaining iteration (matches `Map.prototype.forEach`
-    // / `Headers.prototype.forEach` precedent).
-    let entries: Vec<(StringId, StringId)> = ctx
-        .vm
-        .url_search_params_states
-        .get(&id)
-        .cloned()
-        .unwrap_or_default();
-    let usp_val = JsValue::Object(id);
-    for (name_sid, value_sid) in entries {
-        ctx.call_function(
-            callback,
-            this_arg,
-            &[
-                JsValue::String(value_sid),
-                JsValue::String(name_sid),
-                usp_val,
-            ],
-        )?;
-    }
-    Ok(JsValue::Undefined)
+    Source::Params.for_each(ctx, id, args)
 }
 
 fn native_usp_keys(
@@ -596,13 +471,7 @@ fn native_usp_keys(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let id = require_usp_this(ctx, this, "keys")?;
-    let arr: Vec<JsValue> = ctx
-        .vm
-        .url_search_params_states
-        .get(&id)
-        .map(|s| s.iter().map(|(n, _)| JsValue::String(*n)).collect())
-        .unwrap_or_default();
-    Ok(wrap_in_array_iterator(ctx, arr))
+    Ok(Source::Params.iterator(ctx, id, Kind::Keys))
 }
 
 fn native_usp_values(
@@ -611,13 +480,7 @@ fn native_usp_values(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let id = require_usp_this(ctx, this, "values")?;
-    let arr: Vec<JsValue> = ctx
-        .vm
-        .url_search_params_states
-        .get(&id)
-        .map(|s| s.iter().map(|(_, v)| JsValue::String(*v)).collect())
-        .unwrap_or_default();
-    Ok(wrap_in_array_iterator(ctx, arr))
+    Ok(Source::Params.iterator(ctx, id, Kind::Values))
 }
 
 fn native_usp_entries(
@@ -626,22 +489,7 @@ fn native_usp_entries(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let id = require_usp_this(ctx, this, "entries")?;
-    let entries: Vec<(StringId, StringId)> = ctx
-        .vm
-        .url_search_params_states
-        .get(&id)
-        .cloned()
-        .unwrap_or_default();
-    let pairs: Vec<JsValue> = entries
-        .into_iter()
-        .map(|(n, v)| {
-            JsValue::Object(
-                ctx.vm
-                    .create_array_object(vec![JsValue::String(n), JsValue::String(v)]),
-            )
-        })
-        .collect();
-    Ok(wrap_in_array_iterator(ctx, pairs))
+    Ok(Source::Params.iterator(ctx, id, Kind::Entries))
 }
 
 // ---------------------------------------------------------------------------
@@ -678,8 +526,8 @@ fn take_name_value_args(
             args.len()
         )));
     }
-    let name_sid = super::super::coerce::to_string(ctx.vm, args[0])?;
-    let value_sid = super::super::coerce::to_string(ctx.vm, args[1])?;
+    let name_sid = to_usv_string(ctx, args[0])?;
+    let value_sid = to_usv_string(ctx, args[1])?;
     Ok((name_sid, value_sid))
 }
 
@@ -693,30 +541,12 @@ fn take_name_arg(
             "Failed to execute '{method}' on 'URLSearchParams': 1 argument required, but only 0 present."
         )));
     }
-    super::super::coerce::to_string(ctx.vm, args[0])
+    to_usv_string(ctx, args[0])
 }
 
-/// Wrap a snapshot `Vec<JsValue>` in an `ArrayIterator` (kind=0 =
-/// Values).  Same shape + GC rooting contract as
-/// `super::headers::wrap_in_array_iterator`; duplicated here
-/// because the helper is `fn`-private to its module.  See that
-/// module's docstring for the GC rationale.
-fn wrap_in_array_iterator(ctx: &mut NativeContext<'_>, elements: Vec<JsValue>) -> JsValue {
-    let arr_id = ctx.vm.create_array_object(elements);
-    let iter_proto = ctx.vm.array_iterator_prototype;
-    let mut rooted = ctx.vm.push_temp_root(JsValue::Object(arr_id));
-    let iter_id = rooted.alloc_object(Object {
-        kind: ObjectKind::ArrayIterator(ArrayIterState {
-            array_id: Some(arr_id),
-            index: 0,
-            kind: 0, // Values
-        }),
-        storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
-        prototype: iter_proto,
-        extensible: true,
-    });
-    drop(rooted);
-    JsValue::Object(iter_id)
+pub(super) fn pair(vm: &VmInner, id: ObjectId, index: usize) -> Option<(JsValue, JsValue)> {
+    let &(name, value) = vm.url_search_params_states.get(&id)?.get(index)?;
+    Some((JsValue::String(name), JsValue::String(value)))
 }
 
 /// Serialise a list of `(name, value)` pairs per WHATWG URL §5.2

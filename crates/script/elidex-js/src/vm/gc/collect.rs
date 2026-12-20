@@ -1086,6 +1086,18 @@ impl VmInner {
                 self.client_prototype,
                 #[cfg(not(feature = "engine"))]
                 None,
+                #[cfg(feature = "engine")]
+                self.headers_iterator_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.params_iterator_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.form_iterator_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
             ],
             #[cfg(feature = "engine")]
             subclass_array_proto_roots: &self.subclass_array_prototypes,

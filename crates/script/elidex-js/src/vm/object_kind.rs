@@ -164,6 +164,9 @@ pub enum ObjectKind {
     CollectionIterator(super::natives_collections::iteration::Cursor),
     /// Array/iterable iterator state.
     ArrayIterator(ArrayIterState),
+    /// Web IDL §3.7.9.1 default iterator with a traced target.
+    #[cfg(feature = "engine")]
+    PairIterator(super::host::pair_iterator::Cursor),
     /// String iterator state (for `String.prototype[Symbol.iterator]()`).
     StringIterator(StringIterState),
     /// The `arguments` array-like object for non-arrow functions.

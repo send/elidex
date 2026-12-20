@@ -232,6 +232,8 @@ pub(crate) mod media_query;
 #[cfg(feature = "engine")]
 pub(super) mod offscreen_canvas;
 #[cfg(feature = "engine")]
+pub(super) mod pair_iterator;
+#[cfg(feature = "engine")]
 pub(super) mod shadow_root_proto;
 #[cfg(feature = "engine")]
 mod slottable;
