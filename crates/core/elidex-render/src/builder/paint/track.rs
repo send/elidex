@@ -20,10 +20,11 @@ pub(crate) fn emit_track_background(
     cell: &dyn BoxModel,
     bg_images: Option<&BackgroundImages>,
     style: &ComputedStyle,
+    background_color: elidex_plugin::CssColor,
     dl: &mut DisplayList,
 ) {
     let part = cell.border_box();
-    let color = apply_opacity(style.background_color, style.opacity);
+    let color = apply_opacity(background_color, style.opacity);
     if color.a > 0 {
         dl.push(DisplayItem::SolidRect { rect: part, color });
     }
