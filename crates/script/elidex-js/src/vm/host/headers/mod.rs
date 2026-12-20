@@ -95,7 +95,6 @@
 mod iteration;
 mod methods;
 mod parse_init;
-mod record;
 mod validation;
 
 use super::super::shape::{self, PropertyAttrs};

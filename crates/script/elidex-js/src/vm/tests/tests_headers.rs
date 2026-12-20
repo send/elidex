@@ -573,3 +573,35 @@ fn record_rejects_invalid_byte_string_key_before_get() {
          rejected && calls === 0;"
     ));
 }
+
+#[test]
+fn record_keeps_source_across_gc_during_value_conversion() {
+    let mut vm = Vm::new();
+    let arm = vm.inner.create_native_function("arm", |ctx, _, _| {
+        ctx.vm.force_gc_before_next_alloc = true;
+        Ok(JsValue::Undefined)
+    });
+    vm.set_global("arm", JsValue::Object(arm));
+    assert!(eval_bool(
+        &mut vm,
+        "var h = new Headers({
+            get a() { return {toString() { arm(); return ({value:'A'}).value; }}; },
+            get b() { return this.last; },
+            last: 'B'
+        });
+        h.get('a') === 'A' && h.get('b') === 'B' && h.get('last') === 'B';"
+    ));
+    assert!(!vm.inner.force_gc_before_next_alloc);
+}
+
+#[test]
+fn record_includes_boxed_string_indices() {
+    let mut vm = Vm::new();
+    assert!(eval_bool(
+        &mut vm,
+        "var input = new String('ab');
+         Object.defineProperty(input, Symbol.iterator, {value:null});
+         var h = new Headers(input);
+         h.get('0') === 'a' && h.get('1') === 'b' && !h.has('length');"
+    ));
+}
