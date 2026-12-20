@@ -139,7 +139,9 @@ pub(super) fn compile_yield_star(
     fc.emit_u16(Op::GetLocal, close_flag_slot);
     let skip_close = fc.emit_jump(Op::JumpIfFalse);
     fc.emit_u16(Op::GetLocal, iter_slot);
-    fc.emit(Op::IteratorCloseThrow);
+    // §15.5.5: the missing-throw fallback closes with NormalCompletion(empty).
+    // A failure getting or calling return must escape before the fallback throw.
+    fc.emit(Op::IteratorClose);
     fc.patch_jump(skip_close);
     fc.emit(Op::Throw);
 
