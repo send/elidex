@@ -65,6 +65,12 @@ deny = [
     # transitive parents.  Any NEW direct dependent (e.g. a web-content XML path)
     # fails this bans check and forces re-evaluating the ignore.
     { name = "quick-xml", wrappers = ["wayland-scanner", "zbus_xml"] },
+    # These run code on another stack than the thread's own, which invalidates
+    # the bound that elidex-js caches per thread (`src/stack_guard.rs`).
+    { name = "stacker" },
+    { name = "psm" },
+    { name = "corosensei" },
+    { name = "wasmtime-internal-fiber" },
 ]
 
 [sources]

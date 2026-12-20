@@ -302,10 +302,7 @@ impl VmInner {
     fn drain_timer_fire_checkpoint(&mut self) {
         self.drain_microtasks();
         #[cfg(feature = "engine")]
-        {
-            self.drain_tasks();
-            self.flush_ce_reactions();
-        }
+        self.settle_tasks_and_reactions();
     }
 
     /// Fire every timer whose deadline is `<= now`.  Cancelled entries

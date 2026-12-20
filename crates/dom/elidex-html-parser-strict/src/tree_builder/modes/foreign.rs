@@ -247,7 +247,7 @@ fn start_tag(tb: &mut TreeBuilder, tag: &TagToken) -> Result<Flow, StrictParseEr
 /// adjustments to a copy of the token's name and attributes, insert the
 /// element, and — per §13.2.6.5 — pop it again if the start tag was
 /// self-closing. (The SVG `<script/>` special case, "act as a script end
-/// tag", also reduces to that pop, since strict mode never executes scripts.)
+/// tag", is that pop too: `pop_ended` records the script.)
 /// Shared by the in-body `<math>` / `<svg>` entry (§13.2.6.4.7) and the
 /// foreign "any other start tag" path (§13.2.6.5), so the insert-a-foreign-
 /// element step has a single home (relevant once `#11-xml-namespace` makes
@@ -258,7 +258,7 @@ pub(super) fn insert_foreign_start_tag(tb: &mut TreeBuilder, tag: &TagToken, nam
     foreign_adjust::adjust_foreign_start_tag(namespace, &mut name, &mut attrs);
     tb.insert_foreign_element(&name, &attrs, namespace);
     if tag.self_closing {
-        tb.pop();
+        tb.pop_ended();
     }
 }
 
@@ -279,7 +279,7 @@ fn end_tag(tb: &mut TreeBuilder, tag: &TagToken) -> Result<Flow, StrictParseErro
 /// the steps 3 / 6-7 HTML-namespace / fragment transitions are all recovery
 /// or fragment-only paths, which strict rejects. (A `</script>` end tag whose
 /// current node is the SVG `script` element lands here and pops — the same
-/// outcome as the spec's dedicated SVG-script arm, minus script execution.)
+/// outcome as the spec's dedicated SVG-script arm, which records the script here.)
 fn any_other_end_tag(tb: &mut TreeBuilder, token_name: &str) -> Result<Flow, StrictParseError> {
     // `token_name` is ASCII-lowercase (the tokenizer lowercases end-tag
     // names); SVG elements store a camel-cased tag name, so compare
@@ -291,7 +291,7 @@ fn any_other_end_tag(tb: &mut TreeBuilder, token_name: &str) -> Result<Flow, Str
         )
     });
     if matches_current {
-        tb.pop();
+        tb.pop_ended();
         Ok(Flow::Next)
     } else {
         Err(parse_error("misnested-end-tag-in-foreign-content"))

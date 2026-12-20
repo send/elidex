@@ -4,7 +4,7 @@ use elidex_ecs::{
     EcsDom, Entity, OutputDefaultValue, OutputValueOverride, TagType, MAX_ANCESTOR_DEPTH,
 };
 
-use crate::{FormControlKind, FormControlState};
+use crate::{is_submit_button, FormControlKind, FormControlState};
 
 /// The outcome of running the form submission algorithm
 /// (WHATWG HTML §4.10.22.3) for a given submitter.
@@ -289,21 +289,6 @@ pub fn find_form_ancestor(dom: &EcsDom, entity: Entity) -> Option<Entity> {
         current = dom.get_parent(e);
     }
     None
-}
-
-/// WHATWG HTML §4.10.3 The form element, `requestSubmit(submitter?)` step 1.1:
-/// a non-null submitter must be a submit button. Submit and image inputs
-/// qualify. Under HTML §4.10.6 a button qualifies in the Submit Button state,
-/// or in Auto with neither command attribute (`command`, `commandfor`) and
-/// no `select` parent (including no parent at all). The stored kind also accepts Auto buttons
-/// outside those conditions (`#11-button-type-auto-state`).
-///
-/// Caller maps `false` to `TypeError` per spec.
-#[must_use]
-pub fn is_submit_button(dom: &EcsDom, submitter: Entity) -> bool {
-    dom.world()
-        .get::<&FormControlState>(submitter)
-        .is_ok_and(|fcs| fcs.kind == FormControlKind::SubmitButton)
 }
 
 /// WHATWG HTML §4.10.3 The form element, `requestSubmit(submitter?)` step 1.2:

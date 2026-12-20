@@ -15,6 +15,7 @@
 pub mod charset;
 mod convert;
 mod element_init;
+mod recover;
 mod transport;
 
 use transport::Transport;
@@ -36,14 +37,13 @@ pub use charset::{detect_and_decode, DecodeResult, EncodingConfidence};
 // fragment caller routes through, so the raw strict entry never reaches a
 // caller un-derived.
 pub use elidex_html_parser_strict::{
-    parse_fragment_strict, Markup, ParseFragmentOptions, ParseResult, ParseTier, StrictParseError,
+    parse_fragment_strict, Markup, ParseFragmentOptions, ParseResult, ParseTier, ParsedScripts,
+    StrictParseError,
 };
 
 use convert::convert_document;
-use html5ever::parse_document;
-use html5ever::tendril::TendrilSink;
 use html5ever::ParseOpts;
-use markup5ever_rcdom::RcDom;
+use recover::{ConvertedScripts, Recovery};
 
 /// Parse an HTML5 document from a UTF-8 string.
 ///
@@ -56,8 +56,8 @@ pub fn parse_html(html: &str) -> ParseResult {
 
 fn recover_document(input: Markup<'_>) -> ParseResult {
     let (mode, html) = Transport::prepare(input);
-    let rc_dom = parse_document(RcDom::default(), decoded_options(true)).one(html.as_ref());
-    convert_document(rc_dom, mode)
+    let tree = Recovery::document(decoded_options(true)).one(html.as_ref());
+    convert_document(tree, mode)
 }
 
 fn decoded_options(scripting_enabled: bool) -> ParseOpts {
@@ -149,7 +149,7 @@ pub fn parse_html_fragment_checked<'a>(
         context_ns,
         LocalName::from(mode.context(&local).as_ref()),
     );
-    let sink = RcDom::default();
+    let sink = markup5ever_rcdom::RcDom::default();
     let attrs = dom
         .world()
         .get::<&elidex_ecs::Attributes>(context)
@@ -182,20 +182,14 @@ pub fn parse_html_fragment_checked<'a>(
         }
     });
     let scripting = !opts.scripting_disabled;
-    let rc_dom = html5ever::driver::parse_fragment_for_element(
-        sink,
-        decoded_options(scripting),
-        element,
-        scripting,
-        form,
-    )
-    .one(html.as_ref());
+    let tree = Recovery::fragment(sink, decoded_options(scripting), element, scripting, form)
+        .one(html.as_ref());
 
     // html5ever wraps the fragment children under a single synthetic `<html>`
     // element; unwrap to the handle whose children are the real fragment roots
     // (else use the document handle directly).
     let children_owner = {
-        let roots = rc_dom.document.children.borrow();
+        let roots = tree.rc_dom.document.children.borrow();
         match roots.as_slice() {
             [only] => match &only.data {
                 markup5ever_rcdom::NodeData::Element { name, .. }
@@ -203,9 +197,9 @@ pub fn parse_html_fragment_checked<'a>(
                 {
                     only.clone()
                 }
-                _ => rc_dom.document.clone(),
+                _ => tree.rc_dom.document.clone(),
             },
-            _ => rc_dom.document.clone(),
+            _ => tree.rc_dom.document.clone(),
         }
     };
 
@@ -224,7 +218,10 @@ pub fn parse_html_fragment_checked<'a>(
     // parent; `root` redirects to the context's node document (*initialize an HTML fragment parser* step 15),
     // so nothing the build creates holds the throwaway `document`, which would
     // dangle once it is destroyed (Codex PR380 R2).
-    convert::convert_fragment_top_level(&children_owner, root, dom, opts, mode);
+    let mut converted = ConvertedScripts::default();
+    convert::convert_fragment_top_level(&children_owner, root, dom, opts, mode, &mut converted);
+    let mut scripts = ParsedScripts::of_fragment(dom, context, opts);
+    converted.report(&tree, dom, &mut scripts);
     let detached = dom.finish_detached_fragment(root, document);
     if let Some(dispatcher) = saved {
         dom.set_mutation_dispatcher(dispatcher);
@@ -357,3 +354,6 @@ mod tests_template_owner;
 
 #[cfg(test)]
 mod tests_markup;
+
+#[cfg(test)]
+mod tests_scripts;

@@ -419,6 +419,7 @@ pub(super) fn native_element_set_html_unsafe(
         SetInnerHtmlOptions {
             allow_declarative_shadow: true,
             scripting_disabled: false,
+            whole_document: false,
         },
         brand_element,
     )
@@ -474,6 +475,7 @@ pub(super) fn native_shadow_root_set_html_unsafe(
         SetInnerHtmlOptions {
             allow_declarative_shadow: true,
             scripting_disabled: false,
+            whole_document: false,
         },
         brand_shadow_root,
     )

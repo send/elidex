@@ -37,6 +37,7 @@ fn image_builds_scene() {
             x: BgRepeatAxis::NoRepeat,
             y: BgRepeatAxis::NoRepeat,
         },
+        gap: Size::ZERO,
         opacity: 1.0,
     }]);
     build_scene(&mut scene, &dl, &mut fc);
@@ -120,6 +121,7 @@ fn image_repeat_builds_scene() {
             x: BgRepeatAxis::Repeat,
             y: BgRepeatAxis::Repeat,
         },
+        gap: Size::ZERO,
         opacity: 1.0,
     }]);
     build_scene(&mut scene, &dl, &mut fc);
@@ -137,6 +139,7 @@ fn tile_positions_no_repeat() {
         &area,
         &Point::new(10.0, 20.0),
         &Size::new(100.0, 50.0),
+        &Size::ZERO,
         &repeat,
     );
     assert_eq!(positions.len(), 1);
@@ -151,12 +154,159 @@ fn tile_positions_repeat() {
         x: BgRepeatAxis::Repeat,
         y: BgRepeatAxis::Repeat,
     };
-    let positions = compute_tile_positions(&area, &Point::ZERO, &Size::new(50.0, 50.0), &repeat);
-    // Must cover the entire painting area — at least 4 columns × 2 rows
-    assert!(positions.len() >= 8);
+    let positions = compute_tile_positions(
+        &area,
+        &Point::ZERO,
+        &Size::new(50.0, 50.0),
+        &Size::ZERO,
+        &repeat,
+    );
+    assert_eq!(positions.len(), 8);
     // All visible tiles must intersect the painting area
     for p in &positions {
         assert!(p.x < 200.0 && p.y < 100.0);
+    }
+}
+
+/// A tile outside the area would take the place of a visible one in the limit.
+#[test]
+fn repeated_tiles_start_at_the_first_visible_one() {
+    use elidex_plugin::background::{BgRepeat, BgRepeatAxis};
+    let repeat = BgRepeat {
+        x: BgRepeatAxis::Repeat,
+        y: BgRepeatAxis::Repeat,
+    };
+    let tiles = |area: f32, at: f32, tile: f32, gap: f32| {
+        compute_tile_positions(
+            &Rect::new(0.0, 0.0, area, area),
+            &Point::new(at, at),
+            &Size::new(tile, tile),
+            &Size::new(gap, gap),
+            &repeat,
+        )
+    };
+    let all = tiles(100.0, 0.0, 1.0, 0.0);
+    assert_eq!(all.len(), 10_000);
+    assert_eq!(all[0], Vector::new(0.0, 0.0));
+    assert_eq!(all[9_999], Vector::new(99.0, 99.0));
+
+    let row = |at: f32, gap: f32| -> Vec<f32> {
+        let all = tiles(40.0, at, 10.0, gap);
+        all.iter()
+            .filter(|t| t.y == all[0].y)
+            .map(|t| t.x)
+            .collect()
+    };
+    assert_eq!(row(3.0, 0.0), [-7.0, 3.0, 13.0, 23.0, 33.0]);
+    // At 4 the gap of 5 is before the first tile; at 8 the tile before it shows.
+    assert_eq!(row(-10.0, 5.0), [5.0, 20.0, 35.0]);
+    assert_eq!(row(-11.0, 5.0), [4.0, 19.0, 34.0]);
+    assert_eq!(row(4.0, 5.0), [4.0, 19.0, 34.0]);
+    assert_eq!(row(8.0, 5.0), [-7.0, 8.0, 23.0, 38.0]);
+
+    // The limit holds for the product of both axes.
+    assert_eq!(tiles(20_000.0, 0.0, 2.0, 0.1).len(), 10_000);
+}
+
+/// The image of an ordinary block whose first row and column are partly outside: 100
+/// tiles per axis show, and all fit in the limit, the last row too.
+#[test]
+fn background_of_a_block_is_filled_to_its_end() {
+    use elidex_ecs::{Attributes, BackgroundImages, EcsDom, ImageData};
+    use elidex_plugin::background::{
+        BackgroundImage, BackgroundList, BackgroundLists, BgPosition, BgPositionAxis,
+    };
+    let mut dom = EcsDom::new();
+    let root = dom.create_document_root();
+    let block = dom.create_element_ownerless_fixture("div", Attributes::default());
+    assert!(dom.append_child(root, block));
+    let style = elidex_plugin::ComputedStyle {
+        display: elidex_plugin::Display::Block,
+        background_lists: Some(Arc::new(BackgroundLists {
+            images: BackgroundList::single(BackgroundImage::Url("tile.png".into())),
+            positions: BackgroundList::single(BgPosition {
+                x: BgPositionAxis::Length(-0.5),
+                y: BgPositionAxis::Length(-0.5),
+            }),
+            ..BackgroundLists::initial().clone()
+        })),
+        ..Default::default()
+    };
+    let layout = elidex_plugin::LayoutBox {
+        content: Rect::new(5.0, 5.0, 99.0, 99.0),
+        ..Default::default()
+    };
+    let image = ImageData {
+        pixels: Arc::new(vec![255; 4]),
+        width: 1,
+        height: 1,
+    };
+    let images = BackgroundImages {
+        layers: vec![Some(Arc::new(image))],
+    };
+    dom.world_mut()
+        .insert(block, (style, layout, images))
+        .unwrap();
+
+    let list = crate::build_display_list(&dom, &elidex_text::FontDatabase::new());
+    let tiles: Vec<Vec<Vector>> = list
+        .iter()
+        .filter_map(|item| match item {
+            DisplayItem::Image {
+                painting_area,
+                position,
+                size,
+                gap,
+                repeat,
+                ..
+            } => Some(compute_tile_positions(
+                painting_area,
+                position,
+                size,
+                gap,
+                repeat,
+            )),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(tiles.len(), 1);
+    assert_eq!(tiles[0].len(), 10_000);
+    assert_eq!(tiles[0][0], Vector::new(-0.5, -0.5));
+    assert_eq!(tiles[0][9_999], Vector::new(98.5, 98.5));
+}
+
+#[test]
+fn tile_positions_large_offsets_preserve_phase() {
+    use elidex_plugin::background::BgRepeatAxis::{Repeat, Round};
+    for mode in [Repeat, Round] {
+        for origin in [33_554_432., -33_554_432.] {
+            assert_eq!(axis_tile_positions(mode, origin, 1., 0., 2.), [0., 1.]);
+        }
+        assert_eq!(
+            axis_tile_positions(mode, 33_554_432., 3., 0., 6.),
+            [-1., 2., 5.]
+        );
+        assert_eq!(
+            axis_tile_positions(mode, -33_554_432., 3., 0., 6.),
+            [-2., 1., 4.]
+        );
+        assert_eq!(
+            axis_tile_positions(mode, 0., f32::MIN_POSITIVE, 0., 1.).len(),
+            MAX_TILES
+        );
+    }
+}
+
+#[test]
+fn tile_positions_reject_invalid_geometry() {
+    use elidex_plugin::background::BgRepeatAxis::Repeat;
+    for invalid in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        assert!(axis_tile_positions(Repeat, 0., 1., invalid, 2.).is_empty());
+        assert!(axis_tile_positions(Repeat, invalid, 1., 0., 2.).is_empty());
+    }
+    for invalid in [0., -1., f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        assert!(axis_tile_positions(Repeat, 0., invalid, 0., 2.).is_empty());
+        assert!(axis_tile_positions(Repeat, 0., 1., 0., invalid).is_empty());
     }
 }
 
@@ -168,7 +318,13 @@ fn tile_positions_space() {
         x: BgRepeatAxis::Space,
         y: BgRepeatAxis::NoRepeat,
     };
-    let positions = compute_tile_positions(&area, &Point::ZERO, &Size::new(100.0, 50.0), &repeat);
+    let positions = compute_tile_positions(
+        &area,
+        &Point::ZERO,
+        &Size::new(100.0, 50.0),
+        &Size::ZERO,
+        &repeat,
+    );
     // floor(250/100) = 2 tiles in x, 1 in y → 2 tiles
     assert_eq!(positions.len(), 2);
     // First tile at x=0, second at x=150 (50px space between)
@@ -185,7 +341,13 @@ fn tile_positions_round() {
         y: BgRepeatAxis::NoRepeat,
     };
     // round(250/100) = 3 tiles, each 250/3 ≈ 83.3px
-    let positions = compute_tile_positions(&area, &Point::ZERO, &Size::new(100.0, 50.0), &repeat);
+    let positions = compute_tile_positions(
+        &area,
+        &Point::ZERO,
+        &Size::new(100.0, 50.0),
+        &Size::ZERO,
+        &repeat,
+    );
     // Must have at least 3 tiles covering the 250px area with ~83px tiles
     assert!(positions.len() >= 3);
 }

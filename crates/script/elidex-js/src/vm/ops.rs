@@ -25,6 +25,16 @@ pub(crate) const DENSE_ARRAY_LEN_LIMIT: usize = 1 << 27;
 /// Separate from array limit since strings are denser (2 bytes/unit vs 16 bytes/JsValue).
 pub(crate) const STRING_LEN_LIMIT: usize = 1 << 24;
 
+/// VM-defined limit for bytecode argument layout and bound argument joins.
+pub(super) const MAX_CALL_ARGS: usize = 65_536;
+
+pub(super) fn checked_arg_count(prefix: usize, tail: usize) -> Result<usize, VmError> {
+    prefix
+        .checked_add(tail)
+        .filter(|&count| count <= MAX_CALL_ARGS)
+        .ok_or_else(|| VmError::range_error("Too many call arguments"))
+}
+
 impl VmInner {
     /// Collect every value produced by `iterator` into a `Vec`.  Caps at
     /// [`DENSE_ARRAY_LEN_LIMIT`] to prevent a hostile user iterator from
@@ -33,50 +43,38 @@ impl VmInner {
     ///
     /// GC-safe against user-defined `.next()` methods: the iterator and
     /// each collected value are pushed onto `self.stack` while iteration
-    /// runs, so a GC cycle triggered by user code inside `iter_next` sees
+    /// runs, so a GC cycle triggered by user code inside `iter_next_with_method` sees
     /// them as roots.  Mirrors the pattern in
     /// [`Self::op_iterator_rest`].  The returned `Vec` is not itself a
     /// GC root; callers that allocate further before the values are
     /// placed into a GC-reachable container must re-root (or pass the
     /// `Vec` to [`Self::create_array_object`], which roots internally).
     pub(crate) fn collect_iterator(&mut self, iterator: JsValue) -> Result<Vec<JsValue>, VmError> {
-        let iter_slot = self.stack.len();
-        self.stack.push(iterator);
-        let values_start = self.stack.len();
-        loop {
-            let iter = self.stack[iter_slot]; // re-read in case stack moved
-            match self.iter_next(iter) {
-                Ok(Some(v)) => {
-                    if self.stack.len() - values_start >= DENSE_ARRAY_LEN_LIMIT {
-                        // §7.4.11: abrupt completion during iteration must
-                        // call IteratorClose (`.return()`).  Drop
-                        // collected values first but keep `iter` rooted
-                        // for the .return() call; if that call itself
-                        // throws, its error takes precedence over the
-                        // range-error we'd otherwise surface.
-                        self.stack.truncate(values_start);
-                        let close_result = self.iter_close(iter);
-                        self.stack.truncate(iter_slot);
-                        return Err(close_result.err().unwrap_or_else(|| {
-                            VmError::range_error("iterable exceeds implementation limit")
-                        }));
-                    }
-                    self.stack.push(v);
-                }
-                Ok(None) => break,
-                Err(e) => {
-                    // Err from `iter_next` means the iterator's own
-                    // `.next()` threw — the iterator is abandoned as-is,
-                    // no IteratorClose (per spec, an iterator that
-                    // threw is not closed again).
-                    self.stack.truncate(iter_slot);
-                    return Err(e);
-                }
+        let (mut frame, next) = self.root_iterator(iterator)?;
+        frame.collect_remaining(iterator, next, "iterable exceeds implementation limit")
+    }
+
+    /// Caller keeps both record fields rooted until the last step returns.
+    pub(super) fn collect_remaining(
+        &mut self,
+        iterator: JsValue,
+        next: JsValue,
+        limit_error: &'static str,
+    ) -> Result<Vec<JsValue>, VmError> {
+        let mut frame = self.push_stack_scope();
+        let start = frame.stack.len();
+        while let Some(value) = frame.iter_next_with_method(iterator, next)? {
+            if frame.stack.len() - start >= DENSE_ARRAY_LEN_LIMIT {
+                // Preserve close-error precedence at the implementation limit.
+                frame.stack.truncate(start);
+                return Err(frame
+                    .iter_close(iterator)
+                    .err()
+                    .unwrap_or_else(|| VmError::range_error(limit_error)));
             }
+            frame.stack.push(value);
         }
-        let out = self.stack[values_start..].to_vec();
-        self.stack.truncate(iter_slot);
-        Ok(out)
+        Ok(frame.stack[start..].to_vec())
     }
 }
 
@@ -538,7 +536,7 @@ impl VmInner {
     /// statement has a finally clause — the compiler emits a valid
     /// `finally_ip` for every such handler (including the
     /// try/finally-without-catch layout).  `None` means the original
-    /// bytecode encoded `0xFFFF` for the no-slot sentinel.
+    /// bytecode encoded `u32::MAX` for the no-slot sentinel.
     pub(super) fn route_to_next_finally(
         &mut self,
         completion: super::value::FrameCompletion,
@@ -659,25 +657,24 @@ impl VmInner {
 // ---------------------------------------------------------------------------
 
 impl VmInner {
-    /// Call `iterator.next()` and return `Some(value)` if not done,
-    /// or `None` when the iterator is exhausted (`done=true`).
-    /// Returns `Err(TypeError)` for protocol violations.
-    pub(crate) fn iter_next(&mut self, iter_val: JsValue) -> Result<Option<JsValue>, VmError> {
-        let JsValue::Object(iter_id) = iter_val else {
+    /// ECMA-262 §7.4.3 GetIteratorFromMethod and §7.4.2 GetIteratorDirect.
+    /// Keep the iterator alive during Get and both values until the drain ends.
+    pub(crate) fn root_iterator(
+        &mut self,
+        iterator: JsValue,
+    ) -> Result<(super::temp_root::VmStackScope<'_>, JsValue), VmError> {
+        let JsValue::Object(id) = iterator else {
             return Err(VmError::type_error("iterator value is not an object"));
         };
-
-        // Generic iterator protocol (.next() call + {value, done}).
-        // No fast paths — optimise in M4-11 (inline caches) where we can
-        // safely guard against `.next` override.
-        let next_key = PropertyKey::String(self.well_known.next);
-        let next_fn = match get_property(self, iter_id, next_key) {
-            Some(result) => self.resolve_property(result, iter_val)?,
-            None => return Err(VmError::type_error("iterator.next is not defined")),
-        };
-        self.iter_next_with_method(iter_val, next_fn)
+        let mut frame = self.push_stack_scope();
+        frame.stack.push(iterator);
+        let key = PropertyKey::String(frame.well_known.next);
+        let next = frame.get_property_value(id, key)?;
+        frame.stack.push(next);
+        Ok((frame, next))
     }
 
+    /// ECMA-262 §7.4.10 IteratorStepValue with a captured `[[NextMethod]]`.
     pub(crate) fn iter_next_with_method(
         &mut self,
         iter_val: JsValue,
@@ -687,19 +684,16 @@ impl VmInner {
         let JsValue::Object(result_id) = result else {
             return Err(VmError::type_error("iterator.next() must return an object"));
         };
-        let done_key = PropertyKey::String(self.well_known.done);
-        let done = match get_property(self, result_id, done_key) {
-            Some(result) => self.resolve_property(result, JsValue::Object(result_id))?,
-            None => JsValue::Boolean(false),
-        };
-        if to_boolean(self, done) {
+        // Either getter may run JS and trigger collection.
+        let mut frame = self.push_stack_scope();
+        frame.stack.push(result);
+        let done_key = PropertyKey::String(frame.well_known.done);
+        let done = frame.get_property_value(result_id, done_key)?;
+        if to_boolean(&frame, done) {
             return Ok(None);
         }
-        let value_key = PropertyKey::String(self.well_known.value);
-        let value = match get_property(self, result_id, value_key) {
-            Some(result) => self.resolve_property(result, JsValue::Object(result_id))?,
-            None => JsValue::Undefined,
-        };
+        let value_key = PropertyKey::String(frame.well_known.value);
+        let value = frame.get_property_value(result_id, value_key)?;
         Ok(Some(value))
     }
 }
@@ -740,8 +734,11 @@ impl VmInner {
         // last, are returned for the splice below.  Shared with
         // `construct_synchronous`, so `new BoundCtor()` and `super()`
         // over a bound constructor resolve identically.
-        let (ctor_id, prepended) =
-            self.admit_construct(constructor, super::construct_admission::ConstructEntry::New)?;
+        let (ctor_id, prepended) = self.admit_construct(
+            constructor,
+            super::construct_admission::ConstructEntry::New,
+            argc,
+        )?;
         let prepended_len = prepended.len();
         if !prepended.is_empty() {
             // Replace the constructor slot with the unwrapped target and
@@ -833,17 +830,17 @@ impl VmInner {
             .get(const_idx as usize)
             .ok_or_else(|| VmError::internal("closure constant out of bounds"))?;
 
-        let compiled = match constant {
-            Constant::Function(f) => (**f).clone(),
-            _ => return Err(VmError::internal("expected function constant for Closure")),
+        let Constant::RegisteredFunction(func_id) = *constant else {
+            return Err(VmError::internal(
+                "expected a registered function constant for Closure",
+            ));
         };
 
+        let compiled = self.get_compiled(func_id);
         let upvalue_descs = compiled.upvalues.clone();
         let is_arrow = compiled.is_arrow;
         let observes_this_environment = compiled.observes_this_environment;
         let name = compiled.name.clone();
-
-        let func_id = self.register_function(compiled);
 
         // Build upvalue IDs from descriptors.
         let frame = self.frames.last().unwrap();

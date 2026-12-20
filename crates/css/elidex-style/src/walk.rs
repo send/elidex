@@ -4,9 +4,7 @@ use elidex_css::media::MediaEnvironment;
 use elidex_css::{parse_stylesheet_with_registry, Declaration, Origin, PseudoElement, Stylesheet};
 use elidex_css_anim::resolve::{resolve_anim_property, ANIM_LONGHAND_NAMES};
 use elidex_css_anim::style::AnimStyle;
-use elidex_ecs::{
-    Attributes, EcsDom, ElementState, Entity, PseudoElementMarker, TagType, MAX_ANCESTOR_DEPTH,
-};
+use elidex_ecs::{EcsDom, ElementState, Entity, PseudoElementMarker, TagType, MAX_ANCESTOR_DEPTH};
 use elidex_plugin::{ComputedStyle, CssValue, Display, Overflow, ViewportOverflow};
 
 use crate::cascade::{
@@ -539,7 +537,8 @@ fn set_link_state(dom: &mut EcsDom, entity: Entity) {
 
 /// Check if an entity is a link element per Selectors §3.2.
 ///
-/// Matches `<a>`, `<area>`, and `<link>` elements that have an `href` attribute.
+/// Matches `<a>`, `<area>`, and `<link>` elements that have an `href` attribute
+/// (an SVG `<a>` also by `xlink:href`).
 fn is_link_element(dom: &EcsDom, entity: Entity) -> bool {
     let is_link_tag = dom
         .world()
@@ -548,9 +547,7 @@ fn is_link_element(dom: &EcsDom, entity: Entity) -> bool {
     if !is_link_tag {
         return false;
     }
-    dom.world()
-        .get::<&Attributes>(entity)
-        .is_ok_and(|attrs| attrs.get("href").is_some())
+    dom.href_reference(entity).is_some()
 }
 
 // ---------------------------------------------------------------------------

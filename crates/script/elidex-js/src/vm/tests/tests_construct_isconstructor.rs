@@ -396,6 +396,7 @@ fn t_order() {
 /// a `CallShape::IllegalConstructor` native exactly as `new` does, and
 /// a `CallShape::CallableOnly` one by name; `new null()` keeps the
 /// `New` entry's non-Object message.
+#[cfg(feature = "engine")]
 #[test]
 fn t_messages() {
     let rows = vec![

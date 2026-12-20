@@ -5,9 +5,10 @@
 //! [`check_entry`] is the one check site of the four VM entries
 //! ([`EntryKind`]): each entry calls it as its first statement (CP-3a after
 //! its argument coercions) and propagates its error.  There is no wrapper and
-//! no rewrite of the entry's result.  The probe itself (`ensure_stack`) is
-//! PR-1's / PR-1b's; until then the body is the `#[cfg(test)]` injection only,
-//! and a non-test build returns `Ok(())`.
+//! no rewrite of the entry's result.  For the entries into the interpreter it
+//! asks [`crate::stack_guard`] for room on the Rust stack.  The wasm entries
+//! need a larger reserve, which depends on wasmtime's own limit; that check is
+//! not there yet (`#11-vm-call-depth-guard`, plan PR-1b).
 //!
 //! # Test-only injection
 //!
@@ -58,15 +59,18 @@ pub(crate) enum EntryKind {
     WasmInstantiate,
 }
 
-/// The one check site of the four entries (P0a-1 §4.2).  At P0a-1 its body
-/// is the test-only injection; a non-test build returns `Ok(())`.
+/// The one check site of the four entries (P0a-1 §4.2): fails when the Rust
+/// stack has too little room left for the entry.
 #[inline]
 pub(crate) fn check_entry(kind: EntryKind) -> Result<(), VmError> {
     #[cfg(test)]
     hook(CheckKind::Entry(kind))?;
-    #[cfg(not(test))]
-    let _ = kind;
-    Ok(())
+    match kind {
+        EntryKind::Call | EntryKind::Resume => {
+            crate::stack_guard::ensure_stack().map_err(|_| VmError::resource_limit())
+        }
+        EntryKind::WasmCall | EntryKind::WasmInstantiate => Ok(()),
+    }
 }
 
 #[cfg(test)]

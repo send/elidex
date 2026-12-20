@@ -64,7 +64,12 @@ pub(crate) fn build_url_with_handle(
     network_handle: Rc<elidex_net::broker::NetworkHandle>,
     cookie_jar: Arc<elidex_net::CookieJar>,
 ) -> Result<PipelineResult, elidex_navigation::LoadError> {
-    let loaded = elidex_navigation::load_document(url, &network_handle, None)?;
+    let sandbox_flags = pre_eval_state
+        .as_ref()
+        .map_or(elidex_plugin::SandboxingFlagSet::unsandboxed(), |inputs| {
+            inputs.sandbox_flags
+        });
+    let loaded = elidex_navigation::load_document(url, &network_handle, None, sandbox_flags)?;
     // Derive the frame security from the post-redirect loaded URL: the origin
     // (and its credentialless/sandbox opaqueness) is a property of the document
     // that actually loaded, not of the requested URL (F-a/F-c).

@@ -182,19 +182,18 @@ fn tag_names_and_foreign_adjustments_keep_existing_behavior() {
     assert_eq!(roots.len(), 1);
     assert!(dom.has_tag(roots[0], "x-�"));
     assert!(dom.has_tag(dom.children(roots[0])[0], "b"));
-    for (source, expected) in [
-        ("<svg><a href='1' xlink:href='2'>@</a></svg>", "2"),
-        ("<svg><a xlink:href='2' href='1'>@</a></svg>", "1"),
+    for source in [
+        "<svg><a href='1' xlink:href='2'>@</a></svg>",
+        "<svg><a xlink:href='2' href='1'>@</a></svg>",
     ] {
         let (dom, roots) = fragment(source);
         let result = parse_progressive_dom(&markup(source));
         let a = find_tag(&result.dom, result.document, "a").unwrap();
-        assert_eq!(result.dom.get_attribute(a, "href"), Some(expected.into()));
+        assert_eq!(result.dom.get_attribute(a, "href"), Some("1".into()));
+        assert_eq!(result.dom.get_attribute(a, "xlink:href"), Some("2".into()));
         let link = dom.children(roots[0])[0];
-        assert_eq!(
-            dom.world().get::<&Attributes>(link).unwrap().get("href"),
-            Some(&expected.into())
-        );
+        assert_eq!(dom.get_attribute(link, "href"), Some("1".into()));
+        assert_eq!(dom.get_attribute(link, "xlink:href"), Some("2".into()));
         assert_eq!(data(&dom, dom.children(link)[0]), [0xd800]);
     }
     // #11-html-processing-instruction-states owns the backend node kind.
@@ -206,6 +205,37 @@ fn tag_names_and_foreign_adjustments_keep_existing_behavior() {
         .0
         .units()
         .any(|u| u == 0xd800));
+}
+
+/// Every name that html5ever splits into a prefix and a local name is stored
+/// as it was written, by both parsers.
+#[test]
+fn foreign_attributes_keep_their_qualified_names() {
+    let markup = "<svg xmlns='a' xmlns:xlink='b' xlink:title='c' title='d' \
+                  xml:lang='e' lang='f'></svg>";
+    let strict = format!("<!DOCTYPE html><html><head></head><body>{markup}</body></html>");
+    for (source, tier) in [
+        (strict.as_str(), ParseTier::Clean),
+        (markup, ParseTier::Recovered),
+    ] {
+        let result = crate::parse_progressive_str(source);
+        assert_eq!(result.tier, tier);
+        let svg = find_tag(&result.dom, result.document, "svg").unwrap();
+        for (name, value) in [
+            ("xmlns", "a"),
+            ("xmlns:xlink", "b"),
+            ("xlink:title", "c"),
+            ("title", "d"),
+            ("xml:lang", "e"),
+            ("lang", "f"),
+        ] {
+            assert_eq!(
+                result.dom.get_attribute(svg, name),
+                Some(value.into()),
+                "{name}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -338,30 +368,28 @@ fn completed_tree_is_independent_of_backend_feed_boundaries() {
         let input = markup(fixture);
         let (mode, encoded) = Transport::prepare((&input).into());
         for is_fragment in [true, false] {
-            let mut parser = if is_fragment {
-                html5ever::parse_fragment(
-                    RcDom::default(),
-                    decoded_options(true),
-                    html5ever::QualName::new(None, html5ever::ns!(html), "div".into()),
-                    Vec::new(),
-                    true,
-                )
+            let parser = if is_fragment {
+                let sink = markup5ever_rcdom::RcDom::default();
+                let name = html5ever::QualName::new(None, html5ever::ns!(html), "div".into());
+                let context = html5ever::tree_builder::create_element(&sink, name, Vec::new());
+                Recovery::fragment(sink, decoded_options(true), context, true, None)
             } else {
-                parse_document(RcDom::default(), decoded_options(true))
+                Recovery::document(decoded_options(true))
             };
             for c in encoded.chars() {
-                parser.process(c.to_string().into());
+                parser.feed(c.to_string().into());
             }
             let rc = parser.finish();
             if is_fragment {
                 let mut dom = EcsDom::new();
                 let root = dom.create_element_ownerless_fixture("html", Attributes::default());
                 convert::convert_fragment_top_level(
-                    &rc.document.children.borrow()[0],
+                    &rc.rc_dom.document.children.borrow()[0],
                     root,
                     &mut dom,
                     ParseFragmentOptions::default(),
                     mode,
+                    &mut ConvertedScripts::default(),
                 );
                 let (whole, roots) = fragment(fixture);
                 let children = dom.children(root);
@@ -575,6 +603,7 @@ fn recovered_attribute_derived_data_and_nested_destinations() {
             ParseFragmentOptions {
                 allow_declarative_shadow: true,
                 scripting_disabled: false,
+                whole_document: false,
             },
         );
         let shadow = dom.get_shadow_root(roots[0]);

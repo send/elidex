@@ -389,6 +389,8 @@ pub(super) fn reconcile_flows(
             ColumnFlowSlice {
                 flow_groups: carrier_groups,
                 atomic_repositions: carrier_atomics,
+                // The caller adds them.
+                line_rects: Vec::new(),
             },
         );
     } else {

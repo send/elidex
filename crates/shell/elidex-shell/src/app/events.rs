@@ -1,6 +1,6 @@
 //! Mouse and keyboard event handling.
 
-use elidex_ecs::{Attributes, Entity, TagType, MAX_ANCESTOR_DEPTH};
+use elidex_ecs::{Entity, TagType, MAX_ANCESTOR_DEPTH};
 use elidex_plugin::{EventPayload, KeyboardEventInit, MouseEventInit};
 use elidex_script_session::{DispatchEvent, NavigationType};
 
@@ -216,13 +216,9 @@ pub(crate) fn find_link_ancestor_with_target(
         }
         if let Ok(tag) = dom.world().get::<&TagType>(e) {
             if tag.0 == "a" {
-                if let Ok(attrs) = dom.world().get::<&Attributes>(e) {
-                    if let Some(href) = attrs.get("href") {
-                        if !href.is_empty() {
-                            let target = attrs.get("target").cloned();
-                            return Some((href.to_scalar().into_owned(), target));
-                        }
-                    }
+                if let Some(href) = dom.href_reference(e).filter(|href| !href.is_empty()) {
+                    let target = dom.get_attribute(e, "target");
+                    return Some((href.to_scalar().into_owned(), target));
                 }
             }
         }
@@ -230,4 +226,36 @@ pub(crate) fn find_link_ancestor_with_target(
         depth += 1;
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::find_link_ancestor;
+
+    #[test]
+    fn svg_link_is_followed_by_href_before_xlink_href() {
+        for (attributes, expected) in [
+            ("href=a", Some("a")),
+            ("xlink:href=b", Some("b")),
+            ("xlink:href=b href=a", Some("a")),
+            ("href='' xlink:href=b", None),
+        ] {
+            let body = format!("<svg><a {attributes}><g></g></a></svg>");
+            for html in [
+                format!("<!DOCTYPE html><html><head></head><body>{body}</body></html>"),
+                body.clone(),
+            ] {
+                let dom = elidex_html_parser::parse_progressive_str(&html).dom;
+                let inner = dom.query_by_tag("g")[0];
+                let found = find_link_ancestor(&dom, inner);
+                assert_eq!(found.as_deref(), expected, "{html}");
+            }
+        }
+    }
+
+    #[test]
+    fn html_link_is_not_followed_by_xlink_href() {
+        let dom = elidex_html_parser::parse_progressive_str("<a xlink:href=b><i></i></a>").dom;
+        assert_eq!(find_link_ancestor(&dom, dom.query_by_tag("i")[0]), None);
+    }
 }

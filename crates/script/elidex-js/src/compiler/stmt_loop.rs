@@ -4,25 +4,26 @@
 //! graph rather than the line count: `compile_forin_left_binding` moved because
 //! only these arms call it.
 //!
-//! Each arm is entered from `compile_stmt` and re-enters it for the loop body.
+//! Each arm is entered from `compile_stmt`, a `for` in its own scope, and
+//! re-enters it for the loop body.
 
 use crate::arena::NodeId;
 #[allow(clippy::wildcard_imports)]
 use crate::ast::*;
 use crate::bytecode::opcode::Op;
 use crate::scope::ScopeAnalysis;
-use crate::span::Span;
 
 use super::expr::compile_expr;
-use super::expr_assign::{emit_unsupported, unsupported_member_target};
+use super::expr_assign::{
+    compile_identifier_store, emit_unsupported, unsupported_member_target, Store,
+};
 use super::function::FunctionCompiler;
 use super::resolve::FunctionScope;
-use super::stmt::{compile_stmt, find_child_block_scope};
+use super::stmt::compile_stmt;
 use super::stmt_destructure::{compile_destructure_pattern, compile_pattern_store};
 use super::CompileError;
 
 /// `for (left in right) body` — ECMA-262 §14.7.5.
-#[allow(clippy::too_many_arguments)] // (fc, prog, analysis, func_scopes) is the compiler-wide convention
 pub(super) fn compile_for_in(
     fc: &mut FunctionCompiler,
     prog: &Program,
@@ -31,12 +32,7 @@ pub(super) fn compile_for_in(
     left: &ForInOfLeft,
     right: NodeId<Expr>,
     body: NodeId<Stmt>,
-    span: Span,
 ) -> Result<(), CompileError> {
-    let saved_scope = fc.current_scope_idx;
-    if let Some(child_scope) = find_child_block_scope(analysis, fc.current_scope_idx, span) {
-        fc.current_scope_idx = child_scope;
-    }
     compile_expr(fc, prog, analysis, func_scopes, right)?;
     fc.emit(Op::ForInIterator);
     let loop_start = fc.pc();
@@ -53,12 +49,10 @@ pub(super) fn compile_for_in(
     fc.emit(Op::Pop); // pop leftover key from done path
     fc.emit(Op::Pop); // pop iterator
     fc.pop_loop();
-    fc.current_scope_idx = saved_scope;
     Ok(())
 }
 
 /// `for (left of right) body` — ECMA-262 §14.7.5.
-#[allow(clippy::too_many_arguments)] // (fc, prog, analysis, func_scopes) is the compiler-wide convention
 pub(super) fn compile_for_of(
     fc: &mut FunctionCompiler,
     prog: &Program,
@@ -67,12 +61,7 @@ pub(super) fn compile_for_of(
     left: &ForInOfLeft,
     right: NodeId<Expr>,
     body: NodeId<Stmt>,
-    span: Span,
 ) -> Result<(), CompileError> {
-    let saved_scope = fc.current_scope_idx;
-    if let Some(child_scope) = find_child_block_scope(analysis, fc.current_scope_idx, span) {
-        fc.current_scope_idx = child_scope;
-    }
     compile_expr(fc, prog, analysis, func_scopes, right)?;
     fc.emit(Op::GetIterator);
     // Save iterator to a temp local so return/throw can close it.
@@ -98,9 +87,7 @@ pub(super) fn compile_for_of(
 
     // Wrap the loop body in an implicit exception handler so that
     // an uncaught throw from the body closes the iterator.
-    let handler_pos = fc.pc();
-    fc.emit_u16_u16(Op::PushExceptionHandler, 0, 0);
-    let handler_patch_pos = handler_pos + 1; // offset of catch u16
+    let handler_patch_pos = fc.emit_exception_handler();
 
     let loop_start = fc.pc();
     fc.push_for_of_loop(loop_start, iter_slot);
@@ -156,7 +143,6 @@ pub(super) fn compile_for_of(
     fc.patch_exception_handler(handler_patch_pos, Some(catch_ip), None);
 
     fc.pop_loop();
-    fc.current_scope_idx = saved_scope;
     Ok(())
 }
 
@@ -222,12 +208,7 @@ pub(super) fn compile_for(
     test: Option<NodeId<Expr>>,
     update: Option<NodeId<Expr>>,
     body: NodeId<Stmt>,
-    span: Span,
 ) -> Result<(), CompileError> {
-    let saved_scope = fc.current_scope_idx;
-    if let Some(child_scope) = find_child_block_scope(analysis, fc.current_scope_idx, span) {
-        fc.current_scope_idx = child_scope;
-    }
     // Init.
     if let Some(for_init) = init {
         match for_init {
@@ -297,7 +278,6 @@ pub(super) fn compile_for(
         fc.patch_jump(patch);
     }
     fc.pop_loop();
-    fc.current_scope_idx = saved_scope;
     Ok(())
 }
 
@@ -325,37 +305,8 @@ fn compile_forin_left_binding(
             // Assignment target (e.g. `for (x in obj)`).
             let expr = prog.exprs.get(*expr_id);
             if let ExprKind::Identifier(atom) = &expr.kind {
-                // Store the value to the identifier.
-                let loc = super::resolve::resolve_identifier(
-                    *atom,
-                    fc.func_scope_idx,
-                    fc.current_scope_idx,
-                    func_scopes,
-                    analysis,
-                );
-                match loc {
-                    super::resolve::VarLocation::Local(slot) => {
-                        fc.emit_u16(Op::SetLocal, slot);
-                        fc.emit(Op::Pop);
-                    }
-                    super::resolve::VarLocation::Upvalue(idx) => {
-                        fc.emit_u16(Op::SetUpvalue, idx);
-                        fc.emit(Op::Pop);
-                    }
-                    super::resolve::VarLocation::Global => {
-                        let name = prog.interner.get(*atom);
-                        let idx = fc.add_name_u16(name);
-                        fc.emit_u16(Op::SetGlobal, idx);
-                        fc.emit(Op::Pop);
-                    }
-                    // No store path for an import binding, so the value was
-                    // discarded and the loop ran with the target unwritten.
-                    // Slot: `#11-vm-assignment-target-completeness`.
-                    super::resolve::VarLocation::Module(_) => {
-                        fc.emit(Op::Pop);
-                        emit_unsupported(fc, "assignment to an imported binding is not supported");
-                    }
-                }
+                compile_identifier_store(fc, prog, analysis, func_scopes, *atom, Store::Assign);
+                fc.emit(Op::Pop);
             } else {
                 // A for-in/of head is a third *lowering* of an assignment
                 // target, not a third set of targets. ECMA-262 §14.7.5.7

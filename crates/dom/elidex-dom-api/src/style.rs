@@ -33,6 +33,15 @@ fn inline_style_registry() -> &'static elidex_plugin::CssPropertyRegistry {
     elidex_style::default_css_property_registry()
 }
 
+/// The immutable default grammar is shared across VMs. Each VM owns
+/// its own mutable prototype and accessor functions.
+#[must_use]
+pub fn style_attributes() -> &'static std::collections::BTreeMap<String, &'static str> {
+    static ATTRIBUTES: std::sync::OnceLock<std::collections::BTreeMap<String, &'static str>> =
+        std::sync::OnceLock::new();
+    ATTRIBUTES.get_or_init(|| elidex_css::css_style_attributes(inline_style_registry()))
+}
+
 /// Ensure an `InlineStyle` component exists on the entity, hydrating it
 /// from `attrs("style")` when absent (the canonical, registry-aware
 /// derivation). This is the single InlineStyle materialization point:

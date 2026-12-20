@@ -28,7 +28,8 @@ pub use substitution::parse_var_function;
 // parser-dispatcher file stays under the 1000-line growth guard.
 mod cssom;
 pub use cssom::{
-    parse_inline_style, parse_value_for_property, serialize_declaration_value_for_storage,
+    css_style_attributes, parse_inline_style, parse_value_for_property,
+    serialize_declaration_value_for_storage,
 };
 
 #[cfg(test)]
@@ -297,352 +298,362 @@ impl<'a> PropertyGrammar<'a> {
     }
 }
 
-#[allow(clippy::too_many_lines)]
-fn builtin_parser(name: &str) -> Option<BuiltinParser> {
-    Some(match name {
-        // --- Shorthand properties ---
-        "margin" => |_, input| {
-            box_model::expand_four_sides(input, "margin", parse_length_percentage_or_auto)
-        },
-        "padding" => {
-            |_, input| box_model::expand_four_sides(input, "padding", parse_length_or_percentage)
-        }
-        "border" => |_, input| box_model::parse_border_shorthand(input),
-        "border-top" => |_, input| box_model::parse_border_side_shorthand(input, "top"),
-        "border-right" => |_, input| box_model::parse_border_side_shorthand(input, "right"),
-        "border-bottom" => |_, input| box_model::parse_border_side_shorthand(input, "bottom"),
-        "border-left" => |_, input| box_model::parse_border_side_shorthand(input, "left"),
+// CSSOM and parsing must see precisely the same built-in names.
+macro_rules! builtin_properties {
+    ($($($name:literal)|+ => $parser:expr),+ $(,)?) => {
+        const BUILTIN_NAMES: &[&str] = &[$($($name,)+)+];
 
-        // --- Keyword properties ---
-        "display" => |name, input| {
+        #[allow(clippy::too_many_lines)]
+        fn builtin_parser(name: &str) -> Option<BuiltinParser> {
+            Some(match name {
+                $($($name)|+ => $parser,)+
+                _ => return None,
+            })
+        }
+    };
+}
+
+builtin_properties! {
+    // --- Shorthand properties ---
+    "margin" => |_, input| {
+        box_model::expand_four_sides(input, "margin", parse_length_percentage_or_auto)
+    },
+    "padding" => {
+        |_, input| box_model::expand_four_sides(input, "padding", parse_length_or_percentage)
+    },
+    "border" => |_, input| box_model::parse_border_shorthand(input),
+    "border-top" => |_, input| box_model::parse_border_side_shorthand(input, "top"),
+    "border-right" => |_, input| box_model::parse_border_side_shorthand(input, "right"),
+    "border-bottom" => |_, input| box_model::parse_border_side_shorthand(input, "bottom"),
+    "border-left" => |_, input| box_model::parse_border_side_shorthand(input, "left"),
+
+    // --- Keyword properties ---
+    "display" => |name, input| {
+        parse_keyword_property(
+            input,
+            name,
+            &[
+                "block",
+                "inline",
+                "inline-block",
+                "none",
+                "flex",
+                "inline-flex",
+                "list-item",
+                "grid",
+                "inline-grid",
+                "table",
+                "inline-table",
+                "table-caption",
+                "table-row",
+                "table-cell",
+                "table-row-group",
+                "table-header-group",
+                "table-footer-group",
+                "table-column",
+                "table-column-group",
+                "contents",
+            ],
+        )
+    },
+    "position" => |name, input| {
+        parse_keyword_property(
+            input,
+            name,
+            &["static", "relative", "absolute", "fixed", "sticky"],
+        )
+    },
+    "border-top-style" | "border-right-style" | "border-bottom-style" | "border-left-style" => {
+        |name, input| {
             parse_keyword_property(
                 input,
                 name,
                 &[
-                    "block",
-                    "inline",
-                    "inline-block",
-                    "none",
-                    "flex",
-                    "inline-flex",
-                    "list-item",
-                    "grid",
-                    "inline-grid",
-                    "table",
-                    "inline-table",
-                    "table-caption",
-                    "table-row",
-                    "table-cell",
-                    "table-row-group",
-                    "table-header-group",
-                    "table-footer-group",
-                    "table-column",
-                    "table-column-group",
-                    "contents",
+                    "none", "hidden", "solid", "dashed", "dotted", "double", "groove", "ridge",
+                    "inset", "outset",
                 ],
             )
-        },
-        "position" => |name, input| {
-            parse_keyword_property(
-                input,
-                name,
-                &["static", "relative", "absolute", "fixed", "sticky"],
-            )
-        },
-        "border-top-style" | "border-right-style" | "border-bottom-style" | "border-left-style" => {
-            |name, input| {
-                parse_keyword_property(
-                    input,
-                    name,
-                    &[
-                        "none", "hidden", "solid", "dashed", "dotted", "double", "groove", "ridge",
-                        "inset", "outset",
-                    ],
-                )
-            }
         }
+    },
 
-        // --- Color properties ---
-        "color"
-        | "background-color"
-        | "border-top-color"
-        | "border-right-color"
-        | "border-bottom-color"
-        | "border-left-color"
-        | "text-decoration-color" => |name, input| parse_color_property(input, name),
+    // --- Color properties ---
+    "color"
+    | "background-color"
+    | "border-top-color"
+    | "border-right-color"
+    | "border-bottom-color"
+    | "border-left-color"
+    | "text-decoration-color" => |name, input| parse_color_property(input, name),
 
-        // --- Length/percentage/auto properties ---
-        "width" | "height" | "margin-top" | "margin-right" | "margin-bottom" | "margin-left" => {
-            |name, input| parse_value_property(input, name, parse_length_percentage_or_auto)
+    // --- Length/percentage/auto properties ---
+    "width" | "height" | "margin-top" | "margin-right" | "margin-bottom" | "margin-left" => {
+        |name, input| parse_value_property(input, name, parse_length_percentage_or_auto)
+    },
+
+    // --- Length/percentage properties (no auto) ---
+    "padding-top" | "padding-right" | "padding-bottom" | "padding-left" => {
+        |name, input| parse_value_property(input, name, parse_length_or_percentage)
+    },
+
+    // --- Border width ---
+    "border-top-width" | "border-right-width" | "border-bottom-width" | "border-left-width" => {
+        |name, input| box_model::parse_border_width_property(input, name)
+    },
+
+    // --- Font shorthand ---
+    "font" => |_, input| font::parse_font_shorthand(input),
+
+    // --- Font properties ---
+    "font-size" => |_, input| font::parse_font_size(input),
+    "font-weight" => |_, input| font::parse_font_weight(input),
+    "font-style" => {
+        |name, input| parse_keyword_property(input, name, &["normal", "italic", "oblique"])
+    },
+    "font-family" => |_, input| font::parse_font_family(input),
+
+    // --- Line height ---
+    "line-height" => |_, input| font::parse_line_height(input),
+
+    // --- Box model ---
+    "box-sizing" => {
+        |name, input| parse_keyword_property(input, name, &["content-box", "border-box"])
+    },
+    "border-radius" => |_, input| misc::parse_border_radius(input),
+    "border-top-left-radius"
+    | "border-top-right-radius"
+    | "border-bottom-right-radius"
+    | "border-bottom-left-radius" => {
+        |name, input| parse_value_property(input, name, parse_non_negative_length_or_percentage)
+    },
+    "opacity" => |_, input| misc::parse_opacity(input),
+
+    // --- Text alignment ---
+    "text-align" => |_, input| misc::parse_text_align(input),
+
+    // --- Text transform ---
+    "text-transform" => |name, input| {
+        parse_keyword_property(
+            input,
+            name,
+            &["none", "uppercase", "lowercase", "capitalize"],
+        )
+    },
+
+    // --- Text decoration ---
+    "text-decoration-line" => |_, input| misc::parse_text_decoration_line(input),
+    "text-decoration" => |_, input| misc::parse_text_decoration_shorthand(input),
+    "text-decoration-style" => |name, input| {
+        parse_keyword_property(
+            input,
+            name,
+            &["solid", "double", "dotted", "dashed", "wavy"],
+        )
+    },
+    // --- Letter/word spacing ---
+    "letter-spacing" => |_, input| misc::parse_spacing(input, "letter-spacing"),
+    "word-spacing" => |_, input| misc::parse_spacing(input, "word-spacing"),
+
+    // --- White-space ---
+    "white-space" => |name, input| {
+        parse_keyword_property(
+            input,
+            name,
+            &["normal", "pre", "nowrap", "pre-wrap", "pre-line"],
+        )
+    },
+
+    // --- Overflow ---
+    "overflow" => |_, input| misc::parse_overflow(input),
+    "overflow-x" | "overflow-y" => |name, input| {
+        parse_keyword_property(
+            input,
+            name,
+            &["visible", "hidden", "scroll", "auto", "clip"],
+        )
+    },
+
+    // --- Min/max sizing ---
+    "min-width" | "min-height" => |name, input| {
+        if let Ok(val) = try_keyword_value(input, "auto", &CssValue::Auto) {
+            return single_decl(name, val);
         }
+        parse_value_property(input, name, parse_non_negative_length_or_percentage)
+    },
+    "max-width" | "max-height" => |name, input| misc::parse_max_dimension(input, name),
 
-        // --- Length/percentage properties (no auto) ---
-        "padding-top" | "padding-right" | "padding-bottom" | "padding-left" => {
-            |name, input| parse_value_property(input, name, parse_length_or_percentage)
+    // --- List style ---
+    "list-style-type" => |name, input| {
+        parse_keyword_property(
+            input,
+            name,
+            &["disc", "circle", "square", "decimal", "none"],
+        )
+    },
+    "list-style" => |_, input| misc::parse_list_style_shorthand(input),
+
+    // --- Gap properties ---
+    "row-gap" | "column-gap" => {
+        |name, input| parse_value_property(input, name, misc::parse_gap_value)
+    },
+    "gap" => |_, input| misc::parse_gap_shorthand(input),
+
+    // --- Flex keyword properties ---
+    "flex-direction" => |name, input| {
+        parse_keyword_property(
+            input,
+            name,
+            &["row", "row-reverse", "column", "column-reverse"],
+        )
+    },
+    "flex-wrap" => {
+        |name, input| parse_keyword_property(input, name, &["nowrap", "wrap", "wrap-reverse"])
+    },
+    "justify-content" => |name, input| {
+        parse_keyword_property(
+            input,
+            name,
+            &[
+                "normal",
+                "flex-start",
+                "flex-end",
+                "center",
+                "space-between",
+                "space-around",
+                "space-evenly",
+            ],
+        )
+    },
+    "align-items" | "align-self" | "justify-items" | "justify-self" => |name, input| {
+        elidex_plugin::css_resolve::parse_item_alignment(name, input)
+            .map(|value| single_decl(name, value))
+            .unwrap_or_default()
+    },
+    "align-content" => |name, input| {
+        parse_keyword_property(
+            input,
+            name,
+            &[
+                "normal",
+                "stretch",
+                "flex-start",
+                "flex-end",
+                "center",
+                "space-between",
+                "space-around",
+                "space-evenly",
+            ],
+        )
+    },
+
+    // --- Flex number properties ---
+    "flex-grow" | "flex-shrink" => |name, input| {
+        parse_value_property(input, name, elidex_plugin::css_resolve::parse_flex_factor)
+    },
+    "order" => |name, input| flex::parse_integer_property(input, name),
+
+    // --- Flex basis ---
+    "flex-basis" => |name, input| {
+        parse_value_property(input, name, elidex_plugin::css_resolve::parse_flex_basis)
+    },
+
+    // --- Flex shorthands ---
+    "flex" => |_, input| flex::parse_flex_shorthand(input),
+    "flex-flow" => |_, input| flex::parse_flex_flow_shorthand(input),
+
+    // --- Grid container properties ---
+    "grid-template-columns" | "grid-template-rows" => {
+        |name, input| grid::parse_grid_template(input, name)
+    },
+    "grid-template-areas" => |_, input| grid_shorthand::parse_grid_template_areas(input),
+    "grid-auto-flow" => |_, input| grid_shorthand::parse_grid_auto_flow(input),
+    "grid-auto-columns" | "grid-auto-rows" => {
+        |name, input| grid_shorthand::parse_grid_auto_track(input, name)
+    },
+
+    // --- Grid item properties ---
+    "grid-column-start" | "grid-column-end" | "grid-row-start" | "grid-row-end" => {
+        |name, input| grid_shorthand::parse_grid_line(input, name)
+    },
+
+    // --- Grid shorthands ---
+    "grid-column" | "grid-row" => {
+        |name, input| grid_shorthand::parse_grid_line_shorthand(input, name)
+    },
+    "grid-area" => |_, input| grid_shorthand::parse_grid_area(input),
+    "grid-template" => |_, input| grid_shorthand::parse_grid_template_shorthand(input),
+    "grid" => |_, input| grid_shorthand::parse_grid_shorthand(input),
+
+    // --- Multi-column shorthands ---
+    "column-rule" => |_, input| misc::parse_column_rule_shorthand(input),
+    "columns" => |_, input| misc::parse_columns_shorthand(input),
+
+    // --- Writing mode / BiDi properties ---
+    "direction" => |name, input| parse_keyword_property(input, name, &["ltr", "rtl"]),
+    "unicode-bidi" => |name, input| {
+        parse_keyword_property(
+            input,
+            name,
+            &[
+                "normal",
+                "embed",
+                "bidi-override",
+                "isolate",
+                "isolate-override",
+                "plaintext",
+            ],
+        )
+    },
+    "writing-mode" => |name, input| {
+        parse_keyword_property(
+            input,
+            name,
+            &["horizontal-tb", "vertical-rl", "vertical-lr"],
+        )
+    },
+    "text-orientation" => {
+        |name, input| parse_keyword_property(input, name, &["mixed", "upright", "sideways"])
+    },
+
+    // --- Position offsets ---
+    "top" | "right" | "bottom" | "left" => |name, input| {
+        if let Ok(val) = try_keyword_value(input, "auto", &CssValue::Auto) {
+            return single_decl(name, val);
         }
-
-        // --- Border width ---
-        "border-top-width" | "border-right-width" | "border-bottom-width" | "border-left-width" => {
-            |name, input| box_model::parse_border_width_property(input, name)
+        parse_value_property(input, name, parse_length_or_percentage)
+    },
+    "z-index" => |name, input| {
+        if let Ok(val) = try_keyword_value(input, "auto", &CssValue::Auto) {
+            return single_decl(name, val);
         }
+        flex::parse_integer_property(input, name)
+    },
 
-        // --- Font shorthand ---
-        "font" => |_, input| font::parse_font_shorthand(input),
+    // --- Float/clear/visibility ---
+    "float" => |name, input| parse_keyword_property(input, name, &["none", "left", "right"]),
+    "clear" => {
+        |name, input| parse_keyword_property(input, name, &["none", "left", "right", "both"])
+    },
+    "visibility" => {
+        |name, input| parse_keyword_property(input, name, &["visible", "hidden", "collapse"])
+    },
+    "vertical-align" => |_, input| misc::parse_vertical_align(input),
 
-        // --- Font properties ---
-        "font-size" => |_, input| font::parse_font_size(input),
-        "font-weight" => |_, input| font::parse_font_weight(input),
-        "font-style" => {
-            |name, input| parse_keyword_property(input, name, &["normal", "italic", "oblique"])
-        }
-        "font-family" => |_, input| font::parse_font_family(input),
+    // --- Table properties ---
+    "border-collapse" => {
+        |name, input| parse_keyword_property(input, name, &["separate", "collapse"])
+    },
+    "border-spacing" => |_, input| misc::parse_border_spacing(input),
+    "table-layout" => |name, input| parse_keyword_property(input, name, &["auto", "fixed"]),
+    "caption-side" => |name, input| {
+        parse_keyword_property(input, name, &["top", "bottom", "block-start", "block-end"])
+    },
 
-        // --- Line height ---
-        "line-height" => |_, input| font::parse_line_height(input),
+    // --- Content property ---
+    "content" => |_, input| misc::parse_content(input),
 
-        // --- Box model ---
-        "box-sizing" => {
-            |name, input| parse_keyword_property(input, name, &["content-box", "border-box"])
-        }
-        "border-radius" => |_, input| misc::parse_border_radius(input),
-        "border-top-left-radius"
-        | "border-top-right-radius"
-        | "border-bottom-right-radius"
-        | "border-bottom-left-radius" => {
-            |name, input| parse_value_property(input, name, parse_non_negative_length_or_percentage)
-        }
-        "opacity" => |_, input| misc::parse_opacity(input),
-
-        // --- Text alignment ---
-        "text-align" => |_, input| misc::parse_text_align(input),
-
-        // --- Text transform ---
-        "text-transform" => |name, input| {
-            parse_keyword_property(
-                input,
-                name,
-                &["none", "uppercase", "lowercase", "capitalize"],
-            )
-        },
-
-        // --- Text decoration ---
-        "text-decoration-line" => |_, input| misc::parse_text_decoration_line(input),
-        "text-decoration" => |_, input| misc::parse_text_decoration_shorthand(input),
-        "text-decoration-style" => |name, input| {
-            parse_keyword_property(
-                input,
-                name,
-                &["solid", "double", "dotted", "dashed", "wavy"],
-            )
-        },
-        // --- Letter/word spacing ---
-        "letter-spacing" => |_, input| misc::parse_spacing(input, "letter-spacing"),
-        "word-spacing" => |_, input| misc::parse_spacing(input, "word-spacing"),
-
-        // --- White-space ---
-        "white-space" => |name, input| {
-            parse_keyword_property(
-                input,
-                name,
-                &["normal", "pre", "nowrap", "pre-wrap", "pre-line"],
-            )
-        },
-
-        // --- Overflow ---
-        "overflow" => |_, input| misc::parse_overflow(input),
-        "overflow-x" | "overflow-y" => |name, input| {
-            parse_keyword_property(
-                input,
-                name,
-                &["visible", "hidden", "scroll", "auto", "clip"],
-            )
-        },
-
-        // --- Min/max sizing ---
-        "min-width" | "min-height" => |name, input| {
-            if let Ok(val) = try_keyword_value(input, "auto", &CssValue::Auto) {
-                return single_decl(name, val);
-            }
-            parse_value_property(input, name, parse_non_negative_length_or_percentage)
-        },
-        "max-width" | "max-height" => |name, input| misc::parse_max_dimension(input, name),
-
-        // --- List style ---
-        "list-style-type" => |name, input| {
-            parse_keyword_property(
-                input,
-                name,
-                &["disc", "circle", "square", "decimal", "none"],
-            )
-        },
-        "list-style" => |_, input| misc::parse_list_style_shorthand(input),
-
-        // --- Gap properties ---
-        "row-gap" | "column-gap" => {
-            |name, input| parse_value_property(input, name, misc::parse_gap_value)
-        }
-        "gap" => |_, input| misc::parse_gap_shorthand(input),
-
-        // --- Flex keyword properties ---
-        "flex-direction" => |name, input| {
-            parse_keyword_property(
-                input,
-                name,
-                &["row", "row-reverse", "column", "column-reverse"],
-            )
-        },
-        "flex-wrap" => {
-            |name, input| parse_keyword_property(input, name, &["nowrap", "wrap", "wrap-reverse"])
-        }
-        "justify-content" => |name, input| {
-            parse_keyword_property(
-                input,
-                name,
-                &[
-                    "normal",
-                    "flex-start",
-                    "flex-end",
-                    "center",
-                    "space-between",
-                    "space-around",
-                    "space-evenly",
-                ],
-            )
-        },
-        "align-items" | "align-self" | "justify-items" | "justify-self" => |name, input| {
-            elidex_plugin::css_resolve::parse_item_alignment(name, input)
-                .map(|value| single_decl(name, value))
-                .unwrap_or_default()
-        },
-        "align-content" => |name, input| {
-            parse_keyword_property(
-                input,
-                name,
-                &[
-                    "normal",
-                    "stretch",
-                    "flex-start",
-                    "flex-end",
-                    "center",
-                    "space-between",
-                    "space-around",
-                    "space-evenly",
-                ],
-            )
-        },
-
-        // --- Flex number properties ---
-        "flex-grow" | "flex-shrink" => |name, input| {
-            parse_value_property(input, name, elidex_plugin::css_resolve::parse_flex_factor)
-        },
-        "order" => |name, input| flex::parse_integer_property(input, name),
-
-        // --- Flex basis ---
-        "flex-basis" => |name, input| {
-            parse_value_property(input, name, elidex_plugin::css_resolve::parse_flex_basis)
-        },
-
-        // --- Flex shorthands ---
-        "flex" => |_, input| flex::parse_flex_shorthand(input),
-        "flex-flow" => |_, input| flex::parse_flex_flow_shorthand(input),
-
-        // --- Grid container properties ---
-        "grid-template-columns" | "grid-template-rows" => {
-            |name, input| grid::parse_grid_template(input, name)
-        }
-        "grid-template-areas" => |_, input| grid_shorthand::parse_grid_template_areas(input),
-        "grid-auto-flow" => |_, input| grid_shorthand::parse_grid_auto_flow(input),
-        "grid-auto-columns" | "grid-auto-rows" => {
-            |name, input| grid_shorthand::parse_grid_auto_track(input, name)
-        }
-
-        // --- Grid item properties ---
-        "grid-column-start" | "grid-column-end" | "grid-row-start" | "grid-row-end" => {
-            |name, input| grid_shorthand::parse_grid_line(input, name)
-        }
-
-        // --- Grid shorthands ---
-        "grid-column" | "grid-row" => {
-            |name, input| grid_shorthand::parse_grid_line_shorthand(input, name)
-        }
-        "grid-area" => |_, input| grid_shorthand::parse_grid_area(input),
-        "grid-template" => |_, input| grid_shorthand::parse_grid_template_shorthand(input),
-        "grid" => |_, input| grid_shorthand::parse_grid_shorthand(input),
-
-        // --- Multi-column shorthands ---
-        "column-rule" => |_, input| misc::parse_column_rule_shorthand(input),
-        "columns" => |_, input| misc::parse_columns_shorthand(input),
-
-        // --- Writing mode / BiDi properties ---
-        "direction" => |name, input| parse_keyword_property(input, name, &["ltr", "rtl"]),
-        "unicode-bidi" => |name, input| {
-            parse_keyword_property(
-                input,
-                name,
-                &[
-                    "normal",
-                    "embed",
-                    "bidi-override",
-                    "isolate",
-                    "isolate-override",
-                    "plaintext",
-                ],
-            )
-        },
-        "writing-mode" => |name, input| {
-            parse_keyword_property(
-                input,
-                name,
-                &["horizontal-tb", "vertical-rl", "vertical-lr"],
-            )
-        },
-        "text-orientation" => {
-            |name, input| parse_keyword_property(input, name, &["mixed", "upright", "sideways"])
-        }
-
-        // --- Position offsets ---
-        "top" | "right" | "bottom" | "left" => |name, input| {
-            if let Ok(val) = try_keyword_value(input, "auto", &CssValue::Auto) {
-                return single_decl(name, val);
-            }
-            parse_value_property(input, name, parse_length_or_percentage)
-        },
-        "z-index" => |name, input| {
-            if let Ok(val) = try_keyword_value(input, "auto", &CssValue::Auto) {
-                return single_decl(name, val);
-            }
-            flex::parse_integer_property(input, name)
-        },
-
-        // --- Float/clear/visibility ---
-        "float" => |name, input| parse_keyword_property(input, name, &["none", "left", "right"]),
-        "clear" => {
-            |name, input| parse_keyword_property(input, name, &["none", "left", "right", "both"])
-        }
-        "visibility" => {
-            |name, input| parse_keyword_property(input, name, &["visible", "hidden", "collapse"])
-        }
-        "vertical-align" => |_, input| misc::parse_vertical_align(input),
-
-        // --- Table properties ---
-        "border-collapse" => {
-            |name, input| parse_keyword_property(input, name, &["separate", "collapse"])
-        }
-        "border-spacing" => |_, input| misc::parse_border_spacing(input),
-        "table-layout" => |name, input| parse_keyword_property(input, name, &["auto", "fixed"]),
-        "caption-side" => |name, input| {
-            parse_keyword_property(input, name, &["top", "bottom", "block-start", "block-end"])
-        },
-
-        // --- Content property ---
-        "content" => |_, input| misc::parse_content(input),
-
-        // --- Counter properties ---
-        "counter-reset" | "counter-set" => |name, input| misc::parse_counter_list(input, name, 0),
-        "counter-increment" => |name, input| misc::parse_counter_list(input, name, 1),
-
-        _ => return None,
-    })
+    // --- Counter properties ---
+    "counter-reset" | "counter-set" => |name, input| misc::parse_counter_list(input, name, 0),
+    "counter-increment" => |name, input| misc::parse_counter_list(input, name, 1),
 }
 
 /// Create a single-declaration `Vec`.

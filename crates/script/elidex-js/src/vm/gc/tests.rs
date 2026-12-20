@@ -15,7 +15,7 @@ use super::super::shape;
 use super::super::tests::forged_frame;
 use super::super::value::{
     CallMode, FunctionObject, GeneratorState, JsValue, Object, ObjectId, ObjectKind, Property,
-    PropertyStorage, PropertyValue, UpvalueId,
+    PropertyStorage, UpvalueId,
 };
 use super::super::Vm;
 
@@ -201,21 +201,12 @@ fn gc_traces_bound_function() {
 fn gc_traces_accessor_property() {
     let mut vm = test_vm();
     let getter = vm.inner.alloc_object(ordinary(None));
-    let key_x = vm.inner.strings.intern("x");
+    let setter = vm.inner.alloc_object(ordinary(None));
+    let key = super::super::value::PropertyKey::String(vm.inner.strings.intern("x"));
+    let accessors = Property::accessor(Some(getter), Some(setter), true);
     let obj = vm.inner.alloc_object(Object {
         kind: ObjectKind::Ordinary,
-        storage: PropertyStorage::Dictionary(vec![(
-            super::super::value::PropertyKey::String(key_x),
-            Property {
-                slot: PropertyValue::Accessor {
-                    getter: Some(getter),
-                    setter: None,
-                },
-                writable: false,
-                enumerable: true,
-                configurable: true,
-            },
-        )]),
+        storage: PropertyStorage::Dictionary(Box::new([(key, accessors)].into_iter().collect())),
         prototype: None,
         extensible: true,
     });
@@ -225,6 +216,7 @@ fn gc_traces_accessor_property() {
         vm.inner.objects[getter.0 as usize].is_some(),
         "getter should survive via accessor"
     );
+    assert!(vm.inner.objects[setter.0 as usize].is_some());
     vm.inner.stack.pop();
 }
 

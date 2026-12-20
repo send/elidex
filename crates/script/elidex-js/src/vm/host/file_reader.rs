@@ -513,8 +513,7 @@ fn native_fr_abort(
     }
     let abort_ty = ctx.vm.well_known.abort;
     fire_fr_progress(ctx, id, abort_ty, Some(blob_size_for_abort));
-    let loadend_ty = ctx.vm.well_known.loadend_event_type;
-    fire_fr_progress(ctx, id, loadend_ty, Some(blob_size_for_abort));
+    fire_loadend_unless_loading(ctx, id, Some(blob_size_for_abort));
     Ok(JsValue::Undefined)
 }
 
@@ -555,6 +554,28 @@ pub(crate) fn dispatch_file_read_task(
         (bytes, type_sid)
     };
 
+    #[allow(clippy::cast_precision_loss)]
+    let size = Some(bytes.len() as f64);
+
+    // The task has left the queue, so nothing else keeps the reader: a listener
+    // may drop it between two of the events below.
+    let mut scope = vm.push_stack_scope();
+    scope.stack.push(JsValue::Object(reader_id));
+    let mut ctx = NativeContext::new_call(&mut scope);
+
+    // Step 10.4 of the read operation: the state is still "loading" here, so a
+    // listener cannot start another read.  It can abort this one.
+    let progress_ty = ctx.vm.well_known.progress_event_type;
+    fire_fr_progress(&mut ctx, reader_id, progress_ty, size);
+    let still_current = ctx
+        .vm
+        .file_reader_data
+        .get(&reader_id)
+        .is_some_and(|d| d.abort_seq == abort_seq_snapshot);
+    if !still_current {
+        return;
+    }
+
     // In-memory blob reads are infallible — there is no I/O path that
     // can fail, so no `error` event is UA-fired (FileAPI §6.4 `error`
     // requires a "file read error").  The `onerror` / `addEventListener
@@ -563,57 +584,43 @@ pub(crate) fn dispatch_file_read_task(
     // switch the decode arms to return `Result` and re-introduce the
     // NotReadableError branch + the `error` UA-fire.
     let result = match kind {
-        ReadKind::Text => decode_as_text(vm, &bytes, encoding, type_sid),
+        ReadKind::Text => decode_as_text(ctx.vm, &bytes, encoding, type_sid),
         ReadKind::ArrayBuffer => {
-            let buf_id = super::array_buffer::create_array_buffer_from_bytes(vm, bytes.to_vec());
+            let buf_id =
+                super::array_buffer::create_array_buffer_from_bytes(ctx.vm, bytes.to_vec());
             ReaderResult::ArrayBuffer(buf_id)
         }
-        ReadKind::DataUrl => ReaderResult::DataUrl(encode_data_url(vm, &bytes, type_sid)),
+        ReadKind::DataUrl => ReaderResult::DataUrl(encode_data_url(ctx.vm, &bytes, type_sid)),
         ReadKind::BinaryString => ReaderResult::BinaryString(decode_binary_string(&bytes)),
     };
-
-    // Re-check abort_seq AFTER decode — abort_seq could change during
-    // a re-entrant decode path that allocates ArrayBuffer (which can
-    // trigger GC).  For string-based kinds the intern + decode is
-    // borrow-safe; ArrayBuffer alloc is the only realistic risk site.
-    let still_current = vm
-        .file_reader_data
-        .get(&reader_id)
-        .is_some_and(|d| d.abort_seq == abort_seq_snapshot);
-    if !still_current {
-        return;
-    }
-
-    // Build minimal NativeContext for the event-fire phase.  Keep
-    // `target_blob` populated through the event-fire sequence so
-    // `ProgressEvent.loaded` / `.total` can read the blob's byte
-    // length; cleared after `loadend` returns.
-    let mut ctx = super::super::value::NativeContext::new_call(vm);
+    // Step 10.5: the state is "done" before `load` fires.
     if let Some(d) = ctx.vm.file_reader_data.get_mut(&reader_id) {
         d.state = ReadyState::Done;
         d.result = result;
         d.error = None;
+        d.target_blob = None;
     }
-    let progress_ty = ctx.vm.well_known.progress_event_type;
-    fire_fr_progress(&mut ctx, reader_id, progress_ty, None);
     let load_ty = ctx.vm.well_known.load_event_type;
-    fire_fr_progress(&mut ctx, reader_id, load_ty, None);
-    let loadend_ty = ctx.vm.well_known.loadend_event_type;
-    fire_fr_progress(&mut ctx, reader_id, loadend_ty, None);
-    // Clear target_blob post-events so subsequent `readAs*` calls don't
-    // observe a stale blob reference.  Result + error remain populated for
-    // retained `r.result` / `r.error` reads.  Guard on `abort_seq`: a `load`
-    // / `progress` listener may have started a NEW read (or aborted)
-    // re-entrantly, bumping `abort_seq` and installing its own `target_blob`
-    // — clearing unconditionally would silently drop that read.  Only this
-    // task's own blob is cleared.
-    if let Some(d) = ctx
+    fire_fr_progress(&mut ctx, reader_id, load_ty, size);
+    fire_loadend_unless_loading(&mut ctx, reader_id, size);
+}
+
+/// The last step of the read operation and of `abort()` (File API §6.2):
+/// `loadend`, unless a listener of the event before it has started another
+/// read, which then fires its own.
+fn fire_loadend_unless_loading(
+    ctx: &mut NativeContext<'_>,
+    reader_id: ObjectId,
+    blob_size: Option<f64>,
+) {
+    let loading = ctx
         .vm
         .file_reader_data
-        .get_mut(&reader_id)
-        .filter(|d| d.abort_seq == abort_seq_snapshot)
-    {
-        d.target_blob = None;
+        .get(&reader_id)
+        .is_some_and(|d| d.state == ReadyState::Loading);
+    if !loading {
+        let loadend_ty = ctx.vm.well_known.loadend_event_type;
+        fire_fr_progress(ctx, reader_id, loadend_ty, blob_size);
     }
 }
 
