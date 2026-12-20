@@ -4,7 +4,7 @@ mod group_by;
 pub(super) use group_by::object_group_by;
 mod set_operations;
 pub(super) mod weak;
-use set_operations::Operation;
+use set_operations::{Operation, Predicate};
 pub(super) mod iteration;
 use super::collections::{Brand, Collection};
 use super::shape::{PropertyAttrs, ROOT_SHAPE};
@@ -73,6 +73,21 @@ impl VmInner {
                 (
                     "intersection",
                     |ctx, this, args| Operation::Intersection.apply(ctx.vm, this, arg(args, 0)),
+                    1,
+                ),
+                (
+                    "isDisjointFrom",
+                    |ctx, this, args| Predicate::DisjointFrom.apply(ctx.vm, this, arg(args, 0)),
+                    1,
+                ),
+                (
+                    "isSubsetOf",
+                    |ctx, this, args| Predicate::SubsetOf.apply(ctx.vm, this, arg(args, 0)),
+                    1,
+                ),
+                (
+                    "isSupersetOf",
+                    |ctx, this, args| Predicate::SupersetOf.apply(ctx.vm, this, arg(args, 0)),
                     1,
                 ),
                 (

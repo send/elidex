@@ -124,3 +124,60 @@ impl Operation {
         Ok(result)
     }
 }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Predicate {
+    DisjointFrom,
+    SubsetOf,
+    SupersetOf,
+}
+
+impl Predicate {
+    /// ECMA-262 §§24.2.4.10–12. A subset probes other.has, a superset
+    /// consumes other.keys, and disjointness iterates the smaller side.
+    pub(super) fn apply(
+        self,
+        vm: &mut VmInner,
+        this: JsValue,
+        other: JsValue,
+    ) -> Result<JsValue, VmError> {
+        receiver::<false>(vm, this)?;
+        let mut frame = vm.push_stack_scope();
+        frame.stack.extend([this, other]);
+        let record = get_set_record(&mut frame, other)?;
+        #[allow(clippy::cast_precision_loss)] // Collection limit is below 2^53.
+        let size = receiver::<false>(&mut frame, this)?.len() as f64;
+        let probe_other = match self {
+            Self::SubsetOf if size > record.size => return Ok(JsValue::Boolean(false)),
+            Self::SupersetOf if size < record.size => return Ok(JsValue::Boolean(false)),
+            Self::SubsetOf => true,
+            Self::SupersetOf => false,
+            Self::DisjointFrom => size <= record.size,
+        };
+        let expect_member = self != Self::DisjointFrom;
+        if probe_other {
+            // Re-read the live sequence after each call, including appended entries.
+            let mut cursor = 0;
+            while let Some((key, _)) = receiver::<false>(&mut frame, this)?.advance(&mut cursor) {
+                let mut step = frame.push_stack_scope();
+                step.stack.push(key);
+                let found = step.call_value(record.has, other, &[key])?;
+                if coerce::to_boolean(&step, found) != expect_member {
+                    return Ok(JsValue::Boolean(false));
+                }
+            }
+        } else {
+            let iter = frame.call_value(record.keys, other, &[])?;
+            let (mut roots, next) = frame.root_iterator(iter)?;
+            while let Some(key) = roots.iter_next_with_method(iter, next)? {
+                if receiver::<false>(&mut roots, this)?.has(key) != expect_member {
+                    // §7.4.11 NormalCompletion: a return error replaces false.
+                    roots
+                        .iter_close(iter, super::super::dispatch_iter::CloseCompletion::NonThrow)?;
+                    return Ok(JsValue::Boolean(false));
+                }
+            }
+        }
+        Ok(JsValue::Boolean(true))
+    }
+}
