@@ -177,20 +177,22 @@ pub fn resolve_dimension_value(dim: Dimension, containing: f32, auto_value: f32)
 /// Resolve a `Dimension` to a pixel value for min/max constraints.
 ///
 /// `Auto` returns `default_value` (0.0 for min-*, infinity for max-*).
-/// Percentages against indefinite or non-positive containing sizes return
+/// Percentages against indefinite or negative containing sizes return
 /// `default_value`. Negative results are clamped to 0.
 #[must_use]
-pub fn resolve_min_max(dim: Dimension, containing: f32, default_value: f32) -> f32 {
+pub fn resolve_min_max(
+    dim: Dimension,
+    containing: impl Into<Option<f32>>,
+    default_value: f32,
+) -> f32 {
     match dim {
         Dimension::Length(px) if px.is_finite() => px.max(0.0),
-        Dimension::Percentage(pct) => {
-            // Guard against indefinite containing sizes (flex) and zero/negative.
-            if containing > 0.0 && containing < f32::MAX / 2.0 {
-                sanitize(containing * pct / 100.0).max(0.0)
-            } else {
-                default_value
-            }
-        }
+        Dimension::Percentage(pct) => containing
+            .into()
+            .filter(|size| (0.0..f32::MAX / 2.).contains(size))
+            .map_or(default_value, |size| {
+                (size * (pct / 100.)).clamp(0., f32::MAX)
+            }),
         _ => default_value,
     }
 }

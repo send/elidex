@@ -182,7 +182,7 @@ pub(super) fn constrain_empty_extent(
     natural: f32,
     min: Dimension,
     max: Dimension,
-    reference: f32,
+    reference: Option<f32>,
     edges: f32,
     sizing: BoxSizing,
 ) -> f32 {

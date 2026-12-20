@@ -161,7 +161,7 @@ pub(crate) fn collect_flex_items(
             )
         } else {
             // Column direction: items' containing block is the flex container itself.
-            let ch = ctx.resolved_height.unwrap_or(0.0);
+            let ch = ctx.resolved_height;
             (
                 child_style.min_height,
                 resolve_min_max(child_style.max_height, ch, f32::INFINITY),
@@ -185,13 +185,13 @@ pub(crate) fn collect_flex_items(
             (
                 child_style.min_height,
                 child_style.max_height,
-                ctx.resolved_height.unwrap_or(0.0),
+                ctx.resolved_height,
             )
         } else {
             (
                 child_style.min_width,
                 child_style.max_width,
-                ctx.content_width,
+                Some(ctx.content_width),
             )
         };
         let mut min_cross = resolve_min_max(cross_min, cross_basis, 0.0);

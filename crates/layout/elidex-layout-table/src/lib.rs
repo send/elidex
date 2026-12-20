@@ -408,7 +408,7 @@ pub fn layout_table(
                 natural,
                 style.min_width,
                 style.max_width,
-                containing_width,
+                input.basis.size.width,
                 h_pb,
                 style.box_sizing,
             )
@@ -421,7 +421,7 @@ pub fn layout_table(
                 natural,
                 style.min_height,
                 style.max_height,
-                containing_height.unwrap_or(0.0),
+                containing_height,
                 v_pb,
                 style.box_sizing,
             )
