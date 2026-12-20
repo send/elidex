@@ -601,6 +601,7 @@ fn strict_parser_insertion_updates_declared_summary_slots() {
         document,
         state,
         false,
+        crate::result::ParsedScripts::of_document(document),
     )
     .drive()
     .unwrap();

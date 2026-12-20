@@ -1,0 +1,238 @@
+use elidex_ecs::{Attributes, EcsDom, Entity, ScriptState};
+use elidex_plugin::{parse_sandboxing_directive, SandboxingFlagSet};
+
+use crate::{prepare, PreparedScript, ScriptSchedule, ScriptSource};
+
+const UNSANDBOXED: SandboxingFlagSet = SandboxingFlagSet::unsandboxed();
+
+/// A script element with `attributes` and `text`, as a child of a Document.
+fn script(attributes: &[(&str, &str)], text: &str) -> (EcsDom, Entity, Entity) {
+    let mut dom = EcsDom::new();
+    let document = dom.create_document_root();
+    let script = detached(&mut dom, document, attributes, text);
+    assert!(dom.append_child(document, script));
+    (dom, document, script)
+}
+
+fn detached(dom: &mut EcsDom, document: Entity, attributes: &[(&str, &str)], text: &str) -> Entity {
+    let mut attrs = Attributes::default();
+    for &(name, value) in attributes {
+        attrs.set(name, value);
+    }
+    let owner = dom.node_document_for_new_nodes(document);
+    let script = dom.create_element_with_owner("script", attrs, owner);
+    if !text.is_empty() {
+        let text = dom.create_text_with_owner(text, owner);
+        assert!(dom.append_child(script, text));
+    }
+    script
+}
+
+/// Prepare a script that the parser of its document created.
+fn prepare_parsed(
+    attributes: &[(&str, &str)],
+    text: &str,
+) -> (Option<PreparedScript>, ScriptState) {
+    let (mut dom, document, script) = script(attributes, text);
+    set(&mut dom, script, ScriptState::parsed_in(document));
+    let prepared = prepare(&mut dom, script, Some(document), UNSANDBOXED);
+    (prepared, state(&dom, script))
+}
+
+fn set(dom: &mut EcsDom, script: Entity, state: ScriptState) {
+    dom.world_mut().insert_one(script, state).unwrap();
+}
+
+fn state(dom: &EcsDom, script: Entity) -> ScriptState {
+    dom.world()
+        .get::<&ScriptState>(script)
+        .map_or_else(|_| ScriptState::default(), |state| (*state).clone())
+}
+
+fn runs(attributes: &[(&str, &str)]) -> bool {
+    prepare_parsed(attributes, "x").0.is_some()
+}
+
+#[test]
+fn inline_script_runs_at_once_and_only_once() {
+    let (mut dom, document, script) = script(&[], "x = 1");
+    assert_eq!(
+        prepare(&mut dom, script, Some(document), UNSANDBOXED),
+        Some(PreparedScript {
+            source: ScriptSource::Inline("x = 1".into()),
+            schedule: ScriptSchedule::Immediately,
+        })
+    );
+    assert!(state(&dom, script).already_started);
+    assert_eq!(prepare(&mut dom, script, Some(document), UNSANDBOXED), None);
+}
+
+#[test]
+fn type_and_language_decide_whether_it_is_javascript() {
+    for attributes in [
+        &[("type", "")][..],
+        &[("type", " text/javascript\n")],
+        &[("type", "TEXT/JavaScript")],
+        &[("type", "application/x-javascript")],
+        &[("type", "text/javascript1.5")],
+        &[("language", "")],
+        &[("language", "JavaScript")],
+        &[("type", "text/javascript"), ("language", "vbscript")],
+    ] {
+        assert!(runs(attributes), "{attributes:?}");
+    }
+    for attributes in [
+        &[("type", " ")][..],
+        &[("type", "text/template")],
+        &[("type", "application/json")],
+        &[("type", "text/javascript;charset=utf-8")],
+        &[("language", "vbscript")],
+        &[("language", " javascript")],
+        &[("type", "text/template"), ("language", "javascript")],
+    ] {
+        let (prepared, state) = prepare_parsed(attributes, "x");
+        assert_eq!(prepared, None, "{attributes:?}");
+        assert!(!state.already_started, "{attributes:?}");
+    }
+}
+
+#[test]
+fn module_and_data_block_types_count_as_started() {
+    for kind in ["module", "ImportMap", "speculationrules"] {
+        let (prepared, state) = prepare_parsed(&[("type", kind)], "x");
+        assert_eq!(prepared, None, "{kind}");
+        assert!(state.already_started, "{kind}");
+    }
+}
+
+#[test]
+fn script_that_does_not_start_is_no_longer_parser_inserted() {
+    // Steps 3 to 6: a script may fill it in later, and it then runs async.
+    for (attributes, text) in [(&[][..], ""), (&[("type", "text/template")], "x")] {
+        let (prepared, state) = prepare_parsed(attributes, text);
+        assert_eq!(prepared, None);
+        assert_eq!(state, ScriptState::default());
+    }
+    // With an async attribute, force async stays as the parser set it.
+    let (_, state) = prepare_parsed(&[("async", "")], "");
+    assert!(!state.force_async);
+}
+
+#[test]
+fn disconnected_script_waits_for_its_insertion() {
+    let mut dom = EcsDom::new();
+    let document = dom.create_document_root();
+    let script = detached(&mut dom, document, &[], "x");
+    set(&mut dom, script, ScriptState::parsed_in(document));
+    assert_eq!(prepare(&mut dom, script, Some(document), UNSANDBOXED), None);
+    assert_eq!(state(&dom, script), ScriptState::default());
+    assert!(dom.append_child(document, script));
+    assert!(prepare(&mut dom, script, Some(document), UNSANDBOXED).is_some());
+}
+
+#[test]
+fn script_moved_away_from_its_document_is_spent() {
+    // Step 19: the parser of `document` made it, and it now is in `other`.
+    let (mut dom, document, script) = script(&[], "x");
+    set(&mut dom, script, ScriptState::parsed_in(document));
+    let other = dom.create_document_node();
+    assert!(dom.append_child(other, script));
+    assert_eq!(prepare(&mut dom, script, Some(other), UNSANDBOXED), None);
+    assert!(state(&dom, script).already_started);
+}
+
+#[test]
+fn disabled_scripting_spends_the_script() {
+    let (mut dom, document, script) = script(&[], "x");
+    let flags = parse_sandboxing_directive("allow-same-origin");
+    assert_eq!(prepare(&mut dom, script, Some(document), flags), None);
+    assert!(state(&dom, script).already_started);
+
+    // A document without a browsing context.
+    let other = dom.create_document_node();
+    let inert = detached(&mut dom, other, &[], "x");
+    assert!(dom.append_child(other, inert));
+    assert_eq!(prepare(&mut dom, inert, Some(document), UNSANDBOXED), None);
+    let inert = detached(&mut dom, other, &[], "x");
+    assert!(dom.append_child(other, inert));
+    assert_eq!(prepare(&mut dom, inert, None, UNSANDBOXED), None);
+    assert!(state(&dom, inert).already_started);
+}
+
+#[test]
+fn for_and_event_allow_only_window_onload() {
+    assert!(runs(&[("for", " Window "), ("event", "onload")]));
+    assert!(runs(&[("for", "window"), ("event", " onLoad() ")]));
+    assert!(runs(&[("for", "x")]));
+    assert!(runs(&[("event", "onclick")]));
+    assert!(!runs(&[("for", "x"), ("event", "onload")]));
+    assert!(!runs(&[("for", "window"), ("event", "onclick")]));
+}
+
+#[test]
+fn attributes_choose_when_an_external_script_runs() {
+    let parsed = |attributes: &[(&str, &str)]| {
+        let mut all = vec![("src", "a.js")];
+        all.extend_from_slice(attributes);
+        let prepared = prepare_parsed(&all, "ignored").0.unwrap();
+        assert_eq!(prepared.source, ScriptSource::External("a.js".into()));
+        prepared.schedule
+    };
+    assert_eq!(parsed(&[]), ScriptSchedule::BlocksParser);
+    assert_eq!(parsed(&[("defer", "")]), ScriptSchedule::AfterParsing);
+    assert_eq!(parsed(&[("async", "")]), ScriptSchedule::AsSoonAsPossible);
+    assert_eq!(
+        parsed(&[("async", ""), ("defer", "")]),
+        ScriptSchedule::AsSoonAsPossible
+    );
+    assert_eq!(prepare_parsed(&[("src", "")], "x").0, None);
+    // `defer` has no effect on an inline script.
+    assert_eq!(
+        prepare_parsed(&[("defer", "")], "x").0.unwrap().schedule,
+        ScriptSchedule::Immediately
+    );
+}
+
+#[test]
+fn svg_script_takes_its_source_from_href() {
+    let prepare_svg = |attributes: &[(&str, &str)]| {
+        let (mut dom, document, script) = script(attributes, "x");
+        dom.world_mut()
+            .insert_one(script, elidex_ecs::Namespace::Svg)
+            .unwrap();
+        prepare(&mut dom, script, Some(document), UNSANDBOXED).map(|script| script.source)
+    };
+    let external = |url: &str| Some(ScriptSource::External(url.into()));
+    assert_eq!(prepare_svg(&[("href", "a.js")]), external("a.js"));
+    assert_eq!(prepare_svg(&[("xlink:href", "b.js")]), external("b.js"));
+    assert_eq!(
+        prepare_svg(&[("xlink:href", "b.js"), ("href", "a.js")]),
+        external("a.js")
+    );
+    // An empty one is there, so the text does not run.
+    assert_eq!(prepare_svg(&[("href", "")]), None);
+    assert_eq!(prepare_svg(&[("href", ""), ("xlink:href", "b.js")]), None);
+    // `src` means nothing here, and `href` nothing on an HTML element.
+    assert_eq!(
+        prepare_svg(&[("src", "a.js")]),
+        Some(ScriptSource::Inline("x".into()))
+    );
+    assert!(runs(&[("href", "a.js")]));
+}
+
+#[test]
+fn script_made_by_a_script_is_async_unless_force_async_is_off() {
+    let schedule = |force_async| {
+        let (mut dom, document, script) = script(&[("src", "a.js"), ("defer", "")], "");
+        let state = ScriptState {
+            force_async,
+            ..ScriptState::default()
+        };
+        set(&mut dom, script, state);
+        prepare(&mut dom, script, Some(document), UNSANDBOXED)
+            .unwrap()
+            .schedule
+    };
+    assert_eq!(schedule(true), ScriptSchedule::AsSoonAsPossible);
+    assert_eq!(schedule(false), ScriptSchedule::InOrderAsSoonAsPossible);
+}

@@ -4,8 +4,7 @@
 //! text dimensions for line and block layout.
 
 use crate::database::FontDatabase;
-use crate::shaping::shape_text;
-use crate::unicode::is_word_separator;
+use crate::{shape_runs, ShapeAxis};
 
 /// Measurement result for a text string at a given font size.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -37,92 +36,32 @@ pub struct TextMeasureParams<'a> {
     pub word_spacing: f32,
 }
 
-/// Measures `text` using the first matching font family.
-///
-/// This is the primary entry point for `elidex-layout`. It resolves the font,
-/// shapes the text, and combines glyph advances with font metrics to produce
-/// a complete measurement. Letter-spacing and word-spacing are applied using
-/// the same per-cluster logic as the renderer's `place_glyphs()`.
-///
-/// Returns `None` if no matching font is found.
+/// Measure a horizontal string using the same face spans as paint.
 #[must_use]
 pub fn measure_text(
     db: &FontDatabase,
     params: &TextMeasureParams<'_>,
     text: &str,
 ) -> Option<TextMetrics> {
-    let font_id = db.query(params.families, params.weight, params.style)?;
-    let metrics = db.font_metrics(font_id, params.font_size)?;
-    let shaped = shape_text(db, font_id, params.font_size, text)?;
+    measure_on_axis(db, params, text, ShapeAxis::Horizontal)
+}
 
-    let spacing_extra = compute_spacing_extra(
-        &shaped.glyphs,
-        text,
-        params.letter_spacing,
-        params.word_spacing,
-    );
-
+/// The first available face supplies baseline metrics independently of fallback.
+#[must_use]
+pub fn measure_on_axis(
+    db: &FontDatabase,
+    params: &TextMeasureParams<'_>,
+    text: &str,
+    axis: ShapeAxis,
+) -> Option<TextMetrics> {
+    let shaped = shape_runs(db, params, text, axis)?;
+    let metrics = shaped.metrics;
     Some(TextMetrics {
-        width: shaped.total_advance + spacing_extra,
+        width: shaped.total_advance,
         ascent: metrics.ascent,
         descent: metrics.descent,
         line_height: metrics.ascent - metrics.descent + metrics.line_gap,
     })
-}
-
-/// Compute the extra width contributed by letter-spacing and word-spacing.
-///
-/// Uses the same per-cluster logic as `place_glyphs()` in `elidex-render`:
-/// - Letter-spacing is added between clusters (not after the last).
-/// - Word-spacing is added once per Unicode Zs (space separator) cluster.
-fn compute_spacing_extra(
-    glyphs: &[crate::shaping::ShapedGlyph],
-    text: &str,
-    letter_spacing: f32,
-    word_spacing: f32,
-) -> f32 {
-    let ls = if letter_spacing.is_finite() {
-        letter_spacing
-    } else {
-        0.0
-    };
-    let ws = if word_spacing.is_finite() {
-        word_spacing
-    } else {
-        0.0
-    };
-    if ls == 0.0 && ws == 0.0 {
-        return 0.0;
-    }
-
-    let mut extra = 0.0_f32;
-    let mut last_ws_cluster: Option<u32> = None;
-
-    for (i, glyph) in glyphs.iter().enumerate() {
-        // Word spacing: once per Zs cluster.
-        if ws != 0.0 && last_ws_cluster != Some(glyph.cluster) {
-            let idx = glyph.cluster as usize;
-            if idx < text.len() && text.is_char_boundary(idx) {
-                if let Some(ch) = text[idx..].chars().next() {
-                    if is_word_separator(ch) {
-                        extra += ws;
-                        last_ws_cluster = Some(glyph.cluster);
-                    }
-                }
-            }
-        }
-
-        // Letter spacing: between clusters, not after last.
-        if ls != 0.0 {
-            if let Some(next) = glyphs.get(i + 1) {
-                if next.cluster != glyph.cluster {
-                    extra += ls;
-                }
-            }
-        }
-    }
-
-    extra
 }
 
 #[cfg(test)]
@@ -144,10 +83,8 @@ mod tests {
 
     #[test]
     fn measure_text_positive_width() {
-        let db = FontDatabase::new();
-        let Some(m) = measure_text(&db, &default_params(TEST_FAMILIES), "Hello, world!") else {
-            return;
-        };
+        let db = FontDatabase::from_fixture(include_bytes!("../tests/fixtures/latin.ttf"));
+        let m = measure_text(&db, &default_params(&["Straße Å"]), "AB").unwrap();
         assert!(m.width > 0.0);
         assert!(m.ascent > 0.0);
         assert!(m.line_height > 0.0);
@@ -165,8 +102,8 @@ mod tests {
     }
 
     #[test]
-    fn nonexistent_font_returns_none() {
-        let db = FontDatabase::new();
+    fn empty_database_returns_none() {
+        let db = FontDatabase::from_fixtures(&[], "");
         let result = measure_text(
             &db,
             &default_params(&["__nonexistent_font_12345__"]),

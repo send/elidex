@@ -278,3 +278,50 @@ fn isolated_text_unit_projects_only_for_inline_layout() {
     assert_eq!(projected, "�A");
     assert_eq!(dom.world().get::<&TextContent>(node).unwrap().0, original);
 }
+
+#[test]
+fn long_line_shapes_linear_bytes() {
+    use crate::inline::measure::PACK_BYTES;
+    use elidex_plugin::WhiteSpace;
+    let db = FontDatabase::from_fixture(include_bytes!(
+        "../../../../../../text/elidex-shaping/tests/fixtures/kana.ttf"
+    ));
+    let text = "あ".repeat(1000);
+    for (white_space, width) in [
+        (WhiteSpace::Normal, 100_000.),
+        (WhiteSpace::Pre, 10.),
+        (WhiteSpace::NoWrap, 10.),
+    ] {
+        let mut dom = EcsDom::new();
+        let doc = dom.create_document_root();
+        let parent = dom.create_element_ownerless_fixture("p", Attributes::default());
+        let key = dom.create_text_ownerless_fixture(&text);
+        assert!(dom.append_child(doc, parent));
+        assert!(dom.append_child(parent, key));
+        dom.world_mut()
+            .insert_one(
+                parent,
+                ComputedStyle {
+                    white_space,
+                    font_family: vec!["Kana".into()],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let children = dom.composed_children(parent);
+        PACK_BYTES.with(|n| n.set(0));
+        layout_inline_context(&mut dom, &children, width, parent, Point::ZERO, &env(&db));
+        let flow = dom.world().get::<&InlineFlow>(key).unwrap();
+        assert_eq!(flow.fragments[0].lines.len(), 1);
+        assert_eq!(
+            flow.fragments[0].lines[0].runs[0].text(),
+            Some(text.as_str())
+        );
+        let bytes = PACK_BYTES.with(std::cell::Cell::get);
+        if white_space == WhiteSpace::Normal {
+            assert!((text.len()..=5 * text.len()).contains(&bytes), "{bytes}");
+        } else {
+            assert_eq!(bytes, text.len());
+        }
+    }
+}

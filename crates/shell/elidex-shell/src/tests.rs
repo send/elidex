@@ -297,6 +297,30 @@ fn script_error_isolation() {
     );
 }
 
+// --- Script elements ---
+
+#[test]
+fn parser_scripts_run_by_type_and_in_markup_order() {
+    let result = build_pipeline_interactive(
+        "<p id=out></p><script>globalThis.log = x => {\
+             document.getElementById('out').setAttribute('data-log',\
+                 (document.getElementById('out').getAttribute('data-log') || '') + x); };\
+         </script>\
+         <div><script>log('a')</script>\
+             <template shadowrootmode=open><script>log('b')</script></template>\
+             <script>log('c')</script></div>\
+         <template><script>log('T')</script></template>\
+         <script language=vbscript>log('V')</script>\
+         <script for=x event=onload>log('X')</script>\
+         <script for=window event=onload>log('d')</script>\
+         <script>log('E')",
+        "",
+    );
+    let out = find_by_id(&result, "p", "out").expect("output element");
+    let log = result.dom.get_attribute(out, "data-log");
+    assert_eq!(log.expect("scripts ran"), "abcd");
+}
+
 // --- Fetch integration tests ---
 
 #[test]

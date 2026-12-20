@@ -70,8 +70,9 @@ impl VmInner {
                         let proto_ok = obj.prototype == Some(*proto_id);
                         if proto_ok {
                             let proto_obj = self.objects[proto_id.0 as usize].as_ref().unwrap();
-                            if let super::value::PropertyStorage::Shaped { shape: ps, slots } =
-                                &proto_obj.storage
+                            if let super::value::PropertyStorage::Shaped {
+                                shape: ps, slots, ..
+                            } = &proto_obj.storage
                             {
                                 if *ps == *proto_shape {
                                     match slots[*proto_slot as usize] {

@@ -1,4 +1,5 @@
 use super::*;
+use elidex_ecs::Attributes;
 
 #[test]
 fn shadow_css_joins_units_before_projection() {
