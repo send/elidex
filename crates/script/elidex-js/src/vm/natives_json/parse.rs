@@ -358,29 +358,10 @@ impl<'a> JsonParser<'a> {
 
             let val = self.parse_value(ctx)?;
 
-            // Duplicate keys: last value wins (ECMA-262 §25.5.2 + web compat).
+            // Duplicate keys: last value wins (ECMA-262 §25.5.2.1 ParseJSON Note 2).
             let pk = PropertyKey::String(key_sid);
-            let existing_idx = {
-                let obj = ctx.get_object(obj_id);
-                match &obj.storage {
-                    PropertyStorage::Shaped { shape, .. } => {
-                        ctx.vm.shapes[*shape as usize].lookup(pk).map(|(i, _)| i)
-                    }
-                    PropertyStorage::Dictionary(_) => None,
-                }
-            };
-            if let Some(idx) = existing_idx {
-                ctx.get_object_mut(obj_id)
-                    .storage
-                    .set_slot_value(idx, PropertyValue::Data(val));
-            } else {
-                ctx.vm.define_shaped_property(
-                    obj_id,
-                    pk,
-                    PropertyValue::Data(val),
-                    PropertyAttrs::DATA,
-                );
-            }
+            ctx.vm
+                .upsert_data_property(obj_id, pk, val, PropertyAttrs::DATA);
 
             self.skip_ws();
             match self.peek() {
@@ -465,16 +446,13 @@ fn internalize(
                             JsValue::Object(obj_id),
                             &[JsValue::String(key_sid), new_val],
                         )?;
+                        // InternalizeJSONProperty (§25.5.2.4 steps 5.c.ii.3–4)
+                        // propagates exceptions but ignores either operation returning false.
+                        let key = PropertyKey::String(key_sid);
                         if matches!(result, JsValue::Undefined) {
-                            // §25.5.2.4 step 5.c.ii.3.a: `? value.[[Delete]](propertyKey)`.
-                            // Observable only via Proxy deleteProperty trap
-                            // (not yet implemented), but propagate for spec
-                            // conformance once Proxy lands.
-                            ctx.vm
-                                .try_delete_property(obj_id, PropertyKey::String(key_sid))?;
+                            ctx.vm.try_delete_property(obj_id, key)?;
                         } else {
-                            ctx.vm
-                                .set_property_val(JsValue::Object(obj_id), key_sid, result)?;
+                            let _ = ctx.vm.create_data_property(obj_id, key, result);
                         }
                     }
                 }

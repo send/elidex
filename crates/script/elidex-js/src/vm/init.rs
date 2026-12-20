@@ -267,6 +267,8 @@ impl Vm {
                 pending_tasks: VecDeque::new(),
                 #[cfg(feature = "engine")]
                 task_drain_depth: 0,
+                #[cfg(feature = "engine")]
+                rejections_reported_this_turn: false,
                 pending_rejections: Vec::new(),
                 error_prototype: None,
                 aggregate_error_prototype: None,

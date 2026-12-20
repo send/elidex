@@ -237,4 +237,8 @@ pub struct ColumnFlowSlice {
     /// paints the positioned box, so a member would double-paint). One uniform record
     /// for both: the seam moves every atomic the same way, regardless of kind.
     pub atomic_repositions: Vec<(Entity, f32, f32, Point)>,
+    /// The elements whose line rectangles (`InlineClientRects`) were made for this column,
+    /// at column-0 base. `position_column_fragments` moves them to this column; the last
+    /// column, which moves the rest of the container, leaves them.
+    pub line_rects: Vec<Entity>,
 }

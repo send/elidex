@@ -256,7 +256,9 @@ caller), which is §17-consistent. Home of that decision: `#11-vm-function-const
     Measured: the reported size is the requested size + 12 KiB, and the guard faults at the
     reported low (umbrella §7, §8 M-5).
   - Linux: `pthread_getattr_np` + `pthread_attr_getstack` → low (the attr's address is the low end); `pthread_attr_destroy`.
-  - Windows: `GetCurrentThreadStackLimits(&low, &high)` → low.
+  - Windows: `GetCurrentThreadStackLimits(&low, &high)` → low + the thread's guarantee + 2 pages. The overflow
+    exception comes that far above the end: `SetThreadStackGuarantee` (Rust's std asks for 20 KiB on every thread)
+    keeps that much for the handler, and the last page is never committed. Plain `low` let the 64 KiB cell overflow in CI.
   - SP: address of a `black_box`ed local in `ensure_stack` itself.
   - `remaining = sp.saturating_sub(low)`; `Err` iff `remaining < need`.
 - **Unknown bound** (other targets, or the OS call fails): **fail early**. `LOW` is set to the

@@ -137,7 +137,7 @@ fn format_constant(c: &Constant) -> String {
         Constant::Number(n) => format!("{n}"),
         Constant::Wtf16(v) => format!("\"{}\"", String::from_utf16_lossy(v)),
         Constant::BigInt(s) => format!("{s}n"),
-        Constant::Function(_) => "<function>".to_string(),
+        Constant::Function(_) | Constant::RegisteredFunction(_) => "<function>".to_string(),
         Constant::RegExp { pattern, flags } => format!("/{pattern}/{flags}"),
         Constant::TemplateObject { .. } => "<template>".to_string(),
     }
