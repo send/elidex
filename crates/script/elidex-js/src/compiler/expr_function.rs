@@ -173,27 +173,13 @@ pub(super) fn compile_body(
 
 // ── Nested function compilation ────────────────────────────────────
 
-/// Find the `func_scopes` index for a function, arrow or static block with the
-/// given span.
-///
-/// Searches `analysis.scopes` for a scope of that kind whose span matches,
-/// then maps that scope index back to its owning `func_scopes` entry.
 fn find_func_scope_for_span(
     analysis: &ScopeAnalysis,
-    func_scopes: &[FunctionScope],
     kind: ScopeKind,
     span: Span,
 ) -> Option<usize> {
-    for (scope_idx, scope) in analysis.scopes.iter().enumerate() {
-        if scope.kind == kind && scope.span == span {
-            for (fi, fs) in func_scopes.iter().enumerate() {
-                if fs.scope_indices.first() == Some(&scope_idx) {
-                    return Some(fi);
-                }
-            }
-        }
-    }
-    None
+    let root = *analysis.expression_scopes.get(&(kind, span))?;
+    Some(analysis.scope_to_func[root])
 }
 
 /// The spec creation path a function object takes, which decides whether
@@ -254,14 +240,13 @@ pub(super) fn compile_nested_function(
     creation: FunctionCreation,
 ) -> Result<crate::bytecode::compiled::CompiledFunction, CompileError> {
     let param_count = parameter_count(func.params.len())?;
-    let child_func_idx =
-        find_func_scope_for_span(analysis, func_scopes, ScopeKind::Function, func.span)
-            .ok_or_else(|| CompileError {
-                kind: CompileErrorKind::Syntax,
-                message: format!("no function scope found for span {:?}", func.span),
-            })?;
+    let child_func_idx = find_func_scope_for_span(analysis, ScopeKind::Function, func.span)
+        .ok_or_else(|| CompileError {
+            kind: CompileErrorKind::Syntax,
+            message: format!("no function scope found for span {:?}", func.span),
+        })?;
 
-    let root_scope_idx = func_scopes[child_func_idx].scope_indices[0];
+    let root_scope_idx = analysis.function_roots[child_func_idx];
     let is_strict = analysis.scopes[root_scope_idx].is_strict;
 
     let mut child_fc = FunctionCompiler::new(child_func_idx, root_scope_idx, is_strict);
@@ -323,14 +308,13 @@ pub(super) fn compile_arrow_function(
     arrow: &ArrowFunction,
 ) -> Result<crate::bytecode::compiled::CompiledFunction, CompileError> {
     let param_count = parameter_count(arrow.params.len())?;
-    let child_func_idx =
-        find_func_scope_for_span(analysis, func_scopes, ScopeKind::Function, arrow.span)
-            .ok_or_else(|| CompileError {
-                kind: CompileErrorKind::Syntax,
-                message: format!("no function scope found for arrow span {:?}", arrow.span),
-            })?;
+    let child_func_idx = find_func_scope_for_span(analysis, ScopeKind::Function, arrow.span)
+        .ok_or_else(|| CompileError {
+            kind: CompileErrorKind::Syntax,
+            message: format!("no function scope found for arrow span {:?}", arrow.span),
+        })?;
 
-    let root_scope_idx = func_scopes[child_func_idx].scope_indices[0];
+    let root_scope_idx = analysis.function_roots[child_func_idx];
     let is_strict = analysis.scopes[root_scope_idx].is_strict;
 
     let mut child_fc = FunctionCompiler::new(child_func_idx, root_scope_idx, is_strict);
@@ -368,15 +352,13 @@ pub(super) fn compile_static_block(
     statements: &[NodeId<Stmt>],
     span: Span,
 ) -> Result<crate::bytecode::compiled::CompiledFunction, CompileError> {
-    let child_func_idx =
-        find_func_scope_for_span(analysis, func_scopes, ScopeKind::StaticBlock, span).ok_or_else(
-            || CompileError {
-                kind: CompileErrorKind::Syntax,
-                message: format!("no function scope found for static block span {span:?}"),
-            },
-        )?;
+    let child_func_idx = find_func_scope_for_span(analysis, ScopeKind::StaticBlock, span)
+        .ok_or_else(|| CompileError {
+            kind: CompileErrorKind::Syntax,
+            message: format!("no function scope found for static block span {span:?}"),
+        })?;
 
-    let root_scope_idx = func_scopes[child_func_idx].scope_indices[0];
+    let root_scope_idx = analysis.function_roots[child_func_idx];
     let is_strict = analysis.scopes[root_scope_idx].is_strict;
 
     let mut child_fc = FunctionCompiler::new(child_func_idx, root_scope_idx, is_strict);

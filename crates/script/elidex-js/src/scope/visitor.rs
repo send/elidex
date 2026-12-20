@@ -417,7 +417,7 @@ pub(super) fn visit_expr(prog: &Program, state: &mut ScopeState, expr_id: NodeId
         ExprKind::Function(f) => visit_function(prog, state, f, true),
         ExprKind::Class(c) => visit_class(prog, state, c),
         ExprKind::Arrow(arrow) => {
-            state.push_scope(ScopeKind::Function, state.is_strict(), arrow.span);
+            state.push_expression_scope(ScopeKind::Function, state.is_strict(), arrow.span);
             let arrow_scope_idx = state.current_scope();
             state.scopes[arrow_scope_idx].is_arrow = true;
             visit_params(prog, state, &arrow.params);
@@ -471,7 +471,7 @@ fn visit_function(prog: &Program, state: &mut ScopeState, func: &Function, is_ex
         });
     }
 
-    state.push_scope(ScopeKind::Function, is_strict, func.span);
+    state.push_expression_scope(ScopeKind::Function, is_strict, func.span);
 
     if is_expression {
         if let Some(name) = func.name {
@@ -553,7 +553,7 @@ fn visit_class(prog: &Program, state: &mut ScopeState, class: &Class) {
 
     // B26: create inner scope for class name (visible within class body).
     // B9: class bodies are always strict (ECMA-262 §15.7.1).
-    state.push_scope(ScopeKind::Block, true, class.span);
+    state.push_expression_scope(ScopeKind::Block, true, class.span);
     if let Some(name) = class.name {
         let scope = state.current_scope();
         state.add_binding(prog, scope, name, BindingKind::Class, class.span, false);
@@ -586,7 +586,7 @@ fn visit_class_body(prog: &Program, state: &mut ScopeState, body: &[ClassMember]
             }
             ClassMemberKind::StaticBlock(stmts) => {
                 // B9: class body is always strict
-                state.push_scope(ScopeKind::StaticBlock, true, member.span);
+                state.push_expression_scope(ScopeKind::StaticBlock, true, member.span);
                 for &s in stmts {
                     visit_stmt(prog, state, s);
                 }

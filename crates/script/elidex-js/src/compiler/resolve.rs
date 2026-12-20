@@ -37,9 +37,8 @@ pub struct FunctionScope {
     upvalue_map: HashMap<(usize, Atom), u16>,
     /// Next available local slot.
     pub next_local: u16,
-    /// Scope indices (in ScopeAnalysis.scopes) that belong to this function.
-    /// The first is the function's own scope.  Ascending.
-    pub scope_indices: Vec<usize>,
+    /// Index in ScopeAnalysis::function_roots.
+    owner: usize,
     /// Whether this function is strict mode.
     pub is_strict: bool,
 }
@@ -72,13 +71,13 @@ pub struct UpvalueInfo {
 
 impl FunctionScope {
     /// Create a new function scope.
-    pub fn new(is_strict: bool) -> Self {
+    fn new(owner: usize, is_strict: bool) -> Self {
         Self {
             locals: HashMap::new(),
             upvalues: Vec::new(),
             upvalue_map: HashMap::new(),
             next_local: 0,
-            scope_indices: Vec::new(),
+            owner,
             is_strict,
         }
     }
@@ -145,7 +144,7 @@ impl FunctionScope {
     ) -> Option<(usize, &LocalInfo)> {
         let mut current = Some(scope_idx);
         while let Some(idx) = current {
-            if !self.owns(idx) {
+            if analysis.scope_to_func.get(idx) != Some(&self.owner) {
                 break;
             }
             if let Some(info) = self.locals.get(&(idx, name)) {
@@ -154,12 +153,6 @@ impl FunctionScope {
             current = analysis.scopes[idx].parent;
         }
         None
-    }
-
-    /// Whether the scope with this index belongs to this function.
-    #[must_use]
-    pub fn owns(&self, scope_idx: usize) -> bool {
-        self.scope_indices.binary_search(&scope_idx).is_ok()
     }
 
     /// Add an upvalue capture, returning its index. Deduplicates.
@@ -187,43 +180,18 @@ impl FunctionScope {
 /// Each function scope gets local slot assignments for all bindings
 /// declared within it.
 ///
-/// Returns `(func_scopes, scope_to_func)`. Index 0 is the top-level
-/// (script/module body). Nested functions are added in order of
-/// appearance. `scope_to_func` maps each scope index to its owning
-/// function index for O(1) lookup.
-pub fn build_function_scopes(
-    analysis: &ScopeAnalysis,
-) -> Result<(Vec<FunctionScope>, Vec<usize>), CompileError> {
+/// Scope analysis assigns each scope to its function before emission.
+pub fn build_function_scopes(analysis: &ScopeAnalysis) -> Result<Vec<FunctionScope>, CompileError> {
     let scopes = &analysis.scopes;
-    if scopes.is_empty() {
-        return Ok((vec![FunctionScope::new(false)], vec![]));
-    }
+    let scope_to_func = &analysis.scope_to_func;
+    let mut func_scopes: Vec<_> = analysis
+        .function_roots
+        .iter()
+        .enumerate()
+        .map(|(owner, &root)| FunctionScope::new(owner, scopes[root].is_strict))
+        .collect();
 
-    // Map each scope index to its owning function index.
-    let mut scope_to_func: Vec<usize> = vec![0; scopes.len()];
-    let mut func_scopes: Vec<FunctionScope> = Vec::new();
-
-    // First pass: identify function boundaries.
-    // The root scope (index 0) always belongs to function 0.
-    func_scopes.push(FunctionScope::new(scopes[0].is_strict));
-    func_scopes[0].scope_indices.push(0);
-
-    for (i, scope) in scopes.iter().enumerate().skip(1) {
-        if is_function_boundary(scope.kind) {
-            // This scope starts a new function.
-            let func_idx = func_scopes.len();
-            func_scopes.push(FunctionScope::new(scope.is_strict));
-            func_scopes[func_idx].scope_indices.push(i);
-            scope_to_func[i] = func_idx;
-        } else {
-            // Inherit from parent.
-            let parent_func = scope.parent.map_or(0, |p| scope_to_func[p]);
-            scope_to_func[i] = parent_func;
-            func_scopes[parent_func].scope_indices.push(i);
-        }
-    }
-
-    // Second pass: allocate local slots for bindings in each function.
+    // Allocate local slots for bindings in each function.
     // Params must be allocated first (slots 0..N) so that `call_internal`
     // can copy arguments directly into param slots.
     for (scope_idx, scope) in scopes.iter().enumerate() {
@@ -260,25 +228,17 @@ pub fn build_function_scopes(
             if binding.kind == BindingKind::Param {
                 continue;
             }
-            // Skip if already allocated in this exact scope (duplicate binding).
+            // visit_pattern_binding has already hoisted every var to its
+            // function root. Parameters are also there, and nested lexical
+            // bindings with the same name belong to different slots.
             if func.locals.contains_key(&(scope_idx, binding.name)) {
-                continue;
-            }
-            // For `var` declarations, skip if already allocated in any scope
-            // within this function (var is function-scoped, not block-scoped).
-            if binding.kind == BindingKind::Var
-                && func
-                    .scope_indices
-                    .iter()
-                    .any(|&si| func.locals.contains_key(&(si, binding.name)))
-            {
                 continue;
             }
             func.add_local(scope_idx, binding.name, binding.kind)?;
         }
     }
 
-    Ok((func_scopes, scope_to_func))
+    Ok(func_scopes)
 }
 
 fn module_index(index: usize) -> Result<u16, CompileError> {
@@ -319,10 +279,12 @@ pub fn resolve_identifier(
     }
 
     // 2. Walk enclosing functions outward.
-    // Find the parent function by walking scope parents.
-    let enclosing = find_enclosing_functions(current_func_idx, func_scopes, analysis);
-
-    for &(enc_func_idx, enc_scope_idx) in &enclosing {
+    // Keep the path for capture installation instead of walking it again.
+    let mut owner = current_func_idx;
+    let mut captures = Vec::new();
+    while let Some(enc_scope_idx) = analysis.scopes[analysis.function_roots[owner]].parent {
+        captures.push(owner);
+        let enc_func_idx = analysis.scope_to_func[enc_scope_idx];
         // `enc_scope_idx` is the closure's lexical position in the enclosing
         // function: the closure's `[[Environment]]` is the LexicalEnvironment
         // running at its creation (OrdinaryFunctionCreate's env argument), so
@@ -334,15 +296,15 @@ pub fn resolve_identifier(
         {
             return create_upvalue_chain(
                 name,
-                enc_func_idx,
+                &captures,
                 binding_scope_idx,
                 info.slot,
                 info.kind,
-                current_func_idx,
                 func_scopes,
                 analysis,
             );
         }
+        owner = enc_func_idx;
     }
 
     // 3. Check for module scope.
@@ -363,25 +325,16 @@ pub fn resolve_identifier(
 
 /// Create upvalue chain from the function where the binding lives
 /// to the function that references it.
-#[allow(clippy::too_many_arguments)]
 fn create_upvalue_chain(
     name: Atom,
-    source_func_idx: usize,
+    captures: &[usize],
     source_scope_idx: usize,
     source_slot: u16,
     source_kind: BindingKind,
-    target_func_idx: usize,
+
     func_scopes: &mut [FunctionScope],
     analysis: &ScopeAnalysis,
 ) -> Result<VarLocation, CompileError> {
-    // Build the chain of function indices from source to target.
-    let chain = build_func_chain(source_func_idx, target_func_idx, func_scopes, analysis);
-
-    if chain.len() < 2 {
-        // Same function — shouldn't happen (would have been found as local).
-        return Ok(VarLocation::Local(source_slot));
-    }
-
     let source_scope = &analysis.scopes[source_scope_idx];
     let one_binding = !source_scope.in_loop && !source_scope.body_redeclares(name);
 
@@ -389,7 +342,7 @@ fn create_upvalue_chain(
     let mut prev_index = source_slot;
     let mut is_local = true;
 
-    for &func_idx in &chain[1..] {
+    for &func_idx in captures.iter().rev() {
         let uv_info = UpvalueInfo {
             is_local,
             index: prev_index,
@@ -404,91 +357,13 @@ fn create_upvalue_chain(
     Ok(VarLocation::Upvalue(prev_index))
 }
 
-/// Build the chain of function indices from source (outer) to target (inner).
-/// Returns [source_func_idx, ..., target_func_idx].
-fn build_func_chain(
-    source_func_idx: usize,
-    target_func_idx: usize,
-    func_scopes: &[FunctionScope],
-    analysis: &ScopeAnalysis,
-) -> Vec<usize> {
-    // Simple approach: walk from target up to source via scope parents.
-    let mut chain = vec![target_func_idx];
-    let mut current = target_func_idx;
-
-    while current != source_func_idx {
-        // Find the parent function of `current`.
-        let root_scope_idx = func_scopes[current].scope_indices[0];
-        let parent_scope_idx = analysis.scopes[root_scope_idx].parent;
-
-        if let Some(parent_idx) = parent_scope_idx {
-            // Find which function owns this parent scope.
-            let parent_func = find_func_for_scope(parent_idx, func_scopes);
-            if parent_func == current {
-                // Shouldn't happen, but prevent infinite loop.
-                break;
-            }
-            chain.push(parent_func);
-            current = parent_func;
-        } else {
-            break;
-        }
-    }
-
-    chain.reverse();
-    chain
-}
-
-/// Find which function scope owns a given scope index.
-fn find_func_for_scope(scope_idx: usize, func_scopes: &[FunctionScope]) -> usize {
-    for (i, fs) in func_scopes.iter().enumerate() {
-        if fs.owns(scope_idx) {
-            return i;
-        }
-    }
-    0 // fallback to top-level
-}
-
-/// Find enclosing functions (from innermost to outermost).
-fn find_enclosing_functions(
-    func_idx: usize,
-    func_scopes: &[FunctionScope],
-    analysis: &ScopeAnalysis,
-) -> Vec<(usize, usize)> {
-    let mut result = Vec::new();
-    let mut current = func_idx;
-
-    loop {
-        let root_scope_idx = func_scopes[current].scope_indices[0];
-        let parent_scope_idx = analysis.scopes[root_scope_idx].parent;
-
-        if let Some(parent_idx) = parent_scope_idx {
-            let parent_func = find_func_for_scope(parent_idx, func_scopes);
-            if parent_func == current {
-                break;
-            }
-            result.push((parent_func, parent_idx));
-            current = parent_func;
-        } else {
-            break;
-        }
-    }
-
-    result
-}
-
-/// Whether a scope kind starts a new function boundary.
-fn is_function_boundary(kind: ScopeKind) -> bool {
-    matches!(kind, ScopeKind::Function | ScopeKind::StaticBlock)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{analyze_scopes, parse_script};
 
     /// Helper: parse JS, analyze scopes, build function scopes.
-    fn setup(source: &str) -> (ScopeAnalysis, Vec<FunctionScope>, Vec<usize>) {
+    fn setup(source: &str) -> (ScopeAnalysis, Vec<FunctionScope>) {
         let output = parse_script(source);
         assert!(
             output.errors.is_empty(),
@@ -501,19 +376,19 @@ mod tests {
             "scope errors: {:?}",
             analysis.errors
         );
-        let (func_scopes, scope_to_func) = build_function_scopes(&analysis).unwrap();
-        (analysis, func_scopes, scope_to_func)
+        let func_scopes = build_function_scopes(&analysis).unwrap();
+        (analysis, func_scopes)
     }
 
     #[test]
     fn global_reference() {
-        let (analysis, _func_scopes, _) = setup("console.log(x);");
+        let (analysis, _func_scopes) = setup("console.log(x);");
         assert!(analysis.scopes[0].bindings.is_empty());
     }
 
     #[test]
     fn local_var() {
-        let (_analysis, func_scopes, _) = setup("var x = 1;");
+        let (_analysis, func_scopes) = setup("var x = 1;");
         assert_eq!(func_scopes.len(), 1);
         assert_eq!(func_scopes[0].locals.len(), 1);
         assert_eq!(func_scopes[0].next_local, 1);
@@ -521,7 +396,7 @@ mod tests {
 
     #[test]
     fn local_let_const() {
-        let (_analysis, func_scopes, _) = setup("let x = 1; const y = 2;");
+        let (_analysis, func_scopes) = setup("let x = 1; const y = 2;");
         assert_eq!(func_scopes[0].locals.len(), 2);
         for info in func_scopes[0].locals.values() {
             assert!(info.needs_tdz);
@@ -530,7 +405,7 @@ mod tests {
 
     #[test]
     fn function_creates_new_scope() {
-        let (_analysis, func_scopes, _) = setup("function foo(a) { let b = a; }");
+        let (_analysis, func_scopes) = setup("function foo(a) { let b = a; }");
         assert!(func_scopes.len() >= 2);
         assert!(func_scopes[1].locals.len() >= 2);
     }
@@ -542,26 +417,26 @@ mod tests {
         assert!(output.errors.is_empty());
         let analysis = analyze_scopes(&output.program);
         assert!(analysis.errors.is_empty());
-        let (mut func_scopes, _) = build_function_scopes(&analysis).unwrap();
+        let mut func_scopes = build_function_scopes(&analysis).unwrap();
         assert!(func_scopes.len() >= 3);
 
         // Use the program's interner to find the exact Atom for "x".
         let x_atom = output.program.interner.lookup("x");
         assert!(
             func_scopes[1]
-                .get_local_from_scope(x_atom, func_scopes[1].scope_indices[0], &analysis)
+                .get_local_from_scope(x_atom, analysis.function_roots[1], &analysis)
                 .is_some(),
             "outer should have local 'x'"
         );
 
-        let root_scope = func_scopes[2].scope_indices[0];
+        let root_scope = analysis.function_roots[2];
         let loc = resolve_identifier(x_atom, 2, root_scope, &mut func_scopes, &analysis).unwrap();
         assert!(matches!(loc, VarLocation::Upvalue(_)));
     }
 
     #[test]
     fn var_not_tdz() {
-        let (_, func_scopes, _) = setup("var x = 1;");
+        let (_, func_scopes) = setup("var x = 1;");
         for info in func_scopes[0].locals.values() {
             assert!(!info.needs_tdz);
         }
@@ -569,7 +444,7 @@ mod tests {
 
     #[test]
     fn param_not_tdz() {
-        let (_, func_scopes, _) = setup("function f(_a, _b) {}");
+        let (_, func_scopes) = setup("function f(_a, _b) {}");
         assert!(func_scopes.len() >= 2);
         for info in func_scopes[1].locals.values() {
             assert!(!info.needs_tdz);
@@ -578,7 +453,7 @@ mod tests {
 
     #[test]
     fn index_width_local_count_and_module_index() {
-        let mut scope = FunctionScope::new(false);
+        let mut scope = FunctionScope::new(0, false);
         scope.next_local = u16::MAX - 1;
         assert_eq!(scope.reserve_slot().unwrap(), u16::MAX - 1);
         assert!(scope
@@ -593,7 +468,7 @@ mod tests {
 
     #[test]
     fn index_width_last_capture_can_be_reused_when_full() {
-        let mut scope = FunctionScope::new(false);
+        let mut scope = FunctionScope::new(0, false);
         let info = UpvalueInfo {
             is_local: true,
             index: 0,
