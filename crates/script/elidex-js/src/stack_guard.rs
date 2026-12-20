@@ -118,21 +118,28 @@ fn os_low() -> Option<usize> {
     (status == 0 && !low.is_null()).then(|| low.addr())
 }
 
+/// Windows raises the stack overflow before a thread reaches the lower end of
+/// its stack: it keeps the thread's guarantee for the exception handler (Rust's
+/// std asks for 20 KiB on every thread), and never commits the last page.  One
+/// more page stands for the guard page, whose first touch raises the exception.
 #[cfg(target_os = "windows")]
 #[allow(unsafe_code)]
-// The `Result`-like shape of the other platforms; this call cannot fail.
-#[allow(clippy::unnecessary_wraps)]
 fn os_low() -> Option<usize> {
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentThreadStackLimits, SetThreadStackGuarantee,
+    };
+    /// The page size of every Windows target Rust has.
+    const PAGE: usize = 4096;
     let mut low = 0;
     let mut high = 0;
-    // SAFETY: both pointers are to live locals, which the call fills in.
-    unsafe {
-        windows_sys::Win32::System::Threading::GetCurrentThreadStackLimits(
-            &raw mut low,
-            &raw mut high,
-        );
-    }
-    Some(low)
+    // 0 asks for the current guarantee and changes nothing.
+    let mut guarantee = 0;
+    // SAFETY: the pointers are to live locals, which the calls fill in.
+    let known = unsafe {
+        GetCurrentThreadStackLimits(&raw mut low, &raw mut high);
+        SetThreadStackGuarantee(&raw mut guarantee)
+    };
+    (known != 0).then(|| low + guarantee as usize + 2 * PAGE)
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]

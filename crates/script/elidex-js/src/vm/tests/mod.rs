@@ -96,6 +96,7 @@ mod tests_form_data;
 mod tests_form_submit;
 mod tests_frame_completion_disentanglement;
 mod tests_frame_receiver_gc;
+mod tests_function_code_sharing;
 mod tests_function_prototype;
 mod tests_gc_audit;
 mod tests_generator;
@@ -151,6 +152,7 @@ mod tests_number;
 mod tests_object_complement;
 #[cfg(feature = "engine")]
 mod tests_object_constructor;
+mod tests_object_growth;
 mod tests_observer_keepalive;
 #[cfg(feature = "engine")]
 mod tests_offscreen_canvas;
@@ -170,6 +172,7 @@ mod tests_request_response;
 mod tests_resize_observer;
 mod tests_resource_limit;
 mod tests_rest_param;
+mod tests_scope_entry;
 mod tests_screen;
 mod tests_selection;
 mod tests_selection_gc;
