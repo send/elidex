@@ -8,7 +8,7 @@ use elidex_layout_block::{
 };
 use elidex_plugin::{
     AlignContent, AlignmentSafety, ComputedStyle, CssSize, Display, EdgeSizes, GridAutoFlow,
-    JustifyContent, JustifyItems, JustifySelf, Rect, Size, TrackSize,
+    GridLine, JustifyContent, JustifyItems, JustifySelf, Rect, Size, TrackSize,
 };
 
 use elidex_layout_block::block::resolve_margin;
@@ -419,7 +419,7 @@ pub(crate) fn distribute_tracks<D: Into<ContentDistribution>>(
 }
 
 // ---------------------------------------------------------------------------
-// Grid abs-pos containing block (CSS Grid §11)
+// Grid abs-pos containing block (CSS Grid 2 §10.1)
 // ---------------------------------------------------------------------------
 
 /// Resolve the containing block for an absolutely positioned grid child.
@@ -440,59 +440,80 @@ pub(crate) fn resolve_grid_abspos_cb(
         return *padding_box;
     };
 
-    let col_range = resolve_abspos_axis(
+    let columns = col.edges(
         &style.grid_column_start,
         &style.grid_column_end,
-        col.explicit_count,
-        col.name_map,
+        grid.col_tracks,
+        grid.col_positions,
     );
-    let row_range = resolve_abspos_axis(
+    let rows = row.edges(
         &style.grid_row_start,
         &style.grid_row_end,
-        row.explicit_count,
-        row.name_map,
+        grid.row_tracks,
+        grid.row_positions,
     );
-
-    let (col, end_col) = col_range.unwrap_or_default();
-    let (row, end_row) = row_range.unwrap_or_default();
-    let mut area = grid.track_area(col, end_col - col, row, end_row - row);
-    let (x, y) = if grid.writing_mode.is_horizontal() {
-        (col_range, row_range)
-    } else {
-        (row_range, col_range)
-    };
-    if x.is_none() {
-        area.origin.x = padding_box.origin.x;
-        area.size.width = padding_box.size.width;
-    }
-    if y.is_none() {
-        area.origin.y = padding_box.origin.y;
-        area.size.height = padding_box.size.height;
-    }
-    area
+    grid.abspos_area(columns, rows, padding_box)
 }
 
-/// Resolve an abs-pos grid line pair to a (`start_index`, `end_index`) range.
-///
-/// Returns `None` if both start and end are `Auto`.
-fn resolve_abspos_axis(
-    start: &elidex_plugin::GridLine,
-    end: &elidex_plugin::GridLine,
-    explicit_count: usize,
-    name_map: &placement::LineNameMap,
-) -> Option<(usize, usize)> {
-    let s = placement::resolve_line(start, explicit_count, name_map, false);
-    let e = placement::resolve_line(end, explicit_count, name_map, true);
-
-    match (s, e) {
-        (None, None) => None,
-        (Some(si), Some(ei)) => match ei.cmp(&si) {
-            std::cmp::Ordering::Greater => Some((si, ei)),
-            std::cmp::Ordering::Less => Some((ei, si)),
-            std::cmp::Ordering::Equal => Some((si, si + 1)),
-        },
-        (Some(si), None) => Some((si, si + 1)),
-        (None, Some(ei)) => Some((ei.saturating_sub(1), ei)),
+impl GridAxisInfo<'_> {
+    /// CSS Grid 2 §10.1: an absent line is auto. A span needs a real
+    /// anchor and must not create tracks outside the existing grid.
+    fn edges(
+        &self,
+        start: &GridLine,
+        end: &GridLine,
+        tracks: &[track::ResolvedTrack],
+        positions: &[f32],
+    ) -> (Option<f32>, Option<f32>) {
+        let count = tracks.len();
+        let line = |value: &GridLine, is_end| {
+            let index = match value {
+                GridLine::Line(n) if *n < 0 => {
+                    (self.explicit_count + 1).checked_sub(n.unsigned_abs() as usize)
+                }
+                GridLine::Line(n) => usize::try_from(*n).ok()?.checked_sub(1),
+                _ => placement::resolve_line(value, self.explicit_count, self.name_map, is_end),
+            };
+            index.filter(|&i| i <= count)
+        };
+        let mut first = line(start, false);
+        let mut last = line(end, true);
+        match (first, last) {
+            // CSS Grid 2 §8.3.1: swap reversed lines and drop an equal end.
+            (Some(a), Some(b)) if a > b => std::mem::swap(&mut first, &mut last),
+            (Some(a), Some(b)) if a == b => last = None,
+            (Some(a), None) => {
+                let span = match end {
+                    GridLine::Span(n) => Some(*n as usize),
+                    GridLine::SpanNamed(name, n) => {
+                        placement::resolve_span_named_forward(name, *n, a, self.name_map)
+                    }
+                    _ => None,
+                };
+                last = span.and_then(|n| a.checked_add(n)).filter(|&i| i <= count);
+            }
+            (None, Some(b)) => {
+                let span = match start {
+                    GridLine::Span(n) => Some(*n as usize),
+                    GridLine::SpanNamed(name, n) => {
+                        placement::resolve_span_named_backward(name, *n, b, self.name_map)
+                    }
+                    _ => None,
+                };
+                first = span.and_then(|n| b.checked_sub(n));
+            }
+            _ => {}
+        }
+        // CSS Grid 2 §11.1: opposite sides of a gutter use different
+        // coordinates. The two outermost lines have no gutter.
+        let edge = |i: usize, is_end: bool| {
+            if i == 0 || (!is_end && i < count) {
+                positions.get(i).copied().unwrap_or(0.)
+            } else {
+                positions[i - 1] + tracks[i - 1].size
+            }
+        };
+        (first.map(|i| edge(i, false)), last.map(|i| edge(i, true)))
     }
 }
 

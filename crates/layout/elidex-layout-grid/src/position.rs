@@ -124,19 +124,45 @@ pub(crate) struct GridPlacement<'a> {
 // ---------------------------------------------------------------------------
 
 impl GridPlacement<'_> {
-    fn area(&self, item: &GridItem) -> elidex_plugin::Rect {
-        self.track_area(item.col_start, item.col_span, item.row_start, item.row_span)
+    /// Map logical lines to physical edges before filling auto sides
+    /// from the padding box (CSS Grid 2 §10.1).
+    pub(super) fn abspos_area(
+        &self,
+        columns: (Option<f32>, Option<f32>),
+        rows: (Option<f32>, Option<f32>),
+        padding: &elidex_plugin::Rect,
+    ) -> elidex_plugin::Rect {
+        let physical = |(start, end): (Option<f32>, Option<f32>), extent: f32, reversed: bool| {
+            if reversed {
+                (end.map(|x| extent - x), start.map(|x| extent - x))
+            } else {
+                (start, end)
+            }
+        };
+        let inline = physical(
+            columns,
+            self.container_inline_size,
+            self.direction == Direction::Rtl,
+        );
+        let block = physical(
+            rows,
+            self.block_extent,
+            self.writing_mode == WritingMode::VerticalRl,
+        );
+        let ((left, right), (top, bottom)) = if self.writing_mode.is_horizontal() {
+            (inline, block)
+        } else {
+            (block, inline)
+        };
+        let x = left.map_or(padding.origin.x, |v| self.content_origin.x + v);
+        let y = top.map_or(padding.origin.y, |v| self.content_origin.y + v);
+        let right = right.map_or(padding.right(), |v| self.content_origin.x + v);
+        let bottom = bottom.map_or(padding.bottom(), |v| self.content_origin.y + v);
+        elidex_plugin::Rect::new(x, y, (right - x).max(0.), (bottom - y).max(0.))
     }
 
-    /// Map logical track ranges to physical coordinates for both in-flow
-    /// and absolutely positioned grid items (CSS Grid 2 §10.1).
-    pub(super) fn track_area(
-        &self,
-        col: usize,
-        cols: usize,
-        row: usize,
-        rows: usize,
-    ) -> elidex_plugin::Rect {
+    fn area(&self, item: &GridItem) -> elidex_plugin::Rect {
+        let (col, cols, row, rows) = (item.col_start, item.col_span, item.row_start, item.row_span);
         let is_rtl = self.direction == Direction::Rtl;
         let is_horizontal_wm = self.writing_mode.is_horizontal();
         let col_pos = self.col_positions.get(col).copied().unwrap_or(0.);

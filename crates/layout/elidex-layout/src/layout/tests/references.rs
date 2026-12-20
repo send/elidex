@@ -364,3 +364,54 @@ fn positioned_grid_area_maps_tracks_before_resolving_percentages() {
         );
     }
 }
+
+#[test]
+fn absolute_grid_edges_use_padding_or_the_correct_side_of_the_gutter() {
+    use elidex_plugin::{
+        GridLine::{Auto, Line, Span},
+        GridTrackList, TrackSize,
+    };
+    // CSS Grid 2 §§10.1, 11.1. From the left padding edge the tracks
+    // occupy [20, 100] and [110, 150]. The right padding edge is 230.
+    for (start, end, width, x) in [
+        (Auto, Line(1), 10., 2.),
+        (Auto, Line(2), 50., 10.),
+        (Line(2), Auto, 60., 122.),
+        (Line(2), Line(9), 60., 122.),
+        (Line(2), Span(2), 60., 122.),
+        (Span(2), Line(3), 65., 33.),
+    ] {
+        let mut style = ComputedStyle {
+            display: Display::Grid,
+            position: Position::Relative,
+            width: Dimension::Length(200.),
+            height: Dimension::Length(100.),
+            grid_template_columns: GridTrackList::Explicit(TrackSection::from_tracks(vec![
+                TrackSize::Length(80.),
+                TrackSize::Length(40.),
+            ])),
+            column_gap: Dimension::Length(10.),
+            ..block()
+        };
+        style.padding.left = Dimension::Length(20.);
+        style.padding.right = Dimension::Length(10.);
+        let (mut dom, _, grid) = boxes(block(), style);
+        let child = add(
+            &mut dom,
+            grid,
+            "div",
+            ComputedStyle {
+                position: Position::Absolute,
+                grid_column_start: start,
+                grid_column_end: end,
+                width: Dimension::Percentage(50.),
+                left: Dimension::Percentage(10.),
+                ..block()
+            },
+        );
+        run(&mut dom);
+        let origin = get_layout(&dom, grid).padding_box().origin.x;
+        let content = get_layout(&dom, child).content;
+        assert_eq!((content.size.width, content.origin.x - origin), (width, x));
+    }
+}
