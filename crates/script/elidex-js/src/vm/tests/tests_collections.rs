@@ -2,15 +2,22 @@ use super::super::{value::JsValue, Vm};
 
 fn check(source: &str) {
     let mut vm = Vm::new();
-    vm.inner.expose_collections_for_test();
     assert_eq!(vm.eval(source).unwrap(), JsValue::Boolean(true), "{source}");
 }
 
 #[test]
-fn collections_leave_feature_detection_to_polyfills() {
-    assert!(super::eval_bool(
-        "typeof Map === 'undefined' && typeof Set === 'undefined';"
-    ));
+fn collections_publish_with_iterables() {
+    check(
+        "var m = new Map([[1,2],[1,3]]), s = new Set([4,4,5]);
+           var copied = new Map(m), values = new Set(s), sum = 0;
+           copied.forEach(function(v) { sum += v; });
+           for (var x of values) sum += x;
+           copied.size === 1 && copied.get(1) === 3 && values.size === 2 && sum === 12;",
+    );
+    check(
+        "Number.prototype[Symbol.iterator] = function() { return [7].values(); };
+           new Set(1).has(7);",
+    );
 }
 
 #[test]
@@ -142,7 +149,6 @@ fn collections_alternate_new_target() {
     use super::super::value::VmErrorKind;
     for name in ["Map", "Set"] {
         let mut vm = Vm::new();
-        vm.inner.expose_collections_for_test();
         let JsValue::Object(ctor) = vm.eval(name).unwrap() else {
             panic!()
         };
@@ -225,7 +231,6 @@ fn collections_clone_stack_limit() {
                 "[x]",
             ] {
                 let mut vm = Vm::new();
-                vm.inner.expose_collections_for_test();
                 let err = vm
                     .eval(&format!(
                         "var x=null; for(var i=0;i<16384;i++) x={node}; structuredClone(x);"
@@ -319,4 +324,72 @@ fn collections_iterator_clone_rejected() {
     for expr in ["new Map().keys()", "new Set().entries()"] {
         check(&format!("var caught=false; try {{ structuredClone({expr}); }} catch(e) {{ caught=e.name==='DataCloneError'; }} caught;"));
     }
+}
+
+#[test]
+fn collections_capture_next_and_adder_once() {
+    for (ctor, adder, item, result) in [
+        ("Map", "set", "[i,i+1]", "out.get(2)===3"),
+        ("Set", "add", "i", "out.has(2)"),
+    ] {
+        check(&format!("var log='', i=0, add={ctor}.prototype.{adder};
+            Object.defineProperty({ctor}.prototype,'{adder}',{{get:function() {{
+                log+='a'; return add;
+            }}}});
+            var input = {{[Symbol.iterator]:function() {{
+                log+='i';
+                return {{get next() {{
+                    log+='n';
+                    return function() {{
+                        log+='s'; ++i;
+                        Object.defineProperty(this,'next',{{value:function(){{throw 1;}},configurable:true}});
+                        return {{done:i>2,value:{item}}};
+                    }};
+                }}}};
+            }}}};
+            new {ctor}(null);
+            var out=new {ctor}(input);
+            log==='ainsss' && out.size===2 && {result};"));
+    }
+}
+
+#[test]
+fn collections_constructor_closes_only_after_a_successful_step() {
+    for ctor in ["Map", "Set"] {
+        for (failure, expected) in [("next", 0), ("done", 0), ("value", 0), ("adder", 1)] {
+            check(&format!(
+                "var first={{}}, second={{}}, caught, closes=0, steps=0, point='{failure}';
+                function fail(at) {{if (point===at) throw first;}}
+                {ctor}.prototype.{adder}=function() {{fail('adder');}};
+                var it={{[Symbol.iterator]:function(){{return this;}},
+                  next:function(){{fail('next');if (++steps>1) return {{done:true}};return {{
+                    get done(){{fail('done');return false;}},
+                    get value(){{fail('value');return [1,2];}}
+                  }};}},
+                  return:function(){{++closes;throw second;}}
+                }};
+                try {{new {ctor}(it);}} catch(e) {{caught=e;}}
+                caught===first && closes==={expected};",
+                adder = if ctor == "Map" { "set" } else { "add" }
+            ));
+        }
+    }
+}
+
+#[test]
+fn collections_entry_access_and_return_precedence() {
+    check(
+        "var order='', err={}, caught, read=false, item={
+           get 0(){order+='k';return 1;},get 1(){order+='v';throw err;}};
+           var it={[Symbol.iterator]:function(){return this;},next:function(){if(read)return {done:true};read=true;return {value:item};},
+             get return(){order+='r';throw 2;}};
+           try {new Map(it);} catch(e) {caught=e;}
+           caught===err && order==='kvr';",
+    );
+    check(
+        "var closed=0, caught=false, read=false, it={[Symbol.iterator]:function(){return this;},
+           next:function(){if(read)return {done:true};read=true;return {value:1};},return:function(){++closed;throw 2;}};
+           try {new Map(it);} catch(e){caught=e instanceof TypeError;}
+           caught && closed===1;",
+    );
 }
