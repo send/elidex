@@ -27,6 +27,8 @@ mod tests_branch_width;
 #[cfg(feature = "engine")]
 mod tests_cache;
 mod tests_call_shape_sanity;
+mod tests_call_spread;
+mod tests_call_spread_layout;
 mod tests_callframe_construct_mode;
 #[cfg(feature = "engine")]
 mod tests_canvas;
@@ -141,6 +143,7 @@ mod tests_json_shortcut_date;
 mod tests_location;
 mod tests_m4_10_2;
 mod tests_m4_11;
+mod tests_markup_scripts;
 mod tests_match_media;
 mod tests_match_media_keepalive;
 mod tests_math;

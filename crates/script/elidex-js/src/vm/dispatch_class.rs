@@ -44,73 +44,14 @@ impl VmInner {
     /// substitutes the current frame's this-binding + `new_instance`
     /// to the returned object so subsequent reads see the
     /// super-initialized receiver.
-    pub(super) fn op_super_call(
-        &mut self,
-        argc: u8,
-        entry_frame_depth: usize,
-    ) -> Result<(), VmError> {
-        let argc = argc as usize;
-        // Snapshot args from the stack before any error path so the
-        // stack stays in a consistent shape on TypeError throw.
-        if self.stack.len() < argc {
-            return Err(VmError::internal("super call: stack underflow"));
-        }
-        let drain_start = self.stack.len() - argc;
-        let call_args: Vec<JsValue> = self.stack.drain(drain_start..).collect();
-        self.dispatch_super(&call_args, entry_frame_depth)
-    }
-
-    /// `Op::SuperCallSpread` — `super(...args)` invocation. Pops the
-    /// args array from the stack (\[C19\] ArgumentListEvaluation
-    /// spread variant), then dispatches identically to
-    /// [`Self::op_super_call`]. The Array shape is guaranteed by the
-    /// compiler (super-spread emits `CreateArray; ArraySpread x;
-    /// SuperCallSpread` — `ArraySpread` already runs the iterator
-    /// protocol per ECMA-262 §13.3.8.1, so by the time this op
-    /// fires the TOS is a real `ObjectKind::Array`); the
-    /// non-Array branch below is defensive only and would surface
-    /// a compiler-emit bug rather than user error.
-    pub(super) fn op_super_call_spread(&mut self, entry_frame_depth: usize) -> Result<(), VmError> {
-        let args_value = self.pop()?;
-        let call_args = match args_value {
-            JsValue::Object(arr_id) => match &self.get_object(arr_id).kind {
-                ObjectKind::Array { elements, .. } => elements.clone(),
-                _ => {
-                    return self.throw_error(
-                        VmError::internal(
-                            "Op::SuperCallSpread received non-Array (compiler invariant violated)",
-                        ),
-                        entry_frame_depth,
-                    );
-                }
-            },
-            _ => {
-                return self.throw_error(
-                    VmError::internal(
-                        "Op::SuperCallSpread received non-Object (compiler invariant violated)",
-                    ),
-                    entry_frame_depth,
-                );
-            }
-        };
-        self.dispatch_super(&call_args, entry_frame_depth)
-    }
-
-    /// Shared dispatch core for `Op::SuperCall` and `Op::SuperCallSpread`
-    /// — resolves the super class, validates the frame context,
-    /// invokes `[[Construct]]`, then substitutes the receiver in the
-    /// outer frame. Routes its own `Err` through `throw_error` so the
-    /// two opcode handlers stay one-line wrappers (One-issue-one-way:
-    /// only this fn owns the exception-throw fan-out).
-    fn dispatch_super(
-        &mut self,
-        args: &[JsValue],
-        entry_frame_depth: usize,
-    ) -> Result<(), VmError> {
-        match self.dispatch_super_inner(args) {
-            Ok(()) => Ok(()),
-            Err(e) => self.throw_error(e, entry_frame_depth),
-        }
+    pub(super) fn op_super_call(&mut self, argc: usize) -> Result<(), VmError> {
+        let start = self
+            .stack
+            .len()
+            .checked_sub(argc)
+            .ok_or_else(|| VmError::internal("super call: stack underflow"))?;
+        let values = self.stack.drain(start..).collect::<Vec<_>>();
+        self.dispatch_super_inner(&values)
     }
 
     fn dispatch_super_inner(&mut self, args: &[JsValue]) -> Result<(), VmError> {
@@ -197,6 +138,7 @@ impl VmInner {
     pub(crate) fn unwrap_bound_function_chain(
         &self,
         ctor_id: ObjectId,
+        argc: usize,
     ) -> Result<(ObjectId, Vec<JsValue>), VmError> {
         let mut segments: Vec<&[JsValue]> = Vec::new();
         let target = self.walk_bound_chain(ctor_id, |bound_args| {
@@ -204,7 +146,11 @@ impl VmInner {
                 segments.push(bound_args);
             }
         })?;
-        let total: usize = segments.iter().map(|seg| seg.len()).sum();
+        // Check the final length before allocating even the prefix vector.
+        let combined = segments
+            .iter()
+            .try_fold(argc, |n, part| super::ops::checked_arg_count(n, part.len()))?;
+        let total = combined - argc;
         let mut prepended: Vec<JsValue> = Vec::with_capacity(total);
         for seg in segments.iter().rev() {
             prepended.extend_from_slice(seg);
@@ -306,7 +252,7 @@ impl VmInner {
         // IsConstructor, after the arguments (already evaluated into
         // `args`) and before any frame push or callee body.  The
         // admission owns every refusal and unwraps a bound chain.
-        let (ctor_id, prepended) = self.admit_construct(callee, entry)?;
+        let (ctor_id, prepended) = self.admit_construct(callee, entry, args.len())?;
         let combined_args: Vec<JsValue> = if prepended.is_empty() {
             args.to_vec()
         } else {

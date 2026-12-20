@@ -40,6 +40,11 @@ pub struct SetInnerHtmlOptions {
     /// Only an inert parse — `DOMParser.parseFromString` (HTML §8.5.1, no
     /// browsing context, scripting disabled) — opts in.
     pub scripting_disabled: bool,
+    /// When true, `html` is the whole content of the target's document, so the
+    /// caller prepares its scripts
+    /// ([`ParseFragmentOptions::whole_document`](elidex_html_parser::ParseFragmentOptions::whole_document)).
+    /// Only `DOMParser.parseFromString` opts in.
+    pub whole_document: bool,
 }
 
 /// Apply the `innerHTML` / `setHTMLUnsafe` setter algorithm (§8.5.4): parse
@@ -89,6 +94,7 @@ pub fn apply_set_inner_html<'a>(
     let parse_opts = elidex_html_parser::ParseFragmentOptions {
         allow_declarative_shadow: opts.allow_declarative_shadow,
         scripting_disabled: opts.scripting_disabled,
+        whole_document: opts.whole_document,
     };
     let added =
         elidex_html_parser::parse_fragment_progressive_checked(html, context, dom, parse_opts)?;
@@ -452,6 +458,7 @@ mod tests {
             SetInnerHtmlOptions {
                 allow_declarative_shadow: true,
                 scripting_disabled: false,
+                whole_document: false,
             },
         )
         .expect("record");
@@ -498,6 +505,7 @@ mod tests {
             SetInnerHtmlOptions {
                 allow_declarative_shadow: true,
                 scripting_disabled: false,
+                whole_document: false,
             },
         );
         assert!(
@@ -532,6 +540,7 @@ mod tests {
             SetInnerHtmlOptions {
                 allow_declarative_shadow: true,
                 scripting_disabled: false,
+                whole_document: false,
             },
         );
         assert!(dom.get_shadow_root(host).is_none());
@@ -573,6 +582,7 @@ mod tests {
             SetInnerHtmlOptions {
                 allow_declarative_shadow: true,
                 scripting_disabled: false,
+                whole_document: false,
             },
         );
         let inner_div = dom.children(host)[0];
@@ -596,6 +606,7 @@ mod tests {
             SetInnerHtmlOptions {
                 allow_declarative_shadow: true,
                 scripting_disabled: false,
+                whole_document: false,
             },
         );
         // Invalid mode → silently no shadow + template remains (nested, so
@@ -629,6 +640,7 @@ mod tests {
             SetInnerHtmlOptions {
                 allow_declarative_shadow: true,
                 scripting_disabled: false,
+                whole_document: false,
             },
         );
         // No attach is attempted (hostIsRoot): the existing shadow root is
@@ -666,6 +678,7 @@ mod tests {
             SetInnerHtmlOptions {
                 allow_declarative_shadow: true,
                 scripting_disabled: false,
+                whole_document: false,
             },
         );
         let inner_div = dom.children(host)[0];
@@ -699,6 +712,7 @@ mod tests {
             SetInnerHtmlOptions {
                 allow_declarative_shadow: true,
                 scripting_disabled: false,
+                whole_document: false,
             },
         );
         let inner_div = dom.children(host)[0];

@@ -9,8 +9,8 @@ pub use elidex_bidi::{
 };
 pub use elidex_linebreak::{find_break_opportunities, trim_mandatory_break, BreakOpportunity};
 pub use elidex_shaping::{
-    apply_text_transform, is_word_separator, measure_text, shape_text, shape_text_vertical,
-    shape_text_vertical_sideways, shape_text_with_fallback, to_fontdb_style, transform_with_source,
-    FontDatabase, FontId, FontMetrics, FontStyle, ShapedGlyph, ShapedRun, ShapedText,
-    ShapedTextWithFonts, TextMeasureParams, TextMetrics,
+    apply_text_transform, is_word_separator, measure_on_axis, measure_text, shape_runs, shape_text,
+    shape_text_vertical, shape_text_vertical_sideways, to_fontdb_style, transform_with_source,
+    FontDatabase, FontId, FontMetrics, FontStyle, ShapeAxis, ShapedGlyph, ShapedRun, ShapedText,
+    ShapedTextWithFonts, TextMeasureParams, TextMetrics, UnicodeSegmentation,
 };

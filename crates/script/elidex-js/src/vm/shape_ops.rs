@@ -32,7 +32,8 @@ impl VmInner {
             "shape_add_transition called for existing key; use shape_reconfigure_transition instead"
         );
         let mut property_map = parent_shape.property_map.clone();
-        let slot_index = parent_shape.ordered_entries.len() as u16;
+        let slot_index = u16::try_from(parent_shape.property_count())
+            .expect("slot checked before transition or fixed event layout");
         property_map.insert(key, slot_index);
         let mut ordered_entries = parent_shape.ordered_entries.clone();
         ordered_entries.push((key, attrs));
@@ -81,6 +82,30 @@ impl VmInner {
         child_id
     }
 
+    /// Creating a child copies the parent layout, even for attribute changes.
+    /// Count each transition per receiver, including reuse of an existing child.
+    /// The absolute slot bound applies even during intrinsic installation.
+    fn begin_shape_transition(&mut self, obj_id: ObjectId) -> Option<shape::ShapeId> {
+        let value::PropertyStorage::Shaped {
+            shape,
+            slots,
+            transitions,
+        } = &mut self.objects[obj_id.0 as usize].as_mut().unwrap().storage
+        else {
+            return None;
+        };
+        if slots.len() >= usize::from(u16::MAX) {
+            return None;
+        }
+        if let Some(limit) = self.shape_transition_limit {
+            if *transitions >= limit {
+                return None;
+            }
+            *transitions += 1;
+        }
+        Some(*shape)
+    }
+
     /// Reconfigure an existing property in either representation.
     /// Updates the shape via reconfigure transition and optionally writes a new slot value.
     pub(crate) fn reconfigure_property(
@@ -90,18 +115,17 @@ impl VmInner {
         new_attrs: shape::PropertyAttrs,
         new_value: Option<value::PropertyValue>,
     ) {
-        let current_shape = match &mut self.objects[obj_id.0 as usize].as_mut().unwrap().storage {
-            value::PropertyStorage::Shaped { shape, .. } => *shape,
-            value::PropertyStorage::Dictionary(dict) => {
-                if let Some(prop) = dict.get_mut(key) {
-                    *prop = value::Property::from_attrs(new_value.unwrap_or(prop.slot), new_attrs);
-                }
-                return;
-            }
+        let Some(current_shape) = self.begin_shape_transition(obj_id) else {
+            let prop = self
+                .convert_to_dictionary(obj_id)
+                .get_mut(key)
+                .expect("reconfiguration requires an existing property");
+            *prop = value::Property::from_attrs(new_value.unwrap_or(prop.slot), new_attrs);
+            return;
         };
         let new_shape = self.shape_reconfigure_transition(current_shape, key, new_attrs);
         let obj = self.objects[obj_id.0 as usize].as_mut().unwrap();
-        if let value::PropertyStorage::Shaped { shape, slots } = &mut obj.storage {
+        if let value::PropertyStorage::Shaped { shape, slots, .. } = &mut obj.storage {
             *shape = new_shape;
             if let Some(val) = new_value {
                 let slot_idx = self.shapes[new_shape as usize].property_map[&key];
@@ -156,7 +180,7 @@ impl VmInner {
         slots: Vec<value::PropertyValue>,
     ) {
         debug_assert_eq!(
-            self.shapes[shape_id as usize].property_count() as usize,
+            self.shapes[shape_id as usize].property_count(),
             slots.len(),
             "define_with_precomputed_shape: slot count ({}) does not match shape property count ({}) — caller built the slot Vec in a different order than the shape",
             slots.len(),
@@ -164,7 +188,9 @@ impl VmInner {
         );
         let obj = self.objects[obj_id.0 as usize].as_mut().unwrap();
         match &mut obj.storage {
-            value::PropertyStorage::Shaped { shape, slots: s } => {
+            value::PropertyStorage::Shaped {
+                shape, slots: s, ..
+            } => {
                 *shape = shape_id;
                 *s = slots;
             }
@@ -192,30 +218,28 @@ impl VmInner {
                 *indexed_descriptors += 1;
             }
         }
-        let current_shape = match &mut self.objects[obj_id.0 as usize].as_mut().unwrap().storage {
-            value::PropertyStorage::Shaped { shape, .. } => *shape,
-            value::PropertyStorage::Dictionary(dict) => {
-                dict.insert(key, value::Property::from_attrs(value, attrs));
-                return;
-            }
+        let Some(current_shape) = self.begin_shape_transition(obj_id) else {
+            self.convert_to_dictionary(obj_id)
+                .insert(key, value::Property::from_attrs(value, attrs));
+            return;
         };
         // Transition shape.
         let new_shape = self.shape_add_transition(current_shape, key, attrs);
         // Update object.
         let obj = self.objects[obj_id.0 as usize].as_mut().unwrap();
-        if let value::PropertyStorage::Shaped { shape, slots } = &mut obj.storage {
+        if let value::PropertyStorage::Shaped { shape, slots, .. } = &mut obj.storage {
             *shape = new_shape;
             slots.push(value);
         }
     }
 
-    /// Convert a Shaped object to Dictionary mode (on deletion).
+    /// Convert a Shaped object to Dictionary mode (on deletion or transition overflow).
     pub(crate) fn convert_to_dictionary(
         &mut self,
         obj_id: ObjectId,
     ) -> &mut value::PropertyDictionary {
         let storage = &mut self.objects[obj_id.0 as usize].as_mut().unwrap().storage;
-        if let value::PropertyStorage::Shaped { shape, slots } = storage {
+        if let value::PropertyStorage::Shaped { shape, slots, .. } = storage {
             let entries = &self.shapes[*shape as usize].ordered_entries;
             debug_assert_eq!(entries.len(), slots.len());
             let dict = entries

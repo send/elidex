@@ -20,10 +20,10 @@ pub(crate) fn text(tb: &mut TreeBuilder, token: &Token) -> Result<Flow, StrictPa
         // a parse error; strict mode does not recover.
         Token::EndOfFile => Err(parse_error("eof-in-text")),
         // The appropriate end tag (`</script>` or any other): pop the raw-text
-        // element and return to the original insertion mode. The strict parser
-        // has no scripting engine, so `</script>` needs no special handling.
+        // element and return to the original insertion mode. A script is only
+        // recorded: the strict parser has no scripting engine.
         Token::EndTag(_) => {
-            tb.pop();
+            tb.pop_ended();
             tb.state.mode = tb
                 .state
                 .original_mode

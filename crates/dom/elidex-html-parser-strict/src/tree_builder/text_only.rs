@@ -48,10 +48,9 @@ impl TreeBuilder<'_> {
     }
 
     /// §13.2.6.4.4 `<script>` start tag: insert the element, switch the
-    /// tokenizer to the script data state, and enter "text". The strict parser
-    /// has no scripting engine, so the script-execution bookkeeping
-    /// (parser document, force-async, prepare-the-script) is intentionally
-    /// omitted; the parser only builds the tree.
+    /// tokenizer to the script data state, and enter "text". The insertion
+    /// records the element and its state ([`crate::ParsedScripts`]); whoever
+    /// asked for the parse prepares the scripts.
     pub(super) fn parse_script_element(
         &mut self,
         token: &TagToken,
