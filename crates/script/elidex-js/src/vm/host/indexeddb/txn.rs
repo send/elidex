@@ -51,33 +51,37 @@ pub(crate) fn commit_transaction(vm: &mut VmInner, txn_id: ObjectId) {
 /// [`PendingTask::IdbCommitDone`] (`complete` event).  Runs once the
 /// transaction is `Committing` AND its request list is empty.  A write failure
 /// aborts (§5.4 step 2.4).  Idempotent: a no-op unless the txn is still
-/// `Committing` (an abort in the wait window flips it to `Finished` first).
+/// `Committing` (an abort in the wait window flips it to `Finished` first) and
+/// not written yet, so one commit queues one `complete`.
 pub(super) fn finalize_commit(vm: &mut VmInner, txn_id: ObjectId) {
-    let backend_txn = {
+    let mut backend_txn = {
         let Some(st) = vm.idb_transaction_states.get_mut(&txn_id) else {
             return;
         };
         if st.state != IdbTxnState::Committing {
             return;
         }
-        st.backend_txn.take()
+        // Written already: `commit()` from a listener of the last request's
+        // event found the list empty, and the dispatch has now ended.
+        let Some(backend_txn) = st.backend_txn.take() else {
+            return;
+        };
+        backend_txn
     };
     // Backend is synchronous, so the "in parallel" wait collapses to an
     // immediate commit here.
-    if let Some(mut bt) = backend_txn {
-        if let Some(backend) = vm.idb_backend.clone() {
-            if let Err(e) = bt.commit(backend.conn()) {
-                // §5.4 step 2.4: write failed → roll back the still-open handle
-                // FIRST (it was taken out of the state map above, so
-                // `abort_transaction` can no longer reach it; the backend has
-                // no `Drop` rollback, and a failed COMMIT leaves the SQLite
-                // transaction active — dropping it would strand the shared
-                // connection), then abort the JS transaction with the error.
-                let _ = bt.abort(backend.conn());
-                let exc = value::backend_error_to_dom_exception(vm, &e);
-                abort_transaction(vm, txn_id, Some(exc));
-                return;
-            }
+    if let Some(backend) = vm.idb_backend.clone() {
+        if let Err(e) = backend_txn.commit(backend.conn()) {
+            // §5.4 step 2.4: write failed → roll back the still-open handle
+            // FIRST (it was taken out of the state map above, so
+            // `abort_transaction` can no longer reach it; the backend has
+            // no `Drop` rollback, and a failed COMMIT leaves the SQLite
+            // transaction active — dropping it would strand the shared
+            // connection), then abort the JS transaction with the error.
+            let _ = backend_txn.abort(backend.conn());
+            let exc = value::backend_error_to_dom_exception(vm, &e);
+            abort_transaction(vm, txn_id, Some(exc));
+            return;
         }
     }
     // §5.4 step 2.5: queue the deferred finish + `complete` event.
@@ -178,15 +182,6 @@ pub(crate) fn dispatch_commit_done(vm: &mut VmInner, txn_id: ObjectId) {
         let Some(st) = vm.idb_transaction_states.get_mut(&txn_id) else {
             return;
         };
-        // Idempotent task delivery: a `commit()` in the last request's
-        // `success` handler makes BOTH `commit_transaction` (the explicit
-        // commit, list already drained) and `run_post_dispatch` (the
-        // committing-branch finalize once the list empties) call
-        // `finalize_commit`, queuing two `IdbCommitDone` tasks.  Only the
-        // first (state still `Committing`) fires `complete`; a second one
-        // finds `Finished` and no-ops.  An abort in the wait window also
-        // flips the state to `Finished` first, correctly suppressing
-        // `complete` for the now-aborted transaction.
         if st.state != IdbTxnState::Committing {
             return;
         }
@@ -207,7 +202,11 @@ pub(crate) fn dispatch_commit_done(vm: &mut VmInner, txn_id: ObjectId) {
         }
     }
     let complete_sid = vm.well_known.complete;
-    let mut ctx = NativeContext::new_call(vm);
+    // The open request is used after the `complete` listeners, which may drop
+    // every other reference to it.
+    let mut scope = vm.push_stack_scope();
+    scope.stack.extend(upgrade_request.map(JsValue::Object));
+    let mut ctx = NativeContext::new_call(&mut scope);
     // step 2.5.3: fire `complete` (non-bubbling, non-cancelable).
     fire_idb_event(&mut ctx, txn_id, complete_sid, false, false);
     // Commit step 2.5.4 clears the open request's transaction before delivery.
@@ -234,7 +233,10 @@ pub(crate) fn dispatch_abort_done(vm: &mut VmInner, txn_id: ObjectId) {
         .and_then(|s| s.upgrade_request);
     let abort_sid = vm.well_known.abort;
     let error_sid = vm.well_known.error;
-    let mut ctx = NativeContext::new_call(vm);
+    // As in `dispatch_commit_done`.
+    let mut scope = vm.push_stack_scope();
+    scope.stack.extend(upgrade_request.map(JsValue::Object));
+    let mut ctx = NativeContext::new_call(&mut scope);
     fire_idb_event(&mut ctx, txn_id, abort_sid, false, true);
     if let Some(req) = upgrade_request {
         // `abort_transaction` already set the open request's `error` +
@@ -249,8 +251,9 @@ pub(crate) fn dispatch_abort_done(vm: &mut VmInner, txn_id: ObjectId) {
 // ---------------------------------------------------------------------------
 
 /// Allocate a normal (non-upgrade) `IDBTransaction` wrapper (created by
-/// `IDBDatabase.transaction`, §4.4).
-/// Created `Active`; auto-commits when control returns to the event loop.
+/// `IDBDatabase.transaction`, §4.4).  Created `Active`, with its cleanup event
+/// loop set (§4.4 `transaction()`), so the next microtask checkpoint sets it
+/// inactive (`VmInner::idb_cleanup_transactions`).
 pub(crate) fn create_transaction(
     vm: &mut VmInner,
     db: ObjectId,
@@ -267,7 +270,10 @@ pub(crate) fn create_transaction(
     });
     vm.idb_transaction_states.insert(
         id,
-        IdbTransactionState::new_active(mode, db, db_name, scope, backend_txn),
+        IdbTransactionState {
+            cleanup_pending: true,
+            ..IdbTransactionState::new_active(mode, db, db_name, scope, backend_txn)
+        },
     );
     id
 }
@@ -335,8 +341,7 @@ pub(crate) fn native_txn_commit(
     let txn_id = require_txn_this(ctx, this, "commit")?;
     let state = ctx.vm.idb_transaction_states.get(&txn_id).map(|s| s.state);
     // §4.10 commit(): the transaction must be active.  An inactive txn (control
-    // already returned to the event loop — e.g. commit() from a microtask /
-    // later callback) as well as a committing / finished one throws
+    // already returned to the event loop — e.g. commit() from a later task) as well as a committing / finished one throws
     // InvalidStateError, rather than silently re-driving the lifecycle.
     if state != Some(IdbTxnState::Active) {
         return Err(value::dom_exc(

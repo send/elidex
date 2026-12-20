@@ -173,11 +173,10 @@ pub(super) fn then_impl_internal(
         let ObjectKind::Promise(state) = &mut vm.get_object_mut(src).kind else {
             unreachable!("then_impl_internal caller verified Promise kind");
         };
-        // Mark as handled once any reject reaction is attached so the
-        // end-of-drain unhandled-rejection scan doesn't warn.
-        if on_rejected.is_some() {
-            state.handled = true;
-        }
+        // ECMA-262 §27.5.5.4.1 PerformPromiseThen step 12: handled, also without
+        // a rejection handler.  The rejection then passes to the derived
+        // promise, which is reported in its place.
+        state.handled = true;
         match state.status {
             PromiseStatus::Pending => {
                 state.fulfill_reactions.push(fulfill_r);
