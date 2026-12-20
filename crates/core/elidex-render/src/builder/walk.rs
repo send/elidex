@@ -75,6 +75,19 @@ pub(crate) struct PaintContext<'a> {
     pub(crate) continuation_entities: Option<std::collections::HashSet<elidex_ecs::Entity>>,
 }
 
+impl PaintContext<'_> {
+    // CSS Backgrounds 3 §2.11.2: the propagated color has its initial used
+    // value on the source. Images stay on the box or track until canvas image
+    // propagation lands in #11-background-gradient-layer-geometry.
+    fn background_color(&self, entity: Entity, style: &ComputedStyle) -> elidex_plugin::CssColor {
+        if self.canvas_source == Some(entity) {
+            elidex_plugin::CssColor::TRANSPARENT
+        } else {
+            style.background_color
+        }
+    }
+}
+
 /// Pre-order walk: emit paint commands for this entity, then recurse.
 ///
 /// Children are grouped into "inline runs" (consecutive non-block children)
@@ -363,11 +376,7 @@ pub(crate) fn walk(
                 if single_box && style.display == Display::TableCell {
                     emit_backgrounds_of_tracks(ctx, entity, lb);
                 }
-                let color = if ctx.canvas_source == Some(entity) {
-                    elidex_plugin::CssColor::TRANSPARENT
-                } else {
-                    style.background_color
-                };
+                let color = ctx.background_color(entity, style);
                 emit_background(
                     paint_box,
                     color,
@@ -504,7 +513,14 @@ fn emit_backgrounds_of_tracks(ctx: &mut PaintContext, cell: Entity, cell_box: &L
         };
         if style.visibility == Visibility::Visible {
             let images = world.get::<&BackgroundImages>(track).ok();
-            emit_track_background(&*track_box, cell_box, images.as_deref(), &style, ctx.dl);
+            emit_track_background(
+                &*track_box,
+                cell_box,
+                images.as_deref(),
+                &style,
+                ctx.background_color(track, &style),
+                ctx.dl,
+            );
         }
     }
 }

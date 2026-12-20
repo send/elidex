@@ -2,7 +2,7 @@
 
 use super::*;
 use elidex_ecs::Entity;
-use elidex_plugin::{ComputedStyle, CssColor, Display, LayoutBox, Point, Size};
+use elidex_plugin::{BoxModel, ComputedStyle, CssColor, Display, LayoutBox, Point, Size};
 
 fn child(dom: &mut EcsDom, parent: Entity, tag: &str, style: &str) -> Entity {
     let node = dom.create_element_ownerless_fixture(tag, Attributes::default());
@@ -33,6 +33,60 @@ fn fills(dl: &DisplayList) -> Vec<(Rect, CssColor)> {
             _ => None,
         })
         .collect()
+}
+
+#[test]
+fn root_opacity_applies_once_to_either_canvas_source() {
+    let viewport = Size::new(300., 200.);
+    for (opacity, alpha) in [(0., 0), (0.5, 128), (1., 255)] {
+        for (root, body) in [
+            ("background:red", ""),
+            ("", "background:red;opacity:0.25;height:20px"),
+        ] {
+            let (mut dom, _, _) = document(&format!("opacity:{opacity};{root}"), body);
+            let list = screen(&mut dom, viewport, Vector::<f32>::ZERO);
+            let expected = (alpha != 0).then(|| {
+                (
+                    Rect::from_origin_size(Point::ZERO, viewport),
+                    CssColor::new(255, 0, 0, alpha),
+                )
+            });
+            assert_eq!(
+                fills(&list),
+                expected.as_slice(),
+                "root {root}, opacity {opacity}"
+            );
+        }
+    }
+}
+
+#[test]
+fn body_row_only_paints_its_color_when_the_root_supplies_the_canvas() {
+    let red = CssColor::new(255, 0, 0, 128);
+    let canvas = Rect::new(0., 0., 300., 200.);
+    for root in ["", "background:blue"] {
+        let (mut dom, _, body) = document(
+            &format!("display:table;width:100px;{root}"),
+            "display:table-row;background-color:rgba(255,0,0,0.5);background-image:linear-gradient(blue,red)",
+        );
+        let cell = child(&mut dom, body, "div", "display:table-cell;height:20px");
+        let list = screen(&mut dom, canvas.size, Vector::<f32>::ZERO);
+        let part = dom
+            .screen_geometry()
+            .unwrap()
+            .principal_fragment(cell)
+            .unwrap()
+            .border_box();
+        assert!(part.size.width > 0. && part.size.height > 0.);
+        assert!(list
+            .iter()
+            .any(|item| matches!(item, DisplayItem::LinearGradient { .. })));
+        if root.is_empty() {
+            assert_eq!(fills(&list), [(canvas, red)]);
+        } else {
+            assert_eq!(fills(&list), [(canvas, CssColor::BLUE), (part, red)]);
+        }
+    }
 }
 
 #[test]

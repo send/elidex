@@ -42,12 +42,17 @@ impl Canvas {
         Some(Self {
             source,
             viewport: Rect::from_origin_size(Point::ZERO, viewport),
-            color: style.background_color,
+            // Compositing 1 §8.3: the canvas belongs to the root group even
+            // when the body supplies the color. This fill precedes the root walk.
+            color: super::apply_opacity(style.background_color, root_style.opacity),
         })
     }
 
     /// A uniform fill outside the scroll transform covers every visible slice.
     pub(super) fn paint_color(&self, dl: &mut DisplayList) {
+        if self.color.a == 0 {
+            return;
+        }
         dl.push(DisplayItem::SolidRect {
             rect: self.viewport,
             color: self.color,
