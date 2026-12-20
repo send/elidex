@@ -787,3 +787,54 @@ fn array_own_rechecks_later_descriptors_after_getter() {
         );
     }
 }
+
+#[test]
+fn array_own_copy_orders_indices_strings_then_symbols() {
+    for copy in ["({...a})", "Object.assign({},a)"] {
+        assert!(eval_bool(&format!(
+            "var a = [], log = '', sym = Symbol('first');
+             function add(k, v) {{
+                 Object.defineProperty(a, k, {{enumerable:true, get:function() {{
+                     log += v; return v;
+                 }}}});
+             }}
+             add(sym, 's'); add('b', 'b'); add('10', 'x'); add('2', 'y'); add('a', 'a');
+             var result = {copy};
+             log === 'yxbas' && result[sym] === 's';"
+        )));
+    }
+}
+
+#[test]
+fn array_own_skip_newly_hidden_index() {
+    for (read, expected) in [
+        ("Object.values(a)", "[4]"),
+        ("Object.entries(a)", r#"[["0",4]]"#),
+        ("({...a})", r#"{"0":4}"#),
+        ("Object.assign({},a)", r#"{"0":4}"#),
+    ] {
+        assert_eq!(
+            eval_string(&format!(
+                "var a = [,5];
+             Object.defineProperty(a, '0', {{enumerable:true, get:function() {{
+                 Object.defineProperty(a, '1', {{value:7, enumerable:false}});
+                 return 4;
+             }}}});
+             JSON.stringify({read});"
+            )),
+            expected,
+            "{read}"
+        );
+    }
+}
+
+#[test]
+fn array_own_integrity_flags() {
+    assert!(eval_bool(
+        "var a = Object.seal([1]), b = Object.freeze([2]);
+         var one = Object.getOwnPropertyDescriptor(a, '0');
+         var two = Object.getOwnPropertyDescriptor(b, '0');
+         one.writable && !one.configurable && !two.writable && !two.configurable &&
+         one.enumerable && two.enumerable;"
+    ));
+}

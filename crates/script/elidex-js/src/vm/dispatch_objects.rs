@@ -143,50 +143,18 @@ impl VmInner {
         let obj_val = self.peek()?;
         if let (JsValue::Object(src_id), JsValue::Object(dst_id)) = (source, obj_val) {
             let is_global = dst_id == self.global_object;
-            // §7.3.25 CopyDataProperties: snapshot keys in ES order, then Get per key.
-            // Array element indices (ascending) come before string keys.
-            let keys: Vec<PropertyKey> = {
-                let elem_indices: Vec<usize> = match &self.get_object(src_id).kind {
-                    ObjectKind::Array { ref elements, .. } => elements
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, e)| !e.is_empty())
-                        .map(|(i, _)| i)
-                        .collect(),
-                    _ => Vec::new(),
-                };
-                let mut ks = Vec::new();
-                for i in elem_indices {
-                    let sid = self.strings.intern(&i.to_string());
-                    ks.push(PropertyKey::String(sid));
-                }
-                let obj = self.get_object(src_id);
-                for (k, attrs) in obj.storage.iter_keys(&self.shapes) {
-                    if attrs.enumerable {
-                        ks.push(k);
+            // ECMA-262 §7.3.25 CopyDataProperties. Source was popped above.
+            let mut scope = self.push_stack_scope();
+            scope.stack.push(source);
+            let mut keys = super::array_index::OwnSnapshot::new(&scope, src_id);
+            while let Some((key, value)) = keys.next_value(&mut scope, false)? {
+                let key = key.materialize(&mut scope);
+                if is_global {
+                    if let PropertyKey::String(sid) = key {
+                        scope.globals.insert(sid, value);
                     }
                 }
-                ks
-            };
-            // GC safety: root resolved values on the stack while getters
-            // for subsequent properties may trigger allocations / GC.
-            let stack_base = self.stack.len();
-            for key in &keys {
-                let val = self.get_property_value(src_id, *key)?;
-                self.stack.push(val);
-            }
-            let values: Vec<JsValue> = self.stack.drain(stack_base..).collect();
-            let props: Vec<(PropertyKey, JsValue)> = keys.into_iter().zip(values).collect();
-            // Apply resolved values to destination.
-            if is_global {
-                for (k, v) in &props {
-                    if let PropertyKey::String(sid) = k {
-                        self.globals.insert(*sid, *v);
-                    }
-                }
-            }
-            for (k, v) in props {
-                self.upsert_data_property(dst_id, k, v, super::shape::PropertyAttrs::DATA);
+                scope.upsert_data_property(dst_id, key, value, super::shape::PropertyAttrs::DATA);
             }
         }
         Ok(())

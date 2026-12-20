@@ -424,12 +424,12 @@ pub(in super::super) fn native_object_get_own_property_descriptor(
             )));
         }
     }
-    let result = ctx.get_object(obj_id).storage.get(key, &ctx.vm.shapes);
-    let Some((slot, attrs)) = result else {
+    let Some(prop) = super::super::array_index::own_property(ctx.vm, obj_id, key) else {
         return Ok(JsValue::Undefined);
     };
     // Build the descriptor object.
-    let slot = *slot;
+    let slot = prop.slot;
+    let attrs = prop.attrs();
     let desc_id = ctx.alloc_object(Object {
         kind: ObjectKind::Ordinary,
         storage: PropertyStorage::shaped(super::super::shape::ROOT_SHAPE),

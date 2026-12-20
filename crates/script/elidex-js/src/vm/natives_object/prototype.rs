@@ -147,8 +147,7 @@ pub(in super::super) fn native_object_has_own_property(
     if ctx.vm.is_array_length(obj_id, key) {
         return Ok(JsValue::Boolean(true));
     }
-    // Check storage first
-    if ctx.get_object(obj_id).storage.has(key, &ctx.vm.shapes) {
+    if super::super::array_index::own_property(ctx.vm, obj_id, key).is_some() {
         return Ok(JsValue::Boolean(true));
     }
     // StringWrapper: virtual index properties + "length"
