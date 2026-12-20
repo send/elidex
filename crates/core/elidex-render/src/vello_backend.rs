@@ -224,6 +224,7 @@ fn compute_tile_positions(
     painting_area: &Rect,
     position: &Point,
     size: &Size,
+    gap: &Size,
     repeat: &elidex_plugin::background::BgRepeat,
 ) -> Vec<Vector> {
     use elidex_plugin::background::BgRepeatAxis;
@@ -252,9 +253,9 @@ fn compute_tile_positions(
     }
 
     // Compute x positions
-    let xs = axis_tile_positions(repeat.x, position.x, tile_w, pw);
+    let xs = axis_tile_positions(repeat.x, position.x, tile_w, gap.width, pw);
     // Compute y positions
-    let ys = axis_tile_positions(repeat.y, position.y, tile_h, ph);
+    let ys = axis_tile_positions(repeat.y, position.y, tile_h, gap.height, ph);
 
     // Cartesian product, capped at MAX_TILES
     let cap = xs.len().saturating_mul(ys.len()).min(MAX_TILES);
@@ -275,6 +276,7 @@ fn axis_tile_positions(
     mode: elidex_plugin::background::BgRepeatAxis,
     origin: f32,
     tile_size: f32,
+    gap: f32,
     area_size: f32,
 ) -> Vec<f32> {
     use elidex_plugin::background::BgRepeatAxis;
@@ -285,19 +287,18 @@ fn axis_tile_positions(
             if tile_size <= 0.0 {
                 return vec![origin];
             }
-            // Tile from origin backwards and forwards to cover the area
-            let mut positions = Vec::new();
-            // First tile going left/up from origin
-            let mut pos = origin;
-            while pos > -tile_size {
-                pos -= tile_size;
+            // The tiles that are in the area, and no others: the caller cuts the
+            // product of the axes at `MAX_TILES`.
+            let period = tile_size + gap;
+            let mut first = origin.rem_euclid(period);
+            if first > gap {
+                first -= period;
             }
-            // Now tile forward to cover the area
-            while pos < area_size {
-                positions.push(pos);
-                pos += tile_size;
-            }
-            positions
+            #[allow(clippy::cast_precision_loss)] // at most MAX_TILES
+            (0..MAX_TILES)
+                .map(|i| first + i as f32 * period)
+                .take_while(|start| *start < area_size)
+                .collect()
         }
         BgRepeatAxis::Space => {
             if tile_size <= 0.0 {
@@ -551,6 +552,7 @@ fn build_scene_with_transform(
                 position,
                 size,
                 repeat,
+                gap,
                 opacity,
             } => {
                 if *image_width > 0
@@ -581,7 +583,7 @@ fn build_scene_with_transform(
                     let scale = size.to_vector_f64() / image_dims;
 
                     let tile_positions =
-                        compute_tile_positions(painting_area, position, size, repeat);
+                        compute_tile_positions(painting_area, position, size, gap, repeat);
                     for tp in tile_positions {
                         let draw_pt = (painting_area.origin + tp).to_f64();
                         let transform = current_transform

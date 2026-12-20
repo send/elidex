@@ -214,6 +214,7 @@ impl VmInner {
                 Ok(JsValue::BigInt(id))
             }
             Constant::Function(_) // loaded via Closure opcode, not PushConst
+            | Constant::RegisteredFunction(_)
             | Constant::TemplateObject { .. } => Ok(JsValue::Undefined),
         }
     }
@@ -253,7 +254,7 @@ impl VmInner {
 // - `op_pop_under` can fail *only* by breaking a stack invariant, so its arm
 //   propagates with `?` and leaves `run()` by the hard path — the same exit
 //   `Op::Swap` has always taken inline for the identical condition.
-// - `op_get_elem_ref` / `op_inc_dec_elem` / `op_throw_unsupported` can also
+// - `op_get_elem_ref` / `op_inc_dec_elem` / `op_throw_type_error` can also
 //   raise a JS-level error, so their arms hand everything to `throw_error` and
 //   handler search works normally.  That leaves their (unreachable-by-
 //   construction) invariant guards catchable, which is what every pre-existing
@@ -372,13 +373,29 @@ impl VmInner {
         Ok(())
     }
 
-    /// `Op::ThrowUnsupported` — build the `TypeError` for a construct the
-    /// compiler cannot lower yet. Always throws; control never falls through.
-    ///
-    /// Throwing here rather than refusing to compile keeps the failure scoped to
-    /// the statement that runs it (umbrella I-1: loud **and** scoped) and
-    /// catchable, mirroring how `Op::CheckTdz` raises the TDZ `ReferenceError`.
-    pub(super) fn op_throw_unsupported(&mut self, func_id: FuncId) -> VmError {
+    /// ECMA-262 §7.1.3 and §13.4.2.1–§13.4.5.1. A BigInt result of
+    /// ToPrimitive must bypass ToNumber, including when the input was boxed.
+    pub(super) fn update_numeric(
+        &mut self,
+        value: JsValue,
+        increment: bool,
+    ) -> Result<JsValue, VmError> {
+        let primitive = self.to_primitive(value, "number")?;
+        if let JsValue::BigInt(id) = primitive {
+            let old = self.bigints.get(id);
+            let new = if increment { old + 1_u8 } else { old - 1_u8 };
+            return Ok(JsValue::BigInt(self.bigints.alloc(new)));
+        }
+        let old = to_number(self, primitive)?;
+        Ok(JsValue::Number(if increment {
+            old + 1.0
+        } else {
+            old - 1.0
+        }))
+    }
+
+    /// Build a catchable TypeError only at the executed instruction.
+    pub(super) fn op_throw_type_error(&mut self, func_id: FuncId) -> VmError {
         let idx = self.read_u16_op();
         match self.load_constant(func_id, idx) {
             Ok(JsValue::String(id)) => {

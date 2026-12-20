@@ -838,7 +838,7 @@ pub(crate) fn set_event_slot_raw(
         PropertyStorage::Shaped { slots, .. } => {
             slots[slot_idx] = PropertyValue::Data(new_val);
         }
-        PropertyStorage::Dictionary(vec) => {
+        PropertyStorage::Dictionary(dict) => {
             // User-invoked `delete e.target` (or similar) flipped
             // the object to Dictionary storage; restore the slot
             // semantically.  Caller must provide a slot_idx that
@@ -854,16 +854,16 @@ pub(crate) fn set_event_slot_raw(
                 return;
             };
             let key = PropertyKey::String(key_sid);
-            if let Some(entry) = vec.iter_mut().find(|(k, _)| *k == key) {
-                entry.1.slot = PropertyValue::Data(new_val);
+            if let Some(entry) = dict.get_mut(key) {
+                entry.slot = PropertyValue::Data(new_val);
             } else {
-                vec.push((
+                dict.insert(
                     key,
                     super::super::value::Property::from_attrs(
                         PropertyValue::Data(new_val),
                         PropertyAttrs::WEBIDL_RO,
                     ),
-                ));
+                );
             }
         }
     }

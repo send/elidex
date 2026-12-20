@@ -65,6 +65,11 @@ RED_PIN_TEXTS = (
     ("python 3.15.2rc1\n", "exact X.Y.Z"),
 )
 
+# The time limit, in seconds, of one mise question in a child that is not about the limit. python_pin.py's
+# own 10 s is for a person waiting at a prompt; on a loaded machine a fake mise can need longer than that
+# to start, and python_pin.py then kills it before it records its call. Below the callers' own caps (600).
+PATIENT_TIMEOUT_S = 300
+
 # Run as `<sys.executable> -c LAUNCHER <module path> <version> <executable> <timeout>`: loads the
 # module at argv[1] by path under a fresh name, replaces sys.version_info by a tuple subclass built
 # from argv[2] ("major.minor.micro.releaselevel.serial"), sys.executable when argv[3] is non-empty,
@@ -137,7 +142,7 @@ if "-VV" in args:
     sys.exit(0)
 for a in args:
     if a.endswith("python_pin.py"):
-        os.execv(sys.executable, [sys.executable, "-c", LAUNCHER, a, VERSION, "", ""])
+        os.execv(sys.executable, [sys.executable, "-c", LAUNCHER, a, VERSION, "", "@TIMEOUT@"])
 os.execv(sys.executable, [sys.executable] + args)
 '''
 
@@ -250,7 +255,7 @@ def five(version):
 
 def write_fake_python3(bindir, version):
     """version: "3.15.1" (final, serial 0) or the launcher's "3.15.2.candidate.1"."""
-    _shim(bindir, "python3", _FAKE_PYTHON3.replace("@LAUNCHER@", repr(LAUNCHER)))
+    _shim(bindir, "python3", _FAKE_PYTHON3.replace("@LAUNCHER@", repr(LAUNCHER)).replace("@TIMEOUT@", str(PATIENT_TIMEOUT_S)))
     with open(os.path.join(str(bindir), "fake_python3.version"), "w") as f:
         f.write(five(version))
 

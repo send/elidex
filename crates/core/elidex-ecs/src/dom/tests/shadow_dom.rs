@@ -471,7 +471,6 @@ fn removing_light_child_of_shadow_root_clears_focus() {
         .world_mut()
         .insert_one(child, ElementState(ElementState::FOCUS));
 
-    // parent = shadow root ⇒ Remove event suppressed, but focus still resets.
     assert!(dom.remove_child(sr, child));
     let still_focused = dom
         .world()
@@ -479,7 +478,7 @@ fn removing_light_child_of_shadow_root_clears_focus() {
         .is_ok_and(|s| s.contains(ElementState::FOCUS));
     assert!(
         !still_focused,
-        "focus reset runs even when the Remove event is shadow-suppressed"
+        "removal from a shadow root resets the focused area"
     );
 }
 

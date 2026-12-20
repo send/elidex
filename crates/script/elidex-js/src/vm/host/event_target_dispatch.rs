@@ -396,7 +396,8 @@ fn sync_flags_from_event(
 /// - invokes with `this` = `current_target`,
 /// - retires a fired `once` listener's engine-side store entry +
 ///   AbortSignal back-ref,
-/// - runs the HTML §8.1.7.3 microtask checkpoint.
+/// - cleans up after running script: a microtask checkpoint if nothing is
+///   running below the listener ([`VmInner::invoke_callback`](super::super::VmInner::invoke_callback)).
 ///
 /// `home` is the listener-home adapter ([`DispatchTarget`]) for the
 /// `once`-removal write + the callable resolve (incl. the node-only
@@ -410,14 +411,10 @@ fn sync_flags_from_event(
 /// abort the transaction (§5.9/§5.10 step 8.2). The Node walk ignores it.
 /// See #11-html-report-an-exception for reporting to the callback's global.
 ///
-/// `drain_after_each` runs a microtask checkpoint after each listener.  The
-/// Node script/UA dispatch does this (established elidex behavior, mirroring
-/// the session-crate UA walk).  VM UA-fires (IDB / AbortSignal) pass `false`:
-/// a microtask queued by a handler must run only once dispatch fully
-/// unwinds — e.g. an IDB transaction is set inactive by its post-dispatch
-/// step, so a `tx.commit()` deferred via `Promise.resolve().then(...)` must
-/// observe the *inactive* transaction (the W3C IDB transaction-active
-/// window), which a mid-dispatch drain would break.
+/// `drain_after_each` forces a further checkpoint after each listener, whatever
+/// is running below it.  Only the Node walk passes `true`.  That is wrong for a
+/// dispatch made by script, whose microtasks wait until script has returned
+/// (#11-vm-ua-fire-listener-microtask-checkpoint).
 pub(super) fn invoke_listeners_shared(
     ctx: &mut NativeContext<'_>,
     event_id: ObjectId,
@@ -465,19 +462,14 @@ pub(super) fn invoke_listeners_shared(
         // Record a failed call for IDB's transaction-abort check and continue.
         // See #11-html-report-an-exception.
         if ctx
-            .call_value(
-                JsValue::Object(func_obj_id),
-                current_target,
-                &[JsValue::Object(event_id)],
-            )
+            .vm
+            .invoke_callback(func_obj_id, current_target, &[JsValue::Object(event_id)])
             .is_err()
         {
             threw = true;
         }
-        // Restore the slot to `false` so post-dispatch `preventDefault()`
-        // (if called from outside any listener — e.g. a microtask
-        // scheduled during dispatch) observes the default non-passive
-        // state.
+        // Step 2.14 comes after the callback's cleanup, so the listener's own
+        // microtasks still found the flag set.
         set_event_passive(ctx.vm, event_id, false);
 
         // Post-listener cleanup: drop the engine-side function store entry
@@ -488,9 +480,6 @@ pub(super) fn invoke_listeners_shared(
             ctx.vm.remove_listener_and_prune_back_ref(entry.id);
         }
 
-        // Microtask checkpoint — drain Promise reactions queued by the
-        // listener before invoking the next listener (Node path only; VM
-        // UA-fires defer to post-dispatch — see `drain_after_each`).
         if drain_after_each {
             ctx.vm.drain_microtasks();
         }

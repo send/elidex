@@ -11,6 +11,7 @@ test	crates/core/elidex-ecs/src/dom/geometry.rs	LayoutBox {
 test	crates/core/elidex-ecs/src/dom/geometry.rs	assert_eq!(geom.box_fragments(e).count(), 1, "e has its LayoutBox");
 test	crates/core/elidex-ecs/src/dom/geometry.rs	fn layout_box(x: f32, y: f32, w: f32, h: f32) -> LayoutBox {
 seam	crates/core/elidex-ecs/src/dom/geometry.rs	if let Ok(lb) = self.dom.world().get::<&LayoutBox>(entity) {
+seam	crates/core/elidex-ecs/src/dom/geometry.rs	if self.world.remove_one::<LayoutBox>(entity).is_ok() {
 test	crates/core/elidex-ecs/src/dom/geometry.rs	let e = spawn(&mut dom); // no LayoutBox, no fragments
 seam	crates/core/elidex-ecs/src/dom/geometry.rs	let handle = self.world.get::<&mut LayoutBox>(entity).ok()?;
 test	crates/core/elidex-ecs/src/dom/geometry.rs	let lb = LayoutBox {
@@ -45,6 +46,9 @@ pending-migration:C-3e	crates/core/elidex-render/src/builder/paint/mod.rs	if let
 pending-migration:C-3e	crates/core/elidex-render/src/builder/paint/mod.rs	lb: &LayoutBox,
 pending-migration:C-3e	crates/core/elidex-render/src/builder/paint/mod.rs	lb: &dyn BoxModel,
 pending-migration:C-3e	crates/core/elidex-render/src/builder/paint/mod.rs	pub(crate) fn find_nearest_layout_box(dom: &EcsDom, entity: Entity) -> Option<LayoutBox> {
+pending-migration:C-3e	crates/core/elidex-render/src/builder/paint/track.rs	cell: &dyn BoxModel,
+pending-migration:C-3e	crates/core/elidex-render/src/builder/paint/track.rs	track: &dyn BoxModel,
+import	crates/core/elidex-render/src/builder/paint/track.rs	use elidex_plugin::{BoxModel, ComputedStyle, Point, Rect, Size, Vector};
 type-def	crates/core/elidex-render/src/builder/slice.rs	impl BoxModel for SlicedBox {
 type-def	crates/core/elidex-render/src/builder/slice.rs	impl BoxModel for TestBox {
 pending-migration:C-3e	crates/core/elidex-render/src/builder/slice.rs	pub(super) fn sliced_box(frag: &dyn BoxModel, omit: [bool; 4]) -> SlicedBox {
@@ -53,12 +57,14 @@ pending-migration:C-3e	crates/core/elidex-render/src/builder/transform.rs	lb: &L
 import	crates/core/elidex-render/src/builder/transform.rs	use elidex_plugin::{ComputedStyle, LayoutBox};
 pending-migration:C-3e	crates/core/elidex-render/src/builder/walk.rs	.get::<&LayoutBox>(entity)
 import	crates/core/elidex-render/src/builder/walk.rs	BorderCollapse, BoxDecorationBreak, BoxModel, ComputedStyle, Display, EmptyCells, LayoutBox,
+pending-migration:C-3e	crates/core/elidex-render/src/builder/walk.rs	fn emit_backgrounds_of_tracks(ctx: &mut PaintContext, cell: Entity, cell_box: &LayoutBox) {
 pending-migration:C-3e	crates/core/elidex-render/src/builder/walk.rs	if dom.world().get::<&LayoutBox>(entity).is_err() {
 pending-migration:C-3e	crates/core/elidex-render/src/builder/walk.rs	if let Ok(child_lb) = ctx.dom.world().get::<&LayoutBox>(child) {
 pending-migration:C-3e	crates/core/elidex-render/src/builder/walk.rs	if let Ok(lb) = ctx.dom.world().get::<&LayoutBox>(entity) {
 pending-migration:C-3e	crates/core/elidex-render/src/builder/walk.rs	let frag: &dyn BoxModel = if single_box { lb } else { &store_frags[i] };
 pending-migration:C-3e	crates/core/elidex-render/src/builder/walk.rs	let lb_owned: Option<LayoutBox> = ctx
 pending-migration:C-3e	crates/core/elidex-render/src/builder/walk.rs	let paint_box: &dyn BoxModel = sliced.as_ref().map_or(frag, |s| s as &dyn BoxModel);
+pending-migration:C-3e	crates/core/elidex-render/src/builder/walk.rs	world.get::<&LayoutBox>(track),
 pending-migration:C-3c	crates/dom/elidex-a11y/src/tree.rs	if let Ok(lb) = world.get::<&LayoutBox>(entity) {
 import	crates/dom/elidex-a11y/src/tree.rs	use elidex_plugin::LayoutBox;
 pending-migration:C-3b	crates/dom/elidex-dom-api/src/element/layout_query.rs	.get::<&LayoutBox>(entity)
@@ -71,9 +77,9 @@ producer	crates/layout/elidex-layout-block/src/block/mod.rs	) -> LayoutBox {
 import	crates/layout/elidex-layout-block/src/block/mod.rs	BoxSizing, CssSize, Dimension, Display, EdgeSizes, Float, LayoutBox, LogicalEdges, Overflow,
 producer	crates/layout/elidex-layout-block/src/block/mod.rs	let lb = LayoutBox {
 type-def	crates/layout/elidex-layout-block/src/inline/mod.rs	pub(crate) use elidex_plugin::LayoutBox;
-producer	crates/layout/elidex-layout-block/src/inline/pack/boxes.rs	if dom.world().get::<&LayoutBox>(*entity).is_ok() {
 producer	crates/layout/elidex-layout-block/src/inline/pack/boxes.rs	let lb = LayoutBox {
 import	crates/layout/elidex-layout-block/src/inline/pack/boxes.rs	use elidex_plugin::{ComputedStyle, EdgeSizes, LayoutBox, Point, Rect};
+producer	crates/layout/elidex-layout-block/src/inline/pack/boxes.rs	|| (begun.contains(entity) && dom.world().get::<&LayoutBox>(*entity).is_ok())
 pending-migration:C-3c	crates/layout/elidex-layout-block/src/inline/pack/mod.rs	if let Ok(child_lb) = dom.world().get::<&LayoutBox>(*entity) {
 import	crates/layout/elidex-layout-block/src/inline/pack/mod.rs	use elidex_plugin::{Direction, LayoutBox, Point, TextAlign, WhiteSpace};
 producer	crates/layout/elidex-layout-block/src/lib.rs	) -> LayoutBox {
@@ -100,16 +106,22 @@ producer	crates/layout/elidex-layout-grid/src/position.rs	fn item_baseline(lb: &
 producer	crates/layout/elidex-layout-multicol/src/fill.rs	if let Ok(lb) = dom.world().get::<&LayoutBox>(child) {
 producer	crates/layout/elidex-layout-multicol/src/fill.rs	let lb = dom.world().get::<&LayoutBox>(entity).ok()?;
 import	crates/layout/elidex-layout-multicol/src/fill.rs	use elidex_plugin::{ComputedStyle, CssSize, LayoutBox, Overflow, Point, WritingModeContext};
-import	crates/layout/elidex-layout-multicol/src/lib.rs	Float, LayoutBox, MulticolInfo, Point, Position, Rect, Size, Vector, WritingModeContext,
+import	crates/layout/elidex-layout-multicol/src/lib.rs	Float, InlineClientRects, LayoutBox, MulticolInfo, Point, Position, Rect, Size, Vector,
 producer	crates/layout/elidex-layout-multicol/src/lib.rs	let lb = LayoutBox {
+producer	crates/layout/elidex-layout-table/src/cell_box.rs	cell_box: &mut LayoutBox,
+producer	crates/layout/elidex-layout-table/src/cell_box.rs	pub(crate) fn block_extent(cell: &LayoutBox, horizontal: bool) -> f32 {
+import	crates/layout/elidex-layout-table/src/cell_box.rs	use elidex_plugin::{ComputedStyle, EdgeSizes, LayoutBox, Vector};
 producer	crates/layout/elidex-layout-table/src/helpers.rs	) -> LayoutBox {
 import	crates/layout/elidex-layout-table/src/helpers.rs	BoxSizing, ComputedStyle, Dimension, Display, EdgeSizes, LayoutBox, Point, Rect, TableLayout,
 producer	crates/layout/elidex-layout-table/src/helpers.rs	LayoutBox {
 producer	crates/layout/elidex-layout-table/src/helpers.rs	pub(crate) fn box_total_height(lb: &LayoutBox) -> f32 {
 import	crates/layout/elidex-layout-table/src/lib.rs	BorderCollapse, CaptionSide, ComputedStyle, CssSize, Direction, Display, EdgeSizes, LayoutBox,
-producer	crates/layout/elidex-layout-table/src/lib.rs	fn cell_baseline(cell_lb: &LayoutBox) -> f32 {
+producer	crates/layout/elidex-layout-table/src/lib.rs	fn cell_baseline(cell: &LayoutBox, horizontal: bool) -> f32 {
+producer	crates/layout/elidex-layout-table/src/lib.rs	let finish_table = |dom: &mut EcsDom, lb: LayoutBox, y: f32| {
 producer	crates/layout/elidex-layout-table/src/lib.rs	let mut cell_layout_boxes: Vec<LayoutBox> = Vec::with_capacity(cells.len());
 producer	crates/layout/elidex-layout-table/src/lib.rs	return LayoutBox::default().into();
+producer	crates/layout/elidex-layout-table/src/tracks.rs	LayoutBox {
+import	crates/layout/elidex-layout-table/src/tracks.rs	use elidex_plugin::{LayoutBox, Rect};
 pending-migration:C-3c	crates/layout/elidex-layout/src/hit_test.rs	let layout_box_opt = dom.world().get::<&LayoutBox>(entity).ok();
 test	crates/layout/elidex-layout/src/hit_test.rs	let lb = LayoutBox {
 import	crates/layout/elidex-layout/src/hit_test.rs	use elidex_plugin::{ComputedStyle, Display, LayoutBox, Point, Vector};

@@ -547,8 +547,8 @@ fn add_range_not_rooted_at_document_aborts() {
 
 /// Selection API `addRange()` step 1 reads the root of BOTH boundary points:
 /// a registered Range whose start is in the document and end in a shadow
-/// tree (reachable through a shadow-root child moved out, which the
-/// adjustment skips) is aborted, and the selection stays empty.
+/// tree is aborted, and the selection stays empty. The raw `set_end` sets it
+/// up; live range adjustment keeps both ends in one tree.
 #[test]
 fn add_range_two_root_range_aborts() {
     let mut t = tree();

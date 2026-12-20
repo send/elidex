@@ -130,6 +130,7 @@ pub fn layout_inline_context(
         children,
         containing_inline_size,
         parent_entity,
+        None,
         content_origin,
         env,
         None,
@@ -137,12 +138,16 @@ pub fn layout_inline_context(
 }
 
 /// Layout inline content with optional fragmentation constraint.
-#[allow(clippy::too_many_lines)]
+///
+/// `containing_block_size` is the block size of the container if it is definite, for
+/// percentages of the atomic inline-level boxes.
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub fn layout_inline_context_fragmented(
     dom: &mut EcsDom,
     children: &[Entity],
     containing_inline_size: f32,
     parent_entity: Entity,
+    containing_block_size: Option<f32>,
     content_origin: Point,
     env: &crate::LayoutEnv<'_>,
     frag_constraint: Option<&InlineFragConstraint>,
@@ -188,6 +193,7 @@ pub fn layout_inline_context_fragmented(
         dom,
         &mut items,
         containing_inline_size,
+        containing_block_size,
         content_origin,
         env,
         is_vertical,
@@ -239,12 +245,17 @@ pub fn layout_inline_context_fragmented(
     // Greedy line packing.
     let mut packer = pack::LinePacker::new(parent_entity, flow_align);
     let mut placements = Vec::new();
+    // The elements with content in an earlier fragment.
+    let mut begun = std::collections::HashSet::new();
     for pi in &pack_items {
         let (index, start) = pi.source();
         if source_index
             .as_ref()
             .is_some_and(|p| p.contains(parent_entity, items[index].source().0, start))
         {
+            if let InlineItem::Text(run) = &items[index] {
+                begun.insert(run.entity);
+            }
             continue;
         }
 
@@ -400,12 +411,14 @@ pub fn layout_inline_context_fragmented(
         packer.truncate_fragment(effective_line_count);
     }
 
-    pack::assign_inline_layout_boxes(
+    let line_rects = pack::assign_inline_layout_boxes(
         dom,
         &packer.entity_bounds,
         content_origin,
         is_vertical,
         env.layout_generation,
+        &unoffset_origins,
+        &begun,
     );
 
     // Convert static positions from packer-relative to layout coordinates.
@@ -445,6 +458,11 @@ pub fn layout_inline_context_fragmented(
         packer.flow_lines,
         &packer.relpos_atomic_placements,
     );
+    if do_carrier {
+        if let Ok(mut slice) = dom.world_mut().get::<&mut ColumnFlowSlice>(parent_entity) {
+            slice.line_rects = line_rects;
+        }
+    }
 
     InlineLayoutResult {
         height: total_block,

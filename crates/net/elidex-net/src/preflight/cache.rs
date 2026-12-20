@@ -3,9 +3,8 @@
 //!
 //! Caches the [`super::PreflightAllowance`] result of a successful
 //! preflight, keyed on `(origin, url, method, header-name-set)`.
-//! Subsequent requests with the same key skip the OPTIONS round-
-//! trip while still re-validating the actual request's method /
-//! headers against the cached allowance.
+//! Requests with the same key and compatible credentials can skip
+//! OPTIONS after revalidating their method and headers.
 //!
 //! Cache entries expire after `Access-Control-Max-Age` seconds
 //! (capped to [`super::MAX_AGE_CAP_SECONDS`]).
@@ -43,8 +42,10 @@ pub struct PreflightCacheKey {
     /// `Some(_)` is required — preflight only applies to requests with
     /// a document origin.
     origin: SecurityOrigin,
-    /// `request.url.as_str()` — full URL minus fragment (already
-    /// stripped by `url::Url`).
+    /// Fetch §4.9 matches the entry URL against the request's current
+    /// URL. URL §4.6 compares serializations including fragments by
+    /// default (§4.5 step 7). `request.url.as_str()` preserves even a
+    /// trailing `#`, so an empty fragment differs from an absent one.
     url: String,
     /// `request.method` (case-preserving).
     method: String,
@@ -123,7 +124,8 @@ impl PreflightCache {
         Self::default()
     }
 
-    /// Look up a cache entry.  Returns `Some(allowance)` if the
+    /// Look up a candidate. The caller checks credentials compatibility
+    /// before reuse (Fetch §4.9). Returns `Some(allowance)` if the
     /// key matches AND the entry has not expired.  Expired
     /// entries are evicted lazily on lookup.
     pub fn lookup(&self, key: &PreflightCacheKey) -> Option<PreflightAllowance> {
