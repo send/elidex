@@ -603,3 +603,78 @@ fn function_in_block_ok() {
     let out = parse("if (true) { function f() {} }");
     assert!(out.errors.is_empty(), "{:?}", out.errors);
 }
+
+#[test]
+fn label_chain_targets_the_same_iteration() {
+    for item in [
+        "for (;;) { continue A; continue B; }",
+        "for (let x in {}) { continue B; continue A; }",
+        "for (let x of []) { continue A; continue B; }",
+        "while (true) { continue A; continue B; }",
+        "do { continue B; continue A; } while(false);",
+    ] {
+        let source = format!("A: /* gap */ B:\n{item}");
+        let out = parse(&source);
+        assert!(out.errors.is_empty(), "{source}: {:?}", out.errors);
+    }
+}
+
+#[test]
+fn label_chain_stops_at_non_iteration_statement() {
+    for source in [
+        "A: B: { while (true) continue A; }",
+        "A: try { B: while (true) continue A; } finally {}",
+        "A: switch (0) { case 0: for (;;) continue A; }",
+        "A: if (true) B: for (;;) continue A;",
+        "A: { B: while (false) {} C: for (;;) continue A; }",
+    ] {
+        let out = parse(source);
+        assert!(
+            out.errors
+                .iter()
+                .any(|e| e.message.contains("does not refer to an iteration")),
+            "{source}: {:?}",
+            out.errors
+        );
+    }
+    assert!(parse("A: { break A; } A: { break A; }").errors.is_empty());
+}
+
+#[test]
+fn label_chain_has_static_block_and_function_boundaries() {
+    for boundary in ["function f() { JUMP }", "class C { static { JUMP } }"] {
+        for jump in ["break A;", "continue A;"] {
+            let source = format!(
+                "A: while (true) {{ {} break A; }}",
+                boundary.replace("JUMP", jump)
+            );
+            let out = parse(&source);
+            assert_eq!(out.errors.len(), 1, "{source}: {:?}", out.errors);
+            assert!(out.errors[0].message.contains("Undefined label"));
+        }
+        let source = format!(
+            "A: {{ {} break A; }}",
+            boundary.replace("JUMP", "A: { break A; }")
+        );
+        let out = parse(&source);
+        assert!(out.errors.is_empty(), "{source}: {:?}", out.errors);
+    }
+}
+
+#[test]
+fn label_chain_disambiguates_async() {
+    for source in [
+        "async: { break async; }",
+        "A: async: while (true) { continue A; continue async; }",
+        "async function f() {}",
+        "async x => x;",
+        "let async = 1; async + 2;",
+        "A: async\nfunction f() {}",
+    ] {
+        let out = parse(source);
+        assert!(out.errors.is_empty(), "{source}: {:?}", out.errors);
+    }
+    for source in ["L: async function f() {}", "L: function f() {}"] {
+        assert!(!parse(source).errors.is_empty(), "{source}");
+    }
+}
