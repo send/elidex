@@ -1,5 +1,8 @@
 //! Live collection iterators (ECMA-262 §§24.1.5 and 24.2.6).
-use super::*;
+use super::{
+    brand, receiver, Brand, JsValue, NativeContext, NativeFn, Object, ObjectId, ObjectKind,
+    PropertyAttrs, PropertyKey, PropertyStorage, PropertyValue, VmError, VmInner, ROOT_SHAPE,
+};
 
 #[derive(Clone, Copy)]
 enum Projection {
