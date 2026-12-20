@@ -201,29 +201,29 @@ mod tests {
     #[test]
     fn weak_collections_charge_only_new_entries() {
         let mut vm = crate::vm::Vm::new();
-        let m = vm.eval("globalThis.m = new WeakMap(); m;").unwrap();
-        let s = vm.eval("globalThis.s = new WeakSet(); s;").unwrap();
-        let a = vm.eval("globalThis.a = {}; a;").unwrap();
-        let b = vm.eval("globalThis.b = {}; b;").unwrap();
-        let c = vm.eval("globalThis.c = {}; c;").unwrap();
+        let weak_map = vm.eval("globalThis.m = new WeakMap(); m;").unwrap();
+        let weak_set = vm.eval("globalThis.s = new WeakSet(); s;").unwrap();
+        let shared_key = vm.eval("globalThis.a = {}; a;").unwrap();
+        let default_key = vm.eval("globalThis.b = {}; b;").unwrap();
+        let computed_key = vm.eval("globalThis.c = {}; c;").unwrap();
         let callback = vm.eval("(k => { m.set(k, 1); return 2; })").unwrap();
         let ctx = &mut NativeContext::new_call(&mut vm.inner);
         let before = ctx.vm.gc_bytes_since_last;
-        put::<true>(ctx, m, &[a, JsValue::Null]).unwrap();
+        put::<true>(ctx, weak_map, &[shared_key, JsValue::Null]).unwrap();
         let entry = ctx.vm.gc_bytes_since_last - before;
         assert_eq!(entry, std::mem::size_of::<(Key, JsValue)>());
-        put::<true>(ctx, m, &[a, JsValue::Undefined]).unwrap();
-        put::<false>(ctx, s, &[a]).unwrap();
-        put::<false>(ctx, s, &[a]).unwrap();
+        put::<true>(ctx, weak_map, &[shared_key, JsValue::Undefined]).unwrap();
+        put::<false>(ctx, weak_set, &[shared_key]).unwrap();
+        put::<false>(ctx, weak_set, &[shared_key]).unwrap();
         assert_eq!(
             ctx.vm.gc_bytes_since_last,
             before + entry + std::mem::size_of::<Key>()
         );
         let before = ctx.vm.gc_bytes_since_last;
-        insert::<false>(ctx, m, &[b, JsValue::Null]).unwrap();
-        insert::<false>(ctx, m, &[b, JsValue::Undefined]).unwrap();
+        insert::<false>(ctx, weak_map, &[default_key, JsValue::Null]).unwrap();
+        insert::<false>(ctx, weak_map, &[default_key, JsValue::Undefined]).unwrap();
         assert_eq!(ctx.vm.gc_bytes_since_last, before + entry);
-        let result = insert::<true>(ctx, m, &[c, callback]).unwrap();
+        let result = insert::<true>(ctx, weak_map, &[computed_key, callback]).unwrap();
         assert_eq!(result, JsValue::Number(2.0));
         assert_eq!(ctx.vm.gc_bytes_since_last, before + 2 * entry);
     }
