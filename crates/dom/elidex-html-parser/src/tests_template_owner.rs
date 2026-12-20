@@ -75,6 +75,7 @@ fn u3_no_inert_document_without_a_template() {
 const FRAGMENT_OPTS: ParseFragmentOptions = ParseFragmentOptions {
     allow_declarative_shadow: false,
     scripting_disabled: false,
+    whole_document: false,
 };
 
 /// `D` with a `<div>` context in its tree; returns (dom, D, context).

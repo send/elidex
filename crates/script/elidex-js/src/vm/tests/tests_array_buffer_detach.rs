@@ -769,3 +769,23 @@ fn arraybuffer_detached_getter_is_brand_checked() {
     ";
     assert_eq!(eval_string(&mut vm, probe), "TypeError");
 }
+
+#[test]
+fn borrowed_array_typed_iterator_checks_detachment_before_each_step() {
+    let mut vm = Vm::new();
+    let buf_id = alloc_js_buffer_and_park(&mut vm, 8);
+    vm.eval("globalThis.view = new Uint8Array(buf); globalThis.keys = [].keys.call(view);")
+        .unwrap();
+    assert!(eval_bool(
+        &mut vm,
+        "keys.next().value === 0 && [].map.call(view, x => x + 1).length === 8"
+    ));
+    array_buffer_detach(&mut vm.inner, buf_id);
+    assert_eq!(
+        eval_string(
+            &mut vm,
+            "try { keys.next(); 'miss'; } catch (e) { e.name; }"
+        ),
+        "TypeError"
+    );
+}

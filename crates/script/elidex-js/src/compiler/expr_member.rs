@@ -47,32 +47,58 @@ pub(super) fn compile_member_property(
     Ok(())
 }
 
-/// Compile function call arguments.
-///
-/// Panics if more than 255 arguments are provided (u8 argc encoding limit).
+pub(super) enum CallSite {
+    Plain,
+    Method,
+    New,
+    Super,
+}
+
+/// ECMA-262 §13.3.8.1 ArgumentListEvaluation. The callee and any receiver
+/// are on the stack except for super, which resolves the parent from the
+/// current frame (§13.3.7.1). Evaluate each argument exactly once, draining
+/// each spread before evaluating the next argument.
 pub(super) fn compile_arguments(
     fc: &mut FunctionCompiler,
     prog: &Program,
     analysis: &ScopeAnalysis,
     func_scopes: &mut [FunctionScope],
     arguments: &[Argument],
+    site: CallSite,
 ) -> Result<(), CompileError> {
-    assert!(
-        arguments.len() <= 255,
-        "too many arguments ({}) — maximum 255 supported",
-        arguments.len()
-    );
+    let flat = u8::try_from(arguments.len()).ok().filter(|_| {
+        !arguments
+            .iter()
+            .any(|arg| matches!(arg, Argument::Spread(_)))
+    });
+    if flat.is_none() {
+        fc.emit(Op::CreateArray);
+    }
     for arg in arguments {
-        match arg {
-            Argument::Expression(e) => {
-                compile_expr(fc, prog, analysis, func_scopes, *e)?;
-            }
-            Argument::Spread(e) => {
-                // Spread arguments are not yet supported — the expression is
-                // compiled as a normal argument. The stack remains balanced since
-                // the spread expression produces one value, matching the argc count.
-                compile_expr(fc, prog, analysis, func_scopes, *e)?;
-            }
+        let (expr, append) = match arg {
+            Argument::Expression(e) => (e, Op::ArrayPush),
+            Argument::Spread(e) => (e, Op::ArraySpread),
+        };
+        compile_expr(fc, prog, analysis, func_scopes, *expr)?;
+        if flat.is_none() {
+            fc.emit(append);
+        }
+    }
+    match (site, flat) {
+        (CallSite::Plain, None) => fc.emit(Op::CallSpread),
+        (CallSite::Method, None) => fc.emit(Op::CallMethodSpread),
+        (CallSite::New, None) => fc.emit(Op::NewSpread),
+        (CallSite::Super, None) => fc.emit(Op::SuperCallSpread),
+        (CallSite::New, Some(n)) => fc.emit_u8(Op::New, n),
+        (CallSite::Super, Some(n)) => fc.emit_u8(Op::SuperCall, n),
+        (kind, Some(n)) => {
+            let op = if matches!(kind, CallSite::Method) {
+                Op::CallMethod
+            } else {
+                Op::Call
+            };
+            let ic = fc.alloc_call_ic_slot();
+            fc.emit_u8_u16(op, n, ic);
         }
     }
     Ok(())
@@ -89,7 +115,7 @@ pub(super) fn compile_call_expr(
 ) -> Result<(), CompileError> {
     // Check if it's a method call (obj.method()).
     let callee_expr = prog.exprs.get(callee);
-    if let ExprKind::Member {
+    let site = if let ExprKind::Member {
         object,
         property,
         computed,
@@ -99,47 +125,14 @@ pub(super) fn compile_call_expr(
         compile_expr(fc, prog, analysis, func_scopes, *object)?;
         fc.emit(Op::Dup); // keep receiver for CallMethod
         compile_member_property(fc, prog, analysis, func_scopes, property, *computed)?;
-        compile_arguments(fc, prog, analysis, func_scopes, arguments)?;
-        let argc = arguments.len() as u8;
-        let call_ic = fc.alloc_call_ic_slot();
-        fc.emit_u8_u16(Op::CallMethod, argc, call_ic);
+        CallSite::Method
     } else if matches!(callee_expr.kind, ExprKind::Super) {
-        // `super(...args)` ([C13] SuperCall) — emit `Op::SuperCall`
-        // (or `SuperCallSpread` when any argument is a spread,
-        // [C19] ArgumentListEvaluation spread variant). The
-        // VM resolves the super constructor via the current
-        // frame's `home_class.[[Prototype]]`; no callee is
-        // pushed onto the stack.
-        let has_spread = arguments.iter().any(|a| matches!(a, Argument::Spread(_)));
-        if has_spread {
-            // Build an Array of all args, then SuperCallSpread.
-            fc.emit(Op::CreateArray);
-            for arg in arguments {
-                match arg {
-                    Argument::Expression(e) => {
-                        compile_expr(fc, prog, analysis, func_scopes, *e)?;
-                        fc.emit(Op::ArrayPush);
-                    }
-                    Argument::Spread(e) => {
-                        compile_expr(fc, prog, analysis, func_scopes, *e)?;
-                        fc.emit(Op::ArraySpread);
-                    }
-                }
-            }
-            fc.emit(Op::SuperCallSpread);
-        } else {
-            compile_arguments(fc, prog, analysis, func_scopes, arguments)?;
-            let argc = arguments.len() as u8;
-            fc.emit_u8(Op::SuperCall, argc);
-        }
+        CallSite::Super
     } else {
         compile_expr(fc, prog, analysis, func_scopes, callee)?;
-        compile_arguments(fc, prog, analysis, func_scopes, arguments)?;
-        let argc = arguments.len() as u8;
-        let call_ic = fc.alloc_call_ic_slot();
-        fc.emit_u8_u16(Op::Call, argc, call_ic);
-    }
-    Ok(())
+        CallSite::Plain
+    };
+    compile_arguments(fc, prog, analysis, func_scopes, arguments, site)
 }
 
 /// Compile an optional chain expression (`base?.chain`).
@@ -173,18 +166,12 @@ pub(super) fn compile_optional_chain_expr(
                 compile_member_property(fc, prog, analysis, func_scopes, property, *computed)?;
             }
             OptionalChainPart::Call(arguments) => {
-                compile_arguments(fc, prog, analysis, func_scopes, arguments)?;
-                let argc = arguments.len() as u8;
-                // Use CallMethod when preceded by a Member access
-                // (receiver is on the stack below the callee).
-                let prev_is_member =
-                    i > 0 && matches!(chain[i - 1], OptionalChainPart::Member { .. });
-                let call_ic = fc.alloc_call_ic_slot();
-                if prev_is_member {
-                    fc.emit_u8_u16(Op::CallMethod, argc, call_ic);
+                let site = if i > 0 && matches!(chain[i - 1], OptionalChainPart::Member { .. }) {
+                    CallSite::Method
                 } else {
-                    fc.emit_u8_u16(Op::Call, argc, call_ic);
-                }
+                    CallSite::Plain
+                };
+                compile_arguments(fc, prog, analysis, func_scopes, arguments, site)?;
             }
         }
     }

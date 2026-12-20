@@ -9,7 +9,7 @@
 
 use std::fmt;
 
-use elidex_ecs::{EcsDom, Entity};
+use elidex_ecs::{EcsDom, Entity, Namespace, ScriptState};
 
 /// Which degradation tier produced a parsed tree.
 ///
@@ -53,6 +53,13 @@ pub struct ParseResult {
     pub dom: EcsDom,
     /// The document root entity (parent of `<html>`).
     pub document: Entity,
+    /// The script elements, in the order in which the parser reached their
+    /// end tags. One without an end tag is left out. Template contents and declarative shadow trees are included.
+    ///
+    /// HTML prepares each script at its end tag (§13.2.6.4.8). The tree alone
+    /// does not give this order: a declarative shadow tree may come after
+    /// light children of its host in the markup.
+    pub scripts: Vec<Entity>,
     /// Parse warnings.
     ///
     /// Always empty for strict mode: `parse_strict` reports errors out of
@@ -88,6 +95,81 @@ impl fmt::Debug for ParseResult {
     }
 }
 
+/// The script elements one parser creates.
+#[derive(Debug)]
+pub struct ParsedScripts {
+    /// The Document of a document parser; `None` for a fragment parser.
+    document: Option<Entity>,
+    elements: Vec<Entity>,
+}
+
+impl ParsedScripts {
+    /// For a parser that builds `document`.
+    #[must_use]
+    pub fn of_document(document: Entity) -> Self {
+        Self {
+            document: Some(document),
+            elements: Vec::new(),
+        }
+    }
+
+    /// For a fragment parser with the context element `context`.
+    #[must_use]
+    pub fn of_fragment(dom: &EcsDom, context: Entity, opts: ParseFragmentOptions) -> Self {
+        Self {
+            document: opts
+                .whole_document
+                .then(|| dom.node_document(context))
+                .flatten(),
+            elements: Vec::new(),
+        }
+    }
+
+    /// Mark the new element `element` if it is a script element
+    /// (HTML §13.2.6.4.4, a start tag "script", steps 2 to 5).
+    pub fn element_created(&mut self, dom: &mut EcsDom, element: Entity) {
+        if !is_script(dom, element) {
+            return;
+        }
+        let state = self
+            .document
+            .map_or_else(ScriptState::parsed_in_fragment, ScriptState::parsed_in);
+        let _ = dom.world_mut().insert_one(element, state);
+    }
+
+    /// Record the end of `element` by its own end tag, if it is a script
+    /// element. A self-closing SVG script ends at its start tag (§13.2.6.5).
+    pub fn element_ended(&mut self, dom: &EcsDom, element: Entity) {
+        if is_script(dom, element) {
+            self.elements.push(element);
+        }
+    }
+
+    /// The script element `element` never ended. If it is an HTML element,
+    /// the input did, and the script counts as started (HTML §13.2.6.4.8, an
+    /// end-of-file token). An SVG one stays as its parser made it, which is
+    /// why nothing ever prepares it.
+    pub fn cut_off(&mut self, dom: &mut EcsDom, element: Entity) {
+        if dom.namespace_of(element) != Namespace::Html {
+            return;
+        }
+        if let Ok(mut state) = dom.world_mut().get::<&mut ScriptState>(element) {
+            state.already_started = true;
+        }
+    }
+
+    /// The elements that ended, in that order.
+    #[must_use]
+    pub fn into_elements(self) -> Vec<Entity> {
+        self.elements
+    }
+}
+
+/// Whether `element` is an HTML or SVG script element.
+fn is_script(dom: &EcsDom, element: Entity) -> bool {
+    dom.has_tag(element, "script") && dom.namespace_of(element) != Namespace::MathMl
+}
+
 /// Options controlling fragment parsing semantics.
 ///
 /// The `allow_declarative_shadow` flag selects between plain `innerHTML`
@@ -121,6 +203,12 @@ pub struct ParseFragmentOptions {
     /// default (`false`) models a scripting-enabled document, matching live
     /// `innerHTML`. Set for an inert parse (`DOMParser`, HTML §8.5.1).
     pub scripting_disabled: bool,
+    /// When true, the fragment is the whole content of the context's node
+    /// document, so its scripts get that document's marks (§13.2.6.4.4, a
+    /// start tag "script", steps 2 to 4) and the caller prepares them. The
+    /// default (`false`) is an ordinary fragment, whose scripts never run.
+    /// Set by `DOMParser` (HTML §8.5.1), which parses this way.
+    pub whole_document: bool,
 }
 
 #[cfg(test)]
@@ -138,6 +226,7 @@ mod tests {
         let opts = ParseFragmentOptions {
             allow_declarative_shadow: true,
             scripting_disabled: false,
+            whole_document: false,
         };
         // `Copy` makes this implicit; reading `opts` after the binding
         // confirms it was not moved. (`Clone` is delegated to `Copy`,
@@ -154,6 +243,7 @@ mod tests {
         let result = ParseResult {
             dom,
             document,
+            scripts: Vec::new(),
             errors: vec!["test-error".to_string()],
             encoding: Some("UTF-8"),
             tier: ParseTier::Recovered,

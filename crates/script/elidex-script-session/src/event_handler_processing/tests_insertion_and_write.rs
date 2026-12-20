@@ -18,7 +18,7 @@ use super::{
     is_window_delegating_pair, process_before_handler_write,
     WINDOW_REFLECTING_BODY_ELEMENT_EVENT_HANDLER_SET,
 };
-use crate::{EventListeners, HandlerScope, EVENT_HANDLER_ATTRS};
+use crate::{HandlerScope, EVENT_HANDLER_ATTRS};
 
 /// Live page with the consumer installed: `(dom, p1, p2)`, where `p1`,
 /// `p2` are two connected `<div>` containers under `body`.
@@ -201,9 +201,10 @@ fn u6_clone_is_unmarked() {
     assert!(!is_marked(&dom, c), "U6: clone unmarked");
 }
 
-// ---- U9 (guard, K-0): a shadow-root-direct element is reached by no later bind or Insert ----
+// ---- U9 (K-0, I1): an element directly under a shadow root is processed at its
+// insertion, and by no later bind or move of the host ----
 #[test]
-fn u9_shadow_direct_element_untouched_by_later_bind_and_host_move() {
+fn u9_shadow_direct_element_is_processed_at_its_insertion_only() {
     let mut dom = EcsDom::new();
     let (doc, body) = page(&mut dom);
     dom.create_window_root();
@@ -215,28 +216,16 @@ fn u9_shadow_direct_element_untouched_by_later_bind_and_host_move() {
         .attach_shadow(h, ShadowRootMode::Open)
         .expect("attach_shadow");
     let x = elem(&mut dom, "div", &[("onclick", "A"), ("onmouseover", "C")]);
-    // No Insert under a shadow root (H2).
     append(&mut dom, sr, x);
-    // The write-side entry for `click` (two deliverable ordinary attributes: returns).
-    process_before_handler_write(&mut dom, x, "onclick", compat());
+    assert!(is_marked(&dom, x), "U9: marked at its insertion");
+    assert_eq!(entry(&dom, x, "click"), raw("A"));
     // An IDL write's store state: a `click` entry with no source.
-    if dom.world().get::<&EventListeners>(x).is_err() {
-        let _ = dom.world_mut().insert_one(x, EventListeners::new());
-    }
-    {
-        let mut l = dom
-            .world_mut()
-            .get::<&mut EventListeners>(x)
-            .expect("listeners");
-        if l.find_event_handler("click").is_none() {
-            l.add_event_handler("click".to_string());
-        }
-    }
+    process_before_handler_write(&mut dom, x, "onclick", compat());
+    take_uncompiled(&mut dom, x, "click");
     let p2 = elem(&mut dom, "div", &[]);
     append(&mut dom, body, p2);
     append(&mut dom, p2, h); // host move
     init_fresh(&mut dom, doc, compat()); // second bind: fresh consumer
-    assert!(!is_marked(&dom, x), "U9: x unmarked");
     assert_eq!(
         entry(&dom, x, "click"),
         Entry::NoSource,

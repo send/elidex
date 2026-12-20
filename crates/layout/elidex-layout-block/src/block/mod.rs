@@ -34,7 +34,7 @@ pub use margin::resolve_margin;
 
 use children::shift_block_children;
 use margin::{apply_margin_auto_centering, collapse_margins};
-use replaced::{resolve_replaced_height, resolve_replaced_width};
+pub(crate) use replaced::used_replaced_size;
 
 /// Returns `true` if the display value establishes a block-level box.
 ///
@@ -261,7 +261,22 @@ pub fn layout_block_inner(
         sizing.fit = crate::FitTarget::None;
     }
     let (assigned_inline, assigned_block) = sizing.axes(is_horizontal);
-    let target = sizing.target();
+    let replaced = intrinsic.map(|natural| {
+        established.unwrap_or_else(|| {
+            let reference = elidex_plugin::Size {
+                width: width_reference,
+                height: containing_height,
+            };
+            used_replaced_size(
+                &style,
+                natural,
+                sizing.target(),
+                reference,
+                &padding,
+                &border,
+            )
+        })
+    });
 
     // --- Resolve inline-size ---
     // CSS: `width` and `height` are physical properties. In vertical modes,
@@ -283,14 +298,11 @@ pub fn layout_block_inner(
     let inline_extra = margin_inline_start_raw + margin_inline_end_raw + i_pb;
     let mut content_inline = if let Some(size) = assigned_inline {
         size
-    } else if let Some(intr) = intrinsic {
-        // Replaced element: resolve physical dimensions, then extract inline-axis.
-        let phys_w =
-            resolve_replaced_width(&style, width_reference, intr, target, &padding, &border);
+    } else if let Some(size) = replaced {
         if is_horizontal {
-            phys_w
+            size.width
         } else {
-            resolve_replaced_height(&style, phys_w, intr, target, &padding, &border)
+            size.height
         }
     } else {
         AxisSizing::new(&style, is_horizontal).preferred(
@@ -299,29 +311,32 @@ pub fn layout_block_inner(
             i_pb,
         )
     };
-    if assigned_inline.is_none() {
+    if assigned_inline.is_none() && replaced.is_none() {
         content_inline = AxisSizing::new(&style, is_horizontal).constrained(
             content_inline,
-            containing_inline,
+            inline_reference,
             i_pb,
-            intrinsic.is_some(),
         );
     }
 
-    // --- Inline-axis margin auto centering ---
+    // --- Inline-axis margins ---
+    // Only the margins of a block-level box fill its containing block (CSS 2 §10.3.3,
+    // §10.3.4). Those of an inline-level box are as given, `auto` as zero (§10.3.2,
+    // §10.3.9, §10.3.10), or the box would take the whole line.
     let used_inline = content_inline + i_pb;
-    let (margin_inline_start, margin_inline_end) =
-        if matches!(inline_size_dim, Dimension::Auto) && intrinsic.is_none() {
-            (margin_inline_start_raw, margin_inline_end_raw)
-        } else {
-            apply_margin_auto_centering(
-                assigned_start.map_or(start_dim, Dimension::Length),
-                assigned_end.map_or(end_dim, Dimension::Length),
-                available_inline,
-                used_inline,
-                style.direction,
-            )
-        };
+    let (margin_inline_start, margin_inline_end) = if !is_block_level(style.display)
+        || (matches!(inline_size_dim, Dimension::Auto) && intrinsic.is_none())
+    {
+        (margin_inline_start_raw, margin_inline_end_raw)
+    } else {
+        apply_margin_auto_centering(
+            assigned_start.map_or(start_dim, Dimension::Length),
+            assigned_end.map_or(end_dim, Dimension::Length),
+            available_inline,
+            used_inline,
+            style.direction,
+        )
+    };
 
     let margin_inline_start = assigned_start.unwrap_or(margin_inline_start);
     let margin_inline_end = assigned_end.unwrap_or(margin_inline_end);
@@ -434,13 +449,11 @@ pub fn layout_block_inner(
         }
     });
 
-    let content_block = if let Some(intr) = intrinsic {
-        if let Some(size) = assigned_block {
-            size
-        } else if is_horizontal {
-            resolve_replaced_height(&style, content_inline, intr, target, &padding, &border)
+    let content_block = if let Some(size) = replaced {
+        if is_horizontal {
+            size.height
         } else {
-            resolve_replaced_width(&style, width_reference, intr, target, &padding, &border)
+            size.width
         }
     } else if children.is_empty() || depth >= MAX_LAYOUT_DEPTH {
         0.0
@@ -592,6 +605,7 @@ pub fn layout_block_inner(
             &children,
             inline_size,
             entity,
+            child_containing_block,
             Point::new(content_x, content_y),
             &env,
             inline_frag_constraint.as_ref(),
@@ -612,13 +626,15 @@ pub fn layout_block_inner(
 
     // --- Resolve block-size ---
     let block_size = assigned_block.unwrap_or_else(|| {
+        if replaced.is_some() {
+            return content_block;
+        }
         resolve_block_height(
             &style,
             content_block,
             containing_block,
             &padding,
             &border,
-            intrinsic.is_some(),
             &wm,
         )
     });

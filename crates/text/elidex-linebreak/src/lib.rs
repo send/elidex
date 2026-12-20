@@ -40,6 +40,29 @@ pub fn find_break_opportunities(text: &str) -> Vec<(usize, BreakOpportunity)> {
         .collect()
 }
 
+/// `text` without the characters of a forced line break at its end (UAX #14 LB4, LB5).
+/// They end the line and are not drawn, so they have no advance.
+///
+/// [`find_break_opportunities`] leaves the end of the text out, because only the caller
+/// knows whether anything follows it.
+#[must_use]
+pub fn trim_mandatory_break(text: &str) -> &str {
+    if let Some(rest) = text.strip_suffix("\r\n") {
+        return rest;
+    }
+    let Some(last) = text.chars().next_back() else {
+        return text;
+    };
+    // The break at the end of a text is always mandatory, so ask with a letter after it.
+    let followed = format!("{last}a");
+    let breaks = find_break_opportunities(&followed);
+    if breaks.contains(&(last.len_utf8(), BreakOpportunity::Mandatory)) {
+        &text[..text.len() - last.len_utf8()]
+    } else {
+        text
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -62,6 +85,18 @@ mod tests {
             r.contains(&(6, Mandatory)),
             "expected mandatory at 6: {r:?}"
         );
+    }
+
+    #[test]
+    fn a_mandatory_break_at_the_end_is_reported_separately() {
+        for text in ["a\n", "\n", "a\r", "a\r\n", "a\u{2028}", "a\u{2029}"] {
+            let shown = if text == "\n" { "" } else { "a" };
+            assert_eq!(trim_mandatory_break(text), shown, "{text:?}");
+            assert!(!find_break_opportunities(text).contains(&(text.len(), Mandatory)));
+        }
+        for text in ["", "a", "a ", "a-", "a\nb", "漢"] {
+            assert_eq!(trim_mandatory_break(text), text);
+        }
     }
 
     #[test]

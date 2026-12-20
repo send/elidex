@@ -466,7 +466,7 @@ fn replaced_assignment_resolves_only_unestablished_axes() {
     let (mut dom, image) = make_dom_with_image(block_style(), 60, 30);
     let fonts = FontDatabase::new();
     for (width, height, expected, solves) in [
-        (None, None, (60.0, 30.0), 2),
+        (None, None, (60.0, 30.0), 1),
         (Some(100.0), None, (100.0, 50.0), 1),
         (None, Some(70.0), (140.0, 70.0), 1),
         (Some(100.0), Some(70.0), (100.0, 70.0), 0),
@@ -477,5 +477,225 @@ fn replaced_assignment_resolves_only_unestablished_axes() {
         let lb = crate::layout_block_only(&mut dom, image, &input).layout_box;
         assert_eq!((lb.content.size.width, lb.content.size.height), expected);
         assert_eq!(replaced::SOLVE_COUNT.get(), solves);
+    }
+}
+
+/// Content-box size of a 60x30 image.
+fn image_size(set: impl FnOnce(&mut ComputedStyle)) -> (f32, f32) {
+    let mut style = block_style();
+    set(&mut style);
+    let (mut dom, image) = make_dom_with_image(style, 60, 30);
+    let fonts = FontDatabase::new();
+    let size = layout_block(&mut dom, image, 800.0, Point::ZERO, &fonts)
+        .content
+        .size;
+    (size.width, size.height)
+}
+
+#[test]
+fn a_limited_image_keeps_its_ratio() {
+    // min-width, max-width, min-height, max-height; every row of the table in CSS 2 §10.4.
+    for (limits, expected) in [
+        ([None, None, None, None], (60.0, 30.0)),
+        ([None, Some(30.0), None, None], (30.0, 15.0)),
+        ([Some(90.0), None, None, None], (90.0, 45.0)),
+        ([None, None, None, Some(15.0)], (30.0, 15.0)),
+        ([None, None, Some(50.0), None], (100.0, 50.0)),
+        ([None, Some(30.0), None, Some(20.0)], (30.0, 15.0)),
+        ([None, Some(50.0), None, Some(15.0)], (30.0, 15.0)),
+        ([Some(90.0), None, Some(60.0), None], (120.0, 60.0)),
+        ([Some(90.0), None, Some(40.0), None], (90.0, 45.0)),
+        ([Some(90.0), None, None, Some(20.0)], (90.0, 20.0)),
+        ([None, Some(30.0), Some(40.0), None], (30.0, 40.0)),
+        // The other axis follows only as far as its own limits let it.
+        ([None, Some(30.0), Some(20.0), None], (30.0, 20.0)),
+        ([Some(90.0), None, None, Some(40.0)], (90.0, 40.0)),
+        // A minimum wins over a maximum.
+        ([Some(90.0), Some(30.0), None, None], (90.0, 45.0)),
+    ] {
+        let size = image_size(|style| {
+            for (property, limit) in [
+                &mut style.min_width,
+                &mut style.max_width,
+                &mut style.min_height,
+                &mut style.max_height,
+            ]
+            .into_iter()
+            .zip(limits)
+            {
+                if let Some(limit) = limit {
+                    *property = Dimension::Length(limit);
+                }
+            }
+        });
+        assert_eq!(size, expected, "{limits:?}");
+    }
+}
+
+#[test]
+fn a_limit_on_the_set_axis_changes_the_other_axis() {
+    let size = image_size(|style| {
+        style.height = Dimension::Length(60.0);
+        style.max_height = Dimension::Length(20.0);
+    });
+    assert_eq!(size, (40.0, 20.0));
+    let size = image_size(|style| {
+        style.width = Dimension::Length(120.0);
+        style.max_width = Dimension::Percentage(10.0);
+    });
+    assert_eq!(size, (80.0, 40.0));
+    // The limit on the axis that follows does not change the one that is set.
+    let size = image_size(|style| {
+        style.width = Dimension::Length(120.0);
+        style.max_height = Dimension::Length(20.0);
+    });
+    assert_eq!(size, (120.0, 20.0));
+}
+
+#[test]
+fn border_box_limits_of_an_image_include_its_edges() {
+    let edges = |horizontal, vertical| EdgeSizes {
+        top: Dimension::Length(vertical),
+        right: Dimension::Length(horizontal),
+        bottom: Dimension::Length(vertical),
+        left: Dimension::Length(horizontal),
+    };
+    for (min, max, expected) in [
+        (None, Some(30.0), (20.0, 10.0)),
+        (Some(90.0), None, (80.0, 40.0)),
+        (Some(90.0), Some(30.0), (80.0, 40.0)),
+        (None, Some(6.0), (0.0, 0.0)),
+    ] {
+        let size = image_size(|style| {
+            style.box_sizing = BoxSizing::BorderBox;
+            style.padding = edges(5.0, 0.0);
+            if let Some(min) = min {
+                style.min_width = Dimension::Length(min);
+            }
+            if let Some(max) = max {
+                style.max_width = Dimension::Length(max);
+            }
+        });
+        assert_eq!(size, expected, "{min:?} {max:?}");
+    }
+    let size = image_size(|style| {
+        style.box_sizing = BoxSizing::BorderBox;
+        style.padding = edges(0.0, 5.0);
+        style.height = Dimension::Length(40.0);
+        style.max_height = Dimension::Length(30.0);
+    });
+    assert_eq!(size, (40.0, 20.0));
+}
+
+#[test]
+fn a_default_size_is_not_a_ratio() {
+    let mut style = block_style();
+    style.width = Dimension::Length(600.0);
+    let (mut dom, entity) = make_dom_with_image(style, 60, 30);
+    dom.world_mut()
+        .remove_one::<ImageData>(entity)
+        .expect("an image");
+    // 300x150 by default.
+    let frame = elidex_ecs::IframeData::default();
+    dom.world_mut().insert_one(entity, frame).expect("a frame");
+    let fonts = FontDatabase::new();
+    let size = layout_block(&mut dom, entity, 800.0, Point::ZERO, &fonts)
+        .content
+        .size;
+    assert_eq!((size.width, size.height), (600.0, 150.0));
+}
+
+#[test]
+fn a_percentage_limit_of_a_definite_zero_is_zero() {
+    for (width, height) in [(Some(0.0), None), (None, Some(0.0))] {
+        let mut style = block_style();
+        style.max_width = Dimension::Percentage(100.0);
+        style.max_height = Dimension::Percentage(100.0);
+        let (mut dom, image) = make_dom_with_image(style, 60, 30);
+        let fonts = FontDatabase::new();
+        let mut input = base_input(&fonts);
+        input.containing = elidex_plugin::CssSize {
+            width: width.unwrap_or(800.0),
+            height,
+        };
+        let size = crate::layout_block_only(&mut dom, image, &input)
+            .layout_box
+            .content
+            .size;
+        assert_eq!(
+            (size.width, size.height),
+            (0.0, 0.0),
+            "{width:?} {height:?}"
+        );
+    }
+    // An indefinite height is no limit.
+    let size = image_size(|style| style.max_height = Dimension::Percentage(10.0));
+    assert_eq!(size, (60.0, 30.0));
+}
+
+#[test]
+fn huge_sizes_of_an_image_stay_finite() {
+    let (width, height) = image_size(|style| style.min_width = Dimension::Length(1e38));
+    assert!((width / 1e38 - 1.0).abs() < 1e-5 && (height / 5e37 - 1.0).abs() < 1e-5);
+    let sets: [fn(&mut ComputedStyle); 3] = [
+        |style| style.min_height = Dimension::Length(3e38),
+        |style| style.width = Dimension::Percentage(1e36),
+        |style| {
+            style.box_sizing = BoxSizing::BorderBox;
+            style.width = Dimension::Percentage(1e36);
+        },
+    ];
+    for set in sets {
+        let (width, height) = image_size(set);
+        assert!(width.is_finite() && height.is_finite(), "{width} {height}");
+    }
+}
+
+#[test]
+fn percentage_limits_of_an_inline_image_use_the_container() {
+    // The container is 300x100, its own containing block 800 wide. With a block beside it,
+    // the image is in an anonymous block.
+    for (mode, sibling) in [
+        (elidex_plugin::WritingMode::VerticalRl, false),
+        (elidex_plugin::WritingMode::VerticalRl, true),
+        (elidex_plugin::WritingMode::HorizontalTb, false),
+        (elidex_plugin::WritingMode::HorizontalTb, true),
+    ] {
+        let image_style = ComputedStyle {
+            display: Display::InlineBlock,
+            writing_mode: mode,
+            width: Dimension::Length(60.0),
+            max_height: Dimension::Percentage(10.0),
+            max_width: Dimension::Percentage(10.0),
+            ..Default::default()
+        };
+        let (mut dom, image) = make_dom_with_image(image_style, 60, 30);
+        let parent = dom.create_element_ownerless_fixture("div", Attributes::default());
+        let mut style = block_style();
+        style.writing_mode = mode;
+        style.width = Dimension::Length(300.0);
+        style.height = Dimension::Length(100.0);
+        dom.world_mut().insert_one(parent, style).expect("a parent");
+        dom.append_child(parent, image);
+        if sibling {
+            let block = dom.create_element_ownerless_fixture("div", Attributes::default());
+            let mut style = block_style();
+            style.writing_mode = mode;
+            dom.world_mut().insert_one(block, style).expect("a block");
+            dom.append_child(parent, block);
+        }
+        let fonts = FontDatabase::new();
+        layout_block(&mut dom, parent, 800.0, Point::ZERO, &fonts);
+        let size = dom
+            .world()
+            .get::<&LayoutBox>(image)
+            .expect("a box")
+            .content
+            .size;
+        assert_eq!(
+            (size.width, size.height),
+            (30.0, 10.0),
+            "{mode:?} {sibling}"
+        );
     }
 }

@@ -6,6 +6,7 @@
 //! carries `Option<Box<HostData>>` whose raw pointers render `Vm` `!Send`
 //! by default — see [`host_data`].
 
+mod array_like;
 pub mod coerce;
 pub(crate) mod coerce_format;
 pub(crate) mod coerce_ops;
@@ -257,6 +258,8 @@ pub(crate) struct VmInner {
     pub(crate) rng_state: u64,
     /// Hidden class (Shape) table.  `shapes[0]` is always the root (empty) shape.
     pub(crate) shapes: Vec<shape::Shape>,
+    /// Fixed intrinsic layouts are installed before charging transitions.
+    shape_transition_limit: Option<u16>,
     // -- GC state --
     /// Mark bits for objects (one bit per `objects` slot).
     pub(crate) gc_object_marks: Vec<u64>,
@@ -2740,6 +2743,12 @@ pub(crate) struct VmInner {
     /// drain-depth invariant.
     #[cfg(feature = "engine")]
     pub(crate) task_drain_depth: u32,
+    /// Set from the task that reports rejected promises to the end of the
+    /// turn that runs it ([`Self::settle_tasks_and_reactions`]): promises
+    /// rejected meanwhile are reported in a later turn, so that a listener
+    /// that rejects a promise each time cannot keep the turn from ending.
+    #[cfg(feature = "engine")]
+    pub(crate) rejections_reported_this_turn: bool,
 }
 
 /// The elidex-js bytecode VM.

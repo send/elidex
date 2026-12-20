@@ -142,8 +142,12 @@ pub enum Constant {
     Wtf16(Vec<u16>),
     /// BigInt literal (string representation, parsed lazily by VM).
     BigInt(String),
-    /// Nested compiled function (for closures, class methods).
+    /// Nested compiled function (for closures, class methods), as the compiler
+    /// emits it.  Registration replaces it with [`Self::RegisteredFunction`].
     Function(Box<CompiledFunction>),
+    /// A nested function the VM has registered: every closure evaluated from
+    /// this constant shares that one code.
+    RegisteredFunction(crate::vm::value::FuncId),
     /// RegExp pattern + flags.
     RegExp { pattern: String, flags: String },
     /// Template object (cooked + raw arrays for tagged templates).

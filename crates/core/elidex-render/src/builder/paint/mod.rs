@@ -2,6 +2,7 @@
 
 #[cfg(test)]
 mod tests;
+mod track;
 
 use std::sync::Arc;
 
@@ -17,6 +18,8 @@ use elidex_text::{shape_text, to_fontdb_style, FontDatabase};
 
 use crate::display_list::{DisplayItem, DisplayList};
 use crate::font_cache::FontCache;
+
+pub(crate) use track::emit_track_background;
 
 use super::{
     families_as_refs, place_glyphs, DECIMAL_MARKER_GAP_FACTOR, MARKER_SIZE_FACTOR,
@@ -217,6 +220,7 @@ fn emit_bg_layer(
                             position,
                             size,
                             repeat: layer.repeat.clone(),
+                            gap: Size::ZERO,
                             opacity,
                         });
                     }

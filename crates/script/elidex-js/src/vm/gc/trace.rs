@@ -265,8 +265,14 @@ pub(super) fn trace_work_list(
                     mark_value(v, obj_marks, work);
                 }
             }
+            ObjectKind::IteratorRecord { iterator, next } => {
+                mark_value(*iterator, obj_marks, work);
+                mark_value(*next, obj_marks, work);
+            }
             ObjectKind::ArrayIterator(state) => {
-                mark_object(state.array_id, obj_marks, work);
+                if let Some(id) = state.array_id {
+                    mark_object(id, obj_marks, work);
+                }
             }
             ObjectKind::Arguments { values } => {
                 for &v in values {
@@ -1186,8 +1192,8 @@ fn trace_storage(storage: &PropertyStorage, obj_marks: &mut [u64], work: &mut Ve
                 trace_property_value(slot, obj_marks, work);
             }
         }
-        PropertyStorage::Dictionary(vec) => {
-            for (_, prop) in vec {
+        PropertyStorage::Dictionary(dict) => {
+            for (_, prop) in dict.iter() {
                 trace_property_value(&prop.slot, obj_marks, work);
             }
         }

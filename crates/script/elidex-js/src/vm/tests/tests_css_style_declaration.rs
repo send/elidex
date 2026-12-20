@@ -420,12 +420,25 @@ fn length_and_indexed_access() {
 }
 
 #[test]
-fn indexed_oob_returns_empty_string() {
+fn unsupported_index_is_absent_but_item_returns_empty_string() {
     let out = run("var d = document.createElement('div'); \
          d.style.color = 'red'; \
          var v = d.style[5]; \
          '' + v + '/' + d.style.item(5);");
-    assert_eq!(out, "/");
+    assert_eq!(out, "undefined/");
+}
+
+#[test]
+fn borrowed_array_style_skips_a_removed_index() {
+    let out = run(r"
+        var s=document.createElement('div').style;
+        s.setProperty('color','red'); s.setProperty('width','1px');
+        var r=[].map.call(s,function(v,i){if(!i)s.removeProperty('width');return v;});
+        var missing = s['1'] === undefined;
+        Object.getPrototypeOf(s)[1]='inherited';
+        [r.length,1 in r,missing,s[1],s.item(1)].join(':');
+    ");
+    assert_eq!(out, "2:false:true:inherited:");
 }
 
 // --- cssText -------------------------------------------------------

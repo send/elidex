@@ -171,13 +171,19 @@ pub(crate) struct IdbTransactionState {
     pub(crate) upgrade_handle: Option<elidex_indexeddb::IdbDatabaseHandle>,
     /// Old version for `abort_upgrade` rollback (§5.8).
     pub(crate) upgrade_old_version: u64,
+    /// Whether the transaction's "cleanup event loop" (§2.7.1) is set: a
+    /// transaction that script created in the current task and that no
+    /// checkpoint has cleaned up yet.  One flag, because a `Vm` has one event
+    /// loop.  Only [`txn::create_transaction`] sets it; an upgrade
+    /// transaction has no cleanup event loop.
+    pub(crate) cleanup_pending: bool,
 }
 
 impl IdbTransactionState {
     /// A freshly-`Active` transaction over `backend_txn` with the upgrade
     /// fields cleared (a normal `db.transaction(...)`).  The upgrade flow
     /// builds on this with `..IdbTransactionState::new_active(...)` + its
-    /// `upgrade_*` overrides, so the 13-field literal lives in one place.
+    /// `upgrade_*` overrides, so the full literal lives in one place.
     pub(super) fn new_active(
         mode: elidex_indexeddb::IdbTransactionMode,
         db: ObjectId,
@@ -197,6 +203,7 @@ impl IdbTransactionState {
             upgrade_request: None,
             upgrade_handle: None,
             upgrade_old_version: 0,
+            cleanup_pending: false,
         }
     }
 }
@@ -338,55 +345,38 @@ impl VmInner {
         }
     }
 
-    /// W3C IndexedDB §2.7.1 "cleanup Indexed Database transactions": DEACTIVATE
-    /// every still-`Active` transaction (set `state = inactive`), and commit the
-    /// ones whose request list is empty.  Run at the END of every microtask
-    /// checkpoint (`drain_microtasks`), the exact HTML "perform a microtask
-    /// checkpoint" step 5 seam — i.e. once the task that created (or last
-    /// activated) the transaction has completed, BEFORE any later task can
-    /// observe it.
+    /// IndexedDB §2.7.1 "cleanup Indexed Database transactions", run at the end
+    /// of every microtask checkpoint (HTML §8.1.7.3 "perform a microtask
+    /// checkpoint" step 5): for each transaction whose cleanup event loop is
+    /// set ([`IdbTransactionState::cleanup_pending`]), clear it and set the
+    /// transaction inactive.
     ///
-    /// Both arms matter:
-    /// * Empty active txns commit (the common case also commits earlier via §5.9
-    ///   step 8.3 after a request's success event; this is the fallback for a
-    ///   zero-request transaction that never fired an event).
-    /// * NON-empty active txns are deactivated (→ `inactive`) so that a later
-    ///   task in the same drain cannot issue new requests against them
-    ///   (`require_active` must then throw `TransactionInactiveError`); a request
-    ///   event later reactivates the txn via `request::reactivate_if_inactive`
-    ///   (§5.9 / §5.10 step 6).  Committing them here would be wrong — their
-    ///   outstanding requests must still deliver.
+    /// Only a transaction that script has just created is touched.  A
+    /// transaction that is active because one of its requests is dispatching an
+    /// event (§5.9 / §5.10 step 6) has the flag clear already, and stays active
+    /// for the rest of the dispatch; `request::run_post_dispatch` ends that.
     ///
-    /// Ids are collected first so `commit_transaction` (which mutates the entry
-    /// in place and queues a task, but never inserts or removes map entries)
-    /// cannot invalidate the iteration.  De-dup with §5.9 step 8.3 and a prior
-    /// checkpoint's cleanup: a txn already committed/deactivated is
-    /// `Committing` / `Finished` / `Inactive`, so the `Active` filter skips it.
+    /// One that has no request commits here: no event will ever come to do it.
+    /// One that script has already committed or aborted keeps its state, or a
+    /// `commit()` that waits for outstanding requests would be lost.
     pub(crate) fn idb_cleanup_transactions(&mut self) {
-        // §2.7.1 cleanup applies only to transactions with a "cleanup event
-        // loop" — those created by a script call to `transaction()`.  A
-        // versionchange (upgrade) transaction (`upgrade_request.is_some()`) has
-        // no cleanup event loop: it is created by the `open` algorithm in one
-        // task but ACTIVATED by a later `IdbUpgrade` task, so it must NOT be
-        // touched at the checkpoint between those two tasks.  Its lifecycle runs
-        // via `run_post_dispatch` after `upgradeneeded` instead.
-        let active: Vec<ObjectId> = self
+        // Ids first: `commit_transaction` borrows the whole `VmInner`.  It
+        // never inserts or removes entries.
+        let created: Vec<ObjectId> = self
             .idb_transaction_states
-            .iter()
-            .filter(|(_, st)| st.state == IdbTxnState::Active && st.upgrade_request.is_none())
-            .map(|(id, _)| *id)
+            .iter_mut()
+            .filter_map(|(id, st)| std::mem::take(&mut st.cleanup_pending).then_some(*id))
             .collect();
-        for id in active {
-            let empty = self
-                .idb_transaction_states
-                .get(&id)
-                .is_some_and(|st| st.request_list.is_empty());
-            if empty {
-                // Active → Committing (commit_transaction accepts non-Committing
-                // /-Finished); deactivation is subsumed by the terminal state.
+        for id in created {
+            let Some(st) = self.idb_transaction_states.get_mut(&id) else {
+                continue;
+            };
+            if st.state != IdbTxnState::Active {
+                continue;
+            }
+            st.state = IdbTxnState::Inactive;
+            if st.request_list.is_empty() {
                 txn::commit_transaction(self, id);
-            } else if let Some(st) = self.idb_transaction_states.get_mut(&id) {
-                st.state = IdbTxnState::Inactive;
             }
         }
     }

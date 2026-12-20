@@ -9,7 +9,7 @@
 /// - No suffix: zero operands (1-byte instruction)
 /// - `u8`: one byte operand
 /// - `u16`: two-byte operand (little-endian)
-/// - `i16`: signed two-byte operand (jump offsets)
+/// - `i32`: relative branch offset, `u32`: absolute handler position
 /// - `Wide` prefix: doubles operand widths to u32/i32
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
@@ -209,15 +209,15 @@ pub enum Op {
     DecElem,
 
     // ── Control flow ────────────────────────────────────────────────
-    /// Operand: i16 (relative offset). Unconditional jump.
+    /// Operand: i32 (relative offset). Unconditional jump.
     Jump,
-    /// Operand: i16. `[cond -- ]` Jump if falsy (pops).
+    /// Operand: i32. `[cond -- ]` Jump if falsy (pops).
     JumpIfFalse,
-    /// Operand: i16. `[cond -- ]` Jump if truthy (pops).
+    /// Operand: i32. `[cond -- ]` Jump if truthy (pops).
     JumpIfTrue,
-    /// Operand: i16. `[val -- val]` Jump if nullish (does NOT pop).
+    /// Operand: i32. `[val -- val]` Jump if nullish (does NOT pop).
     JumpIfNullish,
-    /// Operand: i16. `[val -- val]` Jump if NOT nullish (does NOT pop).
+    /// Operand: i32. `[val -- val]` Jump if NOT nullish (does NOT pop).
     JumpIfNotNullish,
 
     // ── Function operations ─────────────────────────────────────────
@@ -229,6 +229,8 @@ pub enum Op {
     New,
     /// `[callee args_array -- result]`
     CallSpread,
+    /// `[receiver callee args_array -- result]`
+    CallMethodSpread,
     /// `[constructor args_array -- instance]`
     NewSpread,
     /// `[value -- ]` Return TOS from function.
@@ -276,13 +278,15 @@ pub enum Op {
     TaggedTemplate,
 
     // ── Destructuring ───────────────────────────────────────────────
-    /// `[iterable -- iterator]`
+    /// `[iterable -- record]`
     GetIterator,
-    /// `[iterator -- iterator value done]`
+    /// `[record -- iterator next]` for yield delegation.
+    UnpackIterator,
+    /// `[record -- record value done]`
     IteratorNext,
-    /// `[iterator -- ]`
+    /// `[record -- ]`
     IteratorClose,
-    /// `[iterator -- array]`
+    /// `[record -- array]`
     IteratorRest,
     /// Operand: u16 (constant index for name). `[object -- object value]`
     DestructureProp,
@@ -290,11 +294,11 @@ pub enum Op {
     DestructureElem,
     /// Operand: u16 (count of already-destructured keys). `[object key0..keyN -- rest_object]`
     ObjectRest,
-    /// Operand: i16 (jump offset). `[value -- value_or_replaced]`
+    /// Operand: i32 (jump offset). `[value -- value_or_replaced]`
     DefaultIfUndefined,
 
     // ── Exception handling ──────────────────────────────────────────
-    /// Operand: u16 (catch offset), u16 (finally offset; 0xFFFF = none).
+    /// Operand: u32 catch PC, u32 finally PC (u32::MAX = absent).
     PushExceptionHandler,
     /// `[ -- ]`
     PopExceptionHandler,
@@ -303,15 +307,8 @@ pub enum Op {
     /// Operand: u16 (constant index of the message). `[ -- ]` Always throws a
     /// `TypeError` carrying that message; control never falls through.
     ///
-    /// The emit path for a construct the compiler cannot yet lower. The umbrella's
-    /// **I-1** requires such a path to raise a *loud, **scoped*** error, and a
-    /// `CompileError` is loud but not scoped — it fails the whole script, so one
-    /// unsupported construct anywhere costs every other statement in the file.
-    /// This keeps the failure local to the statement that executes it, and
-    /// catchable, exactly as `Op::CheckTdz` does for the TDZ `ReferenceError`.
-    /// Reserve it for constructs that are genuinely unimplemented; a construct the
-    /// *language* rejects belongs in the parser or a `CompileError`.
-    ThrowUnsupported,
+    /// Used for reached immutable writes and scoped runtime rejections.
+    ThrowTypeError,
     /// `[ -- exception]`
     PushException,
     /// End-of-finally-body marker.  Consults `frame.pending_completion`
@@ -384,6 +381,10 @@ pub enum Op {
     ForInIterator,
     /// `[for_in_iterator -- for_in_iterator key done]`
     ForInNext,
+    /// `[value -- numeric]` ToNumeric followed by addition of a same-type unit.
+    IncrementNumeric,
+    /// `[value -- numeric]` ToNumeric followed by subtraction of a same-type unit.
+    DecrementNumeric,
     /// Next opcode uses 32-bit operands instead of 16-bit.
     Wide,
 }
@@ -522,6 +523,7 @@ impl Op {
             | Self::CallMethod
             | Self::New
             | Self::CallSpread
+            | Self::CallMethodSpread
             | Self::NewSpread
             | Self::Return
             | Self::ReturnUndefined
@@ -541,6 +543,7 @@ impl Op {
             | Self::TemplateConcat
             | Self::TaggedTemplate
             | Self::GetIterator
+            | Self::UnpackIterator
             | Self::IteratorNext
             | Self::IteratorClose
             | Self::IteratorRest
@@ -551,7 +554,7 @@ impl Op {
             | Self::PushExceptionHandler
             | Self::PopExceptionHandler
             | Self::Throw
-            | Self::ThrowUnsupported
+            | Self::ThrowTypeError
             | Self::PushException
             | Self::EndFinally
             | Self::CreateClass
@@ -569,6 +572,8 @@ impl Op {
             | Self::SwitchJump
             | Self::ForInIterator
             | Self::ForInNext
+            | Self::IncrementNumeric
+            | Self::DecrementNumeric
             | Self::Wide => ThisEnvRead::No,
         }
     }
@@ -634,6 +639,7 @@ impl Op {
             | Self::ArraySpread
             | Self::ArrayHole
             | Self::GetIterator
+            | Self::UnpackIterator
             | Self::IteratorNext
             | Self::IteratorClose
             | Self::IteratorRest
@@ -649,6 +655,7 @@ impl Op {
             | Self::DynamicImport
             | Self::Debugger
             | Self::CallSpread
+            | Self::CallMethodSpread
             | Self::NewSpread
             | Self::SuperCallSpread
             | Self::ForInIterator
@@ -656,6 +663,8 @@ impl Op {
             | Self::CreateArguments
             | Self::SetPrototype
             | Self::AssertConstructor
+            | Self::IncrementNumeric
+            | Self::DecrementNumeric
             | Self::Wide => 0,
 
             // 1-byte operand (u8 or i8)
@@ -667,7 +676,7 @@ impl Op {
             | Self::IncElem
             | Self::DecElem => 1,
 
-            // 2-byte operand (u16 or i16)
+            // 2-byte operand (u16)
             Self::PushConst
             | Self::GetLocal
             | Self::SetLocal
@@ -684,20 +693,14 @@ impl Op {
             | Self::GetSuperProp
             | Self::SetSuperProp
             | Self::TypeOfGlobal
-            | Self::Jump
-            | Self::JumpIfFalse
-            | Self::JumpIfTrue
-            | Self::JumpIfNullish
-            | Self::JumpIfNotNullish
             | Self::Closure
             | Self::DefineProperty
             | Self::TemplateConcat
             | Self::DestructureProp
             | Self::ObjectRest
-            | Self::DefaultIfUndefined
             | Self::CreateClass
             | Self::GetModuleVar
-            | Self::ThrowUnsupported
+            | Self::ThrowTypeError
             | Self::SwitchJump => 2,
 
             // 3-byte operand (u8 + u16 call IC index, or u16 + u8)
@@ -712,8 +715,15 @@ impl Op {
             | Self::DefineGetter
             | Self::DefineSetter => 3,
 
-            // 4-byte operand (u16 + u16)
-            Self::GetProp | Self::SetProp | Self::PushExceptionHandler => 4,
+            Self::Jump
+            | Self::JumpIfFalse
+            | Self::JumpIfTrue
+            | Self::JumpIfNullish
+            | Self::JumpIfNotNullish
+            | Self::DefaultIfUndefined
+            | Self::GetProp
+            | Self::SetProp => 4,
+            Self::PushExceptionHandler => 8,
         }
     }
 }

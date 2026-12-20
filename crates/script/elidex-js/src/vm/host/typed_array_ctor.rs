@@ -219,31 +219,11 @@ pub(super) fn init_from_iterable(
         )));
     };
 
-    // Collect elements using the stack as GC-safe scratch: each
-    // `iter_next` may execute user code, and Rust locals holding
-    // `JsValue`s are invisible to the GC scanner.  The iterator
-    // itself lives on the stack at `iter_slot`, with drained
-    // elements pushed above it; both are released by the
-    // [`super::super::VmInner::push_stack_scope`] guard's
-    // `truncate(saved_len)` on every exit path (success, `?`
-    // propagation, or panic unwinding).
-    //
-    // [`super::super::VmInner::push_temp_root`] doesn't fit here:
-    // it asserts `stack.len() == saved_len + 1` on clean drop
-    // (single rooted value), but `init_from_iterable_body` pushes
-    // an arbitrary (data-dependent) number of drained elements on
-    // top of the iter slot.  The looser stack-scope guard exists
-    // for exactly this shape and gives the same panic-safe
-    // restore semantics without the value-identity check.
-    let mut frame = ctx.vm.push_stack_scope();
-    let iter_slot = frame.saved_len();
-    frame.stack.push(iter);
-    let elem_start = iter_slot + 1;
+    // The iterator, next method and all elements stay rooted through allocation.
+    let (mut frame, next) = ctx.vm.root_iterator(iter)?;
+    let elem_start = frame.stack.len();
     let mut sub_ctx = NativeContext::new_call(&mut frame);
-    init_from_iterable_body(&mut sub_ctx, iter, elem_start, ek)
-    // `frame` drops here, restoring `stack.len()` to `iter_slot`
-    // (releases the rooted iter + any drained elements remaining
-    // above it).
+    init_from_iterable_body(&mut sub_ctx, iter, next, elem_start, ek)
 }
 
 /// Inner body of [`init_from_iterable`], extracted so the caller can
@@ -252,15 +232,12 @@ pub(super) fn init_from_iterable(
 fn init_from_iterable_body(
     ctx: &mut NativeContext<'_>,
     iter: JsValue,
+    next: JsValue,
     elem_start: usize,
     ek: ElementKind,
 ) -> Result<(ObjectId, u32, u32), VmError> {
-    loop {
-        let next = ctx.vm.iter_next(iter)?;
-        match next {
-            Some(v) => ctx.vm.stack.push(v),
-            None => break,
-        }
+    while let Some(value) = ctx.vm.iter_next_with_method(iter, next)? {
+        ctx.vm.stack.push(value);
     }
     let count = ctx.vm.stack.len() - elem_start;
     let count_u32 = u32::try_from(count).map_err(|_| {
@@ -297,7 +274,7 @@ fn init_from_iterable_body(
     // for a BigInt64Array) is a body-level abrupt completion —
     // the iterator has already been drained to exhaustion above,
     // so there is nothing to `IteratorClose`.  (IteratorClose is
-    // only relevant when we exit MID-iteration — `iter_next`
+    // only relevant when we exit MID-iteration — `iter_next_with_method`
     // throw sets `[[Done]] = true` per §7.4.9 / §7.4.10
     // (IteratorStep / IteratorStepValue), exempting it from the
     // §7.4.11 IteratorClose path; the full-drain pattern here

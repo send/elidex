@@ -43,7 +43,6 @@ T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/parser/expr_tes
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/coerce.rs	/// Error messages mirror V8's
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/dispatch.rs	// V8 / SpiderMonkey error text for
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/error.rs	/// matches Chrome's WebIDL surface.
-T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/class_list.rs	/// browsers do not). Returns `None` for non-numeric /
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/crypto.rs	// Firefox both throw). Placed before the §11.1 step 2 quota
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/host/crypto.rs	// detached view, divergent from browser behaviour (Chrome /
 N	-	crates/script/elidex-js/src/vm/host/custom_elements/define.rs	// (Chrome accepts non-object loosely; spec-strict rejects.)
@@ -92,7 +91,6 @@ D	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/natives_json
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/natives_number.rs	// V8's "integer → radix-N" + optional fraction ".xxxx" approximation.
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/natives_number.rs	/// Format a finite number in `radix` (2..=36). Mirrors V8's behavior:
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/ops_element.rs	// (matches Chrome). Computed / Rule-source receivers
-T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/ops_element.rs	// indices short-circuit to `Undefined` (browsers do not
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/tests/tests_event_extras_constructor.rs	// check then surfaces the error. Chrome reports the same
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/tests/tests_fetch.rs	// 42)`, verified against Chrome / Firefox / Safari (R20.1).
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/tests/tests_fetch.rs	// Chrome / Firefox / Safari: `try { fetch() } catch (e) { ... }`
