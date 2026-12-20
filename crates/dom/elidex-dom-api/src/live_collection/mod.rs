@@ -114,6 +114,26 @@ pub struct LiveCollection {
 // ---------------------------------------------------------------------------
 
 impl LiveCollection {
+    /// DOM §4.2.10.2 supported property names, in tree order with id before name.
+    pub fn supported_names(&mut self, dom: &EcsDom) -> Vec<DomString> {
+        let mut names = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for &element in self.snapshot(dom) {
+            let mut append = |value: Option<&DomString>| {
+                if let Some(s) = value.filter(|s| !s.is_empty()) {
+                    if seen.insert(s.clone()) {
+                        names.push(s.clone());
+                    }
+                }
+            };
+            dom.with_attribute(element, "id", &mut append);
+            if dom.is_html_namespace(element) {
+                dom.with_attribute(element, "name", append);
+            }
+        }
+        names
+    }
+
     /// DOM §4.2.10.2 namedItem steps 1–2. Compare DOMString code units exactly.
     pub fn named_item(&mut self, dom: &EcsDom, key: &[u16]) -> Option<Entity> {
         if key.is_empty() {

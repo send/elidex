@@ -118,7 +118,7 @@ impl VmInner {
             kind: ObjectKind::NamedNodeMap,
             storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
             prototype: Some(proto),
-            extensible: false,
+            extensible: true,
         });
         self.named_node_map_states.insert(id, owner);
         id
@@ -170,7 +170,7 @@ fn attribute_names_snapshot(dom: &EcsDom, owner: Entity) -> Vec<elidex_plugin::D
 /// natives invoked on NamedNodeMap wrappers retained across
 /// `Vm::unbind()` — `HostData::dom()` would otherwise assert
 /// `is_bound()` and panic.
-fn attribute_names_snapshot_if_bound(
+pub(super) fn attribute_names_snapshot_if_bound(
     ctx: &mut NativeContext<'_>,
     owner: Entity,
 ) -> Vec<elidex_plugin::DomString> {

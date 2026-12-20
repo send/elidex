@@ -60,7 +60,7 @@ use super::super::value::{
     PropertyValue, StringId, VmError,
 };
 use super::super::{NativeFn, VmInner};
-use super::named_property_exotic::{coerce_key_or_none, key_on_prototype_chain};
+use super::named_property_exotic::{coerce_key_or_none, key_on_prototype_chain, visible_for_get};
 
 // ---------------------------------------------------------------------------
 // Origin derivation
@@ -379,7 +379,7 @@ impl VmInner {
             kind: ObjectKind::Storage { is_local },
             storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
             prototype: Some(proto),
-            extensible: false,
+            extensible: true,
         });
         if is_local {
             self.storage_local_instance = Some(id);
@@ -631,7 +631,7 @@ pub(crate) fn try_has(
         Ok(sid) => sid,
         Err(e) => return Some(Err(e)),
     };
-    if key_on_prototype_chain(vm, id, sid) {
+    if !visible_for_get(vm, id, sid) {
         return None;
     }
     if !vm.is_bound() {
@@ -658,7 +658,7 @@ pub(crate) fn try_get(
         Ok(sid) => sid,
         Err(e) => return Some(Err(e)),
     };
-    if key_on_prototype_chain(vm, id, sid) {
+    if !visible_for_get(vm, id, sid) {
         return None;
     }
     if !vm.is_bound() {
@@ -752,7 +752,7 @@ pub(crate) fn collect_keys(
         .into_iter()
         .filter_map(|k| {
             let sid = vm.strings.intern(&k);
-            (!key_on_prototype_chain(vm, id, sid)).then_some(sid)
+            visible_for_get(vm, id, sid).then_some(sid)
         })
         .collect();
     Some(Ok(filtered))

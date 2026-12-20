@@ -1,0 +1,158 @@
+//! Web IDL §3.9.1, §3.9.6 and §3.9.7. Snapshot keys, never live values.
+use super::super::array_index::OwnKey;
+use super::super::coerce_format::parse_array_index_u32;
+use super::super::value::{
+    JsValue, NativeContext, ObjectId, ObjectKind, Property, PropertyKey, StringId, VmError,
+};
+use super::super::VmInner;
+use super::named_property_exotic::visible_for_get;
+
+pub(in crate::vm) fn supports(kind: &ObjectKind) -> bool {
+    match kind {
+        ObjectKind::HtmlCollection
+        | ObjectKind::NodeList
+        | ObjectKind::NamedNodeMap
+        | ObjectKind::DOMTokenList { .. }
+        | ObjectKind::DOMStringMap { .. }
+        | ObjectKind::CSSStyleDeclaration { .. }
+        | ObjectKind::CSSRuleStyleDeclaration { .. }
+        | ObjectKind::CSSRuleList { .. }
+        | ObjectKind::StyleSheetList { .. } => true,
+        #[cfg(feature = "compat-webapi")]
+        ObjectKind::Storage { .. } => true,
+        _ => false,
+    }
+}
+
+fn named_only(kind: &ObjectKind) -> bool {
+    #[cfg(feature = "compat-webapi")]
+    if matches!(kind, ObjectKind::Storage { .. }) {
+        return true;
+    }
+    matches!(kind, ObjectKind::DOMStringMap { .. })
+}
+
+/// Use the IDL getter directly. An expando named length must not run script.
+fn prefix(vm: &mut VmInner, id: ObjectId) -> Result<(usize, Vec<StringId>), VmError> {
+    let mut ctx = NativeContext::new_call(vm);
+    let this = JsValue::Object(id);
+    let length = match ctx.get_object(id).kind {
+        ObjectKind::DOMStringMap { .. } => {
+            return Ok((
+                0,
+                super::dataset::collect_keys(ctx.vm, id)
+                    .transpose()?
+                    .unwrap_or_default(),
+            ))
+        }
+        #[cfg(feature = "compat-webapi")]
+        ObjectKind::Storage { .. } => {
+            return Ok((
+                0,
+                super::storage::collect_keys(ctx.vm, id)
+                    .transpose()?
+                    .unwrap_or_default(),
+            ))
+        }
+        ObjectKind::HtmlCollection | ObjectKind::NodeList => {
+            let named = matches!(ctx.get_object(id).kind, ObjectKind::HtmlCollection);
+            let (len, names) = super::dom_collection::with_collection(
+                &mut ctx,
+                id,
+                (0, Vec::new()),
+                |dom, coll| {
+                    let len = coll.length(dom);
+                    let names = if named {
+                        coll.supported_names(dom)
+                    } else {
+                        Vec::new()
+                    };
+                    (len, names)
+                },
+            );
+            return Ok((
+                len,
+                names
+                    .iter()
+                    .map(|name| ctx.vm.strings.intern_dom(name))
+                    .collect(),
+            ));
+        }
+        ObjectKind::NamedNodeMap => {
+            let Some(&owner) = ctx.vm.named_node_map_states.get(&id) else {
+                return Ok((0, Vec::new()));
+            };
+            let names = super::named_node_map::attribute_names_snapshot_if_bound(&mut ctx, owner);
+            return Ok((
+                names.len(),
+                names
+                    .iter()
+                    .map(|name| ctx.vm.strings.intern_dom(name))
+                    .collect(),
+            ));
+        }
+        ObjectKind::DOMTokenList { .. } => super::class_list::native_class_list_length_get,
+        ObjectKind::CSSStyleDeclaration { .. } | ObjectKind::CSSRuleStyleDeclaration { .. } => {
+            super::css_style_declaration::native_style_length_get
+        }
+        ObjectKind::CSSRuleList { .. } => super::cssom_sheet::native_rule_list_length_get,
+        ObjectKind::StyleSheetList { .. } => super::cssom_sheet::native_style_sheet_list_length_get,
+        _ => unreachable!(),
+    };
+    let JsValue::Number(n) = length(&mut ctx, this, &[])? else {
+        return Err(VmError::type_error("Invalid indexed collection length"));
+    };
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    Ok((n as usize, Vec::new()))
+}
+
+pub(in crate::vm) fn keys(vm: &mut VmInner, id: ObjectId) -> Result<Vec<OwnKey>, VmError> {
+    let (len, names) = prefix(vm, id)?;
+    let obj = vm.get_object(id);
+    let mut keys = Vec::with_capacity(len + names.len());
+    keys.extend((0..len).map(OwnKey::Dense));
+    for sid in names {
+        if named_only(&obj.kind)
+            || (parse_array_index_u32(vm.strings.get(sid)).is_none()
+                && visible_for_get(vm, id, sid))
+        {
+            keys.push(OwnKey::Named(PropertyKey::String(sid)));
+        }
+    }
+    let mut symbols = Vec::new();
+    for (k, _) in obj.storage.iter_keys(&vm.shapes) {
+        match k {
+            PropertyKey::Symbol(_) => symbols.push(OwnKey::Named(k)),
+            PropertyKey::String(s)
+                if parse_array_index_u32(vm.strings.get(s)).is_some_and(|i| (i as usize) < len) => {
+            }
+            PropertyKey::String(_) => keys.push(OwnKey::Named(k)),
+        }
+    }
+    keys.extend(symbols);
+    Ok(keys)
+}
+
+pub(in crate::vm) fn descriptor(
+    vm: &mut VmInner,
+    id: ObjectId,
+    key: OwnKey,
+) -> Result<Option<Property>, VmError> {
+    let (raw, index) = match key {
+        OwnKey::Dense(i) => (super::super::natives_array::index_to_number(i), true),
+        OwnKey::Named(PropertyKey::String(s)) => (
+            JsValue::String(s),
+            parse_array_index_u32(vm.strings.get(s)).is_some(),
+        ),
+        OwnKey::Named(PropertyKey::Symbol(_)) => return Ok(None),
+    };
+    let Some(value) = vm.try_host_property(id, raw).transpose()? else {
+        return Ok(None);
+    };
+    let mut prop = Property::data(value);
+    if !named_only(&vm.get_object(id).kind) {
+        prop.writable = false;
+        prop.enumerable = index;
+    }
+    Ok(Some(prop))
+}

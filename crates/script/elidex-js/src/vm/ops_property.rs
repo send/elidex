@@ -34,7 +34,7 @@ impl ObjectKind {
     pub(super) fn has_virtual_names(&self) -> bool {
         #[cfg(feature = "engine")]
         {
-            matches!(self, Self::DOMStringMap { .. })
+            super::host::legacy_own::supports(self)
         }
         #[cfg(not(feature = "engine"))]
         {
@@ -52,7 +52,8 @@ fn virtual_name(
     holder: ObjectId,
     sid: StringId,
 ) -> Result<Option<JsValue>, VmError> {
-    super::host::dataset::try_get(vm, holder, JsValue::String(sid)).transpose()
+    vm.try_host_property(holder, JsValue::String(sid))
+        .transpose()
 }
 
 /// OrdinaryGet and HasProperty examine each holder before moving to its

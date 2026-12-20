@@ -259,7 +259,7 @@ impl VmInner {
             kind: object_kind,
             storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
             prototype: Some(proto),
-            extensible: false,
+            extensible: true,
         });
         self.live_collection_states.insert(id, coll);
         id
@@ -355,7 +355,7 @@ fn alloc_form_collection_wrapper(
         kind: ObjectKind::HtmlCollection,
         storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
         prototype: Some(proto),
-        extensible: false,
+        extensible: true,
     });
     vm.live_collection_states.insert(id, coll);
     id
@@ -417,7 +417,7 @@ fn require_collection_receiver(
 /// returning `fallback` when the VM is unbound or the receiver has no
 /// entry in `live_collection_states`. Wraps the disjoint-borrow
 /// accessor pattern that every collection method uses.
-fn with_collection<R>(
+pub(super) fn with_collection<R>(
     ctx: &mut NativeContext<'_>,
     id: ObjectId,
     fallback: R,

@@ -254,7 +254,7 @@ fn require_style_receiver(
 // Method natives
 // ---------------------------------------------------------------------------
 
-fn native_style_length_get(
+pub(super) fn native_style_length_get(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     _args: &[JsValue],

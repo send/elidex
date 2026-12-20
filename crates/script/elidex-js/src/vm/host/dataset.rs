@@ -72,7 +72,7 @@ impl VmInner {
                 },
                 storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
                 prototype: Some(proto),
-                extensible: false,
+                extensible: true,
             })
         })
     }

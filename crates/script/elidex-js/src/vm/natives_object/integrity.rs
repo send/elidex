@@ -2,21 +2,13 @@
 //! corresponding query predicates (isFrozen, isSealed, isExtensible).
 
 use super::super::object_kind::ElementIntegrity;
-#[cfg(feature = "engine")]
-use super::super::value::ObjectKind;
 use super::super::value::{JsValue, NativeContext, ObjectId, PropertyKey, VmError};
 
 fn prevent_extensions(ctx: &mut NativeContext<'_>, id: ObjectId) -> Result<(), VmError> {
     let obj = ctx.get_object_mut(id);
     // Web IDL §3.9.5: a legacy platform object's `[[PreventExtensions]]`
     // must return false, including declarations with no supported indices.
-    // Other indexed and named getters are tracked by
-    // `#11-legacy-platform-object-extensibility`.
-    #[cfg(feature = "engine")]
-    if matches!(
-        obj.kind,
-        ObjectKind::CSSStyleDeclaration { .. } | ObjectKind::CSSRuleStyleDeclaration { .. }
-    ) {
+    if obj.kind.has_virtual_names() {
         return Err(VmError::type_error(
             "Cannot prevent extensions on this object",
         ));
