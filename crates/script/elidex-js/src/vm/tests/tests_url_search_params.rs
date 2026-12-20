@@ -508,3 +508,35 @@ fn ctor_nested_conversion_order_and_no_close() {
         assert_eq!(eval_string(&mut Vm::new(), &script), expected, "{mode}");
     }
 }
+
+#[test]
+fn methods_convert_usv_names_and_values_like_constructor() {
+    assert!(eval_bool(
+        &mut Vm::new(),
+        r"const high='\uD800', low='\uDC00', replacement='\uFFFD';
+          const p=new URLSearchParams([[high,'x']]);
+          const found=p.get(high)==='x' && p.has(low,undefined);
+          p.append(low,high);
+          const both=p.getAll(high).join()==='x,'+replacement && p.has(replacement,low);
+          p.delete(high,low);
+          const removed=p.size===1 && p.get(low)==='x';
+          p.set(low,high);
+          const updated=p.size===1 && p.get(replacement)===replacement;
+          p.delete(high,undefined);
+          found && both && removed && updated && p.size===0;"
+    ));
+}
+
+#[test]
+fn methods_preserve_surrogate_pairs_and_convert_once_in_order() {
+    assert!(eval_bool(
+        &mut Vm::new(),
+        r"const p=new URLSearchParams({'\uD800':'x'});
+          const pair='\uD800\uDC00';
+          let log='';
+          p.set({toString(){log+='n'; return '\uDC00';}},
+                {toString(){log+='v'; return pair;}});
+          p.append(pair,pair);
+          log==='nv' && p.size===2 && p.get('\uD800')===pair && p.get(pair)===pair;"
+    ));
+}
