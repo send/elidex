@@ -252,4 +252,10 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn html_link_is_not_followed_by_xlink_href() {
+        let dom = elidex_html_parser::parse_progressive_str("<a xlink:href=b><i></i></a>").dom;
+        assert_eq!(find_link_ancestor(&dom, dom.query_by_tag("i")[0]), None);
+    }
 }
