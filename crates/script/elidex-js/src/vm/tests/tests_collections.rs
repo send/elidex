@@ -177,3 +177,28 @@ fn collections_live_cursors() {
         it.next().value === 3 && it.next().done;",
     );
 }
+
+#[test]
+fn collections_iterator_prototypes_and_brands() {
+    check(
+        "var m=new Map().entries(), s=new Set().values();
+        var mp=Object.getPrototypeOf(m), sp=Object.getPrototypeOf(s);
+        var ap=Object.getPrototypeOf([].values()), common=Object.getPrototypeOf(ap);
+        var bad=false;
+        try { mp.next.call(s); } catch(e) { bad=e instanceof TypeError; }
+        bad && mp!==sp && mp!==ap && sp!==ap && common!==Object.prototype &&
+        Object.getPrototypeOf(mp)===common && Object.getPrototypeOf(sp)===common &&
+        !mp.hasOwnProperty(Symbol.iterator) && !sp.hasOwnProperty(Symbol.iterator) &&
+        m[Symbol.iterator]()===m && s[Symbol.iterator]()===s &&
+        Object.prototype.toString.call(m)==='[object Map Iterator]' &&
+        Object.prototype.toString.call(s)==='[object Set Iterator]';",
+    );
+}
+
+#[cfg(feature = "engine")]
+#[test]
+fn collections_iterator_clone_rejected() {
+    for expr in ["new Map().keys()", "new Set().entries()"] {
+        check(&format!("var caught=false; try {{ structuredClone({expr}); }} catch(e) {{ caught=e.name==='DataCloneError'; }} caught;"));
+    }
+}

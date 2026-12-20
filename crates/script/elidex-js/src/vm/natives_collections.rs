@@ -1,4 +1,5 @@
 //! ECMA-262 §§24.1–2 Map and Set intrinsics.
+pub(super) mod iteration;
 use super::collections::{Brand, Collection};
 use super::shape::{PropertyAttrs, ROOT_SHAPE};
 use super::value::{

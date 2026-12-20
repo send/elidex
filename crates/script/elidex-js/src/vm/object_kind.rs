@@ -138,6 +138,8 @@ pub enum ObjectKind {
     Error { name: StringId },
     /// For-in iterator state.
     ForInIterator(ForInState),
+    /// Live Map or Set cursor.
+    CollectionIterator(super::natives_collections::iteration::Cursor),
     /// Array/iterable iterator state.
     ArrayIterator(ArrayIterState),
     /// String iterator state (for `String.prototype[Symbol.iterator]()`).
