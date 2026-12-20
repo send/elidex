@@ -131,7 +131,7 @@ pub(super) fn require_writable(
 
 /// §5.11 clone with the transaction-inactive guard: the transaction is set
 /// inactive for the duration of the structured clone so script that the clone
-/// step can run (an inherited `toJSON`) cannot issue a request against it, then restored.
+/// step can run (a getter or inherited `toJSON`) cannot issue a request against it.
 pub(super) fn clone_value_guarded(
     ctx: &mut NativeContext<'_>,
     txn: ObjectId,
@@ -143,10 +143,8 @@ pub(super) fn clone_value_guarded(
     }
     let result = value::value_to_json(ctx, value);
     // Restore the pre-clone state ONLY if the clone left the txn inactive
-    // (i.e. untouched).  `value_to_json` can run user JS (an inherited
-    // `toJSON`, called when the clone is serialized); a `toJSON` that called
-    // `txn.abort()` (legal
-    // while inactive) already transitioned the txn to Finished and rolled
+    // (i.e. untouched). A getter or inherited `toJSON` that called
+    // `txn.abort()` while inactive already moved the txn to Finished and rolled
     // back its backend handle — blindly restoring `prev` would resurrect a
     // dead transaction.  The caller re-checks `require_active` after this.
     if let Some(p) = prev {
@@ -283,9 +281,7 @@ fn add_or_put(
     require_active(ctx, txn, method)?;
     // §4.5 add or put steps 6-7: the deterministic key / key-path `DataError`s
     // that do NOT need the value are thrown BEFORE the clone, so a rejected
-    // add()/put() never runs the script that the clone step can run (an
-    // inherited `toJSON`, called when the clone is serialized to the JSON
-    // storage form; this VM's clone skips own accessors).  Scope: without a
+    // add()/put() never runs getters or inherited `toJSON`. Without a
     // generator an invalid key is also a DataError here; with a generator,
     // steps 11.2 and 11.4.2 are not checked yet, so a failed injection still
     // arrives as a request error (plan C-2 fixes that).

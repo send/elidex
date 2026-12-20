@@ -24,12 +24,9 @@
 //!
 //! ## GC contract
 //!
-//! [`clone_value`] runs under the native-call invariant
-//! (`vm.gc_enabled == false`) — intermediate allocations cannot be
-//! swept mid-clone and therefore do not need temp-root protection.
-//! A `debug_assert!` captures the precondition; when the GC safety
-//! token refactor lands (`#11-vm-gc-safety-token`), the
-//! assert becomes a type-level proof.
+//! Native entry disables automatic GC, but getters can re-enter JS.
+//! One stack scope protects both sides of every memo entry and pending
+//! collection and error snapshots until the entire clone returns.
 //!
 //! ## Deferred types
 //!
@@ -73,18 +70,61 @@ use super::blob::BlobData;
 /// `DOMException("DataCloneError")` when the input contains an
 /// unsupported type.  Primitive inputs pass through unchanged.
 ///
-/// # Panics (debug builds)
-///
-/// Panics if `vm.gc_enabled` is `true` — clone allocates without
-/// temp-rooting intermediates, which is safe only while the GC is
-/// disabled (the guarantee held by every native-function entry).
+/// Native callers disable automatic collection outside JS re-entry.
 pub(super) fn clone_value(vm: &mut VmInner, input: JsValue) -> Result<JsValue, VmError> {
-    debug_assert!(
-        !vm.gc_enabled,
-        "clone_value requires gc_enabled == false (native-call invariant); allocations here are not temp-rooted",
-    );
-    let mut memo: HashMap<ObjectId, ObjectId> = HashMap::new();
-    clone_recursive(vm, input, &mut memo)
+    debug_assert!(!vm.gc_enabled);
+    let mut roots = vm.push_stack_scope();
+    roots.stack.push(input);
+    clone_recursive(&mut roots, input, &mut HashMap::new())
+}
+
+/// HTML §2.7.8 steps 2–5. The VM cannot deliver transfers yet. For
+/// a valid nonempty list, still serialize for observable getters and
+/// errors before checking detachment. This graph never escapes, so
+/// source handles can stand in for uninitialized transfer records.
+pub(super) fn check_pending_transfer(
+    vm: &mut VmInner,
+    input: JsValue,
+    buffers: &[ObjectId],
+) -> Result<(), VmError> {
+    let mut roots = vm.push_stack_scope();
+    roots.stack.push(input);
+    let mut memo = HashMap::new();
+    for &id in buffers {
+        if !matches!(roots.get_object(id).kind, ObjectKind::ArrayBuffer)
+            || memo.insert(id, id).is_some()
+        {
+            return Err(data_clone_error(
+                &roots,
+                "invalid or duplicate Transferable",
+            ));
+        }
+        roots.stack.push(JsValue::Object(id));
+    }
+    clone_recursive(&mut roots, input, &mut memo)?;
+    if buffers
+        .iter()
+        .any(|&id| super::array_buffer::is_detached_buffer(&roots, id))
+    {
+        return Err(data_clone_error(&roots, "detached ArrayBuffer"));
+    }
+    Err(data_clone_error(
+        &roots,
+        "Transferable objects are not yet supported",
+    ))
+}
+
+// A getter can sever the last reference to a source object. Keep the
+// source ID from being recycled and its partial clone reachable.
+fn remember(
+    vm: &mut VmInner,
+    memo: &mut HashMap<ObjectId, ObjectId>,
+    src: ObjectId,
+    dest: ObjectId,
+) {
+    vm.stack
+        .extend([JsValue::Object(src), JsValue::Object(dest)]);
+    memo.insert(src, dest);
 }
 
 // ---------------------------------------------------------------------------
@@ -132,17 +172,16 @@ fn clone_recursive(
         // prototype identity.  Routing through `clone_error`
         // preserves the proto chain so `instanceof TypeError` holds
         // on the clone; a plain `{}` still falls through to
-        // `clone_ordinary`.
+        // `clone_properties`.
         CloneKind::Ordinary if is_error_like_proto(vm, src_proto) => {
             clone_error(vm, src_id, src_proto, memo)
         }
-        CloneKind::Ordinary => clone_ordinary(vm, src_id, memo),
+        CloneKind::Ordinary | CloneKind::Array => clone_properties(vm, src_id, memo),
         CloneKind::Collection => clone_collection(vm, src_id, memo),
-        CloneKind::Array => clone_array(vm, src_id, memo),
         CloneKind::RegExp => {
             let new_id = clone_regexp(vm, src_id)?;
             if let JsValue::Object(id) = new_id {
-                memo.insert(src_id, id);
+                remember(vm, memo, src_id, id);
             }
             Ok(new_id)
         }
@@ -203,7 +242,7 @@ fn alloc_memoized_wrapper(
     memo: &mut HashMap<ObjectId, ObjectId>,
 ) -> ObjectId {
     let new_id = alloc_wrapper(vm, kind, proto);
-    memo.insert(src, new_id);
+    remember(vm, memo, src, new_id);
     new_id
 }
 
@@ -475,53 +514,51 @@ fn classify(kind: &ObjectKind) -> CloneKind {
 // Per-kind clone helpers
 // ---------------------------------------------------------------------------
 
-/// The VM copies enumerable own data properties. HTML §2.7.4 step 28.4
-/// walks own enumerable string keys and calls Get, including for accessors.
-/// This implementation skips accessors and can include symbol keys.
-fn clone_ordinary(
+/// HTML §§2.7.4 and 2.7.7. Snapshot enumerable string keys and the
+/// original length. Re-check ownership before Get, without testing
+/// enumerability again after an earlier getter has run.
+fn clone_properties(
     vm: &mut VmInner,
     src: ObjectId,
     memo: &mut HashMap<ObjectId, ObjectId>,
 ) -> Result<JsValue, VmError> {
-    let new_id = vm.alloc_object(Object {
-        kind: ObjectKind::Ordinary,
-        storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
-        prototype: vm.object_prototype,
-        extensible: true,
-    });
-    memo.insert(src, new_id);
-
-    // Snapshot the (key, value) list before recursing — `clone_recursive`
-    // takes `&mut vm` and may invalidate any `&Object` borrow.
-    let entries: Vec<(PropertyKey, JsValue)> = vm
-        .get_object(src)
-        .storage
-        .iter_properties(&vm.shapes)
-        .filter_map(|(key, val, attrs)| {
-            if !attrs.enumerable || attrs.is_accessor {
-                return None;
-            }
-            match val {
-                PropertyValue::Data(v) => Some((key, *v)),
-                PropertyValue::Accessor { .. } => None,
-            }
+    use crate::vm::array_index::{OwnKey, OwnSnapshot};
+    let dest = if let Some(len) = vm.get_object(src).kind.array_len() {
+        vm.create_array_object(vec![JsValue::Empty; len])
+    } else {
+        vm.alloc_object(Object {
+            kind: ObjectKind::Ordinary,
+            storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
+            prototype: vm.object_prototype,
+            extensible: true,
         })
+    };
+    remember(vm, memo, src, dest);
+    let keys: Vec<_> = OwnSnapshot::new(vm, src)
+        .into_keys()
+        .filter(|key| !matches!(key, OwnKey::Named(PropertyKey::Symbol(_))))
+        .filter(|key| key.current(vm, src).is_some_and(|p| p.enumerable))
         .collect();
-
-    for (key, v) in entries {
-        let cloned = clone_recursive(vm, v, memo)?;
-        vm.define_shaped_property(
-            new_id,
-            key,
-            PropertyValue::Data(cloned),
-            PropertyAttrs::DATA,
-        );
+    for key in keys {
+        let Some(prop) = key.current(vm, src) else {
+            continue;
+        };
+        let value = key.get(vm, src, prop)?;
+        let cloned = clone_recursive(vm, value, memo)?;
+        match key {
+            OwnKey::Dense(i) => vm.write_array_index(dest, i, cloned)?,
+            OwnKey::Named(k) => {
+                if !vm.create_data_property(dest, k, cloned)? {
+                    return Err(VmError::internal("cannot define fresh clone property"));
+                }
+            }
+        }
     }
-    Ok(JsValue::Object(new_id))
+    Ok(JsValue::Object(dest))
 }
 
-/// HTML §§2.7.4, 2.7.7. Snapshot live entries before recursion. The
-/// native-call GC guard in clone_value covers the snapshot and memo.
+/// HTML §§2.7.4, 2.7.7. A nested getter can clear the source collection
+/// before later entries are cloned. Keep the entire snapshot alive.
 fn clone_collection(
     vm: &mut VmInner,
     src: ObjectId,
@@ -532,87 +569,18 @@ fn clone_collection(
     };
     let brand = store.brand;
     let entries: Vec<_> = store.entries().collect();
+    for &(key, value) in &entries {
+        vm.stack.push(key);
+        vm.stack.extend(value);
+    }
     let dest = vm.alloc_keyed_collection(brand, brand.prototype(vm));
-    memo.insert(src, dest);
+    remember(vm, memo, src, dest);
     for (key, value) in entries {
         let key = clone_recursive(vm, key, memo)?;
         let value = value.map(|v| clone_recursive(vm, v, memo)).transpose()?;
         vm.insert_keyed_entry(JsValue::Object(dest), key, value)?;
     }
     Ok(JsValue::Object(dest))
-}
-
-/// Clone an Array — recurse each element (hole preservation via
-/// [`JsValue::Empty`]) and drop any own `length` / indexed data
-/// properties onto the dense storage.  Non-index enumerable own data
-/// properties (e.g. `arr.foo = 1`) are copied onto the result with
-/// [`PropertyAttrs::DATA`].
-fn clone_array(
-    vm: &mut VmInner,
-    src: ObjectId,
-    memo: &mut HashMap<ObjectId, ObjectId>,
-) -> Result<JsValue, VmError> {
-    let (mut src_elements, has_descriptors) = vm.get_object(src).kind.clone_array_slots();
-    // HTML §2.7.4: select enumerable own data before recursing. A
-    // shadowed slot can contain an otherwise unreachable function.
-    if has_descriptors {
-        for (i, elem) in src_elements.iter_mut().enumerate() {
-            let Some(prop) = crate::vm::array_index::OwnKey::Dense(i).current(vm, src) else {
-                continue;
-            };
-            // Preserve the existing no-script behavior for accessors.
-            if let PropertyValue::Data(value) = prop.slot {
-                *elem = if prop.enumerable {
-                    value
-                } else {
-                    JsValue::Empty
-                };
-            }
-        }
-    }
-    let new_id = vm.create_array_object(Vec::with_capacity(src_elements.len()));
-    memo.insert(src, new_id);
-    for value in src_elements {
-        // Preserve holes in place and resolve cycles through the memo.
-        let cloned = if value.is_empty() {
-            JsValue::Empty
-        } else {
-            clone_recursive(vm, value, memo)?
-        };
-        vm.append_reserved_element(new_id, cloned);
-    }
-
-    // Named own enumerable data properties (e.g. `arr.tag = "x"`).
-    let extra: Vec<(PropertyKey, JsValue)> = vm
-        .get_object(src)
-        .storage
-        .iter_properties(&vm.shapes)
-        .filter_map(|(key, val, attrs)| {
-            if !attrs.enumerable || attrs.is_accessor {
-                return None;
-            }
-            // Indexed data already went into the clone's dense storage.
-            if matches!(key, PropertyKey::String(sid)
-                if crate::vm::coerce_format::parse_array_index_u32(vm.strings.get(sid)).is_some())
-            {
-                return None;
-            }
-            match val {
-                PropertyValue::Data(v) => Some((key, *v)),
-                PropertyValue::Accessor { .. } => None,
-            }
-        })
-        .collect();
-    for (key, v) in extra {
-        let cloned = clone_recursive(vm, v, memo)?;
-        vm.define_shaped_property(
-            new_id,
-            key,
-            PropertyValue::Data(cloned),
-            PropertyAttrs::DATA,
-        );
-    }
-    Ok(JsValue::Object(new_id))
 }
 
 /// HTML §2.7.4 step 13 records the RegExp source and flags; §2.7.7 step 12
@@ -670,8 +638,7 @@ fn clone_regexp(vm: &mut VmInner, src: ObjectId) -> Result<JsValue, VmError> {
 /// instead: a defect, slot `#11-vm-native-error-prototypes`.  `stack` is
 /// non-standard and is deliberately dropped.
 ///
-/// The `memo` is threaded the same way as `clone_ordinary` /
-/// `clone_array`: the `src → new_id` entry is installed **before**
+/// As in `clone_properties`, install the memo entry **before**
 /// recursive value walks, so an Error participating in a cycle
 /// (`err.cause === err`, or `obj.err = err; err.obj = obj`) resolves
 /// to the just-allocated placeholder rather than re-cloning.  Own
@@ -700,7 +667,7 @@ fn clone_error(
     });
     // Install memo BEFORE recursive walks so self-referencing Errors
     // (`err.cause = err`) resolve to `new_id` instead of re-cloning.
-    memo.insert(src, new_id);
+    remember(vm, memo, src, new_id);
     // §20.5.1.1 replicates: copy own `.name` and `.message` data
     // properties with METHOD attrs, matching the ctor.  Any other
     // own data properties (incl. `cause`) also copy through —
@@ -720,6 +687,7 @@ fn clone_error(
             }
         })
         .collect();
+    vm.stack.extend(entries.iter().map(|(_, v, _)| *v));
     let stack_sid = vm.strings.intern("stack");
     for (key, v, attrs) in entries {
         if matches!(key, PropertyKey::String(sid) if sid == stack_sid) {
@@ -764,11 +732,13 @@ fn clone_array_buffer(
     src: ObjectId,
     memo: &mut HashMap<ObjectId, ObjectId>,
 ) -> Result<ObjectId, VmError> {
-    if let Some(&cached) = memo.get(&src) {
-        return Ok(cached);
-    }
+    // §2.7.4 step 15.1 checks each new view even when a previous
+    // property already serialized its buffer before a getter detached it.
     if super::array_buffer::is_detached_buffer(vm, src) {
         return Err(data_clone_error(vm, "detached ArrayBuffer"));
+    }
+    if let Some(&cached) = memo.get(&src) {
+        return Ok(cached);
     }
     // Copy into owned storage, as required by the byte-copy step above.
     //
@@ -782,7 +752,7 @@ fn clone_array_buffer(
     // concern.
     let new_bytes: Vec<u8> = super::array_buffer::array_buffer_bytes(vm, src);
     let new_id = super::array_buffer::create_array_buffer_from_bytes(vm, new_bytes);
-    memo.insert(src, new_id);
+    remember(vm, memo, src, new_id);
     Ok(new_id)
 }
 
@@ -801,7 +771,7 @@ fn clone_blob(vm: &mut VmInner, src: ObjectId, memo: &mut HashMap<ObjectId, Obje
     };
     let new_bytes: Arc<[u8]> = Arc::<[u8]>::from(&bytes[..]);
     let new_id = super::blob::create_blob_from_bytes(vm, new_bytes, type_sid);
-    memo.insert(src, new_id);
+    remember(vm, memo, src, new_id);
     new_id
 }
 
@@ -834,7 +804,7 @@ fn clone_crypto_key(
         return Err(data_clone_error(vm, "CryptoKey"));
     };
     let new_id = vm.alloc_crypto_key(data);
-    memo.insert(src, new_id);
+    remember(vm, memo, src, new_id);
     Ok(new_id)
 }
 
@@ -881,7 +851,7 @@ fn clone_typed_array(
         prototype: proto,
         extensible: true,
     });
-    memo.insert(src, new_id);
+    remember(vm, memo, src, new_id);
     Ok(new_id)
 }
 
@@ -914,7 +884,7 @@ fn clone_data_view(
         prototype: vm.data_view_prototype,
         extensible: true,
     });
-    memo.insert(src, new_id);
+    remember(vm, memo, src, new_id);
     Ok(new_id)
 }
 

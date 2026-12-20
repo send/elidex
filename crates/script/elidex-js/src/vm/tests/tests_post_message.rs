@@ -695,3 +695,27 @@ fn sequence_binding_post_message_conversion_origin_and_clone_order() {
     }
     vm.unbind();
 }
+
+#[test]
+fn clone_reentry_post_message_queues_only_after_success() {
+    setup_bound_vm!(vm, session, dom, doc);
+    vm.eval(
+        "
+        globalThis.log = [];
+        window.addEventListener('message', e => log.push(e.data.x));
+        try { window.postMessage({get x(){throw 42;}}, '*'); }
+        catch(e){log.push(e);}
+        try { window.postMessage({get x(){throw 43;}}, '*', [new ArrayBuffer(1)]); }
+        catch(e){log.push(e);}
+        window.postMessage({get x(){
+            window.postMessage({x:'inner'}, '*');
+            return 'outer';
+        }}, '*');",
+    )
+    .unwrap();
+    assert_eq!(
+        eval_string(&mut vm, "globalThis.log.join()"),
+        "42,43,inner,outer"
+    );
+    vm.unbind();
+}

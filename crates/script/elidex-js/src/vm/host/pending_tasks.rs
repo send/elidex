@@ -522,7 +522,7 @@ pub(super) fn native_window_post_message(
     // targetOrigin. HTML §2.7.8 checks each transfer list item individually.
     // VM defect: even valid nonempty lists are rejected with DataCloneError
     // (#11-history-state-structured-serialize-fidelity).
-    transfer.ensure_supported(ctx, "Failed to execute 'postMessage' on 'Window'")?;
+    transfer.check(ctx, message)?;
 
     // 4b. iframe→parent routing (S5-6a, B16 — WHATWG HTML §9.3.3 Posting
     //     messages, `#dom-window-postmessage-options`).  In an iframe

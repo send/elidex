@@ -59,18 +59,6 @@ impl ObjectKind {
             }
         ) && self.dense_indices().next().is_some()
     }
-
-    #[cfg(feature = "engine")]
-    pub(super) fn clone_array_slots(&self) -> (Vec<JsValue>, bool) {
-        match self {
-            Self::Array {
-                elements,
-                indexed_descriptors,
-                ..
-            } => (elements.clone(), *indexed_descriptors != 0),
-            _ => unreachable!("classify dispatched non-Array to clone_array"),
-        }
-    }
 }
 
 fn dense(vm: &VmInner, id: ObjectId) -> &[JsValue] {
