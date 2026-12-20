@@ -233,6 +233,8 @@ pub(crate) struct VmInner {
     pub(crate) function_prototype: Option<ObjectId>,
     /// RegExp.prototype (prototype for RegExp instances).
     pub(crate) regexp_prototype: Option<ObjectId>,
+    pub(crate) map_iterator_prototype: Option<ObjectId>,
+    pub(crate) set_iterator_prototype: Option<ObjectId>,
     pub(crate) map_prototype: Option<ObjectId>,
     pub(crate) set_prototype: Option<ObjectId>,
     pub(crate) iterator_prototype: Option<ObjectId>,
