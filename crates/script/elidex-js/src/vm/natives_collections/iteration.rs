@@ -219,10 +219,7 @@ mod tests {
             else {
                 panic!()
             };
-            let ObjectKind::Array { elements, .. } = &vm.get_object(pair).kind else {
-                panic!()
-            };
-            assert_eq!(elements[0], JsValue::Object(key));
+            assert_eq!(vm.dense_index(pair, 0), Some(JsValue::Object(key)));
             vm.collect_garbage();
             assert!(vm.objects[owner.0 as usize].is_some());
             step(vm).unwrap();

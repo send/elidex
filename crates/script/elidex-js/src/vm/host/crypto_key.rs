@@ -254,13 +254,7 @@ fn native_crypto_key_get_usages(
         .iter()
         .map(|u| JsValue::String(ctx.intern(u.as_str())))
         .collect::<Vec<_>>();
-    let array_proto = ctx.vm.array_prototype;
-    let arr = ctx.alloc_object(Object {
-        kind: ObjectKind::array(elements),
-        storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
-        prototype: array_proto,
-        extensible: true,
-    });
+    let arr = ctx.vm.create_array_object(elements);
     ctx.vm.crypto_key_js_cache.entry(id).or_default().usages = Some(arr);
     Ok(JsValue::Object(arr))
 }

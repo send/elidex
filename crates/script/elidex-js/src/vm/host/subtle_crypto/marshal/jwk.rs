@@ -317,13 +317,7 @@ fn set_jwk_string(ctx: &mut NativeContext<'_>, obj: ObjectId, member: &str, valu
 
 /// Define an own array data property on a freshly built export object.
 fn set_jwk_array(ctx: &mut NativeContext<'_>, obj: ObjectId, member: &str, elements: Vec<JsValue>) {
-    let array_proto = ctx.vm.array_prototype;
-    let arr = ctx.alloc_object(Object {
-        kind: ObjectKind::array(elements),
-        storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
-        prototype: array_proto,
-        extensible: true,
-    });
+    let arr = ctx.vm.create_array_object(elements);
     let key = PropertyKey::String(ctx.intern(member));
     ctx.vm.define_shaped_property(
         obj,

@@ -2,7 +2,9 @@
 //! corresponding query predicates (isFrozen, isSealed, isExtensible).
 
 use super::super::object_kind::ElementIntegrity;
-use super::super::value::{JsValue, NativeContext, ObjectId, ObjectKind, PropertyKey, VmError};
+#[cfg(feature = "engine")]
+use super::super::value::ObjectKind;
+use super::super::value::{JsValue, NativeContext, ObjectId, PropertyKey, VmError};
 
 fn prevent_extensions(ctx: &mut NativeContext<'_>, id: ObjectId) -> Result<(), VmError> {
     let obj = ctx.get_object_mut(id);
@@ -30,14 +32,9 @@ fn collect_keys(
     obj_id: ObjectId,
     integrity: ElementIntegrity,
 ) -> Vec<(PropertyKey, super::super::shape::PropertyAttrs)> {
-    if let ObjectKind::Array {
-        element_integrity, ..
-    } = &mut ctx.get_object_mut(obj_id).kind
-    {
-        if *element_integrity != ElementIntegrity::Frozen {
-            *element_integrity = integrity;
-        }
-    }
+    ctx.get_object_mut(obj_id)
+        .kind
+        .restrict_array_elements(integrity);
     ctx.get_object(obj_id)
         .storage
         .iter_keys(&ctx.vm.shapes)

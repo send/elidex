@@ -2,9 +2,7 @@
 
 use super::natives_array::create_array;
 use super::ops::DENSE_ARRAY_LEN_LIMIT;
-use super::value::{
-    JsValue, NativeContext, Object, ObjectKind, PropertyKey, PropertyStorage, StringId, VmError,
-};
+use super::value::{JsValue, NativeContext, ObjectKind, PropertyKey, StringId, VmError};
 use crate::wtf16::{
     ends_with_u16, find_u16, starts_with_u16, to_lower_u16, to_upper_u16, trim_u16,
 };
@@ -31,12 +29,7 @@ fn build_match_result(
             None => elements.push(JsValue::Undefined),
         }
     }
-    let arr_id = ctx.alloc_object(Object {
-        kind: ObjectKind::array(elements),
-        storage: PropertyStorage::shaped(super::shape::ROOT_SHAPE),
-        prototype: ctx.vm.array_prototype,
-        extensible: true,
-    });
+    let arr_id = ctx.vm.create_array_object(elements);
     let index_key = PropertyKey::String(ctx.vm.well_known.index);
     #[allow(clippy::cast_precision_loss)]
     ctx.vm.define_shaped_property(

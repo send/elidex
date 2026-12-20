@@ -14,12 +14,10 @@
 //!   `super::VmInner::remove_listener_and_prune_back_ref` (engine-only)
 //! - **Allocation**: [`super::VmInner::alloc_symbol`] /
 //!   [`super::VmInner::alloc_object`] /
-//!   [`super::VmInner::create_array_object`] /
 //!   [`super::VmInner::create_string_wrapper`]
 //! - **Receiver coercion + promotion**:
 //!   [`super::VmInner::ensure_instance_or_alloc`] /
-//!   [`super::VmInner::promote_to_string_wrapper`] /
-//!   [`super::VmInner::promote_to_array`]
+//!   [`super::VmInner::promote_to_string_wrapper`]
 //! - **Object access**: [`super::VmInner::get_object`] /
 //!   [`super::VmInner::get_object_mut`]
 
@@ -173,29 +171,6 @@ impl VmInner {
         JsValue::Object(obj)
     }
 
-    /// Allocate an `ObjectKind::Array` with the standard prototype.
-    pub(crate) fn create_array_object(&mut self, elements: Vec<JsValue>) -> ObjectId {
-        // `alloc_object` can trigger GC *before* the new object is
-        // inserted into `self.objects`.  At that point `elements` lives
-        // only in the Rust-local `Object` struct — not a GC root — so
-        // any `JsValue::Object` entries could be collected mid-call.
-        // Push a temporary rooted copy onto the VM stack for the
-        // allocation window; GC scans `self.stack`, so every element
-        // stays alive.  After the new object is installed in
-        // `self.objects`, its elements are reachable via the object
-        // and the stack copy can go.
-        let stack_root = self.stack.len();
-        self.stack.extend_from_slice(&elements);
-        let obj = self.alloc_object(Object {
-            kind: ObjectKind::array(elements),
-            storage: value::PropertyStorage::shaped(shape::ROOT_SHAPE),
-            prototype: self.array_prototype,
-            extensible: true,
-        });
-        self.stack.truncate(stack_root);
-        obj
-    }
-
     /// Allocate a `StringWrapper` with `length` stored as a non-writable data
     /// property (immutable inner string → no accessor needed).
     pub(crate) fn create_string_wrapper(&mut self, sid: StringId) -> ObjectId {
@@ -270,14 +245,6 @@ impl VmInner {
     /// Promote a `do_new`-preallocated Ordinary instance into a `BooleanWrapper` in place.
     pub(crate) fn promote_to_boolean_wrapper(&mut self, obj_id: ObjectId, b: bool) {
         self.get_object_mut(obj_id).kind = ObjectKind::BooleanWrapper(b);
-    }
-
-    /// Promote an existing Ordinary instance into an Array in place.  Same
-    /// motivation as `promote_to_string_wrapper`: reuse the object slot
-    /// pre-allocated by `do_new` instead of allocating a fresh array.
-    pub(crate) fn promote_to_array(&mut self, obj_id: ObjectId, elements: Vec<JsValue>) {
-        let obj = self.get_object_mut(obj_id);
-        obj.kind = ObjectKind::array(elements);
     }
 
     fn install_string_wrapper_length(&mut self, obj_id: ObjectId, len: f64) {
