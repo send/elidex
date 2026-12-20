@@ -3,6 +3,8 @@ use crate::instance::TransitionInstance;
 use crate::timing::TimingFunction;
 use elidex_plugin::{CssValue, LengthUnit};
 
+#[path = "transition_change_tests.rs"]
+mod transition_change_tests;
 #[path = "weighted_sample_tests.rs"]
 mod weighted_sample_tests;
 

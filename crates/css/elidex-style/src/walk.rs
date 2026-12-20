@@ -1,7 +1,7 @@
 //! DOM tree walking for style resolution.
 
 use elidex_css::media::MediaEnvironment;
-use elidex_css::{parse_stylesheet, Declaration, Origin, PseudoElement, Stylesheet};
+use elidex_css::{parse_stylesheet_with_registry, Declaration, Origin, PseudoElement, Stylesheet};
 use elidex_css_anim::resolve::{resolve_anim_property, ANIM_LONGHAND_NAMES};
 use elidex_css_anim::style::AnimStyle;
 use elidex_ecs::{EcsDom, ElementState, Entity, PseudoElementMarker, TagType, MAX_ANCESTOR_DEPTH};
@@ -466,9 +466,18 @@ pub(super) fn host_stylesheet(
     total_css: &mut usize,
 ) -> Option<Stylesheet> {
     let root = dom.checked_shadow_root(host).ok()??;
-    Some(parse_stylesheet(
-        &collect_shadow_styles(dom, root, total_css),
+    let css = collect_shadow_styles(dom, root, total_css);
+    if css.trim_matches([' ', '\t', '\r', '\n', '\x0c']).is_empty() {
+        // Some still marks a shadow boundary for the tree walk.
+        return Some(Stylesheet {
+            origin: Origin::Author,
+            ..Stylesheet::default()
+        });
+    }
+    Some(parse_stylesheet_with_registry(
+        &css,
         Origin::Author,
+        crate::default_css_property_registry(),
     ))
 }
 

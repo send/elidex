@@ -93,13 +93,14 @@ pub struct CssRule {
     pub media_conditions: Vec<MediaQueryList>,
 }
 
-/// Parse a CSS string into a [`Stylesheet`].
+#[cfg(any(test, feature = "fixtures"))]
+/// Parse a test fixture using only built-in properties.
 ///
 /// Invalid rules are silently skipped per CSS error recovery rules.
 /// `@keyframes` rules are extracted into [`Stylesheet::keyframes_raw`].
 #[must_use]
 pub fn parse_stylesheet(css: &str, origin: Origin) -> Stylesheet {
-    parse_stylesheet_with_registry(css, origin, None)
+    parse_sheet(css, origin, None)
 }
 
 /// Parse one qualified rule for `CSSStyleSheet.insertRule`. CSSOM §6.1.2
@@ -168,9 +169,9 @@ pub fn parse_single_rule_with_registry(
     }
 }
 
-/// Parse a CSS string into a [`Stylesheet`], with optional handler registry.
+/// Parse a CSS string into a [`Stylesheet`], with an explicit handler registry.
 ///
-/// When a `registry` is provided, properties not handled by the built-in parser
+/// Properties not handled by the built-in parser
 /// (e.g. `transition-*`, `animation-*`) are dispatched to the matching
 /// [`CssPropertyHandler`](elidex_plugin::CssPropertyHandler) for parsing.
 ///
@@ -179,8 +180,12 @@ pub fn parse_single_rule_with_registry(
 pub fn parse_stylesheet_with_registry(
     css: &str,
     origin: Origin,
-    registry: Option<&CssPropertyRegistry>,
+    registry: &CssPropertyRegistry,
 ) -> Stylesheet {
+    parse_sheet(css, origin, Some(registry))
+}
+
+fn parse_sheet(css: &str, origin: Origin, registry: Option<&CssPropertyRegistry>) -> Stylesheet {
     let mut pi = ParserInput::new(css);
     let mut input = Parser::new(&mut pi);
     let mut rules = Vec::new();
