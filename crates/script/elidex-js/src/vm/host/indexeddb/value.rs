@@ -148,12 +148,12 @@ fn js_to_idb_key_depth(
             Ok(elidex_indexeddb::IdbKey::String(ctx.get_utf8(sid)))
         }
         JsValue::Object(id) => {
-            let elements = match &ctx.get_object(id).kind {
-                ObjectKind::Array { elements, .. } => Some(elements.clone()),
+            let length = match &ctx.get_object(id).kind {
+                ObjectKind::Array { elements, .. } => Some(elements.len()),
                 _ => None,
             };
-            match elements {
-                Some(elems) => {
+            match length {
+                Some(len) => {
                     // The backend serializes a nested array key only while its
                     // depth is `< MAX_KEY_DEPTH`; a deeper array is silently
                     // serialized as empty (truncated), which would alias
@@ -167,9 +167,18 @@ fn js_to_idb_key_depth(
                             "key array nesting exceeds the maximum depth",
                         ));
                     }
-                    let mut keys = Vec::with_capacity(elems.len());
-                    for elem in elems {
-                        // Holes / undefined inside a key array are invalid keys.
+                    // IndexedDB §7.4: snapshot length, then HasOwnProperty and Get
+                    // in order. A getter can mutate later indices or trigger GC.
+                    let mut roots = ctx.vm.push_stack_scope();
+                    roots.stack.push(val);
+                    let ctx = &mut NativeContext::new_call(&mut roots);
+                    let mut keys = Vec::with_capacity(len.min(1024));
+                    for i in 0..len {
+                        let key = crate::vm::array_index::OwnKey::Dense(i);
+                        let Some(prop) = key.current(ctx.vm, id) else {
+                            return Err(dom_exc(ctx, "DataError", "key array contains a hole"));
+                        };
+                        let elem = key.get(ctx.vm, id, prop)?;
                         keys.push(js_to_idb_key_depth(ctx, elem, depth + 1)?);
                     }
                     Ok(elidex_indexeddb::IdbKey::Array(keys))
@@ -246,7 +255,7 @@ fn reject_non_json_storable(
     // Classify into an owned result first so the `&Object` borrow is released
     // before `dom_exc` / the recursion re-borrow `ctx`.
     enum Kind {
-        Container(Vec<JsValue>),
+        Array(usize),
         Ordinary,
         Reject(&'static str),
         Leaf,
@@ -287,7 +296,7 @@ fn reject_non_json_storable(
         // JSON-representable containers: recurse their stored data values.
         // (An Array serializes only its indexed elements, matching
         // `JSON.stringify`; extra string-keyed props on an array are ignored.)
-        ObjectKind::Array { elements, .. } => Kind::Container(elements.clone()),
+        ObjectKind::Array { elements, .. } => Kind::Array(elements.len()),
         // An ordinary object is JSON-representable UNLESS it is error-like (its
         // meaningful state — `message` / `name` — lives in non-enumerable
         // properties that `JSON.stringify` drops); decided below via `proto`.
@@ -311,9 +320,20 @@ fn reject_non_json_storable(
         // `clone_value` already threw) or is a leaf.
         _ => Kind::Leaf,
     };
-    let children = match kind {
+    let children: Vec<JsValue> = match kind {
         Kind::Reject(label) => return Err(reject_unstorable(ctx, label)),
-        Kind::Container(c) => c,
+        Kind::Array(len) => {
+            // The clone is a data graph. Validate the same live indices
+            // JSON.stringify reads, ignoring any shadowed dense slots.
+            for i in 0..len {
+                let key = crate::vm::array_index::OwnKey::Dense(i);
+                if let Some(prop) = key.current(ctx.vm, id) {
+                    let child = key.get(ctx.vm, id, prop)?;
+                    reject_non_json_storable(ctx, child, seen)?;
+                }
+            }
+            return Ok(());
+        }
         Kind::Ordinary => {
             // `new Error(...)` / `new TypeError(...)` allocate `Ordinary` with
             // an error prototype (not `ObjectKind::Error`), so detect them by

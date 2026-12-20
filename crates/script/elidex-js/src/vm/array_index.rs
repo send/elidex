@@ -14,26 +14,80 @@ fn dense(vm: &VmInner, id: ObjectId) -> &[JsValue] {
     }
 }
 
-fn dense_property(vm: &VmInner, id: ObjectId, index: usize) -> Option<Property> {
-    let ObjectKind::Array {
-        elements,
-        element_integrity,
-        ..
-    } = &vm.get_object(id).kind
-    else {
-        return None;
-    };
-    let value = *elements.get(index)?;
-    if value.is_empty() {
-        return None;
+impl VmInner {
+    // An argument stays in its original slot until deletion or successful
+    // promotion to a named descriptor. Empty slots never shadow that descriptor.
+    pub(super) fn argument_slot_mut(
+        &mut self,
+        id: ObjectId,
+        key: PropertyKey,
+    ) -> Option<&mut JsValue> {
+        let (ObjectKind::Arguments { .. }, PropertyKey::String(sid)) =
+            (&self.get_object(id).kind, key)
+        else {
+            return None;
+        };
+        let i = parse_array_index_u32(self.strings.get(sid))? as usize;
+        let ObjectKind::Arguments { values } = &mut self.get_object_mut(id).kind else {
+            unreachable!()
+        };
+        values.get_mut(i).filter(|v| !v.is_empty())
     }
-    let mut property = Property::data(value);
-    property.configurable = *element_integrity == ElementIntegrity::Ordinary;
-    property.writable = *element_integrity != ElementIntegrity::Frozen;
+}
+
+fn dense_property(vm: &mut VmInner, id: ObjectId, index: usize) -> Option<Property> {
+    let property = match &vm.get_object(id).kind {
+        ObjectKind::Array {
+            elements,
+            element_integrity,
+            ..
+        } => {
+            let value = *elements.get(index)?;
+            if value.is_empty() {
+                return None;
+            }
+            let mut p = Property::data(value);
+            p.configurable = *element_integrity == ElementIntegrity::Ordinary;
+            p.writable = *element_integrity != ElementIntegrity::Frozen;
+            p
+        }
+        ObjectKind::StringWrapper(s) => {
+            let unit = *vm.strings.get(*s).get(index)?;
+            let mut p = Property::data(JsValue::String(vm.strings.intern_utf16(&[unit])));
+            p.configurable = false;
+            p.writable = false;
+            p
+        }
+        ObjectKind::Arguments { values } => {
+            Property::data(*values.get(index).filter(|v| !v.is_empty())?)
+        }
+        #[cfg(feature = "engine")]
+        ObjectKind::TypedArray {
+            buffer_id,
+            byte_offset,
+            byte_length,
+            element_kind,
+        } => {
+            let i = u32::try_from(index).ok()?;
+            if i >= byte_length / u32::from(element_kind.bytes_per_element())
+                || super::host::array_buffer::is_detached_buffer(vm, *buffer_id)
+            {
+                return None;
+            }
+            Property::data(super::host::typed_array::read_element_raw(
+                vm,
+                *buffer_id,
+                *byte_offset,
+                i,
+                *element_kind,
+            ))
+        }
+        _ => return None,
+    };
     Some(property)
 }
 
-pub(super) fn own_property(vm: &VmInner, id: ObjectId, key: PropertyKey) -> Option<Property> {
+pub(super) fn own_property(vm: &mut VmInner, id: ObjectId, key: PropertyKey) -> Option<Property> {
     if let Some((slot, attrs)) = vm.get_object(id).storage.get(key, &vm.shapes) {
         return Some(Property::from_attrs(*slot, attrs));
     }
@@ -41,6 +95,49 @@ pub(super) fn own_property(vm: &VmInner, id: ObjectId, key: PropertyKey) -> Opti
         return None;
     };
     dense_property(vm, id, parse_array_index_u32(vm.strings.get(sid))? as usize)
+}
+
+pub(super) enum Lookup {
+    Found(Property),
+    Missing,
+    #[cfg(feature = "engine")]
+    InvalidTypedIndex,
+}
+
+impl Lookup {
+    pub(super) fn property(self) -> Option<Property> {
+        if let Self::Found(p) = self {
+            Some(p)
+        } else {
+            None
+        }
+    }
+}
+
+// §10.1.8.1 and §10.1.9.2 share the descriptor walk. Even if an
+// index has never been interned, a prototype can supply a virtual slot.
+pub(super) fn lookup(
+    vm: &mut VmInner,
+    mut current: Option<ObjectId>,
+    index: usize,
+    key: Option<PropertyKey>,
+) -> Lookup {
+    for _ in 0..super::coerce::PROTO_CHAIN_LIMIT {
+        let Some(id) = current else { break };
+        let own = match key {
+            Some(k) => own_property(vm, id, k),
+            None => dense_property(vm, id, index),
+        };
+        if let Some(p) = own {
+            return Lookup::Found(p);
+        }
+        #[cfg(feature = "engine")]
+        if matches!(vm.get_object(id).kind, ObjectKind::TypedArray { .. }) {
+            return Lookup::InvalidTypedIndex;
+        }
+        current = vm.get_object(id).prototype;
+    }
+    Lookup::Missing
 }
 
 /// Keep dense indices numeric until a caller needs an observable property name.
@@ -70,7 +167,7 @@ impl OwnKey {
         }
     }
 
-    pub(super) fn current(self, vm: &VmInner, id: ObjectId) -> Option<Property> {
+    pub(super) fn current(self, vm: &mut VmInner, id: ObjectId) -> Option<Property> {
         match self {
             Self::Named(key) => own_property(vm, id, key),
             Self::Dense(i)
@@ -92,8 +189,7 @@ impl OwnKey {
     }
 
     /// Resolve the checked descriptor before any further script can run.
-    /// Array Get through get_element still prefers stale dense data for
-    /// redefined indices. Other exotic receivers keep their own Get hooks.
+    /// Other exotic receivers keep their own Get hooks.
     pub(super) fn get(
         self,
         vm: &mut VmInner,

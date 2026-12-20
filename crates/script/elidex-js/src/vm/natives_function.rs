@@ -68,12 +68,7 @@ pub(super) fn native_function_apply(
         return ctx.call_function(callee_id, this_arg, &[]);
     }
 
-    let JsValue::Object(arr_id) = args_array else {
-        return Err(VmError::type_error(
-            "CreateListFromArrayLike called on non-object",
-        ));
-    };
-    let call_args = collect_array_like(ctx, arr_id)?;
+    let call_args = create_list_from_array_like(ctx, args_array)?;
     ctx.call_function(callee_id, this_arg, &call_args)
 }
 
@@ -260,29 +255,34 @@ pub(super) fn native_function_to_string(
     Ok(JsValue::String(sid))
 }
 
-/// Collect elements from an array-like object into a Vec.
-fn collect_array_like(
+/// ECMA-262 §7.3.19 CreateListFromArrayLike for call arguments.
+fn create_list_from_array_like(
     ctx: &mut NativeContext<'_>,
-    obj_id: ObjectId,
+    source: JsValue,
 ) -> Result<Vec<JsValue>, VmError> {
-    let obj = ctx.get_object(obj_id);
-    if let ObjectKind::Array { elements, .. } = &obj.kind {
-        return Ok(elements.iter().map(|v| v.or_undefined()).collect());
+    let JsValue::Object(id) = source else {
+        return Err(VmError::type_error(
+            "CreateListFromArrayLike called on non-object",
+        ));
+    };
+    let len = match &ctx.get_object(id).kind {
+        ObjectKind::Array { elements, .. } => elements.len() as u64,
+        _ => super::array_like::length(ctx.vm, id)?,
+    };
+    let count = super::ops::checked_arg_count(0, usize::try_from(len).unwrap_or(usize::MAX))?;
+    // Only a complete run excludes named descriptors and inherited getters.
+    let run = super::array_length::dense_run(&ctx.get_object(id).kind, 0..len, false);
+    if run.len() == count {
+        return Ok(run.to_vec());
     }
-    let length_key = super::value::PropertyKey::String(ctx.vm.well_known.length);
-    let len_val = ctx.get_property_value(obj_id, length_key)?;
-    let len_f = ctx.to_number(len_val)?.trunc();
-    if len_f.is_nan() || len_f < 0.0 {
-        return Ok(Vec::new());
-    }
-    #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
-    let len = (len_f as usize).min(super::ops::DENSE_ARRAY_LEN_LIMIT);
-    let mut result = Vec::with_capacity(len.min(1024));
+
+    // Each Get can delete a previously read object and trigger collection.
+    let mut frame = ctx.vm.push_stack_scope();
+    frame.stack.push(source);
+    let start = frame.stack.len();
     for i in 0..len {
-        let key_str = ctx.intern(&i.to_string());
-        let key = super::value::PropertyKey::String(key_str);
-        let val = ctx.get_property_value(obj_id, key)?;
-        result.push(val);
+        let value = frame.get_element(source, super::array_like::number(i))?;
+        frame.stack.push(value);
     }
-    Ok(result)
+    Ok(frame.stack[start..].to_vec())
 }

@@ -399,3 +399,60 @@ fn get_own_property_names_array_indices() {
         "var names = Object.getOwnPropertyNames([1,2,3]); names.indexOf('0') >= 0 && names.indexOf('1') >= 0 && names.indexOf('2') >= 0;"
     ));
 }
+
+#[test]
+fn apply_reads_descriptors_after_writes_and_mutations() {
+    assert!(super::eval_bool(
+        r"
+        var a=[1], f=x=>x;
+        Object.defineProperty(a,'0',{value:1,writable:true,configurable:true});
+        a[0]=2;
+        if (f.apply(null,a)!==2) throw 1;
+        a.fill(3);
+        f.apply(null,a)===3;
+    "
+    ));
+}
+
+#[test]
+fn apply_uses_get_for_holes_and_captures_length_once() {
+    assert!(super::eval_bool(
+        r"
+        function join(a,b,c){return a+','+b+','+c}
+        var a=[,2,,], log=[];
+        Object.setPrototypeOf(a,{0:1});
+        var o={get length(){log.push('len');return 3},
+               get '0'(){log.push(0);delete this[1];return 4},1:2,
+               get '2'(){log.push(2);return 6}};
+        join.apply(null,a)==='1,2,undefined' &&
+          join.apply(null,o)==='4,undefined,6' && log.join()==='len,0,2';
+    "
+    ));
+}
+
+#[test]
+fn apply_reads_argument_slots_and_promoted_descriptors() {
+    assert!(super::eval_bool(
+        r"
+        function pair(x,y){return x+y}
+        function run(){
+            Object.defineProperty(arguments,'1',{get(){return 7}});
+            return pair.apply(null,arguments);
+        }
+        run(3,4)===10;
+    "
+    ));
+}
+
+#[test]
+fn apply_rejects_primitives_and_oversized_lists_before_index_access() {
+    assert!(super::eval_bool(
+        r"
+        var f=()=>0, ok=false, reads=0;
+        try{f.apply(null,'abc')}catch(e){ok=e instanceof TypeError}
+        try{f.apply(null,{length:2**32,get '0'(){reads++;throw 1}})}
+        catch(e){ok=ok && e instanceof RangeError}
+        ok && reads===0;
+    "
+    ));
+}

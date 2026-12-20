@@ -29,6 +29,18 @@ pub(super) enum SetOutcome {
 }
 
 impl VmInner {
+    // §10.4.3 String exotic objects expose non-writable, non-configurable indices.
+    fn string_own_key(&self, id: ObjectId, key: PropertyKey) -> bool {
+        let (ObjectKind::StringWrapper(s), PropertyKey::String(k)) =
+            (&self.get_object(id).kind, key)
+        else {
+            return false;
+        };
+        k == self.well_known.length
+            || super::ops::parse_array_index_u16(self.strings.get(k))
+                .is_some_and(|i| i < self.strings.get(*s).len())
+    }
+
     /// Resolve a `PropertyResult` to a `JsValue`, invoking the getter if needed.
     pub(crate) fn resolve_property(
         &mut self,
@@ -290,6 +302,10 @@ impl VmInner {
         id: ObjectId,
         pk: PropertyKey,
     ) -> Result<bool, VmError> {
+        #[cfg(feature = "engine")]
+        if let Some(result) = self.invalid_typed_index(id, pk) {
+            return Ok(result);
+        }
         // DOMStringMap (HTMLElement.dataset) named-property exotic
         // [[Delete]] — `delete dataset.fooBar` removes the backing
         // `data-foo-bar` attribute via the `dataset.delete` handler
@@ -329,21 +345,20 @@ impl VmInner {
                 }
             }
         }
-        if self.is_array_length(id, pk) {
+        if self.is_array_length(id, pk) || self.string_own_key(id, pk) {
             return Ok(false);
         }
         if let Some(i) = self.array_index_key(id, pk) {
             return Ok(self.delete_array_index(id, pk, i));
         }
-        // Check existence and configurability while still in Shaped mode
-        // to avoid unnecessary Dictionary conversion.
-        {
-            let obj = self.objects[id.0 as usize].as_ref().unwrap();
-            match obj.storage.get(pk, &self.shapes) {
-                None => return Ok(true), // Property doesn't exist — delete succeeds.
-                Some((_, attrs)) if !attrs.configurable => return Ok(false),
-                Some(_) => {} // configurable — proceed with delete
-            }
+        if let Some(slot) = self.argument_slot_mut(id, pk) {
+            *slot = JsValue::Empty;
+            return Ok(true);
+        }
+        match self.get_object(id).storage.get(pk, &self.shapes) {
+            None => return Ok(true),
+            Some((_, attrs)) if !attrs.configurable => return Ok(false),
+            Some(_) => {}
         }
         // Only convert to Dictionary when we're actually going to remove.
         self.convert_to_dictionary(id).remove(pk);
@@ -378,7 +393,16 @@ impl VmInner {
             NoSetter,
         }
 
-        if self.is_array_length(id, pk) && matches!(receiver,JsValue::Object(r) if r==id) {
+        if matches!(receiver, JsValue::Object(r) if r == id) {
+            if let Some(slot) = self.argument_slot_mut(id, pk) {
+                *slot = val;
+                return Ok(SetOutcome::DataWritten);
+            }
+        }
+        if self.string_own_key(id, pk) {
+            return Err(VmError::type_error("Cannot assign to read only property"));
+        }
+        if self.is_array_length(id, pk) && matches!(receiver, JsValue::Object(r) if r == id) {
             self.array_set_length(id, super::array_length::LengthWrite::Set(val))?;
             return Ok(SetOutcome::DataWritten);
         }
@@ -422,6 +446,9 @@ impl VmInner {
 
         // Step 2: walk prototype chain.
         match find_inherited_property(self, id, pk) {
+            // §10.4.5.6 step 1.b.ii: a different receiver gets no own property.
+            #[cfg(feature = "engine")]
+            InheritedProperty::InvalidTypedIndex => Ok(SetOutcome::NoDataWrite),
             InheritedProperty::Setter(setter_id) => {
                 self.call(setter_id, receiver, &[val])?;
                 Ok(SetOutcome::NoDataWrite)
@@ -466,6 +493,12 @@ impl VmInner {
                 *v = val;
                 return Ok(SetOutcome::DataWritten);
             }
+        }
+        if let Some(i) = self.array_index_key(recv_id, pk) {
+            if !self.create_array_index(recv_id, pk, i, val)? {
+                return Err(VmError::type_error("Cannot create array index"));
+            }
+            return Ok(SetOutcome::DataWritten);
         }
         if !self.get_object(recv_id).extensible {
             return Err(VmError::type_error(

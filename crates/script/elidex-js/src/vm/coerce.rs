@@ -932,17 +932,32 @@ pub(crate) fn get_property(
 /// - AccessorNoSetter: reject the set (same as WritableFalse).
 /// - None: no inherited property found; create own property.
 pub(crate) enum InheritedProperty {
+    #[cfg(feature = "engine")]
+    InvalidTypedIndex,
     Setter(ObjectId),
     WritableFalse,
     AccessorNoSetter,
     None,
 }
 
+fn inherited_descriptor(val: &super::value::PropertyValue, writable: bool) -> InheritedProperty {
+    match val {
+        super::value::PropertyValue::Accessor {
+            setter: Some(s), ..
+        } => InheritedProperty::Setter(*s),
+        super::value::PropertyValue::Accessor { setter: None, .. } => {
+            InheritedProperty::AccessorNoSetter
+        }
+        super::value::PropertyValue::Data(_) if !writable => InheritedProperty::WritableFalse,
+        super::value::PropertyValue::Data(_) => InheritedProperty::None,
+    }
+}
+
 /// Look up an inherited property on an object's prototype chain (§10.1.9).
 ///
 /// Skips the object's own properties and walks prototypes only.
 pub(crate) fn find_inherited_property(
-    vm: &VmInner,
+    vm: &mut VmInner,
     obj_id: ObjectId,
     key: PropertyKey,
 ) -> InheritedProperty {
@@ -950,9 +965,25 @@ pub(crate) fn find_inherited_property(
     let start = vm.objects[obj_id.0 as usize]
         .as_ref()
         .and_then(|o| o.prototype);
+    if let PropertyKey::String(sid) = key {
+        if let Some(i) = super::ops::parse_array_index_u16(vm.strings.get(sid)) {
+            return match super::array_index::lookup(vm, start, i, Some(key)) {
+                super::array_index::Lookup::Found(p) => inherited_descriptor(&p.slot, p.writable),
+                super::array_index::Lookup::Missing => InheritedProperty::None,
+                #[cfg(feature = "engine")]
+                super::array_index::Lookup::InvalidTypedIndex => {
+                    InheritedProperty::InvalidTypedIndex
+                }
+            };
+        }
+    }
     let mut current = start;
     for _ in 0..PROTO_CHAIN_LIMIT {
         let Some(id) = current else { break };
+        #[cfg(feature = "engine")]
+        if vm.invalid_typed_index(id, key) == Some(true) {
+            return InheritedProperty::InvalidTypedIndex;
+        }
         if let Some(obj) = vm.objects[id.0 as usize].as_ref() {
             if key == PropertyKey::String(vm.well_known.length) {
                 if let ObjectKind::Array {
@@ -967,18 +998,7 @@ pub(crate) fn find_inherited_property(
                 }
             }
             if let Some((val, attrs)) = obj.storage.get(key, &vm.shapes) {
-                return match val {
-                    super::value::PropertyValue::Accessor {
-                        setter: Some(s), ..
-                    } => InheritedProperty::Setter(*s),
-                    super::value::PropertyValue::Accessor { setter: None, .. } => {
-                        InheritedProperty::AccessorNoSetter
-                    }
-                    super::value::PropertyValue::Data(_) if !attrs.writable => {
-                        InheritedProperty::WritableFalse
-                    }
-                    super::value::PropertyValue::Data(_) => InheritedProperty::None,
-                };
+                return inherited_descriptor(val, attrs.writable);
             }
             current = obj.prototype;
         } else {

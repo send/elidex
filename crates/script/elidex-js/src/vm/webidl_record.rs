@@ -22,7 +22,7 @@ pub(super) fn convert_string_record(
     let mut positions = HashMap::new();
     for key in record_keys(&mut frame, id)? {
         // §3.2.23 steps 4.1–4.2. Check before converting even a Symbol.
-        let descriptor = key.current(&frame, id);
+        let descriptor = key.current(&mut frame, id);
         match descriptor {
             Some(prop) if !prop.enumerable => continue,
             None if !virtual_enumerable(&mut frame, id, key)? => continue,
@@ -51,6 +51,7 @@ pub(super) fn convert_string_record(
     Ok(entries)
 }
 
+// Snapshot the virtual key prefix once. OwnKey::current checks each live descriptor.
 fn virtual_length(vm: &VmInner, id: ObjectId) -> usize {
     match vm.get_object(id).kind {
         ObjectKind::StringWrapper(s) => vm.strings.get(s).len(),
@@ -99,9 +100,8 @@ fn record_keys(vm: &mut VmInner, id: ObjectId) -> Result<impl Iterator<Item = Ow
 
 fn virtual_enumerable(vm: &mut VmInner, id: ObjectId, key: OwnKey) -> Result<bool, VmError> {
     let name = match key {
-        OwnKey::Dense(i) => return Ok(i < virtual_length(vm, id)),
         OwnKey::Named(PropertyKey::String(s)) => JsValue::String(s),
-        OwnKey::Named(PropertyKey::Symbol(_)) => return Ok(false),
+        OwnKey::Dense(_) | OwnKey::Named(PropertyKey::Symbol(_)) => return Ok(false),
     };
     match vm.get_object(id).kind {
         ObjectKind::DOMStringMap { .. } => dataset::try_has(vm, id, name),

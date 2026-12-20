@@ -12,6 +12,7 @@ mod tests_array_buffer;
 mod tests_array_buffer_detach;
 mod tests_array_length;
 mod tests_array_like;
+mod tests_array_mutation;
 mod tests_array_prototype;
 mod tests_array_prototype_ext;
 mod tests_associated_document;
@@ -141,6 +142,7 @@ mod tests_insertion_adoption;
 mod tests_integration_fetch;
 mod tests_integration_pr5b;
 mod tests_intersection_observer;
+mod tests_iterator_close;
 mod tests_json;
 mod tests_json_shortcut_date;
 #[cfg(feature = "engine")]

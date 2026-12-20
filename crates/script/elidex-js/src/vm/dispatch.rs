@@ -7,6 +7,7 @@ use crate::bytecode::opcode::Op;
 
 use super::coerce::{abstract_eq, strict_eq, to_boolean, to_number, typeof_str};
 use super::coerce_ops::{op_bitnot, op_neg, op_not, op_pos, op_void, BitwiseOp, NumericBinaryOp};
+use super::dispatch_iter::CloseCompletion;
 use super::frame::{FrameKind, HandlerEntry};
 use super::ops::{parse_array_index_u16, try_as_array_index, EndFinallyAction};
 use super::value::{JsValue, ObjectId, ObjectKind, PropertyKey, VmError, VmErrorKind};
@@ -928,7 +929,12 @@ impl VmInner {
                     }
                 }
                 Op::IteratorClose => {
-                    if let Err(e) = self.op_iterator_close() {
+                    if let Err(e) = self.op_iterator_close(CloseCompletion::NonThrow) {
+                        self.throw_error(e, entry_frame_depth)?;
+                    }
+                }
+                Op::IteratorCloseThrow => {
+                    if let Err(e) = self.op_iterator_close(CloseCompletion::Throw) {
                         self.throw_error(e, entry_frame_depth)?;
                     }
                 }

@@ -286,6 +286,8 @@ pub enum Op {
     IteratorNext,
     /// `[record -- ]`
     IteratorClose,
+    /// An incoming throw stays on the stack. [throw record -- throw]
+    IteratorCloseThrow,
     /// `[record -- array]`
     IteratorRest,
     /// Operand: u16 (constant index for name). `[object -- object value]`
@@ -546,6 +548,7 @@ impl Op {
             | Self::UnpackIterator
             | Self::IteratorNext
             | Self::IteratorClose
+            | Self::IteratorCloseThrow
             | Self::IteratorRest
             | Self::DestructureProp
             | Self::DestructureElem
@@ -642,6 +645,7 @@ impl Op {
             | Self::UnpackIterator
             | Self::IteratorNext
             | Self::IteratorClose
+            | Self::IteratorCloseThrow
             | Self::IteratorRest
             | Self::DestructureElem
             | Self::PopExceptionHandler

@@ -562,7 +562,7 @@ fn drain_iterator_loop(
                     // VM-only early mapping closes the iterator here. From step 6.e maps after
                     // exhaustion. IteratorClose step 5 preserves an incoming throw if closing
                     // also throws. (%TypedArray%.from §23.2.2.1.)
-                    return Err(close_iterator_with_precedence(ctx, iter_val, e));
+                    return Err(ctx.vm.close_on_throw(iter_val, e));
                 }
             }
         } else {
@@ -590,14 +590,4 @@ fn lookup_iterator_method(
         Some(prop) => ctx.vm.resolve_property(prop, source),
         None => Ok(JsValue::Undefined),
     }
-}
-
-/// This VM gives a close error precedence. IteratorClose step 5 retains the incoming throw.
-/// From does its mapping after exhaustion. (IteratorClose §7.4.11.)
-fn close_iterator_with_precedence(
-    ctx: &mut NativeContext<'_>,
-    iter_val: JsValue,
-    fallback: VmError,
-) -> VmError {
-    ctx.vm.iter_close(iter_val).err().unwrap_or(fallback)
 }

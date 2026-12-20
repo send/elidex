@@ -6,6 +6,14 @@ use super::{coerce, natives_array, natives_array_hof, VmInner};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Method {
+    Push,
+    Pop,
+    Shift,
+    Unshift,
+    Reverse,
+    Splice,
+    Fill,
+    CopyWithin,
     Slice,
     Concat,
     Join,
@@ -32,7 +40,7 @@ pub(super) enum Method {
 
 type Output = Result<JsValue, VmError>;
 
-fn arg(args: &[JsValue], i: usize) -> JsValue {
+pub(super) fn arg(args: &[JsValue], i: usize) -> JsValue {
     args.get(i).copied().unwrap_or(JsValue::Undefined)
 }
 
@@ -43,7 +51,7 @@ pub(super) fn number(i: u64) -> JsValue {
 }
 
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-fn nonnegative(n: f64) -> u64 {
+pub(super) fn nonnegative(n: f64) -> u64 {
     n.clamp(0.0, 9_007_199_254_740_991.0) as u64
 }
 
@@ -93,6 +101,14 @@ pub(super) fn dispatch(
         }
         let len = length(ctx.vm, id)?;
         match method {
+            Method::Push
+            | Method::Pop
+            | Method::Shift
+            | Method::Unshift
+            | Method::Reverse
+            | Method::Splice
+            | Method::Fill
+            | Method::CopyWithin => super::array_mutation::apply(ctx, id, len, args, method),
             Method::Slice => slice(ctx, id, len, args),
             Method::Join | Method::ToLocaleString => {
                 join(ctx, id, len, args, method == Method::ToLocaleString)
@@ -137,7 +153,7 @@ pub(super) fn at(ctx: &mut NativeContext<'_>, this: JsValue, args: &[JsValue]) -
 
 /// §10.4.2.3 default Array result. The fresh result cannot escape until
 /// return. Populate own slots directly, bypassing inherited setters.
-fn result_array(ctx: &mut NativeContext<'_>, len: u64) -> Output {
+pub(super) fn result_array(ctx: &mut NativeContext<'_>, len: u64) -> Output {
     // ArrayCreate (§10.4.2.2) checks logical length. append() checks
     // the dense storage budget only after reading each source property.
     if len > u64::from(u32::MAX) {
@@ -149,8 +165,11 @@ fn result_array(ctx: &mut NativeContext<'_>, len: u64) -> Output {
 }
 
 fn append(ctx: &mut NativeContext<'_>, result: JsValue, item: JsValue) -> Result<(), VmError> {
-    natives_array::native_array_push(ctx, result, &[item])?;
-    Ok(())
+    let JsValue::Object(id) = result else {
+        unreachable!()
+    };
+    let i = natives_array::array_len(ctx, id)?;
+    ctx.vm.write_array_index(id, i, item)
 }
 
 #[allow(clippy::cast_precision_loss)]
@@ -168,40 +187,7 @@ fn slice(ctx: &mut NativeContext<'_>, id: ObjectId, len: u64, args: &[JsValue]) 
     Ok(out)
 }
 
-/// A contiguous run from the next index in traversal order. A hole may
-/// invoke inherited code, so never carry a run across a property lookup.
-/// The returned slice is always in storage order, even for lastIndexOf.
-fn dense_run(kind: &ObjectKind, range: std::ops::Range<u64>, reverse: bool) -> &[JsValue] {
-    let ObjectKind::Array { elements, .. } = kind else {
-        return &[];
-    };
-    let start = usize::try_from(range.start).unwrap_or(usize::MAX);
-    let end = usize::try_from(range.end).unwrap_or(usize::MAX);
-    // A coercion or getter can shrink the source after length was read.
-    let end = if reverse {
-        end
-    } else {
-        end.min(elements.len())
-    };
-    let Some(slice) = elements.get(start..end) else {
-        return &[];
-    };
-    if reverse {
-        let first = slice
-            .iter()
-            .rposition(|v| v.is_empty())
-            .map_or(0, |i| i + 1);
-        &slice[first..]
-    } else {
-        let count = slice
-            .iter()
-            .position(|v| v.is_empty())
-            .unwrap_or(slice.len());
-        &slice[..count]
-    }
-}
-
-fn copy(
+pub(super) fn copy(
     ctx: &mut NativeContext<'_>,
     id: ObjectId,
     mut range: std::ops::Range<u64>,
@@ -218,7 +204,7 @@ fn copy(
             .objects
             .get_disjoint_mut([id.0 as usize, dest.0 as usize])
             .expect("source and fresh result are distinct");
-        let run = dense_run(
+        let run = super::array_length::dense_run(
             &source.as_ref().expect("rooted source").kind,
             range.clone(),
             false,
@@ -317,7 +303,7 @@ fn search(
                 && matches!((value, target), (JsValue::Number(x), JsValue::Number(y)) if x.is_nan() && y.is_nan()))
     };
     while !range.is_empty() {
-        let run = dense_run(&ctx.get_object(id).kind, range.clone(), reverse);
+        let run = super::array_length::dense_run(&ctx.get_object(id).kind, range.clone(), reverse);
         let found = if run.is_empty() {
             let index = if reverse {
                 range.next_back()
