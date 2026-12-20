@@ -156,12 +156,24 @@ fn explicit_intrinsic(
     let inline_horizontal =
         WritingModeContext::new(style.writing_mode, style.direction).is_horizontal();
 
-    // Replaced elements: use intrinsic image/form dimensions (inline-axis).
-    if let Some(intr) = crate::get_intrinsic_size(dom, entity) {
+    // Replaced elements: the size layout gives them where percentages have no reference.
+    if let Some(natural) = crate::helpers::replaced_size(dom, entity, None) {
+        let indefinite = elidex_plugin::Size {
+            width: None,
+            height: None,
+        };
+        let size = crate::block::used_replaced_size(
+            style,
+            natural,
+            indefinite,
+            indefinite,
+            &sanitize_padding(style),
+            &sanitize_border(style),
+        );
         let inline_size = if inline_horizontal {
-            intr.width
+            size.width
         } else {
-            intr.height
+            size.height
         };
         return Some(IntrinsicSizes {
             min_content: inline_size + pb,

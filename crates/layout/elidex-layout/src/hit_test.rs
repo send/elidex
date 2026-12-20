@@ -309,7 +309,9 @@ mod tests {
     #[test]
     fn miss_returns_none() {
         let mut dom = EcsDom::new();
+        let doc = dom.create_document_root();
         let e = elem(&mut dom, "div");
+        let _ = dom.append_child(doc, e);
         set_layout(&mut dom, e, 0.0, 0.0, 100.0, 100.0);
         // Click outside the box.
         assert_eq!(hit_test(&dom, Point::new(200.0, 200.0)), None);
@@ -318,7 +320,9 @@ mod tests {
     #[test]
     fn single_box_hit() {
         let mut dom = EcsDom::new();
+        let doc = dom.create_document_root();
         let e = elem(&mut dom, "div");
+        let _ = dom.append_child(doc, e);
         set_layout(&mut dom, e, 10.0, 10.0, 100.0, 50.0);
         let result = hit_test(&dom, Point::new(50.0, 30.0));
         assert_eq!(result, Some(HitTestResult { entity: e }));
@@ -327,7 +331,9 @@ mod tests {
     #[test]
     fn nested_returns_innermost() {
         let mut dom = EcsDom::new();
+        let doc = dom.create_document_root();
         let outer = elem(&mut dom, "div");
+        let _ = dom.append_child(doc, outer);
         let inner = elem(&mut dom, "span");
         let _ = dom.append_child(outer, inner);
 
@@ -346,7 +352,9 @@ mod tests {
     #[test]
     fn siblings_later_wins() {
         let mut dom = EcsDom::new();
+        let doc = dom.create_document_root();
         let parent = elem(&mut dom, "div");
+        let _ = dom.append_child(doc, parent);
         let a = elem(&mut dom, "span");
         let b = elem(&mut dom, "span");
         let _ = dom.append_child(parent, a);
@@ -364,7 +372,9 @@ mod tests {
     #[test]
     fn display_none_skipped() {
         let mut dom = EcsDom::new();
+        let doc = dom.create_document_root();
         let parent = elem(&mut dom, "div");
+        let _ = dom.append_child(doc, parent);
         let hidden = elem(&mut dom, "span");
         let _ = dom.append_child(parent, hidden);
 
@@ -380,7 +390,9 @@ mod tests {
     #[test]
     fn edge_exact_hit() {
         let mut dom = EcsDom::new();
+        let doc = dom.create_document_root();
         let e = elem(&mut dom, "div");
+        let _ = dom.append_child(doc, e);
         set_layout(&mut dom, e, 10.0, 10.0, 100.0, 50.0);
 
         // Exactly at top-left corner.
@@ -400,7 +412,9 @@ mod tests {
     #[test]
     fn zero_size_box_no_hit() {
         let mut dom = EcsDom::new();
+        let doc = dom.create_document_root();
         let e = elem(&mut dom, "div");
+        let _ = dom.append_child(doc, e);
         set_layout(&mut dom, e, 50.0, 50.0, 0.0, 0.0);
         assert_eq!(hit_test(&dom, Point::new(50.0, 50.0)), None);
     }
@@ -408,7 +422,9 @@ mod tests {
     #[test]
     fn deep_nesting() {
         let mut dom = EcsDom::new();
+        let doc = dom.create_document_root();
         let mut parent = elem(&mut dom, "div");
+        let _ = dom.append_child(doc, parent);
         set_layout(&mut dom, parent, 0.0, 0.0, 500.0, 500.0);
         let root = parent;
 
@@ -439,7 +455,9 @@ mod tests {
     #[test]
     fn with_padding_and_border() {
         let mut dom = EcsDom::new();
+        let doc = dom.create_document_root();
         let e = elem(&mut dom, "div");
+        let _ = dom.append_child(doc, e);
         let lb = LayoutBox {
             content: Rect::new(20.0, 20.0, 60.0, 60.0),
             padding: EdgeSizes::uniform(5.0),
@@ -459,7 +477,9 @@ mod tests {
     #[test]
     fn nan_returns_none() {
         let mut dom = EcsDom::new();
+        let doc = dom.create_document_root();
         let e = elem(&mut dom, "div");
+        let _ = dom.append_child(doc, e);
         set_layout(&mut dom, e, 0.0, 0.0, 100.0, 100.0);
 
         assert_eq!(hit_test(&dom, Point::new(f32::NAN, 50.0)), None);
@@ -470,7 +490,9 @@ mod tests {
     #[test]
     fn scroll_offset_shifts_hit() {
         let mut dom = EcsDom::new();
+        let doc = dom.create_document_root();
         let e = elem(&mut dom, "div");
+        let _ = dom.append_child(doc, e);
         // Element at (100, 100, 50, 50) in layout space.
         set_layout(&mut dom, e, 100.0, 100.0, 50.0, 50.0);
 
@@ -504,7 +526,9 @@ mod tests {
     #[test]
     fn scroll_offset_misses() {
         let mut dom = EcsDom::new();
+        let doc = dom.create_document_root();
         let e = elem(&mut dom, "div");
+        let _ = dom.append_child(doc, e);
         set_layout(&mut dom, e, 0.0, 0.0, 100.0, 100.0);
 
         // Without scroll, (50, 50) hits.
@@ -524,7 +548,9 @@ mod tests {
     #[test]
     fn fixed_ignores_scroll() {
         let mut dom = EcsDom::new();
+        let doc = dom.create_document_root();
         let parent = elem(&mut dom, "div");
+        let _ = dom.append_child(doc, parent);
         set_layout(&mut dom, parent, 0.0, 0.0, 1000.0, 2000.0);
         let _ = dom.world_mut().insert_one(
             parent,
@@ -564,7 +590,9 @@ mod tests {
     #[test]
     fn fixed_inside_transform_scrolls() {
         let mut dom = EcsDom::new();
+        let doc = dom.create_document_root();
         let parent = elem(&mut dom, "div");
+        let _ = dom.append_child(doc, parent);
         set_layout(&mut dom, parent, 0.0, 0.0, 1000.0, 2000.0);
         let _ = dom.world_mut().insert_one(
             parent,
@@ -613,7 +641,9 @@ mod tests {
     #[test]
     fn backward_compat_hit_test() {
         let mut dom = EcsDom::new();
+        let doc = dom.create_document_root();
         let e = elem(&mut dom, "div");
+        let _ = dom.append_child(doc, e);
         set_layout(&mut dom, e, 10.0, 10.0, 100.0, 50.0);
 
         // hit_test() should give same result as hit_test_with_scroll(0,0).
@@ -633,7 +663,9 @@ mod tests {
         // Negative scroll offsets (after clamping, should be 0) — verify hit test
         // still works correctly even if a negative value slips through.
         let mut dom = EcsDom::new();
+        let doc = dom.create_document_root();
         let e = elem(&mut dom, "div");
+        let _ = dom.append_child(doc, e);
         set_layout(&mut dom, e, 0.0, 0.0, 100.0, 50.0);
 
         // With negative scroll (-10, -10), viewport (50, 25) maps to (40, 15).
@@ -653,7 +685,9 @@ mod tests {
     #[test]
     fn very_large_scroll_offset_misses() {
         let mut dom = EcsDom::new();
+        let doc = dom.create_document_root();
         let e = elem(&mut dom, "div");
+        let _ = dom.append_child(doc, e);
         set_layout(&mut dom, e, 0.0, 0.0, 100.0, 50.0);
 
         // Huge scroll offset pushes the test point far beyond the element.
@@ -670,7 +704,9 @@ mod tests {
     #[test]
     fn multiple_fixed_elements_z_order_with_scroll() {
         let mut dom = EcsDom::new();
+        let doc = dom.create_document_root();
         let parent = elem(&mut dom, "div");
+        let _ = dom.append_child(doc, parent);
         set_layout(&mut dom, parent, 0.0, 0.0, 1000.0, 2000.0);
         let _ = dom.world_mut().insert_one(
             parent,
@@ -721,7 +757,9 @@ mod tests {
     #[test]
     fn z_hit_test_respects_order() {
         let mut dom = EcsDom::new();
+        let doc = dom.create_document_root();
         let parent = elem(&mut dom, "div");
+        let _ = dom.append_child(doc, parent);
         set_layout(&mut dom, parent, 0.0, 0.0, 200.0, 200.0);
         let _ = dom.world_mut().insert_one(
             parent,
