@@ -86,7 +86,7 @@ fn collections_strong_edges_until_removal() {
     for brand in [Brand::Map, Brand::Set] {
         let mut vm = Vm::new();
         let inner = &mut vm.inner;
-        let owner = inner.alloc_collection(brand, brand.prototype(inner));
+        let owner = inner.alloc_keyed_collection(brand, brand.prototype(inner));
         inner.stack.push(JsValue::Object(owner));
         let key = inner.create_array_object(vec![JsValue::Boolean(true)]);
         inner.stack.push(JsValue::Object(key));

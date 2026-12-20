@@ -23,7 +23,7 @@ impl Brand {
 }
 
 impl VmInner {
-    pub(super) fn alloc_collection(
+    pub(super) fn alloc_keyed_collection(
         &mut self,
         brand: Brand,
         prototype: Option<ObjectId>,
@@ -166,7 +166,7 @@ fn construct<const MAP: bool>(
         return Err(VmError::type_error("Iterable construction unavailable"));
     }
     Ok(JsValue::Object(
-        ctx.vm.alloc_collection(brand::<MAP>(), proto),
+        ctx.vm.alloc_keyed_collection(brand::<MAP>(), proto),
     ))
 }
 

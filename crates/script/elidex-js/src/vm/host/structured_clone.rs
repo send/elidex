@@ -528,7 +528,7 @@ fn clone_collection(
     };
     let brand = store.brand;
     let entries: Vec<_> = store.entries().collect();
-    let dest = vm.alloc_collection(brand, brand.prototype(vm));
+    let dest = vm.alloc_keyed_collection(brand, brand.prototype(vm));
     memo.insert(src, dest);
     for (key, value) in entries {
         let key = clone_recursive(vm, key, memo)?;
