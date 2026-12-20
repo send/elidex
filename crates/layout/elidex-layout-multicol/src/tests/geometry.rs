@@ -549,11 +549,11 @@ fn percentage_max_height_distinguishes_zero_from_unavailable() {
             .overflow_y = elidex_plugin::Overflow::Hidden;
         let mut input = make_input(&fonts);
         input.basis.size.height = reference;
-        crate::fill::BALANCE_LIMIT.set(None);
+        crate::fill::BALANCE_LIMIT.set((false, None));
         let outcome = layout_multicol(&mut dom, owner, &input, layout_child_fn);
         assert_eq!(
             crate::fill::BALANCE_LIMIT.get(),
-            Some(reference.map(|v| v / 2.))
+            (true, reference.map(|v| v / 2.))
         );
         assert_eq!(
             outcome.layout_box.content.size.height, expected,

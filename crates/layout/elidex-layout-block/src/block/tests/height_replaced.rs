@@ -780,7 +780,7 @@ fn image_is_solved_once_before_dispatch_on_both_paths() {
 
 #[test]
 fn vertical_owner_preserves_missing_and_zero_height_for_flex_and_columns() {
-    thread_local! {static SEEN:std::cell::Cell<Option<Option<f32>>>=const{std::cell::Cell::new(None)};}
+    thread_local! {static SEEN: std::cell::Cell<(bool, Option<f32>)> = const { std::cell::Cell::new((false, None)) };}
     let fonts = FontDatabase::new();
     for display in [Display::Flex, Display::Block] {
         for height in [None, Some(0.)] {
@@ -803,13 +803,13 @@ fn vertical_owner_preserves_missing_and_zero_height_for_flex_and_columns() {
                 .unwrap();
             let mut input = base_input(&fonts);
             input.basis.size.height = None;
-            SEEN.set(None);
+            SEEN.set((false, None));
             layout_block_inner(&mut dom, parent, &input, |dom, child, input| {
                 assert_eq!(input.basis.size.width, Some(90.));
-                SEEN.set(Some(input.basis.size.height));
+                SEEN.set((true, input.basis.size.height));
                 crate::layout_block_only(dom, child, input)
             });
-            assert_eq!(SEEN.get(), Some(height), "{display:?}");
+            assert_eq!(SEEN.get(), (true, height), "{display:?}");
         }
     }
 }

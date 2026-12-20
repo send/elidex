@@ -270,7 +270,7 @@ pub fn fill_columns_sequential(
 }
 
 #[cfg(test)]
-thread_local! {pub(crate) static BALANCE_LIMIT:std::cell::Cell<Option<Option<f32>>>=const{std::cell::Cell::new(None)};}
+thread_local! {pub(crate) static BALANCE_LIMIT: std::cell::Cell<(bool, Option<f32>)> = const { std::cell::Cell::new((false, None)) };}
 
 /// Fill columns with balanced heights (column-fill: balance).
 ///
@@ -306,7 +306,7 @@ pub fn fill_columns_balanced(
     max_height: Option<f32>,
 ) -> (Vec<ColumnFragment>, f32) {
     #[cfg(test)]
-    BALANCE_LIMIT.set(Some(max_height));
+    BALANCE_LIMIT.set((true, max_height));
     if children.is_empty() {
         return (Vec::new(), 0.0);
     }
