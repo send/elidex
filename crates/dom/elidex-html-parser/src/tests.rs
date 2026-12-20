@@ -288,6 +288,7 @@ fn parse_html_encoding_is_none() {
 const DSD_OPEN: ParseFragmentOptions = ParseFragmentOptions {
     allow_declarative_shadow: true,
     scripting_disabled: false,
+    whole_document: false,
 };
 
 /// Canonical text dump of a node for backend-parity comparison: `node_sig`
@@ -492,6 +493,7 @@ fn parse_html_fragment_preserves_inter_element_whitespace() {
         ParseFragmentOptions {
             allow_declarative_shadow: false,
             scripting_disabled: false,
+            whole_document: false,
         },
     );
     // p ("A"), whitespace text ("\n  "), p ("B").
@@ -915,21 +917,19 @@ fn tolerant_parser_insertion_updates_declared_summary_slots() {
     let secondary = dom.create_element_ownerless_fixture("slot", Attributes::default());
     assert!(dom.insert_children_before(root, &[primary, secondary], None));
     assert!(dom.set_summary_slots(host, SummarySlots { primary, secondary }));
-    let rc = html5ever::parse_fragment(
-        RcDom::default(),
-        ParseOpts::default(),
-        html5ever::QualName::new(None, html5ever::ns!(html), "section".into()),
-        Vec::new(),
-        true,
-    )
-    .one("<summary></summary><span></span><summary></summary>");
-    let container = rc.document.children.borrow()[0].clone();
+    let sink = markup5ever_rcdom::RcDom::default();
+    let name = html5ever::QualName::new(None, html5ever::ns!(html), "section".into());
+    let context = html5ever::tree_builder::create_element(&sink, name, Vec::new());
+    let rc = Recovery::fragment(sink, ParseOpts::default(), context, true, None)
+        .one("<summary></summary><span></span><summary></summary>");
+    let container = rc.rc_dom.document.children.borrow()[0].clone();
     convert::convert_children(
         &container,
         host,
         &mut dom,
         ParseFragmentOptions::default(),
         Transport::Scalar,
+        &mut ConvertedScripts::default(),
     );
     let children = dom.children(host);
     assert_eq!(children.len(), 3);

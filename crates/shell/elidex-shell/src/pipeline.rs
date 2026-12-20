@@ -13,14 +13,14 @@ use elidex_ecs::Entity;
 use elidex_html_parser::parse_progressive_str;
 use elidex_js::ElidexJsEngine;
 use elidex_layout::layout_tree;
-use elidex_navigation::extract_inline_scripts;
+use elidex_navigation::prepare_inline_scripts;
 use elidex_render::build_display_list;
 use elidex_script_session::{DispatchEvent, HostDriver, ScriptContext, ScriptEngine, SessionCore};
 use elidex_text::FontDatabase;
 
 use elidex_plugin::ViewportOverflow;
 
-use elidex_plugin::{EngineMode, Size, Vector};
+use elidex_plugin::{EngineMode, SandboxingFlagSet, Size, Vector};
 
 use crate::animation::initialize_document_animations;
 use crate::{
@@ -584,7 +584,12 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
     )];
     let font_db = Arc::new(FontDatabase::new());
 
-    let scripts = extract_inline_scripts(&dom, document);
+    let scripts = prepare_inline_scripts(
+        &mut dom,
+        document,
+        &parse_result.scripts,
+        SandboxingFlagSet::unsandboxed(),
+    );
 
     let (session, runtime, viewport_overflow) = prepare_script_runtime(
         &mut dom,
@@ -673,7 +678,12 @@ pub(crate) fn build_pipeline_interactive_with_network(
         Some(&registry),
     )];
     let font_db = Arc::new(FontDatabase::new());
-    let scripts = extract_inline_scripts(&dom, document);
+    let scripts = prepare_inline_scripts(
+        &mut dom,
+        document,
+        &parse_result.scripts,
+        SandboxingFlagSet::unsandboxed(),
+    );
 
     let (session, runtime, viewport_overflow) = prepare_script_runtime(
         &mut dom,
@@ -766,7 +776,14 @@ pub(crate) fn build_pipeline_interactive_shared(
         Some(&registry),
     )];
 
-    let scripts = extract_inline_scripts(&dom, document);
+    let scripts = prepare_inline_scripts(
+        &mut dom,
+        document,
+        &parse_result.scripts,
+        pre_eval_state
+            .as_ref()
+            .map_or(SandboxingFlagSet::unsandboxed(), |s| s.sandbox_flags),
+    );
 
     // Shell-owned frame config (no VM getter — B19): capture off `pre_eval_state`
     // before it is moved into the builder, to seed the `PipelineResult` fields the

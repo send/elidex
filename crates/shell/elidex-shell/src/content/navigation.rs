@@ -298,7 +298,12 @@ pub(super) fn handle_navigate(
     let network_handle = Rc::clone(&state.pipeline.network_handle);
     let font_db = Arc::clone(&state.pipeline.font_db);
 
-    match elidex_navigation::load_document(url, &network_handle, request) {
+    match elidex_navigation::load_document(
+        url,
+        &network_handle,
+        request,
+        elidex_plugin::SandboxingFlagSet::unsandboxed(),
+    ) {
         Ok(loaded) => {
             // The committed document's URL is the post-redirect `loaded.url`, not the
             // requested `url` (`LoadedDocument::url`): the pipeline builder installs
