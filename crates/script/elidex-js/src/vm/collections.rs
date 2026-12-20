@@ -1,0 +1,144 @@
+//! ECMA-262 §§24.1, 24.2. A lookup index and a live sequence for insertion order.
+use super::value::{BigIntId, JsValue, ObjectId, StringId, SymbolId, VmError};
+use std::collections::{BTreeMap, HashMap};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Brand {
+    Map,
+    Set,
+}
+
+#[derive(PartialEq, Eq, Hash)]
+enum Key {
+    Undefined,
+    Null,
+    Boolean(bool),
+    Number(u64),
+    String(StringId),
+    Symbol(SymbolId),
+    BigInt(BigIntId),
+    Object(ObjectId),
+}
+
+// §24.5.1 canonicalizes the stored key too. SameValue then groups all NaNs.
+fn canonical(value: JsValue) -> (Key, JsValue) {
+    let key = match value {
+        JsValue::Empty => unreachable!("internal hole used as collection key"),
+        JsValue::Undefined => Key::Undefined,
+        JsValue::Null => Key::Null,
+        JsValue::Boolean(b) => Key::Boolean(b),
+        JsValue::Number(n) if n == 0.0 => return (Key::Number(0), JsValue::Number(0.0)),
+        JsValue::Number(n) => Key::Number(if n.is_nan() {
+            f64::NAN.to_bits()
+        } else {
+            n.to_bits()
+        }),
+        JsValue::String(id) => Key::String(id),
+        JsValue::Symbol(id) => Key::Symbol(id),
+        JsValue::BigInt(id) => Key::BigInt(id),
+        JsValue::Object(id) => Key::Object(id),
+    };
+    (key, value)
+}
+
+/// The indexed records of one Map or Set. Only live entries retain handles.
+pub struct Collection {
+    pub(super) brand: Brand,
+    index: HashMap<Key, u64>,
+    order: BTreeMap<u64, (JsValue, Option<JsValue>)>,
+    next: u64,
+}
+
+impl Collection {
+    pub(super) fn new(brand: Brand) -> Self {
+        Self {
+            brand,
+            index: HashMap::new(),
+            order: BTreeMap::new(),
+            next: 0,
+        }
+    }
+
+    pub(super) fn entries(&self) -> impl Iterator<Item = (JsValue, Option<JsValue>)> + '_ {
+        self.order.values().copied()
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.index.len()
+    }
+
+    pub(super) fn has(&self, key: JsValue) -> bool {
+        self.index.contains_key(&canonical(key).0)
+    }
+
+    pub(super) fn get(&self, key: JsValue) -> Option<JsValue> {
+        self.order.get(self.index.get(&canonical(key).0)?)?.1
+    }
+
+    pub(super) fn insert(&mut self, key: JsValue, value: Option<JsValue>) -> Result<(), VmError> {
+        debug_assert_eq!(self.brand == Brand::Map, value.is_some());
+        let (lookup, key) = canonical(key);
+        if let Some(pos) = self.index.get(&lookup) {
+            self.order.get_mut(pos).expect("live index").1 = value;
+        } else {
+            let pos = self.next;
+            self.next = pos.checked_add(1).ok_or_else(VmError::resource_limit)?;
+            self.index.insert(lookup, pos);
+            self.order.insert(pos, (key, value));
+        }
+        Ok(())
+    }
+
+    pub(super) fn delete(&mut self, key: JsValue) -> bool {
+        let Some(pos) = self.index.remove(&canonical(key).0) else {
+            return false;
+        };
+        self.order.remove(&pos);
+        if self.index.capacity() > 256 && self.index.len() < self.index.capacity() / 4 {
+            self.index.shrink_to_fit();
+        }
+        true
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.index = HashMap::new();
+        self.order.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn ordered_keys_survive_replacement_and_churn() {
+        let mut store = Collection::new(Brand::Map);
+        for key in [-0.0, f64::NAN, 1.0, f64::from_bits(0x7ff8_0000_0000_0021)] {
+            store
+                .insert(JsValue::Number(key), Some(JsValue::Null))
+                .unwrap();
+        }
+        assert_eq!(store.len(), 3);
+        let Some((JsValue::Number(zero), _)) = store.entries().next() else {
+            panic!()
+        };
+        assert_eq!(zero.to_bits(), 0);
+        for i in 2..4096 {
+            store
+                .insert(JsValue::Number(f64::from(i)), Some(JsValue::Undefined))
+                .unwrap();
+        }
+        for i in 2..4096 {
+            assert!(store.delete(JsValue::Number(f64::from(i))));
+        }
+        assert_eq!(store.order.len(), 3);
+        assert!(store.index.capacity() <= 256);
+        store.clear();
+        assert_eq!(store.index.capacity(), 0);
+        store.next = u64::MAX;
+        assert!(store
+            .insert(JsValue::Null, Some(JsValue::Undefined))
+            .unwrap_err()
+            .is_resource_limit());
+        assert_eq!(store.len(), 0);
+    }
+}

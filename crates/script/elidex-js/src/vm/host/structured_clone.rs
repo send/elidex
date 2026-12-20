@@ -35,8 +35,6 @@
 //!
 //! `Date` and `TypedArray` / `DataView` are implemented (see `classify`).
 //!
-//! - Map / Set — the VM has no `Map` / `Set`; receiver
-//!   `#11-vm-map-set-collections`.
 //! - File / FileList — defect: they are `[Serializable]` (File API §4 / §5;
 //!   HTML §2.7.1 Serializable objects) but `classify` maps them to
 //!   `Unclonable`; receiver `#11-file-filelist-serializable`.
@@ -139,6 +137,7 @@ fn clone_recursive(
             clone_error(vm, src_id, src_proto, memo)
         }
         CloneKind::Ordinary => clone_ordinary(vm, src_id, memo),
+        CloneKind::Collection => clone_collection(vm, src_id, memo),
         CloneKind::Array => clone_array(vm, src_id, memo),
         CloneKind::RegExp => {
             let new_id = clone_regexp(vm, src_id)?;
@@ -219,6 +218,7 @@ fn alloc_memoized_wrapper(
 /// re-borrow the source.
 enum CloneKind {
     Ordinary,
+    Collection,
     Array,
     RegExp,
     Error,
@@ -240,6 +240,7 @@ enum CloneKind {
 fn classify(kind: &ObjectKind) -> CloneKind {
     match kind {
         ObjectKind::Ordinary => CloneKind::Ordinary,
+        ObjectKind::Collection(_) => CloneKind::Collection,
         ObjectKind::Array { .. } => CloneKind::Array,
         ObjectKind::RegExp { .. } => CloneKind::RegExp,
         ObjectKind::Error { .. } => CloneKind::Error,
@@ -513,6 +514,31 @@ fn clone_ordinary(
         );
     }
     Ok(JsValue::Object(new_id))
+}
+
+/// HTML §§2.7.4, 2.7.7. Snapshot live entries before recursion. The
+/// native-call GC guard in clone_value covers the snapshot and memo.
+fn clone_collection(
+    vm: &mut VmInner,
+    src: ObjectId,
+    memo: &mut HashMap<ObjectId, ObjectId>,
+) -> Result<JsValue, VmError> {
+    let ObjectKind::Collection(store) = &vm.get_object(src).kind else {
+        unreachable!()
+    };
+    let brand = store.brand;
+    let entries: Vec<_> = store.entries().collect();
+    let dest = vm.alloc_collection(brand, brand.prototype(vm));
+    memo.insert(src, dest);
+    for (key, value) in entries {
+        let key = clone_recursive(vm, key, memo)?;
+        let value = value.map(|v| clone_recursive(vm, v, memo)).transpose()?;
+        let ObjectKind::Collection(output) = &mut vm.get_object_mut(dest).kind else {
+            unreachable!()
+        };
+        output.insert(key, value)?;
+    }
+    Ok(JsValue::Object(dest))
 }
 
 /// Clone an Array — recurse each element (hole preservation via

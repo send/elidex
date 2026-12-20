@@ -79,3 +79,49 @@ fn collections_clone_preserves_graph() {
         catch (e) { caught = e.name === 'DataCloneError'; } caught;",
     );
 }
+
+#[test]
+fn collections_strong_edges_until_removal() {
+    use super::super::{collections::Brand, value::ObjectKind};
+    for brand in [Brand::Map, Brand::Set] {
+        let mut vm = Vm::new();
+        let inner = &mut vm.inner;
+        let owner = inner.alloc_collection(brand, brand.prototype(inner));
+        inner.stack.push(JsValue::Object(owner));
+        let key = inner.create_array_object(vec![JsValue::Boolean(true)]);
+        inner.stack.push(JsValue::Object(key));
+        let value =
+            (brand == Brand::Map).then(|| inner.create_array_object(vec![JsValue::Boolean(false)]));
+        let ObjectKind::Collection(store) = &mut inner.get_object_mut(owner).kind else {
+            panic!()
+        };
+        store
+            .insert(JsValue::Object(key), value.map(JsValue::Object))
+            .unwrap();
+        inner.stack.pop();
+        assert!(inner.gc_enabled);
+        inner.force_gc_before_next_alloc = true;
+        let _ = inner.create_array_object(vec![]);
+        assert!(!inner.force_gc_before_next_alloc);
+        for (id, sentinel) in [(Some(key), true), (value, false)] {
+            if let Some(id) = id {
+                let ObjectKind::Array { elements } = &inner.get_object(id).kind else {
+                    panic!()
+                };
+                assert_eq!(elements.as_slice(), [JsValue::Boolean(sentinel)]);
+            }
+        }
+        let ObjectKind::Collection(store) = &mut inner.get_object_mut(owner).kind else {
+            panic!()
+        };
+        if brand == Brand::Map {
+            assert!(store.delete(JsValue::Object(key)));
+        } else {
+            store.clear();
+        }
+        inner.collect_garbage();
+        for id in [Some(key), value].into_iter().flatten() {
+            assert!(inner.objects[id.0 as usize].is_none());
+        }
+    }
+}
