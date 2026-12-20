@@ -5,7 +5,14 @@ use elidex_plugin::VerticalAlign;
 // Table cell vertical-align tests
 // ---------------------------------------------------------------------------
 
-/// Helper: insert a `TableCell` `ComputedStyle` with the given height and vertical-align.
+/// The first child of a cell. The cell's own box fills its rows (CSS Tables 3 §3.11);
+/// `vertical-align` positions what is in it (CSS 2 §17.5.3).
+fn content(dom: &EcsDom, cell: elidex_ecs::Entity) -> elidex_plugin::LayoutBox {
+    get_layout(dom, dom.get_first_child(cell).unwrap())
+}
+
+/// Helper: insert a `TableCell` `ComputedStyle` with the given height and vertical-align,
+/// and a block of that height in the cell.
 fn set_cell_style(dom: &mut EcsDom, cell: elidex_ecs::Entity, height: f32, va: VerticalAlign) {
     dom.world_mut().insert_one(
         cell,
@@ -16,6 +23,14 @@ fn set_cell_style(dom: &mut EcsDom, cell: elidex_ecs::Entity, height: f32, va: V
             ..Default::default()
         },
     );
+    let block = dom.create_element_ownerless_fixture("div", Attributes::default());
+    let style = ComputedStyle {
+        display: Display::Block,
+        height: Dimension::Length(height),
+        ..Default::default()
+    };
+    dom.world_mut().insert_one(block, style);
+    assert!(dom.append_child(cell, block));
 }
 
 #[test]
@@ -36,8 +51,8 @@ fn vertical_align_top() {
         test_layout_child,
     );
 
-    let lb0 = get_layout(&dom, cells[0]);
-    let lb1 = get_layout(&dom, cells[1]);
+    let lb0 = content(&dom, cells[0]);
+    let lb1 = content(&dom, cells[1]);
     // Top-aligned cells should start at the same y position.
     assert!(
         approx_eq(lb0.content.origin.y, lb1.content.origin.y),
@@ -65,8 +80,8 @@ fn vertical_align_middle() {
         test_layout_child,
     );
 
-    let lb0 = get_layout(&dom, cells[0]);
-    let lb1 = get_layout(&dom, cells[1]);
+    let lb0 = content(&dom, cells[0]);
+    let lb1 = content(&dom, cells[1]);
     // Middle-aligned: offset = (row_height - cell_height) / 2 = (40 - 20) / 2 = 10
     let expected_offset = 10.0;
     assert!(
@@ -75,6 +90,8 @@ fn vertical_align_middle() {
         expected_offset,
         lb0.content.origin.y - lb1.content.origin.y
     );
+    let [a, b] = [cells[0], cells[1]].map(|cell| get_layout(&dom, cell).border_box());
+    assert_eq!((a.origin.y, a.size.height), (b.origin.y, b.size.height));
 }
 
 #[test]
@@ -95,8 +112,8 @@ fn vertical_align_bottom() {
         test_layout_child,
     );
 
-    let lb0 = get_layout(&dom, cells[0]);
-    let lb1 = get_layout(&dom, cells[1]);
+    let lb0 = content(&dom, cells[0]);
+    let lb1 = content(&dom, cells[1]);
     // Bottom-aligned: offset = row_height - cell_height = 40 - 20 = 20
     let expected_offset = 20.0;
     assert!(
@@ -125,8 +142,8 @@ fn vertical_align_baseline() {
         test_layout_child,
     );
 
-    let lb0 = get_layout(&dom, cells[0]);
-    let lb1 = get_layout(&dom, cells[1]);
+    let lb0 = content(&dom, cells[0]);
+    let lb1 = content(&dom, cells[1]);
     // With no text content, fallback baseline = cell_total_height.
     // The taller cell (40) sets the row baseline. The shorter cell (20) aligns
     // its baseline to the row baseline, pushing it down by (40 - 20) = 20.
@@ -156,8 +173,8 @@ fn baseline_alignment_within_row() {
         test_layout_child,
     );
 
-    let lb0 = get_layout(&dom, cells[0]);
-    let lb1 = get_layout(&dom, cells[1]);
+    let lb0 = content(&dom, cells[0]);
+    let lb1 = content(&dom, cells[1]);
     let table_lb = get_layout(&dom, table);
     // Row height should be at least 40 (the taller cell).
     assert!(
@@ -290,8 +307,8 @@ fn empty_cell() {
         test_layout_child,
     );
 
-    let lb0 = get_layout(&dom, cells[0]);
-    let lb1 = get_layout(&dom, cells[1]);
+    let lb0 = content(&dom, cells[0]);
+    let lb1 = content(&dom, cells[1]);
     // Empty cell with middle alignment: offset = free / 2 = (40 - 0) / 2 = 20
     let expected_offset = 20.0;
     assert!(
@@ -355,9 +372,9 @@ fn mixed_baseline_and_non_baseline_cells() {
         test_layout_child,
     );
 
-    let lb0 = get_layout(&dom, cells[0]);
-    let lb1 = get_layout(&dom, cells[1]);
-    let lb2 = get_layout(&dom, cells[2]);
+    let lb0 = content(&dom, cells[0]);
+    let lb1 = content(&dom, cells[1]);
+    let lb2 = content(&dom, cells[2]);
     // Cell 1 (top): should be at row top.
     // Cell 2 (bottom): offset = 40 - 30 = 10 from row top.
     let bottom_offset = lb2.content.origin.y - lb1.content.origin.y;
@@ -398,8 +415,8 @@ fn sub_super_treated_as_baseline_in_table() {
         test_layout_child,
     );
 
-    let lb0 = get_layout(&dom, cells[0]);
-    let lb1 = get_layout(&dom, cells[1]);
+    let lb0 = content(&dom, cells[0]);
+    let lb1 = content(&dom, cells[1]);
     // Sub in table → baseline fallback. No baseline-aligned cells to set row baseline,
     // so offset = max(0, 0 - cell_baseline) = 0. Cell aligns to top.
     assert!(

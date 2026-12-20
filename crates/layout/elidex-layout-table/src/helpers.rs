@@ -30,21 +30,6 @@ pub(crate) fn box_total_height(lb: &LayoutBox) -> f32 {
         + lb.margin.bottom
 }
 
-/// Cell width adjusted for the collapsed border half-width model.
-#[inline]
-#[must_use]
-pub(crate) fn collapse_adjusted_width(
-    cell_width: f32,
-    is_collapse: bool,
-    cb: &CollapsedBorders,
-) -> f32 {
-    if is_collapse {
-        (cell_width - cb.left / 2.0 - cb.right / 2.0).max(0.0)
-    } else {
-        cell_width
-    }
-}
-
 /// Build the final `LayoutBox` for the table element.
 #[must_use]
 pub(crate) fn build_table_layout_box(
@@ -253,6 +238,8 @@ pub(crate) struct TableColumnInput<'a> {
     pub(crate) col_element_widths: &'a [Option<f32>],
     pub(crate) num_cols: usize,
     pub(crate) available_for_cols: f32,
+    /// What percentage padding of a cell refers to, here as where the cell is placed.
+    pub(crate) inline_containing: f32,
     pub(crate) is_collapse: bool,
 }
 
@@ -332,7 +319,7 @@ pub(crate) fn compute_column_widths(
                 let max_input = LayoutInput::probe(env, f32::MAX / 4.0);
                 let max_lb = (env.layout_child)(dom, cell.entity, &max_input).layout_box;
                 let cs = elidex_layout_block::get_style(dom, cell.entity);
-                let p = elidex_layout_block::resolve_padding(&cs, available_for_cols);
+                let p = elidex_layout_block::resolve_padding(&cs, params.inline_containing);
                 let b = sanitize_border(&cs);
                 let cell_h_pb = horizontal_pb(&p, &b);
                 // min-content = content width from narrow probe + cell pb

@@ -213,11 +213,8 @@ pub fn initialize_base_url_for_document(dom: &mut EcsDom, doc: Entity, fallback:
 /// document (`EcsDom::node_document`, HTML §4.2.3 *set the frozen base URL*
 /// step 1), so each document maintains its own base (Codex R5).
 ///
-/// `EcsDom`'s fire-site filter only suppresses events where the
-/// `node` or `parent` IS a `ShadowRoot`; deeper shadow-tree
-/// mutations (`<base>` 2+ levels into a shadow tree) still dispatch
-/// here.  Without this guard the maintainer would (a) walk the
-/// shadow subtree in `attach_frozen_urls_in_subtree`, (b) attach
+/// Mutations in a shadow tree are dispatched here.  Without this guard
+/// the maintainer would (a) walk the shadow subtree in `attach_frozen_urls_in_subtree`, (b) attach
 /// `BaseFrozenUrl` to shadow-internal `<base>` elements (which then
 /// silently leak resolved URLs through `<base>.href` getter for
 /// those receivers), and (c) burn cycles in a `recompute` that
