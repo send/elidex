@@ -830,17 +830,17 @@ impl VmInner {
             .get(const_idx as usize)
             .ok_or_else(|| VmError::internal("closure constant out of bounds"))?;
 
-        let compiled = match constant {
-            Constant::Function(f) => (**f).clone(),
-            _ => return Err(VmError::internal("expected function constant for Closure")),
+        let Constant::RegisteredFunction(func_id) = *constant else {
+            return Err(VmError::internal(
+                "expected a registered function constant for Closure",
+            ));
         };
 
+        let compiled = self.get_compiled(func_id);
         let upvalue_descs = compiled.upvalues.clone();
         let is_arrow = compiled.is_arrow;
         let observes_this_environment = compiled.observes_this_environment;
         let name = compiled.name.clone();
-
-        let func_id = self.register_function(compiled);
 
         // Build upvalue IDs from descriptors.
         let frame = self.frames.last().unwrap();

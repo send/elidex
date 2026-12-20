@@ -572,10 +572,45 @@ fn detached_transition_cancels_once_and_reinsertion_retains_the_full_id() {
     assert!(frames(&p).is_empty());
 }
 
+/// Runs `main`'s `setup` listener in the middle of a frame.
+#[allow(unsafe_code)]
+fn call_setup_listener(p: &mut PipelineResult) {
+    use elidex_script_session::{EventListeners, HostDriver, ScriptContext, ScriptEngine};
+    let target = p.dom.query_by_tag("main")[0];
+    let id = p
+        .dom
+        .world()
+        .get::<&EventListeners>(target)
+        .unwrap()
+        .matching("setup", false)[0];
+    let mut event = DispatchEvent::new_composed("setup", target);
+    let mut ctx = ScriptContext::new(&mut p.session, &mut p.dom, p.document);
+    // SAFETY: the exclusive pipeline borrow is held throughout this bracket.
+    unsafe {
+        p.runtime.with_bound(&mut ctx, |engine, ctx| {
+            engine
+                .call_listener(id, &mut event, target, false, false, ctx)
+                .unwrap();
+        });
+    }
+}
+
+#[test]
+fn rejection_at_the_frame_checkpoint_is_reported_by_the_next_task_run() {
+    let mut p = build_pipeline_interactive("<main></main>", "");
+    let origin = clock(&mut p);
+    eval(&mut p, "var m=document.querySelector('main'); m.addEventListener('setup',()=>{Promise.reject(1)}); document.addEventListener('unhandledrejection',e=>{e.preventDefault();m.setAttribute('reported','1')});");
+    p.after_animation_production(call_setup_listener);
+    assert!(!p.advance_animation_frame(origin + Duration::from_millis(16)));
+    let m = p.dom.query_by_tag("main")[0];
+    assert_eq!(p.dom.get_attribute(m, "reported"), None, "a later task");
+    assert!(p.run_queued_tasks());
+    assert_eq!(p.dom.get_attribute(m, "reported"), Some("1".into()));
+    assert!(!p.run_queued_tasks());
+}
+
 #[test]
 fn checkpoint_production_joins_snapshot_and_listener_production_waits_for_next_frame() {
-    use elidex_script_session::{EventListeners, HostDriver, ScriptContext, ScriptEngine};
-
     // Multi-argument append releases its transient fragment during synchronous
     // DOM execution. Inject a target cancellation at this lifecycle seam so the
     // checkpoint and listener exercise the same document queue as real teardown.
@@ -591,27 +626,6 @@ fn checkpoint_production_joins_snapshot_and_listener_production_waits_for_next_f
         Some(capture)
     }
 
-    #[allow(unsafe_code)]
-    fn queue_microtask(p: &mut PipelineResult) {
-        let target = p.dom.query_by_tag("main")[0];
-        let id = p
-            .dom
-            .world()
-            .get::<&EventListeners>(target)
-            .unwrap()
-            .matching("setup", false)[0];
-        let mut event = DispatchEvent::new_composed("setup", target);
-        let mut ctx = ScriptContext::new(&mut p.session, &mut p.dom, p.document);
-        // SAFETY: the exclusive pipeline borrow is held throughout this bracket.
-        unsafe {
-            p.runtime.with_bound(&mut ctx, |engine, ctx| {
-                engine
-                    .call_listener(id, &mut event, target, false, false, ctx)
-                    .unwrap();
-            });
-        }
-    }
-
     let mut p = build_pipeline_interactive(
         "<main id='t'></main><aside></aside><aside></aside>",
         "@keyframes z {to {opacity:0}} aside {animation:z 8s linear} main {animation:z 1s linear}",
@@ -620,7 +634,7 @@ fn checkpoint_production_joins_snapshot_and_listener_production_waits_for_next_f
     p.advance_animation_frame(origin + Duration::from_millis(500));
     eval(&mut p,"var t=document.getElementById('t'); t.addEventListener('setup',()=>queueMicrotask(()=>{document.body.append('x','y')})); t.addEventListener('animationend',()=>{t.setAttribute('ended','1');document.body.append('a','b')});");
     p.dom.set_before_despawn(capture);
-    p.after_animation_production(queue_microtask);
+    p.after_animation_production(call_setup_listener);
     let end = origin + Duration::from_secs(1);
     assert!(p.advance_animation_frame(end));
     let first = frames(&p);

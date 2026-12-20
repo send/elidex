@@ -654,3 +654,35 @@ fn hidden_reload_initializes_before_first_script_and_preserves_url_origin() {
         url.origin().ascii_serialization()
     );
 }
+
+/// A rejection that waits for the next turn is reported in an embedded document that nothing else wakes, and what its listener
+/// changes is painted, or kept for the next paint while the tab is hidden.
+#[test]
+fn child_tasks_run_every_turn_and_repaint_the_child() {
+    for visible in [true, false] {
+        let (mut state, _browser) = build_test_content_state_with_url("<iframe></iframe>", base());
+        let frame = iframe_entity(&state);
+        state.pipeline.dom.set_attribute(frame, "srcdoc", r#"<div id="x" style="width:50px;height:50px;background:red"></div><script>var x=document.getElementById('x'); document.addEventListener('unhandledrejection',e=>{e.preventDefault(); if(e.reason===1)Promise.reject(2); else{x.setAttribute('reported','2');x.setAttribute('style','width:50px;height:50px;background:blue')}}); setTimeout(()=>Promise.reject(1),20);</script>"#);
+        assert!(iframe::rescan_iframes_by_diff(&mut state));
+        visibility(&mut state, visible);
+        let mut last_frame = Instant::now();
+        let mut before = String::new();
+        for _ in 0..40 {
+            let child = in_process_entry(&state);
+            if probe_attr(&child.pipeline, "x", "reported").is_some() {
+                break;
+            }
+            before = format!("{:?}", child.cached_display_list);
+            assert!(super::event_loop::pump_turn(&mut state, &mut last_frame).is_continue());
+        }
+        let child = in_process_entry(&state);
+        assert_eq!(
+            probe_attr(&child.pipeline, "x", "reported").as_deref(),
+            Some("2"),
+            "visible: {visible}"
+        );
+        let painted = format!("{:?}", child.cached_display_list) != before;
+        assert!(painted || child.needs_render, "visible: {visible}");
+        assert!(painted || !visible, "visible: {visible}");
+    }
+}

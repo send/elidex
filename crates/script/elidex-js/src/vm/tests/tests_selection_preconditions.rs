@@ -142,11 +142,11 @@ fn cross_root_set_base_and_extent_is_collapsed_and_empty() {
     }
 }
 
-/// `addRange()` step 1 reads the root of BOTH boundary points. A shadow
-/// root's child moved out is not adjusted in the live ranges, so a
-/// registered Range can span the document and a shadow tree; it is aborted.
+/// A live range whose start was in a child moved out of a shadow root starts at
+/// that root (DOM §5.6 live range pre-remove steps), so `addRange()` step 1
+/// aborts: its root is not the document.
 #[test]
-fn add_range_two_root_range_aborts() {
+fn add_range_left_behind_in_a_shadow_tree_aborts() {
     with_tree(|vm| {
         run(
             vm,
@@ -158,12 +158,11 @@ fn add_range_two_root_range_aborts() {
              var r = document.createRange();\
              r.setStart(a.firstChild, 1); r.setEnd(b.firstChild, 2);\
              document.documentElement.appendChild(a);\
-             globalThis.twoRoot = r.startContainer.getRootNode() === document\
-                 && r.endContainer.getRootNode() === sr2;\
-             if (globalThis.twoRoot) s.addRange(r);",
+             globalThis.boundaries = [r.startContainer === sr2, r.startOffset,\
+                 r.endContainer === b.firstChild, r.endOffset].join();\
+             s.addRange(r);",
         );
-        // The setup is two-root; only then is the abort meaningful.
-        assert_eq!(val(vm, "globalThis.twoRoot"), "true");
+        assert_eq!(val(vm, "globalThis.boundaries"), "true,0,true,2");
         assert_eq!(val(vm, "s.rangeCount"), "0");
         assert_eq!(val(vm, "s.anchorNode"), "null");
         assert_eq!(thrown(vm, "s.collapseToStart();"), "InvalidStateError");

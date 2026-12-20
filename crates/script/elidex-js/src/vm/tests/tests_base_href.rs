@@ -563,12 +563,10 @@ fn pre_bind_base_element_is_picked_up_by_init_pass() {
 fn base_inside_shadow_tree_does_not_affect_document_base_uri() {
     // R5 F2 regression: WHATWG HTML §2.4.3 — shadow trees form
     // separate documents; a `<base href>` inside a shadow tree must
-    // not affect the host document's base URL.  EcsDom's fire-site
-    // filter only suppresses events where the node OR parent IS a
-    // ShadowRoot; deeper shadow-tree mutations (`<base>` nested 1+
-    // levels into shadow) reach BaseUrlMaintainer.  The
-    // `in_document_light_tree` early-return in each arm enforces the
-    // carve-out (the tree root is a `ShadowRoot`, not a `Document`).
+    // not affect the host document's base URL.  Shadow-tree mutations reach
+    // BaseUrlMaintainer; the `in_document_light_tree` early return in each
+    // arm leaves them out (the tree root is a `ShadowRoot`, not a
+    // `Document`).  One `<base>` is a child of the root, one is nested.
     let mut vm = Vm::new();
     let mut session = SessionCore::new();
     let mut dom = EcsDom::new();
@@ -589,6 +587,9 @@ fn base_inside_shadow_tree_does_not_affect_document_base_uri() {
         var b = document.createElement('base');
         b.setAttribute('href', 'https://inside-shadow.example/');
         inner.appendChild(b);
+        var direct = document.createElement('base');
+        direct.setAttribute('href', 'https://under-root.example/');
+        sr.appendChild(direct);
         ",
     )
     .unwrap();
