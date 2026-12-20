@@ -160,7 +160,9 @@ impl VmInner {
                     if !bound_args.is_empty() {
                         let prev = owned_args.take();
                         let extra = prev.as_deref().unwrap_or(args);
-                        let mut combined = bound_args.clone();
+                        let n = super::ops::checked_arg_count(bound_args.len(), extra.len())?;
+                        let mut combined = Vec::with_capacity(n);
+                        combined.extend_from_slice(bound_args);
                         combined.extend_from_slice(extra);
                         owned_args = Some(combined);
                     }

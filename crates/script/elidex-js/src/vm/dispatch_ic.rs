@@ -212,16 +212,41 @@ impl VmInner {
         }
     }
 
+    /// Replace the internal dense array with the ordinary argument slots.
+    /// The array stays rooted while reserving capacity. Borrowing its storage
+    /// across the transfer excludes any VM allocation or JS re-entry.
+    pub(super) fn lay_out_call_args(&mut self) -> Result<usize, VmError> {
+        let JsValue::Object(id) = self.peek()? else {
+            return Err(VmError::internal("expected packed arguments"));
+        };
+        let Some(ObjectKind::Array { elements }) = self
+            .objects
+            .get(id.0 as usize)
+            .and_then(Option::as_ref)
+            .map(|object| &object.kind)
+        else {
+            return Err(VmError::internal("expected argument array"));
+        };
+        let count = super::ops::checked_arg_count(0, elements.len())?;
+        self.stack
+            .try_reserve(count)
+            .map_err(|_| VmError::range_error("Argument stack full"))?;
+        self.stack.pop();
+        self.stack
+            .extend(elements.iter().copied().map(JsValue::or_undefined));
+        Ok(count)
+    }
+
     /// Try the call IC fast path. Returns `Some(JsCalleeInfo)` on hit.
     fn try_call_ic(
         &self,
         caller_func_id: FuncId,
-        call_ic_idx: usize,
+        call_ic_idx: Option<usize>,
         callee_id: super::value::ObjectId,
     ) -> Option<JsCalleeInfo> {
         let ic = self.compiled_functions[caller_func_id.0 as usize]
             .call_ic_slots
-            .get(call_ic_idx)?
+            .get(call_ic_idx?)?
             .as_ref()
             .filter(|ic| ic.callee == callee_id)?;
         Some(JsCalleeInfo {
@@ -239,7 +264,7 @@ impl VmInner {
         &mut self,
         caller_func_id: FuncId,
         argc: usize,
-        call_ic_idx: usize,
+        call_ic_idx: Option<usize>,
     ) -> Result<(), VmError> {
         let args_start = self.stack.len() - argc;
         let callee_val = self.stack[args_start - 1];
@@ -279,7 +304,7 @@ impl VmInner {
         &mut self,
         caller_func_id: FuncId,
         argc: usize,
-        call_ic_idx: usize,
+        call_ic_idx: Option<usize>,
     ) -> Result<(), VmError> {
         // Stack: [receiver, callee, arg0..argN]
         let args_start = self.stack.len() - argc;
@@ -331,7 +356,15 @@ impl VmInner {
     }
 
     /// Populate a call IC slot after a successful slow-path call.
-    fn populate_call_ic(&mut self, func_id: FuncId, call_ic_idx: usize, callee_val: JsValue) {
+    fn populate_call_ic(
+        &mut self,
+        func_id: FuncId,
+        call_ic_idx: Option<usize>,
+        callee_val: JsValue,
+    ) {
+        let Some(call_ic_idx) = call_ic_idx else {
+            return;
+        };
         if let JsValue::Object(callee_id) = callee_val {
             if let Some(ic) = self.collect_call_ic(callee_id) {
                 if let Some(slot) = self.compiled_functions[func_id.0 as usize]

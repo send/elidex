@@ -338,6 +338,10 @@ fn vendor_prefix_preserves_values() {
 
 #[test]
 fn vendor_prefix_preserves_url_contents() {
+    for name in ["url", "URL", "uRl"] {
+        let css = format!("div {{ background-image:{name}(a;-webkit-transform); }}");
+        assert_eq!(strip_vendor_prefixes(&css), css);
+    }
     let input = "div { background: url(-webkit-something.png); }";
     let output = strip_vendor_prefixes(input);
     // url() contents must not be corrupted.

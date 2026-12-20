@@ -161,8 +161,7 @@ fn tile_positions_repeat() {
         &Size::ZERO,
         &repeat,
     );
-    // Must cover the entire painting area — at least 4 columns × 2 rows
-    assert!(positions.len() >= 8);
+    assert_eq!(positions.len(), 8);
     // All visible tiles must intersect the painting area
     for p in &positions {
         assert!(p.x < 200.0 && p.y < 100.0);
@@ -200,6 +199,8 @@ fn repeated_tiles_start_at_the_first_visible_one() {
     };
     assert_eq!(row(3.0, 0.0), [-7.0, 3.0, 13.0, 23.0, 33.0]);
     // At 4 the gap of 5 is before the first tile; at 8 the tile before it shows.
+    assert_eq!(row(-10.0, 5.0), [5.0, 20.0, 35.0]);
+    assert_eq!(row(-11.0, 5.0), [4.0, 19.0, 34.0]);
     assert_eq!(row(4.0, 5.0), [4.0, 19.0, 34.0]);
     assert_eq!(row(8.0, 5.0), [-7.0, 8.0, 23.0, 38.0]);
 
@@ -271,6 +272,41 @@ fn background_of_a_block_is_filled_to_its_end() {
     assert_eq!(tiles[0].len(), 10_000);
     assert_eq!(tiles[0][0], Vector::new(-0.5, -0.5));
     assert_eq!(tiles[0][9_999], Vector::new(98.5, 98.5));
+}
+
+#[test]
+fn tile_positions_large_offsets_preserve_phase() {
+    use elidex_plugin::background::BgRepeatAxis::{Repeat, Round};
+    for mode in [Repeat, Round] {
+        for origin in [33_554_432., -33_554_432.] {
+            assert_eq!(axis_tile_positions(mode, origin, 1., 0., 2.), [0., 1.]);
+        }
+        assert_eq!(
+            axis_tile_positions(mode, 33_554_432., 3., 0., 6.),
+            [-1., 2., 5.]
+        );
+        assert_eq!(
+            axis_tile_positions(mode, -33_554_432., 3., 0., 6.),
+            [-2., 1., 4.]
+        );
+        assert_eq!(
+            axis_tile_positions(mode, 0., f32::MIN_POSITIVE, 0., 1.).len(),
+            MAX_TILES
+        );
+    }
+}
+
+#[test]
+fn tile_positions_reject_invalid_geometry() {
+    use elidex_plugin::background::BgRepeatAxis::Repeat;
+    for invalid in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        assert!(axis_tile_positions(Repeat, 0., 1., invalid, 2.).is_empty());
+        assert!(axis_tile_positions(Repeat, invalid, 1., 0., 2.).is_empty());
+    }
+    for invalid in [0., -1., f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        assert!(axis_tile_positions(Repeat, 0., invalid, 0., 2.).is_empty());
+        assert!(axis_tile_positions(Repeat, 0., 1., 0., invalid).is_empty());
+    }
 }
 
 #[test]

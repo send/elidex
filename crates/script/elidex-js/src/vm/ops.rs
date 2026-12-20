@@ -25,6 +25,16 @@ pub(crate) const DENSE_ARRAY_LEN_LIMIT: usize = 1 << 27;
 /// Separate from array limit since strings are denser (2 bytes/unit vs 16 bytes/JsValue).
 pub(crate) const STRING_LEN_LIMIT: usize = 1 << 24;
 
+/// VM-defined limit for bytecode argument layout and bound argument joins.
+pub(super) const MAX_CALL_ARGS: usize = 65_536;
+
+pub(super) fn checked_arg_count(prefix: usize, tail: usize) -> Result<usize, VmError> {
+    prefix
+        .checked_add(tail)
+        .filter(|&count| count <= MAX_CALL_ARGS)
+        .ok_or_else(|| VmError::range_error("Too many call arguments"))
+}
+
 impl VmInner {
     /// Collect every value produced by `iterator` into a `Vec`.  Caps at
     /// [`DENSE_ARRAY_LEN_LIMIT`] to prevent a hostile user iterator from
@@ -724,8 +734,11 @@ impl VmInner {
         // last, are returned for the splice below.  Shared with
         // `construct_synchronous`, so `new BoundCtor()` and `super()`
         // over a bound constructor resolve identically.
-        let (ctor_id, prepended) =
-            self.admit_construct(constructor, super::construct_admission::ConstructEntry::New)?;
+        let (ctor_id, prepended) = self.admit_construct(
+            constructor,
+            super::construct_admission::ConstructEntry::New,
+            argc,
+        )?;
         let prepended_len = prepended.len();
         if !prepended.is_empty() {
             // Replace the constructor slot with the unwrapped target and
