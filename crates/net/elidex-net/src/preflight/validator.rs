@@ -36,7 +36,6 @@ pub fn validate_preflight_response(
         )
     })?;
     crate::cors::cors_check(&request_origin.serialize(), &resp.headers, credentialed)?;
-    let allow_credentials = crate::cors::allows_credentials(&resp.headers);
 
     // ACAM check (allowed methods).  Same `extracting header
     // list values` failure semantics as Max-Age (Copilot R5
@@ -81,7 +80,7 @@ pub fn validate_preflight_response(
     Ok(PreflightAllowance {
         allowed_methods,
         allowed_headers,
-        allow_credentials,
+        allow_credentials: credentialed,
         max_age,
     })
 }
@@ -94,10 +93,10 @@ pub fn validate_actual_against_allowance(
     orig: &Request,
     allowance: &PreflightAllowance,
 ) -> Result<(), NetError> {
-    if orig.credentials == CredentialsMode::Include && !allowance.allow_credentials {
+    if !allowance.matches_credentials(orig.credentials) {
         return Err(NetError::new(
             NetErrorKind::CorsBlocked,
-            "preflight cache: credentialed request requires Access-Control-Allow-Credentials: true",
+            "preflight cache: entry does not cover Include credentials mode",
         ));
     }
     method_must_be_allowed(&orig.method, allowance.allowed_methods.as_ref())?;
@@ -840,7 +839,7 @@ mod tests {
     }
 
     #[test]
-    fn validate_actual_against_allowance_credentialed_requires_acac() {
+    fn validate_actual_against_allowance_include_requires_credentialed_entry() {
         let mut r = req_with(
             "PUT",
             "https://api.other.com/",
