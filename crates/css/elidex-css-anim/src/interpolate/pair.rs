@@ -48,7 +48,8 @@ pub(super) fn classify<'a>(property: &str, from: &'a CssValue, to: &'a CssValue)
         }
         // Layered backgrounds and paired radii may carry several numeric
         // components. A changed keyword or auto component still blocks them.
-        (CssValue::List(_), _) | (_, CssValue::List(_))
+        (CssValue::List(_) | CssValue::SpaceList(_), _)
+        | (_, CssValue::List(_) | CssValue::SpaceList(_))
             if matches!(
                 property,
                 "background-position"
@@ -78,12 +79,16 @@ pub(crate) fn transitionable_pair(property: &str, from: &CssValue, to: &CssValue
 }
 
 fn compatible_components(a: &CssValue, b: &CssValue) -> bool {
-    use CssValue::{Length, List, Percentage};
+    use CssValue::{Length, List, Percentage, SpaceList};
     match (a, b) {
-        (List(left), List(right)) if left.len() == right.len() => left
-            .iter()
-            .zip(right)
-            .all(|(x, y)| compatible_components(x, y)),
+        // Compare axes within one layer before considering repetition of layers.
+        (SpaceList(left), SpaceList(right)) | (List(left), List(right))
+            if left.len() == right.len() =>
+        {
+            left.iter()
+                .zip(right)
+                .all(|(x, y)| compatible_components(x, y))
+        }
         (List(values), value) | (value, List(values)) => {
             values.iter().all(|item| compatible_components(item, value))
         }
