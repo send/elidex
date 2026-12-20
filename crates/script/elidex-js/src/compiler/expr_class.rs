@@ -8,10 +8,10 @@ use crate::bytecode::opcode::Op;
 
 use super::function::FunctionCompiler;
 use super::resolve::FunctionScope;
-use super::{CompileError, CompileErrorKind};
+use super::CompileError;
 use crate::scope::{ScopeAnalysis, ScopeKind};
 
-use super::expr::compile_expr;
+use super::expr::{compile_expr, compile_property_key};
 use super::expr_function::{compile_nested_function, compile_static_block, FunctionCreation};
 
 // ── Class compilation ──────────────────────────────────────────────
@@ -306,7 +306,7 @@ pub(super) fn compile_class(
                 function,
                 kind,
                 is_static,
-                computed,
+                ..
             } => {
                 if matches!(kind, MethodKind::Constructor) {
                     continue;
@@ -332,7 +332,6 @@ pub(super) fn compile_class(
                         analysis,
                         func_scopes,
                         key,
-                        *computed,
                         *kind,
                         const_idx,
                     )?;
@@ -353,7 +352,6 @@ pub(super) fn compile_class(
                         analysis,
                         func_scopes,
                         key,
-                        *computed,
                         *kind,
                         const_idx,
                     )?;
@@ -411,33 +409,23 @@ pub(super) fn compile_class(
                 key,
                 value,
                 is_static,
-                computed,
+                ..
             } => {
                 // Static properties are defined on the constructor.
                 // Instance properties would be initialized in the constructor, but
                 // for simplicity we skip instance field initializers for now.
                 if *is_static {
                     fc.emit(Op::Dup); // [ctor ctor]
-                    if *computed {
-                        // [ctor ctor] → compile key → [ctor ctor key]
-                        if let PropertyKey::Computed(expr) = key {
-                            compile_expr(fc, prog, analysis, func_scopes, *expr)?;
-                        }
-                        // → compile value → [ctor ctor key value]
-                        if let Some(val_expr) = value {
-                            compile_expr(fc, prog, analysis, func_scopes, *val_expr)?;
-                        } else {
-                            fc.emit(Op::PushUndefined);
-                        }
-                        fc.emit(Op::DefineComputedProperty); // [ctor ctor]
+                    let name = compile_property_key(fc, prog, analysis, func_scopes, key)?;
+                    if let Some(val_expr) = value {
+                        compile_expr(fc, prog, analysis, func_scopes, *val_expr)?;
                     } else {
-                        if let Some(val_expr) = value {
-                            compile_expr(fc, prog, analysis, func_scopes, *val_expr)?;
-                        } else {
-                            fc.emit(Op::PushUndefined);
-                        }
-                        // [ctor ctor value]
-                        emit_class_member_name_op(fc, prog, key, false, Op::DefineProperty)?;
+                        fc.emit(Op::PushUndefined);
+                    }
+                    if let Some(idx) = name {
+                        fc.emit_u16(Op::DefineProperty, idx);
+                    } else {
+                        fc.emit(Op::DefineComputedProperty);
                     }
                     // [ctor ctor]
                     fc.emit(Op::Pop); // [ctor]
@@ -518,125 +506,30 @@ pub(super) fn compile_class(
 ///
 /// Stack on entry: `[target]`. Stack on exit: `[target]`.
 /// Handles both computed and static keys, and getter/setter kinds.
-#[allow(clippy::too_many_arguments)]
 fn emit_class_method_define(
     fc: &mut FunctionCompiler,
     prog: &Program,
     analysis: &ScopeAnalysis,
     func_scopes: &mut [FunctionScope],
     key: &PropertyKey,
-    computed: bool,
     kind: MethodKind,
     closure_const_idx: u16,
 ) -> Result<(), CompileError> {
-    if computed {
-        if let PropertyKey::Computed(expr) = key {
-            compile_expr(fc, prog, analysis, func_scopes, *expr)?;
-        }
-        fc.emit_u16(Op::Closure, closure_const_idx);
+    let name = compile_property_key(fc, prog, analysis, func_scopes, key)?;
+    fc.emit_u16(Op::Closure, closure_const_idx);
+    // §15.7.13 ClassElementEvaluation passes enumerable=false.
+    if let Some(idx) = name {
         let op = match kind {
-            MethodKind::Get => Op::DefineComputedGetter,
-            MethodKind::Set => Op::DefineComputedSetter,
-            // Constructor is never emitted here (parser places it on the class itself).
-            MethodKind::Method | MethodKind::Constructor => Op::DefineComputedMethod,
+            MethodKind::Get => Op::DefineGetter,
+            MethodKind::Set => Op::DefineSetter,
+            _ => Op::DefineMethod,
         };
-        if op == Op::DefineComputedMethod {
-            fc.emit(op);
-        } else {
-            fc.emit_u8(op, 0); // Class accessors are non-enumerable (§15.7.13).
-        }
-        return Ok(());
-    }
-    // Non-computed: push closure then emit named define.
-    fc.emit_u16(Op::Closure, closure_const_idx); // [target closure]
-    let op = match kind {
-        MethodKind::Get => Op::DefineGetter,
-        MethodKind::Set => Op::DefineSetter,
-        // Class methods are non-enumerable: ECMA-262 §15.4.5
-        // MethodDefinitionEvaluation takes `enumerable` as an argument and
-        // §15.7.13 ClassElementEvaluation passes `false`.
-        // Use DefineMethod (u16 name + u8 flags) for the correct descriptor.
-        _ => Op::DefineMethod,
-    };
-    if op == Op::DefineMethod {
-        // DefineMethod has u16 name + u8 flags format.
-        let name_idx = match key {
-            PropertyKey::Identifier(name) | PropertyKey::PrivateIdentifier(name) => {
-                fc.add_name_u16(prog.interner.get(*name))
-            }
-            PropertyKey::Literal(Literal::String(s)) => fc.add_name_u16(prog.interner.get(*s)),
-            #[allow(
-                clippy::cast_possible_truncation,
-                clippy::cast_sign_loss,
-                clippy::cast_precision_loss
-            )]
-            PropertyKey::Literal(Literal::Number(n)) => {
-                let key_str = if *n == (*n as i64) as f64 && *n >= 0.0 {
-                    format!("{}", *n as i64)
-                } else {
-                    format!("{n}")
-                };
-                fc.add_name(&key_str)
-            }
-            _ => {
-                return Err(CompileError {
-                    kind: CompileErrorKind::Syntax,
-                    message: "unsupported class member key type".into(),
-                })
-            }
-        };
-        fc.emit_u16_u8(Op::DefineMethod, name_idx, 0); // flags byte (unused)
-        return Ok(());
-    }
-    emit_class_member_name_op(fc, prog, key, false, op)
-}
-
-/// Emit a DefineProperty/DefineGetter/DefineSetter with the appropriate key.
-///
-/// For computed keys, falls back to `DefineComputedProperty`.
-fn emit_class_member_name_op(
-    fc: &mut FunctionCompiler,
-    prog: &Program,
-    key: &PropertyKey,
-    computed: bool,
-    op: Op,
-) -> Result<(), CompileError> {
-    if computed {
-        return Err(CompileError {
-            kind: CompileErrorKind::Syntax,
-            message: "computed class member keys not yet supported".into(),
-        });
-    }
-    match key {
-        PropertyKey::Identifier(name) | PropertyKey::PrivateIdentifier(name) => {
-            let name_u16 = prog.interner.get(*name);
-            let idx = fc.add_name_u16(name_u16);
-            emit_define_op(fc, op, idx);
-        }
-        PropertyKey::Literal(Literal::String(s)) => {
-            let name_u16 = prog.interner.get(*s);
-            let idx = fc.add_name_u16(name_u16);
-            emit_define_op(fc, op, idx);
-        }
-        #[allow(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            clippy::cast_precision_loss
-        )]
-        PropertyKey::Literal(Literal::Number(n)) => {
-            let key_str = if *n == (*n as i64) as f64 && *n >= 0.0 {
-                format!("{}", *n as i64)
-            } else {
-                format!("{n}")
-            };
-            let idx = fc.add_name(&key_str);
-            emit_define_op(fc, op, idx);
-        }
-        _ => {
-            return Err(CompileError {
-                kind: CompileErrorKind::Syntax,
-                message: "unsupported class member key type".into(),
-            });
+        fc.emit_u16_u8(op, idx, 0);
+    } else {
+        match kind {
+            MethodKind::Get => fc.emit_u8(Op::DefineComputedGetter, 0),
+            MethodKind::Set => fc.emit_u8(Op::DefineComputedSetter, 0),
+            _ => fc.emit(Op::DefineComputedMethod),
         }
     }
     Ok(())

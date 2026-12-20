@@ -302,6 +302,35 @@ pub fn compile_expr(
     Ok(())
 }
 
+/// §13.2.5 PropertyName. Return a constant name or leave a key on the
+/// stack. Numeric literals use the VM's Number and BigInt conversions.
+pub(super) fn compile_property_key(
+    fc: &mut FunctionCompiler,
+    prog: &Program,
+    analysis: &ScopeAnalysis,
+    func_scopes: &mut [FunctionScope],
+    key: &PropertyKey,
+) -> Result<Option<u16>, CompileError> {
+    match key {
+        PropertyKey::Identifier(name)
+        | PropertyKey::PrivateIdentifier(name)
+        | PropertyKey::Literal(Literal::String(name)) => {
+            return Ok(Some(fc.add_name_u16(prog.interner.get(*name))));
+        }
+        PropertyKey::Literal(lit @ (Literal::Number(_) | Literal::BigInt(_))) => {
+            compile_literal(fc, prog, lit);
+        }
+        PropertyKey::Computed(expr) => compile_expr(fc, prog, analysis, func_scopes, *expr)?,
+        PropertyKey::Literal(_) => {
+            return Err(CompileError {
+                kind: CompileErrorKind::Syntax,
+                message: "unsupported literal property key".into(),
+            })
+        }
+    }
+    Ok(None)
+}
+
 /// Compile a literal value.
 #[allow(
     clippy::cast_possible_truncation,

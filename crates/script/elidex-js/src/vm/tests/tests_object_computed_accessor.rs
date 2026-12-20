@@ -61,3 +61,60 @@ fn computed_accessor_descriptor_and_class_flags() {
     "
     ));
 }
+
+const NUMERIC_KEYS: [(&str, &str); 6] = [
+    ("1", "1"),
+    ("1n", "1"),
+    ("0x10", "16"),
+    ("1.5", "1.5"),
+    ("0x10n", "16"),
+    ("1e21", "1e+21"),
+];
+
+#[test]
+fn numeric_object_accessor_keys() {
+    for (key, name) in NUMERIC_KEYS {
+        assert!(
+            eval_bool(&format!(
+                r"
+            var o={{get {key}(){{return 5}},set {key}(v){{this.n=v}}}};
+            o['{name}']=6;
+            o['{name}']===5 && o.n===6 && Object.getOwnPropertyDescriptor(o,'{name}').get.name==='get {name}';
+        "
+            )),
+            "{key}"
+        );
+    }
+}
+
+#[test]
+fn numeric_class_accessor_keys() {
+    for (key, name) in NUMERIC_KEYS {
+        assert!(
+            eval_bool(&format!(
+                r"
+            class C {{get {key}(){{return 6}} set {key}(v){{this.n=v}}}}
+            var o=new C(); o['{name}']=5;
+            o['{name}']===6 && o.n===5 && !Object.getOwnPropertyDescriptor(C.prototype,'{name}').enumerable;
+        "
+            )),
+            "{key}"
+        );
+    }
+}
+
+#[test]
+fn numeric_data_and_method_keys_use_the_same_names() {
+    for (key, name) in NUMERIC_KEYS {
+        assert!(
+            eval_bool(&format!(
+                r"
+            var o={{{key}:7}};
+            class C {{static {key}=8; {key}(){{return 9}}}}
+            o['{name}']===7 && C['{name}']===8 && new C()['{name}']()===9;
+        "
+            )),
+            "{key}"
+        );
+    }
+}
