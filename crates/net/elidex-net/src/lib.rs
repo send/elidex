@@ -25,6 +25,7 @@ pub(crate) mod connector;
 pub mod cookie_jar;
 pub mod cors;
 pub mod data_url;
+mod display_url;
 pub mod error;
 pub(crate) mod fetch_handle;
 pub mod https_upgrade;
@@ -45,7 +46,7 @@ use elidex_plugin::{NetworkMiddleware, SecurityOrigin};
 
 pub use cancel::CancelHandle;
 pub use cookie_jar::{CookieJar, CookieSnapshot};
-pub use cors::CorsContext;
+pub use display_url::display_url;
 pub use error::{NetError, NetErrorKind};
 pub use fetch_handle::FetchHandle;
 pub use middleware::MiddlewareChain;

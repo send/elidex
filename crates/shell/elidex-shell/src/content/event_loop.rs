@@ -428,6 +428,7 @@ pub(super) fn pump_turn(state: &mut ContentState, last_frame: &mut Instant) -> C
         // §4.3.8: worker-drive needs_render now comes from the version-delta (stage 2d-2).
         state.pipeline.drain_worker_messages();
 
+        iframe::run_iframe_tasks(state);
         iframe::tick_iframe_timers(state, now);
 
         if state.update_caret_blink() {

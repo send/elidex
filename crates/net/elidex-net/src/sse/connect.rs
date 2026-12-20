@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 
 /// Combined async read+write trait for SSE stream abstraction (TLS or plain TCP).
 pub(super) trait AsyncReadWrite: AsyncRead + AsyncWrite + Unpin + Send {}
@@ -247,16 +247,59 @@ fn build_sse_request(
     req_buf
 }
 
+/// Local byte budget for the status line, fields and terminating empty line.
+const MAX_SSE_HEAD_BYTES: u64 = 64 * 1024;
+
+async fn read_sse_fields<R: tokio::io::AsyncBufRead + Unpin>(
+    reader: &mut tokio::io::Take<R>,
+) -> Result<String, SseConnectError> {
+    let mut fields = String::new();
+    let mut physical = String::new();
+    loop {
+        physical.clear();
+        reader.read_line(&mut physical).await.map_err(|e| {
+            SseConnectError::Recoverable(format!("SSE: failed to read header: {e}"))
+        })?;
+        let Some(line) = physical.strip_suffix('\n') else {
+            return Err(if reader.limit() == 0 {
+                SseConnectError::Fatal("SSE: response head too large".into())
+            } else {
+                SseConnectError::Recoverable("SSE: incomplete response head".into())
+            });
+        };
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        if line.is_empty() {
+            break;
+        }
+        // RFC 9112 §5.2: unfold before interpreting a field value.
+        if line.starts_with([' ', '\t']) {
+            if fields.is_empty() {
+                return Err(SseConnectError::Fatal(
+                    "SSE: missing field before continuation".into(),
+                ));
+            }
+            fields.push(' ');
+            fields.push_str(line.trim_start_matches([' ', '\t']));
+        } else {
+            if !fields.is_empty() {
+                fields.push('\n');
+            }
+            fields.push_str(line);
+        }
+    }
+    Ok(fields)
+}
+
 /// Read and validate HTTP response status line and headers from a buffered
 /// reader. Returns `Ok` result classifying the response as success or redirect.
 ///
-/// When `origin` is `Some`, CORS validation is performed: the response must
-/// contain `Access-Control-Allow-Origin` matching `*` or the sent origin.
+/// With a sent origin, apply Fetch §4.10 to the event stream response.
 async fn validate_sse_response<R: AsyncRead + Unpin>(
     reader: &mut BufReader<R>,
     origin: Option<&str>,
     with_credentials: bool,
 ) -> Result<SseResponseResult, SseConnectError> {
+    let mut reader = reader.take(MAX_SSE_HEAD_BYTES);
     // Read the response status line (I/O error → recoverable).
     let mut status_line = String::new();
     reader.read_line(&mut status_line).await.map_err(|e| {
@@ -276,22 +319,13 @@ async fn validate_sse_response<R: AsyncRead + Unpin>(
 
     let is_redirect = matches!(status, 301 | 302 | 303 | 307 | 308);
 
-    // Read headers until empty line.
+    let fields = read_sse_fields(&mut reader).await?;
     let mut content_type_ok = false;
     let mut location: Option<String> = None;
-    let mut acao: Option<String> = None;
-    let mut acac_true = false;
-    loop {
-        let mut header_line = String::new();
-        reader.read_line(&mut header_line).await.map_err(|e| {
-            SseConnectError::Recoverable(format!("SSE: failed to read header: {e}"))
-        })?;
-        let trimmed = header_line.trim();
-        if trimmed.is_empty() {
-            break;
-        }
-        if let Some((name, value)) = trimmed.split_once(':') {
-            let name_lower = name.trim().to_ascii_lowercase();
+    let mut cors_headers = Vec::new();
+    for line in fields.split('\n') {
+        if let Some((name, value)) = line.split_once(':') {
+            let name_lower = name.to_ascii_lowercase();
             match name_lower.as_str() {
                 "content-type" => {
                     let mime = value.trim().split(';').next().unwrap_or("").trim();
@@ -302,11 +336,9 @@ async fn validate_sse_response<R: AsyncRead + Unpin>(
                 "location" => {
                     location = Some(value.trim().to_string());
                 }
-                "access-control-allow-origin" => {
-                    acao = Some(value.trim().to_string());
-                }
-                "access-control-allow-credentials" if value.trim().eq_ignore_ascii_case("true") => {
-                    acac_true = true;
+                "access-control-allow-origin" | "access-control-allow-credentials" => {
+                    // RFC 9112 §5.1: OWS around the field value is SP or HTAB.
+                    cors_headers.push((name_lower, value.trim_matches([' ', '\t']).to_owned()));
                 }
                 _ => {}
             }
@@ -335,33 +367,9 @@ async fn validate_sse_response<R: AsyncRead + Unpin>(
         ));
     }
 
-    // CORS validation: if Origin was sent, check Access-Control-Allow-Origin.
     if let Some(sent_origin) = origin {
-        if with_credentials {
-            // Credentialed requests: wildcard ACAO forbidden, credentials header required.
-            match acao {
-                Some(ref allowed) if allowed == sent_origin => {}
-                _ => {
-                    return Err(SseConnectError::Fatal(
-                        "CORS: origin mismatch for credentialed request".to_string(),
-                    ));
-                }
-            }
-            if !acac_true {
-                return Err(SseConnectError::Fatal(
-                    "CORS: Access-Control-Allow-Credentials: true required".to_string(),
-                ));
-            }
-        } else {
-            match acao {
-                Some(ref allowed) if allowed == "*" || allowed == sent_origin => {}
-                _ => {
-                    return Err(SseConnectError::Fatal(format!(
-                        "SSE: CORS check failed — Access-Control-Allow-Origin does not match origin '{sent_origin}'"
-                    )));
-                }
-            }
-        }
+        crate::cors::cors_check(sent_origin, &cors_headers, with_credentials)
+            .map_err(|error| SseConnectError::Fatal(error.message))?;
     }
 
     Ok(SseResponseResult::Ok)
@@ -370,6 +378,101 @@ async fn validate_sse_response<R: AsyncRead + Unpin>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    async fn check_cors_headers(
+        fields: &str,
+        include: bool,
+    ) -> Result<SseResponseResult, SseConnectError> {
+        let response =
+            format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n{fields}\r\n\r\n");
+        validate_sse_response(
+            &mut BufReader::new(response.as_bytes()),
+            Some("https://example.com"),
+            include,
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn sse_acao_rejects_case_difference() {
+        assert!(matches!(
+            check_cors_headers("Access-Control-Allow-Origin: https://EXAMPLE.com", false).await,
+            Err(SseConnectError::Fatal(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn sse_rejects_duplicate_origin() {
+        let fields = "Access-Control-Allow-Origin: https://other.com\r\naCcEsS-Control-Allow-Origin: https://example.com";
+        assert!(matches!(
+            check_cors_headers(fields, false).await,
+            Err(SseConnectError::Fatal(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn sse_acac_requires_exact_true() {
+        for value in [
+            "TRUE",
+            "True",
+            "true\u{a0}",
+            "true\r\nAccess-Control-Allow-Credentials: true",
+        ] {
+            let fields = format!("Access-Control-Allow-Origin: https://example.com\r\nAccess-Control-Allow-Credentials: {value}");
+            assert!(
+                matches!(
+                    check_cors_headers(&fields, true).await,
+                    Err(SseConnectError::Fatal(_))
+                ),
+                "{value:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn sse_accepts_wire_ows() {
+        let fields = "Access-Control-Allow-Origin:\thttps://example.com \r\nAccess-Control-Allow-Credentials: \ttrue\t";
+        assert!(matches!(
+            check_cors_headers(fields, true).await,
+            Ok(SseResponseResult::Ok)
+        ));
+    }
+
+    #[tokio::test]
+    async fn sse_unfolds_fields_before_checking_the_value() {
+        for continuation in [" more", "\tmore", " X-Field: more"] {
+            let fields =
+                format!("Access-Control-Allow-Origin: https://example.com\r\n{continuation}");
+            assert!(matches!(
+                check_cors_headers(&fields, false).await,
+                Err(SseConnectError::Fatal(_))
+            ));
+        }
+        let fields =
+            "Access-Control-Allow-Origin:\r\n \thttps://example.com\t\r\nX-Field: x\r\n another";
+        assert!(matches!(
+            check_cors_headers(fields, false).await,
+            Ok(SseResponseResult::Ok)
+        ));
+    }
+
+    #[tokio::test]
+    async fn sse_bounds_the_complete_response_head() {
+        let mut response = String::from("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n");
+        response.push_str(&"X: y\r\n".repeat(8_000));
+        response.push_str("X: ");
+        response.push_str(&"z".repeat(64 * 1024 - response.len() - 4));
+        response.push_str("\r\n\r\n");
+        assert!(matches!(
+            validate_sse_response(&mut BufReader::new(response.as_bytes()), None, false).await,
+            Ok(SseResponseResult::Ok)
+        ));
+        response.insert(response.len() - 4, 'z');
+        assert!(matches!(
+            validate_sse_response(&mut BufReader::new(response.as_bytes()), None, false).await,
+            Err(SseConnectError::Fatal(_))
+        ));
+    }
 
     #[test]
     fn build_sse_request_basic() {

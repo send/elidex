@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 use super::value::{self, JsValue, NativeContext, Object, ObjectId, ObjectKind, StringId, VmError};
 use super::{coerce, frame, shape, VmInner};
-use crate::bytecode::compiled::CompiledFunction;
+use crate::bytecode::compiled::{CompiledFunction, Constant};
 use value::{FuncId, NativeFunction, UpvalueId};
 
 impl VmInner {
@@ -228,11 +228,35 @@ impl VmInner {
 
     // -- Compiled functions --------------------------------------------------
 
-    /// Register a compiled function in the VM, returning its `FuncId`.
+    /// Register a compiled function and every function nested in it, returning
+    /// its `FuncId`.  Each function's code is registered once, here: evaluating
+    /// a function expression makes a closure over the registered code and
+    /// copies none of it.
+    ///
+    /// The inline caches live in the code, so closures of the same code share
+    /// them.  Every cached fact is guarded by what it depends on (the
+    /// receiver's shape, the prototype's identity and shape, the callee
+    /// object's identity), never by which closure is running.
     pub(crate) fn register_function(&mut self, func: CompiledFunction) -> FuncId {
-        let id = FuncId(self.compiled_functions.len() as u32);
+        let first = self.compiled_functions.len();
         self.compiled_functions.push(func);
-        id
+        let mut parent = first;
+        while parent < self.compiled_functions.len() {
+            for index in 0..self.compiled_functions[parent].constants.len() {
+                let id = FuncId(self.compiled_functions.len() as u32);
+                let constant = &mut self.compiled_functions[parent].constants[index];
+                if !matches!(constant, Constant::Function(_)) {
+                    continue;
+                }
+                if let Constant::Function(nested) =
+                    std::mem::replace(constant, Constant::RegisteredFunction(id))
+                {
+                    self.compiled_functions.push(*nested);
+                }
+            }
+            parent += 1;
+        }
+        FuncId(first as u32)
     }
 
     /// Get a reference to a compiled function.

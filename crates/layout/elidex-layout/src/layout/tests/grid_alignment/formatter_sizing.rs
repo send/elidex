@@ -8,12 +8,12 @@ fn layout(dom: &mut EcsDom, root: Entity, paged: bool) {
     layout_authored(dom, root, Size::new(500., 500.), paged);
 }
 
-fn container(dom: &mut EcsDom, height: f32) -> Entity {
+fn container(dom: &mut EcsDom, doc: Entity, height: f32) -> Entity {
     let track =
         |size| GridTrackList::Explicit(TrackSection::from_tracks(vec![TrackSize::Length(size)]));
     add(
         dom,
-        None,
+        Some(doc),
         ComputedStyle {
             display: Display::Grid,
             grid_template_columns: track(100.),
@@ -31,7 +31,9 @@ fn inline_image_reconciles_its_auto_axis_with_the_authored_opposite_axis() {
             (WritingMode::VerticalRl, Length(120.), Dimension::Auto),
         ] {
             let mut dom = EcsDom::new();
+            let doc = dom.create_document_root();
             let image = dom.create_element_ownerless_fixture("img", Attributes::default());
+            assert!(dom.append_child(doc, image));
             dom.world_mut()
                 .insert(
                     image,
@@ -62,7 +64,8 @@ fn table_rows_determine_used_height_before_grid_distributes_auto_margins() {
     for paged in [false, true] {
         for (area, margin, inset) in [(100., Length(0.), 0.), (160., Dimension::Auto, 30.)] {
             let mut dom = EcsDom::new();
-            let grid = container(&mut dom, area);
+            let doc = dom.create_document_root();
+            let grid = container(&mut dom, doc, area);
             let table = add(
                 &mut dom,
                 Some(grid),
@@ -108,7 +111,8 @@ fn flex_lines_multicol_spanners_and_grid_rows_supply_their_own_auto_height() {
     for paged in [false, true] {
         for display in [Display::Flex, Display::Block, Display::Grid] {
             let mut dom = EcsDom::new();
-            let grid = container(&mut dom, 100.);
+            let doc = dom.create_document_root();
+            let grid = container(&mut dom, doc, 100.);
             let item = add(
                 &mut dom,
                 Some(grid),
@@ -149,7 +153,8 @@ fn fitted_table_includes_both_outer_spacing_edges() {
     for paged in [false, true] {
         for spacing in [0., 10.] {
             let mut dom = EcsDom::new();
-            let grid = container(&mut dom, 100.);
+            let doc = dom.create_document_root();
+            let grid = container(&mut dom, doc, 100.);
             let t = add(
                 &mut dom,
                 Some(grid),
@@ -196,9 +201,10 @@ fn fixed_grid_uses_the_scroll_limits_of_its_containing_block() {
         (true, Overflow::Hidden, 100.),
     ] {
         let mut dom = EcsDom::new();
+        let doc = dom.create_document_root();
         let root = add(
             &mut dom,
-            None,
+            Some(doc),
             ComputedStyle {
                 display: Display::Block,
                 ..Default::default()
@@ -260,7 +266,8 @@ fn auto_block_margins_exclude_the_item_from_the_shared_row_baseline() {
     for paged in [false, true] {
         for margin in [Length(0.), Dimension::Auto] {
             let mut dom = EcsDom::new();
-            let grid = container(&mut dom, 100.);
+            let doc = dom.create_document_root();
+            let grid = container(&mut dom, doc, 100.);
             {
                 let mut style = dom.world_mut().get::<&mut ComputedStyle>(grid).unwrap();
                 style.align_items = AlignItems::Baseline;

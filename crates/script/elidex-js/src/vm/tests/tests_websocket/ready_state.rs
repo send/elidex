@@ -121,3 +121,34 @@ fn feedback_order_error_and_close_observe_closed() {
         });
     }
 }
+
+#[test]
+fn error_listener_reaction_can_register_close_listener_in_same_terminal_task() {
+    with_ws_vm(false, |vm| {
+        super::open_ws(vm);
+        vm.eval(
+            r#"
+            globalThis.trace = [];
+            s.addEventListener("error", () => {
+                trace.push("error" + s.readyState);
+                Promise.resolve().then(() => {
+                    trace.push("reaction");
+                    s.addEventListener("close", () => trace.push("close" + s.readyState));
+                });
+            });
+        "#,
+        )
+        .unwrap();
+        inject_ws_event_and_tick(
+            vm,
+            0,
+            WsEvent::Closed {
+                code: 1006,
+                reason: String::new(),
+                was_clean: false,
+                failed: true,
+            },
+        );
+        assert_eval_string(vm, "trace.join(',')", "error3,reaction,close3");
+    });
+}

@@ -44,6 +44,10 @@ mod history_phase_sep_tests;
 #[path = "../app_turn_completion_tests.rs"]
 mod turn_completion_tests;
 
+#[cfg(test)]
+#[path = "../app_redirect_commit_tests.rs"]
+mod redirect_commit_tests;
+
 use std::sync::Arc;
 
 use winit::application::ApplicationHandler;

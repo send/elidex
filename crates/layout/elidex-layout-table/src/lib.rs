@@ -18,6 +18,7 @@
 //! - Cells are laid out twice (height probe + final positioning); could cache first pass
 
 mod algo;
+mod fixup;
 mod fragment;
 mod grid;
 mod helpers;
@@ -38,11 +39,12 @@ use elidex_plugin::{
 
 use algo::resolve_collapsed_borders;
 pub(crate) use algo::CollapsedBorders;
+pub use fixup::wrap_misparented_table_parts;
+use fixup::{fixup, Container};
 pub(crate) use grid::{
     build_cell_grid, cell_available_width, collect_all_rows, span_end_col, span_end_row, CellInfo,
     RowInfo,
 };
-pub use grid::{collect_anonymous_pool, inherit_for_anonymous};
 use helpers::{
     box_total_height, build_table_layout_box, collapse_adjusted_width, collect_col_info,
     compute_column_widths, resolve_table_height, TableColumnInput,
@@ -73,13 +75,7 @@ fn cell_baseline(cell_lb: &LayoutBox) -> f32 {
 /// table-cell generates an anonymous table-cell wrapper.
 fn wrap_non_cell_content_in_rows(dom: &mut EcsDom, all_rows: &[RowInfo]) {
     for row_info in all_rows {
-        grid::wrap_non_matching_children(
-            dom,
-            row_info.entity,
-            Display::TableCell,
-            Display::TableCell,
-            "td",
-        );
+        fixup(dom, row_info.entity, Container::Row);
     }
 }
 
@@ -281,12 +277,14 @@ pub fn layout_table(
     let content_x = offset_x + margin.left + border.left + padding.left;
     let mut cursor_y = offset_y + margin.top + border.top + padding.top;
 
+    // Wrap the children that are not proper table children in anonymous rows.
+    let anonymous_rows = fixup(dom, entity, Container::Table);
+
     // Collect children by role.
     let children = elidex_layout_block::composed_children_flat(dom, entity);
     let mut captions: Vec<Entity> = Vec::new();
     let mut row_groups: Vec<Entity> = Vec::new();
     let mut direct_rows: Vec<Entity> = Vec::new();
-    let mut direct_cells: Vec<Entity> = Vec::new();
 
     for &child in &children {
         let child_style = elidex_layout_block::get_style(dom, child);
@@ -296,16 +294,14 @@ pub fn layout_table(
                 row_groups.push(child);
             }
             Display::TableRow => direct_rows.push(child),
-            Display::TableCell => direct_cells.push(child),
-            Display::TableColumn | Display::TableColumnGroup | Display::None => {
-                // Col/colgroup widths are extracted separately below.
-            }
-            _ => {
-                // Treat unknown children as if they were in an anonymous cell.
-                direct_cells.push(child);
-            }
+            // Columns are read separately below. After fixup, what is left has no box.
+            _ => {}
         }
     }
+    // When the table is a slot that still has assigned nodes, its own children, such as a
+    // row made from the others, are not in the flat tree (DOM §4.2.2).
+    let found: std::collections::HashSet<Entity> = direct_rows.iter().copied().collect();
+    direct_rows.extend(anonymous_rows.iter().filter(|row| !found.contains(row)));
 
     // Partition captions by position relative to the table grid.
     // CSS Tables L3 §4.1: `top`/`bottom` are physical; `block-start`/`block-end`
@@ -355,19 +351,8 @@ pub fn layout_table(
         cursor_y += caption_top_height;
     }
 
-    // Wrap direct cells in an anonymous row (CSS 2.1 §17.2.1).
-    // Uses find_or_create_anonymous for idempotent re-layout.
-    if !direct_cells.is_empty() {
-        let anon_row = grid::find_or_create_anonymous(dom, entity, Display::TableRow, "tr");
-        for &cell in &direct_cells {
-            let _ = dom.append_child(anon_row, cell);
-        }
-        dom.prepare_slot_projections();
-        direct_rows.push(anon_row);
-    }
-
     // Collect all rows (from row groups + direct rows).
-    let all_rows = collect_all_rows(dom, &row_groups, &direct_rows);
+    let mut all_rows = collect_all_rows(dom, &row_groups, &direct_rows);
 
     // Identify thead/tfoot row groups for repetition in continuation fragments
     // (CSS 2.1 §17.5.4).
@@ -395,11 +380,41 @@ pub fn layout_table(
 
     // Build cell grid from rows.
     let (cells, num_cols, num_rows) = build_cell_grid(dom, &all_rows);
+    // The grid can be cut to fewer rows; nothing after it may name a row past the cut.
+    all_rows.truncate(num_rows);
 
     // Invariant: build_cell_grid guarantees cell indices are within bounds.
     debug_assert!(cells
         .iter()
         .all(|c| c.col < num_cols.max(1) && c.row < num_rows.max(1)));
+
+    // A caption may contain positioned descendants even when the grid has
+    // no cells. Finish both paths against the final table padding box.
+    let finish_table = |dom: &mut EcsDom, lb: LayoutBox, y: f32| {
+        dom.set_layout_box(entity, lb.clone());
+        let positions = elidex_layout_block::positioned::collect_abspos_static_positions(
+            dom,
+            &children,
+            Point::new(content_x, y),
+        );
+        let mut outcome = elidex_layout_block::LayoutOutcome::from(lb);
+        if !input.is_probe
+            && (dom.get_parent(entity).is_none()
+                || elidex_layout_block::positioned::owns_positioned_descendants(&style))
+        {
+            let env = elidex_layout_block::LayoutEnv::from_input(input, layout_child);
+            elidex_layout_block::positioned::layout_positioned_children(
+                dom,
+                entity,
+                &outcome.layout_box.padding_box(),
+                &positions,
+                &env,
+            );
+        } else {
+            outcome.static_positions = positions;
+        }
+        outcome
+    };
 
     if num_cols == 0 || num_rows == 0 {
         // Empty table.
@@ -440,8 +455,7 @@ pub fn layout_table(
             height,
             None,
         );
-        dom.set_layout_box(entity, lb.clone());
-        return lb.into();
+        return finish_table(dom, lb, cursor_y);
     }
 
     let spacing_h = if is_collapse {
@@ -778,6 +792,54 @@ pub fn layout_table(
         dom.set_layout_box(cell.entity, cell_lb);
     }
 
+    // Rows and row groups are sized here, without child dispatch. Finish
+    // their positioned descendants once the cell coordinates are final.
+    if !input.is_probe {
+        let env = elidex_layout_block::LayoutEnv::from_input(input, layout_child);
+        let inline_extent = (total_table_width - 2. * spacing_h).max(0.);
+        let finish_rows =
+            |dom: &mut EcsDom, owner, owner_style: &ComputedStyle, start: usize, end: usize| {
+                if !elidex_layout_block::positioned::owns_positioned_descendants(owner_style)
+                    || start >= end
+                    || end > num_rows
+                {
+                    return;
+                }
+                let offset = row_y_offsets[start];
+                let extent = row_y_offsets[end - 1] + row_heights[end - 1] - offset;
+                let area = if is_horizontal_wm {
+                    elidex_plugin::Rect::new(
+                        content_x + spacing_h,
+                        cursor_y + offset,
+                        inline_extent,
+                        extent,
+                    )
+                } else {
+                    elidex_plugin::Rect::new(
+                        cursor_y + offset,
+                        content_x + spacing_h,
+                        extent,
+                        inline_extent,
+                    )
+                };
+                elidex_layout_block::positioned::layout_positioned_children(
+                    dom,
+                    owner,
+                    &area,
+                    &std::collections::HashMap::new(),
+                    &env,
+                );
+            };
+        for (index, row) in all_rows.iter().enumerate() {
+            finish_rows(dom, row.entity, &row_styles[index], index, index + 1);
+        }
+        for group in &row_group_infos {
+            if let Some(owner) = dom.get_parent(all_rows[group.start_row].entity) {
+                finish_rows(dom, owner, &group.style, group.start_row, group.end_row);
+            }
+        }
+    }
+
     // Advance cursor past the table rows.
     cursor_y += table_content_height_from_rows;
 
@@ -858,37 +920,11 @@ pub fn layout_table(
         final_content_h,
         table_baseline,
     );
-    dom.set_layout_box(entity, lb.clone());
-
-    // Layout positioned descendants owned by this containing block.
-    // CSS 2.1 §17.2: the table establishes a CB for absolute children
-    // when it is itself positioned (or is the root).
-    // CSS Transforms L1 §2: transform establishes CB for all descendants.
-    let is_root = dom.get_parent(entity).is_none();
-    let is_cb = style.position != elidex_plugin::Position::Static || is_root || style.has_transform;
-    if is_cb {
-        let static_positions = elidex_layout_block::positioned::collect_abspos_static_positions(
-            dom,
-            &children,
-            elidex_plugin::Point::new(content_x, cursor_y),
-        );
-        let pb = lb.padding_box();
-        let pos_env = elidex_layout_block::LayoutEnv::from_input(input, layout_child);
-        elidex_layout_block::positioned::layout_positioned_children(
-            dom,
-            entity,
-            &pb,
-            &static_positions,
-            &pos_env,
-        );
-    }
-
-    elidex_layout_block::LayoutOutcome {
-        layout_box: lb,
-        break_token: result_break_token,
-        propagated_break_before,
-        propagated_break_after,
-    }
+    let mut outcome = finish_table(dom, lb, cursor_y);
+    outcome.break_token = result_break_token;
+    outcome.propagated_break_before = propagated_break_before;
+    outcome.propagated_break_after = propagated_break_after;
+    outcome
 }
 
 use fragment::compute_table_fragmentation;

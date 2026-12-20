@@ -1,10 +1,10 @@
-"""Controls T1-T8 for the local CI lock wrapper (`scripts/ci_lock.py`, launcher
+"""Controls T1-T13 for the local CI lock wrapper (`scripts/ci_lock.py`, launcher
 `scripts/ci-lock.sh`; plan docs/plans/2026-12-local-ci-exclusive-lock.md, section 5.1).
 
 Every test runs the real wrapper with `sys.executable` (T7: through the real launcher) on a
 `--lock-file` inside the test's own temporary directory, never the machine-wide LOCK_PATH. T8
-starts three short-lived processes at once (wrapper A, A's child, wrapper B); every other test
-starts at most two: the wrapper and its one child. When a test needs a holder, the test
+and T10 start three short-lived processes at once (wrapper A, wrapper B, one child); every other
+test starts at most two. When a test needs a holder, the test
 process itself holds the lock on a descriptor. Progress is driven by the wrapper's stderr
 lines, by pipes and by marker files; HANG only bounds a wait that should end on its own. One
 wait is a deliberate negative observation (T1: the wrapper is still blocked after
@@ -40,9 +40,11 @@ SELF_KILL = "import os, signal; os.kill(os.getpid(), signal.SIGKILL)"
 # Writes its pid to argv[1], then blocks until stdin closes.
 PARK = "import os, sys; open(sys.argv[1], 'w').write(str(os.getpid())); sys.stdin.read()"
 # On the signal named argv[3]: writes argv[2], waits for stdin to close, exits 0. Its pid goes to
-# argv[1] once the handler is in place.
+# argv[1] once the handler is in place. It sleeps in short steps, not in signal.pause(): a signal
+# that comes just before a pause is not seen until the next one ("Signals during waits" in
+# scripts/ci_lock.py).
 TRAP = (
-    "import os, signal, sys\n"
+    "import os, signal, sys, time\n"
     "def on_sig(signum, frame):\n"
     "    open(sys.argv[2], 'w').close()\n"
     "    sys.stdin.read()\n"
@@ -50,7 +52,7 @@ TRAP = (
     "signal.signal(getattr(signal, sys.argv[3]), on_sig)\n"
     "open(sys.argv[1], 'w').write(str(os.getpid()))\n"
     "while True:\n"
-    "    signal.pause()\n"
+    "    time.sleep(0.02)\n"
 )
 ARGV_OUT = "import json, sys; open(sys.argv[1], 'w').write(json.dumps(sys.argv[2:])); sys.exit(7)"
 
@@ -104,6 +106,28 @@ class LockTest(unittest.TestCase):
             return False
         finally:
             os.close(fd)
+
+    def queue_dir(self):
+        return self.lock + ".queue"
+
+    def hold_ticket(self, number):
+        """Stand in the queue as a live run with ticket `number`; returns its release."""
+        os.makedirs(self.queue_dir(), exist_ok=True)
+        path = os.path.join(self.queue_dir(), str(number))
+        fds = [os.open(path, os.O_RDONLY | os.O_CREAT, 0o644)]
+        fcntl.flock(fds[0], fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+        def leave():
+            if fds:
+                os.close(fds.pop())
+
+        self.addCleanup(leave)
+        return leave
+
+    def assert_still_waiting(self, p, marker):
+        with self.assertRaises(subprocess.TimeoutExpired):
+            p.wait(timeout=WAITING_PROBE)
+        self.assertFalse(os.path.exists(marker), "the child ran before its turn")
 
     # The wrapper.
 
@@ -260,6 +284,8 @@ class TestCiLock(LockTest):
                     self.signal_case(getattr(signal, name), name)
 
     def signal_case(self, signum, name):
+        # A lock of its own: a case that failed leaves its wrapper holding the lock until cleanup.
+        self.lock = self.path(name + ".lock")
         pid_file, termed = self.path(name + ".pid"), self.path(name + ".termed")
         p = self.start(child(TRAP, pid_file, termed, name), stdin=subprocess.PIPE)
         self.kill_later(pid_file)
@@ -338,6 +364,94 @@ class TestCiLock(LockTest):
         self.assertEqual(a.wait(timeout=HANG), 0)
         tail = self.rest(b)
         self.assertEqual(b.returncode, 0, tail)
+
+    def test_T9_an_earlier_ticket_goes_first_even_when_the_lock_is_free(self):
+        leave = self.hold_ticket(3)
+        marker = self.path("ran")
+        p = self.start(child(TOUCH, marker))
+        self.assertIn("; 1 ahead in the queue", self.next_line(p))
+        self.assert_still_waiting(p, marker)
+        self.assertTrue(self.lock_is_free(), "the wrapper took the lock before its turn")
+        leave()
+        tail = self.rest(p)
+        self.assertEqual(p.returncode, 0, tail)
+        self.assertIn("ci-lock: acquired after ", tail)
+        self.assertEqual(os.listdir(self.queue_dir()), [], "a ticket was left behind")
+
+    def test_T10_two_waiters_run_in_order_of_arrival(self):
+        order = self.path("order")
+        append = "import sys; open(sys.argv[1], 'a').write(sys.argv[2])"
+        self.hold()
+        a = self.start(child(append, order, "a"))
+        self.assertIn("; 0 ahead in the queue", self.next_line(a))
+        b = self.start(child(append, order, "b"))
+        self.assertIn("; 1 ahead in the queue", self.next_line(b))
+        self.release()
+        for p in (a, b):
+            tail = self.rest(p)
+            self.assertEqual(p.returncode, 0, tail)
+        self.assertEqual(read(order), "ab")
+
+    def test_T11_a_dead_run_blocks_nobody_and_hides_nobody(self):
+        # A live run, then one that dies while it waits: the third still waits for the first.
+        leave = self.hold_ticket(1)
+        dead = self.start(child(TOUCH, self.path("dead")))
+        self.assertIn("; 1 ahead in the queue", self.next_line(dead))
+        dead.kill()
+        dead.wait(timeout=HANG)
+        self.assertIn("2", os.listdir(self.queue_dir()))
+        marker = self.path("ran")
+        p = self.start(child(TOUCH, marker))
+        self.assertIn("; 1 ahead in the queue", self.next_line(p))
+        self.assert_still_waiting(p, marker)
+        leave()
+        tail = self.rest(p)
+        self.assertEqual(p.returncode, 0, tail)
+        self.assertFalse(os.path.exists(self.path("dead")))
+        self.assertEqual(os.listdir(self.queue_dir()), [])
+
+    def test_T12_without_a_usable_queue_the_lock_still_excludes(self):
+        open(self.queue_dir(), "w").close()  # a file where the directory belongs
+        self.hold()
+        marker = self.path("ran")
+        p = self.start(child(TOUCH, marker))
+        self.assertIn("order of arrival is not kept", self.next_line(p))
+        self.assertIn("ci-lock: waiting for ", self.next_line(p))
+        self.assert_still_waiting(p, marker)
+        self.release()
+        tail = self.rest(p)
+        self.assertEqual(p.returncode, 0, tail)
+        self.assertTrue(os.path.exists(marker))
+
+    def test_T13_a_queue_that_breaks_during_the_wait_costs_only_the_order(self):
+        # An earlier ticket that can no longer be opened, then a queue nothing can be removed
+        # from: the run still waits for the lock, and runs. The ticket becomes a link to itself,
+        # which root cannot open either; for root the second case breaks nothing and passes.
+        for broken, says in (("2", True), ("", False)):
+            with self.subTest(broken=broken or "the directory"):
+                leave = [self.hold_ticket(1), self.hold_ticket(2)]
+                self.hold()
+                marker = self.path("ran" + broken)
+                p = self.start(child(TOUCH, marker))
+                self.assertIn("; 2 ahead in the queue", self.next_line(p))
+                path = os.path.join(self.queue_dir(), broken)
+                if broken:
+                    os.symlink(path, path + ".link")
+                    os.replace(path + ".link", path)
+                else:
+                    os.chmod(path, 0o500)
+                    self.addCleanup(os.chmod, path, 0o700)
+                leave[0]()
+                if says:
+                    self.assertIn("order of arrival is not kept", self.next_line(p))
+                leave[1]()
+                self.assert_still_waiting(p, marker)
+                self.release()
+                tail = self.rest(p)
+                self.assertEqual(p.returncode, 0, tail)
+                self.assertTrue(os.path.exists(marker))
+                if broken:
+                    os.unlink(path)
 
 
 if __name__ == "__main__":
