@@ -285,3 +285,48 @@ fn live_array_flat_can_reenter_the_same_source_through_a_getter() {
         "
     ));
 }
+
+#[test]
+fn array_runs_resume_after_inherited_getter_in_both_directions() {
+    assert!(eval_bool(
+        r"
+        var a = [1,2,,4,5], hits = 0;
+        var proto = Object.create(Array.prototype);
+        Object.defineProperty(proto, '2', { get: function() {
+            hits++;
+            this[1] = 9;
+            this[3] = 8;
+            return 7;
+        }});
+        Object.setPrototypeOf(a, proto);
+        var early = a.indexOf(2) === 1 && a.lastIndexOf(4) === 3 && hits === 0;
+        var forward = a.indexOf(8) === 3 && hits === 1;
+        a[1] = 2;
+        var backward = a.lastIndexOf(9) === 1 && hits === 2;
+        a[3] = 4;
+        var copy = a.slice(1, 4);
+        a[3] = 4;
+        var joined = [0].concat(a);
+        early && forward && backward && hits === 4 &&
+            copy.join() === '9,7,8' && joined.join() === '0,1,9,7,8,5';
+        "
+    ));
+}
+
+#[test]
+fn array_runs_use_current_storage_with_the_original_range() {
+    assert!(eval_bool(
+        r"
+        var a = [1,2,3], b = [1,2,3], c = [1,2,3];
+        var forward = a.indexOf(3, {valueOf(){ a.pop(); a.pop(); return 0; }});
+        var back = b.lastIndexOf(1, {valueOf(){ b.pop(); b.pop(); return 2; }});
+        var copy = c.slice({valueOf(){ c.pop(); c.pop(); return 0; }});
+        var sparse = [1,2,,NaN,5];
+        forward === -1 && back === 0 && copy.length === 3 &&
+            copy[0] === 1 && !(1 in copy) && !(2 in copy) &&
+            sparse.includes(NaN) && sparse.indexOf(NaN) === -1 &&
+            sparse.includes(undefined) && sparse.lastIndexOf(undefined) === -1 &&
+            !(2 in sparse.slice()) && !(2 in sparse.concat());
+        "
+    ));
+}
