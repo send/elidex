@@ -34,10 +34,8 @@ pub(super) fn array_iterator(
 ///
 /// §7.4.11: any abrupt completion *after* `.next()` succeeded (e.g.
 /// `mapFn` throws, or the result exceeds `DENSE_ARRAY_LEN_LIMIT`) must
-/// call `IteratorClose` on the iterator.  If that `.return()` itself
-/// throws, its error takes precedence over the original abrupt.  An
-/// abrupt from `.next()` itself does NOT close — per spec, an iterator
-/// that threw is already considered closed.
+/// call `IteratorClose` and preserve the incoming throw (step 5).
+/// An abrupt from the step itself does not close the iterator.
 pub(super) fn drain_iterator(
     ctx: &mut NativeContext<'_>,
     iter_val: JsValue,
@@ -62,25 +60,14 @@ pub(super) fn drain_iterator(
         };
         let mapped = match mapped_result {
             Ok(v) => v,
-            Err(e) => return Err(close_with_precedence(&mut ctx, iter_val, e)),
+            Err(e) => return Err(ctx.vm.close_on_throw(iter_val, e)),
         };
         ctx.vm.stack.push(mapped);
         if let Err(e) = check_len(ctx.vm.stack.len() - start) {
-            return Err(close_with_precedence(&mut ctx, iter_val, e));
+            return Err(ctx.vm.close_on_throw(iter_val, e));
         }
     }
     Ok(ctx.vm.stack[start..].to_vec())
-}
-
-/// Helper: close `iter_val` via `.return()` and return the higher-
-/// precedence error — a throw from `.return()` wins over the triggering
-/// abrupt completion (§7.4.11 IteratorClose step 6-7).
-fn close_with_precedence(
-    ctx: &mut NativeContext<'_>,
-    iter_val: JsValue,
-    fallback: VmError,
-) -> VmError {
-    ctx.vm.iter_close(iter_val).err().unwrap_or(fallback)
 }
 
 /// `Array.from(arrayLike, mapFn?, thisArg?)` — create array from iterable/array-like.

@@ -65,12 +65,8 @@ impl VmInner {
         let start = frame.stack.len();
         while let Some(value) = frame.iter_next_with_method(iterator, next)? {
             if frame.stack.len() - start >= DENSE_ARRAY_LEN_LIMIT {
-                // Preserve close-error precedence at the implementation limit.
                 frame.stack.truncate(start);
-                return Err(frame
-                    .iter_close(iterator)
-                    .err()
-                    .unwrap_or_else(|| VmError::range_error(limit_error)));
+                return Err(frame.close_on_throw(iterator, VmError::range_error(limit_error)));
             }
             frame.stack.push(value);
         }

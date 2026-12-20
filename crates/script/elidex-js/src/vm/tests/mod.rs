@@ -142,6 +142,7 @@ mod tests_insertion_adoption;
 mod tests_integration_fetch;
 mod tests_integration_pr5b;
 mod tests_intersection_observer;
+mod tests_iterator_close;
 mod tests_json;
 mod tests_json_shortcut_date;
 #[cfg(feature = "engine")]

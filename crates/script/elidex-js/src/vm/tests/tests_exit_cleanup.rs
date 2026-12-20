@@ -112,10 +112,9 @@ fn close_order_depends_on_nesting_and_not_jump_kind() {
         trace(&format!("{head} for (var x of seq('close')) {{ tick(); try {{ {jump}; }} finally {{ log.push('fin'); }} }} }}"), "fin,close");
         trace(&format!("{head} try {{ for (var x of seq('close',true)) {{ tick(); {jump}; }} }} catch(e) {{ log.push(e); }} }}"), "close,B");
     }
-    // Known defect #11-vm-iteratorclose-precedence-convention (§7.4.11 step 5).
     trace(
         "for (var x of seq('close',true)) { tick(); throw 'A'; }",
-        "close,throw-B",
+        "close,throw-A",
     );
     trace(
         "for (var x of seq('close')) { tick(); throw 'A'; }",
@@ -208,12 +207,11 @@ fn close_and_step_throw_controls() {
         "throw-A",
     );
     trace("var it=seq('close'); it.return=function(){return 1;}; for(var x of it) { tick(); throw 'A'; }", "throw-A");
-    // Known defects #11-vm-iteratorclose-precedence-convention (result and both throws).
-    trace("var it=seq('close'); it.return=function(){return 1;}; for(var x of it) { tick(); break; } log.push('after');", "after");
-    trace("var it=seq('outer'); it.return=function(){log.push('outer'); throw 'C';}; L: { for(var x of it) { tick(); for(var y of seq('inner',true)) { tick(); break L; } } }", "inner,outer,throw-C");
+    trace("var it=seq('close'); it.return=function(){return 1;}; try { for(var x of it) { tick(); break; } log.push('after'); } catch(e) { log.push(e.name); }", "TypeError");
+    trace("var it=seq('outer'); it.return=function(){log.push('outer'); throw 'C';}; L: { for(var x of it) { tick(); for(var y of seq('inner',true)) { tick(); break L; } } }", "inner,outer,throw-B");
     trace(
-        "const x=1; for (x of seq('close',true)) { tick(); }",
-        "close,throw-B",
+        "const x=1; try { for (x of seq('close',true)) { tick(); } } catch(e) { log.push(e.name); }",
+        "close,TypeError",
     );
     trace("for(var x of seq('close',true)) { tick(); continue; }", "");
 }

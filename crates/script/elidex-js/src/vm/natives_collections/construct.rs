@@ -1,5 +1,4 @@
 //! ECMA-262 §§24.1.1.1 and 24.2.2.1. Capture the adder before getting the iterator.
-use super::super::value::VmErrorKind;
 use super::{JsValue, ObjectId, PropertyKey, VmError, VmInner};
 
 pub(super) fn populate<const MAP: bool>(
@@ -75,13 +74,7 @@ fn drain(
         let mut step = frame.push_stack_scope();
         step.stack.push(item);
         if let Err(error) = consume(&mut step, item) {
-            // §7.4.11 steps 5–6. Preserve the original throw through return's
-            // getter and call, including when either raises a second exception.
-            if let VmErrorKind::ThrowValue(v) = &error.kind {
-                step.stack.push(*v);
-            }
-            let _ = step.iter_close(iterator);
-            return Err(error);
+            return Err(step.close_on_throw(iterator, error));
         }
     }
     Ok(())
