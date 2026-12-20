@@ -63,6 +63,14 @@ impl Collection {
         self.order.values().copied()
     }
 
+    // Resuming from a sequence number survives clear, deletion and reinsertion.
+    // insert reserves u64::MAX as the one-past-the-end position.
+    pub(super) fn advance(&self, position: &mut u64) -> Option<(JsValue, JsValue)> {
+        let (&seq, &(key, value)) = self.order.range(*position..).next()?;
+        *position = seq + 1;
+        Some((key, value.unwrap_or(key)))
+    }
+
     pub(super) fn len(&self) -> usize {
         self.index.len()
     }

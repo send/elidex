@@ -48,6 +48,7 @@ impl VmInner {
                 ("delete", delete::<true>, 1),
                 ("has", has::<true>, 1),
                 ("clear", clear::<true>, 0),
+                ("forEach", for_each::<true>, 1),
             ],
         ));
         self.set_prototype = Some(self.collection_prototype(
@@ -59,6 +60,7 @@ impl VmInner {
                 ("delete", delete::<false>, 1),
                 ("has", has::<false>, 1),
                 ("clear", clear::<false>, 0),
+                ("forEach", for_each::<false>, 1),
             ],
         ));
     }
@@ -236,5 +238,31 @@ fn clear<const MAP: bool>(
     _: &[JsValue],
 ) -> Result<JsValue, VmError> {
     receiver::<MAP>(ctx.vm, this)?.clear();
+    Ok(JsValue::Undefined)
+}
+
+/// ECMA-262 §§24.1.3.5 and 24.2.4.7. Reacquire the live list after each callback.
+fn for_each<const MAP: bool>(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    receiver::<MAP>(ctx.vm, this)?;
+    let callback = arg(args, 0);
+    let this_arg = arg(args, 1);
+    let JsValue::Object(id) = callback else {
+        return Err(VmError::type_error("Expected a callable"));
+    };
+    if !ctx.get_object(id).kind.is_callable() {
+        return Err(VmError::type_error("Expected a callable"));
+    }
+    let mut roots = ctx.vm.push_stack_scope();
+    roots.stack.extend([this, callback, this_arg]);
+    let mut position = 0;
+    while let Some((key, value)) = receiver::<MAP>(&mut roots, this)?.advance(&mut position) {
+        let mut step = roots.push_stack_scope();
+        step.stack.extend([key, value]);
+        step.call(id, this_arg, &[value, key, this])?;
+    }
     Ok(JsValue::Undefined)
 }
