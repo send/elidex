@@ -366,6 +366,8 @@ impl VmInner {
         let return_key = PropertyKey::String(self.well_known.return_str);
         let result = match get_property(self, iter_id, return_key) {
             Some(return_result) => match self.resolve_property(return_result, iter_val) {
+                // §7.4.11 step 4.b and §7.3.10 step 2: an absent return method.
+                Ok(method) if method.is_nullish() => Ok(()),
                 Ok(return_fn) => self.call_value(return_fn, iter_val, &[]).map(|_| ()),
                 Err(e) => Err(e),
             },

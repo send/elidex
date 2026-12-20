@@ -99,3 +99,15 @@ fn early_close_finishes_generator_once() {
         "finally,1,true",
     );
 }
+
+#[test]
+fn nullish_return_is_absent_on_empty_and_short_bindings() {
+    for method in ["null", "undefined"] {
+        for (pattern, expected) in [("[]", ""), ("[x]", "a1")] {
+            trace(
+                &format!("let it=seq('a',live);it.return={method};let {pattern}=it;"),
+                expected,
+            );
+        }
+    }
+}
