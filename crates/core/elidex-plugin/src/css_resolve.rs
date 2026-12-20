@@ -104,6 +104,49 @@ pub fn resolve_dimension(value: &CssValue, ctx: &ResolveContext) -> Dimension {
     }
 }
 
+/// CSS Values 4 §10.12: apply the size range at computed-value time.
+#[must_use]
+pub fn resolve_non_negative_dimension(value: &CssValue, ctx: &ResolveContext) -> Dimension {
+    match resolve_dimension(value, ctx) {
+        Dimension::Length(px) => Dimension::Length(px.max(0.)),
+        Dimension::Percentage(p) => Dimension::Percentage(p.max(0.)),
+        Dimension::Auto => Dimension::Auto,
+    }
+}
+
+/// Resolve sizes whose grammar excludes auto (padding and gaps).
+#[must_use]
+pub fn resolve_spacing_dimension(value: &CssValue, ctx: &ResolveContext) -> Dimension {
+    match resolve_non_negative_dimension(value, ctx) {
+        Dimension::Auto => Dimension::ZERO,
+        size => size,
+    }
+}
+
+/// Resolve length math only when it needs no percentage basis.
+#[must_use]
+pub fn absolute_calc(expr: &CalcExpr, ctx: &ResolveContext) -> Option<f32> {
+    match calc_length_percentage(expr, ctx) {
+        (px, None) => px,
+        _ => None,
+    }
+}
+
+/// Compute a flex basis while retaining standalone percentages.
+#[must_use]
+pub fn resolve_flex_basis(value: &CssValue, ctx: &ResolveContext) -> crate::FlexBasis {
+    use crate::FlexBasis;
+    match value {
+        CssValue::Keyword(k) if k == "content" => FlexBasis::Content,
+        CssValue::Calc(expr) if expr.contains_percentage() => FlexBasis::Auto,
+        _ => match resolve_non_negative_dimension(value, ctx) {
+            Dimension::Length(px) => FlexBasis::Length(px),
+            Dimension::Percentage(p) => FlexBasis::Percentage(p),
+            Dimension::Auto => FlexBasis::Auto,
+        },
+    }
+}
+
 /// Resolve a [`CssValue`] to a pixel value (for padding/border-width).
 ///
 /// # Percentage handling
@@ -155,7 +198,12 @@ fn calc_result(value: f64) -> f32 {
     if value.is_nan() {
         0.
     } else {
-        value.clamp(f64::from(f32::MIN), f64::from(f32::MAX)) as f32
+        let narrowed = value.clamp(f64::from(f32::MIN), f64::from(f32::MAX)) as f32;
+        if narrowed == 0. {
+            0.
+        } else {
+            narrowed
+        }
     }
 }
 
@@ -247,8 +295,7 @@ pub fn parse_length_or_percentage(
 
 /// Parse a non-negative length or percentage value.
 ///
-/// Delegates to [`parse_length_or_percentage`] and then rejects negative
-/// lengths and negative percentages.
+/// Reject negative literals and leave calculations for computed-value resolution.
 ///
 /// # Errors
 ///
@@ -256,16 +303,8 @@ pub fn parse_length_or_percentage(
 pub fn parse_non_negative_length_or_percentage(
     input: &mut cssparser::Parser<'_, '_>,
 ) -> Result<CssValue, ParseError> {
-    let value = parse_length_or_percentage(input)?;
-    match &value {
-        CssValue::Length(v, _) if *v < 0.0 => {
-            Err(ParseError::simple("negative values not allowed"))
-        }
-        CssValue::Percentage(p) if *p < 0.0 => {
-            Err(ParseError::simple("negative values not allowed"))
-        }
-        _ => Ok(value),
-    }
+    strict::parse_non_negative_length_or_percentage(input)
+        .map_err(|()| ParseError::simple("expected non-negative length or percentage"))
 }
 
 /// Parse a non-negative length value (no percentages).
@@ -316,7 +355,7 @@ pub fn parse_length_percentage_auto_or_none(
     if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
         return Ok(CssValue::Auto); // `none` maps to Auto (unconstrained)
     }
-    parse_length_or_percentage(input)
+    parse_non_negative_length_or_percentage(input)
 }
 
 /// Convert a [`Dimension`] to a [`CssValue`].

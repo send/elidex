@@ -271,17 +271,20 @@ fn parse_calc_value(input: &mut Parser, depth: u32, nodes: &mut u32) -> Result<C
         return Ok(expr);
     }
 
+    // CSS Values 4 §10.9.2: tokens have only one zero. Arithmetic
+    // inside a calculation may subsequently produce a signed zero.
+    let literal = |n: f32| if n == 0. { 0. } else { n };
     let token = input.next().map_err(|_| ())?;
     match *token {
-        Token::Number { value, .. } if value.is_finite() => Ok(CalcExpr::Number(value)),
+        Token::Number { value, .. } if value.is_finite() => Ok(CalcExpr::Number(literal(value))),
         Token::Dimension {
             value, ref unit, ..
         } if value.is_finite() => {
             let u = parse_length_unit(unit)?;
-            Ok(CalcExpr::Length(value, u))
+            Ok(CalcExpr::Length(literal(value), u))
         }
         Token::Percentage { unit_value, .. } if unit_value.is_finite() => {
-            Ok(CalcExpr::Percentage(unit_value * 100.0))
+            Ok(CalcExpr::Percentage(literal(unit_value) * 100.0))
         }
         _ => Err(()),
     }
@@ -567,6 +570,24 @@ mod tests {
     fn calc_allows_length_plus_percentage() {
         // Both are dimensional — allowed in length-percentage contexts.
         assert!(length_or_pct("calc(10px + 50%)").is_ok());
+    }
+
+    #[test]
+    fn calc_shares_block_budgets() {
+        let nested = "calc((".repeat(16);
+        let ends = "))".repeat(16);
+        assert!(length_or_pct(&format!("calc({nested}1px{ends})")).is_ok());
+        assert!(length_or_pct(&format!("calc({nested}(1px){ends})")).is_err());
+        // 127 leaves, 126 additions and three inner blocks.
+        let group = |n| vec!["1px"; n].join(" + ");
+        let expr = format!(
+            "calc({}) + calc({}) + calc({})",
+            group(42),
+            group(42),
+            group(43)
+        );
+        assert!(length_or_pct(&format!("calc({expr})")).is_ok());
+        assert!(length_or_pct(&format!("calc(({expr}))")).is_err());
     }
 
     #[test]

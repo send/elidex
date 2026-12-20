@@ -85,13 +85,6 @@ impl IndexedRule {
                             elidex_plugin::css_resolve::resolve_length(*v, *unit, reference),
                             LengthUnit::Px,
                         ),
-                        CssValue::Calc(expr)
-                            if name == "flex-basis" && !expr.contains_percentage() =>
-                        {
-                            let px =
-                                elidex_plugin::css_resolve::resolve_calc_expr(expr, 0., reference);
-                            CssValue::Length(px.max(0.), LengthUnit::Px)
-                        }
                         CssValue::TransformList(functions) => CssValue::TransformList(
                             functions
                                 .iter()
@@ -106,6 +99,9 @@ impl IndexedRule {
                             CssValue::Number(elidex_plugin::css_resolve::resolve_flex_factor(
                                 value, reference,
                             )?)
+                        }
+                        CssValue::Calc(expr) => {
+                            computed_math(name, expr, reference).unwrap_or_else(|| value.clone())
                         }
                         _ => value.clone(),
                     })
@@ -147,10 +143,67 @@ impl IndexedRule {
     }
 }
 
+// CSS Values 4 §§10.11–12: compute endpoints before interpolation. Only
+// font-relative percentages have their basis here.
+fn computed_math(
+    name: &str,
+    expr: &elidex_plugin::CalcExpr,
+    reference: &elidex_plugin::ResolveContext,
+) -> Option<CssValue> {
+    use elidex_plugin::css_resolve::{absolute_calc, resolve_calc_expr};
+    let px = if matches!(name, "font-size" | "line-height") {
+        resolve_calc_expr(expr, reference.em_base, reference)
+    } else {
+        absolute_calc(expr, reference)?
+    };
+    let signed = name.starts_with("margin-")
+        || matches!(
+            name,
+            "top"
+                | "right"
+                | "bottom"
+                | "left"
+                | "vertical-align"
+                | "outline-offset"
+                | "text-indent"
+                | "letter-spacing"
+                | "word-spacing"
+                | "background-position"
+        );
+    Some(CssValue::Length(
+        if signed { px } else { px.max(0.) },
+        LengthUnit::Px,
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{engine::AnimationEngine, parse::parse_keyframes};
+
+    #[test]
+    fn perspective_calculations_interpolate_as_lengths() {
+        let mut engine = AnimationEngine::new();
+        let mut rule = parse_keyframes("depth", "from {opacity:0} to {opacity:1}");
+        for (frame, px) in rule.keyframes.iter_mut().zip([100., 300.]) {
+            let declaration = &mut frame.declarations[0];
+            declaration.property = "perspective".into();
+            declaration.value = CssValue::Calc(Box::new(elidex_plugin::CalcExpr::Length(
+                px,
+                LengthUnit::Px,
+            )));
+        }
+        engine.register_keyframes(rule);
+        assert_eq!(
+            engine.keyframe_values(
+                "depth",
+                KeyframeSample::Progress(0.5),
+                Some(&TimingFunction::Linear),
+                None
+            ),
+            vec![("perspective".into(), CssValue::Length(200., LengthUnit::Px))]
+        );
+    }
 
     #[test]
     fn backwards_fill_uses_last_declaration_at_start_offset() {

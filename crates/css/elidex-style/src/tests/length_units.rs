@@ -38,8 +38,9 @@ fn unknown_length_units_do_not_override_valid_declarations() {
     }
 }
 
+// Inspect computed functions here. CSSOM resolved transforms use a matrix.
 #[test]
-fn perspective_preserves_units_until_computed() {
+fn perspective_computed_functions_preserve_units_until_computed() {
     for (specified, px) in [
         ("2em", "40px"),
         ("72pt", "96px"),
@@ -56,7 +57,7 @@ fn perspective_preserves_units_until_computed() {
         assert_eq!(inline.get("transform"), Some(value.as_str()));
         let style = style_for(&format!("font-size:20px;transform:{value}"));
         assert_eq!(
-            serialize_resolved_value("transform", &style),
+            get_computed("transform", &style).to_css_string(),
             format!("perspective({px})")
         );
     }
@@ -76,7 +77,7 @@ fn perspective_zero_and_none_have_distinct_projections() {
         ));
         assert_eq!(serialize_resolved_value("perspective", &style), computed);
         assert_eq!(
-            serialize_resolved_value("transform", &style),
+            get_computed("transform", &style).to_css_string(),
             format!("perspective({computed})")
         );
         let matrix = elidex_plugin::transform_math::function_to_4x4_no_resolve(&style.transform[0]);
@@ -123,6 +124,76 @@ fn calc_nested_functions_and_zero_divisors() {
                 CssValue::Auto
             ]),
             "{expr}"
+        );
+    }
+}
+
+#[test]
+fn literal_ranges_precede_cascade_and_calc_ranges_follow_evaluation() {
+    let style = style_for("font-size:20px;font-size:-1svh;line-height:30px;line-height:-1dvh;width:80px;width:-1svw;padding-left:8px;padding:-1dvw");
+    assert_eq!(style.font_size, 20.);
+    assert_eq!(style.line_height, elidex_plugin::LineHeight::Px(30.));
+    assert_eq!(style.width, Dimension::Length(80.));
+    assert_eq!(style.padding.left, Dimension::Length(8.));
+    let style=style_for("width:calc(-1px / 0);height:calc(calc(-5px));min-width:calc(-1in);max-height:calc(-1px);margin-left:calc(-1px)");
+    for size in [style.width, style.height, style.min_width, style.max_height] {
+        assert_eq!(size, Dimension::ZERO);
+    }
+    assert_eq!(style.margin_left, Dimension::Length(-1.));
+}
+
+#[test]
+fn signed_zero_is_internal_to_math() {
+    let style = style_for(
+        "padding-left:calc(1px / -0);padding-right:calc(1px / (-1 * 0));margin-left:calc(-1px * 0)",
+    );
+    assert_eq!(style.padding.left, Dimension::Length(f32::MAX));
+    assert_eq!(style.padding.right, Dimension::ZERO);
+    let Dimension::Length(px) = style.margin_left else {
+        panic!()
+    };
+    assert_eq!(px.to_bits(), 0);
+}
+
+#[test]
+fn math_uses_parent_then_element_font_size() {
+    let style =
+        style_for("font-size:calc(5svh);line-height:calc(calc(40px));transform:perspective(2em)");
+    assert_eq!(style.font_size, 30.);
+    assert_eq!(style.line_height, elidex_plugin::LineHeight::Px(40.));
+    assert_eq!(
+        get_computed("transform", &style).to_css_string(),
+        "perspective(60px)"
+    );
+    let style = style_for("font-size:calc(50% + 1em);line-height:calc(1em + 50%)");
+    assert_eq!(style.font_size, 24.);
+    assert_eq!(style.line_height, elidex_plugin::LineHeight::Px(36.));
+}
+
+#[test]
+fn computed_tracks_and_basis_match_absolute_lengths() {
+    let style=style_for("flex:0 0 calc(10svw);grid-template-columns:calc(calc(80px)) minmax(calc(-1px),calc(5dvh)) 1fr");
+    assert_eq!(style.flex_basis, elidex_plugin::FlexBasis::Length(80.));
+    let control = style_for("grid-template-columns:80px minmax(0px,30px) 1fr");
+    assert_ne!(control.grid_template_columns, Default::default());
+    assert_eq!(style.grid_template_columns, control.grid_template_columns);
+}
+
+#[test]
+fn unknown_gradient_units_invalidate_the_declaration() {
+    for image in [
+        "linear-gradient(red 1bogus,blue)",
+        "radial-gradient(at 1bogus 0,red,blue)",
+    ] {
+        let style = style_for(&format!(
+            "background-image:url(a.png);background-image:{image}"
+        ));
+        assert_eq!(
+            get_computed("background-image", &style),
+            get_computed(
+                "background-image",
+                &style_for("background-image:url(a.png)")
+            )
         );
     }
 }

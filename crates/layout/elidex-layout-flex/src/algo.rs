@@ -98,6 +98,9 @@ fn split_into_lines(
 /// Uses a simplified freeze loop: after initial grow/shrink distribution,
 /// items that violate min/max constraints are frozen at their clamped size,
 /// and remaining free space is redistributed among unfrozen items.
+// CSS Flexbox 1 §9.7: finite f32 factors may overflow when added or
+// multiplied by a base size. Narrow only the final distributed size.
+#[allow(clippy::cast_possible_truncation)]
 pub(crate) fn resolve_flexible_lengths(items: &mut [FlexItem], container_main: f32, gap_main: f32) {
     if items.is_empty() {
         return;
@@ -123,34 +126,36 @@ pub(crate) fn resolve_flexible_lengths(items: &mut [FlexItem], container_main: f
         let free_space = container_main - total_hypo - total_gap;
 
         if free_space > 0.0 {
-            let total_grow: f32 = items
+            let total_grow: f64 = items
                 .iter()
                 .enumerate()
                 .filter(|(i, _)| !frozen[*i])
-                .map(|(_, it)| it.grow)
+                .map(|(_, it)| f64::from(it.grow))
                 .sum();
             if total_grow > 0.0 {
                 for (i, item) in items.iter_mut().enumerate() {
                     if !frozen[i] && item.grow > 0.0 {
-                        let portion = free_space * (item.grow / total_grow);
-                        item.final_main = (item.hypo_main + portion).max(0.0);
+                        let portion = f64::from(free_space) * (f64::from(item.grow) / total_grow);
+                        item.final_main = (f64::from(item.hypo_main) + portion)
+                            .clamp(0., f64::from(f32::MAX))
+                            as f32;
                     }
                 }
             }
         } else if free_space < 0.0 {
             // CSS Flexbox §9.7: scaled flex shrink factor uses flex base size.
-            let total_shrink_scaled: f32 = items
+            let total_shrink_scaled: f64 = items
                 .iter()
                 .enumerate()
                 .filter(|(i, _)| !frozen[*i])
-                .map(|(_, it)| it.shrink * it.flex_base_size)
+                .map(|(_, it)| f64::from(it.shrink) * f64::from(it.flex_base_size))
                 .sum();
             if total_shrink_scaled > 0.0 {
                 for (i, item) in items.iter_mut().enumerate() {
                     if !frozen[i] && item.shrink > 0.0 {
-                        let scaled = item.shrink * item.flex_base_size;
-                        let portion = free_space.abs() * (scaled / total_shrink_scaled);
-                        item.final_main = (item.hypo_main - portion).max(0.0);
+                        let scaled = f64::from(item.shrink) * f64::from(item.flex_base_size);
+                        let portion = f64::from(free_space.abs()) * (scaled / total_shrink_scaled);
+                        item.final_main = (f64::from(item.hypo_main) - portion).max(0.0) as f32;
                     }
                 }
             }

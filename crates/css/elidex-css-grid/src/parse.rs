@@ -1,8 +1,8 @@
 //! Parsing helpers for CSS grid property values.
 
 use elidex_plugin::{
-    css_resolve::strict::parse_length_unit, validate_area_rectangles, CssValue, LengthUnit,
-    ParseError,
+    css_resolve::strict::parse_non_negative_length_or_percentage, validate_area_rectangles,
+    CssValue, LengthUnit, ParseError,
 };
 
 /// Maximum number of track entries in a grid-template-columns/rows list.
@@ -67,25 +67,17 @@ fn parse_track_value_token(input: &mut cssparser::Parser<'_, '_>) -> Result<CssV
         };
     }
 
-    // Dimension (length or fr) / percentage / zero
-    let token = input.next().map_err(|_| ())?;
-    match *token {
-        cssparser::Token::Dimension {
-            value, ref unit, ..
-        } => {
-            let u = if unit.eq_ignore_ascii_case("fr") {
-                LengthUnit::Fr
-            } else {
-                parse_length_unit(unit)?
-            };
-            Ok(CssValue::Length(value, u))
+    if let Ok(v) = input.try_parse(|i| match i.next() {
+        Ok(cssparser::Token::Dimension { value, unit, .. })
+            if unit.eq_ignore_ascii_case("fr") && *value >= 0. =>
+        {
+            Ok(*value)
         }
-        cssparser::Token::Percentage { unit_value, .. } => {
-            Ok(CssValue::Percentage(unit_value * 100.0))
-        }
-        cssparser::Token::Number { value: 0.0, .. } => Ok(CssValue::Length(0.0, LengthUnit::Px)),
         _ => Err(()),
+    }) {
+        return Ok(CssValue::Length(v, LengthUnit::Fr));
     }
+    parse_non_negative_length_or_percentage(input)
 }
 
 /// Inner helper that returns `Result<CssValue, ()>` for use with `try_parse`.
@@ -99,8 +91,9 @@ fn parse_single_track_size_inner(input: &mut cssparser::Parser<'_, '_>) -> Resul
     if let Ok(v) = input.try_parse(|i| {
         i.expect_function_matching("fit-content").map_err(|_| ())?;
         i.parse_nested_block(|args| {
-            let limit = parse_length_or_percentage_inner(args)
-                .map_err(|()| args.new_custom_error::<_, ()>(()))?;
+            let limit =
+                elidex_plugin::css_resolve::strict::parse_literal_length_or_percentage(args)
+                    .map_err(|()| args.new_custom_error::<_, ()>(()))?;
             Ok(CssValue::List(vec![
                 CssValue::Keyword("fit-content".to_string()),
                 limit,
@@ -129,21 +122,6 @@ fn parse_single_track_size_inner(input: &mut cssparser::Parser<'_, '_>) -> Resul
         })
         .map_err(|_: cssparser::ParseError<'_, ()>| ())
     })
-}
-
-/// Parse a `<length-percentage>` value inside a function argument (returns `CssValue`).
-fn parse_length_or_percentage_inner(input: &mut cssparser::Parser<'_, '_>) -> Result<CssValue, ()> {
-    let token = input.next().map_err(|_| ())?;
-    match *token {
-        cssparser::Token::Dimension {
-            value, ref unit, ..
-        } => Ok(CssValue::Length(value, parse_length_unit(unit)?)),
-        cssparser::Token::Percentage { unit_value, .. } => {
-            Ok(CssValue::Percentage(unit_value * 100.0))
-        }
-        cssparser::Token::Number { value: 0.0, .. } => Ok(CssValue::Length(0.0, LengthUnit::Px)),
-        _ => Err(()),
-    }
 }
 
 /// Parse a space-separated list of track sizes for grid-auto-columns/rows.

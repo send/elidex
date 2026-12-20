@@ -3,7 +3,7 @@
 
 use elidex_plugin::{
     css_resolve::{
-        keyword_from, parse_flex_basis, parse_flex_factor, resolve_flex_factor, resolve_length,
+        keyword_from, parse_flex_basis, parse_flex_factor, resolve_flex_basis, resolve_flex_factor,
     },
     parse_css_keyword as parse_keyword, AlignContent, AlignItems, AlignSelf, AlignmentSafety,
     ComputedStyle, CssPropertyHandler, CssValue, FlexBasis, FlexDirection, FlexWrap,
@@ -140,7 +140,7 @@ impl CssPropertyHandler for FlexHandler {
                 }
             }
             "flex-basis" => {
-                style.flex_basis = resolve_flex_basis_value(value, ctx);
+                style.flex_basis = resolve_flex_basis(value, ctx);
             }
             "order" => {
                 if let CssValue::Integer(n) = value {
@@ -259,17 +259,6 @@ fn format_with_safety(kw: CssValue, safety: AlignmentSafety) -> CssValue {
     match safety {
         AlignmentSafety::Safe => CssValue::List(vec![CssValue::Keyword("safe".to_string()), kw]),
         AlignmentSafety::Unsafe => kw,
-    }
-}
-
-/// Resolve a `CssValue` to a `FlexBasis`.
-fn resolve_flex_basis_value(value: &CssValue, ctx: &ResolveContext) -> FlexBasis {
-    match value {
-        CssValue::Keyword(k) if k == "content" => FlexBasis::Content,
-        CssValue::Length(v, unit) => FlexBasis::Length(resolve_length(*v, *unit, ctx)),
-        CssValue::Percentage(p) => FlexBasis::Percentage(*p),
-        CssValue::Number(n) if *n == 0.0 => FlexBasis::Length(0.0),
-        _ => FlexBasis::Auto,
     }
 }
 
