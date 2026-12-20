@@ -424,6 +424,7 @@ impl FunctionCompiler {
                 .map(|uv| UpvalueDesc {
                     is_local: uv.is_local,
                     index: uv.index,
+                    one_binding: uv.one_binding,
                 })
                 .collect(),
             source_map: self.source_map,
