@@ -139,6 +139,28 @@ impl EcsDom {
         self.read_rel(parent, |rel| rel.exposed_child_count)
     }
 
+    /// First light child. Only the host’s own shadow root can be hidden.
+    #[must_use]
+    pub fn first_exposed_child(&self, parent: Entity) -> Option<Entity> {
+        let first = self.get_first_child(parent)?;
+        if self.is_shadow_root(first) {
+            self.get_next_sibling(first)
+        } else {
+            Some(first)
+        }
+    }
+
+    /// Last light child, skipping the same single internal link as [`Self::first_exposed_child`].
+    #[must_use]
+    pub fn last_exposed_child(&self, parent: Entity) -> Option<Entity> {
+        let last = self.get_last_child(parent)?;
+        if self.is_shadow_root(last) {
+            self.get_prev_sibling(last)
+        } else {
+            Some(last)
+        }
+    }
+
     /// Returns the parent of `entity`, or `None` if it has no parent or does not exist.
     #[must_use]
     pub fn get_parent(&self, entity: Entity) -> Option<Entity> {

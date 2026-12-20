@@ -93,3 +93,30 @@ fn child_nodes_drains_a_wide_list_without_materializing_it() {
     assert!(list.cached_version.is_none());
     assert_eq!(list.cached_snapshot.capacity(), 0);
 }
+
+#[test]
+fn child_nodes_are_empty_in_despawn_capture() {
+    let mut dom = EcsDom::new();
+    let parent = dom.create_element_ownerless_fixture("div", Attributes::default());
+    let a = dom.create_text_ownerless_fixture("a");
+    let b = dom.create_text_ownerless_fixture("b");
+    assert!(dom.insert_children_before(parent, &[a, b], None));
+    dom.set_before_despawn(|dom, p| {
+        assert_eq!(dom.exposed_child_count(p), 2);
+        let mut saved =
+            LiveCollection::new(p, CollectionFilter::ChildNodes, CollectionKind::NodeList);
+        assert_eq!(saved.snapshot(dom).len(), 2);
+        Some(Box::new(move |dom| {
+            assert!(saved.snapshot(dom).is_empty());
+            let mut list =
+                LiveCollection::new(p, CollectionFilter::ChildNodes, CollectionKind::NodeList);
+            assert_eq!(list.length(dom), 0);
+            assert_eq!(list.item(0, dom), None);
+            assert_eq!(list.item(1, dom), None);
+            assert!(list.snapshot(dom).is_empty());
+            assert_eq!(dom.get_first_child(p), None);
+            assert_eq!(dom.get_last_child(p), None);
+        }))
+    });
+    assert!(dom.destroy_entity(parent));
+}

@@ -207,10 +207,10 @@ impl LiveCollection {
                 return None;
             }
             if index == 0 {
-                return dom.children_iter(root).next();
+                return dom.first_exposed_child(root);
             }
             if index == len - 1 {
-                return dom.children_iter_rev(root).next();
+                return dom.last_exposed_child(root);
             }
         }
         self.refresh_if_stale(dom);
