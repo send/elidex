@@ -49,7 +49,7 @@ pub(crate) use grid::{
 };
 use helpers::{
     box_total_height, build_table_layout_box, collect_col_info, compute_column_widths,
-    resolve_table_height, TableColumnInput,
+    TableColumnInput,
 };
 // Re-exported for tests (col_span.rs uses `crate::col_span_count`).
 #[cfg(test)]
@@ -166,7 +166,7 @@ pub fn layout_table(
     layout_child: ChildLayoutFn,
 ) -> elidex_layout_block::LayoutOutcome {
     let containing_width = input.containing.width;
-    let containing_height = input.containing.height;
+    let containing_height = input.basis.size.height;
     let offset_x = input.offset.x;
     let offset_y = input.offset.y;
     let font_db = input.font_db;
@@ -247,14 +247,8 @@ pub fn layout_table(
         return lb.into();
     }
 
-    // Child inline containing size: in vertical modes, inline size = physical height.
-    let child_inline_containing = elidex_layout_block::PercentageBasis::new(
-        Some(content_width),
-        containing_height,
-        style.writing_mode,
-    )
-    .inline()
-    .unwrap_or(0.0);
+    let explicit_height =
+        elidex_layout_block::resolve_explicit_height(&style, containing_height, &padding, &border);
 
     let content_x = offset_x + margin.left + border.left + padding.left;
     let mut cursor_y = offset_y + margin.top + border.top + padding.top;
@@ -421,7 +415,9 @@ pub fn layout_table(
             )
         });
         let height = input.assigned.target().height.unwrap_or_else(|| {
-            let natural = resolve_table_height(&style, containing_height, v_pb, caption_top_height);
+            let natural = explicit_height
+                .unwrap_or(caption_top_height)
+                .max(caption_top_height);
             helpers::constrain_empty_extent(
                 natural,
                 style.min_height,
@@ -502,7 +498,6 @@ pub fn layout_table(
         col_element_widths: &col_element_widths,
         num_cols,
         available_for_cols,
-        inline_containing: child_inline_containing,
         is_collapse,
     };
     let table_env = elidex_layout_block::LayoutEnv::from_input(input, layout_child);
@@ -524,24 +519,7 @@ pub fn layout_table(
     // Pre-compute the table's explicit content height for cell percentage-height
     // resolution (CSS 2.1 §17.5.3). If the table has an explicit height, cell
     // percentage heights resolve against the content-box height; otherwise auto.
-    let table_explicit_height = assigned_block.or_else(|| match style.height {
-        elidex_plugin::Dimension::Length(px) if px.is_finite() && px > 0.0 => {
-            if style.box_sizing == elidex_plugin::BoxSizing::BorderBox {
-                Some((px - v_pb).max(0.0))
-            } else {
-                Some(px)
-            }
-        }
-        elidex_plugin::Dimension::Percentage(pct) if pct > 0.0 => containing_height.map(|ch| {
-            let resolved = ch * pct / 100.0;
-            if style.box_sizing == elidex_plugin::BoxSizing::BorderBox {
-                (resolved - v_pb).max(0.0)
-            } else {
-                resolved
-            }
-        }),
-        _ => None,
-    });
+    let table_explicit_height = assigned_block.or(explicit_height);
 
     // Compute row heights by laying out each cell with its resolved column width.
     let mut row_heights = vec![0.0_f32; num_rows];
@@ -556,20 +534,21 @@ pub fn layout_table(
         // heights resolve correctly (CSS 2.1 §17.5.3).
         let cell_input = LayoutInput {
             available_height_if_indefinite: None,
-            basis: elidex_layout_block::PercentageBasis::from_size(
-                CssSize {
-                    width: cell_width,
-                    height: table_explicit_height,
-                },
-                style.writing_mode,
-            ),
+            basis: if is_horizontal_wm {
+                elidex_layout_block::PercentageBasis::new(
+                    Some(cell_width),
+                    table_explicit_height,
+                    style.writing_mode,
+                )
+            } else {
+                elidex_layout_block::PercentageBasis::new(
+                    table_explicit_height,
+                    Some(cell_width),
+                    style.writing_mode,
+                )
+            },
             item_context: elidex_layout_block::ItemContext::NormalFlow,
-            assigned: cell_box::assignment(
-                &cell_styles[i],
-                cell_width,
-                child_inline_containing,
-                is_horizontal_wm,
-            ),
+            assigned: cell_box::assignment(&cell_styles[i], cell_width, is_horizontal_wm),
             containing: CssSize {
                 width: cell_width,
                 height: table_explicit_height,
@@ -670,11 +649,9 @@ pub fn layout_table(
     let pre_redistribution_row_height: f32 =
         row_heights.iter().sum::<f32>() + spacing_v * (num_rows as f32 + 1.0);
     let min_for_redistribution = caption_top_height + pre_redistribution_row_height;
-    let explicit_height = assigned_block.unwrap_or_else(|| {
-        resolve_table_height(&style, containing_height, v_pb, min_for_redistribution)
-    });
-    if explicit_height > min_for_redistribution {
-        let surplus = explicit_height - min_for_redistribution;
+    let redistribution_height = table_explicit_height.unwrap_or(min_for_redistribution);
+    if redistribution_height > min_for_redistribution {
+        let surplus = redistribution_height - min_for_redistribution;
         redistribute_surplus(&mut row_heights, surplus);
     }
 
@@ -779,12 +756,7 @@ pub fn layout_table(
                 style.writing_mode,
             ),
             item_context: elidex_layout_block::ItemContext::NormalFlow,
-            assigned: cell_box::assignment(
-                &cell_styles[i],
-                cell_width,
-                child_inline_containing,
-                is_horizontal_wm,
-            ),
+            assigned: cell_box::assignment(&cell_styles[i], cell_width, is_horizontal_wm),
             containing: CssSize::definite(cell_phys_w, cell_phys_h),
             offset: Point::new(cell_x, cell_y),
             font_db,
@@ -910,9 +882,7 @@ pub fn layout_table(
     // Determine final table height.
     let total_caption_height = caption_top_height + caption_bottom_height;
     let min_content_height = total_caption_height + table_content_height_from_rows;
-    let preferred = assigned_block.unwrap_or_else(|| {
-        resolve_table_height(&style, containing_height, v_pb, min_content_height)
-    });
+    let preferred = table_explicit_height.unwrap_or(min_content_height);
     // CSS 2.1 §17.5.3: rows and captions set a minimum for the table's preferred height.
     let established = if is_horizontal_wm {
         input.assigned.content.height

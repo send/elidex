@@ -796,3 +796,98 @@ fn separate_model_no_collapse_adjustment() {
     // Should not panic; separate model doesn't reduce by collapsed borders.
     assert!(dom.world().get::<&LayoutBox>(td).is_ok());
 }
+
+#[test]
+fn table_root_resolves_percentage_padding_before_border_box_height() {
+    for (width, pad) in [(100., 10.), (200., 20.)] {
+        let mut style = ComputedStyle {
+            display: Display::Table,
+            height: Dimension::Length(40.),
+            box_sizing: elidex_plugin::BoxSizing::BorderBox,
+            border_spacing_h: 0.,
+            border_spacing_v: 0.,
+            ..Default::default()
+        };
+        style.padding.top = Dimension::Percentage(10.);
+        let (mut dom, table, cells) = create_simple_table(1, 1, style);
+        let lb = do_layout_table(
+            &mut dom,
+            table,
+            width,
+            None,
+            Point::ZERO,
+            &FontDatabase::new(),
+            0,
+            test_layout_child,
+        );
+        assert_eq!((lb.padding.top, lb.content.size.height), (pad, 40. - pad));
+        assert_eq!(get_layout(&dom, cells[0]).content.origin.y, pad);
+        assert_eq!(
+            dom.world()
+                .get::<&ComputedStyle>(table)
+                .unwrap()
+                .padding
+                .top,
+            Dimension::Percentage(10.)
+        );
+    }
+}
+
+#[test]
+fn cyclic_cell_padding_is_absent_in_probes_then_uses_the_column_slot() {
+    thread_local! {static CALLS: std::cell::Cell<[usize;4]>=const{std::cell::Cell::new([0;4])};}
+    for (width, slot) in [(60., 44.), (200., 100.)] {
+        let (mut dom, table, cells) = create_simple_table(
+            1,
+            2,
+            ComputedStyle {
+                display: Display::Table,
+                width: Dimension::Length(width),
+                border_spacing_h: 0.,
+                border_spacing_v: 0.,
+                ..Default::default()
+            },
+        );
+        for &cell in &cells {
+            let mut s = dom.world().get::<&mut ComputedStyle>(cell).unwrap();
+            s.padding.left = Dimension::Percentage(10.);
+            s.border_right.width = 4.;
+            s.border_right.style = BorderStyle::Solid;
+        }
+        CALLS.set([0; 4]);
+        do_layout_table(
+            &mut dom,
+            table,
+            width,
+            None,
+            Point::ZERO,
+            &FontDatabase::new(),
+            0,
+            |dom, e, input| {
+                let mut out = test_layout_child(dom, e, input);
+                let lb = &mut out.layout_box;
+                let mut visits = CALLS.get();
+                assert_eq!(lb.border.right, 4.);
+                if let Some(allocated) = input.basis.inline() {
+                    visits[if input.is_probe { 2 } else { 3 }] += 1;
+                    assert_eq!(lb.padding.left, allocated * 0.1);
+                    assert_eq!(lb.content.size.width, allocated - lb.padding.left - 4.);
+                } else {
+                    assert!(input.is_probe);
+                    visits[usize::from(input.containing.width > 1.)] += 1;
+                    lb.content.size.width = 40.;
+                    assert_eq!(lb.padding.left, 0.);
+                    assert_eq!(lb.border_box().size.width, 44.);
+                }
+                CALLS.set(visits);
+                out
+            },
+        );
+        assert_eq!(CALLS.get(), [2, 2, 2, 2]);
+        for (cell, start) in cells.into_iter().zip([0., slot]) {
+            let lb = get_layout(&dom, cell);
+            assert!(approx_eq(lb.content.origin.x, start + slot * 0.1));
+            assert!(approx_eq(lb.content.size.width, slot - slot * 0.1 - 4.));
+        }
+    }
+}
