@@ -12,11 +12,15 @@
 //! - [`events`] — slotchange microtask ordering / re-entrancy / cross-slot
 //!   dedup / WebIDL brand checks introduced via Copilot R-loop /
 //!   lifecycle (unbind clear of wrappers + signals + microtask).
+//! - [`child_mutations`] — insertion and removal of a shadow root's own
+//!   children: custom element reactions, live ranges, node iterators,
+//!   event handler attributes, form controls.
 
 #![cfg(feature = "engine")]
 
 mod assigned_slot;
 mod attach;
+mod child_mutations;
 mod events;
 
 use elidex_ecs::EcsDom;

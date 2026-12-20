@@ -240,7 +240,7 @@ impl VmInner {
     /// The shared per-iteration step of the dedicated-worker loop (this file)
     /// and both service-worker pumps (`sw_thread.rs`), so no loop re-spells the
     /// sequence (HTML §8.1.7.3: run a task, then a microtask checkpoint —
-    /// `drain_tasks` runs one after each task; the following `drain_microtasks`
+    /// the task drain runs one after each task; the following `drain_microtasks`
     /// is the checkpoint when no task ran).
     ///
     /// Once the worker's closing flag is set, timers and the network tick are
@@ -251,7 +251,7 @@ impl VmInner {
     /// flag never enter the queue (`queue_task`). The service-worker realm never
     /// sets the flag.
     pub(crate) fn pump_once(&mut self) {
-        self.drain_tasks();
+        self.settle_tasks_and_reactions();
         self.drain_microtasks();
         if self.worker_close_requested {
             return;

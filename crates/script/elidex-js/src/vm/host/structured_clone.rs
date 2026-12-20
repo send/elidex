@@ -269,7 +269,8 @@ fn classify(kind: &ObjectKind) -> CloneKind {
         ObjectKind::Generator(_) => CloneKind::Unclonable("Generator"),
         ObjectKind::HostObject { .. } => CloneKind::Unclonable("HostObject"),
         ObjectKind::Event { .. } => CloneKind::Unclonable("Event"),
-        ObjectKind::ForInIterator(_)
+        ObjectKind::IteratorRecord { .. }
+        | ObjectKind::ForInIterator(_)
         | ObjectKind::ArrayIterator(_)
         | ObjectKind::StringIterator(_) => CloneKind::Unclonable("Iterator"),
         ObjectKind::Arguments { .. } => CloneKind::Unclonable("Arguments"),

@@ -84,7 +84,6 @@ pub(super) fn compile_yield_star(
     fc.emit_u16_u16(Op::PushExceptionHandler, 0, 0);
 
     // Property-name constants (reused across the IC slots).
-    let next_name = fc.add_name("next");
     let done_name = fc.add_name("done");
     let value_name = fc.add_name("value");
 
@@ -98,9 +97,7 @@ pub(super) fn compile_yield_star(
     // Call iter.next(received).
     //   [iter iter.next received] → CallMethod(1) → [result]
     fc.emit_u16(Op::GetLocal, iter_slot);
-    fc.emit(Op::Dup);
-    let next_ic = fc.alloc_ic_slot();
-    fc.emit_u16_u16(Op::GetProp, next_name, next_ic);
+    fc.emit(Op::UnpackIterator);
     fc.emit_u16(Op::GetLocal, received_slot);
     let call_ic = fc.alloc_call_ic_slot();
     fc.emit_u8_u16(Op::CallMethod, 1, call_ic);
