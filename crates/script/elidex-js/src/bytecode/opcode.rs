@@ -229,6 +229,8 @@ pub enum Op {
     New,
     /// `[callee args_array -- result]`
     CallSpread,
+    /// `[receiver callee args_array -- result]`
+    CallMethodSpread,
     /// `[constructor args_array -- instance]`
     NewSpread,
     /// `[value -- ]` Return TOS from function.
@@ -521,6 +523,7 @@ impl Op {
             | Self::CallMethod
             | Self::New
             | Self::CallSpread
+            | Self::CallMethodSpread
             | Self::NewSpread
             | Self::Return
             | Self::ReturnUndefined
@@ -652,6 +655,7 @@ impl Op {
             | Self::DynamicImport
             | Self::Debugger
             | Self::CallSpread
+            | Self::CallMethodSpread
             | Self::NewSpread
             | Self::SuperCallSpread
             | Self::ForInIterator

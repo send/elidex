@@ -37,7 +37,7 @@
 //!
 //! ## CSSMediaRule deferral
 //!
-//! `@media` blocks are now **retained** by [`elidex_css::parse_stylesheet`] —
+//! `@media` blocks are now **retained** by [`elidex_css::parse_stylesheet_with_registry`] —
 //! their inner rules are flattened into `Stylesheet::rules`, each tagged with a
 //! non-empty `media_conditions` chain, so the cascade can gate them (CSS
 //! Conditional §2). The CSSOM grouping tree (`CSSMediaRule` + its nested
@@ -114,7 +114,7 @@ pub(crate) fn parse_owner_source(owner: Entity, dom: &EcsDom) -> Stylesheet {
         parse_stylesheet_with_registry(
             css,
             Origin::Author,
-            Some(elidex_style::default_css_property_registry()),
+            elidex_style::default_css_property_registry(),
         )
     })
 }

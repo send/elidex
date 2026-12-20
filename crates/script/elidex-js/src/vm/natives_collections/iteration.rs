@@ -219,7 +219,7 @@ mod tests {
             else {
                 panic!()
             };
-            let ObjectKind::Array { elements } = &vm.get_object(pair).kind else {
+            let ObjectKind::Array { elements, .. } = &vm.get_object(pair).kind else {
                 panic!()
             };
             assert_eq!(elements[0], JsValue::Object(key));

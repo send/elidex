@@ -2180,6 +2180,7 @@ version = "0.1.0"
 dependencies = [
  "bytes",
  "elidex-css",
+ "elidex-css-anim",
  "elidex-dom-compat",
  "elidex-ecs",
  "elidex-html-parser",
@@ -2187,6 +2188,7 @@ dependencies = [
  "elidex-plugin",
  "elidex-script-element",
  "elidex-script-session",
+ "elidex-style",
  "image",
  "tracing",
  "url",

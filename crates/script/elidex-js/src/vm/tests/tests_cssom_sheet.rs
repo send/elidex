@@ -16,6 +16,7 @@
 #![cfg(feature = "engine")]
 
 mod child_positions;
+mod style_delete;
 
 use elidex_ecs::{Attributes, EcsDom, LinkStylesheet};
 use elidex_script_session::SessionCore;
@@ -190,6 +191,16 @@ fn rule_parent_style_sheet_returns_owner() {
 }
 
 // --- rule.style ---------------------------------------------------------
+
+#[test]
+fn cssom_attribute_rule_get() {
+    let out = run_with_css(
+        "div { background-color: red; }",
+        "var s = document.getElementsByTagName('style')[0].sheet.cssRules[0].style; \
+         s.backgroundColor + '/' + s['background-color'];",
+    );
+    assert_eq!(out, "#ff0000/#ff0000");
+}
 
 #[test]
 fn rule_style_get_property_value() {

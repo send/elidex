@@ -18,8 +18,7 @@ fn check_stack(source: &str, expected: &str) {
 #[test]
 fn spread_keeps_iterator_and_fresh_method_through_getters() {
     for getter in ["done", "value"] {
-        check_stack(
-            &r"
+        let source = r"
             var reads = 0, calls = 0, collections = 0;
             function probe(where) {
                 if (where === 'GETTER' && calls === 1) {
@@ -29,7 +28,7 @@ fn spread_keeps_iterator_and_fresh_method_through_getters() {
                     collections++;
                 }
             }
-            var a = [...{
+            var source = {
                 [Symbol.iterator]() {
                     return {
                         tag: 42,
@@ -49,12 +48,53 @@ fn spread_keeps_iterator_and_fresh_method_through_getters() {
                         }
                     };
                 }
-            }];
-            [a.join('-'), reads, calls, collections].join(',');
+            };
             "
-            .replace("GETTER", getter),
-            "1-2,1,3,1",
-        );
+        .replace("GETTER", getter);
+        for consume in [
+            "var a = [...source];",
+            "function f(x,y) { return [x,y]; } var a = f(...source);",
+            "var a; class Base { constructor(x,y) { a = [x,y]; } }
+             class Derived extends Base { constructor() { super(...source); } }
+             new Derived();",
+        ] {
+            check_stack(
+                &format!("{source} {consume} [a.join('-'), reads, calls, collections].join(',');"),
+                "1-2,1,3,1",
+            );
+        }
+    }
+}
+
+#[test]
+fn spread_failure_skips_return_lookup_later_arguments_and_constructor() {
+    for step in [
+        "throw 'step';",
+        "return { get done() { throw 'step'; } };",
+        "return { get value() { throw 'step'; } };",
+    ] {
+        for consume in [
+            "[...it, log.push('later')];",
+            "new Derived();",
+            "function f(){ log.push('body'); } f(...it, log.push('later'));",
+            "new Base(...it, log.push('later'));",
+        ] {
+            let source = format!(
+                "var log = [];
+                 var it = {{
+                    [Symbol.iterator]() {{ return this; }},
+                    next() {{ log.push('next'); {step} }},
+                    get return() {{ log.push('lookup'); throw 'close'; }}
+                 }};
+                 class Base {{ constructor() {{ log.push('base'); }} }}
+                 class Derived extends Base {{
+                    constructor() {{ super(...it, log.push('later')); }}
+                 }}
+                 try {{ {consume} }} catch(e) {{ log.push(e); }}
+                 log.join(',');"
+            );
+            check_stack(&source, "next,step");
+        }
     }
 }
 

@@ -26,6 +26,8 @@ mod tests_branch_width;
 #[cfg(feature = "engine")]
 mod tests_cache;
 mod tests_call_shape_sanity;
+mod tests_call_spread;
+mod tests_call_spread_layout;
 mod tests_callframe_construct_mode;
 #[cfg(feature = "engine")]
 mod tests_canvas;
@@ -90,6 +92,7 @@ mod tests_events_misc;
 mod tests_events_modern;
 mod tests_events_modern_touch;
 mod tests_exception_text;
+mod tests_exit_cleanup;
 mod tests_fetch;
 mod tests_file_api;
 mod tests_file_reader_events;

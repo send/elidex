@@ -50,33 +50,12 @@ impl VmInner {
             None => return Err(VmError::type_error("value is not iterable")),
         };
         let (mut frame, next) = self.root_iterator(iterator)?;
-        let result = frame.spread_iter_loop(iterator, next, arr_val);
-        if result.is_err() {
-            // IteratorClose (§7.4.11): if .return() also throws, its error
-            // takes precedence over the original iteration error.
-            if let JsValue::Object(iter_id) = iterator {
-                let return_key = PropertyKey::String(frame.well_known.return_str);
-                if let Some(return_result) = get_property(&frame, iter_id, return_key) {
-                    let return_fn = frame.resolve_property(return_result, iterator)?;
-                    frame.call_value(return_fn, iterator, &[])?;
-                }
-            }
-            return result;
-        }
-        Ok(())
-    }
-
-    /// Inner loop for [`Self::op_array_spread`] — extracted so iteration errors can
-    /// be caught and `IteratorClose` called before propagating.
-    fn spread_iter_loop(
-        &mut self,
-        iterator: JsValue,
-        next: JsValue,
-        arr_val: JsValue,
-    ) -> Result<(), VmError> {
-        while let Some(value) = self.iter_next_with_method(iterator, next)? {
+        // ECMA-262 §§13.2.4.1, 13.3.8.1: ArrayAccumulation and
+        // ArgumentListEvaluation propagate IteratorStepValue failures
+        // directly, without looking up return.
+        while let Some(value) = frame.iter_next_with_method(iterator, next)? {
             if let JsValue::Object(arr_id) = arr_val {
-                let arr = self.get_object_mut(arr_id);
+                let arr = frame.get_object_mut(arr_id);
                 if let ObjectKind::Array { ref mut elements } = arr.kind {
                     if elements.len() >= DENSE_ARRAY_LEN_LIMIT {
                         return Err(VmError::range_error("Array allocation failed"));

@@ -1,15 +1,35 @@
 //! Object integrity methods — freeze, seal, preventExtensions and the
 //! corresponding query predicates (isFrozen, isSealed, isExtensible).
 
+#[cfg(feature = "engine")]
+use super::super::value::ObjectKind;
 use super::super::value::{JsValue, NativeContext, ObjectId, PropertyKey, VmError};
 
-/// Mark an object non-extensible and collect its property keys+attrs.
+fn prevent_extensions(ctx: &mut NativeContext<'_>, id: ObjectId) -> Result<(), VmError> {
+    let obj = ctx.get_object_mut(id);
+    // Web IDL §3.9.5: a legacy platform object's `[[PreventExtensions]]`
+    // must return false, including declarations with no supported indices.
+    // Other indexed and named getters are tracked by
+    // `#11-legacy-platform-object-extensibility`.
+    #[cfg(feature = "engine")]
+    if matches!(
+        obj.kind,
+        ObjectKind::CSSStyleDeclaration { .. } | ObjectKind::CSSRuleStyleDeclaration { .. }
+    ) {
+        return Err(VmError::type_error(
+            "Cannot prevent extensions on this object",
+        ));
+    }
+    obj.extensible = false;
+    Ok(())
+}
+
+/// Collect keys and attributes after preventing extensions.
 /// Shared by `freeze` and `seal`.
-fn lock_and_collect_keys(
+fn collect_keys(
     ctx: &mut NativeContext<'_>,
     obj_id: ObjectId,
 ) -> Vec<(PropertyKey, super::super::shape::PropertyAttrs)> {
-    ctx.get_object_mut(obj_id).extensible = false;
     ctx.get_object(obj_id)
         .storage
         .iter_keys(&ctx.vm.shapes)
@@ -26,7 +46,8 @@ pub(in super::super) fn native_object_freeze(
     let JsValue::Object(obj_id) = obj_val else {
         return Ok(obj_val);
     };
-    for (key, attrs) in lock_and_collect_keys(ctx, obj_id) {
+    prevent_extensions(ctx, obj_id)?;
+    for (key, attrs) in collect_keys(ctx, obj_id) {
         let new_attrs = super::super::shape::PropertyAttrs {
             writable: false,
             configurable: false,
@@ -50,7 +71,8 @@ pub(in super::super) fn native_object_seal(
     let JsValue::Object(obj_id) = obj_val else {
         return Ok(obj_val);
     };
-    for (key, attrs) in lock_and_collect_keys(ctx, obj_id) {
+    prevent_extensions(ctx, obj_id)?;
+    for (key, attrs) in collect_keys(ctx, obj_id) {
         if attrs.configurable {
             let new_attrs = super::super::shape::PropertyAttrs {
                 configurable: false,
@@ -70,7 +92,7 @@ pub(in super::super) fn native_object_prevent_extensions(
 ) -> Result<JsValue, VmError> {
     let obj_val = args.first().copied().unwrap_or(JsValue::Undefined);
     if let JsValue::Object(obj_id) = obj_val {
-        ctx.get_object_mut(obj_id).extensible = false;
+        prevent_extensions(ctx, obj_id)?;
     }
     Ok(obj_val)
 }

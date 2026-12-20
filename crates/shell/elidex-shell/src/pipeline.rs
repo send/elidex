@@ -580,7 +580,7 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
     let stylesheets = vec![parse_compat_stylesheet_with_registry(
         css,
         elidex_css::Origin::Author,
-        Some(&registry),
+        &registry,
     )];
     let font_db = Arc::new(FontDatabase::new());
 
@@ -675,7 +675,7 @@ pub(crate) fn build_pipeline_interactive_with_network(
     let stylesheets = vec![parse_compat_stylesheet_with_registry(
         css,
         elidex_css::Origin::Author,
-        Some(&registry),
+        &registry,
     )];
     let font_db = Arc::new(FontDatabase::new());
     let scripts = prepare_inline_scripts(
@@ -773,7 +773,7 @@ pub(crate) fn build_pipeline_interactive_shared(
     let stylesheets = vec![parse_compat_stylesheet_with_registry(
         "",
         elidex_css::Origin::Author,
-        Some(&registry),
+        &registry,
     )];
 
     let scripts = prepare_inline_scripts(

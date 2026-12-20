@@ -3,7 +3,7 @@ use elidex_css::{parse_stylesheet_with_registry, Origin};
 use elidex_plugin::{LengthUnit, PageSelector};
 
 fn sheet(css: &str, origin: Origin) -> Stylesheet {
-    parse_stylesheet_with_registry(css, origin, Some(crate::default_css_property_registry()))
+    parse_stylesheet_with_registry(css, origin, crate::default_css_property_registry())
 }
 
 fn prepare(sheets: &[&Stylesheet]) -> PreparedPages {
