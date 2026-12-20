@@ -38,6 +38,7 @@ impl ObjectKind {
         }
         #[cfg(not(feature = "engine"))]
         {
+            let _ = self;
             false
         }
     }
