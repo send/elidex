@@ -53,7 +53,7 @@ fn store(vm: &mut VmInner, id: ObjectId, i: u64, value: Option<JsValue>) -> Resu
     }
 }
 
-// §23.1.3.4, .28, .31, .37. Splice and unshift also move in the
+// §23.1.3.4, .27, .31, .37. Splice and unshift also move in the
 // specified direction when the ranges do not overlap.
 fn move_indices(
     vm: &mut VmInner,

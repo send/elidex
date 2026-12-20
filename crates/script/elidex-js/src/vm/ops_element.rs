@@ -440,6 +440,11 @@ impl VmInner {
                     let mut name = String::with_capacity(24);
                     super::coerce_format::write_number_es(n, &mut name);
                     let Some(sid) = self.strings.lookup(&name) else {
+                        if let Some(i) = try_as_array_index(n) {
+                            if let Some(p) = super::array_index::lookup(self, Some(id), i, None) {
+                                return self.resolve_slot(p.slot, obj);
+                            }
+                        }
                         return Ok(missing);
                     };
                     sid
@@ -497,17 +502,13 @@ impl VmInner {
                     }
                 }
             }
-            // String key that parses as array index → check elements first.
-            if matches!(self.get_object(id).kind, ObjectKind::Array { .. }) {
-                let key_units = self.strings.get(key_id);
-                if let Some(idx) = parse_array_index_u16(key_units) {
-                    if let Some(v) = self.dense_index(id, idx) {
-                        return Ok(v);
-                    }
-                    // Hole: fall through to property/prototype lookup.
-                }
-            }
             let pk = PropertyKey::String(key_id);
+            if let Some(i) = parse_array_index_u16(self.strings.get(key_id)) {
+                return match super::array_index::lookup(self, Some(id), i, Some(pk)) {
+                    Some(p) => self.resolve_slot(p.slot, obj),
+                    None => Ok(missing),
+                };
+            }
             match get_property(self, id, pk) {
                 Some(result) => self.resolve_property(result, obj),
                 None => Ok(missing),
@@ -572,6 +573,35 @@ impl VmInner {
         }
     }
 
+    // §10.4.5.7. Non-numeric names continue to OrdinaryDelete.
+    #[cfg(feature = "engine")]
+    pub(super) fn typed_index_delete(
+        &mut self,
+        id: super::value::ObjectId,
+        key: PropertyKey,
+    ) -> Option<bool> {
+        let PropertyKey::String(sid) = key else {
+            return None;
+        };
+        let ObjectKind::TypedArray {
+            buffer_id,
+            byte_length,
+            element_kind,
+            ..
+        } = self.get_object(id).kind
+        else {
+            return None;
+        };
+        match classify_typed_array_string_key(self, sid) {
+            TypedArrayStringKey::NotNumeric => None,
+            TypedArrayStringKey::CanonicalNonInteger => Some(true),
+            TypedArrayStringKey::IntegerIndex(i) => Some(
+                i >= byte_length / u32::from(element_kind.bytes_per_element())
+                    || super::host::array_buffer::is_detached_buffer(self, buffer_id),
+            ),
+        }
+    }
+
     // A hole can reach a prototype setter even on a non-extensible
     // receiver. An uninterned index cannot have a named descriptor.
     fn set_array_index(
@@ -584,6 +614,12 @@ impl VmInner {
             if let Some(sid) = self.strings.lookup(&idx.to_string()) {
                 self.ordinary_set(id, PropertyKey::String(sid), val, JsValue::Object(id))?;
                 return Ok(());
+            }
+            let proto = self.get_object(id).prototype;
+            if let Some(prop) = super::array_index::lookup(self, proto, idx, None) {
+                if !prop.writable {
+                    return Err(VmError::type_error("Cannot assign to read only property"));
+                }
             }
             if !self.get_object(id).extensible {
                 return Err(VmError::type_error("Cannot extend array"));

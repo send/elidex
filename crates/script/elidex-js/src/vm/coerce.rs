@@ -938,11 +938,24 @@ pub(crate) enum InheritedProperty {
     None,
 }
 
+fn inherited_descriptor(val: &super::value::PropertyValue, writable: bool) -> InheritedProperty {
+    match val {
+        super::value::PropertyValue::Accessor {
+            setter: Some(s), ..
+        } => InheritedProperty::Setter(*s),
+        super::value::PropertyValue::Accessor { setter: None, .. } => {
+            InheritedProperty::AccessorNoSetter
+        }
+        super::value::PropertyValue::Data(_) if !writable => InheritedProperty::WritableFalse,
+        super::value::PropertyValue::Data(_) => InheritedProperty::None,
+    }
+}
+
 /// Look up an inherited property on an object's prototype chain (§10.1.9).
 ///
 /// Skips the object's own properties and walks prototypes only.
 pub(crate) fn find_inherited_property(
-    vm: &VmInner,
+    vm: &mut VmInner,
     obj_id: ObjectId,
     key: PropertyKey,
 ) -> InheritedProperty {
@@ -950,6 +963,14 @@ pub(crate) fn find_inherited_property(
     let start = vm.objects[obj_id.0 as usize]
         .as_ref()
         .and_then(|o| o.prototype);
+    if let PropertyKey::String(sid) = key {
+        if let Some(i) = super::ops::parse_array_index_u16(vm.strings.get(sid)) {
+            let Some(p) = super::array_index::lookup(vm, start, i, Some(key)) else {
+                return InheritedProperty::None;
+            };
+            return inherited_descriptor(&p.slot, p.writable);
+        }
+    }
     let mut current = start;
     for _ in 0..PROTO_CHAIN_LIMIT {
         let Some(id) = current else { break };
@@ -967,18 +988,7 @@ pub(crate) fn find_inherited_property(
                 }
             }
             if let Some((val, attrs)) = obj.storage.get(key, &vm.shapes) {
-                return match val {
-                    super::value::PropertyValue::Accessor {
-                        setter: Some(s), ..
-                    } => InheritedProperty::Setter(*s),
-                    super::value::PropertyValue::Accessor { setter: None, .. } => {
-                        InheritedProperty::AccessorNoSetter
-                    }
-                    super::value::PropertyValue::Data(_) if !attrs.writable => {
-                        InheritedProperty::WritableFalse
-                    }
-                    super::value::PropertyValue::Data(_) => InheritedProperty::None,
-                };
+                return inherited_descriptor(val, attrs.writable);
             }
             current = obj.prototype;
         } else {

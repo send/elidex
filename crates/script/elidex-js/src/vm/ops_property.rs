@@ -302,6 +302,10 @@ impl VmInner {
         id: ObjectId,
         pk: PropertyKey,
     ) -> Result<bool, VmError> {
+        #[cfg(feature = "engine")]
+        if let Some(result) = self.typed_index_delete(id, pk) {
+            return Ok(result);
+        }
         // DOMStringMap (HTMLElement.dataset) named-property exotic
         // [[Delete]] — `delete dataset.fooBar` removes the backing
         // `data-foo-bar` attribute via the `dataset.delete` handler

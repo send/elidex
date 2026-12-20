@@ -1,3 +1,4 @@
+use super::super::value::JsValue;
 use super::eval_bool;
 
 #[test]
@@ -92,12 +93,72 @@ fn string_indices_are_not_mutable() {
 #[test]
 fn dense_pop_and_shift_do_not_intern_indices() {
     let mut vm = crate::vm::Vm::new();
-    vm.eval("var a=[];for(var i=0;i<500;i++)a.push(i);function take(){a.pop();a.shift()}")
-        .unwrap();
-    vm.eval("take()").unwrap();
+    let JsValue::Object(take) = vm
+        .eval("var a=[];for(var i=0;i<500;i++)a.push(i);function take(){a.pop();a.shift()}take;")
+        .unwrap()
+    else {
+        panic!()
+    };
+    vm.inner.stack.push(JsValue::Object(take));
     let n = vm.inner.strings.len();
     for _ in 0..100 {
-        vm.eval("take()").unwrap();
+        vm.call(take, JsValue::Undefined, &[]).unwrap();
     }
     assert_eq!(vm.inner.strings.len(), n);
+}
+
+#[test]
+fn inherited_dense_properties_keep_receiver_and_attributes() {
+    assert!(eval_bool(
+        "var a=Array(1);Object.setPrototypeOf(a,[42]); a[0]===42 && a.pop()===42 && a.length===0"
+    ));
+    assert!(eval_bool(
+        "var p=[42],a=Array(1);Object.setPrototypeOf(a,p);a[0]=5;a[0]===5 && p[0]===42"
+    ));
+    assert!(eval_bool(
+        "var a=Array(1);Object.setPrototypeOf(a,[42]);a.fill(9);a[0]===9"
+    ));
+    for (proto, expected) in [("Object.freeze([42])", "42"), ("Object('x')", "'x'")] {
+        assert!(eval_bool(&format!(
+            r"
+          var a=Array(1),n=0;
+          Object.setPrototypeOf(a,{proto});
+          try{{a[0]=1}}catch(e){{if(e instanceof TypeError)n++}}
+          try{{[].fill.call(a,9)}}catch(e){{if(e instanceof TypeError)n++}}
+          n===2 && a[0]==={expected} && !Object.prototype.hasOwnProperty.call(a,'0') && [].pop.call(a)==={expected};
+        "
+        )));
+    }
+}
+
+#[test]
+fn uninterned_index_reaches_a_dense_prototype() {
+    assert!(eval_bool("var p=Array(4322); p[4321]=17;var a=Array(4322);Object.setPrototypeOf(a,Object.freeze(p));var caught=false;try{a[4321]=0}catch(e){caught=e instanceof TypeError}caught&&a[4321]===17 && a.pop()===17"));
+}
+
+#[cfg(feature = "engine")]
+#[test]
+fn typed_array_delete_checks_integer_index_validity() {
+    assert!(eval_bool(
+        r"
+      var a=new Uint8Array(1),caught=false;
+      Object.defineProperty(a,'length',{value:1,writable:true});
+      try{[].pop.call(a)}catch(e){caught=e instanceof TypeError}
+      var refused=false;try{delete a[0]}catch(e){refused=e instanceof TypeError}
+      caught && a.length===1 && refused && delete a[-1] && delete a[1] && delete a['-0'];
+    "
+    ));
+    assert!(eval_bool("var a=Array(1);Object.setPrototypeOf(a,new Uint8Array([42])); a[0]===42 && [].pop.call(a)===42"));
+}
+
+#[test]
+fn inherited_arguments_and_registered_indices() {
+    assert!(eval_bool(
+        r"
+        function f(x){var a=Array(1);Object.setPrototypeOf(a,arguments);return [].pop.call(a)}
+        var a=Array(1);Object.setPrototypeOf(a,Object.freeze([8]));
+        var caught=false;try{a['0']=9}catch(e){caught=e instanceof TypeError}
+        f(15)===15 && caught && a['0']===8 && !Object.prototype.hasOwnProperty.call(a,'0');
+    "
+    ));
 }
