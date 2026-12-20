@@ -87,9 +87,7 @@ pub(super) fn compile_for_of(
 
     // Wrap the loop body in an implicit exception handler so that
     // an uncaught throw from the body closes the iterator.
-    let handler_pos = fc.pc();
-    fc.emit_u16_u16(Op::PushExceptionHandler, 0, 0);
-    let handler_patch_pos = handler_pos + 1; // offset of catch u16
+    let handler_patch_pos = fc.emit_exception_handler();
 
     let loop_start = fc.pc();
     fc.push_for_of_loop(loop_start, iter_slot);

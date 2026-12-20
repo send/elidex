@@ -89,7 +89,7 @@ pub fn compile(
     initialize_var_slots(&mut fc, &func_scopes, 0);
     compile_body(&mut fc, program, analysis, &mut func_scopes, &program.body)?;
 
-    let top_level = fc.finish(&func_scopes[0]);
+    let top_level = fc.finish(&func_scopes[0])?;
 
     Ok(CompiledScript {
         top_level,
