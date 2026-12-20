@@ -6,6 +6,7 @@
 //! carries `Option<Box<HostData>>` whose raw pointers render `Vm` `!Send`
 //! by default — see [`host_data`].
 
+mod array_length;
 mod array_like;
 pub mod coerce;
 pub(crate) mod coerce_format;
