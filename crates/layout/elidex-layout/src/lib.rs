@@ -10,6 +10,7 @@ mod layout;
 // Re-export shared types and utilities from subcrates.
 pub mod intrinsic;
 
+pub use elidex_layout_block::helpers::is_replaced;
 pub use elidex_layout_block::{
     block, inline, resolve_padding, sanitize, sanitize_border, sanitize_padding, BreakToken,
     BreakTokenData, ChildLayoutFn, FragmentainerContext, FragmentationType, IntrinsicSizes,

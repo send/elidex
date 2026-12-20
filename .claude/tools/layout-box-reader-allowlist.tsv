@@ -60,6 +60,7 @@ pending-migration:C-3e	crates/core/elidex-render/src/builder/walk.rs	let frag: &
 pending-migration:C-3e	crates/core/elidex-render/src/builder/walk.rs	let lb_owned: Option<LayoutBox> = ctx
 pending-migration:C-3e	crates/core/elidex-render/src/builder/walk.rs	let paint_box: &dyn BoxModel = sliced.as_ref().map_or(frag, |s| s as &dyn BoxModel);
 pending-migration:C-3c	crates/dom/elidex-a11y/src/tree.rs	if let Ok(lb) = world.get::<&LayoutBox>(entity) {
+import	crates/css/elidex-style/src/lib.rs	use elidex_plugin::{BoxModel, BoxSizing, Display, LengthUnit};
 import	crates/dom/elidex-a11y/src/tree.rs	use elidex_plugin::LayoutBox;
 pending-migration:C-3b	crates/dom/elidex-dom-api/src/element/layout_query.rs	.get::<&LayoutBox>(entity)
 test	crates/dom/elidex-dom-api/src/element/layout_query.rs	LayoutBox {

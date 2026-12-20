@@ -522,9 +522,25 @@ fn defaulted_endpoint(
 /// reads the current interpolated values, and overwrites the corresponding
 /// `ComputedStyle` fields.
 pub(crate) fn apply_active_animations(result: &mut PipelineResult) {
+    apply_samples(
+        &mut result.dom,
+        result.document,
+        &result.registry,
+        result.viewport,
+        &result.animation_engine,
+    );
+}
+
+pub(crate) fn apply_samples(
+    dom: &mut elidex_ecs::EcsDom,
+    document: Entity,
+    registry: &elidex_plugin::CssPropertyRegistry,
+    viewport: elidex_plugin::Size,
+    engine: &elidex_css_anim::engine::AnimationEngine,
+) {
     use elidex_css_anim::apply::apply_animated_value;
 
-    let root = result.dom.first_element_child(result.document);
+    let root = dom.first_element_child(document);
     let font_size = |dom: &elidex_ecs::EcsDom, entity| {
         dom.world()
             .get::<&ComputedStyle>(entity)
@@ -533,13 +549,11 @@ pub(crate) fn apply_active_animations(result: &mut PipelineResult) {
     };
     let initial_style = ComputedStyle::default();
     let initial_font = elidex_plugin::ResolveContext::default().root_font_size;
-    let root_font_size = root
-        .and_then(|e| font_size(&result.dom, e))
-        .unwrap_or(initial_font);
+    let root_font_size = root.and_then(|e| font_size(dom, e)).unwrap_or(initial_font);
 
     let mut samples = Vec::new();
-    for (entity, effects) in &mut result.dom.world().query::<(Entity, &ActiveAnimations)>() {
-        if effects.document != result.document.to_bits().get() || !effects.has_active() {
+    for (entity, effects) in &mut dom.world().query::<(Entity, &ActiveAnimations)>() {
+        if effects.document != document.to_bits().get() || !effects.has_active() {
             continue;
         }
         #[cfg(test)]
@@ -553,11 +567,11 @@ pub(crate) fn apply_active_animations(result: &mut PipelineResult) {
         // Collect animated values from keyframe animations.
         // CSS Animations L1 5: read underlying computed values before applying
         // animation, so before-only keyframe properties interpolate correctly.
-        let target = result.dom.world().get::<&ComputedStyle>(entity).ok();
+        let target = dom.world().get::<&ComputedStyle>(entity).ok();
         let underlying_values = target.as_deref().map(|style| {
             let mut map = HashMap::new();
             for prop in elidex_css_anim::interpolate::ANIMATABLE_PROPERTIES {
-                let v = elidex_style::get_computed_with_registry(prop, style, &result.registry);
+                let v = elidex_style::get_computed_with_registry(prop, style, registry);
                 if !matches!(v, elidex_plugin::CssValue::Keyword(ref k) if k == "initial") {
                     map.insert((*prop).to_string(), v);
                 }
@@ -565,14 +579,14 @@ pub(crate) fn apply_active_animations(result: &mut PipelineResult) {
             map
         });
 
-        let parent_style = inheritance_parent(&result.dom, entity)
-            .and_then(|e| result.dom.world().get::<&ComputedStyle>(e).ok());
+        let parent_style =
+            inheritance_parent(dom, entity).and_then(|e| dom.world().get::<&ComputedStyle>(e).ok());
         let parent_style = parent_style.as_deref().unwrap_or(&initial_style);
         let parent_font = parent_style.font_size;
         let ctx = elidex_plugin::ResolveContext {
-            em_base: font_size(&result.dom, entity).unwrap_or(parent_font),
+            em_base: font_size(dom, entity).unwrap_or(parent_font),
             root_font_size,
-            viewport: result.viewport,
+            viewport,
         };
         let font_ctx = elidex_plugin::ResolveContext {
             em_base: parent_font,
@@ -586,7 +600,7 @@ pub(crate) fn apply_active_animations(result: &mut PipelineResult) {
         let animations = effects.active_animations();
         for anim in animations {
             if let Some(sample) = anim.keyframe_sample() {
-                let kf_values = result.animation_engine.keyframe_values_for_target(
+                let kf_values = engine.keyframe_values_for_target(
                     anim.name(),
                     sample,
                     Some(anim.timing_function()),
@@ -602,7 +616,7 @@ pub(crate) fn apply_active_animations(result: &mut PipelineResult) {
                                 &initial_style,
                                 target.as_deref().unwrap_or(&initial_style),
                                 &ctx,
-                                &result.registry,
+                                registry,
                             )
                         },
                     },
@@ -617,7 +631,7 @@ pub(crate) fn apply_active_animations(result: &mut PipelineResult) {
     }
     // All reference fonts and underlying endpoints come from this frame's cascade.
     for (entity, animated_values) in samples {
-        if let Ok(mut style) = result.dom.world_mut().get::<&mut ComputedStyle>(entity) {
+        if let Ok(mut style) = dom.world_mut().get::<&mut ComputedStyle>(entity) {
             for (property, value) in &animated_values {
                 apply_animated_value(&mut style, property, value);
             }

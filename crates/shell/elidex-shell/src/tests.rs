@@ -1,4 +1,5 @@
 mod animation;
+mod resolved_geometry;
 
 use super::*;
 use elidex_plugin::{EventPayload, MouseEventInit};

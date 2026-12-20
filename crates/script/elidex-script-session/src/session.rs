@@ -49,6 +49,7 @@ pub struct CssomSheetState {
 /// script task (microtask checkpoint).
 #[derive(Debug)]
 pub struct SessionCore {
+    layout_reader: Option<Box<dyn LayoutReader>>,
     identity: IdentityMap,
     pending: Vec<Mutation>,
     // Applied by a synchronous layout read, awaiting the shell's next delivery.
@@ -67,7 +68,25 @@ pub struct SessionCore {
     pub cssom_sheets: HashMap<Entity, CssomSheetState>,
 }
 
+/// Rendering owner supplied at document binding. Refresh must not dispatch script.
+pub trait LayoutReader: std::fmt::Debug + Send + Sync {
+    /// Publish current screen geometry and report whether the target is replaced.
+    fn refresh(&self, dom: &mut EcsDom, target: Entity) -> bool;
+}
+
 impl SessionCore {
+    /// Install the current document and viewport inputs before entering script.
+    pub fn set_layout_reader(&mut self, reader: impl LayoutReader + 'static) {
+        self.layout_reader = Some(Box::new(reader));
+    }
+
+    /// A session without a renderer can only expose computed values.
+    pub fn refresh_layout(&mut self, dom: &mut EcsDom, target: Entity) -> Option<bool> {
+        self.layout_reader.as_ref()?;
+        self.flush_for_layout_read(dom);
+        Some(self.layout_reader.as_ref()?.refresh(dom, target))
+    }
+
     /// Read delivered visibility for the receiver Document (HTML §6.2).
     #[must_use]
     pub fn document_is_visible(&self, dom: &EcsDom, document: Entity) -> bool {
@@ -87,6 +106,7 @@ impl SessionCore {
     /// Create a new session with empty identity map and mutation buffer.
     pub fn new() -> Self {
         Self {
+            layout_reader: None,
             identity: IdentityMap::new(),
             pending: Vec::new(),
             deferred_records: Vec::new(),

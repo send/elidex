@@ -95,9 +95,19 @@ pub fn resolve_origin_dim(dim: &Dimension, ref_size: f32) -> f32 {
 /// with non-finite guard.
 #[must_use]
 pub fn resolve_origin_pair(dim: &(Dimension, Dimension), bb: &Rect) -> Point<f64> {
+    let offset = local_origin_pair(dim, bb.size);
     Point::new(
-        finite_or_zero(bb.origin.x + resolve_origin_dim(&dim.0, bb.size.width)),
-        finite_or_zero(bb.origin.y + resolve_origin_dim(&dim.1, bb.size.height)),
+        finite_or_zero(bb.origin.x + offset.x),
+        finite_or_zero(bb.origin.y + offset.y),
+    )
+}
+
+/// CSS Transforms 1 §4. CSSOM exposes offsets local to the reference box.
+#[must_use]
+pub fn local_origin_pair(dim: &(Dimension, Dimension), size: Size) -> Point {
+    Point::new(
+        resolve_origin_dim(&dim.0, size.width),
+        resolve_origin_dim(&dim.1, size.height),
     )
 }
 
