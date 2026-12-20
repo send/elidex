@@ -1006,3 +1006,24 @@ fn document_style_sheets_link_and_style_in_document_order() {
     vm.unbind();
     assert_eq!(out, "2:link:style");
 }
+
+#[test]
+fn borrowed_array_reads_inherited_sheet_rule_and_style_indices() {
+    let out = run_with_css(
+        "div { color: red; }",
+        r"
+            function first(list) {
+                var a=Object.create(list);
+                Object.defineProperty(a,'length',{value:1});
+                return [].slice.call(a)[0];
+            }
+            var sheet=first(document.styleSheets);
+            var rule=first(sheet.cssRules);
+            var inline=document.createElement('div').style;
+            inline.setProperty('display','block');
+            [sheet===document.styleSheets[0],rule===sheet.cssRules[0],
+             first(rule.style),first(inline)].join(':');
+        ",
+    );
+    assert_eq!(out, "true:true:color:display");
+}
