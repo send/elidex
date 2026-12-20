@@ -21,11 +21,7 @@ impl VmInner {
         if let JsValue::Object(obj_id) = obj_val {
             // A data-* attribute can shadow a prototype slot without
             // changing the shape of either the dataset or its prototype.
-            #[cfg(feature = "engine")]
-            if matches!(
-                self.get_object(obj_id).kind,
-                ObjectKind::DOMStringMap { .. }
-            ) {
+            if self.get_object(obj_id).kind.has_virtual_names() {
                 let name = self.constant_to_string_id(func_id, name_idx)?;
                 return self.get_property_val(obj_val, name);
             }

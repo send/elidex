@@ -28,6 +28,32 @@ pub(super) enum SetOutcome {
     NoDataWrite,
 }
 
+impl ObjectKind {
+    /// Virtual names can change without a shape transition.
+    #[inline]
+    pub(super) fn has_virtual_names(&self) -> bool {
+        #[cfg(feature = "engine")]
+        {
+            matches!(self, Self::DOMStringMap { .. })
+        }
+        #[cfg(not(feature = "engine"))]
+        {
+            false
+        }
+    }
+}
+
+#[cfg(feature = "engine")]
+#[cold]
+#[inline(never)]
+fn virtual_name(
+    vm: &mut VmInner,
+    holder: ObjectId,
+    sid: StringId,
+) -> Result<Option<JsValue>, VmError> {
+    super::host::dataset::try_get(vm, holder, JsValue::String(sid)).transpose()
+}
+
 /// OrdinaryGet and HasProperty examine each holder before moving to its
 /// prototype. A host descriptor may shadow an inherited ordinary property.
 pub(super) fn walk_property<V: std::ops::Deref<Target = VmInner>, E>(
@@ -59,8 +85,10 @@ pub(super) fn walk_property<V: std::ops::Deref<Target = VmInner>, E>(
             }
         }
         current = obj.prototype;
-        if let Some(value) = host(&mut vm, holder)? {
-            return Ok(Some(PropertyResult::Data(value)));
+        if obj.kind.has_virtual_names() {
+            if let Some(value) = host(&mut vm, holder)? {
+                return Ok(Some(PropertyResult::Data(value)));
+            }
         }
     }
     Ok(None)
@@ -74,9 +102,7 @@ impl VmInner {
     ) -> Result<Option<PropertyResult>, VmError> {
         #[cfg(feature = "engine")]
         if let PropertyKey::String(sid) = key {
-            return walk_property(self, id, key, |vm, holder| {
-                super::host::dataset::try_get(vm, holder, JsValue::String(sid)).transpose()
-            });
+            return walk_property(self, id, key, |vm, holder| virtual_name(vm, holder, sid));
         }
         Ok(super::coerce::get_property(self, id, key))
     }
