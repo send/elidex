@@ -265,9 +265,9 @@ fn create_list_from_array_like(
             "CreateListFromArrayLike called on non-object",
         ));
     };
-    let len = match &ctx.get_object(id).kind {
-        ObjectKind::Array { elements, .. } => elements.len() as u64,
-        _ => super::array_like::length(ctx.vm, id)?,
+    let len = match ctx.get_object(id).kind.array_len() {
+        Some(len) => len as u64,
+        None => super::array_like::length(ctx.vm, id)?,
     };
     let count = super::ops::checked_arg_count(0, usize::try_from(len).unwrap_or(usize::MAX))?;
     // Only a complete run excludes named descriptors and inherited getters.

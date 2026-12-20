@@ -1,7 +1,6 @@
 //! Object and array creation opcode handlers extracted from the main dispatch loop.
 
 use super::coerce;
-use super::ops::parse_array_index_u16;
 use super::value::{JsValue, ObjectKind, PropertyKey, PropertyValue, VmError};
 use super::VmInner;
 
@@ -117,8 +116,8 @@ impl VmInner {
         let val = self.pop()?;
         let arr_val = self.peek()?;
         if let JsValue::Object(id) = arr_val {
-            if let ObjectKind::Array { elements, .. } = &self.get_object(id).kind {
-                self.write_array_index(id, elements.len(), val)?;
+            if let Some(index) = self.get_object(id).kind.array_len() {
+                self.write_array_index(id, index, val)?;
             }
         }
         Ok(())
@@ -128,8 +127,8 @@ impl VmInner {
     pub(crate) fn op_array_hole(&mut self) -> Result<(), VmError> {
         let arr_val = self.peek()?;
         if let JsValue::Object(id) = arr_val {
-            if let ObjectKind::Array { elements, .. } = &self.get_object(id).kind {
-                self.write_array_index(id, elements.len(), JsValue::Empty)?;
+            if let Some(index) = self.get_object(id).kind.array_len() {
+                self.write_array_index(id, index, JsValue::Empty)?;
             }
         }
         Ok(())
@@ -378,22 +377,11 @@ impl VmInner {
             }
         }
         let pk = self.make_property_key(lhs)?;
-        let obj = self.get_object(obj_id);
-        Ok(match (&obj.kind, &pk) {
-            (ObjectKind::Array { ref elements, .. }, PropertyKey::String(key_id)) => {
-                let key_units = self.strings.get(*key_id);
-                if let Some(idx) = parse_array_index_u16(key_units) {
-                    if idx < elements.len() && !elements[idx].is_empty() {
-                        true
-                    } else {
-                        // Index beyond elements or hole — fall back to property storage.
-                        coerce::get_property(self, obj_id, pk).is_some()
-                    }
-                } else {
-                    coerce::get_property(self, obj_id, pk).is_some()
-                }
+        if let Some(i) = self.array_index_key(obj_id, pk) {
+            if self.get_object(obj_id).kind.has_dense_element(i) {
+                return Ok(true);
             }
-            _ => coerce::get_property(self, obj_id, pk).is_some(),
-        })
+        }
+        Ok(coerce::get_property(self, obj_id, pk).is_some())
     }
 }

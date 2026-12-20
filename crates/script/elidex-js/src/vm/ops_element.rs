@@ -643,8 +643,8 @@ impl VmInner {
         idx: usize,
         val: JsValue,
     ) -> Result<(), VmError> {
-        if let ObjectKind::Array { elements, .. } = &self.get_object(id).kind {
-            if idx >= elements.len() {
+        if let Some(len) = self.get_object(id).kind.array_len() {
+            if idx >= len {
                 self.array_set_length(id, super::array_length::LengthWrite::Resize(idx + 1))?;
             }
         }

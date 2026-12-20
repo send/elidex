@@ -148,10 +148,7 @@ fn js_to_idb_key_depth(
             Ok(elidex_indexeddb::IdbKey::String(ctx.get_utf8(sid)))
         }
         JsValue::Object(id) => {
-            let length = match &ctx.get_object(id).kind {
-                ObjectKind::Array { elements, .. } => Some(elements.len()),
-                _ => None,
-            };
+            let length = ctx.get_object(id).kind.array_len();
             match length {
                 Some(len) => {
                     // The backend serializes a nested array key only while its
@@ -296,7 +293,7 @@ fn reject_non_json_storable(
         // JSON-representable containers: recurse their stored data values.
         // (An Array serializes only its indexed elements, matching
         // `JSON.stringify`; extra string-keyed props on an array are ignored.)
-        ObjectKind::Array { elements, .. } => Kind::Array(elements.len()),
+        kind @ ObjectKind::Array { .. } => Kind::Array(kind.array_len().expect("Array")),
         // An ordinary object is JSON-representable UNLESS it is error-like (its
         // meaningful state — `message` / `name` — lives in non-enumerable
         // properties that `JSON.stringify` drops); decided below via `proto`.
