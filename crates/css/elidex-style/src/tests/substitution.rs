@@ -229,7 +229,7 @@ fn literal_and_substituted_background_reset_the_prior_image() {
     for declaration in [
         "background:red",
         "--red:red; background:var(--red)",
-        "--bad:20px; background:var(--bad)",
+        "--bad:none none; background:var(--bad)",
     ] {
         let sheet = elidex_css::parse_stylesheet_with_registry(
             &format!("body {{background-image:url(picture.png); {declaration} }}"),
@@ -252,7 +252,7 @@ fn literal_and_substituted_background_reset_the_prior_image() {
         if declaration.contains("--bad") {
             let result =
                 super::super::resolve::resolve_candidates(&entries, &ComputedStyle::default());
-            for member in elidex_css::shorthand_longhands("background") {
+            for member in elidex_css::declaration_members("background", Some(registry)) {
                 assert_eq!(result.ordinary()[member.as_str()], &CssValue::Unset);
             }
         }
@@ -504,7 +504,6 @@ fn receiving_grammars_match_direct_declarations() {
         ("font-family", "monospace"),
         ("border-top", "2px solid red"),
         ("border-spacing", "2px 3px"),
-        ("background", "#0d1117"),
         ("margin", "2px 3px"),
         ("border-radius", "2px"),
         ("grid-template", "10px / 1fr"),

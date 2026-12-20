@@ -234,6 +234,11 @@ impl DomApiHandler for StyleSetProperty {
                 .world_mut()
                 .get::<&mut InlineStyle>(this)
                 .map_err(|_| not_found_error("element not found"))?;
+            // CSSOM §6.6.1: an expanded assignment supersedes a direct
+            // pending shorthand left by an earlier var() assignment.
+            if decls.len() > 1 {
+                style.remove(&property);
+            }
             for decl in decls {
                 // Store a round-trip-safe serialization so the cascade's
                 // re-parse of the written-back `style` attribute reproduces

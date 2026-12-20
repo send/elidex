@@ -9,7 +9,7 @@ use elidex_plugin::css_resolve::strict::{
     parse_length_or_percentage, parse_non_negative_length_or_percentage,
 };
 
-use super::{parse_color_property, parse_value_property, try_keyword_value, try_parse_keyword};
+use super::{parse_value_property, try_keyword_value, try_parse_keyword};
 use super::{single_decl, Declaration};
 
 // --- Border radius parsing ---
@@ -601,22 +601,6 @@ pub(super) fn parse_border_spacing(input: &mut Parser) -> Vec<Declaration> {
             ])
         })
         .unwrap_or_default()
-}
-
-// --- Background shorthand ---
-
-/// CSS Backgrounds 3 §2.10: a color-only background resets every omitted
-/// longhand to its initial value. Other layer grammars are handled separately.
-pub(super) fn parse_background_shorthand(input: &mut Parser) -> Vec<Declaration> {
-    let mut declarations = parse_color_property(input, "background-color");
-    if !declarations.is_empty() {
-        for member in super::shorthand_longhands("background") {
-            if member != "background-color" {
-                declarations.push(Declaration::new(member, CssValue::Initial));
-            }
-        }
-    }
-    declarations
 }
 
 // --- Multi-column shorthands ---

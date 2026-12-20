@@ -326,7 +326,6 @@ builtin_properties! {
     "border-right" => |_, input| box_model::parse_border_side_shorthand(input, "right"),
     "border-bottom" => |_, input| box_model::parse_border_side_shorthand(input, "bottom"),
     "border-left" => |_, input| box_model::parse_border_side_shorthand(input, "left"),
-    "background" => |_, input| misc::parse_background_shorthand(input),
 
     // --- Keyword properties ---
     "display" => |name, input| {
@@ -798,16 +797,6 @@ pub fn shorthand_longhands(name: &str) -> Vec<String> {
             "font-size".to_string(),
             "line-height".to_string(),
             "font-family".to_string(),
-        ],
-        "background" => vec![
-            "background-color".to_string(),
-            "background-image".to_string(),
-            "background-position".to_string(),
-            "background-size".to_string(),
-            "background-repeat".to_string(),
-            "background-origin".to_string(),
-            "background-clip".to_string(),
-            "background-attachment".to_string(),
         ],
         "border-spacing" => vec![
             "border-spacing-h".to_string(),
