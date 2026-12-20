@@ -4,7 +4,7 @@
 //! and the `TableColumnInput` parameter struct.
 
 use elidex_ecs::{Attributes, EcsDom, Entity};
-use elidex_layout_block::{horizontal_pb, LayoutEnv};
+use elidex_layout_block::{horizontal_pb, LayoutEnv, LayoutInput};
 use elidex_plugin::{
     BoxSizing, ComputedStyle, Dimension, Display, EdgeSizes, LayoutBox, Point, Rect, TableLayout,
 };
@@ -221,7 +221,6 @@ pub(crate) fn compute_column_widths(
     dom: &mut EcsDom,
     params: &TableColumnInput<'_>,
     env: &LayoutEnv<'_>,
-    grid: elidex_layout_block::intrinsic::GridIntrinsicFn,
 ) -> Vec<f32> {
     let style = params.style;
     let cells = params.cells;
@@ -254,7 +253,7 @@ pub(crate) fn compute_column_widths(
                 if is_collapse {
                     raw.map(|w| {
                         let cb = &collapsed_borders[i];
-                        (w - crate::cell_box::collapsed_edges(cb).horizontal()).max(0.0)
+                        (w - f32::midpoint(cb.left, cb.right)).max(0.0)
                     })
                 } else {
                     raw
@@ -282,23 +281,35 @@ pub(crate) fn compute_column_widths(
             .iter()
             .enumerate()
             .map(|(i, cell)| {
+                // Layout cell with a very small width to get min-content,
+                // and with a very large width to get max-content.
                 // CSS Tables 3 §3.8.2 and CSS Sizing 3 §5.2.1: cyclic
-                // percentage padding contributes zero to intrinsic offsets.
-                let inner = elidex_layout_block::intrinsic::inner_intrinsic_sizes(
-                    dom,
-                    cell.entity,
-                    env,
-                    grid,
-                );
-                let cs = &cell_styles[i];
-                let padding = elidex_layout_block::resolve_padding(cs, 0.);
-                let border = if is_collapse {
-                    crate::cell_box::collapsed_edges(&collapsed_borders[i])
-                } else {
-                    elidex_layout_block::sanitize_border(cs)
+                // percentage padding contributes zero in both probes. Take
+                // the offsets from the box the child actually measured.
+                let mut measure = |available| {
+                    let input = LayoutInput {
+                        basis: elidex_layout_block::PercentageBasis::new(
+                            None,
+                            None,
+                            style.writing_mode,
+                        ),
+                        ..LayoutInput::probe(env, available)
+                    };
+                    let lb = (env.layout_child)(dom, cell.entity, &input).layout_box;
+                    lb.content.size.width + horizontal_pb(&lb.padding, &lb.border)
                 };
-                let offsets = horizontal_pb(&padding, &border);
-                (inner.min_content + offsets, inner.max_content + offsets)
+                let mut min_w = measure(1.);
+                let mut max_w = measure(f32::MAX / 4.);
+
+                // In the collapsing border model, subtract collapsed border half-widths
+                // from intrinsic sizes (CSS 2.1 §17.6.2).
+                if is_collapse {
+                    let cb = &collapsed_borders[i];
+                    let border_adj = f32::midpoint(cb.left, cb.right);
+                    min_w = (min_w - border_adj).max(0.0);
+                    max_w = (max_w - border_adj).max(0.0);
+                }
+                (min_w.max(0.0), max_w.max(min_w))
             })
             .collect();
         let mut widths = auto_column_widths(num_cols, cells, &cell_widths, available_for_cols);

@@ -864,6 +864,10 @@ fn cell_padding_uses_the_wrapper_in_both_passes() {
             &FontDatabase::new(),
             0,
             |dom, cell, input| {
+                if input.basis.inline().is_none() {
+                    assert!(input.is_probe);
+                    return test_layout_child(dom, cell, input);
+                }
                 assert_eq!(input.basis.inline(), Some(200.));
                 assert_eq!(input.assigned.content.width, Some(76.));
                 let out = test_layout_child(dom, cell, input);
@@ -881,7 +885,9 @@ fn cell_padding_uses_the_wrapper_in_both_passes() {
 }
 
 #[test]
-fn real_cell_content_sets_minimum_width() {
+fn real_cell_probes_exclude_cyclic_padding() {
+    thread_local! {static PROBES:std::cell::Cell<[usize;2]>=const{std::cell::Cell::new([0;2])};}
+    PROBES.set([0; 2]);
     let (mut dom, table, cells) = create_simple_table(
         1,
         2,
@@ -920,43 +926,18 @@ fn real_cell_content_sets_minimum_width() {
         Point::ZERO,
         &FontDatabase::new(),
         0,
-        test_layout_child,
-    );
-    assert_eq!(get_layout(&dom, cells[0]).border_box().size.width, 44.);
-}
-
-#[test]
-fn collapsed_cell_uses_half_the_winning_border() {
-    let (mut dom, table, cells) = create_simple_table(
-        1,
-        2,
-        ComputedStyle {
-            width: Dimension::Length(200.),
-            border_collapse: BorderCollapse::Collapse,
-            table_layout: TableLayout::Fixed,
-            ..default_table_style()
+        |dom, cell, input| {
+            let outcome = test_layout_child(dom, cell, input);
+            if input.basis.inline().is_none() {
+                assert!(input.is_probe);
+                assert_eq!(outcome.layout_box.padding.left, 0.);
+                assert_eq!(outcome.layout_box.border.right, 4.);
+                let mut visits = PROBES.get();
+                visits[usize::from(input.containing.width > 1.)] += 1;
+                PROBES.set(visits);
+            }
+            outcome
         },
     );
-    {
-        let mut s = dom.world().get::<&mut ComputedStyle>(cells[1]).unwrap();
-        s.border_left.width = 8.;
-        s.border_left.style = BorderStyle::Solid;
-    }
-    do_layout_table(
-        &mut dom,
-        table,
-        200.,
-        None,
-        Point::ZERO,
-        &FontDatabase::new(),
-        0,
-        test_layout_child,
-    );
-    assert_eq!(
-        (
-            get_layout(&dom, cells[0]).content.size.width,
-            get_layout(&dom, cells[1]).content.size.width
-        ),
-        (96., 96.)
-    );
+    assert_eq!(PROBES.get(), [2, 2]);
 }

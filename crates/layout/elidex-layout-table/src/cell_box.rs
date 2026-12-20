@@ -5,16 +5,6 @@ use elidex_ecs::{EcsDom, Entity};
 use elidex_layout_block::{resolve_padding, sanitize_border, UsedAssignment};
 use elidex_plugin::{ComputedStyle, EdgeSizes, LayoutBox, Vector};
 
-/// CSS Tables 3 §3.8.2: each cell owns half the winning border.
-pub(super) fn collapsed_edges(winner: &crate::algo::CollapsedBorders) -> EdgeSizes {
-    EdgeSizes::new(
-        winner.top * 0.5,
-        winner.right * 0.5,
-        winner.bottom * 0.5,
-        winner.left * 0.5,
-    )
-}
-
 /// The size a cell takes from its columns, `inline_slot` wide. Margins do not apply to
 /// cells (CSS 2 §8.3).
 pub(crate) fn assignment(
@@ -22,12 +12,10 @@ pub(crate) fn assignment(
     inline_slot: f32,
     wrapper_inline: f32,
     horizontal: bool,
-    collapsed_border: Option<EdgeSizes>,
 ) -> UsedAssignment {
     let padding = resolve_padding(style, wrapper_inline);
-    let border = collapsed_border.unwrap_or_else(|| sanitize_border(style));
+    let border = sanitize_border(style);
     let mut assigned = UsedAssignment {
-        collapsed_border,
         margin: EdgeSizes {
             top: Some(0.0),
             right: Some(0.0),

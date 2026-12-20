@@ -740,13 +740,8 @@ fn empty_vertical_table_direct_receiver_clamps_only_the_missing_axis() {
             layout_generation: 0,
             is_probe: false,
         };
-        let result = elidex_layout_table::layout_table(
-            &mut dom,
-            table,
-            &input,
-            dispatch_layout_child,
-            elidex_layout_grid::compute_grid_intrinsic,
-        );
+        let result =
+            elidex_layout_table::layout_table(&mut dom, table, &input, dispatch_layout_child);
         assert_eq!(result.layout_box.content.size, Size::new(expected, 80.0));
     }
 }

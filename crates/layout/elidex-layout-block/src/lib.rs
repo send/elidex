@@ -200,8 +200,6 @@ pub enum FitTarget {
 /// Used content dimensions and margins established by the parent formatter.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct UsedAssignment {
-    /// Table cells use half of each winning collapsed border.
-    pub collapsed_border: Option<EdgeSizes>,
     /// Independently established physical content axes.
     pub content: Size<Option<f32>>,
     pub fit: FitTarget,
@@ -214,7 +212,6 @@ pub struct UsedAssignment {
 impl Default for UsedAssignment {
     fn default() -> Self {
         Self {
-            collapsed_border: None,
             content: Size {
                 width: None,
                 height: None,
