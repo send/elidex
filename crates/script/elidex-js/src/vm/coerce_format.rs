@@ -53,12 +53,10 @@ pub(crate) fn collect_own_keys_es_order(
 
     let obj = vm.get_object(obj_id);
 
-    // StringWrapper: index properties "0".."n-1" are own enumerable properties
-    let string_len = if let ObjectKind::StringWrapper(sid) = obj.kind {
-        vm.strings.get(sid).len()
-    } else {
-        0
+    let ObjectKind::StringWrapper(sid) = obj.kind else {
+        return Ok(super::array_index::OwnSnapshot::new(vm, obj_id).enumerable_strings(vm));
     };
+    let string_len = vm.strings.get(sid).len();
 
     let mut index_keys: Vec<(u32, StringId)> = Vec::new();
     let mut other_keys: Vec<StringId> = Vec::new();

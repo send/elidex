@@ -1,7 +1,8 @@
 //! Object iteration / transfer methods — keys, values, entries, assign,
 //! fromEntries.
 
-use super::super::coerce_format::{collect_own_keys_es_order, parse_array_index_u32};
+use super::super::array_index::OwnSnapshot;
+use super::super::coerce_format::collect_own_keys_es_order;
 use super::super::natives_array::create_array;
 use super::super::value::{
     JsValue, NativeContext, Object, ObjectKind, PropertyKey, PropertyStorage, VmError,
@@ -27,58 +28,48 @@ pub(in super::super) fn native_object_values(
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let obj_id = to_object_arg(ctx, args)?;
-    // §7.3.21 EnumerableOwnPropertyNames in ES key order, then Get per key.
-    let keys = collect_own_keys_es_order(ctx.vm, obj_id)?;
-    let mut values = Vec::with_capacity(keys.len());
-    for sid in &keys {
-        values.push(ctx.get_property_value(obj_id, PropertyKey::String(*sid))?);
-    }
-    Ok(create_array(ctx, values))
+    enumerable_values(ctx.vm, obj_id, false)
 }
 
-// Snapshot all own keys before invoking script. Dense and named array
-// indices can overlap, and a later key can become enumerable during Set.
-fn assign_source_keys(
+/// ECMA-262 §7.3.23 EnumerableOwnProperties, value and key+value cases.
+fn enumerable_values(
     vm: &mut super::super::VmInner,
-    src_id: super::super::value::ObjectId,
-) -> Vec<PropertyKey> {
-    let elem_indices: Vec<usize> = match &vm.get_object(src_id).kind {
-        ObjectKind::Array { ref elements, .. } => elements
-            .iter()
-            .enumerate()
-            .filter(|(_, e)| !e.is_empty())
-            .map(|(i, _)| i)
-            .collect(),
-        _ => Vec::new(),
-    };
-    let mut idx_keys = Vec::with_capacity(elem_indices.len());
-    for i in elem_indices {
-        let sid = vm.strings.intern(&i.to_string());
-        idx_keys.push((i, PropertyKey::String(sid)));
-    }
-    // Named properties: partition numeric-index vs other, sort indices.
-    let obj = vm.get_object(src_id);
-    let mut other_keys: Vec<PropertyKey> = Vec::new();
-    let mut sym_keys: Vec<PropertyKey> = Vec::new();
-    for (k, _) in obj.storage.iter_keys(&vm.shapes) {
-        match k {
-            PropertyKey::Symbol(_) => sym_keys.push(k),
-            PropertyKey::String(sid) => {
-                let units = vm.strings.get(sid);
-                if let Some(idx) = parse_array_index_u32(units) {
-                    idx_keys.push((idx as usize, k));
-                } else {
-                    other_keys.push(k);
-                }
-            }
+    id: super::super::value::ObjectId,
+    pairs: bool,
+) -> Result<JsValue, VmError> {
+    let mut scope = vm.push_stack_scope();
+    scope.stack.push(JsValue::Object(id));
+    let start = scope.stack.len();
+    if matches!(
+        scope.get_object(id).kind,
+        ObjectKind::Array { .. } | ObjectKind::Ordinary
+    ) {
+        let mut keys = OwnSnapshot::new(&scope, id);
+        while let Some((key, value)) = keys.next_value(&mut scope, true)? {
+            let item = if pairs {
+                let PropertyKey::String(sid) = key.materialize(&mut scope) else {
+                    unreachable!()
+                };
+                JsValue::Object(scope.create_array_object(vec![JsValue::String(sid), value]))
+            } else {
+                value
+            };
+            scope.stack.push(item);
+        }
+    } else {
+        // Preserve exotic key and value hooks.
+        for sid in collect_own_keys_es_order(&mut scope, id)? {
+            let value = scope.get_property_value(id, PropertyKey::String(sid))?;
+            let item = if pairs {
+                JsValue::Object(scope.create_array_object(vec![JsValue::String(sid), value]))
+            } else {
+                value
+            };
+            scope.stack.push(item);
         }
     }
-    idx_keys.sort_unstable_by_key(|(idx, _)| *idx);
-    idx_keys.dedup_by_key(|(idx, _)| *idx);
-    let mut ks: Vec<_> = idx_keys.into_iter().map(|(_, k)| k).collect();
-    ks.extend(other_keys);
-    ks.extend(sym_keys);
-    ks
+    let items = scope.stack.split_off(start);
+    Ok(JsValue::Object(scope.create_array_object(items)))
 }
 
 pub(in super::super) fn native_object_assign(
@@ -95,41 +86,10 @@ pub(in super::super) fn native_object_assign(
         let JsValue::Object(src_id) = source else {
             continue;
         };
-        // §20.1.2.1: OwnPropertyKeys in ES order, then Get per key.
-        // Array element indices (ascending) come before named properties.
-        for key in assign_source_keys(&mut vm, src_id) {
-            // A preceding setter can delete a later source key or change
-            // its enumerability. Snapshot keys, then recheck each descriptor.
-            let src = vm.get_object(src_id);
-            let descriptor = src.storage.get(key, &vm.shapes);
-            // A redefined array index can still have a stale dense element.
-            // Read the same descriptor that determined enumerability.
-            let array_slot = descriptor
-                .filter(|_| matches!(src.kind, ObjectKind::Array { .. }))
-                .map(|(slot, _)| *slot);
-            let enumerable = descriptor.map_or_else(
-                || match (&src.kind, key) {
-                    (ObjectKind::Array { elements, .. }, PropertyKey::String(sid)) => {
-                        parse_array_index_u32(vm.strings.get(sid))
-                            .and_then(|i| elements.get(i as usize))
-                            .is_some_and(|v| !v.is_empty())
-                    }
-                    _ => false,
-                },
-                |(_, attrs)| attrs.enumerable,
-            );
-            if !enumerable {
-                continue;
-            }
-            let js_key = match key {
-                PropertyKey::String(s) => JsValue::String(s),
-                PropertyKey::Symbol(s) => JsValue::Symbol(s),
-            };
-            let value = if let Some(slot) = array_slot {
-                vm.resolve_slot(slot, source)?
-            } else {
-                vm.get_element(source, js_key)?
-            };
+        // ECMA-262 §20.1.2.1. A target setter can change later source descriptors.
+        let mut keys = OwnSnapshot::new(&vm, src_id);
+        while let Some((key, value)) = keys.next_value(&mut vm, false)? {
+            let js_key = key.as_value(&mut vm, target_id);
             // ECMA-262 §20.1.2.1 step 3.a.iii.2.b: Set with Throw=true.
             // Keep getter results live across conversions performed by Set.
             let mut scope = vm.push_stack_scope();
@@ -147,14 +107,7 @@ pub(in super::super) fn native_object_entries(
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let obj_id = to_object_arg(ctx, args)?;
-    let keys = collect_own_keys_es_order(ctx.vm, obj_id)?;
-    let mut entries = Vec::with_capacity(keys.len());
-    for sid in &keys {
-        let val = ctx.get_property_value(obj_id, PropertyKey::String(*sid))?;
-        let pair = create_array(ctx, vec![JsValue::String(*sid), val]);
-        entries.push(pair);
-    }
-    Ok(create_array(ctx, entries))
+    enumerable_values(ctx.vm, obj_id, true)
 }
 
 /// `Object.fromEntries(iterable)` — ECMA-262 §20.1.2.7
