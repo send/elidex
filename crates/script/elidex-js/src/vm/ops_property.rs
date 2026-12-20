@@ -351,28 +351,14 @@ impl VmInner {
         if let Some(i) = self.array_index_key(id, pk) {
             return Ok(self.delete_array_index(id, pk, i));
         }
-        // An Arguments descriptor may shadow the original argument slot.
-        // Delete both only after the configurability check succeeds.
-        let obj = self.get_object(id);
-        let named = obj
-            .storage
-            .get(pk, &self.shapes)
-            .map(|(_, attrs)| attrs.configurable);
-        if named == Some(false) {
-            return Ok(false);
-        }
-        if let (ObjectKind::Arguments { .. }, PropertyKey::String(sid)) = (&obj.kind, pk) {
-            if let Some(i) = super::ops::parse_array_index_u16(self.strings.get(sid)) {
-                let ObjectKind::Arguments { values } = &mut self.get_object_mut(id).kind else {
-                    unreachable!()
-                };
-                if let Some(slot) = values.get_mut(i) {
-                    *slot = JsValue::Empty;
-                }
-            }
-        }
-        if named.is_none() {
+        if let Some(slot) = self.argument_slot_mut(id, pk) {
+            *slot = JsValue::Empty;
             return Ok(true);
+        }
+        match self.get_object(id).storage.get(pk, &self.shapes) {
+            None => return Ok(true),
+            Some((_, attrs)) if !attrs.configurable => return Ok(false),
+            Some(_) => {}
         }
         // Only convert to Dictionary when we're actually going to remove.
         self.convert_to_dictionary(id).remove(pk);
@@ -407,10 +393,16 @@ impl VmInner {
             NoSetter,
         }
 
+        if matches!(receiver, JsValue::Object(r) if r == id) {
+            if let Some(slot) = self.argument_slot_mut(id, pk) {
+                *slot = val;
+                return Ok(SetOutcome::DataWritten);
+            }
+        }
         if self.string_own_key(id, pk) {
             return Err(VmError::type_error("Cannot assign to read only property"));
         }
-        if self.is_array_length(id, pk) && matches!(receiver,JsValue::Object(r) if r==id) {
+        if self.is_array_length(id, pk) && matches!(receiver, JsValue::Object(r) if r == id) {
             self.array_set_length(id, super::array_length::LengthWrite::Set(val))?;
             return Ok(SetOutcome::DataWritten);
         }

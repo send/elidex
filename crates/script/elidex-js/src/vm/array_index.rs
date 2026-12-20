@@ -14,6 +14,27 @@ fn dense(vm: &VmInner, id: ObjectId) -> &[JsValue] {
     }
 }
 
+impl VmInner {
+    // An argument stays in its original slot until deletion or successful
+    // promotion to a named descriptor. Empty slots never shadow that descriptor.
+    pub(super) fn argument_slot_mut(
+        &mut self,
+        id: ObjectId,
+        key: PropertyKey,
+    ) -> Option<&mut JsValue> {
+        let (ObjectKind::Arguments { .. }, PropertyKey::String(sid)) =
+            (&self.get_object(id).kind, key)
+        else {
+            return None;
+        };
+        let i = parse_array_index_u32(self.strings.get(sid))? as usize;
+        let ObjectKind::Arguments { values } = &mut self.get_object_mut(id).kind else {
+            unreachable!()
+        };
+        values.get_mut(i).filter(|v| !v.is_empty())
+    }
+}
+
 fn dense_property(vm: &mut VmInner, id: ObjectId, index: usize) -> Option<Property> {
     let property = match &vm.get_object(id).kind {
         ObjectKind::Array {

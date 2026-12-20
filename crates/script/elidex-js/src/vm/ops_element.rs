@@ -262,6 +262,11 @@ impl VmInner {
                                 return Ok(v);
                             }
                         }
+                        ObjectKind::Arguments { values } => {
+                            if let Some(&v) = values.get(idx).filter(|v| !v.is_empty()) {
+                                return Ok(v);
+                            }
+                        }
                         ObjectKind::StringWrapper(sid) => {
                             if let Some(&unit) = self.strings.get(*sid).get(idx) {
                                 let ch_id = self.strings.intern_utf16(&[unit]);

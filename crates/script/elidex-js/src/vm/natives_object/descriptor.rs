@@ -108,11 +108,14 @@ pub(in super::super) fn native_object_define_property(
             return Ok(obj_val);
         }
         // Look up the existing property to merge partial descriptors.
-        let existing = ctx
-            .get_object(obj_id)
-            .storage
-            .get(key, &ctx.vm.shapes)
-            .map(|(pv, attrs)| Property::from_attrs(*pv, attrs));
+        let existing = if matches!(ctx.get_object(obj_id).kind, ObjectKind::Arguments { .. }) {
+            super::super::array_index::own_property(ctx.vm, obj_id, key)
+        } else {
+            ctx.get_object(obj_id)
+                .storage
+                .get(key, &ctx.vm.shapes)
+                .map(|(pv, attrs)| Property::from_attrs(*pv, attrs))
+        };
 
         // A generic descriptor preserves the current kind (§10.1.6.3).
         if has_accessor || (!has_data && existing.is_some_and(|p| p.attrs().is_accessor)) {
@@ -281,7 +284,7 @@ pub(in super::super) fn native_object_define_property(
         }
     } else {
         // New property — reject if non-extensible (§10.1.6.3 step 2.a).
-        if !ctx.get_object(obj_id).extensible {
+        if !ctx.get_object(obj_id).extensible && ctx.vm.argument_slot_mut(obj_id, key).is_none() {
             return Err(VmError::type_error(
                 "Cannot define property on a non-extensible object",
             ));

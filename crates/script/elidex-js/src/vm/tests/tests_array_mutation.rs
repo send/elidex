@@ -259,3 +259,38 @@ fn sort_collects_and_writes_through_named_indices() {
     "
     ));
 }
+
+#[test]
+fn argument_descriptor_promotion_preserves_fields_and_routes_sets() {
+    assert!(eval_bool(
+        r"
+        function f(x,y,z,w){
+            var a=arguments, seen=0, caught=false;
+            Object.defineProperty(a,'0',{value:1,writable:true,configurable:true});
+            a[0]=5;
+            Object.defineProperty(a,'1',{get(){return seen},set(v){seen=v}});
+            a[1]=6;
+            Object.defineProperty(a,'2',{writable:false});
+            try{a[2]=0}catch(e){caught=e instanceof TypeError}
+            Object.defineProperty(a,'3',{enumerable:false});
+            return a[0]===5 && a[1]===6 && caught && a[2]===3 && a[3]===4
+                && !Object.prototype.propertyIsEnumerable.call(a,'3');
+        }
+        f(1,2,3,4);
+    "
+    ));
+    assert!(eval_bool(
+        r"
+        function f(x){
+            var a=arguments;
+            a['0']=7;
+            if(a[0]!==7)return false;
+            Object.preventExtensions(a);
+            Object.defineProperty(a,'0',{enumerable:false});
+            a['0']=8;
+            return a[0]===8 && a['0']===8;
+        }
+        f(1);
+    "
+    ));
+}
