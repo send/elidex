@@ -27,6 +27,7 @@ mod cancel;
 mod fetch;
 mod lifecycle;
 mod teardown;
+mod wire;
 
 pub(super) fn test_client() -> NetClient {
     NetClient::with_config(NetClientConfig {

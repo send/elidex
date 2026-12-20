@@ -1,10 +1,7 @@
 //! Per-function compilation state and bytecode emit helpers.
 
-use std::collections::HashMap;
-
 use crate::arena::NodeId;
 use crate::ast::{Program, Stmt};
-use crate::atom::Atom;
 use crate::bytecode::compiled::{CompiledFunction, Constant, ExceptionHandler, UpvalueDesc};
 use crate::bytecode::control::{displacement, NO_HANDLER};
 use crate::bytecode::opcode::{Op, ThisEnvRead};
@@ -34,10 +31,7 @@ pub struct FunctionCompiler {
     pub source_map: SourceMap,
     /// Exception handler entries.
     pub exception_handlers: Vec<ExceptionHandler>,
-    /// Break/continue label targets for loops.
-    pub loop_stack: Vec<LoopContext>,
-    /// Label → loop stack index mapping for labeled statements.
-    pub label_map: HashMap<Atom, usize>,
+    pub(super) regions: Vec<super::exit::Region>,
     /// Function metadata.
     pub name: Option<String>,
     pub is_async: bool,
@@ -55,10 +49,6 @@ pub struct FunctionCompiler {
     /// Current lexical scope index for block-scope-aware resolution.
     /// Starts at the function's root scope; only `with_scope` changes it.
     pub current_scope_idx: usize,
-    /// The `try` statements with a finalizer around the current compilation point.
-    /// When `return`/`break`/`continue` is compiled inside one, the finalizers
-    /// are emitted inline before the jump/return.
-    pub finally_stack: Vec<NodeId<Stmt>>,
     /// Number of property IC slots allocated so far.
     pub ic_slot_count: u16,
     /// Number of call IC slots allocated so far.
@@ -67,24 +57,6 @@ pub struct FunctionCompiler {
     /// record, directly or through an arrow child (`push_op`).  Copied into
     /// `CompiledFunction::observes_this_environment` for arrows only.
     observes_this_environment: bool,
-}
-
-/// Loop context for break/continue jump patching.
-pub struct LoopContext {
-    /// Bytecode offset to jump to for `continue`.
-    pub continue_target: u32,
-    /// Placeholder offsets that need patching for `break`.
-    pub break_patches: Vec<u32>,
-    /// Placeholder offsets that need patching for `continue` (used when
-    /// the continue target is not yet known, e.g. do-while test, for-loop update).
-    pub continue_patches: Vec<u32>,
-    /// `true` for switch statements — `continue` should skip these contexts.
-    pub is_switch: bool,
-    /// `true` for for-of loops — `break` must emit `IteratorClose` before jumping.
-    pub for_of: bool,
-    /// For for-of loops: local slot storing the iterator value, used to emit
-    /// `IteratorClose` on `return`/`throw` from inside the loop body.
-    pub iter_local: Option<u16>,
 }
 
 impl FunctionCompiler {
@@ -98,8 +70,7 @@ impl FunctionCompiler {
             constants: Vec::new(),
             source_map: SourceMap::new(),
             exception_handlers: Vec::new(),
-            loop_stack: Vec::new(),
-            label_map: HashMap::new(),
+            regions: Vec::new(),
             name: None,
             is_async: false,
             is_generator: false,
@@ -109,7 +80,6 @@ impl FunctionCompiler {
             is_class_ctor: false,
             func_scope_idx,
             current_scope_idx: initial_scope_idx,
-            finally_stack: Vec::new(),
             ic_slot_count: 0,
             call_ic_slot_count: 0,
             observes_this_environment: false,
@@ -320,91 +290,6 @@ impl FunctionCompiler {
     /// Add a name (identifier) constant from a WTF-16 `&[u16]` and return its index.
     pub fn add_name_u16(&mut self, name: &[u16]) -> u16 {
         self.add_constant(Constant::Wtf16(name.to_vec()))
-    }
-
-    // ── Loop management ─────────────────────────────────────────────
-
-    /// Push a new loop context. `continue_target` is the PC for `continue`.
-    pub fn push_loop(&mut self, continue_target: u32) {
-        self.loop_stack.push(LoopContext {
-            continue_target,
-            break_patches: Vec::new(),
-            continue_patches: Vec::new(),
-            is_switch: false,
-            for_of: false,
-            iter_local: None,
-        });
-    }
-
-    /// Push a for-of loop context (break emits `IteratorClose`).
-    /// `iter_local` is the local slot where the iterator is saved for cleanup.
-    pub fn push_for_of_loop(&mut self, continue_target: u32, iter_local: u16) {
-        self.loop_stack.push(LoopContext {
-            continue_target,
-            break_patches: Vec::new(),
-            continue_patches: Vec::new(),
-            is_switch: false,
-            for_of: true,
-            iter_local: Some(iter_local),
-        });
-    }
-
-    /// Push a switch context (supports `break` but not `continue`).
-    pub fn push_switch(&mut self) {
-        self.loop_stack.push(LoopContext {
-            continue_target: 0,
-            break_patches: Vec::new(),
-            continue_patches: Vec::new(),
-            is_switch: true,
-            for_of: false,
-            iter_local: None,
-        });
-    }
-
-    /// Record a break jump that needs patching when the loop ends.
-    pub fn add_break_patch(&mut self, patch_pos: u32) {
-        if let Some(ctx) = self.loop_stack.last_mut() {
-            ctx.break_patches.push(patch_pos);
-        }
-    }
-
-    /// Record a continue jump that needs patching (target not yet known).
-    /// Skips switch contexts since `continue` does not apply to them.
-    pub fn add_continue_patch(&mut self, patch_pos: u32) {
-        if let Some(ctx) = self.loop_stack.iter_mut().rev().find(|c| !c.is_switch) {
-            ctx.continue_patches.push(patch_pos);
-        }
-    }
-
-    /// Patch all pending continue jumps to the current PC.
-    pub fn patch_continue_jumps(&mut self) {
-        if let Some(ctx) = self.loop_stack.last_mut() {
-            let patches = std::mem::take(&mut ctx.continue_patches);
-            for patch in patches {
-                self.patch_jump(patch);
-            }
-        }
-    }
-
-    /// Patch all pending continue jumps to a specific target PC.
-    pub fn patch_continue_jumps_to(&mut self, target: u32) {
-        let patches = self
-            .loop_stack
-            .last_mut()
-            .map(|ctx| std::mem::take(&mut ctx.continue_patches))
-            .unwrap_or_default();
-        for patch_pos in patches {
-            self.patch_jump_to(patch_pos, target);
-        }
-    }
-
-    /// Pop the loop context and patch all break jumps to current PC.
-    pub fn pop_loop(&mut self) {
-        if let Some(ctx) = self.loop_stack.pop() {
-            for patch in ctx.break_patches {
-                self.patch_jump(patch);
-            }
-        }
     }
 
     // ── Finalization ────────────────────────────────────────────────
@@ -819,12 +704,16 @@ mod tests {
 
     #[test]
     fn loop_break_patching() {
+        use crate::compiler::exit::{Iteration, Region};
         let mut fc = FunctionCompiler::new(0, 0, false);
-        fc.push_loop(0);
-        let break_patch = fc.emit_jump(Op::Jump);
-        fc.add_break_patch(break_patch);
+        fc.enter_loop(Iteration::Plain);
+        let patch = fc.emit_jump(Op::Jump);
+        let Some(Region::Loop { breaks, .. }) = fc.regions.last_mut() else {
+            panic!("missing loop")
+        };
+        breaks.push(patch);
         fc.emit(Op::Pop); // loop body
-        fc.pop_loop(); // patches break to after Pop
+        fc.finish_target(); // patches break to after Pop
         let offset = crate::bytecode::control::word(&fc.bytecode, 1).cast_signed();
         assert_eq!(offset, 1); // skip 1 byte (Pop)
     }
