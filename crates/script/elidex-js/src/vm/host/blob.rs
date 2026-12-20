@@ -35,7 +35,7 @@
 //! `stream` / `arrayBuffer`) accept either kind via
 //! [`require_blob_or_file_this`], routing all reads through
 //! `blob_data` directly.  Line-ending normalisation for `endings:
-//! "native"` is implemented in [`collect_blob_parts_bytes_with_endings`]
+//! "native"` is implemented in [`process_blob_parts`]
 //! and used by both Blob and File ctors.
 
 #![cfg(feature = "engine")]
@@ -278,13 +278,12 @@ fn native_blob_constructor(
     let parts_arg = args.first().copied().unwrap_or(JsValue::Undefined);
     let options_arg = args.get(1).copied().unwrap_or(JsValue::Undefined);
 
-    // Read endings before collecting parts so string conversion can use it.
-    let endings = parse_blob_options_endings(ctx, options_arg, "Blob")?;
-    let bytes = match parts_arg {
-        JsValue::Undefined => Arc::from(&[][..]),
-        _ => collect_blob_parts_bytes_with_endings(ctx, parts_arg, endings)?,
-    };
-    let type_sid = parse_blob_options_type(ctx, options_arg)?;
+    let parts = (!matches!(parts_arg, JsValue::Undefined)).then_some(parts_arg);
+    let (bytes, type_sid) = process_blob_parts(ctx, parts, |ctx| {
+        let endings = parse_blob_options_endings(ctx, options_arg, "Blob")?;
+        let type_sid = parse_blob_options_type(ctx, options_arg)?;
+        Ok((endings, type_sid))
+    })?;
 
     // Promote the pre-allocated Ordinary instance to Blob — do not
     // touch `prototype` so the `new.target.prototype` chain
@@ -333,26 +332,17 @@ fn append_blob_part_bytes(
     out: &mut Vec<u8>,
     part: JsValue,
     endings: EndingsKind,
-) -> Result<(), VmError> {
+) {
     match part {
         JsValue::String(sid) => {
             let raw = ctx.vm.strings.get_utf8(sid);
-            match endings {
-                EndingsKind::Transparent => out.extend_from_slice(raw.as_bytes()),
-                EndingsKind::Native => {
-                    let normalised = normalize_line_endings_native(&raw);
-                    out.extend_from_slice(normalised.as_bytes());
-                }
-            }
+            append_usv_bytes(out, &raw, endings);
         }
         JsValue::Object(part_id) => match ctx.vm.get_object(part_id).kind {
             ObjectKind::ArrayBuffer => {
-                // Web IDL’s buffer-source copy algorithm returns an empty byte sequence
-                // for a detached buffer (#dfn-get-buffer-source-copy). The VM throws here.
+                // Web IDL #dfn-get-buffer-source-copy. A detached buffer contributes an empty byte sequence.
                 if super::array_buffer::is_detached_buffer(ctx.vm, part_id) {
-                    return Err(VmError::type_error(
-                        "Failed to construct 'Blob': a blobParts element is a detached ArrayBuffer",
-                    ));
+                    return;
                 }
                 let bytes = super::array_buffer::array_buffer_bytes(ctx.vm, part_id);
                 out.extend_from_slice(&bytes);
@@ -378,9 +368,7 @@ fn append_blob_part_bytes(
             } => {
                 // Apply the same detached-buffer check to this view’s backing buffer.
                 if super::array_buffer::is_detached_buffer(ctx.vm, buffer_id) {
-                    return Err(VmError::type_error(
-                        "Failed to construct 'Blob': a blobParts element is a view onto a detached ArrayBuffer",
-                    ));
+                    return;
                 }
                 // Read `body_data[buffer_id]` once and extend
                 // directly from the requested sub-range — avoids
@@ -419,25 +407,12 @@ fn append_blob_part_bytes(
                     }
                 }
             }
-            _ => {
-                // Web IDL §3.2.25 converts remaining BlobPart values to USVString.
-                let sid = super::super::coerce::to_string(ctx.vm, part)?;
-                let raw = ctx.vm.strings.get_utf8(sid);
-                append_usv_bytes(out, &raw, endings);
-            }
+            _ => unreachable!("converted binary BlobPart"),
         },
-        _ => {
-            let sid = super::super::coerce::to_string(ctx.vm, part)?;
-            let raw = ctx.vm.strings.get_utf8(sid);
-            append_usv_bytes(out, &raw, endings);
-        }
+        _ => unreachable!("converted BlobPart"),
     }
-    Ok(())
 }
 
-/// Helper for the USVString append path so the String arm and the
-/// non-BufferSource fallback share the line-ending normalisation
-/// branch (call sites already hold the UTF-8 `&str`).
 fn append_usv_bytes(out: &mut Vec<u8>, raw: &str, endings: EndingsKind) {
     match endings {
         EndingsKind::Transparent => out.extend_from_slice(raw.as_bytes()),
@@ -448,30 +423,58 @@ fn append_usv_bytes(out: &mut Vec<u8>, raw: &str, endings: EndingsKind) {
     }
 }
 
-/// Collect `blobParts` bytes into a single `Arc<[u8]>` with optional
-/// line-ending normalisation per `endings`.
-///
-/// Web IDL §3.2.21 converts the iterable object to a sequence of BlobPart
-/// values, propagating each iterator or element conversion exception.
-///
-/// Used by both `Blob` and `File` constructors (the latter via
-/// `vm/host/file.rs`).
-pub(crate) fn collect_blob_parts_bytes_with_endings(
+/// Web IDL §§3.2.21 and 3.2.25. Convert each BlobPart before asking
+/// for the next item. Keep binary sources by reference until processing.
+fn convert_blob_parts(
     ctx: &mut NativeContext<'_>,
     parts: JsValue,
-    endings: EndingsKind,
-) -> Result<Arc<[u8]>, VmError> {
+) -> Result<Vec<JsValue>, VmError> {
     let msgs = SeqMessages {
         not_iterable: "Failed to construct 'Blob': \
                        The provided value cannot be converted to a sequence",
         iter_not_object: "Failed to construct 'Blob': @@iterator must return an object",
         cap_exceeded: "Failed to construct 'Blob': blobParts exceeds the maximum supported length",
     };
-    let mut out: Vec<u8> = Vec::new();
-    webidl_sequence_to_vec(ctx, parts, usize::MAX, &msgs, |ctx, _idx, part| {
-        append_blob_part_bytes(ctx, &mut out, part, endings)
-    })?;
-    Ok(Arc::from(out))
+    webidl_sequence_to_vec(ctx, parts, usize::MAX, &msgs, |ctx, _, part| {
+        if let JsValue::Object(id) = part {
+            // Web IDL §3.2.26 preserves the reference even for a detached source.
+            if matches!(
+                ctx.vm.get_object(id).kind,
+                ObjectKind::Blob
+                    | ObjectKind::File
+                    | ObjectKind::ArrayBuffer
+                    | ObjectKind::TypedArray { .. }
+                    | ObjectKind::DataView { .. }
+            ) {
+                return Ok(part);
+            }
+        }
+        Ok(JsValue::String(super::super::webidl_string::to_usv_string(
+            ctx, part,
+        )?))
+    })
+}
+
+/// File API §§3.1, 3.1.1 and 4.1. Convert the sequence, then the remaining
+/// arguments, before reading any bytes from the converted buffer sources.
+pub(super) fn process_blob_parts<T>(
+    ctx: &mut NativeContext<'_>,
+    parts: Option<JsValue>,
+    remaining: impl FnOnce(&mut NativeContext<'_>) -> Result<(EndingsKind, T), VmError>,
+) -> Result<(Arc<[u8]>, T), VmError> {
+    let mut scope = ctx.vm.push_stack_scope();
+    let ctx = &mut NativeContext::new_call(&mut scope);
+    let parts = match parts {
+        Some(input) => convert_blob_parts(ctx, input)?,
+        None => Vec::new(),
+    };
+    ctx.vm.stack.extend_from_slice(&parts);
+    let (endings, metadata) = remaining(ctx)?;
+    let mut bytes = Vec::new();
+    for part in parts {
+        append_blob_part_bytes(ctx, &mut bytes, part, endings);
+    }
+    Ok((bytes.into(), metadata))
 }
 
 /// Read the `endings` dictionary member. File API §3.1.1 defaults it to
