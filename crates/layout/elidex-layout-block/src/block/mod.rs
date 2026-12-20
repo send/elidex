@@ -199,9 +199,7 @@ pub fn layout_block_inner(
     let l_border = LogicalEdges::from_physical(border, wm);
 
     // --- Resolve margins (all four sides, then map to inline/block) ---
-    let margin = input
-        .assigned
-        .margins(crate::resolve_margins(&style, containing_inline));
+    let margin = input.assigned.resolved_margins(&style, containing_inline);
     let EdgeSizes {
         top: margin_top,
         right: margin_right_raw,
@@ -330,8 +328,8 @@ pub fn layout_block_inner(
         (margin_inline_start_raw, margin_inline_end_raw)
     } else {
         apply_margin_auto_centering(
-            assigned_start.map_or(start_dim, Dimension::Length),
-            assigned_end.map_or(end_dim, Dimension::Length),
+            assigned_start.or((start_dim != Dimension::Auto).then_some(margin_inline_start_raw)),
+            assigned_end.or((end_dim != Dimension::Auto).then_some(margin_inline_end_raw)),
             available_inline,
             used_inline,
             style.direction,

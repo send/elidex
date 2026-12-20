@@ -290,10 +290,7 @@ pub fn layout_flex(
     let inline_containing = input.basis.inline().unwrap_or(0.0);
     let padding = elidex_layout_block::resolve_padding(&style, inline_containing);
     let border = sanitize_border(&style);
-    let margin = input.assigned.margins(elidex_layout_block::resolve_margins(
-        &style,
-        inline_containing,
-    ));
+    let margin = input.assigned.resolved_margins(&style, inline_containing);
     let EdgeSizes {
         top: margin_top,
         right: margin_right,

@@ -218,10 +218,9 @@ pub fn layout_table(
     let v_pb = vertical_pb(&padding, &border);
 
     // Resolve margins (before width, since auto width depends on margins).
-    let margin = input.assigned.margins(elidex_layout_block::resolve_margins(
-        &style,
-        input.basis.inline().unwrap_or(0.0),
-    ));
+    let margin = input
+        .assigned
+        .resolved_margins(&style, input.basis.inline().unwrap_or(0.0));
     let h_margin = margin.left + margin.right;
 
     let (assigned_inline, assigned_block) = input.assigned.axes(is_horizontal_wm);

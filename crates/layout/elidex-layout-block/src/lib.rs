@@ -250,6 +250,18 @@ impl UsedAssignment {
         }
     }
 
+    /// Resolve only edges not already assigned by the parent.
+    pub fn resolved_margins(self, style: &elidex_plugin::ComputedStyle, inline: f32) -> EdgeSizes {
+        let edge =
+            |value: Option<f32>, dim| value.unwrap_or_else(|| block::resolve_margin(dim, inline));
+        EdgeSizes::new(
+            edge(self.margin.top, style.margin_top),
+            edge(self.margin.right, style.margin_right),
+            edge(self.margin.bottom, style.margin_bottom),
+            edge(self.margin.left, style.margin_left),
+        )
+    }
+
     /// Apply the established margins to the formatter's resolved edges.
     #[must_use]
     pub fn margins(self, resolved: EdgeSizes) -> EdgeSizes {

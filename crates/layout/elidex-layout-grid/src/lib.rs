@@ -118,9 +118,9 @@ pub fn layout_grid(
     // Percentage margins/padding resolve against the containing block's inline size
     // (CSS Box Model §4/§5), not the physical width.
     let containing_inline = input.basis.inline().unwrap_or(0.0);
-    let (padding, border, margin) =
-        elidex_layout_block::resolve_box_model(&style, containing_inline);
-    let margin = input.assigned.margins(margin);
+    let padding = elidex_layout_block::resolve_padding(&style, containing_inline);
+    let border = elidex_layout_block::sanitize_border(&style);
+    let margin = input.assigned.resolved_margins(&style, containing_inline);
     let margin_top = margin.top;
     let margin_bottom = margin.bottom;
     let margin_left = margin.left;

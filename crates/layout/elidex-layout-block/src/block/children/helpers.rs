@@ -257,39 +257,33 @@ pub(super) fn layout_float(
         (margin_left, margin_right)
     };
 
-    // Inline-size dimension from style (CSS width is physical, but float sizing
-    // operates on inline-axis: width in horizontal, height in vertical).
-    let inline_size_dim = if is_horizontal {
-        child_style.width
+    // CSS 2 §10.3.5: resolve specified floats once, shrink auto floats to fit.
+    let axis = super::super::AxisSizing::new(&child_style, is_horizontal);
+    let reference = input.basis.inline();
+    let specified = axis
+        .specified(reference, i_pb)
+        .map(|size| axis.constrained(size, reference, i_pb));
+    let shrink_inline = specified.unwrap_or_else(|| {
+        let available =
+            (containing_inline - margin_inline_start - margin_inline_end - i_pb).max(0.);
+        max_content_width(dom, child, input.font_db, input.depth)
+            .min(available)
+            .max(0.)
+    });
+    let mut assigned = crate::UsedAssignment {
+        margin: EdgeSizes {
+            top: Some(margin_top),
+            right: Some(margin_right),
+            bottom: Some(margin_bottom),
+            left: Some(margin_left),
+        },
+        ..Default::default()
+    };
+    if is_horizontal {
+        assigned.content.width = specified;
     } else {
-        child_style.height
-    };
-
-    // Shrink-to-fit inline-size.
-    let shrink_inline = match inline_size_dim {
-        Dimension::Length(px) if px.is_finite() => {
-            if child_style.box_sizing == BoxSizing::BorderBox {
-                (px - i_pb).max(0.0)
-            } else {
-                px
-            }
-        }
-        Dimension::Percentage(pct) => {
-            let resolved = containing_inline * pct / 100.0;
-            if child_style.box_sizing == BoxSizing::BorderBox {
-                (resolved - i_pb).max(0.0)
-            } else {
-                resolved
-            }
-        }
-        // CSS 2.1 §10.3.5: shrink-to-fit for auto inline-size floats.
-        _ => {
-            let available =
-                (containing_inline - margin_inline_start - margin_inline_end - i_pb).max(0.0);
-            let preferred = max_content_width(dom, child, input.font_db, input.depth);
-            preferred.min(available).max(0.0)
-        }
-    };
+        assigned.content.height = specified;
+    }
 
     // Layout the float's contents at a temporary position.
     let temp_input = LayoutInput {
@@ -300,7 +294,7 @@ pub(super) fn layout_float(
         },
         basis: input.basis,
         item_context: crate::ItemContext::NormalFlow,
-        assigned: crate::UsedAssignment::default(),
+        assigned,
         containing: elidex_plugin::CssSize {
             width: if is_horizontal {
                 shrink_inline.max(0.0)

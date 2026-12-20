@@ -84,9 +84,11 @@ pub fn fit_inline_content(
     inner: &crate::IntrinsicSizes,
 ) -> f32 {
     let horizontal = style.writing_mode.is_horizontal();
-    let (padding, border, margin) =
-        crate::resolve_box_model(style, input.basis.inline().unwrap_or(0.0));
-    let margin = input.assigned.margins(margin);
+    let padding = crate::resolve_padding(style, input.basis.inline().unwrap_or(0.0));
+    let border = crate::sanitize_border(style);
+    let margin = input
+        .assigned
+        .resolved_margins(style, input.basis.inline().unwrap_or(0.0));
     let (pb, margins) = if horizontal {
         (
             padding.horizontal() + border.horizontal(),

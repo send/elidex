@@ -62,10 +62,7 @@ pub fn layout_multicol(
     let border = sanitize_border(&style);
     let i_pb = elidex_layout_block::inline_pb(&wm, &padding, &border);
 
-    let margin = input.assigned.margins(elidex_layout_block::resolve_margins(
-        &style,
-        containing_inline,
-    ));
+    let margin = input.assigned.resolved_margins(&style, containing_inline);
     let EdgeSizes {
         top: margin_top,
         right: margin_right,
