@@ -305,7 +305,7 @@ impl VmInner {
             ]
         };
         for key in method_keys {
-            let method = match get_property(self, obj_id, key) {
+            let method = match self.lookup_property(obj_id, key)? {
                 Some(PropertyResult::Data(v)) => v,
                 Some(PropertyResult::Getter(g)) => self.call(g, val, &[])?,
                 None => continue,

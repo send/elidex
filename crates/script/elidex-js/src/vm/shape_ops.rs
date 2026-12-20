@@ -679,7 +679,7 @@ impl VmInner {
         obj_id: value::ObjectId,
         key: value::PropertyKey,
     ) -> Result<JsValue, VmError> {
-        let result = coerce::get_property(self, obj_id, key);
+        let result = self.lookup_property(obj_id, key)?;
         match result {
             Some(coerce::PropertyResult::Data(v)) => Ok(v),
             Some(coerce::PropertyResult::Getter(g)) => self.call(g, JsValue::Object(obj_id), &[]),

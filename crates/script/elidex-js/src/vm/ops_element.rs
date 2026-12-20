@@ -39,7 +39,7 @@
 //! `classify_typed_array_string_key`), both engine-only, are private to this module
 //! since they're only consumed by the element-access methods.
 
-use super::coerce::{get_property, to_string};
+use super::coerce::to_string;
 #[cfg(feature = "engine")]
 use super::value::StringId;
 use super::value::{JsValue, ObjectKind, PropertyKey, VmError};
@@ -390,7 +390,7 @@ impl VmInner {
             // Symbol key -> direct property lookup.
             if let JsValue::Symbol(sid) = key {
                 let pk = PropertyKey::Symbol(sid);
-                return match get_property(self, id, pk) {
+                return match self.lookup_property(id, pk)? {
                     Some(result) => self.resolve_property(result, obj),
                     None => Ok(missing),
                 };
@@ -473,7 +473,7 @@ impl VmInner {
                     None => Ok(missing),
                 };
             }
-            match get_property(self, id, pk) {
+            match self.lookup_property(id, pk)? {
                 Some(result) => self.resolve_property(result, obj),
                 None => Ok(missing),
             }
@@ -511,7 +511,7 @@ impl VmInner {
                 return Ok(JsValue::Number(len));
             }
             if let Some(proto_id) = self.string_prototype {
-                match get_property(self, proto_id, pk) {
+                match self.lookup_property(proto_id, pk)? {
                     Some(result) => self.resolve_property(result, obj),
                     None => Ok(JsValue::Undefined),
                 }
