@@ -125,6 +125,8 @@ pub enum ObjectKind {
     Ordinary,
     /// ECMA-262 §§24.1.4, 24.2.5. Ordered entries separate from expandos.
     Collection(Box<super::collections::Collection>),
+    /// ECMA-262 §§24.3–4. Only ordinary properties are unconditionally strong.
+    WeakCollection(Box<super::natives_collections::weak::Store>),
     /// Array with dense element storage.
     Array {
         elements: Vec<JsValue>,

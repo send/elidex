@@ -329,47 +329,24 @@ fn gc_invalidates_proto_ic() {
 #[test]
 fn gc_heap_bounded_in_loop() {
     let mut vm = test_vm();
-    // Set very low threshold to force frequent GC.
-    vm.inner.gc_threshold = 128;
+    // Exclude permanent intrinsics. Run past several automatic collections
+    // so a VM that only collects at the first allocation fails this test.
+    vm.inner.collect_garbage();
+    let baseline = vm.inner.objects.len() - vm.inner.free_objects.len();
+    // Allow one allocation interval and the loop's surviving binding.
+    let interval = vm
+        .inner
+        .gc_threshold
+        .div_ceil(super::super::VmInner::object_alloc_estimate());
     vm.inner.gc_enabled = true;
     let result = vm.eval(
-        "var sum = 0; for (var i = 0; i < 1000; i++) { var obj = {x: i}; sum += obj.x; } sum;",
+        "var sum = 0; for (var i = 0; i < 10000; i++) { var obj = {x: i}; sum += obj.x; } sum;",
     );
-    assert_eq!(result.unwrap(), JsValue::Number(499_500.0));
-    // Heap should not have grown to 1000+ objects.
-    let live = vm.inner.objects.iter().filter(|o| o.is_some()).count();
-    // Base live count includes built-in prototypes, constructors,
-    // and their installed methods.  The count grows each time we
-    // ship a new built-in interface (every `register_*_global`
-    // adds one ctor + one prototype + its methods).  Without GC,
-    // 1000 loop iterations would push this well over 3000, so the
-    // `< 2200` assertion remains a meaningful "GC actually ran"
-    // signal while leaving headroom for future built-ins.  Bumped
-    // from 1500 with D-9 `#11-events-modern-input`
-    // (PointerEvent / DragEvent / TouchEvent / Touch / TouchList /
-    // DataTransfer / DataTransferItem / DataTransferItemList — 8 new
-    // ctors + 8 new prototypes + ~40 accessor pairs / methods total).
-    // Bumped from 2200 with D-28 `#11-event-handler-attribute-vm`: the
-    // ~108 GlobalEventHandlers / WindowEventHandlers / DAEH IDL attribute
-    // accessors install one native getter + setter each across
-    // HTMLElement.prototype / Window.prototype / the Document wrapper, a
-    // fixed baseline of several hundred extra native-function objects.
-    // Bumped from 2800 with D-17b `#11-html-element-constructor-base-vm`:
-    // `globalThis.HTMLElement` adds the ctor function object + its
-    // prototype-slot link + the prototype's method/accessor entries
-    // and the brand-check plumbing's auxiliary objects. The
-    // CE-constructor-id branding lives on
-    // `HostData::ce_constructor_to_id` (host-side Rust map; D-17b R2
-    // G1), so no per-ctor JS property contributes to this baseline.
-    // Empirical baseline ~3216 live; 3500 keeps loop headroom.
-    // Bumped from 3500 with `#11-vm-date-builtin`: `Date.prototype` + its ~45
-    // method/accessor function objects (get*/getUTC*/set*/setUTC*/to* /
-    // `[Symbol.toPrimitive]`) + the `Date` ctor + `now`/`parse`/`UTC` statics.
-    // Empirical baseline ~3535 live; 3800 keeps the 1000-iteration loop as a
-    // meaningful "GC actually ran" signal.
+    assert_eq!(result.unwrap(), JsValue::Number(49_995_000.0));
+    let live = vm.inner.objects.iter().flatten().count();
     assert!(
-        live < 3800,
-        "heap should be bounded by GC, got {live} live objects"
+        live <= baseline + interval + 1 && live < baseline + 10_000,
+        "heap grew from {baseline} to {live} live objects (interval {interval})"
     );
 }
 
