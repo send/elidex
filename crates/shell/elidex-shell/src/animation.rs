@@ -15,34 +15,57 @@ use frame::enqueue_events;
 use frame::PendingAnimationEvents;
 pub(crate) use frame::{document_order_key, initialize_document_animations};
 
-/// CSS Animations §2 cancels effects below display:none and on disconnection.
-/// A connected light child can continue playback even while unassigned.
+/// CSS Transitions 1 §3, Level 2 §3.3 and CSS Animations §2. A target
+/// absent from the last rendered frame has neither a transition baseline
+/// nor an old animation-name list. Synchronous reads never update this mark.
+struct RestartCssEffects;
+
 fn eligible_for_effects(dom: &elidex_ecs::EcsDom, entity: Entity, document: Entity) -> bool {
-    if dom.node_document(entity) != Some(document) {
-        return false;
-    }
-    let mut node = Some(entity);
-    let mut visited = std::collections::HashSet::new();
-    while let Some(next) = node {
-        if next == document {
-            return true;
-        }
-        if !visited.insert(next)
-            || dom
-                .world()
-                .get::<&ComputedStyle>(next)
-                .is_ok_and(|style| style.display == elidex_plugin::Display::None)
-        {
-            return false;
-        }
-        node = inheritance_parent(dom, next);
-    }
-    false
+    dom.node_document(entity) == Some(document)
+        && dom.world().get::<&RestartCssEffects>(entity).is_err()
 }
 
-/// The target left the document/style context that created its last effects.
-/// Its next eligible style sync compares against an empty before-change list.
-struct RestartCssEffects;
+/// Run once after the frame cascade. Shadow children precede the host's
+/// light children, so the assigned slot's visibility is known at each child.
+/// Connected unassigned children still inherit eligibility from their host.
+fn record_rendered_targets(dom: &mut elidex_ecs::EcsDom, document: Entity) {
+    let mut rendered = std::collections::HashSet::from([document]);
+    dom.for_each_uncapped_shadow_inclusive(
+        document,
+        elidex_ecs::TemplateContentsWalk::Exclude,
+        &mut |entity| {
+            if inheritance_parent(dom, entity).is_some_and(|parent| rendered.contains(&parent))
+                && !dom
+                    .world()
+                    .get::<&ComputedStyle>(entity)
+                    .is_ok_and(|style| style.display == elidex_plugin::Display::None)
+            {
+                rendered.insert(entity);
+            }
+        },
+    );
+    // Include detached targets, which retain a node document and old style
+    // but are absent from the walk. Change archetype only on a state change.
+    let changes: Vec<_> = dom
+        .world()
+        .query::<(Entity, &ComputedStyle, Option<&RestartCssEffects>)>()
+        .iter()
+        .filter_map(|(entity, _, mark)| {
+            let visible = rendered.contains(&entity);
+            (visible == mark.is_some() && dom.node_document(entity) == Some(document))
+                .then_some((entity, visible))
+        })
+        .collect();
+    for (entity, visible) in changes {
+        if visible {
+            let _ = dom.world_mut().remove_one::<RestartCssEffects>(entity);
+        } else {
+            dom.world_mut()
+                .insert_one(entity, RestartCssEffects)
+                .expect("live target");
+        }
+    }
+}
 
 /// One baseline per target, shared by synchronous reads and the next frame.
 pub(crate) struct BeforeChange {
@@ -63,7 +86,13 @@ pub(crate) fn capture_before_change(dom: &mut elidex_ecs::EcsDom, document: Enti
         .world()
         .query::<(Entity, &ComputedStyle, Option<&AnimStyle>)>()
         .iter()
-        .filter(|(entity, _, _)| dom.node_document(*entity) == Some(document))
+        .filter(|(entity, _, _)| {
+            eligible_for_effects(dom, *entity, document)
+                && !dom
+                    .world()
+                    .get::<&ActiveAnimations>(*entity)
+                    .is_ok_and(|effects| effects.document != document.to_bits().get())
+        })
         .map(|(entity, computed, anim)| {
             (
                 entity,
@@ -235,15 +264,7 @@ pub(crate) fn sync_css_animations(
         let entity = Entity::from_bits(*entity_bits).expect("query yielded a live entity");
         #[cfg(test)]
         frame_tests::visit(entity, "sync");
-        let restart = result
-            .dom
-            .world_mut()
-            .remove_one::<RestartCssEffects>(entity)
-            .is_ok();
-        let previous = previous_styles
-            .get(entity_bits)
-            .copied()
-            .filter(|_| !restart);
+        let previous = previous_styles.get(entity_bits).copied();
         if previous == Some(anim_style) {
             continue;
         }

@@ -185,6 +185,7 @@ impl PipelineResult {
     }
 
     pub(super) fn reconcile_animation_targets(&mut self) {
+        super::record_rendered_targets(&mut self.dom, self.document);
         self.retire_ineligible_targets(eligible_for_effects);
     }
 
@@ -211,7 +212,13 @@ impl PipelineResult {
                 capture(&self.dom);
             }
             let _ = self.dom.world_mut().remove_one::<ActiveAnimations>(entity);
-            let _ = self.dom.world_mut().insert_one(entity, RestartCssEffects);
+            // The frame walk handles targets in this document. An adopted
+            // target outside it must also lose the old document's baseline.
+            if self.dom.node_document(entity) != Some(document)
+                && self.dom.world().get::<&RestartCssEffects>(entity).is_err()
+            {
+                let _ = self.dom.world_mut().insert_one(entity, RestartCssEffects);
+            }
         }
     }
 
@@ -391,5 +398,6 @@ pub(crate) fn initialize_document_animations(result: &mut PipelineResult) {
             (timeline, PendingAnimationEvents::default()),
         )
         .expect("pipeline document exists at initial render");
+    super::record_rendered_targets(&mut result.dom, result.document);
     sync_css_animations(result, &[]);
 }

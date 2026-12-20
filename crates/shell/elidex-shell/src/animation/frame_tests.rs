@@ -909,6 +909,7 @@ fn adoption_retires_the_original_effect_before_the_new_document_can_start_it() {
     assert!(frames(&p).is_empty());
     capture_before_change(&mut p.dom, new_document);
     let before = take_before_change(&mut p.dom, new_document);
+    p.reconcile_animation_targets();
     sync_css_animations(&mut p, &before);
     let effects = p.dom.world().get::<&ActiveAnimations>(x).unwrap();
     assert_ne!(effects.active_animations()[0].id, old_id);
@@ -1031,6 +1032,9 @@ fn document_initialization_preserves_a_running_clock_and_clear_is_scoped() {
         Some(4.0)
     );
 }
+
+#[path = "previous_frame_tests.rs"]
+mod previous_frame_tests;
 
 #[path = "event_matrix_tests.rs"]
 mod event_matrix_tests;
