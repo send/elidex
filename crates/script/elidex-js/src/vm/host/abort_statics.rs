@@ -19,8 +19,9 @@
 
 use elidex_dom_api::abort::{create_dependent_abort_signal, AbortSignalGraph};
 
-use super::super::value::{JsValue, NativeContext, ObjectId, ObjectKind, VmError};
+use super::super::value::{JsValue, NativeContext, ObjectKind, VmError};
 
+use super::super::webidl_sequence::{webidl_sequence_to_vec, SeqMessages};
 use super::abort::materialise_abort_reason;
 
 /// `AbortSignal.abort(reason?)` — returns an already-aborted signal
@@ -100,56 +101,42 @@ pub(super) fn native_abort_signal_static_timeout(
 /// dependent signals of its own and a source's abort reaches every
 /// transitive dependent in one step.
 ///
-/// The argument is read as an `Array` only (no `Symbol.iterator`): the
-/// WebIDL `sequence<AbortSignal>` conversion is the concern of
-/// `#11-webidl-sequence-dense-array-fast-path` and
-/// `#11-vm-webidl-sequence-early-exit-drain`.
+/// Web IDL §3.2.21.1 converts each signal before the next step.
 pub(super) fn native_abort_signal_static_any(
     ctx: &mut NativeContext<'_>,
     _this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let iterable = args.first().copied().unwrap_or(JsValue::Undefined);
-    let JsValue::Object(arr_id) = iterable else {
-        return Err(VmError::type_error(
-            "AbortSignal.any: expected an iterable of AbortSignals",
-        ));
+    let msgs = SeqMessages {
+        not_iterable: "AbortSignal.any: expected an iterable of AbortSignals",
+        iter_not_object: "AbortSignal.any: iterator must return an object",
+        cap_exceeded: "AbortSignal.any: too many signals",
     };
-    let elements: Vec<JsValue> = match &ctx.vm.get_object(arr_id).kind {
-        ObjectKind::Array { elements, .. } => elements.clone(),
-        _ => {
-            return Err(VmError::type_error(
-                "AbortSignal.any: expected an iterable of AbortSignals",
-            ));
-        }
-    };
+    let inputs =
+        webidl_sequence_to_vec(
+            ctx,
+            iterable,
+            usize::MAX,
+            &msgs,
+            |ctx, _, value| match value {
+                JsValue::Object(id)
+                    if matches!(ctx.vm.get_object(id).kind, ObjectKind::AbortSignal) =>
+                {
+                    Ok(id)
+                }
+                _ => Err(VmError::type_error(
+                    "AbortSignal.any: iterable element is not an AbortSignal",
+                )),
+            },
+        )?;
 
-    // Pre-validation pass — side-effect-free.  We validate every
-    // element (brand check + AbortSignal kind) *before* allocating
-    // the result signal so a throw on a bogus element does not
-    // strand an unreferenced entry in `abort_signal_states`.
-    let mut inputs: Vec<ObjectId> = Vec::with_capacity(elements.len());
-    for v in elements {
-        let JsValue::Object(sig_id) = v else {
-            return Err(VmError::type_error(
-                "AbortSignal.any: iterable element is not an AbortSignal",
-            ));
-        };
-        if !matches!(ctx.vm.get_object(sig_id).kind, ObjectKind::AbortSignal) {
-            return Err(VmError::type_error(
-                "AbortSignal.any: iterable element is not an AbortSignal",
-            ));
-        }
-        inputs.push(sig_id);
-    }
-
-    // Validation succeeded — allocate the result exactly once (create a
-    // dependent abort signal step 1), then run steps 2-5.
-    let result = ctx.vm.create_abort_signal();
-    // Steps 2-5 are the module's: an aborted input makes the result take
-    // its reason (not dependent; no abort steps run — a fresh signal has no
-    // listeners or algorithms), otherwise the result is linked.  The
-    // outcome is on the result's row.
-    create_dependent_abort_signal(&mut *ctx.vm, result, &inputs);
+    // The iterator may have been the last owner of a yielded signal.
+    let mut frame = ctx.vm.push_stack_scope();
+    frame
+        .stack
+        .extend(inputs.iter().copied().map(JsValue::Object));
+    let result = frame.create_abort_signal();
+    create_dependent_abort_signal(&mut *frame, result, &inputs);
     Ok(JsValue::Object(result))
 }

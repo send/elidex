@@ -25,7 +25,7 @@
 
 #![cfg(feature = "engine")]
 
-use super::value::{JsValue, NativeContext, VmError};
+use super::value::{JsValue, NativeContext, PropertyKey, VmError};
 
 /// Caller-supplied wording for [`webidl_sequence_to_vec`]'s three
 /// iterator-protocol failure modes.  Pre-formatted so each interface
@@ -129,6 +129,34 @@ where
         out.push(validator(&mut ctx, index, elem)?);
         index += 1;
     }
+}
+
+/// Web IDL §3.2.25 step 11 and §3.2.10. Resolve the method only once
+/// for `(DOMString or sequence<DOMString>)`. Both consumers take UTF-8.
+pub(super) fn dom_string_or_sequence(
+    ctx: &mut NativeContext<'_>,
+    input: JsValue,
+) -> Result<Vec<String>, VmError> {
+    fn convert(ctx: &mut NativeContext<'_>, value: JsValue) -> Result<String, VmError> {
+        let id = ctx.to_string_val(value)?;
+        Ok(ctx.get_utf8(id))
+    }
+
+    if let JsValue::Object(id) = input {
+        let key = PropertyKey::Symbol(ctx.vm.well_known_symbols.iterator);
+        let method = ctx.get_property_value(id, key)?;
+        if !matches!(method, JsValue::Undefined | JsValue::Null) {
+            let iter = ctx.vm.call_value(method, input, &[])?;
+            return webidl_iter_to_vec(
+                ctx,
+                iter,
+                usize::MAX,
+                "DOMString sequence too long",
+                |ctx, _, item| convert(ctx, item),
+            );
+        }
+    }
+    Ok(vec![convert(ctx, input)?])
 }
 
 #[cfg(test)]

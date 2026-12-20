@@ -1,4 +1,4 @@
-//! `Headers` interface (WHATWG Fetch §5.2).
+//! `Headers` interface (WHATWG Fetch §5.1).
 //!
 //! `Headers` is a WebIDL interface that is **not** an `EventTarget`
 //! and **not** a `Node` — its prototype chain is:
@@ -33,13 +33,10 @@
 //! small-headers request than it saves.
 //!
 //! Iteration (`entries` / `keys` / `values` / `forEach` / `@@iterator`)
-//! uses WHATWG Fetch §5.2 "sort and combine": lowercase names are
+//! uses WHATWG Fetch §2.2.2 "sort and combine": lowercase names are
 //! sorted, entries with identical names are joined with `", "`,
 //! **except** `set-cookie` which produces one iteration entry per
-//! occurrence.  A snapshot `Array` is built at call time and wrapped
-//! in the existing `ArrayIterator`, so subsequent mutations to the
-//! `Headers` instance are not reflected — matches `Map.prototype.entries`
-//! / `Set.prototype.entries` precedent.
+//! occurrence. The sorted list is reused until the next write.
 //!
 //! ## Guard
 //!
@@ -73,7 +70,7 @@
 //!   the shared `init.headers` path used by `Request` / `fetch`.
 //! - [`mod@methods`] — the JS-facing `Headers.prototype.*` natives.
 //! - [`mod@iteration`] — `sort and combine` + `combine` (`get` join)
-//!   + `ArrayIterator` snapshot wrapper.
+//!   and cached value pairs.
 //! - [`mod@validation`] — RFC 7230 / WHATWG §5.2 name + value
 //!   normalisation and the §2.2.2 forbidden-name set.
 //!
@@ -107,7 +104,8 @@ use super::super::{NativeFn, VmInner};
 // Re-exports — preserve the external `super::headers::*` paths after
 // the split so consumers in `host::*` (`request_response`, `fetch`,
 // `body_mixin`) keep working unchanged.
-pub(in crate::vm::host) use iteration::join_values_comma_space;
+pub(crate) use iteration::HeadersState;
+pub(in crate::vm::host) use iteration::{join_values_comma_space, pair};
 pub(in crate::vm::host) use parse_init::{
     fill_headers_from_init, parse_headers_init_entries, to_byte_string, HeadersInit,
 };
@@ -116,7 +114,7 @@ pub(in crate::vm::host) use validation::{is_forbidden_request_header, validate_a
 // only `methods.rs` consumes it (`Headers.prototype.{get,has,delete}`).
 use validation::validate_and_normalise_name;
 
-/// WebIDL `Headers` guard — WHATWG Fetch §5.2.
+/// WebIDL `Headers` guard — WHATWG Fetch §5.1.
 ///
 /// Gates mutation.  `None` is fully mutable; `Immutable` rejects
 /// every modifying method with `TypeError`.  `Request` rejects
@@ -142,30 +140,6 @@ pub(crate) enum HeadersGuard {
     /// from script — e.g. `new Response('').headers.append(...)`
     /// throws.
     Immutable,
-}
-
-/// Per-`Headers` mutable state.  Stored out-of-band keyed by the
-/// instance's `ObjectId` in [`super::super::VmInner::headers_states`]
-/// so [`super::super::value::ObjectKind::Headers`] stays payload-free.
-#[derive(Debug)]
-pub(crate) struct HeadersState {
-    /// Header list in insertion order.  First component is the
-    /// **lowercased, interned** name; second is the raw value
-    /// (already validated at the entry point).  Same-name entries
-    /// are allowed (`append` is a list-append, not a replace) and
-    /// are joined with `", "` by `get` / iteration, except for
-    /// `set-cookie` which yields separate iteration entries.
-    pub(crate) list: Vec<(StringId, StringId)>,
-    pub(crate) guard: HeadersGuard,
-}
-
-impl HeadersState {
-    pub(super) fn new(guard: HeadersGuard) -> Self {
-        Self {
-            list: Vec::new(),
-            guard,
-        }
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -246,7 +220,7 @@ impl VmInner {
         let entries_fn_id = entries_fn_id.expect("entries method id not captured during install");
 
         // `Headers.prototype[Symbol.iterator] === Headers.prototype.entries`
-        // (WHATWG §5.2, matching `Map.prototype` precedent).  Reuse the
+        // (Web IDL §3.7.9, matching `Map.prototype` precedent).  Reuse the
         // exact `ObjectId` installed above so the identity comparison
         // holds — allocating a fresh native function for the symbol
         // slot would make `p[@@iterator] === p.entries` observably
@@ -309,7 +283,7 @@ pub(super) fn require_headers_this(
 }
 
 /// Reject mutations on an `Immutable`-guarded Headers (WHATWG Fetch
-/// §5.2 step 1 of `append` / `set` / `delete`).
+/// §5.1 step 1 of `append` / `set` / `delete`).
 pub(super) fn require_mutable(
     ctx: &NativeContext<'_>,
     id: ObjectId,
@@ -402,7 +376,7 @@ pub(super) fn append_entry(
     //
     // Other internal mutators (`copy_headers_entries` /
     // `ensure_content_type` in `request_response.rs`) bypass this
-    // filter by pushing onto `state.list` directly — the bypass is
+    // filter by pushing through `state.list_mut()` — the bypass is
     // safe because (a) `copy_headers_entries` only ever copies from
     // an already-filtered Request-guarded source, and (b)
     // `ensure_content_type` only adds the `content-type` header,
@@ -413,7 +387,7 @@ pub(super) fn append_entry(
         return Ok(());
     }
     if let Some(state) = ctx.vm.headers_states.get_mut(&headers_id) {
-        state.list.push((name_sid, value_sid));
+        state.list_mut().push((name_sid, value_sid));
     }
     Ok(())
 }

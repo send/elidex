@@ -605,6 +605,12 @@ impl Vm {
                 #[cfg(feature = "engine")]
                 headers_prototype: None,
                 #[cfg(feature = "engine")]
+                headers_iterator_prototype: None,
+                #[cfg(feature = "engine")]
+                params_iterator_prototype: None,
+                #[cfg(feature = "engine")]
+                form_iterator_prototype: None,
+                #[cfg(feature = "engine")]
                 headers_states: HashMap::new(),
                 #[cfg(feature = "engine")]
                 request_prototype: None,

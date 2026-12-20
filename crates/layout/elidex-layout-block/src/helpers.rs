@@ -440,7 +440,9 @@ fn with_replaced_content<T>(
     }
 }
 
-pub(crate) fn is_replaced(dom: &EcsDom, entity: Entity) -> bool {
+/// Whether layout substitutes image, form control or frame content.
+#[must_use]
+pub fn is_replaced(dom: &EcsDom, entity: Entity) -> bool {
     with_replaced_content(dom, entity, |_| ()).is_some()
 }
 

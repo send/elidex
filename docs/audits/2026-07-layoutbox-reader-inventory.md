@@ -101,6 +101,24 @@ Producer-crate test-only reads are noted separately in the appendix.
 
 ## Per-crate classified reader tables
 
+### `elidex-style` — resolved CSSOM geometry (C1a)
+
+`resolved_value_for_element` imports `BoxModel` for the principal screen fragment's border box.
+
+1. Frame uses local CSS pixel sizes and offsets, independent of scroll.
+2. Phase is screen post-layout after a synchronous refresh or harness layout.
+3. Boxless and inapplicable properties use their computed values.
+4. The source is the published screen projection shared by DOM and harness.
+5. Reduction selects the principal fragment.
+6. The style query takes one target and its current style.
+7. Only the serialized string survives the read.
+8. The basis is untransformed. Paint adds the reference box position to the local pivot.
+
+The C1a tests in `elidex-wpt/src/harness.rs` and `elidex-shell/src/tests/resolved_geometry.rs`
+read the same principal fragment after each screen layout. Both require an existing box for one
+target, compare its untransformed border origin in document CSS pixels before and after movement,
+and keep only the coordinates for assertions. Neither test retains a fragment across layouts.
+
 ### `elidex-dom-api` — CSSOM-View geometry → **C-3b** (4 reader sites, one family)
 
 All CSSOM-View handlers in `element/layout_query.rs` source their box geometry from **four**

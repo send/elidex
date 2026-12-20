@@ -381,7 +381,7 @@ fn post_message_nonempty_transfer_throws_data_clone_error() {
 /// `DataCloneError`. WHATWG HTML §9.3.3 orders the targetOrigin parse
 /// (steps 4–5, SyntaxError) BEFORE StructuredSerializeWithTransfer (step 7,
 /// the DataCloneError source that also raises "not all items transferable").
-/// The transfer validation must run after the targetOrigin parse, not before.
+/// The support check follows targetOrigin parsing and argument conversion precedes it.
 #[test]
 fn post_message_bad_origin_with_transfer_throws_syntax_error_not_data_clone() {
     setup_bound_vm!(vm, session, dom, doc);
@@ -498,7 +498,7 @@ fn listener_with_aborted_signal_does_not_fire() {
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
-// Copilot R4 #2 regression — `validate_transfer` must follow WebIDL
+// Transfer list conversion follows Web IDL
 // `sequence<object>` semantics.  A non-iterable object (e.g. `{}`)
 // raises TypeError, NOT DataCloneError.  An empty iterable (e.g. a
 // fresh `Set()`) passes.  A non-empty iterable raises
@@ -662,5 +662,36 @@ fn signal_abort_during_listener_body_removes_remaining() {
     .unwrap();
     assert_eq!(eval_number(&mut vm, "globalThis.first;"), 1.0);
     assert_eq!(eval_number(&mut vm, "globalThis.second;"), 0.0);
+    vm.unbind();
+}
+
+#[test]
+fn sequence_binding_post_message_conversion_origin_and_clone_order() {
+    setup_bound_vm!(vm, session, dom, doc);
+    for args in ["origin, transfer", "{targetOrigin:origin,transfer}"] {
+        let src = "
+            (function(){
+                function send(message,origin,transfer) {
+                    try { window.postMessage(message,ARGS); return 'ok'; }
+                    catch(e) {
+                        if (e===7) return 'conversion';
+                        if (e.name==='DataCloneError' && !e.message.includes('Transferable')) return 'message';
+                        return e.name;
+                    }
+                }
+                const t=[];
+                t[Symbol.iterator]=function(){throw 7;};
+                let reads=0;
+                const bad={get x(){ reads++; throw 8; }, fn:function(){}};
+                return [send(1,'not a url',t), send(1,'not a url',[{}]),
+                        send(bad,'*',[{}]),reads,send(1,'*',[])].join();
+            })();"
+            .replace("ARGS", args);
+        assert_eq!(
+            eval_string(&mut vm, &src),
+            "conversion,SyntaxError,DataCloneError,0,ok",
+            "{args}"
+        );
+    }
     vm.unbind();
 }

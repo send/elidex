@@ -99,7 +99,7 @@ pub(in crate::vm::host) fn create_response_from_net(
                 &mut g2, name_sid, value_sid, "response",
             ) {
                 if let Some(state) = g2.headers_states.get_mut(&headers_id) {
-                    state.list.push((nn, nv));
+                    state.list_mut().push((nn, nv));
                 }
             }
         }

@@ -15,75 +15,140 @@ use frame::enqueue_events;
 use frame::PendingAnimationEvents;
 pub(crate) use frame::{document_order_key, initialize_document_animations};
 
-/// CSS Animations §2 cancels effects below display:none and on disconnection.
-/// A connected light child can continue playback even while unassigned.
-fn eligible_for_effects(dom: &elidex_ecs::EcsDom, entity: Entity, document: Entity) -> bool {
-    if dom.node_document(entity) != Some(document) {
-        return false;
-    }
-    let mut node = Some(entity);
-    let mut visited = std::collections::HashSet::new();
-    while let Some(next) = node {
-        if next == document {
-            return true;
-        }
-        if !visited.insert(next)
-            || dom
-                .world()
-                .get::<&ComputedStyle>(next)
-                .is_ok_and(|style| style.display == elidex_plugin::Display::None)
-        {
-            return false;
-        }
-        node = inheritance_parent(dom, next);
-    }
-    false
-}
-
-/// The target left the document/style context that created its last effects.
-/// Its next eligible style sync compares against an empty before-change list.
+/// CSS Transitions 1 §3, Level 2 §3.3 and CSS Animations §2. A target
+/// absent from the last rendered frame has neither a transition baseline
+/// nor an old animation-name list. Synchronous reads never update this mark.
 struct RestartCssEffects;
 
-/// Collect old computed styles for entities that have an `AnimStyle` component.
-///
-/// Returns a list of `(entity_bits, AnimStyle, ComputedStyle)` tuples for
-/// entities with transition properties, used by transition detection.
-pub(crate) fn collect_old_anim_styles(
-    dom: &elidex_ecs::EcsDom,
-    document: Entity,
-) -> Vec<(u64, AnimStyle, ComputedStyle)> {
-    let mut result = Vec::new();
-    for (entity, (anim_style, computed)) in &mut dom
-        .world()
-        .query::<(Entity, (&AnimStyle, &ComputedStyle))>()
-    {
-        if (!anim_style.transition_property.is_empty() || !anim_style.animation_name.is_empty())
-            && eligible_for_effects(dom, entity, document)
-        {
-            result.push((entity.to_bits().get(), anim_style.clone(), computed.clone()));
-        }
-    }
-    result
+fn eligible_for_effects(dom: &elidex_ecs::EcsDom, entity: Entity, document: Entity) -> bool {
+    dom.node_document(entity) == Some(document)
+        && dom.world().get::<&RestartCssEffects>(entity).is_err()
 }
 
-/// Collect computed styles for entities that have `ComputedStyle` but no `AnimStyle`.
-///
-/// Used as baseline for entities that gain `AnimStyle` (transition-* properties)
-/// during style re-resolution, so their first transition has a correct "from" value.
-pub(crate) fn collect_computed_without_anim(
+/// Sampling can precede reattachment in the same frame. Leave cancellation
+/// to the style change event and skip both ticking and applying while detached.
+fn can_sample(
     dom: &elidex_ecs::EcsDom,
+    entity: Entity,
     document: Entity,
-) -> HashMap<u64, ComputedStyle> {
-    let mut result = HashMap::new();
-    for (entity, (computed, anim)) in &mut dom
+    effects: &ActiveAnimations,
+) -> bool {
+    effects.document == document.to_bits().get()
+        && dom.node_document(entity) == Some(document)
+        && dom.is_connected(entity)
+}
+
+/// Run once after the frame cascade. Shadow children precede the host's
+/// light children, so the assigned slot's visibility is known at each child.
+/// Connected unassigned children still inherit eligibility from their host.
+fn record_rendered_targets(dom: &mut elidex_ecs::EcsDom, document: Entity) {
+    let mut rendered = std::collections::HashSet::from([document]);
+    dom.for_each_uncapped_shadow_inclusive(
+        document,
+        elidex_ecs::TemplateContentsWalk::Exclude,
+        &mut |entity| {
+            if inheritance_parent(dom, entity).is_some_and(|parent| rendered.contains(&parent))
+                && !dom
+                    .world()
+                    .get::<&ComputedStyle>(entity)
+                    .is_ok_and(|style| style.display == elidex_plugin::Display::None)
+            {
+                rendered.insert(entity);
+            }
+        },
+    );
+    // Include detached targets, which retain a node document and old style
+    // but are absent from the walk. Change archetype only on a state change.
+    let changes: Vec<_> = dom
         .world()
-        .query::<(Entity, (&ComputedStyle, Option<&AnimStyle>))>()
-    {
-        if anim.is_none() && dom.node_document(entity) == Some(document) {
-            result.insert(entity.to_bits().get(), computed.clone());
+        .query::<(Entity, &ComputedStyle, Option<&RestartCssEffects>)>()
+        .iter()
+        .filter_map(|(entity, _, mark)| {
+            let visible = rendered.contains(&entity);
+            (visible == mark.is_some() && dom.node_document(entity) == Some(document))
+                .then_some((entity, visible))
+        })
+        .collect();
+    for (entity, visible) in changes {
+        if visible {
+            let _ = dom.world_mut().remove_one::<RestartCssEffects>(entity);
+        } else {
+            dom.world_mut()
+                .insert_one(entity, RestartCssEffects)
+                .expect("live target");
         }
     }
-    result
+}
+
+/// One baseline per target, shared by synchronous reads and the next frame.
+pub(crate) struct BeforeChange {
+    document: Entity,
+    animation: Option<AnimStyle>,
+    computed: ComputedStyle,
+}
+
+/// Freeze the set of targets too. A newly styled node after a read has no
+/// before-change style in this frame (CSS Transitions 1 §3).
+struct BaselineCaptured;
+
+pub(crate) fn capture_before_change(dom: &mut elidex_ecs::EcsDom, document: Entity) {
+    if dom.world().get::<&BaselineCaptured>(document).is_ok() {
+        return;
+    }
+    let snapshots: Vec<_> = dom
+        .world()
+        .query::<(Entity, &ComputedStyle, Option<&AnimStyle>)>()
+        .iter()
+        .filter(|(entity, _, _)| {
+            eligible_for_effects(dom, *entity, document)
+                && !dom
+                    .world()
+                    .get::<&ActiveAnimations>(*entity)
+                    .is_ok_and(|effects| effects.document != document.to_bits().get())
+        })
+        .map(|(entity, computed, anim)| {
+            (
+                entity,
+                BeforeChange {
+                    document,
+                    animation: anim.cloned(),
+                    computed: computed.clone(),
+                },
+            )
+        })
+        .collect();
+    for (entity, snapshot) in snapshots {
+        dom.world_mut()
+            .insert_one(entity, snapshot)
+            .expect("live target");
+    }
+    dom.world_mut()
+        .insert_one(document, BaselineCaptured)
+        .expect("live document");
+}
+
+/// Consume only the selected document's snapshots, even for detached targets.
+pub(crate) fn take_before_change(
+    dom: &mut elidex_ecs::EcsDom,
+    document: Entity,
+) -> Vec<(Entity, BeforeChange)> {
+    let _ = dom.world_mut().remove_one::<BaselineCaptured>(document);
+    let targets: Vec<_> = dom
+        .world()
+        .query::<(Entity, &BeforeChange)>()
+        .iter()
+        .filter(|(_, old)| old.document == document)
+        .map(|(entity, _)| entity)
+        .collect();
+    targets
+        .into_iter()
+        .filter_map(|entity| {
+            dom.world_mut()
+                .remove_one::<BeforeChange>(entity)
+                .ok()
+                .map(|old| (entity, old))
+        })
+        .collect()
 }
 
 /// Compare old and new computed values and attach new transitions to their target.
@@ -92,8 +157,7 @@ pub(crate) fn collect_computed_without_anim(
 /// animatable properties when `transition-property: all`).
 pub(crate) fn detect_and_start_transitions(
     result: &mut PipelineResult,
-    old_styles: &[(u64, AnimStyle, ComputedStyle)],
-    old_computed_no_anim: &HashMap<u64, ComputedStyle>,
+    old_styles: &[(Entity, BeforeChange)],
 ) {
     use elidex_css_anim::style::TransitionProperty;
 
@@ -114,9 +178,17 @@ pub(crate) fn detect_and_start_transitions(
     let registry = &result.registry;
     let mut cancel_dispatches = Vec::new();
 
-    for &(entity_bits, ref old_anim_style, ref old_computed) in old_styles {
-        let entity = Entity::from_bits(entity_bits);
-        let Some(entity) = entity else { continue };
+    for &(entity, ref old) in old_styles {
+        let entity_bits = entity.to_bits().get();
+        if old.animation.is_none()
+            && !result
+                .dom
+                .world()
+                .get::<&AnimStyle>(entity)
+                .is_ok_and(|style| !style.transition_property.is_empty())
+        {
+            continue;
+        }
         if !eligible_for_effects(&result.dom, entity, result.document) {
             continue;
         }
@@ -137,53 +209,15 @@ pub(crate) fn detect_and_start_transitions(
 
         // Union of old and new transition-property lists for change detection.
         let prop_sources: &[&[TransitionProperty]] = &[
-            &old_anim_style.transition_property,
+            old.animation
+                .as_ref()
+                .map_or(&[], |anim| anim.transition_property.as_slice()),
             &new_anim_style.transition_property,
         ];
 
         detect_changed_and_add(
             entity_bits,
-            old_computed,
-            &new_computed,
-            prop_sources,
-            &new_anim_style,
-            registry,
-            &mut result.dom,
-            result.document,
-            generation,
-            start_time,
-            &mut cancel_dispatches,
-        );
-    }
-
-    // Handle entities that newly gained AnimStyle (were not in old_styles).
-    let new_styles: Vec<_> = result
-        .dom
-        .world()
-        .query::<(Entity, &AnimStyle)>()
-        .iter()
-        .filter_map(|(entity, style)| {
-            let baseline = old_computed_no_anim.get(&entity.to_bits().get())?;
-            if style.transition_property.is_empty()
-                || !eligible_for_effects(&result.dom, entity, result.document)
-            {
-                return None;
-            }
-            Some((entity, baseline, style.clone()))
-        })
-        .collect();
-    for (entity, old_computed, new_anim_style) in new_styles {
-        let new_computed = {
-            let Ok(c) = result.dom.world().get::<&ComputedStyle>(entity) else {
-                continue;
-            };
-            ComputedStyle::clone(&c)
-        };
-        let prop_sources: &[&[TransitionProperty]] = &[&new_anim_style.transition_property];
-
-        detect_changed_and_add(
-            entity.to_bits().get(),
-            old_computed,
+            &old.computed,
             &new_computed,
             prop_sources,
             &new_anim_style,
@@ -209,13 +243,13 @@ pub(crate) fn detect_and_start_transitions(
 /// render pass an empty slice (all names are considered new).
 pub(crate) fn sync_css_animations(
     result: &mut PipelineResult,
-    old_styles: &[(u64, AnimStyle, ComputedStyle)],
+    old_styles: &[(Entity, BeforeChange)],
 ) {
     use elidex_css_anim::instance::AnimationInstance;
 
     let previous_styles: HashMap<u64, &AnimStyle> = old_styles
         .iter()
-        .map(|(bits, anim_style, _)| (*bits, anim_style))
+        .filter_map(|(entity, old)| Some((entity.to_bits().get(), old.animation.as_ref()?)))
         .collect();
 
     // Collect current AnimStyle data for all entities.
@@ -243,15 +277,7 @@ pub(crate) fn sync_css_animations(
         let entity = Entity::from_bits(*entity_bits).expect("query yielded a live entity");
         #[cfg(test)]
         frame_tests::visit(entity, "sync");
-        let restart = result
-            .dom
-            .world_mut()
-            .remove_one::<RestartCssEffects>(entity)
-            .is_ok();
-        let previous = previous_styles
-            .get(entity_bits)
-            .copied()
-            .filter(|_| !restart);
+        let previous = previous_styles.get(entity_bits).copied();
         if previous == Some(anim_style) {
             continue;
         }
@@ -524,9 +550,25 @@ fn defaulted_endpoint(
 /// reads the current interpolated values, and overwrites the corresponding
 /// `ComputedStyle` fields.
 pub(crate) fn apply_active_animations(result: &mut PipelineResult) {
+    apply_samples(
+        &mut result.dom,
+        result.document,
+        &result.registry,
+        result.viewport,
+        &result.animation_engine,
+    );
+}
+
+pub(crate) fn apply_samples(
+    dom: &mut elidex_ecs::EcsDom,
+    document: Entity,
+    registry: &elidex_plugin::CssPropertyRegistry,
+    viewport: elidex_plugin::Size,
+    engine: &elidex_css_anim::engine::AnimationEngine,
+) {
     use elidex_css_anim::apply::apply_animated_value;
 
-    let root = result.dom.first_element_child(result.document);
+    let root = dom.first_element_child(document);
     let font_size = |dom: &elidex_ecs::EcsDom, entity| {
         dom.world()
             .get::<&ComputedStyle>(entity)
@@ -535,13 +577,11 @@ pub(crate) fn apply_active_animations(result: &mut PipelineResult) {
     };
     let initial_style = ComputedStyle::default();
     let initial_font = elidex_plugin::ResolveContext::default().root_font_size;
-    let root_font_size = root
-        .and_then(|e| font_size(&result.dom, e))
-        .unwrap_or(initial_font);
+    let root_font_size = root.and_then(|e| font_size(dom, e)).unwrap_or(initial_font);
 
     let mut samples = Vec::new();
-    for (entity, effects) in &mut result.dom.world().query::<(Entity, &ActiveAnimations)>() {
-        if effects.document != result.document.to_bits().get() || !effects.has_active() {
+    for (entity, effects) in &mut dom.world().query::<(Entity, &ActiveAnimations)>() {
+        if !effects.has_active() || !can_sample(dom, entity, document, effects) {
             continue;
         }
         #[cfg(test)]
@@ -555,11 +595,11 @@ pub(crate) fn apply_active_animations(result: &mut PipelineResult) {
         // Collect animated values from keyframe animations.
         // CSS Animations L1 5: read underlying computed values before applying
         // animation, so before-only keyframe properties interpolate correctly.
-        let target = result.dom.world().get::<&ComputedStyle>(entity).ok();
+        let target = dom.world().get::<&ComputedStyle>(entity).ok();
         let underlying_values = target.as_deref().map(|style| {
             let mut map = HashMap::new();
             for prop in elidex_css_anim::interpolate::ANIMATABLE_PROPERTIES {
-                let v = elidex_style::get_computed_with_registry(prop, style, &result.registry);
+                let v = elidex_style::get_computed_with_registry(prop, style, registry);
                 if !matches!(v, elidex_plugin::CssValue::Keyword(ref k) if k == "initial") {
                     map.insert((*prop).to_string(), v);
                 }
@@ -567,14 +607,14 @@ pub(crate) fn apply_active_animations(result: &mut PipelineResult) {
             map
         });
 
-        let parent_style = inheritance_parent(&result.dom, entity)
-            .and_then(|e| result.dom.world().get::<&ComputedStyle>(e).ok());
+        let parent_style =
+            inheritance_parent(dom, entity).and_then(|e| dom.world().get::<&ComputedStyle>(e).ok());
         let parent_style = parent_style.as_deref().unwrap_or(&initial_style);
         let parent_font = parent_style.font_size;
         let ctx = elidex_plugin::ResolveContext {
-            em_base: font_size(&result.dom, entity).unwrap_or(parent_font),
+            em_base: font_size(dom, entity).unwrap_or(parent_font),
             root_font_size,
-            viewport: result.viewport,
+            viewport,
         };
         let font_ctx = elidex_plugin::ResolveContext {
             em_base: parent_font,
@@ -588,7 +628,7 @@ pub(crate) fn apply_active_animations(result: &mut PipelineResult) {
         let animations = effects.active_animations();
         for anim in animations {
             if let Some(sample) = anim.keyframe_sample() {
-                let kf_values = result.animation_engine.keyframe_values_for_target(
+                let kf_values = engine.keyframe_values_for_target(
                     anim.name(),
                     sample,
                     Some(anim.timing_function()),
@@ -604,7 +644,7 @@ pub(crate) fn apply_active_animations(result: &mut PipelineResult) {
                                 &initial_style,
                                 target.as_deref().unwrap_or(&initial_style),
                                 &ctx,
-                                &result.registry,
+                                registry,
                             )
                         },
                     },
@@ -619,7 +659,7 @@ pub(crate) fn apply_active_animations(result: &mut PipelineResult) {
     }
     // All reference fonts and underlying endpoints come from this frame's cascade.
     for (entity, animated_values) in samples {
-        if let Ok(mut style) = result.dom.world_mut().get::<&mut ComputedStyle>(entity) {
+        if let Ok(mut style) = dom.world_mut().get::<&mut ComputedStyle>(entity) {
             for (property, value) in &animated_values {
                 apply_animated_value(&mut style, property, value);
             }

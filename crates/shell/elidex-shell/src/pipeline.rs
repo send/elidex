@@ -333,6 +333,7 @@ impl PipelineResult {
         let Some(scripts) = self.pending_initial_scripts.take() else {
             return;
         };
+        self.bind_layout_reader();
         let document = self.document;
         let (session, runtime, dom) = (&mut self.session, &mut self.runtime, &mut self.dom);
         // S5-6b batch-bind bracket (§4.1 "`<script>` eval loop"): ONE bracket around
@@ -384,6 +385,8 @@ impl PipelineResult {
 
         layout_tree(dom, self.viewport, &self.font_db);
         self.display_list = build_display_list(dom, &self.font_db);
+        // Initial layout establishes the first frame baseline.
+        let _ = crate::animation::take_before_change(dom, document);
         initialize_document_animations(self);
     }
 }

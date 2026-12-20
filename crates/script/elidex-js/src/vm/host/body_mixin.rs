@@ -150,7 +150,7 @@ fn content_type_of(ctx: &mut NativeContext<'_>, id: ObjectId) -> super::super::v
         .get(&headers_id)
         .map(|state| {
             state
-                .list
+                .list()
                 .iter()
                 .filter(|(n, _)| *n == ct_name)
                 .map(|(_, v)| *v)
