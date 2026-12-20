@@ -73,6 +73,7 @@ impl VmInner {
                         call_args,
                         upvalue_ids,
                         FrameKind::Function,
+                        Some(current_id),
                     );
                 }
                 ObjectKind::NativeFunction(nf) => {
@@ -309,6 +310,7 @@ impl VmInner {
         args: &[JsValue],
         upvalue_ids: Arc<[UpvalueId]>,
         kind: FrameKind,
+        callee_id: Option<ObjectId>,
     ) -> Result<JsValue, VmError> {
         // ECMA-262 §10.2.1 step 4: class constructors throw a
         // TypeError when invoked in `[[Call]]` mode (i.e. without
@@ -435,7 +437,7 @@ impl VmInner {
                 kind: FrameKind::Function,
                 ..frame
             };
-            let (gen_id, wrapper) = self.create_coroutine(is_async, frame);
+            let (gen_id, wrapper) = self.create_coroutine(is_async, callee_id, frame);
             return match wrapper {
                 Some(w) => {
                     super::natives_generator::make_async_coroutine_and_drive(self, gen_id, w)
@@ -600,7 +602,8 @@ impl VmInner {
         // the body.
         if is_async || is_generator {
             let frame = self.frames.pop().expect("the frame pushed above");
-            let (gen_id, wrapper) = self.create_coroutine(is_async, frame);
+            let (gen_id, wrapper) =
+                self.create_coroutine(is_async, Some(callee.callee_obj_id), frame);
             let result = match wrapper {
                 // `make_async_coroutine_and_drive` settles the wrapper Promise
                 // on throw and returns Ok; any Err is an internal bug.

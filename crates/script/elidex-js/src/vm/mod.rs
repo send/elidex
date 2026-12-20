@@ -6,6 +6,8 @@
 //! carries `Option<Box<HostData>>` whose raw pointers render `Vm` `!Send`
 //! by default — see [`host_data`].
 
+mod array_index;
+mod array_length;
 mod array_like;
 pub mod coerce;
 pub(crate) mod coerce_format;
@@ -233,8 +235,11 @@ pub(crate) struct VmInner {
     pub(crate) function_prototype: Option<ObjectId>,
     /// RegExp.prototype (prototype for RegExp instances).
     pub(crate) regexp_prototype: Option<ObjectId>,
+    pub(crate) map_iterator_prototype: Option<ObjectId>,
+    pub(crate) set_iterator_prototype: Option<ObjectId>,
     pub(crate) map_prototype: Option<ObjectId>,
     pub(crate) set_prototype: Option<ObjectId>,
+    pub(crate) iterator_prototype: Option<ObjectId>,
     /// Shared prototype for array iterator objects (next + @@iterator).
     pub(crate) array_iterator_prototype: Option<ObjectId>,
     /// Shared prototype for string iterator objects (next + @@iterator).

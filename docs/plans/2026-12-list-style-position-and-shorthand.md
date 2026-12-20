@@ -14,6 +14,8 @@ L2 owns inline placement and marker paint under #11-disclosure-counter-styles / 
 
 ## §2. Proposed PR boundaries and invariants
 
+PM 2231 moves position and shorthand expansion for the supported keywords (including image `none`) immediately after PR 0 under this approved plan. Image values and three-member reconstruction still follow the shared image parser and D.
+
 Each slice gets a child plan, parent failure evidence and an independent plan gate before implementation. Keep separate commits and PRs. No code in this umbrella.
 
 | Slice | Deliverable | Exit |

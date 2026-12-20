@@ -236,7 +236,7 @@ pub(super) fn trace_work_list(
 
         // ObjectKind — exhaustive, no wildcard
         match &obj.kind {
-            ObjectKind::Array { elements } => {
+            ObjectKind::Array { elements, .. } => {
                 for &v in elements {
                     mark_value(v, obj_marks, work);
                 }
@@ -263,6 +263,11 @@ pub(super) fn trace_work_list(
                 mark_value(*bound_this, obj_marks, work);
                 for &v in bound_args {
                     mark_value(v, obj_marks, work);
+                }
+            }
+            ObjectKind::CollectionIterator(cursor) => {
+                if let Some(owner) = cursor.owner {
+                    mark_object(owner, obj_marks, work);
                 }
             }
             ObjectKind::Collection(store) => {

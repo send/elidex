@@ -13,6 +13,7 @@ use crate::ast::*;
 use crate::bytecode::opcode::Op;
 use crate::scope::ScopeAnalysis;
 
+use super::exit::Iteration;
 use super::expr::compile_expr;
 use super::expr_assign::{
     compile_identifier_store, emit_unsupported, unsupported_member_target, Store,
@@ -36,19 +37,19 @@ pub(super) fn compile_for_in(
     compile_expr(fc, prog, analysis, func_scopes, right)?;
     fc.emit(Op::ForInIterator);
     let loop_start = fc.pc();
-    fc.push_loop(loop_start);
+    fc.enter_loop(Iteration::Enumerate);
     fc.emit(Op::ForInNext); // [iterator key done]
     let exit_patch = fc.emit_jump(Op::JumpIfTrue); // if done, exit
                                                    // Bind `left` to key (key is on stack).
     compile_forin_left_binding(fc, prog, analysis, func_scopes, left)?;
     compile_stmt(fc, prog, analysis, func_scopes, body)?;
     // Patch continue jumps to loop_start.
-    fc.patch_continue_jumps_to(loop_start);
+    fc.patch_continues(loop_start);
     fc.emit_jump_to(Op::Jump, loop_start);
     fc.patch_jump(exit_patch);
     fc.emit(Op::Pop); // pop leftover key from done path
     fc.emit(Op::Pop); // pop iterator
-    fc.pop_loop();
+    fc.finish_target();
     Ok(())
 }
 
@@ -90,7 +91,7 @@ pub(super) fn compile_for_of(
     let handler_patch_pos = fc.emit_exception_handler();
 
     let loop_start = fc.pc();
-    fc.push_for_of_loop(loop_start, iter_slot);
+    fc.enter_loop(Iteration::Iterate(iter_slot));
     // Reset close_flag = false before IteratorNext so a throw
     // from .next() itself skips the catch handler's close.
     fc.emit(Op::PushFalse);
@@ -107,7 +108,7 @@ pub(super) fn compile_for_of(
     compile_forin_left_binding(fc, prog, analysis, func_scopes, left)?;
     compile_stmt(fc, prog, analysis, func_scopes, body)?;
     // Patch continue jumps to loop_start.
-    fc.patch_continue_jumps_to(loop_start);
+    fc.patch_continues(loop_start);
     fc.emit_jump_to(Op::Jump, loop_start);
     fc.patch_jump(exit_patch);
     fc.emit(Op::PopExceptionHandler);
@@ -128,12 +129,14 @@ pub(super) fn compile_for_of(
     // inversion at 15 sites and must change `iter_close`'s signature to fix it
     // completion-kind-dependently rather than per-site.
     let catch_ip = fc.pc();
+    // Save the incoming throw before return() can handle another exception
+    // and overwrite current_exception (ECMA-262 §7.4.11 step 5).
+    fc.emit(Op::PushException);
     fc.emit_u16(Op::GetLocal, close_flag_slot);
     let skip_close = fc.emit_jump(Op::JumpIfFalse);
     fc.emit_u16(Op::GetLocal, iter_slot);
     fc.emit(Op::IteratorClose);
     fc.patch_jump(skip_close);
-    fc.emit(Op::PushException);
     fc.emit(Op::Throw);
 
     fc.patch_jump(end_patch);
@@ -142,7 +145,7 @@ pub(super) fn compile_for_of(
     // no finally_ip.
     fc.patch_exception_handler(handler_patch_pos, Some(catch_ip), None);
 
-    fc.pop_loop();
+    fc.finish_target();
     Ok(())
 }
 
@@ -156,7 +159,7 @@ pub(super) fn compile_while(
     body: NodeId<Stmt>,
 ) -> Result<(), CompileError> {
     let loop_start = fc.pc();
-    fc.push_loop(loop_start);
+    fc.enter_loop(Iteration::Plain);
 
     compile_expr(fc, prog, analysis, func_scopes, test)?;
     let exit_patch = fc.emit_jump(Op::JumpIfFalse);
@@ -164,11 +167,11 @@ pub(super) fn compile_while(
     compile_stmt(fc, prog, analysis, func_scopes, body)?;
 
     // Patch continue jumps to loop_start (test re-evaluation).
-    fc.patch_continue_jumps_to(loop_start);
+    fc.patch_continues(loop_start);
 
     fc.emit_jump_to(Op::Jump, loop_start);
     fc.patch_jump(exit_patch);
-    fc.pop_loop();
+    fc.finish_target();
     Ok(())
 }
 
@@ -182,18 +185,17 @@ pub(super) fn compile_do_while(
     test: NodeId<Expr>,
 ) -> Result<(), CompileError> {
     let loop_start = fc.pc();
-    // continue_target is a placeholder; actual continue jumps are
-    // collected via continue_patches and patched to the test PC.
-    fc.push_loop(loop_start);
+    // Continue at the test after the body.
+    fc.enter_loop(Iteration::Plain);
 
     compile_stmt(fc, prog, analysis, func_scopes, body)?;
 
     // Patch continue jumps to here (the test evaluation).
-    fc.patch_continue_jumps();
+    fc.patch_continues(fc.pc());
 
     compile_expr(fc, prog, analysis, func_scopes, test)?;
     fc.emit_jump_to(Op::JumpIfTrue, loop_start);
-    fc.pop_loop();
+    fc.finish_target();
     Ok(())
 }
 
@@ -249,9 +251,8 @@ pub(super) fn compile_for(
     }
 
     let loop_start = fc.pc();
-    // continue_target is a placeholder; actual continue jumps are
-    // collected via continue_patches and patched before the update.
-    fc.push_loop(loop_start);
+    // Continue at the update after the body.
+    fc.enter_loop(Iteration::Plain);
 
     // Test.
     let exit_patch = if let Some(test_expr) = test {
@@ -265,7 +266,7 @@ pub(super) fn compile_for(
     compile_stmt(fc, prog, analysis, func_scopes, body)?;
 
     // Patch continue jumps to here (before update expression).
-    fc.patch_continue_jumps();
+    fc.patch_continues(fc.pc());
 
     // Update.
     if let Some(update_expr) = update {
@@ -277,7 +278,7 @@ pub(super) fn compile_for(
     if let Some(patch) = exit_patch {
         fc.patch_jump(patch);
     }
-    fc.pop_loop();
+    fc.finish_target();
     Ok(())
 }
 

@@ -315,8 +315,9 @@ macro_rules! builtin_properties {
 
 builtin_properties! {
     // --- Shorthand properties ---
-    "margin" => |_, input| {
-        box_model::expand_four_sides(input, "margin", parse_length_percentage_or_auto)
+    // CSS Position 3 §§3.1–3.2: inset uses the same grammar and order as margin.
+    "margin" | "inset" => |name, input| {
+        box_model::expand_four_sides(input, name, parse_length_percentage_or_auto)
     },
     "padding" => |_, input| {
         box_model::expand_four_sides(input, "padding", parse_non_negative_length_or_percentage)
@@ -482,12 +483,15 @@ builtin_properties! {
     "max-width" | "max-height" => |name, input| misc::parse_max_dimension(input, name),
 
     // --- List style ---
-    "list-style-type" => |name, input| {
-        parse_keyword_property(
-            input,
-            name,
-            &["disc", "circle", "square", "decimal", "none"],
-        )
+    "list-style-position" => |name, input| {
+        parse_value_property(input, name, |i| {
+            elidex_plugin::parse_list_style_position(i).map_err(|_| ())
+        })
+    },
+    "list-style-type" => |_, input| {
+        parse_value_property(input, "list-style-type", |i| {
+            elidex_plugin::parse_list_style_type(i).map_err(|_| ())
+        })
     },
     "list-style" => |_, input| misc::parse_list_style_shorthand(input),
 
@@ -749,6 +753,8 @@ pub(super) fn parse_value_property(
 #[must_use]
 pub fn shorthand_longhands(name: &str) -> Vec<String> {
     match name {
+        // CSS Position 3 §3.2: the physical names have no inset- prefix.
+        "inset" => box_model::SIDES.iter().map(|s| (*s).to_owned()).collect(),
         "margin" => box_model::SIDES
             .iter()
             .map(|s| format!("margin-{s}"))
@@ -784,7 +790,10 @@ pub fn shorthand_longhands(name: &str) -> Vec<String> {
             "text-decoration-color".to_string(),
         ],
         "gap" => vec!["row-gap".to_string(), "column-gap".to_string()],
-        "list-style" => vec!["list-style-type".to_string()],
+        "list-style" => vec![
+            "list-style-position".to_string(),
+            "list-style-type".to_string(),
+        ],
         "font" => vec![
             "font-style".to_string(),
             "font-weight".to_string(),

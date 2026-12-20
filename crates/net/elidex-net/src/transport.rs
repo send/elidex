@@ -422,6 +422,24 @@ impl Drop for SendGuard {
 }
 
 #[cfg(test)]
+impl HttpTransport {
+    /// Supply one HTTP/1 connection below request serialization. With no
+    /// connection permits, an unscripted origin cannot fall back to TCP.
+    pub(crate) async fn script_http1(&self, url: &url::Url) -> tokio::io::DuplexStream {
+        assert_eq!(self.config.max_total_connections, 0);
+        let (client, server) = tokio::io::duplex(4096);
+        let (mut sender, driver) =
+            hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(client))
+                .await
+                .unwrap();
+        tokio::spawn(driver);
+        sender.ready().await.unwrap();
+        self.pool.checkin(url, sender);
+        server
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

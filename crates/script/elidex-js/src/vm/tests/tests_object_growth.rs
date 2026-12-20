@@ -201,14 +201,17 @@ fn create_data_property_publishes_global_data_only_on_success() {
     let missing = PropertyKey::String(vm.inner.strings.intern("missing"));
     assert!(vm
         .inner
-        .create_data_property(global, name, JsValue::Boolean(true)));
+        .create_data_property(global, name, JsValue::Boolean(true))
+        .unwrap());
     vm.eval("Object.defineProperty(globalThis,'created',{configurable:false}); Object.preventExtensions(globalThis);").unwrap();
     assert!(!vm
         .inner
-        .create_data_property(global, name, JsValue::Boolean(false)));
+        .create_data_property(global, name, JsValue::Boolean(false))
+        .unwrap());
     assert!(!vm
         .inner
-        .create_data_property(global, missing, JsValue::Boolean(true)));
+        .create_data_property(global, missing, JsValue::Boolean(true))
+        .unwrap());
     assert!(matches!(
         vm.get_global("created"),
         Some(JsValue::Boolean(true))
