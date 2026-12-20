@@ -10,7 +10,7 @@ use crate::bytecode::opcode::Op;
 use crate::scope::ScopeAnalysis;
 
 use super::expr::compile_expr;
-use super::expr_assign::emit_unsupported;
+use super::expr_assign::{compile_identifier_store, Store};
 use super::function::FunctionCompiler;
 use super::resolve::FunctionScope;
 use super::CompileError;
@@ -194,40 +194,14 @@ pub(super) fn compile_pattern_store(
     atom: Atom,
     kind: VarKind,
 ) -> Result<(), CompileError> {
-    let loc = super::resolve::resolve_identifier(
-        atom,
-        fc.func_scope_idx,
-        fc.current_scope_idx,
-        func_scopes,
+    compile_identifier_store(
+        fc,
+        prog,
         analysis,
+        func_scopes,
+        atom,
+        Store::Initialize(kind),
     );
-    match loc {
-        super::resolve::VarLocation::Local(slot) => {
-            // For let/const, mark as initialized.
-            if matches!(kind, VarKind::Let | VarKind::Const) {
-                fc.emit_u16(Op::InitLocal, slot);
-            }
-            fc.emit_u16(Op::SetLocal, slot);
-            fc.emit(Op::Pop); // discard value (statement, not expression)
-        }
-        super::resolve::VarLocation::Upvalue(idx) => {
-            fc.emit_u16(Op::SetUpvalue, idx);
-            fc.emit(Op::Pop);
-        }
-        super::resolve::VarLocation::Global => {
-            let name = prog.interner.get(atom);
-            let idx = fc.add_name_u16(name);
-            fc.emit_u16(Op::SetGlobal, idx);
-            fc.emit(Op::Pop);
-        }
-        // No store path for an import binding; same disposition as the
-        // for-in/of head in `stmt_loop.rs`.
-        // Slot: `#11-vm-assignment-target-completeness`.
-        super::resolve::VarLocation::Module(_) => {
-            fc.emit(Op::Pop);
-            emit_unsupported(fc, "binding to an imported name is not supported");
-        }
-    }
-
+    fc.emit(Op::Pop);
     Ok(())
 }

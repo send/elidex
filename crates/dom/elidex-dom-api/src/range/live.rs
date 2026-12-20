@@ -34,25 +34,13 @@
 //! mutex once for the duration of its read or adjustment. There is
 //! no second lock to deadlock against.
 //!
-//! ## Shallow light-tree contract (lesson #229, prereq #185)
+//! ## Shadow trees
 //!
-//! `EcsDom` already filters out shadow-tree-internal mutations at fire
-//! sites (mutation whose `node` OR `parent` is a `ShadowRoot` is
-//! suppressed). `LiveRangeRegistry` trusts that filter and does NOT
-//! walk to the tree root on every event — doing so would defeat the
-//! cost model spelled out in the
-//! [`elidex_ecs::MutationDispatcher`] trait doc. Range boundaries
-//! placed on a node *inside* a shadow tree but reached via a normal
-//! element parent (not the ShadowRoot itself) are within the shallow
-//! filter's grey zone; the
-//! [`#11-shadow-tree-live-range-tracking`](
-//!   ../../../../../../../../memory/MEMORY.md
-//! ) defer slot tracks proper coverage. PR-A behaviour: Range setStart
-//! on a shadow-tree node succeeds (DOM "set the start or end" has no
-//! shadow-root check), but mutations
-//! whose parent is a regular element nested inside the shadow tree
-//! still fire normally — consumers needing strict semantics filter
-//! by tree root themselves.
+//! The live range steps (DOM §5.6) work on one node tree and don't ask which
+//! kind it is. `EcsDom` reports mutations in shadow trees like any other, so
+//! a boundary on a shadow root, or inside its tree, is adjusted by the same
+//! arithmetic. A removed host's snapshot holds its own tree only, so a
+//! boundary in the host's shadow tree stays where it is.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};

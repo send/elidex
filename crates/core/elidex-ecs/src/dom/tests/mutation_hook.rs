@@ -718,11 +718,9 @@ fn replace_child_fires_after_remove_for_new_child_old_parent() {
 
 #[test]
 fn attach_shadow_does_not_fire_hook_events() {
-    // Light-tree-only contract: `attach_shadow` plumbs the shadow root
-    // into the host's child list (via internal `append_child`), but per
-    // WHATWG DOM §5.6 Interface Range light-tree consumers (e.g. `LiveRangeRegistry`) must
-    // NOT see `after_insert(shadow_root, host, ...)`. Asserting that the
-    // event log stays empty here pins the suppression contract in tree.rs.
+    // `attach_shadow` links the shadow root into the host's child list, but
+    // a shadow root is not a child of its host (DOM §4.8), so no insertion
+    // is reported.
     use crate::ShadowRootMode;
     let mut dom = EcsDom::new();
     let host = elem(&mut dom, "div");
@@ -736,10 +734,8 @@ fn attach_shadow_does_not_fire_hook_events() {
 }
 
 #[test]
-fn append_child_into_shadow_root_does_not_fire_hook_events() {
-    // Light-tree-only contract: a mutation whose **parent** is a shadow
-    // root is a shadow-tree mutation and must not surface to light-tree
-    // consumers like Range live-tracking.
+fn append_child_into_shadow_root_fires_insert() {
+    // DOM §4.2.3 *insert* runs the insertion steps in a shadow tree too.
     use crate::ShadowRootMode;
     let mut dom = EcsDom::new();
     let host = elem(&mut dom, "div");
@@ -751,11 +747,18 @@ fn append_child_into_shadow_root_does_not_fire_hook_events() {
     let events = install_mock(&mut dom);
     assert!(dom.append_child(shadow, shadow_child));
 
-    assert!(events.lock().unwrap().is_empty());
+    assert_eq!(
+        *events.lock().unwrap(),
+        vec![MockEvent::Insert {
+            node: shadow_child,
+            parent: shadow,
+            index: 0
+        }]
+    );
 }
 
 #[test]
-fn remove_child_from_shadow_root_does_not_fire_hook_events() {
+fn remove_child_from_shadow_root_fires_remove() {
     use crate::ShadowRootMode;
     let mut dom = EcsDom::new();
     let host = elem(&mut dom, "div");
@@ -768,7 +771,14 @@ fn remove_child_from_shadow_root_does_not_fire_hook_events() {
     let events = install_mock(&mut dom);
     assert!(dom.remove_child(shadow, shadow_child));
 
-    assert!(events.lock().unwrap().is_empty());
+    assert_eq!(
+        *events.lock().unwrap(),
+        vec![MockEvent::Remove {
+            node: shadow_child,
+            parent: shadow,
+            index: 0
+        }]
+    );
 }
 
 #[test]

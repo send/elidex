@@ -278,7 +278,7 @@ state lives today (`VmInner`'s `abort_signal_states` / `any_composite_map`, trac
 Schedule: P0 umbrella §1 (the one home of the P0 / L3 dates). PR-1's landing condition is unchanged:
 after this slot lands.
 
-**P0 program → PR-1** (PM 502): PR-1's probes are the first production producers of the resource-limit
+**P0 program → PR-1** (PM 502; PR-1a, the checks at CP-1 / CP-2, goes first, PM 2162, PR-1's header): PR-1's probes are the first production producers of the resource-limit
 error, so every definitive consumer is fixed first; PR-1's precondition is an empty census `# pending`
 section (P0 umbrella §7 L-1). P0's internal edges and dates: P0 umbrella §1.
 
