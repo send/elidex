@@ -120,22 +120,36 @@ fn query<const MAP: bool, const DELETE: bool>(
     })))
 }
 
+// Estimate GC pressure from live record sizes, excluding allocator overhead.
+// The insertion result also detects a key installed by a reentrant callback.
+fn store_entry<const MAP: bool>(
+    vm: &mut VmInner,
+    this: JsValue,
+    key: Option<Key>,
+    value: JsValue,
+) -> Result<(), VmError> {
+    let store = receiver::<MAP>(vm, this)?;
+    let key = key.ok_or_else(|| VmError::type_error("Invalid weak key"))?;
+    let (added, bytes) = match store {
+        Store::Map(m) => (
+            m.insert(key, value).is_none(),
+            std::mem::size_of::<(Key, JsValue)>(),
+        ),
+        Store::Set(s) => (s.insert(key), std::mem::size_of::<Key>()),
+    };
+    if added {
+        vm.gc_bytes_since_last = vm.gc_bytes_since_last.saturating_add(bytes);
+    }
+    Ok(())
+}
+
 fn put<const MAP: bool>(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let k = key(ctx.vm, arg(args, 0));
-    let store = receiver::<MAP>(ctx.vm, this)?;
-    let k = k.ok_or_else(|| VmError::type_error("Invalid weak key"))?;
-    match store {
-        Store::Map(m) => {
-            m.insert(k, arg(args, 1));
-        }
-        Store::Set(s) => {
-            s.insert(k);
-        }
-    }
+    store_entry::<MAP>(ctx.vm, this, k, arg(args, 1))?;
     Ok(this)
 }
 
@@ -176,6 +190,41 @@ fn insert<const COMPUTED: bool>(
     } else {
         init
     };
-    map(&mut frame, this)?.insert(k, value);
+    store_entry::<true>(&mut frame, this, Some(k), value)?;
     Ok(value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn weak_collections_charge_only_new_entries() {
+        let mut vm = crate::vm::Vm::new();
+        let m = vm.eval("globalThis.m = new WeakMap(); m;").unwrap();
+        let s = vm.eval("globalThis.s = new WeakSet(); s;").unwrap();
+        let a = vm.eval("globalThis.a = {}; a;").unwrap();
+        let b = vm.eval("globalThis.b = {}; b;").unwrap();
+        let c = vm.eval("globalThis.c = {}; c;").unwrap();
+        let callback = vm.eval("(k => { m.set(k, 1); return 2; })").unwrap();
+        let ctx = &mut NativeContext::new_call(&mut vm.inner);
+        let before = ctx.vm.gc_bytes_since_last;
+        put::<true>(ctx, m, &[a, JsValue::Null]).unwrap();
+        let entry = ctx.vm.gc_bytes_since_last - before;
+        assert_eq!(entry, std::mem::size_of::<(Key, JsValue)>());
+        put::<true>(ctx, m, &[a, JsValue::Undefined]).unwrap();
+        put::<false>(ctx, s, &[a]).unwrap();
+        put::<false>(ctx, s, &[a]).unwrap();
+        assert_eq!(
+            ctx.vm.gc_bytes_since_last,
+            before + entry + std::mem::size_of::<Key>()
+        );
+        let before = ctx.vm.gc_bytes_since_last;
+        insert::<false>(ctx, m, &[b, JsValue::Null]).unwrap();
+        insert::<false>(ctx, m, &[b, JsValue::Undefined]).unwrap();
+        assert_eq!(ctx.vm.gc_bytes_since_last, before + entry);
+        let result = insert::<true>(ctx, m, &[c, callback]).unwrap();
+        assert_eq!(result, JsValue::Number(2.0));
+        assert_eq!(ctx.vm.gc_bytes_since_last, before + 2 * entry);
+    }
 }
