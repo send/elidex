@@ -504,3 +504,13 @@ fn attribute_key_dataset_dash_pairs_and_empty_names() {
     ");
     assert_eq!(out, ["true"; 7].join(","));
 }
+
+#[test]
+fn for_in_live_dataset_rechecks_presence() {
+    assert_eq!(
+        run("const d=document.createElement('div');
+        d.setAttribute('data-0','zero');d.dataset.a='1';d.dataset.b='2';let out='';
+        for(const k in d.dataset){out+=k;delete d.dataset.b;}out;"),
+        "0a"
+    );
+}

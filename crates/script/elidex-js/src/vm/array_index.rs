@@ -332,10 +332,36 @@ impl OwnSnapshot {
     /// Walk the dictionary once. Sort only stored index names, then merge
     /// with the already ordered vector, including non-enumerable shadows.
     pub(super) fn new(vm: &VmInner, source: ObjectId) -> Self {
+        Self::ordered(vm, source, dense(vm, source), 0)
+    }
+
+    /// §14.7.5.10.2.1 takes all string keys, including non-enumerable
+    /// shadows. Virtual indices share the same merge as Array elements.
+    pub(super) fn for_in(vm: &VmInner, source: ObjectId) -> std::vec::IntoIter<OwnKey> {
+        let (slots, virtual_len) = match &vm.get_object(source).kind {
+            ObjectKind::Arguments { values } => (values.as_slice(), 0),
+            ObjectKind::StringWrapper(s) => (&[][..], vm.strings.get(*s).len()),
+            #[cfg(feature = "engine")]
+            ObjectKind::TypedArray {
+                byte_length,
+                element_kind,
+                buffer_id,
+                ..
+            } if !super::host::array_buffer::is_detached_buffer(vm, *buffer_id) => (
+                &[][..],
+                (*byte_length / u32::from(element_kind.bytes_per_element())) as usize,
+            ),
+            _ => (dense(vm, source), 0),
+        };
+        Self::ordered(vm, source, slots, virtual_len).remaining
+    }
+
+    fn ordered(vm: &VmInner, source: ObjectId, slots: &[JsValue], virtual_len: usize) -> Self {
         let mut indices = Vec::new();
-        let mut names = Vec::new();
+        let keys = vm.get_object(source).storage.iter_keys(&vm.shapes);
+        let mut names = Vec::with_capacity(keys.size_hint().0);
         let mut symbols = Vec::new();
-        for (key, _) in vm.get_object(source).storage.iter_keys(&vm.shapes) {
+        for (key, _) in keys {
             let item = OwnKey::Named(key);
             match key {
                 PropertyKey::String(sid) => match parse_array_index_u32(vm.strings.get(sid)) {
@@ -347,11 +373,22 @@ impl OwnSnapshot {
         }
         indices.sort_unstable_by_key(|(i, _)| *i);
         let mut stored = indices.into_iter().peekable();
-        let mut items = Vec::new();
-        for (i, &value) in dense(vm, source).iter().enumerate() {
+        if slots.is_empty() && virtual_len == 0 && stored.len() == 0 {
+            names.extend(symbols);
+            return Self {
+                source,
+                remaining: names.into_iter(),
+            };
+        }
+        let mut items = Vec::with_capacity(slots.len().min(1024) + names.len());
+        let present = slots
+            .iter()
+            .map(|v| !v.is_empty())
+            .chain(std::iter::repeat_n(true, virtual_len));
+        for (i, exists) in present.enumerate() {
             if let Some((_, entry)) = stored.next_if(|(index, _)| *index == i) {
                 items.push(entry);
-            } else if !value.is_empty() {
+            } else if exists {
                 items.push(OwnKey::Dense(i));
             }
         }
