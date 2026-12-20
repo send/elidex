@@ -220,8 +220,10 @@ pub(super) fn trace_work_list(
     obj_marks: &mut [u64],
     uv_marks: &mut [u64],
     work: &mut Vec<u32>,
-) {
+) -> super::weak::Ephemerons {
+    let mut weak = super::weak::Ephemerons::default();
     while let Some(obj_idx) = work.pop() {
+        weak.activate(obj_idx, obj_marks, work);
         let Some(obj) = &objects[obj_idx as usize] else {
             continue;
         };
@@ -270,6 +272,7 @@ pub(super) fn trace_work_list(
                     mark_object(owner, obj_marks, work);
                 }
             }
+            ObjectKind::WeakCollection(store) => weak.visit(obj_idx, store, obj_marks, work),
             ObjectKind::Collection(store) => {
                 for (key, value) in store.entries() {
                     mark_value(key, obj_marks, work);
@@ -1198,6 +1201,7 @@ pub(super) fn trace_work_list(
             }
         }
     }
+    weak
 }
 
 fn trace_storage(storage: &PropertyStorage, obj_marks: &mut [u64], work: &mut Vec<u32>) {

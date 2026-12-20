@@ -241,6 +241,7 @@ fn classify(kind: &ObjectKind) -> CloneKind {
     match kind {
         ObjectKind::Ordinary => CloneKind::Ordinary,
         ObjectKind::Collection(_) => CloneKind::Collection,
+        ObjectKind::WeakCollection(_) => CloneKind::Unclonable("Weak collection"),
         ObjectKind::Array { .. } => CloneKind::Array,
         ObjectKind::RegExp { .. } => CloneKind::RegExp,
         ObjectKind::Error { .. } => CloneKind::Error,

@@ -47,6 +47,7 @@ mod prune;
 mod roots;
 mod sweep;
 mod trace;
+mod weak;
 
 #[cfg(test)]
 mod tests;

@@ -224,6 +224,8 @@ impl Vm {
                 set_iterator_prototype: None,
                 map_prototype: None,
                 set_prototype: None,
+                weak_map_prototype: None,
+                weak_set_prototype: None,
                 iterator_prototype: None,
                 array_iterator_prototype: None,
                 string_iterator_prototype: None,
