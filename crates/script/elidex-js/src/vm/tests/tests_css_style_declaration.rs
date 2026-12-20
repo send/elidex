@@ -709,3 +709,32 @@ fn css_supports_requires_a_supported_property_and_valid_var_syntax() {
         assert_eq!(run(&format!("{expression} ? 'yes' : 'no';")), expected);
     }
 }
+
+#[test]
+fn inset_attribute_round_trips_through_longhands() {
+    let out = run("var s=document.createElement('div').style;
+        s.inset='1px auto 3px auto';
+        var a=s.inset+'|'+s.top+'|'+s.right+'|'+s.bottom+'|'+s.left;
+        s.inset='1px 2px 3px 4px 5px';
+        var b=s.getPropertyValue('inset');
+        s.bottom='1px';
+        var c=s.inset;
+        s.inset='0';
+        a+'|'+b+'|'+c+'|'+s.removeProperty('inset')+'|'+s.length;");
+    assert_eq!(
+        out,
+        "1px auto 3px|1px|auto|3px|auto|1px auto 3px|1px auto|0px|0"
+    );
+}
+
+#[test]
+fn inset_priority_and_css_wide_keywords() {
+    let out = run("var s=document.createElement('div').style;
+        s.setProperty('inset','inherit','important');
+        var a=s.inset+'|'+s.getPropertyPriority('inset');
+        s.left='auto';
+        var b=s.inset+'|'+s.getPropertyPriority('inset');
+        s.inset='unset';
+        a+'|'+b+'|'+s.inset+'|'+s.getPropertyPriority('left');");
+    assert_eq!(out, "inherit|important|||unset|");
+}
