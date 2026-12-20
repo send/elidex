@@ -576,22 +576,42 @@ fn record_rejects_invalid_byte_string_key_before_get() {
 
 #[test]
 fn record_keeps_source_across_gc_during_value_conversion() {
+    use super::super::{coerce, value::NativeContext, webidl_record::convert_string_record};
+
+    // Native dispatch disables GC. Exercise the shared converter directly.
     let mut vm = Vm::new();
-    let arm = vm.inner.create_native_function("arm", |ctx, _, _| {
-        ctx.vm.force_gc_before_next_alloc = true;
-        Ok(JsValue::Undefined)
-    });
-    vm.set_global("arm", JsValue::Object(arm));
-    assert!(eval_bool(
-        &mut vm,
-        "var h = new Headers({
-            get a() { return {toString() { arm(); return ({value:'A'}).value; }}; },
-            get b() { return this.last; },
-            last: 'B'
-        });
-        h.get('a') === 'A' && h.get('b') === 'B' && h.get('last') === 'B';"
-    ));
-    assert!(!vm.inner.force_gc_before_next_alloc);
+    let JsValue::Object(source) = vm
+        .eval(
+            "({
+                get a() { return {toString() { return ({value:'A'}).value; }}; },
+                get b() { return this.last; },
+                last: 'B'
+            })",
+        )
+        .unwrap()
+    else {
+        panic!("expected a record");
+    };
+    vm.inner.gc_enabled = true;
+    let before = vm.inner.stack.len();
+    let entries = convert_string_record(
+        &mut NativeContext::new_call(&mut vm.inner),
+        source,
+        |ctx, value| {
+            if matches!(value, JsValue::Object(_)) {
+                ctx.vm.force_gc_before_next_alloc = true;
+                let result = coerce::to_string(ctx.vm, value)?;
+                assert!(!ctx.vm.force_gc_before_next_alloc);
+                return Ok(result);
+            }
+            coerce::to_string(ctx.vm, value)
+        },
+    )
+    .unwrap();
+    assert_eq!(vm.inner.stack.len(), before);
+    assert_eq!(entries.len(), 3);
+    assert_eq!(vm.get_string(entries[0].1), "A");
+    assert_eq!(vm.get_string(entries[1].1), "B");
 }
 
 #[test]
