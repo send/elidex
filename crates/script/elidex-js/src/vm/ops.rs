@@ -909,49 +909,45 @@ impl VmInner {
             extensible: true,
         });
 
-        // ECMA-262 §15.5.4. A generator has its own prototype inheriting
-        // %GeneratorPrototype%, without the ordinary constructor backlink.
+        // Root the closure before allocating its prototype.
+        self.stack.push(JsValue::Object(func_obj));
         if !is_arrow {
-            // Push func_obj onto the stack to protect it from GC during
-            // proto_obj allocation (alloc_object may trigger collection).
-            self.stack.push(JsValue::Object(func_obj));
-            let obj_proto = if generator {
-                self.generator_prototype
-            } else {
-                self.object_prototype
-            };
-            let proto_obj = self.alloc_object(super::value::Object {
-                kind: ObjectKind::Ordinary,
-                storage: super::value::PropertyStorage::shaped(super::shape::ROOT_SHAPE),
-                prototype: obj_proto,
-                extensible: true,
-            });
-            if !generator {
-                let ctor_key = PropertyKey::String(self.well_known.constructor);
-                self.define_shaped_property(
-                    proto_obj,
-                    ctor_key,
-                    PropertyValue::Data(JsValue::Object(func_obj)),
-                    super::shape::PropertyAttrs::METHOD,
-                );
-            }
-            // Set .prototype on the function object (writable, non-enumerable,
-            // non-configurable per ECMA-262 §10.2.5).
-            let proto_key = PropertyKey::String(self.well_known.prototype);
+            self.install_closure_prototype(func_obj, generator);
+        }
+        Ok(())
+    }
+
+    // ECMA-262 §15.5.4. The per-function generator prototype inherits
+    // %GeneratorPrototype% without an ordinary constructor backlink.
+    fn install_closure_prototype(&mut self, func_obj: super::value::ObjectId, generator: bool) {
+        let obj_proto = if generator {
+            self.generator_prototype
+        } else {
+            self.object_prototype
+        };
+        let proto_obj = self.alloc_object(super::value::Object {
+            kind: ObjectKind::Ordinary,
+            storage: super::value::PropertyStorage::shaped(super::shape::ROOT_SHAPE),
+            prototype: obj_proto,
+            extensible: true,
+        });
+        if !generator {
+            let ctor_key = PropertyKey::String(self.well_known.constructor);
             self.define_shaped_property(
-                func_obj,
-                proto_key,
-                PropertyValue::Data(JsValue::Object(proto_obj)),
-                super::shape::PropertyAttrs::WRITABLE_HIDDEN,
+                proto_obj,
+                ctor_key,
+                PropertyValue::Data(JsValue::Object(func_obj)),
+                super::shape::PropertyAttrs::METHOD,
             );
         }
-
-        if is_arrow {
-            // Arrow functions have no prototype — push func_obj now.
-            self.stack.push(JsValue::Object(func_obj));
-        }
-        // Non-arrow: func_obj was already pushed above for GC protection
-        // during proto_obj allocation; it's at the correct stack position.
-        Ok(())
+        // Set .prototype on the function object (writable, non-enumerable,
+        // non-configurable per ECMA-262 §10.2.5).
+        let proto_key = PropertyKey::String(self.well_known.prototype);
+        self.define_shaped_property(
+            func_obj,
+            proto_key,
+            PropertyValue::Data(JsValue::Object(proto_obj)),
+            super::shape::PropertyAttrs::WRITABLE_HIDDEN,
+        );
     }
 }
