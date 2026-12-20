@@ -168,7 +168,7 @@ pub fn block_pb(wm: &WritingModeContext, padding: &EdgeSizes, border: &EdgeSizes
 pub fn resolve_dimension_value(dim: Dimension, containing: f32, auto_value: f32) -> f32 {
     match dim {
         Dimension::Length(px) => px,
-        Dimension::Percentage(pct) => containing * pct / 100.0,
+        Dimension::Percentage(pct) => elidex_plugin::css_resolve::percentage_of(containing, pct),
         Dimension::Auto => auto_value,
     }
 }
@@ -190,7 +190,7 @@ pub fn resolve_min_max(
             .into()
             .filter(|size| (0.0..f32::MAX / 2.).contains(size))
             .map_or(default_value, |size| {
-                (size * (pct / 100.)).clamp(0., f32::MAX)
+                elidex_plugin::css_resolve::percentage_of(size, pct).clamp(0., f32::MAX)
             }),
         _ => default_value,
     }

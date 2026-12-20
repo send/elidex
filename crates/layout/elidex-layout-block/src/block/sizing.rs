@@ -38,7 +38,9 @@ impl AxisSizing {
     pub fn specified(&self, reference: Option<f32>, pb: f32) -> Option<f32> {
         let specified = match self.preferred {
             Dimension::Length(px) if px.is_finite() => Some(px),
-            Dimension::Percentage(pct) => reference.map(|cb| cb * pct / 100.0),
+            Dimension::Percentage(pct) => {
+                reference.map(|cb| elidex_plugin::css_resolve::percentage_of(cb, pct))
+            }
             _ => None,
         };
         specified.map(|size| {
