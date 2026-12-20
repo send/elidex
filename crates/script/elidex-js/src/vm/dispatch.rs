@@ -1019,8 +1019,16 @@ impl VmInner {
                 }
 
                 // ── For-in iteration ────────────────────────────────
-                Op::ForInIterator => self.op_for_in_iterator()?,
-                Op::ForInNext => self.op_for_in_next()?,
+                Op::ForInIterator | Op::ForInNext => {
+                    let step = if op == Op::ForInIterator {
+                        self.op_for_in_iterator()
+                    } else {
+                        self.op_for_in_next()
+                    };
+                    if let Err(e) = step {
+                        self.throw_error(e, entry_frame_depth)?;
+                    }
+                }
 
                 // ── Private (Step 9 stubs) ──────────────────────────
                 Op::GetPrivate | Op::SetPrivate | Op::PrivateIn => {

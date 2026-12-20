@@ -366,7 +366,8 @@ fn storage_for_in_enumerates_stored_keys() {
          var ks = []; \
          for (var k in localStorage) ks.push(k); \
          ks.join(',');");
-    assert_eq!(out, "a,b");
+    // Storage.prototype.length is an enumerable WebIDL accessor.
+    assert_eq!(out, "a,b,length");
 }
 
 #[test]
@@ -649,4 +650,15 @@ fn borrowed_array_reads_inherited_storage_index() {
         [].map.call(o,v=>v).join();
     ");
     assert_eq!(out, "stored");
+}
+
+#[test]
+fn for_in_live_storage_rechecks_presence() {
+    assert_eq!(
+        run(
+            "localStorage.setItem('a','1');localStorage.setItem('b','2');
+        let out='';for(const k in localStorage){out+=k;localStorage.removeItem('b');}out;"
+        ),
+        "alength"
+    );
 }

@@ -1,8 +1,10 @@
 //! Iterator-protocol opcode handlers extracted from the main dispatch loop.
 
+use super::array_index::{OwnKey, OwnSnapshot};
 use super::coerce::{get_property, PROTO_CHAIN_LIMIT};
 use super::value::{
-    ForInState, JsValue, Object, ObjectKind, PropertyKey, PropertyStorage, VmError, VmErrorKind,
+    ForInCursor, ForInState, JsValue, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage,
+    StringId, VmError, VmErrorKind,
 };
 use super::VmInner;
 
@@ -164,136 +166,159 @@ impl VmInner {
         Ok(None)
     }
 
-    /// `Op::ForInIterator` — collect enumerable string keys from the object
-    /// and its prototype chain into a `ForInIterator` object.
+    /// ECMA-262 §§14.7.5.6 and 14.7.5.10.1. Keep the source on the
+    /// operand stack while boxing it and allocating the iterator.
     pub(super) fn op_for_in_iterator(&mut self) -> Result<(), VmError> {
-        let obj = self.pop()?;
-        // Collect enumerable string keys from the object and its
-        // prototype chain, skipping shadowed properties.
-        let keys = if let JsValue::Object(obj_id) = obj {
-            // DOMStringMap (HTMLElement.dataset) for-in: yield only
-            // the supported property names (camelCase keys backing
-            // each `data-*` attribute) per WebIDL §3.10.  No
-            // ordinary own keys are visible (the wrapper is sealed
-            // with `extensible: false`), and prototype enumeration
-            // skips because `Object.prototype` has no enumerable
-            // properties.
-            #[cfg(feature = "engine")]
-            if let Some(keys) = self.try_named_property_exotic_keys(obj_id)? {
-                let iter_obj = self.alloc_object(Object {
-                    kind: ObjectKind::ForInIterator(ForInState { keys, index: 0 }),
-                    storage: PropertyStorage::shaped(super::shape::ROOT_SHAPE),
-                    prototype: None,
-                    extensible: true,
-                });
-                self.stack.push(JsValue::Object(iter_obj));
-                return Ok(());
-            }
-            let mut keys = Vec::new();
-            let mut seen = std::collections::HashSet::new();
-            let mut current = Some(obj_id);
-            // ECMA-262 §10.1.11.1 OrdinaryOwnPropertyKeys: integer indices in ascending numeric order first,
-            // then string keys in insertion order.
-            if let Some(obj_ref) = self.objects[obj_id.0 as usize].as_ref() {
-                // Collect integer indices from elements (non-Empty) + storage.
-                let mut index_keys: Vec<(usize, super::value::StringId)> = Vec::new();
-                let mut non_index_keys: Vec<super::value::StringId> = Vec::new();
-                let mut buf = [0u8; 20];
-                for i in obj_ref.kind.dense_indices() {
-                    let s = format_usize(i, &mut buf);
-                    let idx_str = self.strings.intern(s);
-                    if seen.insert(idx_str) {
-                        index_keys.push((i, idx_str));
-                    }
-                }
-                // Own storage properties on the first object.
-                for (key, attrs) in obj_ref.storage.iter_keys(&self.shapes) {
-                    if let PropertyKey::String(sid) = key {
-                        if attrs.enumerable && seen.insert(sid) {
-                            let units = self.strings.get(sid);
-                            if let Some(idx) = super::ops::parse_array_index_u16(units) {
-                                index_keys.push((idx, sid));
-                            } else {
-                                non_index_keys.push(sid);
-                            }
-                        }
-                    }
-                }
-                index_keys.sort_unstable_by_key(|(idx, _)| *idx);
-                keys.extend(index_keys.into_iter().map(|(_, sid)| sid));
-                keys.extend(non_index_keys);
-                // Continue with prototype chain (skip obj_id, already processed).
-                current = obj_ref.prototype;
-            }
-            // Prototype-chain cap matches `find_inherited_property` /
-            // bind depth: prevents attacker-built deep chains from causing
-            // unbounded iteration in `for (k in obj)`.
-            let mut hops = 0usize;
-            while let Some(id) = current {
-                if hops >= PROTO_CHAIN_LIMIT {
-                    return Err(VmError::range_error(
-                        "Prototype chain depth exceeded in for-in iteration",
-                    ));
-                }
-                hops += 1;
-                let obj_ref = self.objects[id.0 as usize]
-                    .as_ref()
-                    .ok_or_else(|| VmError::type_error("cannot iterate freed object"))?;
-                for (key, attrs) in obj_ref.storage.iter_keys(&self.shapes) {
-                    if let PropertyKey::String(sid) = key {
-                        if attrs.enumerable && seen.insert(sid) {
-                            keys.push(sid);
-                        }
-                    }
-                }
-                current = obj_ref.prototype;
-            }
-            keys
+        let value = self.peek()?;
+        let current = if value.is_nullish() {
+            None
         } else {
-            Vec::new()
+            let id = super::coerce::to_object(self, value)?;
+            *self.stack.last_mut().expect("source") = JsValue::Object(id);
+            Some(id)
         };
-        let iter_obj = self.alloc_object(Object {
-            kind: ObjectKind::ForInIterator(ForInState { keys, index: 0 }),
+        let iter = self.alloc_object(Object {
+            kind: ObjectKind::ForInIterator(ForInState {
+                current,
+                cursor: current.map(|_| Box::default()),
+            }),
             storage: PropertyStorage::shaped(super::shape::ROOT_SHAPE),
             prototype: None,
             extensible: true,
         });
-        self.stack.push(JsValue::Object(iter_obj));
+        *self.stack.last_mut().expect("source") = JsValue::Object(iter);
         Ok(())
     }
 
-    /// `Op::ForInNext` — advance the for-in iterator, pushing the next key
-    /// and a done flag.
+    fn for_in_state(&mut self, iter: ObjectId) -> &mut ForInState {
+        let ObjectKind::ForInIterator(state) = &mut self.get_object_mut(iter).kind else {
+            unreachable!("ForInNext requires a for-in iterator")
+        };
+        state
+    }
+
     pub(super) fn op_for_in_next(&mut self) -> Result<(), VmError> {
-        // Stack: [iterator] → [iterator key done]
-        let iter_val = *self
-            .stack
-            .last()
-            .ok_or_else(|| VmError::internal("empty stack on ForInNext"))?;
-        if let JsValue::Object(iter_id) = iter_val {
-            let iter_obj = self.objects[iter_id.0 as usize]
-                .as_mut()
-                .ok_or_else(|| VmError::internal("freed for-in iterator"))?;
-            if let ObjectKind::ForInIterator(state) = &mut iter_obj.kind {
-                if state.index < state.keys.len() {
-                    let key_sid = state.keys[state.index];
-                    state.index += 1;
-                    let key_val = JsValue::String(key_sid);
-                    self.stack.push(key_val);
-                    self.stack.push(JsValue::Boolean(false)); // not done
-                } else {
-                    self.stack.push(JsValue::Undefined);
-                    self.stack.push(JsValue::Boolean(true)); // done
-                }
+        let JsValue::Object(iter) = self.peek()? else {
+            return Err(VmError::internal("expected for-in iterator"));
+        };
+        // The cursor contains no heap handles. Leave current in the
+        // stack-rooted iterator across host calls and drop it on failure.
+        let state = self.for_in_state(iter);
+        let next = if let (Some(id), Some(mut cursor)) = (state.current, state.cursor.take()) {
+            let result = self.next_for_in_key(iter, id, &mut cursor);
+            let state = self.for_in_state(iter);
+            if matches!(result, Ok(Some(_))) {
+                state.cursor = Some(cursor);
             } else {
-                self.stack.push(JsValue::Undefined);
-                self.stack.push(JsValue::Boolean(true));
+                state.current = None;
             }
+            result?
         } else {
-            self.stack.push(JsValue::Undefined);
-            self.stack.push(JsValue::Boolean(true));
-        }
+            None
+        };
+        self.stack
+            .push(next.map_or(JsValue::Undefined, JsValue::String));
+        self.stack.push(JsValue::Boolean(next.is_none()));
         Ok(())
+    }
+
+    /// §14.7.5.10.2.1. Snapshot each tier on entry. A deleted
+    /// candidate does not shadow a later inherited property.
+    fn next_for_in_key(
+        &mut self,
+        iter: ObjectId,
+        mut id: ObjectId,
+        cursor: &mut ForInCursor,
+    ) -> Result<Option<StringId>, VmError> {
+        loop {
+            if cursor.remaining.is_none() {
+                // Array length is a permanent non-enumerable own key
+                // outside named storage. Record its shadow at tier entry.
+                if self.get_object(id).kind.array_len().is_some() {
+                    cursor.visited.insert(self.well_known.length);
+                }
+                let keys = self.for_in_keys(id)?;
+                cursor.visited.reserve(keys.len());
+                cursor.remaining = Some(keys.enumerate());
+            }
+            for (pos, key) in cursor.remaining.as_mut().expect("tier snapshot") {
+                let name = match key {
+                    OwnKey::Named(PropertyKey::Symbol(_)) => continue,
+                    OwnKey::Named(PropertyKey::String(s)) => s,
+                    OwnKey::Dense(i) => self.strings.intern(format_usize(i, &mut [0; 20])),
+                };
+                let hashbrown::hash_set::Entry::Vacant(entry) = cursor.visited.entry(name) else {
+                    continue;
+                };
+                if let Some(enumerable) = self.for_in_enumerable(id, key, name, pos)? {
+                    entry.insert();
+                    if enumerable {
+                        return Ok(Some(name));
+                    }
+                }
+            }
+            let Some(proto) = self.get_object(id).prototype else {
+                return Ok(None);
+            };
+            if cursor.hops >= PROTO_CHAIN_LIMIT {
+                return Err(VmError::range_error(
+                    "Prototype chain depth exceeded in for-in iteration",
+                ));
+            }
+            cursor.hops += 1;
+            cursor.remaining = None;
+            id = proto;
+            self.for_in_state(iter).current = Some(id);
+        }
+    }
+
+    fn for_in_keys(&mut self, id: ObjectId) -> Result<std::vec::IntoIter<OwnKey>, VmError> {
+        #[cfg(feature = "engine")]
+        if let Some(keys) = self.try_named_property_exotic_keys(id)? {
+            return Ok(keys
+                .into_iter()
+                .map(|s| OwnKey::Named(PropertyKey::String(s)))
+                .collect::<Vec<_>>()
+                .into_iter());
+        }
+        Ok(OwnSnapshot::for_in(self, id))
+    }
+
+    fn for_in_enumerable(
+        &mut self,
+        id: ObjectId,
+        key: OwnKey,
+        name: StringId,
+        pos: usize,
+    ) -> Result<Option<bool>, VmError> {
+        #[cfg(feature = "engine")]
+        match self.get_object(id).kind {
+            ObjectKind::DOMStringMap { .. } => {
+                return super::host::dataset::try_has(self, id, JsValue::String(name)).transpose()
+            }
+            #[cfg(feature = "compat-webapi")]
+            ObjectKind::Storage { .. } => {
+                return super::host::storage::try_has(self, id, JsValue::String(name))
+                    .transpose()
+                    .map(|present| present.filter(|&v| v))
+            }
+            _ => {}
+        }
+        // Named keys usually retain their insertion position. Check the
+        // current shape and key before using the slot, since numeric ordering
+        // and mutations can both change the correspondence.
+        if let (OwnKey::Named(k), PropertyStorage::Shaped { shape, .. }) =
+            (key, &self.get_object(id).storage)
+        {
+            if let Some((stored, attrs)) = self.shapes[*shape as usize].ordered_entries.get(pos) {
+                if *stored == k {
+                    return Ok(Some(attrs.enumerable));
+                }
+            }
+        }
+        #[cfg(not(feature = "engine"))]
+        let _ = name;
+        Ok(key.current(self, id).map(|p| p.enumerable))
     }
 
     /// `Op::IteratorNext` — call `iterator.next()` and push `value` + `done`.

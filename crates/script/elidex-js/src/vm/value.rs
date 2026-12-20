@@ -251,6 +251,12 @@ where
     D: Iterator<Item = T>,
 {
     type Item = T;
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        match self {
+            Self::Shaped(s) => s.size_hint(),
+            Self::Dictionary(d) => d.size_hint(),
+        }
+    }
     #[inline]
     fn next(&mut self) -> Option<T> {
         match self {
@@ -882,10 +888,18 @@ impl Property {
 
 /// State for a `for-in` iterator.
 pub struct ForInState {
-    /// The collected enumerable keys.
-    pub keys: Vec<StringId>,
-    /// Current index into `keys`.
-    pub index: usize,
+    /// The cursor traces only the current object. Keys are pool IDs or
+    /// integer indices and therefore have no GC edges.
+    pub(super) current: Option<ObjectId>,
+    pub(super) cursor: Option<Box<ForInCursor>>,
+}
+
+#[derive(Default)]
+pub(super) struct ForInCursor {
+    pub(super) remaining:
+        Option<std::iter::Enumerate<std::vec::IntoIter<super::array_index::OwnKey>>>,
+    pub(super) visited: hashbrown::HashSet<StringId>,
+    pub(super) hops: usize,
 }
 
 /// Iterator kind for `ArrayIterState`.

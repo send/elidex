@@ -292,6 +292,11 @@ pub(super) fn trace_work_list(
             }
             #[cfg(feature = "engine")]
             ObjectKind::PairIterator(cursor) => mark_object(cursor.target, obj_marks, work),
+            ObjectKind::ForInIterator(state) => {
+                if let Some(id) = state.current {
+                    mark_object(id, obj_marks, work);
+                }
+            }
             ObjectKind::ArrayIterator(state) => {
                 if let Some(id) = state.array_id {
                     mark_object(id, obj_marks, work);
@@ -464,7 +469,6 @@ pub(super) fn trace_work_list(
             | ObjectKind::NativeFunction(_)
             | ObjectKind::RegExp { .. }
             | ObjectKind::Error { .. }
-            | ObjectKind::ForInIterator(_)
             | ObjectKind::StringIterator(_)
             | ObjectKind::NumberWrapper(_)
             // `Date`'s `[[DateValue]]` is a plain `f64` — no GC edges.
