@@ -54,6 +54,17 @@ impl VmInner {
         ctor_id: super::value::ObjectId,
         proto_id: super::value::ObjectId,
     ) {
+        self.link_constructor_prototype(ctor_id, proto_id);
+        let name_id = self.strings.intern(name);
+        self.globals.insert(name_id, JsValue::Object(ctor_id));
+    }
+
+    /// Link the intrinsic pair independently of its global binding.
+    pub(super) fn link_constructor_prototype(
+        &mut self,
+        ctor_id: super::value::ObjectId,
+        proto_id: super::value::ObjectId,
+    ) {
         let proto_key = PropertyKey::String(self.well_known.prototype);
         self.define_shaped_property(
             ctor_id,
@@ -68,8 +79,6 @@ impl VmInner {
             PropertyValue::Data(JsValue::Object(ctor_id)),
             PropertyAttrs::METHOD,
         );
-        let name_id = self.strings.intern(name);
-        self.globals.insert(name_id, JsValue::Object(ctor_id));
     }
 
     /// Install each `(name, native)` as a `DATA`/`METHOD`-attributed

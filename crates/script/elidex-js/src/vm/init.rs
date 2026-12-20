@@ -220,6 +220,8 @@ impl Vm {
                 bigint_prototype: None,
                 function_prototype: None,
                 regexp_prototype: None,
+                map_prototype: None,
+                set_prototype: None,
                 array_iterator_prototype: None,
                 string_iterator_prototype: None,
                 // Placeholder — immediately replaced by register_globals().
@@ -243,6 +245,7 @@ impl Vm {
                     }
                 },
                 shapes: vec![shape::Shape::root()],
+                shape_transition_limit: None,
                 gc_object_marks: Vec::new(),
                 gc_upvalue_marks: Vec::new(),
                 gc_work_list: Vec::new(),
@@ -864,6 +867,7 @@ impl Vm {
         };
 
         vm.inner.register_globals();
+        vm.inner.shape_transition_limit = Some(shape::TRANSITION_LIMIT);
         vm.inner.gc_enabled = true;
         vm
     }

@@ -81,7 +81,7 @@ pub(super) enum FlowMember<'a> {
 /// A segment break at the end of a run is a forced line break like any other (CSS Text 3
 /// §5.5) when something follows it. The last one of the content opens no line.
 pub(in crate::inline) fn build_pack_items(items: &[InlineItem]) -> Vec<PackItem> {
-    use elidex_text::{find_break_opportunities, trim_mandatory_break};
+    use elidex_text::{find_break_opportunities, trim_mandatory_break, UnicodeSegmentation};
     let mut pack_items: Vec<PackItem> = Vec::new();
     // The last item ends in a segment break, and nothing has followed it yet.
     let mut pending_break = false;
@@ -110,7 +110,25 @@ pub(in crate::inline) fn build_pack_items(items: &[InlineItem]) -> Vec<PackItem>
                             start
                         })
                 };
+                let mut clusters = run
+                    .text
+                    .grapheme_indices(true)
+                    .map(|(offset, _)| offset)
+                    .peekable();
                 for &(bp, kind) in &breaks {
+                    if matches!(
+                        run.white_space,
+                        elidex_plugin::WhiteSpace::NoWrap | elidex_plugin::WhiteSpace::Pre
+                    ) && kind != BreakOpportunity::Mandatory
+                    {
+                        continue;
+                    }
+                    while clusters.peek().is_some_and(|&offset| offset < bp) {
+                        clusters.next();
+                    }
+                    if bp != run.text.len() && clusters.peek() != Some(&bp) {
+                        continue;
+                    }
                     if bp > prev_pos {
                         pack_items.push(PackItem::Text {
                             item_index: idx,

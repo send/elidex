@@ -530,12 +530,10 @@ fn with_drained_iterator_on_stack<R, F>(
 where
     F: FnOnce(&mut NativeContext<'_>, usize, usize) -> Result<R, VmError>,
 {
-    let mut frame = ctx.vm.push_stack_scope();
-    let iter_slot = frame.saved_len();
-    frame.stack.push(iter_val);
-    let elem_start = iter_slot + 1;
+    let (mut frame, next) = ctx.vm.root_iterator(iter_val)?;
+    let elem_start = frame.stack.len();
     let mut sub_ctx = NativeContext::new_call(&mut frame);
-    drain_iterator_loop(&mut sub_ctx, iter_val, map_fn, this_arg, elem_start)?;
+    drain_iterator_loop(&mut sub_ctx, iter_val, next, map_fn, this_arg, elem_start)?;
     let elems_len = sub_ctx.vm.stack.len() - elem_start;
     let result = body(&mut sub_ctx, elem_start, elems_len);
     drop(frame);
@@ -549,11 +547,12 @@ where
 fn drain_iterator_loop(
     ctx: &mut NativeContext<'_>,
     iter_val: JsValue,
+    next: JsValue,
     map_fn: Option<ObjectId>,
     this_arg: JsValue,
     elem_start: usize,
 ) -> Result<(), VmError> {
-    while let Some(value) = ctx.vm.iter_next(iter_val)? {
+    while let Some(value) = ctx.vm.iter_next_with_method(iter_val, next)? {
         let mapped = if let Some(fn_id) = map_fn {
             #[allow(clippy::cast_precision_loss)]
             let idx = JsValue::Number((ctx.vm.stack.len() - elem_start) as f64);

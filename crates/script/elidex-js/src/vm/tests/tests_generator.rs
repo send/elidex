@@ -682,7 +682,7 @@ fn generator_return_on_try_catch_no_finally_completes_cleanly() {
     // "no slot" as `0xFFFF` — a try/catch *without* finally was
     // mis-identified as "has finally" and `.return(v)` tried to jump
     // to ip=0xFFFF (corrupt control flow).  The decode now maps
-    // `0xFFFF → None` at `PushExceptionHandler` time; this test keeps
+    // `u32::MAX → None` at `PushExceptionHandler` time; this test keeps
     // a generator paused inside a `try/catch` (no finally) and calls
     // `.return(v)` — it must complete cleanly with `{value: v,
     // done: true}` and *not* execute the catch body (the catch is

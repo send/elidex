@@ -99,6 +99,8 @@ impl EcsDom {
             .ok_or(MissingRelation(parent))?;
         let mut previous = None;
         let mut admitted = 0;
+        #[cfg(debug_assertions)]
+        let mut exposed = 0;
         while let Some(child) = next {
             #[cfg(any(test, feature = "fixtures"))]
             STRUCTURAL_EDGE_STEPS.with(|steps| steps.set(steps.get() + 1));
@@ -111,6 +113,10 @@ impl EcsDom {
             if actual_parent != Some(parent) || predecessor != previous {
                 return Err(PrefixFailure::Backlink { child, admitted });
             }
+            #[cfg(debug_assertions)]
+            {
+                exposed += usize::from(!self.is_shadow_root(child));
+            }
             admit(child);
             admitted += 1;
             previous = Some(child);
@@ -119,10 +125,41 @@ impl EcsDom {
         if previous != last {
             return Err(InconsistentLink(last.unwrap_or(parent)).into());
         }
+        #[cfg(debug_assertions)]
+        debug_assert_eq!(self.exposed_child_count(parent), exposed);
         Ok(())
     }
 
     // ---- Tree navigation ----
+
+    /// Number of direct children in DOM order, excluding internal shadow
+    /// roots, as for [`Self::child_list_uncapped`]. A missing node has none.
+    #[must_use]
+    pub fn exposed_child_count(&self, parent: Entity) -> usize {
+        self.read_rel(parent, |rel| rel.exposed_child_count)
+    }
+
+    /// First light child. Only the host’s own shadow root can be hidden.
+    #[must_use]
+    pub fn first_exposed_child(&self, parent: Entity) -> Option<Entity> {
+        let first = self.get_first_child(parent)?;
+        if self.is_shadow_root(first) {
+            self.get_next_sibling(first)
+        } else {
+            Some(first)
+        }
+    }
+
+    /// Last light child, skipping the same single internal link as [`Self::first_exposed_child`].
+    #[must_use]
+    pub fn last_exposed_child(&self, parent: Entity) -> Option<Entity> {
+        let last = self.get_last_child(parent)?;
+        if self.is_shadow_root(last) {
+            self.get_prev_sibling(last)
+        } else {
+            Some(last)
+        }
+    }
 
     /// Returns the parent of `entity`, or `None` if it has no parent or does not exist.
     #[must_use]

@@ -536,15 +536,20 @@ impl EcsDom {
 
         if let Some(prev_entity) = prev {
             self.update_rel(prev_entity, |rel| rel.next_sibling = Some(node));
-        } else {
-            self.update_rel(parent, |rel| rel.first_child = Some(node));
         }
-
         if let Some(next_entity) = next {
             self.update_rel(next_entity, |rel| rel.prev_sibling = Some(node));
-        } else {
-            self.update_rel(parent, |rel| rel.last_child = Some(node));
         }
+        let exposed = !self.is_shadow_root(node);
+        self.update_rel(parent, |rel| {
+            if prev.is_none() {
+                rel.first_child = Some(node);
+            }
+            if next.is_none() {
+                rel.last_child = Some(node);
+            }
+            rel.exposed_child_count += usize::from(exposed);
+        });
         self.publish_link_version(
             parent,
             node,
@@ -572,7 +577,11 @@ impl EcsDom {
             self.update_rel(next_entity, |rel| rel.prev_sibling = prev);
         }
 
+        let shadow_root = self.is_shadow_root(entity);
         self.update_rel(parent, |rel| {
+            if !shadow_root {
+                rel.exposed_child_count -= 1;
+            }
             if rel.first_child == Some(entity) {
                 rel.first_child = next;
             }
@@ -581,7 +590,7 @@ impl EcsDom {
             }
         });
         self.clear_rel(entity);
-        if self.is_shadow_root(entity) {
+        if shadow_root {
             // Its children's flat parent changed at this physical boundary.
             self.rev_version(entity);
         }

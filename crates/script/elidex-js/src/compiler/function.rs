@@ -3,14 +3,25 @@
 use std::collections::HashMap;
 
 use crate::arena::NodeId;
-use crate::ast::Stmt;
+use crate::ast::{Program, Stmt};
 use crate::atom::Atom;
 use crate::bytecode::compiled::{CompiledFunction, Constant, ExceptionHandler, UpvalueDesc};
+use crate::bytecode::control::{displacement, NO_HANDLER};
 use crate::bytecode::opcode::{Op, ThisEnvRead};
 use crate::bytecode::source_map::SourceMap;
+use crate::scope::{ScopeAnalysis, ScopePart};
 use crate::span::Span;
 
+use super::expr_function::instantiate_functions;
 use super::resolve::FunctionScope;
+use super::{CompileError, CompileErrorKind};
+
+fn checked_length(len: usize) -> Result<u32, CompileError> {
+    u32::try_from(len).map_err(|_| CompileError {
+        kind: CompileErrorKind::ResourceLimit,
+        message: "function bytecode exceeds the 32-bit PC range".into(),
+    })
+}
 
 /// Per-function compilation state.
 #[allow(clippy::struct_excessive_bools)]
@@ -42,13 +53,12 @@ pub struct FunctionCompiler {
     /// Reference to the function scope (local slot assignments).
     pub func_scope_idx: usize,
     /// Current lexical scope index for block-scope-aware resolution.
-    /// Starts at the function's root scope and is updated on block entry/exit.
+    /// Starts at the function's root scope; only `with_scope` changes it.
     pub current_scope_idx: usize,
-    /// Stack of finally blocks surrounding the current compilation point.
-    /// When `return`/`break`/`continue` is compiled inside a try/finally,
-    /// these bodies are emitted inline before the jump/return.
-    /// Each entry is a list of statement IDs constituting one finally block.
-    pub finally_stack: Vec<Vec<NodeId<Stmt>>>,
+    /// The `try` statements with a finalizer around the current compilation point.
+    /// When `return`/`break`/`continue` is compiled inside one, the finalizers
+    /// are emitted inline before the jump/return.
+    pub finally_stack: Vec<NodeId<Stmt>>,
     /// Number of property IC slots allocated so far.
     pub ic_slot_count: u16,
     /// Number of call IC slots allocated so far.
@@ -129,7 +139,9 @@ impl FunctionCompiler {
     /// Current bytecode offset (program counter).
     #[must_use]
     pub fn pc(&self) -> u32 {
-        self.bytecode.len() as u32
+        // Emission is append-only. Never wrap an oversized PC back into
+        // earlier code. finish rejects the entire function in that case.
+        u32::try_from(self.bytecode.len()).unwrap_or(u32::MAX)
     }
 
     // ── Emit helpers ────────────────────────────────────────────────
@@ -219,7 +231,7 @@ impl FunctionCompiler {
     pub fn emit_jump(&mut self, op: Op) -> u32 {
         self.push_op(op, None);
         let patch_pos = self.pc();
-        self.bytecode.extend_from_slice(&0i16.to_le_bytes());
+        self.bytecode.extend_from_slice(&0i32.to_le_bytes());
         patch_pos
     }
 
@@ -229,49 +241,35 @@ impl FunctionCompiler {
     }
 
     /// Patch a previously emitted jump offset to point to `target`.
-    #[allow(clippy::cast_possible_wrap)]
     pub fn patch_jump_to(&mut self, patch_pos: u32, target: u32) {
-        // Offset is relative to the byte AFTER the jump instruction
-        // (opcode byte + 2 offset bytes = 3 bytes total).
-        let offset = (target as i32) - (patch_pos as i32) - 2;
-        assert!(
-            (i32::from(i16::MIN)..=i32::from(i16::MAX)).contains(&offset),
-            "jump offset {offset} out of i16 range"
-        );
-        let bytes = (offset as i16).to_le_bytes();
-        self.bytecode[patch_pos as usize] = bytes[0];
-        self.bytecode[(patch_pos + 1) as usize] = bytes[1];
+        let Some(end) = patch_pos.checked_add(4) else {
+            // The reserved operand already exceeds the limit checked by finish.
+            return;
+        };
+        self.bytecode[patch_pos as usize..end as usize]
+            .copy_from_slice(&displacement(end, target).to_le_bytes());
     }
 
-    /// Patch a previously-emitted `PushExceptionHandler` opcode's
-    /// `(catch_ip, finally_ip)` operands.  `patch_pos` is the byte offset
-    /// of the first operand (one byte after the opcode byte itself —
-    /// i.e. `pc_of_opcode + 1`).
-    ///
-    /// Pass `None` for either slot to encode `0xFFFF`, meaning "no
-    /// handler at that slot" (the runtime's `handle_exception` skips
-    /// slots whose value is `0xFFFF`).  Both callers that want a real
-    /// target and those that want the "no-slot" sentinel share this
-    /// helper so the byte layout lives in one place.
-    #[allow(clippy::cast_possible_truncation)]
+    /// Reserve two absolute PCs and return the first operand position.
+    pub fn emit_exception_handler(&mut self) -> u32 {
+        self.push_op(Op::PushExceptionHandler, None);
+        let patch = self.pc();
+        self.bytecode.extend_from_slice(&[0; 8]);
+        patch
+    }
+
     pub fn patch_exception_handler(
         &mut self,
         patch_pos: u32,
         catch_ip: Option<u32>,
         finally_ip: Option<u32>,
     ) {
-        let encode = |ip: Option<u32>, label: &str| -> u16 {
-            ip.map_or(0xFFFF, |pc| {
-                assert!(u16::try_from(pc).is_ok(), "{label} {pc} exceeds u16 range");
-                pc as u16
-            })
+        let Some(end) = patch_pos.checked_add(8) else {
+            return; // finish rejects this function.
         };
-        let catch_bytes = encode(catch_ip, "catch_ip").to_le_bytes();
-        let finally_bytes = encode(finally_ip, "finally_ip").to_le_bytes();
-        self.bytecode[patch_pos as usize] = catch_bytes[0];
-        self.bytecode[(patch_pos + 1) as usize] = catch_bytes[1];
-        self.bytecode[(patch_pos + 2) as usize] = finally_bytes[0];
-        self.bytecode[(patch_pos + 3) as usize] = finally_bytes[1];
+        let slots = &mut self.bytecode[patch_pos as usize..end as usize];
+        slots[..4].copy_from_slice(&catch_ip.unwrap_or(NO_HANDLER).to_le_bytes());
+        slots[4..].copy_from_slice(&finally_ip.unwrap_or(NO_HANDLER).to_le_bytes());
     }
 
     /// Emit a backward jump to `target`.
@@ -412,8 +410,9 @@ impl FunctionCompiler {
     // ── Finalization ────────────────────────────────────────────────
 
     /// Finalize into a `CompiledFunction`.
-    pub fn finish(self, func_scope: &FunctionScope) -> CompiledFunction {
-        CompiledFunction {
+    pub fn finish(self, func_scope: &FunctionScope) -> Result<CompiledFunction, CompileError> {
+        checked_length(self.bytecode.len())?;
+        Ok(CompiledFunction {
             bytecode: self.bytecode,
             constants: self.constants,
             local_count: func_scope.next_local,
@@ -441,13 +440,295 @@ impl FunctionCompiler {
             observes_this_environment: self.is_arrow && self.observes_this_environment,
             ic_slots: vec![None; self.ic_slot_count as usize],
             call_ic_slots: vec![None; self.call_ic_slot_count as usize],
-        }
+        })
     }
+}
+
+/// Compile in the scope that the analysis made for a part of a statement, and
+/// leave it again whether or not that succeeds.
+///
+/// Once the scope is entered, `bind` stores the value that the caller has for a
+/// binding of it (a catch parameter), then the function declarations among
+/// `functions` are initialized, then `compile` runs.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn with_scope(
+    fc: &mut FunctionCompiler,
+    prog: &Program,
+    analysis: &ScopeAnalysis,
+    func_scopes: &mut [FunctionScope],
+    (stmt, part): (NodeId<Stmt>, ScopePart),
+    bind: impl FnOnce(&mut FunctionCompiler, &mut [FunctionScope]),
+    functions: &[NodeId<Stmt>],
+    compile: impl FnOnce(&mut FunctionCompiler, &mut [FunctionScope]) -> Result<(), CompileError>,
+) -> Result<(), CompileError> {
+    let fail = |problem: &str| CompileError {
+        kind: CompileErrorKind::Syntax,
+        message: format!(
+            "{problem} for {part:?} of the statement at {:?}",
+            prog.stmts.get(stmt).span
+        ),
+    };
+    let scope_idx = *analysis
+        .stmt_scopes
+        .get(&(stmt, part))
+        .ok_or_else(|| fail("no scope found"))?;
+    if !func_scopes[fc.func_scope_idx].owns(scope_idx) {
+        return Err(fail("scope of another function found"));
+    }
+
+    let saved_scope_idx = fc.current_scope_idx;
+    fc.current_scope_idx = scope_idx;
+    bind(fc, func_scopes);
+    let result = instantiate_functions(fc, prog, analysis, func_scopes, functions)
+        .and_then(|()| compile(fc, func_scopes));
+    fc.current_scope_idx = saved_scope_idx;
+    result
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::compile;
+    use super::super::resolve::build_function_scopes;
+    use super::super::stmt::compile_stmt;
     use super::*;
+    use crate::ast::StmtKind;
+
+    fn analyze(source: &str) -> (Program, ScopeAnalysis) {
+        let output = crate::parse_script(source);
+        assert!(output.errors.is_empty(), "{source}: {:?}", output.errors);
+        let analysis = crate::analyze_scopes(&output.program);
+        assert!(
+            analysis.errors.is_empty(),
+            "{source}: {:?}",
+            analysis.errors
+        );
+        (output.program, analysis)
+    }
+
+    #[test]
+    fn scope_is_left_after_success_and_after_an_error() {
+        let (program, analysis) = analyze("{ let x; }");
+        let (mut func_scopes, _) = build_function_scopes(&analysis);
+        let block = (program.body[0], ScopePart::Body);
+        for succeeds in [true, false] {
+            let mut fc = FunctionCompiler::new(0, 0, true);
+            let mut inside = None;
+            let result = with_scope(
+                &mut fc,
+                &program,
+                &analysis,
+                &mut func_scopes,
+                block,
+                |_, _| {},
+                &[],
+                |fc, _| {
+                    inside = Some(fc.current_scope_idx);
+                    if succeeds {
+                        Ok(())
+                    } else {
+                        Err(CompileError {
+                            kind: CompileErrorKind::Syntax,
+                            message: String::new(),
+                        })
+                    }
+                },
+            );
+            assert_eq!(result.is_ok(), succeeds);
+            assert_eq!(inside, Some(analysis.stmt_scopes[&block]));
+            assert_eq!(fc.current_scope_idx, 0);
+        }
+    }
+
+    /// The `switch` fails to compile once its scope is removed.
+    #[test]
+    fn scope_is_left_after_a_try_and_after_an_error_in_one() {
+        for source in [
+            "try { switch (0) {} } finally {}",
+            "try {} catch (e) { switch (0) {} }",
+            "try {} catch (e) {} finally { switch (0) {} }",
+            "try {} finally { switch (0) {} }",
+            "while (true) { try { break; } finally { switch (0) {} } }",
+        ] {
+            let (program, mut analysis) = analyze(source);
+            for succeeds in [true, false] {
+                if !succeeds {
+                    analysis.stmt_scopes.retain(|(stmt, _), _| {
+                        !matches!(program.stmts.get(*stmt).kind, StmtKind::Switch { .. })
+                    });
+                }
+                let (mut func_scopes, _) = build_function_scopes(&analysis);
+                let mut fc = FunctionCompiler::new(0, 0, true);
+                let result = compile_stmt(
+                    &mut fc,
+                    &program,
+                    &analysis,
+                    &mut func_scopes,
+                    program.body[0],
+                );
+                assert_eq!(result.is_ok(), succeeds, "{source}: {result:?}");
+                assert_eq!(fc.current_scope_idx, 0, "{source}");
+            }
+        }
+    }
+
+    /// The slots that the `InitLocal` instructions of `code` name.
+    fn initialized_slots(code: &[u8]) -> Vec<u16> {
+        let mut slots = Vec::new();
+        let mut pc = 0;
+        while pc < code.len() {
+            let op = Op::from_byte(code[pc]).expect("an opcode");
+            if op == Op::InitLocal {
+                slots.push(u16::from_le_bytes([code[pc + 1], code[pc + 2]]));
+            }
+            pc += 1 + op.operand_size();
+        }
+        slots
+    }
+
+    /// A finalizer is compiled once per way into it.  Each copy has to find `x` in the
+    /// scope of the finalizer, not in the one the copy is made from.
+    #[test]
+    fn every_copy_of_a_finalizer_uses_its_scope() {
+        for (source, copies) in [
+            ("try {} finally { let x; }", 2),
+            ("try {} catch (e) {} finally { let x; }", 2),
+            (
+                "while (a) { try { if (b) break; if (c) continue; } finally { let x; } }",
+                4,
+            ),
+            (
+                "while (a) { try { break; } catch (e) { continue; } finally { let x; } }",
+                4,
+            ),
+            (
+                "while (a) { try { try { break; } finally {} } finally { let x; } }",
+                3,
+            ),
+        ] {
+            let (program, analysis) = analyze(source);
+            let (mut func_scopes, _) = build_function_scopes(&analysis);
+            let x = program.interner.lookup("x");
+            let slot = analysis
+                .stmt_scopes
+                .iter()
+                .filter(|((_, part), _)| *part == ScopePart::Finalizer)
+                .find_map(|(_, &scope_idx)| func_scopes[0].locals.get(&(scope_idx, x)))
+                .expect("x in the scope of a finalizer")
+                .slot;
+            let mut fc = FunctionCompiler::new(0, 0, true);
+            compile_stmt(
+                &mut fc,
+                &program,
+                &analysis,
+                &mut func_scopes,
+                program.body[0],
+            )
+            .unwrap();
+            assert_eq!(
+                initialized_slots(&fc.bytecode),
+                vec![slot; copies],
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn functions_are_initialized_after_the_binding_of_the_caller() {
+        let (program, analysis) = analyze("{ function g() {} }");
+        let (mut func_scopes, _) = build_function_scopes(&analysis);
+        let block = program.body[0];
+        let StmtKind::Block(statements) = &program.stmts.get(block).kind else {
+            panic!("not a block");
+        };
+        let mut fc = FunctionCompiler::new(0, 0, true);
+        with_scope(
+            &mut fc,
+            &program,
+            &analysis,
+            &mut func_scopes,
+            (block, ScopePart::Body),
+            |fc, _| fc.emit(Op::PushTrue),
+            statements,
+            |fc, _| {
+                fc.emit(Op::PushFalse);
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            fc.bytecode,
+            [
+                Op::PushTrue as u8,
+                Op::Closure as u8,
+                0,
+                0,
+                Op::SetLocal as u8,
+                0,
+                0,
+                Op::Pop as u8,
+                Op::PushFalse as u8,
+            ]
+        );
+    }
+
+    /// Statements that have a scope to enter.
+    const SCOPED: &[&str] = &[
+        "{}",
+        "for (;;);",
+        "for (x in {});",
+        "for (x of []);",
+        "switch (0) {}",
+        "try {} catch (e) {}",
+        "try {} finally {}",
+    ];
+
+    #[test]
+    fn statement_without_a_recorded_scope_is_an_error() {
+        for source in SCOPED {
+            let (program, mut analysis) = analyze(source);
+            analysis.stmt_scopes.clear();
+            let error = compile(&program, &analysis, source).expect_err(source);
+            assert!(
+                error.message.contains("no scope found"),
+                "{source}: {error}"
+            );
+        }
+    }
+
+    /// Every part has a scope of its own to miss.
+    #[test]
+    fn part_of_a_try_without_a_recorded_scope_is_an_error() {
+        let source = "try {} catch (e) {} finally {}";
+        for part in [ScopePart::TryBlock, ScopePart::Catch, ScopePart::Finalizer] {
+            let (program, mut analysis) = analyze(source);
+            analysis.stmt_scopes.remove(&(program.body[0], part));
+            let error = compile(&program, &analysis, source).expect_err(source);
+            assert!(
+                error
+                    .message
+                    .contains(&format!("no scope found for {part:?}")),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn scope_of_another_function_is_an_error() {
+        for statement in SCOPED {
+            let source = format!("{statement} function f() {{}}");
+            let (program, mut analysis) = analyze(&source);
+            let (func_scopes, _) = build_function_scopes(&analysis);
+            let other = func_scopes[1].scope_indices[0];
+            for scope_idx in analysis.stmt_scopes.values_mut() {
+                *scope_idx = other;
+            }
+            let error = compile(&program, &analysis, &source).expect_err(&source);
+            assert!(
+                error.message.contains("scope of another function"),
+                "{source}: {error}"
+            );
+        }
+    }
 
     #[test]
     fn emit_basic() {
@@ -465,6 +746,51 @@ mod tests {
     }
 
     #[test]
+    fn branch_width_pc_limit() {
+        assert_eq!(checked_length(u32::MAX as usize).unwrap(), u32::MAX);
+        #[cfg(target_pointer_width = "64")]
+        assert!(checked_length(u32::MAX as usize + 1)
+            .unwrap_err()
+            .is_resource_limit());
+        let mut fc = FunctionCompiler::new(0, 0, false);
+        fc.emit(Op::Return);
+        fc.patch_jump_to(u32::MAX - 3, 0);
+        fc.patch_exception_handler(u32::MAX - 7, None, None);
+        assert_eq!(fc.bytecode, [Op::Return as u8]);
+    }
+
+    #[test]
+    fn branch_width_operands_round_trip() {
+        use crate::bytecode::control::{destination, handler_pc, word};
+        let mut fc = FunctionCompiler::new(0, 0, false);
+        fc.bytecode.resize(65_536, Op::Pop as u8);
+        let jump = fc.emit_jump(Op::Jump);
+        let end = fc.pc();
+        for offset in [
+            -32_769,
+            -32_768,
+            -32_767,
+            32_767,
+            32_768,
+            32_769,
+            i32::MAX,
+            i32::MIN,
+        ] {
+            let target = end.wrapping_add_signed(offset);
+            fc.patch_jump_to(jump, target);
+            let encoded = word(&fc.bytecode, jump as usize).cast_signed();
+            assert_eq!(encoded, offset);
+            assert_eq!(destination(end, encoded), target);
+        }
+        let patch = fc.emit_exception_handler();
+        for pc in [65_534, 65_535, 65_536, u32::MAX - 1] {
+            fc.patch_exception_handler(patch, Some(pc), None);
+            assert_eq!(handler_pc(word(&fc.bytecode, patch as usize)), Some(pc));
+            assert_eq!(handler_pc(word(&fc.bytecode, patch as usize + 4)), None);
+        }
+    }
+
+    #[test]
     fn jump_patching() {
         let mut fc = FunctionCompiler::new(0, 0, false);
         let patch = fc.emit_jump(Op::JumpIfFalse);
@@ -472,7 +798,7 @@ mod tests {
         fc.emit(Op::Pop);
         fc.patch_jump(patch);
         // After patching, the jump offset should skip the two Pop instructions.
-        let offset = i16::from_le_bytes([fc.bytecode[1], fc.bytecode[2]]);
+        let offset = crate::bytecode::control::word(&fc.bytecode, 1).cast_signed();
         assert_eq!(offset, 2); // skip 2 bytes (2 x Pop)
     }
 
@@ -499,7 +825,7 @@ mod tests {
         fc.add_break_patch(break_patch);
         fc.emit(Op::Pop); // loop body
         fc.pop_loop(); // patches break to after Pop
-        let offset = i16::from_le_bytes([fc.bytecode[1], fc.bytecode[2]]);
+        let offset = crate::bytecode::control::word(&fc.bytecode, 1).cast_signed();
         assert_eq!(offset, 1); // skip 1 byte (Pop)
     }
 }

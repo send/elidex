@@ -22,14 +22,15 @@
 #![cfg(feature = "engine")]
 
 use super::super::natives_json::{parse_json_str, stringify_for_structured_shortcut};
-use super::super::value::{JsValue, NativeContext};
+use super::super::value::{JsValue, NativeContext, VmError};
 use super::super::VmInner;
 
 /// `StructuredSerializeForStorage(value)` → **optional** storage bytes (WHATWG HTML
 /// §7.2.5 step 3 / §2.7.6, `forStorage = true`).
 ///
 /// The interim UTF-8 JSON encoder returns bytes on success and `None` on
-/// failure or absent output. Successful JSON encoding can still lose ordinary
+/// failure or absent output, except the resource limit: that error is the
+/// caller's, as step 3 rethrows. Successful JSON encoding can still lose ordinary
 /// properties. Full storage serialization is tracked in
 /// `#11-history-state-structured-serialize-fidelity`.
 ///
@@ -51,27 +52,46 @@ use super::super::VmInner;
 pub(in crate::vm) fn structured_serialize_for_storage(
     ctx: &mut NativeContext<'_>,
     value: JsValue,
-) -> Option<Vec<u8>> {
+) -> Result<Option<Vec<u8>>, VmError> {
     match stringify_for_structured_shortcut(ctx, value) {
-        Ok(Some(json)) => Some(json.into_bytes()),
+        Ok(Some(json)) => Ok(Some(json.into_bytes())),
+        Err(e) if e.is_resource_limit() => Err(e),
         // Everything else degrades to no restorable state: a top-level value JSON
         // renders as `undefined` (`function` / `symbol` / `undefined`), a
         // representability failure (cyclic / `BigInt` / depth cap), OR a user
         // exception thrown during serialization (throwing `toJSON` / getter). See
         // the per-case rationale above — all restored to fidelity by the walker slot.
-        _ => None,
+        _ => Ok(None),
     }
 }
 
 /// `StructuredDeserialize(bytes)` → `JsValue` (the *restore the history object
 /// state* step 2). Per that step, "If this throws an exception, catch it and let
 /// state be null" — so **any** decode failure (non-UTF-8 bytes or a JSON parse
-/// error) yields [`JsValue::Null`], never an error.
-pub(in crate::vm) fn structured_deserialize(vm: &mut VmInner, bytes: &[u8]) -> JsValue {
+/// error) yields [`JsValue::Null`]. The one `Err` is the resource limit:
+/// `pushState` / `replaceState` throw it before they change anything, and a
+/// restore with no script on the stack takes the step's null
+/// ([`restore_history_state`]).
+pub(in crate::vm) fn structured_deserialize(
+    vm: &mut VmInner,
+    bytes: &[u8],
+) -> Result<JsValue, VmError> {
     let Ok(text) = std::str::from_utf8(bytes) else {
-        return JsValue::Null;
+        return Ok(JsValue::Null);
     };
-    parse_json_str(vm, text).unwrap_or(JsValue::Null)
+    match parse_json_str(vm, text) {
+        Err(e) if e.is_resource_limit() => Err(e),
+        parsed => Ok(parsed.unwrap_or(JsValue::Null)),
+    }
+}
+
+/// *Restore the history object state* (WHATWG HTML §7.4.6.2) for a document the
+/// embedder constructs or traverses to: no bytes restore null, and so does any
+/// error (step 2).
+pub(in crate::vm) fn restore_history_state(vm: &mut VmInner, bytes: Option<Vec<u8>>) -> JsValue {
+    bytes.map_or(JsValue::Null, |bytes| {
+        structured_deserialize(vm, &bytes).unwrap_or(JsValue::Null)
+    })
 }
 
 impl VmInner {
@@ -82,9 +102,6 @@ impl VmInner {
     /// reads the restored `history.state` before its initial scripts run (step
     /// 8.4). Absent bytes, including after a VM encoding failure, restore `null`.
     pub(crate) fn seed_history_state(&mut self, serialized_state: Option<Vec<u8>>) {
-        self.navigation.current_state = match serialized_state {
-            Some(bytes) => structured_deserialize(self, &bytes),
-            None => JsValue::Null,
-        };
+        self.navigation.current_state = restore_history_state(self, serialized_state);
     }
 }

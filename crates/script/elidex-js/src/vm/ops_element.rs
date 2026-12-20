@@ -193,9 +193,29 @@ impl VmInner {
         Ok((key, value))
     }
 
-    #[allow(clippy::too_many_lines)]
     pub(crate) fn get_element(&mut self, obj: JsValue, key: JsValue) -> Result<JsValue, VmError> {
-        // §7.2.1 RequireObjectCoercible: `null[key]` / `undefined[key]` throw.
+        self.lookup_element(obj, key, JsValue::Undefined)
+    }
+
+    /// ECMA-262 §7.3.11 followed immediately by §7.3.2. A single lookup
+    /// distinguishes holes from present undefined without probing host
+    /// collections twice. Only a present property invokes its getter.
+    pub(super) fn get_present_index(
+        &mut self,
+        id: super::value::ObjectId,
+        key: JsValue,
+    ) -> Result<Option<JsValue>, VmError> {
+        let value = self.lookup_element(JsValue::Object(id), key, JsValue::Empty)?;
+        Ok((!value.is_empty()).then_some(value))
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn lookup_element(
+        &mut self,
+        obj: JsValue,
+        key: JsValue,
+        missing: JsValue,
+    ) -> Result<JsValue, VmError> {
         super::coerce::require_object_coercible(obj)?;
         if let JsValue::Object(id) = obj {
             // A Number key on a TypedArray uses indexed access before ordinary
@@ -214,7 +234,9 @@ impl VmInner {
                         TypedArrayStringKey::IntegerIndex(i) => {
                             let len_elem =
                                 byte_length / u32::from(element_kind.bytes_per_element());
-                            if i < len_elem {
+                            if i < len_elem
+                                && !super::host::array_buffer::is_detached_buffer(self, buffer_id)
+                            {
                                 return Ok(super::host::typed_array::read_element_raw(
                                     self,
                                     buffer_id,
@@ -223,9 +245,9 @@ impl VmInner {
                                     element_kind,
                                 ));
                             }
-                            return Ok(JsValue::Undefined);
+                            return Ok(missing);
                         }
-                        TypedArrayStringKey::CanonicalNonInteger => return Ok(JsValue::Undefined),
+                        TypedArrayStringKey::CanonicalNonInteger => return Ok(missing),
                         TypedArrayStringKey::NotNumeric => {}
                     }
                 }
@@ -336,14 +358,7 @@ impl VmInner {
                 }
             }
 
-            // DOMTokenList (Element.classList) indexed-property
-            // exotic — `tokens[i]` returns the i-th token string for
-            // an in-range integer index.  Out-of-range integer
-            // indices short-circuit to `Undefined` (browsers do not
-            // surface inherited `Object.prototype` members at numeric
-            // indices); only non-canonical numeric or non-numeric
-            // keys fall through to the regular `Object` property
-            // dispatch / prototype chain.
+            // Unsupported token indices continue through ordinary lookup.
             #[cfg(feature = "engine")]
             if matches!(self.get_object(id).kind, ObjectKind::DOMTokenList { .. }) {
                 if let Some(result) = super::host::class_list::try_indexed_get(self, id, key) {
@@ -362,36 +377,29 @@ impl VmInner {
                     return result;
                 }
             }
-            // CSSStyleDeclaration (Element.style + getComputedStyle)
-            // indexed-property exotic AND named-property exotic
-            // [[Get]] (CSSOM §6.6.1).  The named-getter path
-            // (`style.color`) reads via `style.getPropertyValue`
-            // (Inline) or `getComputedStyle` (Computed).  The indexed-
-            // getter path (`style[0]`) returns the i-th declared
-            // property name for Inline, empty string for Computed.
-            // Symbol / non-coercible keys fall through to the
-            // prototype chain.
+            // Resolve the key once even when a CSSStyleProperties attribute
+            // misses and the wrapper's ordinary properties supply the value.
             #[cfg(feature = "engine")]
-            if matches!(
+            let key = if matches!(
                 self.get_object(id).kind,
                 ObjectKind::CSSStyleDeclaration { .. } | ObjectKind::CSSRuleStyleDeclaration { .. }
             ) {
-                // Indexed access first — numeric keys never resolve as
-                // named properties (CSSOM §6.6.1 indexed getter takes
-                // precedence over named getter for canonical numeric
-                // index strings).
+                let key = match key {
+                    JsValue::Number(_) | JsValue::String(_) | JsValue::Symbol(_) => key,
+                    _ => JsValue::String(to_string(self, key)?),
+                };
                 if let Some(result) =
                     super::host::css_style_declaration::try_indexed_get(self, id, key)
                 {
                     return result;
                 }
-                if let Some(result) = super::host::css_style_declaration::try_get(self, id, key) {
-                    return result;
-                }
-            }
+                key
+            } else {
+                key
+            };
             // CSSOM §§6.4.1 and 6.2.2 define the supported list indices.
             // Web IDL §3.9.1 invokes the indexed getter for a supported index.
-            // These handlers also intercept out-of-bounds array indices.
+            // Unsupported indices continue through the prototype chain.
             #[cfg(feature = "engine")]
             if matches!(self.get_object(id).kind, ObjectKind::CSSRuleList { .. }) {
                 if let Some(result) =
@@ -423,11 +431,23 @@ impl VmInner {
                 let pk = PropertyKey::Symbol(sid);
                 return match get_property(self, id, pk) {
                     Some(result) => self.resolve_property(result, obj),
-                    None => Ok(JsValue::Undefined),
+                    None => Ok(missing),
                 };
             }
-            // Fall back to string key property lookup.
-            let key_id = to_string(self, key)?;
+            // Indexed exotics have already had their turn. Ordinary storage
+            // can only contain interned keys. Probing a hole must not create
+            // a permanent entry (#11-vm-wtf16-interner-exhaustion).
+            let key_id = match key {
+                JsValue::Number(n) if n.is_finite() => {
+                    let mut name = String::with_capacity(24);
+                    super::coerce_format::write_number_es(n, &mut name);
+                    let Some(sid) = self.strings.lookup(&name) else {
+                        return Ok(missing);
+                    };
+                    sid
+                }
+                _ => to_string(self, key)?,
+            };
             // StringWrapper: index access and length
             if let ObjectKind::StringWrapper(sid) = self.get_object(id).kind {
                 if key_id == self.well_known.length {
@@ -459,7 +479,9 @@ impl VmInner {
                         TypedArrayStringKey::IntegerIndex(i) => {
                             let len_elem =
                                 byte_length / u32::from(element_kind.bytes_per_element());
-                            if i < len_elem {
+                            if i < len_elem
+                                && !super::host::array_buffer::is_detached_buffer(self, buffer_id)
+                            {
                                 return Ok(super::host::typed_array::read_element_raw(
                                     self,
                                     buffer_id,
@@ -468,10 +490,10 @@ impl VmInner {
                                     element_kind,
                                 ));
                             }
-                            return Ok(JsValue::Undefined);
+                            return Ok(missing);
                         }
                         TypedArrayStringKey::CanonicalNonInteger => {
-                            return Ok(JsValue::Undefined);
+                            return Ok(missing);
                         }
                         TypedArrayStringKey::NotNumeric => {}
                     }
@@ -498,7 +520,7 @@ impl VmInner {
             let pk = PropertyKey::String(key_id);
             match get_property(self, id, pk) {
                 Some(result) => self.resolve_property(result, obj),
-                None => Ok(JsValue::Undefined),
+                None => Ok(missing),
             }
         } else if let JsValue::String(sid) = obj {
             // String bracket access: str[index] returns a single UTF-16 code unit.
@@ -735,23 +757,6 @@ impl VmInner {
             #[cfg(feature = "engine")]
             if matches!(self.get_object(id).kind, ObjectKind::DOMStringMap { .. }) {
                 if let Some(result) = super::host::dataset::try_set(self, id, key, val) {
-                    return result;
-                }
-            }
-            // CSSStyleDeclaration named-property exotic [[Set]] —
-            // `style.color = "red"` routes to `style.setProperty`
-            // (CSSOM §6.6.1 named setter).  Per design review IMP-1/2:
-            // raw write, no `parse_declaration_block` shorthand expand
-            // (matches Chrome).  Computed / Rule-source receivers
-            // silently no-op (read-only block).
-            #[cfg(feature = "engine")]
-            if matches!(
-                self.get_object(id).kind,
-                ObjectKind::CSSStyleDeclaration { .. } | ObjectKind::CSSRuleStyleDeclaration { .. }
-            ) {
-                if let Some(result) =
-                    super::host::css_style_declaration::try_set(self, id, key, val)
-                {
                     return result;
                 }
             }
