@@ -12,7 +12,7 @@ use crate::engine::ElidexJsEngine;
 use crate::tests_engine_common::with_bound_ctx;
 
 /// An engine, a session and a document with one `<button>` target in it.
-fn fixture() -> (ElidexJsEngine, SessionCore, EcsDom, Entity, Entity) {
+pub(super) fn fixture() -> (ElidexJsEngine, SessionCore, EcsDom, Entity, Entity) {
     let engine = ElidexJsEngine::new();
     let session = SessionCore::new();
     let mut dom = EcsDom::new();
@@ -114,11 +114,21 @@ fn dispatch_recorded(
     target: Entity,
     ctx: &mut ScriptContext<'_>,
 ) -> Vec<Result<(), ScriptFailure>> {
+    dispatch_recorded_type(engine, "x", target, ctx)
+}
+
+/// [`dispatch_recorded`] for an event of type `event_type`.
+pub(super) fn dispatch_recorded_type(
+    engine: &mut ElidexJsEngine,
+    event_type: &str,
+    target: Entity,
+    ctx: &mut ScriptContext<'_>,
+) -> Vec<Result<(), ScriptFailure>> {
     let mut rec = Recording {
         inner: engine,
         calls: Vec::new(),
     };
-    let mut event = DispatchEvent::new_composed("x", target);
+    let mut event = DispatchEvent::new_composed(event_type, target);
     script_dispatch_event(&mut rec, &mut event, ctx);
     rec.calls
 }
@@ -195,6 +205,35 @@ fn rl_eval_result_outcome_kind() {
         let msg = results[0].error.clone().expect("message");
         assert!(msg.starts_with("RangeError"), "got {msg}");
         assert_eq!(global_number(engine, "t"), 0.0, "the callback did not run");
+    });
+}
+
+/// A classic script that fails is reported once, by the engine, whatever the
+/// failure is (HTML §8.1.4.4 *run a classic script*: a script with an error to
+/// rethrow, and an abrupt evaluation).  Its caller may ignore the result.
+#[test]
+fn eval_reports_a_failed_script_once() {
+    let (mut engine, mut session, mut dom, doc, _target) = fixture();
+    with_bound_ctx(&mut engine, &mut session, &mut dom, doc, |engine, ctx| {
+        for (source, expected) in [
+            ("throw new TypeError('x')", 1),
+            ("missing.name", 1),
+            ("let = ;", 1),
+            ("try { missing.name } catch (e) {}", 0),
+            // The drains that follow the script add no second report.
+            ("Promise.resolve().then(() => {}); throw 1", 1),
+        ] {
+            let (_, reports) = count_reports(|| ScriptEngine::eval(engine, source, ctx));
+            assert_eq!(reports, expected, "{source}");
+        }
+        let (r, reports) = count_reports(|| {
+            let armed = inject(InjectAt::Compile(1));
+            let r = ScriptEngine::eval(engine, "1", ctx);
+            assert!(armed.fired());
+            r
+        });
+        assert_eq!(r.outcome, Err(ScriptFailure));
+        assert_eq!(reports, 1, "a resource limit");
     });
 }
 

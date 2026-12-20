@@ -28,7 +28,7 @@
 use elidex_script_session::event_dispatch::ListenerPlanEntry;
 use elidex_script_session::{EventListeners, ListenerId};
 
-use super::super::value::{JsValue, NativeContext, ObjectId, ObjectKind};
+use super::super::value::{JsValue, NativeContext, ObjectId, ObjectKind, VmError};
 
 /// A dispatchable `EventTarget`'s identity (WHATWG DOM §2.7).  The closed
 /// two-variant set keeps every `ObjectId` typing VM-side (no engine-type
@@ -175,9 +175,17 @@ impl DispatchTarget {
     /// IDL-setter-only `VmObject` handlers (their `uncompiled`/`cleared`
     /// stay at default), so the `VmObject` arm is intentionally empty and
     /// the shared dispatch core stays free of any `match target kind`.
-    pub(crate) fn reconcile_handler(self, ctx: &mut NativeContext<'_>, id: ListenerId) {
-        if let DispatchTarget::Node(entity) = self {
-            ctx.vm.ensure_event_handler_current(entity, id);
+    ///
+    /// `Err` is the resource limit, for the caller to surface
+    /// (`VmInner::ensure_event_handler_current`).
+    pub(crate) fn reconcile_handler(
+        self,
+        ctx: &mut NativeContext<'_>,
+        id: ListenerId,
+    ) -> Result<(), VmError> {
+        match self {
+            DispatchTarget::Node(entity) => ctx.vm.ensure_event_handler_current(entity, id),
+            DispatchTarget::VmObject(_) => Ok(()),
         }
     }
 
@@ -189,18 +197,21 @@ impl DispatchTarget {
     /// the call: the compile gate (step 3.2) is consulted inside the
     /// reconcile, for a raw value only.  `None` = the listener was removed
     /// between plan-freeze and now (the DOM §2.9 *inner invoke* step 2 removed check), or
-    /// its value is null → the caller silently skips it.
+    /// its value is null → the caller silently skips it.  `Err` = the
+    /// handler could not be compiled for want of stack: the caller reports it
+    /// and skips the invocation.
     pub(crate) fn resolve_callable(
         self,
         ctx: &mut NativeContext<'_>,
         entry: &ListenerPlanEntry,
-    ) -> Option<ObjectId> {
+    ) -> Result<Option<ObjectId>, VmError> {
         if entry.is_handler {
-            self.reconcile_handler(ctx, entry.id);
+            self.reconcile_handler(ctx, entry.id)?;
         }
-        ctx.vm
+        Ok(ctx
+            .vm
             .host_data
             .as_deref()
-            .and_then(|h| h.get_listener(entry.id))
+            .and_then(|h| h.get_listener(entry.id)))
     }
 }
