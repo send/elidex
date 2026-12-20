@@ -798,7 +798,7 @@ pub(crate) fn native_typed_array_join(
     // overrides on `Number.prototype.toString` /
     // `BigInt.prototype.toString` could return.  The lossy
     // `StringPool::get_utf8` path would clobber them; mirror
-    // `native_array_join`'s `Vec<u16>` + `intern_utf16` shape.
+    // `array_like::join`'s `Vec<u16>` + `intern_utf16` shape.
     let sep: Vec<u16> = match args.first().copied().unwrap_or(JsValue::Undefined) {
         JsValue::Undefined => vec![u16::from(b',')],
         other => {
@@ -871,7 +871,7 @@ pub(crate) fn native_typed_array_to_locale_string(
     // WTF-16 accumulation preserves lone surrogates: a user
     // override returning `'\uD800'` must round-trip exactly,
     // which the lossy `StringPool::get_utf8` path would clobber.
-    // Mirrors `native_array_to_locale_string` / `native_array_join`.
+    // Mirrors `array_like::join`.
     let mut out: Vec<u16> = Vec::new();
     for i in 0..len_elem {
         if i > 0 {

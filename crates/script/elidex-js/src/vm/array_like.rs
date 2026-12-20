@@ -1,8 +1,8 @@
-//! ECMA-262 §23.1.3. Borrowed Array methods read live properties, even
+//! ECMA-262 §23.1.3. Array methods read live properties, even
 //! when the length was captured before a callback mutated the receiver.
 
 use super::value::{JsValue, NativeContext, ObjectId, ObjectKind, VmError};
-use super::{coerce, natives_array, natives_array_hof, NativeFn, VmInner};
+use super::{coerce, natives_array, natives_array_hof, VmInner};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Method {
@@ -73,12 +73,7 @@ pub(super) fn dispatch(
     this: JsValue,
     args: &[JsValue],
     method: Method,
-    old: NativeFn,
 ) -> Output {
-    if matches!(this,JsValue::Object(id) if matches!(ctx.get_object(id).kind,ObjectKind::Array{..}))
-    {
-        return old(ctx, this, args);
-    }
     boxed(ctx, this, |ctx, id| {
         ctx.vm.stack.extend_from_slice(args);
         match method {
@@ -140,7 +135,7 @@ pub(super) fn at(ctx: &mut NativeContext<'_>, this: JsValue, args: &[JsValue]) -
     })
 }
 
-/// §10.4.2.3 non-array branch. The fresh result cannot escape until
+/// §10.4.2.3 default Array result. The fresh result cannot escape until
 /// return. Populate own slots directly, bypassing inherited setters.
 fn result_array(ctx: &mut NativeContext<'_>, len: u64) -> Output {
     // ArrayCreate (§10.4.2.2) checks logical length. append() checks
@@ -384,17 +379,11 @@ fn flatten(
     let mut sources = vec![(id, 0..len, depth)];
     let frame_limit = super::ops::DENSE_ARRAY_LEN_LIMIT
         / (std::mem::size_of_val(&sources[0]) + std::mem::size_of::<JsValue>());
-    // Only an unbounded traversal needs cycle detection. A finite depth
-    // can legitimately visit the same array again.
-    let mut active = (depth == u64::MAX).then(|| std::collections::HashSet::from([id]));
     let mut roots = ctx.vm.push_stack_scope();
     roots.stack.push(JsValue::Object(id));
     let mut sub = NativeContext::new_call(&mut roots);
     while let Some((source, indices, remaining)) = sources.last_mut() {
         let Some(i) = indices.next() else {
-            if let Some(path) = &mut active {
-                path.remove(source);
-            }
             sources.pop();
             sub.vm.stack.pop();
             continue;
@@ -404,10 +393,9 @@ fn flatten(
         };
         if *remaining > 0 {
             if let Some(child) = as_array(&sub, value) {
-                let next = if let Some(path) = &mut active {
-                    if !path.insert(child) {
-                        return Err(VmError::range_error("Cyclic array in flat"));
-                    }
+                // §23.1.3.13.1 step 4.c.v: another visit may observe a
+                // different getter result, including at infinite depth.
+                let next = if *remaining == u64::MAX {
                     u64::MAX
                 } else {
                     *remaining - 1

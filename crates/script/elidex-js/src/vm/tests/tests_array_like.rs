@@ -118,7 +118,6 @@ fn borrowed_array_iterator_advances_before_get() {
 fn borrowed_array_direct_gc_runs_during_result_allocation() {
     use super::super::{
         array_like::{dispatch, Method},
-        natives_array,
         value::{JsValue, NativeContext},
         Vm,
     };
@@ -132,7 +131,6 @@ fn borrowed_array_direct_gc_runs_during_result_allocation() {
         source,
         &[],
         Method::Slice,
-        natives_array::native_array_slice,
     )
     .unwrap();
     assert!(!vm.inner.force_gc_before_next_alloc);
@@ -260,4 +258,30 @@ fn borrowed_array_iterator_keeps_receiver_through_reentrant_length() {
     vm.set_global("it", iterator);
     assert_eq!(vm.eval("result.value").unwrap(), JsValue::Number(7.0));
     assert_eq!(vm.eval("it.next().done").unwrap(), JsValue::Boolean(true));
+}
+
+#[test]
+fn live_array_map_observes_updates_deletion_and_initial_length() {
+    assert!(eval_bool(
+        r"
+        var a = [1,2,3];
+        var result = a.map(function(v, i, source) {
+            if (i === 0) { source[1] = 7; delete source[2]; source.push(4); }
+            return v;
+        });
+        result.length === 3 && result[1] === 7 && !(2 in result);
+        "
+    ));
+}
+
+#[test]
+fn live_array_flat_can_reenter_the_same_source_through_a_getter() {
+    assert!(eval_bool(
+        r"
+        var a = Array(1), n = 0;
+        Object.defineProperty(a, '0', { get: function() { return n++ === 0 ? a : 7; } });
+        var result = [].flat.call({0: a, length: 1}, Infinity);
+        n === 2 && result.length === 1 && result[0] === 7;
+        "
+    ));
 }

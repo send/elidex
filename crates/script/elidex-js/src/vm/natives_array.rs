@@ -1,9 +1,5 @@
-//! Array.prototype mutator and accessor methods (ECMA-262 §23.1).
-//!
-//! Higher-order (callback), iterator, and static methods live in
-//! `natives_array_hof.rs`.
-//!
-//! Borrowed reads use the shared dispatch in `array_like`.
+//! Array mutators and conversion helpers (ECMA-262 §23.1).
+//! Array.prototype reads share the algorithms in `array_like`.
 
 use super::coerce;
 use super::ops::DENSE_ARRAY_LEN_LIMIT;
@@ -74,7 +70,7 @@ pub(super) fn check_len(new_len: usize) -> Result<(), VmError> {
 }
 
 /// Clone elements Vec from an Array object (needed before re-borrowing ctx).
-pub(super) fn clone_elements(ctx: &NativeContext<'_>, id: ObjectId) -> Vec<JsValue> {
+fn clone_elements(ctx: &NativeContext<'_>, id: ObjectId) -> Vec<JsValue> {
     match &ctx.get_object(id).kind {
         ObjectKind::Array { elements } => elements.clone(),
         _ => Vec::new(),
@@ -337,222 +333,8 @@ pub(super) fn native_array_copy_within(
 }
 
 // ---------------------------------------------------------------------------
-// Group 2: Accessors
+// String conversion helpers
 // ---------------------------------------------------------------------------
-
-/// `Array.prototype.slice(start?, end?)` — shallow copy of a portion.
-pub(super) fn native_array_slice(
-    ctx: &mut NativeContext<'_>,
-    this: JsValue,
-    args: &[JsValue],
-) -> Result<JsValue, VmError> {
-    let id = this_object_id(this)?;
-    let len = array_len(ctx, id)?;
-
-    let raw_start = ctx.to_number(args.first().copied().unwrap_or(JsValue::Number(0.0)))?;
-    let start = resolve_index(raw_start, len);
-
-    #[allow(clippy::cast_precision_loss)]
-    let raw_end = if args.len() > 1 {
-        ctx.to_number(args[1])?
-    } else {
-        len as f64
-    };
-    let end = resolve_index(raw_end, len);
-
-    let elements = clone_elements(ctx, id);
-    let result = if start < end {
-        elements[start..end].to_vec()
-    } else {
-        Vec::new()
-    };
-    Ok(create_array(ctx, result))
-}
-
-/// `Array.prototype.concat(...items)` — merge arrays and/or values.
-pub(super) fn native_array_concat(
-    ctx: &mut NativeContext<'_>,
-    this: JsValue,
-    args: &[JsValue],
-) -> Result<JsValue, VmError> {
-    let id = this_object_id(this)?;
-    array_len(ctx, id)?;
-    let mut result = clone_elements(ctx, id);
-
-    for &arg in args {
-        if let JsValue::Object(arg_id) = arg {
-            let is_array = matches!(ctx.get_object(arg_id).kind, ObjectKind::Array { .. });
-            if is_array {
-                let elems = clone_elements(ctx, arg_id);
-                check_len(result.len() + elems.len())?;
-                result.extend_from_slice(&elems);
-                continue;
-            }
-        }
-        check_len(result.len() + 1)?;
-        result.push(arg);
-    }
-    Ok(create_array(ctx, result))
-}
-
-/// `Array.prototype.join(separator?)` — join elements as string. Holes → empty string.
-/// Build the output in WTF-16 so element / separator strings containing
-/// lone surrogates are preserved losslessly.
-pub(super) fn native_array_join(
-    ctx: &mut NativeContext<'_>,
-    this: JsValue,
-    args: &[JsValue],
-) -> Result<JsValue, VmError> {
-    let id = this_object_id(this)?;
-    array_len(ctx, id)?;
-    let sep: Vec<u16> = match args.first().copied() {
-        Some(JsValue::Undefined) | None => vec![u16::from(b',')],
-        Some(v) => {
-            let sid = ctx.to_string_val(v)?;
-            ctx.vm.strings.get(sid).to_vec()
-        }
-    };
-    let elements = clone_elements(ctx, id);
-    let mut result: Vec<u16> = Vec::new();
-    for (i, v) in elements.iter().enumerate() {
-        if i > 0 {
-            result.extend_from_slice(&sep);
-        }
-        if !v.is_empty() && !v.is_nullish() {
-            let sid = ctx.to_string_val(*v)?;
-            result.extend_from_slice(ctx.vm.strings.get(sid));
-        }
-    }
-    let sid = ctx.vm.strings.intern_utf16(&result);
-    Ok(JsValue::String(sid))
-}
-
-/// `Array.prototype.indexOf(searchElement, fromIndex?)` — strict equality search.
-pub(super) fn native_array_index_of(
-    ctx: &mut NativeContext<'_>,
-    this: JsValue,
-    args: &[JsValue],
-) -> Result<JsValue, VmError> {
-    let id = this_object_id(this)?;
-    let search = args.first().copied().unwrap_or(JsValue::Undefined);
-    let len = array_len(ctx, id)?;
-
-    #[allow(clippy::cast_precision_loss)]
-    let from = if args.len() > 1 {
-        let n = ctx.to_number(args[1])?;
-        if n >= len as f64 {
-            return Ok(JsValue::Number(-1.0));
-        }
-        resolve_index(n, len)
-    } else {
-        0
-    };
-
-    // No callbacks → borrow elements directly (no clone needed).
-    if let ObjectKind::Array { elements } = &ctx.get_object(id).kind {
-        for (i, elem) in elements.iter().enumerate().skip(from) {
-            if elem.is_empty() {
-                continue;
-            }
-            if *elem == search {
-                return Ok(index_to_number(i));
-            }
-        }
-    }
-    Ok(JsValue::Number(-1.0))
-}
-
-/// `Array.prototype.lastIndexOf(searchElement, fromIndex?)` — reverse strict equality search.
-pub(super) fn native_array_last_index_of(
-    ctx: &mut NativeContext<'_>,
-    this: JsValue,
-    args: &[JsValue],
-) -> Result<JsValue, VmError> {
-    let id = this_object_id(this)?;
-    let search = args.first().copied().unwrap_or(JsValue::Undefined);
-    let len = array_len(ctx, id)?;
-    if len == 0 {
-        return Ok(JsValue::Number(-1.0));
-    }
-
-    #[allow(
-        clippy::cast_precision_loss,
-        clippy::cast_sign_loss,
-        clippy::cast_possible_truncation
-    )]
-    let from = if args.len() > 1 {
-        let n = ctx.to_number(args[1])?.trunc();
-        if n < 0.0 {
-            let adjusted = len as f64 + n;
-            if adjusted < 0.0 {
-                return Ok(JsValue::Number(-1.0));
-            }
-            adjusted as usize
-        } else {
-            (n as usize).min(len - 1)
-        }
-    } else {
-        len - 1
-    };
-
-    if let ObjectKind::Array { elements } = &ctx.get_object(id).kind {
-        for i in (0..=from).rev() {
-            if elements[i].is_empty() {
-                continue;
-            }
-            if elements[i] == search {
-                return Ok(index_to_number(i));
-            }
-        }
-    }
-    Ok(JsValue::Number(-1.0))
-}
-
-/// SameValueZero (ECMA-262 §7.2.10): NaN == NaN, +0 == -0.
-fn same_value_zero(a: JsValue, b: JsValue) -> bool {
-    match (a, b) {
-        (JsValue::Number(x), JsValue::Number(y)) => {
-            if x.is_nan() && y.is_nan() {
-                return true;
-            }
-            x == y // +0 == -0 is true for f64 ==
-        }
-        _ => a == b,
-    }
-}
-
-/// `Array.prototype.includes(searchElement, fromIndex?)` — SameValueZero search.
-pub(super) fn native_array_includes(
-    ctx: &mut NativeContext<'_>,
-    this: JsValue,
-    args: &[JsValue],
-) -> Result<JsValue, VmError> {
-    let id = this_object_id(this)?;
-    let search = args.first().copied().unwrap_or(JsValue::Undefined);
-    let len = array_len(ctx, id)?;
-
-    #[allow(clippy::cast_precision_loss)]
-    let from = if args.len() > 1 {
-        let n = ctx.to_number(args[1])?;
-        if n >= len as f64 {
-            return Ok(JsValue::Boolean(false));
-        }
-        resolve_index(n, len)
-    } else {
-        0
-    };
-
-    // includes treats holes as undefined (unlike indexOf which skips them).
-    if let ObjectKind::Array { elements } = &ctx.get_object(id).kind {
-        for elem in elements.iter().skip(from) {
-            let value = elem.or_undefined();
-            if same_value_zero(value, search) {
-                return Ok(JsValue::Boolean(true));
-            }
-        }
-    }
-    Ok(JsValue::Boolean(false))
-}
 
 /// `Array.prototype.toString()` — §23.1.3.36: `Get(O, "join")`, call it
 /// if callable, otherwise fall back to `Object.prototype.toString`.
@@ -563,9 +345,6 @@ pub(super) fn native_array_to_string(
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    if !matches!(this, JsValue::Object(_)) {
-        return native_array_join(ctx, this, &[]);
-    }
     let join_fn = ctx
         .vm
         .get_element(this, JsValue::String(ctx.vm.well_known.join))?;
@@ -580,46 +359,7 @@ pub(super) fn native_array_to_string(
     super::natives_symbol::native_object_prototype_to_string(ctx, this, &[])
 }
 
-/// elidex joins the element strings with a comma and forwards locales and
-/// options as in ECMA-402 §20.5.1 step 3. ECMA-262 §23.1.3.32 delegates to
-/// the same JoinIndexedProperties operation without supplying method arguments.
-/// JoinIndexedProperties (§23.1.3.18.1) skips nullish values and invokes
-/// `toLocaleString` on each other value. elidex skips empty slots in its
-/// element snapshot. A missing or non-callable method throws via Invoke.
-///
-/// Boxed-primitive wrappers are pinned in a single rooted stack
-/// slot across the property lookup + call points — same shape as
-/// `super::host::typed_array_methods::native_typed_array_to_locale_string`
-/// (SP8c-B Copilot R1 same-pattern fix).
-pub(super) fn native_array_to_locale_string(
-    ctx: &mut NativeContext<'_>,
-    this: JsValue,
-    args: &[JsValue],
-) -> Result<JsValue, VmError> {
-    let id = this_object_id(this)?;
-    array_len(ctx, id)?;
-    let elements = clone_elements(ctx, id);
-    // Build the two arguments once and reuse them for each element.
-    let invoke_args = [
-        args.first().copied().unwrap_or(JsValue::Undefined),
-        args.get(1).copied().unwrap_or(JsValue::Undefined),
-    ];
-
-    let mut result: Vec<u16> = Vec::new();
-    for (i, v) in elements.iter().enumerate() {
-        if i > 0 {
-            result.push(u16::from(b','));
-        }
-        if v.is_empty() || v.is_nullish() {
-            continue;
-        }
-        let str_sid = locale_string(ctx, *v, &invoke_args)?;
-        result.extend_from_slice(ctx.vm.strings.get(str_sid));
-    }
-    let sid = ctx.vm.strings.intern_utf16(&result);
-    Ok(JsValue::String(sid))
-}
-
+/// Invoke an element’s toLocaleString with the two ECMA-402 arguments.
 pub(super) fn locale_string(
     ctx: &mut NativeContext<'_>,
     v: JsValue,
