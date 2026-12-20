@@ -33,6 +33,8 @@ pub(crate) use pipeline::{
 pub mod quota;
 
 #[cfg(test)]
+mod forced_break_tests;
+#[cfg(test)]
 mod net_test_support;
 #[cfg(test)]
 mod slot_projection_tests;

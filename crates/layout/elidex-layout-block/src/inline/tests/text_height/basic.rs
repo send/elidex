@@ -152,7 +152,7 @@ fn pre_blank_line_keeps_height() {
 #[test]
 fn pre_newline_only_keeps_line_height() {
     // `<pre>` whose content is a single newline still generates a line box. The
-    // end-of-text segment break is filtered out of `find_break_opportunities`, so
+    // segment break that ends the content opens no line (`build_pack_items`), so
     // `force_break` never runs — the segment must be marked as rendered content
     // directly, otherwise the line is incorrectly suppressed to zero height.
     let Some((mut dom, parent, mut style, font_db)) = setup_inline_test("\n") else {

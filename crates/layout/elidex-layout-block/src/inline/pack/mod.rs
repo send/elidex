@@ -13,7 +13,7 @@ use std::collections::HashMap;
 
 use elidex_ecs::{EcsDom, Entity, InlineFlowLine, InlineFlowRun};
 use elidex_plugin::{Direction, LayoutBox, Point, TextAlign, WhiteSpace};
-use elidex_text::{measure_text, BreakOpportunity, FontDatabase};
+use elidex_text::{measure_text, trim_mandatory_break, BreakOpportunity, FontDatabase};
 
 use super::measure::measure_segment_widths;
 use super::InlineItem;
@@ -516,13 +516,15 @@ impl LinePacker {
                 } else {
                     run.line_height
                 };
-                let (seg_width, trimmed_width) = measure_segment_widths(font_db, &params, text);
+                // The break itself is not drawn. `text` keeps it, for what it does to the line.
+                let shown = trim_mandatory_break(text);
+                let (seg_width, trimmed_width) = measure_segment_widths(font_db, &params, shown);
 
                 // Whether this segment gives the line its height (generates a box).
                 // For preserved white-space (`pre`/`pre-wrap`) every non-empty segment
                 // is rendered content and occupies a line — including a lone preserved
-                // segment break (`"\n"`), whose end-of-text break is filtered out of
-                // `find_break_opportunities` so `force_break` never runs (e.g.
+                // segment break (`"\n"`) that ends the content, after which
+                // `build_pack_items` makes no break so `force_break` never runs (e.g.
                 // `<pre>\n</pre>`). For collapsible white-space a segment of only
                 // collapsible white space hangs / collapses away and generates no box
                 // (CSS 2 §9.2.2.1); rendered content is "has a non-collapsible character
@@ -563,15 +565,23 @@ impl LinePacker {
                     }
                 }
 
+                // A line does not wrap before a forced break, nor before the spaces in front
+                // of it (UAX #14 LB6, LB7), also when what is on the line overflows.
+                let only_breaks = shown.len() < text.len() && trimmed_width <= 0.0;
+                let available = if only_breaks {
+                    f32::INFINITY
+                } else {
+                    containing_inline_size
+                };
                 self.place_item(
                     seg_width,
                     trimmed_width,
                     seg_line_advance,
                     run.entity,
-                    containing_inline_size,
+                    available,
                     contributes_content,
-                    FlowMember::Text(text),
-                    run.group_key,
+                    FlowMember::Text(shown),
+                    run.group_key.filter(|_| !shown.is_empty()),
                 );
 
                 if *break_after == Some(BreakOpportunity::Mandatory) {
