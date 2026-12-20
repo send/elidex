@@ -84,9 +84,9 @@ root coverage and no changes to Array semantics or sweep order.
 Move reads, builders, writes and range operations behind array_index.rs and
 array_length.rs. Keep current descriptor precedence and storage until stage 4.
 Migrate the table below, leaving only the reviewed stage 3 consumers outstanding.
-Use repository scripts/trip-wires.sh and a checked site list to reject new
-external accesses. Cover destructuring, aliases, constructors, direct indexing,
-slices, bulk copies and indirect named upserts. Check fixtures for an added
+Use scripts/trip-wires.sh and a checked site list to reject new direct bindings
+of elements, length_writable, element_integrity and indexed_descriptors outside
+the store. Include aliases and multiline patterns. Check fixtures for an added
 access, a replacement at constant line count and removal of a listed exception.
 Make fields private where possible. Restrict raw access to store internals,
 tracing and verified initialization. Ratchet outstanding consumers down to zero.
@@ -109,8 +109,10 @@ One PR replaces the representation, tracing, Define, Delete, length and
 integrity together. Update object_kind.rs, globals_fundamentals.rs, shape_ops.rs,
 array_index.rs, array_length.rs, gc/trace.rs and natives_object/integrity.rs.
 Initialize %Array.prototype% as an empty Array inheriting Object.prototype.
-Include constructors that change an existing object's kind. Guard every named
-define/upsert/reconfigure. Retire ElementIntegrity shortcuts, indexed_descriptors
+Include constructors that change an existing object's kind. Route Array
+index keys at the named define, upsert and reconfigure entry points. Keep
+individual callers out of the site list, since fixed-name registrations do not
+access Array storage. Retire ElementIntegrity shortcuts, indexed_descriptors
 and remove_index_descriptor. Delete the old internal paths in this PR.
 Require §1 invariants, §2 failure injection, §4 regression cases and §5 timings
 on the selected layout. Warm caches across ordinary → Array and data → accessor
