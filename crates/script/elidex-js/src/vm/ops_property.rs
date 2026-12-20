@@ -30,12 +30,12 @@ pub(super) enum SetOutcome {
 
 /// OrdinaryGet and HasProperty examine each holder before moving to its
 /// prototype. A host descriptor may shadow an inherited ordinary property.
-pub(super) fn walk_property<V: std::ops::Deref<Target = VmInner>>(
+pub(super) fn walk_property<V: std::ops::Deref<Target = VmInner>, E>(
     mut vm: V,
     id: ObjectId,
     key: PropertyKey,
-    mut host: impl FnMut(&mut V, ObjectId) -> Result<Option<JsValue>, VmError>,
-) -> Result<Option<PropertyResult>, VmError> {
+    mut host: impl FnMut(&mut V, ObjectId) -> Result<Option<JsValue>, E>,
+) -> Result<Option<PropertyResult>, E> {
     let mut current = Some(id);
     for _ in 0..super::coerce::PROTO_CHAIN_LIMIT {
         let Some(holder) = current else { break };

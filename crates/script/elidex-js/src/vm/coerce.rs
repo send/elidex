@@ -893,8 +893,10 @@ pub(crate) fn get_property(
     obj_id: ObjectId,
     key: PropertyKey,
 ) -> Option<PropertyResult> {
-    super::ops_property::walk_property(vm, obj_id, key, |_, _| Ok(None))
-        .expect("ordinary lookup has no host callback")
+    let Ok(found) = super::ops_property::walk_property(vm, obj_id, key, |_, _| {
+        Ok::<_, std::convert::Infallible>(None)
+    });
+    found
 }
 
 /// Result of looking up an inherited property on the prototype chain.

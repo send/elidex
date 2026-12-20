@@ -550,3 +550,15 @@ fn for_in_live_dataset_rechecks_presence() {
         "0a"
     );
 }
+
+#[test]
+fn dataset_override_live_conversion_and_own_descriptor() {
+    let out = run("
+        const d=document.createElement('div').dataset;
+        let n=0;
+        d.toString={toString(){n++;d.toString='inner';return 'outer';}};
+        const desc=Object.getOwnPropertyDescriptor(d,'toString');
+        try{d.toString={toString(){throw 42;}};}catch(e){if(e!==42)throw e;}
+        [n,desc.value,desc.enumerable,desc.writable,desc.configurable,d.toString].join();");
+    assert_eq!(out, "1,outer,true,true,true,outer");
+}
