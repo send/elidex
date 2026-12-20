@@ -5,17 +5,16 @@ use elidex_plugin::{
 };
 
 fn eval(p: &mut PipelineResult, source: &str) {
-    let result = p.eval_script(source);
+    let setup = "var box=document.getElementById('parentBox'), child=document.getElementById('childBox'), cs=child && getComputedStyle(child); function check(a,b){if(a!==b) throw Error(a+' != '+b)}";
+    let result = p.eval_script(&format!("{setup}\n{source}"));
     assert!(result.error.is_none(), "{source}: {:?}", result.error);
 }
 
 fn page() -> PipelineResult {
-    let mut p = build_pipeline_interactive(
+    build_pipeline_interactive(
         "<div id='parentBox'><p id='childBox'></p></div>",
         "div{width:200px} p{margin:0;width:50%;height:40px;transform-origin:25% 50%;flex-basis:25%}"
-    );
-    eval(&mut p, "var box=document.getElementById('parentBox'), child=document.getElementById('childBox'), cs=getComputedStyle(child); function check(a,b){if(a!==b) throw Error(a+' != '+b)}");
-    p
+    )
 }
 
 #[test]
@@ -59,7 +58,7 @@ fn read_barrier_named_multiword_properties() {
 #[test]
 fn read_barrier_does_not_apply_buffered_writes_out_of_order() {
     let mut p = page();
-    eval(&mut p, "var names=[];new MutationObserver(rs=>rs.forEach(r=>names.push(r.attributeName))).observe(box,{attributes:true});check(cs.width,'100px')");
+    eval(&mut p, "document.body.setAttribute('names','');new MutationObserver(rs=>rs.forEach(r=>document.body.setAttribute('names',document.body.getAttribute('names')+r.attributeName+','))).observe(box,{attributes:true});check(cs.width,'100px')");
     p.session
         .record_mutation(elidex_script_session::Mutation::SetAttribute {
             entity: p.dom.query_by_tag("div")[0],
@@ -68,13 +67,16 @@ fn read_barrier_does_not_apply_buffered_writes_out_of_order() {
         });
     eval(
         &mut p,
-        "var seen=cs.width; box.setAttribute('class','changed')",
+        "var seen=cs.width; box.setAttribute('class','changed');check(seen,'100px')",
     );
-    eval(&mut p, "check(names.join(','),'class');check(seen,'100px')");
+    eval(
+        &mut p,
+        "check(document.body.getAttribute('names'),'class,')",
+    );
     re_render(&mut p);
     eval(
         &mut p,
-        "check(names.join(','),'class,style');check(cs.width,'150px')",
+        "check(document.body.getAttribute('names'),'class,style,');check(cs.width,'150px')",
     );
 }
 
