@@ -1,7 +1,8 @@
 //! Parsing helpers for CSS grid property values.
 
 use elidex_plugin::{
-    css_resolve::parse_length_unit, validate_area_rectangles, CssValue, LengthUnit, ParseError,
+    css_resolve::strict::parse_length_unit, validate_area_rectangles, CssValue, LengthUnit,
+    ParseError,
 };
 
 /// Maximum number of track entries in a grid-template-columns/rows list.
@@ -75,7 +76,7 @@ fn parse_track_value_token(input: &mut cssparser::Parser<'_, '_>) -> Result<CssV
             let u = if unit.eq_ignore_ascii_case("fr") {
                 LengthUnit::Fr
             } else {
-                parse_length_unit(unit)
+                parse_length_unit(unit)?
             };
             Ok(CssValue::Length(value, u))
         }
@@ -136,7 +137,7 @@ fn parse_length_or_percentage_inner(input: &mut cssparser::Parser<'_, '_>) -> Re
     match *token {
         cssparser::Token::Dimension {
             value, ref unit, ..
-        } => Ok(CssValue::Length(value, parse_length_unit(unit))),
+        } => Ok(CssValue::Length(value, parse_length_unit(unit)?)),
         cssparser::Token::Percentage { unit_value, .. } => {
             Ok(CssValue::Percentage(unit_value * 100.0))
         }

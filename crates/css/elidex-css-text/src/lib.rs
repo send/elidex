@@ -2,7 +2,7 @@
 //! white-space, color, writing-mode, direction, unicode-bidi, list-style-type).
 
 use elidex_plugin::{
-    css_resolve::{keyword_from, parse_length_unit, resolve_length},
+    css_resolve::{keyword_from, resolve_length, strict::parse_length_unit},
     parse_css_keyword as parse_keyword, ComputedStyle, CssColor, CssPropertyHandler, CssValue,
     Direction, FontStyle, LengthUnit, LineHeight, ListStyleType, ParseError, PropertyDeclaration,
     ResolveContext, TextAlign, TextDecorationLine, TextDecorationStyle, TextOrientation,
@@ -387,7 +387,8 @@ fn parse_line_height(input: &mut cssparser::Parser<'_, '_>) -> Result<CssValue, 
         cssparser::Token::Dimension {
             value, ref unit, ..
         } => {
-            let unit = parse_length_unit(unit);
+            let unit = parse_length_unit(unit)
+                .map_err(|()| ParseError::simple("unsupported length unit"))?;
             Ok(CssValue::Length(value, unit))
         }
         cssparser::Token::Percentage { unit_value, .. } => {
@@ -414,7 +415,8 @@ fn parse_spacing(input: &mut cssparser::Parser<'_, '_>) -> Result<CssValue, Pars
         cssparser::Token::Dimension {
             value, ref unit, ..
         } => {
-            let unit = parse_length_unit(unit);
+            let unit = parse_length_unit(unit)
+                .map_err(|()| ParseError::simple("unsupported length unit"))?;
             Ok(CssValue::Length(value, unit))
         }
         cssparser::Token::Number { value: 0.0, .. } => Ok(CssValue::Length(0.0, LengthUnit::Px)),
@@ -473,7 +475,8 @@ fn parse_length_percentage_number(
         cssparser::Token::Dimension {
             value, ref unit, ..
         } => {
-            let unit = parse_length_unit(unit);
+            let unit = parse_length_unit(unit)
+                .map_err(|()| ParseError::simple("unsupported length unit"))?;
             Ok(CssValue::Length(value, unit))
         }
         cssparser::Token::Percentage { unit_value, .. } => {

@@ -3,7 +3,7 @@
 use super::affine::IDENTITY;
 use super::resolve_translate_value;
 use super::ZERO_EPSILON;
-use crate::TransformFunction;
+use crate::{CssValue, LengthUnit, TransformFunction};
 
 /// A 3D vector for transform-origin and translation.
 ///
@@ -189,7 +189,11 @@ pub(super) fn function_to_4x4(
         TransformFunction::SkewY(ay) => skew_4x4(0.0, *ay),
         TransformFunction::Matrix(m) => lift(*m),
         TransformFunction::Matrix3d(m) => *m,
-        TransformFunction::PerspectiveFunc(d) => perspective_4x4(f64::from(*d)),
+        // CSS Transforms 2 §12.2: none is the identity projection.
+        TransformFunction::PerspectiveFunc(CssValue::Length(depth, LengthUnit::Px)) => {
+            perspective_4x4(f64::from(*depth))
+        }
+        TransformFunction::PerspectiveFunc(_) => IDENTITY_4X4,
     }
 }
 
@@ -350,7 +354,7 @@ fn skew_4x4(ax_deg: f32, ay_deg: f32) -> [f64; 16] {
 
 #[must_use]
 pub(super) fn perspective_4x4(d: f64) -> [f64; 16] {
-    if !d.is_finite() || d.abs() < ZERO_EPSILON {
+    if !d.is_finite() || d < 0. {
         return IDENTITY_4X4;
     }
     [
@@ -365,7 +369,8 @@ pub(super) fn perspective_4x4(d: f64) -> [f64; 16] {
         0.0,
         0.0,
         1.0,
-        -1.0 / d, //
+        // CSS Transforms 2 §§8, 12.2: clamp at matrix construction only.
+        -1.0 / d.max(1.), //
         0.0,
         0.0,
         0.0,

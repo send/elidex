@@ -63,6 +63,31 @@ fn perspective_preserves_units_until_computed() {
 }
 
 #[test]
+fn perspective_zero_and_none_have_distinct_projections() {
+    for (specified, computed, coefficient) in [
+        ("none", "none", 0.),
+        ("0px", "0px", -1.),
+        ("0.5px", "0.5px", -1.),
+        ("calc(-1px)", "0px", -1.),
+        ("calc(1in)", "96px", -1. / 96.),
+    ] {
+        let style = style_for(&format!(
+            "perspective:{specified}; transform:perspective({specified})"
+        ));
+        assert_eq!(serialize_resolved_value("perspective", &style), computed);
+        assert_eq!(
+            serialize_resolved_value("transform", &style),
+            format!("perspective({computed})")
+        );
+        let matrix = elidex_plugin::transform_math::function_to_4x4_no_resolve(&style.transform[0]);
+        assert!((matrix[11] - coefficient).abs() < 1e-12);
+    }
+    let invalid = style_for("perspective:10px;perspective:-1px;transform:perspective(-1px)");
+    assert_eq!(invalid.perspective, Some(10.));
+    assert!(!invalid.has_transform);
+}
+
+#[test]
 fn viewport_families_keep_their_spelling_and_use_the_screen() {
     for prefix in ["", "s", "l", "d"] {
         for (axis, expected) in [("w", 800.), ("h", 600.), ("min", 600.), ("max", 800.)] {

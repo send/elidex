@@ -317,9 +317,6 @@ fn interpolate_function(a: &TransformFunction, b: &TransformFunction, t: f64) ->
         (TransformFunction::SkewY(aa), TransformFunction::SkewY(ba)) => {
             TransformFunction::SkewY(lerp(*aa, *ba, t))
         }
-        (TransformFunction::PerspectiveFunc(ad), TransformFunction::PerspectiveFunc(bd)) => {
-            TransformFunction::PerspectiveFunc(lerp(*ad, *bd, t))
-        }
         _ => interpolate_rotation(a, b, t),
     }
 }
@@ -771,7 +768,10 @@ mod tests {
     fn primitive_pairing_pads_each_function_after_the_end_of_a_list() {
         use TransformFunction::{PerspectiveFunc, Rotate};
         let none = CssValue::Keyword("none".into());
-        let target = CssValue::TransformList(vec![PerspectiveFunc(200.), Rotate(720.)]);
+        let target = CssValue::TransformList(vec![
+            PerspectiveFunc(CssValue::Length(200., elidex_plugin::LengthUnit::Px)),
+            Rotate(720.),
+        ]);
         for (from, to, t) in [(&none, &target, 0.25), (&target, &none, 0.75)] {
             let Some(CssValue::TransformList(sample)) = interpolate(from, to, t, "transform")
             else {
@@ -781,6 +781,23 @@ mod tests {
             assert_eq!(sample[1], Rotate(180.));
             let matrix = elidex_plugin::transform_math::function_to_4x4_no_resolve(&sample[0]);
             assert!((matrix[11] + 0.25 / 200.).abs() < 1e-12);
+        }
+    }
+
+    #[test]
+    fn perspective_pairs_clamp_used_depth_and_interpolate_projection() {
+        let perspective =
+            |depth| CssValue::TransformList(vec![TransformFunction::PerspectiveFunc(depth)]);
+        let none = perspective(CssValue::Keyword("none".into()));
+        for d in [0., 0.5, 1., 200.] {
+            let target = perspective(CssValue::Length(d, elidex_plugin::LengthUnit::Px));
+            let Some(CssValue::TransformList(sample)) =
+                interpolate(&none, &target, 0.5, "transform")
+            else {
+                panic!("missing perspective pair");
+            };
+            let matrix = elidex_plugin::transform_math::function_to_4x4_no_resolve(&sample[0]);
+            assert!((matrix[11] + 0.5 / f64::from(d.max(1.))).abs() < 1e-12);
         }
     }
 

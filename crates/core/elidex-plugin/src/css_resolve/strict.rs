@@ -253,9 +253,12 @@ fn parse_calc_value(input: &mut Parser, depth: u32, nodes: &mut u32) -> Result<C
         return Err(());
     }
 
-    // Try parenthesized sub-expression (with depth limit).
+    // CSS Values 4 §10.1: nested calc() acts as parentheses. Both forms
+    // share the enclosing expression's depth and node budgets.
     if let Ok(expr) = input.try_parse(|i| {
-        i.expect_parenthesis_block().map_err(|_| ())?;
+        if i.try_parse(Parser::expect_parenthesis_block).is_err() {
+            i.expect_function_matching("calc").map_err(|_| ())?;
+        }
         if depth >= MAX_CALC_DEPTH {
             return Err(());
         }
@@ -366,6 +369,14 @@ mod tests {
             ("10lvmin", "lvmin", 10.),
             ("10vmax", "vmax", 20.),
             ("10lvmax", "lvmax", 20.),
+            ("10SVW", "svw", 20.),
+            ("10SVH", "svh", 10.),
+            ("10SVMIN", "svmin", 10.),
+            ("10SVMAX", "svmax", 20.),
+            ("10DVW", "dvw", 20.),
+            ("10DVH", "dvh", 10.),
+            ("10DVMIN", "dvmin", 10.),
+            ("10DVMAX", "dvmax", 20.),
         ] {
             let CssValue::Length(value, unit) = length(input).unwrap() else {
                 panic!("{input}")
@@ -563,6 +574,10 @@ mod tests {
         // Deeply nested parentheses must be rejected to prevent stack overflow.
         let deep = format!("calc({}1px{})", "(".repeat(40), ")".repeat(40));
         assert!(length_or_pct(&deep).is_err());
+        let nested = format!("{}1px{}", "calc(".repeat(40), ")".repeat(40));
+        assert!(length_or_pct(&nested).is_err());
+        assert!(length_or_pct("calc(calc(1px + 2px) * 3)").is_ok());
+        assert!(length_or_pct("calc(calc(1px + 2) * 3)").is_err());
     }
 
     #[test]

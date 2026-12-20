@@ -239,7 +239,7 @@ fn parse_perspective_func() {
     let decls = parse("transform", "perspective(500px)");
     if let CssValue::TransformList(funcs) = &decls[0].value {
         assert!(
-            matches!(&funcs[0], TransformFunction::PerspectiveFunc(d) if (*d - 500.0).abs() < 0.001)
+            matches!(&funcs[0], TransformFunction::PerspectiveFunc(CssValue::Length(d, elidex_plugin::LengthUnit::Px)) if (*d - 500.0).abs() < 0.001)
         );
     } else {
         panic!("expected TransformList");
@@ -249,8 +249,8 @@ fn parse_perspective_func() {
     let decls = parse("transform", "perspective(none)");
     if let CssValue::TransformList(funcs) = &decls[0].value {
         assert!(
-            matches!(&funcs[0], TransformFunction::PerspectiveFunc(d) if *d == 0.0),
-            "perspective(none) should map to PerspectiveFunc(0.0)"
+            matches!(&funcs[0], TransformFunction::PerspectiveFunc(CssValue::Keyword(k)) if k == "none"),
+            "perspective(none) should preserve the keyword"
         );
     } else {
         panic!("expected TransformList");
