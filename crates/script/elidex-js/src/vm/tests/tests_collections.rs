@@ -380,7 +380,7 @@ fn collections_constructor_closes_only_after_a_successful_step() {
 fn collections_entry_access_and_return_precedence() {
     check(
         "var order='', err={}, caught, read=false, item={
-           get 0(){order+='k';return 1;},get 1(){order+='v';throw err;}};
+           get '0'(){order+='k';return 1;},get '1'(){order+='v';throw err;}};
            var it={[Symbol.iterator]:function(){return this;},next:function(){if(read)return {done:true};read=true;return {value:item};},
              get return(){order+='r';throw 2;}};
            try {new Map(it);} catch(e) {caught=e;}
