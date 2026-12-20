@@ -1200,8 +1200,8 @@ fn trace_storage(storage: &PropertyStorage, obj_marks: &mut [u64], work: &mut Ve
                 trace_property_value(slot, obj_marks, work);
             }
         }
-        PropertyStorage::Dictionary(vec) => {
-            for (_, prop) in vec {
+        PropertyStorage::Dictionary(dict) => {
+            for (_, prop) in dict.iter() {
                 trace_property_value(&prop.slot, obj_marks, work);
             }
         }

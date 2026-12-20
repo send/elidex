@@ -52,14 +52,21 @@ const MAX_SSE_REDIRECTS: u32 = 20;
 /// `MessageEvent.origin` serialization.
 pub(super) async fn connect_sse_stream(
     url: &url::Url,
-    headers: &[(String, String)],
+    last_event_id: &str,
+    mut jar: Option<&crate::CookieJar>,
     origin: Option<&str>,
     with_credentials: bool,
 ) -> Result<(BufReader<Box<dyn AsyncReadWrite>>, url::Url), SseConnectError> {
     let mut current_url = url.clone();
 
     for _ in 0..MAX_SSE_REDIRECTS {
-        let reader = connect_sse_single(&current_url, headers, origin, with_credentials).await?;
+        // Keep cookie selection within the initial origin for this connection.
+        // Once the chain leaves it, even a return hop has no jar.
+        if current_url.origin() != url.origin() {
+            jar = None;
+        }
+        let reader =
+            connect_sse_single(&current_url, last_event_id, jar, origin, with_credentials).await?;
         match reader {
             SseConnectResult::Connected(reader) => return Ok((reader, current_url.clone())),
             SseConnectResult::Redirect(location) => {
@@ -96,14 +103,36 @@ pub(super) async fn connect_sse_stream(
 /// Perform a single SSE connection attempt (no redirect following).
 async fn connect_sse_single(
     url: &url::Url,
-    headers: &[(String, String)],
+    last_event_id: &str,
+    jar: Option<&crate::CookieJar>,
     origin: Option<&str>,
     with_credentials: bool,
 ) -> Result<SseConnectResult, SseConnectError> {
-    let scheme = url.scheme();
     let host = url
         .host_str()
         .ok_or_else(|| SseConnectError::Recoverable("SSE: URL has no host".to_string()))?;
+    let stream = open_stream(url, host).await?;
+    let mut headers = Vec::new();
+    if !last_event_id.is_empty() {
+        headers.push(("Last-Event-ID".to_owned(), last_event_id.to_owned()));
+    }
+    if let Some(value) = jar.and_then(|jar| jar.cookie_header_for_url(url)) {
+        headers.push(("Cookie".to_owned(), value));
+    }
+    let req_buf = build_sse_request(url, host, &headers, origin);
+    // Send HTTP request and validate response (shared for TLS and plain TCP).
+    send_and_validate_sse(stream, &req_buf, origin, with_credentials).await
+}
+
+async fn open_stream(
+    url: &url::Url,
+    host: &str,
+) -> Result<Box<dyn AsyncReadWrite>, SseConnectError> {
+    #[cfg(test)]
+    if let Some(io) = super::test_io::take(url) {
+        return Ok(Box::new(io));
+    }
+    let scheme = url.scheme();
     let default_port: u16 = if scheme == "https" { 443 } else { 80 };
     let port = url.port().unwrap_or(default_port);
 
@@ -126,8 +155,6 @@ async fn connect_sse_single(
         }
     }
 
-    let req_buf = build_sse_request(url, host, headers, origin);
-
     // Build the stream: TLS for https, plain TCP otherwise.
     let stream: Box<dyn AsyncReadWrite> = if scheme == "https" {
         let tls_config = crate::tls::build_tls_config();
@@ -145,8 +172,7 @@ async fn connect_sse_single(
         Box::new(tcp)
     };
 
-    // Send HTTP request and validate response (shared for TLS and plain TCP).
-    send_and_validate_sse(stream, &req_buf, origin, with_credentials).await
+    Ok(stream)
 }
 
 /// Send the HTTP request on a connected stream, validate the response, and
