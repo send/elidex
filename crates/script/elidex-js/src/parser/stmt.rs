@@ -8,13 +8,21 @@ use crate::atom::Atom;
 use crate::error::JsParseErrorKind;
 use crate::token::{Keyword, TokenKind};
 
-use super::Parser;
+use super::{LabelTarget, Parser};
 
 impl Parser<'_> {
     /// B3/B4: Parse a sub-statement (body of if/while/for/do/with/labeled).
     /// Rejects lexical declarations, class declarations, and function declarations
     /// in single-statement positions (ES2023 strict mode).
     pub(crate) fn parse_sub_statement(&mut self) -> NodeId<Stmt> {
+        if matches!(self.at(), TokenKind::Identifier(name) if *name == self.atoms.r#async)
+            && self.async_function_follows()
+        {
+            self.error(
+                JsParseErrorKind::UnexpectedToken,
+                "Async function declarations are not allowed in statement position".into(),
+            );
+        }
         match self.at() {
             TokenKind::Keyword(Keyword::Let | Keyword::Const) => {
                 self.error(
@@ -82,10 +90,6 @@ impl Parser<'_> {
                 {
                     return self.parse_expression_statement();
                 }
-                // Need to check if this is `ident:` (labeled) or an expression statement
-                // We can peek ahead but the lexer doesn't have a peek.
-                // Instead, parse as expression. If it's just an identifier followed by `:`,
-                // we handle it by checking.
                 self.parse_possible_labeled_or_expression(name)
             }
             _ => self.parse_expression_statement(),
@@ -102,19 +106,32 @@ impl Parser<'_> {
         if matches!(self.at(), TokenKind::Colon) {
             // Labeled statement
             self.advance(); // consume :
-                            // B3: reject duplicate labels at same nesting level
+                            // Reject duplicates among all currently active labels.
             if self.labels.iter().any(|(l, _)| *l == name) {
                 self.error(
                     JsParseErrorKind::UnexpectedToken,
                     format!("Duplicate label '{}'", self.resolve(name)),
                 );
             }
-            // A10: track whether label is for an iteration statement
-            let is_iteration = matches!(
-                self.at(),
-                TokenKind::Keyword(Keyword::For | Keyword::While | Keyword::Do)
-            );
-            self.labels.push((name, is_iteration));
+            // ECMA-262 §8.3.3 ContainsUndefinedContinueTarget. A block,
+            // switch or other intervening statement ends the chain too.
+            self.labels.push((name, LabelTarget::Pending));
+            let another_label = matches!(self.at(), TokenKind::Identifier(_))
+                && matches!(self.peek_kind(), TokenKind::Colon);
+            if !another_label {
+                let target = match self.at() {
+                    TokenKind::Keyword(Keyword::For | Keyword::While | Keyword::Do) => {
+                        LabelTarget::Iteration
+                    }
+                    _ => LabelTarget::Other,
+                };
+                for (_, slot) in self.labels.iter_mut().rev() {
+                    if *slot != LabelTarget::Pending {
+                        break;
+                    }
+                    *slot = target;
+                }
+            }
             // B3/B4: use parse_sub_statement to reject declarations in labeled position
             let body = self.parse_sub_statement();
             self.labels.pop();

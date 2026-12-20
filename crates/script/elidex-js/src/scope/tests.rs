@@ -886,3 +886,37 @@ fn statements_after_a_chain_deeper_than_the_limit() {
         .join()
         .unwrap();
 }
+
+#[test]
+fn catch_parameter_conflicts_only_with_direct_function_declaration() {
+    for source in [
+        "try {} catch (e) { function e() {} }",
+        "try {} catch ({x: e}) { function* e() {} }",
+        "try {} catch ([e]) { async function e() {} }",
+    ] {
+        let out = parse_script(source);
+        assert!(out.errors.is_empty(), "{source}: {:?}", out.errors);
+        let analysis = analyze_scopes(&out.program);
+        assert!(
+            analysis
+                .errors
+                .iter()
+                .any(|e| e.kind == JsParseErrorKind::DuplicateBinding),
+            "{source}"
+        );
+    }
+    for source in [
+        "try {} catch (e) { { function e() {} } }",
+        "try {} catch (e) { function f() { return e; } }",
+        "try {} catch { function e() {} }",
+    ] {
+        let out = parse_script(source);
+        assert!(out.errors.is_empty(), "{source}: {:?}", out.errors);
+        let analysis = analyze_scopes(&out.program);
+        assert!(
+            analysis.errors.is_empty(),
+            "{source}: {:?}",
+            analysis.errors
+        );
+    }
+}

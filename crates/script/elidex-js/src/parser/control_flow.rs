@@ -444,8 +444,8 @@ impl Parser<'_> {
         // A10: continue with label must refer to an iteration statement
         if let Some(ref lbl) = label {
             let found = self.labels.iter().find(|(l, _)| l == lbl);
-            if let Some((_, is_iteration)) = found {
-                if !is_break && !is_iteration {
+            if let Some((_, target)) = found {
+                if !is_break && *target != super::LabelTarget::Iteration {
                     // V8: resolve Atom to string for user-facing error message
                     let name = self.resolve(*lbl);
                     self.error(

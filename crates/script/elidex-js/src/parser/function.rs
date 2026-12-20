@@ -437,7 +437,10 @@ impl Parser<'_> {
                 self.context.in_loop = false;
                 self.context.in_switch = false;
                 self.context.in_static_block = true;
+                // ECMA-262 §15.7.1: labels do not cross a static block boundary.
+                let labels = std::mem::take(&mut self.labels);
                 let body = self.parse_block_body();
+                self.labels = labels;
                 self.context = saved;
                 let end = self.span();
                 return ClassMember {
