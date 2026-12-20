@@ -1,7 +1,7 @@
 //! Object and array creation opcode handlers extracted from the main dispatch loop.
 
 use super::coerce;
-use super::ops::{parse_array_index_u16, DENSE_ARRAY_LEN_LIMIT};
+use super::ops::parse_array_index_u16;
 use super::value::{JsValue, ObjectKind, PropertyKey, PropertyValue, VmError};
 use super::VmInner;
 
@@ -27,6 +27,11 @@ impl VmInner {
         let val = self.pop()?;
         let obj_val = self.peek()?;
         if let JsValue::Object(id) = obj_val {
+            // A field initializer can receive an Array returned by super().
+            // CreateDataProperty cannot replace its non-configurable length.
+            if self.is_array_length(id, pk) {
+                return Err(VmError::type_error("Cannot redefine array length"));
+            }
             // Sync global object writes to the globals HashMap.
             if id == self.global_object {
                 self.globals.insert(name_id, val);
@@ -47,6 +52,13 @@ impl VmInner {
         if let JsValue::Object(id) = obj_val {
             match self.make_property_key(key) {
                 Ok(pk) => {
+                    if self.is_array_length(id, pk) {
+                        self.throw_error(
+                            VmError::type_error("Cannot redefine array length"),
+                            entry_frame_depth,
+                        )?;
+                        return Ok(());
+                    }
                     // Sync global object writes to globals HashMap.
                     if id == self.global_object {
                         if let PropertyKey::String(sid) = pk {
@@ -105,11 +117,8 @@ impl VmInner {
         let val = self.pop()?;
         let arr_val = self.peek()?;
         if let JsValue::Object(id) = arr_val {
-            if let ObjectKind::Array { ref mut elements } = self.get_object_mut(id).kind {
-                if elements.len() >= DENSE_ARRAY_LEN_LIMIT {
-                    return Err(VmError::range_error("Array allocation failed"));
-                }
-                elements.push(val);
+            if let ObjectKind::Array { elements, .. } = &self.get_object(id).kind {
+                self.write_array_index(id, elements.len(), val)?;
             }
         }
         Ok(())
@@ -119,11 +128,8 @@ impl VmInner {
     pub(crate) fn op_array_hole(&mut self) -> Result<(), VmError> {
         let arr_val = self.peek()?;
         if let JsValue::Object(id) = arr_val {
-            if let ObjectKind::Array { ref mut elements } = self.get_object_mut(id).kind {
-                if elements.len() >= DENSE_ARRAY_LEN_LIMIT {
-                    return Err(VmError::range_error("Array allocation failed"));
-                }
-                elements.push(JsValue::Empty);
+            if let ObjectKind::Array { elements, .. } = &self.get_object(id).kind {
+                self.write_array_index(id, elements.len(), JsValue::Empty)?;
             }
         }
         Ok(())
@@ -141,7 +147,7 @@ impl VmInner {
             // Array element indices (ascending) come before string keys.
             let keys: Vec<PropertyKey> = {
                 let elem_indices: Vec<usize> = match &self.get_object(src_id).kind {
-                    ObjectKind::Array { ref elements } => elements
+                    ObjectKind::Array { ref elements, .. } => elements
                         .iter()
                         .enumerate()
                         .filter(|(_, e)| !e.is_empty())
@@ -406,7 +412,7 @@ impl VmInner {
         let pk = self.make_property_key(lhs)?;
         let obj = self.get_object(obj_id);
         Ok(match (&obj.kind, &pk) {
-            (ObjectKind::Array { ref elements }, PropertyKey::String(key_id)) => {
+            (ObjectKind::Array { ref elements, .. }, PropertyKey::String(key_id)) => {
                 let key_units = self.strings.get(*key_id);
                 if let Some(idx) = parse_array_index_u16(key_units) {
                     if idx < elements.len() && !elements[idx].is_empty() {

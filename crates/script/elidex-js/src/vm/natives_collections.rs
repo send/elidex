@@ -1,4 +1,5 @@
 //! ECMA-262 §§24.1–2 Map and Set intrinsics.
+pub(super) mod iteration;
 use super::collections::{Brand, Collection};
 use super::shape::{PropertyAttrs, ROOT_SHAPE};
 use super::value::{
@@ -48,6 +49,7 @@ impl VmInner {
                 ("delete", delete::<true>, 1),
                 ("has", has::<true>, 1),
                 ("clear", clear::<true>, 0),
+                ("forEach", for_each::<true>, 1),
             ],
         ));
         self.set_prototype = Some(self.collection_prototype(
@@ -59,6 +61,7 @@ impl VmInner {
                 ("delete", delete::<false>, 1),
                 ("has", has::<false>, 1),
                 ("clear", clear::<false>, 0),
+                ("forEach", for_each::<false>, 1),
             ],
         ));
     }
@@ -231,4 +234,80 @@ fn clear<const MAP: bool>(
 ) -> Result<JsValue, VmError> {
     receiver::<MAP>(ctx.vm, this)?.clear();
     Ok(JsValue::Undefined)
+}
+
+/// ECMA-262 §§24.1.3.5 and 24.2.4.7. Reacquire the live list after each callback.
+fn for_each<const MAP: bool>(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    receiver::<MAP>(ctx.vm, this)?;
+    let callback = arg(args, 0);
+    let this_arg = arg(args, 1);
+    let JsValue::Object(id) = callback else {
+        return Err(VmError::type_error("Expected a callable"));
+    };
+    if !ctx.get_object(id).kind.is_callable() {
+        return Err(VmError::type_error("Expected a callable"));
+    }
+    let mut roots = ctx.vm.push_stack_scope();
+    roots.stack.extend([this, callback, this_arg]);
+    let mut position = 0;
+    while let Some((key, value)) = receiver::<MAP>(&mut roots, this)?.advance(&mut position) {
+        let mut step = roots.push_stack_scope();
+        step.stack.extend([key, value]);
+        step.call(id, this_arg, &[value, key, this])?;
+    }
+    Ok(JsValue::Undefined)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vm::Vm;
+
+    #[test]
+    fn collections_for_each_roots_deleted_arguments() {
+        fn arm(
+            ctx: &mut NativeContext<'_>,
+            _this: JsValue,
+            _args: &[JsValue],
+        ) -> Result<JsValue, VmError> {
+            ctx.vm.force_gc_before_next_alloc = true;
+            Ok(JsValue::Undefined)
+        }
+
+        for (map, source, expected) in [
+            (true, "new Map().set({n:1},{n:2})", 3.0),
+            (false, "new Set().add({n:2})", 4.0),
+        ] {
+            let mut vm = Vm::new();
+            vm.inner.expose_collections_for_test();
+            let arm_gc = vm.inner.create_native_function("arm", arm);
+            vm.set_global("arm", JsValue::Object(arm_gc));
+            let callback = vm
+                .eval(
+                    "(function(v,k,owner) {
+                       owner.clear();
+                       arm();
+                       var trigger = [];
+                       globalThis.sum = k.n + v.n + trigger.length;
+                     });",
+                )
+                .unwrap();
+            vm.inner.stack.push(callback);
+            let owner = vm.eval(source).unwrap();
+            vm.inner.stack.pop();
+            assert!(vm.inner.gc_enabled);
+            let mut ctx = NativeContext::new_call(&mut vm.inner);
+            if map {
+                for_each::<true>(&mut ctx, owner, &[callback]).unwrap();
+            } else {
+                for_each::<false>(&mut ctx, owner, &[callback]).unwrap();
+            }
+            assert!(!vm.inner.force_gc_before_next_alloc);
+            assert_eq!(vm.get_global("sum"), Some(JsValue::Number(expected)));
+        }
+    }
 }

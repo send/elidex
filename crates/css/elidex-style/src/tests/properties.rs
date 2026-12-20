@@ -225,3 +225,32 @@ fn opacity_border_radius_combined() {
     assert!((style.border_radii[0] - 12.0).abs() < f32::EPSILON);
     assert_eq!(style.background_color, CssColor::RED);
 }
+
+#[test]
+fn inset_cascades_and_inherits_as_physical_longhands() {
+    let sides = |s: &ComputedStyle| [s.top, s.right, s.bottom, s.left];
+    let (_,_,_,parent,child)=resolve_with_child("div {position:absolute;inset:calc(1px + 2px) auto 25% -4px !important;left:9px} span {position:absolute;inset:inherit}");
+    assert_eq!(
+        sides(&parent),
+        [
+            Dimension::Length(3.),
+            Dimension::Auto,
+            Dimension::Percentage(25.),
+            Dimension::Length(-4.)
+        ]
+    );
+    assert_eq!(sides(&child), sides(&parent));
+    let style = resolve_single("div {position:absolute;inset:0;inset:unset}").2;
+    assert_eq!(sides(&style), [Dimension::Auto; 4]);
+    let style =
+        resolve_single("div {position:absolute;--edges:0 2px;inset:var(--edges);bottom:3px}").2;
+    assert_eq!(
+        sides(&style),
+        [
+            Dimension::ZERO,
+            Dimension::Length(2.),
+            Dimension::Length(3.),
+            Dimension::Length(2.)
+        ]
+    );
+}

@@ -1,6 +1,7 @@
 //! Array mutators and conversion helpers (ECMA-262 §23.1).
 //! Array.prototype reads share the algorithms in `array_like`.
 
+use super::array_length::LengthWrite;
 use super::coerce;
 use super::ops::DENSE_ARRAY_LEN_LIMIT;
 use super::value::{JsValue, NativeContext, ObjectId, ObjectKind, VmError};
@@ -30,7 +31,7 @@ pub(super) fn this_object_id(this: JsValue) -> Result<ObjectId, VmError> {
 /// Get array elements length. TypeError for non-Array objects.
 pub(super) fn array_len(ctx: &NativeContext<'_>, id: ObjectId) -> Result<usize, VmError> {
     match &ctx.get_object(id).kind {
-        ObjectKind::Array { elements } => Ok(elements.len()),
+        ObjectKind::Array { elements, .. } => Ok(elements.len()),
         _ => Err(VmError::type_error(
             "Array.prototype method called on non-array",
         )),
@@ -72,7 +73,7 @@ pub(super) fn check_len(new_len: usize) -> Result<(), VmError> {
 /// Clone elements Vec from an Array object (needed before re-borrowing ctx).
 fn clone_elements(ctx: &NativeContext<'_>, id: ObjectId) -> Vec<JsValue> {
     match &ctx.get_object(id).kind {
-        ObjectKind::Array { elements } => elements.clone(),
+        ObjectKind::Array { elements, .. } => elements.clone(),
         _ => Vec::new(),
     }
 }
@@ -81,6 +82,13 @@ fn clone_elements(ctx: &NativeContext<'_>, id: ObjectId) -> Vec<JsValue> {
 // Group 1: Mutators
 // ---------------------------------------------------------------------------
 
+fn require_mutable_elements(ctx: &NativeContext<'_>, id: ObjectId) -> Result<(), VmError> {
+    if ctx.get_object(id).kind.frozen_elements() {
+        return Err(VmError::type_error("Cannot modify frozen array elements"));
+    }
+    Ok(())
+}
+
 /// `Array.prototype.push(...items)` — append items, return new length.
 pub(super) fn native_array_push(
     ctx: &mut NativeContext<'_>,
@@ -88,13 +96,17 @@ pub(super) fn native_array_push(
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let id = this_object_id(this)?;
-    let obj = ctx.get_object_mut(id);
-    let ObjectKind::Array { elements } = &mut obj.kind else {
-        return Err(VmError::type_error("push called on non-array"));
+    let old = array_len(ctx, id)?;
+    let new = old + args.len();
+    if !ctx.get_object(id).extensible && new > old {
+        return Err(VmError::type_error("Cannot extend array"));
+    }
+    ctx.vm.array_set_length(id, LengthWrite::Resize(new))?;
+    let ObjectKind::Array { elements, .. } = &mut ctx.get_object_mut(id).kind else {
+        unreachable!()
     };
-    check_len(elements.len() + args.len())?;
-    elements.extend_from_slice(args);
-    Ok(index_to_number(elements.len()))
+    elements[old..].copy_from_slice(args);
+    Ok(index_to_number(new))
 }
 
 /// `Array.prototype.pop()` — remove and return last element.
@@ -104,11 +116,19 @@ pub(super) fn native_array_pop(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let id = this_object_id(this)?;
-    let obj = ctx.get_object_mut(id);
-    let ObjectKind::Array { elements } = &mut obj.kind else {
-        return Err(VmError::type_error("pop called on non-array"));
+    let len = array_len(ctx, id)?;
+    let new = len.saturating_sub(1);
+    let ObjectKind::Array { elements, .. } = &mut ctx.get_object_mut(id).kind else {
+        unreachable!()
     };
-    Ok(elements.pop().unwrap_or(JsValue::Undefined).or_undefined())
+    let result = elements
+        .get(new)
+        .copied()
+        .unwrap_or(JsValue::Undefined)
+        .or_undefined();
+
+    ctx.vm.array_set_length(id, LengthWrite::AfterDelete(new))?;
+    Ok(result)
 }
 
 /// `Array.prototype.shift()` — remove and return first element.
@@ -118,14 +138,22 @@ pub(super) fn native_array_shift(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let id = this_object_id(this)?;
-    let obj = ctx.get_object_mut(id);
-    let ObjectKind::Array { elements } = &mut obj.kind else {
-        return Err(VmError::type_error("shift called on non-array"));
+    let len = array_len(ctx, id)?;
+    require_mutable_elements(ctx, id)?;
+    let new = len.saturating_sub(1);
+    let ObjectKind::Array { elements, .. } = &mut ctx.get_object_mut(id).kind else {
+        unreachable!()
     };
-    if elements.is_empty() {
-        return Ok(JsValue::Undefined);
+    let result = elements
+        .first()
+        .copied()
+        .unwrap_or(JsValue::Undefined)
+        .or_undefined();
+    if len > 0 {
+        elements.copy_within(1.., 0);
     }
-    Ok(elements.remove(0).or_undefined())
+    ctx.vm.array_set_length(id, LengthWrite::AfterDelete(new))?;
+    Ok(result)
 }
 
 /// `Array.prototype.unshift(...items)` — prepend items, return new length.
@@ -135,13 +163,18 @@ pub(super) fn native_array_unshift(
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let id = this_object_id(this)?;
-    let obj = ctx.get_object_mut(id);
-    let ObjectKind::Array { elements } = &mut obj.kind else {
-        return Err(VmError::type_error("unshift called on non-array"));
+    let old = array_len(ctx, id)?;
+    let new = old + args.len();
+    if !ctx.get_object(id).extensible && new > old {
+        return Err(VmError::type_error("Cannot extend array"));
+    }
+    ctx.vm.array_set_length(id, LengthWrite::Resize(new))?;
+    let ObjectKind::Array { elements, .. } = &mut ctx.get_object_mut(id).kind else {
+        unreachable!()
     };
-    check_len(elements.len() + args.len())?;
-    elements.splice(0..0, args.iter().copied());
-    Ok(index_to_number(elements.len()))
+    elements.copy_within(0..old, args.len());
+    elements[..args.len()].copy_from_slice(args);
+    Ok(index_to_number(new))
 }
 
 /// `Array.prototype.reverse()` — in-place reverse, return this.
@@ -151,9 +184,11 @@ pub(super) fn native_array_reverse(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let id = this_object_id(this)?;
-    array_len(ctx, id)?;
+    if array_len(ctx, id)? > 1 {
+        require_mutable_elements(ctx, id)?;
+    }
     let obj = ctx.get_object_mut(id);
-    if let ObjectKind::Array { elements } = &mut obj.kind {
+    if let ObjectKind::Array { elements, .. } = &mut obj.kind {
         elements.reverse();
     }
     Ok(this)
@@ -185,6 +220,10 @@ pub(super) fn native_array_sort(
         .filter(|v| !v.is_empty() && !matches!(v, JsValue::Undefined))
         .collect();
 
+    // User code may truncate the array before the next comparison.
+    let mut roots = ctx.vm.push_stack_scope();
+    roots.stack.extend_from_slice(&defined);
+    let ctx = &mut NativeContext::new_call(&mut roots);
     if let Some(fn_id) = cmp_fn {
         // Use simple insertion sort to handle errors from compareFn calls.
         let len = defined.len();
@@ -215,10 +254,19 @@ pub(super) fn native_array_sort(
 
     // Append: sorted defined values, then undefineds, then holes.
     defined.resize(defined.len() + undef_count, JsValue::Undefined);
-    defined.resize(defined.len() + hole_count, JsValue::Empty);
-    let obj = ctx.get_object_mut(id);
-    if let ObjectKind::Array { elements } = &mut obj.kind {
-        *elements = defined;
+    // A comparator can resize the receiver. Only present sorted values
+    // extend it, and new indices past the captured length survive.
+    if !defined.is_empty() {
+        require_mutable_elements(ctx, id)?;
+    }
+    if defined.len() > array_len(ctx, id)? {
+        ctx.vm
+            .array_set_length(id, LengthWrite::Resize(defined.len()))?;
+    }
+    if let ObjectKind::Array { elements, .. } = &mut ctx.get_object_mut(id).kind {
+        elements[..defined.len()].copy_from_slice(&defined);
+        let end = (defined.len() + hole_count).min(elements.len());
+        elements[defined.len()..end].fill(JsValue::Empty);
     }
     Ok(this)
 }
@@ -235,7 +283,9 @@ pub(super) fn native_array_splice(
     let raw_start = ctx.to_number(args.first().copied().unwrap_or(JsValue::Undefined))?;
     let start = resolve_index(raw_start, len);
 
-    let delete_count = if args.len() < 2 {
+    let delete_count = if args.is_empty() {
+        0
+    } else if args.len() < 2 {
         len - start
     } else {
         let dc = ctx.to_number(args[1])?;
@@ -246,16 +296,31 @@ pub(super) fn native_array_splice(
 
     let items = if args.len() > 2 { &args[2..] } else { &[] };
     let new_len = len - delete_count + items.len();
-    check_len(new_len)?;
-
-    let obj = ctx.get_object_mut(id);
-    let ObjectKind::Array { elements } = &mut obj.kind else {
-        unreachable!("array_len already validated ObjectKind::Array");
+    require_mutable_elements(ctx, id)?;
+    let current = array_len(ctx, id)?;
+    if new_len > current {
+        if !ctx.get_object(id).extensible {
+            return Err(VmError::type_error("Cannot extend array"));
+        }
+        ctx.vm.array_set_length(id, LengthWrite::Resize(new_len))?;
+    }
+    let ObjectKind::Array { elements, .. } = &mut ctx.get_object_mut(id).kind else {
+        unreachable!()
     };
-    let removed: Vec<JsValue> = elements
-        .splice(start..start + delete_count, items.iter().copied())
-        .collect();
-
+    let mut removed = vec![JsValue::Empty; delete_count];
+    let end = (start + delete_count).min(current);
+    if start < end {
+        removed[..end - start].copy_from_slice(&elements[start..end]);
+    }
+    let tail_end = len.min(current);
+    if end < tail_end {
+        elements.copy_within(end..tail_end, start + items.len());
+    }
+    elements[start..start + items.len()].copy_from_slice(items);
+    if new_len <= current {
+        ctx.vm
+            .array_set_length(id, LengthWrite::AfterDelete(new_len))?;
+    }
     Ok(create_array(ctx, removed))
 }
 
@@ -280,8 +345,15 @@ pub(super) fn native_array_fill(
     };
     let end = resolve_index(raw_end, len);
 
+    if start >= end {
+        return Ok(this);
+    }
+    require_mutable_elements(ctx, id)?;
+    if end > array_len(ctx, id)? {
+        ctx.vm.array_set_length(id, LengthWrite::Resize(end))?;
+    }
     let obj = ctx.get_object_mut(id);
-    if let ObjectKind::Array { elements } = &mut obj.kind {
+    if let ObjectKind::Array { elements, .. } = &mut obj.kind {
         for elem in &mut elements[start..end] {
             *elem = value;
         }
@@ -316,17 +388,21 @@ pub(super) fn native_array_copy_within(
         return Ok(this);
     }
 
-    let obj = ctx.get_object_mut(id);
-    if let ObjectKind::Array { elements } = &mut obj.kind {
-        let count = (end - start).min(len - target);
-        if target <= start {
-            for i in 0..count {
-                elements[target + i] = elements[start + i];
-            }
-        } else {
-            for i in (0..count).rev() {
-                elements[target + i] = elements[start + i];
-            }
+    require_mutable_elements(ctx, id)?;
+    let count = (end - start).min(len - target);
+    let current = array_len(ctx, id)?;
+    let available = count.min(current.saturating_sub(start));
+    if available > 0 && target + available > current {
+        ctx.vm
+            .array_set_length(id, LengthWrite::Resize(target + available))?;
+    }
+    if let ObjectKind::Array { elements, .. } = &mut ctx.get_object_mut(id).kind {
+        if available > 0 {
+            elements.copy_within(start..start + available, target);
+        }
+        let to = (target + count).min(elements.len());
+        if target + available < to {
+            elements[target + available..to].fill(JsValue::Empty);
         }
     }
     Ok(this)

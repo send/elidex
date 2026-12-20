@@ -172,7 +172,7 @@ fn slice(ctx: &mut NativeContext<'_>, id: ObjectId, len: u64, args: &[JsValue]) 
 /// invoke inherited code, so never carry a run across a property lookup.
 /// The returned slice is always in storage order, even for lastIndexOf.
 fn dense_run(kind: &ObjectKind, range: std::ops::Range<u64>, reverse: bool) -> &[JsValue] {
-    let ObjectKind::Array { elements } = kind else {
+    let ObjectKind::Array { elements, .. } = kind else {
         return &[];
     };
     let start = usize::try_from(range.start).unwrap_or(usize::MAX);
@@ -224,7 +224,8 @@ fn copy(
             false,
         );
         if !run.is_empty() {
-            let ObjectKind::Array { elements } = &mut result.as_mut().expect("rooted result").kind
+            let ObjectKind::Array { elements, .. } =
+                &mut result.as_mut().expect("rooted result").kind
             else {
                 unreachable!()
             };

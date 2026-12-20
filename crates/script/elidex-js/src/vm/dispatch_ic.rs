@@ -29,6 +29,14 @@ impl VmInner {
                 let name = self.constant_to_string_id(func_id, name_idx)?;
                 return self.get_property_val(obj_val, name);
             }
+            // A plain object with the same shape and prototype can have
+            // populated a prototype IC for this array's own length.
+            if matches!(self.get_object(obj_id).kind, ObjectKind::Array { .. }) {
+                let name = self.constant_to_string_id(func_id, name_idx)?;
+                if name == self.well_known.length {
+                    return self.get_property_val(obj_val, name);
+                }
+            }
             // IC fast path: object receiver + Shaped storage + shape guard
             let ic_hit = {
                 let obj = self.objects[obj_id.0 as usize].as_ref().unwrap();
@@ -219,7 +227,7 @@ impl VmInner {
         let JsValue::Object(id) = self.peek()? else {
             return Err(VmError::internal("expected packed arguments"));
         };
-        let Some(ObjectKind::Array { elements }) = self
+        let Some(ObjectKind::Array { elements, .. }) = self
             .objects
             .get(id.0 as usize)
             .and_then(Option::as_ref)
