@@ -276,13 +276,15 @@ pub enum Op {
     TaggedTemplate,
 
     // ── Destructuring ───────────────────────────────────────────────
-    /// `[iterable -- iterator]`
+    /// `[iterable -- record]`
     GetIterator,
-    /// `[iterator -- iterator value done]`
+    /// `[record -- iterator next]` for yield delegation.
+    UnpackIterator,
+    /// `[record -- record value done]`
     IteratorNext,
-    /// `[iterator -- ]`
+    /// `[record -- ]`
     IteratorClose,
-    /// `[iterator -- array]`
+    /// `[record -- array]`
     IteratorRest,
     /// Operand: u16 (constant index for name). `[object -- object value]`
     DestructureProp,
@@ -538,6 +540,7 @@ impl Op {
             | Self::TemplateConcat
             | Self::TaggedTemplate
             | Self::GetIterator
+            | Self::UnpackIterator
             | Self::IteratorNext
             | Self::IteratorClose
             | Self::IteratorRest
@@ -633,6 +636,7 @@ impl Op {
             | Self::ArraySpread
             | Self::ArrayHole
             | Self::GetIterator
+            | Self::UnpackIterator
             | Self::IteratorNext
             | Self::IteratorClose
             | Self::IteratorRest
