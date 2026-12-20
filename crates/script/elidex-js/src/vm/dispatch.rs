@@ -351,16 +351,14 @@ impl VmInner {
                 }
 
                 // ── Unary ───────────────────────────────────────────
-                Op::Neg => {
+                Op::Neg | Op::Pos | Op::IncrementNumeric | Op::DecrementNumeric => {
                     let a = self.pop()?;
-                    match op_neg(self, a) {
-                        Ok(r) => self.stack.push(r),
-                        Err(e) => self.throw_error(e, entry_frame_depth)?,
-                    }
-                }
-                Op::Pos => {
-                    let a = self.pop()?;
-                    match op_pos(self, a) {
+                    let result = match op {
+                        Op::Neg => op_neg(self, a),
+                        Op::Pos => op_pos(self, a),
+                        _ => self.update_numeric(a, op == Op::IncrementNumeric),
+                    };
+                    match result {
                         Ok(r) => self.stack.push(r),
                         Err(e) => self.throw_error(e, entry_frame_depth)?,
                     }
@@ -780,9 +778,9 @@ impl VmInner {
                     let frame = self.frames.last_mut().unwrap();
                     frame.exception_handlers.pop();
                 }
-                Op::ThrowUnsupported => {
-                    // Body in `dispatch_helpers.rs` — see `op_throw_unsupported`.
-                    let err = self.op_throw_unsupported(func_id);
+                Op::ThrowTypeError => {
+                    // Body in `dispatch_helpers.rs` — see `op_throw_type_error`.
+                    let err = self.op_throw_type_error(func_id);
                     self.throw_error(err, entry_frame_depth)?;
                 }
                 Op::Throw => {
@@ -908,6 +906,9 @@ impl VmInner {
                     if let Err(e) = self.op_get_iterator() {
                         self.throw_error(e, entry_frame_depth)?;
                     }
+                }
+                Op::UnpackIterator => {
+                    self.op_unpack_iterator()?;
                 }
                 Op::IteratorNext => {
                     if let Err(e) = self.op_iterator_next() {

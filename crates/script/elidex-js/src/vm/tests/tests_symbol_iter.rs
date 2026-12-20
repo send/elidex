@@ -1,3 +1,5 @@
+mod drain;
+
 use super::{eval, eval_bool, eval_number, eval_string};
 
 // ── M4-10.1: Computed class member keys ────────────────────────────
