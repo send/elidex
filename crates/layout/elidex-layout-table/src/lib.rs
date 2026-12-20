@@ -164,6 +164,7 @@ pub fn layout_table(
     entity: Entity,
     input: &LayoutInput<'_>,
     layout_child: ChildLayoutFn,
+    grid: elidex_layout_block::intrinsic::GridIntrinsicFn,
 ) -> elidex_layout_block::LayoutOutcome {
     let containing_width = input.containing.width;
     let containing_height = input.basis.size.height;
@@ -500,7 +501,7 @@ pub fn layout_table(
         is_collapse,
     };
     let table_env = elidex_layout_block::LayoutEnv::from_input(input, layout_child);
-    let col_widths = compute_column_widths(dom, &col_input, &table_env);
+    let col_widths = compute_column_widths(dom, &col_input, &table_env, grid);
 
     let total_table_width = col_widths.iter().sum::<f32>() + spacing_overhead_h;
     // A fitted table must enclose its used columns and both outer spacing edges.

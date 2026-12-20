@@ -191,9 +191,13 @@ fn dispatch_inner(
         Display::Grid | Display::InlineGrid => {
             elidex_layout_grid::layout_grid(dom, entity, effective_input, dispatch_layout_child)
         }
-        Display::Table | Display::InlineTable => {
-            elidex_layout_table::layout_table(dom, entity, effective_input, dispatch_layout_child)
-        }
+        Display::Table | Display::InlineTable => elidex_layout_table::layout_table(
+            dom,
+            entity,
+            effective_input,
+            dispatch_layout_child,
+            elidex_layout_grid::compute_grid_intrinsic,
+        ),
         // CSS Multi-column L1: multicol containers have block display +
         // column-count/column-width. Check before falling through to block.
         _ if elidex_plugin::is_multicol(style) => elidex_layout_multicol::layout_multicol(

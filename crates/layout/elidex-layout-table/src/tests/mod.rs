@@ -80,7 +80,10 @@ fn do_layout_table(
         layout_generation: 0,
         is_probe: false,
     };
-    layout_table(dom, entity, &input, layout_child).layout_box
+    layout_table(dom, entity, &input, layout_child, |_, _, _, _| {
+        unreachable!("no nested grid in table fixture")
+    })
+    .layout_box
 }
 
 /// Helper: create a simple table with N rows and M cols.

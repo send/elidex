@@ -315,7 +315,9 @@ fn vertical_rl_padding_percent_resolves_against_inline_size() {
         layout_generation: 0,
         is_probe: false,
     };
-    let outcome = crate::layout_table(&mut dom, table, &input, test_layout_child);
+    let outcome = crate::layout_table(&mut dom, table, &input, test_layout_child, |_, _, _, _| {
+        unreachable!("no nested grid in table fixture")
+    });
 
     // 10% of 500 = 50.
     assert!(

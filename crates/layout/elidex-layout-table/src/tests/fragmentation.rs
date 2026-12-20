@@ -42,7 +42,9 @@ fn do_layout_table_fragmented(
         layout_generation: 0,
         is_probe: false,
     };
-    layout_table(dom, entity, &input, layout_child)
+    layout_table(dom, entity, &input, layout_child, |_, _, _, _| {
+        unreachable!("no nested grid in table fixture")
+    })
 }
 
 /// Create a table with N rows x M cols where each cell has the given height.
