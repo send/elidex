@@ -29,10 +29,9 @@ fn horizontal_tb_absolute_regression() {
     assert!(approx_eq(lb.content.size.height, 50.0));
 }
 
-/// In vertical-rl mode, percentage margins/padding resolve against cb.height
-/// (the containing block's inline size in vertical modes).
+/// CSS Box 4 §3.1 and CSS Writing Modes 4 §7.2 use the horizontal owner’s inline size.
 #[test]
-fn vertical_rl_absolute_percentage_margin_resolves_against_cb_height() {
+fn vertical_rl_absolute_percentage_margin_uses_horizontal_owner() {
     let mut dom = EcsDom::new();
     let root = elem(&mut dom, "div");
     let abs_child = elem(&mut dom, "div");
@@ -50,7 +49,7 @@ fn vertical_rl_absolute_percentage_margin_resolves_against_cb_height() {
         },
     );
 
-    // Abs child: vertical-rl, margin-left: 10% (should resolve against cb.height=600)
+    // Abs child: vertical-rl, margin-left: 10% of the horizontal containing block
     let _ = dom.world_mut().insert_one(
         abs_child,
         ComputedStyle {
@@ -69,10 +68,7 @@ fn vertical_rl_absolute_percentage_margin_resolves_against_cb_height() {
     crate::block::layout_block(&mut dom, root, 800.0, Point::ZERO, &font_db());
 
     let lb = dom.world().get::<&LayoutBox>(abs_child).unwrap();
-    // In vertical-rl, inline_containing = cb.height = 600.
-    // margin-left: 10% of 600 = 60.
-    // x = cb.x(0) + left(0) + margin_left(60) + border(0) + padding(0) = 60
-    assert!(approx_eq(lb.content.origin.x, 60.0));
+    assert!(approx_eq(lb.content.origin.x, 80.0));
     assert!(approx_eq(lb.content.origin.y, 0.0));
 }
 
@@ -187,7 +183,7 @@ fn vertical_lr_absolute_basic_positioning() {
     assert!(approx_eq(lb.content.size.height, 60.0));
 }
 
-/// vertical-rl: percentage padding should resolve against cb.height (inline size).
+/// CSS Box 4 §4.1 and CSS Writing Modes 4 §7.2 use the horizontal owner’s inline size.
 #[test]
 fn vertical_rl_absolute_padding_pct_resolves_against_inline_size() {
     let mut dom = EcsDom::new();
@@ -228,12 +224,7 @@ fn vertical_rl_absolute_padding_pct_resolves_against_inline_size() {
     crate::block::layout_block(&mut dom, root, 800.0, Point::ZERO, &font_db());
 
     let lb = dom.world().get::<&LayoutBox>(abs_child).unwrap();
-    // vertical-rl: inline_containing = cb.height = 600. 10% of 600 = 60.
-    assert!(
-        approx_eq(lb.padding.top, 60.0),
-        "padding-top should be 60 (10% of 600), got {}",
-        lb.padding.top,
-    );
+    assert!(approx_eq(lb.padding.top, 80.0));
 }
 
 /// vertical-rl: percentage height should resolve against cb.height.
@@ -681,11 +672,9 @@ fn vertical_rl_fixed_positioning() {
     let input = LayoutInput {
         available_height_if_indefinite: None,
         basis: crate::PercentageBasis::horizontal(elidex_plugin::CssSize::width_only(1024.0)),
-        containing_width_definite: true,
         item_context: crate::ItemContext::NormalFlow,
         assigned: crate::UsedAssignment::default(),
         containing: elidex_plugin::CssSize::width_only(1024.0),
-        containing_inline_size: 1024.0,
         offset: Point::ZERO,
         font_db: &font_db(),
         depth: 0,

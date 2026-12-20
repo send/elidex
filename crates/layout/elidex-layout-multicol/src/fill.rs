@@ -494,7 +494,6 @@ fn build_column_input<'a>(
             }),
             wm.writing_mode,
         ),
-        containing_width_definite: true,
         item_context: elidex_layout_block::ItemContext::NormalFlow,
         assigned: elidex_layout_block::UsedAssignment::default(),
         containing: CssSize {
@@ -511,7 +510,6 @@ fn build_column_input<'a>(
                 Some(geom.width)
             },
         },
-        containing_inline_size: geom.width,
         offset: col_pos,
         font_db: input.font_db,
         depth: input.depth + 1,

@@ -109,13 +109,11 @@ pub fn intrinsic_on_parent_axis(
     let inline = compute_intrinsic_sizes(dom, entity, env, grid).max_content;
     let mut input = crate::LayoutInput::probe(env, inline);
     input.item_context = crate::ItemContext::Independent;
-    input.containing_inline_size = 0.;
     input.basis = crate::PercentageBasis::new(
         (!horizontal).then_some(inline),
         horizontal.then_some(inline),
         style.writing_mode,
     );
-    input.containing_width_definite = !horizontal;
     if horizontal {
         input.containing = elidex_plugin::CssSize::definite(0., inline);
     }

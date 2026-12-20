@@ -6,7 +6,7 @@ use crate::{
     adjust_min_max_for_border_box, clamp_min_max, resolve_min_max, LayoutInput, UsedAssignment,
 };
 
-pub(super) struct AxisSizing {
+pub(crate) struct AxisSizing {
     preferred: Dimension,
     min: Dimension,
     max: Dimension,
@@ -14,7 +14,7 @@ pub(super) struct AxisSizing {
 }
 
 impl AxisSizing {
-    pub(super) fn new(style: &ComputedStyle, width: bool) -> Self {
+    pub(crate) fn new(style: &ComputedStyle, width: bool) -> Self {
         let (preferred, min, max) = if width {
             (style.width, style.min_width, style.max_width)
         } else {
@@ -28,13 +28,13 @@ impl AxisSizing {
         }
     }
 
-    pub(super) fn preferred(&self, reference: Option<f32>, auto: f32, pb: f32) -> f32 {
+    pub(crate) fn preferred(&self, reference: Option<f32>, auto: f32, pb: f32) -> f32 {
         self.specified(reference, pb).unwrap_or(auto)
     }
 
     /// The preferred size as a content-box length. `None` is `auto`, or a percentage of an
     /// indefinite size, which behaves as `auto`.
-    pub(super) fn specified(&self, reference: Option<f32>, pb: f32) -> Option<f32> {
+    pub(crate) fn specified(&self, reference: Option<f32>, pb: f32) -> Option<f32> {
         let specified = match self.preferred {
             Dimension::Length(px) if px.is_finite() => Some(px),
             Dimension::Percentage(pct) => reference.map(|cb| cb * pct / 100.0),
@@ -49,14 +49,14 @@ impl AxisSizing {
         })
     }
 
-    pub(super) fn constrained(&self, value: f32, reference: Option<f32>, pb: f32) -> f32 {
+    pub(crate) fn constrained(&self, value: f32, reference: Option<f32>, pb: f32) -> f32 {
         let (min, max) = self.limits(reference, pb);
         clamp_min_max(value, min, max)
     }
 
     /// The minimum and maximum size as content-box lengths. A percentage of an indefinite
     /// size is no limit; a percentage of a definite zero is zero (CSS 2 §10.4, §10.7).
-    pub(super) fn limits(&self, reference: Option<f32>, pb: f32) -> (f32, f32) {
+    pub(crate) fn limits(&self, reference: Option<f32>, pb: f32) -> (f32, f32) {
         // Intrinsic probes pass a huge width for an unlimited one.
         let reference = reference.filter(|size| (0.0..f32::MAX / 2.0).contains(size));
         let resolve = |limit, none: f32| match limit {
@@ -83,7 +83,8 @@ pub fn fit_inline_content(
     inner: &crate::IntrinsicSizes,
 ) -> f32 {
     let horizontal = style.writing_mode.is_horizontal();
-    let (padding, border, margin) = crate::resolve_box_model(style, input.containing_inline_size);
+    let (padding, border, margin) =
+        crate::resolve_box_model(style, input.basis.inline().unwrap_or(0.0));
     let margin = input.assigned.margins(margin);
     let (pb, margins) = if horizontal {
         (
@@ -96,11 +97,9 @@ pub fn fit_inline_content(
     let room = (available - pb - margins).max(0.);
     let fitted = crate::intrinsic::shrink_to_fit_width(inner, room);
     let reference = if horizontal {
-        input
-            .containing_width_definite
-            .then_some(input.containing.width)
+        input.basis.size.width
     } else {
-        input.containing.height
+        input.basis.size.height
     };
     AxisSizing::new(style, horizontal).constrained(fitted, reference, pb)
 }
@@ -122,7 +121,7 @@ pub struct GridItemSizing {
 impl GridItemSizing {
     pub(crate) fn resolve(self, style: &ComputedStyle, input: &LayoutInput<'_>) -> UsedAssignment {
         let area = input.containing;
-        let inline = input.containing_inline_size;
+        let inline = input.basis.inline().unwrap_or(0.0);
         let padding = crate::resolve_padding(style, inline);
         let border = crate::sanitize_border(style);
         let margin = crate::resolve_margins(style, inline);

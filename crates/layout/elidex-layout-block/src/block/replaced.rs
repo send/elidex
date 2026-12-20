@@ -36,11 +36,11 @@ pub(crate) fn used_replaced_size(
     let used_width = assigned
         .width
         .or_else(|| width.specified(reference.width, width_pb).map(clamp_width));
-    // A percentage `height` is taken as `auto` also where its reference is definite:
-    // `#11-replaced-percentage-height-ignored`.
-    let used_height = assigned
-        .height
-        .or_else(|| height.specified(None, height_pb).map(clamp_height));
+    let used_height = assigned.height.or_else(|| {
+        height
+            .specified(reference.height, height_pb)
+            .map(clamp_height)
+    });
     let used = match (used_width, used_height, natural.ratio) {
         (Some(width), Some(height), _) => Size::new(width, height),
         (Some(width), None, Some(ratio)) => Size::new(width, clamp_height(width / ratio)),

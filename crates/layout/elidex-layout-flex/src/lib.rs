@@ -287,7 +287,7 @@ pub fn layout_flex(
     let style = elidex_layout_block::get_style(dom, entity);
     let input = &input.resolve_item(&style);
 
-    let inline_containing = input.containing_inline_size;
+    let inline_containing = input.basis.inline().unwrap_or(0.0);
     let padding = elidex_layout_block::resolve_padding(&style, inline_containing);
     let border = sanitize_border(&style);
     let margin = input.assigned.margins(elidex_layout_block::resolve_margins(
@@ -326,11 +326,9 @@ pub fn layout_flex(
             &EmptyContainerParams {
                 content_origin: Point::new(content_x, content_y),
                 content_width,
-                resolved_height: input
-                    .assigned
-                    .target()
-                    .height
-                    .or_else(|| resolve_explicit_height(&style, containing_height)),
+                resolved_height: input.assigned.target().height.or_else(|| {
+                    resolve_explicit_height(&style, input.basis.size.height, &padding, &border)
+                }),
                 padding,
                 border,
                 margin,
@@ -354,11 +352,10 @@ pub fn layout_flex(
     };
 
     // Container's own definite height for children's percentage height resolution.
-    let resolved_height = input
-        .assigned
-        .target()
-        .height
-        .or_else(|| resolve_explicit_height(&style, containing_height));
+    let resolved_height =
+        input.assigned.target().height.or_else(|| {
+            resolve_explicit_height(&style, input.basis.size.height, &padding, &border)
+        });
 
     let ctx = FlexContext {
         content_origin: Point::new(content_x, content_y),
@@ -496,7 +493,7 @@ pub fn layout_flex(
 
     // --- Container LayoutBox ---
     let content_height = input.assigned.target().height.unwrap_or_else(|| {
-        algo::compute_container_height(&style, &ctx, &items, &line_ranges, total_line_cross)
+        algo::compute_container_height(&ctx, &items, &line_ranges, total_line_cross)
     });
 
     // Flex container baseline (CSS Flexbox §9.4): first line's max baseline.

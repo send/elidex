@@ -469,7 +469,7 @@ fn vertical_grid_percentage_references_survive_inline_sizing() {
     for paged in [false, true] {
         let input = LayoutInput {
             containing: CssSize::definite(300., 500.),
-            containing_inline_size: 300.,
+            basis: elidex_layout_block::PercentageBasis::horizontal(CssSize::definite(300., 500.)),
             fragmentainer: paged.then_some(&page),
             depth: 0,
             is_probe: false,

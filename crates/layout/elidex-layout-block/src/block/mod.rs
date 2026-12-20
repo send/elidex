@@ -10,7 +10,7 @@ pub mod fragmentation;
 mod margin;
 mod replaced;
 mod sizing;
-use sizing::AxisSizing;
+pub(crate) use sizing::AxisSizing;
 pub use sizing::{fit_inline_content, GridItemSizing};
 
 #[cfg(test)]
@@ -19,8 +19,8 @@ mod tests;
 
 use elidex_ecs::{EcsDom, Entity};
 use elidex_plugin::{
-    BoxSizing, CssSize, Dimension, Display, EdgeSizes, Float, LayoutBox, LogicalEdges, Overflow,
-    Point, Position, Rect, WritingModeContext,
+    CssSize, Dimension, Display, EdgeSizes, Float, LayoutBox, LogicalEdges, Overflow, Point,
+    Position, Rect, WritingModeContext,
 };
 use elidex_text::FontDatabase;
 
@@ -83,11 +83,9 @@ pub fn layout_block(
     let input = LayoutInput {
         available_height_if_indefinite: None,
         basis: crate::PercentageBasis::horizontal(CssSize::width_only(containing_width)),
-        containing_width_definite: true,
         item_context: crate::ItemContext::NormalFlow,
         assigned: crate::UsedAssignment::default(),
         containing: CssSize::width_only(containing_width),
-        containing_inline_size: containing_width,
         offset,
         font_db,
         depth: 0,
@@ -121,14 +119,12 @@ pub fn layout_block_with_height(
             width: containing_width,
             height: containing_height,
         }),
-        containing_width_definite: true,
         item_context: crate::ItemContext::NormalFlow,
         assigned: crate::UsedAssignment::default(),
         containing: CssSize {
             width: containing_width,
             height: containing_height,
         },
-        containing_inline_size: containing_width,
         offset,
         font_db,
         depth: 0,
@@ -162,8 +158,8 @@ pub fn layout_block_inner(
     layout_child: crate::ChildLayoutFn,
 ) -> crate::LayoutOutcome {
     let containing_width = input.containing.width;
-    let width_reference = input.containing_width_definite.then_some(containing_width);
-    let containing_height = input.containing.height;
+    let width_reference = input.basis.size.width;
+    let containing_height = input.basis.size.height;
     let offset_x = input.offset.x;
     let offset_y = input.offset.y;
     let font_db = input.font_db;
@@ -177,9 +173,9 @@ pub fn layout_block_inner(
     // --- Containing dimensions for inline and block axes ---
     // `containing_inline` is for margin/padding % (CSS Box Model L3 §5.3),
     // determined by the **containing block's** writing mode.
-    let containing_inline = input.containing_inline_size;
+    let containing_inline = input.basis.inline().unwrap_or(0.0);
     let containing_block: Option<f32> = if is_horizontal {
-        input.containing.height
+        containing_height
     } else {
         width_reference
     };
@@ -378,31 +374,9 @@ pub fn layout_block_inner(
                 definite.width
             }
         })
-    } else if is_horizontal {
-        crate::resolve_explicit_height(&style, containing_height)
     } else {
-        // In vertical mode, block-size = physical width. If style.width is explicit,
-        // use it; otherwise None.
-        match style.width {
-            Dimension::Length(px) if px.is_finite() => {
-                let b_pb_val = crate::block_pb(&wm, &padding, &border);
-                if style.box_sizing == BoxSizing::BorderBox {
-                    Some((px - b_pb_val).max(0.0))
-                } else {
-                    Some(px)
-                }
-            }
-            Dimension::Percentage(pct) => containing_block.map(|cb| {
-                let resolved = cb * pct / 100.0;
-                let b_pb_val = crate::block_pb(&wm, &padding, &border);
-                if style.box_sizing == BoxSizing::BorderBox {
-                    (resolved - b_pb_val).max(0.0)
-                } else {
-                    resolved
-                }
-            }),
-            _ => None,
-        }
+        AxisSizing::new(&style, !is_horizontal)
+            .specified(containing_block, crate::block_pb(&wm, &padding, &border))
     };
 
     // Keep available space for layout independent of the reference used by percentages.
@@ -463,11 +437,6 @@ pub fn layout_block_inner(
     } else if children.is_empty() || depth >= MAX_LAYOUT_DEPTH {
         0.0
     } else if children_are_block(dom, &children) {
-        let child_containing_inline_size = crate::compute_inline_containing(
-            style.writing_mode,
-            child_phys_width,
-            child_phys_height,
-        );
         let child_bt_for_stack = input.break_token;
         let child_input = LayoutInput {
             available_height_if_indefinite: if child_phys_height.is_none() {
@@ -484,14 +453,12 @@ pub fn layout_block_inner(
                 child_phys_height,
                 style.writing_mode,
             ),
-            containing_width_definite: child_width_definite,
             item_context: crate::ItemContext::NormalFlow,
             assigned: crate::UsedAssignment::default(),
             containing: CssSize {
                 width: child_phys_width,
                 height: child_phys_height,
             },
-            containing_inline_size: child_containing_inline_size,
             offset: Point::new(content_x, content_y),
             font_db,
             depth: depth + 1,

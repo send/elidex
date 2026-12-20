@@ -119,7 +119,8 @@ pub fn layout_absolutely_positioned(
 
     // CSS Box Model L3 §5.3: percentage padding/margin resolve against the
     // containing block's *inline size*.
-    let inline_containing = if wm.is_horizontal() {
+    let basis = crate::PercentageBasis::new(Some(cb.size.width), Some(cb.size.height), owner_mode);
+    let inline_containing = if owner_mode.is_horizontal() {
         cb.size.width
     } else {
         cb.size.height
@@ -143,7 +144,16 @@ pub fn layout_absolutely_positioned(
     let top = resolve_offset(&style.top, cb.size.height);
     let bottom = resolve_offset(&style.bottom, cb.size.height);
 
-    let intrinsic = crate::get_intrinsic_size(dom, entity);
+    let intrinsic = crate::helpers::replaced_size(dom, entity, None).map(|natural| {
+        crate::block::used_replaced_size(
+            &style,
+            natural,
+            crate::UsedAssignment::default().content,
+            basis.size,
+            &padding,
+            &border,
+        )
+    });
 
     // Map physical properties to logical axes based on writing mode.
     // In horizontal-tb: inline axis = horizontal, block axis = vertical.
@@ -320,13 +330,8 @@ pub fn layout_absolutely_positioned(
     // -----------------------------------------------------------------------
     // Resolve inline-size (specified or intrinsic)
     // -----------------------------------------------------------------------
-    let inline_size_specified = resolve_size_value(
-        inline_size_dim,
-        cb_inline_size,
-        inline_pb,
-        is_border_box && intrinsic.is_none(),
-        intrinsic_inline,
-    );
+    let inline_size_specified = intrinsic_inline
+        .or_else(|| resolve_size_value(inline_size_dim, cb_inline_size, inline_pb, is_border_box));
 
     // -----------------------------------------------------------------------
     // Inline axis constraint equation
@@ -354,10 +359,10 @@ pub fn layout_absolutely_positioned(
     let mut content_inline = inline_result.size;
 
     // Apply min/max inline-size.
-    {
+    if intrinsic.is_none() {
         let mut min_i = resolve_min_max(inline_min, cb_inline_size, 0.0);
         let mut max_i = resolve_min_max(inline_max, cb_inline_size, f32::INFINITY);
-        if is_border_box && intrinsic.is_none() {
+        if is_border_box {
             adjust_min_max_for_border_box(&mut min_i, &mut max_i, inline_pb);
         }
         content_inline = clamp_min_max(content_inline, min_i, max_i);
@@ -366,22 +371,14 @@ pub fn layout_absolutely_positioned(
     // -----------------------------------------------------------------------
     // Resolve block-size
     // -----------------------------------------------------------------------
-    let block_size_specified = resolve_size_value(
-        block_size_dim,
-        cb_block_size,
-        block_pb,
-        is_border_box && intrinsic.is_none(),
-        intrinsic_block,
-    );
+    let block_size_specified = intrinsic_block
+        .or_else(|| resolve_size_value(block_size_dim, cb_block_size, block_pb, is_border_box));
 
     // If block-size is auto, do preliminary layout to get content size.
     let content_block_from_layout = if block_size_specified.is_none() {
         let child_input = LayoutInput {
             viewport: env.viewport,
-            basis: crate::PercentageBasis::from_size(
-                elidex_plugin::CssSize::definite(cb.size.width, cb.size.height),
-                owner_mode,
-            ),
+            basis,
             ..LayoutInput::probe(env, content_inline)
         };
         let lb = (env.layout_child)(dom, entity, &child_input).layout_box;
@@ -415,10 +412,10 @@ pub fn layout_absolutely_positioned(
     let mut content_block = block_result.size;
 
     // Apply min/max block-size.
-    {
+    if intrinsic.is_none() {
         let mut min_b = resolve_min_max(block_min, cb_block_size, 0.0);
         let mut max_b = resolve_min_max(block_max, cb_block_size, f32::INFINITY);
-        if is_border_box && intrinsic.is_none() {
+        if is_border_box {
             adjust_min_max_for_border_box(&mut min_b, &mut max_b, block_pb);
         }
         content_block = clamp_min_max(content_block, min_b, max_b);
@@ -519,22 +516,18 @@ pub fn layout_absolutely_positioned(
         );
 
     // Final layout with resolved dimensions.
-    let child_inline_size = if wm.is_horizontal() {
-        content_width
-    } else {
-        content_height
-    };
     let child_input = LayoutInput {
         available_height_if_indefinite: None,
-        basis: crate::PercentageBasis::from_size(
-            elidex_plugin::CssSize::definite(cb.size.width, cb.size.height),
-            owner_mode,
-        ),
-        containing_width_definite: true,
+        basis,
         item_context: crate::ItemContext::NormalFlow,
-        assigned: crate::UsedAssignment::default(),
+        assigned: crate::UsedAssignment {
+            content: Size {
+                width: Some(content_width),
+                height: Some(content_height),
+            },
+            ..Default::default()
+        },
         containing: elidex_plugin::CssSize::definite(content_width, content_height),
-        containing_inline_size: child_inline_size,
         offset: content_origin,
         font_db: env.font_db,
         depth: env.depth + 1,

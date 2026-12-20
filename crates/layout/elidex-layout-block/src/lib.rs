@@ -29,12 +29,11 @@ use crate::block::float::FloatContext;
 // Re-export all helpers for backward compatibility.
 pub use helpers::{
     adjust_min_max_for_border_box, block_pb, clamp_min_max, composed_children_flat,
-    compute_inline_containing, effective_align, flatten_contents, get_intrinsic_size, get_style,
-    horizontal_pb, inline_pb, resolve_box_model, resolve_content_width, resolve_dimension_value,
-    resolve_explicit_height, resolve_margins, resolve_min_max, resolve_padding,
-    restore_descendant_styles, sanitize, sanitize_border, sanitize_edge_values,
-    sanitize_non_negative, sanitize_padding, save_descendant_styles, total_gap, try_get_style,
-    vertical_pb,
+    effective_align, flatten_contents, get_intrinsic_size, get_style, horizontal_pb, inline_pb,
+    resolve_box_model, resolve_content_width, resolve_dimension_value, resolve_explicit_height,
+    resolve_margins, resolve_min_max, resolve_padding, restore_descendant_styles, sanitize,
+    sanitize_border, sanitize_edge_values, sanitize_non_negative, sanitize_padding,
+    save_descendant_styles, total_gap, try_get_style, vertical_pb,
 };
 
 // ---------------------------------------------------------------------------
@@ -400,21 +399,12 @@ pub struct LayoutInput<'a> {
     pub basis: PercentageBasis,
     /// Available physical height when the percentage reference in `containing.height` is indefinite.
     pub available_height_if_indefinite: Option<f32>,
-    /// Whether the available physical width is a definite percentage reference.
-    pub containing_width_definite: bool,
     /// Whether this box establishes an independent context as a flex item (Flexbox §4).
     pub item_context: ItemContext,
     /// Assignments for this box only.
     pub assigned: UsedAssignment,
-    /// Available containing dimensions. Width definiteness is recorded separately.
+    /// Algorithmic available space. Percentages use `basis`.
     pub containing: CssSize,
-    /// Inline-axis size of the containing block (for margin/padding % resolution).
-    ///
-    /// CSS Box Model Level 3 5.3: margin/padding percentages refer to the
-    /// containing block's **inline size**. In `horizontal-tb`, this equals
-    /// `containing_width`. In vertical writing modes, this equals the
-    /// physical height of the containing block.
-    pub containing_inline_size: f32,
     /// Offset from the containing block origin.
     pub offset: Point,
     /// Font database for text measurement.
@@ -490,11 +480,9 @@ impl<'a> LayoutInput<'a> {
         Self {
             available_height_if_indefinite: None,
             basis: crate::PercentageBasis::horizontal(CssSize::width_only(containing_width)),
-            containing_width_definite: true,
             item_context: crate::ItemContext::NormalFlow,
             assigned: UsedAssignment::default(),
             containing: CssSize::width_only(containing_width),
-            containing_inline_size: containing_width,
             offset: Point::ZERO,
             font_db: env.font_db,
             depth: env.depth + 1,
@@ -639,34 +627,21 @@ mod tests {
     use elidex_plugin::{Direction, LayoutBox, WritingMode, WritingModeContext};
 
     #[test]
-    fn compute_inline_containing_horizontal() {
-        // horizontal-tb: inline size = physical width
-        assert_eq!(
-            compute_inline_containing(WritingMode::HorizontalTb, 800.0, Some(600.0)),
-            800.0
-        );
-        assert_eq!(
-            compute_inline_containing(WritingMode::HorizontalTb, 800.0, None),
-            800.0
-        );
-    }
-
-    #[test]
-    fn compute_inline_containing_vertical() {
-        // vertical-rl/lr: inline size = physical height
-        assert_eq!(
-            compute_inline_containing(WritingMode::VerticalRl, 800.0, Some(600.0)),
-            600.0
-        );
-        assert_eq!(
-            compute_inline_containing(WritingMode::VerticalLr, 800.0, Some(400.0)),
-            400.0
-        );
-        // When height is None, falls back to width
-        assert_eq!(
-            compute_inline_containing(WritingMode::VerticalRl, 800.0, None),
-            800.0
-        );
+    fn percentage_edges_follow_the_owner_axis_even_when_indefinite() {
+        for height in [None, Some(0.), Some(600.)] {
+            let horizontal = PercentageBasis::new(Some(800.), height, WritingMode::HorizontalTb);
+            assert_eq!(horizontal.inline(), Some(800.));
+            for mode in [
+                WritingMode::VerticalRl,
+                WritingMode::VerticalLr,
+                WritingMode::SidewaysRl,
+            ] {
+                assert_eq!(
+                    PercentageBasis::new(Some(800.), height, mode).inline(),
+                    height
+                );
+            }
+        }
     }
 
     #[test]

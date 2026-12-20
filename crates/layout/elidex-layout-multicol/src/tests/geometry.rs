@@ -524,3 +524,35 @@ fn children_positioned_with_gap() {
         lb_c.content.origin.x
     );
 }
+
+#[test]
+fn percentage_max_height_distinguishes_zero_from_unavailable() {
+    let fonts = make_font_db();
+    for (reference, expected) in [(None, 30.), (Some(0.), 0.), (Some(40.), 20.)] {
+        let mut dom = EcsDom::new();
+        let owner = elem(&mut dom, "div");
+        dom.world_mut()
+            .insert_one(
+                owner,
+                ComputedStyle {
+                    display: Display::Block,
+                    column_count: Some(2),
+                    max_height: Dimension::Percentage(50.),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let child = add_block_child(&mut dom, owner, 30.);
+        dom.world()
+            .get::<&mut ComputedStyle>(child)
+            .unwrap()
+            .overflow_y = elidex_plugin::Overflow::Hidden;
+        let mut input = make_input(&fonts);
+        input.basis.size.height = reference;
+        let outcome = layout_multicol(&mut dom, owner, &input, layout_child_fn);
+        assert_eq!(
+            outcome.layout_box.content.size.height, expected,
+            "{reference:?}"
+        );
+    }
+}

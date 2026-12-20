@@ -618,6 +618,7 @@ fn a_percentage_limit_of_a_definite_zero_is_zero() {
             width: width.unwrap_or(800.0),
             height,
         };
+        input.basis = crate::PercentageBasis::horizontal(input.containing);
         let size = crate::layout_block_only(&mut dom, image, &input)
             .layout_box
             .content
@@ -697,5 +698,65 @@ fn percentage_limits_of_an_inline_image_use_the_container() {
             (30.0, 10.0),
             "{mode:?} {sibling}"
         );
+    }
+}
+
+#[test]
+fn percentage_max_height_of_auto_content_requires_a_definite_basis() {
+    let fonts = FontDatabase::new();
+    for (height, expected) in [(None, 30.), (Some(0.), 0.), (Some(40.), 20.)] {
+        let (mut dom, parent) = make_dom_with_block_div(ComputedStyle {
+            max_height: Dimension::Percentage(50.),
+            ..block_style()
+        });
+        make_block_child(&mut dom, parent, 30.);
+        let mut input = base_input(&fonts);
+        input.basis.size.height = height;
+        let lb = crate::layout_block_only(&mut dom, parent, &input).layout_box;
+        assert_eq!(lb.content.size.height, expected, "{height:?}");
+    }
+}
+
+#[test]
+fn image_is_solved_once_before_dispatch_on_both_paths() {
+    use elidex_plugin::Position;
+    let fonts = FontDatabase::new();
+    for position in [Position::Static, Position::Absolute] {
+        let (mut dom, img) = make_dom_with_image(
+            ComputedStyle {
+                position,
+                height: Dimension::Percentage(50.),
+                left: Dimension::Length(0.),
+                top: Dimension::Length(0.),
+                ..block_style()
+            },
+            60,
+            30,
+        );
+        let root = dom.create_element_ownerless_fixture("div", Attributes::default());
+        dom.append_child(root, img);
+        dom.world_mut().insert_one(
+            root,
+            ComputedStyle {
+                height: Dimension::Length(100.),
+                position: Position::Relative,
+                ..block_style()
+            },
+        );
+        replaced::SOLVE_COUNT.set(0);
+        layout_block_inner(&mut dom, root, &base_input(&fonts), |dom, child, input| {
+            assert_eq!(input.basis.size.height, Some(100.));
+            assert_eq!(
+                (input.assigned.content.width, input.assigned.content.height),
+                (Some(100.), Some(50.))
+            );
+            let outcome = crate::layout_block_only(dom, child, input);
+            assert_eq!(
+                outcome.layout_box.content.size,
+                elidex_plugin::Size::new(100., 50.)
+            );
+            outcome
+        });
+        assert_eq!(replaced::SOLVE_COUNT.get(), 1, "{position:?}");
     }
 }

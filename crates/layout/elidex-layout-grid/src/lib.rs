@@ -117,7 +117,7 @@ pub fn layout_grid(
     // --- 1. Container box model resolution ---
     // Percentage margins/padding resolve against the containing block's inline size
     // (CSS Box Model §4/§5), not the physical width.
-    let containing_inline = input.containing_inline_size;
+    let containing_inline = input.basis.inline().unwrap_or(0.0);
     let (padding, border, margin) =
         elidex_layout_block::resolve_box_model(&style, containing_inline);
     let margin = input.assigned.margins(margin);
@@ -145,11 +145,9 @@ pub fn layout_grid(
     let is_horizontal_wm = style.writing_mode.is_horizontal();
     let (container_inline_size, block_available) = if is_horizontal_wm {
         // Horizontal: inline = width, block = height
-        let avail_h = input
-            .assigned
-            .target()
-            .height
-            .or_else(|| resolve_explicit_height(&style, containing_height));
+        let avail_h = input.assigned.target().height.or_else(|| {
+            resolve_explicit_height(&style, input.basis.size.height, &padding, &border)
+        });
         (content_width, avail_h)
     } else {
         // Vertical: inline = height (physical Y), block = width (physical X)
@@ -202,11 +200,9 @@ pub fn layout_grid(
             &EmptyContainerParams {
                 content_origin,
                 content_width,
-                resolved_height: input
-                    .assigned
-                    .target()
-                    .height
-                    .or_else(|| resolve_explicit_height(&style, containing_height)),
+                resolved_height: input.assigned.target().height.or_else(|| {
+                    resolve_explicit_height(&style, input.basis.size.height, &padding, &border)
+                }),
                 padding,
                 border,
                 margin,

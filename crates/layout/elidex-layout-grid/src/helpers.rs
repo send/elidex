@@ -156,7 +156,7 @@ pub(crate) fn measure_item_content(
             CssSize::definite(input.containing.width, inline)
         }
     };
-    let containing_inline_size = input.containing_inline_size;
+    let containing_inline_size = input.basis.inline().unwrap_or(0.0);
     let parent_subgrid = input.subgrid;
     let probe_env = LayoutEnv::from_input(input, layout_child);
     for item in items.iter_mut() {

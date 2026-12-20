@@ -307,11 +307,9 @@ fn document_without_viewport_uses_entry_area() {
                 basis: elidex_layout_block::PercentageBasis::horizontal(CssSize::definite(
                     300., 200.,
                 )),
-                containing_width_definite: true,
                 item_context: elidex_layout_block::ItemContext::NormalFlow,
                 assigned: elidex_layout_block::UsedAssignment::default(),
                 containing: CssSize::definite(300., 200.),
-                containing_inline_size: 300.,
                 offset,
                 font_db: &fonts,
                 depth: 0,

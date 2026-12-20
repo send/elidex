@@ -58,7 +58,7 @@ pub fn layout_multicol(
     let (assigned_inline, assigned_block) = input.assigned.axes(is_horizontal);
 
     // --- Resolve box model ---
-    let containing_inline = input.containing_inline_size;
+    let containing_inline = input.basis.inline().unwrap_or(0.0);
     let padding = resolve_padding(&style, containing_inline);
     let border = sanitize_border(&style);
     let i_pb = elidex_layout_block::inline_pb(&wm, &padding, &border);
@@ -141,9 +141,9 @@ pub fn layout_multicol(
 
     // --- Height determination ---
     let containing_block = if is_horizontal {
-        input.containing.height
+        input.basis.size.height
     } else {
-        Some(input.containing.width)
+        input.basis.size.width
     };
     let definite_height = assigned_block
         .or_else(|| resolve_definite_block_size(&style, containing_block, &padding, &border, wm));
@@ -154,13 +154,13 @@ pub fn layout_multicol(
     } else {
         style.max_width
     };
-    let containing_for_minmax = if is_horizontal {
-        input.containing.height_or_zero()
-    } else {
-        input.containing.width
+    let block_limit = |dim, default| match dim {
+        Dimension::Percentage(pct) => {
+            containing_block.map_or(default, |size| (size * (pct / 100.)).clamp(0., f32::MAX))
+        }
+        _ => elidex_layout_block::resolve_min_max(dim, 0., default),
     };
-    let max_block_size =
-        elidex_layout_block::resolve_min_max(max_block_dim, containing_for_minmax, f32::INFINITY);
+    let max_block_size = block_limit(max_block_dim, f32::INFINITY);
 
     // --- Collect children and split into segments ---
     let children = composed_children_flat(dom, entity);
@@ -240,7 +240,6 @@ pub fn layout_multicol(
                         },
                         style.writing_mode,
                     ),
-                    containing_width_definite: true,
                     item_context: elidex_layout_block::ItemContext::NormalFlow,
                     assigned: elidex_layout_block::UsedAssignment::default(),
                     containing: CssSize {
@@ -255,7 +254,6 @@ pub fn layout_multicol(
                             Some(content_inline)
                         },
                     },
-                    containing_inline_size: content_inline,
                     offset: Point::new(spanner_x, spanner_y),
                     font_db: input.font_db,
                     depth: input.depth + 1,
@@ -290,7 +288,7 @@ pub fn layout_multicol(
     } else {
         style.min_width
     };
-    let min_block = elidex_layout_block::resolve_min_max(min_block_dim, containing_for_minmax, 0.0);
+    let min_block = block_limit(min_block_dim, 0.0);
     let final_block =
         assigned_block.unwrap_or_else(|| clamp_min_max(content_block, min_block, max_block_size));
 

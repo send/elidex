@@ -203,7 +203,7 @@ pub fn layout_table(
     let padding = if is_collapse {
         EdgeSizes::default()
     } else {
-        elidex_layout_block::resolve_padding(&style, input.containing_inline_size)
+        elidex_layout_block::resolve_padding(&style, input.basis.inline().unwrap_or(0.0))
     };
     // CSS 2.1 §17.6.2: in the collapsing border model, the table's own border
     // is not rendered — borders exist only as collapsed edges between cells and
@@ -220,7 +220,7 @@ pub fn layout_table(
     // Resolve margins (before width, since auto width depends on margins).
     let margin = input.assigned.margins(elidex_layout_block::resolve_margins(
         &style,
-        input.containing_inline_size,
+        input.basis.inline().unwrap_or(0.0),
     ));
     let h_margin = margin.left + margin.right;
 
@@ -248,11 +248,13 @@ pub fn layout_table(
     }
 
     // Child inline containing size: in vertical modes, inline size = physical height.
-    let child_inline_containing = elidex_layout_block::compute_inline_containing(
-        style.writing_mode,
-        content_width,
+    let child_inline_containing = elidex_layout_block::PercentageBasis::new(
+        Some(content_width),
         containing_height,
-    );
+        style.writing_mode,
+    )
+    .inline()
+    .unwrap_or(0.0);
 
     let content_x = offset_x + margin.left + border.left + padding.left;
     let mut cursor_y = offset_y + margin.top + border.top + padding.top;
@@ -311,11 +313,9 @@ pub fn layout_table(
                     CssSize::width_only(content_width),
                     style.writing_mode,
                 ),
-                containing_width_definite: true,
                 item_context: elidex_layout_block::ItemContext::NormalFlow,
                 assigned: elidex_layout_block::UsedAssignment::default(),
                 containing: CssSize::width_only(content_width),
-                containing_inline_size: child_inline_containing,
                 offset: Point::new(content_x, cursor_y),
                 font_db,
                 depth: depth + 1,
@@ -563,7 +563,6 @@ pub fn layout_table(
                 },
                 style.writing_mode,
             ),
-            containing_width_definite: true,
             item_context: elidex_layout_block::ItemContext::NormalFlow,
             assigned: cell_box::assignment(
                 &cell_styles[i],
@@ -575,7 +574,6 @@ pub fn layout_table(
                 width: cell_width,
                 height: table_explicit_height,
             },
-            containing_inline_size: child_inline_containing,
             offset: Point::ZERO, // temporary position, will be set later
             font_db,
             depth: depth + 1,
@@ -780,7 +778,6 @@ pub fn layout_table(
                 CssSize::definite(cell_phys_w, cell_phys_h),
                 style.writing_mode,
             ),
-            containing_width_definite: true,
             item_context: elidex_layout_block::ItemContext::NormalFlow,
             assigned: cell_box::assignment(
                 &cell_styles[i],
@@ -789,7 +786,6 @@ pub fn layout_table(
                 is_horizontal_wm,
             ),
             containing: CssSize::definite(cell_phys_w, cell_phys_h),
-            containing_inline_size: child_inline_containing,
             offset: Point::new(cell_x, cell_y),
             font_db,
             depth: depth + 1,
@@ -889,11 +885,9 @@ pub fn layout_table(
                     CssSize::width_only(content_width),
                     style.writing_mode,
                 ),
-                containing_width_definite: true,
                 item_context: elidex_layout_block::ItemContext::NormalFlow,
                 assigned: elidex_layout_block::UsedAssignment::default(),
                 containing: CssSize::width_only(content_width),
-                containing_inline_size: child_inline_containing,
                 offset: Point::new(content_x, cursor_y),
                 font_db,
                 depth: depth + 1,

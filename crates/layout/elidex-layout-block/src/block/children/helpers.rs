@@ -84,9 +84,7 @@ pub(super) fn flush_inline_run(
         if is_horizontal {
             input.containing.height
         } else {
-            input
-                .containing_width_definite
-                .then_some(input.containing.width)
+            input.basis.size.width
         },
         content_origin,
         env,
@@ -231,7 +229,7 @@ pub(super) fn layout_float(
 
     // Resolve margins for the float's margin box.
     // CSS Box Model Level 3 §5.3: margin % refers to containing block's inline size.
-    let containing_inline = input.containing_inline_size;
+    let containing_inline = input.basis.inline().unwrap_or(0.0);
     let margin_top = resolve_margin(child_style.margin_top, containing_inline);
     let margin_right = resolve_margin(child_style.margin_right, containing_inline);
     let margin_bottom = resolve_margin(child_style.margin_bottom, containing_inline);
@@ -301,7 +299,6 @@ pub(super) fn layout_float(
             None
         },
         basis: input.basis,
-        containing_width_definite: is_horizontal || input.containing_width_definite,
         item_context: crate::ItemContext::NormalFlow,
         assigned: crate::UsedAssignment::default(),
         containing: elidex_plugin::CssSize {
@@ -316,7 +313,6 @@ pub(super) fn layout_float(
                 Some(shrink_inline.max(0.0))
             },
         },
-        containing_inline_size: shrink_inline.max(0.0),
         offset: elidex_plugin::Point::ZERO,
         font_db: input.font_db,
         depth: input.depth + 1,

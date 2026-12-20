@@ -265,11 +265,6 @@ fn measure_in_area<'a>(
     let is_horizontal_wm = owner_mode.is_horizontal();
     let (area_width, area_height) = (rect.size.width, rect.size.height);
     let area = CssSize::definite(area_width, area_height);
-    let item_inline_size = if is_horizontal_wm {
-        area_width
-    } else {
-        area_height
-    };
     let natural = elidex_layout_block::get_intrinsic_size(dom, item.entity);
     let inline_stretch = item.justify == JustifyItems::Stretch
         || (item.justify == JustifyItems::Normal && natural.is_none());
@@ -308,7 +303,6 @@ fn measure_in_area<'a>(
         item_context: elidex_layout_block::ItemContext::GridArea(sizing),
         basis: elidex_layout_block::PercentageBasis::from_size(area, owner_mode),
         containing: area,
-        containing_inline_size: item_inline_size,
         offset: rect.origin,
         ..LayoutInput::probe(env, area_width)
     };

@@ -110,15 +110,15 @@ fn vertical_rl_padding_percent_resolves_against_inline_size() {
     let font_db = elidex_text::FontDatabase::new();
     // containing_width = 800, containing_height = 400
     // For vertical-rl, containing_inline_size = 400 (the physical height).
-    let containing_inline_size = 400.0;
     let input = LayoutInput {
         available_height_if_indefinite: None,
-        basis: elidex_layout_block::PercentageBasis::horizontal(CssSize::definite(800.0, 400.0)),
-        containing_width_definite: true,
+        basis: elidex_layout_block::PercentageBasis::from_size(
+            CssSize::definite(800.0, 400.0),
+            elidex_plugin::WritingMode::VerticalRl,
+        ),
         item_context: elidex_layout_block::ItemContext::NormalFlow,
         assigned: elidex_layout_block::UsedAssignment::default(),
         containing: CssSize::definite(800.0, 400.0),
-        containing_inline_size,
         offset: Point::ZERO,
         font_db: &font_db,
         depth: 0,
@@ -280,12 +280,13 @@ fn vertical_rl_margin_pct_resolves_against_inline_size() {
     let font_db = elidex_text::FontDatabase::new();
     let input = LayoutInput {
         available_height_if_indefinite: None,
-        basis: elidex_layout_block::PercentageBasis::horizontal(CssSize::definite(800.0, 600.0)),
-        containing_width_definite: true,
+        basis: elidex_layout_block::PercentageBasis::from_size(
+            CssSize::definite(800.0, 600.0),
+            elidex_plugin::WritingMode::VerticalRl,
+        ),
         item_context: elidex_layout_block::ItemContext::NormalFlow,
         assigned: elidex_layout_block::UsedAssignment::default(),
         containing: CssSize::definite(800.0, 600.0),
-        containing_inline_size: 600.0,
         offset: Point::ZERO,
         font_db: &font_db,
         depth: 0,
@@ -337,15 +338,15 @@ fn vertical_lr_padding_percent_resolves_against_inline_size() {
     let _child = make_grid_child(&mut dom, grid, 30.0);
 
     let font_db = elidex_text::FontDatabase::new();
-    let containing_inline_size = 600.0;
     let input = LayoutInput {
         available_height_if_indefinite: None,
-        basis: elidex_layout_block::PercentageBasis::horizontal(CssSize::definite(800.0, 600.0)),
-        containing_width_definite: true,
+        basis: elidex_layout_block::PercentageBasis::from_size(
+            CssSize::definite(800.0, 600.0),
+            elidex_plugin::WritingMode::VerticalRl,
+        ),
         item_context: elidex_layout_block::ItemContext::NormalFlow,
         assigned: elidex_layout_block::UsedAssignment::default(),
         containing: CssSize::definite(800.0, 600.0),
-        containing_inline_size,
         offset: Point::ZERO,
         font_db: &font_db,
         depth: 0,
@@ -366,4 +367,59 @@ fn vertical_lr_padding_percent_resolves_against_inline_size() {
         "padding-top should be 30 (5% of inline size 600), got {}",
         outcome.layout_box.padding.top,
     );
+}
+
+#[test]
+fn vertical_grid_distinguishes_area_from_used_height_on_both_passes() {
+    thread_local! {
+        static SEEN: std::cell::Cell<(bool,bool)> = const {std::cell::Cell::new((false,false))};
+    }
+    let mut dom = EcsDom::new();
+    let grid = dom.create_element_ownerless_fixture("div", Attributes::default());
+    dom.world_mut()
+        .insert_one(
+            grid,
+            ComputedStyle {
+                display: Display::Grid,
+                writing_mode: WritingMode::VerticalRl,
+                grid_template_columns: GridTrackList::Explicit(TrackSection::from_tracks(vec![
+                    TrackSize::Length(200.),
+                ])),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let child = make_grid_child(&mut dom, grid, 80.);
+    dom.world()
+        .get::<&mut ComputedStyle>(child)
+        .unwrap()
+        .padding
+        .top = Dimension::Percentage(10.);
+    SEEN.set((false, false));
+    do_layout_grid(
+        &mut dom,
+        grid,
+        600.,
+        Some(400.),
+        Point::ZERO,
+        &FontDatabase::new(),
+        0,
+        |dom, entity, input| {
+            let outcome = layout_block_only(dom, entity, input);
+            if matches!(
+                input.item_context,
+                elidex_layout_block::ItemContext::GridArea(_)
+            ) || !input.is_probe
+            {
+                assert_eq!(input.basis.inline(), Some(200.));
+                assert_eq!(input.basis.writing_mode, WritingMode::VerticalRl);
+                assert_eq!(outcome.layout_box.padding.top, 20.);
+                assert_eq!(outcome.layout_box.content.size.height, 80.);
+                let (probe, final_pass) = SEEN.get();
+                SEEN.set((probe || input.is_probe, final_pass || !input.is_probe));
+            }
+            outcome
+        },
+    );
+    assert_eq!(SEEN.get(), (true, true));
 }

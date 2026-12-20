@@ -2,9 +2,7 @@
 //! cross-size resolution, and positioning.
 
 use elidex_ecs::{EcsDom, Entity};
-use elidex_layout_block::{
-    clamp_min_max, resolve_explicit_height, sanitize, total_gap, LayoutInput,
-};
+use elidex_layout_block::{clamp_min_max, sanitize, total_gap, LayoutInput};
 use elidex_plugin::{
     AlignItems, BoxSizing, ComputedStyle, CssSize, Dimension, EdgeSizes, FlexWrap, Point, Size,
 };
@@ -215,13 +213,6 @@ pub(crate) fn layout_items_cross(
         } else {
             ctx.content_width
         };
-        // In vertical writing mode, inline size is height, not width.
-        // If height is indefinite, use 0.0 (not width — that's the wrong axis).
-        let child_inline = if ctx.writing_mode.is_horizontal() {
-            child_containing
-        } else {
-            ctx.resolved_height.unwrap_or(0.0)
-        };
         let child_input = LayoutInput {
             item_context: elidex_layout_block::ItemContext::Independent,
             assigned: elidex_layout_block::UsedAssignment {
@@ -235,7 +226,6 @@ pub(crate) fn layout_items_cross(
                 width: child_containing,
                 height: ctx.resolved_height,
             },
-            containing_inline_size: child_inline,
             viewport: env.viewport,
             basis: elidex_layout_block::PercentageBasis::new(
                 Some(ctx.content_width),
@@ -378,7 +368,7 @@ pub(crate) fn resolve_container_cross(
     total_line_cross: f32,
 ) -> f32 {
     let explicit = if ctx.horizontal {
-        resolve_explicit_height(style, ctx.containing.height)
+        ctx.resolved_height
     } else {
         match style.width {
             Dimension::Length(px) => Some(sanitize(px)),
@@ -453,13 +443,6 @@ fn relayout_item_at_position(
 
     // Re-layout the item at its final margin-box position so
     // descendants get correct absolute coordinates.
-    // In vertical writing mode, the inline dimension is height, not width.
-    // If height is indefinite, use 0.0 (not width — that's the block axis).
-    let child_inline_size = if ctx.writing_mode.is_horizontal() {
-        child_containing_width
-    } else {
-        child_containing_height.unwrap_or(0.0)
-    };
     let child_input = LayoutInput {
         available_height_if_indefinite: None,
         basis: elidex_layout_block::PercentageBasis::new(
@@ -467,7 +450,6 @@ fn relayout_item_at_position(
             ctx.resolved_height,
             ctx.writing_mode,
         ),
-        containing_width_definite: true,
         item_context: elidex_layout_block::ItemContext::Independent,
         assigned: elidex_layout_block::UsedAssignment {
             content: Size {
@@ -485,7 +467,6 @@ fn relayout_item_at_position(
             width: child_containing_width,
             height: child_containing_height,
         },
-        containing_inline_size: child_inline_size,
         offset: margin_box_pos,
         font_db: env.font_db,
         depth: env.depth + 1,
@@ -648,7 +629,6 @@ pub(crate) fn position_items(
 }
 
 pub(crate) fn compute_container_height(
-    style: &ComputedStyle,
     ctx: &FlexContext,
     items: &[FlexItem],
     line_ranges: &[(usize, usize)],
@@ -657,8 +637,7 @@ pub(crate) fn compute_container_height(
     if ctx.horizontal {
         // Auto height: include cross-axis gaps between lines.
         let cross_gaps = total_gap(line_ranges.len(), ctx.gap_cross);
-        resolve_explicit_height(style, ctx.containing.height)
-            .unwrap_or(total_line_cross + cross_gaps)
+        ctx.resolved_height.unwrap_or(total_line_cross + cross_gaps)
     } else {
         let max_line_main: f32 = line_ranges
             .iter()
@@ -671,7 +650,7 @@ pub(crate) fn compute_container_height(
                 item_sum + total_gap(e - s, ctx.gap_main)
             })
             .fold(0.0_f32, f32::max);
-        resolve_explicit_height(style, ctx.containing.height).unwrap_or(max_line_main)
+        ctx.resolved_height.unwrap_or(max_line_main)
     }
 }
 

@@ -3,24 +3,10 @@
 use elidex_ecs::{EcsDom, Entity, ImageData};
 use elidex_plugin::{
     AlignItems, AlignSelf, BoxSizing, ComputedStyle, Dimension, Display, EdgeSizes, Size,
-    WritingMode, WritingModeContext,
+    WritingModeContext,
 };
 
 use super::MAX_LAYOUT_DEPTH;
-
-/// Compute the inline-axis containing size from the element's writing mode.
-///
-/// Used when a layout function constructs `LayoutInput` for its children.
-/// In `horizontal-tb`, inline size equals physical width. In vertical writing
-/// modes, inline size equals physical height.
-#[must_use]
-pub fn compute_inline_containing(wm: WritingMode, width: f32, height: Option<f32>) -> f32 {
-    if wm.is_horizontal() {
-        width
-    } else {
-        height.unwrap_or(width)
-    }
-}
 
 /// Replace non-finite f32 values (NaN, infinity) with 0.0.
 #[must_use]
@@ -327,30 +313,11 @@ pub fn restore_descendant_styles(dom: &mut EcsDom, saved: &[(Entity, ComputedSty
 pub fn resolve_explicit_height(
     style: &ComputedStyle,
     containing_height: Option<f32>,
+    padding: &EdgeSizes,
+    border: &EdgeSizes,
 ) -> Option<f32> {
-    let bb_pb = || {
-        let p = sanitize_padding(style);
-        let b = sanitize_border(style);
-        vertical_pb(&p, &b)
-    };
-    match style.height {
-        Dimension::Length(px) if px.is_finite() => {
-            if style.box_sizing == BoxSizing::BorderBox {
-                Some((px - bb_pb()).max(0.0))
-            } else {
-                Some(px)
-            }
-        }
-        Dimension::Percentage(pct) => containing_height.map(|ch| {
-            let resolved = ch * pct / 100.0;
-            if style.box_sizing == BoxSizing::BorderBox {
-                (resolved - bb_pb()).max(0.0)
-            } else {
-                resolved
-            }
-        }),
-        _ => None,
-    }
+    crate::block::AxisSizing::new(style, false)
+        .specified(containing_height, vertical_pb(padding, border))
 }
 
 /// Get composed children with `display: contents` flattened.

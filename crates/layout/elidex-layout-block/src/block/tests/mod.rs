@@ -90,11 +90,9 @@ fn base_input(font_db: &FontDatabase) -> crate::LayoutInput<'_> {
     crate::LayoutInput {
         available_height_if_indefinite: None,
         basis: crate::PercentageBasis::horizontal(elidex_plugin::CssSize::definite(400.0, 1000.0)),
-        containing_width_definite: true,
         item_context: crate::ItemContext::NormalFlow,
         assigned: crate::UsedAssignment::default(),
         containing: elidex_plugin::CssSize::definite(400.0, 1000.0),
-        containing_inline_size: 400.0,
         offset: elidex_plugin::Point::ZERO,
         font_db,
         depth: 0,
