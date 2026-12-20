@@ -29,6 +29,18 @@ pub(super) enum SetOutcome {
 }
 
 impl VmInner {
+    // §10.4.3 String exotic objects expose non-writable, non-configurable indices.
+    fn string_own_key(&self, id: ObjectId, key: PropertyKey) -> bool {
+        let (ObjectKind::StringWrapper(s), PropertyKey::String(k)) =
+            (&self.get_object(id).kind, key)
+        else {
+            return false;
+        };
+        k == self.well_known.length
+            || super::ops::parse_array_index_u16(self.strings.get(k))
+                .is_some_and(|i| i < self.strings.get(*s).len())
+    }
+
     /// Resolve a `PropertyResult` to a `JsValue`, invoking the getter if needed.
     pub(crate) fn resolve_property(
         &mut self,
@@ -329,7 +341,7 @@ impl VmInner {
                 }
             }
         }
-        if self.is_array_length(id, pk) {
+        if self.is_array_length(id, pk) || self.string_own_key(id, pk) {
             return Ok(false);
         }
         if let Some(i) = self.array_index_key(id, pk) {
@@ -378,6 +390,9 @@ impl VmInner {
             NoSetter,
         }
 
+        if self.string_own_key(id, pk) {
+            return Err(VmError::type_error("Cannot assign to read only property"));
+        }
         if self.is_array_length(id, pk) && matches!(receiver,JsValue::Object(r) if r==id) {
             self.array_set_length(id, super::array_length::LengthWrite::Set(val))?;
             return Ok(SetOutcome::DataWritten);
@@ -466,6 +481,12 @@ impl VmInner {
                 *v = val;
                 return Ok(SetOutcome::DataWritten);
             }
+        }
+        if let Some(i) = self.array_index_key(recv_id, pk) {
+            if !self.create_array_index(recv_id, pk, i, val)? {
+                return Err(VmError::type_error("Cannot create array index"));
+            }
+            return Ok(SetOutcome::DataWritten);
         }
         if !self.get_object(recv_id).extensible {
             return Err(VmError::type_error(

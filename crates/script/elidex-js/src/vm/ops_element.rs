@@ -257,12 +257,10 @@ impl VmInner {
                 if let Some(idx) = try_as_array_index(n) {
                     let obj_ref = self.get_object(id);
                     match &obj_ref.kind {
-                        ObjectKind::Array { ref elements, .. } => {
-                            let elem = elements.get(idx).copied().unwrap_or(JsValue::Empty);
-                            if !elem.is_empty() {
-                                return Ok(elem);
+                        ObjectKind::Array { .. } => {
+                            if let Some(v) = self.dense_index(id, idx) {
+                                return Ok(v);
                             }
-                            // Hole or out-of-range: fall through to property/prototype lookup.
                         }
                         ObjectKind::Arguments { ref values } if idx < values.len() => {
                             return Ok(values[idx]);
@@ -503,16 +501,8 @@ impl VmInner {
             if matches!(self.get_object(id).kind, ObjectKind::Array { .. }) {
                 let key_units = self.strings.get(key_id);
                 if let Some(idx) = parse_array_index_u16(key_units) {
-                    let elem = {
-                        let obj_ref = self.get_object(id);
-                        if let ObjectKind::Array { ref elements, .. } = obj_ref.kind {
-                            elements.get(idx).copied().unwrap_or(JsValue::Empty)
-                        } else {
-                            JsValue::Empty
-                        }
-                    };
-                    if !elem.is_empty() {
-                        return Ok(elem);
+                    if let Some(v) = self.dense_index(id, idx) {
+                        return Ok(v);
                     }
                     // Hole: fall through to property/prototype lookup.
                 }
@@ -582,30 +572,26 @@ impl VmInner {
         }
     }
 
-    /// Check whether an array element write at `idx` should be rejected
-    /// due to non-extensible / frozen constraints. Returns `Some(result)`
-    /// to early-return from the caller, or `None` to proceed.
-    fn check_array_element_write(
-        &self,
-        obj_id: super::value::ObjectId,
+    // A hole can reach a prototype setter even on a non-extensible
+    // receiver. An uninterned index cannot have a named descriptor.
+    fn set_array_index(
+        &mut self,
+        id: super::value::ObjectId,
         idx: usize,
-    ) -> Option<Result<(), VmError>> {
-        let obj = self.get_object(obj_id);
-        if !matches!(obj.kind, ObjectKind::Array { .. }) || obj.extensible {
-            return None;
-        }
-        let is_new = match &obj.kind {
-            ObjectKind::Array { elements, .. } => {
-                idx >= elements.len() || elements.get(idx).is_some_and(|v| v.is_empty())
+        val: JsValue,
+    ) -> Result<(), VmError> {
+        if self.dense_index(id, idx).is_none() {
+            if let Some(sid) = self.strings.lookup(&idx.to_string()) {
+                self.ordinary_set(id, PropertyKey::String(sid), val, JsValue::Object(id))?;
+                return Ok(());
             }
-            _ => false,
-        };
-        if is_new || obj.kind.frozen_elements() {
-            return Some(Err(VmError::type_error(
-                "Cannot assign to read only property",
-            )));
+            if !self.get_object(id).extensible {
+                return Err(VmError::type_error("Cannot extend array"));
+            }
+        } else if self.get_object(id).kind.frozen_elements() {
+            return Err(VmError::type_error("Cannot assign to read only property"));
         }
-        None
+        self.write_array_index(id, idx, val)
     }
 
     pub(super) fn write_array_index(
@@ -723,13 +709,9 @@ impl VmInner {
             // Numeric key → Array/Arguments dense-storage fast path.
             if let JsValue::Number(n) = key {
                 if let Some(idx) = try_as_array_index(n) {
-                    // Check extensible/frozen before taking mutable borrow.
-                    if let Some(reject) = self.check_array_element_write(id, idx) {
-                        return reject;
-                    }
                     let obj_ref = self.get_object_mut(id);
                     match &mut obj_ref.kind {
-                        ObjectKind::Array { .. } => return self.write_array_index(id, idx, val),
+                        ObjectKind::Array { .. } => return self.set_array_index(id, idx, val),
                         ObjectKind::Arguments { ref mut values } if idx < values.len() => {
                             values[idx] = val;
                             return Ok(());
@@ -776,10 +758,7 @@ impl VmInner {
             if matches!(self.get_object(id).kind, ObjectKind::Array { .. }) {
                 let key_units = self.strings.get(key_id);
                 if let Some(idx) = parse_array_index_u16(key_units) {
-                    if let Some(reject) = self.check_array_element_write(id, idx) {
-                        return reject;
-                    }
-                    return self.write_array_index(id, idx, val);
+                    return self.set_array_index(id, idx, val);
                 }
             }
             return self.set_property_val(obj, key_id, val);
