@@ -536,3 +536,126 @@ fn set_operations_cache_next_and_use_intrinsic_result() {
          [...result].join()==='1,2,3' && reads===1;",
     );
 }
+
+#[test]
+fn map_group_by_intrinsics_and_order() {
+    check(
+        "const group=Map.groupBy, proto=Map.prototype;
+        const a={toString(){throw 7;}}, b={}, sym=Symbol('s');
+        const keys=[a,b,a,-0,+0,NaN,NaN,sym,'1',1];
+        let log='';
+        proto.set=()=>{throw 8;};
+        globalThis.Map=function(){throw 9;};
+        const m=group.call(null,keys,function(v,i){
+            'use strict';
+            if(this!==undefined || !Object.is(v,keys[i]))throw 4;
+            log+=i;
+            return v;
+        });
+        const order=[...m.keys()];
+        group.length===2 && group.name==='groupBy' && log==='0123456789' &&
+        Object.getPrototypeOf(m)===proto && m.size===7 &&
+        order[0]===a && order[1]===b && 1/order[2]===Infinity &&
+        Number.isNaN(order[3]) && order[4]===sym && order[5]==='1' && order[6]===1 &&
+        m.get(a).length===2 && m.get(a)[1]===a && m.get(a)!==m.get(b) &&
+        1/m.get(0)[0]===-Infinity && m.get(NaN).length===2;",
+    );
+}
+
+#[test]
+fn map_group_by_iterates_once_and_checks_callback_first() {
+    check(
+        "let reads=0;
+        const items={}; Object.defineProperty(items,Symbol.iterator,{get(){reads++; return function(){
+            let i=0;return {get next(){reads++;return function(){
+               return i===4?{done:true}:{value:++i};
+            };}};
+        };}});
+        let bad=false;
+        try{Map.groupBy(items,null);}catch(e){bad=e instanceof TypeError;}
+        const m=Map.groupBy(items,x=>x%2);
+        bad && reads===2 && m.get(1).join()==='1,3' && m.get(0).join()==='2,4';",
+    );
+    check("Map.groupBy([],()=>0).size===0;");
+    check("Map.groupBy('aba',x=>x).get('a').join('')==='aa';");
+}
+
+#[test]
+fn map_group_by_abrupt_close() {
+    check(
+        "let closed=0;
+        const token={};
+        function run(step){
+            const items={[Symbol.iterator](){return {
+                next(){if(step)throw token;return {value:1};},
+                return(){closed++;throw 7;}
+            };}};
+            try{Map.groupBy(items,()=>{throw token;});}catch(e){return e===token;}
+        }
+        run(true) && closed===0 && run(false) && closed===1;",
+    );
+}
+
+#[test]
+fn map_group_by_roots_transient_keys_and_values() {
+    let mut vm = Vm::new();
+    let gc = vm.inner.create_native_function("gc", |ctx, _, _| {
+        ctx.vm.collect_garbage();
+        Ok(JsValue::Undefined)
+    });
+    vm.set_global("gc", JsValue::Object(gc));
+    assert_eq!(
+        vm.eval(
+            "let i=0;
+        const items={[Symbol.iterator](){return {next(){
+            gc();return i===3?{done:true}:{value:{n:++i}};
+        }};}};
+        const groups=Map.groupBy(items,v=>{gc();return {key:v.n};});
+        gc();
+        const pairs=[...groups];
+        pairs.length===3 && pairs[0][0].key===1 && pairs[0][1][0].n===1 &&
+        pairs[2][0].key===3 && pairs[2][1][0].n===3;"
+        )
+        .unwrap(),
+        JsValue::Boolean(true)
+    );
+}
+
+#[test]
+fn group_by_property_keys_coerce_and_close() {
+    let mut vm = Vm::new();
+    let items = vm
+        .eval("globalThis.items=[1,'1',Symbol.iterator];items;")
+        .unwrap();
+    let callback = vm
+        .eval("(x=>({[Symbol.toPrimitive](){return x;}}))")
+        .unwrap();
+    vm.inner
+        .group_by::<true>(items, callback, |vm, groups| {
+            assert_eq!(groups.len(), 2);
+            assert_eq!(groups[0].0, JsValue::String(vm.strings.intern("1")));
+            assert_eq!(groups[0].1.len(), 2);
+            assert_eq!(groups[1].0, JsValue::Symbol(vm.well_known_symbols.iterator));
+            Ok(JsValue::Undefined)
+        })
+        .unwrap();
+
+    let source = vm
+        .eval(
+            "globalThis.groupCloseCount=0;
+        globalThis.source={[Symbol.iterator](){return {
+            next(){return {value:1};},return(){groupCloseCount++;throw 2;}
+        };}};source;",
+        )
+        .unwrap();
+    let callback = vm.eval("(()=>({toString(){throw 1;}}))").unwrap();
+    let err = vm
+        .inner
+        .group_by::<true>(source, callback, |_, _| panic!())
+        .unwrap_err();
+    assert!(matches!(
+        err.kind,
+        super::super::value::VmErrorKind::ThrowValue(JsValue::Number(1.0))
+    ));
+    assert_eq!(vm.eval("groupCloseCount").unwrap(), JsValue::Number(1.0));
+}

@@ -1,5 +1,6 @@
 //! ECMA-262 §§24.1–2 Map and Set intrinsics.
 mod construct;
+mod group_by;
 mod set_operations;
 pub(super) mod weak;
 use set_operations::Operation;
@@ -102,6 +103,16 @@ impl VmInner {
         methods: &[(&str, NativeFn, u8)],
     ) -> ObjectId {
         let (proto, ctor) = self.collection_pair(brand.name(), constructor, methods);
+        if brand == Brand::Map {
+            let name = self.strings.intern("groupBy");
+            let method = self.install_native_method(
+                ctor,
+                name,
+                group_by::map_group_by,
+                PropertyAttrs::METHOD,
+            );
+            self.collection_length(method, 2);
+        }
         let size_key = PropertyKey::String(self.strings.intern("size"));
         let getters: [(_, _, _, NativeFn); 2] = [
             (proto, size_key, "get size", size_getter),
