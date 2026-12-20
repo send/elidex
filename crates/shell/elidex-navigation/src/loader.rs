@@ -659,11 +659,13 @@ mod tests {
     fn svg_script_is_fetched_by_href_and_its_text_ignored() {
         for html in both_tiers(
             "<svg><script href=one>x</script><script xlink:href=two>x</script>\
-             <script href=three /><script href=missing>x</script></svg>",
+             <script href=three /><script href=missing>x</script>\
+             <script href=four xlink:href=no /><script xlink:href=no href=five />\
+             <script href='' xlink:href=no /></svg>",
         ) {
             assert_eq!(
                 resolved(&html, SandboxingFlagSet::unsandboxed()),
-                ["one", "two", "three"]
+                ["one", "two", "three", "four", "five"]
             );
         }
     }

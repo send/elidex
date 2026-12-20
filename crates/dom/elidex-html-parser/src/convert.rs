@@ -251,12 +251,15 @@ fn build_element_data(
     let mut attributes = Attributes::default();
     let attrs = attrs.borrow();
     // Decode each completed field after tokenizer duplicate removal and
-    // foreign adjustment. The ECS still stores only the local name.
+    // foreign adjustment. The ECS stores the qualified name, as the strict
+    // parser does: `href` and `xlink:href` are two attributes.
     for attr in attrs.iter() {
-        attributes.set(
-            transport.text(attr.name.local.as_str()),
-            transport.text(&attr.value),
-        );
+        let local = attr.name.local.as_str();
+        let name = match attr.name.prefix.as_deref() {
+            None | Some("") => transport.text(local),
+            Some(prefix) => transport.text(&format!("{prefix}:{local}")),
+        };
+        attributes.set(name, transport.text(&attr.value));
     }
     Some((tag, namespace, attributes))
 }

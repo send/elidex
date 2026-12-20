@@ -89,12 +89,11 @@ fn prepare_state(
         state.force_async = true;
     }
 
-    // Steps 7 to 9. An SVG element has `href` in place of `src` (SVG 2 §15.9);
-    // the older `xlink:href` counts only without it (§16.1.6).
+    // Steps 7 to 9. An SVG element has `href` in place of `src` (SVG 2 §15.9).
     let src = if dom.namespace_of(element) == Namespace::Svg {
-        attribute("href").or_else(|| attribute("xlink:href"))
+        dom.href_reference(element)
     } else {
-        attribute("src")
+        attribute("src").cloned()
     };
     let text = dom.child_text_content(element);
     if src.is_none() && text.is_empty() {
@@ -158,7 +157,7 @@ fn prepare_state(
         ScriptSchedule::BlocksParser
     };
     Some(PreparedScript {
-        source: ScriptSource::External(src.clone()),
+        source: ScriptSource::External(src),
         schedule,
     })
 }
