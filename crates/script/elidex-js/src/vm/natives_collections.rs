@@ -248,3 +248,52 @@ fn for_each<const MAP: bool>(
     }
     Ok(JsValue::Undefined)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vm::Vm;
+
+    #[test]
+    fn collections_for_each_roots_deleted_arguments() {
+        fn arm(
+            ctx: &mut NativeContext<'_>,
+            _this: JsValue,
+            _args: &[JsValue],
+        ) -> Result<JsValue, VmError> {
+            ctx.vm.force_gc_before_next_alloc = true;
+            Ok(JsValue::Undefined)
+        }
+
+        for (map, source, expected) in [
+            (true, "new Map().set({n:1},{n:2})", 3.0),
+            (false, "new Set().add({n:2})", 4.0),
+        ] {
+            let mut vm = Vm::new();
+            let arm_gc = vm.inner.create_native_function("arm", arm);
+            vm.set_global("arm", JsValue::Object(arm_gc));
+            let callback = vm
+                .eval(
+                    "var sum = 0; (function(v,k,owner) {
+                       owner.clear();
+                       arm();
+                       var trigger = [];
+                       sum = k.n + v.n + trigger.length;
+                     });",
+                )
+                .unwrap();
+            vm.inner.stack.push(callback);
+            let owner = vm.eval(source).unwrap();
+            vm.inner.stack.pop();
+            assert!(vm.inner.gc_enabled);
+            let mut ctx = NativeContext::new_call(&mut vm.inner);
+            if map {
+                for_each::<true>(&mut ctx, owner, &[callback]).unwrap();
+            } else {
+                for_each::<false>(&mut ctx, owner, &[callback]).unwrap();
+            }
+            assert!(!vm.inner.force_gc_before_next_alloc);
+            assert_eq!(vm.eval("sum").unwrap(), JsValue::Number(expected));
+        }
+    }
+}
