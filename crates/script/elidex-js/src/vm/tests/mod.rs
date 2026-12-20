@@ -176,6 +176,7 @@ mod tests_service_worker;
 mod tests_service_worker_client;
 mod tests_shadow_dom;
 mod tests_sparse_array;
+mod tests_stack_guard;
 mod tests_storage;
 mod tests_string;
 mod tests_string_complement;
