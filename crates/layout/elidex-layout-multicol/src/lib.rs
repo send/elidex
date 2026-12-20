@@ -192,10 +192,10 @@ pub fn layout_multicol(
                         if is_horizontal {
                             Some(content_inline)
                         } else {
-                            input.basis.size.width
+                            definite_height
                         },
                         if is_horizontal {
-                            input.basis.size.height
+                            definite_height
                         } else {
                             Some(content_inline)
                         },
@@ -207,10 +207,10 @@ pub fn layout_multicol(
                         width: if is_horizontal {
                             content_inline
                         } else {
-                            input.containing.width
+                            definite_height.unwrap_or(input.containing.width)
                         },
                         height: if is_horizontal {
-                            input.containing.height
+                            definite_height
                         } else {
                             Some(content_inline)
                         },

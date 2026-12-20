@@ -393,24 +393,3 @@ pub(super) fn layout_float(
         );
     }
 }
-
-/// Resolve the final block-axis size for a block element.
-///
-/// Writing-mode-aware: resolves the block-axis dimension (`height` in
-/// `horizontal-tb`, `width` in vertical modes) with border-box adjustment
-/// and min/max block-size constraints.
-///
-/// `content_block_size` is used when the block-size is auto.
-pub fn resolve_block_height(
-    style: &elidex_plugin::ComputedStyle,
-    content_block_size: f32,
-    containing_block_size: Option<f32>,
-    padding: &EdgeSizes,
-    border: &EdgeSizes,
-    wm: &WritingModeContext,
-) -> f32 {
-    let axis = super::super::sizing::AxisSizing::new(style, !wm.is_horizontal());
-    let pb = crate::block_pb(wm, padding, border);
-    let size = axis.preferred(containing_block_size, content_block_size, pb);
-    axis.constrained(size, containing_block_size, pb)
-}

@@ -27,8 +27,7 @@ use elidex_text::FontDatabase;
 use crate::{sanitize_border, LayoutInput, MAX_LAYOUT_DEPTH};
 
 pub use children::{
-    resolve_block_height, shift_descendants, shift_descendants_excluding_own_fragments,
-    stack_block_children, StackResult,
+    shift_descendants, shift_descendants_excluding_own_fragments, stack_block_children, StackResult,
 };
 pub use margin::resolve_margin;
 
@@ -365,6 +364,8 @@ pub fn layout_block_inner(
 
     // Compute definite block-size for children's percentage resolution.
     // In horizontal: explicit height. In vertical: explicit width.
+    let axis = AxisSizing::new(&style, !is_horizontal);
+    let pb = crate::block_pb(&wm, &padding, &border);
     let child_containing_block = if assigned_block.is_some() {
         let definite = input.assigned.definite_for_percentages;
         assigned_block.filter(|_| {
@@ -375,8 +376,8 @@ pub fn layout_block_inner(
             }
         })
     } else {
-        AxisSizing::new(&style, !is_horizontal)
-            .specified(containing_block, crate::block_pb(&wm, &padding, &border))
+        axis.specified(containing_block, pb)
+            .map(|size| axis.constrained(size, containing_block, pb))
     };
 
     // Keep available space for layout independent of the reference used by percentages.
@@ -606,14 +607,8 @@ pub fn layout_block_inner(
         if replaced.is_some() {
             return content_block;
         }
-        resolve_block_height(
-            &style,
-            content_block,
-            containing_block,
-            &padding,
-            &border,
-            &wm,
-        )
+        child_containing_block
+            .unwrap_or_else(|| axis.constrained(content_block, containing_block, pb))
     });
 
     // --- Build physical LayoutBox ---
