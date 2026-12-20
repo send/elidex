@@ -322,6 +322,10 @@ impl VmInner {
     /// Reentrancy-guarded: a nested `drain_microtasks` call is a no-op so
     /// that native functions or event listeners invoked from within a
     /// microtask do not reorder the rest of the queue.
+    ///
+    /// HTML §8.1.7.3 "perform a microtask checkpoint".  It runs at the end of
+    /// a task or an embedder call, and after a page callback when nothing runs
+    /// below it (`invoke_callback`).
     pub(crate) fn drain_microtasks(&mut self) {
         if self.microtask_drain_depth > 0 {
             return;
@@ -334,21 +338,13 @@ impl VmInner {
         // `slot.assign()` observe the post-slotchange state, while
         // those queued BEFORE the signal still fire first.
         drain_queue_pass(self);
-        // End-of-drain: dispatch a `PromiseRejectionEvent` to the
-        // document's `unhandledrejection` listeners (HTML §8.1.4.7
-        // HostPromiseRejectionTracker hook), falling back to an
-        // `eprintln!` when no listener calls `preventDefault`.  Wired
-        // in PR3 C10.
-        process_pending_rejections(self);
-        // HTML "perform a microtask checkpoint" step 5: "Cleanup Indexed
-        // Database transactions" runs at the END of every microtask
-        // checkpoint, AFTER the queue drains (step 3) and rejected-promise
-        // notification (step 4).  This is the spec seam at which a
-        // script-created transaction is deactivated once the task that
-        // created it has completed (W3C IDB §2.7.1 "cleanup Indexed Database
-        // transactions" NOTE), so a zero-request transaction auto-commits
-        // here — before any LATER task can observe it as still `Active`.
-        // No-op (empty filter) when no IndexedDB transactions exist.
+        // Step 4: a rejected promise without a handler is reported in a task of
+        // its own, never inside the event whose callback ended here.
+        notify_about_rejected_promises(self);
+        // Step 5, "Cleanup Indexed Database transactions": a transaction that
+        // script created since the last checkpoint is deactivated, and one
+        // without requests commits (IndexedDB §2.7.1), before any later task
+        // can observe it as still `Active`.
         #[cfg(feature = "engine")]
         self.idb_cleanup_transactions();
         self.microtask_drain_depth -= 1;
@@ -406,33 +402,39 @@ fn drain_queue_pass(vm: &mut VmInner) {
     }
 }
 
-/// Walk `pending_rejections`, dispatch a `PromiseRejectionEvent` to the
-/// host (if bound) for each, and fall back to `eprintln!` when no
-/// listener has called `preventDefault` (matches HTML §8.1.4.7
-/// "notify about rejected promises").  Marks the reported promise
-/// `handled` so a second drain pass doesn't re-warn.
-fn process_pending_rejections(vm: &mut VmInner) {
+/// HTML §8.1.4.7 "notify about rejected promises": empty the list and queue
+/// one task for what was on it.  A promise rejected from that task on stays on
+/// the list until the turn has ended (VM-defined, see
+/// `rejections_reported_this_turn`).
+fn notify_about_rejected_promises(vm: &mut VmInner) {
     if vm.pending_rejections.is_empty() {
         return;
     }
-    // Iterate by index over the live `pending_rejections` Vec
-    // instead of `mem::take`-ing it.  `pending_rejections` is part
-    // of the GC root set (see `gc.rs::GcRoots::pending_rejections`),
-    // so the rejected Promise objects stay marked across the
-    // dispatch loop.  `dispatch_unhandled_rejection_event` allocates
-    // (wrappers, event objects), each of which can trigger GC; if
-    // we'd taken the Vec out, an otherwise-unreachable rejected
-    // Promise (the common case — `Promise.reject('x')` with no JS
-    // reference) would be reclaimed mid-loop, leaving `id` dangling
-    // when we install `event.promise`.
-    //
-    // `initial_count` snapshots the boundary: any pending_rejections
-    // pushed *during* the loop (a listener creating + rejecting
-    // another Promise) wait for the next outer drain — matches the
-    // microtask-checkpoint semantics in `script_dispatch_event_core`.
-    let initial_count = vm.pending_rejections.len();
-    for i in 0..initial_count {
-        let id = vm.pending_rejections[i];
+    #[cfg(feature = "engine")]
+    if vm.rejections_reported_this_turn {
+        return;
+    }
+    let promises = std::mem::take(&mut vm.pending_rejections);
+    #[cfg(feature = "engine")]
+    vm.queue_task(super::host::pending_tasks::PendingTask::NotifyRejectedPromises { promises });
+    // Without the engine there are no events and no task queue: only stderr.
+    #[cfg(not(feature = "engine"))]
+    report_rejected_promises(vm, &promises);
+}
+
+/// The task of [`notify_about_rejected_promises`] (step 4): dispatch a
+/// `PromiseRejectionEvent` for each promise that still has no handler, and
+/// fall back to `eprintln!` when no listener has called `preventDefault`.
+/// Marks the reported promise `handled`.
+pub(super) fn report_rejected_promises(vm: &mut VmInner, promises: &[ObjectId]) {
+    // The dispatch allocates, and the list has left the GC roots (the common
+    // `Promise.reject('x')` has no other reference): keep them on the stack.
+    let mut frame = vm.push_stack_scope();
+    frame
+        .stack
+        .extend(promises.iter().map(|&id| JsValue::Object(id)));
+    let vm = &mut *frame;
+    for &id in promises {
         let Some(obj) = vm.objects.get(id.0 as usize).and_then(|o| o.as_ref()) else {
             continue;
         };
@@ -464,9 +466,6 @@ fn process_pending_rejections(vm: &mut VmInner) {
             state.handled = true;
         }
     }
-    // Remove the entries we processed.  Anything pushed during the
-    // loop (idx >= initial_count) survives for the next drain.
-    vm.pending_rejections.drain(..initial_count);
 }
 
 /// Dispatch a `PromiseRejectionEvent` to the document's
@@ -644,7 +643,7 @@ fn dispatch_unhandled_rejection_event(
         // (or whose entry fails) is reported and the loop continues with the
         // next listener; the `once` removal above and the prune below stand
         // on every outcome (reported through [`VmInner::report_exception`]).
-        if let Err(err) = g.call(
+        if let Err(err) = g.invoke_callback(
             func_id,
             JsValue::Object(doc_wrapper),
             &[JsValue::Object(event_obj_id)],

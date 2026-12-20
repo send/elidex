@@ -511,7 +511,7 @@ fn fetch_unhandled_rejection_drained_by_vm() {
     );
     assert!(
         state.handled,
-        "unhandled fetch rejection must be drained (marked handled by `process_pending_rejections`) — pre-R14 this stayed false because `reject_promise_sync` bypassed the queue"
+        "unhandled fetch rejection must be drained (marked handled by the report) — pre-R14 this stayed false because `reject_promise_sync` bypassed the queue"
     );
 }
 

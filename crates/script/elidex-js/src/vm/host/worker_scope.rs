@@ -479,7 +479,7 @@ pub(in crate::vm) fn native_import_scripts(
 
         let script = crate::compiler::compile_script(&source).map_err(|e| {
             if e.is_resource_limit() {
-                return VmError::resource_limit();
+                return e.into();
             }
             VmError::type_error(format!(
                 "importScripts: failed to compile {resolved}: {e:?}"

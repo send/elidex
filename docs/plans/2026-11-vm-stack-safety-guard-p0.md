@@ -274,7 +274,8 @@ P0a-1 → `#11-event-path-window-missing` PR-A (PM 540 (2)): PR-A's mock `Script
 (`event_dispatch/test_support.rs`) and its edits to `script_dispatch_event_core` are written against
 `call_listener -> Result<(), ScriptFailure>` (P0a-1 §4.5; no revert under β); if P0a-1 is late for
 PR-A's schedule, the PM decides (P0a-1 §9 item 5).
-**PR-1's precondition** is an empty `# pending` section (§7 L-1). Every other memo of the program points
+**PR-1's precondition** is an empty `# pending` section (§7 L-1). PR-1a, the checks at CP-1 / CP-2, goes
+ahead of it (PM 2162; reason: PR-1's header, "Split, 2026-12-20"), so §0.3's order holds for the rest of PR-1. Every other memo of the program points
 here for edges and dates and does not restate them.
 
 **Schedule (the one home of the P0 / L3 dates; L3 estimates via PM, 11-08).**

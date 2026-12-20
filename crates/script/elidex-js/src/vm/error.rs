@@ -10,8 +10,8 @@ use super::coerce::{self, PropertyResult};
 use super::value::{JsValue, ObjectId, ObjectKind, PropertyKey, StringId};
 use super::VmInner;
 
-/// The message of a [`VmErrorKind::ResourceLimit`] error, and of the
-/// `RangeError` it materialises as (P0 umbrella §4 C-3,
+/// The message of a stack probe's [`VmErrorKind::ResourceLimit`] error, and
+/// of the `RangeError` it materialises as (P0 umbrella §4 C-3,
 /// `docs/plans/2026-11-vm-stack-safety-guard-p0.md`).  VM-defined wording:
 /// no spec defines a resource limit.
 pub const STACK_EXHAUSTED_MSG: &str = "Maximum call stack size exceeded";
@@ -41,10 +41,11 @@ pub enum VmErrorKind {
     /// A resource limit: a probe found too little stack for the step it
     /// guards, and the step was interrupted there (a throw completion; P0
     /// umbrella §4 C-1, `docs/plans/2026-11-vm-stack-safety-guard-p0.md`).
-    /// Built only by [`VmError::resource_limit`]; nothing rewrites it, so
+    /// Built by [`VmError::resource_limit`], and from a compiler error of
+    /// that kind, whose text it keeps; nothing rewrites it, so
     /// [`VmError::is_resource_limit`] holds until a consumer surfaces it
     /// (C-3).  `vm_error_to_thrown` materialises it as a `RangeError` with
-    /// `STACK_EXHAUSTED_MSG`.  Not a spec error kind: no spec defines a
+    /// the same message.  Not a spec error kind: no spec defines a
     /// resource limit (VM-defined).
     ResourceLimit,
     /// A DOMException (WHATWG WebIDL §3.14).  The `name` field holds
@@ -80,6 +81,22 @@ impl fmt::Display for VmError {
 }
 
 impl std::error::Error for VmError {}
+
+/// What went wrong while compiling keeps its kind and its text.  The kind
+/// matters because a resource limit is not a verdict about the source
+/// (ECMA-262 §17 paragraph 3: not an early error).
+impl From<crate::compiler::CompileError> for VmError {
+    fn from(error: crate::compiler::CompileError) -> Self {
+        use crate::compiler::CompileErrorKind;
+        Self {
+            kind: match error.kind {
+                CompileErrorKind::Syntax => VmErrorKind::CompileError,
+                CompileErrorKind::ResourceLimit => VmErrorKind::ResourceLimit,
+            },
+            message: error.message,
+        }
+    }
+}
 
 impl VmErrorKind {
     /// The JS error class a kind materialises as in `vm_error_to_thrown`

@@ -34,7 +34,7 @@ pub use margin::resolve_margin;
 
 use children::shift_block_children;
 use margin::{apply_margin_auto_centering, collapse_margins};
-use replaced::{resolve_replaced_height, resolve_replaced_width};
+pub(crate) use replaced::used_replaced_size;
 
 /// Returns `true` if the display value establishes a block-level box.
 ///
@@ -261,7 +261,22 @@ pub fn layout_block_inner(
         sizing.fit = crate::FitTarget::None;
     }
     let (assigned_inline, assigned_block) = sizing.axes(is_horizontal);
-    let target = sizing.target();
+    let replaced = intrinsic.map(|natural| {
+        established.unwrap_or_else(|| {
+            let reference = elidex_plugin::Size {
+                width: width_reference,
+                height: containing_height,
+            };
+            used_replaced_size(
+                &style,
+                natural,
+                sizing.target(),
+                reference,
+                &padding,
+                &border,
+            )
+        })
+    });
 
     // --- Resolve inline-size ---
     // CSS: `width` and `height` are physical properties. In vertical modes,
@@ -283,14 +298,11 @@ pub fn layout_block_inner(
     let inline_extra = margin_inline_start_raw + margin_inline_end_raw + i_pb;
     let mut content_inline = if let Some(size) = assigned_inline {
         size
-    } else if let Some(intr) = intrinsic {
-        // Replaced element: resolve physical dimensions, then extract inline-axis.
-        let phys_w =
-            resolve_replaced_width(&style, width_reference, intr, target, &padding, &border);
+    } else if let Some(size) = replaced {
         if is_horizontal {
-            phys_w
+            size.width
         } else {
-            resolve_replaced_height(&style, phys_w, intr, target, &padding, &border)
+            size.height
         }
     } else {
         AxisSizing::new(&style, is_horizontal).preferred(
@@ -299,12 +311,11 @@ pub fn layout_block_inner(
             i_pb,
         )
     };
-    if assigned_inline.is_none() {
+    if assigned_inline.is_none() && replaced.is_none() {
         content_inline = AxisSizing::new(&style, is_horizontal).constrained(
             content_inline,
-            containing_inline,
+            inline_reference,
             i_pb,
-            intrinsic.is_some(),
         );
     }
 
@@ -434,13 +445,11 @@ pub fn layout_block_inner(
         }
     });
 
-    let content_block = if let Some(intr) = intrinsic {
-        if let Some(size) = assigned_block {
-            size
-        } else if is_horizontal {
-            resolve_replaced_height(&style, content_inline, intr, target, &padding, &border)
+    let content_block = if let Some(size) = replaced {
+        if is_horizontal {
+            size.height
         } else {
-            resolve_replaced_width(&style, width_reference, intr, target, &padding, &border)
+            size.width
         }
     } else if children.is_empty() || depth >= MAX_LAYOUT_DEPTH {
         0.0
@@ -592,6 +601,7 @@ pub fn layout_block_inner(
             &children,
             inline_size,
             entity,
+            child_containing_block,
             Point::new(content_x, content_y),
             &env,
             inline_frag_constraint.as_ref(),
@@ -612,13 +622,15 @@ pub fn layout_block_inner(
 
     // --- Resolve block-size ---
     let block_size = assigned_block.unwrap_or_else(|| {
+        if replaced.is_some() {
+            return content_block;
+        }
         resolve_block_height(
             &style,
             content_block,
             containing_block,
             &padding,
             &border,
-            intrinsic.is_some(),
             &wm,
         )
     });
@@ -674,10 +686,27 @@ pub fn layout_block_inner(
     }
 
     // Layout positioned descendants owned by this containing block.
-    let is_root = dom.get_parent(entity).is_none();
-    let is_cb = style.position != Position::Static || is_root || style.has_transform;
-    if is_cb {
-        let pb = lb.padding_box();
+    // Screen and paged document entries with a viewport finish in the
+    // orchestrator. A width-only block entry has no such caller.
+    let root = input.depth == 0 && dom.get_parent(entity).is_none();
+    let document = root && dom.document_root() == Some(entity);
+    let standalone = root && (!document || input.viewport.is_none());
+    if !input.is_probe
+        && (standalone || (!document && crate::positioned::owns_positioned_descendants(&style)))
+    {
+        let pb = if document {
+            Rect::new(
+                input.offset.x,
+                input.offset.y,
+                input.containing.width,
+                input
+                    .containing
+                    .height
+                    .unwrap_or(lb.padding_box().size.height),
+            )
+        } else {
+            lb.padding_box()
+        };
         let pos_env = crate::LayoutEnv::from_input(input, layout_child);
         crate::positioned::layout_positioned_children(
             dom,
@@ -686,6 +715,7 @@ pub fn layout_block_inner(
             &static_positions_stash,
             &pos_env,
         );
+        static_positions_stash = std::collections::HashMap::new();
     }
 
     // Inline-only fragmentation break: return directly without wrapping
@@ -693,6 +723,7 @@ pub fn layout_block_inner(
     if let Some((first, progress)) = inline_progress {
         return crate::LayoutOutcome {
             layout_box: lb,
+            static_positions: static_positions_stash,
             break_token: Some(crate::BreakToken {
                 entity,
                 consumed_block_size: inline_content_block + block_start_pb,
@@ -711,6 +742,7 @@ pub fn layout_block_inner(
         child_bt.consumed_block_size += block_start_pb;
         return crate::LayoutOutcome {
             layout_box: lb,
+            static_positions: static_positions_stash,
             break_token: Some(child_bt),
             propagated_break_before,
             propagated_break_after,
@@ -719,6 +751,7 @@ pub fn layout_block_inner(
 
     crate::LayoutOutcome {
         layout_box: lb,
+        static_positions: static_positions_stash,
         break_token: None,
         propagated_break_before,
         propagated_break_after,

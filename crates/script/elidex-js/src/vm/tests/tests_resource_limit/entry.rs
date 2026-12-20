@@ -26,6 +26,13 @@ fn rl_identity_predicates() {
     };
     assert!(!syntax.is_resource_limit());
     assert!(limit.is_resource_limit());
+    // The conversion keeps the kind and the compiler's own text.
+    for (error, text) in [(syntax, "CompileError: x"), (limit, "RangeError: x")] {
+        let is_limit = error.is_resource_limit();
+        let error = VmError::from(error);
+        assert_eq!(error.is_resource_limit(), is_limit);
+        assert_eq!(error.to_string(), text);
+    }
     // Every existing construction is `Syntax`.
     let parse_err = crate::compiler::compile_script("let let = 1;").unwrap_err();
     assert_eq!(parse_err.kind, CompileErrorKind::Syntax);

@@ -101,7 +101,7 @@ impl VmInner {
 
         // 2. hashchange — ENQUEUED (§7.4.6.2 step 7.4.5 "queue a global task on
         //    the DOM manipulation task source"). Enqueue then settle it within
-        //    this turn, AFTER the synchronous popstate. `drain_tasks` runs a
+        //    this turn, AFTER the synchronous popstate. The drain runs a
         //    microtask checkpoint after the task and is reentrancy-guarded +
         //    idempotent, so a later shell task-drain is a safe no-op.
         if let Some((old_url, new_url)) = hashchange {
@@ -111,7 +111,7 @@ impl VmInner {
                 old_url_sid,
                 new_url_sid,
             });
-            self.drain_tasks();
+            self.settle_tasks_and_reactions();
         }
     }
 

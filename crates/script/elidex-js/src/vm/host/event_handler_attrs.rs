@@ -706,7 +706,7 @@ impl VmInner {
         let wrapped = format!("(function (event) {{\n{source}\n}})");
         let script = match compile_function_expression(&wrapped) {
             Ok(script) => script,
-            Err(e) if e.is_resource_limit() => return Err(VmError::resource_limit()),
+            Err(e) if e.is_resource_limit() => return Err(e.into()),
             Err(e) => {
                 let error = VmError::syntax_error(e.message);
                 self.report_exception("JS Event Handler Error", &error);
