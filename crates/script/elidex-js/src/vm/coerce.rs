@@ -755,6 +755,43 @@ pub(crate) fn abstract_eq(vm: &mut VmInner, a: JsValue, b: JsValue) -> Result<bo
             abstract_eq(vm, JsValue::Number(n), b)?
         }
 
+        // BigInt == String → parse string as BigInt
+        (JsValue::BigInt(bi), JsValue::String(s)) | (JsValue::String(s), JsValue::BigInt(bi)) => {
+            let text = vm.strings.get_utf8(s);
+            match super::dispatch_helpers::parse_bigint_literal(trim_js(&text)) {
+                Some(parsed) => vm.bigints.get(bi) == &parsed,
+                None => false,
+            }
+        }
+
+        // Boolean == x → ToNumber(Boolean) == x
+        (JsValue::Boolean(bl), _) => {
+            let n = if bl { 1.0 } else { 0.0 };
+            abstract_eq(vm, JsValue::Number(n), b)?
+        }
+        (_, JsValue::Boolean(bl)) => {
+            let n = if bl { 1.0 } else { 0.0 };
+            abstract_eq(vm, a, JsValue::Number(n))?
+        }
+
+        // ECMA-262 §7.2.13 steps 11–12. Only these primitives trigger
+        // ToPrimitive. Ordinary object comparisons with null or undefined
+        // fall through to step 14 without running user code.
+        (
+            JsValue::String(_) | JsValue::Number(_) | JsValue::BigInt(_) | JsValue::Symbol(_),
+            JsValue::Object(_),
+        ) => {
+            let prim = vm.to_primitive(b, "default")?;
+            abstract_eq(vm, a, prim)?
+        }
+        (
+            JsValue::Object(_),
+            JsValue::String(_) | JsValue::Number(_) | JsValue::BigInt(_) | JsValue::Symbol(_),
+        ) => {
+            let prim = vm.to_primitive(a, "default")?;
+            abstract_eq(vm, prim, b)?
+        }
+
         // BigInt == BigInt handled by same_type above.
         // §7.2.13 steps 13–14 compare a finite Number by mathematical value.
         // A non-finite Number compares unequal.
@@ -781,55 +818,6 @@ pub(crate) fn abstract_eq(vm: &mut VmInner, a: JsValue, b: JsValue) -> Result<bo
             }
         }
 
-        // BigInt == String → parse string as BigInt
-        (JsValue::BigInt(bi), JsValue::String(s)) | (JsValue::String(s), JsValue::BigInt(bi)) => {
-            let text = vm.strings.get_utf8(s);
-            match super::dispatch_helpers::parse_bigint_literal(trim_js(&text)) {
-                Some(parsed) => vm.bigints.get(bi) == &parsed,
-                None => false,
-            }
-        }
-
-        // BigInt == Boolean: compare against canonical 0n / 1n without
-        // constructing a temporary BigInt.
-        (JsValue::BigInt(bi), JsValue::Boolean(bl))
-        | (JsValue::Boolean(bl), JsValue::BigInt(bi)) => {
-            use num_traits::{One, Zero};
-            let v = vm.bigints.get(bi);
-            if bl {
-                v.is_one()
-            } else {
-                v.is_zero()
-            }
-        }
-
-        // #11-vm-loose-equality-symbol-and-nullish-object
-        // VM defect: this arm also rejects Symbol/Object pairs. §7.2.13
-        // steps 11–12 require converting that object before comparison.
-        (JsValue::Symbol(_), _) | (_, JsValue::Symbol(_)) => false,
-
-        // Boolean == x → ToNumber(Boolean) == x
-        (JsValue::Boolean(bl), _) => {
-            let n = if bl { 1.0 } else { 0.0 };
-            abstract_eq(vm, JsValue::Number(n), b)?
-        }
-        (_, JsValue::Boolean(bl)) => {
-            let n = if bl { 1.0 } else { 0.0 };
-            abstract_eq(vm, a, JsValue::Number(n))?
-        }
-
-        // #11-vm-loose-equality-symbol-and-nullish-object
-        // §7.2.13 steps 11–12 convert the object when paired with a String,
-        // Number, BigInt or Symbol. VM defect: these arms also convert an
-        // ordinary object paired with null or undefined. Step 14 returns false.
-        (JsValue::Object(_), _) => {
-            let prim = vm.to_primitive(a, "default")?;
-            abstract_eq(vm, prim, b)?
-        }
-        (_, JsValue::Object(_)) => {
-            let prim = vm.to_primitive(b, "default")?;
-            abstract_eq(vm, a, prim)?
-        }
         _ => false,
     })
 }
