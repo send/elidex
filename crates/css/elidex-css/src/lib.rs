@@ -22,16 +22,18 @@ mod values;
 // with the `CssColor` type, so CSS and `elidex-form` share one color-parse home.
 // Re-exported here so existing `elidex_css::parse_color` callers stay unchanged.
 pub use declaration::{
-    declaration_members, parse_declaration_block, parse_declaration_block_with_registry,
-    parse_inline_style, parse_value_for_property, parse_var_function,
-    serialize_declaration_value_for_storage, shorthand_family, shorthand_longhands, Declaration,
-    Origin,
+    css_style_attributes, declaration_members, parse_declaration_block,
+    parse_declaration_block_with_registry, parse_inline_style, parse_value_for_property,
+    parse_var_function, serialize_declaration_value_for_storage, shorthand_family,
+    shorthand_longhands, Declaration, Origin,
 };
 pub use escape::escape_ident;
 pub use page::{parse_page_size, PageAlternative, PageRule};
+#[cfg(any(test, feature = "fixtures"))]
+pub use parser::parse_stylesheet;
 pub use parser::{
-    parse_single_rule, parse_single_rule_with_registry, parse_stylesheet,
-    parse_stylesheet_with_registry, CssRule, Stylesheet,
+    parse_single_rule, parse_single_rule_with_registry, parse_stylesheet_with_registry, CssRule,
+    Stylesheet,
 };
 pub use selector::{
     parse_selector_from_str, parse_selector_list, AnPlusB, AttributeMatcher, MatchesAnyKind,

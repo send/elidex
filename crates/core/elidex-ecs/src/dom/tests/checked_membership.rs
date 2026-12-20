@@ -94,7 +94,9 @@ fn relation_appearance_removal_and_clone_change_a_foreign_stop() {
         let x = elem(&mut twin, "span");
         dom.edit_slot_topology_fixture(a, |w| {
             w.get::<&mut TreeRelation>(a).unwrap().next_sibling = Some(x);
-            w.get::<&mut TreeRelation>(p).unwrap().last_child = Some(x);
+            let mut links = w.get::<&mut TreeRelation>(p).unwrap();
+            links.last_child = Some(x);
+            links.exposed_child_count = 2;
         });
         let check = |dom: &mut EcsDom, stop| {
             assert_eq!(dom.checked_physical_children(p), (vec![a], Err(stop)));
@@ -299,7 +301,10 @@ fn foreign_link_edits_invalidate_positive_and_negative_answers_lazily() {
     let first = append(&mut dom, owner);
     let foreign = append(&mut dom, foreign_parent);
     dom.edit_slot_topology_fixture(owner, |world| {
-        world.get::<&mut TreeRelation>(owner).unwrap().last_child = Some(foreign);
+        let mut links = world.get::<&mut TreeRelation>(owner).unwrap();
+        links.last_child = Some(foreign);
+        links.exposed_child_count = 2;
+        drop(links);
         world.get::<&mut TreeRelation>(first).unwrap().next_sibling = Some(foreign);
     });
     prefix_oracle(&mut dom, owner, &[first, foreign]);

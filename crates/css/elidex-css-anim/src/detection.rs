@@ -59,18 +59,9 @@ pub fn detect_transitions(
         let Some(idx) = find_transition_index(&anim_style.transition_property, property) else {
             continue;
         };
-        let duration = get_cyclic(&anim_style.transition_duration, idx)
-            .copied()
-            .unwrap_or(0.0);
-        // CSS Transitions §2.2: negative durations are invalid; skip them.
-        // Zero-duration transitions are allowed — they complete immediately
-        // but still fire transitionrun/transitionstart/transitionend events.
-        if duration < 0.0 {
+        let Some((duration, delay)) = positive_timing(anim_style, idx) else {
             continue;
-        }
-        let delay = get_cyclic(&anim_style.transition_delay, idx)
-            .copied()
-            .unwrap_or(0.0);
+        };
         let timing = get_cyclic(&anim_style.transition_timing_function, idx)
             .cloned()
             .unwrap_or_default();
@@ -79,8 +70,8 @@ pub fn detect_transitions(
             property: property.clone(),
             from: old_value.clone(),
             to: new_value.clone(),
-            duration: crate::time::duration(duration),
-            delay: crate::time::delay(delay),
+            duration,
+            delay,
             timing_function: timing,
         });
 
@@ -90,6 +81,22 @@ pub fn detect_transitions(
     }
 
     detected
+}
+
+/// CSS Transitions 1 §3 #starting, steps 1 and 4.2. A matching property
+/// can keep its endpoint even if the new timing would not start a transition.
+pub(crate) fn positive_timing(style: &AnimStyle, index: usize) -> Option<(f32, f32)> {
+    let duration = crate::time::duration(
+        get_cyclic(&style.transition_duration, index)
+            .copied()
+            .unwrap_or_default(),
+    );
+    let delay = crate::time::delay(
+        get_cyclic(&style.transition_delay, index)
+            .copied()
+            .unwrap_or_default(),
+    );
+    (duration + delay > 0.0).then_some((duration, delay))
 }
 
 /// Find the index of a property in the transition-property list.
@@ -246,8 +253,6 @@ mod tests {
         assert!(detected.is_empty());
     }
 
-    // CSS Transitions §2.2: zero-duration transitions are valid and complete
-    // immediately. Negative durations are invalid and should be skipped.
     #[test]
     fn detect_no_transition_negative_duration() {
         let style = make_anim_style("opacity", -1.0);
@@ -335,22 +340,26 @@ mod tests {
         );
     }
 
-    // S4-7: Zero-duration transitions should be detected (not skipped).
     #[test]
-    fn zero_duration_transition_detected() {
-        let style = make_anim_style("opacity", 0.0);
+    fn transition_requires_positive_combined_duration() {
         let changes = vec![(
             "opacity".into(),
             CssValue::Number(1.0),
             CssValue::Number(0.0),
         )];
-        let detected = detect_transitions(&style, &changes);
-        assert_eq!(
-            detected.len(),
-            1,
-            "zero-duration transition should be detected"
-        );
-        assert_eq!(detected[0].duration, 0.0);
+        for (duration, delay, starts) in [
+            (0.0, 0.0, false),
+            (0.0, 0.5, true),
+            (1.0, -1.0, false),
+            (1.0, -1.5, false),
+            (1.0, -0.5, true),
+            (-1.0, 0.5, true),
+        ] {
+            let mut style = make_anim_style("opacity", duration);
+            style.transition_delay = vec![delay];
+            let detected = detect_transitions(&style, &changes);
+            assert_eq!(detected.len(), usize::from(starts), "{duration} + {delay}");
+        }
     }
 
     #[test]

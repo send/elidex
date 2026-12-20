@@ -66,12 +66,6 @@ fn read_u16(bytecode: &[u8], ip: &mut usize) -> u16 {
     lo | (hi << 8)
 }
 
-/// Read an i16 (little-endian) from bytecode at `ip`, advancing ip.
-#[inline]
-fn read_i16(bytecode: &[u8], ip: &mut usize) -> i16 {
-    read_u16(bytecode, ip).cast_signed()
-}
-
 /// Read an i8 from bytecode at `ip`, advancing ip.
 #[inline]
 fn read_i8(bytecode: &[u8], ip: &mut usize) -> i8 {
@@ -134,15 +128,18 @@ impl VmInner {
         read_u16(bc, &mut frame.ip)
     }
 
-    pub(crate) fn read_i16_op(&mut self) -> i16 {
+    pub(crate) fn read_u32_op(&mut self) -> u32 {
         let frame = self.frames.last_mut().unwrap();
         let bc = &self.compiled_functions[frame.func_id.0 as usize].bytecode;
-        read_i16(bc, &mut frame.ip)
+        let word = crate::bytecode::control::word(bc, frame.ip);
+        frame.ip += 4;
+        word
     }
 
-    pub(crate) fn jump_relative(&mut self, offset: i16) {
+    pub(crate) fn jump_relative(&mut self, offset: i32) {
         let frame = self.frames.last_mut().unwrap();
-        let new_ip = frame.ip.wrapping_add_signed(offset as isize);
+        let end = u32::try_from(frame.ip).expect("compiled bytecode fits the PC range");
+        let new_ip = crate::bytecode::control::destination(end, offset) as usize;
         let bytecode_len = self.compiled_functions[frame.func_id.0 as usize]
             .bytecode
             .len();
@@ -214,6 +211,7 @@ impl VmInner {
                 Ok(JsValue::BigInt(id))
             }
             Constant::Function(_) // loaded via Closure opcode, not PushConst
+            | Constant::RegisteredFunction(_)
             | Constant::TemplateObject { .. } => Ok(JsValue::Undefined),
         }
     }
@@ -253,7 +251,7 @@ impl VmInner {
 // - `op_pop_under` can fail *only* by breaking a stack invariant, so its arm
 //   propagates with `?` and leaves `run()` by the hard path — the same exit
 //   `Op::Swap` has always taken inline for the identical condition.
-// - `op_get_elem_ref` / `op_inc_dec_elem` / `op_throw_unsupported` can also
+// - `op_get_elem_ref` / `op_inc_dec_elem` / `op_throw_type_error` can also
 //   raise a JS-level error, so their arms hand everything to `throw_error` and
 //   handler search works normally.  That leaves their (unreachable-by-
 //   construction) invariant guards catchable, which is what every pre-existing
@@ -372,13 +370,29 @@ impl VmInner {
         Ok(())
     }
 
-    /// `Op::ThrowUnsupported` — build the `TypeError` for a construct the
-    /// compiler cannot lower yet. Always throws; control never falls through.
-    ///
-    /// Throwing here rather than refusing to compile keeps the failure scoped to
-    /// the statement that runs it (umbrella I-1: loud **and** scoped) and
-    /// catchable, mirroring how `Op::CheckTdz` raises the TDZ `ReferenceError`.
-    pub(super) fn op_throw_unsupported(&mut self, func_id: FuncId) -> VmError {
+    /// ECMA-262 §7.1.3 and §13.4.2.1–§13.4.5.1. A BigInt result of
+    /// ToPrimitive must bypass ToNumber, including when the input was boxed.
+    pub(super) fn update_numeric(
+        &mut self,
+        value: JsValue,
+        increment: bool,
+    ) -> Result<JsValue, VmError> {
+        let primitive = self.to_primitive(value, "number")?;
+        if let JsValue::BigInt(id) = primitive {
+            let old = self.bigints.get(id);
+            let new = if increment { old + 1_u8 } else { old - 1_u8 };
+            return Ok(JsValue::BigInt(self.bigints.alloc(new)));
+        }
+        let old = to_number(self, primitive)?;
+        Ok(JsValue::Number(if increment {
+            old + 1.0
+        } else {
+            old - 1.0
+        }))
+    }
+
+    /// Build a catchable TypeError only at the executed instruction.
+    pub(super) fn op_throw_type_error(&mut self, func_id: FuncId) -> VmError {
         let idx = self.read_u16_op();
         match self.load_constant(func_id, idx) {
             Ok(JsValue::String(id)) => {

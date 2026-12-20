@@ -90,6 +90,7 @@ fn promise_construct_resolves() {
 // (#11-vm-native-illegal-constructor-shape §3.2 + AbortSignal)
 // ---------------------------------------------------------------------------
 
+#[cfg(feature = "engine")]
 #[test]
 fn illegal_constructor_both_modes_all_sites() {
     // Every WebIDL interface object that declares no constructor
@@ -128,6 +129,7 @@ fn illegal_constructor_both_modes_all_sites() {
     assert_illegal_constructor("Storage");
 }
 
+#[cfg(feature = "engine")]
 #[test]
 fn illegal_constructor_distinct_from_typedarray_carveout() {
     // The abstract intrinsic throws TypeError at step 1. The VM chooses a diagnostic distinct

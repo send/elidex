@@ -536,15 +536,20 @@ impl EcsDom {
 
         if let Some(prev_entity) = prev {
             self.update_rel(prev_entity, |rel| rel.next_sibling = Some(node));
-        } else {
-            self.update_rel(parent, |rel| rel.first_child = Some(node));
         }
-
         if let Some(next_entity) = next {
             self.update_rel(next_entity, |rel| rel.prev_sibling = Some(node));
-        } else {
-            self.update_rel(parent, |rel| rel.last_child = Some(node));
         }
+        let exposed = !self.is_shadow_root(node);
+        self.update_rel(parent, |rel| {
+            if prev.is_none() {
+                rel.first_child = Some(node);
+            }
+            if next.is_none() {
+                rel.last_child = Some(node);
+            }
+            rel.exposed_child_count += usize::from(exposed);
+        });
         self.publish_link_version(
             parent,
             node,
@@ -572,7 +577,11 @@ impl EcsDom {
             self.update_rel(next_entity, |rel| rel.prev_sibling = prev);
         }
 
+        let shadow_root = self.is_shadow_root(entity);
         self.update_rel(parent, |rel| {
+            if !shadow_root {
+                rel.exposed_child_count -= 1;
+            }
             if rel.first_child == Some(entity) {
                 rel.first_child = next;
             }
@@ -581,7 +590,7 @@ impl EcsDom {
             }
         });
         self.clear_rel(entity);
-        if self.is_shadow_root(entity) {
+        if shadow_root {
             // Its children's flat parent changed at this physical boundary.
             self.rev_version(entity);
         }
@@ -599,14 +608,11 @@ impl EcsDom {
 
     /// Centralized `MutationEvent::Insert` fire site for tree mutations.
     ///
-    /// Per the light-tree-only contract, the event is suppressed when
-    /// **either** `node` or `parent` is itself a shadow root —
-    /// shadow roots are internal to the engine and shadow-tree
-    /// mutations under the root must not surface to light-tree
-    /// consumers (e.g. Range live-tracking). Deeper mutations within
-    /// the shadow tree (where `parent` is a normal element inside the
-    /// shadow tree) are NOT filtered here — those consumers should
-    /// filter by tree root if they want light-tree-only events.
+    /// No event is fired when `node` is itself a shadow root: attaching one
+    /// to its host is not an insertion (DOM §4.8). Mutations inside a shadow
+    /// tree, directly under the root included, fire like any other; DOM
+    /// §4.2.3 *insert* does not depend on the kind of tree. A consumer that
+    /// concerns one kind of tree filters by tree root itself.
     ///
     /// `was_connected` is the connectedness of `node` BEFORE this
     /// mutation began (captured by callers via [`Self::is_connected`]
@@ -620,7 +626,7 @@ impl EcsDom {
         index: usize,
         was_connected: bool,
     ) {
-        if self.is_shadow_root(node) || self.is_shadow_root(parent) {
+        if self.is_shadow_root(node) {
             return;
         }
         let event = MutationEvent::Insert {
@@ -653,11 +659,10 @@ impl EcsDom {
         // update steps, and thus no blur or change events are fired" (focusout
         // / focusin too, as those only fire via the steps that don't run) — so
         // this is a silent component mutation (the event-dispatching focusing
-        // steps stay engine-bound in the shell). Run it BEFORE the light-tree
-        // event suppression below
-        // and via the SHADOW-INCLUSIVE `is_connected` (not the light-tree
+        // steps stay engine-bound in the shell). Run it before the
+        // shadow-root return below, and via the SHADOW-INCLUSIVE `is_connected` (not the light-tree
         // `descendants` snapshot), so focus held inside a removed host's shadow
-        // tree — or a light child of a removed shadow root — is still reset.
+        // tree, or in the tree of a removed shadow root, is still reset.
         // Only the removal of a previously-connected node can disconnect the
         // (connected-by-construction) holder, so gate on `was_connected`.
         //
@@ -674,7 +679,7 @@ impl EcsDom {
         if was_connected {
             self.clear_focus_if_disconnected();
         }
-        if self.is_shadow_root(node) || self.is_shadow_root(parent) {
+        if self.is_shadow_root(node) {
             return;
         }
         // PR186 R2 #3: snapshot the light-tree inclusive-descendant
@@ -702,8 +707,8 @@ impl EcsDom {
     /// on removal, *silent*: no events). Single-focus ⇒ at most one holder; the
     /// `is_connected` check is **shadow-inclusive** (it walks the shadow-
     /// including ancestor chain), so this uniformly covers light-tree removal,
-    /// a removed shadow host whose shadow tree held focus, and a removed shadow
-    /// root's light children — none of which the light-tree event path reaches.
+    /// a removed shadow host whose shadow tree held focus, and the tree of a
+    /// removed shadow root.
     /// Despawn-based removal needs no hook (hecs drops the component with the
     /// entity); this covers detach-without-despawn — including
     /// [`EcsDom::destroy_entity`]'s no-dispatcher path, which orphans (does not

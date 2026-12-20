@@ -48,8 +48,9 @@
 
 use elidex_ecs::NodeKind;
 use elidex_script_session::{
-    event_handler_attr_event_type, event_handler_attr_spec_level, HandlerReconcile, HandlerScope,
-    ListenerId, EVENT_HANDLER_ATTRS, WORKER_EVENT_HANDLER_ATTRS, WORKER_OBJECT_EVENT_HANDLER_ATTRS,
+    event_handler_attr_event_type, event_handler_attr_spec_level, HandlerCompiled,
+    HandlerReconcile, HandlerScope, ListenerId, ScriptFailure, EVENT_HANDLER_ATTRS,
+    WORKER_EVENT_HANDLER_ATTRS, WORKER_OBJECT_EVENT_HANDLER_ATTRS,
 };
 
 use super::super::shape::PropertyAttrs;
@@ -57,6 +58,7 @@ use super::super::value::{JsValue, NativeContext, ObjectId, VmError};
 use super::super::{NativeFn, VmInner};
 use super::dispatch_target::{target_from_this, DispatchTarget};
 use super::event_target::require_receiver;
+use crate::compiler::compile_function_expression;
 
 // ---------------------------------------------------------------------------
 // Install
@@ -330,11 +332,7 @@ fn native_event_handler_get(
     let Some(entity) = require_handler_receiver(ctx, this, &format!("on{event_type}"))? else {
         return Ok(JsValue::Null);
     };
-    Ok(read_event_handler(
-        ctx,
-        DispatchTarget::Node(entity),
-        &event_type,
-    ))
+    read_event_handler(ctx, DispatchTarget::Node(entity), &event_type)
 }
 
 /// Shared setter for every event-handler IDL attribute (WHATWG HTML
@@ -386,7 +384,7 @@ pub(super) fn native_vm_event_handler_get(
     let Some(target) = vm_handler_target(ctx, this) else {
         return Ok(JsValue::Null);
     };
-    Ok(read_event_handler(ctx, target, &event_type))
+    read_event_handler(ctx, target, &event_type)
 }
 
 /// Shared setter for a non-entity EventTarget's event-handler IDL
@@ -454,11 +452,7 @@ fn native_body_weh_get(
     let Some(window_entity) = ctx.host().window_entity() else {
         return Ok(JsValue::Null);
     };
-    Ok(read_event_handler(
-        ctx,
-        DispatchTarget::Node(window_entity),
-        &event_type,
-    ))
+    read_event_handler(ctx, DispatchTarget::Node(window_entity), &event_type)
 }
 
 /// `HTMLBodyElement.prototype` WindowEventHandlers setter — brand-checks
@@ -531,6 +525,13 @@ impl VmInner {
     /// `entity` and this realm's document and sandbox flags. A no-op for
     /// `Normal` (addEventListener) listeners.
     ///
+    /// A body that is not parsable is reported here and reads as null (steps
+    /// 3.7.1-3.7.4). `Err` is a compile that stopped for another reason, the
+    /// resource limit: the value is still the raw source
+    /// ([`elidex_script_session::complete_event_handler_compile`]), and the
+    /// caller surfaces the error (a throw from the IDL getter, a report from a
+    /// dispatch).
+    ///
     /// With no `HostData` this returns; with `HostData` present but unbound
     /// `HostData::document()` / `HostData::dom()` assert (unreachable: every
     /// caller runs on a bound VM).
@@ -538,9 +539,9 @@ impl VmInner {
         &mut self,
         entity: elidex_ecs::Entity,
         id: ListenerId,
-    ) {
+    ) -> Result<(), VmError> {
         let Some(host) = self.host_data.as_deref_mut() else {
-            return;
+            return Ok(());
         };
         let document = host.document();
         let flags = host.sandbox_flags();
@@ -552,13 +553,27 @@ impl VmInner {
             });
         match action {
             HandlerReconcile::Compile(source) => {
-                if let Some(callable) =
-                    self.lazy_compile_handler(&event_handler_source_for_vm(&source))
-                {
-                    self.set_handler_callable(id, callable);
-                } else {
-                    self.remove_listener_and_prune_back_ref(id);
+                let compiled = self.lazy_compile_handler(&event_handler_source_for_vm(&source));
+                // A callable stored for an earlier value is stale whatever the
+                // outcome is: the value is raw.
+                self.remove_listener_and_prune_back_ref(id);
+                let (outcome, result) = match compiled {
+                    Ok(Some(callable)) => {
+                        self.set_handler_callable(id, callable);
+                        (Ok(HandlerCompiled::Compiled), Ok(()))
+                    }
+                    Ok(None) => (Ok(HandlerCompiled::NotParsable), Ok(())),
+                    Err(error) => (Err(ScriptFailure), Err(error)),
+                };
+                if let Some(host) = self.host_data.as_deref_mut() {
+                    elidex_script_session::complete_event_handler_compile(
+                        host.dom(),
+                        entity,
+                        id,
+                        outcome,
+                    );
                 }
+                return result;
             }
             // `Suppressed`: a stored callable is stale (the value is raw), so
             // drop it; the source stays pending in the entry.
@@ -567,6 +582,7 @@ impl VmInner {
             }
             HandlerReconcile::Unchanged => {}
         }
+        Ok(())
     }
 }
 
@@ -589,19 +605,20 @@ fn read_event_handler(
     ctx: &mut NativeContext<'_>,
     target: DispatchTarget,
     event_type: &str,
-) -> JsValue {
+) -> Result<JsValue, VmError> {
     let Some(id) = target
         .with_listeners(ctx, |listeners| listeners.find_event_handler(event_type))
         .flatten()
     else {
-        return JsValue::Null;
+        return Ok(JsValue::Null);
     };
-    target.reconcile_handler(ctx, id);
-    ctx.vm
+    target.reconcile_handler(ctx, id)?;
+    Ok(ctx
+        .vm
         .host_data
         .as_deref()
         .and_then(|h| h.get_listener(id))
-        .map_or(JsValue::Null, JsValue::Object)
+        .map_or(JsValue::Null, JsValue::Object))
 }
 
 /// Marshal a handler IDL write on `element` into
@@ -662,9 +679,10 @@ fn activate_event_handler(
 impl VmInner {
     /// Compile an inline handler body as `function (event) { <body> }` and
     /// return the callable's `ObjectId` (WHATWG HTML §8.1.8.1 "getting the
-    /// current value of the event handler" — compile step). Returns `None`
-    /// if the body is not parsable (the caller then clears the handler to
-    /// `null`). Shared by [`Self::ensure_event_handler_current`] across all
+    /// current value of the event handler" — compile step). Returns `Ok(None)`
+    /// if the body is not parsable, after reporting the SyntaxError (steps
+    /// 3.7.2-3.7.3), and `Err` if the compile stopped for another reason.
+    /// Shared by [`Self::ensure_event_handler_current`] across all
     /// dispatch paths and the getter.
     ///
     /// The body is wrapped in a function expression so a top-level `return`
@@ -672,20 +690,34 @@ impl VmInner {
     /// Compilation uses `run_script` (not `Vm::eval`) deliberately: `eval`
     /// drains the microtask + same-window task queues, which could re-enter
     /// event dispatch while this runs mid-dispatch; evaluating the function
-    /// expression only allocates the closure and never runs user code, so
-    /// no queues need draining.
+    /// expression only allocates the closure and never runs user code
+    /// ([`compile_function_expression`] rejects a body that closes the
+    /// function), so no queues need draining.
     ///
     /// The special inline-handler scope chain (`with(document)
     /// with(form-owner) with(element)`) is deferred
     /// (`#11-event-handler-attribute-edge-cases`, facet 1); `event` + `this` = currentTarget
     /// cover the common case. The 5-argument `onerror` signature is deferred
     /// (`#11-event-handler-attribute-edge-cases`, facet 2).
-    pub(in crate::vm) fn lazy_compile_handler(&mut self, source: &str) -> Option<ObjectId> {
+    pub(in crate::vm) fn lazy_compile_handler(
+        &mut self,
+        source: &str,
+    ) -> Result<Option<ObjectId>, VmError> {
         let wrapped = format!("(function (event) {{\n{source}\n}})");
-        let script = crate::compiler::compile_script(&wrapped).ok()?;
-        match self.run_script(script) {
-            Ok(JsValue::Object(id)) if self.get_object(id).kind.is_callable() => Some(id),
-            _ => None,
+        let script = match compile_function_expression(&wrapped) {
+            Ok(script) => script,
+            Err(e) if e.is_resource_limit() => return Err(e.into()),
+            Err(e) => {
+                let error = VmError::syntax_error(e.message);
+                self.report_exception("JS Event Handler Error", &error);
+                return Ok(None);
+            }
+        };
+        match self.run_script(script)? {
+            JsValue::Object(id) if self.get_object(id).kind.is_callable() => Ok(Some(id)),
+            other => Err(VmError::internal(format!(
+                "a handler's function expression evaluated to {other:?}"
+            ))),
         }
     }
 }

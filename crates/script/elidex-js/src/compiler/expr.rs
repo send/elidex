@@ -14,6 +14,7 @@ use crate::scope::ScopeAnalysis;
 use super::expr_assign::{compile_assignment, compile_identifier_load};
 use super::expr_member::{
     compile_arguments, compile_call_expr, compile_member_property, compile_optional_chain_expr,
+    CallSite,
 };
 use super::expr_object::compile_object_expr;
 use super::expr_ops::{binary_op_to_opcode, compile_unary_expr, compile_update_expr};
@@ -139,9 +140,7 @@ pub fn compile_expr(
 
         ExprKind::New { callee, arguments } => {
             compile_expr(fc, prog, analysis, func_scopes, *callee)?;
-            compile_arguments(fc, prog, analysis, func_scopes, arguments)?;
-            let argc = arguments.len() as u8;
-            fc.emit_u8(Op::New, argc);
+            compile_arguments(fc, prog, analysis, func_scopes, arguments, CallSite::New)?;
         }
 
         ExprKind::Member {

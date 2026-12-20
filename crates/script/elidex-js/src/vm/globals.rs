@@ -125,6 +125,7 @@ impl VmInner {
 
         // Array global
         self.register_array_global();
+        self.register_collections();
 
         // Math global
         self.register_math_global();
@@ -390,19 +391,8 @@ impl VmInner {
             // prototypes' policy).
             self.register_dom_token_list_prototype();
             self.register_dom_string_map_prototype();
-            // CSSStyleDeclaration.prototype — backs both `Element.style`
-            // (mutable inline) and `getComputedStyle` (read-only).
-            // Chains to `Object.prototype` (CSSOM §6.6 declares it as a
-            // plain non-EventTarget interface).  Must land before
-            // `register_html_element_prototype` is consulted by any
-            // `style` accessor invocation; placement here mirrors the
-            // DOMTokenList / DOMStringMap prototype installs that the
-            // sibling `classList` / `dataset` accessors depend on.
-            self.register_css_style_declaration_prototype();
             // CSSOM §§6.1.2, 6.4.1, 6.4.3 and 6.2.2 — CSSStyleSheet,
             // CSSRuleList, CSSStyleRule, StyleSheetList prototypes.
-            // Must land after `css_style_declaration_prototype` (the
-            // Rule-source CSSStyleDeclaration wrapper chains there).
             self.register_cssom_sheet_prototypes();
             // CSS namespace global (`CSS.escape` / `CSS.supports`) —
             // CSSOM §6.7.  Plain object on globalThis; chains to

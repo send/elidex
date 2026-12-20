@@ -54,58 +54,83 @@ pub(super) fn compile_identifier_load(
     }
 }
 
-/// Compile an identifier store (write).
-fn compile_identifier_store(
+/// Declaration initialization and PutValue differ for the same lexical slot.
+#[derive(Clone, Copy)]
+pub(super) enum Store {
+    Initialize(VarKind),
+    Assign,
+}
+
+/// ECMA-262 §9.1.1.1.5 steps 3–5. Use the same lexical position as the load.
+/// An update checks the TDZ before conversion, an assignment after the RHS.
+pub(super) fn rejects_write(
+    fc: &mut FunctionCompiler,
+    analysis: &ScopeAnalysis,
+    scope: &FunctionScope,
+    atom: Atom,
+    loc: VarLocation,
+    store: Store,
+) -> bool {
+    if let Store::Initialize(kind) = store {
+        if let VarLocation::Local(slot) = loc {
+            if matches!(kind, VarKind::Let | VarKind::Const) {
+                fc.emit_u16(Op::InitLocal, slot);
+            }
+        }
+        return false;
+    }
+    match loc {
+        VarLocation::Local(slot) => {
+            let Some(info) = scope.get_local_from_scope(atom, fc.current_scope_idx, analysis)
+            else {
+                return false;
+            };
+            debug_assert_eq!(slot, info.slot);
+            if info.needs_tdz {
+                fc.emit_u16(Op::CheckTdz, slot);
+            }
+            info.kind == BindingKind::Const
+        }
+        // Captured TDZ state belongs to #11-vm-upvalue-tdz-check.
+        VarLocation::Upvalue(idx) => scope.upvalues[usize::from(idx)].kind == BindingKind::Const,
+        VarLocation::Global | VarLocation::Module(_) => false,
+    }
+}
+
+pub(super) fn emit_const_error(fc: &mut FunctionCompiler) {
+    emit_type_error(fc, "Assignment to constant variable");
+}
+
+pub(super) fn compile_identifier_store(
     fc: &mut FunctionCompiler,
     prog: &Program,
     analysis: &ScopeAnalysis,
     func_scopes: &mut [FunctionScope],
     atom: Atom,
-) -> Result<(), CompileError> {
-    let loc = resolve_identifier(
-        atom,
-        fc.func_scope_idx,
-        fc.current_scope_idx,
-        func_scopes,
-        analysis,
-    );
+    store: Store,
+) {
+    let owner = fc.func_scope_idx;
+    let loc = resolve_identifier(atom, owner, fc.current_scope_idx, func_scopes, analysis);
+    if rejects_write(fc, analysis, &func_scopes[owner], atom, loc, store) {
+        emit_const_error(fc);
+        return;
+    }
     match loc {
-        VarLocation::Local(slot) => {
-            // Use scope-aware lookup to respect shadowing.
-            if let Some(info) = func_scopes[fc.func_scope_idx].get_local_from_scope(
-                atom,
-                fc.current_scope_idx,
-                analysis,
-            ) {
-                // Check for const assignment (ECMA-262 §13.15.2 — TypeError).
-                if info.kind == BindingKind::Const {
-                    return Err(CompileError {
-                        kind: CompileErrorKind::Syntax,
-                        message: format!(
-                            "Assignment to constant variable '{}'",
-                            prog.interner.get_utf8(atom)
-                        ),
-                    });
-                }
-                // Check TDZ for let/const bindings before writing.
-                if info.needs_tdz {
-                    fc.emit_u16(Op::CheckTdz, slot);
-                }
-            }
-            fc.emit_u16(Op::SetLocal, slot);
-        }
+        VarLocation::Local(slot) => fc.emit_u16(Op::SetLocal, slot),
         VarLocation::Upvalue(idx) => fc.emit_u16(Op::SetUpvalue, idx),
         VarLocation::Global => {
-            let name = prog.interner.get(atom);
-            let idx = fc.add_name_u16(name);
+            let idx = fc.add_name_u16(prog.interner.get(atom));
             fc.emit_u16(Op::SetGlobal, idx);
         }
         // Slot: `#11-vm-assignment-target-completeness`.
-        VarLocation::Module(_) => {
-            emit_unsupported(fc, "assignment to an imported binding is not supported");
-        }
+        VarLocation::Module(_) => emit_unsupported(
+            fc,
+            match store {
+                Store::Initialize(_) => "binding to an imported name is not supported",
+                Store::Assign => "assignment to an imported binding is not supported",
+            },
+        ),
     }
-    Ok(())
 }
 
 /// The short-circuit jump for a logical assignment operator (`&&=`, `||=`,
@@ -179,7 +204,7 @@ fn emit_logical_assign_tail(
     compile_expr(fc, prog, analysis, func_scopes, right)?;
     match store {
         LogicalStore::Ident(atom) => {
-            compile_identifier_store(fc, prog, analysis, func_scopes, atom)?;
+            compile_identifier_store(fc, prog, analysis, func_scopes, atom, Store::Assign);
         }
         LogicalStore::Elem => fc.emit(Op::SetElem),
         LogicalStore::Prop { name_idx, ic } => fc.emit_u16_u16(Op::SetProp, name_idx, ic),
@@ -238,7 +263,7 @@ pub(super) fn compile_assignment(
                     if op != AssignOp::Assign {
                         fc.emit(compound_op_to_opcode(op));
                     }
-                    compile_identifier_store(fc, prog, analysis, func_scopes, *atom)?;
+                    compile_identifier_store(fc, prog, analysis, func_scopes, *atom, Store::Assign);
                 }
                 ExprKind::Member {
                     object,
@@ -284,7 +309,7 @@ pub(super) fn compile_assignment(
 }
 
 /// The single admissibility gate for a member-assignment target: the message
-/// for [`Op::ThrowUnsupported`] when the target has no store path yet, or `None`
+/// for [`Op::ThrowTypeError`] when the target has no store path yet, or `None`
 /// when it can be lowered.
 ///
 /// Deliberately **one** decision site, evaluated *before* the
@@ -367,8 +392,12 @@ pub(super) fn unsupported_member_target(
 /// rejection instead — either at the call site or on the gate arm that supplied
 /// the message.
 pub(super) fn emit_unsupported(fc: &mut FunctionCompiler, message: &str) {
+    emit_type_error(fc, message);
+}
+
+fn emit_type_error(fc: &mut FunctionCompiler, message: &str) {
     let idx = fc.add_constant(Constant::Wtf16(message.encode_utf16().collect()));
-    fc.emit_u16(Op::ThrowUnsupported, idx);
+    fc.emit_u16(Op::ThrowTypeError, idx);
 }
 
 /// Compile assignment to a member target (`o.p = v`, `o[k] += v`, `o.p ??= v`).
@@ -474,4 +503,78 @@ fn compile_member_assignment(
     let ic = fc.alloc_ic_slot();
     fc.emit_u16_u16(Op::SetProp, idx, ic);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::compiler::resolve::build_function_scopes;
+    use crate::{analyze_scopes, parse_script};
+
+    #[test]
+    fn const_store_update_converts_before_rejecting_local_and_captured_writes() {
+        use crate::bytecode::compiled::Constant;
+        use crate::compiler::compile_script;
+
+        for (token, numeric) in [("++", Op::IncrementNumeric), ("--", Op::DecrementNumeric)] {
+            for update in [format!("x{token}"), format!("{token}x")] {
+                let source = format!("const x = 1; {update}; function f() {{ {update}; }}");
+                let script = compile_script(&source).unwrap();
+                let outer = &script.top_level;
+                let inner = outer
+                    .constants
+                    .iter()
+                    .find_map(|c| match c {
+                        Constant::Function(f) => Some(f.as_ref()),
+                        _ => None,
+                    })
+                    .unwrap();
+                for (function, load) in [(outer, Op::GetLocal), (inner, Op::GetUpvalue)] {
+                    // Decode instruction boundaries so an operand cannot match an opcode.
+                    let mut code = function.bytecode.as_slice();
+                    let mut ops = Vec::new();
+                    while let Some((&byte, rest)) = code.split_first() {
+                        let op = Op::from_byte(byte).unwrap();
+                        ops.push(op);
+                        code = &rest[op.operand_size()..];
+                    }
+                    assert!(
+                        ops.windows(3)
+                            .any(|w| w == [load, numeric, Op::ThrowTypeError]),
+                        "{source} {load:?}: {ops:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn const_store_distinguishes_initialization_for_both_locations() {
+        let program = parse_script("const x=1; function f(){return x}").program;
+        let analysis = analyze_scopes(&program);
+        let (mut scopes, _) = build_function_scopes(&analysis);
+        let name = program.interner.lookup("x");
+        for owner in [0, 1] {
+            let index = scopes[owner].scope_indices[0];
+            let mut fc = FunctionCompiler::new(owner, index, true);
+            let loc = resolve_identifier(name, owner, index, &mut scopes, &analysis);
+            assert_eq!(matches!(loc, VarLocation::Upvalue(_)), owner == 1);
+            assert!(!rejects_write(
+                &mut fc,
+                &analysis,
+                &scopes[owner],
+                name,
+                loc,
+                Store::Initialize(VarKind::Const)
+            ));
+            assert!(rejects_write(
+                &mut fc,
+                &analysis,
+                &scopes[owner],
+                name,
+                loc,
+                Store::Assign
+            ));
+        }
+    }
 }

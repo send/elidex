@@ -464,6 +464,7 @@ fn hidden_slot_tracks_its_wrapper_across_an_attachment() {
         let mut relation = world.get::<&mut TreeRelation>(wrapper).unwrap();
         relation.first_child = None;
         relation.last_child = None;
+        relation.exposed_child_count = 0;
     });
     dom.prepare_slot_projections();
     assert_eq!(

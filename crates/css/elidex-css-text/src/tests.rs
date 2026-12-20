@@ -147,6 +147,37 @@ fn list_style_type_handler_consumes_one_identifier() {
 }
 
 #[test]
+fn cssom_attribute_webkit_requires_prefixed_support() {
+    use elidex_css::css_style_attributes;
+    use elidex_plugin::CssPropertyRegistry;
+
+    let mut registry = CssPropertyRegistry::new();
+    let names = [
+        "WebkitExampleName",
+        "webkitExampleName",
+        "-webkit-example-name",
+    ];
+    registry.register_static("example-name", Box::new(TextHandler));
+    for name in names {
+        assert!(!css_style_attributes(&registry).contains_key(name));
+    }
+    registry.register_dynamic("-webkit-example-name".into(), Box::new(TextHandler));
+    registry.register_dynamic("--custom".into(), Box::new(TextHandler));
+    let attributes = css_style_attributes(&registry);
+    assert!(!attributes.contains_key("--custom"));
+    for name in names {
+        assert_eq!(attributes.get(name).copied(), Some("-webkit-example-name"));
+    }
+    for name in [
+        "webkit-example-name", // [spec] Invalid mixed CSS and IDL spelling.
+        "webkitExample-name",
+        "Webkitexamplename",
+    ] {
+        assert!(!attributes.contains_key(name));
+    }
+}
+
+#[test]
 fn property_names_count() {
     assert_eq!(TextHandler.property_names().len(), 20);
 }

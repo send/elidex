@@ -33,9 +33,15 @@ pub(crate) use pipeline::{
 pub mod quota;
 
 #[cfg(test)]
+mod forced_break_tests;
+#[cfg(test)]
+mod inline_level_tests;
+#[cfg(test)]
 mod net_test_support;
 #[cfg(test)]
 mod slot_projection_tests;
+#[cfg(test)]
+mod table_track_tests;
 #[cfg(test)]
 mod tests;
 
@@ -383,6 +389,19 @@ impl PipelineResult {
         }
     }
 
+    /// Run the tasks this document's script left queued, if there are any, and
+    /// say whether there were.  An embedded document needs this once per loop
+    /// turn: it has no network tick, and a rendering update only queues
+    /// (HTML §8.1.7.3: the update is one task, and the tasks it queues are
+    /// later ones).
+    pub(crate) fn run_queued_tasks(&mut self) -> bool {
+        if !self.runtime.has_queued_tasks() {
+            return false;
+        }
+        self.deliver_records_and_drain(&[]);
+        true
+    }
+
     /// Flush every dirty `<canvas>` into its display-list source (HTML §4.12.5),
     /// in ONE batch bracket (§4.1). Bracketed because `sync_dirty_canvases` is
     /// assume-bound (it reads the bound `EcsDom` to reach each canvas's backing
@@ -693,7 +712,7 @@ pub(crate) fn re_render(result: &mut PipelineResult) {
             std::sync::Arc::new(parse_compat_stylesheet_with_registry(
                 css,
                 elidex_css::Origin::Author,
-                Some(registry),
+                registry,
             ))
         });
     let stylesheet_refs: Vec<&Stylesheet> =

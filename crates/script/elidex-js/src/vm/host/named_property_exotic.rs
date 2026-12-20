@@ -14,7 +14,7 @@
 
 #![cfg(feature = "engine")]
 
-use super::super::value::{JsValue, ObjectId, PropertyKey, StringId, VmError};
+use super::super::value::{JsValue, ObjectId, ObjectKind, PropertyKey, StringId, VmError};
 use super::super::VmInner;
 
 /// Coerce a property key into a `StringId`, returning `None` for
@@ -30,6 +30,18 @@ pub(super) fn coerce_key_or_none(
         JsValue::Symbol(_) => None,
         _ => Some(super::super::coerce::to_string(vm, key)),
     }
+}
+
+/// Web IDL #dfn-named-property-visibility, steps 2–5. Callers check
+/// support separately. HTML DOMStringMap has `[LegacyOverrideBuiltIns]`,
+/// whereas DOM NamedNodeMap and HTMLCollection do not.
+pub(super) fn visible_for_get(vm: &VmInner, id: ObjectId, sid: StringId) -> bool {
+    let obj = vm.get_object(id);
+    obj.storage
+        .get(PropertyKey::String(sid), &vm.shapes)
+        .is_none()
+        && (matches!(obj.kind, ObjectKind::DOMStringMap { .. })
+            || !key_on_prototype_chain(vm, id, sid))
 }
 
 /// WebIDL §3.10 named-property visibility — wrappers that are *not*

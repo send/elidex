@@ -557,7 +557,7 @@ fn array_reduce_right_with_initial() {
 fn array_reduce_object_accumulator_threads_through_iterations() {
     // User callbacks can return arbitrary `JsValue::Object` handles
     // for the accumulator; the rooted-stack-slot pattern in
-    // `native_array_reduce` keeps each intermediate object reachable
+    // `array_like::callback` keeps each intermediate object reachable
     // by the GC scanner across the next `ctx.call_function`
     // boundary.  Pinning contract: object accumulator survives every
     // iteration with all properties intact (last + sum).  Pairs with

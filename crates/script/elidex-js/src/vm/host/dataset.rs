@@ -107,24 +107,7 @@ pub(crate) fn try_has(
     id: ObjectId,
     key: JsValue,
 ) -> Option<Result<bool, VmError>> {
-    let entity = entity_from_id(vm, id)?;
-    let sid = match coerce_key_or_none(vm, key)? {
-        Ok(sid) => sid,
-        Err(e) => return Some(Err(e)),
-    };
-    if key_on_prototype_chain(vm, id, sid) {
-        return None;
-    }
-    if !vm.is_bound() {
-        return None;
-    }
-    let mut ctx = NativeContext::new_call(vm);
-    let result = invoke_dom_api(&mut ctx, "dataset.get", entity, &[JsValue::String(sid)]);
-    match result {
-        Ok(JsValue::Undefined) => None,
-        Ok(_) => Some(Ok(true)),
-        Err(e) => Some(Err(e)),
-    }
+    try_get(vm, id, key).map(|result| result.map(|_| true))
 }
 
 /// `[[Get]]` trap (WebIDL §3.10 named-property getter).  Returns
@@ -134,11 +117,8 @@ pub(crate) fn try_has(
 /// keys that miss the `data-*` set, so the dispatch site falls
 /// through to the ordinary \[\[Get\]\] / prototype-chain walk.
 ///
-/// This matches WebIDL: a non-`[LegacyOverrideBuiltIns]` named
-/// property exotic provides the supported-name → value mapping, but
-/// non-matching keys still resolve through `Object.prototype`
-/// (`dataset.toString === Object.prototype.toString`,
-/// `dataset.hasOwnProperty('foo')` works).
+/// HTML #domstringmap overrides inherited keys when the attribute exists.
+/// The remaining traps are tracked by #11-domstringmap-legacy-override-builtins.
 pub(crate) fn try_get(
     vm: &mut VmInner,
     id: ObjectId,
@@ -149,10 +129,7 @@ pub(crate) fn try_get(
         Ok(sid) => sid,
         Err(e) => return Some(Err(e)),
     };
-    if key_on_prototype_chain(vm, id, sid) {
-        return None;
-    }
-    if !vm.is_bound() {
+    if !super::named_property_exotic::visible_for_get(vm, id, sid) || !vm.is_bound() {
         return None;
     }
     let mut ctx = NativeContext::new_call(vm);
