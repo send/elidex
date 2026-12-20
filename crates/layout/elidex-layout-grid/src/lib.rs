@@ -559,7 +559,7 @@ pub fn layout_grid(
     dom.set_layout_box(entity, lb.clone());
 
     // --- 15. Layout positioned descendants ---
-    // CSS Grid §11: Grid containers establish containing blocks for abs-pos
+    // CSS Grid 2 §10.1: Grid containers establish containing blocks for abs-pos
     // children. When placement properties specify grid lines, the grid area
     // is the CB; otherwise, the container padding-box is used.
     let is_root = dom.get_parent(entity).is_none();
@@ -576,28 +576,22 @@ pub fn layout_grid(
             elidex_layout_block::positioned::collect_positioned_descendants(dom, entity);
 
         let col_axis = helpers::GridAxisInfo {
-            positions: &col_positions,
-            tracks: &col_tracks,
-            gap: gap_col,
             name_map: &col_name_map,
             explicit_count: explicit_cols,
         };
         let row_axis = helpers::GridAxisInfo {
-            positions: &row_positions,
-            tracks: &row_tracks,
-            gap: gap_row,
             name_map: &row_name_map,
             explicit_count: explicit_rows,
         };
         let pos_env = elidex_layout_block::LayoutEnv::from_input(input, layout_child);
         for child in abs_children {
-            let cb = resolve_grid_abspos_cb(dom, child, &col_axis, &row_axis, content_origin, &pb);
+            let cb = resolve_grid_abspos_cb(dom, child, &col_axis, &row_axis, &placement, &pb);
             let sp = static_positions.get(&child).copied().unwrap_or(cb.origin);
             elidex_layout_block::positioned::layout_absolutely_positioned(
                 dom,
                 child,
                 &cb,
-                style.writing_mode,
+                Some(&style),
                 sp,
                 &pos_env,
             );
@@ -618,11 +612,7 @@ pub fn layout_grid(
                 dom,
                 child,
                 &cb,
-                if has_transform {
-                    style.writing_mode
-                } else {
-                    input.scroll_limits.viewport_mode
-                },
+                Some(&style),
                 sp,
                 &pos_env,
             );

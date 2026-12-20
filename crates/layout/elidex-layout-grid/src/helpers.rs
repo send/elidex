@@ -8,16 +8,13 @@ use elidex_layout_block::{
 };
 use elidex_plugin::{
     AlignContent, AlignmentSafety, ComputedStyle, CssSize, Display, EdgeSizes, GridAutoFlow,
-    JustifyContent, JustifyItems, JustifySelf, Point, Rect, Size, TrackSize,
+    JustifyContent, JustifyItems, JustifySelf, Rect, Size, TrackSize,
 };
 
 use elidex_layout_block::block::resolve_margin;
 
 /// Axis-specific grid track info for abs-pos containing block resolution.
 pub(crate) struct GridAxisInfo<'a> {
-    pub(crate) positions: &'a [f32],
-    pub(crate) tracks: &'a [track::ResolvedTrack],
-    pub(crate) gap: f32,
     pub(crate) name_map: &'a placement::LineNameMap,
     pub(crate) explicit_count: usize,
 }
@@ -427,7 +424,7 @@ pub(crate) fn distribute_tracks<D: Into<ContentDistribution>>(
 
 /// Resolve the containing block for an absolutely positioned grid child.
 ///
-/// CSS Grid §11: If the child specifies grid lines, the grid area is the CB.
+/// CSS Grid 2 §10.1: If the child specifies grid lines, the grid area is the CB.
 /// If all placement is auto, the container padding-box is used.
 /// If one axis is auto and the other is placed, the auto axis uses the
 /// full extent of the container padding-box.
@@ -436,10 +433,12 @@ pub(crate) fn resolve_grid_abspos_cb(
     child: Entity,
     col: &GridAxisInfo<'_>,
     row: &GridAxisInfo<'_>,
-    content_origin: Point,
+    grid: &crate::position::GridPlacement<'_>,
     padding_box: &Rect,
 ) -> Rect {
-    let style = elidex_layout_block::try_get_style(dom, child).unwrap_or_default();
+    let Some(style) = elidex_layout_block::try_get_style(dom, child) else {
+        return *padding_box;
+    };
 
     let col_range = resolve_abspos_axis(
         &style.grid_column_start,
@@ -454,30 +453,23 @@ pub(crate) fn resolve_grid_abspos_cb(
         row.name_map,
     );
 
-    let (x, w) = match col_range {
-        Some((start, end)) => track_range_rect(
-            col.positions,
-            col.tracks,
-            col.gap,
-            start,
-            end,
-            content_origin.x,
-        ),
-        None => (padding_box.origin.x, padding_box.size.width),
+    let (col, end_col) = col_range.unwrap_or_default();
+    let (row, end_row) = row_range.unwrap_or_default();
+    let mut area = grid.track_area(col, end_col - col, row, end_row - row);
+    let (x, y) = if grid.writing_mode.is_horizontal() {
+        (col_range, row_range)
+    } else {
+        (row_range, col_range)
     };
-    let (y, h) = match row_range {
-        Some((start, end)) => track_range_rect(
-            row.positions,
-            row.tracks,
-            row.gap,
-            start,
-            end,
-            content_origin.y,
-        ),
-        None => (padding_box.origin.y, padding_box.size.height),
-    };
-
-    Rect::new(x, y, w, h)
+    if x.is_none() {
+        area.origin.x = padding_box.origin.x;
+        area.size.width = padding_box.size.width;
+    }
+    if y.is_none() {
+        area.origin.y = padding_box.origin.y;
+        area.size.height = padding_box.size.height;
+    }
+    area
 }
 
 /// Resolve an abs-pos grid line pair to a (`start_index`, `end_index`) range.
@@ -502,43 +494,6 @@ fn resolve_abspos_axis(
         (Some(si), None) => Some((si, si + 1)),
         (None, Some(ei)) => Some((ei.saturating_sub(1), ei)),
     }
-}
-
-/// Compute the position and size for a range of tracks.
-#[allow(clippy::cast_precision_loss)] // Track counts are small.
-fn track_range_rect(
-    positions: &[f32],
-    tracks: &[track::ResolvedTrack],
-    gap: f32,
-    start: usize,
-    end: usize,
-    content_offset: f32,
-) -> (f32, f32) {
-    let start = start.min(tracks.len());
-    let end = end.min(tracks.len());
-    if start >= end || positions.is_empty() {
-        return (content_offset, 0.0);
-    }
-    let x = positions.get(start).copied().unwrap_or(0.0) + content_offset;
-    // Width = sum of tracks + gaps between them
-    let mut w = 0.0;
-    for i in start..end {
-        if let Some(t) = tracks.get(i) {
-            w += t.size;
-        }
-    }
-    if end > start + 1 {
-        let mut actual_gaps = 0;
-        for i in start..(end - 1) {
-            if tracks.get(i).is_some_and(|t| !t.collapsed)
-                && tracks.get(i + 1).is_some_and(|t| !t.collapsed)
-            {
-                actual_gaps += 1;
-            }
-        }
-        w += gap * actual_gaps as f32;
-    }
-    (x, w)
 }
 
 /// `justify-self: auto` resolves to the container's `justify-items`.

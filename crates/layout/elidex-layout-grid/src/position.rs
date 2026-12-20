@@ -125,31 +125,24 @@ pub(crate) struct GridPlacement<'a> {
 
 impl GridPlacement<'_> {
     fn area(&self, item: &GridItem) -> elidex_plugin::Rect {
+        self.track_area(item.col_start, item.col_span, item.row_start, item.row_span)
+    }
+
+    /// Map logical track ranges to physical coordinates for both in-flow
+    /// and absolutely positioned grid items (CSS Grid 2 §10.1).
+    pub(super) fn track_area(
+        &self,
+        col: usize,
+        cols: usize,
+        row: usize,
+        rows: usize,
+    ) -> elidex_plugin::Rect {
         let is_rtl = self.direction == Direction::Rtl;
         let is_horizontal_wm = self.writing_mode.is_horizontal();
-        let col_pos = self
-            .col_positions
-            .get(item.col_start)
-            .copied()
-            .unwrap_or(0.0);
-        let col_size = cell_span_size(
-            self.col_tracks,
-            self.col_positions,
-            item.col_start,
-            item.col_span,
-        );
-        let row_pos = self
-            .row_positions
-            .get(item.row_start)
-            .copied()
-            .unwrap_or(0.0);
-        let row_size = cell_span_size(
-            self.row_tracks,
-            self.row_positions,
-            item.row_start,
-            item.row_span,
-        );
-
+        let col_pos = self.col_positions.get(col).copied().unwrap_or(0.);
+        let col_size = cell_span_size(self.col_tracks, self.col_positions, col, cols);
+        let row_pos = self.row_positions.get(row).copied().unwrap_or(0.);
+        let row_size = cell_span_size(self.row_tracks, self.row_positions, row, rows);
         let (area_x, area_y, area_width, area_height) = if is_horizontal_wm {
             // RTL: mirror column position so columns flow right-to-left.
             let area_x = if is_rtl {

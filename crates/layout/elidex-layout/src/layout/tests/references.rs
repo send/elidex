@@ -85,14 +85,21 @@ fn viewport_uses_the_principal_writing_mode() {
             },
             vertical(),
         );
-        let mut style = ComputedStyle {
-            position: Position::Fixed,
-            ..block()
-        };
-        style.padding.top = Dimension::Percentage(10.);
-        let fixed = add(&mut dom, body, "div", style);
-        run(&mut dom);
-        assert_eq!(get_layout(&dom, fixed).padding.top, 30.);
+        for position in [Position::Absolute, Position::Fixed] {
+            for writing_mode in [WritingMode::HorizontalTb, WritingMode::VerticalLr] {
+                let mut style = ComputedStyle {
+                    position,
+                    writing_mode,
+                    margin_top: Dimension::Percentage(10.),
+                    ..block()
+                };
+                style.padding.top = Dimension::Percentage(10.);
+                let child = add(&mut dom, body, "div", style);
+                run(&mut dom);
+                let lb = get_layout(&dom, child);
+                assert_eq!((lb.margin.top, lb.padding.top), (30., 30.));
+            }
+        }
         assert_eq!(
             dom.world()
                 .get::<&ComputedStyle>(html)
@@ -304,5 +311,56 @@ fn absolute_flex_children_only_use_definite_heights() {
             get_layout(&dom, half).content.size.height,
         );
         assert_eq!(result, (100., expected), "{kind}");
+    }
+}
+
+#[test]
+fn positioned_grid_area_maps_tracks_before_resolving_percentages() {
+    use elidex_plugin::{GridLine, GridTrackList, TrackSize};
+    let track =
+        |size| GridTrackList::Explicit(TrackSection::from_tracks(vec![TrackSize::Length(size)]));
+    for (writing_mode, x) in [
+        (WritingMode::VerticalLr, 0.),
+        (WritingMode::VerticalRl, 40.),
+    ] {
+        let (mut dom, _, grid) = boxes(
+            block(),
+            ComputedStyle {
+                display: Display::Grid,
+                position: Position::Relative,
+                writing_mode,
+                width: Dimension::Length(200.),
+                height: Dimension::Length(100.),
+                grid_template_columns: track(80.),
+                grid_template_rows: track(160.),
+                ..block()
+            },
+        );
+        let mut style = ComputedStyle {
+            position: Position::Absolute,
+            grid_column_start: GridLine::Line(1),
+            grid_column_end: GridLine::Line(2),
+            grid_row_start: GridLine::Line(1),
+            grid_row_end: GridLine::Line(2),
+            width: Dimension::Percentage(50.),
+            height: Dimension::Length(10.),
+            left: Dimension::Percentage(10.),
+            top: Dimension::Percentage(10.),
+            margin_top: Dimension::Percentage(10.),
+            ..block()
+        };
+        style.padding.top = Dimension::Percentage(10.);
+        let child = add(&mut dom, grid, "div", style);
+        run(&mut dom);
+        let origin = get_layout(&dom, grid).content.origin;
+        let lb = get_layout(&dom, child);
+        assert_eq!(
+            (lb.margin.top, lb.padding.top, lb.content.size.width),
+            (8., 8., 80.)
+        );
+        assert_eq!(
+            lb.content.origin,
+            Point::new(origin.x + x + 16., origin.y + 24.)
+        );
     }
 }
