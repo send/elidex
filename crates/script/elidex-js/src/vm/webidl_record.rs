@@ -100,9 +100,8 @@ fn record_keys(vm: &mut VmInner, id: ObjectId) -> Result<impl Iterator<Item = Ow
 
 fn virtual_enumerable(vm: &mut VmInner, id: ObjectId, key: OwnKey) -> Result<bool, VmError> {
     let name = match key {
-        OwnKey::Dense(_) => return Ok(false),
         OwnKey::Named(PropertyKey::String(s)) => JsValue::String(s),
-        OwnKey::Named(PropertyKey::Symbol(_)) => return Ok(false),
+        OwnKey::Dense(_) | OwnKey::Named(PropertyKey::Symbol(_)) => return Ok(false),
     };
     match vm.get_object(id).kind {
         ObjectKind::DOMStringMap { .. } => dataset::try_has(vm, id, name),
