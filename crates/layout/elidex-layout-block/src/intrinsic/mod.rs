@@ -95,7 +95,7 @@ fn participating_children(dom: &EcsDom, entity: Entity) -> Vec<Entity> {
 pub fn intrinsic_on_parent_axis(
     dom: &mut EcsDom,
     entity: Entity,
-    horizontal: bool,
+    parent_mode: elidex_plugin::WritingMode,
     env: &LayoutEnv<'_>,
     grid: GridIntrinsicFn,
 ) -> IntrinsicSizes {
@@ -103,6 +103,7 @@ pub fn intrinsic_on_parent_axis(
         return IntrinsicSizes::default();
     }
     let style = get_style(dom, entity);
+    let horizontal = parent_mode.is_horizontal();
     if style.writing_mode.is_horizontal() == horizontal {
         return compute_intrinsic_sizes(dom, entity, env, grid);
     }
@@ -112,7 +113,7 @@ pub fn intrinsic_on_parent_axis(
     input.basis = crate::PercentageBasis::new(
         (!horizontal).then_some(inline),
         horizontal.then_some(inline),
-        style.writing_mode,
+        parent_mode,
     );
     if horizontal {
         input.containing = elidex_plugin::CssSize::definite(0., inline);

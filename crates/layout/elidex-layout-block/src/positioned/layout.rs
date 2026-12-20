@@ -515,6 +515,10 @@ pub fn layout_absolutely_positioned(
             used_top + margin_top + border.top + padding.top,
         );
 
+    // CSS 2 §10.5, §10.6.4: a content-derived block size positions the
+    // box but cannot resolve descendant percentages. Opposing insets can.
+    let definite_block =
+        block_size_specified.is_some() || (block_start.is_some() && block_end.is_some());
     // Final layout with resolved dimensions.
     let child_input = LayoutInput {
         available_height_if_indefinite: None,
@@ -524,6 +528,10 @@ pub fn layout_absolutely_positioned(
             content: Size {
                 width: Some(content_width),
                 height: Some(content_height),
+            },
+            definite_for_percentages: Size {
+                width: wm.is_horizontal() || definite_block,
+                height: !wm.is_horizontal() || definite_block,
             },
             ..Default::default()
         },

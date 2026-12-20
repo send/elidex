@@ -15,6 +15,16 @@ use super::super::is_block_level;
 use super::super::margin::resolve_margin;
 use super::shift::shift_descendants;
 
+/// Available inline space for lines and floats (CSS Writing Modes 4 §7.2).
+/// A finite layout extent can coexist with an indefinite percentage basis.
+pub(super) fn used_inline_size(input: &LayoutInput<'_>, wm: WritingModeContext) -> f32 {
+    if wm.is_horizontal() {
+        input.containing.width
+    } else {
+        input.available_height().unwrap_or(input.containing.width)
+    }
+}
+
 /// Result of flushing an inline run.
 pub(super) struct InlineRunResult {
     /// Block-axis extent consumed by the inline run.
@@ -49,13 +59,7 @@ pub(super) fn flush_inline_run(
     let parent_style = crate::get_style(dom, parent_entity);
     let is_horizontal = wm.is_horizontal();
 
-    // Inline-axis available size for line breaking.
-    // CSS Writing Modes Level 3 §3.1: In vertical modes, inline axis = vertical.
-    let inline_size = if is_horizontal {
-        input.containing.width
-    } else {
-        input.available_height().unwrap_or(input.containing.width)
-    };
+    let inline_size = used_inline_size(input, wm);
 
     // Content origin: inline-start position is fixed, block position is the cursor.
     let content_origin = if is_horizontal {
@@ -265,7 +269,7 @@ pub(super) fn layout_float(
         .map(|size| axis.constrained(size, reference, i_pb));
     let shrink_inline = specified.unwrap_or_else(|| {
         let available =
-            (containing_inline - margin_inline_start - margin_inline_end - i_pb).max(0.);
+            (used_inline_size(input, wm) - margin_inline_start - margin_inline_end - i_pb).max(0.);
         max_content_width(dom, child, input.font_db, input.depth)
             .min(available)
             .max(0.)

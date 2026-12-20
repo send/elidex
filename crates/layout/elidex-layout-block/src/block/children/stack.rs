@@ -62,7 +62,8 @@ pub fn stack_block_children(
     // FloatContext works in abstract 2D space: "containing_width" = inline-axis size,
     // "y" positions = block-axis positions.
     let inline_containing = input.basis.inline().unwrap_or(0.0);
-    let local_ctx = RefCell::new(FloatContext::new(inline_containing));
+    let used_inline = super::helpers::used_inline_size(input, wm);
+    let local_ctx = RefCell::new(FloatContext::new(used_inline));
     let float_ctx: &RefCell<FloatContext> = if let Some(ancestor_ctx) = input.float_ctx {
         if is_bfc {
             &local_ctx

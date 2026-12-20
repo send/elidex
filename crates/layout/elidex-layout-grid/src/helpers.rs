@@ -623,7 +623,7 @@ pub fn compute_grid_intrinsic(
             let sizes = elidex_layout_block::intrinsic::intrinsic_on_parent_axis(
                 dom,
                 item.entity,
-                style.writing_mode.is_horizontal(),
+                style.writing_mode,
                 &deeper,
                 compute_grid_intrinsic,
             );

@@ -28,13 +28,8 @@ pub(super) fn compute_block_intrinsic(
         let mut max = 0.0_f32;
         let deeper = env.deeper();
         for &child in children {
-            let child_sizes = intrinsic_on_parent_axis(
-                dom,
-                child,
-                style.writing_mode.is_horizontal(),
-                &deeper,
-                grid,
-            );
+            let child_sizes =
+                intrinsic_on_parent_axis(dom, child, style.writing_mode, &deeper, grid);
             let outer = with_inline_margins(
                 child_sizes,
                 &get_style(dom, child),
@@ -167,8 +162,13 @@ fn collect_child_intrinsic_sizes(
     let mut remaining = children;
     while let Some((&child, rest)) = remaining.split_first() {
         if let Some(style) = crate::try_get_style(dom, child) {
-            let sizes =
-                intrinsic_on_parent_axis(dom, child, horizontal_inline, &env.deeper(), grid);
+            let sizes = intrinsic_on_parent_axis(
+                dom,
+                child,
+                parent_style.writing_mode,
+                &env.deeper(),
+                grid,
+            );
             result.push(with_inline_margins(sizes, &style, horizontal_inline));
             remaining = rest;
         } else {
