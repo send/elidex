@@ -552,14 +552,7 @@ fn clone_array(
     src: ObjectId,
     memo: &mut HashMap<ObjectId, ObjectId>,
 ) -> Result<JsValue, VmError> {
-    let (mut src_elements, has_descriptors) = match &vm.get_object(src).kind {
-        ObjectKind::Array {
-            elements,
-            indexed_descriptors,
-            ..
-        } => (elements.clone(), *indexed_descriptors != 0),
-        _ => unreachable!("classify dispatched non-Array to clone_array"),
-    };
+    let (mut src_elements, has_descriptors) = vm.get_object(src).kind.clone_array_slots();
     // HTML §2.7.4: select enumerable own data before recursing. A
     // shadowed slot can contain an otherwise unreachable function.
     if has_descriptors {

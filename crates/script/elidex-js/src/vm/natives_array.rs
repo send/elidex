@@ -4,7 +4,7 @@
 use super::array_like::number;
 use super::array_mutation::{delete_index_or_throw, set_index, try_dense_mutation};
 use super::ops::DENSE_ARRAY_LEN_LIMIT;
-use super::value::{JsValue, NativeContext, ObjectId, ObjectKind, VmError};
+use super::value::{JsValue, NativeContext, ObjectId, VmError};
 
 /// Wrap a `usize` index as `JsValue::Number`, suppressing the precision-loss
 /// lint in a single place instead of scattering `#[allow]` on every call site.
@@ -30,12 +30,10 @@ pub(super) fn this_object_id(this: JsValue) -> Result<ObjectId, VmError> {
 
 /// Get array elements length. TypeError for non-Array objects.
 pub(super) fn array_len(ctx: &NativeContext<'_>, id: ObjectId) -> Result<usize, VmError> {
-    match &ctx.get_object(id).kind {
-        ObjectKind::Array { elements, .. } => Ok(elements.len()),
-        _ => Err(VmError::type_error(
-            "Array.prototype method called on non-array",
-        )),
-    }
+    ctx.get_object(id)
+        .kind
+        .array_len()
+        .ok_or_else(|| VmError::type_error("Array.prototype method called on non-array"))
 }
 
 /// Create a new Array object with given elements.

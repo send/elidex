@@ -7,11 +7,77 @@ use super::object_kind::ElementIntegrity;
 use super::value::{JsValue, ObjectId, ObjectKind, Property, PropertyKey, VmError};
 use super::VmInner;
 
-fn dense(vm: &VmInner, id: ObjectId) -> &[JsValue] {
-    match &vm.get_object(id).kind {
-        ObjectKind::Array { elements, .. } => elements,
-        _ => &[],
+impl ObjectKind {
+    fn dense_slots(&self) -> Option<&[JsValue]> {
+        match self {
+            Self::Array { elements, .. } => Some(elements),
+            _ => None,
+        }
     }
+
+    pub(super) fn has_dense_element(&self, index: usize) -> bool {
+        self.dense_slots()
+            .and_then(|slots| slots.get(index))
+            .is_some_and(|v| !v.is_empty())
+    }
+
+    pub(super) fn dense_indices(&self) -> impl Iterator<Item = usize> + '_ {
+        self.dense_slots()
+            .unwrap_or_default()
+            .iter()
+            .enumerate()
+            .filter_map(|(i, v)| (!v.is_empty()).then_some(i))
+    }
+
+    // Only internal argument arrays take this path. Transfer holes as undefined.
+    pub(super) fn packed_arguments(&self) -> Option<impl ExactSizeIterator<Item = JsValue> + '_> {
+        Some(
+            self.dense_slots()?
+                .iter()
+                .copied()
+                .map(JsValue::or_undefined),
+        )
+    }
+
+    pub(super) fn dense_delete_allowed(&self, index: usize) -> Option<bool> {
+        match self {
+            Self::Array {
+                elements,
+                indexed_descriptors: 0,
+                element_integrity,
+                ..
+            } if !elements.get(index)?.is_empty() => {
+                Some(*element_integrity == ElementIntegrity::Ordinary)
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn has_configurable_elements(&self) -> bool {
+        matches!(
+            self,
+            Self::Array {
+                element_integrity: ElementIntegrity::Ordinary,
+                ..
+            }
+        ) && self.dense_indices().next().is_some()
+    }
+
+    #[cfg(feature = "engine")]
+    pub(super) fn clone_array_slots(&self) -> (Vec<JsValue>, bool) {
+        match self {
+            Self::Array {
+                elements,
+                indexed_descriptors,
+                ..
+            } => (elements.clone(), *indexed_descriptors != 0),
+            _ => unreachable!("classify dispatched non-Array to clone_array"),
+        }
+    }
+}
+
+fn dense(vm: &VmInner, id: ObjectId) -> &[JsValue] {
+    vm.get_object(id).kind.dense_slots().unwrap_or_default()
 }
 
 impl VmInner {

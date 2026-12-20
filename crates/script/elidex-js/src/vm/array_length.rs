@@ -9,6 +9,12 @@ use super::value::{JsValue, ObjectId, ObjectKind, PropertyKey, VmError};
 use super::VmInner;
 
 impl ObjectKind {
+    pub(super) fn array_len(&self) -> Option<usize> {
+        match self {
+            Self::Array { elements, .. } => Some(elements.len()),
+            _ => None,
+        }
+    }
     pub(super) fn frozen_elements(&self) -> bool {
         matches!(
             self,

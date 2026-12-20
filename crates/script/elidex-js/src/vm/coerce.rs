@@ -911,9 +911,8 @@ pub(crate) fn get_property(
             }
             // Check array length.
             if key == PropertyKey::String(vm.well_known.length) {
-                if let ObjectKind::Array { ref elements, .. } = obj.kind {
-                    #[allow(clippy::cast_precision_loss)] // JS array length is always safe
-                    return Some(PropertyResult::Data(JsValue::Number(elements.len() as f64)));
+                if let Some((length, _)) = vm.array_length_descriptor(id) {
+                    return Some(PropertyResult::Data(length));
                 }
             }
             current = obj.prototype;
@@ -986,10 +985,7 @@ pub(crate) fn find_inherited_property(
         }
         if let Some(obj) = vm.objects[id.0 as usize].as_ref() {
             if key == PropertyKey::String(vm.well_known.length) {
-                if let ObjectKind::Array {
-                    length_writable, ..
-                } = obj.kind
-                {
+                if let Some((_, length_writable)) = vm.array_length_descriptor(id) {
                     return if length_writable {
                         InheritedProperty::None
                     } else {

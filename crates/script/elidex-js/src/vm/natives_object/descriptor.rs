@@ -250,11 +250,9 @@ pub(in super::super) fn native_object_define_property(
     }
 
     // ECMA-262 §10.4.2.1: a new indexed descriptor extends length.
-    if let (ObjectKind::Array { elements, .. }, PropertyKey::String(s)) =
-        (&ctx.get_object(obj_id).kind, key)
-    {
+    if let (Some(len), PropertyKey::String(s)) = (ctx.get_object(obj_id).kind.array_len(), key) {
         if let Some(i) = super::super::ops::parse_array_index_u16(ctx.vm.strings.get(s)) {
-            if i >= elements.len() {
+            if i >= len {
                 if !ctx.get_object(obj_id).extensible {
                     return Err(VmError::type_error("Cannot extend array"));
                 }
@@ -503,15 +501,7 @@ pub(in super::super) fn native_object_get_own_property_names(
     // §10.1.11.1 OrdinaryOwnPropertyKeys: array element indices (ascending),
     // then named property indices (ascending), then other string keys
     // (insertion order). Non-string keys (symbols) are excluded.
-    let elem_indices: Vec<usize> = match &ctx.get_object(obj_id).kind {
-        ObjectKind::Array { elements, .. } => elements
-            .iter()
-            .enumerate()
-            .filter(|(_, e)| !e.is_empty())
-            .map(|(i, _)| i)
-            .collect(),
-        _ => Vec::new(),
-    };
+    let elem_indices: Vec<usize> = ctx.get_object(obj_id).kind.dense_indices().collect();
     // Collect named properties, partitioning numeric-index keys from others.
     let obj = ctx.get_object(obj_id);
     let mut index_keys: Vec<(u32, super::super::value::StringId)> = Vec::new();
