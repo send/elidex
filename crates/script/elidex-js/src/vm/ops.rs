@@ -826,6 +826,7 @@ impl VmInner {
         let compiled = self.get_compiled(func_id);
         let upvalue_descs = compiled.upvalues.clone();
         let is_arrow = compiled.is_arrow;
+        let generator = compiled.is_generator && !compiled.is_async;
         let observes_this_environment = compiled.observes_this_environment;
         let name = compiled.name.clone();
 
@@ -908,27 +909,32 @@ impl VmInner {
             extensible: true,
         });
 
-        // Non-arrow functions get a `.prototype` property (a plain object with
-        // a `.constructor` back-reference), matching ECMA-262 §10.2.5.
+        // ECMA-262 §15.5.4. A generator has its own prototype inheriting
+        // %GeneratorPrototype%, without the ordinary constructor backlink.
         if !is_arrow {
             // Push func_obj onto the stack to protect it from GC during
             // proto_obj allocation (alloc_object may trigger collection).
             self.stack.push(JsValue::Object(func_obj));
-            let obj_proto = self.object_prototype;
+            let obj_proto = if generator {
+                self.generator_prototype
+            } else {
+                self.object_prototype
+            };
             let proto_obj = self.alloc_object(super::value::Object {
                 kind: ObjectKind::Ordinary,
                 storage: super::value::PropertyStorage::shaped(super::shape::ROOT_SHAPE),
                 prototype: obj_proto,
                 extensible: true,
             });
-            // Set constructor back-reference on the prototype.
-            let ctor_key = PropertyKey::String(self.well_known.constructor);
-            self.define_shaped_property(
-                proto_obj,
-                ctor_key,
-                PropertyValue::Data(JsValue::Object(func_obj)),
-                super::shape::PropertyAttrs::METHOD,
-            );
+            if !generator {
+                let ctor_key = PropertyKey::String(self.well_known.constructor);
+                self.define_shaped_property(
+                    proto_obj,
+                    ctor_key,
+                    PropertyValue::Data(JsValue::Object(func_obj)),
+                    super::shape::PropertyAttrs::METHOD,
+                );
+            }
             // Set .prototype on the function object (writable, non-enumerable,
             // non-configurable per ECMA-262 §10.2.5).
             let proto_key = PropertyKey::String(self.well_known.prototype);

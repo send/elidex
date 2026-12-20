@@ -222,8 +222,7 @@ impl VmInner {
         let next_key = PropertyKey::String(self.well_known.next);
         let sym_iter_key = PropertyKey::Symbol(self.well_known_symbols.iterator);
 
-        // ECMA-262 §27.1.3.3.18. All concrete iterator prototypes
-        // inherit the same self-returning method.
+        // ECMA-262 §27.1.3.3.18. Install the shared self-returning @@iterator.
         let parent = self.create_object_with_methods(&[]);
         let identity = self.create_native_function("[Symbol.iterator]", native_iterator_self);
         self.define_shaped_property(

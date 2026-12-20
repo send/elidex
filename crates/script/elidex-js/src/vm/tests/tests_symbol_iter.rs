@@ -625,3 +625,24 @@ fn collections_iterators_share_identity_method() {
          s[Symbol.iterator]() === s && a[Symbol.iterator] === s[Symbol.iterator];"
     ));
 }
+
+#[test]
+fn collections_generators_inherit_iterator_through_function_prototype() {
+    assert!(eval_bool(
+        "function* g() { yield 7; }
+         var it = g(), gp = Object.getPrototypeOf(g.prototype);
+         var parent = Object.getPrototypeOf(gp), sym = Symbol.iterator;
+         var shared = new Set().values()[sym];
+         Object.getPrototypeOf(it) === g.prototype &&
+         Object.getPrototypeOf(g.call(null)) === g.prototype &&
+         !g.prototype.hasOwnProperty(sym) && !gp.hasOwnProperty(sym) &&
+         parent === Object.getPrototypeOf(Object.getPrototypeOf([].values())) &&
+         it[sym] === shared && it[sym]() === it && it.next().value === 7;"
+    ));
+    assert!(eval_bool(
+        "function* g() {} var gp = Object.getPrototypeOf(g.prototype);
+         var p = {}; g.prototype = p;
+         var first = g(); g.prototype = null;
+         Object.getPrototypeOf(first) === p && Object.getPrototypeOf(g()) === gp;"
+    ));
+}

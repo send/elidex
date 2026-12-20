@@ -42,12 +42,21 @@ fn canonical(value: JsValue) -> (Key, JsValue) {
     (key, value)
 }
 
+// VM-defined live-entry limit. Use the dense array byte budget and the
+// same two records charged to GC pressure, excluding allocator overhead.
+const ENTRY_BYTES: usize =
+    std::mem::size_of::<(Key, u64)>() + std::mem::size_of::<(u64, JsValue, Option<JsValue>)>();
+const MAX_ENTRIES: usize =
+    super::ops::DENSE_ARRAY_LEN_LIMIT * std::mem::size_of::<JsValue>() / ENTRY_BYTES;
+
 /// The indexed records of one Map or Set. Only live entries retain handles.
 pub struct Collection {
     pub(super) brand: Brand,
     index: HashMap<Key, u64>,
     order: BTreeMap<u64, (JsValue, Option<JsValue>)>,
     next: u64,
+    #[cfg(test)]
+    limit: usize,
 }
 
 impl Collection {
@@ -57,6 +66,8 @@ impl Collection {
             index: HashMap::new(),
             order: BTreeMap::new(),
             next: 0,
+            #[cfg(test)]
+            limit: MAX_ENTRIES,
         }
     }
 
@@ -90,6 +101,13 @@ impl Collection {
         if let Some(pos) = self.index.get(&lookup) {
             self.order.get_mut(pos).expect("live index").1 = value;
             return Ok(false);
+        }
+        #[cfg(test)]
+        let limit = self.limit;
+        #[cfg(not(test))]
+        let limit = MAX_ENTRIES;
+        if self.len() >= limit {
+            return Err(VmError::range_error("Collection size limit exceeded"));
         }
         let pos = self.next;
         self.next = pos.checked_add(1).ok_or_else(VmError::resource_limit)?;
@@ -139,8 +157,6 @@ impl VmInner {
         key: JsValue,
         value: Option<JsValue>,
     ) -> Result<(), VmError> {
-        const ENTRY_BYTES: usize = std::mem::size_of::<(Key, u64)>()
-            + std::mem::size_of::<(u64, JsValue, Option<JsValue>)>();
         let brand = if value.is_some() {
             Brand::Map
         } else {
@@ -156,6 +172,24 @@ impl VmInner {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn collections_live_limit_during_for_each() {
+        let mut vm = crate::vm::Vm::new();
+        let set = vm.eval("new Set([0])").unwrap();
+        vm.inner.keyed_receiver(set, Brand::Set).unwrap().limit = 4;
+        vm.set_global("s", set);
+        let result = vm
+            .eval(
+                "var caught = false;
+             try { s.forEach(function(x) { if (x > 8) throw 0; s.add(x + 1); }); }
+             catch (e) { caught = e instanceof RangeError; }
+             caught && s.size === 4 && !s.has(4) && s.add(3) === s &&
+               s.delete(0) && s.add(4).has(4);",
+            )
+            .unwrap();
+        assert_eq!(result, JsValue::Boolean(true));
+    }
+
     #[test]
     fn ordered_keys_survive_replacement_and_churn() {
         let mut store = Collection::new(Brand::Map);

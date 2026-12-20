@@ -363,6 +363,7 @@ impl VmInner {
                 args,
                 Arc::from([]),
                 FrameKind::Eval,
+                None,
             )
         })
     }
