@@ -351,15 +351,28 @@ impl VmInner {
         if let Some(i) = self.array_index_key(id, pk) {
             return Ok(self.delete_array_index(id, pk, i));
         }
-        // Check existence and configurability while still in Shaped mode
-        // to avoid unnecessary Dictionary conversion.
-        {
-            let obj = self.objects[id.0 as usize].as_ref().unwrap();
-            match obj.storage.get(pk, &self.shapes) {
-                None => return Ok(true), // Property doesn't exist — delete succeeds.
-                Some((_, attrs)) if !attrs.configurable => return Ok(false),
-                Some(_) => {} // configurable — proceed with delete
+        // An Arguments descriptor may shadow the original argument slot.
+        // Delete both only after the configurability check succeeds.
+        let obj = self.get_object(id);
+        let named = obj
+            .storage
+            .get(pk, &self.shapes)
+            .map(|(_, attrs)| attrs.configurable);
+        if named == Some(false) {
+            return Ok(false);
+        }
+        if let (ObjectKind::Arguments { .. }, PropertyKey::String(sid)) = (&obj.kind, pk) {
+            if let Some(i) = super::ops::parse_array_index_u16(self.strings.get(sid)) {
+                let ObjectKind::Arguments { values } = &mut self.get_object_mut(id).kind else {
+                    unreachable!()
+                };
+                if let Some(slot) = values.get_mut(i) {
+                    *slot = JsValue::Empty;
+                }
             }
+        }
+        if named.is_none() {
+            return Ok(true);
         }
         // Only convert to Dictionary when we're actually going to remove.
         self.convert_to_dictionary(id).remove(pk);

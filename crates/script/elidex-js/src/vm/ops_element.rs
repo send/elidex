@@ -262,9 +262,6 @@ impl VmInner {
                                 return Ok(v);
                             }
                         }
-                        ObjectKind::Arguments { ref values } if idx < values.len() => {
-                            return Ok(values[idx]);
-                        }
                         ObjectKind::StringWrapper(sid) => {
                             if let Some(&unit) = self.strings.get(*sid).get(idx) {
                                 let ch_id = self.strings.intern_utf16(&[unit]);
@@ -753,7 +750,9 @@ impl VmInner {
                     let obj_ref = self.get_object_mut(id);
                     match &mut obj_ref.kind {
                         ObjectKind::Array { .. } => return self.set_array_index(id, idx, val),
-                        ObjectKind::Arguments { ref mut values } if idx < values.len() => {
+                        ObjectKind::Arguments { ref mut values }
+                            if values.get(idx).is_some_and(|v| !v.is_empty()) =>
+                        {
                             values[idx] = val;
                             return Ok(());
                         }

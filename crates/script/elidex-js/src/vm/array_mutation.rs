@@ -151,7 +151,7 @@ fn take_end(vm: &mut VmInner, id: ObjectId, len: u64, shift: bool) -> Output {
     Ok(value)
 }
 
-fn try_dense_mutation(
+pub(super) fn try_dense_mutation(
     vm: &mut VmInner,
     id: ObjectId,
     len: u64,

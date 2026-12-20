@@ -1,7 +1,8 @@
 //! Array mutators and conversion helpers (ECMA-262 §23.1).
 //! Array.prototype reads share the algorithms in `array_like`.
 
-use super::array_length::LengthWrite;
+use super::array_like::number;
+use super::array_mutation::{delete_index_or_throw, set_index, try_dense_mutation};
 use super::ops::DENSE_ARRAY_LEN_LIMIT;
 use super::value::{JsValue, NativeContext, ObjectId, ObjectKind, VmError};
 
@@ -50,25 +51,6 @@ pub(super) fn check_len(new_len: usize) -> Result<(), VmError> {
     Ok(())
 }
 
-/// Clone elements Vec from an Array object (needed before re-borrowing ctx).
-fn clone_elements(ctx: &NativeContext<'_>, id: ObjectId) -> Vec<JsValue> {
-    match &ctx.get_object(id).kind {
-        ObjectKind::Array { elements, .. } => elements.clone(),
-        _ => Vec::new(),
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Group 1: Mutators
-// ---------------------------------------------------------------------------
-
-fn require_mutable_elements(ctx: &NativeContext<'_>, id: ObjectId) -> Result<(), VmError> {
-    if ctx.get_object(id).kind.frozen_elements() {
-        return Err(VmError::type_error("Cannot modify frozen array elements"));
-    }
-    Ok(())
-}
-
 /// `Array.prototype.sort(compareFn?)` — stable in-place sort, holes to end.
 pub(super) fn native_array_sort(
     ctx: &mut NativeContext<'_>,
@@ -76,29 +58,32 @@ pub(super) fn native_array_sort(
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let id = this_object_id(this)?;
-    array_len(ctx, id)?;
+    let len = array_len(ctx, id)? as u64;
     let cmp_fn = match args.first().copied() {
-        Some(JsValue::Object(fn_id)) => Some(fn_id),
+        Some(JsValue::Object(fn_id)) if ctx.get_object(fn_id).kind.is_callable() => Some(fn_id),
         Some(JsValue::Undefined) | None => None,
         Some(_) => return Err(VmError::type_error("compareFn is not a function")),
     };
 
-    // §23.1.3.30: partition into (defined, undefined, holes). Sort only defined values.
-    let elements = clone_elements(ctx, id);
-    let hole_count = elements.iter().filter(|v| v.is_empty()).count();
-    let undef_count = elements
-        .iter()
-        .filter(|v| matches!(v, JsValue::Undefined))
-        .count();
-    let mut defined: Vec<JsValue> = elements
-        .into_iter()
-        .filter(|v| !v.is_empty() && !matches!(v, JsValue::Undefined))
-        .collect();
-
-    // User code may truncate the array before the next comparison.
+    // §23.1.3.30.1 SortIndexedProperties. Getters can remove values
+    // already collected. Keep all of them alive through write-back.
     let mut roots = ctx.vm.push_stack_scope();
-    roots.stack.extend_from_slice(&defined);
+    roots.stack.push(this);
+    roots.stack.extend_from_slice(args);
     let ctx = &mut NativeContext::new_call(&mut roots);
+    let mut defined = Vec::new();
+    let mut undef_count = 0;
+    for i in 0..len {
+        match ctx.vm.get_present_index(id, number(i))? {
+            None => {}
+            Some(JsValue::Undefined) => undef_count += 1,
+            Some(v) => {
+                ctx.vm.stack.push(v);
+                defined.push(v);
+            }
+        }
+    }
+
     if let Some(fn_id) = cmp_fn {
         // Use simple insertion sort to handle errors from compareFn calls.
         let len = defined.len();
@@ -129,19 +114,19 @@ pub(super) fn native_array_sort(
 
     // Append: sorted defined values, then undefineds, then holes.
     defined.resize(defined.len() + undef_count, JsValue::Undefined);
-    // A comparator can resize the receiver. Only present sorted values
-    // extend it, and new indices past the captured length survive.
-    if !defined.is_empty() {
-        require_mutable_elements(ctx, id)?;
+    // Revalidate after the last comparison. Only a full range of
+    // ordinary data properties can be overwritten without invoking Set.
+    let present = defined.len() as u64;
+    if present == len
+        && try_dense_mutation(ctx.vm, id, len, 0..len, |a| a.copy_from_slice(&defined))
+    {
+        return Ok(this);
     }
-    if defined.len() > array_len(ctx, id)? {
-        ctx.vm
-            .array_set_length(id, LengthWrite::Resize(defined.len()))?;
+    for (i, v) in defined.into_iter().enumerate() {
+        set_index(ctx.vm, id, i as u64, v)?;
     }
-    if let ObjectKind::Array { elements, .. } = &mut ctx.get_object_mut(id).kind {
-        elements[..defined.len()].copy_from_slice(&defined);
-        let end = (defined.len() + hole_count).min(elements.len());
-        elements[defined.len()..end].fill(JsValue::Empty);
+    for i in present..len {
+        delete_index_or_throw(ctx.vm, id, i)?;
     }
     Ok(this)
 }

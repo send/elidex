@@ -179,3 +179,83 @@ fn invalid_inherited_typed_indices_succeed_without_defining_properties() {
     "
     ));
 }
+
+#[test]
+fn deleting_arguments_removes_the_original_slot_after_a_successful_delete() {
+    assert!(eval_bool(
+        r"
+      function check(x,y,z) {
+        var a=arguments;
+        Object.defineProperty(a,'1',{value:11,configurable:true});
+        Object.defineProperty(a,'2',{value:12,configurable:false});
+        delete a[0];delete a[1];
+        var refused=false;try{delete a[2]}catch(e){refused=e instanceof TypeError}
+        return a[0]===undefined && a[1]===undefined && !Object.prototype.hasOwnProperty.call(a,'1') && refused && a[2]===12;
+      }
+      check(1,2,3);
+    "
+    ));
+}
+
+#[test]
+fn borrowed_removals_delete_trailing_arguments() {
+    for op in [
+        "[].pop.call(arguments)",
+        "[].shift.call(arguments)",
+        "[].splice.call(arguments,0,1)",
+    ] {
+        assert!(eval_bool(&format!(
+            r"
+          function f(x) {{
+              {op};
+              var a=arguments;
+              return a.length===0 && a[0]===undefined && !Object.prototype.hasOwnProperty.call(a,'0');
+          }}
+          f(7);
+        "
+        )));
+    }
+}
+
+#[test]
+fn deleted_argument_can_be_recreated_and_redefined() {
+    assert!(eval_bool(
+        r"
+        function f(x){
+            var a=arguments;
+            delete a[0];
+            if (a[0]!==undefined || Object.prototype.hasOwnProperty.call(a,'0'))return false;
+            a[0]=8;
+            if(a[0]!==8 || !Object.prototype.hasOwnProperty.call(a,'0'))return false;
+            Object.defineProperty(a,'0',{get(){return 9},enumerable:false,configurable:true});
+            if(a[0]!==9 || Object.prototype.propertyIsEnumerable.call(a,'0'))return false;
+            delete a[0];
+            return a[0]===undefined;
+        }
+        f(7);
+    "
+    ));
+}
+
+#[test]
+fn argument_delete_result_tracks_configurability() {
+    let mut vm = crate::vm::Vm::new();
+    let JsValue::Object(id)=vm.eval("function f(){Object.defineProperty(arguments,'1',{value:9,configurable:false});return arguments}f(7,8)").unwrap() else{panic!()};
+    let first = vm.inner.make_property_key(JsValue::Number(0.0)).unwrap();
+    let second = vm.inner.make_property_key(JsValue::Number(1.0)).unwrap();
+    assert!(vm.inner.try_delete_property(id, first).unwrap());
+    assert!(!vm.inner.try_delete_property(id, second).unwrap());
+}
+
+#[test]
+fn sort_collects_and_writes_through_named_indices() {
+    assert!(eval_bool("var a=[2,1];Object.defineProperty(a,'0',{value:2,writable:true,configurable:true});a.sort();a[0]===1 && a[1]===2"));
+    assert!(eval_bool(
+        r"
+        var a=[0,3,1],log='';
+        Object.defineProperty(a,'0',{get(){log+='g';return 2},set(v){log+='s'+v}});
+        a.sort((x,y)=>{log+='c';return x-y});
+        log[0]==='g' && log[1]==='c' && log.slice(-2)==='s1' && a[1]===2 && a[2]===3;
+    "
+    ));
+}

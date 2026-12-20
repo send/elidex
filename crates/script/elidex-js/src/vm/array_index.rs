@@ -37,7 +37,9 @@ fn dense_property(vm: &mut VmInner, id: ObjectId, index: usize) -> Option<Proper
             p.writable = false;
             p
         }
-        ObjectKind::Arguments { values } => Property::data(*values.get(index)?),
+        ObjectKind::Arguments { values } => {
+            Property::data(*values.get(index).filter(|v| !v.is_empty())?)
+        }
         #[cfg(feature = "engine")]
         ObjectKind::TypedArray {
             buffer_id,
