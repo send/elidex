@@ -265,6 +265,11 @@ pub(super) fn trace_work_list(
                     mark_value(v, obj_marks, work);
                 }
             }
+            ObjectKind::CollectionIterator(cursor) => {
+                if let Some(owner) = cursor.owner {
+                    mark_object(owner, obj_marks, work);
+                }
+            }
             ObjectKind::Collection(store) => {
                 for (key, value) in store.entries() {
                     mark_value(key, obj_marks, work);
