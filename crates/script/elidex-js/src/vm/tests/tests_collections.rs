@@ -146,7 +146,10 @@ fn collections_alternate_new_target() {
         let JsValue::Object(ctor) = vm.eval(name).unwrap() else {
             panic!()
         };
-        let JsValue::Object(proto) = vm.eval("var custom = {}; custom;").unwrap() else {
+        let JsValue::Object(proto) = vm
+            .eval("globalThis.custom = {}; globalThis.custom;")
+            .unwrap()
+        else {
             panic!()
         };
         let fallback = if name == "Map" {
@@ -155,7 +158,7 @@ fn collections_alternate_new_target() {
             vm.inner.set_prototype
         };
         for (expr, expected) in [
-            ("({prototype:custom})", Some(proto)),
+            ("({prototype:globalThis.custom})", Some(proto)),
             ("({prototype:17})", fallback),
         ] {
             let JsValue::Object(target) = vm.eval(expr).unwrap() else {
@@ -170,7 +173,10 @@ fn collections_alternate_new_target() {
             };
             assert_eq!(vm.inner.get_object(out).prototype, expected);
         }
-        let JsValue::Object(target) = vm.eval("({get prototype(){throw custom;}})").unwrap() else {
+        let JsValue::Object(target) = vm
+            .eval("({get prototype(){throw globalThis.custom;}})")
+            .unwrap()
+        else {
             panic!()
         };
         let err = vm
@@ -220,9 +226,11 @@ fn collections_clone_stack_limit() {
             ] {
                 let mut vm = Vm::new();
                 vm.inner.expose_collections_for_test();
-                vm.eval(&format!("var x=null; for(var i=0;i<16384;i++) x={node};"))
-                    .unwrap();
-                let err = vm.eval("structuredClone(x);").unwrap_err();
+                let err = vm
+                    .eval(&format!(
+                        "var x=null; for(var i=0;i<16384;i++) x={node}; structuredClone(x);"
+                    ))
+                    .unwrap_err();
                 assert!(err.is_resource_limit(), "{node}: {err:?}");
                 assert_eq!(
                     vm.eval("var a={}; a.self=a; var b=structuredClone(a); b !== a && b.self===b;")
