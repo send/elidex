@@ -214,6 +214,7 @@ impl VmInner {
                 Ok(JsValue::BigInt(id))
             }
             Constant::Function(_) // loaded via Closure opcode, not PushConst
+            | Constant::RegisteredFunction(_)
             | Constant::TemplateObject { .. } => Ok(JsValue::Undefined),
         }
     }
