@@ -551,10 +551,31 @@ fn clone_array(
     src: ObjectId,
     memo: &mut HashMap<ObjectId, ObjectId>,
 ) -> Result<JsValue, VmError> {
-    let src_elements: Vec<JsValue> = match &vm.get_object(src).kind {
-        ObjectKind::Array { elements, .. } => elements.clone(),
+    let (mut src_elements, has_descriptors) = match &vm.get_object(src).kind {
+        ObjectKind::Array {
+            elements,
+            indexed_descriptors,
+            ..
+        } => (elements.clone(), *indexed_descriptors != 0),
         _ => unreachable!("classify dispatched non-Array to clone_array"),
     };
+    // HTML §2.7.4: select enumerable own data before recursing. A
+    // shadowed slot can contain an otherwise unreachable function.
+    if has_descriptors {
+        for (i, elem) in src_elements.iter_mut().enumerate() {
+            let Some(prop) = crate::vm::array_index::OwnKey::Dense(i).current(vm, src) else {
+                continue;
+            };
+            // Preserve the existing no-script behavior for accessors.
+            if let PropertyValue::Data(value) = prop.slot {
+                *elem = if prop.enumerable {
+                    value
+                } else {
+                    JsValue::Empty
+                };
+            }
+        }
+    }
     let new_id = vm.alloc_object(Object {
         kind: ObjectKind::array(Vec::with_capacity(src_elements.len())),
         storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
@@ -584,6 +605,12 @@ fn clone_array(
         .iter_properties(&vm.shapes)
         .filter_map(|(key, val, attrs)| {
             if !attrs.enumerable || attrs.is_accessor {
+                return None;
+            }
+            // Indexed data already went into the clone's dense storage.
+            if matches!(key, PropertyKey::String(sid)
+                if crate::vm::coerce_format::parse_array_index_u32(vm.strings.get(sid)).is_some())
+            {
                 return None;
             }
             match val {

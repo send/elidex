@@ -630,3 +630,23 @@ fn sequence_binding_nonempty_transfer_precedes_message_getter() {
          reads===0 && error.name==='DataCloneError';"
     ));
 }
+
+#[test]
+fn clone_reads_current_index_data_before_recursing() {
+    let mut vm = Vm::new();
+    assert!(eval_bool(
+        &mut vm,
+        r"
+        var a=[()=>0,()=>1,()=>2,,4];
+        Object.defineProperty(a,'0',{value:1,writable:true,enumerable:true,configurable:true});
+        Object.defineProperty(a,'1',{value:a[1],writable:true,enumerable:true});
+        Object.defineProperty(a,'2',{enumerable:false});
+        a[0]=2;
+        a[1]=a;
+        a.tag=a;
+        var b=structuredClone(a);
+        b!==a && b.length===5 && b[0]===2 && b[1]===b && b.tag===b &&
+            !(2 in b) && !(3 in b) && b[4]===4 && Object.keys(b).join()==='0,1,4,tag';
+    "
+    ));
+}

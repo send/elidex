@@ -198,3 +198,70 @@ fn live_descriptor_aborting_key_getter_prevents_backend_write() {
         );
     });
 }
+
+#[test]
+fn live_index_replacement_table() {
+    // In the reviver, install the test array before visiting the second item.
+    let revive = "JSON.parse('[0,0]',function(k,v){
+        if(k==='0'&&this!==a)this[1]=a;
+        if(this===a)globalThis.out=v;
+        return v;
+    })";
+    let store = "var open=indexedDB.open('replacement',1);
+        open.onupgradeneeded=e=>e.target.result.createObjectStore('s');
+        open.onsuccess=e=>{
+            var s=e.target.result.transaction(['s'],'readwrite').objectStore('s');
+            try { s.add(a,1); s.get(1).onsuccess=e=>globalThis.out=JSON.stringify(e.target.result); }
+            catch(e){globalThis.out=e.name}
+        };";
+    for (site, read, expected) in [
+        ("sort", "globalThis.out=a.sort()[0]", "3"),
+        ("iterator", "globalThis.out=a.values().next().value", "3"),
+        (
+            "apply",
+            "globalThis.out=(function(x){return x}).apply(null,a)",
+            "3",
+        ),
+        ("reviver", revive, "3"),
+        ("stringify", "globalThis.out=JSON.stringify(a)", "[3]"),
+        (
+            "replacer",
+            "globalThis.out=JSON.stringify({1:1,2:2,3:3},a)",
+            r#"{"3":3}"#,
+        ),
+        ("key", "globalThis.out=indexedDB.cmp(a,[3])", "0"),
+        ("storage", store, "[3]"),
+        ("entries", "Object.fromEntries(a)", "TypeError"),
+        ("in", "globalThis.out=0 in a", "true"),
+        (
+            "own",
+            "globalThis.out='';for(var k in a)globalThis.out+=k",
+            "0",
+        ),
+        (
+            "inherited",
+            "globalThis.out='';for(var k in Object.create(a))globalThis.out+=k",
+            "0",
+        ),
+        (
+            "enumerable",
+            "globalThis.out=Object.prototype.propertyIsEnumerable.call(a,'0')",
+            "true",
+        ),
+        ("clone", "globalThis.out=structuredClone(a)[0]", "3"),
+    ] {
+        with_vm(|vm| {
+            let initial = if site == "clone" { "()=>0" } else { "1" };
+            vm.eval(&format!(
+                "var a=[{initial}];
+                 globalThis.out='unset';
+                 Object.defineProperty(a,'0',{{value:2,writable:true,enumerable:true,configurable:true}});
+                 a[0]=3;
+                 try{{{read}}}catch(e){{globalThis.out=e.name}}"
+            ))
+            .unwrap();
+            let actual = eval_string(vm, "String(globalThis.out)");
+            assert_eq!(actual, expected, "{site}");
+        });
+    }
+}
