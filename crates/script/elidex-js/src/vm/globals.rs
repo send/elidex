@@ -125,6 +125,7 @@ impl VmInner {
 
         // Array global
         self.register_array_global();
+        self.register_collections();
 
         // Math global
         self.register_math_global();
