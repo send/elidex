@@ -291,7 +291,10 @@ struct ScreenRead {
     viewport: Size,
     mode: EngineMode,
     fonts: Arc<FontDatabase>,
+    #[cfg(not(test))]
     animations: AnimationEngine,
+    #[cfg(test)]
+    animations: tests::ReadEngine,
 }
 
 impl std::fmt::Debug for ScreenRead {
@@ -335,9 +338,11 @@ fn screen_cascade(
 }
 
 impl elidex_script_session::LayoutReader for ScreenRead {
-    fn refresh(&self, dom: &mut EcsDom, target: Entity) -> bool {
+    fn refresh(&mut self, dom: &mut EcsDom, target: Entity) -> bool {
         capture_before_change(dom, self.document);
         let sheets = screen_sheets(dom, self.document, &self.registry);
+        // Use this read's rule definitions with the already sampled time.
+        self.animations.sync_stylesheets(&sheets);
         screen_cascade(dom, &sheets, &self.registry, self.viewport, self.mode);
         animation::apply_samples(
             dom,
@@ -359,7 +364,10 @@ impl PipelineResult {
             viewport: self.viewport,
             mode: self.engine_mode,
             fonts: Arc::clone(&self.font_db),
+            #[cfg(not(test))]
             animations: self.animation_engine.clone(),
+            #[cfg(test)]
+            animations: tests::ReadEngine(self.animation_engine.clone()),
         });
     }
 

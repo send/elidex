@@ -176,3 +176,54 @@ fn hidden_targets_have_no_before_change_snapshots() {
         re_render(&mut p);
     }
 }
+
+#[test]
+fn geometry_reads_follow_live_keyframes_at_the_sampled_time() {
+    for read in [false, true] {
+        let mut p = build_pipeline_interactive(
+            "<div id='target' style='width:25px;animation:grow 1s linear'></div>",
+            "@keyframes grow {from{width:10px}to{width:110px}}",
+        );
+        let origin = clock(&mut p);
+        let target = p.dom.query_by_tag("div")[0];
+        let effect = |p: &PipelineResult| {
+            let effects = p.dom.world().get::<&ActiveAnimations>(target).unwrap();
+            let animations = effects.active_animations();
+            assert_eq!(animations.len(), 1);
+            (animations[0].id, animations[0].current_time())
+        };
+        p.advance_animation_frame(origin + Duration::from_millis(500));
+        let before = effect(&p);
+        let delivered = frames(&p).len();
+        crate::tests::READ_CLONES.set(0);
+        eval(
+            &mut p,
+            &format!(
+                r"
+            var rules = document.querySelector('style'), t = document.getElementById('target');
+            function checkWidth(expected) {{
+                if (!{read}) return;
+                var actual = getComputedStyle(t).width;
+                if (actual !== expected) throw Error(actual + ' expected ' + expected);
+            }}
+            checkWidth('60px');
+            rules.textContent = '@keyframes grow {{from{{width:20px}}to{{width:220px}}}}';
+            checkWidth('120px');
+            rules.textContent = '';
+            checkWidth('25px');
+            rules.textContent = '@keyframes grow {{from{{width:30px}}to{{width:330px}}}}';
+            for (var i = 0; i < 8; i++) checkWidth('180px');
+        "
+            ),
+        );
+        assert_eq!(crate::tests::READ_CLONES.get(), 0);
+        assert_eq!(effect(&p), before);
+        assert_eq!(frames(&p).len(), delivered);
+        re_render(&mut p);
+        assert_eq!(effect(&p), before);
+        p.advance_animation_frame(origin + Duration::from_millis(750));
+        re_render(&mut p);
+        assert!(frames(&p).is_empty());
+        eval(&mut p, "if (getComputedStyle(document.getElementById('target')).width !== '255px') throw Error('next frame')");
+    }
+}

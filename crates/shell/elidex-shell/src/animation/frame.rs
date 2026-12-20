@@ -1,4 +1,9 @@
 //! Document-scoped sampling and pending animation event delivery.
+//!
+//! Sample connected effects and deliver events → run rAF → cascade the frame
+//! → mark unrendered targets and retire old effects → start and publish effects.
+//! Synchronous reads during script freeze the baseline once, then cascade and
+//! sample current rules at the existing time without retiring or starting effects.
 use super::{
     anim_event_to_payload, eligible_for_effects, sync_css_animations, ActiveAnimations,
     AnimationEvent, DispatchEvent, Entity, PipelineResult, RestartCssEffects,
