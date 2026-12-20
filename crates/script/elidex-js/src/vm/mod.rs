@@ -235,6 +235,7 @@ pub(crate) struct VmInner {
     pub(crate) regexp_prototype: Option<ObjectId>,
     pub(crate) map_prototype: Option<ObjectId>,
     pub(crate) set_prototype: Option<ObjectId>,
+    pub(crate) iterator_prototype: Option<ObjectId>,
     /// Shared prototype for array iterator objects (next + @@iterator).
     pub(crate) array_iterator_prototype: Option<ObjectId>,
     /// Shared prototype for string iterator objects (next + @@iterator).

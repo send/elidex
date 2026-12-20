@@ -222,53 +222,37 @@ impl VmInner {
         let next_key = PropertyKey::String(self.well_known.next);
         let sym_iter_key = PropertyKey::Symbol(self.well_known_symbols.iterator);
 
-        // Array iterator prototype with `next` + `@@iterator`
-        let arr_next_fn = self.create_native_function("next", native_array_iterator_next);
-        let arr_iter_self_fn =
-            self.create_native_function("[Symbol.iterator]", native_iterator_self);
-        let arr_iter_proto = self.alloc_object(Object {
-            kind: ObjectKind::Ordinary,
-            storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
-            prototype: self.object_prototype,
-            extensible: true,
-        });
+        // ECMA-262 §27.1.3.3.18. All concrete iterator prototypes
+        // inherit the same self-returning method.
+        let parent = self.create_object_with_methods(&[]);
+        let identity = self.create_native_function("[Symbol.iterator]", native_iterator_self);
         self.define_shaped_property(
-            arr_iter_proto,
-            next_key,
-            PropertyValue::Data(JsValue::Object(arr_next_fn)),
-            PropertyAttrs::METHOD,
-        );
-        self.define_shaped_property(
-            arr_iter_proto,
+            parent,
             sym_iter_key,
-            PropertyValue::Data(JsValue::Object(arr_iter_self_fn)),
+            PropertyValue::Data(JsValue::Object(identity)),
             PropertyAttrs::METHOD,
         );
-        self.array_iterator_prototype = Some(arr_iter_proto);
-
-        // String iterator prototype with `next` + `@@iterator`
-        let str_next_fn = self.create_native_function("next", native_string_iterator_next);
-        let str_iter_self_fn =
-            self.create_native_function("[Symbol.iterator]", native_iterator_self);
-        let str_iter_proto = self.alloc_object(Object {
-            kind: ObjectKind::Ordinary,
-            storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
-            prototype: self.object_prototype,
-            extensible: true,
-        });
-        self.define_shaped_property(
-            str_iter_proto,
-            next_key,
-            PropertyValue::Data(JsValue::Object(str_next_fn)),
-            PropertyAttrs::METHOD,
-        );
-        self.define_shaped_property(
-            str_iter_proto,
-            sym_iter_key,
-            PropertyValue::Data(JsValue::Object(str_iter_self_fn)),
-            PropertyAttrs::METHOD,
-        );
-        self.string_iterator_prototype = Some(str_iter_proto);
+        self.iterator_prototype = Some(parent);
+        let mut concrete = |next: super::NativeFn| {
+            let proto = self.alloc_object(Object {
+                kind: ObjectKind::Ordinary,
+                storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
+                prototype: Some(parent),
+                extensible: true,
+            });
+            let method = self.create_native_function("next", next);
+            self.define_shaped_property(
+                proto,
+                next_key,
+                PropertyValue::Data(JsValue::Object(method)),
+                PropertyAttrs::METHOD,
+            );
+            proto
+        };
+        let array = concrete(native_array_iterator_next);
+        let string = concrete(native_string_iterator_next);
+        self.array_iterator_prototype = Some(array);
+        self.string_iterator_prototype = Some(string);
     }
 
     pub(super) fn register_object_global(&mut self) {

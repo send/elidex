@@ -64,6 +64,7 @@ impl VmInner {
                 self.regexp_prototype,
                 self.map_prototype,
                 self.set_prototype,
+                self.iterator_prototype,
                 self.array_iterator_prototype,
                 self.string_iterator_prototype,
                 self.promise_prototype,

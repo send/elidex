@@ -612,3 +612,16 @@ fn eval_symbol_to_string_type_error() {
         "Cannot convert a Symbol value to a string",
     );
 }
+
+#[test]
+fn collections_iterators_share_identity_method() {
+    assert!(eval_bool(
+        "var a = [].values(), s = 'a'[Symbol.iterator]();
+         var ap = Object.getPrototypeOf(a), sp = Object.getPrototypeOf(s);
+         var common = Object.getPrototypeOf(ap);
+         ap !== sp && common !== Object.prototype && Object.getPrototypeOf(sp) === common &&
+         common.hasOwnProperty(Symbol.iterator) && !ap.hasOwnProperty(Symbol.iterator) &&
+         !sp.hasOwnProperty(Symbol.iterator) && a[Symbol.iterator]() === a &&
+         s[Symbol.iterator]() === s && a[Symbol.iterator] === s[Symbol.iterator];"
+    ));
+}

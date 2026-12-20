@@ -222,6 +222,7 @@ impl Vm {
                 regexp_prototype: None,
                 map_prototype: None,
                 set_prototype: None,
+                iterator_prototype: None,
                 array_iterator_prototype: None,
                 string_iterator_prototype: None,
                 // Placeholder — immediately replaced by register_globals().
