@@ -59,6 +59,22 @@ fn sort_by_string(ctx: &mut NativeContext<'_>, values: &mut [JsValue]) -> Result
     if values.len() < 2 {
         return Ok(());
     }
+    // With no observable or throwing conversions we can use the standard
+    // stable sort, which also takes advantage of already ordered runs.
+    if !values
+        .iter()
+        .any(|v| matches!(v, JsValue::Object(_) | JsValue::Symbol(_)))
+    {
+        let mut keyed = Vec::with_capacity(values.len());
+        for &v in values.iter() {
+            keyed.push((ctx.to_string_val(v)?, v));
+        }
+        keyed.sort_by(|a, b| ctx.get_u16(a.0).cmp(ctx.get_u16(b.0)));
+        for (dst, (_, v)) in values.iter_mut().zip(keyed) {
+            *dst = v;
+        }
+        return Ok(());
+    }
     let mut keyed = Vec::with_capacity(values.len());
     for &v in values.iter() {
         let key = match v {
