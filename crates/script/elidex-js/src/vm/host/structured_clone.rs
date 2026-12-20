@@ -78,6 +78,42 @@ pub(super) fn clone_value(vm: &mut VmInner, input: JsValue) -> Result<JsValue, V
     clone_recursive(&mut roots, input, &mut HashMap::new())
 }
 
+/// HTML §2.7.8 steps 2–5. The VM cannot deliver transfers yet. For
+/// a valid nonempty list, still serialize for observable getters and
+/// errors before checking detachment. This graph never escapes, so
+/// source handles can stand in for uninitialized transfer records.
+pub(super) fn check_pending_transfer(
+    vm: &mut VmInner,
+    input: JsValue,
+    buffers: &[ObjectId],
+) -> Result<(), VmError> {
+    let mut roots = vm.push_stack_scope();
+    roots.stack.push(input);
+    let mut memo = HashMap::new();
+    for &id in buffers {
+        if !matches!(roots.get_object(id).kind, ObjectKind::ArrayBuffer)
+            || memo.insert(id, id).is_some()
+        {
+            return Err(data_clone_error(
+                &roots,
+                "invalid or duplicate Transferable",
+            ));
+        }
+        roots.stack.push(JsValue::Object(id));
+    }
+    clone_recursive(&mut roots, input, &mut memo)?;
+    if buffers
+        .iter()
+        .any(|&id| super::array_buffer::is_detached_buffer(&roots, id))
+    {
+        return Err(data_clone_error(&roots, "detached ArrayBuffer"));
+    }
+    Err(data_clone_error(
+        &roots,
+        "Transferable objects are not yet supported",
+    ))
+}
+
 // A getter can sever the last reference to a source object. Keep the
 // source ID from being recycled and its partial clone reachable.
 fn remember(
@@ -696,11 +732,13 @@ fn clone_array_buffer(
     src: ObjectId,
     memo: &mut HashMap<ObjectId, ObjectId>,
 ) -> Result<ObjectId, VmError> {
-    if let Some(&cached) = memo.get(&src) {
-        return Ok(cached);
-    }
+    // §2.7.4 step 15.1 checks each new view even when a previous
+    // property already serialized its buffer before a getter detached it.
     if super::array_buffer::is_detached_buffer(vm, src) {
         return Err(data_clone_error(vm, "detached ArrayBuffer"));
+    }
+    if let Some(&cached) = memo.get(&src) {
+        return Ok(cached);
     }
     // Copy into owned storage, as required by the byte-copy step above.
     //

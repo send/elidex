@@ -8,7 +8,7 @@
 
 #![cfg(feature = "engine")]
 
-use super::super::value::{JsValue, NativeContext, PropertyKey, VmError};
+use super::super::value::{JsValue, NativeContext, ObjectId, PropertyKey, VmError};
 use super::super::webidl_sequence::{webidl_sequence_to_vec, SeqMessages};
 use super::super::VmInner;
 use super::structured_clone::clone_value;
@@ -33,17 +33,8 @@ impl VmInner {
 /// HTML §2.7.11 `structuredClone(value, options?)` binding.
 ///
 /// Binding-level checks: missing `value` → sync `TypeError`,
-/// non-empty `options.transfer` → rejected synchronously
-/// (the VM supports no transferable — a VM-defined restriction against
-/// HTML §2.7.8 StructuredSerializeWithTransfer step 2, which admits a
-/// non-empty list; receivers `#11-messageport-transfer` and
-/// `#11-offscreen-canvas-worker-transfer`; a non-empty list is therefore
-/// never satisfiable).
-///
-/// All post-binding failures (unsupported `ObjectKind` inside
-/// `value`) throw `DOMException("DataCloneError")` synchronously —
-/// structuredClone is itself synchronous (no Promise wrapping), so
-/// the error surface is the standard throw path.
+/// Web IDL conversion precedes HTML §2.7.8 transfer validation.
+/// Errors from getters propagate unchanged.
 fn native_structured_clone(
     ctx: &mut NativeContext<'_>,
     _this: JsValue,
@@ -56,14 +47,17 @@ fn native_structured_clone(
     };
 
     let options = args.get(1).copied().unwrap_or(JsValue::Undefined);
-    validate_transfer(ctx, options)?;
+    convert_transfer(ctx, options)?.check(ctx, value)?;
 
     clone_value(ctx.vm, value)
 }
 
-fn validate_transfer(ctx: &mut NativeContext<'_>, options: JsValue) -> Result<(), VmError> {
+fn convert_transfer(
+    ctx: &mut NativeContext<'_>,
+    options: JsValue,
+) -> Result<TransferList, VmError> {
     match options {
-        JsValue::Undefined | JsValue::Null => Ok(()),
+        JsValue::Undefined | JsValue::Null => Ok(TransferList::default()),
         JsValue::Object(opts_id) => {
             // WebIDL dictionary conversion: ordinary `Get` walks
             // proto chain and fires getters — a `storage.get` direct
@@ -71,10 +65,7 @@ fn validate_transfer(ctx: &mut NativeContext<'_>, options: JsValue) -> Result<()
             // `transfer` entries.
             let transfer_key = PropertyKey::String(ctx.vm.strings.intern("transfer"));
             let transfer_val = ctx.vm.get_property_value(opts_id, transfer_key)?;
-            TransferList::convert(ctx, transfer_val)?.ensure_supported(
-                ctx,
-                "Failed to execute 'structuredClone' on 'Window'",
-            )
+            TransferList::convert(ctx, transfer_val)
         }
         _ => Err(VmError::type_error(
             "Failed to execute 'structuredClone' on 'Window': The provided value is not of type 'StructuredSerializeOptions'.",
@@ -83,16 +74,13 @@ fn validate_transfer(ctx: &mut NativeContext<'_>, options: JsValue) -> Result<()
 }
 
 /// Conversion and HTML §2.7.8 validation occur at different points.
-/// The VM supports no transferables, so only emptiness survives conversion.
-pub(super) enum TransferList {
-    Empty,
-    Nonempty,
-}
+#[derive(Default)]
+pub(super) struct TransferList(Vec<ObjectId>);
 
 impl TransferList {
     pub(super) fn convert(ctx: &mut NativeContext<'_>, input: JsValue) -> Result<Self, VmError> {
         if matches!(input, JsValue::Undefined) {
-            return Ok(Self::Empty);
+            return Ok(Self::default());
         }
         let msgs = SeqMessages {
             not_iterable: "transfer is not iterable",
@@ -102,30 +90,23 @@ impl TransferList {
         // Web IDL §3.2.21.1 and §3.2.13. Convert every item before
         // reporting unsupported transfer, including after the first object.
         let items = webidl_sequence_to_vec(ctx, input, usize::MAX, &msgs, |_, _, value| {
-            if matches!(value, JsValue::Object(_)) {
-                Ok(())
+            if let JsValue::Object(id) = value {
+                Ok(id)
             } else {
                 Err(VmError::type_error("transfer item must be an object"))
             }
         })?;
-        Ok(if items.is_empty() {
-            Self::Empty
-        } else {
-            Self::Nonempty
-        })
+        Ok(Self(items))
     }
 
-    pub(super) fn ensure_supported(
+    pub(super) fn check(
         self,
-        ctx: &NativeContext<'_>,
-        prefix: &str,
+        ctx: &mut NativeContext<'_>,
+        message: JsValue,
     ) -> Result<(), VmError> {
-        match self {
-            Self::Empty => Ok(()),
-            Self::Nonempty => Err(VmError::dom_exception(
-                ctx.vm.well_known.dom_exc_data_clone_error,
-                format!("{prefix}: Transferable objects are not yet supported."),
-            )),
+        if self.0.is_empty() {
+            return Ok(());
         }
+        super::structured_clone::check_pending_transfer(ctx.vm, message, &self.0)
     }
 }

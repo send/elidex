@@ -716,3 +716,52 @@ fn clone_live_map_snapshot_across_gc() {
         m.size === 0 && b.size === 2 && b.get('a').x === b && b.get('b').n === 42;"
     ));
 }
+
+#[test]
+fn clone_reentry_transfer_detach_order() {
+    let mut vm = Vm::new();
+    let detach = vm.inner.create_native_function("detach", |ctx, _, args| {
+        let JsValue::Object(id) = args[0] else {
+            panic!()
+        };
+        crate::vm::host::array_buffer::array_buffer_detach(ctx.vm, id);
+        Ok(JsValue::Undefined)
+    });
+    vm.set_global("detach", JsValue::Object(detach));
+    assert!(eval_bool(
+        &mut vm,
+        "
+        let b = new ArrayBuffer(4), ran = 0, err;
+        try { structuredClone({get x(){ran++;detach(b);return 1;}},{transfer:[b]}); }
+        catch(e){err=e.name;}
+        ran === 1 && b.detached && err === 'DataCloneError';"
+    ));
+
+    for view in ["Uint8Array", "DataView"] {
+        assert!(eval_bool(
+            &mut vm,
+            &format!(
+                "(function(){{
+            let buffer = new ArrayBuffer(4), view = new {view}(buffer);
+            try {{ structuredClone({{buffer, get x(){{detach(buffer);return 1;}}, view}}); }}
+            catch(e) {{return e.name === 'DataCloneError';}}
+            return false;
+        }})()"
+            )
+        ));
+    }
+    assert!(eval_bool(
+        &mut vm,
+        "
+        (function(){
+            let b = new ArrayBuffer(4), hits = 0, message = {get x(){hits++;throw 42;}};
+            try { structuredClone(message,{transfer:[b,b]}); } catch(e){
+                if(e.name !== 'DataCloneError' || hits !== 0) return false;
+            }
+            try { structuredClone(message,{transfer:[b]}); } catch(e){
+                return hits === 1 && e === 42 && !b.detached;
+            }
+            return false;
+        })()"
+    ));
+}

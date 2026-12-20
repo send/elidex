@@ -265,3 +265,50 @@ fn live_index_replacement_table() {
         });
     }
 }
+
+// IndexedDB §§4.5, 4.9, 5.11. The clone may run JS even without a JSON hook.
+#[test]
+fn clone_reentry_transaction_state() {
+    for operation in ["s.add(v,2)", "s.put(v,1)", "cursor.update(v)"] {
+        for (effect, expected) in [
+            ("return 3", "outer,active"),
+            (
+                "tx.abort();return 3",
+                "TransactionInactiveError,TransactionInactiveError",
+            ),
+            ("throw 42", "sentinel,active"),
+        ] {
+            with_vm(|vm| {
+                let script = "
+                    globalThis.log = [];
+                    const open = indexedDB.open('getter',1);
+                    open.onupgradeneeded = e => { e.target.result.createObjectStore('s'); };
+                    open.onsuccess = e => {
+                        const tx = e.target.result.transaction(['s'],'readwrite');
+                        const s = tx.objectStore('s');
+                        s.put(1,1);
+                        const r = s.openCursor();
+                        r.onsuccess = () => {
+                            const cursor = r.result;
+                            const v = {get x(){
+                                try {s.put(2,2);} catch(e){log.push(e.name);}
+                                try {s.delete(1);} catch(e){log.push(e.name);}
+                                EFFECT;
+                            }};
+                            try {OPERATION;log.push('outer');}
+                            catch(e){log.push(e===42?'sentinel':e.name);}
+                            try {s.get(1);log.push('active');} catch(e){log.push(e.name);}
+                        };
+                    };"
+                .replace("EFFECT", effect)
+                .replace("OPERATION", operation);
+                vm.eval(&script).unwrap();
+                assert_eq!(
+                    eval_string(vm, "globalThis.log.join()"),
+                    format!("TransactionInactiveError,TransactionInactiveError,{expected}"),
+                    "{operation} with {effect}"
+                );
+            });
+        }
+    }
+}
