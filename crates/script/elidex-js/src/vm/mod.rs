@@ -10,6 +10,7 @@ mod array_like;
 pub mod coerce;
 pub(crate) mod coerce_format;
 pub(crate) mod coerce_ops;
+mod collections;
 mod construct_admission;
 #[cfg(feature = "engine")]
 pub mod consumer_dispatcher;
@@ -43,6 +44,7 @@ mod natives_array;
 mod natives_array_hof;
 mod natives_bigint;
 mod natives_boolean;
+mod natives_collections;
 mod natives_date;
 #[cfg(feature = "engine")]
 mod natives_event;
@@ -231,6 +233,8 @@ pub(crate) struct VmInner {
     pub(crate) function_prototype: Option<ObjectId>,
     /// RegExp.prototype (prototype for RegExp instances).
     pub(crate) regexp_prototype: Option<ObjectId>,
+    pub(crate) map_prototype: Option<ObjectId>,
+    pub(crate) set_prototype: Option<ObjectId>,
     /// Shared prototype for array iterator objects (next + @@iterator).
     pub(crate) array_iterator_prototype: Option<ObjectId>,
     /// Shared prototype for string iterator objects (next + @@iterator).

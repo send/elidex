@@ -13,6 +13,45 @@ use elidex_plugin::{CssPropertyRegistry, CssValue};
 
 use super::{parse_declaration_block_with_registry, parse_property_value, Declaration};
 
+/// CSSOM §6.6.1 CSSStyleProperties. Generate the IDL attribute names from
+/// the same grammar as declaration parsing. Method arguments stay CSS names.
+#[must_use]
+pub fn css_style_attributes(
+    registry: &CssPropertyRegistry,
+) -> std::collections::BTreeMap<String, &str> {
+    let mut attributes = std::collections::BTreeMap::new();
+    for css in super::BUILTIN_NAMES.iter().copied().chain(registry.names()) {
+        if css.is_empty() || css.starts_with("--") {
+            continue;
+        }
+        attributes.insert(css.to_owned(), css);
+        if css == "float" {
+            attributes.insert("cssFloat".into(), css);
+        }
+        if css.contains('-') {
+            attributes.insert(camel_case(css), css);
+            if css.starts_with("-webkit-") {
+                attributes.insert(camel_case(&css[1..]), css);
+            }
+        }
+    }
+    attributes
+}
+
+fn camel_case(css: &str) -> String {
+    let mut result = String::with_capacity(css.len());
+    let mut uppercase = false;
+    for c in css.chars() {
+        if c == '-' {
+            uppercase = true;
+        } else {
+            result.push(if uppercase { c.to_ascii_uppercase() } else { c });
+            uppercase = false;
+        }
+    }
+    result
+}
+
 /// Parse a `style` content attribute string into an [`InlineStyle`]
 /// component — the canonical attribute→component derivation
 /// (One-issue-one-way; CSSOM §6.6 "parse a CSS declaration block" over

@@ -40,6 +40,7 @@ mod tests_clone_form_state;
 mod tests_clone_node;
 mod tests_closure_resolution;
 mod tests_coerce;
+mod tests_collections;
 mod tests_console;
 mod tests_const_store;
 mod tests_construct_isconstructor;

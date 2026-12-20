@@ -63,9 +63,7 @@ pub(super) fn rule_id_to_js(rule_id: u64) -> JsValue {
 impl VmInner {
     /// Install the `CSSStyleSheet` / `CSSRuleList` / `CSSStyleRule` /
     /// `StyleSheetList` prototypes.  Must run after
-    /// `register_object_prototype` and `register_css_style_declaration_prototype`
-    /// (CSSStyleRule.style returns a wrapper whose prototype is the
-    /// shared CSSStyleDeclaration.prototype).
+    /// `register_object_prototype`. The declaration prototype is lazy.
     pub(in crate::vm) fn register_cssom_sheet_prototypes(&mut self) {
         self.install_css_stylesheet_prototype();
         self.install_css_rule_list_prototype();
@@ -237,9 +235,7 @@ impl VmInner {
         self.intern_wrapper(
             WrapperKey::entity_rule(sheet, WrapperKind::RuleStyle, rule_id),
             |vm| {
-                let proto = vm.css_style_declaration_prototype.expect(
-                    "alloc_or_cached_rule_style before register_css_style_declaration_prototype",
-                );
+                let proto = vm.ensure_style_prototype();
                 vm.alloc_object(Object {
                     kind: ObjectKind::CSSRuleStyleDeclaration {
                         sheet_entity_bits: sheet.to_bits().get(),
@@ -247,7 +243,7 @@ impl VmInner {
                     },
                     storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
                     prototype: Some(proto),
-                    extensible: false,
+                    extensible: true,
                 })
             },
         )

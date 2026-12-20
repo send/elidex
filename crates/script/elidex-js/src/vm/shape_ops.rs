@@ -380,7 +380,6 @@ impl VmInner {
     /// `strings.get_utf8(...)` allocation a caller would need to feed
     /// the `&str`-form sibling.  Used by the TypedArray + DataView
     /// install paths where every method name is pre-interned.
-    #[cfg(feature = "engine")]
     pub(crate) fn create_native_function_with_sid(
         &mut self,
         name_id: StringId,
@@ -417,7 +416,11 @@ impl VmInner {
         );
         let display = self.strings.get_utf8(name_sid);
         let getter_id = self.create_native_function(&format!("get {display}"), getter);
-        let setter_id = setter.map(|f| self.create_native_function(&format!("set {display}"), f));
+        // A lazily installed pair can collect while allocating its setter.
+        let setter_id = setter.map(|f| {
+            self.push_temp_root(JsValue::Object(getter_id))
+                .create_native_function(&format!("set {display}"), f)
+        });
         self.define_shaped_property(
             target,
             value::PropertyKey::String(name_sid),
@@ -479,8 +482,10 @@ impl VmInner {
         let display = self.strings.get_utf8(name_sid);
         let getter_id =
             self.create_native_function_bound(&format!("get {display}"), getter, key_sid);
-        let setter_id = setter
-            .map(|f| self.create_native_function_bound(&format!("set {display}"), f, key_sid));
+        let setter_id = setter.map(|f| {
+            self.push_temp_root(JsValue::Object(getter_id))
+                .create_native_function_bound(&format!("set {display}"), f, key_sid)
+        });
         self.define_shaped_property(
             target,
             value::PropertyKey::String(name_sid),
@@ -502,7 +507,6 @@ impl VmInner {
     /// constructor statics.  The returned id lets a caller alias the
     /// same function under a second key (e.g.
     /// `Headers.prototype[Symbol.iterator] === Headers.prototype.entries`).
-    #[cfg(feature = "engine")]
     pub(crate) fn install_native_method(
         &mut self,
         target: ObjectId,
