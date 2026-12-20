@@ -3,9 +3,10 @@
 //! Builds the (row, col) grid of table cells from the DOM, handling
 //! colspan/rowspan, anonymous row wrapping, and WHATWG dimension limits.
 
-use elidex_ecs::AnonymousTableMarker;
 use elidex_ecs::{Attributes, EcsDom, Entity};
-use elidex_plugin::{ComputedStyle, Display};
+use elidex_plugin::Display;
+
+use crate::fixup::{fixup, Container};
 
 // ---------------------------------------------------------------------------
 // Table dimension limits (WHATWG §4.9.11)
@@ -79,51 +80,6 @@ pub(crate) fn sort_row_groups(
 }
 
 // ---------------------------------------------------------------------------
-// Style inheritance for anonymous table entities (CSS 2.1 §17.2.1)
-// ---------------------------------------------------------------------------
-
-/// Create a `ComputedStyle` for an anonymous table entity by inheriting
-/// inheritable properties from the parent (CSS 2.1 §17.2.1).
-///
-/// Non-inherited properties use initial values. This is called when creating
-/// or reusing anonymous rows, cells, and table wrappers.
-#[must_use]
-pub fn inherit_for_anonymous(parent_style: &ComputedStyle, display: Display) -> ComputedStyle {
-    ComputedStyle {
-        display,
-        // Inherited text properties
-        color: parent_style.color,
-        font_size: parent_style.font_size,
-        font_weight: parent_style.font_weight,
-        font_style: parent_style.font_style,
-        font_family: parent_style.font_family.clone(),
-        line_height: parent_style.line_height,
-        text_transform: parent_style.text_transform,
-        text_align: parent_style.text_align,
-        white_space: parent_style.white_space,
-        list_style_type: parent_style.list_style_type,
-        writing_mode: parent_style.writing_mode,
-        text_orientation: parent_style.text_orientation,
-        direction: parent_style.direction,
-        visibility: parent_style.visibility,
-        letter_spacing: parent_style.letter_spacing,
-        word_spacing: parent_style.word_spacing,
-        // Inherited table properties
-        empty_cells: parent_style.empty_cells,
-        border_collapse: parent_style.border_collapse,
-        border_spacing_h: parent_style.border_spacing_h,
-        border_spacing_v: parent_style.border_spacing_v,
-        caption_side: parent_style.caption_side,
-        // Inherited fragmentation properties
-        orphans: parent_style.orphans,
-        widows: parent_style.widows,
-        // Inherited custom properties
-        custom_properties: parent_style.custom_properties.clone(),
-        ..Default::default()
-    }
-}
-
-// ---------------------------------------------------------------------------
 // Row collection
 // ---------------------------------------------------------------------------
 
@@ -150,7 +106,7 @@ pub(crate) fn collect_all_rows(
     for groups in [&headers, &bodies, &footers] {
         for &rg in groups {
             // CSS 2.1 §17.2.1 Stage 2 Rule 2: wrap non-row children in anonymous rows.
-            wrap_non_matching_children(dom, rg, Display::TableRow, Display::TableRow, "tr");
+            fixup(dom, rg, Container::RowGroup);
 
             // Re-read children after potential wrapping.
             let rg_children = dom.composed_children(rg);
@@ -191,62 +147,6 @@ pub(crate) fn collect_all_rows(
     rows
 }
 
-/// Wrap consecutive children of `parent` that don't match `keep_display` in
-/// anonymous entities with `wrap_display`.
-///
-/// Uses pool-based reuse for idempotent re-layout. Children with `Display::None`
-/// are kept unwrapped (they don't participate in table layout).
-///
-/// This is the shared implementation for CSS 2.1 §17.2.1 Stage 2 Rules 2 and 3:
-/// - Rule 2: non-row children in a row group → anonymous table-row
-/// - Rule 3: non-cell children in a row → anonymous table-cell
-pub(crate) fn wrap_non_matching_children(
-    dom: &mut EcsDom,
-    parent: Entity,
-    keep_display: Display,
-    wrap_display: Display,
-    wrap_tag: &str,
-) {
-    let children = dom.composed_children(parent);
-    let mut needs_wrap = false;
-    for &child in &children {
-        let cs = elidex_layout_block::get_style(dom, child);
-        if cs.display != keep_display && cs.display != Display::None {
-            needs_wrap = true;
-            break;
-        }
-    }
-    if !needs_wrap {
-        return;
-    }
-
-    let mut pool = collect_anonymous_pool(dom, &children, wrap_display);
-
-    let mut run: Vec<Entity> = Vec::new();
-    for &child in &children {
-        let cs = elidex_layout_block::get_style(dom, child);
-        if cs.display == keep_display || cs.display == Display::None {
-            if !run.is_empty() {
-                let anon = take_or_create_anonymous(dom, parent, wrap_display, wrap_tag, &mut pool);
-                for &c in &run {
-                    let _ = dom.append_child(anon, c);
-                }
-                run.clear();
-            }
-        } else {
-            run.push(child);
-        }
-    }
-    if !run.is_empty() {
-        let anon = take_or_create_anonymous(dom, parent, wrap_display, wrap_tag, &mut pool);
-        for &c in &run {
-            let _ = dom.append_child(anon, c);
-        }
-    }
-    // Later rows read the assignment after these children were reparented.
-    dom.prepare_slot_projections();
-}
-
 // ---------------------------------------------------------------------------
 // Cell grid construction
 // ---------------------------------------------------------------------------
@@ -284,7 +184,8 @@ pub(crate) fn build_cell_grid(dom: &EcsDom, rows: &[RowInfo]) -> (Vec<CellInfo>,
 
         for &child in &row_children {
             let child_style = elidex_layout_block::get_style(dom, child);
-            if child_style.display == Display::None {
+            // After fixup every box in a row is a cell; what is left has no box.
+            if child_style.display != Display::TableCell {
                 continue;
             }
             // Absolutely positioned table children are removed from table layout.
@@ -380,113 +281,6 @@ fn read_span_attributes(dom: &EcsDom, entity: Entity) -> (u32, u32) {
         }
     }
     (colspan, rowspan)
-}
-
-// ---------------------------------------------------------------------------
-// Anonymous table object helpers (CSS 2.1 §17.2.1)
-// ---------------------------------------------------------------------------
-
-/// Find an existing anonymous table entity with `display` under `parent`, or create one.
-///
-/// If a child with `AnonymousTableMarker` and matching display is found, its children
-/// are detached (for re-population) and the entity is returned.  Otherwise a new entity
-/// is created with the marker, inherited style, and appended to `parent`.
-///
-/// **Note:** This function always returns the *first* matching anonymous entity.
-/// For wrapping multiple separate runs under the same parent, use
-/// [`collect_anonymous_pool`] + `take_or_create_anonymous` instead to avoid
-/// reusing the same entity for different runs.
-pub(crate) fn find_or_create_anonymous(
-    dom: &mut EcsDom,
-    parent: Entity,
-    display: Display,
-    tag: &str,
-) -> Entity {
-    // Search for an existing anonymous entity with the right display.
-    let children: Vec<Entity> = dom.composed_children(parent);
-    let parent_style = elidex_layout_block::get_style(dom, parent);
-    let style = inherit_for_anonymous(&parent_style, display);
-
-    for &child in &children {
-        let has_marker = dom.world().get::<&AnonymousTableMarker>(child).is_ok();
-        if has_marker {
-            let child_display = dom
-                .world()
-                .get::<&ComputedStyle>(child)
-                .map(|s| s.display)
-                .ok();
-            if child_display == Some(display) {
-                // Reuse: detach all children so the caller can re-populate.
-                detach_all_children(dom, child);
-                // Update style in case parent style changed since last layout.
-                let _ = dom.world_mut().insert_one(child, style);
-                return child;
-            }
-        }
-    }
-
-    // Create a new anonymous entity, in the node document of the element it
-    // is created for (DOM §4.4 *node document*, set upon creation).
-    let owner = dom.node_document_for_new_nodes(parent);
-    let anon = dom.create_element_with_owner(tag, Attributes::default(), owner);
-    let _ = dom.world_mut().insert(anon, (AnonymousTableMarker, style));
-    let _ = dom.append_child(parent, anon);
-    anon
-}
-
-/// Collect all anonymous entities with the given `display` from a child list.
-///
-/// Used to build a reuse pool before wrapping multiple runs. Each entity in the
-/// returned vec can be popped and re-populated via `take_or_create_anonymous`.
-///
-/// Callers supply their own child list (e.g. `composed_children` or
-/// `composed_children_flat`) so the same logic works across crate boundaries.
-pub fn collect_anonymous_pool(dom: &EcsDom, children: &[Entity], display: Display) -> Vec<Entity> {
-    children
-        .iter()
-        .copied()
-        .filter(|&child| {
-            dom.world().get::<&AnonymousTableMarker>(child).is_ok()
-                && dom
-                    .world()
-                    .get::<&ComputedStyle>(child)
-                    .is_ok_and(|s| s.display == display)
-        })
-        .collect()
-}
-
-/// Take the next entity from the reuse pool, or create a new anonymous entity.
-///
-/// When reusing, detaches existing children and updates the inherited style.
-/// When creating, appends the new entity to `parent`.
-pub(crate) fn take_or_create_anonymous(
-    dom: &mut EcsDom,
-    parent: Entity,
-    display: Display,
-    tag: &str,
-    pool: &mut Vec<Entity>,
-) -> Entity {
-    let parent_style = elidex_layout_block::get_style(dom, parent);
-    let style = inherit_for_anonymous(&parent_style, display);
-    if let Some(entity) = pool.pop() {
-        detach_all_children(dom, entity);
-        let _ = dom.world_mut().insert_one(entity, style);
-        entity
-    } else {
-        let owner = dom.node_document_for_new_nodes(parent);
-        let anon = dom.create_element_with_owner(tag, Attributes::default(), owner);
-        let _ = dom.world_mut().insert(anon, (AnonymousTableMarker, style));
-        let _ = dom.append_child(parent, anon);
-        anon
-    }
-}
-
-/// Detach all children of `entity` from the tree.
-fn detach_all_children(dom: &mut EcsDom, entity: Entity) {
-    let children: Vec<Entity> = dom.composed_children(entity);
-    for &child in &children {
-        let _ = dom.remove_child(entity, child);
-    }
 }
 
 // ---------------------------------------------------------------------------

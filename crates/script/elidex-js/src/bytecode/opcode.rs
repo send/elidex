@@ -303,15 +303,8 @@ pub enum Op {
     /// Operand: u16 (constant index of the message). `[ -- ]` Always throws a
     /// `TypeError` carrying that message; control never falls through.
     ///
-    /// The emit path for a construct the compiler cannot yet lower. The umbrella's
-    /// **I-1** requires such a path to raise a *loud, **scoped*** error, and a
-    /// `CompileError` is loud but not scoped — it fails the whole script, so one
-    /// unsupported construct anywhere costs every other statement in the file.
-    /// This keeps the failure local to the statement that executes it, and
-    /// catchable, exactly as `Op::CheckTdz` does for the TDZ `ReferenceError`.
-    /// Reserve it for constructs that are genuinely unimplemented; a construct the
-    /// *language* rejects belongs in the parser or a `CompileError`.
-    ThrowUnsupported,
+    /// Used for reached immutable writes and scoped runtime rejections.
+    ThrowTypeError,
     /// `[ -- exception]`
     PushException,
     /// End-of-finally-body marker.  Consults `frame.pending_completion`
@@ -384,6 +377,10 @@ pub enum Op {
     ForInIterator,
     /// `[for_in_iterator -- for_in_iterator key done]`
     ForInNext,
+    /// `[value -- numeric]` ToNumeric followed by addition of a same-type unit.
+    IncrementNumeric,
+    /// `[value -- numeric]` ToNumeric followed by subtraction of a same-type unit.
+    DecrementNumeric,
     /// Next opcode uses 32-bit operands instead of 16-bit.
     Wide,
 }
@@ -551,7 +548,7 @@ impl Op {
             | Self::PushExceptionHandler
             | Self::PopExceptionHandler
             | Self::Throw
-            | Self::ThrowUnsupported
+            | Self::ThrowTypeError
             | Self::PushException
             | Self::EndFinally
             | Self::CreateClass
@@ -569,6 +566,8 @@ impl Op {
             | Self::SwitchJump
             | Self::ForInIterator
             | Self::ForInNext
+            | Self::IncrementNumeric
+            | Self::DecrementNumeric
             | Self::Wide => ThisEnvRead::No,
         }
     }
@@ -656,6 +655,8 @@ impl Op {
             | Self::CreateArguments
             | Self::SetPrototype
             | Self::AssertConstructor
+            | Self::IncrementNumeric
+            | Self::DecrementNumeric
             | Self::Wide => 0,
 
             // 1-byte operand (u8 or i8)
@@ -697,7 +698,7 @@ impl Op {
             | Self::DefaultIfUndefined
             | Self::CreateClass
             | Self::GetModuleVar
-            | Self::ThrowUnsupported
+            | Self::ThrowTypeError
             | Self::SwitchJump => 2,
 
             // 3-byte operand (u8 + u16 call IC index, or u16 + u8)

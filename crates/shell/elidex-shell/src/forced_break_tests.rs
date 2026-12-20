@@ -5,7 +5,9 @@ use super::{build_pipeline_interactive, re_render, PipelineResult};
 use elidex_plugin::{Point, Rect};
 use elidex_render::DisplayItem;
 
-const CSS: &str = "body, pre, p { margin: 0 } pre, p { line-height: 20px } \
+/// The default family `serif` has no font on the Linux CI, and text without a font is not painted.
+const CSS: &str = "* { font-family: Arial, Liberation Sans, DejaVu Sans, Noto Sans } \
+    body, pre, p { margin: 0 } pre, p { line-height: 20px } \
     #a { position: absolute; width: 5px; height: 5px } \
     #b { display: inline-block; width: 30px; height: 10px }";
 
@@ -155,6 +157,22 @@ fn white_space_beside_br_collapses() {
 fn br_breaks_where_lines_do_not_wrap() {
     let p = page("<p id='p' style='white-space: nowrap'>one<br>two</p>");
     assert_eq!(rect(&p, "p").size.height, 40.);
+}
+
+#[test]
+fn a_forced_break_ends_a_line_that_overflows() {
+    for (html, white_space, height) in [
+        ("one<br>two", "normal", 40.),
+        ("one<br>", "normal", 20.),
+        ("one<br><br>two", "normal", 60.),
+        ("<b>one</b>\n<b>two</b>", "pre-wrap", 40.),
+        ("<b>one</b>  \ntwo", "pre-wrap", 40.),
+    ] {
+        let p = page(&format!(
+            "<p id='p' style='width: 1px; white-space: {white_space}'>{html}</p>"
+        ));
+        assert_eq!(rect(&p, "p").size.height, height, "{html:?}");
+    }
 }
 
 #[test]

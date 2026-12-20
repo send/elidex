@@ -833,17 +833,17 @@ impl VmInner {
             .get(const_idx as usize)
             .ok_or_else(|| VmError::internal("closure constant out of bounds"))?;
 
-        let compiled = match constant {
-            Constant::Function(f) => (**f).clone(),
-            _ => return Err(VmError::internal("expected function constant for Closure")),
+        let Constant::RegisteredFunction(func_id) = *constant else {
+            return Err(VmError::internal(
+                "expected a registered function constant for Closure",
+            ));
         };
 
+        let compiled = self.get_compiled(func_id);
         let upvalue_descs = compiled.upvalues.clone();
         let is_arrow = compiled.is_arrow;
         let observes_this_environment = compiled.observes_this_environment;
         let name = compiled.name.clone();
-
-        let func_id = self.register_function(compiled);
 
         // Build upvalue IDs from descriptors.
         let frame = self.frames.last().unwrap();
@@ -853,16 +853,34 @@ impl VmInner {
         let mut upvalue_ids = Vec::with_capacity(upvalue_descs.len());
         for desc in &upvalue_descs {
             let uv_id = if desc.is_local {
-                // Capture from parent's locals.
-                let id = self.alloc_upvalue(Upvalue {
-                    state: UpvalueState::Open {
-                        frame_base,
-                        slot: desc.index,
-                    },
-                });
-                // Track on the current frame so pop_frame can close it.
-                self.frames.last_mut().unwrap().local_upvalue_ids.push(id);
-                id
+                // Capture from parent's locals.  Closures over one binding
+                // share its cell (ECMA-262 §9.1: a closure keeps the
+                // environment record, not a copy).  Where a slot holds more
+                // than one, every closure still gets its own cell: in a loop
+                // body (`#11-vm-per-iteration-loop-environment`), and for a
+                // parameter that the body declares again
+                // (`#11-vm-parameter-environment-instantiation`).
+                let slot = usize::from(desc.index);
+                let frame = self.frames.last().unwrap();
+                let shared = frame.shared_upvalues.get(slot).copied().flatten();
+                shared.unwrap_or_else(|| {
+                    let id = self.alloc_upvalue(Upvalue {
+                        state: UpvalueState::Open {
+                            frame_base,
+                            slot: desc.index,
+                        },
+                    });
+                    let frame = self.frames.last_mut().unwrap();
+                    // Track on the current frame so pop_frame can close it.
+                    frame.local_upvalue_ids.push(id);
+                    if desc.one_binding {
+                        if frame.shared_upvalues.len() <= slot {
+                            frame.shared_upvalues.resize(slot + 1, None);
+                        }
+                        frame.shared_upvalues[slot] = Some(id);
+                    }
+                    id
+                })
             } else {
                 // Capture from parent's upvalues.
                 parent_upvalues[desc.index as usize]

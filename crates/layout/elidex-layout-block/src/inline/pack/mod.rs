@@ -533,7 +533,18 @@ impl LinePacker {
                     &mut self.lookahead_bytes,
                     measure,
                 );
-                if self.on_line && self.current_inline + line.trimmed > limit {
+                // Do not wrap before a forced break or the spaces in front of it,
+                // even on an overflowing line (UAX #14 LB6, LB7).
+                let line_limit = |line: &fit::Fit| {
+                    if line.trimmed <= 0.0
+                        && trim_mandatory_break(&line.text).len() < line.text.len()
+                    {
+                        f32::INFINITY
+                    } else {
+                        limit
+                    }
+                };
+                if self.on_line && self.current_inline + line.trimmed > line_limit(&line) {
                     self.flush_line(FlushReason::SoftWrap);
                     self.on_line = false;
                     if !nowrap {
@@ -600,7 +611,7 @@ impl LinePacker {
                     line.trimmed,
                     seg_line_advance,
                     run.entity,
-                    limit,
+                    line_limit(&line),
                     contributes_content,
                     FlowMember::Text(shown),
                     run.group_key.filter(|_| !shown.is_empty()),
