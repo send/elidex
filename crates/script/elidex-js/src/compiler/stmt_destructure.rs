@@ -37,6 +37,10 @@ pub(super) fn compile_destructure_pattern(
             // Stack: [value]
             fc.emit(Op::GetIterator); // [iterator]
 
+            // ECMA-262 BindingInitialization (ArrayBindingPattern). Keep
+            // the record at the handler's saved stack depth. A failed
+            // IteratorStepValue marks it done before unwinding here.
+            let handler = (!elements.is_empty()).then(|| fc.emit_exception_handler());
             for elem in elements {
                 if let Some(ArrayPatternElement {
                     pattern: p,
@@ -66,6 +70,22 @@ pub(super) fn compile_destructure_pattern(
                 }
             }
 
+            if let Some(patch) = handler {
+                fc.emit(Op::PopExceptionHandler);
+                let normal = fc.emit_jump(Op::Jump);
+                fc.patch_exception_handler(patch, Some(fc.pc()), None);
+                // Save the exception across user code in return(). A throw
+                // from return itself follows the shared IteratorClose policy
+                // tracked by #11-vm-iteratorclose-precedence-convention.
+                fc.emit(Op::PushException);
+                fc.emit(Op::Swap); // [exception iterator]
+                fc.emit(Op::IteratorClose);
+                fc.emit(Op::Throw);
+                fc.patch_jump(normal);
+            }
+
+            // Rest consumes the record. Neither rest nor normal close may
+            // re-enter the handler for this pattern.
             if let Some(rest_pattern) = rest {
                 fc.emit(Op::IteratorRest); // [rest_array]
                 compile_destructure_pattern(
@@ -77,7 +97,7 @@ pub(super) fn compile_destructure_pattern(
                     var_kind,
                 )?;
             } else {
-                fc.emit(Op::Pop); // pop iterator
+                fc.emit(Op::IteratorClose);
             }
         }
         PatternKind::Object { properties, rest } => {
