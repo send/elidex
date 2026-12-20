@@ -321,11 +321,8 @@ pub(super) fn native_string_iterator(
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let JsValue::String(sid) = this else {
-        return Err(VmError::type_error(
-            "String.prototype[Symbol.iterator] called on non-string",
-        ));
-    };
+    // ECMA-262 §22.1.3.36 steps 2–3, before creating the iterator.
+    let sid = super::natives_string::coerce_this_string(ctx, this)?;
     let iter_obj = ctx.alloc_object(Object {
         kind: ObjectKind::StringIterator(StringIterState {
             string_id: sid,
