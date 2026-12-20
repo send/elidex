@@ -1,8 +1,11 @@
-//! ECMA-262 §7.3.35 GroupBy and §24.1.2.1 Map.groupBy.
+//! ECMA-262 §7.3.35 GroupBy, §20.1.2.13 Object.groupBy and §24.1.2.1 Map.groupBy.
 use super::super::{
     coerce, collections::canonical, natives_array::index_to_number, ops::DENSE_ARRAY_LEN_LIMIT,
 };
-use super::{arg, construct, Brand, JsValue, NativeContext, VmError, VmInner};
+use super::{
+    arg, construct, Brand, JsValue, NativeContext, Object, ObjectKind, PropertyAttrs, PropertyKey,
+    PropertyStorage, VmError, VmInner, ROOT_SHAPE,
+};
 use std::collections::HashMap;
 
 type Groups = Vec<(JsValue, Vec<JsValue>)>;
@@ -10,7 +13,7 @@ type Groups = Vec<(JsValue, Vec<JsValue>)>;
 impl VmInner {
     /// PROPERTY selects ToPropertyKey for Object.groupBy. Otherwise preserve
     /// collection identity. Finish within the scope that roots all groups.
-    pub(in crate::vm) fn group_by<const PROPERTY: bool>(
+    fn group_by<const PROPERTY: bool>(
         &mut self,
         items: JsValue,
         callback: JsValue,
@@ -90,5 +93,34 @@ pub(super) fn map_group_by(
                 vm.insert_keyed_entry(map, key, Some(JsValue::Object(array)))?;
             }
             Ok(map)
+        })
+}
+
+/// §20.1.2.13 steps 2–4. Each group creates one own data property on
+/// a fresh, extensible object with a null prototype.
+pub(in crate::vm) fn object_group_by(
+    ctx: &mut NativeContext<'_>,
+    _: JsValue,
+    args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    ctx.vm
+        .group_by::<true>(arg(args, 0), arg(args, 1), |vm, groups| {
+            let id = vm.alloc_object(Object {
+                kind: ObjectKind::Ordinary,
+                storage: PropertyStorage::shaped(ROOT_SHAPE),
+                prototype: None,
+                extensible: true,
+            });
+            vm.stack.push(JsValue::Object(id));
+            for (key, values) in groups {
+                let property = match key {
+                    JsValue::String(s) => PropertyKey::String(s),
+                    JsValue::Symbol(s) => PropertyKey::Symbol(s),
+                    _ => unreachable!("GroupBy property mode applies ToPropertyKey"),
+                };
+                let array = vm.create_array_object(values);
+                vm.upsert_data_property(id, property, JsValue::Object(array), PropertyAttrs::DATA);
+            }
+            Ok(JsValue::Object(id))
         })
 }
