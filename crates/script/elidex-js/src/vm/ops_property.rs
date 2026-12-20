@@ -362,14 +362,10 @@ impl VmInner {
             }
         }
         // Only convert to Dictionary when we're actually going to remove.
-        self.convert_to_dictionary(id);
-        let obj = self.get_object_mut(id);
-        if let Some(pos) = obj.storage.dict_position(pk) {
-            obj.storage.remove_dict(pos);
-            if id == self.global_object {
-                if let PropertyKey::String(sid) = pk {
-                    self.globals.remove(&sid);
-                }
+        self.convert_to_dictionary(id).remove(pk);
+        if id == self.global_object {
+            if let PropertyKey::String(sid) = pk {
+                self.globals.remove(&sid);
             }
         }
         Ok(true)

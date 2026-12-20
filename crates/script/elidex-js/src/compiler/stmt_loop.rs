@@ -4,14 +4,14 @@
 //! graph rather than the line count: `compile_forin_left_binding` moved because
 //! only these arms call it.
 //!
-//! Each arm is entered from `compile_stmt` and re-enters it for the loop body.
+//! Each arm is entered from `compile_stmt`, a `for` in its own scope, and
+//! re-enters it for the loop body.
 
 use crate::arena::NodeId;
 #[allow(clippy::wildcard_imports)]
 use crate::ast::*;
 use crate::bytecode::opcode::Op;
 use crate::scope::ScopeAnalysis;
-use crate::span::Span;
 
 use super::expr::compile_expr;
 use super::expr_assign::{
@@ -19,12 +19,11 @@ use super::expr_assign::{
 };
 use super::function::FunctionCompiler;
 use super::resolve::FunctionScope;
-use super::stmt::{compile_stmt, find_child_block_scope};
+use super::stmt::compile_stmt;
 use super::stmt_destructure::{compile_destructure_pattern, compile_pattern_store};
 use super::CompileError;
 
 /// `for (left in right) body` — ECMA-262 §14.7.5.
-#[allow(clippy::too_many_arguments)] // (fc, prog, analysis, func_scopes) is the compiler-wide convention
 pub(super) fn compile_for_in(
     fc: &mut FunctionCompiler,
     prog: &Program,
@@ -33,12 +32,7 @@ pub(super) fn compile_for_in(
     left: &ForInOfLeft,
     right: NodeId<Expr>,
     body: NodeId<Stmt>,
-    span: Span,
 ) -> Result<(), CompileError> {
-    let saved_scope = fc.current_scope_idx;
-    if let Some(child_scope) = find_child_block_scope(analysis, fc.current_scope_idx, span) {
-        fc.current_scope_idx = child_scope;
-    }
     compile_expr(fc, prog, analysis, func_scopes, right)?;
     fc.emit(Op::ForInIterator);
     let loop_start = fc.pc();
@@ -55,12 +49,10 @@ pub(super) fn compile_for_in(
     fc.emit(Op::Pop); // pop leftover key from done path
     fc.emit(Op::Pop); // pop iterator
     fc.pop_loop();
-    fc.current_scope_idx = saved_scope;
     Ok(())
 }
 
 /// `for (left of right) body` — ECMA-262 §14.7.5.
-#[allow(clippy::too_many_arguments)] // (fc, prog, analysis, func_scopes) is the compiler-wide convention
 pub(super) fn compile_for_of(
     fc: &mut FunctionCompiler,
     prog: &Program,
@@ -69,12 +61,7 @@ pub(super) fn compile_for_of(
     left: &ForInOfLeft,
     right: NodeId<Expr>,
     body: NodeId<Stmt>,
-    span: Span,
 ) -> Result<(), CompileError> {
-    let saved_scope = fc.current_scope_idx;
-    if let Some(child_scope) = find_child_block_scope(analysis, fc.current_scope_idx, span) {
-        fc.current_scope_idx = child_scope;
-    }
     compile_expr(fc, prog, analysis, func_scopes, right)?;
     fc.emit(Op::GetIterator);
     // Save iterator to a temp local so return/throw can close it.
@@ -158,7 +145,6 @@ pub(super) fn compile_for_of(
     fc.patch_exception_handler(handler_patch_pos, Some(catch_ip), None);
 
     fc.pop_loop();
-    fc.current_scope_idx = saved_scope;
     Ok(())
 }
 
@@ -224,12 +210,7 @@ pub(super) fn compile_for(
     test: Option<NodeId<Expr>>,
     update: Option<NodeId<Expr>>,
     body: NodeId<Stmt>,
-    span: Span,
 ) -> Result<(), CompileError> {
-    let saved_scope = fc.current_scope_idx;
-    if let Some(child_scope) = find_child_block_scope(analysis, fc.current_scope_idx, span) {
-        fc.current_scope_idx = child_scope;
-    }
     // Init.
     if let Some(for_init) = init {
         match for_init {
@@ -299,7 +280,6 @@ pub(super) fn compile_for(
         fc.patch_jump(patch);
     }
     fc.pop_loop();
-    fc.current_scope_idx = saved_scope;
     Ok(())
 }
 

@@ -117,6 +117,7 @@ pub(crate) fn collect_all_rows(
                     // group_end_row is a placeholder; we fix it after collecting all rows in this group.
                     rows.push(RowInfo {
                         entity: child,
+                        group: Some(rg),
                         group_end_row: 0,
                     });
                 }
@@ -135,6 +136,7 @@ pub(crate) fn collect_all_rows(
     for &r in direct_rows {
         rows.push(RowInfo {
             entity: r,
+            group: None,
             group_end_row: 0, // placeholder
         });
     }
@@ -290,6 +292,8 @@ fn read_span_attributes(dom: &EcsDom, entity: Entity) -> (u32, u32) {
 /// Row metadata including row-group boundary information.
 pub(crate) struct RowInfo {
     pub(crate) entity: Entity,
+    /// The row group it was collected from.
+    pub(crate) group: Option<Entity>,
     /// The exclusive end row index of the row group this row belongs to.
     /// For direct rows (not in a row group), this is the total row count.
     pub(crate) group_end_row: usize,

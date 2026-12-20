@@ -5,7 +5,8 @@
 use elidex_ecs::{BoxFragment, ColumnFlowSlice, EcsDom, Entity, ImageData, InlineFlowLine};
 use elidex_layout_block::block::stack_block_children;
 use elidex_layout_block::{
-    BreakToken, BreakTokenData, FragmentainerContext, FragmentationType, LayoutEnv, LayoutInput,
+    BlockContinuation, BreakToken, BreakTokenData, FragmentainerContext, FragmentationType,
+    LayoutEnv, LayoutInput,
 };
 use elidex_plugin::{ComputedStyle, CssSize, LayoutBox, Overflow, Point, WritingModeContext};
 
@@ -33,6 +34,9 @@ pub struct ColumnFragment {
     /// this column's inline position. Empty for a column whose children all fit
     /// whole (those use the shifted `LayoutBox`/`InlineFlow`, I-multicol).
     pub box_snapshots: Vec<FragmentSnapshot>,
+    /// Whether a run of inline content directly in the multicol goes over a break of
+    /// this column.
+    pub splits_run: bool,
 }
 
 /// One mid-break spanning child's per-column snapshot: its box-model geometry
@@ -66,6 +70,8 @@ pub struct FragmentSnapshot {
     /// atomic's `LayoutBox` to its per-column on-line position (preserving any baked
     /// relative offset).
     pub atomic_repositions: Vec<(Entity, f32, f32, Point)>,
+    /// Drained elements whose line rectangles were made for this column.
+    pub line_rects: Vec<Entity>,
 }
 
 /// Snapshot an entity's current `LayoutBox` as a [`BoxFragment`] (box-model
@@ -91,6 +97,17 @@ fn extract_child_index(token: Option<&BreakToken>) -> Option<usize> {
             BreakTokenData::Block { child_index, .. } => Some(*child_index),
             _ => None,
         })
+}
+
+/// Whether the break is in a run of inline content directly in the broken box.
+fn ends_in_run(token: Option<&BreakToken>) -> bool {
+    matches!(
+        token.and_then(|bt| bt.mode_data.as_ref()),
+        Some(BreakTokenData::Block {
+            continuation: BlockContinuation::LocalRun { .. },
+            ..
+        })
+    )
 }
 
 /// Fill columns sequentially (column-fill: auto).
@@ -175,7 +192,7 @@ pub fn fill_columns_sequential(
             .as_ref()
             .and_then(|bt| match &bt.mode_data {
                 Some(BreakTokenData::Block {
-                    continuation: elidex_layout_block::BlockContinuation::InterruptedChild(child),
+                    continuation: BlockContinuation::InterruptedChild(child),
                     ..
                 }) => Some(child.entity),
                 _ => None,
@@ -228,6 +245,7 @@ pub fn fill_columns_sequential(
                     box_fragment: bf,
                     flow_groups: carrier.flow_groups,
                     atomic_repositions: carrier.atomic_repositions,
+                    line_rects: carrier.line_rects,
                 });
             }
         }
@@ -236,6 +254,8 @@ pub fn fill_columns_sequential(
         fragments.push(ColumnFragment {
             children: col_children,
             box_snapshots,
+            splits_run: ends_in_run(result.break_token.as_ref())
+                || ends_in_run(carry_break_token.as_ref()),
         });
 
         carry_break_token = result.break_token;

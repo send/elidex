@@ -81,7 +81,7 @@ impl VmInner {
         child_id
     }
 
-    /// Reconfigure an existing property's attributes on a Shaped object.
+    /// Reconfigure an existing property in either representation.
     /// Updates the shape via reconfigure transition and optionally writes a new slot value.
     pub(crate) fn reconfigure_property(
         &mut self,
@@ -90,9 +90,14 @@ impl VmInner {
         new_attrs: shape::PropertyAttrs,
         new_value: Option<value::PropertyValue>,
     ) {
-        let current_shape = match &self.objects[obj_id.0 as usize].as_ref().unwrap().storage {
+        let current_shape = match &mut self.objects[obj_id.0 as usize].as_mut().unwrap().storage {
             value::PropertyStorage::Shaped { shape, .. } => *shape,
-            value::PropertyStorage::Dictionary(_) => return, // no-op for dictionary
+            value::PropertyStorage::Dictionary(dict) => {
+                if let Some(prop) = dict.get_mut(key) {
+                    *prop = value::Property::from_attrs(new_value.unwrap_or(prop.slot), new_attrs);
+                }
+                return;
+            }
         };
         let new_shape = self.shape_reconfigure_transition(current_shape, key, new_attrs);
         let obj = self.objects[obj_id.0 as usize].as_mut().unwrap();
@@ -178,12 +183,10 @@ impl VmInner {
         value: value::PropertyValue,
         attrs: shape::PropertyAttrs,
     ) {
-        // Read current shape.
-        let current_shape = match &self.objects[obj_id.0 as usize].as_ref().unwrap().storage {
+        let current_shape = match &mut self.objects[obj_id.0 as usize].as_mut().unwrap().storage {
             value::PropertyStorage::Shaped { shape, .. } => *shape,
-            value::PropertyStorage::Dictionary(_) => {
-                let prop = value::Property::from_attrs(value, attrs);
-                self.get_object_mut(obj_id).storage.push_dict(key, prop);
+            value::PropertyStorage::Dictionary(dict) => {
+                dict.insert(key, value::Property::from_attrs(value, attrs));
                 return;
             }
         };
@@ -197,33 +200,26 @@ impl VmInner {
         }
     }
 
-    /// Convert a Shaped object to Dictionary mode (for delete).
-    pub(crate) fn convert_to_dictionary(&mut self, obj_id: ObjectId) {
-        let obj = self.objects[obj_id.0 as usize].as_mut().unwrap();
-        let new_storage = match &obj.storage {
-            value::PropertyStorage::Dictionary(_) => return, // already dictionary
-            value::PropertyStorage::Shaped { shape, slots } => {
-                let s = &self.shapes[*shape as usize];
-                let vec: Vec<(value::PropertyKey, value::Property)> = s
-                    .ordered_entries
-                    .iter()
-                    .enumerate()
-                    .map(|(i, (key, attrs))| {
-                        (
-                            *key,
-                            value::Property {
-                                slot: slots[i],
-                                writable: attrs.writable,
-                                enumerable: attrs.enumerable,
-                                configurable: attrs.configurable,
-                            },
-                        )
-                    })
-                    .collect();
-                value::PropertyStorage::Dictionary(vec)
-            }
+    /// Convert a Shaped object to Dictionary mode (on deletion).
+    pub(crate) fn convert_to_dictionary(
+        &mut self,
+        obj_id: ObjectId,
+    ) -> &mut value::PropertyDictionary {
+        let storage = &mut self.objects[obj_id.0 as usize].as_mut().unwrap().storage;
+        if let value::PropertyStorage::Shaped { shape, slots } = storage {
+            let entries = &self.shapes[*shape as usize].ordered_entries;
+            debug_assert_eq!(entries.len(), slots.len());
+            let dict = entries
+                .iter()
+                .zip(slots.iter())
+                .map(|(&(key, attrs), &slot)| (key, value::Property::from_attrs(slot, attrs)))
+                .collect();
+            *storage = value::PropertyStorage::Dictionary(Box::new(dict));
+        }
+        let value::PropertyStorage::Dictionary(dict) = storage else {
+            unreachable!("converted above")
         };
-        obj.storage = new_storage;
+        dict
     }
 
     // -- Compiled functions --------------------------------------------------
@@ -552,6 +548,34 @@ impl VmInner {
         obj
     }
 
+    /// ECMA-262 §7.3.5 CreateDataProperty for ordinary named properties.
+    /// The requested descriptor is always configurable, enumerable and
+    /// writable. An existing accessor is replaced without calling its setter.
+    #[must_use]
+    pub(crate) fn create_data_property(
+        &mut self,
+        obj_id: ObjectId,
+        key: value::PropertyKey,
+        val: JsValue,
+    ) -> bool {
+        // ValidateAndApplyPropertyDescriptor (§10.1.6.3 steps 2.a and 5.a).
+        let obj = self.get_object(obj_id);
+        let allowed = obj
+            .storage
+            .get(key, &self.shapes)
+            .map_or(obj.extensible, |(_, attrs)| attrs.configurable);
+        if !allowed {
+            return false;
+        }
+        self.upsert_data_property(obj_id, key, val, shape::PropertyAttrs::DATA);
+        if obj_id == self.global_object {
+            if let value::PropertyKey::String(sid) = key {
+                self.globals.insert(sid, val);
+            }
+        }
+        true
+    }
+
     /// Update an existing data property or define a new one.
     pub(crate) fn upsert_data_property(
         &mut self,
@@ -575,31 +599,12 @@ impl VmInner {
                 }
             }
             Some(_) => {
-                // Attrs differ — update both value and attrs.
-                let new_val = value::PropertyValue::Data(val);
-                let is_shaped = matches!(
-                    self.objects[obj_id.0 as usize].as_ref().unwrap().storage,
-                    value::PropertyStorage::Shaped { .. }
+                self.reconfigure_property(
+                    obj_id,
+                    key,
+                    attrs,
+                    Some(value::PropertyValue::Data(val)),
                 );
-                if is_shaped {
-                    // Shaped: write value then reconfigure shape.
-                    {
-                        let shapes = &self.shapes;
-                        let obj = self.objects[obj_id.0 as usize].as_mut().unwrap();
-                        if let Some((slot, _)) = obj.storage.get_mut(key, shapes) {
-                            *slot = new_val;
-                        }
-                    }
-                    self.reconfigure_property(obj_id, key, attrs, None);
-                } else {
-                    // Dictionary: replace the entire Property.
-                    let obj = self.objects[obj_id.0 as usize].as_mut().unwrap();
-                    if let value::PropertyStorage::Dictionary(vec) = &mut obj.storage {
-                        if let Some((_, prop)) = vec.iter_mut().find(|(k, _)| *k == key) {
-                            *prop = value::Property::from_attrs(new_val, attrs);
-                        }
-                    }
-                }
             }
             None => {
                 // Non-extensible objects cannot gain new properties.

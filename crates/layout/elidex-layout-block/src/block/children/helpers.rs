@@ -102,6 +102,7 @@ pub(super) fn flush_inline_run(
         column_runs
             .atomic_repositions
             .extend(slice.atomic_repositions);
+        column_runs.line_rects.extend(slice.line_rects);
     }
     static_positions.extend(result.static_positions);
 
