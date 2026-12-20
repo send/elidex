@@ -906,3 +906,14 @@ fn from_entries_closes_only_on_consumer_failure() {
         );
     }
 }
+
+#[test]
+fn from_entries_reads_inherited_pair_at_hole() {
+    assert!(eval_bool(
+        "
+        const a = Array(1);
+        Object.setPrototypeOf(a, [['inherited', 7]]);
+        Object.fromEntries(a).inherited === 7;
+    "
+    ));
+}
