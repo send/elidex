@@ -209,6 +209,15 @@ impl VmInner {
         value: value::PropertyValue,
         attrs: shape::PropertyAttrs,
     ) {
+        if self.array_index_key(obj_id, key).is_some() {
+            if let ObjectKind::Array {
+                indexed_descriptors,
+                ..
+            } = &mut self.get_object_mut(obj_id).kind
+            {
+                *indexed_descriptors += 1;
+            }
+        }
         let Some(current_shape) = self.begin_shape_transition(obj_id) else {
             self.convert_to_dictionary(obj_id)
                 .insert(key, value::Property::from_attrs(value, attrs));
@@ -578,16 +587,21 @@ impl VmInner {
         obj
     }
 
-    /// ECMA-262 §7.3.5 CreateDataProperty for ordinary named properties.
+    /// ECMA-262 §7.3.5 CreateDataProperty for array indices and named properties.
     /// The requested descriptor is always configurable, enumerable and
     /// writable. An existing accessor is replaced without calling its setter.
-    #[must_use]
     pub(crate) fn create_data_property(
         &mut self,
         obj_id: ObjectId,
         key: value::PropertyKey,
         val: JsValue,
-    ) -> bool {
+    ) -> Result<bool, VmError> {
+        if self.is_array_length(obj_id, key) {
+            return Ok(false);
+        }
+        if let Some(i) = self.array_index_key(obj_id, key) {
+            return self.create_array_index(obj_id, key, i, val);
+        }
         // ValidateAndApplyPropertyDescriptor (§10.1.6.3 steps 2.a and 5.a).
         let obj = self.get_object(obj_id);
         let allowed = obj
@@ -595,7 +609,7 @@ impl VmInner {
             .get(key, &self.shapes)
             .map_or(obj.extensible, |(_, attrs)| attrs.configurable);
         if !allowed {
-            return false;
+            return Ok(false);
         }
         self.upsert_data_property(obj_id, key, val, shape::PropertyAttrs::DATA);
         if obj_id == self.global_object {
@@ -603,7 +617,7 @@ impl VmInner {
                 self.globals.insert(sid, val);
             }
         }
-        true
+        Ok(true)
     }
 
     /// Update an existing data property or define a new one.

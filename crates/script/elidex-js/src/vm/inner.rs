@@ -187,7 +187,7 @@ impl VmInner {
         let stack_root = self.stack.len();
         self.stack.extend_from_slice(&elements);
         let obj = self.alloc_object(Object {
-            kind: ObjectKind::Array { elements },
+            kind: ObjectKind::array(elements),
             storage: value::PropertyStorage::shaped(shape::ROOT_SHAPE),
             prototype: self.array_prototype,
             extensible: true,
@@ -277,7 +277,7 @@ impl VmInner {
     /// pre-allocated by `do_new` instead of allocating a fresh array.
     pub(crate) fn promote_to_array(&mut self, obj_id: ObjectId, elements: Vec<JsValue>) {
         let obj = self.get_object_mut(obj_id);
-        obj.kind = ObjectKind::Array { elements };
+        obj.kind = ObjectKind::array(elements);
     }
 
     fn install_string_wrapper_length(&mut self, obj_id: ObjectId, len: f64) {

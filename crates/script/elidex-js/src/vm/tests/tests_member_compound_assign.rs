@@ -587,31 +587,13 @@ fn update_expressions_share_the_assignment_admissibility_gate() {
     assert_eq!(eval_number("class C{#x=0; m(){ this.#x++ }}; 42"), 42.0);
 }
 
-/// ⚠ CARVED: `#11-vm-delete-elem-raw-key-array-fast-path`.
-///
-/// `Op::DeleteElem` derives its array-index fast path from the **raw** operand,
-/// so an object key that stringifies to an index skips it — and the generic
-/// `try_delete_property` path never consults `ObjectKind::Array { elements }`,
-/// so it reports success without clearing the dense element.
-///
-/// Same root as `#11-vm-topropertykey-symbol-from-toprimitive`: a fast path keyed
-/// on the raw value rather than the `ToPropertyKey` *result*. Both are discharged
-/// by the canonical computed-member-reference primitive. Pre-existing — this
-/// slice does not touch `Op::DeleteElem`, and the assertions below hold
-/// byte-identically on the pre-slice tree.
+/// §13.5.1.2: after key conversion, Delete removes a present dense slot.
 #[test]
-fn delete_elem_object_key_misses_dense_element_known_divergence() {
-    // Spec: deletes the element, so `a[0]` is `undefined`.  Current: reports
-    // `true` and leaves it in place.
+fn delete_elem_object_key_clears_dense_element() {
     assert!(eval_bool(
-        "var a=[1,2,3]; delete a[{toString(){return '0'}}]"
+        "var a=[1,2,3]; var ok=delete a[{toString(){return '0'}}];
+         ok && a[0]===undefined && !(0 in a) && a.length===3"
     ));
-    assert_eq!(
-        eval_number("var a=[1,2,3]; delete a[{toString(){return '0'}}]; a[0]"),
-        1.0
-    );
-    // A raw string or number key takes the fast path and IS correct — which is
-    // what identifies the defect as the raw-vs-converted key, not `delete`.
     assert_eq!(
         eval_string("var a=[1,2,3]; delete a['0']; String(a[0])"),
         "undefined"

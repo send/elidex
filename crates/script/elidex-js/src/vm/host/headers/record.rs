@@ -35,7 +35,7 @@ pub(super) fn convert_record(
 
 fn indexed_length(vm: &VmInner, id: ObjectId) -> usize {
     match &vm.get_object(id).kind {
-        ObjectKind::Array { elements } => elements.len(),
+        ObjectKind::Array { elements, .. } => elements.len(),
         ObjectKind::StringWrapper(s) => vm.strings.get(*s).len(),
         ObjectKind::TypedArray {
             buffer_id,
@@ -51,7 +51,7 @@ fn indexed_length(vm: &VmInner, id: ObjectId) -> usize {
 }
 
 fn index_present(vm: &VmInner, id: ObjectId, index: usize) -> bool {
-    if let ObjectKind::Array { elements } = &vm.get_object(id).kind {
+    if let ObjectKind::Array { elements, .. } = &vm.get_object(id).kind {
         return elements.get(index).is_some_and(|v| !v.is_empty());
     }
     index < indexed_length(vm, id)
@@ -59,7 +59,7 @@ fn index_present(vm: &VmInner, id: ObjectId, index: usize) -> bool {
 
 fn snapshot_keys(vm: &mut VmInner, id: ObjectId) -> Result<Vec<PropertyKey>, VmError> {
     let mut indices: Vec<usize> = match &vm.get_object(id).kind {
-        ObjectKind::Array { elements } => elements
+        ObjectKind::Array { elements, .. } => elements
             .iter()
             .enumerate()
             .filter_map(|(i, value)| (!value.is_empty()).then_some(i))

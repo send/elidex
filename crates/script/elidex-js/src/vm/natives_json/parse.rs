@@ -381,6 +381,21 @@ impl<'a> JsonParser<'a> {
     }
 }
 
+// §25.5.2.4 ignores false, but propagates abrupt completions.
+fn write_revived(
+    ctx: &mut NativeContext<'_>,
+    id: ObjectId,
+    key: PropertyKey,
+    result: JsValue,
+) -> Result<(), VmError> {
+    if matches!(result, JsValue::Undefined) {
+        ctx.vm.try_delete_property(id, key)?;
+    } else {
+        ctx.vm.create_data_property(id, key, result)?;
+    }
+    Ok(())
+}
+
 /// §25.5.2.4 InternalizeJSONProperty — apply reviver function.
 ///
 /// Recursion is bounded by [`MAX_JSON_DEPTH`] (`depth` counts object/array
@@ -402,7 +417,7 @@ fn internalize(
                 return Err(depth_exceeded());
             }
             match &ctx.get_object(obj_id).kind {
-                ObjectKind::Array { elements } => {
+                ObjectKind::Array { elements, .. } => {
                     let len = elements.len();
                     for i in 0..len {
                         #[allow(clippy::cast_precision_loss)]
@@ -418,20 +433,7 @@ fn internalize(
                             JsValue::Object(obj_id),
                             &[JsValue::String(key_str), new_val],
                         )?;
-                        // Spec §25.5.2.4 step 5.b.iv.4.a: reviver returning undefined → [[Delete]].
-                        // With JsValue::Empty this creates a proper sparse hole.
-                        // JS code cannot produce Empty, so only check Undefined.
-                        debug_assert!(!result.is_empty(), "reviver should never return Empty");
-                        if let ObjectKind::Array { elements } = &mut ctx.get_object_mut(obj_id).kind
-                        {
-                            if i < elements.len() {
-                                elements[i] = if matches!(result, JsValue::Undefined) {
-                                    JsValue::Empty
-                                } else {
-                                    result
-                                };
-                            }
-                        }
+                        write_revived(ctx, obj_id, PropertyKey::String(key_str), result)?;
                     }
                 }
                 ObjectKind::Ordinary | ObjectKind::Arguments { .. } => {
@@ -446,14 +448,7 @@ fn internalize(
                             JsValue::Object(obj_id),
                             &[JsValue::String(key_sid), new_val],
                         )?;
-                        // InternalizeJSONProperty (§25.5.2.4 steps 5.c.ii.3–4)
-                        // propagates exceptions but ignores either operation returning false.
-                        let key = PropertyKey::String(key_sid);
-                        if matches!(result, JsValue::Undefined) {
-                            ctx.vm.try_delete_property(obj_id, key)?;
-                        } else {
-                            let _ = ctx.vm.create_data_property(obj_id, key, result);
-                        }
+                        write_revived(ctx, obj_id, PropertyKey::String(key_sid), result)?;
                     }
                 }
                 _ => {}

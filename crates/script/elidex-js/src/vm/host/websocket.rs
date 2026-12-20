@@ -453,7 +453,7 @@ fn parse_protocols(ctx: &mut NativeContext<'_>, arg: JsValue) -> Result<Vec<Stri
             // silently read `undefined` for each slot.  Cloning the
             // `elements` Vec is necessary because we then call back
             // into the VM (to_string) which may mutate the heap.
-            if let ObjectKind::Array { ref elements } = ctx.vm.get_object(obj_id).kind {
+            if let ObjectKind::Array { ref elements, .. } = ctx.vm.get_object(obj_id).kind {
                 let snapshot = elements.clone();
                 for item in snapshot {
                     let s_sid = super::super::coerce::to_string(ctx.vm, item)?;

@@ -157,7 +157,7 @@ impl JsonSerializer {
         self.stack.push(obj_id);
 
         let len = match &ctx.get_object(obj_id).kind {
-            ObjectKind::Array { elements } => elements.len(),
+            ObjectKind::Array { elements, .. } => elements.len(),
             _ => 0,
         };
 
@@ -451,7 +451,7 @@ fn stringify_impl(
             // which can mutate a later replacer index; a snapshot would keep the
             // stale value and diverge from spec.
             let len = match &ctx.get_object(obj_id).kind {
-                ObjectKind::Array { elements } => elements.len(),
+                ObjectKind::Array { elements, .. } => elements.len(),
                 _ => 0,
             };
             let mut list = Vec::new();
