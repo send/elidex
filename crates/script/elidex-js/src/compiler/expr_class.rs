@@ -540,7 +540,11 @@ fn emit_class_method_define(
             // Constructor is never emitted here (parser places it on the class itself).
             MethodKind::Method | MethodKind::Constructor => Op::DefineComputedMethod,
         };
-        fc.emit(op);
+        if op == Op::DefineComputedMethod {
+            fc.emit(op);
+        } else {
+            fc.emit_u8(op, 0); // Class accessors are non-enumerable (§15.7.13).
+        }
         return Ok(());
     }
     // Non-computed: push closure then emit named define.

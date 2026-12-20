@@ -24,6 +24,9 @@ fn compile_accessor(
     enumerable: bool,
 ) -> Result<(), CompileError> {
     if let Some(value) = property.value {
+        if let PropertyKey::Computed(expr) = &property.key {
+            compile_expr(fc, prog, analysis, func_scopes, *expr)?;
+        }
         compile_function_value(
             fc,
             prog,
@@ -41,6 +44,14 @@ fn compile_accessor(
             PropertyKey::Literal(Literal::String(s)) => {
                 let idx = fc.add_name_u16(prog.interner.get(*s));
                 fc.emit_u16_u8(define_op, idx, flags);
+            }
+            PropertyKey::Computed(_) => {
+                let op = if define_op == Op::DefineGetter {
+                    Op::DefineComputedGetter
+                } else {
+                    Op::DefineComputedSetter
+                };
+                fc.emit_u8(op, flags);
             }
             _ => {
                 fc.emit(Op::Pop);

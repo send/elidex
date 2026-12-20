@@ -256,9 +256,9 @@ pub enum Op {
     DefineGetter,
     /// Operand: u16 (constant index for name), u8 (flags: bit 0 = enumerable). `[object closure -- object]`
     DefineSetter,
-    /// Computed-key getter: `[object key closure -- object]`. Non-enumerable (class accessor).
+    /// Computed-key getter: `[object key closure -- object]`. Operand: u8 (bit 0 = enumerable).
     DefineComputedGetter,
-    /// Computed-key setter: `[object key closure -- object]`. Non-enumerable (class accessor).
+    /// Computed-key setter: `[object key closure -- object]`. Operand: u8 (bit 0 = enumerable).
     DefineComputedSetter,
     /// `[object source -- object]`
     SpreadObject,
@@ -634,8 +634,6 @@ impl Op {
             | Self::CreateObject
             | Self::DefineComputedProperty
             | Self::DefineComputedMethod
-            | Self::DefineComputedGetter
-            | Self::DefineComputedSetter
             | Self::SpreadObject
             | Self::CreateArray
             | Self::ArrayPush
@@ -673,6 +671,8 @@ impl Op {
 
             // 1-byte operand (u8 or i8)
             Self::PushI8
+            | Self::DefineComputedGetter
+            | Self::DefineComputedSetter
             | Self::PopUnder
             | Self::New
             | Self::SuperCall

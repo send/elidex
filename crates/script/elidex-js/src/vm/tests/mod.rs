@@ -164,6 +164,7 @@ mod tests_node_common;
 mod tests_normalize;
 mod tests_number;
 mod tests_object_complement;
+mod tests_object_computed_accessor;
 #[cfg(feature = "engine")]
 mod tests_object_constructor;
 mod tests_object_growth;
