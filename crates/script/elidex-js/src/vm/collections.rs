@@ -21,14 +21,22 @@ enum Key {
     Object(ObjectId),
 }
 
-// §24.5.1 canonicalizes the stored key too. SameValue then groups all NaNs.
+/// ECMA-262 §24.5.1 CanonicalizeKeyedCollectionKey.
+pub(super) fn canonical_key(value: JsValue) -> JsValue {
+    match value {
+        JsValue::Number(n) if n.to_bits() == (-0.0_f64).to_bits() => JsValue::Number(0.0),
+        other => other,
+    }
+}
+
+// SameValue groups all NaNs.
 fn canonical(value: JsValue) -> (Key, JsValue) {
+    let value = canonical_key(value);
     let key = match value {
         JsValue::Empty => unreachable!("internal hole used as collection key"),
         JsValue::Undefined => Key::Undefined,
         JsValue::Null => Key::Null,
         JsValue::Boolean(b) => Key::Boolean(b),
-        JsValue::Number(0.0) => return (Key::Number(0), JsValue::Number(0.0)),
         JsValue::Number(n) => Key::Number(if n.is_nan() {
             f64::NAN.to_bits()
         } else {
