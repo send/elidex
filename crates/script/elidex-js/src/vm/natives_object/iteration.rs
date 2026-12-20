@@ -54,7 +54,7 @@ pub(in super::super) fn native_object_assign(
         // Array element indices (ascending) come before named properties.
         let keys: Vec<PropertyKey> = {
             let elem_indices: Vec<usize> = match &ctx.get_object(src_id).kind {
-                ObjectKind::Array { ref elements } => elements
+                ObjectKind::Array { ref elements, .. } => elements
                     .iter()
                     .enumerate()
                     .filter(|(_, e)| !e.is_empty())
@@ -99,6 +99,10 @@ pub(in super::super) fn native_object_assign(
             let value = ctx.get_property_value(src_id, key)?;
             // §20.1.2.1 step 5.c.iii.2: Set(O, nextKey, propValue, true).
             // Throw TypeError if target is non-extensible and key is new.
+            if ctx.vm.is_array_length(target_id, key) {
+                ctx.vm.ordinary_set(target_id, key, value, target)?;
+                continue;
+            }
             let target_obj = ctx.get_object(target_id);
             if !target_obj.extensible && !target_obj.storage.has(key, &ctx.vm.shapes) {
                 return Err(VmError::type_error(
@@ -173,7 +177,7 @@ pub(in super::super) fn native_object_from_entries(
     });
     // Fast path: array of [key, value] pairs — index-based to avoid cloning.
     let len = match &ctx.get_object(iter_id).kind {
-        ObjectKind::Array { elements } => Some(elements.len()),
+        ObjectKind::Array { elements, .. } => Some(elements.len()),
         _ => None,
     };
     let Some(len) = len else {
@@ -184,7 +188,7 @@ pub(in super::super) fn native_object_from_entries(
     for i in 0..len {
         let pair_val = {
             let elems = match &ctx.get_object(iter_id).kind {
-                ObjectKind::Array { elements } => elements[i].or_undefined(),
+                ObjectKind::Array { elements, .. } => elements[i].or_undefined(),
                 _ => JsValue::Undefined,
             };
             elems
@@ -196,7 +200,9 @@ pub(in super::super) fn native_object_from_entries(
         };
         let pair_obj = ctx.get_object(pair_id);
         let (key_val, val_val) = match &pair_obj.kind {
-            ObjectKind::Array { elements: elems } => (
+            ObjectKind::Array {
+                elements: elems, ..
+            } => (
                 elems
                     .first()
                     .copied()

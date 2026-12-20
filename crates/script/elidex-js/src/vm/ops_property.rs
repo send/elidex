@@ -181,6 +181,9 @@ impl VmInner {
         obj_id: ObjectId,
         pk: PropertyKey,
     ) -> Option<super::ic::PropertyIC> {
+        if self.is_array_length(obj_id, pk) {
+            return None;
+        }
         let obj = self.objects[obj_id.0 as usize].as_ref()?;
         let receiver_shape = match &obj.storage {
             super::value::PropertyStorage::Shaped { shape, .. } => *shape,
@@ -253,6 +256,9 @@ impl VmInner {
         obj_id: ObjectId,
         pk: PropertyKey,
     ) -> Option<super::ic::PropertyIC> {
+        if self.is_array_length(obj_id, pk) {
+            return None;
+        }
         let obj = self.objects[obj_id.0 as usize].as_ref()?;
         let receiver_shape = match &obj.storage {
             super::value::PropertyStorage::Shaped { shape, .. } => *shape,
@@ -351,6 +357,9 @@ impl VmInner {
                 }
             }
         }
+        if self.is_array_length(id, pk) {
+            return Ok(false);
+        }
         // Check existence and configurability while still in Shaped mode
         // to avoid unnecessary Dictionary conversion.
         {
@@ -394,6 +403,10 @@ impl VmInner {
             NoSetter,
         }
 
+        if self.is_array_length(id, pk) && matches!(receiver,JsValue::Object(r) if r==id) {
+            self.array_set_length(id, super::array_length::LengthWrite::Set(val))?;
+            return Ok(SetOutcome::DataWritten);
+        }
         // Step 1: read own descriptor on target (no mutation yet).
         let own = {
             let obj_ref = self.objects[id.0 as usize].as_ref().unwrap();

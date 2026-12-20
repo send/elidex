@@ -74,7 +74,7 @@ impl VmInner {
         let args_value = self.pop()?;
         let call_args = match args_value {
             JsValue::Object(arr_id) => match &self.get_object(arr_id).kind {
-                ObjectKind::Array { elements } => elements.clone(),
+                ObjectKind::Array { elements, .. } => elements.clone(),
                 _ => {
                     return self.throw_error(
                         VmError::internal(

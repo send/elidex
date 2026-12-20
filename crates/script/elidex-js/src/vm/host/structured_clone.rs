@@ -527,13 +527,11 @@ fn clone_array(
     memo: &mut HashMap<ObjectId, ObjectId>,
 ) -> Result<JsValue, VmError> {
     let src_elements: Vec<JsValue> = match &vm.get_object(src).kind {
-        ObjectKind::Array { elements } => elements.clone(),
+        ObjectKind::Array { elements, .. } => elements.clone(),
         _ => unreachable!("classify dispatched non-Array to clone_array"),
     };
     let new_id = vm.alloc_object(Object {
-        kind: ObjectKind::Array {
-            elements: Vec::with_capacity(src_elements.len()),
-        },
+        kind: ObjectKind::array(Vec::with_capacity(src_elements.len())),
         storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
         prototype: vm.array_prototype,
         extensible: true,
@@ -550,7 +548,7 @@ fn clone_array(
             cloned_elements.push(clone_recursive(vm, v, memo)?);
         }
     }
-    if let ObjectKind::Array { elements } = &mut vm.get_object_mut(new_id).kind {
+    if let ObjectKind::Array { elements, .. } = &mut vm.get_object_mut(new_id).kind {
         *elements = cloned_elements;
     }
 

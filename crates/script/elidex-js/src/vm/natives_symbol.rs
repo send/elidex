@@ -161,7 +161,7 @@ pub(super) fn native_array_iterator_next(
     let ctx = &mut NativeContext::new_call(&mut roots);
     // ECMA-262 §23.1.5.2.1. Length can throw before the index advances.
     let len = match ctx.get_object(id).kind {
-        ObjectKind::Array { ref elements } => elements.len() as u64,
+        ObjectKind::Array { ref elements, .. } => elements.len() as u64,
         #[cfg(feature = "engine")]
         ObjectKind::TypedArray {
             buffer_id,

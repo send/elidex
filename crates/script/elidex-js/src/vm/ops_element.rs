@@ -45,7 +45,7 @@ use super::value::StringId;
 use super::value::{JsValue, ObjectKind, PropertyKey, VmError};
 use super::VmInner;
 
-use super::ops::{parse_array_index_u16, try_as_array_index, DENSE_ARRAY_LEN_LIMIT};
+use super::ops::{parse_array_index_u16, try_as_array_index};
 
 /// Classification of a WTF-16 string key against the TypedArray
 /// integer-indexed exotic object contract (ECMA-262 §10.4.5 + §7.1.23
@@ -257,7 +257,7 @@ impl VmInner {
                 if let Some(idx) = try_as_array_index(n) {
                     let obj_ref = self.get_object(id);
                     match &obj_ref.kind {
-                        ObjectKind::Array { ref elements } => {
+                        ObjectKind::Array { ref elements, .. } => {
                             let elem = elements.get(idx).copied().unwrap_or(JsValue::Empty);
                             if !elem.is_empty() {
                                 return Ok(elem);
@@ -512,7 +512,7 @@ impl VmInner {
                 if let Some(idx) = parse_array_index_u16(key_units) {
                     let elem = {
                         let obj_ref = self.get_object(id);
-                        if let ObjectKind::Array { ref elements } = obj_ref.kind {
+                        if let ObjectKind::Array { ref elements, .. } = obj_ref.kind {
                             elements.get(idx).copied().unwrap_or(JsValue::Empty)
                         } else {
                             JsValue::Empty
@@ -602,26 +602,35 @@ impl VmInner {
             return None;
         }
         let is_new = match &obj.kind {
-            ObjectKind::Array { elements } => {
+            ObjectKind::Array { elements, .. } => {
                 idx >= elements.len() || elements.get(idx).is_some_and(|v| v.is_empty())
             }
             _ => false,
         };
-        // Frozen = non-extensible + all named properties are non-writable+non-configurable.
-        // Requires at least one named property to distinguish from preventExtensions.
-        let mut has_named_props = false;
-        let is_frozen = !is_new
-            && obj.storage.iter_keys(&self.shapes).all(|(_, attrs)| {
-                has_named_props = true;
-                !attrs.configurable && (attrs.is_accessor || !attrs.writable)
-            })
-            && has_named_props;
-        if is_new || is_frozen {
+        if is_new || obj.kind.frozen_elements() {
             return Some(Err(VmError::type_error(
                 "Cannot assign to read only property",
             )));
         }
         None
+    }
+
+    pub(super) fn write_array_index(
+        &mut self,
+        id: super::value::ObjectId,
+        idx: usize,
+        val: JsValue,
+    ) -> Result<(), VmError> {
+        if let ObjectKind::Array { elements, .. } = &self.get_object(id).kind {
+            if idx >= elements.len() {
+                self.array_set_length(id, super::array_length::LengthWrite::Resize(idx + 1))?;
+            }
+        }
+        let ObjectKind::Array { elements, .. } = &mut self.get_object_mut(id).kind else {
+            unreachable!()
+        };
+        elements[idx] = val;
+        Ok(())
     }
 
     /// TypedArray integer-indexed-write fast path (ECMA-262 §10.4.5.18
@@ -727,20 +736,7 @@ impl VmInner {
                     }
                     let obj_ref = self.get_object_mut(id);
                     match &mut obj_ref.kind {
-                        ObjectKind::Array { ref mut elements } => {
-                            if idx >= elements.len() {
-                                if idx >= DENSE_ARRAY_LEN_LIMIT {
-                                    return Err(VmError::range_error("Array allocation failed"));
-                                }
-                                let new_len = idx + 1;
-                                elements
-                                    .try_reserve(new_len - elements.len())
-                                    .map_err(|_| VmError::range_error("Array allocation failed"))?;
-                                elements.resize(new_len, JsValue::Empty);
-                            }
-                            elements[idx] = val;
-                            return Ok(());
-                        }
+                        ObjectKind::Array { .. } => return self.write_array_index(id, idx, val),
                         ObjectKind::Arguments { ref mut values } if idx < values.len() => {
                             values[idx] = val;
                             return Ok(());
@@ -793,7 +789,13 @@ impl VmInner {
                     return result;
                 }
             }
-            let key_id = to_string(self, key)?;
+            let key_id = if matches!(key, JsValue::Object(_)) {
+                let mut roots = self.push_stack_scope();
+                roots.stack.extend([obj, key, val]);
+                to_string(&mut roots, key)?
+            } else {
+                to_string(self, key)?
+            };
             // Numeric-string key on Array → dense-storage fast path.
             if matches!(self.get_object(id).kind, ObjectKind::Array { .. }) {
                 let key_units = self.strings.get(key_id);
@@ -801,21 +803,7 @@ impl VmInner {
                     if let Some(reject) = self.check_array_element_write(id, idx) {
                         return reject;
                     }
-                    let obj_ref = self.get_object_mut(id);
-                    if let ObjectKind::Array { ref mut elements } = obj_ref.kind {
-                        if idx >= elements.len() {
-                            if idx >= DENSE_ARRAY_LEN_LIMIT {
-                                return Err(VmError::range_error("Array allocation failed"));
-                            }
-                            let new_len = idx + 1;
-                            elements
-                                .try_reserve(new_len - elements.len())
-                                .map_err(|_| VmError::range_error("Array allocation failed"))?;
-                            elements.resize(new_len, JsValue::Empty);
-                        }
-                        elements[idx] = val;
-                        return Ok(());
-                    }
+                    return self.write_array_index(id, idx, val);
                 }
             }
             return self.set_property_val(obj, key_id, val);

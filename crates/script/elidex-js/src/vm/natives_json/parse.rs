@@ -402,7 +402,7 @@ fn internalize(
                 return Err(depth_exceeded());
             }
             match &ctx.get_object(obj_id).kind {
-                ObjectKind::Array { elements } => {
+                ObjectKind::Array { elements, .. } => {
                     let len = elements.len();
                     for i in 0..len {
                         #[allow(clippy::cast_precision_loss)]
@@ -422,7 +422,8 @@ fn internalize(
                         // With JsValue::Empty this creates a proper sparse hole.
                         // JS code cannot produce Empty, so only check Undefined.
                         debug_assert!(!result.is_empty(), "reviver should never return Empty");
-                        if let ObjectKind::Array { elements } = &mut ctx.get_object_mut(obj_id).kind
+                        if let ObjectKind::Array { elements, .. } =
+                            &mut ctx.get_object_mut(obj_id).kind
                         {
                             if i < elements.len() {
                                 elements[i] = if matches!(result, JsValue::Undefined) {

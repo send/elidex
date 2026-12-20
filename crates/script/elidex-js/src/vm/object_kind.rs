@@ -110,12 +110,25 @@ impl ObserverKind {
     }
 }
 
+/// Object.seal / Object.freeze apply uniformly to existing dense slots.
+/// Unlike preventExtensions, both forbid removing a present index.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ElementIntegrity {
+    Ordinary,
+    Sealed,
+    Frozen,
+}
+
 /// The internal kind of an object.
 pub enum ObjectKind {
     /// Plain `{}` object.
     Ordinary,
     /// Array with dense element storage.
-    Array { elements: Vec<JsValue> },
+    Array {
+        elements: Vec<JsValue>,
+        length_writable: bool,
+        element_integrity: ElementIntegrity,
+    },
     /// A compiled JS function (closure).
     Function(FunctionObject),
     /// A bound function (`Function.prototype.bind`).

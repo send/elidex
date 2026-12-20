@@ -639,7 +639,7 @@ impl VmInner {
                     };
                     // Fast path: array element present → set to Empty.
                     let fast = arr_idx.and_then(|idx| match &self.get_object(id).kind {
-                        ObjectKind::Array { elements }
+                        ObjectKind::Array { elements, .. }
                             if idx < elements.len() && !elements[idx].is_empty() =>
                         {
                             Some(idx)
@@ -647,7 +647,23 @@ impl VmInner {
                         _ => None,
                     });
                     if let Some(idx) = fast {
-                        if let ObjectKind::Array { elements } = &mut self.get_object_mut(id).kind {
+                        if matches!(
+                            self.get_object(id).kind,
+                            ObjectKind::Array {
+                                element_integrity: super::object_kind::ElementIntegrity::Sealed
+                                    | super::object_kind::ElementIntegrity::Frozen,
+                                ..
+                            }
+                        ) {
+                            self.throw_error(
+                                VmError::type_error(NON_CONFIGURABLE_DELETE_MSG),
+                                entry_frame_depth,
+                            )?;
+                            continue;
+                        }
+                        if let ObjectKind::Array { elements, .. } =
+                            &mut self.get_object_mut(id).kind
+                        {
                             elements[idx] = JsValue::Empty;
                         }
                         self.stack.push(JsValue::Boolean(true));

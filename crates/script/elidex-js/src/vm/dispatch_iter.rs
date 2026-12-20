@@ -1,7 +1,6 @@
 //! Iterator-protocol opcode handlers extracted from the main dispatch loop.
 
 use super::coerce::{get_property, PROTO_CHAIN_LIMIT};
-use super::ops::DENSE_ARRAY_LEN_LIMIT;
 use super::value::{
     ForInState, JsValue, Object, ObjectKind, PropertyKey, PropertyStorage, VmError,
 };
@@ -76,12 +75,8 @@ impl VmInner {
     ) -> Result<(), VmError> {
         while let Some(value) = self.iter_next_with_method(iterator, next)? {
             if let JsValue::Object(arr_id) = arr_val {
-                let arr = self.get_object_mut(arr_id);
-                if let ObjectKind::Array { ref mut elements } = arr.kind {
-                    if elements.len() >= DENSE_ARRAY_LEN_LIMIT {
-                        return Err(VmError::range_error("Array allocation failed"));
-                    }
-                    elements.push(value);
+                if let ObjectKind::Array { elements, .. } = &self.get_object(arr_id).kind {
+                    self.write_array_index(arr_id, elements.len(), value)?;
                 }
             }
         }
@@ -198,7 +193,7 @@ impl VmInner {
                 // Collect integer indices from elements (non-Empty) + storage.
                 let mut index_keys: Vec<(usize, super::value::StringId)> = Vec::new();
                 let mut non_index_keys: Vec<super::value::StringId> = Vec::new();
-                if let ObjectKind::Array { ref elements } = obj_ref.kind {
+                if let ObjectKind::Array { ref elements, .. } = obj_ref.kind {
                     let mut buf = [0u8; 20];
                     for (i, elem) in elements.iter().enumerate() {
                         if !elem.is_empty() {

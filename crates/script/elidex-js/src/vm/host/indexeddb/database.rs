@@ -179,7 +179,7 @@ pub(crate) fn native_db_delete_object_store(
 fn parse_store_names(ctx: &mut NativeContext<'_>, v: JsValue) -> Result<Vec<String>, VmError> {
     if let JsValue::Object(id) = v {
         let elements = match &ctx.get_object(id).kind {
-            ObjectKind::Array { elements } => Some(elements.clone()),
+            ObjectKind::Array { elements, .. } => Some(elements.clone()),
             _ => None,
         };
         if let Some(elems) = elements {
