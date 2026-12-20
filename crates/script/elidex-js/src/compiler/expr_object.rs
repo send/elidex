@@ -53,7 +53,7 @@ pub(super) fn compile_object_expr(
             // not in `value` (which is None for spread properties).
             if let PropertyKey::Computed(expr_id) = &prop.key {
                 compile_expr(fc, prog, analysis, func_scopes, *expr_id)?;
-                fc.emit(Op::SpreadObject);
+                fc.emit_u16(Op::SpreadObject, 0);
             }
             continue;
         }

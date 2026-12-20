@@ -118,3 +118,47 @@ fn numeric_data_and_method_keys_use_the_same_names() {
         );
     }
 }
+
+#[test]
+fn numeric_keys_in_binding_and_parameter_rest() {
+    for (key, name) in NUMERIC_KEYS {
+        assert!(
+            eval_bool(&format!(
+                r"
+            var source={{'{name}':'x',z:'y'}};
+            const {{{key}:a,...r}}=source;
+            function f({{{key}:b,...t}}){{return b==='x' && !('{name}' in t) && t.z==='y'}}
+            a==='x' && !('{name}' in r) && r.z==='y' && f(source);
+        "
+            )),
+            "{key}"
+        );
+    }
+}
+
+#[test]
+fn rest_excludes_before_get_and_converts_a_key_once() {
+    assert!(eval_bool(
+        r"
+        var log=[], key={toString(){log.push('key');return 'x'}};
+        var source={get x(){log.push('x');return 1},get y(){log.push('y');return 2},
+                    get z(){log.push('z');return 3}};
+        const {[key]:a,y,...r}=source;
+        log.join()==='key,x,y,z' && a===1 && y===2 && r.z===3 && !('x' in r) && !('y' in r);
+    "
+    ));
+}
+
+#[test]
+fn rest_preserves_symbol_identity_and_excludes_dense_keys() {
+    assert!(eval_bool(
+        r"
+        var s=Symbol('s'),t=Symbol('s'),n=0;
+        var k={[Symbol.toPrimitive](hint){n++;return s}};
+        var source={[s]:1,[t]:2};
+        const {[k]:v,...r}=source;
+        const {0n:a,...b}=[4,5];
+        v===1 && n===1 && !(s in r) && r[t]===2 && a===4 && !(0 in b) && b[1]===5;
+    "
+    ));
+}

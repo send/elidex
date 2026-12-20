@@ -706,8 +706,14 @@ impl VmInner {
                         self.throw_error(e, entry_frame_depth)?;
                     }
                 }
+                Op::ToPropertyKey => {
+                    if let Err(e) = self.op_to_property_key() {
+                        self.throw_error(e, entry_frame_depth)?;
+                    }
+                }
                 Op::SpreadObject => {
-                    if let Err(e) = self.op_spread_object() {
+                    let excluded = self.read_u16_op();
+                    if let Err(e) = self.op_spread_object(excluded) {
                         self.throw_error(e, entry_frame_depth)?;
                     }
                 }

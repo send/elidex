@@ -275,7 +275,20 @@ impl OwnSnapshot {
         vm: &mut VmInner,
         strings_only: bool,
     ) -> Result<Option<(OwnKey, JsValue)>, VmError> {
+        self.next_value_excluding(vm, strings_only, None)
+    }
+
+    pub(super) fn next_value_excluding(
+        &mut self,
+        vm: &mut VmInner,
+        strings_only: bool,
+        excluded: Option<&std::collections::HashSet<PropertyKey>>,
+    ) -> Result<Option<(OwnKey, JsValue)>, VmError> {
         for key in self.remaining.by_ref() {
+            // §7.3.25 CopyDataProperties checks excludedItems before Get.
+            if excluded.is_some_and(|keys| keys.contains(&key.materialize(vm))) {
+                continue;
+            }
             if strings_only && matches!(key, OwnKey::Named(PropertyKey::Symbol(_))) {
                 continue;
             }

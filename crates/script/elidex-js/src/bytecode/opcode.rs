@@ -260,7 +260,9 @@ pub enum Op {
     DefineComputedGetter,
     /// Computed-key setter: `[object key closure -- object]`. Operand: u8 (bit 0 = enumerable).
     DefineComputedSetter,
-    /// `[object source -- object]`
+    /// §7.1.21 ToPropertyKey. `[value -- string_or_symbol]`.
+    ToPropertyKey,
+    /// Operand: u16 excluded key count. `[object source keys... -- object]`
     SpreadObject,
     /// `[ -- array]`
     CreateArray,
@@ -537,6 +539,7 @@ impl Op {
             | Self::DefineSetter
             | Self::DefineComputedGetter
             | Self::DefineComputedSetter
+            | Self::ToPropertyKey
             | Self::SpreadObject
             | Self::CreateArray
             | Self::ArrayPush
@@ -634,7 +637,7 @@ impl Op {
             | Self::CreateObject
             | Self::DefineComputedProperty
             | Self::DefineComputedMethod
-            | Self::SpreadObject
+            | Self::ToPropertyKey
             | Self::CreateArray
             | Self::ArrayPush
             | Self::ArraySpread
@@ -682,6 +685,7 @@ impl Op {
 
             // 2-byte operand (u16)
             Self::PushConst
+            | Self::SpreadObject
             | Self::GetLocal
             | Self::SetLocal
             | Self::CheckTdz
