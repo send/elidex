@@ -81,7 +81,7 @@ fn record_keys(vm: &mut VmInner, id: ObjectId) -> Result<impl Iterator<Item = Ow
     let mut remaining = own.peekable();
     if len != 0 {
         while let Some(OwnKey::Named(PropertyKey::String(s))) = remaining.peek() {
-            if !parse_array_index_u32(vm.strings.get(*s)).is_some_and(|i| (i as usize) < len) {
+            if parse_array_index_u32(vm.strings.get(*s)).is_none_or(|i| (i as usize) >= len) {
                 break;
             }
             remaining.next();
