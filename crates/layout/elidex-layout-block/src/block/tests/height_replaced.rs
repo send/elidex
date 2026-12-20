@@ -721,7 +721,13 @@ fn percentage_max_height_of_auto_content_requires_a_definite_basis() {
 fn image_is_solved_once_before_dispatch_on_both_paths() {
     use elidex_plugin::Position;
     let fonts = FontDatabase::new();
-    for position in [Position::Static, Position::Absolute] {
+    thread_local! {static EXPECTED:std::cell::Cell<f32>=const{std::cell::Cell::new(0.)};}
+    for (position, padding) in [
+        (Position::Static, 0.),
+        (Position::Absolute, 0.),
+        (Position::Static, 10.),
+        (Position::Absolute, 10.),
+    ] {
         let (mut dom, img) = make_dom_with_image(
             ComputedStyle {
                 position,
@@ -740,23 +746,70 @@ fn image_is_solved_once_before_dispatch_on_both_paths() {
             ComputedStyle {
                 height: Dimension::Length(100.),
                 position: Position::Relative,
+                padding: elidex_plugin::EdgeSizes {
+                    top: Dimension::Length(padding),
+                    bottom: Dimension::Length(padding),
+                    ..Default::default()
+                },
                 ..block_style()
             },
         );
+        EXPECTED.set(if position == Position::Absolute {
+            100. + 2. * padding
+        } else {
+            100.
+        });
         replaced::SOLVE_COUNT.set(0);
         layout_block_inner(&mut dom, root, &base_input(&fonts), |dom, child, input| {
-            assert_eq!(input.basis.size.height, Some(100.));
+            let basis = EXPECTED.get();
+            assert_eq!(input.basis.size.height, Some(basis));
             assert_eq!(
                 (input.assigned.content.width, input.assigned.content.height),
-                (Some(100.), Some(50.))
+                (Some(basis), Some(basis / 2.))
             );
             let outcome = crate::layout_block_only(dom, child, input);
             assert_eq!(
                 outcome.layout_box.content.size,
-                elidex_plugin::Size::new(100., 50.)
+                elidex_plugin::Size::new(basis, basis / 2.)
             );
             outcome
         });
         assert_eq!(replaced::SOLVE_COUNT.get(), 1, "{position:?}");
+    }
+}
+
+#[test]
+fn vertical_owner_preserves_missing_and_zero_height_for_flex_and_columns() {
+    thread_local! {static SEEN:std::cell::Cell<Option<Option<f32>>>=const{std::cell::Cell::new(None)};}
+    let fonts = FontDatabase::new();
+    for display in [Display::Flex, Display::Block] {
+        for height in [None, Some(0.)] {
+            let (mut dom, parent) = make_dom_with_block_div(ComputedStyle {
+                writing_mode: elidex_plugin::WritingMode::VerticalLr,
+                width: Dimension::Length(90.),
+                height: height.map_or(Dimension::Auto, Dimension::Length),
+                ..block_style()
+            });
+            let child = make_block_child(&mut dom, parent, 30.);
+            dom.world_mut()
+                .insert_one(
+                    child,
+                    ComputedStyle {
+                        display,
+                        column_count: (display == Display::Block).then_some(2),
+                        ..block_style()
+                    },
+                )
+                .unwrap();
+            let mut input = base_input(&fonts);
+            input.basis.size.height = None;
+            SEEN.set(None);
+            layout_block_inner(&mut dom, parent, &input, |dom, child, input| {
+                assert_eq!(input.basis.size.width, Some(90.));
+                SEEN.set(Some(input.basis.size.height));
+                crate::layout_block_only(dom, child, input)
+            });
+            assert_eq!(SEEN.get(), Some(height), "{display:?}");
+        }
     }
 }

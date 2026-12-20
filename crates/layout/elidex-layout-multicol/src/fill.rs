@@ -269,6 +269,9 @@ pub fn fill_columns_sequential(
     fragments
 }
 
+#[cfg(test)]
+thread_local! {pub(crate) static BALANCE_LIMIT:std::cell::Cell<Option<Option<f32>>>=const{std::cell::Cell::new(None)};}
+
 /// Fill columns with balanced heights (column-fill: balance).
 ///
 /// Uses binary search to find the minimum column height at which the content
@@ -302,6 +305,8 @@ pub fn fill_columns_balanced(
     env: &ColumnFillEnv<'_>,
     max_height: Option<f32>,
 ) -> (Vec<ColumnFragment>, f32) {
+    #[cfg(test)]
+    BALANCE_LIMIT.set(Some(max_height));
     if children.is_empty() {
         return (Vec::new(), 0.0);
     }
