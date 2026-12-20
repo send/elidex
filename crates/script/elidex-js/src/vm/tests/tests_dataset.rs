@@ -314,29 +314,65 @@ fn dataset_in_operator_with_shadowed_key_returns_true() {
     assert_eq!(out, "true");
 }
 
-// Remaining enumeration and write divergences are tracked in
-// #11-domstringmap-legacy-override-builtins.
 #[test]
-fn dataset_object_keys_filters_shadowed_keys() {
-    // Object.keys(dataset) must NOT surface 'toString' even when
-    // `data-to-string` is set.
-    let out = run("var d = document.createElement('div'); \
-         d.setAttribute('data-to-string', 'shadow'); \
-         d.setAttribute('data-foo', '1'); \
-         Object.keys(d.dataset).join(',');");
-    assert_eq!(out, "foo");
+fn dataset_override_keys_and_set() {
+    let out = run("
+        const e=document.createElement('div'), d=e.dataset;
+        d.toString='x';d.hasOwnProperty='y';d.__proto__='z';
+        const keys=[];for(const k in d)keys.push(k);
+        [Object.keys(d).join(),keys.join(),e.getAttribute('data-to-string'),
+         d.hasOwnProperty,d.__proto__].join('|');");
+    assert_eq!(
+        out,
+        "toString,hasOwnProperty,__proto__|toString,hasOwnProperty,__proto__|x|y|z"
+    );
 }
 
 #[test]
-fn dataset_set_with_shadowed_key_does_not_create_data_attr() {
-    // `dataset.toString = 'x'` must fall through to ordinary [[Set]]
-    // on the sealed wrapper.  Whether that throws TypeError or
-    // silently fails depends on strict-mode context; in either case
-    // the `data-to-string` attribute MUST NOT be created.
-    let out = run("var d = document.createElement('div'); \
-         try { d.dataset.toString = 'x'; } catch (e) {} \
-         '' + d.hasAttribute('data-to-string');");
-    assert_eq!(out, "false");
+fn dataset_override_delete_only_supported() {
+    let out = run("
+        const e=document.createElement('div'), d=e.dataset;
+        e.setAttribute('data-to-string','x');d.fooBar='ok';
+        let alias=d['foo-bar']; delete d['foo-bar']; delete d.toString;
+        [alias===undefined,d.fooBar,typeof d.toString,e.hasAttribute('data-to-string')].join();");
+    assert_eq!(out, "true,ok,function,false");
+}
+
+#[test]
+fn dataset_override_prototype_receiver() {
+    let out = run("
+        const d=document.createElement('div').dataset;
+        const c=Object.create(d), b=Object.create(c);
+        d.x=1;
+        const before=[b.x,b['x'],'x' in b];
+        c.x=2;
+        before.concat([d.x,c.x,b.x]).join();");
+    assert_eq!(out, "1,1,true,1,2,2");
+}
+
+#[test]
+fn dataset_override_define_and_descriptor_source() {
+    let out = run("
+        const d=document.createElement('div').dataset;
+        d.value='v';
+        let o=Object.defineProperty({},'x',Object.create(d));
+        Object.defineProperty(d,'toString',{value:3});
+        Object.defineProperty(d,'x',{writable:true});
+        let errors=0;
+        try{Object.defineProperty(d,'z',{});}catch(e){if(e instanceof TypeError)errors++;}
+        try{Object.defineProperty(d,'y',{get(){}});}catch(e){if(e instanceof TypeError)errors++;}
+        [o.x,d.toString,typeof d.x,d.x,errors].join();");
+    assert_eq!(out, "v,3,string,undefined,2");
+}
+
+#[test]
+fn dataset_override_coercion() {
+    let out = run("
+        const e=document.createElement('div'),d=e.dataset;
+        e.setAttribute('data-to-string','x');let threw=false;
+        try {d.y=d;} catch(e){threw=e instanceof TypeError;}
+        [threw,'y' in d].join();");
+    assert_eq!(out, "true,false");
 }
 
 #[test]
