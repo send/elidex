@@ -417,8 +417,8 @@ fn internalize(
                 return Err(depth_exceeded());
             }
             match &ctx.get_object(obj_id).kind {
-                ObjectKind::Array { elements, .. } => {
-                    let len = elements.len();
+                kind @ ObjectKind::Array { .. } => {
+                    let len = kind.array_len().expect("Array");
                     for i in 0..len {
                         #[allow(clippy::cast_precision_loss)]
                         let elem = ctx

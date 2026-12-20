@@ -639,23 +639,13 @@ impl VmInner {
                         _ => None,
                     };
                     // Fast path: array element present → set to Empty.
-                    let fast = arr_idx.and_then(|idx| match &self.get_object(id).kind {
-                        ObjectKind::Array {
-                            elements,
-                            indexed_descriptors: 0,
-                            ..
-                        } if idx < elements.len() && !elements[idx].is_empty() => Some(idx),
-                        _ => None,
-                    });
-                    if let Some(idx) = fast {
-                        if matches!(
-                            self.get_object(id).kind,
-                            ObjectKind::Array {
-                                element_integrity: super::object_kind::ElementIntegrity::Sealed
-                                    | super::object_kind::ElementIntegrity::Frozen,
-                                ..
-                            }
-                        ) {
+                    if let Some((idx, allowed)) = arr_idx.and_then(|idx| {
+                        self.get_object(id)
+                            .kind
+                            .dense_delete_allowed(idx)
+                            .map(|ok| (idx, ok))
+                    }) {
+                        if !allowed {
                             self.throw_error(
                                 VmError::type_error(NON_CONFIGURABLE_DELETE_MSG),
                                 entry_frame_depth,

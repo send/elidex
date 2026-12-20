@@ -133,12 +133,12 @@ pub(in super::super) fn native_object_from_entries(
     let mut roots = ctx.vm.push_stack_scope();
     roots.stack.extend([iterable, JsValue::Object(obj_id)]);
     for i in 0.. {
-        let ObjectKind::Array { elements, .. } = &roots.get_object(iter_id).kind else {
+        let Some(len) = roots.get_object(iter_id).kind.array_len() else {
             return Err(VmError::type_error(
                 "Object.fromEntries requires an iterable",
             ));
         };
-        if i >= elements.len() {
+        if i >= len {
             break;
         }
         let pair_val =

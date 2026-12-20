@@ -61,8 +61,7 @@ impl VmInner {
         // directly, without looking up return.
         while let Some(value) = frame.iter_next_with_method(iterator, next)? {
             if let JsValue::Object(arr_id) = arr_val {
-                if let ObjectKind::Array { elements, .. } = &frame.get_object(arr_id).kind {
-                    let index = elements.len();
+                if let Some(index) = frame.get_object(arr_id).kind.array_len() {
                     frame.write_array_index(arr_id, index, value)?;
                 }
             }
@@ -199,16 +198,12 @@ impl VmInner {
                 // Collect integer indices from elements (non-Empty) + storage.
                 let mut index_keys: Vec<(usize, super::value::StringId)> = Vec::new();
                 let mut non_index_keys: Vec<super::value::StringId> = Vec::new();
-                if let ObjectKind::Array { ref elements, .. } = obj_ref.kind {
-                    let mut buf = [0u8; 20];
-                    for (i, elem) in elements.iter().enumerate() {
-                        if !elem.is_empty() {
-                            let s = format_usize(i, &mut buf);
-                            let idx_str = self.strings.intern(s);
-                            if seen.insert(idx_str) {
-                                index_keys.push((i, idx_str));
-                            }
-                        }
+                let mut buf = [0u8; 20];
+                for i in obj_ref.kind.dense_indices() {
+                    let s = format_usize(i, &mut buf);
+                    let idx_str = self.strings.intern(s);
+                    if seen.insert(idx_str) {
+                        index_keys.push((i, idx_str));
                     }
                 }
                 // Own storage properties on the first object.
@@ -360,7 +355,7 @@ impl VmInner {
 
     /// ECMA-262 §7.4.11 IteratorClose. GetMethod and Call run even on a
     /// throw. Step 5 preserves it before either the error or object check.
-    fn iter_close(
+    pub(super) fn iter_close(
         &mut self,
         iterator: JsValue,
         completion: CloseCompletion,

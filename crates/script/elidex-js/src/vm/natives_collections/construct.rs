@@ -50,6 +50,20 @@ fn drain(
     input: JsValue,
     mut consume: impl FnMut(&mut VmInner, JsValue) -> Result<(), VmError>,
 ) -> Result<(), VmError> {
+    let iterator = get_iterator(vm, input)?;
+    let (mut frame, next) = vm.root_iterator(iterator)?;
+    // IteratorStepValue failures propagate directly. Only the consumer closes.
+    while let Some(item) = frame.iter_next_with_method(iterator, next)? {
+        let mut step = frame.push_stack_scope();
+        step.stack.push(item);
+        if let Err(error) = consume(&mut step, item) {
+            return Err(step.close_on_throw(iterator, error));
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn get_iterator(vm: &mut VmInner, input: JsValue) -> Result<JsValue, VmError> {
     // §7.3.3 GetV keeps the original primitive as the getter and method receiver.
     let lookup = match input {
         JsValue::Object(id) => Some(id),
@@ -67,15 +81,5 @@ fn drain(
     )?;
     let mut scope = vm.push_stack_scope();
     scope.stack.push(method);
-    let iterator = scope.call_value(method, input, &[])?;
-    let (mut frame, next) = scope.root_iterator(iterator)?;
-    // IteratorStepValue failures propagate directly. Only the consumer closes.
-    while let Some(item) = frame.iter_next_with_method(iterator, next)? {
-        let mut step = frame.push_stack_scope();
-        step.stack.push(item);
-        if let Err(error) = consume(&mut step, item) {
-            return Err(step.close_on_throw(iterator, error));
-        }
-    }
-    Ok(())
+    scope.call_value(method, input, &[])
 }

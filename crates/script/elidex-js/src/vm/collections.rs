@@ -10,7 +10,7 @@ pub(super) enum Brand {
 }
 
 #[derive(PartialEq, Eq, Hash)]
-enum Key {
+pub(super) enum Key {
     Undefined,
     Null,
     Boolean(bool),
@@ -30,7 +30,7 @@ pub(super) fn canonical_key(value: JsValue) -> JsValue {
 }
 
 // SameValue groups all NaNs.
-fn canonical(value: JsValue) -> (Key, JsValue) {
+pub(super) fn canonical(value: JsValue) -> (Key, JsValue) {
     let value = canonical_key(value);
     let key = match value {
         JsValue::Empty => unreachable!("internal hole used as collection key"),

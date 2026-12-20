@@ -227,11 +227,11 @@ impl VmInner {
         let JsValue::Object(id) = self.peek()? else {
             return Err(VmError::internal("expected packed arguments"));
         };
-        let Some(ObjectKind::Array { elements, .. }) = self
+        let Some(elements) = self
             .objects
             .get(id.0 as usize)
             .and_then(Option::as_ref)
-            .map(|object| &object.kind)
+            .and_then(|object| object.kind.packed_arguments())
         else {
             return Err(VmError::internal("expected argument array"));
         };
@@ -240,8 +240,7 @@ impl VmInner {
             .try_reserve(count)
             .map_err(|_| VmError::range_error("Argument stack full"))?;
         self.stack.pop();
-        self.stack
-            .extend(elements.iter().copied().map(JsValue::or_undefined));
+        self.stack.extend(elements);
         Ok(count)
     }
 

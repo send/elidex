@@ -134,8 +134,7 @@ pub(in super::super) fn native_object_is_frozen(
     {
         return Ok(JsValue::Boolean(false));
     }
-    if matches!(&obj.kind, ObjectKind::Array{elements,..} if !obj.kind.frozen_elements() && elements.iter().any(|v|!v.is_empty()))
-    {
+    if !obj.kind.frozen_elements() && obj.kind.dense_indices().next().is_some() {
         return Ok(JsValue::Boolean(false));
     }
     // All named properties must be non-writable + non-configurable.
@@ -161,8 +160,7 @@ pub(in super::super) fn native_object_is_sealed(
     if obj.extensible {
         return Ok(JsValue::Boolean(false));
     }
-    if matches!(&obj.kind,ObjectKind::Array{element_integrity:ElementIntegrity::Ordinary,elements,..} if elements.iter().any(|v|!v.is_empty()))
-    {
+    if obj.kind.has_configurable_elements() {
         return Ok(JsValue::Boolean(false));
     }
     let sealed = obj
