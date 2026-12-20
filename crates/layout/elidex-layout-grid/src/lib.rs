@@ -620,7 +620,7 @@ pub fn layout_grid(
                 if has_transform {
                     style.writing_mode
                 } else {
-                    elidex_layout_block::helpers::principal_writing_mode(dom)
+                    input.scroll_limits.viewport_mode
                 },
                 sp,
                 &pos_env,

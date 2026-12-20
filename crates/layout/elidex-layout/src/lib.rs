@@ -19,6 +19,6 @@ pub use elidex_layout_block::{
 pub use hit_test::{hit_test, hit_test_with_scroll, HitTestQuery, HitTestResult};
 pub use layout::{
     dispatch_layout_child, layout_fragmented, layout_fragmented_with_tokens, layout_page_entry,
-    layout_paged, layout_pages_with_tokens, layout_tree, PageFragment, ScreenViewport,
-    MAX_FRAGMENTS,
+    layout_paged, layout_pages_with_tokens, layout_tree, principal_writing_mode, PageFragment,
+    ScreenViewport, MAX_FRAGMENTS,
 };

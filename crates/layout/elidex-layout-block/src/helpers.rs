@@ -7,32 +7,6 @@ use elidex_plugin::{
 
 use super::MAX_LAYOUT_DEPTH;
 
-/// CSS Writing Modes 4 §§8, 8.1: the viewport and initial containing block
-/// share the root's used mode. HTML can propagate it from the first body.
-/// CSS Containment 1 §2 suppresses propagation across containment.
-pub fn principal_writing_mode(dom: &EcsDom) -> elidex_plugin::WritingMode {
-    let Some(root) = dom
-        .document_root()
-        .and_then(|doc| dom.first_element_child(doc))
-    else {
-        return elidex_plugin::WritingMode::HorizontalTb;
-    };
-    let style = crate::get_style(dom, root);
-    if !style.contain_stacking && dom.is_html_namespace(root) && dom.has_tag(root, "html") {
-        if let Some(body) = std::iter::successors(dom.first_element_child(root), |&node| {
-            dom.next_element_sibling(node)
-        })
-        .find(|&node| dom.is_html_namespace(node) && dom.has_tag(node, "body"))
-        {
-            let body_style = crate::get_style(dom, body);
-            if body_style.display != Display::None && !body_style.contain_stacking {
-                return body_style.writing_mode;
-            }
-        }
-    }
-    style.writing_mode
-}
-
 /// Replace non-finite f32 values (NaN, infinity) with 0.0.
 #[must_use]
 pub fn sanitize(v: f32) -> f32 {

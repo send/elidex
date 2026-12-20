@@ -86,7 +86,7 @@ pub fn layout_positioned_children(
             if has_transform {
                 owner_mode
             } else {
-                crate::helpers::principal_writing_mode(dom)
+                env.scroll_limits.viewport_mode
             },
             sp,
             &crate::LayoutEnv {

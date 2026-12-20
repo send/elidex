@@ -225,3 +225,29 @@ fn multicol_max_height_includes_padding() {
     run(&mut dom);
     assert_eq!(get_layout(&dom, body).border_box().size.height, 50.);
 }
+
+#[test]
+fn fixed_children_share_one_principal_mode_scan() {
+    let (mut dom, html, body) = boxes(block(), vertical());
+    for _ in 0..32 {
+        let meta = dom.create_element_ownerless_fixture("meta", Attributes::default());
+        dom.insert_before(html, meta, body);
+    }
+    let mut fixed = Vec::new();
+    for _ in 0..32 {
+        let mut style = ComputedStyle {
+            position: Position::Fixed,
+            width: Dimension::Length(1.),
+            height: Dimension::Length(1.),
+            ..block()
+        };
+        style.padding.top = Dimension::Percentage(10.);
+        fixed.push(add(&mut dom, body, "i", style));
+    }
+    PRINCIPAL_SCANS.set(0);
+    run(&mut dom);
+    assert_eq!(PRINCIPAL_SCANS.get(), 1);
+    for child in fixed {
+        assert_eq!(get_layout(&dom, child).padding.top, 30.);
+    }
+}

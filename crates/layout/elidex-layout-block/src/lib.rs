@@ -285,6 +285,9 @@ pub enum ScrollEdge {
 pub struct ScrollLimits {
     pub x: Option<ScrollEdge>,
     pub y: Option<ScrollEdge>,
+    /// Writing mode of the initial containing block. Like viewport_edges,
+    /// this survives nested scrollports and is used by viewport-fixed children.
+    pub viewport_mode: elidex_plugin::WritingMode,
     /// Root scroll edges before any descendant scroll container replaced them.
     viewport_edges: (Option<ScrollEdge>, Option<ScrollEdge>),
     /// Sizing pass used to establish a scrollport's own padding-box frame.
@@ -292,6 +295,20 @@ pub struct ScrollLimits {
 }
 
 impl ScrollLimits {
+    /// Capture the viewport context once at the root of a screen or page layout.
+    #[must_use]
+    pub fn root(
+        mode: elidex_plugin::WritingMode,
+        style: &elidex_plugin::ComputedStyle,
+        rect: elidex_plugin::Rect,
+    ) -> Self {
+        Self {
+            viewport_mode: mode,
+            ..Self::default()
+        }
+        .for_scrollport(style, rect, true)
+    }
+
     #[must_use]
     pub fn for_viewport(self) -> Self {
         Self {
