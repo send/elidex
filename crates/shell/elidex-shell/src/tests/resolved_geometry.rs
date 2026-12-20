@@ -45,6 +45,58 @@ fn retained_declaration_reads_current_width_for_both_box_models() {
 }
 
 #[test]
+fn read_barrier_hidden_ancestor_invalidates_previous_box() {
+    let mut p = page();
+    eval(&mut p, "check(cs.width,'100px');box.style.display='none';check(cs.width,'50%');check(cs.getPropertyValue('transform-origin'),'25%, 50%')");
+}
+
+#[test]
+fn read_barrier_named_multiword_properties() {
+    let mut p = page();
+    eval(&mut p, "check(cs.transformOrigin,'25px, 20px');check(cs.transformOrigin,cs.getPropertyValue('transform-origin'));check(cs.flexBasis,'25%')");
+}
+
+#[test]
+fn read_barrier_does_not_apply_buffered_writes_out_of_order() {
+    let mut p = page();
+    eval(&mut p, "var names=[];new MutationObserver(rs=>rs.forEach(r=>names.push(r.attributeName))).observe(box,{attributes:true});check(cs.width,'100px')");
+    p.session
+        .record_mutation(elidex_script_session::Mutation::SetAttribute {
+            entity: p.dom.query_by_tag("div")[0],
+            name: "style".into(),
+            value: "width:300px".into(),
+        });
+    eval(
+        &mut p,
+        "var seen=cs.width; box.setAttribute('class','changed')",
+    );
+    eval(&mut p, "check(names.join(','),'class');check(seen,'100px')");
+    re_render(&mut p);
+    eval(
+        &mut p,
+        "check(names.join(','),'class,style');check(cs.width,'150px')",
+    );
+}
+
+#[test]
+fn read_barrier_table_row_and_group_keep_computed_width() {
+    let mut p = build_pipeline_interactive(
+        "<table><tbody><tr><td>text</td></tr></tbody></table>",
+        "table{width:200px} tr,tbody{width:50%} td{height:20px}",
+    );
+    for tag in ["tr", "tbody"] {
+        let target = p.dom.query_by_tag(tag)[0];
+        assert!(p
+            .dom
+            .screen_geometry()
+            .unwrap()
+            .principal_fragment(target)
+            .is_some());
+        eval(&mut p,&format!("if(getComputedStyle(document.querySelector('{tag}')).width!=='50%')throw Error('{tag}')"));
+    }
+}
+
+#[test]
 fn buffered_write_is_visible_before_delivery_exactly_once() {
     let mut p = page();
     eval(&mut p, "var count=0; new MutationObserver(function(records){count+=records.length}).observe(box,{attributes:true});check(cs.width,'100px')");
@@ -101,7 +153,7 @@ fn screen_read_after_print_and_box_removal() {
         &p.font_db,
         elidex_plugin::PageGeometry {
             sheet: Size::new(600., 800.),
-            margins: Default::default(),
+            margins: elidex_plugin::EdgeSizes::default(),
         },
         p.engine_mode,
     );

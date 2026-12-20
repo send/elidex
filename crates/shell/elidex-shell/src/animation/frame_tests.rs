@@ -200,6 +200,67 @@ fn integer_transport_auto_transition_eligibility() {
 }
 
 #[test]
+fn read_barrier_detached_child_keeps_its_transition_baseline() {
+    for read in [false, true] {
+        let mut p = build_pipeline_interactive(
+            "<div id='parentBox'><p id='target'></p></div>",
+            "div{width:200px} p{opacity:0;transition:opacity 1s linear} .end{opacity:1}",
+        );
+        let origin = clock(&mut p);
+        let target = p.dom.query_by_tag("p")[0];
+        eval(&mut p,"var par=document.getElementById('parentBox'),kid=document.getElementById('target');par.removeChild(kid)");
+        if read {
+            eval(
+                &mut p,
+                "if(getComputedStyle(par).width!=='200px')throw Error('parent width')",
+            );
+        }
+        eval(
+            &mut p,
+            "par.appendChild(kid);kid.setAttribute('class','end')",
+        );
+        re_render(&mut p);
+        p.advance_animation_frame(origin + Duration::from_millis(500));
+        apply_active_animations(&mut p);
+        assert!(
+            opacity_matches(
+                p.dom.world().get::<&ComputedStyle>(target).unwrap().opacity,
+                0.5
+            ),
+            "read={read}"
+        );
+    }
+}
+
+#[test]
+fn read_barrier_transient_hidden_style_does_not_retire_animation() {
+    for read in [false, true] {
+        let mut p=build_pipeline_interactive("<div id='target'></div>","@keyframes fade {from{opacity:0}to{opacity:1}} div{width:100px;height:40px;animation:fade 10s linear}");
+        let origin = clock(&mut p);
+        let target = p.dom.query_by_tag("div")[0];
+        let id = p
+            .dom
+            .world()
+            .get::<&ActiveAnimations>(target)
+            .unwrap()
+            .active_animations()[0]
+            .id;
+        let getter = if read {
+            "seen=getComputedStyle(t).width;"
+        } else {
+            "seen='100px';"
+        };
+        eval(&mut p,&format!("var t=document.getElementById('target'),seen='';new ResizeObserver(()=>{{t.style.display='none';{getter}t.style.display='block'}}).observe(t)"));
+        p.deliver_layout_observations();
+        eval(&mut p, "if(seen!=='100px') throw Error('observer '+seen)");
+        p.advance_animation_frame(origin + Duration::from_millis(500));
+        re_render(&mut p);
+        let effects = p.dom.world().get::<&ActiveAnimations>(target).unwrap();
+        assert_eq!(effects.active_animations()[0].id, id, "read={read}");
+    }
+}
+
+#[test]
 fn layout_reads_leave_transition_start_and_baseline_to_the_frame() {
     for reads in 0..=2 {
         let mut p = build_pipeline_interactive(
