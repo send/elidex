@@ -40,23 +40,15 @@
 //! ## Indexed-property exotic
 //!
 //! `style[i]` (CSSOM §6.6.1 indexed getter) returns the `i`th declared
-//! property name for Inline source; empty string for Computed (per the
+//! property name for Inline source; Computed has no supported indices (per the
 //! deferred-enumeration disclaimer above).  Implemented in
-//! [`try_indexed_get`].
+//! [`indexed_get`]. The missing own descriptors and enumeration for
+//! supported indices are tracked by #11-cssom-declaration-indexed-own-properties.
 //!
-//! ## Named-property exotic
+//! ## Prototype attributes
 //!
-//! `style.color = "red"` ↔ `style.setProperty("color", "red")` and
-//! `style.color` ↔ `style.getPropertyValue("color")` (CSSOM §6.6.1 named
-//! getter / setter).  Named-exotic \[\[Set\]\] routes to the `setProperty`
-//! handler, which implements the full §6.6.1 algorithm — the value is
-//! parsed for the property and stored in canonical longhand-expanded
-//! form; an unsupported property name or unparseable value is a no-op
-//! (step 2.2 / 6), so `style.foo = "bar"` adds no declaration.
-//! (Supersedes the earlier IMP-1/2 verbatim-write reading: the
-//! `el.style.foo` readback (where present) is a JS expando on the
-//! wrapper object, not a CSS declaration, and our wrapper is
-//! non-extensible.)
+//! CSSOM §6.6.1 CSSStyleProperties uses supported CSS names for the
+//! attribute getter and setter. Unsupported names use ordinary storage.
 
 #![cfg(feature = "engine")]
 
@@ -67,7 +59,6 @@ use super::super::value::{
 use super::super::wrapper_intern::{WrapperKey, WrapperKind};
 use super::super::{NativeFn, VmInner};
 use super::dom_bridge::{coerce_first_arg_to_string_id, invoke_dom_api};
-use super::named_property_exotic::{coerce_key_or_none, key_on_prototype_chain};
 
 use elidex_ecs::Entity;
 
@@ -95,7 +86,11 @@ impl VmInner {
     /// Carries `length` / `cssText` / `parentRule` accessors and the
     /// `item` / `getPropertyValue` / `getPropertyPriority` /
     /// `setProperty` / `removeProperty` methods.
-    pub(in crate::vm) fn register_css_style_declaration_prototype(&mut self) {
+    /// A future global interface getter must also use this entry point.
+    pub(in crate::vm) fn ensure_style_prototype(&mut self) -> ObjectId {
+        if let Some(proto) = self.css_style_declaration_prototype {
+            return proto;
+        }
         let obj_proto = self.object_prototype;
         let proto_id = self.alloc_object(Object {
             kind: ObjectKind::Ordinary,
@@ -103,6 +98,7 @@ impl VmInner {
             prototype: obj_proto,
             extensible: true,
         });
+        // Publish to the VM's GC root before the first accessor allocation.
         self.css_style_declaration_prototype = Some(proto_id);
 
         // `length` (RO) / `cssText` (RW) / `parentRule` (RO) accessors.
@@ -147,15 +143,26 @@ impl VmInner {
         ] {
             self.install_native_method(proto_id, name_sid, func, shape::PropertyAttrs::METHOD);
         }
+        for (attribute, property) in elidex_dom_api::style::style_attributes() {
+            let name = self.strings.intern(attribute);
+            let key = self.strings.intern(property);
+            self.install_bound_accessor_pair(
+                proto_id,
+                name,
+                attribute_get,
+                Some(attribute_set),
+                key,
+                shape::PropertyAttrs::WEBIDL_RO_ACCESSOR,
+            );
+        }
+        proto_id
     }
 
     /// Allocate (or return cached) Inline `CSSStyleDeclaration` wrapper for
     /// `owner`.  CSSOM §6.6 `[SameObject]`: `el.style === el.style`.
     pub(crate) fn alloc_or_cached_style(&mut self, owner: Entity) -> ObjectId {
         self.intern_wrapper(WrapperKey::entity(owner, WrapperKind::InlineStyle), |vm| {
-            let proto = vm
-                .css_style_declaration_prototype
-                .expect("alloc_or_cached_style before register_css_style_declaration_prototype");
+            let proto = vm.ensure_style_prototype();
             vm.alloc_object(Object {
                 kind: ObjectKind::CSSStyleDeclaration {
                     source: SOURCE_INLINE,
@@ -163,7 +170,7 @@ impl VmInner {
                 },
                 storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
                 prototype: Some(proto),
-                extensible: false,
+                extensible: true,
             })
         })
     }
@@ -173,9 +180,7 @@ impl VmInner {
     /// that each `getComputedStyle` call returns a new declaration block
     /// (identity is NOT preserved across reads).
     pub(crate) fn alloc_computed_style(&mut self, owner: Entity) -> ObjectId {
-        let proto = self
-            .css_style_declaration_prototype
-            .expect("alloc_computed_style before register_css_style_declaration_prototype");
+        let proto = self.ensure_style_prototype();
         self.alloc_object(Object {
             kind: ObjectKind::CSSStyleDeclaration {
                 source: SOURCE_COMPUTED,
@@ -183,7 +188,7 @@ impl VmInner {
             },
             storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
             prototype: Some(proto),
-            extensible: false,
+            extensible: true,
         })
     }
 }
@@ -492,49 +497,21 @@ fn native_style_remove_property(
 }
 
 // ---------------------------------------------------------------------------
-// Indexed-property exotic — dispatched from `ops_element::get_element`.
+// Indexed-property exotic — dispatched from try_indexed_get.
 // ---------------------------------------------------------------------------
 
 /// `style[i]` (CSSOM §6.6.1 indexed getter) — returns the `i`th declared
 /// property name for Inline source, empty string for Computed (per the
-/// deferred-enumeration disclaimer in module docs).  Returns `None` for
-/// non-numeric / non-canonical-string keys so `.length` / `.cssText`
-/// resolve via the prototype chain.
-pub(crate) fn try_indexed_get(
-    vm: &mut VmInner,
-    id: ObjectId,
-    key: JsValue,
-) -> Option<Result<JsValue, VmError>> {
-    let recv = decode_receiver(vm, id)?;
-    let idx_u32 = match key {
-        JsValue::Number(n) if n.is_finite() => {
-            // Exact-integer round-trip per ECMA-262 §7.1.22
-            // canonical-numeric-index-string — same gate as
-            // `class_list::try_indexed_get`.
-            if !(n >= 0.0 && n <= f64::from(u32::MAX - 1)) {
-                return None;
-            }
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            let idx = n as u32;
-            if f64::from(idx) != n {
-                return None;
-            }
-            idx
-        }
-        JsValue::String(sid) => {
-            let units = vm.strings.get(sid);
-            super::super::coerce_format::parse_array_index_u32(units)?
-        }
-        _ => return None,
-    };
+/// deferred-enumeration disclaimer in module docs).
+fn indexed_get(vm: &mut VmInner, recv: StyleReceiver, idx_u32: u32) -> Result<JsValue, VmError> {
     if !vm.is_bound() {
         // Post-unbind: indexed access on a retained wrapper returns the
         // empty string (out-of-range token) — matches the empty-block
         // behaviour for any index.  All sources share this default.
-        return Some(Ok(JsValue::String(vm.well_known.empty)));
+        return Ok(JsValue::String(vm.well_known.empty));
     }
     let mut ctx = NativeContext::new_call(vm);
-    let result = match recv {
+    match recv {
         StyleReceiver::Inline(entity) => invoke_dom_api(
             &mut ctx,
             "style.item",
@@ -551,19 +528,18 @@ pub(crate) fn try_indexed_get(
                 JsValue::Number(f64::from(idx_u32)),
             ],
         ),
-    };
-    Some(result)
+    }
 }
 
 // ---------------------------------------------------------------------------
-// Named-property exotic — dispatched from `ops_element::get_element`,
+// Indexed properties — dispatched from `ops_element::get_element`,
 // `ops_property::set_property_val`, `ops_property::try_delete_property`.
 // ---------------------------------------------------------------------------
 
-/// Decode a `[[Get]]` / `[[Set]]` / `[[Delete]]` receiver — accepts
+/// Decode a CSS declaration receiver — accepts
 /// both `CSSStyleDeclaration` (Inline / Computed) and
 /// `CSSRuleStyleDeclaration` (Rule) variants.  Returns `None` when the
-/// receiver is neither (so the named-property exotic falls through to
+/// receiver is neither (so other keys fall through to
 /// ordinary \[\[Get\]\]).
 fn decode_receiver(vm: &VmInner, id: ObjectId) -> Option<StyleReceiver> {
     match vm.get_object(id).kind {
@@ -586,154 +562,81 @@ fn decode_receiver(vm: &VmInner, id: ObjectId) -> Option<StyleReceiver> {
     }
 }
 
-/// Whether `sid` is a canonical numeric-index string per ECMA-262 §7.1.22
-/// (an integer in `[0, 2^32-2]` whose `ToString` round-trips).  Used
-/// to peel off `style[0]` / `style["0"]` shaped writes / deletes from
-/// the named-property exotic so they fall through to the indexed-
-/// property path (which is read-only on a non-extensible legacy
-/// platform object).
-fn is_canonical_numeric_index_key(vm: &VmInner, sid: super::super::value::StringId) -> bool {
-    super::super::coerce_format::parse_array_index_u32(vm.strings.get(sid)).is_some()
+fn attribute_get(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    _args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    let property = ctx.bound_key().expect("CSS attribute getter key");
+    native_style_get_property_value(ctx, this, &[JsValue::String(property)])
 }
 
-/// `[[Get]]` trap (CSSOM §6.6.1 named getter).  `style.color` resolves
-/// to the value of the `color` property.  Returns `None` for prototype-
-/// chain hits (so `style.length` / `style.cssText` / `style.setProperty`
-/// resolve through the accessor / method chain) and Symbol keys.
-pub(crate) fn try_get(
+fn attribute_set(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    let property = ctx.bound_key().expect("CSS attribute setter key");
+    // CSSOM §6.6.1 LegacyNullToEmptyString applies to attribute assignment.
+    let value = match args.first().copied().unwrap_or(JsValue::Undefined) {
+        JsValue::Null => JsValue::String(ctx.vm.well_known.empty),
+        value => value,
+    };
+    native_style_set_property(ctx, this, &[JsValue::String(property), value])
+}
+
+pub(crate) fn try_indexed_get(
     vm: &mut VmInner,
     id: ObjectId,
     key: JsValue,
 ) -> Option<Result<JsValue, VmError>> {
+    let index = match key {
+        JsValue::Number(n) => u32::try_from(super::super::ops::try_as_array_index(n)?).ok()?,
+        JsValue::String(sid) => {
+            super::super::coerce_format::parse_array_index_u32(vm.strings.get(sid))?
+        }
+        _ => return None,
+    };
     let recv = decode_receiver(vm, id)?;
-    let sid = match coerce_key_or_none(vm, key)? {
-        Ok(sid) => sid,
-        Err(e) => return Some(Err(e)),
-    };
-    if key_on_prototype_chain(vm, id, sid) {
-        return None;
+    // CSSOM §6.6.1: item() returns "" for an unsupported index.
+    match indexed_get(vm, recv, index) {
+        Ok(JsValue::String(sid)) if sid == vm.well_known.empty => None,
+        other => Some(other),
     }
-    if !vm.is_bound() {
-        // Post-unbind: CSSOM §6.6.1 named getter is spec-shaped to
-        // always return a string (empty for absent), so a retained
-        // `el.style.color` after `Vm::unbind()` must still surface `""`
-        // — falling through to ordinary [[Get]] would resolve to
-        // `undefined` because the wrapper carries no own `color` data
-        // property.  This differs from `dataset.try_get`'s post-unbind
-        // fall-through (DOMStringMap is allowed to fall through to the
-        // prototype chain since `dataset.foo` is not spec-shaped to a
-        // string).
-        return Some(Ok(JsValue::String(vm.well_known.empty)));
-    }
-    let mut ctx = NativeContext::new_call(vm);
-    let result = match recv {
-        StyleReceiver::Inline(entity) => invoke_dom_api(
-            &mut ctx,
-            "style.getPropertyValue",
-            entity,
-            &[JsValue::String(sid)],
-        ),
-        StyleReceiver::Computed(entity) => invoke_dom_api(
-            &mut ctx,
-            "getComputedStyle",
-            entity,
-            &[JsValue::String(sid)],
-        ),
-        StyleReceiver::Rule { sheet, rule_id } => invoke_dom_api(
-            &mut ctx,
-            "rule.style.getPropertyValue",
-            sheet,
-            &[
-                super::cssom_sheet::rule_id_to_js(rule_id),
-                JsValue::String(sid),
-            ],
-        ),
-    };
-    Some(result)
 }
 
-/// `[[Set]]` trap (CSSOM §6.6.1 named setter).  Symbol keys fall through;
-/// string / numeric keys route to `setProperty`, which applies the full
-/// §6.6.1 algorithm (canonical value parse; unknown property /
-/// unparseable value ⇒ no-op).  Computed source is a silent no-op
-/// (read-only block).
-pub(crate) fn try_set(
-    vm: &mut VmInner,
+/// Web IDL §3.9.3 step 1: without an indexed setter, even an
+/// out-of-range array index cannot be defined. "01" is an ordinary key.
+pub(crate) fn check_index_definition(
+    vm: &VmInner,
     id: ObjectId,
-    key: JsValue,
-    value: JsValue,
-) -> Option<Result<(), VmError>> {
-    let recv = decode_receiver(vm, id)?;
-    let key_sid = match coerce_key_or_none(vm, key)? {
-        Ok(sid) => sid,
-        Err(e) => return Some(Err(e)),
-    };
-    // CSSOM §6.6.1 indexed properties are read-only — `style[0] = "x"`
-    // must NOT be redirected to `setProperty("0", "x")` (which would
-    // create a CSS property named "0").  Fall through to ordinary
-    // [[Set]]; the wrapper is non-extensible, so the ordinary path
-    // rejects the write at the spec-correct layer.
-    if is_canonical_numeric_index_key(vm, key_sid) {
-        return None;
+    key: super::super::value::PropertyKey,
+) -> Result<(), VmError> {
+    if matches!(
+        vm.get_object(id).kind,
+        ObjectKind::CSSStyleDeclaration { .. } | ObjectKind::CSSRuleStyleDeclaration { .. }
+    ) && matches!(key,super::super::value::PropertyKey::String(sid) if super::super::coerce_format::parse_array_index_u32(vm.strings.get(sid)).is_some())
+    {
+        return Err(VmError::type_error(
+            "Cannot define read-only CSS declaration index",
+        ));
     }
-    if key_on_prototype_chain(vm, id, key_sid) {
-        return None;
-    }
-    let val_sid = match super::super::coerce::to_string(vm, value) {
-        Ok(sid) => sid,
-        Err(e) => return Some(Err(e)),
-    };
-    if !vm.is_bound() {
-        return Some(Ok(()));
-    }
-    let mut ctx = NativeContext::new_call(vm);
-    let result = match recv {
-        StyleReceiver::Inline(entity) => invoke_dom_api(
-            &mut ctx,
-            "style.setProperty",
-            entity,
-            &[JsValue::String(key_sid), JsValue::String(val_sid)],
-        ),
-        // Computed / Rule sources: silent no-op (read-only block).
-        StyleReceiver::Computed(_) | StyleReceiver::Rule { .. } => Ok(JsValue::Undefined),
-    };
-    Some(result.map(|_| ()))
+    Ok(())
 }
 
-/// `[[Delete]]` trap.  String / numeric keys route to `removeProperty`;
-/// Symbol keys / non-string-coercible keys fall through.  Computed and
-/// Rule sources are silent no-ops (mirror `try_set`).
-pub(crate) fn try_delete(
+/// Web IDL §3.9.1 and §3.9.4: only supported indices are own
+/// read-only properties. CSSOM §6.6.1 item() returns "" otherwise.
+pub(crate) fn is_supported_index(
     vm: &mut VmInner,
     id: ObjectId,
-    key: JsValue,
-) -> Option<Result<bool, VmError>> {
-    let recv = decode_receiver(vm, id)?;
-    let key_sid = match coerce_key_or_none(vm, key)? {
-        Ok(sid) => sid,
-        Err(e) => return Some(Err(e)),
+    key: super::super::value::PropertyKey,
+) -> Result<bool, VmError> {
+    let super::super::value::PropertyKey::String(sid) = key else {
+        return Ok(false);
     };
-    // CSSOM §6.6.1 indexed properties are not deletable.
-    if is_canonical_numeric_index_key(vm, key_sid) {
-        return None;
-    }
-    if key_on_prototype_chain(vm, id, key_sid) {
-        return None;
-    }
-    if !vm.is_bound() {
-        return Some(Ok(true));
-    }
-    let mut ctx = NativeContext::new_call(vm);
-    let result = match recv {
-        StyleReceiver::Inline(entity) => invoke_dom_api(
-            &mut ctx,
-            "style.removeProperty",
-            entity,
-            &[JsValue::String(key_sid)],
-        ),
-        StyleReceiver::Computed(_) | StyleReceiver::Rule { .. } => Ok(JsValue::Undefined),
-    };
-    Some(result.map(|_| true))
+    Ok(try_indexed_get(vm, id, JsValue::String(sid))
+        .transpose()?
+        .is_some())
 }
 
 // ---------------------------------------------------------------------------
@@ -877,7 +780,7 @@ fn native_css_escape(
     Ok(JsValue::String(out_sid))
 }
 
-/// `CSS.supports(property, value)` 2-arg form (CSSOM §6.7.1) — feature
+/// `CSS.supports(property, value)` 2-arg form (CSS Conditional 3 §7.5) — feature
 /// query against the declaration parser.  `CSS.supports(condition)` 1-arg
 /// form is deferred (slot `#11-css-supports-condition`); PR-A returns
 /// `false` for any 1-arg call so framework feature-detect calls fail
@@ -903,7 +806,7 @@ fn native_css_supports(
     let val_sid = super::super::coerce::to_string(ctx.vm, args[1])?;
     let property = ctx.vm.strings.get_utf8(prop_sid);
     let value = ctx.vm.strings.get_utf8(val_sid);
-    let css = format!("{property}: {value};");
-    let supported = !elidex_css::parse_declaration_block(&css).is_empty();
-    Ok(JsValue::Boolean(supported))
+    Ok(JsValue::Boolean(
+        elidex_dom_api::css_namespace::supports_property(&property, &value),
+    ))
 }

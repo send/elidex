@@ -2,8 +2,65 @@
 
 use super::*;
 use elidex_css::{parse_stylesheet, Declaration, Origin};
-use elidex_ecs::{Attributes, ElementState, PseudoElementMarker, ShadowRootMode, TextContent};
+use elidex_ecs::{
+    Attributes, ElementState, Namespace, PseudoElementMarker, ShadowRootMode, TextContent,
+};
 use elidex_plugin::{BorderStyle, CssColor, CssValue, Dimension, Display, Overflow, Position};
+
+#[test]
+fn empty_shadow_skips_registry_snapshot_but_walks_children() {
+    let (mut dom, _, _, host) = build_simple_dom();
+    let root = setup_shadow_with_style(&mut dom, host, "  ");
+    let child = dom.create_element_ownerless_fixture("span", Attributes::default());
+    dom.append_child(root, child);
+    let sheet = crate::walk::host_stylesheet(&dom, host, &mut 0).unwrap();
+    assert!(sheet.grammar_registry.is_none());
+    resolve_styles(&mut dom, &[], Size::new(800., 600.));
+    assert!(dom.world().get::<&ComputedStyle>(child).is_ok());
+}
+
+#[test]
+fn registered_sheet_preserves_builtin_admission() {
+    use elidex_plugin::CssPropertyHandler;
+    let registry = default_css_property_registry();
+    let handlers: &[&dyn CssPropertyHandler] = &[
+        &elidex_css_box::BoxHandler,
+        &elidex_css_text::TextHandler,
+        &elidex_css_flex::FlexHandler,
+        &elidex_css_grid::GridHandler,
+        &elidex_css_table::TableHandler,
+        &elidex_css_float::FloatHandler,
+        &elidex_css_anim::AnimHandler,
+        &elidex_css_background::BackgroundHandler,
+        &elidex_css_transform::TransformHandler,
+        &elidex_css_multicol::MulticolHandler,
+    ];
+    let names: std::collections::BTreeSet<_> = handlers
+        .iter()
+        .flat_map(|h| h.property_names().iter().copied())
+        .collect();
+    assert_eq!(names.len(), registry.len());
+    assert!(names.iter().all(|name| registry.resolve(name).is_some()));
+    for name in names {
+        if elidex_css::declaration_members(name, None).is_empty() {
+            let css = format!("body {{ {name}: initial }}");
+            let registered =
+                elidex_css::parse_stylesheet_with_registry(&css, Origin::Author, registry);
+            assert!(!registered.rules[0].declarations.is_empty(), "{name}");
+            continue;
+        }
+        let css = format!(
+            "body {{ {name}: initial; {name}: var(--x); {name}: 1px; {name}: red !important }}"
+        );
+        let bare = parse_stylesheet(&css, Origin::Author);
+        let registered = elidex_css::parse_stylesheet_with_registry(&css, Origin::Author, registry);
+        assert!(!bare.rules[0].declarations.is_empty(), "{name}");
+        assert_eq!(
+            bare.rules[0].declarations, registered.rules[0].declarations,
+            "{name}"
+        );
+    }
+}
 
 mod cascade;
 pub(crate) mod entered_children;

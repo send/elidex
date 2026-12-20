@@ -4,7 +4,7 @@
 //! Covers:
 //! - `el.style` returns an identity-preserving Inline CSSStyleDeclaration.
 //! - `getComputedStyle(el)` returns a fresh wrapper each call (no identity).
-//! - `length`, `item(i)`, indexed exotic, named exotic [[Get]] / [[Set]] /
+//! - `length`, `item(i)`, indexed exotic, prototype accessors and ordinary
 //!   [[Delete]].
 //! - `cssText` get/set including all-or-nothing replace on invalid input.
 //! - CRIT-1 round-trip: `el.style.color = "red"` reflects in
@@ -23,20 +23,25 @@ use super::super::test_helpers::bind_vm;
 use super::super::value::JsValue;
 use super::super::Vm;
 
-fn build_doc(dom: &mut EcsDom) -> elidex_ecs::Entity {
+fn build_doc(dom: &mut EcsDom) -> (elidex_ecs::Entity, elidex_ecs::Entity) {
     let doc = dom.create_document_root();
     let html = dom.create_element_ownerless_fixture("html", elidex_ecs::Attributes::default());
     let body = dom.create_element_ownerless_fixture("body", elidex_ecs::Attributes::default());
     assert!(dom.append_child(doc, html));
     assert!(dom.append_child(html, body));
-    doc
+    (doc, body)
 }
 
 fn run(script: &str) -> String {
+    run_with_body(script, |_, _| {})
+}
+
+fn run_with_body(script: &str, setup: impl FnOnce(&mut EcsDom, elidex_ecs::Entity)) -> String {
     let mut vm = Vm::new();
     let mut session = SessionCore::new();
     let mut dom = EcsDom::new();
-    let doc = build_doc(&mut dom);
+    let (doc, body) = build_doc(&mut dom);
+    setup(&mut dom, body);
 
     #[allow(unsafe_code)]
     unsafe {
@@ -72,7 +77,101 @@ fn computed_style_fresh_per_call() {
     assert_eq!(out, "different");
 }
 
-// --- named-exotic [[Set]] + [[Get]] -------------------------------
+// --- CSS attribute setters and getters -------------------------------
+
+#[test]
+fn cssom_attribute_inline_set() {
+    let out = run("var d = document.body; \
+         d.style.backgroundColor = 'red'; \
+         d.style.getPropertyValue('background-color') + '/' + d.getAttribute('style');");
+    assert_eq!(out, "#ff0000/background-color: #ff0000");
+}
+
+#[test]
+fn cssom_attribute_inline_get() {
+    let out = run("var s = document.body.style; \
+         s.setProperty('background-color', 'red'); \
+         s.backgroundColor + '/' + s['background-color'] + '/' + s.getPropertyValue('backgroundColor');");
+    assert_eq!(out, "#ff0000/#ff0000/");
+}
+
+#[test]
+fn cssom_attribute_computed_get() {
+    let out = run_with_body(
+        "var s = window.getComputedStyle(document.body); \
+         s.backgroundColor + '/' + s['background-color'] + '/' + s.getPropertyValue('background-color');",
+        |dom, body| {
+            dom.world_mut().insert_one(body, elidex_plugin::ComputedStyle {
+                background_color: elidex_plugin::CssColor::RED,
+                ..Default::default()
+            }).unwrap();
+        },
+    );
+    assert_eq!(out, "rgb(255, 0, 0)/rgb(255, 0, 0)/rgb(255, 0, 0)");
+}
+
+#[test]
+fn cssom_attribute_unsupported_is_an_ordinary_property() {
+    let out = run("var s = document.body.style; \
+         var token = { toString: function() { throw new Error('unexpected conversion'); } }; \
+         var absent = typeof s.noSuchProperty; \
+         s.noSuchProperty = token; \
+         s.BackgroundColor = 'red'; \
+         var same = s.noSuchProperty === token; \
+         delete s.noSuchProperty; \
+         absent + '/' + same + '/' + typeof s.noSuchProperty + '/' + s.BackgroundColor + '/' + s.length;");
+    assert_eq!(out, "undefined/true/undefined/red/0");
+}
+
+#[test]
+fn cssom_attribute_expando_survives_gc_with_owner() {
+    let mut vm = Vm::new();
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    let (doc, _) = build_doc(&mut dom);
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    vm.eval("document.body.style.payload = { label: 'kept' }; 0;")
+        .unwrap();
+    vm.inner.collect_garbage();
+    let JsValue::String(label) = vm.eval("document.body.style.payload.label;").unwrap() else {
+        panic!("inline style lost its expando");
+    };
+    assert_eq!(vm.inner.strings.get_utf8(label), "kept");
+    vm.unbind();
+}
+
+#[test]
+fn cssom_attribute_exact_spelling_and_custom_properties() {
+    let out = run("var s = document.body.style; \
+        s.setProperty('--Case', 'css'); \
+        s['--Case'] = 'js'; \
+        s['background-Color'] = 'red'; \
+        s.webkitTransform = 1; s.WebkitTransform = 2; s['-webkit-transform'] = 3; \
+        s.getPropertyValue('--Case') + '/' + s['--Case'] + '/' + s.length + '/' + \
+        (s.webkitTransform + s.WebkitTransform + s['-webkit-transform']);");
+    assert_eq!(out, "css/js/1/6");
+}
+
+#[test]
+fn cssom_attribute_alias_shorthand_and_priority() {
+    let out = run("var s = document.body.style; \
+        s.setProperty('margin-left', '3px', 'important'); s.marginLeft = '2px'; \
+        var before = s['margin-left'] + '/' + s.getPropertyPriority('margin-left'); \
+        s.marginLeft = null; s.cssFloat = 'left'; s.padding = '5px'; \
+        before + '/' + s.marginLeft + '/' + s.getPropertyValue('float') + '/' + s.paddingTop;");
+    assert_eq!(out, "2px///left/5px");
+}
+
+#[test]
+fn cssom_attribute_computed_key_runs_once() {
+    let out = run("var s = document.body.style; var calls = 0; \
+        var key = { toString: function() { calls++; return 'extra'; } }; \
+        s[key] = 42; var v = s[key]; calls + '/' + v;");
+    assert_eq!(out, "2/42");
+}
 
 #[test]
 fn named_set_and_get() {
@@ -155,7 +254,7 @@ fn set_property_clears_priority_on_normal_set() {
     assert_eq!(out, "");
 }
 
-/// The named-exotic set path (`style.color = ...`) reaches the same
+/// The attribute setter (`style.color = ...`) reaches the same
 /// `style.setProperty` handler with an empty priority, so it too must
 /// clear a prior `!important` flag (CSSOM §6.6.1).
 #[test]
@@ -369,17 +468,39 @@ fn set_property_empty_value_removes_shorthand() {
 }
 
 #[test]
-fn delete_via_named_exotic() {
-    let out = run("var d = document.createElement('div'); \
-         d.style.color = 'red'; \
-         d.style.display = 'block'; \
-         delete d.style.color; \
-         d.style.color + '/' + d.style.display;");
-    // CSSOM §6.6.1 named-getter: an absent supported name returns the
-    // empty string (NOT undefined), so the deleted `color` resolves to
-    // `""` rather than the prototype-chain fall-through that
-    // `dataset.try_get` uses.
-    assert_eq!(out, "/block");
+fn delete_inherited_style_attribute() {
+    // CSSOM §6.6.1 and Web IDL §§3.7.6, 3.9.4: deleting an inherited
+    // attribute leaves the declaration intact. Only removeProperty mutates it.
+    let out = run("var d = document.body; var s = d.style; \
+         s.setProperty('color', 'red', 'important'); \
+         s.setProperty('background-color', 'blue', 'important'); \
+         var before = d.getAttribute('style'); \
+         var ok = delete s.color && delete s.backgroundColor && delete s['background-color']; \
+         ok + '/' + s.color + '/' + s.backgroundColor + '/' + s.getPropertyPriority('color') + \
+         '/' + s.getPropertyPriority('background-color') + '/' + (before === d.getAttribute('style'));");
+    assert_eq!(out, "true/#ff0000/#0000ff/important/important/true");
+}
+
+#[test]
+fn cssom_delete_computed_attribute_and_expando() {
+    let out = run_with_body(
+        "var s = window.getComputedStyle(document.body); \
+         s.extra = 'x'; var before = s.extra; \
+         var ok = delete s.backgroundColor && delete s.extra && delete s[0]; \
+         ok + '/' + s.backgroundColor + '/' + before + '/' + typeof s.extra;",
+        |dom, body| {
+            dom.world_mut()
+                .insert_one(
+                    body,
+                    elidex_plugin::ComputedStyle {
+                        background_color: elidex_plugin::CssColor::RED,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        },
+    );
+    assert_eq!(out, "true/rgb(255, 0, 0)/x/undefined");
 }
 
 #[test]
@@ -402,12 +523,25 @@ fn length_and_indexed_access() {
 }
 
 #[test]
-fn indexed_oob_returns_empty_string() {
+fn unsupported_index_is_absent_but_item_returns_empty_string() {
     let out = run("var d = document.createElement('div'); \
          d.style.color = 'red'; \
          var v = d.style[5]; \
          '' + v + '/' + d.style.item(5);");
-    assert_eq!(out, "/");
+    assert_eq!(out, "undefined/");
+}
+
+#[test]
+fn borrowed_array_style_skips_a_removed_index() {
+    let out = run(r"
+        var s=document.createElement('div').style;
+        s.setProperty('color','red'); s.setProperty('width','1px');
+        var r=[].map.call(s,function(v,i){if(!i)s.removeProperty('width');return v;});
+        var missing = s['1'] === undefined;
+        Object.getPrototypeOf(s)[1]='inherited';
+        [r.length,1 in r,missing,s[1],s.item(1)].join(':');
+    ");
+    assert_eq!(out, "2:false:true:inherited:");
 }
 
 // --- cssText -------------------------------------------------------
@@ -508,6 +642,7 @@ fn css_escape_leading_digit() {
 
 #[test]
 fn css_supports_known_property() {
+    assert_eq!(run("!CSS.supports('--', '1') && CSS.supports('--x', '1') && CSS.supports('background-image', 'url(a.png)') && CSS.supports('column-count', '2') && !CSS.supports('color', 'red !important') ? 'yes' : 'no'"), "yes");
     let out = run("CSS.supports('color', 'red') ? 'yes' : 'no';");
     assert_eq!(out, "yes");
     for value in ["1in", "var(--x)"] {
@@ -594,15 +729,14 @@ fn css_text_preserves_custom_property_case() {
 
 /// Copilot R2 #1: `style[0] = "x"` must NOT redirect to
 /// `setProperty("0", "x")` (CSSOM §6.6.1 indexed properties are
-/// read-only).  Falls through to ordinary [[Set]] which the
-/// non-extensible wrapper rejects.
+/// read-only). Numeric writes must not create ordinary properties either.
 #[test]
 fn indexed_set_does_not_create_numeric_property() {
-    let out = run("var d = document.createElement('div'); \
-         d.style.color = 'red'; \
-         try { d.style[0] = 'oops' } catch (e) {} \
-         d.style.length + ':' + d.style[0];");
-    assert_eq!(out, "1:color");
+    let out = run("var s=document.body.style; s.color='red'; var rejected=false; \
+        var before=JSON.stringify(Object.getOwnPropertyDescriptor(s,'0')); \
+        try { s[0]='oops'; } catch(e) { rejected=e instanceof TypeError; } \
+        rejected+'/'+(before===JSON.stringify(Object.getOwnPropertyDescriptor(s,'0')))+'/'+s.length+'/'+s[0];");
+    assert_eq!(out, "true/true/1/color");
 }
 
 /// Copilot R2 #2: `delete style[0]` must NOT route to
@@ -612,9 +746,10 @@ fn indexed_set_does_not_create_numeric_property() {
 fn indexed_delete_does_not_remove_property() {
     let out = run("var d = document.createElement('div'); \
          d.style.color = 'red'; \
-         try { delete d.style[0] } catch (e) {} \
-         d.style.length + ':' + d.style.color;");
-    assert_eq!(out, "1:#ff0000");
+         var rejected = false; \
+         try { delete d.style[0] } catch (e) { rejected = e instanceof TypeError; } \
+         rejected + ':' + (delete d.style[1]) + ':' + d.style.length + ':' + d.style.color;");
+    assert_eq!(out, "true:true:1:#ff0000");
 }
 
 // --- prototype chain -----------------------------------------------
@@ -707,6 +842,79 @@ fn css_supports_requires_a_supported_property_and_valid_var_syntax() {
         ("CSS.supports('width','var(123,5px)')", "yes"),
     ] {
         assert_eq!(run(&format!("{expression} ? 'yes' : 'no';")), expected);
+    }
+}
+#[test]
+fn object_assign_set_style_inherited_index_setter() {
+    let out = run("var s=document.body.style, seen=0;
+         Object.defineProperty(Object.getPrototypeOf(s),'0',{set:function(v){seen=v;}});
+         s[0]=7;
+         var blocked=false;
+         try { Object.defineProperty(s,'0',{value:8}); } catch(e) { blocked=true; }
+         s.color='red';
+         try { s[0]=9; } catch(e) {}
+         seen + '/' + blocked + '/' + s[0];");
+    assert_eq!(out, "7/true/color");
+}
+
+#[test]
+fn object_assign_set_style() {
+    let result = run("var s=document.body.style; \
+        Object.assign(s,{backgroundColor:'red'}); \
+        s.getPropertyValue('background-color')+'/'+s.hasOwnProperty('backgroundColor');");
+    assert_eq!(result, "#ff0000/false");
+}
+
+#[test]
+fn cssom_gate_registry_only() {
+    assert_eq!(
+        run("var s=document.body.style; s.animationName='fade'; \
+         var a=s.getPropertyValue('animation-name'); s.setProperty('animation-name','slide'); \
+         a+'/'+s.animationName;"),
+        "fade/slide"
+    );
+}
+
+#[test]
+fn cssom_gate_prototype() {
+    let out = run("var s=document.body.style,p=Object.getPrototypeOf(s); \
+        Object.prototype.backgroundColor=17; s.backgroundColor='red'; \
+        var d=Object.getOwnPropertyDescriptor(p,'backgroundColor'); \
+        var a=['backgroundColor' in s,'background-color' in s,'cssFloat' in s, \
+               typeof d.get,typeof d.set,d.enumerable,d.configurable,s.backgroundColor]; \
+        delete p.backgroundColor; a.push(s.backgroundColor); \
+        Object.defineProperty(p,'backgroundColor',{get:function(){return 25;}}); \
+        a.push(s.backgroundColor,s['background-color']);a.join('/');");
+    assert_eq!(
+        out,
+        "true/true/true/function/function/true/true/#ff0000/17/25/#ff0000"
+    );
+}
+
+#[test]
+fn cssom_gate_gc_during_install() {
+    use super::helpers::{arm_gc_at_alloc, armed_gc_fired};
+    for k in [2, 4, 5, 16, 17, 48, 49] {
+        let mut vm = Vm::new();
+        let mut dom = EcsDom::new();
+        let (doc, body) = build_doc(&mut dom);
+        let mut session = SessionCore::new();
+        // SAFETY: all DOM access goes through the bound VM until unbind.
+        #[allow(unsafe_code)]
+        unsafe {
+            bind_vm(&mut vm, &mut session, &mut dom, doc);
+        }
+        assert!(vm.inner.css_style_declaration_prototype.is_none());
+        arm_gc_at_alloc(&mut vm, k);
+        vm.inner.alloc_or_cached_style(body);
+        assert!(armed_gc_fired(&vm, k));
+        vm.inner.collect_garbage();
+        let result=vm.eval("var s=document.body.style; s.backgroundColor='red'; \
+           var p=Object.getPrototypeOf(s); var valid=Object.getOwnPropertyNames(p).every(function(n){ \
+             var d=Object.getOwnPropertyDescriptor(p,n);return !d.get || d.get.name==='get '+n && (!d.set || d.set.name==='set '+n); }); \
+           valid && s.backgroundColor==='#ff0000' && s.length===1;").unwrap();
+        assert!(matches!(result, JsValue::Boolean(true)), "allocation {k}");
+        vm.unbind();
     }
 }
 

@@ -152,7 +152,7 @@ fn pre_blank_line_keeps_height() {
 #[test]
 fn pre_newline_only_keeps_line_height() {
     // `<pre>` whose content is a single newline still generates a line box. The
-    // end-of-text segment break is filtered out of `find_break_opportunities`, so
+    // segment break that ends the content opens no line (`build_pack_items`), so
     // `force_break` never runs — the segment must be marked as rendered content
     // directly, otherwise the line is incorrectly suppressed to zero height.
     let Some((mut dom, parent, mut style, font_db)) = setup_inline_test("\n") else {
@@ -284,14 +284,22 @@ fn trailing_nbsp_does_not_hang_for_overflow() {
         letter_spacing: 0.0,
         word_spacing: 0.0,
     };
-    let (full_space, trimmed_space) =
-        super::super::measure::measure_segment_widths(&font_db, &params, "a ");
+    let (full_space, trimmed_space) = super::super::measure::measure_segment_widths(
+        &font_db,
+        &params,
+        "a ",
+        elidex_text::ShapeAxis::Horizontal,
+    );
     assert!(
         trimmed_space < full_space,
         "trailing ASCII space should hang (trimmed {trimmed_space} < full {full_space})",
     );
-    let (full_nbsp, trimmed_nbsp) =
-        super::super::measure::measure_segment_widths(&font_db, &params, "a\u{00A0}");
+    let (full_nbsp, trimmed_nbsp) = super::super::measure::measure_segment_widths(
+        &font_db,
+        &params,
+        "a\u{00A0}",
+        elidex_text::ShapeAxis::Horizontal,
+    );
     assert!(
         (trimmed_nbsp - full_nbsp).abs() < f32::EPSILON,
         "trailing NBSP must not hang (trimmed {trimmed_nbsp} == full {full_nbsp})",

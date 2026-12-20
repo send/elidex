@@ -114,6 +114,8 @@ impl ObserverKind {
 pub enum ObjectKind {
     /// Plain `{}` object.
     Ordinary,
+    /// ECMA-262 §§24.1.4, 24.2.5. Ordered entries separate from expandos.
+    Collection(Box<super::collections::Collection>),
     /// Array with dense element storage.
     Array { elements: Vec<JsValue> },
     /// A compiled JS function (closure).
@@ -134,6 +136,9 @@ pub enum ObjectKind {
     },
     /// An Error instance.
     Error { name: StringId },
+    /// ECMA-262 §7.4 Iterator Record kept across bytecode steps and suspension.
+    /// Internal only. Never expose this object to script.
+    IteratorRecord { iterator: JsValue, next: JsValue },
     /// For-in iterator state.
     ForInIterator(ForInState),
     /// Array/iterable iterator state.

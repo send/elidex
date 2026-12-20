@@ -140,9 +140,13 @@ pub fn strip_vendor_prefixes(css: &str) -> String {
                     continue;
                 }
 
-                // url() function: skip contents verbatim to avoid corrupting
+                // CSS Syntax 3 §4.3.4: match url() ASCII case-insensitively. Skip contents verbatim to avoid corrupting
                 // paths like `url(-webkit-something.png)`.
-                if matches!(state, State::Normal) && css[i..].starts_with("url(") {
+                if matches!(state, State::Normal)
+                    && css[i..]
+                        .get(..4)
+                        .is_some_and(|s| s.eq_ignore_ascii_case("url("))
+                {
                     for _ in 0..4 {
                         if let Some(&(_, c)) = chars.peek() {
                             result.push(c);
@@ -425,24 +429,12 @@ fn skip_comment(result: &mut String, chars: &mut std::iter::Peekable<std::str::C
     }
 }
 
-/// Parse a stylesheet with vendor prefix stripping.
-///
-/// Convenience function that strips vendor prefixes from the CSS text
-/// before passing it to `elidex_css::parse_stylesheet()`.
-#[must_use]
-pub fn parse_compat_stylesheet(css: &str, origin: Origin) -> Stylesheet {
-    parse_compat_stylesheet_with_registry(css, origin, None)
-}
-
-/// Parse a stylesheet with vendor prefix stripping and handler registry.
-///
-/// Like [`parse_compat_stylesheet`], but passes the `registry` to the parser
-/// for plugin-handled property dispatch (e.g. `transition-*`, `animation-*`).
+/// Strip vendor prefixes and parse with the caller's property registry.
 #[must_use]
 pub fn parse_compat_stylesheet_with_registry(
     css: &str,
     origin: Origin,
-    registry: Option<&elidex_plugin::CssPropertyRegistry>,
+    registry: &elidex_plugin::CssPropertyRegistry,
 ) -> Stylesheet {
     let stripped = strip_vendor_prefixes(css);
     elidex_css::parse_stylesheet_with_registry(&stripped, origin, registry)

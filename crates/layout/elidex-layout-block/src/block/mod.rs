@@ -319,20 +319,24 @@ pub fn layout_block_inner(
         );
     }
 
-    // --- Inline-axis margin auto centering ---
+    // --- Inline-axis margins ---
+    // Only the margins of a block-level box fill its containing block (CSS 2 §10.3.3,
+    // §10.3.4). Those of an inline-level box are as given, `auto` as zero (§10.3.2,
+    // §10.3.9, §10.3.10), or the box would take the whole line.
     let used_inline = content_inline + i_pb;
-    let (margin_inline_start, margin_inline_end) =
-        if matches!(inline_size_dim, Dimension::Auto) && intrinsic.is_none() {
-            (margin_inline_start_raw, margin_inline_end_raw)
-        } else {
-            apply_margin_auto_centering(
-                assigned_start.map_or(start_dim, Dimension::Length),
-                assigned_end.map_or(end_dim, Dimension::Length),
-                available_inline,
-                used_inline,
-                style.direction,
-            )
-        };
+    let (margin_inline_start, margin_inline_end) = if !is_block_level(style.display)
+        || (matches!(inline_size_dim, Dimension::Auto) && intrinsic.is_none())
+    {
+        (margin_inline_start_raw, margin_inline_end_raw)
+    } else {
+        apply_margin_auto_centering(
+            assigned_start.map_or(start_dim, Dimension::Length),
+            assigned_end.map_or(end_dim, Dimension::Length),
+            available_inline,
+            used_inline,
+            style.direction,
+        )
+    };
 
     let margin_inline_start = assigned_start.unwrap_or(margin_inline_start);
     let margin_inline_end = assigned_end.unwrap_or(margin_inline_end);

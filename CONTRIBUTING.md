@@ -13,14 +13,14 @@ Thanks for your interest in contributing!
    pins (`cargo install cargo-deny@<that version> --locked`; CI's two deny checks install it), and Python at the version
    `.tool-versions` pins (`mise install` installs it; `mise run tools-test` runs the Python suites with it and
    refuses any other version; the pin moves only under the bump rule in `docs/plans/2026-10-python-pin-umbrella.md` §4.1).
-3. Run `mise run ci` to verify everything works locally (it skips the Rust checks when nothing you changed is under `.github/ci-paths.yml`; `mise run ci-full` runs every check).
+3. Optionally run `mise run ci` to verify that everything works locally (it skips the Rust checks when nothing you changed is under `.github/ci-paths.yml`; `mise run ci-full` runs every check).
 
 ## Development Workflow
 
 1. Create a feature branch from `main`.
 2. Make your changes with clear, focused commits.
 3. Add tests for new functionality.
-4. Ensure `mise run ci` passes. It always runs the layering trip-wires and the Python suites (these also run as their own ungated CI jobs, `trip-wires` and `tools`, so a drifted trip-wire allowlist or a failing suite reds the PR), and runs formatting, clippy, tests and docs when your change touches a path in `.github/ci-paths.yml`, and the license check (`deny`) only when it touches a path in that file's `config` list — the same filter CI uses. `mise run ci-full` runs everything.
+4. Before you push, make the checks of the "Push 前" item in `CLAUDE.md` pass (that item is the source; in short: `cargo test -p <crate> --all-features` for each crate you changed, `mise run check-default`, `mise run lint`, `mise run trip-wires` and `mise run doc`; for a tools-only change, the suite of that tool; for a docs-only change, only `mise run trip-wires`). CI on GitHub runs the whole verification. To run everything locally, use `mise run ci`. It always runs the layering trip-wires and the Python suites (these also run as their own ungated CI jobs, `trip-wires` and `tools`, so a drifted trip-wire allowlist or a failing suite reds the PR), and runs formatting, clippy, tests and docs when your change touches a path in `.github/ci-paths.yml`, and the license check (`deny`) only when it touches a path in that file's `config` list — the same filter CI uses. `mise run ci-full` runs everything.
 5. Open a pull request against `main`.
 
 ## Code Style

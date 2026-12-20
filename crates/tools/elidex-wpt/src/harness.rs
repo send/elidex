@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use elidex_css::{parse_selector_from_str, parse_stylesheet, Origin};
+use elidex_css::{parse_selector_from_str, parse_stylesheet_with_registry, Origin};
 use elidex_ecs::{EcsDom, Entity, TagType};
 use elidex_html_parser::parse_html;
 use elidex_plugin::ComputedStyle;
@@ -37,7 +37,11 @@ pub struct WptTestResult {
 pub fn run_test_case(test: &WptTestCase) -> WptTestResult {
     let parsed = parse_html(&test.html);
     let mut dom = parsed.dom;
-    let stylesheet = parse_stylesheet(&test.css, Origin::Author);
+    let stylesheet = parse_stylesheet_with_registry(
+        &test.css,
+        Origin::Author,
+        elidex_style::default_css_property_registry(),
+    );
     resolve_styles(
         &mut dom,
         &[&stylesheet],

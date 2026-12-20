@@ -6,6 +6,7 @@
 
 use elidex_ecs::{EcsDom, Entity};
 use elidex_layout_block::paint_order::{collect_sc_participants, is_positioned};
+use elidex_layout_block::table_parts::is_table_row_track;
 use elidex_plugin::transform_math::{
     apply_affine, compute_element_transform, invert_affine, is_affine_identity, mul_affine,
     resolve_child_perspective, Perspective, IDENTITY,
@@ -167,7 +168,8 @@ fn hit_test_subtree(
         } else {
             hit
         };
-        if bb.contains(test_pt) {
+        if bb.contains(test_pt) && !(is_table_row_track(display) && cell_is_hit(dom, entity, pass))
+        {
             pass.result = Some(HitTestResult { entity });
         }
     }
@@ -196,6 +198,38 @@ fn hit_test_subtree(
     } else {
         hit_test_non_sc(dom, entity, query, pass, depth, child_ctx);
     }
+}
+
+/// Whether the hit so far is in a cell of the table that `track`, a row or a row group,
+/// is in. A cell that spans into a later row lies over that row, although the row comes
+/// after it in the tree: rows draw nothing themselves (CSS Tables 3 §5.3.2).
+fn cell_is_hit(dom: &EcsDom, track: Entity, pass: &HitTestPass) -> bool {
+    // The nearest cell and table around an entity.
+    let cell_and_table = |entity: Entity| {
+        let mut cell = None;
+        let mut current = Some(entity);
+        while let Some(entity) = current {
+            match elidex_layout_block::try_get_style(dom, entity).map(|s| s.display) {
+                Some(Display::TableCell) => cell = Some(entity),
+                Some(Display::Table | Display::InlineTable) => return Some((cell, entity)),
+                _ => {}
+            }
+            current = dom.flat_tree_parent(entity);
+        }
+        None
+    };
+    let Some((_, table)) = cell_and_table(track) else {
+        return false;
+    };
+    let mut current = pass.result.map(|hit| hit.entity);
+    while let Some((cell, around)) = current.and_then(cell_and_table) {
+        if around == table {
+            return cell.is_some();
+        }
+        // The hit is in a table inside a cell.
+        current = dom.flat_tree_parent(around);
+    }
+    false
 }
 
 /// Hit test children in stacking context layer order.

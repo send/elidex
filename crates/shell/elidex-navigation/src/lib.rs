@@ -6,7 +6,8 @@
 //!   task-boundary phase-separation substrate (deferred traversal queue + shared
 //!   drain-coordinator; `docs/plans/2026-07-session-history-task-queue-model.md`).
 //! - [`load_document`] — fetch a URL, parse HTML, extract and fetch sub-resources.
-//! - Resource extraction helpers for `<style>`, `<link>`, and `<script>` elements.
+//! - Resource extraction helpers for `<style>`, `<link>`, and `<img>` elements.
+//! - [`prepare_inline_scripts`] — the scripts of a document built without a network.
 
 pub mod loader;
 pub mod navigation;
@@ -14,12 +15,12 @@ pub mod resource;
 pub mod traversal_queue;
 
 pub use loader::{
-    extract_inline_scripts, load_document, LoadError, LoadedDocument, ResolvedScript,
+    load_document, prepare_inline_scripts, LoadError, LoadedDocument, ResolvedScript,
 };
 pub use navigation::{
     classify_navigation, HistoryEntry, NavClass, NavigationController, TraversalKind,
 };
-pub use resource::{ImageSource, ScriptSource, StyleSource};
+pub use resource::{ImageSource, StyleSource};
 pub use traversal_queue::{
     DrainCoordinator, DrainHost, DrainOutcome, PendingHistoryStep, PendingTraversal,
     TraversalDelta, TraversalQueue, UserInvolvement,

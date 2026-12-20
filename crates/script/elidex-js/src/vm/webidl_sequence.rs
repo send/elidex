@@ -3,7 +3,7 @@
 //!
 //! Shared replacement for hand-rolled `sequence<T>` converters. Each
 //! site previously inlined the same four pieces — `@@iterator`
-//! resolution, `iter_next` loop, element conversion
+//! resolution, `iter_next_with_method` loop, element conversion
 //! (Web IDL §3.2.21.1 step 3.3), and a per-call cap — with subtle drift between copies
 //! (notably the dense-`ObjectKind::Array` fast path, which skips
 //! `Array.prototype[@@iterator]` overrides in violation of §3.2.21
@@ -57,10 +57,8 @@ pub(crate) struct SeqMessages<'a> {
 /// reference the failing index. Web IDL §3.2.21.1 step 3.3 propagates
 /// element conversion errors directly. The VM closes the iterator on cap overflow.
 ///
-/// **GC invariant.** `validator` must not trigger GC — each `JsValue`
-/// yielded by `iter_next` is held only as a Rust local until the
-/// validator returns. Brand-check + coercion to `Entity` / `ObjectId`
-/// / string IDs all satisfy this.
+/// Each yielded value stays rooted through validation and later steps, including
+/// when the output contains its ObjectId. Callers own rooting after handoff.
 pub(crate) fn webidl_sequence_to_vec<T, F>(
     ctx: &mut NativeContext<'_>,
     raw: JsValue,
@@ -106,20 +104,12 @@ pub(crate) fn webidl_iter_to_vec<T, F>(
 where
     F: FnMut(&mut NativeContext<'_>, usize, JsValue) -> Result<T, VmError>,
 {
-    // ECMA-262 GetIteratorFromMethod step 2 rejects a non-object factory result.
-    let JsValue::Object(id) = iter else {
-        return Err(VmError::type_error("iterator value is not an object"));
-    };
-    let mut root = ctx.vm.push_temp_root(iter);
-    // ECMA-262 GetIteratorDirect captures [[NextMethod]] once, before iteration.
-    let next_key = super::value::PropertyKey::String(root.well_known.next);
-    let next = root.get_property_value(id, next_key)?;
-    let mut rooted_next = root.push_temp_root(next);
+    let (mut rooted_next, next) = ctx.vm.root_iterator(iter)?;
     let mut ctx = NativeContext::new_call(&mut rooted_next);
     let mut out: Vec<T> = Vec::new();
     let mut index = 0usize;
     loop {
-        // `iter_next`'s own throw — per ECMA-262 §7.4.9 / §7.4.10 (IteratorStep /
+        // `iter_next_with_method`'s own throw — per ECMA-262 §7.4.9 / §7.4.10 (IteratorStep /
         // IteratorStepValue), the spec sets `iteratorRecord.[[Done]] = true` and
         // propagates the completion WITHOUT invoking `IteratorClose` / `.return()`.
         // IteratorNext step 5 also rejects a non-object result from the next method.
@@ -128,13 +118,14 @@ where
         };
         if index >= cap {
             // Cap exceeded is an abrupt completion from OUR loop body
-            // (not from `iter_next` itself), so `IteratorClose` runs.
+            // (not from `iter_next_with_method` itself), so `IteratorClose` runs.
             // A `.return()` throw wins over the cap error.
             let close_err = ctx.vm.iter_close(iter).err();
             return Err(
                 close_err.unwrap_or_else(|| VmError::type_error(cap_exceeded_msg.to_owned()))
             );
         }
+        ctx.vm.stack.push(elem);
         out.push(validator(&mut ctx, index, elem)?);
         index += 1;
     }

@@ -33,9 +33,15 @@ pub(crate) use pipeline::{
 pub mod quota;
 
 #[cfg(test)]
+mod forced_break_tests;
+#[cfg(test)]
+mod inline_level_tests;
+#[cfg(test)]
 mod net_test_support;
 #[cfg(test)]
 mod slot_projection_tests;
+#[cfg(test)]
+mod table_track_tests;
 #[cfg(test)]
 mod tests;
 
@@ -706,7 +712,7 @@ pub(crate) fn re_render(result: &mut PipelineResult) {
             std::sync::Arc::new(parse_compat_stylesheet_with_registry(
                 css,
                 elidex_css::Origin::Author,
-                Some(registry),
+                registry,
             ))
         });
     let stylesheet_refs: Vec<&Stylesheet> =

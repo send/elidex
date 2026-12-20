@@ -19,7 +19,7 @@ use hecs::Entity;
 use std::borrow::Cow;
 
 use super::{EcsDom, MutationEvent, NewNodeOwner};
-use crate::components::{AttrData, AttrEntityCache, AttributeKey, Attributes, NodeKind};
+use crate::components::{AttrData, AttrEntityCache, AttributeKey, Attributes, Namespace, NodeKind};
 
 /// Outcome of an [`EcsDom::set_attribute`] chokepoint write, surfacing the
 /// data the MutationObserver "attributes" record needs — WHATWG DOM §4.9
@@ -125,6 +125,19 @@ impl EcsDom {
             .ok()?
             .get(name)
             .cloned()
+    }
+
+    /// Read the URL reference of an element that links with `href`.
+    ///
+    /// On an SVG element without `href`, the deprecated `xlink:href` counts
+    /// in its place (SVG 2 §16.1.6). An empty `href` is there, so it wins.
+    #[must_use]
+    pub fn href_reference(&self, entity: Entity) -> Option<DomString> {
+        self.get_attribute(entity, "href").or_else(|| {
+            (self.namespace_of(entity) == Namespace::Svg)
+                .then(|| self.get_attribute(entity, "xlink:href"))
+                .flatten()
+        })
     }
 
     /// Borrow attribute `name` on `entity` and project through `f`.
