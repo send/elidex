@@ -148,12 +148,10 @@ impl VmInner {
     /// written as method calls / field accesses on the guard:
     ///
     /// ```rust,ignore
-    /// let mut frame = vm.push_stack_scope();
-    /// let iter_slot = frame.saved_len();
-    /// frame.stack.push(JsValue::Object(iter));
-    /// while let Some(v) = frame.iter_next(...)? { frame.stack.push(v); }
-    /// // … consume `frame.stack[iter_slot + 1 ..]` …
-    /// // guard drops here; stack restored to `iter_slot`
+    /// let (mut frame, next) = vm.root_iterator(iter)?;
+    /// let start = frame.stack.len();
+    /// while let Some(v) = frame.iter_next_with_method(iter, next)? { frame.stack.push(v); }
+    /// // … consume `frame.stack[start..]` before the guard restores the stack …
     /// ```
     ///
     /// Unlike `VmTempRoot` there is no value-identity check —

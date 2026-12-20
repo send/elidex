@@ -907,6 +907,9 @@ impl VmInner {
                         self.throw_error(e, entry_frame_depth)?;
                     }
                 }
+                Op::UnpackIterator => {
+                    self.op_unpack_iterator()?;
+                }
                 Op::IteratorNext => {
                     if let Err(e) = self.op_iterator_next() {
                         self.throw_error(e, entry_frame_depth)?;

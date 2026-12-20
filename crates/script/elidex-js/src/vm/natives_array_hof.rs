@@ -438,7 +438,7 @@ fn create_array_iterator(
 // ---------------------------------------------------------------------------
 
 /// Drain an iterator into a `Vec`, optionally applying a map function.
-/// Delegates to `VmInner::iter_next` for spec-compliant protocol handling.
+/// Delegates to `VmInner::iter_next_with_method` for spec-compliant protocol handling.
 ///
 /// §7.4.11: any abrupt completion *after* `.next()` succeeded (e.g.
 /// `mapFn` throws, or the result exceeds `DENSE_ARRAY_LEN_LIMIT`) must
@@ -446,32 +446,38 @@ fn create_array_iterator(
 /// throws, its error takes precedence over the original abrupt.  An
 /// abrupt from `.next()` itself does NOT close — per spec, an iterator
 /// that threw is already considered closed.
-fn drain_iterator(
+pub(super) fn drain_iterator(
     ctx: &mut NativeContext<'_>,
     iter_val: JsValue,
     map_fn: Option<ObjectId>,
     this_arg: JsValue,
 ) -> Result<Vec<JsValue>, VmError> {
-    let mut result = Vec::new();
+    let (mut frame, next) = ctx.vm.root_iterator(iter_val)?;
+    let start = frame.stack.len();
+    let mut ctx = NativeContext::new_call(&mut frame);
     // Err here = iterator's own `.next()` threw → no IteratorClose.
-    while let Some(value) = ctx.vm.iter_next(iter_val)? {
+    while let Some(value) = ctx.vm.iter_next_with_method(iter_val, next)? {
         // Any error below this point is an abrupt completion of the
         // for-of-like body; close the iterator before propagating.
         let mapped_result: Result<JsValue, VmError> = if let Some(fn_id) = map_fn {
-            ctx.call_function(fn_id, this_arg, &[value, index_to_number(result.len())])
+            ctx.call_function(
+                fn_id,
+                this_arg,
+                &[value, index_to_number(ctx.vm.stack.len() - start)],
+            )
         } else {
             Ok(value)
         };
         let mapped = match mapped_result {
             Ok(v) => v,
-            Err(e) => return Err(close_with_precedence(ctx, iter_val, e)),
+            Err(e) => return Err(close_with_precedence(&mut ctx, iter_val, e)),
         };
-        result.push(mapped);
-        if let Err(e) = check_len(result.len()) {
-            return Err(close_with_precedence(ctx, iter_val, e));
+        ctx.vm.stack.push(mapped);
+        if let Err(e) = check_len(ctx.vm.stack.len() - start) {
+            return Err(close_with_precedence(&mut ctx, iter_val, e));
         }
     }
-    Ok(result)
+    Ok(ctx.vm.stack[start..].to_vec())
 }
 
 /// Helper: close `iter_val` via `.return()` and return the higher-
