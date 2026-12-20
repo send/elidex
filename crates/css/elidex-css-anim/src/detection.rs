@@ -153,8 +153,26 @@ mod tests {
             ("height", px(0.0), CssValue::Percentage(100.0), true),
             (
                 "background-position",
-                CssValue::List(vec![px(10.0), px(5.0)]),
-                CssValue::List(vec![px(30.0), px(15.0)]),
+                CssValue::SpaceList(vec![px(10.0), px(5.0)]),
+                CssValue::SpaceList(vec![px(30.0), px(15.0)]),
+                true,
+            ),
+            (
+                "background-size",
+                CssValue::SpaceList(vec![px(10.), CssValue::Auto]),
+                CssValue::SpaceList(vec![px(20.), CssValue::Auto]),
+                true,
+            ),
+            (
+                "background-size",
+                CssValue::SpaceList(vec![px(10.), CssValue::Auto]),
+                CssValue::SpaceList(vec![px(20.), px(5.)]),
+                false,
+            ),
+            (
+                "background-position",
+                CssValue::List(vec![CssValue::SpaceList(vec![px(1.), px(2.)]); 2]),
+                CssValue::List(vec![CssValue::SpaceList(vec![px(3.), px(4.)]); 2]),
                 true,
             ),
             ("background-size", kw("cover"), kw("contain"), false),
@@ -200,8 +218,8 @@ mod tests {
             ("width", px(100.), pct(50.)),
             (
                 "background-size",
-                CssValue::List(vec![px(10.), px(5.)]),
-                CssValue::List(vec![px(20.), px(10.)]),
+                CssValue::SpaceList(vec![px(10.), px(5.)]),
+                CssValue::SpaceList(vec![px(20.), px(10.)]),
             ),
             (
                 "border-radius",
