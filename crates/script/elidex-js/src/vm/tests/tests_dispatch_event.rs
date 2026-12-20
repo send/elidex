@@ -570,9 +570,9 @@ fn dispatch_after_user_delete_core_slot_does_not_panic() {
              delete evt.currentTarget; \
              delete evt.eventPhase; \
              var seen = 'no'; \
-             el.addEventListener('c', function (e) { seen = (e.target === el); }); \
+             el.addEventListener('c', function (e) { seen = (e.target === el && e.currentTarget === el && e.eventPhase === 2); }); \
              el.dispatchEvent(evt); \
-             seen;",
+             seen && evt.currentTarget === null && evt.eventPhase === 0;",
         )
         .unwrap();
     assert!(

@@ -152,6 +152,7 @@ mod tests_number;
 mod tests_object_complement;
 #[cfg(feature = "engine")]
 mod tests_object_constructor;
+mod tests_object_growth;
 mod tests_observer_keepalive;
 #[cfg(feature = "engine")]
 mod tests_offscreen_canvas;

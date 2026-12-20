@@ -24,7 +24,7 @@ fn get_header<'a>(
     Some(result)
 }
 
-pub(crate) fn allows_credentials(headers: &[(String, String)]) -> bool {
+fn allows_credentials(headers: &[(String, String)]) -> bool {
     get_header(headers, "access-control-allow-credentials").as_deref() == Some("true")
 }
 

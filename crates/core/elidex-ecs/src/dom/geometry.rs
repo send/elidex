@@ -149,6 +149,15 @@ impl EcsDom {
         written
     }
 
+    /// Take the [`LayoutBox`] from an entity that this layout gives no box, through the
+    /// same chokepoint as [`set_layout_box`](Self::set_layout_box). Invalidates only if
+    /// there was one.
+    pub fn remove_layout_box(&mut self, entity: Entity) {
+        if self.world.remove_one::<LayoutBox>(entity).is_ok() {
+            self.fragment_tree.invalidate();
+        }
+    }
+
     /// Read-modify-write access to an entity's [`LayoutBox`], through the same
     /// chokepoint as [`set_layout_box`](Self::set_layout_box).
     ///
