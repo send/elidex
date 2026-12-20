@@ -34,8 +34,13 @@ pub(super) fn set_index(vm: &mut VmInner, id: ObjectId, i: u64, v: JsValue) -> R
 }
 
 pub(super) fn delete_index_or_throw(vm: &mut VmInner, id: ObjectId, i: u64) -> Result<(), VmError> {
-    let key = vm.make_property_key(number(i))?;
-    if !vm.try_delete_property(id, key)? {
+    let deleted = if let Some(ok) = vm.try_delete_array_slot(id, i) {
+        ok
+    } else {
+        let key = vm.make_property_key(number(i))?;
+        vm.try_delete_property(id, key)?
+    };
+    if !deleted {
         return Err(VmError::type_error("Cannot delete indexed property"));
     }
     Ok(())
@@ -53,11 +58,41 @@ fn store(vm: &mut VmInner, id: ObjectId, i: u64, value: Option<JsValue>) -> Resu
 fn move_indices(
     vm: &mut VmInner,
     id: ObjectId,
+    len: u64,
     from: u64,
     to: u64,
-    count: u64,
+    mut count: u64,
     backwards: bool,
 ) -> Result<(), VmError> {
+    if count == 0 {
+        return Ok(());
+    }
+    // Rightward moves can grow the array. Perform those Sets
+    // observably, then recheck the whole remaining range, including any
+    // intervening holes, before copying. No slice spans the setter.
+    let expected = len.max(to + count);
+    while backwards && to + count > len {
+        count -= 1;
+        let v = vm.get_present_index(id, number(from + count))?;
+        store(vm, id, to + count, v)?;
+        if count == 0 {
+            return Ok(());
+        }
+    }
+    let base = from.min(to);
+    let range = base..from.max(to) + count;
+    if let (Ok(src), Ok(dst), Ok(n)) = (
+        usize::try_from(from - base),
+        usize::try_from(to - base),
+        usize::try_from(count),
+    ) {
+        if try_dense_mutation(vm, id, expected, range, |a| {
+            a.copy_within(src..src + n, dst);
+        }) {
+            return Ok(());
+        }
+    }
+
     for k in 0..count {
         let offset = if backwards { count - 1 - k } else { k };
         let value = vm.get_present_index(id, number(from + offset))?;
@@ -67,6 +102,10 @@ fn move_indices(
 }
 
 fn set_length(vm: &mut VmInner, id: ObjectId, len: u64) -> Result<(), VmError> {
+    if vm.array_length_descriptor(id).is_some() {
+        let n = usize::try_from(len).map_err(|_| VmError::range_error("Invalid array length"))?;
+        return vm.array_set_length(id, super::array_length::LengthWrite::Resize(n));
+    }
     vm.set_element(
         JsValue::Object(id),
         JsValue::String(vm.well_known.length),
@@ -92,10 +131,20 @@ fn take_end(vm: &mut VmInner, id: ObjectId, len: u64, shift: bool) -> Output {
         set_length(vm, id, 0)?;
         return Ok(JsValue::Undefined);
     };
-    let value = vm.get_element(JsValue::Object(id), number(if shift { 0 } else { last }))?;
+    let mut value = JsValue::Undefined;
+    let start = if shift { 0 } else { last };
+    if try_dense_mutation(vm, id, len, start..len, |slots| {
+        value = slots[0];
+        slots.copy_within(1.., 0);
+        slots[slots.len() - 1] = JsValue::Empty;
+    }) {
+        set_length(vm, id, last)?;
+        return Ok(value);
+    }
+    let value = vm.get_element(JsValue::Object(id), number(start))?;
     vm.stack.push(value);
     if shift {
-        move_indices(vm, id, 1, 0, last, false)?;
+        move_indices(vm, id, len, 1, 0, last, false)?;
     }
     delete_index_or_throw(vm, id, last)?;
     set_length(vm, id, last)?;
@@ -148,6 +197,7 @@ fn splice(ctx: &mut NativeContext<'_>, id: ObjectId, len: u64, args: &[JsValue])
         move_indices(
             ctx.vm,
             id,
+            len,
             start + count,
             start + items.len() as u64,
             len - start - count,
@@ -186,18 +236,15 @@ fn fill_or_copy(
         }
     } else {
         let count = (end - from).min(len - to);
-        let base = from.min(to);
-        let range = base..from.max(to) + count;
-        if let (Ok(src), Ok(dst), Ok(n)) = (
-            usize::try_from(from - base),
-            usize::try_from(to - base),
-            usize::try_from(count),
-        ) {
-            if try_dense_mutation(ctx.vm, id, len, range, |a| a.copy_within(src..src + n, dst)) {
-                return Ok(());
-            }
-        }
-        move_indices(ctx.vm, id, from, to, count, from < to && to < from + count)?;
+        move_indices(
+            ctx.vm,
+            id,
+            len,
+            from,
+            to,
+            count,
+            from < to && to < from + count,
+        )?;
     }
     Ok(())
 }
@@ -215,7 +262,7 @@ pub(super) fn apply(
             let n = total(len, args)?;
             let front = method == Method::Unshift;
             if front && !args.is_empty() {
-                move_indices(ctx.vm, id, 0, args.len() as u64, len, true)?;
+                move_indices(ctx.vm, id, len, 0, args.len() as u64, len, true)?;
             }
             place(ctx.vm, id, if front { 0 } else { len }, args, n)?;
             return Ok(number(n));

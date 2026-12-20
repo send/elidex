@@ -251,6 +251,38 @@ impl VmInner {
         if named == Some(false) {
             return false;
         }
+        if !self.delete_dense_slot(id, i) {
+            return false;
+        }
+        if named.is_some() {
+            self.remove_index_descriptor(id, key);
+        }
+        true
+    }
+
+    // Delete cannot invoke an inherited setter. Without an own named
+    // descriptor, neither a hole nor a dense value needs an interned name.
+    pub(super) fn try_delete_array_slot(&mut self, id: ObjectId, index: u64) -> Option<bool> {
+        let ObjectKind::Array {
+            indexed_descriptors,
+            ..
+        } = &self.get_object(id).kind
+        else {
+            return None;
+        };
+        if index >= u64::from(u32::MAX) {
+            return None;
+        }
+        let i = usize::try_from(index).ok()?;
+        if *indexed_descriptors != 0 {
+            if let Some(sid) = self.strings.lookup(&i.to_string()) {
+                return Some(self.delete_array_index(id, PropertyKey::String(sid), i));
+            }
+        }
+        Some(self.delete_dense_slot(id, i))
+    }
+
+    fn delete_dense_slot(&mut self, id: ObjectId, i: usize) -> bool {
         let ObjectKind::Array {
             elements,
             element_integrity,
@@ -264,9 +296,6 @@ impl VmInner {
                 return false;
             }
             *slot = JsValue::Empty;
-        }
-        if named.is_some() {
-            self.remove_index_descriptor(id, key);
         }
         true
     }

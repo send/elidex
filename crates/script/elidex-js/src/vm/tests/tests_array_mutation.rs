@@ -88,3 +88,16 @@ fn scalar_and_dense_agree_for_overlapping_moves_and_locked_length() {
 fn string_indices_are_not_mutable() {
     assert!(eval_bool("var n=0;try{[].fill.call('ab',1)}catch(e){if(e instanceof TypeError)n++}try{[].pop.call('a')}catch(e){if(e instanceof TypeError)n++}n===2"));
 }
+
+#[test]
+fn dense_pop_and_shift_do_not_intern_indices() {
+    let mut vm = crate::vm::Vm::new();
+    vm.eval("var a=[];for(var i=0;i<500;i++)a.push(i);function take(){a.pop();a.shift()}")
+        .unwrap();
+    vm.eval("take()").unwrap();
+    let n = vm.inner.strings.len();
+    for _ in 0..100 {
+        vm.eval("take()").unwrap();
+    }
+    assert_eq!(vm.inner.strings.len(), n);
+}
