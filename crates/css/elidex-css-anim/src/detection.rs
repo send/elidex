@@ -202,6 +202,40 @@ mod tests {
     }
 
     #[test]
+    fn repeated_background_layers_compare_only_aligned_axes() {
+        use crate::interpolate::interpolate;
+        let name = "background-size";
+        let style = make_anim_style(name, 1.0);
+        let px = |v| CssValue::Length(v, LengthUnit::Px);
+        let auto = |v| CssValue::SpaceList(vec![px(v), CssValue::Auto]);
+        let size = |v| CssValue::SpaceList(vec![px(v), px(v + 10.)]);
+        let two = CssValue::List(vec![auto(10.), size(20.)]);
+        let four = CssValue::List(vec![auto(30.), size(40.), auto(30.), size(40.)]);
+        let mismatch = CssValue::List(vec![auto(30.), size(40.), size(30.), size(40.)]);
+        let three = CssValue::List(vec![size(1.), size(2.), size(3.)]);
+        let numeric = CssValue::List(vec![size(4.), size(5.)]);
+        for (left, right, starts) in [
+            (&two, &four, true),
+            (&two, &mismatch, false),
+            (&three, &numeric, true),
+            (&three, &two, false),
+        ] {
+            for (from, to) in [(left, right), (right, left)] {
+                let changes = [(name.into(), from.clone(), to.clone())];
+                assert_eq!(
+                    detect_transitions(&style, &changes).len(),
+                    usize::from(starts)
+                );
+                assert_eq!(transitionable_pair(name, from, to), starts);
+                // Component sampling is deferred. Both endpoint classes currently
+                // sample the original lists without expanding their repetitions.
+                assert_eq!(interpolate(from, to, 0.49, name).as_ref(), Some(from));
+                assert_eq!(interpolate(from, to, 0.5, name).as_ref(), Some(to));
+            }
+        }
+    }
+
+    #[test]
     fn mixed_dimensions_preserve_transition_sampling() {
         use crate::interpolate::interpolate;
         let px = |v| CssValue::Length(v, LengthUnit::Px);

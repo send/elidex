@@ -81,6 +81,9 @@ pub(crate) fn transitionable_pair(property: &str, from: &CssValue, to: &CssValue
 fn compatible_components(a: &CssValue, b: &CssValue) -> bool {
     use CssValue::{Length, List, Percentage, SpaceList};
     match (a, b) {
+        (List(left), List(right)) if left.len() != right.len() => {
+            compatible_repeated_layers(left, right)
+        }
         // Compare axes within one layer before considering repetition of layers.
         (SpaceList(left), SpaceList(right)) | (List(left), List(right))
             if left.len() == right.len() =>
@@ -95,4 +98,26 @@ fn compatible_components(a: &CssValue, b: &CssValue) -> bool {
         (Length(..) | Percentage(_), Length(..) | Percentage(_)) => true,
         _ => a == b,
     }
+}
+
+/// Web Animations 1 #repeatable-list. Indices align in the repeated lists
+/// exactly when they have the same residue modulo gcd(m, n). Within each
+/// residue, compatibility is equality of axis kinds (numeric or the same
+/// keyword), so compare to one representative on each side in linear time.
+fn compatible_repeated_layers(left: &[CssValue], right: &[CssValue]) -> bool {
+    if left.is_empty() || right.is_empty() {
+        return false;
+    }
+    let (mut period, mut remainder) = (left.len(), right.len());
+    while remainder != 0 {
+        (period, remainder) = (remainder, period % remainder);
+    }
+    left.iter()
+        .zip(right.iter().take(period).cycle())
+        .all(|(a, b)| compatible_components(a, b))
+        && right
+            .iter()
+            .zip(left.iter().take(period).cycle())
+            .skip(period)
+            .all(|(b, a)| compatible_components(a, b))
 }
