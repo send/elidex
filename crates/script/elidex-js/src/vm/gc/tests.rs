@@ -131,9 +131,7 @@ fn gc_traces_array_elements() {
     let mut vm = test_vm();
     let elem = vm.inner.alloc_object(ordinary(None));
     let arr = vm.inner.alloc_object(Object {
-        kind: ObjectKind::Array {
-            elements: vec![JsValue::Object(elem)],
-        },
+        kind: ObjectKind::array(vec![JsValue::Object(elem)]),
         storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
         prototype: None,
         extensible: true,

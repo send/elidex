@@ -315,8 +315,9 @@ macro_rules! builtin_properties {
 
 builtin_properties! {
     // --- Shorthand properties ---
-    "margin" => |_, input| {
-        box_model::expand_four_sides(input, "margin", parse_length_percentage_or_auto)
+    // CSS Position 3 §§3.1–3.2: inset uses the same grammar and order as margin.
+    "margin" | "inset" => |name, input| {
+        box_model::expand_four_sides(input, name, parse_length_percentage_or_auto)
     },
     "padding" => {
         |_, input| box_model::expand_four_sides(input, "padding", parse_length_or_percentage)
@@ -749,6 +750,8 @@ pub(super) fn parse_value_property(
 #[must_use]
 pub fn shorthand_longhands(name: &str) -> Vec<String> {
     match name {
+        // CSS Position 3 §3.2: the physical names have no inset- prefix.
+        "inset" => box_model::SIDES.iter().map(|s| (*s).to_owned()).collect(),
         "margin" => box_model::SIDES
             .iter()
             .map(|s| format!("margin-{s}"))
