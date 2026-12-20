@@ -1,4 +1,5 @@
 //! ECMA-262 §§24.1–2 Map and Set intrinsics.
+mod construct;
 pub(super) mod iteration;
 use super::collections::{Brand, Collection};
 use super::shape::{PropertyAttrs, ROOT_SHAPE};
@@ -37,7 +38,6 @@ impl VmInner {
         })
     }
 
-    // Internal registration only until iterable construction and traversal are available.
     pub(super) fn register_collections(&mut self) {
         self.map_prototype = Some(self.collection_prototype(
             Brand::Map,
@@ -76,7 +76,7 @@ impl VmInner {
         let proto = self.create_object_with_methods(&[]);
         let ctor = self.create_constructor_only_function(brand.name(), constructor);
         self.collection_length(ctor, 0);
-        self.link_constructor_prototype(ctor, proto);
+        self.wire_constructor_global(brand.name(), ctor, proto);
         let tag = self.strings.intern(brand.name());
         self.define_shaped_property(
             proto,
@@ -129,19 +129,6 @@ impl VmInner {
             },
         );
     }
-
-    #[cfg(test)]
-    pub(super) fn expose_collections_for_test(&mut self) {
-        for brand in [Brand::Map, Brand::Set] {
-            let ctor = self
-                .get_property_value(
-                    brand.prototype(self).unwrap(),
-                    PropertyKey::String(self.well_known.constructor),
-                )
-                .unwrap();
-            self.globals.insert(self.strings.intern(brand.name()), ctor);
-        }
-    }
 }
 
 fn brand<const MAP: bool>() -> Brand {
@@ -165,12 +152,12 @@ fn construct<const MAP: bool>(
             JsValue::Object(id) => Some(id),
             _ => brand::<MAP>().prototype(ctx.vm),
         };
-    if !arg(args, 0).is_nullish() {
-        return Err(VmError::type_error("Iterable construction unavailable"));
+    let target = ctx.vm.alloc_keyed_collection(brand::<MAP>(), proto);
+    let input = arg(args, 0);
+    if !input.is_nullish() {
+        construct::populate::<MAP>(ctx.vm, target, input)?;
     }
-    Ok(JsValue::Object(
-        ctx.vm.alloc_keyed_collection(brand::<MAP>(), proto),
-    ))
+    Ok(JsValue::Object(target))
 }
 
 fn arg(args: &[JsValue], i: usize) -> JsValue {

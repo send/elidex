@@ -242,11 +242,11 @@ fn collections_constructor_closes_only_after_a_successful_step() {
     for ctor in ["Map", "Set"] {
         for (failure, expected) in [("next", 0), ("done", 0), ("value", 0), ("adder", 1)] {
             check(&format!(
-                "var first={{}}, second={{}}, caught, closes=0, point='{failure}';
+                "var first={{}}, second={{}}, caught, closes=0, steps=0, point='{failure}';
                 function fail(at) {{if (point===at) throw first;}}
                 {ctor}.prototype.{adder}=function() {{fail('adder');}};
                 var it={{[Symbol.iterator]:function(){{return this;}},
-                  next:function(){{fail('next');return {{
+                  next:function(){{fail('next');if (++steps>1) return {{done:true}};return {{
                     get done(){{fail('done');return false;}},
                     get value(){{fail('value');return [1,2];}}
                   }};}},
@@ -263,16 +263,16 @@ fn collections_constructor_closes_only_after_a_successful_step() {
 #[test]
 fn collections_entry_access_and_return_precedence() {
     check(
-        "var order='', err={}, caught, item={
+        "var order='', err={}, caught, read=false, item={
            get 0(){order+='k';return 1;},get 1(){order+='v';throw err;}};
-           var it={[Symbol.iterator]:function(){return this;},next:function(){return {value:item};},
+           var it={[Symbol.iterator]:function(){return this;},next:function(){if(read)return {done:true};read=true;return {value:item};},
              get return(){order+='r';throw 2;}};
            try {new Map(it);} catch(e) {caught=e;}
            caught===err && order==='kvr';",
     );
     check(
-        "var closed=0, caught=false, it={[Symbol.iterator]:function(){return this;},
-           next:function(){return {value:1};},return:function(){++closed;throw 2;}};
+        "var closed=0, caught=false, read=false, it={[Symbol.iterator]:function(){return this;},
+           next:function(){if(read)return {done:true};read=true;return {value:1};},return:function(){++closed;throw 2;}};
            try {new Map(it);} catch(e){caught=e instanceof TypeError;}
            caught && closed===1;",
     );
