@@ -129,49 +129,20 @@ impl App {
                         update_via_cache,
                     } => {
                         if let Some(ref np) = self.network_process {
-                            // Acquire the per-origin Cache API connection (owned
-                            // Arc) up front, releasing the `origin_storage` borrow
-                            // immediately so `register` can take `&mut self.…`.
-                            let cache_conn = self.origin_storage.as_ref().and_then(|osm| {
-                                elidex_storage_core::OriginKey::from_url(&scope)
-                                    .and_then(|key| osm.cache_connection(&key).ok())
-                            });
-                            match cache_conn {
-                                Some(cache_conn) => {
-                                    self.sw_coordinator.register(
-                                        &script_url,
-                                        &scope,
-                                        &page_url,
-                                        update_via_cache,
-                                        cache_conn,
-                                        np,
-                                        &tab.channel,
-                                    );
-                                }
-                                None => {
-                                    // A SW with no Cache API connection is
-                                    // non-functional; skip the spawn, but the
-                                    // register() promise must STILL settle (never
-                                    // hang) — reply failure (§4 Part 1 hung-promise
-                                    // invariant).
-                                    let _ =
-                                        tab.channel
-                                            .send(crate::ipc::BrowserToContent::SwRegistered(
-                                            Box::new(crate::ipc::SwRegisteredData {
-                                                scope: scope.clone(),
-                                                success: false,
-                                                error: Some(
-                                                    elidex_api_sw::SwRegisterError::TypeError(
-                                                        "service worker cache storage unavailable"
-                                                            .to_owned(),
-                                                    ),
-                                                ),
-                                                worker: None,
-                                                update_via_cache,
-                                            }),
-                                        ));
-                                }
-                            }
+                            self.sw_coordinator.register(
+                                &script_url,
+                                &scope,
+                                &page_url,
+                                update_via_cache,
+                                |validated_scope| {
+                                    let storage = self.origin_storage.as_ref()?;
+                                    let key =
+                                        elidex_storage_core::OriginKey::from_url(validated_scope)?;
+                                    storage.cache_connection(&key).ok()
+                                },
+                                || np.create_renderer_handle(),
+                                &tab.channel,
+                            );
                         }
                     }
                     ContentToBrowser::SwUpdate { scope } => {
