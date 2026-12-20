@@ -915,7 +915,7 @@ fn anonymous_table_boxes_inherit_computed_custom_properties() {
     ] {
         parent.custom_properties.insert(name.into(), value);
     }
-    let child = crate::grid::inherit_for_anonymous(&parent, elidex_plugin::Display::TableCell);
+    let child = crate::fixup::inherit_for_anonymous(&parent, elidex_plugin::Display::TableCell);
     assert_eq!(child.custom_properties, parent.custom_properties);
 }
 
@@ -927,6 +927,6 @@ fn anonymous_table_cells_inherit_marker_position() {
         list_style_position: ListStylePosition::Inside,
         ..ComputedStyle::default()
     };
-    let child = crate::grid::inherit_for_anonymous(&parent, Display::TableCell);
+    let child = crate::fixup::inherit_for_anonymous(&parent, Display::TableCell);
     assert_eq!(child.list_style_position, ListStylePosition::Inside);
 }

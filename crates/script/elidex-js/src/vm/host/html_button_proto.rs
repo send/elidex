@@ -275,10 +275,7 @@ button_string_attr!(
     "formTarget"
 );
 
-// HTML §4.10.6: missing and invalid types select Auto. Without command or
-// commandfor and outside a select parent, Auto returns "submit"; otherwise
-// it returns "button". This getter always returns "submit" for Auto
-// (#11-button-type-auto-state).
+// HTML §4.10.6 reads live submit status after checking the receiver.
 fn native_button_get_type(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
@@ -288,13 +285,8 @@ fn native_button_get_type(
         let sid = ctx.vm.strings.intern("submit");
         return Ok(JsValue::String(sid));
     };
-    let sid = super::element_attrs::enumerated_attr_reflect(
-        ctx,
-        entity,
-        "type",
-        &["submit", "reset", "button"],
-        "submit",
-    );
+    let keyword = elidex_form::button_type_keyword(ctx.host().dom(), entity);
+    let sid = ctx.vm.strings.intern(keyword);
     Ok(JsValue::String(sid))
 }
 
