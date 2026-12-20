@@ -407,21 +407,6 @@ impl VmInner {
                 "Cannot use 'in' operator to search for property in non-object",
             ));
         };
-        // DOMStringMap (HTMLElement.dataset) named-property exotic
-        // [[HasProperty]] — `'fooBar' in el.dataset` must check the
-        // supported-name set (data-* attributes), not the ordinary
-        // own + prototype walk (the wrapper is sealed and inherits
-        // no own members).  Symbol keys fall through to ordinary so
-        // `Symbol.iterator in dataset` resolves via Object.prototype.
-        #[cfg(feature = "engine")]
-        if matches!(
-            self.get_object(obj_id).kind,
-            ObjectKind::DOMStringMap { .. }
-        ) {
-            if let Some(result) = super::host::dataset::try_has(self, obj_id, lhs) {
-                return result;
-            }
-        }
         // Storage (`localStorage` / `sessionStorage`) named-property
         // exotic [[HasProperty]] — `'k' in localStorage` checks the
         // stored-name set.  Built-in method names (`getItem` /
@@ -439,6 +424,6 @@ impl VmInner {
                 return Ok(true);
             }
         }
-        Ok(coerce::get_property(self, obj_id, pk).is_some())
+        Ok(self.lookup_property(obj_id, pk)?.is_some())
     }
 }

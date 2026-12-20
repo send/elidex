@@ -893,34 +893,8 @@ pub(crate) fn get_property(
     obj_id: ObjectId,
     key: PropertyKey,
 ) -> Option<PropertyResult> {
-    let mut current = Some(obj_id);
-    for _ in 0..PROTO_CHAIN_LIMIT {
-        let Some(id) = current else { break };
-        if let Some(obj) = vm.objects[id.0 as usize].as_ref() {
-            // Check own properties.
-            if let Some((val, _attrs)) = obj.storage.get(key, &vm.shapes) {
-                return Some(match val {
-                    super::value::PropertyValue::Data(v) => PropertyResult::Data(*v),
-                    super::value::PropertyValue::Accessor {
-                        getter: Some(g), ..
-                    } => PropertyResult::Getter(*g),
-                    super::value::PropertyValue::Accessor { getter: None, .. } => {
-                        PropertyResult::Data(JsValue::Undefined)
-                    }
-                });
-            }
-            // Check array length.
-            if key == PropertyKey::String(vm.well_known.length) {
-                if let Some((length, _)) = vm.array_length_descriptor(id) {
-                    return Some(PropertyResult::Data(length));
-                }
-            }
-            current = obj.prototype;
-        } else {
-            break;
-        }
-    }
-    None
+    super::ops_property::walk_property(vm, obj_id, key, |_, _| Ok(None))
+        .expect("ordinary lookup has no host callback")
 }
 
 /// Result of looking up an inherited property on the prototype chain.

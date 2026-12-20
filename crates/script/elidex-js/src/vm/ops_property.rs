@@ -9,7 +9,7 @@
 //! fast paths) was further split out into [`super::ops_element`]
 //! during the 1000-line cleanup tranche 2.
 
-use super::coerce::{find_inherited_property, get_property, InheritedProperty, PropertyResult};
+use super::coerce::{find_inherited_property, InheritedProperty, PropertyResult};
 use super::value::{
     FuncId, JsValue, ObjectId, ObjectKind, PropertyKey, PropertyValue, StringId, VmError,
 };
@@ -28,7 +28,59 @@ pub(super) enum SetOutcome {
     NoDataWrite,
 }
 
+/// OrdinaryGet and HasProperty examine each holder before moving to its
+/// prototype. A host descriptor may shadow an inherited ordinary property.
+pub(super) fn walk_property<V: std::ops::Deref<Target = VmInner>>(
+    mut vm: V,
+    id: ObjectId,
+    key: PropertyKey,
+    mut host: impl FnMut(&mut V, ObjectId) -> Result<Option<JsValue>, VmError>,
+) -> Result<Option<PropertyResult>, VmError> {
+    let mut current = Some(id);
+    for _ in 0..super::coerce::PROTO_CHAIN_LIMIT {
+        let Some(holder) = current else { break };
+        let Some(obj) = vm.objects[holder.0 as usize].as_ref() else {
+            break;
+        };
+        if let Some((slot, _)) = obj.storage.get(key, &vm.shapes) {
+            return Ok(Some(match slot {
+                PropertyValue::Data(v) => PropertyResult::Data(*v),
+                PropertyValue::Accessor {
+                    getter: Some(g), ..
+                } => PropertyResult::Getter(*g),
+                PropertyValue::Accessor { getter: None, .. } => {
+                    PropertyResult::Data(JsValue::Undefined)
+                }
+            }));
+        }
+        if key == PropertyKey::String(vm.well_known.length) {
+            if let Some((length, _)) = vm.array_length_descriptor(holder) {
+                return Ok(Some(PropertyResult::Data(length)));
+            }
+        }
+        current = obj.prototype;
+        if let Some(value) = host(&mut vm, holder)? {
+            return Ok(Some(PropertyResult::Data(value)));
+        }
+    }
+    Ok(None)
+}
+
 impl VmInner {
+    pub(super) fn lookup_property(
+        &mut self,
+        id: ObjectId,
+        key: PropertyKey,
+    ) -> Result<Option<PropertyResult>, VmError> {
+        #[cfg(feature = "engine")]
+        if let PropertyKey::String(sid) = key {
+            return walk_property(self, id, key, |vm, holder| {
+                super::host::dataset::try_get(vm, holder, JsValue::String(sid)).transpose()
+            });
+        }
+        Ok(super::coerce::get_property(self, id, key))
+    }
+
     // §10.4.3 String exotic objects expose non-writable, non-configurable indices.
     fn string_own_key(&self, id: ObjectId, key: PropertyKey) -> bool {
         let (ObjectKind::StringWrapper(s), PropertyKey::String(k)) =
@@ -62,7 +114,7 @@ impl VmInner {
         receiver: JsValue,
     ) -> Result<JsValue, VmError> {
         if let Some(proto_id) = proto {
-            match get_property(self, proto_id, pk) {
+            match self.lookup_property(proto_id, pk)? {
                 Some(result) => self.resolve_property(result, receiver),
                 None => Ok(JsValue::Undefined),
             }
@@ -107,7 +159,7 @@ impl VmInner {
                     }
                 }
                 if id == self.global_object {
-                    if let Some(result) = get_property(self, id, pk) {
+                    if let Some(result) = self.lookup_property(id, pk)? {
                         return self.resolve_property(result, obj);
                     }
                     if let Some(&val) = self.globals.get(&key) {
@@ -115,7 +167,7 @@ impl VmInner {
                     }
                     return Ok(JsValue::Undefined);
                 }
-                match get_property(self, id, pk) {
+                match self.lookup_property(id, pk)? {
                     Some(result) => self.resolve_property(result, obj),
                     None => Ok(JsValue::Undefined),
                 }
