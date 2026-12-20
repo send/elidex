@@ -34,11 +34,9 @@ fn persists_atomic_inline_as_box_member() {
         .world()
         .get::<&InlineFlow>(key)
         .expect("a run with a static atomic inline now persists an InlineFlow (slice 3p-a)");
-    // Find the AtomicBox member and the block_start of the line it landed on. (The
-    // test's `layout_block_only` child lays the inline-block out at full container
-    // width, so it wraps below the text onto its own line — which makes the D7
-    // reposition's block-axis move observable: the box moves from content_origin
-    // y=0 down to the line.)
+    // Find the AtomicBox member and the block_start of the line it landed on. It is 20px
+    // wide, so it follows the text on the same line: the D7 reposition moves it along
+    // the inline axis.
     let (atomic_inline, atomic_block) = flow.fragments[0]
         .lines
         .iter()
@@ -52,8 +50,8 @@ fn persists_atomic_inline_as_box_member() {
         })
         .expect("the inline-block must be recorded as an AtomicBox member of the flow");
     assert!(
-        atomic_block > 0.0 || atomic_inline > 0.0,
-        "the atomic is placed away from the IFC origin on its line, got ({atomic_inline}, {atomic_block})"
+        atomic_block == 0.0 && atomic_inline > 0.0,
+        "the atomic follows the text on the first line, got ({atomic_inline}, {atomic_block})"
     );
 
     // D7: layout repositioned the atomic's LayoutBox from content_origin (0,0) to its
@@ -174,30 +172,30 @@ fn atomic_inner_text_inline_flow_shifts_with_box() {
         &env(&font_db),
     );
 
-    // The atomic was repositioned to its line (the stub lays it out full-width, so it
-    // wraps below "a") → its box is off content_origin.
-    let box_y = dom
+    // The atomic was repositioned to its place after "a" → its box is off content_origin.
+    let box_x = dom
         .world()
         .get::<&LayoutBox>(ib)
         .expect("the atomic has a LayoutBox")
         .content
         .origin
-        .y;
+        .x;
     // The inner text persisted its own InlineFlow (the atomic's inner IFC); its
-    // block_start must have tracked the box, not stayed at the pre-shift origin.
-    let inner_block = dom
+    // inline_start must have tracked the box, not stayed at the pre-shift origin.
+    let inner_inline = dom
         .world()
         .get::<&InlineFlow>(inner)
         .expect("the inner text persists an InlineFlow")
         .fragments[0]
         .lines[0]
-        .block_start;
+        .runs[0]
+        .inline_start();
     assert!(
-        inner_block > 0.5,
-        "the inner text's InlineFlow moved off content_origin with the box, got {inner_block}"
+        inner_inline > 0.5,
+        "the inner text's InlineFlow moved off content_origin with the box, got {inner_inline}"
     );
     assert!(
-        (inner_block - box_y).abs() < 0.5,
-        "inner text InlineFlow tracks the repositioned box (box y {box_y}, inner block_start {inner_block})"
+        (inner_inline - box_x).abs() < 0.5,
+        "inner text InlineFlow tracks the repositioned box (box x {box_x}, inner inline_start {inner_inline})"
     );
 }

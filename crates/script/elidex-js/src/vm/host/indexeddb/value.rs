@@ -149,7 +149,7 @@ fn js_to_idb_key_depth(
         }
         JsValue::Object(id) => {
             let elements = match &ctx.get_object(id).kind {
-                ObjectKind::Array { elements } => Some(elements.clone()),
+                ObjectKind::Array { elements, .. } => Some(elements.clone()),
                 _ => None,
             };
             match elements {
@@ -287,7 +287,7 @@ fn reject_non_json_storable(
         // JSON-representable containers: recurse their stored data values.
         // (An Array serializes only its indexed elements, matching
         // `JSON.stringify`; extra string-keyed props on an array are ignored.)
-        ObjectKind::Array { elements } => Kind::Container(elements.clone()),
+        ObjectKind::Array { elements, .. } => Kind::Container(elements.clone()),
         // An ordinary object is JSON-representable UNLESS it is error-like (its
         // meaningful state — `message` / `name` — lives in non-enumerable
         // properties that `JSON.stringify` drops); decided below via `proto`.

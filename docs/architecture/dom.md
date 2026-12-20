@@ -7,6 +7,7 @@
 - `parse_fragment_progressive_checked` retries only markup errors after strict teardown. Both tiers use the current context name, namespace, attributes, inclusive form ancestor and scripting flag. Already-decoded FEFF is data. Direct and queued script markup share this fragment path, including inert DOMParser with scripting disabled. Full document parsing for DOMParser remains under `#11-domparser-full-document-parse-fidelity`.
 - **Charset detection** (`charset.rs`): BOM always stripped first (`strip_bom()`), then encoding priority: HTTP charset hint → BOM encoding → `<meta charset>` prescan (1024 bytes) → `<meta http-equiv="Content-Type" content="…;charset=…">` prescan → UTF-8 default. Uses `encoding_rs` with `new_decoder_without_bom_handling()` to avoid encoding_rs's built-in BOM sniffing overriding our priority logic.
 - **ParseResult**: `encoding: Option<&'static str>` (detected encoding, set by `parse_progressive`; `None` for the bare-`&str` entry points `parse_html`/`parse_strict`) and `tier: ParseTier` (`Clean` = strict/Tier-1 produced the tree, `Recovered` = tolerant/Tier-2 backend — intrinsic to the producing backend, making the §11.3 strict-vs-fallback gradient observable).
+- **Script elements**: both tiers mark each script element with `ScriptState` (`elidex-ecs`) and list those that reached their own end tag in `ParseResult::scripts`, in the order of those tags (`recover.rs` watches html5ever for it). Scripts of an ordinary fragment count as started and never run.
 - **StrictParseError**: `Display` + `Error` impl, carries `Vec<String>` of WHATWG HTML §13.2.2 parse-error *names* (e.g. `"missing-attribute-value"`) — strict aborts on the first parse error, so typically a single name. Owned by `elidex-html-parser-strict` and re-exported.
 - **Dependencies**: `encoding_rs 0.8` for charset detection/transcoding.
 
@@ -19,6 +20,10 @@
 - **style.rs**: `StyleSetProperty/GetPropertyValue/RemoveProperty` — `InlineStyle` component operations. Auto-inserts `InlineStyle` if missing.
 - **computed_style.rs**: `GetComputedStyle` (CssomApiHandler) — delegates to `elidex_style::get_computed_as_css_value()`.
 - **util.rs**: `require_string_arg()`, `require_object_ref_arg()`, `escape_html()`, `escape_attr()`.
+
+## elidex-script-element
+
+- `prepare()` is HTML §4.12.1.1 *prepare the script element*: whether a script runs, from what source, and when. It writes `ScriptState` and neither fetches nor runs anything. The loader (`elidex-navigation`) prepares the parser's scripts; `elidex-form` prepares those of a `DOMParser` document, none of which run.
 
 ## elidex-a11y
 

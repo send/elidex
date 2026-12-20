@@ -119,7 +119,7 @@ pub(super) fn ensure_empty_transfer_list(
             // ⚠ Dense-Array read, so an Array whose `Symbol.iterator` is
             // overridden does not go through §3.2.21 step 2's `GetMethod`.
             // Slot: `#11-webidl-sequence-dense-array-fast-path`.
-            if let ObjectKind::Array { elements } = &ctx.vm.get_object(obj_id).kind {
+            if let ObjectKind::Array { elements, .. } = &ctx.vm.get_object(obj_id).kind {
                 if elements.is_empty() {
                     return Ok(());
                 }
@@ -155,7 +155,7 @@ pub(super) fn ensure_empty_transfer_list(
                     "{err_prefix}: @@iterator must return an object"
                 )));
             }
-            // An `Err` from `iter_next` comes from calling `.next()`, from
+            // An `Err` from `iter_next_with_method` comes from calling `.next()`, from
             // its result not being an Object, or from reading `done` /
             // `value` off that result — per ECMA-262 §7.4.9 / §7.4.10
             // (IteratorStep / IteratorStepValue), the spec sets
@@ -166,7 +166,8 @@ pub(super) fn ensure_empty_transfer_list(
             // in `headers.rs` (`parse_init`) and `blob.rs`
             // (`blob_ctor_parts`); propagating the error via `?`
             // is spec-compliant.
-            if ctx.vm.iter_next(iter)?.is_none() {
+            let (mut frame, next) = ctx.vm.root_iterator(iter)?;
+            if frame.iter_next_with_method(iter, next)?.is_none() {
                 Ok(())
             } else {
                 // The close and the order of exceptions are VM-defined:
@@ -176,11 +177,11 @@ pub(super) fn ensure_empty_transfer_list(
                 // DataCloneError. ECMA-262 §7.4.11 step 5 would keep the
                 // original throw completion instead (slot
                 // `#11-vm-iteratorclose-precedence-convention`).
-                if let Some(close_err) = ctx.vm.iter_close(iter).err() {
+                if let Some(close_err) = frame.iter_close(iter).err() {
                     return Err(close_err);
                 }
                 Err(VmError::dom_exception(
-                    ctx.vm.well_known.dom_exc_data_clone_error,
+                    frame.well_known.dom_exc_data_clone_error,
                     format!("{err_prefix}: Transferable objects are not yet supported."),
                 ))
             }

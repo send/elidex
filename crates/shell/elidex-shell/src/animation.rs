@@ -376,7 +376,7 @@ fn detect_changed_and_add(
                 prop_name,
                 old_val,
                 &new_val,
-                &params_style.transition_property,
+                params_style,
                 cancel_dispatches,
             ) else {
                 continue;

@@ -1,7 +1,6 @@
 //! Iterator-protocol opcode handlers extracted from the main dispatch loop.
 
 use super::coerce::{get_property, PROTO_CHAIN_LIMIT};
-use super::ops::DENSE_ARRAY_LEN_LIMIT;
 use super::value::{
     ForInState, JsValue, Object, ObjectKind, PropertyKey, PropertyStorage, VmError,
 };
@@ -49,33 +48,15 @@ impl VmInner {
             Some(_) => return Err(VmError::type_error("@@iterator must return an object")),
             None => return Err(VmError::type_error("value is not iterable")),
         };
-        let result = self.spread_iter_loop(iterator, arr_val);
-        if result.is_err() {
-            // IteratorClose (§7.4.11): if .return() also throws, its error
-            // takes precedence over the original iteration error.
-            if let JsValue::Object(iter_id) = iterator {
-                let return_key = PropertyKey::String(self.well_known.return_str);
-                if let Some(return_result) = get_property(self, iter_id, return_key) {
-                    let return_fn = self.resolve_property(return_result, iterator)?;
-                    self.call_value(return_fn, iterator, &[])?;
-                }
-            }
-            return result;
-        }
-        Ok(())
-    }
-
-    /// Inner loop for [`Self::op_array_spread`] — extracted so iteration errors can
-    /// be caught and `IteratorClose` called before propagating.
-    fn spread_iter_loop(&mut self, iterator: JsValue, arr_val: JsValue) -> Result<(), VmError> {
-        while let Some(value) = self.iter_next(iterator)? {
+        let (mut frame, next) = self.root_iterator(iterator)?;
+        // ECMA-262 §§13.2.4.1, 13.3.8.1: ArrayAccumulation and
+        // ArgumentListEvaluation propagate IteratorStepValue failures
+        // directly, without looking up return.
+        while let Some(value) = frame.iter_next_with_method(iterator, next)? {
             if let JsValue::Object(arr_id) = arr_val {
-                let arr = self.get_object_mut(arr_id);
-                if let ObjectKind::Array { ref mut elements } = arr.kind {
-                    if elements.len() >= DENSE_ARRAY_LEN_LIMIT {
-                        return Err(VmError::range_error("Array allocation failed"));
-                    }
-                    elements.push(value);
+                if let ObjectKind::Array { elements, .. } = &frame.get_object(arr_id).kind {
+                    let index = elements.len();
+                    frame.write_array_index(arr_id, index, value)?;
                 }
             }
         }
@@ -88,15 +69,37 @@ impl VmInner {
     /// For strings, looks up `@@iterator` on `String.prototype`.
     pub(super) fn op_get_iterator(&mut self) -> Result<(), VmError> {
         let val = self.pop()?;
-        if let Some(iter) = self.resolve_iterator(val)? {
-            if matches!(iter, JsValue::Object(_)) {
-                self.stack.push(iter);
-            } else {
-                return Err(VmError::type_error("@@iterator must return an object"));
-            }
-        } else {
+        let Some(iterator) = self.resolve_iterator(val)? else {
             return Err(VmError::type_error("value is not iterable"));
+        };
+        let record = {
+            let (mut frame, next) = self.root_iterator(iterator)?;
+            frame.alloc_object(Object {
+                kind: ObjectKind::IteratorRecord { iterator, next },
+                storage: PropertyStorage::shaped(super::shape::ROOT_SHAPE),
+                prototype: None,
+                extensible: false,
+            })
+        };
+        self.stack.push(JsValue::Object(record));
+        Ok(())
+    }
+
+    fn iterator_parts(&self) -> Result<(JsValue, JsValue), VmError> {
+        if let JsValue::Object(id) = self.peek()? {
+            if let ObjectKind::IteratorRecord { iterator, next } = &self.get_object(id).kind {
+                return Ok((*iterator, *next));
+            }
         }
+        Err(VmError::internal("expected iterator record"))
+    }
+
+    /// ECMA-262 §15.5.5 yield* calls the saved method with the resume value.
+    pub(super) fn op_unpack_iterator(&mut self) -> Result<(), VmError> {
+        let (iterator, next) = self.iterator_parts()?;
+        self.pop()?;
+        self.stack.push(iterator);
+        self.stack.push(next);
         Ok(())
     }
 
@@ -170,7 +173,7 @@ impl VmInner {
                 // Collect integer indices from elements (non-Empty) + storage.
                 let mut index_keys: Vec<(usize, super::value::StringId)> = Vec::new();
                 let mut non_index_keys: Vec<super::value::StringId> = Vec::new();
-                if let ObjectKind::Array { ref elements } = obj_ref.kind {
+                if let ObjectKind::Array { ref elements, .. } = obj_ref.kind {
                     let mut buf = [0u8; 20];
                     for (i, elem) in elements.iter().enumerate() {
                         if !elem.is_empty() {
@@ -274,11 +277,8 @@ impl VmInner {
 
     /// `Op::IteratorNext` — call `iterator.next()` and push `value` + `done`.
     pub(super) fn op_iterator_next(&mut self) -> Result<(), VmError> {
-        let iter_val = *self
-            .stack
-            .last()
-            .ok_or_else(|| VmError::internal("empty stack on IteratorNext"))?;
-        match self.iter_next(iter_val) {
+        let (iterator, next) = self.iterator_parts()?;
+        match self.iter_next_with_method(iterator, next) {
             Ok(Some(value)) => {
                 self.stack.push(value);
                 self.stack.push(JsValue::Boolean(false));
@@ -294,47 +294,20 @@ impl VmInner {
 
     /// `Op::IteratorRest` — collect remaining iterator elements into a new array.
     pub(super) fn op_iterator_rest(&mut self) -> Result<(), VmError> {
-        let iter_val = self.pop()?;
-        // Root collected elements on the stack so GC (triggered by
-        // alloc_object) can see them.
-        let stack_root_base = self.stack.len();
-        loop {
-            match self.iter_next(iter_val) {
-                Ok(Some(value)) => {
-                    if self.stack.len() - stack_root_base >= DENSE_ARRAY_LEN_LIMIT {
-                        // §7.4.11: close iterator on abrupt completion;
-                        // if `.return()` throws, that takes precedence
-                        // over the range-error.
-                        self.stack.truncate(stack_root_base);
-                        let close_result = self.iter_close(iter_val);
-                        return Err(close_result
-                            .err()
-                            .unwrap_or_else(|| VmError::range_error("Array allocation failed")));
-                    }
-                    self.stack.push(value);
-                }
-                Ok(None) => break,
-                Err(e) => {
-                    // `.next()` threw — iterator abandoned, no close.
-                    self.stack.truncate(stack_root_base);
-                    return Err(e);
-                }
-            }
-        }
-        // Copy elements (keeping originals on stack as GC roots during alloc).
-        let elements: Vec<JsValue> = self.stack[stack_root_base..].to_vec();
-        // create_array_object may trigger GC — elements are rooted on the stack.
-        let arr = self.create_array_object(elements);
-        // Now safe to remove the temporary roots.
-        self.stack.truncate(stack_root_base);
+        let (iterator, next) = self.iterator_parts()?;
+        let elements = self.collect_remaining(iterator, next, "Array allocation failed");
+        self.pop()?;
+        let arr = self.create_array_object(elements?);
         self.stack.push(JsValue::Object(arr));
         Ok(())
     }
 
-    /// `Op::IteratorClose` — call `iterator.return()` if present.
+    /// `Op::IteratorClose` — keep the record rooted across the return getter and call.
     pub(super) fn op_iterator_close(&mut self) -> Result<(), VmError> {
-        let iter_val = self.pop()?;
-        self.iter_close(iter_val)
+        let (iterator, _) = self.iterator_parts()?;
+        let result = self.iter_close(iterator);
+        self.pop()?;
+        result
     }
 
     /// IteratorClose (§7.4.11) on an iterator value already held by the

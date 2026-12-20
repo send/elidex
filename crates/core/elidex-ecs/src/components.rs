@@ -147,6 +147,8 @@ pub struct TreeRelation {
     pub(crate) parent: Option<Entity>,
     pub(crate) first_child: Option<Entity>,
     pub(crate) last_child: Option<Entity>,
+    /// Direct children exposed by childNodes, excluding internal shadow roots.
+    pub(crate) exposed_child_count: usize,
     pub(crate) next_sibling: Option<Entity>,
     pub(crate) prev_sibling: Option<Entity>,
     /// Monotonically increasing version counter for live collection cache invalidation.

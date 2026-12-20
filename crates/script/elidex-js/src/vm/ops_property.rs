@@ -70,40 +70,17 @@ impl VmInner {
         let pk = PropertyKey::String(key);
         match obj {
             JsValue::Object(id) => {
-                // DOMStringMap (HTMLElement.dataset) named-property
-                // exotic [[Get]] — `dataset.fooBar` reads the
-                // `data-foo-bar` attribute via the `dataset.get`
-                // handler.  Returning `Some(_)` short-circuits
-                // before the ordinary prototype walk; `None`
-                // (absent attribute) falls through so
-                // `dataset.toString` still resolves to
-                // `Object.prototype.toString`.
-                #[cfg(feature = "engine")]
-                if matches!(self.get_object(id).kind, ObjectKind::DOMStringMap { .. }) {
-                    if let Some(result) =
-                        super::host::dataset::try_get(self, id, JsValue::String(key))
-                    {
-                        return result;
-                    }
-                }
-                // CSSStyleDeclaration named-property exotic [[Get]] —
-                // `style.color` reads via `style.getPropertyValue`
-                // (Inline) / `getComputedStyle` (Computed) /
-                // `rule.style.getPropertyValue` (Rule, PR-B) per CSSOM
-                // §6.6.1.  Falls through on prototype-chain hits so
-                // `style.length` / `style.cssText` / `style.setProperty`
-                // resolve via the accessor / method chain.
+                // Dot and bracket reads share Web IDL named-property visibility.
                 #[cfg(feature = "engine")]
                 if matches!(
                     self.get_object(id).kind,
-                    ObjectKind::CSSStyleDeclaration { .. }
+                    ObjectKind::DOMStringMap { .. }
+                        | ObjectKind::NamedNodeMap
+                        | ObjectKind::HtmlCollection
+                        | ObjectKind::CSSStyleDeclaration { .. }
                         | ObjectKind::CSSRuleStyleDeclaration { .. }
                 ) {
-                    if let Some(result) =
-                        super::host::css_style_declaration::try_get(self, id, JsValue::String(key))
-                    {
-                        return result;
-                    }
+                    return self.get_element(obj, JsValue::String(key));
                 }
                 // Storage (localStorage / sessionStorage) named-
                 // property exotic [[Get]] — `localStorage.k` reads
@@ -187,6 +164,9 @@ impl VmInner {
         obj_id: ObjectId,
         pk: PropertyKey,
     ) -> Option<super::ic::PropertyIC> {
+        if self.is_array_length(obj_id, pk) {
+            return None;
+        }
         let obj = self.objects[obj_id.0 as usize].as_ref()?;
         let receiver_shape = match &obj.storage {
             super::value::PropertyStorage::Shaped { shape, .. } => *shape,
@@ -259,6 +239,9 @@ impl VmInner {
         obj_id: ObjectId,
         pk: PropertyKey,
     ) -> Option<super::ic::PropertyIC> {
+        if self.is_array_length(obj_id, pk) {
+            return None;
+        }
         let obj = self.objects[obj_id.0 as usize].as_ref()?;
         let receiver_shape = match &obj.storage {
             super::value::PropertyStorage::Shaped { shape, .. } => *shape,
@@ -324,22 +307,11 @@ impl VmInner {
                 }
             }
         }
-        // CSSStyleDeclaration named-property exotic [[Delete]] —
-        // `delete style.color` routes to `style.removeProperty`.
-        // Computed / Rule-source receivers silently no-op (read-only).
+        // CSSStyleProperties attributes live on the prototype (Web IDL
+        // §3.7.6). Only indexed keys need special deletion behavior.
         #[cfg(feature = "engine")]
-        if matches!(
-            self.get_object(id).kind,
-            super::value::ObjectKind::CSSStyleDeclaration { .. }
-                | super::value::ObjectKind::CSSRuleStyleDeclaration { .. }
-        ) {
-            if let PropertyKey::String(sid) = pk {
-                let result =
-                    super::host::css_style_declaration::try_delete(self, id, JsValue::String(sid));
-                if let Some(r) = result {
-                    return r;
-                }
-            }
+        if super::host::css_style_declaration::is_supported_index(self, id, pk)? {
+            return Ok(false);
         }
         // Storage named-property exotic [[Delete]] — `delete
         // localStorage.k` removes the stored entry.  Built-in method
@@ -356,6 +328,12 @@ impl VmInner {
                     return r;
                 }
             }
+        }
+        if self.is_array_length(id, pk) {
+            return Ok(false);
+        }
+        if let Some(i) = self.array_index_key(id, pk) {
+            return Ok(self.delete_array_index(id, pk, i));
         }
         // Check existence and configurability while still in Shaped mode
         // to avoid unnecessary Dictionary conversion.
@@ -400,6 +378,16 @@ impl VmInner {
             NoSetter,
         }
 
+        if self.is_array_length(id, pk) && matches!(receiver,JsValue::Object(r) if r==id) {
+            self.array_set_length(id, super::array_length::LengthWrite::Set(val))?;
+            return Ok(SetOutcome::DataWritten);
+        }
+        // Unsupported indices can reach an inherited setter before
+        // [[DefineOwnProperty]] is attempted on the receiver.
+        #[cfg(feature = "engine")]
+        if super::host::css_style_declaration::is_supported_index(self, id, pk)? {
+            return Err(VmError::type_error("Cannot assign to read only property"));
+        }
         // Step 1: read own descriptor on target (no mutation yet).
         let own = {
             let obj_ref = self.objects[id.0 as usize].as_ref().unwrap();
@@ -484,6 +472,8 @@ impl VmInner {
                 "Cannot add property to a non-extensible object",
             ));
         }
+        #[cfg(feature = "engine")]
+        super::host::css_style_declaration::check_index_definition(self, recv_id, pk)?;
         self.define_shaped_property(
             recv_id,
             pk,
@@ -523,24 +513,6 @@ impl VmInner {
             if let Some(result) =
                 super::host::dataset::try_set(self, target_id, JsValue::String(key), val)
             {
-                return result;
-            }
-        }
-        // CSSStyleDeclaration named-property exotic [[Set]] —
-        // `style.color = x` routes to `style.setProperty` (Inline) /
-        // silent no-op (Computed / Rule).  Same sealed-wrapper
-        // rationale as DOMStringMap above.
-        #[cfg(feature = "engine")]
-        if matches!(
-            self.get_object(target_id).kind,
-            ObjectKind::CSSStyleDeclaration { .. } | ObjectKind::CSSRuleStyleDeclaration { .. }
-        ) {
-            if let Some(result) = super::host::css_style_declaration::try_set(
-                self,
-                target_id,
-                JsValue::String(key),
-                val,
-            ) {
                 return result;
             }
         }

@@ -66,12 +66,6 @@ fn read_u16(bytecode: &[u8], ip: &mut usize) -> u16 {
     lo | (hi << 8)
 }
 
-/// Read an i16 (little-endian) from bytecode at `ip`, advancing ip.
-#[inline]
-fn read_i16(bytecode: &[u8], ip: &mut usize) -> i16 {
-    read_u16(bytecode, ip).cast_signed()
-}
-
 /// Read an i8 from bytecode at `ip`, advancing ip.
 #[inline]
 fn read_i8(bytecode: &[u8], ip: &mut usize) -> i8 {
@@ -134,15 +128,18 @@ impl VmInner {
         read_u16(bc, &mut frame.ip)
     }
 
-    pub(crate) fn read_i16_op(&mut self) -> i16 {
+    pub(crate) fn read_u32_op(&mut self) -> u32 {
         let frame = self.frames.last_mut().unwrap();
         let bc = &self.compiled_functions[frame.func_id.0 as usize].bytecode;
-        read_i16(bc, &mut frame.ip)
+        let word = crate::bytecode::control::word(bc, frame.ip);
+        frame.ip += 4;
+        word
     }
 
-    pub(crate) fn jump_relative(&mut self, offset: i16) {
+    pub(crate) fn jump_relative(&mut self, offset: i32) {
         let frame = self.frames.last_mut().unwrap();
-        let new_ip = frame.ip.wrapping_add_signed(offset as isize);
+        let end = u32::try_from(frame.ip).expect("compiled bytecode fits the PC range");
+        let new_ip = crate::bytecode::control::destination(end, offset) as usize;
         let bytecode_len = self.compiled_functions[frame.func_id.0 as usize]
             .bytecode
             .len();

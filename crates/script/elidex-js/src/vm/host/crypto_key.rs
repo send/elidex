@@ -256,7 +256,7 @@ fn native_crypto_key_get_usages(
         .collect::<Vec<_>>();
     let array_proto = ctx.vm.array_prototype;
     let arr = ctx.alloc_object(Object {
-        kind: ObjectKind::Array { elements },
+        kind: ObjectKind::array(elements),
         storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
         prototype: array_proto,
         extensible: true,

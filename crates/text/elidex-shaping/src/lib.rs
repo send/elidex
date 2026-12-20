@@ -5,16 +5,18 @@
 
 mod database;
 mod measurement;
+mod selection;
 mod shaping;
+pub use selection::{shape_runs, ShapeAxis, ShapedRun, ShapedTextWithFonts};
+pub use unicode_segmentation::UnicodeSegmentation;
 mod unicode;
 
 pub use database::{to_fontdb_style, FontDatabase, FontMetrics};
 pub use fontdb::Style as FontStyle;
 pub use fontdb::ID as FontId;
-pub use measurement::{measure_text, TextMeasureParams, TextMetrics};
+pub use measurement::{measure_on_axis, measure_text, TextMeasureParams, TextMetrics};
 pub use shaping::{
-    shape_text, shape_text_vertical, shape_text_vertical_sideways, shape_text_with_fallback,
-    ShapedGlyph, ShapedRun, ShapedText, ShapedTextWithFonts,
+    shape_text, shape_text_vertical, shape_text_vertical_sideways, ShapedGlyph, ShapedText,
 };
 pub use unicode::{apply_text_transform, is_word_separator, transform_with_source};
 

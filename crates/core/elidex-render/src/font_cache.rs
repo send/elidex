@@ -54,26 +54,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn cache_miss_returns_none_for_invalid_id() {
-        let db = FontDatabase::new();
+    fn fixture_face_is_cached_by_id() {
+        let db = FontDatabase::from_fixture(include_bytes!("../tests/fixtures/digits.ttf"));
         let mut cache = FontCache::new();
-        // fontdb::ID is opaque — use a dummy ID via a query for a nonexistent font.
-        // Since we can't construct a dummy ID, just verify the cache starts empty.
         assert!(cache.cache.is_empty());
-
-        // Query a real font if available to test the cache hit path.
-        let families = &[
-            "Arial",
-            "Helvetica",
-            "Liberation Sans",
-            "DejaVu Sans",
-            "Noto Sans",
-            "Hiragino Sans",
-        ];
-        let Some(id) = db.query(families, 400, elidex_text::FontStyle::Normal) else {
-            return;
-        };
-
+        let id = db
+            .query(&["Elidex Test Digits"], 400, elidex_text::FontStyle::Normal)
+            .unwrap();
         let result = cache.get(&db, id);
         assert!(result.is_some());
         let (blob, _index) = result.unwrap();

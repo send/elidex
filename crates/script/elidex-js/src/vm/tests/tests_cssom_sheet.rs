@@ -16,6 +16,7 @@
 #![cfg(feature = "engine")]
 
 mod child_positions;
+mod style_delete;
 
 use elidex_ecs::{Attributes, EcsDom, LinkStylesheet};
 use elidex_script_session::SessionCore;
@@ -126,13 +127,17 @@ fn css_rules_indexed_returns_css_style_rule() {
 }
 
 #[test]
-fn css_rules_indexed_out_of_range_is_null() {
+fn css_rules_indexed_unsupported_indices_fall_through_but_item_returns_null() {
+    // Web IDL #LegacyPlatformObjectGetOwnProperty only calls the CSSOM
+    // indexed getter for supported indices. item() remains nullable.
     let out = run_with_css(
         "div {}",
-        "var s = document.getElementsByTagName('style')[0]; \
-         (s.sheet.cssRules[5] === null) ? 'null' : 'not-null';",
+        "var list = document.getElementsByTagName('style')[0].sheet.cssRules;
+         var absent = list[5] === undefined;
+         Object.getPrototypeOf(list)[5] = 'inherited';
+         [absent, list[5], list.item(5) === null].join(',');",
     );
-    assert_eq!(out, "null");
+    assert_eq!(out, "true,inherited,true");
 }
 
 #[test]
@@ -186,6 +191,16 @@ fn rule_parent_style_sheet_returns_owner() {
 }
 
 // --- rule.style ---------------------------------------------------------
+
+#[test]
+fn cssom_attribute_rule_get() {
+    let out = run_with_css(
+        "div { background-color: red; }",
+        "var s = document.getElementsByTagName('style')[0].sheet.cssRules[0].style; \
+         s.backgroundColor + '/' + s['background-color'];",
+    );
+    assert_eq!(out, "#ff0000/#ff0000");
+}
 
 #[test]
 fn rule_style_get_property_value() {
@@ -721,12 +736,17 @@ fn document_style_sheets_non_host_receiver_returns_null() {
 }
 
 #[test]
-fn document_style_sheets_out_of_range_is_null() {
+fn document_style_sheets_unsupported_indices_fall_through_but_item_returns_null() {
+    // Web IDL #LegacyPlatformObjectGetOwnProperty only calls the CSSOM
+    // indexed getter for supported indices. item() remains nullable.
     let out = run_with_css(
         "div {}",
-        "(document.styleSheets[5] === null) ? 'null' : 'not-null';",
+        "var list = document.styleSheets;
+         var absent = list[5] === undefined;
+         Object.getPrototypeOf(list)[5] = 'inherited';
+         [absent, list[5], list.item(5) === null].join(',');",
     );
-    assert_eq!(out, "null");
+    assert_eq!(out, "true,inherited,true");
 }
 
 // --- accessor / IDL ------------------------------------------------------

@@ -197,29 +197,14 @@ pub fn serialize_shorthand_value(
         .zip(decls.iter().map(|(value, _)| value.as_str()))
         .collect();
 
-    // Dispatch to the owning handler FIRST — its return distinguishes "this
-    // coordinator serializes `property`" (`Some`) from "it does not" (`None`).
-    //
-    // The registry is keyed by **longhand** name (`CssPropertyHandler::property_names`
-    // is longhands-only — shorthand expansion is internal to `parse`), so a
-    // shorthand name never resolves. Find the owning handler via the shorthand's
-    // first longhand: every longhand of a shorthand is owned by the same handler
-    // (`margin-*` → Box, `border-spacing-*` → Table, `flex-*` → Flex, …).
-    //
-    // A `None` here means the shorthand is **not covered** — no handler
-    // serializes it (`background` / `flex` / `text-decoration`, or the
-    // omit-initial families still deferred under `#11-style-shorthand-expand`).
-    // The coordinator is then NOT authoritative: the caller falls back to a
-    // *direct* shorthand declaration stored under the shorthand name — a
-    // whole-shorthand `var()` (`background: var(--bg)`) — which, being the later
-    // declaration, wins by order of appearance (css-cascade-4 §6.1) and is read
-    // back via the caller's `.or_else` (a getter fallback outside the §6.6.1
-    // shorthand-reconstruction algorithm). css-values-5 #pending-substitution-value:
-    // `background: initial; background: var(--bg)` →
-    // `getPropertyValue("background")` == `"var(--bg)"`, NOT the expanded-longhand
-    // `"initial"`). Running the value-KIND gate *before* this dispatch would emit
-    // `Some("initial")` / `Some("")` from those still-present longhands and preempt
-    // that fallback — so the gate applies ONLY once coverage is established.
+    // CSS Values 5 #pending-substitution-value requires all members to
+    // originate in the same pending shorthand. Until the block tracks
+    // provenance (#11-shorthand-direct-decl-cascade-order), preserve the
+    // caller's direct read of a whole pending shorthand.
+    if family.registered_handler.is_some() && get(property).is_some() {
+        return None;
+    }
+    // Builtin families dispatch via their first longhand.
     let collapsed = family
         .registered_handler
         .or_else(|| registry.resolve(&longhands[0]))?
@@ -227,7 +212,7 @@ pub fn serialize_shorthand_value(
     let Some(collapsed) = collapsed else {
         // Registered families expand CSS-wide values even when their physical
         // shorthand serializer is unavailable. Preserve a pending direct entry.
-        return if family.registered_handler.is_some() && get(property).is_none() {
+        return if family.registered_handler.is_some() {
             value_kind_gate(&pairs)
         } else {
             None

@@ -12,7 +12,7 @@
 
 use std::sync::OnceLock;
 
-use elidex_css::{parse_stylesheet, Origin, Stylesheet};
+use elidex_css::{parse_stylesheet_with_registry, Origin, Stylesheet};
 
 /// CSS source for obsolete-element rendering (WHATWG HTML §16.2 non-conforming
 /// features).
@@ -35,5 +35,11 @@ center { display: block; text-align: center; }
 #[must_use]
 pub fn legacy_ua_stylesheet() -> &'static Stylesheet {
     static LEGACY_UA: OnceLock<Stylesheet> = OnceLock::new();
-    LEGACY_UA.get_or_init(|| parse_stylesheet(LEGACY_UA_CSS, Origin::UserAgent))
+    LEGACY_UA.get_or_init(|| {
+        parse_stylesheet_with_registry(
+            LEGACY_UA_CSS,
+            Origin::UserAgent,
+            &elidex_plugin::CssPropertyRegistry::new(),
+        )
+    })
 }

@@ -116,7 +116,7 @@ pub(super) fn native_abort_signal_static_any(
         ));
     };
     let elements: Vec<JsValue> = match &ctx.vm.get_object(arr_id).kind {
-        ObjectKind::Array { elements } => elements.clone(),
+        ObjectKind::Array { elements, .. } => elements.clone(),
         _ => {
             return Err(VmError::type_error(
                 "AbortSignal.any: expected an iterable of AbortSignals",

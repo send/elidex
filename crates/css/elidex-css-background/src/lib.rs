@@ -52,9 +52,32 @@ const BG_PROPERTIES: &[&str] = &[
     "background",
 ];
 
+fn layer_list(mut values: Vec<CssValue>) -> CssValue {
+    if values.len() == 1 {
+        values.remove(0)
+    } else {
+        CssValue::List(values)
+    }
+}
+
 impl CssPropertyHandler for BackgroundHandler {
     fn property_names(&self) -> &[&str] {
         BG_PROPERTIES
+    }
+
+    fn declaration_members<'a>(&'a self, property: &'a str) -> Vec<&'a str> {
+        if property == "background" {
+            shorthand::members().to_vec()
+        } else {
+            vec![property]
+        }
+    }
+
+    fn serialize_shorthand(&self, property: &str, longhands: &[(&str, &str)]) -> Option<String> {
+        if property != "background" {
+            return None;
+        }
+        Some(shorthand::serialize(longhands).unwrap_or_default())
     }
 
     fn parse(
@@ -62,26 +85,27 @@ impl CssPropertyHandler for BackgroundHandler {
         name: &str,
         input: &mut cssparser::Parser<'_, '_>,
     ) -> Result<Vec<PropertyDeclaration>, ParseError> {
-        let value = match name {
-            "background-color" => elidex_css::parse_color_with_currentcolor(input)?,
-
-            "background-image" => parse::parse_bg_image(input)?,
-
-            "background-repeat" => parse::parse_bg_repeat(input)?,
-
-            "background-origin" | "background-clip" => parse::parse_box_keyword(input)?,
-
-            "background-attachment" => parse::parse_attachment(input)?,
-
-            "background-position" => return position::parse_bg_position_declaration(input),
-
-            "background-size" => parse::parse_bg_size(input)?,
-
+        let parse_one = match name {
             "background" => return shorthand::parse_background_shorthand(input),
-
+            "background-color" => {
+                return Ok(vec![PropertyDeclaration::new(
+                    name,
+                    elidex_css::parse_color_with_currentcolor(input)?,
+                )])
+            }
+            "background-image" => parse::parse_bg_image,
+            "background-repeat" => parse::parse_bg_repeat,
+            "background-origin" | "background-clip" => parse::parse_box_keyword,
+            "background-attachment" => parse::parse_attachment,
+            "background-position" => position::parse_bg_position,
+            "background-size" => parse::parse_bg_size,
             _ => return Ok(vec![]),
         };
-        Ok(vec![PropertyDeclaration::new(name, value)])
+        let mut values = vec![parse_one(input)?];
+        while input.try_parse(cssparser::Parser::expect_comma).is_ok() {
+            values.push(parse_one(input)?);
+        }
+        Ok(vec![PropertyDeclaration::new(name, layer_list(values))])
     }
 
     fn resolve(
@@ -102,8 +126,8 @@ impl CssPropertyHandler for BackgroundHandler {
         match name {
             "background-color" => CssValue::Color(CssColor::TRANSPARENT),
             "background-image" => CssValue::Keyword("none".to_string()),
-            "background-position" => CssValue::Percentage(0.0),
-            "background-size" => CssValue::Auto,
+            "background-position" => CssValue::SpaceList(vec![CssValue::Percentage(0.0); 2]),
+            "background-size" => CssValue::SpaceList(vec![CssValue::Auto; 2]),
             "background-repeat" => CssValue::Keyword("repeat".to_string()),
             "background-origin" => CssValue::Keyword("padding-box".to_string()),
             "background-clip" => CssValue::Keyword("border-box".to_string()),
@@ -314,7 +338,7 @@ fn serialize_angular_stops(stops: &[elidex_plugin::background::ColorStop], s: &m
 
 fn get_computed_bg_position(style: &ComputedStyle) -> CssValue {
     let Some(ref layers) = style.background_layers else {
-        return CssValue::Percentage(0.0);
+        return BackgroundHandler.initial_value("background-position");
     };
     if layers.len() == 1 {
         return position_to_css(&layers[0].position);
@@ -339,12 +363,12 @@ fn position_to_css(pos: &BgPosition) -> CssValue {
         BgPositionAxis::Percentage(p) => CssValue::Percentage(*p),
         BgPositionAxis::Edge(_, offset) => CssValue::Length(*offset, LengthUnit::Px),
     };
-    CssValue::List(vec![x, y])
+    CssValue::SpaceList(vec![x, y])
 }
 
 fn get_computed_bg_size(style: &ComputedStyle) -> CssValue {
     let Some(ref layers) = style.background_layers else {
-        return CssValue::Auto;
+        return BackgroundHandler.initial_value("background-size");
     };
     if layers.len() == 1 {
         return size_to_css(&layers[0].size);
@@ -368,7 +392,7 @@ fn size_to_css(size: &BgSize) -> CssValue {
                 Some(BgSizeDimension::Percentage(p)) => CssValue::Percentage(*p),
                 None => CssValue::Auto,
             };
-            CssValue::List(vec![w_val, h_val])
+            CssValue::SpaceList(vec![w_val, h_val])
         }
     }
 }
@@ -389,7 +413,7 @@ fn repeat_to_css(r: &BgRepeat) -> CssValue {
     if x == y {
         CssValue::Keyword(x.to_string())
     } else {
-        CssValue::List(vec![
+        CssValue::SpaceList(vec![
             CssValue::Keyword(x.to_string()),
             CssValue::Keyword(y.to_string()),
         ])

@@ -29,6 +29,7 @@
 use elidex_ecs::{EcsDom, Entity};
 
 use crate::event_listener::{EventListeners, ListenerId};
+use crate::outcome::ScriptFailure;
 
 /// What [`reconcile_event_handler`] decided for one handler entry; the engine
 /// applies the matching action to its listener store.
@@ -46,9 +47,21 @@ pub enum HandlerReconcile {
     /// source is **kept** so a later read where the gate does not fire
     /// compiles it; drop any stored callable, which is stale (not the value).
     Suppressed,
-    /// Raw value, gate not firing (step 3.3 onward): compile this source (it
-    /// has been taken from the entry).
+    /// Raw value, gate not firing (step 3.3 onward): compile this source and
+    /// pass the outcome to [`complete_event_handler_compile`]. The source is
+    /// still in the entry: the spec writes the value only once the compile has
+    /// an outcome (steps 3.7.1 and 3.12).
     Compile(elidex_plugin::DomString),
+}
+
+/// What compiling a raw handler's source found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HandlerCompiled {
+    /// The source is a function now (step 3.12); the engine stores it.
+    Compiled,
+    /// The source is not parsable as FunctionBody, or has an early error
+    /// (step 3.7). The engine reports the SyntaxError (step 3.7.3).
+    NotParsable,
 }
 
 /// Decide the arm for handler entry `id` on `entity`, in step order:
@@ -59,38 +72,58 @@ pub enum HandlerReconcile {
 ///    callback value persists through every gate);
 /// 3. pending source and `scripting_disabled(dom)` →
 ///    [`HandlerReconcile::Suppressed`] (the source is not taken);
-/// 4. pending source, gate false → the source is taken,
-///    [`HandlerReconcile::Compile`].
+/// 4. pending source, gate false → [`HandlerReconcile::Compile`] (the source
+///    is read, not taken).
 ///
 /// `scripting_disabled` is called at most once, only in arm 3's position. An
 /// entity without an [`EventListeners`] component yields `Unchanged`.
 pub fn reconcile_event_handler(
-    dom: &mut EcsDom,
+    dom: &EcsDom,
     entity: Entity,
     id: ListenerId,
     scripting_disabled: impl FnOnce(&EcsDom) -> bool,
 ) -> HandlerReconcile {
-    {
+    let source = {
         let Ok(listeners) = dom.world().get::<&EventListeners>(entity) else {
             return HandlerReconcile::Unchanged;
         };
         if listeners.is_handler_cleared(id) {
             return HandlerReconcile::Deactivated;
         }
-        if listeners.uncompiled_source(id).is_none() {
+        let Some(source) = listeners.uncompiled_source(id) else {
             return HandlerReconcile::Unchanged;
-        }
-    }
+        };
+        source.clone()
+    };
     if scripting_disabled(dom) {
         return HandlerReconcile::Suppressed;
     }
-    dom.world_mut()
-        .get::<&mut EventListeners>(entity)
-        .ok()
-        .and_then(|mut listeners| listeners.take_uncompiled(id))
-        .map_or(HandlerReconcile::Unchanged, |u| {
-            HandlerReconcile::Compile(u.source)
-        })
+    HandlerReconcile::Compile(source)
+}
+
+/// Write the outcome of compiling entry `id`'s raw value
+/// ([`HandlerReconcile::Compile`]), per HTML §8.1.8.1 *get the current value
+/// of the event handler*:
+///
+/// - `Ok(Compiled)` — step 3.12: the value is the function the engine stored,
+///   so the raw source goes.
+/// - `Ok(NotParsable)` — step 3.7.1: the value is null, so the raw source
+///   goes. The entry stays: the step does not deactivate the handler.
+/// - `Err(ScriptFailure)` — the compile stopped for a reason the spec has no
+///   step for (the engine ran out of stack). No step writes the value, so
+///   nothing is written and the next read compiles the source again.
+pub fn complete_event_handler_compile(
+    dom: &mut EcsDom,
+    entity: Entity,
+    id: ListenerId,
+    outcome: Result<HandlerCompiled, ScriptFailure>,
+) {
+    if outcome.is_err() {
+        return;
+    }
+    if let Ok(mut listeners) = dom.world_mut().get::<&mut EventListeners>(entity) {
+        listeners.take_uncompiled(id);
+    }
 }
 
 #[cfg(test)]
@@ -181,16 +214,35 @@ mod tests {
         assert_eq!(source_of(&dom, el, id), Some("A".into()));
     }
 
-    /// C8f (iv): raw value, gate not firing → compile; the source is taken.
+    /// C8f (iv): raw value, gate not firing → compile; the source stays until
+    /// the compile has an outcome, and a failed compile leaves it.
     #[test]
-    fn raw_with_open_gate_compiles_and_takes_the_source() {
+    fn raw_with_open_gate_compiles_and_the_outcome_takes_the_source() {
         let (mut dom, el, id) = handler_fixture();
         with_listeners(&mut dom, el, |l| l.set_uncompiled(id, "A"));
         assert_eq!(
             run(&mut dom, el, id, false),
             (HandlerReconcile::Compile("A".into()), 1)
         );
-        assert_eq!(source_of(&dom, el, id), None);
+        assert_eq!(source_of(&dom, el, id), Some("A".into()));
+
+        complete_event_handler_compile(&mut dom, el, id, Err(ScriptFailure));
+        assert_eq!(
+            run(&mut dom, el, id, false),
+            (HandlerReconcile::Compile("A".into()), 1)
+        );
+
+        for outcome in [HandlerCompiled::Compiled, HandlerCompiled::NotParsable] {
+            with_listeners(&mut dom, el, |l| l.set_uncompiled(id, "A"));
+            complete_event_handler_compile(&mut dom, el, id, Ok(outcome));
+            assert_eq!(source_of(&dom, el, id), None);
+            assert_eq!(
+                run(&mut dom, el, id, false),
+                (HandlerReconcile::Unchanged, 0)
+            );
+            let listeners = dom.world().get::<&EventListeners>(el).unwrap();
+            assert_eq!(listeners.find_event_handler("click"), Some(id));
+        }
     }
 
     #[test]
@@ -207,10 +259,6 @@ mod tests {
         assert_eq!(
             run(&mut dom, el, id, false),
             (HandlerReconcile::Compile(source), 1)
-        );
-        assert_eq!(
-            run(&mut dom, el, id, false),
-            (HandlerReconcile::Unchanged, 0)
         );
     }
 

@@ -264,7 +264,7 @@ pub fn resolve_bg_repeat(value: &CssValue) -> BgRepeat {
             let a = axis_from_str(k);
             BgRepeat { x: a, y: a }
         }
-        CssValue::List(items) if items.len() == 2 => {
+        CssValue::SpaceList(items) if items.len() == 2 => {
             let x = items[0]
                 .as_keyword()
                 .map_or(BgRepeatAxis::Repeat, axis_from_str);
@@ -290,7 +290,7 @@ pub fn resolve_bg_position(value: &CssValue) -> BgPosition {
             x: BgPositionAxis::Length(*v),
             y: BgPositionAxis::Percentage(50.0),
         },
-        CssValue::List(items) if items.len() == 2 => {
+        CssValue::SpaceList(items) if items.len() == 2 => {
             let x = css_to_position_axis(&items[0]);
             let y = css_to_position_axis(&items[1]);
             BgPosition { x, y }
@@ -325,7 +325,7 @@ pub fn resolve_bg_size(value: &CssValue) -> BgSize {
         },
         CssValue::Length(v, _) => BgSize::Explicit(Some(BgSizeDimension::Length(*v)), None),
         CssValue::Percentage(p) => BgSize::Explicit(Some(BgSizeDimension::Percentage(*p)), None),
-        CssValue::List(items) if items.len() == 2 => {
+        CssValue::SpaceList(items) if items.len() == 2 => {
             let w = css_to_size_dim(&items[0]);
             let h = css_to_size_dim(&items[1]);
             BgSize::Explicit(w, h)

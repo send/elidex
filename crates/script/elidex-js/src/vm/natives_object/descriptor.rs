@@ -39,6 +39,9 @@ pub(in super::super) fn native_object_define_property(
             "Object.defineProperty called on non-object",
         ));
     };
+    let mut roots = ctx.vm.push_stack_scope();
+    roots.stack.extend([obj_val, prop_val, desc_val]);
+    let ctx = &mut NativeContext::new_call(&mut roots);
     let key = match prop_val {
         JsValue::Symbol(sid) => PropertyKey::Symbol(sid),
         other => PropertyKey::String(ctx.to_string_val(other)?),
@@ -58,13 +61,20 @@ pub(in super::super) fn native_object_define_property(
         // No up-front snapshot — each Get sees the current state, including
         // mutations from earlier getters and inherited fields.
         let has_enumerable = ctx.try_get_property_value(desc_id, enumerable_key)?;
+        ctx.vm.stack.extend(has_enumerable);
         let has_configurable = ctx.try_get_property_value(desc_id, configurable_key)?;
+        ctx.vm.stack.extend(has_configurable);
         let has_value = ctx.try_get_property_value(desc_id, value_key)?;
+        ctx.vm.stack.extend(has_value);
         let has_writable = ctx.try_get_property_value(desc_id, writable_key)?;
+        ctx.vm.stack.extend(has_writable);
         let has_get = ctx
             .try_get_property_value(desc_id, get_key)?
             .map(|v| validate_accessor(ctx, v, "get"))
             .transpose()?;
+        if let Some(Some(getter)) = has_get {
+            ctx.vm.stack.push(JsValue::Object(getter));
+        }
         let has_set = ctx
             .try_get_property_value(desc_id, set_key)?
             .map(|v| validate_accessor(ctx, v, "set"))
@@ -83,6 +93,20 @@ pub(in super::super) fn native_object_define_property(
             ));
         }
 
+        if ctx.vm.is_array_length(obj_id, key) {
+            let writable = has_writable.map(|v| super::super::coerce::to_boolean(ctx.vm, v));
+            ctx.vm.array_set_length(
+                obj_id,
+                super::super::array_length::LengthWrite::Define {
+                    value: has_value,
+                    writable,
+                    invalid_attrs: has_accessor
+                        || enumerable == Some(true)
+                        || configurable == Some(true),
+                },
+            )?;
+            return Ok(obj_val);
+        }
         // Look up the existing property to merge partial descriptors.
         let existing = ctx
             .get_object(obj_id)
@@ -133,6 +157,9 @@ pub(in super::super) fn native_object_define_property(
             "Property description must be an object",
         ));
     };
+
+    #[cfg(feature = "engine")]
+    super::super::host::css_style_declaration::check_index_definition(ctx.vm, obj_id, key)?;
 
     // §10.1.6.3: Validate attribute changes against existing non-configurable property.
     if let Some(existing) = ctx
@@ -218,6 +245,22 @@ pub(in super::super) fn native_object_define_property(
         }
     }
 
+    // ECMA-262 §10.4.2.1: a new indexed descriptor extends length.
+    if let (ObjectKind::Array { elements, .. }, PropertyKey::String(s)) =
+        (&ctx.get_object(obj_id).kind, key)
+    {
+        if let Some(i) = super::super::ops::parse_array_index_u16(ctx.vm.strings.get(s)) {
+            if i >= elements.len() {
+                if !ctx.get_object(obj_id).extensible {
+                    return Err(VmError::type_error("Cannot extend array"));
+                }
+                ctx.vm.array_set_length(
+                    obj_id,
+                    super::super::array_length::LengthWrite::Resize(i + 1),
+                )?;
+            }
+        }
+    }
     // Write the property using shape transitions (preserves IC caching).
     let new_attrs = new_prop.attrs();
     let existing_info = {
@@ -291,7 +334,6 @@ pub(in super::super) fn native_object_get_own_property_symbols(
 /// property exotic branches (currently DOMStringMap supported
 /// names; other exotics can route through this helper as they
 /// land).
-#[cfg(feature = "engine")]
 fn build_data_descriptor(
     ctx: &mut NativeContext<'_>,
     value: JsValue,
@@ -375,12 +417,19 @@ pub(in super::super) fn native_object_get_own_property_descriptor(
         }
     }
     let key = to_property_key(ctx, prop)?;
-    let result = ctx.get_object(obj_id).storage.get(key, &ctx.vm.shapes);
-    let Some((slot, attrs)) = result else {
+    if key == PropertyKey::String(ctx.vm.well_known.length) {
+        if let Some((value, writable)) = ctx.vm.array_length_descriptor(obj_id) {
+            return Ok(JsValue::Object(build_data_descriptor(
+                ctx, value, writable, false, false,
+            )));
+        }
+    }
+    let Some(prop) = super::super::array_index::own_property(ctx.vm, obj_id, key) else {
         return Ok(JsValue::Undefined);
     };
     // Build the descriptor object.
-    let slot = *slot;
+    let slot = prop.slot;
+    let attrs = prop.attrs();
     let desc_id = ctx.alloc_object(Object {
         kind: ObjectKind::Ordinary,
         storage: PropertyStorage::shaped(super::super::shape::ROOT_SHAPE),
@@ -451,7 +500,7 @@ pub(in super::super) fn native_object_get_own_property_names(
     // then named property indices (ascending), then other string keys
     // (insertion order). Non-string keys (symbols) are excluded.
     let elem_indices: Vec<usize> = match &ctx.get_object(obj_id).kind {
-        ObjectKind::Array { elements } => elements
+        ObjectKind::Array { elements, .. } => elements
             .iter()
             .enumerate()
             .filter(|(_, e)| !e.is_empty())
@@ -463,6 +512,9 @@ pub(in super::super) fn native_object_get_own_property_names(
     let obj = ctx.get_object(obj_id);
     let mut index_keys: Vec<(u32, super::super::value::StringId)> = Vec::new();
     let mut other_keys: Vec<super::super::value::StringId> = Vec::new();
+    if matches!(obj.kind, ObjectKind::Array { .. }) {
+        other_keys.push(ctx.vm.well_known.length);
+    }
     for (k, _) in obj.storage.iter_keys(&ctx.vm.shapes) {
         if let PropertyKey::String(sid) = k {
             let units = ctx.vm.strings.get(sid);

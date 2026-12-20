@@ -576,7 +576,7 @@ fn native_class_list_iterator(
         let mut rooted = ctx.vm.push_temp_root(JsValue::Object(array_id));
         let iter_obj = rooted.alloc_object(Object {
             kind: ObjectKind::ArrayIterator(ArrayIterState {
-                array_id,
+                array_id: Some(array_id),
                 index: 0,
                 kind: ARRAY_ITER_KIND_VALUES,
             }),
@@ -611,7 +611,7 @@ fn native_class_list_iterator(
     let mut rooted = ctx.vm.push_temp_root(JsValue::Object(array_id));
     let iter_obj = rooted.alloc_object(Object {
         kind: ObjectKind::ArrayIterator(ArrayIterState {
-            array_id,
+            array_id: Some(array_id),
             index: 0,
             kind: ARRAY_ITER_KIND_VALUES,
         }),
@@ -627,15 +627,8 @@ fn native_class_list_iterator(
 // Indexed property access — dispatched from `ops_element::get_element`.
 // ---------------------------------------------------------------------------
 
-/// Handle `tokens[i]` for a DOMTokenList receiver.  Returns
-/// `Some(JsValue)` for a valid integer index — token string for
-/// in-range, `Undefined` for out-of-range (the spec's indexed-getter
-/// semantics mean an out-of-range integer key is *not* an own
-/// property; falling through to the prototype chain would surface
-/// inherited `Object.prototype` members at numeric indices, which
-/// browsers do not).  Returns `None` for non-numeric /
-/// non-canonical-string keys so `.length` / `.item` resolve via the
-/// accessor chain.
+/// Return the token for supported indices. Every other key falls
+/// through to ordinary lookup, including inherited numeric keys.
 ///
 /// Mirrors [`super::dom_collection::try_indexed_get`]'s shape so the
 /// `ops_element::get_element` dispatch can branch by `ObjectKind`
@@ -683,11 +676,7 @@ pub(crate) fn try_indexed_get(
     // inline; the bridge needs `&mut NativeContext` and `try_indexed_get`
     // is called from `ops_element::get_element` with a clean `&mut VmInner`.
     if !vm.is_bound() {
-        // Post-unbind: indexed access on a retained `el.classList`
-        // wrapper returns `undefined` (matches Copilot R1 guidance —
-        // out-of-range integer-typed indices fall to `Undefined`,
-        // which is what an empty token list yields for every index).
-        return Some(Ok(JsValue::Undefined));
+        return None;
     }
     let mut ctx = NativeContext::new_call(vm);
     let result = invoke_dom_api(
@@ -696,16 +685,10 @@ pub(crate) fn try_indexed_get(
         entity,
         &[JsValue::Number(f64::from(idx_u32))],
     );
-    Some(result.map(|v| {
-        // `classList.item` returns Null for out-of-bounds; indexed
-        // getter spec wants Undefined for OOB integer-typed indices
-        // because OOB is "no token at this index" rather than "null
-        // token".  Convert here so `tokens[999] === undefined` rather
-        // than `null`.
-        if matches!(v, JsValue::Null) {
-            JsValue::Undefined
-        } else {
-            v
-        }
-    }))
+    // Web IDL §3.9.7: an unsupported index falls through to ordinary
+    // properties, including inherited indices after the list shrinks.
+    match result {
+        Ok(JsValue::Null) => None,
+        other => Some(other),
+    }
 }

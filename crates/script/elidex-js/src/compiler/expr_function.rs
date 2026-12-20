@@ -1,16 +1,21 @@
 //! Nested function and arrow function compilation.
 
+use std::collections::HashMap;
+
+use crate::arena::NodeId;
 #[allow(clippy::wildcard_imports)]
 use crate::ast::*;
+use crate::bytecode::compiled::Constant;
 use crate::bytecode::opcode::Op;
 
 use super::function::FunctionCompiler;
-use super::resolve::FunctionScope;
+use super::resolve::{resolve_identifier, FunctionScope, VarLocation};
 use super::{CompileError, CompileErrorKind};
 use crate::scope::{BindingKind, ScopeAnalysis, ScopeKind};
 use crate::span::Span;
 
 use super::expr::compile_expr;
+use super::stmt::compile_stmt;
 use super::stmt_destructure::compile_destructure_pattern;
 
 /// Emit the formal-parameter prologue, shared by functions and arrows.
@@ -65,19 +70,122 @@ fn compile_param_prologue(
     Ok(())
 }
 
+// ── Function entry and body ────────────────────────────────────────
+
+/// Set the slots of `var`s and function declarations to undefined, except the
+/// first `param_count` slots, which hold the arguments
+/// (ECMA-262 §10.2.11 FunctionDeclarationInstantiation).
+pub(super) fn initialize_var_slots(
+    fc: &mut FunctionCompiler,
+    func_scopes: &[FunctionScope],
+    param_count: usize,
+) {
+    let mut slots: Vec<u16> = func_scopes[fc.func_scope_idx]
+        .locals
+        .values()
+        .filter(|info| matches!(info.kind, BindingKind::Var | BindingKind::Function))
+        .map(|info| info.slot)
+        .filter(|&slot| usize::from(slot) >= param_count)
+        .collect();
+    // `locals` has no order of its own.
+    slots.sort_unstable();
+    for slot in slots {
+        fc.emit(Op::PushUndefined);
+        fc.emit_u16(Op::SetLocal, slot);
+        fc.emit(Op::Pop);
+    }
+}
+
+/// Initialize the functions declared directly in `statements`, whose scope is
+/// the current one (ECMA-262 §10.2.11 step 37, §14.2.3 step 3.b).  Of several with
+/// one name only the last is (§10.2.11 step 14).  Leaves the stack as it was.
+pub(super) fn instantiate_functions(
+    fc: &mut FunctionCompiler,
+    prog: &Program,
+    analysis: &ScopeAnalysis,
+    func_scopes: &mut [FunctionScope],
+    statements: &[NodeId<Stmt>],
+) -> Result<(), CompileError> {
+    let declaration = |stmt_id: NodeId<Stmt>| match &prog.stmts.get(stmt_id).kind {
+        StmtKind::FunctionDeclaration(func) => func.name.map(|name| (name, func)),
+        _ => None,
+    };
+    let mut last = HashMap::new();
+    for &stmt_id in statements {
+        if let Some((name, _)) = declaration(stmt_id) {
+            last.insert(name, stmt_id);
+        }
+    }
+    for &stmt_id in statements {
+        let Some((name, func)) = declaration(stmt_id) else {
+            continue;
+        };
+        if last[&name] != stmt_id {
+            continue;
+        }
+        let compiled = compile_nested_function(
+            fc,
+            prog,
+            analysis,
+            func_scopes,
+            func,
+            FunctionCreation::Ordinary,
+        )?;
+        let const_idx = fc.add_constant(Constant::Function(Box::new(compiled)));
+        fc.emit_u16(Op::Closure, const_idx);
+        match resolve_identifier(
+            name,
+            fc.func_scope_idx,
+            fc.current_scope_idx,
+            func_scopes,
+            analysis,
+        ) {
+            VarLocation::Local(slot) => fc.emit_u16(Op::SetLocal, slot),
+            VarLocation::Global => {
+                let name_idx = fc.add_name_u16(prog.interner.get(name));
+                fc.emit_u16(Op::SetGlobal, name_idx);
+            }
+            VarLocation::Upvalue(_) | VarLocation::Module(_) => {}
+        }
+        fc.emit(Op::Pop);
+    }
+    Ok(())
+}
+
+/// Compile the body of a script or a function: its function declarations, its
+/// statements, and a return at the end.
+pub(super) fn compile_body(
+    fc: &mut FunctionCompiler,
+    prog: &Program,
+    analysis: &ScopeAnalysis,
+    func_scopes: &mut [FunctionScope],
+    body: &[NodeId<Stmt>],
+) -> Result<(), CompileError> {
+    instantiate_functions(fc, prog, analysis, func_scopes, body)?;
+    for &stmt_id in body {
+        compile_stmt(fc, prog, analysis, func_scopes, stmt_id)?;
+    }
+    if !fc.ends_with_return() {
+        fc.emit(Op::ReturnUndefined);
+    }
+    Ok(())
+}
+
 // ── Nested function compilation ────────────────────────────────────
 
-/// Find the `func_scopes` index for a function/arrow with the given span.
+/// Find the `func_scopes` index for a function, arrow or static block with the
+/// given span.
 ///
-/// Searches `analysis.scopes` for a `Function` scope whose span matches,
+/// Searches `analysis.scopes` for a scope of that kind whose span matches,
 /// then maps that scope index back to its owning `func_scopes` entry.
 fn find_func_scope_for_span(
     analysis: &ScopeAnalysis,
     func_scopes: &[FunctionScope],
+    kind: ScopeKind,
     span: Span,
 ) -> Option<usize> {
     for (scope_idx, scope) in analysis.scopes.iter().enumerate() {
-        if scope.kind == ScopeKind::Function && scope.span == span {
+        if scope.kind == kind && scope.span == span {
             for (fi, fs) in func_scopes.iter().enumerate() {
                 if fs.scope_indices.first() == Some(&scope_idx) {
                     return Some(fi);
@@ -133,7 +241,6 @@ impl FunctionCreation {
 /// This is `pub(super)` so that `stmt.rs` can call it for `FunctionDeclaration`.
 /// `creation` names the spec creation path and sets
 /// `CompiledFunction::has_construct` (see [`FunctionCreation`]).
-#[allow(clippy::too_many_lines)]
 pub(super) fn compile_nested_function(
     _parent_fc: &mut FunctionCompiler,
     prog: &Program,
@@ -143,10 +250,11 @@ pub(super) fn compile_nested_function(
     creation: FunctionCreation,
 ) -> Result<crate::bytecode::compiled::CompiledFunction, CompileError> {
     let child_func_idx =
-        find_func_scope_for_span(analysis, func_scopes, func.span).ok_or_else(|| CompileError {
-            kind: CompileErrorKind::Syntax,
-            message: format!("no function scope found for span {:?}", func.span),
-        })?;
+        find_func_scope_for_span(analysis, func_scopes, ScopeKind::Function, func.span)
+            .ok_or_else(|| CompileError {
+                kind: CompileErrorKind::Syntax,
+                message: format!("no function scope found for span {:?}", func.span),
+            })?;
 
     let root_scope_idx = func_scopes[child_func_idx].scope_indices[0];
     let is_strict = analysis.scopes[root_scope_idx].is_strict;
@@ -156,24 +264,7 @@ pub(super) fn compile_nested_function(
     child_fc.is_async = func.is_async;
     child_fc.is_generator = func.is_generator;
 
-    // Initialize var-declared locals to undefined (same pattern as top-level in mod.rs).
-    let mut var_slots: Vec<u16> = func_scopes[child_func_idx]
-        .locals
-        .values()
-        .filter(|info| matches!(info.kind, BindingKind::Var | BindingKind::Function))
-        .map(|info| info.slot)
-        .collect();
-    var_slots.sort_unstable();
-    // Skip param slots (they are filled by the caller).
-    let param_count = func.params.len() as u16;
-    for slot in var_slots {
-        if slot < param_count {
-            continue;
-        }
-        child_fc.emit(Op::PushUndefined);
-        child_fc.emit_u16(Op::SetLocal, slot);
-        child_fc.emit(Op::Pop);
-    }
+    initialize_var_slots(&mut child_fc, func_scopes, func.params.len());
 
     // Apply parameter defaults and unpack destructuring patterns.
     compile_param_prologue(&mut child_fc, prog, analysis, func_scopes, &func.params)?;
@@ -204,60 +295,9 @@ pub(super) fn compile_nested_function(
         }
     }
 
-    // Hoist function declarations: compile and store before executing body statements.
-    for &stmt_id in &func.body {
-        let stmt = prog.stmts.get(stmt_id);
-        if let StmtKind::FunctionDeclaration(inner_func) = &stmt.kind {
-            if let Some(name) = &inner_func.name {
-                let hoisted = compile_nested_function(
-                    &mut child_fc,
-                    prog,
-                    analysis,
-                    func_scopes,
-                    inner_func,
-                    FunctionCreation::Ordinary,
-                )?;
-                let idx = child_fc.add_constant(crate::bytecode::compiled::Constant::Function(
-                    Box::new(hoisted),
-                ));
-                child_fc.emit_u16(Op::Closure, idx);
-                let loc = super::resolve::resolve_identifier(
-                    *name,
-                    child_fc.func_scope_idx,
-                    child_fc.current_scope_idx,
-                    func_scopes,
-                    analysis,
-                );
-                match loc {
-                    super::resolve::VarLocation::Local(slot) => {
-                        child_fc.emit_u16(Op::SetLocal, slot);
-                        child_fc.emit(Op::Pop);
-                    }
-                    super::resolve::VarLocation::Global => {
-                        let name_u16 = prog.interner.get(*name);
-                        let name_idx = child_fc.add_name_u16(name_u16);
-                        child_fc.emit_u16(Op::SetGlobal, name_idx);
-                        child_fc.emit(Op::Pop);
-                    }
-                    _ => {
-                        child_fc.emit(Op::Pop);
-                    }
-                }
-            }
-        }
-    }
+    compile_body(&mut child_fc, prog, analysis, func_scopes, &func.body)?;
 
-    // Compile body statements.
-    for &stmt_id in &func.body {
-        super::stmt::compile_stmt(&mut child_fc, prog, analysis, func_scopes, stmt_id)?;
-    }
-
-    // Ensure the function ends with a return.
-    if !child_fc.ends_with_return() {
-        child_fc.emit(Op::ReturnUndefined);
-    }
-
-    let mut compiled = child_fc.finish(&func_scopes[child_func_idx]);
+    let mut compiled = child_fc.finish(&func_scopes[child_func_idx])?;
     compiled.param_count = func.params.len() as u16;
     compiled.has_rest_param = func.params.last().is_some_and(|p| p.rest);
     compiled.has_construct = creation.has_construct(func);
@@ -278,12 +318,11 @@ pub(super) fn compile_arrow_function(
     arrow: &ArrowFunction,
 ) -> Result<crate::bytecode::compiled::CompiledFunction, CompileError> {
     let child_func_idx =
-        find_func_scope_for_span(analysis, func_scopes, arrow.span).ok_or_else(|| {
-            CompileError {
+        find_func_scope_for_span(analysis, func_scopes, ScopeKind::Function, arrow.span)
+            .ok_or_else(|| CompileError {
                 kind: CompileErrorKind::Syntax,
                 message: format!("no function scope found for arrow span {:?}", arrow.span),
-            }
-        })?;
+            })?;
 
     let root_scope_idx = func_scopes[child_func_idx].scope_indices[0];
     let is_strict = analysis.scopes[root_scope_idx].is_strict;
@@ -292,23 +331,7 @@ pub(super) fn compile_arrow_function(
     child_fc.is_arrow = true;
     child_fc.is_async = arrow.is_async;
 
-    // Initialize var-declared locals to undefined, skipping params.
-    let mut var_slots: Vec<u16> = func_scopes[child_func_idx]
-        .locals
-        .values()
-        .filter(|info| matches!(info.kind, BindingKind::Var | BindingKind::Function))
-        .map(|info| info.slot)
-        .collect();
-    var_slots.sort_unstable();
-    let param_count = arrow.params.len() as u16;
-    for slot in var_slots {
-        if slot < param_count {
-            continue;
-        }
-        child_fc.emit(Op::PushUndefined);
-        child_fc.emit_u16(Op::SetLocal, slot);
-        child_fc.emit(Op::Pop);
-    }
+    initialize_var_slots(&mut child_fc, func_scopes, arrow.params.len());
 
     // Apply parameter defaults and unpack destructuring patterns.
     compile_param_prologue(&mut child_fc, prog, analysis, func_scopes, &arrow.params)?;
@@ -319,18 +342,39 @@ pub(super) fn compile_arrow_function(
             child_fc.emit(Op::Return); // implicit return of expression value
         }
         ArrowBody::Block(stmts) => {
-            for &stmt_id in stmts {
-                super::stmt::compile_stmt(&mut child_fc, prog, analysis, func_scopes, stmt_id)?;
-            }
-            // Ensure block-body arrow ends with return.
-            if !child_fc.ends_with_return() {
-                child_fc.emit(Op::ReturnUndefined);
-            }
+            compile_body(&mut child_fc, prog, analysis, func_scopes, stmts)?;
         }
     }
 
-    let mut compiled = child_fc.finish(&func_scopes[child_func_idx]);
+    let mut compiled = child_fc.finish(&func_scopes[child_func_idx])?;
     compiled.param_count = arrow.params.len() as u16;
     compiled.has_rest_param = arrow.params.last().is_some_and(|p| p.rest);
     Ok(compiled)
+}
+
+/// Compile the body of a class static block as a function without parameters
+/// (ECMA-262 §15.7.12 EvaluateClassStaticBlockBody).  `span` is the span of the
+/// class member.
+pub(super) fn compile_static_block(
+    prog: &Program,
+    analysis: &ScopeAnalysis,
+    func_scopes: &mut [FunctionScope],
+    statements: &[NodeId<Stmt>],
+    span: Span,
+) -> Result<crate::bytecode::compiled::CompiledFunction, CompileError> {
+    let child_func_idx =
+        find_func_scope_for_span(analysis, func_scopes, ScopeKind::StaticBlock, span).ok_or_else(
+            || CompileError {
+                kind: CompileErrorKind::Syntax,
+                message: format!("no function scope found for static block span {span:?}"),
+            },
+        )?;
+
+    let root_scope_idx = func_scopes[child_func_idx].scope_indices[0];
+    let is_strict = analysis.scopes[root_scope_idx].is_strict;
+
+    let mut child_fc = FunctionCompiler::new(child_func_idx, root_scope_idx, is_strict);
+    initialize_var_slots(&mut child_fc, func_scopes, 0);
+    compile_body(&mut child_fc, prog, analysis, func_scopes, statements)?;
+    child_fc.finish(&func_scopes[child_func_idx])
 }

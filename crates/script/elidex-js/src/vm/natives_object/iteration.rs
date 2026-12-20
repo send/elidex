@@ -1,7 +1,8 @@
 //! Object iteration / transfer methods — keys, values, entries, assign,
 //! fromEntries.
 
-use super::super::coerce_format::{collect_own_keys_es_order, parse_array_index_u32};
+use super::super::array_index::OwnSnapshot;
+use super::super::coerce_format::collect_own_keys_es_order;
 use super::super::natives_array::create_array;
 use super::super::value::{
     JsValue, NativeContext, Object, ObjectKind, PropertyKey, PropertyStorage, VmError,
@@ -27,13 +28,48 @@ pub(in super::super) fn native_object_values(
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let obj_id = to_object_arg(ctx, args)?;
-    // §7.3.21 EnumerableOwnPropertyNames in ES key order, then Get per key.
-    let keys = collect_own_keys_es_order(ctx.vm, obj_id)?;
-    let mut values = Vec::with_capacity(keys.len());
-    for sid in &keys {
-        values.push(ctx.get_property_value(obj_id, PropertyKey::String(*sid))?);
+    enumerable_values(ctx.vm, obj_id, false)
+}
+
+/// ECMA-262 §7.3.23 EnumerableOwnProperties, value and key+value cases.
+fn enumerable_values(
+    vm: &mut super::super::VmInner,
+    id: super::super::value::ObjectId,
+    pairs: bool,
+) -> Result<JsValue, VmError> {
+    let mut scope = vm.push_stack_scope();
+    scope.stack.push(JsValue::Object(id));
+    let start = scope.stack.len();
+    if matches!(
+        scope.get_object(id).kind,
+        ObjectKind::Array { .. } | ObjectKind::Ordinary
+    ) {
+        let mut keys = OwnSnapshot::new(&scope, id);
+        while let Some((key, value)) = keys.next_value(&mut scope, true)? {
+            let item = if pairs {
+                let PropertyKey::String(sid) = key.materialize(&mut scope) else {
+                    unreachable!()
+                };
+                JsValue::Object(scope.create_array_object(vec![JsValue::String(sid), value]))
+            } else {
+                value
+            };
+            scope.stack.push(item);
+        }
+    } else {
+        // Preserve exotic key and value hooks.
+        for sid in collect_own_keys_es_order(&mut scope, id)? {
+            let value = scope.get_property_value(id, PropertyKey::String(sid))?;
+            let item = if pairs {
+                JsValue::Object(scope.create_array_object(vec![JsValue::String(sid), value]))
+            } else {
+                value
+            };
+            scope.stack.push(item);
+        }
     }
-    Ok(create_array(ctx, values))
+    let items = scope.stack.split_off(start);
+    Ok(JsValue::Object(scope.create_array_object(items)))
 }
 
 pub(in super::super) fn native_object_assign(
@@ -41,96 +77,24 @@ pub(in super::super) fn native_object_assign(
     _this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let target = args.first().copied().unwrap_or(JsValue::Undefined);
-    let JsValue::Object(target_id) = target else {
-        return Ok(target);
-    };
-    let is_global = target_id == ctx.vm.global_object;
+    let target_id = to_object_arg(ctx, args)?;
+    let target = JsValue::Object(target_id);
+    // A boxed target must survive re-entrant source getters and target setters.
+    let mut vm = ctx.vm.push_stack_scope();
+    vm.stack.push(target);
     for &source in args.iter().skip(1) {
         let JsValue::Object(src_id) = source else {
             continue;
         };
-        // §20.1.2.1: OwnPropertyKeys in ES order, then Get per key.
-        // Array element indices (ascending) come before named properties.
-        let keys: Vec<PropertyKey> = {
-            let elem_indices: Vec<usize> = match &ctx.get_object(src_id).kind {
-                ObjectKind::Array { ref elements } => elements
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, e)| !e.is_empty())
-                    .map(|(i, _)| i)
-                    .collect(),
-                _ => Vec::new(),
-            };
-            let mut ks = Vec::new();
-            for i in elem_indices {
-                let sid = ctx.vm.strings.intern(&i.to_string());
-                ks.push(PropertyKey::String(sid));
-            }
-            // Named properties: partition numeric-index vs other, sort indices.
-            let obj = ctx.get_object(src_id);
-            let mut idx_keys: Vec<(u32, PropertyKey)> = Vec::new();
-            let mut other_keys: Vec<PropertyKey> = Vec::new();
-            let mut sym_keys: Vec<PropertyKey> = Vec::new();
-            for (k, attrs) in obj.storage.iter_keys(&ctx.vm.shapes) {
-                if !attrs.enumerable {
-                    continue;
-                }
-                match k {
-                    PropertyKey::Symbol(_) => sym_keys.push(k),
-                    PropertyKey::String(sid) => {
-                        let units = ctx.vm.strings.get(sid);
-                        if let Some(idx) = parse_array_index_u32(units) {
-                            idx_keys.push((idx, k));
-                        } else {
-                            other_keys.push(k);
-                        }
-                    }
-                }
-            }
-            idx_keys.sort_by_key(|(idx, _)| *idx);
-            ks.extend(idx_keys.into_iter().map(|(_, k)| k));
-            ks.extend(other_keys);
-            ks.extend(sym_keys);
-            ks
-        };
-        let target_is_array = matches!(ctx.get_object(target_id).kind, ObjectKind::Array { .. });
-        for key in keys {
-            let value = ctx.get_property_value(src_id, key)?;
-            // §20.1.2.1 step 5.c.iii.2: Set(O, nextKey, propValue, true).
-            // Throw TypeError if target is non-extensible and key is new.
-            let target_obj = ctx.get_object(target_id);
-            if !target_obj.extensible && !target_obj.storage.has(key, &ctx.vm.shapes) {
-                return Err(VmError::type_error(
-                    "Cannot add property to a non-extensible object",
-                ));
-            }
-            // Route numeric index keys on Array targets through set_element
-            // so elements storage and length stay coherent.
-            if target_is_array {
-                if let PropertyKey::String(sid) = key {
-                    let units = ctx.vm.strings.get(sid);
-                    if let Some(idx) = parse_array_index_u32(units) {
-                        ctx.vm.set_element(
-                            JsValue::Object(target_id),
-                            JsValue::Number(f64::from(idx)),
-                            value,
-                        )?;
-                        continue;
-                    }
-                }
-            }
-            if is_global {
-                if let PropertyKey::String(sid) = key {
-                    ctx.vm.globals.insert(sid, value);
-                }
-            }
-            ctx.vm.upsert_data_property(
-                target_id,
-                key,
-                value,
-                super::super::shape::PropertyAttrs::DATA,
-            );
+        // ECMA-262 §20.1.2.1. A target setter can change later source descriptors.
+        let mut keys = OwnSnapshot::new(&vm, src_id);
+        while let Some((key, value)) = keys.next_value(&mut vm, false)? {
+            let js_key = key.as_value(&mut vm, target_id);
+            // ECMA-262 §20.1.2.1 step 3.a.iii.2.b: Set with Throw=true.
+            // Keep getter results live across conversions performed by Set.
+            let mut scope = vm.push_stack_scope();
+            scope.stack.push(value);
+            scope.set_element(target, js_key, value)?;
         }
     }
     Ok(target)
@@ -143,14 +107,7 @@ pub(in super::super) fn native_object_entries(
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let obj_id = to_object_arg(ctx, args)?;
-    let keys = collect_own_keys_es_order(ctx.vm, obj_id)?;
-    let mut entries = Vec::with_capacity(keys.len());
-    for sid in &keys {
-        let val = ctx.get_property_value(obj_id, PropertyKey::String(*sid))?;
-        let pair = create_array(ctx, vec![JsValue::String(*sid), val]);
-        entries.push(pair);
-    }
-    Ok(create_array(ctx, entries))
+    enumerable_values(ctx.vm, obj_id, true)
 }
 
 /// `Object.fromEntries(iterable)` — ECMA-262 §20.1.2.7
@@ -171,51 +128,33 @@ pub(in super::super) fn native_object_from_entries(
         prototype: ctx.vm.object_prototype,
         extensible: true,
     });
-    // Fast path: array of [key, value] pairs — index-based to avoid cloning.
-    let len = match &ctx.get_object(iter_id).kind {
-        ObjectKind::Array { elements } => Some(elements.len()),
-        _ => None,
-    };
-    let Some(len) = len else {
-        return Err(VmError::type_error(
-            "Object.fromEntries requires an iterable",
-        ));
-    };
-    for i in 0..len {
-        let pair_val = {
-            let elems = match &ctx.get_object(iter_id).kind {
-                ObjectKind::Array { elements } => elements[i].or_undefined(),
-                _ => JsValue::Undefined,
-            };
-            elems
+    // §23.1.5.2.1: ToPropertyKey can change the input length.
+    // Keep the partial result alive and fetch each pair from the current array.
+    let mut roots = ctx.vm.push_stack_scope();
+    roots.stack.extend([iterable, JsValue::Object(obj_id)]);
+    for i in 0.. {
+        let ObjectKind::Array { elements, .. } = &roots.get_object(iter_id).kind else {
+            return Err(VmError::type_error(
+                "Object.fromEntries requires an iterable",
+            ));
         };
-        let JsValue::Object(pair_id) = pair_val else {
+        let Some(&pair_val) = elements.get(i) else {
+            break;
+        };
+        let JsValue::Object(_) = pair_val else {
             return Err(VmError::type_error(
                 "Iterator value is not an entry-like object",
             ));
         };
-        let pair_obj = ctx.get_object(pair_id);
-        let (key_val, val_val) = match &pair_obj.kind {
-            ObjectKind::Array { elements: elems } => (
-                elems
-                    .first()
-                    .copied()
-                    .unwrap_or(JsValue::Undefined)
-                    .or_undefined(),
-                elems
-                    .get(1)
-                    .copied()
-                    .unwrap_or(JsValue::Undefined)
-                    .or_undefined(),
-            ),
-            _ => {
-                return Err(VmError::type_error(
-                    "Iterator value is not an entry-like object",
-                ))
-            }
-        };
-        let pk = to_property_key(ctx, key_val)?;
-        ctx.vm.upsert_data_property(
+        // §24.1.1.2 AddEntriesFromIterable: either Get can run a getter.
+        let mut pair = roots.push_stack_scope();
+        pair.stack.push(pair_val);
+        let key_val = pair.get_element(pair_val, JsValue::Number(0.0))?;
+        pair.stack.push(key_val);
+        let val_val = pair.get_element(pair_val, JsValue::Number(1.0))?;
+        pair.stack.push(val_val);
+        let pk = to_property_key(&mut NativeContext::new_call(&mut pair), key_val)?;
+        pair.upsert_data_property(
             obj_id,
             pk,
             val_val,

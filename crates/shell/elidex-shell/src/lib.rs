@@ -35,6 +35,8 @@ pub mod quota;
 #[cfg(test)]
 mod forced_break_tests;
 #[cfg(test)]
+mod inline_level_tests;
+#[cfg(test)]
 mod net_test_support;
 #[cfg(test)]
 mod slot_projection_tests;
@@ -309,7 +311,7 @@ fn screen_sheets(
         Arc::new(parse_compat_stylesheet_with_registry(
             css,
             elidex_css::Origin::Author,
-            Some(registry),
+            registry,
         ))
     })
 }

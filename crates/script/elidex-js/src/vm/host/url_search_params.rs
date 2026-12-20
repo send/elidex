@@ -282,7 +282,7 @@ fn validate_pair_entry(
     // ⚠ Same inner-pair dense-Array read as `headers::parse_init`, with the
     // same §3.2.21 step 2 divergence. Slot:
     // `#11-webidl-sequence-dense-array-fast-path`.
-    if let ObjectKind::Array { elements } = &ctx.vm.get_object(pair_id).kind {
+    if let ObjectKind::Array { elements, .. } = &ctx.vm.get_object(pair_id).kind {
         if elements.len() != 2 {
             return Err(VmError::type_error(
                 "Failed to construct 'URLSearchParams': Sequence init must contain iterables of length 2",
@@ -309,24 +309,27 @@ fn validate_pair_entry(
             ));
         }
     };
-    let mut values: Vec<JsValue> = Vec::with_capacity(2);
-    while let Some(v) = ctx.vm.iter_next(iter)? {
-        values.push(v);
-        if values.len() > 2 {
-            let close_err = ctx.vm.iter_close(iter).err();
+    let (mut frame, next) = ctx.vm.root_iterator(iter)?;
+    let start = frame.stack.len();
+    while let Some(v) = frame.iter_next_with_method(iter, next)? {
+        frame.stack.push(v);
+        if frame.stack.len() - start > 2 {
+            let close_err = frame.iter_close(iter).err();
             let arity_err = VmError::type_error(
                 "Failed to construct 'URLSearchParams': Sequence init must contain iterables of length 2",
             );
             return Err(close_err.unwrap_or(arity_err));
         }
     }
-    if values.len() != 2 {
+    if frame.stack.len() - start != 2 {
         return Err(VmError::type_error(
             "Failed to construct 'URLSearchParams': Sequence init must contain iterables of length 2",
         ));
     }
-    let name_sid = super::super::coerce::to_string(ctx.vm, values[0])?;
-    let value_sid = super::super::coerce::to_string(ctx.vm, values[1])?;
+    let name = frame.stack[start];
+    let value = frame.stack[start + 1];
+    let name_sid = super::super::coerce::to_string(&mut frame, name)?;
+    let value_sid = super::super::coerce::to_string(&mut frame, value)?;
     Ok((name_sid, value_sid))
 }
 
@@ -704,7 +707,7 @@ fn wrap_in_array_iterator(ctx: &mut NativeContext<'_>, elements: Vec<JsValue>) -
     let mut rooted = ctx.vm.push_temp_root(JsValue::Object(arr_id));
     let iter_id = rooted.alloc_object(Object {
         kind: ObjectKind::ArrayIterator(ArrayIterState {
-            array_id: arr_id,
+            array_id: Some(arr_id),
             index: 0,
             kind: 0, // Values
         }),

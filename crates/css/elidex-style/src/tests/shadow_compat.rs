@@ -95,7 +95,11 @@ fn a2_host_rule_applied_to_shadow_host() {
     let host = dom.create_element_ownerless_fixture("div", Attributes::default());
     dom.append_child(body, host);
 
-    let sr = setup_shadow_with_style(&mut dom, host, ":host { color: red; }");
+    let sr = setup_shadow_with_style(
+        &mut dom,
+        host,
+        ":host { color: red; background: url(local.png) no-repeat; column-count: 2; }",
+    );
     let inner = dom.create_element_ownerless_fixture("span", Attributes::default());
     dom.append_child(sr, inner);
 
@@ -103,6 +107,9 @@ fn a2_host_rule_applied_to_shadow_host() {
 
     let style = get_style(&dom, host);
     assert_eq!(style.color, CssColor::RED);
+    assert_eq!(style.column_count, Some(2));
+    assert!(matches!(&style.background_layers.unwrap()[0].image,
+        elidex_plugin::background::BackgroundImage::Url(url) if url.ends_with("local.png")));
 }
 
 #[test]

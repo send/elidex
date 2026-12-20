@@ -47,18 +47,23 @@ impl<T: Send + Sync + ?Sized> PluginRegistry<T> {
         self.dynamic_lookup.insert(name, handler.into());
     }
 
+    /// Distinct registered names in unspecified order, respecting static shadowing.
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.static_lookup.keys().copied().chain(
+            self.dynamic_lookup
+                .keys()
+                .map(String::as_str)
+                .filter(|key| !self.static_lookup.contains_key(key)),
+        )
+    }
+
     /// Returns the number of unique handler names.
     ///
     /// If the same name is registered both statically and dynamically,
     /// it is counted once (static takes priority during resolution).
     #[must_use]
     pub fn len(&self) -> usize {
-        let dynamic_only = self
-            .dynamic_lookup
-            .keys()
-            .filter(|k| !self.static_lookup.contains_key(k.as_str()))
-            .count();
-        self.static_lookup.len() + dynamic_only
+        self.names().count()
     }
 
     /// Returns true if no handlers are registered.
@@ -234,5 +239,8 @@ mod tests {
 
         // Shadowed dynamic "cors" should not be double-counted.
         assert_eq!(registry.len(), 2);
+        let mut names: Vec<_> = registry.names().collect();
+        names.sort_unstable();
+        assert_eq!(names, ["auth", "cors"]);
     }
 }

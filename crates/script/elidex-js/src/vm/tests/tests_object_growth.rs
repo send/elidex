@@ -2,6 +2,20 @@
 use super::{eval_bool, Vm};
 use crate::vm::value::JsValue;
 
+/// Inspect storage before any later operation (especially delete) can migrate it.
+pub(super) fn install_dictionary_probe(vm: &mut Vm) {
+    let probe = vm
+        .inner
+        .create_native_function("assertDictionary", |ctx, _, args| {
+            let [JsValue::Object(id)] = args else {
+                panic!("expected one object")
+            };
+            assert!(ctx.vm.get_object(*id).storage.shape_id().is_none());
+            Ok(JsValue::Undefined)
+        });
+    vm.set_global("assertDictionary", JsValue::Object(probe));
+}
+
 #[test]
 fn integrity_levels_apply_after_deletion() {
     // ECMA-262 #sec-setintegritylevel changes each live descriptor.
@@ -187,17 +201,199 @@ fn create_data_property_publishes_global_data_only_on_success() {
     let missing = PropertyKey::String(vm.inner.strings.intern("missing"));
     assert!(vm
         .inner
-        .create_data_property(global, name, JsValue::Boolean(true)));
+        .create_data_property(global, name, JsValue::Boolean(true))
+        .unwrap());
     vm.eval("Object.defineProperty(globalThis,'created',{configurable:false}); Object.preventExtensions(globalThis);").unwrap();
     assert!(!vm
         .inner
-        .create_data_property(global, name, JsValue::Boolean(false)));
+        .create_data_property(global, name, JsValue::Boolean(false))
+        .unwrap());
     assert!(!vm
         .inner
-        .create_data_property(global, missing, JsValue::Boolean(true)));
+        .create_data_property(global, missing, JsValue::Boolean(true))
+        .unwrap());
     assert!(matches!(
         vm.get_global("created"),
         Some(JsValue::Boolean(true))
     ));
     assert!(vm.get_global("missing").is_none());
+}
+
+#[test]
+fn distinct_keys_and_reconfigurations_stop_creating_shapes() {
+    for change in [
+        "m['k'+i]=i;",
+        "Object.defineProperty(m,'x',{enumerable:i%2===1});",
+    ] {
+        let mut vm = Vm::new();
+        let m = vm.eval("({x:0});").unwrap();
+        vm.set_global("m", m);
+        for start in [0, 256] {
+            let before = vm.inner.shapes.len();
+            vm.eval(&format!(
+                "for(let i={start};i<{};i++){{{change}}}",
+                start + 256
+            ))
+            .unwrap();
+            if start != 0 {
+                assert_eq!(before, vm.inner.shapes.len(), "{change}");
+            }
+        }
+    }
+}
+
+#[test]
+fn call_site_rechecks_receiver_and_direct_prototype_after_growth_and_gc() {
+    for setup in [
+        "const a=p,b=q;",
+        "const a=Object.create(p),b=Object.create(q);",
+    ] {
+        let mut vm = Vm::new();
+        install_dictionary_probe(&mut vm);
+        let check = vm
+            .eval(&format!(
+                "(function(){{
+            const p={{m(){{return 1;}}}},q={{m(){{return 2;}}}};
+            {setup}
+            function f(o){{return o.m();}}
+            if(f(a)!==1 || f(b)!==2 || f(a)!==1) throw 0;
+            for(let i=0;i<256;i++) p['k'+i]=i;
+            assertDictionary(p);
+            p.m=function(){{return 3;}};
+            return function(){{return f(a)===3 && f(b)===2 && f(a)===3;}};
+        }})();"
+            ))
+            .unwrap();
+        vm.set_global("check", check);
+        vm.inner.collect_garbage();
+        assert!(matches!(
+            vm.eval("check();").unwrap(),
+            JsValue::Boolean(true)
+        ));
+    }
+}
+
+#[test]
+fn transition_budget_counts_changes_not_value_updates_or_intrinsic_slots() {
+    use crate::vm::shape::TRANSITION_LIMIT;
+    let mut vm = Vm::new();
+    for init in ["({})", "Array.prototype"] {
+        let JsValue::Object(id) = vm.eval(init).unwrap() else {
+            panic!("expected object")
+        };
+        vm.set_global("receiver", JsValue::Object(id));
+        let initial = vm
+            .inner
+            .get_object(id)
+            .storage
+            .iter_keys(&vm.inner.shapes)
+            .count();
+        vm.eval(&format!(
+            "for(let i=0;i<{TRANSITION_LIMIT};i++) receiver['extra'+i]=i;
+                         for(let i=0;i<100;i++) receiver.extra0=i;"
+        ))
+        .unwrap();
+        let storage = &vm.inner.get_object(id).storage;
+        assert!(storage.shape_id().is_some());
+        assert_eq!(
+            storage.iter_keys(&vm.inner.shapes).count(),
+            initial + usize::from(TRANSITION_LIMIT)
+        );
+        let result = vm
+            .eval(
+                "Object.defineProperty(receiver,'extra0',{enumerable:false});
+             const d=Object.getOwnPropertyDescriptor(receiver,'extra0');
+             receiver.extra0===99 && !d.enumerable;",
+            )
+            .unwrap();
+        assert!(matches!(result, JsValue::Boolean(true)));
+        assert!(vm.inner.get_object(id).storage.shape_id().is_none());
+    }
+}
+
+#[test]
+fn json_duplicate_at_the_limit_does_not_spend_a_transition() {
+    use crate::vm::shape::TRANSITION_LIMIT;
+    let mut vm = Vm::new();
+    for count in [TRANSITION_LIMIT - 1, TRANSITION_LIMIT, TRANSITION_LIMIT + 1] {
+        let src = format!(
+            r#"(function(){{
+            const o={{}};for(let i=0;i<{count};i++)o['k'+i]=i;
+            return JSON.parse(JSON.stringify(o).slice(0,-1)+',"k0":42}}');
+        }})();"#
+        );
+        let JsValue::Object(id) = vm.eval(&src).unwrap() else {
+            panic!("expected object")
+        };
+        assert_eq!(
+            vm.inner.get_object(id).storage.shape_id().is_some(),
+            count <= TRANSITION_LIMIT
+        );
+        vm.set_global("parsed", JsValue::Object(id));
+        let check = format!(
+            "const keys=Object.keys(parsed);
+             const ok=parsed.k0===42 && keys[0]==='k0' && keys.length==={count};
+             delete parsed.k0;
+             ok && Object.keys(parsed).length==={count}-1 &&
+             JSON.stringify(parsed).indexOf('k0')===-1;"
+        );
+        assert!(matches!(vm.eval(&check).unwrap(), JsValue::Boolean(true)));
+    }
+}
+
+#[test]
+fn getter_can_migrate_and_compact_its_receiver_before_the_next_ic_read() {
+    let mut vm = Vm::new();
+    install_dictionary_probe(&mut vm);
+    let read = vm
+        .eval(
+            "(function(){
+        let calls=0;
+        const o={get x(){
+            if(++calls===2){
+                for(let i=0;i<256;i++) this['k'+i]=i;
+                assertDictionary(this);
+                for(let i=0;i<250;i++) delete this['k'+i];
+            }
+            return calls;
+        }};
+        function f(){return o.x;}
+        if(f()!==1 || f()!==2) throw 0;
+        return function(){return f()===3 && o.k255===255 && !('k0' in o);};
+    })();",
+        )
+        .unwrap();
+    vm.set_global("read", read);
+    vm.inner.collect_garbage();
+    assert!(matches!(
+        vm.eval("read();").unwrap(),
+        JsValue::Boolean(true)
+    ));
+}
+
+#[test]
+fn key_beyond_u16_does_not_alias_the_first_slot() {
+    let mut vm = Vm::new();
+    let JsValue::Object(id) = vm
+        .eval("const o={}; for(let i=0;i<256;i++)o['k'+i]=i; o;")
+        .unwrap()
+    else {
+        panic!("expected object")
+    };
+    // Fail cheaply if the shared chain is ever left unbounded again.
+    assert!(vm.inner.get_object(id).storage.shape_id().is_none());
+    vm.set_global("large", JsValue::Object(id));
+    let ok = vm
+        .eval(
+            "for(let i=256;i<=65536;i++)large['k'+i]=i;
+         const keys=Object.keys(large);
+         const distinct=large.k0===0 && large.k65536===65536;
+         large.k65536=-1;
+         const first=large.k0;
+         large.k0=-2;
+         distinct && first===0 && large.k65536===-1 &&
+         keys.length===65537 && keys[0]==='k0' && keys[65536]==='k65536';",
+        )
+        .unwrap();
+    assert!(matches!(ok, JsValue::Boolean(true)));
 }
