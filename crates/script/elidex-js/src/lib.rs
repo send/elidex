@@ -30,6 +30,7 @@ pub mod compiler;
 pub mod error;
 pub mod regexp;
 pub mod span;
+mod stack_guard;
 pub mod token;
 pub mod wtf16;
 // Native functions share a fixed `fn(...) -> Result<JsValue, VmError>` pointer

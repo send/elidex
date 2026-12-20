@@ -1,0 +1,133 @@
+//! HTML §4.10.6 activation and §4.10.22.3 submission through a primary click.
+
+use super::test_support::{base, build_test_content_state_with_url, probe_attr, serve_page};
+use super::{event_handlers, ContentState};
+use crate::ipc::{ModifierState, MouseClickEvent};
+use elidex_layout::HitTestQuery;
+use elidex_plugin::{LayoutBox, Point};
+
+fn page(attrs: &str) -> String {
+    // Fixed positioning is tracked separately in #11-fixed-element-without-layout-box.
+    format!(
+        r#"<!doctype html><form id="f" method="get" action="/base">
+        <button id="b" name="b" value="v" formmethod="post" formaction="/override" {attrs}>Submit</button>
+        </form><div id="log" data-click="0" data-submit="0"></div>"#
+    )
+}
+
+fn click_button(state: &mut ContentState, script: &str) {
+    let result = state.pipeline.eval_script(&format!(
+        "var b=document.getElementById('b'), f=document.getElementById('f'), log=document.getElementById('log'); {script}"
+    ));
+    assert!(result.error.is_none(), "{result:?}");
+    let button = state.pipeline.dom.query_by_tag("button")[0];
+    let bounds = state
+        .pipeline
+        .dom
+        .world()
+        .get::<&LayoutBox>(button)
+        .expect("the submit button has a layout box")
+        .border_box();
+    assert!(
+        bounds.size.width > 0.0 && bounds.size.height > 0.0,
+        "{bounds:?}"
+    );
+    let point = bounds.center();
+    let hit = state
+        .pipeline
+        .hit_test(&HitTestQuery {
+            point,
+            scroll: state.viewport_scroll.scroll_offset,
+        })
+        .expect("hit the centre of the submit button");
+    assert_eq!(hit.entity, button);
+    event_handlers::handle_click(
+        state,
+        &MouseClickEvent {
+            point,
+            client_point: Point::new(f64::from(point.x), f64::from(point.y)),
+            button: 0,
+            mods: ModifierState::default(),
+            placement_seq: 0,
+        },
+    );
+}
+
+#[test]
+fn auto_button_activation_reads_attributes_after_click() {
+    for (attrs, listener, submits) in [
+        ("", "", "1"),
+        ("commandfor=x", "", "0"),
+        ("command=show-popover", "", "0"),
+        ("type=submit commandfor=x", "", "1"),
+        ("", "b.setAttribute('commandfor','x')", "0"),
+        ("commandfor=x", "b.removeAttribute('commandfor')", "1"),
+        ("", "e.preventDefault()", "0"),
+        ("disabled", "", "0"),
+        ("", "b.disabled=true", "0"),
+    ] {
+        let (mut state, _browser) = build_test_content_state_with_url(&page(attrs), base());
+        click_button(
+            &mut state,
+            &format!(
+                r"
+            var clicks=0, submits=0;
+            b.addEventListener('click', function(e) {{
+                log.setAttribute('data-click', String(++clicks)); {listener}
+            }});
+            f.addEventListener('submit', function(e) {{
+                e.preventDefault(); log.setAttribute('data-submit', String(++submits));
+            }});
+        "
+            ),
+        );
+        if attrs != "disabled" {
+            assert_eq!(
+                probe_attr(&state.pipeline, "log", "data-click").as_deref(),
+                Some("1"),
+                "{attrs} {listener}"
+            );
+        }
+        assert_eq!(
+            probe_attr(&state.pipeline, "log", "data-submit").as_deref(),
+            Some(submits),
+            "{attrs} {listener}"
+        );
+    }
+}
+
+#[test]
+fn auto_button_submit_listener_changes_override_but_keeps_entry() {
+    for (attrs, listener, expected) in [
+        ("", "b.setAttribute('commandfor','x')", "GET /base?b=v"),
+        (
+            "",
+            "b.setAttribute('command','show-popover')",
+            "GET /base?b=v",
+        ),
+        ("", "", "POST /override"),
+        (
+            "type=submit",
+            "b.setAttribute('commandfor','x')",
+            "POST /override",
+        ),
+    ] {
+        let (mut state, _browser) = build_test_content_state_with_url(&page(attrs), base());
+        let target = expected.split_once(' ').unwrap().1;
+        serve_page(&mut state, &base().join(target).unwrap(), "<p>done</p>");
+        let network = std::rc::Rc::clone(&state.pipeline.network_handle);
+        click_button(
+            &mut state,
+            &format!("f.addEventListener('submit', function() {{ {listener} }});"),
+        );
+        let requests = network.drain_recorded_requests();
+        assert_eq!(requests.len(), 1, "{attrs} {listener}");
+        let request = &requests[0];
+        let actual = format!(
+            "{} {}",
+            request.method,
+            &request.url[url::Position::BeforePath..]
+        );
+        assert_eq!(actual, expected, "{attrs} {listener}");
+    }
+}

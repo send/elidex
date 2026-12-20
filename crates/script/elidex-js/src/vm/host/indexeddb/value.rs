@@ -50,11 +50,10 @@ fn has_unpaired_surrogate(units: &[u16]) -> bool {
 }
 
 /// A query argument that is either a single key or an `IDBKeyRange`
-/// (W3C IDB §4.5 `get` / `getAll` / `count` / `delete` accept both).
-pub(crate) enum Query {
-    Key(elidex_indexeddb::IdbKey),
-    Range(elidex_indexeddb::IdbKeyRange),
-}
+/// (W3C IDB §4.5 `get` / `getAll` / `count` / `delete` accept both) — the
+/// crate's operation-side type, so a query goes into a `RequestOperation`
+/// unchanged.
+pub(crate) use elidex_indexeddb::KeyQuery as Query;
 
 /// Map a backend [`elidex_indexeddb::BackendError`] to a `DOMException`
 /// wrapper `ObjectId` with the spec-mandated `name` (W3C IDB §3).

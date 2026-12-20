@@ -414,7 +414,7 @@ pub fn try_get_style(dom: &EcsDom, entity: Entity) -> Option<ComputedStyle> {
 /// `None` otherwise.
 #[must_use]
 pub fn get_intrinsic_size(dom: &EcsDom, entity: Entity) -> Option<Size> {
-    replaced_size(dom, entity, None)
+    replaced_size(dom, entity, None).map(|natural| natural.size)
 }
 
 enum ReplacedContent<'a> {
@@ -444,21 +444,34 @@ pub(crate) fn is_replaced(dom: &EcsDom, entity: Entity) -> bool {
     with_replaced_content(dom, entity, |_| ()).is_some()
 }
 
+/// Natural dimensions of a replaced element.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct NaturalSize {
+    pub size: Size,
+    /// Width over height, for content that has a ratio: an image. The size of a form
+    /// control or an `<iframe>` is a default, not a ratio to keep.
+    pub ratio: Option<f32>,
+}
+
 #[allow(clippy::cast_precision_loss)]
 pub(crate) fn replaced_size(
     dom: &EcsDom,
     entity: Entity,
     established: Option<Size>,
-) -> Option<Size> {
+) -> Option<NaturalSize> {
     with_replaced_content(dom, entity, |content| {
-        established.unwrap_or_else(|| match content {
+        let is_image = matches!(content, ReplacedContent::Image(_));
+        let size = established.unwrap_or_else(|| match content {
             ReplacedContent::Image(img) => Size::new(img.width as f32, img.height as f32),
             ReplacedContent::Iframe(frame) => Size::new(frame.width as f32, frame.height as f32),
             ReplacedContent::Control(control) => {
                 let size = elidex_form::form_intrinsic_size(control);
                 Size::new(size.width.max(0.0), size.height.max(0.0))
             }
-        })
+        });
+        let ratio =
+            (is_image && size.width > 0.0 && size.height > 0.0).then(|| size.width / size.height);
+        NaturalSize { size, ratio }
     })
 }
 
