@@ -40,7 +40,7 @@
 //! ## Indexed-property exotic
 //!
 //! `style[i]` (CSSOM §6.6.1 indexed getter) returns the `i`th declared
-//! property name for Inline source; empty string for Computed (per the
+//! property name for Inline source; Computed has no supported indices (per the
 //! deferred-enumeration disclaimer above).  Implemented in
 //! [`try_indexed_get`].
 //!
@@ -495,11 +495,8 @@ fn native_style_remove_property(
 // Indexed-property exotic — dispatched from `ops_element::get_element`.
 // ---------------------------------------------------------------------------
 
-/// `style[i]` (CSSOM §6.6.1 indexed getter) — returns the `i`th declared
-/// property name for Inline source, empty string for Computed (per the
-/// deferred-enumeration disclaimer in module docs).  Returns `None` for
-/// non-numeric / non-canonical-string keys so `.length` / `.cssText`
-/// resolve via the prototype chain.
+/// CSSOM §6.6.1 supports only indices below length. The empty string
+/// sentinel returned by item() denotes an unsupported index here.
 pub(crate) fn try_indexed_get(
     vm: &mut VmInner,
     id: ObjectId,
@@ -528,10 +525,7 @@ pub(crate) fn try_indexed_get(
         _ => return None,
     };
     if !vm.is_bound() {
-        // Post-unbind: indexed access on a retained wrapper returns the
-        // empty string (out-of-range token) — matches the empty-block
-        // behaviour for any index.  All sources share this default.
-        return Some(Ok(JsValue::String(vm.well_known.empty)));
+        return None;
     }
     let mut ctx = NativeContext::new_call(vm);
     let result = match recv {
@@ -552,7 +546,10 @@ pub(crate) fn try_indexed_get(
             ],
         ),
     };
-    Some(result)
+    match result {
+        Ok(JsValue::String(sid)) if sid == ctx.vm.well_known.empty => None,
+        other => Some(other),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -610,7 +607,7 @@ pub(crate) fn try_get(
         Ok(sid) => sid,
         Err(e) => return Some(Err(e)),
     };
-    if key_on_prototype_chain(vm, id, sid) {
+    if is_canonical_numeric_index_key(vm, sid) || key_on_prototype_chain(vm, id, sid) {
         return None;
     }
     if !vm.is_bound() {

@@ -5,6 +5,7 @@
 //! Split from `globals.rs` (pure move) to keep that file under the project's
 //! 1000-line convention.
 
+use super::array_like::{dispatch, Method};
 use super::natives::{
     native_array_constructor, native_array_is_array, native_array_iterator_next,
     native_array_values, native_iterator_self, native_object_assign, native_object_constructor,
@@ -139,8 +140,16 @@ impl VmInner {
         });
         self.array_prototype = Some(arr_proto);
 
+        // Existing array natives own the direct Array path. Borrowed methods
+        // share ToObject and the same live index operations.
+        macro_rules! read {
+            ($method:ident, $old:ident) => {
+                |ctx, this, args| dispatch(ctx, this, args, Method::$method, $old)
+            };
+        }
         // Array.prototype[Symbol.iterator] = native_array_values
-        let iter_fn_id = self.create_native_function("[Symbol.iterator]", native_array_values);
+        let iter_fn_id =
+            self.create_native_function("[Symbol.iterator]", read!(Values, native_array_values));
         let sym_iter_key = PropertyKey::Symbol(self.well_known_symbols.iterator);
         self.define_shaped_property(
             arr_proto,
@@ -168,27 +177,34 @@ impl VmInner {
             ("splice", native_array_splice),
             ("fill", native_array_fill),
             ("copyWithin", native_array_copy_within),
-            ("slice", native_array_slice),
-            ("concat", native_array_concat),
-            ("join", native_array_join),
-            ("indexOf", native_array_index_of),
-            ("lastIndexOf", native_array_last_index_of),
-            ("includes", native_array_includes),
-            ("forEach", native_array_for_each),
-            ("map", native_array_map),
-            ("filter", native_array_filter),
-            ("every", native_array_every),
-            ("some", native_array_some),
-            ("reduce", native_array_reduce),
-            ("reduceRight", native_array_reduce_right),
-            ("find", native_array_find),
-            ("findIndex", native_array_find_index),
-            ("flat", native_array_flat),
-            ("flatMap", native_array_flat_map),
-            ("entries", native_array_entries),
-            ("keys", native_array_keys),
-            ("toString", native_array_to_string),
-            ("toLocaleString", native_array_to_locale_string),
+            ("at", super::array_like::at),
+            ("slice", read!(Slice, native_array_slice)),
+            ("concat", read!(Concat, native_array_concat)),
+            ("join", read!(Join, native_array_join)),
+            ("indexOf", read!(IndexOf, native_array_index_of)),
+            (
+                "lastIndexOf",
+                read!(LastIndexOf, native_array_last_index_of),
+            ),
+            ("includes", read!(Includes, native_array_includes)),
+            ("forEach", read!(ForEach, native_array_for_each)),
+            ("map", read!(Map, native_array_map)),
+            ("filter", read!(Filter, native_array_filter)),
+            ("every", read!(Every, native_array_every)),
+            ("some", read!(Some, native_array_some)),
+            ("reduce", read!(Reduce, native_array_reduce)),
+            ("reduceRight", read!(ReduceRight, native_array_reduce_right)),
+            ("find", read!(Find, native_array_find)),
+            ("findIndex", read!(FindIndex, native_array_find_index)),
+            ("flat", read!(Flat, native_array_flat)),
+            ("flatMap", read!(FlatMap, native_array_flat_map)),
+            ("entries", read!(Entries, native_array_entries)),
+            ("keys", read!(Keys, native_array_keys)),
+            ("toString", read!(ToString, native_array_to_string)),
+            (
+                "toLocaleString",
+                read!(ToLocaleString, native_array_to_locale_string),
+            ),
         ];
         for &(name, func) in methods {
             let fn_id = self.create_native_function(name, func);

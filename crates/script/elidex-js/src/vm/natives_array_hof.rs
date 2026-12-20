@@ -420,9 +420,17 @@ fn create_array_iterator(
             "Array.prototype iterator called on non-array",
         ));
     }
+    Ok(array_iterator(ctx, arr_id, kind))
+}
+
+pub(super) fn array_iterator(
+    ctx: &mut NativeContext<'_>,
+    arr_id: ObjectId,
+    kind: super::value::ArrayIterKind,
+) -> JsValue {
     let iter_obj = ctx.alloc_object(Object {
         kind: ObjectKind::ArrayIterator(super::value::ArrayIterState {
-            array_id: arr_id,
+            array_id: Some(arr_id),
             index: 0,
             kind,
         }),
@@ -430,7 +438,7 @@ fn create_array_iterator(
         prototype: ctx.vm.array_iterator_prototype,
         extensible: true,
     });
-    Ok(JsValue::Object(iter_obj))
+    JsValue::Object(iter_obj)
 }
 
 // ---------------------------------------------------------------------------
