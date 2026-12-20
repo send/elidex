@@ -154,8 +154,8 @@ impl VmInner {
         Ok(())
     }
 
-    // Plan geometric growth explicitly so the collection threshold and
-    // charge are checked before reserving or initializing the new slots.
+    // Charge before reserving. Only alloc_object may collect: bytecode
+    // can hold popped operands in Rust locals across a length write.
     fn reserve_array_growth(
         &mut self,
         id: ObjectId,
@@ -164,11 +164,6 @@ impl VmInner {
     ) -> Result<(), VmError> {
         let target = new.max((capacity * 2).clamp(4, super::ops::DENSE_ARRAY_LEN_LIMIT - 1));
         let bytes = (target - capacity) * size_of::<JsValue>();
-        if self.gc_enabled && self.gc_bytes_since_last.saturating_add(bytes) >= self.gc_threshold {
-            let mut roots = self.push_stack_scope();
-            roots.stack.push(JsValue::Object(id));
-            roots.collect_garbage();
-        }
         let before = self.gc_bytes_since_last;
         self.gc_bytes_since_last = before.saturating_add(bytes);
         let ObjectKind::Array { elements, .. } = &mut self.get_object_mut(id).kind else {
@@ -308,5 +303,26 @@ impl VmInner {
             } => Some((index_to_number(elements.len()), *length_writable)),
             _ => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vm::Vm;
+
+    #[test]
+    fn failed_reservation_restores_charge() {
+        let mut vm = Vm::new();
+        let id = vm.inner.create_array_object(Vec::new());
+        let before = vm.inner.gc_bytes_since_last;
+        // Exceed Vec's byte bound without overflowing the usize charge.
+        let slots = usize::MAX / size_of::<JsValue>();
+        let error = vm.inner.reserve_array_growth(id, slots, 0).unwrap_err();
+        assert!(matches!(
+            error.kind,
+            crate::vm::value::VmErrorKind::RangeError
+        ));
+        assert_eq!(vm.inner.gc_bytes_since_last, before);
     }
 }

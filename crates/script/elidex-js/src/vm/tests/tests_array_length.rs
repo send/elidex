@@ -221,23 +221,24 @@ fn assign_non_extensible_existing_index() {
 }
 
 #[test]
-fn growth_collects_before_reservation_and_keeps_receiver_and_rhs() {
+fn growth_charges_capacity_without_collecting() {
     let mut vm = Vm::new();
     let id = vm.inner.create_array_object(Vec::new());
     let rhs = vm.inner.create_array_object(vec![JsValue::Number(42.0)]);
     let dead = vm.inner.create_array_object(Vec::new());
     vm.inner.gc_enabled = true;
     vm.inner.gc_threshold = 1;
+    let before = vm.inner.gc_bytes_since_last;
     vm.inner
         .write_array_index(id, 3, JsValue::Object(rhs))
         .unwrap();
-    assert!(vm.inner.objects[dead.0 as usize].is_none());
+    assert!(vm.inner.objects[dead.0 as usize].is_some());
     assert!(vm.inner.objects[rhs.0 as usize].is_some());
     assert!(
         matches!(&vm.inner.get_object(id).kind,ObjectKind::Array{elements,..}
         if matches!(elements.get(3),Some(JsValue::Object(r)) if *r==rhs))
     );
-    assert!(vm.inner.gc_bytes_since_last >= 4 * size_of::<JsValue>());
+    assert!(vm.inner.gc_bytes_since_last >= before + 4 * size_of::<JsValue>());
 }
 
 #[test]
@@ -269,4 +270,43 @@ fn named_index_count_tracks_redefinition_deletion_and_shrink() {
             ..
         }
     ));
+}
+
+#[test]
+fn growth_during_coercion_keeps_popped_operands() {
+    for member in [".length", "['length']"] {
+        assert!(eval_bool(&format!(
+            "var a=[];(a{member}={{x:7,valueOf(){{return 1048576}}}}).x===7"
+        )));
+    }
+    for expr in ["[7][k]===7", "[7][k]++===7", "delete [7][k]", "k in [7]"] {
+        assert!(
+            eval_bool(&format!(
+                "var a=[],k={{toString(){{a.length=1048576;return '0'}}}};{expr}"
+            )),
+            "{expr}"
+        );
+    }
+    assert!(eval_bool(
+        "var a=[];({valueOf(){a.length=1048576;return 2}})-({valueOf(){return 1}})===1"
+    ));
+}
+
+#[test]
+fn assign_reads_dense_source_even_when_it_is_the_target() {
+    assert!(eval_bool(
+        "var a=[7];Object.preventExtensions(a);Object.assign(a,a);a[0]===7"
+    ));
+}
+
+#[test]
+fn entries_get_pair_fields_before_coercion() {
+    assert!(eval_bool(
+        "var a=[[{toString(){a.push({0:'x',1:1});return 'x'}},1]];Object.fromEntries(a).x===1"
+    ));
+    assert_eq!(eval_string("var log='',a=[{}];
+        Object.defineProperty(a[0],'0',{get:function(){log+='a';a.length=0;return {toString(){log+='c';return 'x'}}}});
+        Object.defineProperty(a[0],'1',{get:function(){log+='b';return 7}});
+        var x=Object.fromEntries(a).x; log+'-'+x"),"abc-7");
+    expect_type_error("Object.fromEntries([7])");
 }

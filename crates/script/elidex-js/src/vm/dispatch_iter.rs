@@ -55,7 +55,8 @@ impl VmInner {
         while let Some(value) = frame.iter_next_with_method(iterator, next)? {
             if let JsValue::Object(arr_id) = arr_val {
                 if let ObjectKind::Array { elements, .. } = &frame.get_object(arr_id).kind {
-                    frame.write_array_index(arr_id, elements.len(), value)?;
+                    let index = elements.len();
+                    frame.write_array_index(arr_id, index, value)?;
                 }
             }
         }

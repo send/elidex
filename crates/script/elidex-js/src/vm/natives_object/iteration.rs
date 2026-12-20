@@ -96,7 +96,11 @@ pub(in super::super) fn native_object_assign(
         };
         let target_is_array = matches!(ctx.get_object(target_id).kind, ObjectKind::Array { .. });
         for key in keys {
-            let value = ctx.get_property_value(src_id, key)?;
+            let raw = match key {
+                PropertyKey::String(s) => JsValue::String(s),
+                PropertyKey::Symbol(s) => JsValue::Symbol(s),
+            };
+            let value = ctx.vm.get_element(source, raw)?;
             // §20.1.2.1 step 5.c.iii.2: Set(O, nextKey, propValue, true).
             // Throw TypeError if target is non-extensible and key is new.
             if ctx.vm.is_array_length(target_id, key) {
@@ -188,35 +192,18 @@ pub(in super::super) fn native_object_from_entries(
         let Some(&pair_val) = elements.get(i) else {
             break;
         };
-        let JsValue::Object(pair_id) = pair_val else {
+        let JsValue::Object(_) = pair_val else {
             return Err(VmError::type_error(
                 "Iterator value is not an entry-like object",
             ));
         };
-        let pair_obj = roots.get_object(pair_id);
-        let (key_val, val_val) = match &pair_obj.kind {
-            ObjectKind::Array {
-                elements: elems, ..
-            } => (
-                elems
-                    .first()
-                    .copied()
-                    .unwrap_or(JsValue::Undefined)
-                    .or_undefined(),
-                elems
-                    .get(1)
-                    .copied()
-                    .unwrap_or(JsValue::Undefined)
-                    .or_undefined(),
-            ),
-            _ => {
-                return Err(VmError::type_error(
-                    "Iterator value is not an entry-like object",
-                ))
-            }
-        };
+        // §24.1.1.2 AddEntriesFromIterable: either Get can run a getter.
         let mut pair = roots.push_stack_scope();
-        pair.stack.extend([key_val, val_val]);
+        pair.stack.push(pair_val);
+        let key_val = pair.get_element(pair_val, JsValue::Number(0.0))?;
+        pair.stack.push(key_val);
+        let val_val = pair.get_element(pair_val, JsValue::Number(1.0))?;
+        pair.stack.push(val_val);
         let pk = to_property_key(&mut NativeContext::new_call(&mut pair), key_val)?;
         pair.upsert_data_property(
             obj_id,
