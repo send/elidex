@@ -258,8 +258,16 @@ fn m7_slot() {
         let mut p = slotted();
         let a = read(&mut p, ASSIGNED);
         assert_eq!(a, "1/true/true/0");
+        eval(&mut p, "host.style.display='table'");
         pass(&mut p, r);
-        produced(&p, "host");
+        // BF-1 skips assigned cells under a block. A table still creates
+        // a row, anchored inside the shadow root that contains the slot.
+        let root = p.dom.get_shadow_root(id(&p, "host")).unwrap();
+        assert!(p.dom.children_iter(root).any(|child| p
+            .dom
+            .world()
+            .get::<&AnonymousTableMarker>(child)
+            .is_ok()));
         p.animation_microtask_checkpoint();
         let b = read(&mut p, ASSIGNED);
         eval(&mut p, "host.appendChild(cell)");

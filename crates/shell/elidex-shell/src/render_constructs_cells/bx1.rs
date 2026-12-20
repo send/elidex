@@ -8,7 +8,6 @@ fn c_hit_stale_removed() {
 }
 
 #[test]
-#[ignore = "#11-render-constructs-in-dom-tree C-roots: passes once BX-1 lands"]
 fn c_roots_pool() {
     let mut p = crate::render_constructs_effects::pool();
     let roots = p.dom.root_entities();

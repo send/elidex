@@ -102,11 +102,20 @@ pub(super) fn read(p: &mut PipelineResult, expression: &str) -> String {
         .into_owned()
 }
 
+// Keep the fallback list outside the mutable #rules sheet. All fixtures,
+// including generated text and content-state input tests, inherit it.
+pub(crate) fn fixture_css(rules: &str) -> String {
+    format!("body{{font-family:Arial, 'Liberation Sans', 'DejaVu Sans', 'Noto Sans'}}{rules}")
+}
+
 // The interactive builder already resolves style. Activate the fixture only
 // after that initial pass so the first observed render really is the first.
 pub(super) fn fixture(html: &str, css: &str) -> PipelineResult {
     let mut p = build_pipeline_interactive(
-        &format!("<!doctype html><style id='rules'></style><body>{html}"),
+        &format!(
+            "<!doctype html><style>{}</style><style id='rules'></style><body>{html}",
+            fixture_css("")
+        ),
         "",
     );
     eval(
@@ -123,8 +132,8 @@ pub(super) const TABLE_CSS: &str = "#table{display:table} #cell,#x,#y{display:ta
 pub(super) fn table() -> PipelineResult {
     fixture(TABLE_HTML, TABLE_CSS)
 }
-// Start with two disjoint orphan runs. Re-enter W2 with a fresh row,
-// after removing both old runs. One pooled table has no consumer.
+// Remove both orphan runs and introduce a fresh row. BF-1 keeps the
+// old wrappers attached instead of detaching them into a reuse pool.
 pub(super) fn pool() -> PipelineResult {
     fixture("<div id='block'><div id='one'>1</div><div>gap</div><div id='two'>2</div><div id='fresh'>3</div></div><div id='table'><div id='x'>X</div></div>",
         "#one,#two{display:table-row}#table{display:table}#x{display:table-cell}")

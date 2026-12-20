@@ -147,7 +147,6 @@ fn c_xy() {
 
 // C-slot: slot signals and parentage now, box location at BX-4.
 #[test]
-#[ignore = "#11-render-constructs-in-dom-tree C-slot: passes once BX-4 lands"]
 fn c_slot() {
     let mut p = rows::slotted();
     eval(
@@ -164,7 +163,6 @@ fn c_slot() {
 }
 
 #[test]
-#[ignore = "#11-render-constructs-in-dom-tree C-range: passes once BX-4 lands"]
 fn c_range() {
     let (a, b) = rows::range("T", false);
     assert_eq!(b, a);
@@ -189,7 +187,6 @@ fn c_ce() {
 }
 
 #[test]
-#[ignore = "#11-render-constructs-in-dom-tree C-focus: passes once BX-4 lands"]
 fn c_focus() {
     let mut p = xy(false);
     eval(

@@ -1,11 +1,11 @@
 //! Test-only access to content-state observations and real input handlers.
 use super::{event_handlers, test_support::build_test_content_state};
-use crate::render_constructs_effects::{eval, id, read};
+use crate::render_constructs_effects::{eval, fixture_css, id, read};
 use elidex_plugin::Point;
 
 pub(crate) fn ticks(measure: bool) -> [(u64, u64, bool); 2] {
     let (mut state, _browser) =
-        build_test_content_state("<p id='p'></p>", "p::before{content:'x'}");
+        build_test_content_state("<p id='p'></p>", &fixture_css("p::before{content:'x'}"));
     let version = |p: &crate::PipelineResult| p.dom.inclusive_descendants_version(p.document);
     let readings = std::array::from_fn(|_| {
         let before = version(&state.pipeline);
@@ -27,7 +27,7 @@ pub(crate) fn ticks(measure: bool) -> [(u64, u64, bool); 2] {
 pub(crate) fn input(click: bool) {
     let (mut state, _browser) = build_test_content_state(
         "<main id='main'><p id='p' tabindex='0'></p></main>",
-        "body,p{margin:0}p::before{content:'x';font:20px/24px serif}",
+        &fixture_css("body,p{margin:0}p::before{content:'x';font-size:20px;line-height:24px}"),
     );
     state.re_render();
     let point = Point::new(4., 10.);
