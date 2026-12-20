@@ -1,6 +1,6 @@
 use elidex_navigation::loader::load_document;
 use elidex_net::{broker::NetworkHandle, HttpVersion, Response};
-use elidex_plugin::{background::BackgroundImage, ComputedStyle, Size};
+use elidex_plugin::{background::BackgroundImage, ComputedStyle, SandboxingFlagSet, Size};
 use url::Url;
 
 fn response(url: &Url, content_type: &str, body: &'static str) -> (Url, Result<Response, String>) {
@@ -40,7 +40,7 @@ fn loaded_author_backgrounds() {
             "#linked {background-image:url(link.png)}",
         ),
     ]);
-    let mut page = load_document(&url, &handle, None).unwrap();
+    let mut page = load_document(&url, &handle, None, SandboxingFlagSet::unsandboxed()).unwrap();
     assert_eq!(page.stylesheets.len(), 2);
     let sheets: Vec<_> = page.stylesheets.iter().collect();
     elidex_style::resolve_styles(&mut page.dom, &sheets, Size::new(800., 600.));
@@ -115,7 +115,7 @@ fn loaded_author_backgrounds_share_a_decode_and_survive_failure() {
         ),
         ok,
     ]);
-    let mut page = load_document(&url, &handle, None).unwrap();
+    let mut page = load_document(&url, &handle, None, SandboxingFlagSet::unsandboxed()).unwrap();
     let sheets: Vec<_> = page.stylesheets.iter().collect();
     elidex_style::resolve_styles(&mut page.dom, &sheets, Size::new(800., 600.));
     let _ = handle.drain_recorded_requests();
