@@ -487,7 +487,7 @@ fn infinite_calc_offsets_produce_bounded_tiles() {
         dom.set_attribute(
             node,
             "style",
-            &format!("background-position:calc({}px / 0) 0", expected.signum()),
+            format!("background-position:calc({}px / 0) 0", expected.signum()),
         );
         elidex_style::resolve_styles(&mut dom, &[], Size::new(800., 600.));
         let style = dom.world().get::<&ComputedStyle>(node).unwrap();

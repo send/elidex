@@ -175,7 +175,10 @@ fn computed_tracks_and_basis_match_absolute_lengths() {
     let style=style_for("flex:0 0 calc(10svw);grid-template-columns:calc(calc(80px)) minmax(calc(-1px),calc(5dvh)) 1fr");
     assert_eq!(style.flex_basis, elidex_plugin::FlexBasis::Length(80.));
     let control = style_for("grid-template-columns:80px minmax(0px,30px) 1fr");
-    assert_ne!(control.grid_template_columns, Default::default());
+    assert_ne!(
+        control.grid_template_columns,
+        elidex_plugin::GridTrackList::default()
+    );
     assert_eq!(style.grid_template_columns, control.grid_template_columns);
 }
 
