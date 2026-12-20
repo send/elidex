@@ -272,6 +272,17 @@ fn box_font_keeps_zero_in_both_absolute_units() {
 }
 
 #[test]
+fn calc_known_basis_cancels_before_multiplication() {
+    let s = sheet(
+        "@page {size:100px; margin:0; margin-left:calc((100px - 100%) * 1e18 + 10px)}",
+        Origin::Author,
+    );
+    let page = prepare(&[&s]).select(1, false).geometry;
+    assert_eq!(page.margins.left, 10.);
+    assert_eq!(page.area().size.width, 90.);
+}
+
+#[test]
 fn compound_percentage_preserves_finite_quotient() {
     let s = sheet(
         "@page {size:200px; margin:0; margin-left:calc(50% * 1e37 / 1e37)}",

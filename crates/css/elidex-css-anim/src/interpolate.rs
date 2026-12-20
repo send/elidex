@@ -146,7 +146,7 @@ pub fn interpolate_color(from: &CssColor, to: &CssColor, t: f64) -> CssColor {
 ///
 /// Properties not yet interpolatable:
 /// - `filter`, `clip-path`: require dedicated `ComputedStyle` fields
-/// - `background-position`, `background-size`: stored in `BackgroundLayer`, not as `CssValue`
+/// - `background-position`, `background-size`: stored in `BackgroundLists`, not as `CssValue`
 pub const ANIMATABLE_PROPERTIES: &[&str] = &[
     // Transforms
     "transform",

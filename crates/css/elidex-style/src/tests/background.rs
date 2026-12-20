@@ -33,19 +33,23 @@ fn background_shorthand_image_and_reset() {
         "red url(a.png), none",
     ] {
         let style = resolve_background(value);
-        let layers = style.background_layers.as_deref().unwrap_or_default();
+        let layers = style.backgrounds().layers().collect::<Vec<_>>();
+        let layers = layers.as_slice();
         let expected = match value {
-            "none" => layers.is_empty() && style.background_color == CssColor::TRANSPARENT,
+            "none" => {
+                matches!(layers,[layer] if *layer.image==BackgroundImage::None)
+                    && style.background_color == CssColor::TRANSPARENT
+            }
             "none none" | "red url(a.png), none" => {
-                matches!(layers, [layer] if layer.image == BackgroundImage::Url("prior.png".into()))
+                matches!(layers, [layer] if *layer.image == BackgroundImage::Url("prior.png".into()))
                     && style.background_color == CssColor::RED
             }
             "#fff url(a.png)" => {
-                matches!(layers, [layer] if layer.image == BackgroundImage::Url("a.png".into()))
+                matches!(layers, [layer] if *layer.image == BackgroundImage::Url("a.png".into()))
                     && style.background_color == CssColor::WHITE
             }
             "url(a.png) no-repeat" => {
-                matches!(layers, [layer] if layer.image == BackgroundImage::Url("a.png".into())
+                matches!(layers, [layer] if *layer.image == BackgroundImage::Url("a.png".into())
                     && layer.repeat.x == BgRepeatAxis::NoRepeat && layer.repeat.y == BgRepeatAxis::NoRepeat)
                     && style.background_color == CssColor::TRANSPARENT
             }
@@ -103,9 +107,9 @@ fn background_layers_keep_pairs_and_nested_commas() {
     let text = "linear-gradient(red, blue) center / cover content-box no-repeat repeat border-box, url(b.png) top / 20px auto repeat-x #fff";
     let style = resolve_background(text);
     assert_eq!(style.background_color, CssColor::WHITE);
-    let layers = style.background_layers.unwrap();
+    let layers = style.backgrounds().layers().collect::<Vec<_>>();
     assert_eq!(layers.len(), 2);
-    assert_eq!(layers[0].size, BgSize::Cover);
+    assert_eq!(*layers[0].size, BgSize::Cover);
     assert_eq!(layers[0].position.y, BgPositionAxis::Percentage(50.0));
     assert_eq!(layers[0].repeat.x, BgRepeatAxis::NoRepeat);
     assert_eq!(layers[0].repeat.y, BgRepeatAxis::Repeat);
@@ -147,9 +151,9 @@ fn background_substitution_and_recovery_preserve_image() {
     resolve_styles(&mut dom, &[&sheet], Size::new(800., 600.));
     let style = get_style(&dom, body);
     assert_eq!(style.color, CssColor::BLUE);
-    let layers = style.background_layers.unwrap();
-    assert_eq!(layers[0].image, BackgroundImage::Url("x.png".into()));
-    assert_eq!(layers[0].size, elidex_plugin::background::BgSize::Cover);
+    let layers = style.backgrounds().layers().collect::<Vec<_>>();
+    assert_eq!(*layers[0].image, BackgroundImage::Url("x.png".into()));
+    assert_eq!(*layers[0].size, elidex_plugin::background::BgSize::Cover);
 }
 
 #[test]
@@ -164,7 +168,7 @@ fn background_omits_initial_components_and_round_trips_all_members() {
         ("border-box border-box", "border-box"),
         ("content-box padding-box", "content-box padding-box"),
         ("0% 0% / 10px", "0% 0% / 10px auto"),
-        ("center / cover", "50% 50% / cover"),
+        ("center / cover", "center center / cover"),
         ("url(x.png) no-repeat", "url(\"x.png\") no-repeat"),
     ] {
         let style = elidex_css::parse_inline_style(&format!("background: {input}"), Some(registry));
@@ -198,4 +202,88 @@ fn background_size_rejects_non_lengths() {
             CssColor::RED
         );
     }
+}
+
+fn background_sheet(css: &str) -> ComputedStyle {
+    let sheet =
+        parse_stylesheet_with_registry(css, Origin::Author, default_css_property_registry());
+    let (mut dom, _, _, body) = build_simple_dom();
+    resolve_styles(&mut dom, &[&sheet], Size::new(800., 600.));
+    get_style(&dom, body)
+}
+
+#[test]
+fn computed_background_none_layers_and_shorthand() {
+    let style =
+        resolve_background("none center / cover, none right bottom no-repeat content-box red");
+    let read = |name| serialize_resolved_value(name, &style);
+    assert_eq!(read("background-image"), "none, none");
+    assert_eq!(read("background-position"), "50% 50%, 100% 100%");
+    assert_eq!(read("background-size"), "cover, auto auto");
+    assert_eq!(read("background-clip"), "border-box, content-box");
+    assert_eq!(
+        read("background"),
+        format!(
+            "50% 50% / cover, 100% 100% no-repeat content-box {}",
+            read("background-color")
+        )
+    );
+}
+
+#[test]
+fn computed_background_keeps_unmatched_lists() {
+    for images in ["none", "none, none, none"] {
+        let style = background_sheet(&format!("body {{background-image:{images};background-size:10px, cover; background-clip:content-box, padding-box; background-repeat:space}}"));
+        let read = |name| serialize_resolved_value(name, &style);
+        assert_eq!(read("background-size"), "10px auto, cover");
+        assert_eq!(read("background-clip"), "content-box, padding-box");
+        assert_eq!(read("background-repeat"), "space");
+        assert_eq!(read("background"), "");
+    }
+}
+
+#[test]
+fn computed_background_inherits_resolved_units_without_images() {
+    let style = background_sheet("html {font-size:20px; background-position:1em 2em; background-size:3em 4em} body {font-size:10px; background-position:inherit; background-size:inherit}");
+    assert_eq!(
+        serialize_resolved_value("background-position", &style),
+        "20px 40px"
+    );
+    assert_eq!(
+        serialize_resolved_value("background-size", &style),
+        "60px 80px"
+    );
+}
+
+#[test]
+fn computed_background_deferred_percentages_and_specified_keywords() {
+    let inline = elidex_css::parse_inline_style(
+        "background:top left / 10px",
+        Some(default_css_property_registry()),
+    );
+    assert_eq!(inline.get("background-position"), Some("left top"));
+    let style = background_sheet(
+        "body {font-size:20px; background:calc(50% - 1em) top / calc(25% + 2em) auto}",
+    );
+    assert_eq!(
+        serialize_resolved_value("background-position", &style),
+        "calc(50% - 20px) 0%"
+    );
+    assert_eq!(
+        serialize_resolved_value("background-size", &style),
+        "calc(25% + 40px) auto"
+    );
+}
+
+#[test]
+fn calc_unknown_basis_preserves_zero_terms() {
+    let style=background_sheet("body {background-position:calc(100% - 100% + 1px) calc(0%);background-size:calc(50% + 0px) calc(0% - 5px)}");
+    assert_eq!(
+        serialize_resolved_value("background-position", &style),
+        "calc(0% + 1px) 0%"
+    );
+    assert_eq!(
+        serialize_resolved_value("background-size", &style),
+        "calc(50% + 0px) calc(0% - 5px)"
+    );
 }

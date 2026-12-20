@@ -121,6 +121,9 @@ pub(super) fn serialize(pairs: &[(&str, &str)]) -> Option<String> {
         .iter()
         .map(|name| BackgroundHandler.initial_value(name).to_css_string())
         .collect();
+    // Resolved colors and declared colors use different alpha precision.
+    let initial_color = *color == initial[0]
+        || *color == elidex_plugin::CssColor::TRANSPARENT.to_resolved_value_string();
     let mut result = Vec::new();
     for i in 0..images.len() {
         let mut layer = Vec::new();
@@ -145,7 +148,7 @@ pub(super) fn serialize(pairs: &[(&str, &str)]) -> Option<String> {
                 layer.push(clips[i]);
             }
         }
-        if i + 1 == images.len() && *color != initial[0] {
+        if i + 1 == images.len() && !initial_color {
             layer.push(color);
         }
         if layer.is_empty() {
