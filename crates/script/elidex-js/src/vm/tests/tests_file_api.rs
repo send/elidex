@@ -190,7 +190,7 @@ fn name_converts_to_usv_string() {
     let mut vm = Vm::new();
     assert!(eval_bool(
         &mut vm,
-        r#"new File([], '\uD800\uD83D\uDE00\uDC00').name === '\uFFFD😀\uFFFD';"#
+        r"new File([], '\uD800\uD83D\uDE00\uDC00').name === '\uFFFD😀\uFFFD';"
     ));
 }
 
