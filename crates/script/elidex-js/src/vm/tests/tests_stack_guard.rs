@@ -138,3 +138,33 @@ fn the_bound_is_the_running_threads() {
         );
     }
 }
+
+/// On Windows the bound lies above what the OS keeps for handling a stack
+/// overflow, and reading it leaves that guarantee as it was.
+#[test]
+#[cfg(target_os = "windows")]
+#[allow(unsafe_code)]
+fn the_bound_is_above_the_windows_guarantee() {
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentThreadStackLimits, SetThreadStackGuarantee,
+    };
+    fn guarantee() -> usize {
+        let mut bytes = 0;
+        // SAFETY: the pointer is to a live local; 0 only asks for the value.
+        assert_ne!(unsafe { SetThreadStackGuarantee(&raw mut bytes) }, 0);
+        bytes as usize
+    }
+    on_thread(PAGE_THREAD, || {
+        let (mut low, mut high) = (0, 0);
+        // SAFETY: both pointers are to live locals.
+        unsafe { GetCurrentThreadStackLimits(&raw mut low, &raw mut high) };
+        let before = guarantee();
+        assert!(before > 0, "std asks for a guarantee on every thread");
+        let bound = test_seam::bound();
+        assert!(
+            bound > low + before,
+            "bound {bound:#x}, low {low:#x}, guarantee {before:#x}"
+        );
+        assert_eq!(guarantee(), before);
+    });
+}
