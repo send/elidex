@@ -302,20 +302,136 @@ fn parse_gap_zero_shorthand() {
 // --- List-style shorthand ---
 
 #[test]
-fn parse_list_style_shorthand() {
-    let decls = parse_single("list-style", "square");
-    assert_eq!(decls.len(), 1);
-    assert_eq!(decls[0].property, "list-style-type");
-    assert_eq!(decls[0].value, CssValue::Keyword("square".into()));
+fn list_style_declaration_boundaries() {
+    for name in ["list-style-type", "list-style"] {
+        let type_index = usize::from(name == "list-style");
+        for (value, expected) in [
+            ("square", Some(("square", false))),
+            (
+                r"\75 pper-roman/**/ !important",
+                Some(("upper-roman", true)),
+            ),
+            ("42", None),
+            ("unrepresented", None),
+            ("circle !", None),
+            ("square square", None),
+            (
+                "square inside",
+                (name == "list-style").then_some(("square", false)),
+            ),
+            ("square !important extra", None),
+        ] {
+            let css = format!("list-style-type: disc; {name}: {value}; color: red");
+            let inline = parse_decls(&css);
+            let sheet = crate::parse_stylesheet(&format!("li {{ {css} }}"), Origin::Author);
+            for decls in [&inline, &sheet.rules[0].declarations] {
+                assert_eq!(
+                    decls.len(),
+                    if expected.is_some() {
+                        3 + type_index
+                    } else {
+                        2
+                    },
+                    "{css}"
+                );
+                assert_eq!(decls[0].value, CssValue::Keyword("disc".into()));
+                assert_eq!(decls.last().unwrap().property, "color");
+                if let Some((keyword, important)) = expected {
+                    assert_eq!(decls[1 + type_index].property, "list-style-type");
+                    assert_eq!(
+                        decls[1 + type_index].value,
+                        CssValue::Keyword(keyword.into())
+                    );
+                    assert_eq!(decls[1 + type_index].important, important);
+                }
+            }
+            // Priority is separate from a CSSOM value.
+            assert_eq!(
+                parse_value_for_property(name, value, None).is_some(),
+                expected.is_some_and(|(_, important)| !important),
+                "{css}"
+            );
+        }
+        let escaped = parse_value_for_property(name, r"\75 pper-roman/**/", None).unwrap();
+        assert_eq!(escaped.len(), 1 + type_index);
+        assert_eq!(escaped[type_index].property, "list-style-type");
+        assert_eq!(
+            escaped[type_index].value,
+            CssValue::Keyword("upper-roman".into())
+        );
+        let pending = parse_single(name, "var(--style)");
+        assert_eq!(pending[0].property, name);
+        assert!(matches!(pending[0].value, CssValue::Pending(_)));
+        let initial = parse_single(name, "initial");
+        assert_eq!(initial.len(), 1 + type_index);
+        if name == "list-style" {
+            assert_eq!(initial[0].property, "list-style-position");
+        }
+        assert_eq!(initial[type_index].property, "list-style-type");
+        assert!(initial.iter().all(|decl| decl.value == CssValue::Initial));
+    }
 }
 
 #[test]
-fn parse_list_style_shorthand_with_important() {
-    let decls = parse_decls("list-style: disc !important");
-    assert_eq!(decls.len(), 1);
-    assert_eq!(decls[0].property, "list-style-type");
-    assert_eq!(decls[0].value, CssValue::Keyword("disc".into()));
-    assert!(decls[0].important);
+fn parse_list_style_shorthand() {
+    for (input, kind, position) in [
+        ("square", "square", "outside"),
+        ("inside", "disc", "inside"),
+        ("outside", "disc", "outside"),
+        ("none", "none", "outside"),
+        ("none outside", "none", "outside"),
+        ("inside none", "none", "inside"),
+        ("none inside", "none", "inside"),
+        ("none none", "none", "outside"),
+        ("none inside none", "none", "inside"),
+        ("none disc", "disc", "outside"),
+        ("disc none", "disc", "outside"),
+        ("inside square none", "square", "inside"),
+        ("inside none square", "square", "inside"),
+        ("none square inside", "square", "inside"),
+        ("none inside square", "square", "inside"),
+        ("square inside none", "square", "inside"),
+        (r"square/**/NoNe \69 nside", "square", "inside"),
+    ] {
+        let decls = parse_decls(&format!("list-style: {input} !important"));
+        assert_eq!(decls.len(), 2, "{input}");
+        assert_eq!(decls[0].property, "list-style-position");
+        assert_eq!(decls[0].value, CssValue::Keyword(position.into()));
+        assert_eq!(decls[1].property, "list-style-type");
+        assert_eq!(decls[1].value, CssValue::Keyword(kind.into()));
+        assert!(decls.iter().all(|d| d.important));
+    }
+}
+
+#[test]
+fn list_style_rejects_conflicts_and_unsupported_images_atomically() {
+    for input in [
+        "none none disc",
+        "square none none",
+        "none none none",
+        "inside outside",
+        "inside inside",
+        "circle square",
+        "inside inherit",
+        "url(a) none",
+        "inside url(a)",
+        "linear-gradient(red, blue) square",
+        "inside / square",
+        "inside !bad",
+    ] {
+        assert!(
+            parse_value_for_property("list-style", input, None).is_none(),
+            "{input}"
+        );
+        let css = format!("list-style-type: circle; list-style: {input}; color: red");
+        let inline = parse_decls(&css);
+        let sheet = crate::parse_stylesheet(&format!("li {{ {css} }}"), Origin::Author);
+        for decls in [&inline, &sheet.rules[0].declarations] {
+            assert_eq!(decls.len(), 2, "{input}");
+            assert_eq!(decls[0].value, CssValue::Keyword("circle".into()));
+            assert_eq!(decls[1].property, "color");
+        }
+    }
 }
 
 // --- Font shorthand ---
