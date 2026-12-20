@@ -9,6 +9,40 @@ fn setup() -> (EcsDom, Entity, SessionCore) {
 }
 
 #[test]
+fn registered_background_round_trip_and_removal() {
+    let (mut dom, elem, mut session) = setup();
+    let property = JsValue::String("background".into());
+    let args = [
+        property.clone(),
+        JsValue::String("url(a.png) center / cover no-repeat".into()),
+        JsValue::String("important".into()),
+    ];
+    StyleSetProperty
+        .invoke(elem, &args, &mut session, &mut dom)
+        .unwrap();
+    let key = [property];
+    assert_eq!(
+        StyleGetPropertyPriority
+            .invoke(elem, &key, &mut session, &mut dom)
+            .unwrap(),
+        JsValue::String("important".into())
+    );
+    let value = StyleGetPropertyValue
+        .invoke(elem, &key, &mut session, &mut dom)
+        .unwrap();
+    assert!(
+        matches!(&value, JsValue::String(s) if s.to_scalar().contains("a.png") && s.to_scalar().contains("cover"))
+    );
+    assert_eq!(
+        StyleRemoveProperty
+            .invoke(elem, &key, &mut session, &mut dom)
+            .unwrap(),
+        value
+    );
+    assert_eq!(inline_property_value(&dom, elem, "background-image"), "");
+}
+
+#[test]
 fn registered_transition_priority_and_removal_use_all_four_members() {
     let (mut dom, elem, mut session) = setup();
     dom.set_attribute(elem, "style", "transition: initial !important; color: red");
@@ -567,18 +601,7 @@ fn css_text_round_trip() {
     assert!(text_s.to_scalar().contains("display: block"));
 }
 
-/// REGRESSION (Codex PR#473 R2) — a later whole-shorthand `var()` for an
-/// UNCOVERED shorthand must win over the earlier expanded longhands. The parser
-/// stores `background: var(--bg)` as a direct `background` declaration (a var
-/// cannot expand to longhands) while `background: initial` expands to eight
-/// `background-*: initial` longhands, so both coexist in the block. The
-/// value-KIND gate must NOT reconstruct `"initial"` from those longhands and
-/// preempt the caller's `.or_else` fallback to the direct — later, order-of-
-/// appearance-winning (css-cascade-4 §6.1) — declaration
-/// (css-values-5 #pending-substitution-value:
-/// `getPropertyValue("background")` ==
-/// `"var(--bg)"`). Handler coverage is checked before the gate, so the uncovered
-/// `background` yields `None` and the fallback fires.
+/// A later pending shorthand wins over earlier expanded members.
 #[test]
 fn later_whole_shorthand_var_wins_over_earlier_expanded_longhands() {
     let (mut dom, elem, mut session) = setup();

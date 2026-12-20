@@ -97,18 +97,6 @@ fn global_keyword_expands_text_decoration_shorthand() {
 }
 
 #[test]
-fn global_keyword_expands_background_shorthand() {
-    let decls = parse_single("background", "inherit");
-    assert_eq!(decls.len(), 8);
-    assert_eq!(decls[0].property, "background-color");
-    assert_eq!(decls[0].value, CssValue::Inherit);
-    assert_eq!(decls[1].property, "background-image");
-    assert_eq!(decls[1].value, CssValue::Inherit);
-    assert_eq!(decls[7].property, "background-attachment");
-    assert_eq!(decls[7].value, CssValue::Inherit);
-}
-
-#[test]
 fn global_keyword_expands_border_bottom_shorthand() {
     let decls = parse_single("border-bottom", "inherit");
     assert_eq!(decls.len(), 3);
@@ -464,30 +452,6 @@ fn font_shorthand_invalid_missing_family() {
     assert!(decls.is_empty());
 }
 
-// --- Background shorthand ---
-
-#[test]
-fn parse_background_hex_color() {
-    let decls = parse_single("background", "#ff0000");
-    assert_eq!(decls.len(), 8);
-    assert!(decls[1..]
-        .iter()
-        .all(|decl| decl.value == CssValue::Initial));
-    assert_eq!(decls[0].property, "background-color");
-    assert_eq!(decls[0].value, CssValue::Color(CssColor::RED));
-}
-
-#[test]
-fn parse_background_named_color() {
-    let decls = parse_single("background", "red");
-    assert_eq!(decls.len(), 8);
-    assert!(decls[1..]
-        .iter()
-        .all(|decl| decl.value == CssValue::Initial));
-    assert_eq!(decls[0].property, "background-color");
-    assert_eq!(decls[0].value, CssValue::Color(CssColor::RED));
-}
-
 // --- Content property ---
 
 #[test]
@@ -618,7 +582,6 @@ fn physical_shorthands_expand_all_supported_members() {
         ("gap", "1px"),
         ("list-style", "disc"),
         ("font", "12px serif"),
-        ("background", "red"),
         ("border-spacing", "2px"),
         ("grid-column", "1"),
         ("grid-row", "1"),
@@ -644,4 +607,45 @@ fn physical_shorthands_expand_all_supported_members() {
         }
     }
     assert!(mismatches.is_empty(), "{mismatches:#?}");
+}
+
+#[test]
+fn inset_assigns_physical_sides_in_order() {
+    let sides = ["top", "right", "bottom", "left"];
+    for (text, expected) in [
+        ("0", ["0px"; 4]),
+        ("auto -2px", ["auto", "-2px", "auto", "-2px"]),
+        ("1px 25% auto", ["1px", "25%", "auto", "25%"]),
+        (
+            "calc(1px + 2px) 2em -3% auto",
+            ["calc(1px + 2px)", "2em", "-3%", "auto"],
+        ),
+        ("inherit", ["inherit"; 4]),
+        ("unset", ["unset"; 4]),
+    ] {
+        let decls = parse_single("inset", &format!("{text} !important"));
+        assert_eq!(decls.len(), 4, "{text}");
+        for ((d, side), v) in decls.iter().zip(sides).zip(expected) {
+            assert_eq!(d.property, side);
+            assert_eq!(d.value.to_css_string(), v);
+            assert!(d.important);
+        }
+    }
+}
+
+#[test]
+fn invalid_inset_is_discarded_as_a_whole() {
+    for text in [
+        "",
+        "1",
+        "auto, 1px",
+        "1px auto 0 0 5px",
+        "1px bogus",
+        "auto inherit",
+        "unset 0",
+        "calc(2px + 3)",
+        "1foo",
+    ] {
+        assert!(parse_single("inset", text).is_empty(), "{text}");
+    }
 }

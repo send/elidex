@@ -715,3 +715,37 @@ fn exit_cleanup_abrupt_iterator_preserves_const_assignment_throw() {
     );
     assert_eq!(observed, "TypeError,1,1,1");
 }
+
+#[test]
+fn collections_iterators_share_identity_method() {
+    assert!(eval_bool(
+        "var a = [].values(), s = 'a'[Symbol.iterator]();
+         var ap = Object.getPrototypeOf(a), sp = Object.getPrototypeOf(s);
+         var common = Object.getPrototypeOf(ap);
+         ap !== sp && common !== Object.prototype && Object.getPrototypeOf(sp) === common &&
+         common.hasOwnProperty(Symbol.iterator) && !ap.hasOwnProperty(Symbol.iterator) &&
+         !sp.hasOwnProperty(Symbol.iterator) && a[Symbol.iterator]() === a &&
+         s[Symbol.iterator]() === s && a[Symbol.iterator] === s[Symbol.iterator];"
+    ));
+}
+
+#[test]
+fn collections_generators_inherit_iterator_through_function_prototype() {
+    assert!(eval_bool(
+        "function* g() { yield 7; }
+         var it = g(), gp = Object.getPrototypeOf(g.prototype);
+         var parent = Object.getPrototypeOf(gp), sym = Symbol.iterator;
+         var shared = [].values()[sym];
+         Object.getPrototypeOf(it) === g.prototype &&
+         Object.getPrototypeOf(g.call(null)) === g.prototype &&
+         !g.prototype.hasOwnProperty(sym) && !gp.hasOwnProperty(sym) &&
+         parent === Object.getPrototypeOf(Object.getPrototypeOf([].values())) &&
+         it[sym] === shared && it[sym]() === it && it.next().value === 7;"
+    ));
+    assert!(eval_bool(
+        "function* g() {} var gp = Object.getPrototypeOf(g.prototype);
+         var p = {}; g.prototype = p;
+         var first = g(); g.prototype = null;
+         Object.getPrototypeOf(first) === p && Object.getPrototypeOf(g()) === gp;"
+    ));
+}

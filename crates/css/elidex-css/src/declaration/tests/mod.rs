@@ -290,7 +290,6 @@ fn shorthand_longhands_covers_every_multi_longhand_value_parse() {
         ("padding", "10px"),
         ("border", "1px solid red"),
         ("border-top", "1px solid red"),
-        ("background", "red"),
         ("font", "16px serif"),
         ("flex", "1"),
         ("flex-flow", "row wrap"),

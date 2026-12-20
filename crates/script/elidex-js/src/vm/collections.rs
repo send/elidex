@@ -75,6 +75,14 @@ impl Collection {
         self.order.values().copied()
     }
 
+    // Resuming from a sequence number survives clear, deletion and reinsertion.
+    // insert reserves u64::MAX as the one-past-the-end position.
+    pub(super) fn advance(&self, position: &mut u64) -> Option<(JsValue, JsValue)> {
+        let (&seq, &(key, value)) = self.order.range(*position..).next()?;
+        *position = seq + 1;
+        Some((key, value.unwrap_or(key)))
+    }
+
     pub(super) fn len(&self) -> usize {
         self.index.len()
     }
@@ -165,7 +173,7 @@ impl VmInner {
 mod tests {
     use super::*;
     #[test]
-    fn collections_live_limit_on_insert() {
+    fn collections_live_limit_during_for_each() {
         let mut vm = crate::vm::Vm::new();
         vm.inner.expose_collections_for_test();
         let set = vm.eval("new Set().add(0)").unwrap();
@@ -174,7 +182,7 @@ mod tests {
         let result = vm
             .eval(
                 "var caught = false;
-             try { s.add(1).add(2).add(3).add(4); }
+             try { s.forEach(function(x) { if (x > 8) throw 0; s.add(x + 1); }); }
              catch (e) { caught = e instanceof RangeError; }
              caught && s.size === 4 && !s.has(4) && s.add(3) === s &&
                s.delete(0) && s.add(4).has(4);",

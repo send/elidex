@@ -1,7 +1,7 @@
 //! Box model property parsers: margin/padding shorthand, border shorthand/width.
 //!
 //! Shorthand expansion patterns:
-//! - `expand_four_sides()`: Generic 1-4 value → 4 longhands (margin, padding). Takes a
+//! - `expand_four_sides()`: Generic 1-4 value → 4 longhands (margin, padding, inset). Takes a
 //!   parse function, reuses it for each side.
 //! - `parse_border_shorthand()`: Any-order multi-type (width/style/color in any order)
 //!   → 12 longhands (4 sides x 3 properties).
@@ -18,10 +18,10 @@ use super::{try_parse_keyword, Declaration};
 
 pub(super) const SIDES: &[&str] = &["top", "right", "bottom", "left"];
 
-/// Expand a 1-4 value shorthand (margin, padding) into four longhand declarations.
+/// Expand a 1-4 value shorthand (margin, padding, inset) into four longhand declarations.
 pub(super) fn expand_four_sides(
     input: &mut Parser,
-    prefix: &str,
+    shorthand: &str,
     parse_fn: fn(&mut Parser) -> Result<CssValue, ()>,
 ) -> Vec<Declaration> {
     let mut values = Vec::new();
@@ -64,12 +64,11 @@ pub(super) fn expand_four_sides(
         ),
     };
 
-    vec![
-        Declaration::new(format!("{prefix}-top"), top),
-        Declaration::new(format!("{prefix}-right"), right),
-        Declaration::new(format!("{prefix}-bottom"), bottom),
-        Declaration::new(format!("{prefix}-left"), left),
-    ]
+    super::shorthand_longhands(shorthand)
+        .into_iter()
+        .zip([top, right, bottom, left])
+        .map(|(property, value)| Declaration::new(property, value))
+        .collect()
 }
 
 /// Parse a border-width keyword (`thin`, `medium`, `thick`) into pixel values.

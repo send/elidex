@@ -315,8 +315,9 @@ macro_rules! builtin_properties {
 
 builtin_properties! {
     // --- Shorthand properties ---
-    "margin" => |_, input| {
-        box_model::expand_four_sides(input, "margin", parse_length_percentage_or_auto)
+    // CSS Position 3 §§3.1–3.2: inset uses the same grammar and order as margin.
+    "margin" | "inset" => |name, input| {
+        box_model::expand_four_sides(input, name, parse_length_percentage_or_auto)
     },
     "padding" => {
         |_, input| box_model::expand_four_sides(input, "padding", parse_length_or_percentage)
@@ -326,7 +327,6 @@ builtin_properties! {
     "border-right" => |_, input| box_model::parse_border_side_shorthand(input, "right"),
     "border-bottom" => |_, input| box_model::parse_border_side_shorthand(input, "bottom"),
     "border-left" => |_, input| box_model::parse_border_side_shorthand(input, "left"),
-    "background" => |_, input| misc::parse_background_shorthand(input),
 
     // --- Keyword properties ---
     "display" => |name, input| {
@@ -750,6 +750,8 @@ pub(super) fn parse_value_property(
 #[must_use]
 pub fn shorthand_longhands(name: &str) -> Vec<String> {
     match name {
+        // CSS Position 3 §3.2: the physical names have no inset- prefix.
+        "inset" => box_model::SIDES.iter().map(|s| (*s).to_owned()).collect(),
         "margin" => box_model::SIDES
             .iter()
             .map(|s| format!("margin-{s}"))
@@ -792,16 +794,6 @@ pub fn shorthand_longhands(name: &str) -> Vec<String> {
             "font-size".to_string(),
             "line-height".to_string(),
             "font-family".to_string(),
-        ],
-        "background" => vec![
-            "background-color".to_string(),
-            "background-image".to_string(),
-            "background-position".to_string(),
-            "background-size".to_string(),
-            "background-repeat".to_string(),
-            "background-origin".to_string(),
-            "background-clip".to_string(),
-            "background-attachment".to_string(),
         ],
         "border-spacing" => vec![
             "border-spacing-h".to_string(),

@@ -266,7 +266,7 @@ fn collect_array_like(
     obj_id: ObjectId,
 ) -> Result<Vec<JsValue>, VmError> {
     let obj = ctx.get_object(obj_id);
-    if let ObjectKind::Array { elements } = &obj.kind {
+    if let ObjectKind::Array { elements, .. } = &obj.kind {
         return Ok(elements.iter().map(|v| v.or_undefined()).collect());
     }
     let length_key = super::value::PropertyKey::String(ctx.vm.well_known.length);

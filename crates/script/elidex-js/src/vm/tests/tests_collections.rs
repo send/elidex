@@ -106,7 +106,7 @@ fn collections_strong_edges_until_removal() {
         assert!(!inner.force_gc_before_next_alloc);
         for (id, sentinel) in [(Some(key), true), (value, false)] {
             if let Some(id) = id {
-                let ObjectKind::Array { elements } = &inner.get_object(id).kind else {
+                let ObjectKind::Array { elements, .. } = &inner.get_object(id).kind else {
                     panic!()
                 };
                 assert_eq!(elements.as_slice(), [JsValue::Boolean(sentinel)]);
@@ -242,4 +242,119 @@ fn collections_clone_stack_limit() {
         .unwrap()
         .join()
         .unwrap();
+}
+
+#[test]
+fn collections_live_callbacks() {
+    check(
+        "var m = new Map(), seen = '', ctx = {};
+        m.set(1,'a').set(2,'b').set(3,'c');
+        m.forEach(function(v,k,o) {
+          if (o !== m || this !== ctx) throw 1;
+          seen += k + v;
+          if (k === 1) { m.delete(2); m.set(3,'z'); m.set(4,'d'); }
+          if (k === 3) { m.clear(); m.set(5,'e'); }
+        },ctx);
+        seen === '1a3z5e';",
+    );
+    check(
+        "var s = new Set(), seen = '', first = true;
+        s.add(1).add(2);
+        s.forEach(function(v,k,o) {
+          if (o !== s || v !== k) throw 1;
+          seen += v;
+          if (first) { first=false; s.delete(1); s.add(1); }
+        });
+        seen === '121';",
+    );
+    for init in ["new Map().set(1,2)", "new Set().add(1)"] {
+        check(&format!("var e={{}}, caught=false; try {{ ({init}).forEach(function(){{throw e;}}); }} catch(x) {{caught=x===e;}} caught;"));
+    }
+}
+
+#[test]
+fn collections_live_cursors() {
+    check(
+        "var m = new Map(), it = m.entries();
+        m.set(-0,1).set(2,3);
+        var a = it.next().value;
+        m.clear(); m.set(4,5);
+        var b = it.next().value, done = it.next().done;
+        m.set(6,7);
+        a !== b && 1/a[0] === Infinity && a[1]===1 && b[0]===4 && b[1]===5 &&
+        done && it.next().done && m.entries === m[Symbol.iterator] &&
+        m.keys().next().value === 4 && m.values().next().value === 5;",
+    );
+    check(
+        "var s = new Set().add(-0).add(2), it = s[Symbol.iterator]();
+        var first = it.next().value;
+        s.delete(2); s.add(3);
+        var pair = s.entries().next().value;
+        s.keys === s.values && s.values === s[Symbol.iterator] &&
+        1/first === Infinity && pair.length===2 && pair[0]===0 && pair[1]===0 &&
+        it.next().value === 3 && it.next().done;",
+    );
+}
+
+#[test]
+fn collections_iterator_prototypes_and_brands() {
+    check(
+        "var m=new Map().entries(), s=new Set().values();
+        var mp=Object.getPrototypeOf(m), sp=Object.getPrototypeOf(s);
+        var ap=Object.getPrototypeOf([].values()), common=Object.getPrototypeOf(ap);
+        var bad=false;
+        try { mp.next.call(s); } catch(e) { bad=e instanceof TypeError; }
+        bad && mp!==sp && mp!==ap && sp!==ap && common!==Object.prototype &&
+        Object.getPrototypeOf(mp)===common && Object.getPrototypeOf(sp)===common &&
+        !mp.hasOwnProperty(Symbol.iterator) && !sp.hasOwnProperty(Symbol.iterator) &&
+        m[Symbol.iterator]()===m && s[Symbol.iterator]()===s &&
+        Object.prototype.toString.call(m)==='[object Map Iterator]' &&
+        Object.prototype.toString.call(s)==='[object Set Iterator]';",
+    );
+}
+
+#[cfg(feature = "engine")]
+#[test]
+fn collections_iterator_clone_rejected() {
+    for expr in ["new Map().keys()", "new Set().entries()"] {
+        check(&format!("var caught=false; try {{ structuredClone({expr}); }} catch(e) {{ caught=e.name==='DataCloneError'; }} caught;"));
+    }
+}
+
+#[test]
+fn collections_gc_during_reentrant_callbacks() {
+    use super::super::value::{NativeContext, VmError};
+
+    fn collect(
+        ctx: &mut NativeContext<'_>,
+        _this: JsValue,
+        _args: &[JsValue],
+    ) -> Result<JsValue, VmError> {
+        ctx.vm.collect_garbage();
+        Ok(JsValue::Undefined)
+    }
+
+    let mut vm = Vm::new();
+    vm.inner.expose_collections_for_test();
+    let gc = vm.inner.create_native_function("gc", collect);
+    vm.set_global("gc", JsValue::Object(gc));
+    let result = vm
+        .eval(
+            "var seen = '';
+             new Map().set({n:1},{n:2}).forEach(function(v,k,m) {
+               m.clear();
+               gc();
+               seen += this.prefix + k.n + v.n;
+               if (k.n === 1) m.set({n:3},{n:4});
+             }, {prefix:'m'});
+             new Set().add({n:5}).forEach(function(v,k,s) {
+               s.delete(k);
+               gc();
+               seen += this.prefix + v.n;
+               if (k.n === 5) s.add({n:6});
+             }, {prefix:'s'});
+             seen === 'm12m34s5s6';",
+        )
+        .unwrap();
+    assert_eq!(result, JsValue::Boolean(true));
 }

@@ -32,7 +32,7 @@ fn build_match_result(
         }
     }
     let arr_id = ctx.alloc_object(Object {
-        kind: ObjectKind::Array { elements },
+        kind: ObjectKind::array(elements),
         storage: PropertyStorage::shaped(super::shape::ROOT_SHAPE),
         prototype: ctx.vm.array_prototype,
         extensible: true,

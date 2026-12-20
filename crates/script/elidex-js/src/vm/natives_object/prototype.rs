@@ -144,6 +144,9 @@ pub(in super::super) fn native_object_has_own_property(
         }
     }
     let key = to_property_key(ctx, prop)?;
+    if ctx.vm.is_array_length(obj_id, key) {
+        return Ok(JsValue::Boolean(true));
+    }
     // Check storage first
     if ctx.get_object(obj_id).storage.has(key, &ctx.vm.shapes) {
         return Ok(JsValue::Boolean(true));
