@@ -213,7 +213,7 @@ const MAX_TILES: usize = 10_000;
 /// Compute tile positions for background-image repeat modes.
 ///
 /// Returns a list of `(x, y)` offsets relative to the painting area origin.
-/// CSS Backgrounds Level 3 §3.8:
+/// CSS Backgrounds Level 3 §2.4:
 /// - `no-repeat`: single placement at `position`
 /// - `repeat`: tile from `position`, covering the painting area
 /// - `space`: whole tiles only, excess space distributed evenly
@@ -279,37 +279,37 @@ fn axis_tile_positions(
 ) -> Vec<f32> {
     use elidex_plugin::background::BgRepeatAxis;
 
+    if !origin.is_finite()
+        || !tile_size.is_finite()
+        || !area_size.is_finite()
+        || tile_size <= 0.0
+        || area_size <= 0.0
+    {
+        return vec![];
+    }
     match mode {
         BgRepeatAxis::NoRepeat => vec![origin],
         BgRepeatAxis::Repeat | BgRepeatAxis::Round => {
-            if tile_size <= 0.0 {
-                return vec![origin];
-            }
-            // Tile from origin backwards and forwards to cover the area
-            let mut positions = Vec::new();
-            // First tile going left/up from origin
-            let mut pos = origin;
-            while pos > -tile_size {
-                pos -= tile_size;
-            }
-            // Now tile forward to cover the area
-            while pos < area_size {
-                positions.push(pos);
-                pos += tile_size;
-            }
-            positions
+            // CSS Backgrounds 3 §2.4. Start with the tile intersecting
+            // zero. Adding a small tile to a large f32 can make no progress,
+            // so limit the integer index before allocating either axis.
+            let step = f64::from(tile_size);
+            let phase = f64::from(origin) % step;
+            let first = if phase > 0.0 { phase - step } else { phase };
+            #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+            (0..MAX_TILES)
+                .map(|index| (first + index as f64 * step) as f32)
+                .take_while(|&pos| pos < area_size)
+                .collect()
         }
         BgRepeatAxis::Space => {
-            if tile_size <= 0.0 {
-                return vec![origin];
-            }
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             let count = (area_size / tile_size).floor().min(10_000.0) as usize;
             if count == 0 {
                 return vec![];
             }
             if count == 1 {
-                // Single tile: use background-position (CSS Backgrounds L3 §3.8).
+                // Single tile: use background-position (CSS Backgrounds L3 §2.4).
                 return vec![origin];
             }
             #[allow(clippy::cast_precision_loss)]
