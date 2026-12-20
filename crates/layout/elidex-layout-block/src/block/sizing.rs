@@ -6,7 +6,8 @@ use crate::{
     adjust_min_max_for_border_box, clamp_min_max, resolve_min_max, LayoutInput, UsedAssignment,
 };
 
-pub(crate) struct AxisSizing {
+/// Preferred size and limits of one physical axis, in content-box units.
+pub struct AxisSizing {
     preferred: Dimension,
     min: Dimension,
     max: Dimension,
@@ -14,7 +15,7 @@ pub(crate) struct AxisSizing {
 }
 
 impl AxisSizing {
-    pub(crate) fn new(style: &ComputedStyle, width: bool) -> Self {
+    pub fn new(style: &ComputedStyle, width: bool) -> Self {
         let (preferred, min, max) = if width {
             (style.width, style.min_width, style.max_width)
         } else {
@@ -28,13 +29,13 @@ impl AxisSizing {
         }
     }
 
-    pub(crate) fn preferred(&self, reference: Option<f32>, auto: f32, pb: f32) -> f32 {
+    pub fn preferred(&self, reference: Option<f32>, auto: f32, pb: f32) -> f32 {
         self.specified(reference, pb).unwrap_or(auto)
     }
 
     /// The preferred size as a content-box length. `None` is `auto`, or a percentage of an
     /// indefinite size, which behaves as `auto`.
-    pub(crate) fn specified(&self, reference: Option<f32>, pb: f32) -> Option<f32> {
+    pub fn specified(&self, reference: Option<f32>, pb: f32) -> Option<f32> {
         let specified = match self.preferred {
             Dimension::Length(px) if px.is_finite() => Some(px),
             Dimension::Percentage(pct) => reference.map(|cb| cb * pct / 100.0),
@@ -49,14 +50,14 @@ impl AxisSizing {
         })
     }
 
-    pub(crate) fn constrained(&self, value: f32, reference: Option<f32>, pb: f32) -> f32 {
+    pub fn constrained(&self, value: f32, reference: Option<f32>, pb: f32) -> f32 {
         let (min, max) = self.limits(reference, pb);
         clamp_min_max(value, min, max)
     }
 
     /// The minimum and maximum size as content-box lengths. A percentage of an indefinite
     /// size is no limit; a percentage of a definite zero is zero (CSS 2 §10.4, §10.7).
-    pub(crate) fn limits(&self, reference: Option<f32>, pb: f32) -> (f32, f32) {
+    pub fn limits(&self, reference: Option<f32>, pb: f32) -> (f32, f32) {
         // Intrinsic probes pass a huge width for an unlimited one.
         let reference = reference.filter(|size| (0.0..f32::MAX / 2.0).contains(size));
         let resolve = |limit, none: f32| match limit {

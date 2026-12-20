@@ -10,7 +10,7 @@ pub mod fragmentation;
 mod margin;
 mod replaced;
 mod sizing;
-pub(crate) use sizing::AxisSizing;
+pub use sizing::AxisSizing;
 pub use sizing::{fit_inline_content, GridItemSizing};
 
 #[cfg(test)]
