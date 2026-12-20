@@ -86,7 +86,7 @@ pub fn layout_positioned_children(
             if has_transform {
                 owner_mode
             } else {
-                elidex_plugin::WritingMode::HorizontalTb
+                crate::helpers::principal_writing_mode(dom)
             },
             sp,
             &crate::LayoutEnv {

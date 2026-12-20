@@ -407,10 +407,10 @@ pub fn layout_page_entry(
 
     let input = LayoutInput {
         available_height_if_indefinite: None,
-        basis: elidex_layout_block::PercentageBasis::horizontal(CssSize::definite(
-            content_width,
-            content_height,
-        )),
+        basis: elidex_layout_block::PercentageBasis::from_size(
+            CssSize::definite(content_width, content_height),
+            elidex_layout_block::helpers::principal_writing_mode(dom),
+        ),
         item_context: elidex_layout_block::ItemContext::NormalFlow,
         assigned: elidex_layout_block::UsedAssignment::default(),
         containing: CssSize::definite(content_width, content_height),
@@ -543,10 +543,10 @@ fn layout_root(dom: &mut EcsDom, root: Entity, viewport: Size, font_db: &FontDat
 
     let root_input = LayoutInput {
         available_height_if_indefinite: None,
-        basis: elidex_layout_block::PercentageBasis::horizontal(CssSize::definite(
-            viewport.width,
-            viewport.height,
-        )),
+        basis: elidex_layout_block::PercentageBasis::from_size(
+            CssSize::definite(viewport.width, viewport.height),
+            elidex_layout_block::helpers::principal_writing_mode(dom),
+        ),
         item_context: elidex_layout_block::ItemContext::NormalFlow,
         assigned: elidex_layout_block::UsedAssignment::default(),
         containing: CssSize::definite(viewport.width, viewport.height),

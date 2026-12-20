@@ -637,7 +637,7 @@ pub fn layout_grid(
                 if has_transform {
                     style.writing_mode
                 } else {
-                    elidex_plugin::WritingMode::HorizontalTb
+                    elidex_layout_block::helpers::principal_writing_mode(dom)
                 },
                 sp,
                 &pos_env,
