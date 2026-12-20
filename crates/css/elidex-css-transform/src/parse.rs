@@ -1,7 +1,7 @@
 //! Parser functions for CSS Transforms L1/L2 properties.
 
 use elidex_plugin::{
-    css_resolve::{parse_length_or_percentage, parse_non_negative_length},
+    css_resolve::{parse_length_or_percentage, strict},
     CssValue, LengthUnit, ParseError, TransformFunction,
 };
 
@@ -213,21 +213,8 @@ fn parse_function_inner(
             }
             Ok(TransformFunction::Matrix3d(vals))
         }
-        // CSS Transforms L2 §7.1: perspective(<length [0,∞]> | none)
-        // Distinct from the `perspective` *property* — this is a transform function
-        // that applies a perspective projection matrix to the current element.
-        // `none` produces an identity matrix (same as d=0 in perspective_4x4).
-        "perspective" => {
-            if args.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
-                return Ok(TransformFunction::PerspectiveFunc(0.0));
-            }
-            let val = parse_non_negative_length(args)?;
-            let px = match val {
-                CssValue::Length(v, _) => v,
-                _ => 0.0,
-            };
-            Ok(TransformFunction::PerspectiveFunc(px))
-        }
+        // CSS Transforms 2 §§8, 12.2 share the same depth grammar.
+        "perspective" => parse_perspective_property(args).map(TransformFunction::PerspectiveFunc),
         _ => Err(ParseError::simple("unknown transform function")),
     }
 }
@@ -273,17 +260,8 @@ fn parse_translate_length(
 }
 
 fn parse_length_only(input: &mut cssparser::Parser<'_, '_>) -> Result<CssValue, ParseError> {
-    let token = input
-        .next()
-        .map_err(|_| ParseError::simple("expected length value"))?;
-    match *token {
-        cssparser::Token::Dimension {
-            value, ref unit, ..
-        } => {
-            let unit = elidex_plugin::css_resolve::parse_length_unit(unit);
-            Ok(CssValue::Length(value, unit))
-        }
-        cssparser::Token::Number { value: 0.0, .. } => Ok(CssValue::Length(0.0, LengthUnit::Px)),
+    match parse_length_or_percentage(input)? {
+        val @ CssValue::Length(..) => Ok(val),
         _ => Err(ParseError::simple("expected length value")),
     }
 }
@@ -373,8 +351,9 @@ pub(crate) fn parse_perspective_property(
     if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
         return Ok(CssValue::Keyword("none".to_string()));
     }
-    match elidex_plugin::css_resolve::strict::parse_literal_length_or_percentage(input) {
+    match strict::parse_length(input) {
         Ok(value @ CssValue::Length(n, _)) if n >= 0.0 => Ok(value),
+        Ok(value @ CssValue::Calc(_)) => Ok(value),
         _ => Err(ParseError::simple(
             "expected non-negative perspective length",
         )),

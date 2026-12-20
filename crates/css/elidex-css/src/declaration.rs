@@ -319,8 +319,8 @@ builtin_properties! {
     "margin" | "inset" => |name, input| {
         box_model::expand_four_sides(input, name, parse_length_percentage_or_auto)
     },
-    "padding" => {
-        |_, input| box_model::expand_four_sides(input, "padding", parse_length_or_percentage)
+    "padding" => |_, input| {
+        box_model::expand_four_sides(input, "padding", parse_non_negative_length_or_percentage)
     },
     "border" => |_, input| box_model::parse_border_shorthand(input),
     "border-top" => |_, input| box_model::parse_border_side_shorthand(input, "top"),
@@ -387,13 +387,13 @@ builtin_properties! {
     | "text-decoration-color" => |name, input| parse_color_property(input, name),
 
     // --- Length/percentage/auto properties ---
-    "width" | "height" | "margin-top" | "margin-right" | "margin-bottom" | "margin-left" => {
+    "margin-top" | "margin-right" | "margin-bottom" | "margin-left" => {
         |name, input| parse_value_property(input, name, parse_length_percentage_or_auto)
     },
 
     // --- Length/percentage properties (no auto) ---
     "padding-top" | "padding-right" | "padding-bottom" | "padding-left" => {
-        |name, input| parse_value_property(input, name, parse_length_or_percentage)
+        |name, input| parse_value_property(input, name, parse_non_negative_length_or_percentage)
     },
 
     // --- Border width ---
@@ -474,7 +474,7 @@ builtin_properties! {
     },
 
     // --- Min/max sizing ---
-    "min-width" | "min-height" => |name, input| {
+    "width" | "height" | "min-width" | "min-height" => |name, input| {
         if let Ok(val) = try_keyword_value(input, "auto", &CssValue::Auto) {
             return single_decl(name, val);
         }

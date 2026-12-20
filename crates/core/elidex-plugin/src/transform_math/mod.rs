@@ -161,19 +161,17 @@ pub(super) fn compute_transform(
 
     // 1. Parent perspective (translate to origin, apply, translate back)
     if let Some(d) = parent_perspective.distance {
-        if d > 0.0 {
-            apply_around_origin(
-                &mut mat,
-                mat4::Vec3::new(
-                    parent_perspective.origin.x,
-                    parent_perspective.origin.y,
-                    0.0,
-                ),
-                |m| {
-                    *m = mul_4x4(&perspective_4x4(f64::from(d)), m);
-                },
-            );
-        }
+        apply_around_origin(
+            &mut mat,
+            mat4::Vec3::new(
+                parent_perspective.origin.x,
+                parent_perspective.origin.y,
+                0.0,
+            ),
+            |m| {
+                *m = mul_4x4(&perspective_4x4(f64::from(d)), m);
+            },
+        );
     }
 
     // 2–4. Transform functions around transform-origin

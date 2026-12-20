@@ -511,3 +511,30 @@ fn parsed_zero_grow_leaves_all_free_space_to_other_item() {
         assert_eq!(get_lb(&dom, second).content.size.width, 100.);
     }
 }
+
+#[test]
+fn maximum_factors_share_finite_free_space() {
+    for width in [0., 150.] {
+        let style = ComputedStyle {
+            display: Display::Block,
+            width: Dimension::Length(width),
+            flex_grow: f32::MAX,
+            flex_shrink: f32::MAX,
+            ..Default::default()
+        };
+        let (mut dom, container, items) = make_flex_dom(flex_container(), &[style.clone(), style]);
+        do_layout_flex(
+            &mut dom,
+            container,
+            200.,
+            None,
+            Point::ZERO,
+            &FontDatabase::new(),
+            0,
+            layout_block_only,
+        );
+        for item in items {
+            assert_eq!(get_lb(&dom, item).content.size.width, 100.);
+        }
+    }
+}

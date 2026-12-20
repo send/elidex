@@ -290,8 +290,8 @@ pub enum TransformFunction {
     ScaleZ(f32),
     /// `matrix3d(16 values)`
     Matrix3d([f64; 16]),
-    /// `perspective(<length>)` — transform function (not property)
-    PerspectiveFunc(f32),
+    /// `perspective(<length> | none)` — transform function (not property)
+    PerspectiveFunc(CssValue),
 }
 
 impl TransformFunction {
@@ -421,14 +421,7 @@ impl TransformFunction {
                 let vals: Vec<String> = m.iter().map(|v| format!("{}", sf64(*v))).collect();
                 format!("matrix3d({})", vals.join(", "))
             }
-            Self::PerspectiveFunc(d) => {
-                let d = sf(*d);
-                if d == 0.0 {
-                    "perspective(none)".to_string()
-                } else {
-                    format!("perspective({d}px)")
-                }
-            }
+            Self::PerspectiveFunc(depth) => format!("perspective({})", fmt_val(depth)),
         }
     }
 }
@@ -683,6 +676,14 @@ pub enum LengthUnit {
     Lvh,
     Lvmin,
     Lvmax,
+    Svw,
+    Svh,
+    Svmin,
+    Svmax,
+    Dvw,
+    Dvh,
+    Dvmin,
+    Dvmax,
     /// Flexible fraction (`fr`) for CSS Grid.
     Fr,
 }
@@ -707,7 +708,28 @@ impl LengthUnit {
         Self::Lvh,
         Self::Lvmin,
         Self::Lvmax,
+        Self::Svw,
+        Self::Svh,
+        Self::Svmin,
+        Self::Svmax,
+        Self::Dvw,
+        Self::Dvh,
+        Self::Dvmin,
+        Self::Dvmax,
     ];
+    /// CSS Values 4 §6.1.2.1. Without retractable UA chrome the large,
+    /// small and dynamic viewport sizes coincide. Keep the original spelling
+    /// until the point where a physical basis is needed.
+    #[must_use]
+    pub fn viewport_basis(self, width: f64, height: f64) -> Option<f64> {
+        match self {
+            Self::Vw | Self::Lvw | Self::Svw | Self::Dvw => Some(width),
+            Self::Vh | Self::Lvh | Self::Svh | Self::Dvh => Some(height),
+            Self::Vmin | Self::Lvmin | Self::Svmin | Self::Dvmin => Some(width.min(height)),
+            Self::Vmax | Self::Lvmax | Self::Svmax | Self::Dvmax => Some(width.max(height)),
+            _ => None,
+        }
+    }
     /// CSS Values 4 §6.2 fixed conversion to canonical CSS pixels.
     #[must_use]
     pub fn physical_px_ratio(self) -> Option<f64> {
@@ -743,6 +765,14 @@ impl LengthUnit {
             Self::Lvh => "lvh",
             Self::Lvmin => "lvmin",
             Self::Lvmax => "lvmax",
+            Self::Svw => "svw",
+            Self::Svh => "svh",
+            Self::Svmin => "svmin",
+            Self::Svmax => "svmax",
+            Self::Dvw => "dvw",
+            Self::Dvh => "dvh",
+            Self::Dvmin => "dvmin",
+            Self::Dvmax => "dvmax",
             Self::Fr => "fr",
         }
     }

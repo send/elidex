@@ -73,7 +73,13 @@ fn visit_pairs(a: &CssValue, b: &CssValue, mut visit: impl FnMut(Pair<'_>)) -> b
         // perspective(none) is the identity projection. Pair it locally so
         // a later padded rotation still interpolates through its full angle.
         let converted;
+        let other;
         let (a, b) = match (a, b) {
+            (F::PerspectiveFunc(_), F::PerspectiveFunc(_)) => {
+                converted = suffix(std::slice::from_ref(a));
+                other = suffix(std::slice::from_ref(b));
+                (&converted, &other)
+            }
             (F::PerspectiveFunc(_), F::Matrix3d(_)) if i >= right.len() => {
                 converted = suffix(std::slice::from_ref(a));
                 (&converted, b)

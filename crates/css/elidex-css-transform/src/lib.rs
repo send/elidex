@@ -9,7 +9,7 @@ mod parse;
 mod tests;
 
 use elidex_plugin::{
-    css_resolve::{resolve_length, resolve_transform_func},
+    css_resolve::{resolve_length, resolve_to_px, resolve_transform_func},
     BackfaceVisibility, ComputedStyle, CssPropertyHandler, CssValue, Dimension, LengthUnit,
     ParseError, PropertyDeclaration, ResolveContext, TransformStyle,
 };
@@ -100,15 +100,9 @@ impl CssPropertyHandler for TransformHandler {
                     style.perspective = None;
                     style.has_perspective = false;
                 }
-                CssValue::Length(v, unit) => {
-                    let px = resolve_length(*v, *unit, ctx);
-                    if px > 0.0 {
-                        style.perspective = Some(px);
-                        style.has_perspective = true;
-                    } else {
-                        style.perspective = None;
-                        style.has_perspective = false;
-                    }
+                CssValue::Length(..) | CssValue::Calc(_) => {
+                    style.perspective = Some(resolve_to_px(value, ctx).max(0.));
+                    style.has_perspective = true;
                 }
                 _ => {}
             },

@@ -15,11 +15,16 @@ fn flex_factor_math_and_basis_substitution_use_the_literal_grammar() {
 
 #[test]
 fn deferred_lengths_fail_on_reparse_without_reviving_earlier_width() {
-    for unit in "ex rex cap rcap ch rch ic ric lh rlh vi vb lvi lvb svw svh svi svb svmin svmax dvw dvh dvi dvb dvmin dvmax".split_whitespace() {
+    for unit in
+        "ex rex cap rcap ch rch ic ric lh rlh vi vb lvi lvb svi svb dvi dvb".split_whitespace()
+    {
         for value in [format!("1{unit}"), format!("calc(1{unit})")] {
             let style = resolve_single(&format!("div {{ width:12px; width:{value} }}")).2;
             assert_eq!(style.width, Dimension::Length(12.), "{value}");
-            let style = resolve_single(&format!("div {{ --x:{value}; width:12px; width:var(--x) }}")).2;
+            let style = resolve_single(&format!(
+                "div {{ --x:{value}; width:12px; width:var(--x) }}"
+            ))
+            .2;
             assert_eq!(style.width, Dimension::Auto, "{value}");
         }
     }

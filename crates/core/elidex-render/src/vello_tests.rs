@@ -602,3 +602,39 @@ fn iframe_sub_transform_scales_offset_under_content_root() {
         "then_translate unscaled: {buggy_origin:?}"
     );
 }
+
+#[test]
+fn infinite_calc_offsets_produce_bounded_tiles() {
+    use elidex_plugin::background::{BgPositionAxis, BgRepeat};
+    use elidex_plugin::ComputedStyle;
+    for expected in [f32::MAX, f32::MIN] {
+        let mut dom = elidex_ecs::EcsDom::new();
+        let doc = dom.create_document_root();
+        let node = dom.create_element_ownerless_fixture("html", elidex_ecs::Attributes::default());
+        assert!(dom.append_child(doc, node));
+        dom.set_attribute(
+            node,
+            "style",
+            format!("background-position:calc({}px / 0) 0", expected.signum()),
+        );
+        elidex_style::resolve_styles(&mut dom, &[], Size::new(800., 600.));
+        let style = dom.world().get::<&ComputedStyle>(node).unwrap();
+        let BgPositionAxis::Length(origin) = style.backgrounds().positions.values()[0].x else {
+            panic!()
+        };
+        assert_eq!(origin, expected);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let tiles = compute_tile_positions(
+                &Rect::new(0., 0., 100., 100.),
+                &Point::new(origin, 0.),
+                &Size::new(16., 16.),
+                &Size::ZERO,
+                &BgRepeat::default(),
+            );
+            tx.send(tiles.len()).unwrap();
+        });
+        assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(2)), Ok(49));
+        worker.join().unwrap();
+    }
+}

@@ -129,6 +129,12 @@ fn resolve_font_size_value(
     ctx: &ResolveContext,
 ) -> f32 {
     match value {
+        CssValue::Calc(expr) => elidex_plugin::css_resolve::resolve_calc_expr(
+            expr,
+            parent_style.font_size,
+            &ctx.with_em_base(parent_style.font_size),
+        )
+        .max(0.),
         CssValue::Length(v, unit) => {
             // For font-size, em is relative to parent, not self.
             resolve_length(*v, *unit, &ctx.with_em_base(parent_style.font_size))
@@ -286,6 +292,9 @@ fn resolve_line_height(
         Some(CssValue::Keyword(ref k)) if k == "normal" => LineHeight::Normal,
         // Unitless number: inherited as-is, recomputed per element's font-size.
         Some(CssValue::Number(n)) => LineHeight::Number(n),
+        Some(CssValue::Calc(expr)) => LineHeight::Px(
+            elidex_plugin::css_resolve::resolve_calc_expr(&expr, style.font_size, ctx).max(0.),
+        ),
         // Absolute length: resolve to px.
         Some(CssValue::Length(v, unit)) => LineHeight::Px(resolve_length(v, unit, ctx)),
         // Percentage: resolve to px (relative to element's font-size).
