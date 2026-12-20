@@ -323,10 +323,11 @@ fn ensure_validity_parent_with_tag_but_no_node_kind_rejected() {
 }
 
 fn spawn_cdata(dom: &mut EcsDom) -> elidex_ecs::Entity {
-    dom.world_mut().spawn((
-        elidex_ecs::NodeKind::CdataSection,
-        elidex_ecs::TextContent("x".into()),
-    ))
+    let cdata = dom.create_text_ownerless_fixture("x");
+    dom.world_mut()
+        .insert_one(cdata, elidex_ecs::NodeKind::CdataSection)
+        .unwrap();
+    cdata
 }
 
 #[test]

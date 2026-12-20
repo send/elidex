@@ -172,8 +172,8 @@ fn determine_role(dom: &EcsDom, entity: Entity, tag: &str) -> Role {
             }
         }
 
-        // a without href is generic.
-        if tag == "a" && !attrs.contains("href") {
+        // a without href (an SVG one also without xlink:href) is generic.
+        if tag == "a" && dom.href_reference(entity).is_none() {
             return Role::GenericContainer;
         }
     }
@@ -418,6 +418,24 @@ mod tests {
         &'static [(&'static str, &'static str)],
         Role,
     );
+
+    #[test]
+    fn only_an_svg_a_is_a_link_by_xlink_href() {
+        for (svg, expected) in [(true, Role::Link), (false, Role::GenericContainer)] {
+            let (mut dom, root) = setup_simple_dom();
+            let mut attrs = Attributes::default();
+            attrs.set("xlink:href", "https://example.com");
+            let a = dom.create_element_ownerless_fixture("a", attrs);
+            if svg {
+                dom.world_mut()
+                    .insert_one(a, elidex_ecs::Namespace::Svg)
+                    .unwrap();
+            }
+            dom.append_child(root, a);
+            let update = build_tree_update(&dom, root, None);
+            assert_eq!(find_node(&update, a).1.role(), expected);
+        }
+    }
 
     #[test]
     fn role_overrides() {

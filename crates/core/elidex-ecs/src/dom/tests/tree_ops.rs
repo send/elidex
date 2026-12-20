@@ -411,3 +411,94 @@ fn circular_replace_child_rejected() {
     assert!(!dom.replace_child(b, a, c));
     assert_eq!(dom.children(b), vec![c]);
 }
+
+#[test]
+fn exposed_child_count_tracks_links_not_subtree_changes() {
+    let mut dom = EcsDom::new();
+    let p = elem(&mut dom, "div");
+    let other = elem(&mut dom, "div");
+    let root = dom.attach_shadow(p, ShadowRootMode::Open).unwrap();
+    let fragment = dom.create_document_fragment_ownerless_fixture();
+    let a = elem(&mut dom, "a");
+    let b = dom.create_text_ownerless_fixture("b");
+    let c = dom.create_comment_ownerless_fixture("c");
+    let leaf = elem(&mut dom, "span");
+    let check = |dom: &EcsDom| {
+        for id in [p, other, root, fragment, a] {
+            assert_eq!(
+                dom.exposed_child_count(id),
+                dom.child_list_uncapped(id).len()
+            );
+        }
+    };
+    assert!(dom.append_child(root, leaf));
+    assert!(dom.insert_children_before(fragment, &[a, b, c], None));
+    check(&dom);
+    assert_eq!(
+        dom.insert_fragment_children(p, fragment, None),
+        Some(vec![a, b, c])
+    );
+    check(&dom);
+    assert_eq!(dom.first_exposed_child(p), Some(a));
+    assert_eq!(dom.last_exposed_child(p), Some(c));
+    assert!(dom.insert_before(p, c, a));
+    assert!(!dom.append_child(a, p));
+    assert!(!dom.remove_child(other, b));
+    check(&dom);
+    assert!(dom.append_child(a, leaf));
+    assert!(dom.append_child(other, a));
+    check(&dom);
+    assert!(dom.replace_child(p, a, c));
+    check(&dom);
+    assert!(dom.remove_child(p, a));
+    assert_eq!(dom.exposed_child_count(a), 1);
+    assert!(dom.destroy_entity(b));
+    check(&dom);
+    assert!(dom.destroy_entity(p));
+    check(&dom);
+}
+
+#[test]
+fn exposed_child_count_rejects_attribute_before_any_edit() {
+    let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
+    let parent = dom.create_element_with_owner(
+        "div",
+        Attributes::default(),
+        dom.node_document_for_new_nodes(doc),
+    );
+    let child = dom.create_text_with_owner("b", dom.node_document_for_new_nodes(doc));
+    let attr = dom.create_attribute("x", dom.node_document_for_new_nodes(doc));
+    assert!(dom.append_child(parent, child));
+    let version = dom.inclusive_descendants_version(parent);
+    assert!(!dom.insert_before(parent, attr, child));
+    assert!(!dom.append_child(parent, attr));
+    assert!(!dom.replace_child(parent, attr, child));
+    assert_eq!(dom.inclusive_descendants_version(parent), version);
+    assert_eq!(dom.exposed_child_count(parent), 1);
+    assert_eq!(dom.child_list_uncapped(parent), [child]);
+    assert_eq!(dom.get_parent(child), Some(parent));
+    assert_eq!(dom.get_parent(attr), None);
+}
+
+#[test]
+fn exposed_child_count_rejects_foreign_shadow_roots_at_either_end() {
+    let mut dom = EcsDom::new();
+    let parent = elem(&mut dom, "div");
+    let a = dom.create_text_ownerless_fixture("a");
+    let b = dom.create_text_ownerless_fixture("b");
+    assert!(dom.insert_children_before(parent, &[a, b], None));
+    for _ in 0..MAX_ANCESTOR_DEPTH {
+        let host = elem(&mut dom, "div");
+        let root = dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
+        assert!(dom.remove_child(host, root));
+        assert!(!dom.append_child(parent, root));
+        assert!(!dom.insert_before(parent, root, a));
+        assert!(!dom.replace_child(parent, root, b));
+        assert_eq!(dom.get_parent(root), None);
+    }
+    assert_eq!(dom.child_list_uncapped(parent), [a, b]);
+    assert_eq!(dom.exposed_child_count(parent), 2);
+    assert_eq!(dom.first_exposed_child(parent), Some(a));
+    assert_eq!(dom.last_exposed_child(parent), Some(b));
+}

@@ -40,7 +40,7 @@
 //! ## Indexed-property exotic
 //!
 //! `style[i]` (CSSOM §6.6.1 indexed getter) returns the `i`th declared
-//! property name for Inline source; empty string for Computed (per the
+//! property name for Inline source; Computed has no supported indices (per the
 //! deferred-enumeration disclaimer above).  Implemented in
 //! [`indexed_get`]. The missing own descriptors and enumeration for
 //! supported indices are tracked by #11-cssom-declaration-indexed-own-properties.
@@ -588,11 +588,21 @@ fn attribute_set(
 pub(crate) fn try_indexed_get(
     vm: &mut VmInner,
     id: ObjectId,
-    key: StringId,
+    key: JsValue,
 ) -> Option<Result<JsValue, VmError>> {
-    let index = super::super::coerce_format::parse_array_index_u32(vm.strings.get(key))?;
+    let index = match key {
+        JsValue::Number(n) => u32::try_from(super::super::ops::try_as_array_index(n)?).ok()?,
+        JsValue::String(sid) => {
+            super::super::coerce_format::parse_array_index_u32(vm.strings.get(sid))?
+        }
+        _ => return None,
+    };
     let recv = decode_receiver(vm, id)?;
-    Some(indexed_get(vm, recv, index))
+    // CSSOM §6.6.1: item() returns "" for an unsupported index.
+    match indexed_get(vm, recv, index) {
+        Ok(JsValue::String(sid)) if sid == vm.well_known.empty => None,
+        other => Some(other),
+    }
 }
 
 /// Web IDL §3.9.3 step 1: without an indexed setter, even an
@@ -624,15 +634,9 @@ pub(crate) fn is_supported_index(
     let super::super::value::PropertyKey::String(sid) = key else {
         return Ok(false);
     };
-    let Some(recv) = decode_receiver(vm, id) else {
-        return Ok(false);
-    };
-    let Some(index) = super::super::coerce_format::parse_array_index_u32(vm.strings.get(sid))
-    else {
-        return Ok(false);
-    };
-    let value = indexed_get(vm, recv, index)?;
-    Ok(!matches!(value, JsValue::String(sid) if sid == vm.well_known.empty))
+    Ok(try_indexed_get(vm, id, JsValue::String(sid))
+        .transpose()?
+        .is_some())
 }
 
 // ---------------------------------------------------------------------------

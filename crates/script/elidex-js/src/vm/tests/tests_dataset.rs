@@ -278,42 +278,34 @@ fn dataset_set_equals_throws_invalid_character_error() {
     assert_eq!(out, "InvalidCharacterError");
 }
 
-// --- DOMStringMap named-property visibility (current behavior) ----
-//
-// ⚠ KNOWN SPEC-DIVERGENCE — the tests below pin the CURRENT non-override
-// behavior, which is WRONG: DOMStringMap IS `[LegacyOverrideBuiltIns]`
-// (WHATWG HTML IDL), so a `data-*` attribute
-// whose camelCase key collides with an `Object.prototype` member DOES
-// override it — `dataset.toString` with `data-to-string` set returns the
-// attribute value, `Object.keys` includes it, and `dataset.toString = 'x'`
-// creates the attribute.  (The earlier Codex "R5 #1" review reached the
-// opposite, incorrect conclusion.)  Inverting the `host/dataset.rs`
-// `key_on_prototype_chain` guards changes VM named-property dispatch across
-// all five traps + the deleter's supported-name gating + the uppercase
-// getter path (edge-dense) → deferred to the plan-review-gated slot
-// `#11-domstringmap-legacy-override-builtins`, where these tests are inverted.
-
+// HTML DOMStringMap [LegacyOverrideBuiltIns] and Web IDL
+// #dfn-named-property-visibility: supported names win over prototype keys.
 #[test]
-fn dataset_does_not_shadow_object_prototype_to_string() {
-    // Even with a `data-to-string` attribute set, `dataset.toString`
-    // must remain a function (`Object.prototype.toString`), not the
-    // attribute value.
+fn dataset_data_attributes_shadow_inherited_methods() {
     let out = run("var d = document.createElement('div'); \
-         d.setAttribute('data-to-string', 'shadow'); \
-         (typeof d.dataset.toString === 'function') ? 'function' : 'string';");
-    assert_eq!(out, "function");
+         d.setAttribute('data-to-string', 'a'); \
+         d.setAttribute('data-has-own-property', 'b'); \
+         d.dataset.toString + d.dataset.hasOwnProperty;");
+    assert_eq!(out, "ab");
 }
 
 #[test]
-fn dataset_does_not_shadow_object_prototype_has_own_property() {
-    let out = run("var d = document.createElement('div'); \
-         d.setAttribute('data-has-own-property', 'shadow'); \
-         (typeof d.dataset.hasOwnProperty === 'function') ? 'function' : 'string';");
-    assert_eq!(out, "function");
+fn dataset_get_rechecks_visibility_after_attribute_changes() {
+    let out = run(r"
+        var d=document.createElement('div'), data=d.dataset;
+        Object.getPrototypeOf(data).x='prototype';
+        function read(){return data.x;}
+        var before=read();
+        d.setAttribute('data-x','own');
+        var during=read();
+        d.removeAttribute('data-x');
+        [before,during,read()].join(':');
+    ");
+    assert_eq!(out, "prototype:own:prototype");
 }
 
 #[test]
-fn dataset_in_operator_with_shadowed_key_returns_true_via_prototype() {
+fn dataset_in_operator_with_shadowed_key_returns_true() {
     // `'toString' in dataset` must be true (Object.prototype has it),
     // even when `data-to-string` exists.
     let out = run("var d = document.createElement('div'); \
@@ -322,6 +314,8 @@ fn dataset_in_operator_with_shadowed_key_returns_true_via_prototype() {
     assert_eq!(out, "true");
 }
 
+// Remaining enumeration and write divergences are tracked in
+// #11-domstringmap-legacy-override-builtins.
 #[test]
 fn dataset_object_keys_filters_shadowed_keys() {
     // Object.keys(dataset) must NOT surface 'toString' even when
@@ -347,9 +341,6 @@ fn dataset_set_with_shadowed_key_does_not_create_data_attr() {
 
 #[test]
 fn dataset_shadowed_key_still_reachable_via_get_attribute() {
-    // The `data-to-string` attribute is still reachable through
-    // `getAttribute('data-to-string')` — only the dataset trap layer
-    // is required to fall through to inherited members.
     let out = run("var d = document.createElement('div'); \
          d.setAttribute('data-to-string', 'attr-value'); \
          d.getAttribute('data-to-string');");

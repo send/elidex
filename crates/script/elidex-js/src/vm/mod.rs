@@ -6,6 +6,7 @@
 //! carries `Option<Box<HostData>>` whose raw pointers render `Vm` `!Send`
 //! by default — see [`host_data`].
 
+mod array_like;
 pub mod coerce;
 pub(crate) mod coerce_format;
 pub(crate) mod coerce_ops;
@@ -257,6 +258,8 @@ pub(crate) struct VmInner {
     pub(crate) rng_state: u64,
     /// Hidden class (Shape) table.  `shapes[0]` is always the root (empty) shape.
     pub(crate) shapes: Vec<shape::Shape>,
+    /// Fixed intrinsic layouts are installed before charging transitions.
+    shape_transition_limit: Option<u16>,
     // -- GC state --
     /// Mark bits for objects (one bit per `objects` slot).
     pub(crate) gc_object_marks: Vec<u64>,

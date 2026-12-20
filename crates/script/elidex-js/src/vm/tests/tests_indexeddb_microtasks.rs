@@ -4,6 +4,7 @@
 
 #![cfg(feature = "engine")]
 
+use super::super::error::report_count::count as count_reports;
 use super::super::value::{JsValue, VmError, VmErrorKind};
 use super::super::Vm;
 use super::helpers::{arm_gc_at_alloc, armed_gc_fired, signal_id};
@@ -112,6 +113,35 @@ fn a_microtask_of_one_success_listener_leaves_the_transaction_to_the_next_listen
         .unwrap();
         assert_eq!(eval_string(vm, "log.join(',')"), "put,complete");
     });
+}
+
+/// Web IDL "invoke a callback function" cleans up after running script whether or not the callback throws, and DOM §2.9
+/// inner invoke step 2.13.1 reports what it threw.
+#[test]
+fn a_listener_that_throws_is_reported_and_its_microtasks_still_run_before_the_next_listener() {
+    for (body, reports) in [("", 0), ("throw new Error('x');", 1)] {
+        with_vm(|vm| {
+            open_seeded(vm);
+            let ((), count) = count_reports(|| {
+                vm.eval(&format!(
+                    "const r = db.transaction('s').objectStore('s').get(1);
+                     r.addEventListener('success', () => {{
+                         Promise.resolve().then(() => log.push('microtask'));
+                         log.push('first');
+                         {body}
+                     }});
+                     r.addEventListener('success', () => log.push('second'));"
+                ))
+                .unwrap();
+            });
+            assert_eq!(
+                eval_string(vm, "log.join(',')"),
+                "first,microtask,second",
+                "{body}"
+            );
+            assert_eq!(count, reports, "{body}");
+        });
+    }
 }
 
 /// Control: a transaction created in a handler is cleaned up at that handler's checkpoint, so a later task finds it

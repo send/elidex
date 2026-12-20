@@ -691,7 +691,12 @@ fn load_initial_document(
     viewport_cell: std::sync::Arc<crate::ipc::ViewportCell>,
     wake: crate::WakeHandle,
 ) -> Option<ContentState> {
-    let loaded = match elidex_navigation::load_document(url, &nh, None) {
+    let loaded = match elidex_navigation::load_document(
+        url,
+        &nh,
+        None,
+        elidex_plugin::SandboxingFlagSet::unsandboxed(),
+    ) {
         Ok(l) => l,
         Err(e) => {
             eprintln!(

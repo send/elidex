@@ -14,11 +14,10 @@ use elidex_ecs::{BackgroundImages, EcsDom, Entity, ImageData, LinkStylesheet};
 use elidex_net::broker::NetworkHandle;
 use elidex_net::NetError;
 use elidex_plugin::background::BackgroundImage;
-use elidex_plugin::ComputedStyle;
+use elidex_plugin::{ComputedStyle, DomString, SandboxingFlagSet};
+use elidex_script_element::{ScriptSchedule, ScriptSource};
 
-use crate::resource::{
-    extract_image_sources, extract_script_sources, extract_style_sources, ScriptSource, StyleSource,
-};
+use crate::resource::{extract_image_sources, extract_style_sources, StyleSource};
 
 /// A fully loaded document with parsed DOM and resolved sub-resources.
 pub struct LoadedDocument {
@@ -28,7 +27,7 @@ pub struct LoadedDocument {
     pub document: Entity,
     /// Parsed stylesheets (`<style>` inline + external CSS).
     pub stylesheets: Vec<Stylesheet>,
-    /// Resolved scripts (inline source + fetched external source), in document order.
+    /// Resolved scripts (inline source + fetched external source), in the order they run.
     pub scripts: Vec<ResolvedScript>,
     /// The final URL after redirects. The document and its history entry take it
     /// (HTML §7.4.5 create navigation params by fetching, step 21.21-21.22).
@@ -62,27 +61,54 @@ impl ResolvedScript {
     }
 }
 
-/// Extract the **inline** classic scripts from an already-parsed DOM in
-/// document order (HTML §4.12.1 The script element): `<script>` elements
-/// with inline text content and either no `type` or a classic-JavaScript
-/// `type`, skipping non-JS types and external `src` scripts (the latter
-/// belong to the fetch pipeline — [`load_document`] step 5 resolves them).
+/// Prepare the scripts a parser created, in its order, and return those that
+/// run, in the order they run: the deferred ones come last
+/// (HTML §13.2.7 The end, step 5).
 ///
-/// This is the network-free subset of the loader's script resolution,
-/// sharing the same [`extract_script_sources`] walker — the single
-/// script-extraction seam (it replaced the boa-side `extract_scripts`
-/// twin, S5-6 §4.3.7). Callers with a DOM but no fetch (standalone
-/// pipelines, `document.write`-less test builds) get the same
-/// classification the loader applies.
+/// `fetch` returns the text at a `src`, or `None` if there is none to run.
+/// A script with `async` runs in document order with the others.
+fn resolve_scripts(
+    dom: &mut EcsDom,
+    document: Entity,
+    scripts: &[Entity],
+    sandbox_flags: SandboxingFlagSet,
+    mut fetch: impl FnMut(&str) -> Option<DomString>,
+) -> Vec<ResolvedScript> {
+    let mut resolved = Vec::new();
+    let mut deferred = Vec::new();
+    for &entity in scripts {
+        let Some(script) =
+            elidex_script_element::prepare(dom, entity, Some(document), sandbox_flags)
+        else {
+            continue;
+        };
+        let source = match script.source {
+            ScriptSource::Inline(text) => Some(text),
+            ScriptSource::External(src) => fetch(&src.to_scalar()),
+        };
+        let Some(source) = source else { continue };
+        let list = if script.schedule == ScriptSchedule::AfterParsing {
+            &mut deferred
+        } else {
+            &mut resolved
+        };
+        list.push(ResolvedScript { source, entity });
+    }
+    resolved.append(&mut deferred);
+    resolved
+}
+
+/// Prepare the scripts of a document that is built without a network, and
+/// return the inline ones. `scripts` is
+/// [`ParseResult::scripts`](elidex_html_parser::ParseResult::scripts).
 #[must_use]
-pub fn extract_inline_scripts(dom: &EcsDom, document: Entity) -> Vec<ResolvedScript> {
-    extract_script_sources(dom, document)
-        .into_iter()
-        .filter_map(|source| match source {
-            ScriptSource::Inline { source, entity } => Some(ResolvedScript { source, entity }),
-            ScriptSource::External { .. } => None,
-        })
-        .collect()
+pub fn prepare_inline_scripts(
+    dom: &mut EcsDom,
+    document: Entity,
+    scripts: &[Entity],
+    sandbox_flags: SandboxingFlagSet,
+) -> Vec<ResolvedScript> {
+    resolve_scripts(dom, document, scripts, sandbox_flags, |_| None)
 }
 
 /// Error returned by [`load_document`].
@@ -196,6 +222,7 @@ pub fn load_document(
     url: &url::Url,
     network_handle: &NetworkHandle,
     request: Option<elidex_net::Request>,
+    sandbox_flags: SandboxingFlagSet,
 ) -> Result<LoadedDocument, LoadError> {
     // 1. Fetch the HTML document.
     let req = request.unwrap_or_else(|| make_get_request(url.clone()));
@@ -273,32 +300,23 @@ pub fn load_document(
         }
     }
 
-    // 5. Extract and fetch scripts.
-    let script_sources = extract_script_sources(&dom, document);
-    let mut scripts = Vec::new();
-    for source in script_sources {
-        match source {
-            ScriptSource::Inline { source, entity } => {
-                scripts.push(ResolvedScript { source, entity });
+    // 5. Prepare the scripts and fetch the external ones.
+    let scripts = resolve_scripts(
+        &mut dom,
+        document,
+        &parse_result.scripts,
+        sandbox_flags,
+        |src| match resolve_and_fetch_text(&response.url, src, network_handle) {
+            Ok((js_text, _)) => Some(js_text.into()),
+            Err(e) => {
+                tracing::warn!(
+                    "Failed to fetch script {}: {e}",
+                    display_reference(&response.url, src)
+                );
+                None
             }
-            ScriptSource::External { src, entity } => {
-                match resolve_and_fetch_text(&response.url, &src, network_handle) {
-                    Ok((js_text, _)) => {
-                        scripts.push(ResolvedScript {
-                            source: js_text.into(),
-                            entity,
-                        });
-                    }
-                    Err(e) => {
-                        tracing::warn!(
-                            "Failed to fetch script {}: {e}",
-                            display_reference(&response.url, &src)
-                        );
-                    }
-                }
-            }
-        }
-    }
+        },
+    );
 
     // 6. Extract and fetch images.
     load_images(&mut dom, document, &response.url, network_handle);
@@ -461,6 +479,9 @@ fn decode_image(bytes: &[u8]) -> Result<ImageData, image::ImageError> {
 /// content. Returns the decoded text **and** the resolved/final response
 /// URL (post-redirect) — the latter is used as `StyleSheet.href` for an
 /// external `<link>` stylesheet.
+///
+/// The text is always decoded as UTF-8, whatever the response, the element or
+/// the document says (`#11-external-script-decoded-as-utf8-only`).
 fn resolve_and_fetch_text(
     base: &url::Url,
     href: &str,
@@ -565,7 +586,44 @@ pub fn fetch_background_images<S: std::hash::BuildHasher>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use elidex_ecs::Attributes;
+    use elidex_ecs::{Attributes, ScriptState};
+
+    /// Parse `html` and resolve its scripts; `src` values stand for their text.
+    fn resolved(html: &str, sandbox_flags: SandboxingFlagSet) -> Vec<DomString> {
+        let parsed = elidex_html_parser::parse_progressive_str(html);
+        let mut dom = parsed.dom;
+        resolve_scripts(
+            &mut dom,
+            parsed.document,
+            &parsed.scripts,
+            sandbox_flags,
+            |src| (src != "missing").then(|| src.into()),
+        )
+        .into_iter()
+        .map(|script| script.source)
+        .collect()
+    }
+
+    /// The same body for the strict and the tolerant parser.
+    fn both_tiers(body: &str) -> [String; 2] {
+        [
+            format!("<!DOCTYPE html><html><head></head><body>{body}</body></html>"),
+            body.to_owned(),
+        ]
+    }
+
+    #[test]
+    fn deferred_scripts_run_last() {
+        for html in both_tiers(
+            "<script src=one defer></script><script src=two></script>\
+             <script src=three defer></script><script>four</script>",
+        ) {
+            assert_eq!(
+                resolved(&html, SandboxingFlagSet::unsandboxed()),
+                ["two", "four", "one", "three"]
+            );
+        }
+    }
 
     #[test]
     fn a_logged_reference_has_no_username_or_password() {
@@ -585,36 +643,110 @@ mod tests {
     }
 
     #[test]
-    fn extract_inline_scripts_filters_to_inline_classic_js() {
-        let mut dom = EcsDom::new();
-        let doc = dom.create_document_root();
-        let body = dom.create_element_ownerless_fixture("body", Attributes::default());
-        let _ = dom.append_child(doc, body);
+    fn only_external_scripts_are_deferred_and_async_wins() {
+        for html in both_tiers(
+            "<script defer>1</script><script src=2 async defer></script>\
+             <script src=5 defer></script><script async>3</script><script>4</script>",
+        ) {
+            assert_eq!(
+                resolved(&html, SandboxingFlagSet::unsandboxed()),
+                ["1", "2", "3", "4", "5"]
+            );
+        }
+    }
 
-        // Inline classic script — extracted.
-        let inline = dom.create_element_ownerless_fixture("script", Attributes::default());
-        let text = dom.create_text_ownerless_fixture("var a = 1;");
-        let _ = dom.append_child(inline, text);
-        let _ = dom.append_child(body, inline);
+    #[test]
+    fn svg_script_is_fetched_by_href_and_its_text_ignored() {
+        for html in both_tiers(
+            "<svg><script href=one>x</script><script xlink:href=two>x</script>\
+             <script href=three /><script href=missing>x</script>\
+             <script href=four xlink:href=no /><script xlink:href=no href=five />\
+             <script href='' xlink:href=no /></svg>",
+        ) {
+            assert_eq!(
+                resolved(&html, SandboxingFlagSet::unsandboxed()),
+                ["one", "two", "three", "four", "five"]
+            );
+        }
+    }
 
-        // External script — the loader's fetch path, not this entry.
-        let mut ext_attrs = Attributes::default();
-        ext_attrs.set("src", "app.js");
-        let external = dom.create_element_ownerless_fixture("script", ext_attrs);
-        let _ = dom.append_child(body, external);
+    /// A script of a template is prepared with the page, and starts once it or
+    /// a clone of it is in the document.
+    #[test]
+    fn template_script_runs_once_for_each_clone_and_once_itself() {
+        for html in both_tiers("<template><script>a</script></template>") {
+            let parsed = elidex_html_parser::parse_progressive_str(&html);
+            let (mut dom, document) = (parsed.dom, parsed.document);
+            let run = |dom: &mut EcsDom, script| {
+                let flags = SandboxingFlagSet::unsandboxed();
+                prepare_inline_scripts(dom, document, &[script], flags).len()
+            };
+            let [script] = parsed.scripts[..] else {
+                panic!("one script")
+            };
+            assert_eq!(run(&mut dom, script), 0);
+            let state = (*dom.world().get::<&ScriptState>(script).unwrap()).clone();
+            assert_eq!(state, ScriptState::default());
 
-        // Non-JS type — skipped (HTML §4.12.1 script type classification).
-        let mut tmpl_attrs = Attributes::default();
-        tmpl_attrs.set("type", "text/template");
-        let template = dom.create_element_ownerless_fixture("script", tmpl_attrs);
-        let tmpl_text = dom.create_text_ownerless_fixture("not js");
-        let _ = dom.append_child(template, tmpl_text);
-        let _ = dom.append_child(body, template);
+            let template = dom.query_by_tag("template")[0];
+            let contents = dom.template_contents_fragment(template).unwrap();
+            let body = dom.query_by_tag("body")[0];
+            for _ in 0..2 {
+                let owner = dom.node_document_for_new_nodes(body);
+                let clone = dom.clone_subtree(contents, &mut Vec::new(), owner).unwrap();
+                let clone = dom.children(clone)[0];
+                assert!(dom.append_child(body, clone));
+                assert_eq!(run(&mut dom, clone), 1);
+                assert_eq!(run(&mut dom, clone), 0);
+            }
+            assert!(dom.append_child(body, script));
+            assert_eq!(run(&mut dom, script), 1);
+        }
+    }
 
-        let scripts = extract_inline_scripts(&dom, doc);
-        assert_eq!(scripts.len(), 1);
-        assert_eq!(scripts[0].source, "var a = 1;");
-        assert_eq!(scripts[0].entity, inline);
+    #[test]
+    fn scripts_of_declarative_shadow_trees_run_in_markup_order() {
+        for html in both_tiers(
+            "<div><script>one</script><template shadowrootmode=open>\
+             <script>two</script></template><script>three</script></div>",
+        ) {
+            assert_eq!(
+                resolved(&html, SandboxingFlagSet::unsandboxed()),
+                ["one", "two", "three"]
+            );
+        }
+    }
+
+    #[test]
+    fn scripts_that_do_not_run_are_left_out() {
+        for html in both_tiers(
+            "<template><script>a</script></template><script type=x>b</script>\
+             <script src=missing></script><script></script><script>c</script>",
+        ) {
+            assert_eq!(resolved(&html, SandboxingFlagSet::unsandboxed()), ["c"]);
+        }
+    }
+
+    #[test]
+    fn script_without_end_tag_neither_runs_nor_is_fetched() {
+        for html in [
+            "<script>a</script><script>b",
+            "<script>a</script><script src=b>",
+        ] {
+            assert_eq!(resolved(html, SandboxingFlagSet::unsandboxed()), ["a"]);
+        }
+    }
+
+    #[test]
+    fn sandboxed_document_runs_and_fetches_nothing() {
+        let parsed =
+            elidex_html_parser::parse_progressive_str("<script src=a></script><script>b</script>");
+        let mut dom = parsed.dom;
+        let flags = elidex_plugin::parse_sandboxing_directive("");
+        let scripts = resolve_scripts(&mut dom, parsed.document, &parsed.scripts, flags, |src| {
+            panic!("fetched {src}")
+        });
+        assert!(scripts.is_empty());
     }
 
     #[test]
@@ -624,11 +756,11 @@ mod tests {
         let script = dom.create_element_ownerless_fixture("script", Attributes::default());
         assert!(dom.append_child(doc, script));
         for units in [vec![39, 0xd83d], vec![0xde00, 0xd800, 39]] {
-            let text =
-                dom.create_text_ownerless_fixture(elidex_plugin::DomString::from_units(units));
+            let text = dom.create_text_ownerless_fixture(DomString::from_units(units));
             assert!(dom.append_child(script, text));
         }
-        let scripts = extract_inline_scripts(&dom, doc);
+        let scripts =
+            prepare_inline_scripts(&mut dom, doc, &[script], SandboxingFlagSet::unsandboxed());
         assert_eq!(
             scripts[0].source.units().collect::<Vec<_>>(),
             [39, 0xd83d, 0xde00, 0xd800, 39]
