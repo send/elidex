@@ -76,18 +76,6 @@ given up once the lock is held. Only the lock excludes: when the queue cannot be
 line says so and the run goes on with the lock alone. A worktree with an older version of this
 file takes no ticket and can still overtake.
 
-Order. The kernel promises no order among the waiters of one flock, so a later run could
-overtake an earlier one. A ticket is an empty file named by a number, and the flock its owner
-holds on it is what counts: it goes with the process, so a run that died blocks nobody and its
-file is removed by the next run that meets it. Number and flock are taken together under a
-flock on the directory, so a visible ticket without a flock is always dead. The number is one
-above the highest present, so while a run waits, no ticket at or below its own can appear:
-the earlier ones are a fixed set, and removing one by name cannot hit a new one. The run waits
-for all of them, not only for the one before it, since that one can die first. The ticket is
-given up once the lock is held. Only the lock excludes: when the queue cannot be used, one
-line says so and the run goes on with the lock alone. A worktree with an older version of this
-file takes no ticket and can still overtake.
-
 Python 3.9 compatible, standard library only. The interpreter pin is checked by tools-test,
 not here.
 """
