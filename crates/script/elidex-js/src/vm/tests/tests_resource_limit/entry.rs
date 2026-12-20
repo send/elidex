@@ -349,9 +349,8 @@ fn rl_regexp_literal_error_is_catchable() {
     assert!(eval_bool(&mut vm, "r !== undefined"));
 }
 
-/// The vehicle is a class: `op_define_computed_accessor`'s only producer is
-/// a class element (`compiler/expr_class.rs`); an object literal's computed
-/// accessor does not reach it.  The key object is built outside the class
+/// This covers the class path of the shared computed accessor opcode.
+/// The key object is built outside the class
 /// body: a method literal inside a class element's computed key does not
 /// compile today ("no function scope found for span").
 #[test]

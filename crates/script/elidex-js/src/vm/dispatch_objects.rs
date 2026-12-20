@@ -134,10 +134,32 @@ impl VmInner {
         Ok(())
     }
 
+    /// §7.1.21 ToPropertyKey. Keep the operand rooted during user code.
+    pub(super) fn op_to_property_key(&mut self) -> Result<(), VmError> {
+        let key = self.peek()?;
+        let result = self
+            .to_primitive(key, "string")
+            .and_then(|v| self.make_property_key(v));
+        self.pop()?;
+        self.stack.push(match result? {
+            PropertyKey::String(s) => JsValue::String(s),
+            PropertyKey::Symbol(s) => JsValue::Symbol(s),
+        });
+        Ok(())
+    }
+
     /// `SpreadObject` — copy all enumerable own properties from source to target.
     /// Accessor properties invoke their getter via Get (ECMA-262 §7.3.25
     /// `CopyDataProperties` step 4.c.ii.1).
-    pub(crate) fn op_spread_object(&mut self) -> Result<(), VmError> {
+    pub(crate) fn op_spread_object(&mut self, count: u16) -> Result<(), VmError> {
+        let mut excluded = std::collections::HashSet::new();
+        for _ in 0..count {
+            excluded.insert(match self.pop()? {
+                JsValue::String(s) => PropertyKey::String(s),
+                JsValue::Symbol(s) => PropertyKey::Symbol(s),
+                _ => return Err(VmError::internal("invalid rest exclusion key")),
+            });
+        }
         let source = self.pop()?;
         let obj_val = self.peek()?;
         if let (JsValue::Object(src_id), JsValue::Object(dst_id)) = (source, obj_val) {
@@ -146,7 +168,8 @@ impl VmInner {
             let mut scope = self.push_stack_scope();
             scope.stack.push(source);
             let mut keys = super::array_index::OwnSnapshot::new(&scope, src_id);
-            while let Some((key, value)) = keys.next_value(&mut scope, false)? {
+            let excluded = (!excluded.is_empty()).then_some(&excluded);
+            while let Some((key, value)) = keys.next_value_excluding(&mut scope, false, excluded)? {
                 let key = key.materialize(&mut scope);
                 if is_global {
                     if let PropertyKey::String(sid) = key {
@@ -194,30 +217,63 @@ impl VmInner {
         Ok(())
     }
 
-    /// Define a computed-key getter or setter accessor (class accessor,
+    /// Define a computed-key getter or setter accessor (object or class,
     /// ECMA-262 §15.4.5 MethodDefinitionEvaluation `get` / `set` productions).
     /// Stack: `[object key closure]` → `[object]`.
     pub(crate) fn op_define_computed_accessor(
         &mut self,
         is_getter: bool,
+        enumerable: bool,
         entry_frame_depth: usize,
     ) -> Result<(), VmError> {
         let closure = self.pop()?;
         let key_val = self.pop()?;
         let obj_val = self.peek()?;
         if let (JsValue::Object(obj_id), JsValue::Object(fn_id)) = (obj_val, closure) {
-            // B-2 (P0a-1 §5.2): the key's error is thrown where the element
-            // is evaluated (ECMA-262 §17 paragraph 1), like
-            // `op_define_computed_property`.
-            match self.make_property_key(key_val) {
-                // Class elements are non-enumerable: §15.4.5 takes `enumerable`
-                // as an argument and §15.7.13 ClassElementEvaluation passes
-                // `false`.
-                Ok(pk) => self.define_accessor_impl(obj_id, pk, fn_id, is_getter, false)?,
+            // Keep both operands alive while ToPropertyKey runs user code.
+            let key = {
+                let mut roots = self.push_stack_scope();
+                roots.stack.extend([key_val, closure]);
+                roots
+                    .to_primitive(key_val, "string")
+                    .and_then(|v| roots.make_property_key(v))
+            };
+            match key {
+                Ok(pk) => self.define_accessor_impl(obj_id, pk, fn_id, is_getter, enumerable)?,
                 Err(e) => self.throw_error(e, entry_frame_depth)?,
             }
         }
         Ok(())
+    }
+
+    // §10.2.9 SetFunctionName. Preserve UTF-16 code units in property names
+    // and distinguish an absent Symbol description from an empty one.
+    fn set_accessor_name(&mut self, id: super::value::ObjectId, key: PropertyKey, getter: bool) {
+        let prefix = if getter { "get " } else { "set " };
+        let mut name: Vec<u16> = prefix.encode_utf16().collect();
+        match key {
+            PropertyKey::String(s) => name.extend_from_slice(self.strings.get(s)),
+            PropertyKey::Symbol(s) => {
+                if let Some(desc) = self.symbols[s.0 as usize].description {
+                    name.push(u16::from(b'['));
+                    name.extend_from_slice(self.strings.get(desc));
+                    name.push(u16::from(b']'));
+                }
+            }
+        }
+        let name = self.strings.intern_utf16(&name);
+        if let ObjectKind::Function(f) = &mut self.get_object_mut(id).kind {
+            f.name = Some(name);
+        }
+        self.define_shaped_property(
+            id,
+            PropertyKey::String(self.well_known.name),
+            PropertyValue::Data(JsValue::String(name)),
+            super::shape::PropertyAttrs {
+                configurable: true,
+                ..super::shape::PropertyAttrs::BUILTIN
+            },
+        );
     }
 
     /// Shared implementation for `DefineGetter`/`DefineSetter`/`DefineComputedGetter`/`DefineComputedSetter`.
@@ -234,6 +290,7 @@ impl VmInner {
             ReconfigureData,
             New,
         }
+        self.set_accessor_name(fn_id, pk, is_getter);
         let (init_get, init_set) = if is_getter {
             (Some(fn_id), None)
         } else {

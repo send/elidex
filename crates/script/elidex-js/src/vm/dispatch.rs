@@ -696,8 +696,14 @@ impl VmInner {
                         self.throw_error(e, entry_frame_depth)?;
                     }
                 }
+                Op::ToPropertyKey => {
+                    if let Err(e) = self.op_to_property_key() {
+                        self.throw_error(e, entry_frame_depth)?;
+                    }
+                }
                 Op::SpreadObject => {
-                    if let Err(e) = self.op_spread_object() {
+                    let excluded = self.read_u16_op();
+                    if let Err(e) = self.op_spread_object(excluded) {
                         self.throw_error(e, entry_frame_depth)?;
                     }
                 }
@@ -855,11 +861,13 @@ impl VmInner {
                     let enumerable = flags & 1 != 0;
                     self.op_define_accessor(name_id, false, enumerable)?;
                 }
-                Op::DefineComputedGetter => {
-                    self.op_define_computed_accessor(true, entry_frame_depth)?;
-                }
-                Op::DefineComputedSetter => {
-                    self.op_define_computed_accessor(false, entry_frame_depth)?;
+                Op::DefineComputedGetter | Op::DefineComputedSetter => {
+                    let enumerable = self.read_u8_op() & 1 != 0;
+                    self.op_define_computed_accessor(
+                        op == Op::DefineComputedGetter,
+                        enumerable,
+                        entry_frame_depth,
+                    )?;
                 }
 
                 // ── Arguments object ────────────────────────────────
