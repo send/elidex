@@ -32,3 +32,64 @@ fn child_nodes_reaches_the_last_of_a_wide_mixed_child_list() {
     assert_eq!(coll.item(wide - 1, &dom), Some(children[wide - 1]));
     assert_eq!(coll.item(wide, &dom), None);
 }
+
+#[test]
+fn child_nodes_reads_both_ends_without_refreshing_a_stale_snapshot() {
+    let mut dom = EcsDom::new();
+    let host = dom.create_element_ownerless_fixture("div", Attributes::default());
+    let a = dom.create_text_ownerless_fixture("a");
+    let b = dom.create_comment_ownerless_fixture("b");
+    let c = dom.create_text_ownerless_fixture("c");
+    assert!(dom.insert_children_before(host, &[a, b, c], None));
+    let root = dom
+        .attach_shadow(host, elidex_ecs::ShadowRootMode::Open)
+        .unwrap();
+    let mut list =
+        LiveCollection::new(host, CollectionFilter::ChildNodes, CollectionKind::NodeList);
+    assert_eq!(list.length(&dom), 3);
+    assert_eq!(list.item(0, &dom), Some(a));
+    assert_eq!(list.item(2, &dom), Some(c));
+    assert_eq!(list.item(usize::MAX, &dom), None);
+    assert!(list.cached_version.is_none());
+    assert_eq!(list.snapshot(&dom), &[a, b, c]);
+    let old = list.cached_version;
+    assert!(dom.append_child(host, a));
+    assert_eq!(list.item(0, &dom), Some(b));
+    assert_eq!(list.item(2, &dom), Some(a));
+    assert_eq!(list.cached_version, old);
+    assert_eq!(list.item(1, &dom), Some(c));
+    assert_eq!(list.snapshot(&dom), &[b, c, a]);
+    assert!(dom.append_child(root, b));
+    assert!(dom.remove_child(host, c));
+    assert_eq!(list.length(&dom), 1);
+    assert_eq!(list.item(0, &dom), Some(a));
+    assert!(dom.remove_child(host, a));
+    assert_eq!(list.length(&dom), 0);
+    assert_eq!(list.item(0, &dom), None);
+    assert!(list.snapshot(&dom).is_empty());
+}
+
+#[test]
+fn child_nodes_drains_a_wide_list_without_materializing_it() {
+    let mut dom = EcsDom::new();
+    let parent = dom.create_document_fragment_ownerless_fixture();
+    let children: Vec<_> = (0..=elidex_ecs::MAX_ANCESTOR_DEPTH)
+        .map(|_| dom.create_text_ownerless_fixture("x"))
+        .collect();
+    assert!(dom.insert_children_before(parent, &children, None));
+    let mut list = LiveCollection::new(
+        parent,
+        CollectionFilter::ChildNodes,
+        CollectionKind::NodeList,
+    );
+    for (i, &child) in children.iter().enumerate() {
+        let len = list.length(&dom);
+        assert_eq!(len, children.len() - i);
+        assert_eq!(list.item(0, &dom), Some(child));
+        assert_eq!(list.item(len - 1, &dom), children.last().copied());
+        assert!(dom.remove_child(parent, child));
+    }
+    assert_eq!(list.length(&dom), 0);
+    assert!(list.cached_version.is_none());
+    assert_eq!(list.cached_snapshot.capacity(), 0);
+}

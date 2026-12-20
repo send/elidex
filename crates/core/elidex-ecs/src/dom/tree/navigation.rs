@@ -99,6 +99,8 @@ impl EcsDom {
             .ok_or(MissingRelation(parent))?;
         let mut previous = None;
         let mut admitted = 0;
+        #[cfg(debug_assertions)]
+        let mut exposed = 0;
         while let Some(child) = next {
             #[cfg(any(test, feature = "fixtures"))]
             STRUCTURAL_EDGE_STEPS.with(|steps| steps.set(steps.get() + 1));
@@ -111,6 +113,10 @@ impl EcsDom {
             if actual_parent != Some(parent) || predecessor != previous {
                 return Err(PrefixFailure::Backlink { child, admitted });
             }
+            #[cfg(debug_assertions)]
+            {
+                exposed += usize::from(!self.is_shadow_root(child));
+            }
             admit(child);
             admitted += 1;
             previous = Some(child);
@@ -119,10 +125,19 @@ impl EcsDom {
         if previous != last {
             return Err(InconsistentLink(last.unwrap_or(parent)).into());
         }
+        #[cfg(debug_assertions)]
+        debug_assert_eq!(self.exposed_child_count(parent), exposed);
         Ok(())
     }
 
     // ---- Tree navigation ----
+
+    /// Number of direct children in DOM order, excluding internal shadow
+    /// roots, as for [`Self::child_list_uncapped`]. A missing node has none.
+    #[must_use]
+    pub fn exposed_child_count(&self, parent: Entity) -> usize {
+        self.read_rel(parent, |rel| rel.exposed_child_count)
+    }
 
     /// Returns the parent of `entity`, or `None` if it has no parent or does not exist.
     #[must_use]

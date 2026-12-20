@@ -271,6 +271,7 @@ fn teardown_advances_a_surviving_projection_subscribers_document() {
             let mut links = world.get::<&mut TreeRelation>(foreign).unwrap();
             links.first_child = None;
             links.last_child = None;
+            links.exposed_child_count = 0;
         });
         dom.prepare_slot_projections();
         let before = dom.inclusive_descendants_version(document);
@@ -363,6 +364,7 @@ fn observe_parent_teardown(hidden: bool) {
             let mut rel = w.get::<&mut TreeRelation>(parent).unwrap();
             rel.first_child = None;
             rel.last_child = None;
+            rel.exposed_child_count = 0;
         } else {
             w.get::<&mut TreeRelation>(first).unwrap().prev_sibling = Some(first);
         }
@@ -558,6 +560,7 @@ fn recovery_stamps_remote_subscriber_until_full_exclusive_preparation() {
             let mut rel = world.get::<&mut TreeRelation>(foreign).unwrap();
             rel.first_child = None;
             rel.last_child = None;
+            rel.exposed_child_count = 0;
         });
         let peer = elem(&mut dom, "section");
         let peer_root = dom.attach_shadow(peer, ShadowRootMode::Open).unwrap();
