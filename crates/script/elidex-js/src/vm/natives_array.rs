@@ -1,8 +1,6 @@
-//! Array mutators and conversion helpers (ECMA-262 §23.1).
+//! Array construction and conversion helpers (ECMA-262 §23.1).
 //! Array.prototype reads share the algorithms in `array_like`.
 
-use super::array_like::number;
-use super::array_mutation::{delete_index_or_throw, set_index, try_dense_mutation};
 use super::ops::DENSE_ARRAY_LEN_LIMIT;
 use super::value::{JsValue, NativeContext, ObjectId, ObjectKind, VmError};
 
@@ -17,16 +15,6 @@ pub(super) fn index_to_number(i: usize) -> JsValue {
 // ---------------------------------------------------------------------------
 // Helpers (pub(super) so natives_array_hof.rs can reuse)
 // ---------------------------------------------------------------------------
-
-/// Extract `ObjectId` from `this`. TypeError if not an object.
-pub(super) fn this_object_id(this: JsValue) -> Result<ObjectId, VmError> {
-    match this {
-        JsValue::Object(id) => Ok(id),
-        _ => Err(VmError::type_error(
-            "Array.prototype method called on non-object",
-        )),
-    }
-}
 
 /// Get array elements length. TypeError for non-Array objects.
 pub(super) fn array_len(ctx: &NativeContext<'_>, id: ObjectId) -> Result<usize, VmError> {
@@ -49,86 +37,6 @@ pub(super) fn check_len(new_len: usize) -> Result<(), VmError> {
         return Err(VmError::range_error("Invalid array length"));
     }
     Ok(())
-}
-
-/// `Array.prototype.sort(compareFn?)` — stable in-place sort, holes to end.
-pub(super) fn native_array_sort(
-    ctx: &mut NativeContext<'_>,
-    this: JsValue,
-    args: &[JsValue],
-) -> Result<JsValue, VmError> {
-    let id = this_object_id(this)?;
-    let len = array_len(ctx, id)? as u64;
-    let cmp_fn = match args.first().copied() {
-        Some(JsValue::Object(fn_id)) if ctx.get_object(fn_id).kind.is_callable() => Some(fn_id),
-        Some(JsValue::Undefined) | None => None,
-        Some(_) => return Err(VmError::type_error("compareFn is not a function")),
-    };
-
-    // §23.1.3.30.1 SortIndexedProperties. Getters can remove values
-    // already collected. Keep all of them alive through write-back.
-    let mut roots = ctx.vm.push_stack_scope();
-    roots.stack.push(this);
-    roots.stack.extend_from_slice(args);
-    let ctx = &mut NativeContext::new_call(&mut roots);
-    let mut defined = Vec::new();
-    let mut undef_count = 0;
-    for i in 0..len {
-        match ctx.vm.get_present_index(id, number(i))? {
-            None => {}
-            Some(JsValue::Undefined) => undef_count += 1,
-            Some(v) => {
-                ctx.vm.stack.push(v);
-                defined.push(v);
-            }
-        }
-    }
-
-    if let Some(fn_id) = cmp_fn {
-        // Use simple insertion sort to handle errors from compareFn calls.
-        let len = defined.len();
-        for i in 1..len {
-            let mut j = i;
-            while j > 0 {
-                let a = defined[j - 1];
-                let b = defined[j];
-                let result = ctx.call_function(fn_id, JsValue::Undefined, &[a, b])?;
-                let cmp_val = ctx.to_number(result)?;
-                let cmp = if cmp_val.is_nan() { 0.0 } else { cmp_val };
-                if cmp > 0.0 {
-                    defined.swap(j - 1, j);
-                    j -= 1;
-                } else {
-                    break;
-                }
-            }
-        }
-    } else {
-        let mut keyed: Vec<(super::value::StringId, JsValue)> = Vec::with_capacity(defined.len());
-        for v in &defined {
-            keyed.push((ctx.to_string_val(*v)?, *v));
-        }
-        keyed.sort_by(|a, b| ctx.get_u16(a.0).cmp(ctx.get_u16(b.0)));
-        defined = keyed.into_iter().map(|(_, v)| v).collect();
-    }
-
-    // Append: sorted defined values, then undefineds, then holes.
-    defined.resize(defined.len() + undef_count, JsValue::Undefined);
-    // Revalidate after the last comparison. Only a full range of
-    // ordinary data properties can be overwritten without invoking Set.
-    let present = defined.len() as u64;
-    if present == len
-        && try_dense_mutation(ctx.vm, id, len, 0..len, |a| a.copy_from_slice(&defined))
-    {
-        return Ok(this);
-    }
-    for (i, v) in defined.into_iter().enumerate() {
-        set_index(ctx.vm, id, i as u64, v)?;
-    }
-    for i in present..len {
-        delete_index_or_throw(ctx.vm, id, i)?;
-    }
-    Ok(this)
 }
 
 // String conversion helpers

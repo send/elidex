@@ -65,7 +65,7 @@ pub(super) fn length(vm: &mut VmInner, id: ObjectId) -> Result<u64, VmError> {
     )))
 }
 
-fn boxed(
+pub(super) fn boxed(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     body: impl FnOnce(&mut NativeContext<'_>, ObjectId) -> Output,
