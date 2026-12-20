@@ -218,6 +218,11 @@ impl VmInner {
                 *indexed_descriptors += 1;
             }
         }
+        // Descriptor validation and partial-field merging have completed.
+        // Both dictionary and shaped storage now take sole ownership.
+        if let Some(slot) = self.argument_slot_mut(obj_id, key) {
+            *slot = JsValue::Empty;
+        }
         let Some(current_shape) = self.begin_shape_transition(obj_id) else {
             self.convert_to_dictionary(obj_id)
                 .insert(key, value::Property::from_attrs(value, attrs));

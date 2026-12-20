@@ -279,6 +279,8 @@ fn add_or_put(
         None | Some(JsValue::Undefined) => None,
         Some(k) => Some(value::js_to_idb_key(ctx, k)?),
     };
+    // An indexed key getter can abort the transaction before cloning.
+    require_active(ctx, txn, method)?;
     // §4.5 add or put steps 6-7: the deterministic key / key-path `DataError`s
     // that do NOT need the value are thrown BEFORE the clone, so a rejected
     // add()/put() never runs the script that the clone step can run (an

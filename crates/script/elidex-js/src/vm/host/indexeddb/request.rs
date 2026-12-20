@@ -117,6 +117,11 @@ pub(crate) fn async_execute(
     cursor: Option<ObjectId>,
     request: Option<ObjectId>,
 ) -> Result<ObjectId, VmError> {
+    // Converting a query key can invoke an array getter that aborts
+    // the transaction. Never execute an operation on that backend.
+    if let Some(txn) = transaction {
+        super::object_store::require_active(ctx, txn, "request")?;
+    }
     let backend = ctx.vm.require_idb_backend()?;
     let result = {
         let cursor_state = cursor

@@ -39,8 +39,6 @@ pub(super) enum LengthWrite {
     },
     // Internal Set with an already validated integer, e.g. push.
     Resize(usize),
-    // pop, shift and splice delete trailing properties before Set(length).
-    AfterDelete(usize),
 }
 
 fn read_only() -> VmError {
@@ -91,7 +89,6 @@ impl VmInner {
                 }
                 (n, writable)
             }
-            LengthWrite::AfterDelete(n) => (Some(n), None),
             _ if was_locked => return Err(read_only()),
             LengthWrite::Set(v) => (Some(self.length_number(id, v)?), None),
             LengthWrite::Resize(n) => (Some(n), None),
@@ -107,8 +104,7 @@ impl VmInner {
         };
         let old = elements.len();
         let new = requested.unwrap_or(old);
-        let delete_first = matches!(write, LengthWrite::AfterDelete(_));
-        if !delete_first && !length_writable && (writable == Some(true) || new != old) {
+        if !length_writable && (writable == Some(true) || new != old) {
             return Err(read_only());
         }
         // CS #11-vm-array-index-property-single-store stage 4b will represent
@@ -137,11 +133,6 @@ impl VmInner {
         else {
             unreachable!()
         };
-        if delete_first && !*length_writable {
-            // A failed final Set leaves holes at already deleted indices.
-            elements[actual..].fill(JsValue::Empty);
-            return Err(read_only());
-        }
         // Retain capacity across length=0/refill. The GC allocation
         // counter tracks newly reserved bytes, not live element count.
         elements.resize(actual, JsValue::Empty);
@@ -186,6 +177,31 @@ impl VmInner {
             return None;
         };
         parse_array_index_u16(self.strings.get(s))
+    }
+
+    // Until the single store lands, a redefinition can leave an older
+    // dense value under a named data or accessor descriptor.
+    pub(super) fn dense_index(&self, id: ObjectId, i: usize) -> Option<JsValue> {
+        let obj = self.get_object(id);
+        let ObjectKind::Array {
+            elements,
+            indexed_descriptors,
+            ..
+        } = &obj.kind
+        else {
+            return None;
+        };
+        let v = *elements.get(i)?;
+        if v.is_empty()
+            || (*indexed_descriptors != 0
+                && self
+                    .strings
+                    .lookup(&i.to_string())
+                    .is_some_and(|s| obj.storage.has(PropertyKey::String(s), &self.shapes)))
+        {
+            return None;
+        }
+        Some(v)
     }
 
     // §7.3.5 requests a fully mutable data property. Never invoke an
@@ -235,6 +251,38 @@ impl VmInner {
         if named == Some(false) {
             return false;
         }
+        if !self.delete_dense_slot(id, i) {
+            return false;
+        }
+        if named.is_some() {
+            self.remove_index_descriptor(id, key);
+        }
+        true
+    }
+
+    // Delete cannot invoke an inherited setter. Without an own named
+    // descriptor, neither a hole nor a dense value needs an interned name.
+    pub(super) fn try_delete_array_slot(&mut self, id: ObjectId, index: u64) -> Option<bool> {
+        let ObjectKind::Array {
+            indexed_descriptors,
+            ..
+        } = &self.get_object(id).kind
+        else {
+            return None;
+        };
+        if index >= u64::from(u32::MAX) {
+            return None;
+        }
+        let i = usize::try_from(index).ok()?;
+        if *indexed_descriptors != 0 {
+            if let Some(sid) = self.strings.lookup(&i.to_string()) {
+                return Some(self.delete_array_index(id, PropertyKey::String(sid), i));
+            }
+        }
+        Some(self.delete_dense_slot(id, i))
+    }
+
+    fn delete_dense_slot(&mut self, id: ObjectId, i: usize) -> bool {
         let ObjectKind::Array {
             elements,
             element_integrity,
@@ -248,9 +296,6 @@ impl VmInner {
                 return false;
             }
             *slot = JsValue::Empty;
-        }
-        if named.is_some() {
-            self.remove_index_descriptor(id, key);
         }
         true
     }
@@ -303,6 +348,84 @@ impl VmInner {
             } => Some((index_to_number(elements.len()), *length_writable)),
             _ => None,
         }
+    }
+}
+
+/// A contiguous run from the next index in traversal order. A hole may
+/// invoke inherited code, so never carry a run across a property lookup.
+/// The returned slice is always in storage order, even for lastIndexOf.
+pub(super) fn dense_run(
+    kind: &ObjectKind,
+    range: std::ops::Range<u64>,
+    reverse: bool,
+) -> &[JsValue] {
+    let ObjectKind::Array {
+        elements,
+        indexed_descriptors: 0,
+        ..
+    } = kind
+    else {
+        return &[];
+    };
+    let start = usize::try_from(range.start).unwrap_or(usize::MAX);
+    let end = usize::try_from(range.end).unwrap_or(usize::MAX);
+    // A coercion or getter can shrink the source after length was read.
+    let end = if reverse {
+        end
+    } else {
+        end.min(elements.len())
+    };
+    let Some(slice) = elements.get(start..end) else {
+        return &[];
+    };
+    if reverse {
+        let first = slice
+            .iter()
+            .rposition(|v| v.is_empty())
+            .map_or(0, |i| i + 1);
+        &slice[first..]
+    } else {
+        let count = slice
+            .iter()
+            .position(|v| v.is_empty())
+            .unwrap_or(slice.len());
+        &slice[..count]
+    }
+}
+
+// Transitional storage contract for §4b. No VM calls while the range is borrowed.
+impl VmInner {
+    pub(super) fn with_dense_range(
+        &mut self,
+        id: ObjectId,
+        len: u64,
+        range: std::ops::Range<u64>,
+        op: impl FnOnce(&mut [JsValue]),
+    ) -> bool {
+        let obj = self.get_object_mut(id);
+        let ObjectKind::Array {
+            elements,
+            element_integrity: ElementIntegrity::Ordinary,
+            indexed_descriptors: 0,
+            ..
+        } = &mut obj.kind
+        else {
+            return false;
+        };
+        if elements.len() as u64 != len || range.end > len {
+            return false;
+        }
+        let Some(slots) = elements.get_mut(
+            usize::try_from(range.start).unwrap_or(usize::MAX)
+                ..usize::try_from(range.end).unwrap_or(usize::MAX),
+        ) else {
+            return false;
+        };
+        if slots.iter().any(|v| v.is_empty()) {
+            return false;
+        }
+        op(slots);
+        true
     }
 }
 

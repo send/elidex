@@ -19,11 +19,7 @@ use super::natives::{
     native_object_prototype_to_string, native_object_seal, native_object_set_prototype_of,
     native_object_value_of, native_object_values, native_string_iterator_next,
 };
-use super::natives_array::{
-    native_array_copy_within, native_array_fill, native_array_pop, native_array_push,
-    native_array_reverse, native_array_shift, native_array_sort, native_array_splice,
-    native_array_unshift,
-};
+use super::natives_array::native_array_sort;
 use super::natives_array_hof::{native_array_from, native_array_of};
 use super::natives_function::{
     native_function_apply, native_function_bind, native_function_call, native_function_to_string,
@@ -133,13 +129,13 @@ impl VmInner {
         });
         self.array_prototype = Some(arr_proto);
 
-        macro_rules! read {
+        macro_rules! method {
             ($method:ident) => {
                 |ctx, this, args| dispatch(ctx, this, args, Method::$method)
             };
         }
         // Array.prototype[Symbol.iterator] and values share one function.
-        let iter_fn_id = self.create_native_function("[Symbol.iterator]", read!(Values));
+        let iter_fn_id = self.create_native_function("[Symbol.iterator]", method!(Values));
         let sym_iter_key = PropertyKey::Symbol(self.well_known_symbols.iterator);
         self.define_shaped_property(
             arr_proto,
@@ -158,37 +154,37 @@ impl VmInner {
 
         // Array.prototype methods (ECMA-262 §23.1.3)
         let methods: &[(&str, NativeFn)] = &[
-            ("push", native_array_push),
-            ("pop", native_array_pop),
-            ("shift", native_array_shift),
-            ("unshift", native_array_unshift),
-            ("reverse", native_array_reverse),
+            ("push", method!(Push)),
+            ("pop", method!(Pop)),
+            ("shift", method!(Shift)),
+            ("unshift", method!(Unshift)),
+            ("reverse", method!(Reverse)),
             ("sort", native_array_sort),
-            ("splice", native_array_splice),
-            ("fill", native_array_fill),
-            ("copyWithin", native_array_copy_within),
+            ("splice", method!(Splice)),
+            ("fill", method!(Fill)),
+            ("copyWithin", method!(CopyWithin)),
             ("at", super::array_like::at),
-            ("slice", read!(Slice)),
-            ("concat", read!(Concat)),
-            ("join", read!(Join)),
-            ("indexOf", read!(IndexOf)),
-            ("lastIndexOf", read!(LastIndexOf)),
-            ("includes", read!(Includes)),
-            ("forEach", read!(ForEach)),
-            ("map", read!(Map)),
-            ("filter", read!(Filter)),
-            ("every", read!(Every)),
-            ("some", read!(Some)),
-            ("reduce", read!(Reduce)),
-            ("reduceRight", read!(ReduceRight)),
-            ("find", read!(Find)),
-            ("findIndex", read!(FindIndex)),
-            ("flat", read!(Flat)),
-            ("flatMap", read!(FlatMap)),
-            ("entries", read!(Entries)),
-            ("keys", read!(Keys)),
-            ("toString", read!(ToString)),
-            ("toLocaleString", read!(ToLocaleString)),
+            ("slice", method!(Slice)),
+            ("concat", method!(Concat)),
+            ("join", method!(Join)),
+            ("indexOf", method!(IndexOf)),
+            ("lastIndexOf", method!(LastIndexOf)),
+            ("includes", method!(Includes)),
+            ("forEach", method!(ForEach)),
+            ("map", method!(Map)),
+            ("filter", method!(Filter)),
+            ("every", method!(Every)),
+            ("some", method!(Some)),
+            ("reduce", method!(Reduce)),
+            ("reduceRight", method!(ReduceRight)),
+            ("find", method!(Find)),
+            ("findIndex", method!(FindIndex)),
+            ("flat", method!(Flat)),
+            ("flatMap", method!(FlatMap)),
+            ("entries", method!(Entries)),
+            ("keys", method!(Keys)),
+            ("toString", method!(ToString)),
+            ("toLocaleString", method!(ToLocaleString)),
         ];
         for &(name, func) in methods {
             let fn_id = self.create_native_function(name, func);

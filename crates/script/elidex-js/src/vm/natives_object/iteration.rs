@@ -138,9 +138,11 @@ pub(in super::super) fn native_object_from_entries(
                 "Object.fromEntries requires an iterable",
             ));
         };
-        let Some(&pair_val) = elements.get(i) else {
+        if i >= elements.len() {
             break;
-        };
+        }
+        let pair_val =
+            roots.get_element(iterable, super::super::natives_array::index_to_number(i))?;
         let JsValue::Object(_) = pair_val else {
             return Err(VmError::type_error(
                 "Iterator value is not an entry-like object",
