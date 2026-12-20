@@ -48,7 +48,7 @@ pub(in super::super) fn native_object_define_property(
     };
 
     // Extract descriptor fields.
-    let new_prop = if let JsValue::Object(desc_id) = desc_val {
+    let (new_prop, existing) = if let JsValue::Object(desc_id) = desc_val {
         let get_key = PropertyKey::String(ctx.vm.well_known.get);
         let set_key = PropertyKey::String(ctx.vm.well_known.set);
         let value_key = PropertyKey::String(ctx.vm.well_known.value);
@@ -108,7 +108,10 @@ pub(in super::super) fn native_object_define_property(
             return Ok(obj_val);
         }
         // Look up the existing property to merge partial descriptors.
-        let existing = if matches!(ctx.get_object(obj_id).kind, ObjectKind::Arguments { .. }) {
+        let existing = if matches!(
+            ctx.get_object(obj_id).kind,
+            ObjectKind::Arguments { .. } | ObjectKind::Array { .. }
+        ) {
             super::super::array_index::own_property(ctx.vm, obj_id, key)
         } else {
             ctx.get_object(obj_id)
@@ -118,7 +121,9 @@ pub(in super::super) fn native_object_define_property(
         };
 
         // A generic descriptor preserves the current kind (§10.1.6.3).
-        if has_accessor || (!has_data && existing.is_some_and(|p| p.attrs().is_accessor)) {
+        let new_prop = if has_accessor
+            || (!has_data && existing.is_some_and(|p| p.attrs().is_accessor))
+        {
             let getter = match has_get {
                 Some(getter) => getter,
                 None => existing.and_then(|p| match p.slot {
@@ -154,7 +159,8 @@ pub(in super::super) fn native_object_define_property(
                 configurable: configurable
                     .unwrap_or_else(|| existing.is_some_and(|p| p.configurable)),
             }
-        }
+        };
+        (new_prop, existing)
     } else {
         return Err(VmError::type_error(
             "Property description must be an object",
@@ -165,12 +171,7 @@ pub(in super::super) fn native_object_define_property(
     super::super::host::css_style_declaration::check_index_definition(ctx.vm, obj_id, key)?;
 
     // §10.1.6.3: Validate attribute changes against existing non-configurable property.
-    if let Some(existing) = ctx
-        .get_object(obj_id)
-        .storage
-        .get(key, &ctx.vm.shapes)
-        .map(|(pv, attrs)| Property::from_attrs(*pv, attrs))
-    {
+    if let Some(existing) = existing {
         if !existing.configurable {
             // Cannot change configurable from false to true.
             if new_prop.configurable {
@@ -283,8 +284,8 @@ pub(in super::super) fn native_object_define_property(
                 .reconfigure_property(obj_id, key, new_attrs, Some(new_prop.slot));
         }
     } else {
-        // New property — reject if non-extensible (§10.1.6.3 step 2.a).
-        if !ctx.get_object(obj_id).extensible && ctx.vm.argument_slot_mut(obj_id, key).is_none() {
+        // Promoting an existing dense slot is allowed. Reject new properties if non-extensible (§10.1.6.3 step 2.a).
+        if !ctx.get_object(obj_id).extensible && existing.is_none() {
             return Err(VmError::type_error(
                 "Cannot define property on a non-extensible object",
             ));

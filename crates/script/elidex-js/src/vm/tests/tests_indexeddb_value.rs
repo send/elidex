@@ -118,3 +118,83 @@ fn lone_surrogate_string_key_is_rejected() {
         ));
     });
 }
+
+#[test]
+fn live_descriptor_array_keys_observe_own_values_in_order() {
+    with_vm(|vm| {
+        assert!(eval_bool(
+            vm,
+            r"
+            var a=[1], calls=0, b=[1,2];
+            Object.defineProperty(a,'0',{value:1,writable:true,configurable:true});
+            a[0]=2;
+            Object.defineProperty(b,'0',{get(){calls++;b[1]=3;return a}});
+            indexedDB.cmp(a,[2])===0 && indexedDB.cmp(b,[[2],3])===0 && calls===1;
+        "
+        ));
+    });
+}
+
+#[test]
+fn live_descriptor_array_key_rejects_holes_and_propagates_throws() {
+    with_vm(|vm| {
+        assert!(eval_bool(
+            vm,
+            r"
+            var a=[1,2], b=[1], invalid=false, thrown=false;
+            Object.setPrototypeOf(a,{1:3});
+            Object.defineProperty(a,'0',{get(){a.length=1;return 1}});
+            Object.defineProperty(b,'0',{get(){throw 42}});
+            try{indexedDB.cmp(a,[1,3])}catch(e){invalid=e.name==='DataError'}
+            try{indexedDB.cmp(b,[1])}catch(e){thrown=e===42}
+            invalid && thrown;
+        "
+        ));
+    });
+}
+
+#[test]
+fn live_descriptor_storage_validates_the_current_index() {
+    with_vm(|vm| {
+        vm.eval(
+            "globalThis.result = 'pending';
+             const open = indexedDB.open('live_index', 1);
+             open.onupgradeneeded = e => e.target.result.createObjectStore('s');
+             open.onsuccess = e => {
+                 const tx = e.target.result.transaction(['s'], 'readwrite');
+                 const store = tx.objectStore('s');
+                 const a = [NaN];
+                 Object.defineProperty(a,'0',{value:NaN,writable:true,enumerable:true,configurable:true});
+                 a[0]=2;
+                 store.add(a,1);
+                 a[0]=NaN;
+                 try { store.add(a,2); } catch (err) { globalThis.result=err.name; }
+             };",
+        )
+        .unwrap();
+        assert_eq!(eval_string(vm, "globalThis.result"), "DataCloneError");
+    });
+}
+
+#[test]
+fn live_descriptor_aborting_key_getter_prevents_backend_write() {
+    with_vm(|vm| {
+        vm.eval(
+            "globalThis.result = 'pending';
+             const open = indexedDB.open('abort_key', 1);
+             open.onupgradeneeded = e => e.target.result.createObjectStore('s');
+             open.onsuccess = e => {
+                 const tx = e.target.result.transaction(['s'], 'readwrite');
+                 const store = tx.objectStore('s');
+                 const key = [1];
+                 Object.defineProperty(key,'0',{get(){tx.abort();return 1}});
+                 try { store.delete(key); } catch (err) { globalThis.result=err.name; }
+             };",
+        )
+        .unwrap();
+        assert_eq!(
+            eval_string(vm, "globalThis.result"),
+            "TransactionInactiveError"
+        );
+    });
+}

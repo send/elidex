@@ -294,3 +294,51 @@ fn argument_descriptor_promotion_preserves_fields_and_routes_sets() {
     "
     ));
 }
+
+#[test]
+fn live_descriptor_partial_definitions_keep_dense_values() {
+    assert!(eval_bool(
+        r"
+        var a=[7,8,9];
+        Object.defineProperty(a,'0',{});
+        Object.defineProperty(a,'1',{writable:false});
+        Object.defineProperty(a,'2',{enumerable:false});
+        var d=Object.getOwnPropertyDescriptor(a,'1');
+        a[2]=10;
+        a[0]===7 && a[1]===8 && a[2]===10 && !d.writable && d.enumerable && d.configurable
+            && !Object.prototype.propertyIsEnumerable.call(a,'2');
+    "
+    ));
+}
+
+#[test]
+fn live_descriptor_respects_dense_integrity() {
+    assert!(eval_bool(
+        r"
+        var a=[7],b=[8],c=[9], failures=0;
+        Object.preventExtensions(a);
+        Object.defineProperty(a,'0',{enumerable:false});
+        Object.seal(b);
+        Object.defineProperty(b,'0',{value:10});
+        Object.freeze(c);
+        Object.defineProperty(c,'0',{});
+        try{Object.defineProperty(b,'0',{configurable:true})}catch(e){if(e instanceof TypeError)failures++}
+        try{Object.defineProperty(c,'0',{value:11})}catch(e){if(e instanceof TypeError)failures++}
+        failures===2 && a[0]===7 && b[0]===10 && c[0]===9;
+    "
+    ));
+}
+
+#[test]
+fn live_descriptor_from_entries_reads_the_current_pair() {
+    assert!(eval_bool(
+        r"
+        var a=[['x',1]], threw=false;
+        Object.defineProperty(a,'0',{value:a[0],writable:true,configurable:true});
+        a[0]=2;
+        try{Object.fromEntries(a)}catch(e){threw=e instanceof TypeError}
+        a[0]=['x',2];
+        threw && Object.fromEntries(a).x===2;
+    "
+    ));
+}
