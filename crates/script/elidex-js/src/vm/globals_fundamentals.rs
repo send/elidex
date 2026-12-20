@@ -6,6 +6,7 @@
 //! 1000-line convention.
 
 use super::array_like::{dispatch, Method};
+use super::array_sort::native_array_sort;
 use super::natives::{
     native_array_constructor, native_array_is_array, native_array_iterator_next,
     native_iterator_self, native_object_assign, native_object_constructor, native_object_create,
@@ -19,7 +20,6 @@ use super::natives::{
     native_object_prototype_to_string, native_object_seal, native_object_set_prototype_of,
     native_object_value_of, native_object_values, native_string_iterator_next,
 };
-use super::natives_array::native_array_sort;
 use super::natives_array_hof::{native_array_from, native_array_of};
 use super::natives_function::{
     native_function_apply, native_function_bind, native_function_call, native_function_to_string,
