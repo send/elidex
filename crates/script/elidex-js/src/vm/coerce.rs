@@ -932,6 +932,8 @@ pub(crate) fn get_property(
 /// - AccessorNoSetter: reject the set (same as WritableFalse).
 /// - None: no inherited property found; create own property.
 pub(crate) enum InheritedProperty {
+    #[cfg(feature = "engine")]
+    InvalidTypedIndex,
     Setter(ObjectId),
     WritableFalse,
     AccessorNoSetter,
@@ -965,15 +967,23 @@ pub(crate) fn find_inherited_property(
         .and_then(|o| o.prototype);
     if let PropertyKey::String(sid) = key {
         if let Some(i) = super::ops::parse_array_index_u16(vm.strings.get(sid)) {
-            let Some(p) = super::array_index::lookup(vm, start, i, Some(key)) else {
-                return InheritedProperty::None;
+            return match super::array_index::lookup(vm, start, i, Some(key)) {
+                super::array_index::Lookup::Found(p) => inherited_descriptor(&p.slot, p.writable),
+                super::array_index::Lookup::Missing => InheritedProperty::None,
+                #[cfg(feature = "engine")]
+                super::array_index::Lookup::InvalidTypedIndex => {
+                    InheritedProperty::InvalidTypedIndex
+                }
             };
-            return inherited_descriptor(&p.slot, p.writable);
         }
     }
     let mut current = start;
     for _ in 0..PROTO_CHAIN_LIMIT {
         let Some(id) = current else { break };
+        #[cfg(feature = "engine")]
+        if vm.invalid_typed_index(id, key) == Some(true) {
+            return InheritedProperty::InvalidTypedIndex;
+        }
         if let Some(obj) = vm.objects[id.0 as usize].as_ref() {
             if key == PropertyKey::String(vm.well_known.length) {
                 if let ObjectKind::Array {

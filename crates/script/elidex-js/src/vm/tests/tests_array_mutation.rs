@@ -162,3 +162,20 @@ fn inherited_arguments_and_registered_indices() {
     "
     ));
 }
+
+#[cfg(feature = "engine")]
+#[test]
+fn invalid_inherited_typed_indices_succeed_without_defining_properties() {
+    assert!(eval_bool(
+        "var a=[];Object.setPrototypeOf(a,new Uint8Array(0));a[0]=1;a.length===0"
+    ));
+    assert!(eval_bool(
+        r"
+        var a=[],p=new Uint8Array(1);Object.setPrototypeOf(a,p);
+        a[4321]=1; a['9876']=2; a[-1]=3;
+        var empty=a.length===0 && !Object.prototype.hasOwnProperty.call(a,'-1');
+        a[0]=9;
+        empty && a[0]===9 && a.length===1 && p[0]===0;
+    "
+    ));
+}

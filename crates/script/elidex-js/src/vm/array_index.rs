@@ -74,6 +74,23 @@ pub(super) fn own_property(vm: &mut VmInner, id: ObjectId, key: PropertyKey) -> 
     dense_property(vm, id, parse_array_index_u32(vm.strings.get(sid))? as usize)
 }
 
+pub(super) enum Lookup {
+    Found(Property),
+    Missing,
+    #[cfg(feature = "engine")]
+    InvalidTypedIndex,
+}
+
+impl Lookup {
+    pub(super) fn property(self) -> Option<Property> {
+        if let Self::Found(p) = self {
+            Some(p)
+        } else {
+            None
+        }
+    }
+}
+
 // §10.1.8.1 and §10.1.9.2 share the descriptor walk. Even if an
 // index has never been interned, a prototype can supply a virtual slot.
 pub(super) fn lookup(
@@ -81,23 +98,23 @@ pub(super) fn lookup(
     mut current: Option<ObjectId>,
     index: usize,
     key: Option<PropertyKey>,
-) -> Option<Property> {
+) -> Lookup {
     for _ in 0..super::coerce::PROTO_CHAIN_LIMIT {
-        let id = current?;
+        let Some(id) = current else { break };
         let own = match key {
             Some(k) => own_property(vm, id, k),
             None => dense_property(vm, id, index),
         };
-        if own.is_some() {
-            return own;
+        if let Some(p) = own {
+            return Lookup::Found(p);
         }
         #[cfg(feature = "engine")]
         if matches!(vm.get_object(id).kind, ObjectKind::TypedArray { .. }) {
-            return None;
+            return Lookup::InvalidTypedIndex;
         }
         current = vm.get_object(id).prototype;
     }
-    None
+    Lookup::Missing
 }
 
 /// Keep dense indices numeric until a caller needs an observable property name.

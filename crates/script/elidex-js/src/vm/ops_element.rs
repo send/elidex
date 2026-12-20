@@ -441,7 +441,9 @@ impl VmInner {
                     super::coerce_format::write_number_es(n, &mut name);
                     let Some(sid) = self.strings.lookup(&name) else {
                         if let Some(i) = try_as_array_index(n) {
-                            if let Some(p) = super::array_index::lookup(self, Some(id), i, None) {
+                            if let Some(p) =
+                                super::array_index::lookup(self, Some(id), i, None).property()
+                            {
                                 return self.resolve_slot(p.slot, obj);
                             }
                         }
@@ -504,7 +506,7 @@ impl VmInner {
             }
             let pk = PropertyKey::String(key_id);
             if let Some(i) = parse_array_index_u16(self.strings.get(key_id)) {
-                return match super::array_index::lookup(self, Some(id), i, Some(pk)) {
+                return match super::array_index::lookup(self, Some(id), i, Some(pk)).property() {
                     Some(p) => self.resolve_slot(p.slot, obj),
                     None => Ok(missing),
                 };
@@ -573,9 +575,9 @@ impl VmInner {
         }
     }
 
-    // §10.4.5.7. Non-numeric names continue to OrdinaryDelete.
+    // §§10.4.5.6–7. None for non-numeric names, otherwise whether the index is invalid.
     #[cfg(feature = "engine")]
-    pub(super) fn typed_index_delete(
+    pub(super) fn invalid_typed_index(
         &mut self,
         id: super::value::ObjectId,
         key: PropertyKey,
@@ -616,10 +618,13 @@ impl VmInner {
                 return Ok(());
             }
             let proto = self.get_object(id).prototype;
-            if let Some(prop) = super::array_index::lookup(self, proto, idx, None) {
-                if !prop.writable {
-                    return Err(VmError::type_error("Cannot assign to read only property"));
+            match super::array_index::lookup(self, proto, idx, None) {
+                #[cfg(feature = "engine")]
+                super::array_index::Lookup::InvalidTypedIndex => return Ok(()),
+                super::array_index::Lookup::Found(prop) if !prop.writable => {
+                    return Err(VmError::type_error("Cannot assign to read only property"))
                 }
+                _ => {}
             }
             if !self.get_object(id).extensible {
                 return Err(VmError::type_error("Cannot extend array"));

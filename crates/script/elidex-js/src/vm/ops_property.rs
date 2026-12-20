@@ -303,7 +303,7 @@ impl VmInner {
         pk: PropertyKey,
     ) -> Result<bool, VmError> {
         #[cfg(feature = "engine")]
-        if let Some(result) = self.typed_index_delete(id, pk) {
+        if let Some(result) = self.invalid_typed_index(id, pk) {
             return Ok(result);
         }
         // DOMStringMap (HTMLElement.dataset) named-property exotic
@@ -441,6 +441,9 @@ impl VmInner {
 
         // Step 2: walk prototype chain.
         match find_inherited_property(self, id, pk) {
+            // §10.4.5.6 step 1.b.ii: a different receiver gets no own property.
+            #[cfg(feature = "engine")]
+            InheritedProperty::InvalidTypedIndex => Ok(SetOutcome::NoDataWrite),
             InheritedProperty::Setter(setter_id) => {
                 self.call(setter_id, receiver, &[val])?;
                 Ok(SetOutcome::NoDataWrite)
