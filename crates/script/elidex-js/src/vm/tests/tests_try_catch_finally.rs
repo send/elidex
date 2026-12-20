@@ -200,3 +200,84 @@ fn eval_tcf_order_no_throw_still_runs_finally() {
         "TF"
     );
 }
+
+// ECMA-262 §14.15.3: the catch only handles throws from its own try block.
+#[test]
+fn exit_cleanup_break_discards_try_handler() {
+    let observed = super::eval_string(
+        r"
+        function f() {
+            while (true) {
+                try { break; } catch (e) { return 'wrong'; }
+            }
+            throw 1;
+        }
+        var observed;
+        try { observed = f(); } catch (e) { observed = 'caller:' + e; }
+        observed;
+        ",
+    );
+    assert_eq!(observed, "caller:1");
+}
+
+// ECMA-262 §14.15.3: normal exit from try must remove its own handler.
+#[test]
+fn exit_cleanup_break_inside_try_discards_iterator_handler() {
+    let observed = super::eval_string(
+        r"
+        function f() {
+            var steps = 0;
+            try {
+                for (const x of [1]) {
+                    if (++steps > 1) return 'limit';
+                    break;
+                }
+            }
+            catch (e) { return 'wrong'; }
+            throw 1;
+        }
+        var observed;
+        try { observed = f(); } catch (e) { observed = 'caller:' + e; }
+        observed;
+        ",
+    );
+    assert_eq!(observed, "caller:1");
+}
+
+// ECMA-262 §14.15.3: a throw from finally replaces the pending return once.
+#[test]
+fn exit_cleanup_abrupt_return_runs_throwing_finally_once() {
+    let observed = super::eval_string(
+        r"
+        let n = 0;
+        function f() {
+            try { return 7; }
+            finally { n++; throw 1; }
+        }
+        let result;
+        try { result = 'return:' + f(); }
+        catch (e) { result = 'throw:' + e; }
+        'n=' + n + ',' + result;
+        ",
+    );
+    assert_eq!(observed, "n=1,throw:1");
+}
+
+// ECMA-262 §14.2.2, §14.15.3: try's bindings are out of scope in finally.
+#[test]
+fn exit_cleanup_abrupt_return_restores_scope_before_finally() {
+    let observed = super::eval_string(
+        r"
+        const trace = [];
+        function log(value) { trace.push(value); }
+        function f() {
+            let x = 1;
+            try { let x = 2; return; }
+            finally { log(x); throw 'stop'; }
+        }
+        try { f(); } catch (e) { log(e); }
+        trace.join(',');
+        ",
+    );
+    assert_eq!(observed, "1,stop");
+}

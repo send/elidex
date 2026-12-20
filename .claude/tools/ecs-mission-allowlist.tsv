@@ -90,7 +90,6 @@ N	-	crates/script/elidex-js/src/vm/host/worker_scope.rs	("product", "Gecko"),
 D	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/natives_json/mod.rs	/// Release matches V8's ~1000 and was verified to hold for all three walkers
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/natives_number.rs	// V8's "integer → radix-N" + optional fraction ".xxxx" approximation.
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/natives_number.rs	/// Format a finite number in `radix` (2..=36). Mirrors V8's behavior:
-T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/ops_element.rs	// (matches Chrome). Computed / Rule-source receivers
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/tests/tests_event_extras_constructor.rs	// check then surfaces the error. Chrome reports the same
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/tests/tests_fetch.rs	// 42)`, verified against Chrome / Firefox / Safari (R20.1).
 T	#11-core-browser-parity-deviations	crates/script/elidex-js/src/vm/tests/tests_fetch.rs	// Chrome / Firefox / Safari: `try { fetch() } catch (e) { ... }`

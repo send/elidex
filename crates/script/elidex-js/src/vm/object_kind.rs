@@ -123,6 +123,8 @@ pub enum ElementIntegrity {
 pub enum ObjectKind {
     /// Plain `{}` object.
     Ordinary,
+    /// ECMA-262 §§24.1.4, 24.2.5. Ordered entries separate from expandos.
+    Collection(Box<super::collections::Collection>),
     /// Array with dense element storage.
     Array {
         elements: Vec<JsValue>,

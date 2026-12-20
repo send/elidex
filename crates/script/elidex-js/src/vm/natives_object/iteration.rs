@@ -36,109 +36,105 @@ pub(in super::super) fn native_object_values(
     Ok(create_array(ctx, values))
 }
 
+// Snapshot all own keys before invoking script. Dense and named array
+// indices can overlap, and a later key can become enumerable during Set.
+fn assign_source_keys(
+    vm: &mut super::super::VmInner,
+    src_id: super::super::value::ObjectId,
+) -> Vec<PropertyKey> {
+    let elem_indices: Vec<usize> = match &vm.get_object(src_id).kind {
+        ObjectKind::Array { ref elements, .. } => elements
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| !e.is_empty())
+            .map(|(i, _)| i)
+            .collect(),
+        _ => Vec::new(),
+    };
+    let mut idx_keys = Vec::with_capacity(elem_indices.len());
+    for i in elem_indices {
+        let sid = vm.strings.intern(&i.to_string());
+        idx_keys.push((i, PropertyKey::String(sid)));
+    }
+    // Named properties: partition numeric-index vs other, sort indices.
+    let obj = vm.get_object(src_id);
+    let mut other_keys: Vec<PropertyKey> = Vec::new();
+    let mut sym_keys: Vec<PropertyKey> = Vec::new();
+    for (k, _) in obj.storage.iter_keys(&vm.shapes) {
+        match k {
+            PropertyKey::Symbol(_) => sym_keys.push(k),
+            PropertyKey::String(sid) => {
+                let units = vm.strings.get(sid);
+                if let Some(idx) = parse_array_index_u32(units) {
+                    idx_keys.push((idx as usize, k));
+                } else {
+                    other_keys.push(k);
+                }
+            }
+        }
+    }
+    idx_keys.sort_unstable_by_key(|(idx, _)| *idx);
+    idx_keys.dedup_by_key(|(idx, _)| *idx);
+    let mut ks: Vec<_> = idx_keys.into_iter().map(|(_, k)| k).collect();
+    ks.extend(other_keys);
+    ks.extend(sym_keys);
+    ks
+}
+
 pub(in super::super) fn native_object_assign(
     ctx: &mut NativeContext<'_>,
     _this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let target = args.first().copied().unwrap_or(JsValue::Undefined);
-    let JsValue::Object(target_id) = target else {
-        return Ok(target);
-    };
-    let is_global = target_id == ctx.vm.global_object;
+    let target_id = to_object_arg(ctx, args)?;
+    let target = JsValue::Object(target_id);
+    // A boxed target must survive re-entrant source getters and target setters.
+    let mut vm = ctx.vm.push_stack_scope();
+    vm.stack.push(target);
     for &source in args.iter().skip(1) {
         let JsValue::Object(src_id) = source else {
             continue;
         };
         // §20.1.2.1: OwnPropertyKeys in ES order, then Get per key.
         // Array element indices (ascending) come before named properties.
-        let keys: Vec<PropertyKey> = {
-            let elem_indices: Vec<usize> = match &ctx.get_object(src_id).kind {
-                ObjectKind::Array { ref elements, .. } => elements
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, e)| !e.is_empty())
-                    .map(|(i, _)| i)
-                    .collect(),
-                _ => Vec::new(),
-            };
-            let mut ks = Vec::new();
-            for i in elem_indices {
-                let sid = ctx.vm.strings.intern(&i.to_string());
-                ks.push(PropertyKey::String(sid));
-            }
-            // Named properties: partition numeric-index vs other, sort indices.
-            let obj = ctx.get_object(src_id);
-            let mut idx_keys: Vec<(u32, PropertyKey)> = Vec::new();
-            let mut other_keys: Vec<PropertyKey> = Vec::new();
-            let mut sym_keys: Vec<PropertyKey> = Vec::new();
-            for (k, attrs) in obj.storage.iter_keys(&ctx.vm.shapes) {
-                if !attrs.enumerable {
-                    continue;
-                }
-                match k {
-                    PropertyKey::Symbol(_) => sym_keys.push(k),
-                    PropertyKey::String(sid) => {
-                        let units = ctx.vm.strings.get(sid);
-                        if let Some(idx) = parse_array_index_u32(units) {
-                            idx_keys.push((idx, k));
-                        } else {
-                            other_keys.push(k);
-                        }
+        for key in assign_source_keys(&mut vm, src_id) {
+            // A preceding setter can delete a later source key or change
+            // its enumerability. Snapshot keys, then recheck each descriptor.
+            let src = vm.get_object(src_id);
+            let descriptor = src.storage.get(key, &vm.shapes);
+            // A redefined array index can still have a stale dense element.
+            // Read the same descriptor that determined enumerability.
+            let array_slot = descriptor
+                .filter(|_| matches!(src.kind, ObjectKind::Array { .. }))
+                .map(|(slot, _)| *slot);
+            let enumerable = descriptor.map_or_else(
+                || match (&src.kind, key) {
+                    (ObjectKind::Array { elements, .. }, PropertyKey::String(sid)) => {
+                        parse_array_index_u32(vm.strings.get(sid))
+                            .and_then(|i| elements.get(i as usize))
+                            .is_some_and(|v| !v.is_empty())
                     }
-                }
+                    _ => false,
+                },
+                |(_, attrs)| attrs.enumerable,
+            );
+            if !enumerable {
+                continue;
             }
-            idx_keys.sort_by_key(|(idx, _)| *idx);
-            ks.extend(idx_keys.into_iter().map(|(_, k)| k));
-            ks.extend(other_keys);
-            ks.extend(sym_keys);
-            ks
-        };
-        let target_is_array = matches!(ctx.get_object(target_id).kind, ObjectKind::Array { .. });
-        for key in keys {
-            let raw = match key {
+            let js_key = match key {
                 PropertyKey::String(s) => JsValue::String(s),
                 PropertyKey::Symbol(s) => JsValue::Symbol(s),
             };
-            let value = ctx.vm.get_element(source, raw)?;
-            // §20.1.2.1 step 5.c.iii.2: Set(O, nextKey, propValue, true).
-            // Throw TypeError if target is non-extensible and key is new.
-            if ctx.vm.is_array_length(target_id, key) {
-                ctx.vm.ordinary_set(target_id, key, value, target)?;
-                continue;
-            }
-            // Route numeric index keys on Array targets through set_element
-            // so elements storage and length stay coherent.
-            if target_is_array {
-                if let PropertyKey::String(sid) = key {
-                    let units = ctx.vm.strings.get(sid);
-                    if let Some(idx) = parse_array_index_u32(units) {
-                        ctx.vm.set_element(
-                            JsValue::Object(target_id),
-                            JsValue::Number(f64::from(idx)),
-                            value,
-                        )?;
-                        continue;
-                    }
-                }
-            }
-            let target_obj = ctx.get_object(target_id);
-            if !target_obj.extensible && !target_obj.storage.has(key, &ctx.vm.shapes) {
-                return Err(VmError::type_error(
-                    "Cannot add property to a non-extensible object",
-                ));
-            }
-            if is_global {
-                if let PropertyKey::String(sid) = key {
-                    ctx.vm.globals.insert(sid, value);
-                }
-            }
-            ctx.vm.upsert_data_property(
-                target_id,
-                key,
-                value,
-                super::super::shape::PropertyAttrs::DATA,
-            );
+            let value = if let Some(slot) = array_slot {
+                vm.resolve_slot(slot, source)?
+            } else {
+                vm.get_element(source, js_key)?
+            };
+            // ECMA-262 §20.1.2.1 step 3.a.iii.2.b: Set with Throw=true.
+            // Keep getter results live across conversions performed by Set.
+            let mut scope = vm.push_stack_scope();
+            scope.stack.push(value);
+            scope.set_element(target, js_key, value)?;
         }
     }
     Ok(target)

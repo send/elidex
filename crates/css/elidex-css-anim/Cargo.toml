@@ -18,5 +18,8 @@ elidex-plugin.workspace = true
 elidex-css.workspace = true
 cssparser.workspace = true
 
+[dev-dependencies]
+elidex-css = { workspace = true, features = ["fixtures"] }
+
 [lints]
 workspace = true

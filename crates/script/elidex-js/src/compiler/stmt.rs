@@ -6,6 +6,7 @@ use crate::ast::*;
 use crate::bytecode::opcode::Op;
 use crate::scope::{ScopeAnalysis, ScopePart};
 
+use super::exit::Region;
 use super::expr::{compile_class, compile_expr};
 use super::function::{with_scope, FunctionCompiler};
 use super::resolve::FunctionScope;
@@ -238,13 +239,7 @@ pub fn compile_stmt(
             } else {
                 fc.emit(Op::PushUndefined);
             }
-            // If inside try/finally, emit finally bodies before returning.
-            // The return value is on the stack; finally bodies must not consume it.
-            // Finally bodies run before IteratorClose per spec (finally is
-            // "closer" to the abrupt completion site).
-            emit_pending_finally_bodies(fc, prog, analysis, func_scopes)?;
-            // If inside for-of loop(s), close iterators before returning.
-            emit_iter_close_range(fc, 0, fc.loop_stack.len());
+            fc.leave_regions(prog, analysis, func_scopes, 0, true)?;
             fc.emit(Op::Return);
         }
 
@@ -263,77 +258,20 @@ pub fn compile_stmt(
             fc.emit(Op::Throw);
         }
 
-        StmtKind::Break(label) => {
-            // Finally bodies run before IteratorClose per spec (finally is
-            // "closer" to the abrupt completion site).
-            emit_pending_finally_bodies(fc, prog, analysis, func_scopes)?;
-            // For for-of loops, emit IteratorClose for each for-of context
-            // being exited so every iterator's .return() is called on
-            // abrupt completion.
-            let target_idx = if let Some(label_atom) = label {
-                fc.label_map.get(label_atom).copied()
-            } else {
-                // Unlabeled break exits only the innermost loop.
-                fc.loop_stack.len().checked_sub(1)
-            };
-            if let Some(target) = target_idx {
-                emit_iter_close_range(fc, target, fc.loop_stack.len());
-            }
-            let patch = fc.emit_jump(Op::Jump);
-            if let Some(label_atom) = label {
-                let label_name = prog.interner.get_utf8(*label_atom);
-                if let Some(&loop_idx) = fc.label_map.get(label_atom) {
-                    if loop_idx >= fc.loop_stack.len() {
-                        return Err(CompileError {
-                            kind: CompileErrorKind::Syntax,
-                            message: format!(
-                                "label '{label_name}' is not associated with a loop or switch"
-                            ),
-                        });
-                    }
-                    fc.loop_stack[loop_idx].break_patches.push(patch);
-                } else {
-                    return Err(CompileError {
-                        kind: CompileErrorKind::Syntax,
-                        message: format!("undefined label '{label_name}'"),
-                    });
-                }
-            } else {
-                fc.add_break_patch(patch);
-            }
-        }
-
-        StmtKind::Continue(label) => {
-            emit_pending_finally_bodies(fc, prog, analysis, func_scopes)?;
-            let patch = fc.emit_jump(Op::Jump);
-            if let Some(label_atom) = label {
-                let label_name = prog.interner.get_utf8(*label_atom);
-                if let Some(&loop_idx) = fc.label_map.get(label_atom) {
-                    if loop_idx >= fc.loop_stack.len() {
-                        return Err(CompileError {
-                            kind: CompileErrorKind::Syntax,
-                            message: format!("label '{label_name}' is not associated with a loop"),
-                        });
-                    }
-                    fc.loop_stack[loop_idx].continue_patches.push(patch);
-                } else {
-                    return Err(CompileError {
-                        kind: CompileErrorKind::Syntax,
-                        message: format!("undefined label '{label_name}'"),
-                    });
-                }
-            } else {
-                fc.add_continue_patch(patch);
-            }
+        StmtKind::Break(label) | StmtKind::Continue(label) => {
+            fc.emit_exit_jump(
+                prog,
+                analysis,
+                func_scopes,
+                *label,
+                matches!(stmt.kind, StmtKind::Continue(_)),
+            )?;
         }
 
         StmtKind::Labeled { label, body } => {
-            // Map label to the current loop stack depth so that labeled
-            // break/continue can target the loop that follows.
-            let loop_depth = fc.loop_stack.len();
-            fc.label_map.insert(*label, loop_depth);
+            fc.regions.push(Region::Label(*label, Vec::new()));
             compile_stmt(fc, prog, analysis, func_scopes, *body)?;
-            fc.label_map.remove(label);
+            fc.finish_target();
         }
 
         StmtKind::Try {
@@ -343,15 +281,10 @@ pub fn compile_stmt(
         } => {
             let handler_patch_pos = fc.emit_exception_handler();
 
-            // Push the statement onto the stack so that return/break/continue
-            // inside the try block will emit its finalizer before jumping.  The stack
-            // entry is popped before compiling the finally body itself: from
-            // the finally body's own perspective there is no pending finally
-            // to inline (that would recurse on `return` inside finally).
             if finalizer.is_some() {
-                fc.finally_stack.push(stmt_id);
+                fc.regions.push(Region::Finalizer(stmt_id));
             }
-
+            fc.regions.push(Region::Handler);
             with_scope(
                 fc,
                 prog,
@@ -362,20 +295,10 @@ pub fn compile_stmt(
                 block,
                 |fc, func_scopes| compile_statements(fc, prog, analysis, func_scopes, block),
             )?;
+            fc.regions.pop();
             fc.emit(Op::PopExceptionHandler);
-
-            // The finalizer stays on `finally_stack` while we compile
-            // the catch body below — a `return`/`break`/`continue` inside
-            // catch must still inline this finally before the abrupt
-            // completion.  We only pop early when there is no catch,
-            // because the no-catch path compiles the finally body
-            // immediately next (and the finally body itself must be
-            // compiled *outside* its own `finally_stack` entry to keep
-            // `emit_pending_finally_bodies` clean).  For the catch path,
-            // the pop happens right before compiling the shared finally
-            // body, further down.
             if finalizer.is_some() && handler.is_none() {
-                fc.finally_stack.pop();
+                fc.regions.pop();
             }
 
             // ── try/finally without catch: two-copy layout ──────────
@@ -416,7 +339,9 @@ pub fn compile_stmt(
                 // completion propagation (re-raising the saved exception).
                 let rethrow_entry = fc.pc();
                 fc.emit(Op::PushException);
+                fc.regions.push(Region::Residue(1));
                 compile_finalizer(fc, prog, analysis, func_scopes, stmt_id)?;
+                fc.regions.pop();
                 fc.emit(Op::Throw);
 
                 fc.patch_jump(end_jump);
@@ -438,7 +363,9 @@ pub fn compile_stmt(
                 // around the catch body so that throws/returns inside catch
                 // still execute finally.
                 let catch_rethrow_patch = if handler.is_some() && finalizer.is_some() {
-                    Some(fc.emit_exception_handler())
+                    let patch = fc.emit_exception_handler();
+                    fc.regions.push(Region::Handler);
+                    Some(patch)
                 } else {
                     None
                 };
@@ -462,6 +389,7 @@ pub fn compile_stmt(
 
                 // Pop the catch-body exception handler (if we pushed one).
                 if catch_rethrow_patch.is_some() {
+                    fc.regions.pop();
                     fc.emit(Op::PopExceptionHandler);
                 }
 
@@ -474,14 +402,8 @@ pub fn compile_stmt(
                 // propagation.  For normal fall-through pending_completion
                 // is `None` and EndFinally is a no-op.
                 //
-                // Pop `finally_stack` right before compiling the finally
-                // body so that `return`/`break`/`continue` *inside* the
-                // finally body does not re-emit itself via
-                // `emit_pending_finally_bodies`.  We kept it on the stack
-                // up through the catch body so abrupt completions *from
-                // catch* correctly include this finalizer.
                 let finally_pc = if finalizer.is_some() {
-                    fc.finally_stack.pop();
+                    fc.regions.pop();
                     let pc = fc.pc();
                     compile_finalizer(fc, prog, analysis, func_scopes, stmt_id)?;
                     fc.emit(Op::EndFinally);
@@ -501,7 +423,9 @@ pub fn compile_stmt(
 
                     let rethrow_entry = fc.pc();
                     fc.emit(Op::PushException);
+                    fc.regions.push(Region::Residue(1));
                     compile_finalizer(fc, prog, analysis, func_scopes, stmt_id)?;
+                    fc.regions.pop();
                     fc.emit(Op::Throw);
 
                     fc.patch_jump(end_jump);
@@ -581,7 +505,7 @@ fn bind_catch_parameter(
 
 /// Compile one copy of the finalizer of `try_stmt`, in the finalizer's own scope
 /// wherever the copy goes.  A `try` without a finalizer has no code for it.
-fn compile_finalizer(
+pub(super) fn compile_finalizer(
     fc: &mut FunctionCompiler,
     prog: &Program,
     analysis: &ScopeAnalysis,
@@ -659,7 +583,7 @@ fn compile_case_block(
     // Simplified: each case emits a "Pop + body". The test jump
     // lands at the Pop. Fall-through from prev case jumps over
     // the Pop to the body.
-    fc.push_switch(); // for break support (continue skips switch contexts)
+    fc.regions.push(Region::Switch(Vec::new())); // for break support (continue skips switch contexts)
     let mut fallthrough_patches: Vec<u32> = Vec::new();
     let mut entry_pcs: Vec<u32> = Vec::new();
 
@@ -713,48 +637,6 @@ fn compile_case_block(
     if let Some(patch) = end_fallthrough {
         fc.patch_jump(patch);
     }
-    fc.pop_loop();
-    Ok(())
-}
-
-/// Emit `IteratorClose` for all for-of loops in the given range of the loop stack.
-///
-/// Walks from innermost (top) to outermost so iterators are closed in LIFO order.
-fn emit_iter_close_range(fc: &mut FunctionCompiler, from: usize, to: usize) {
-    for i in (from..to).rev() {
-        if let Some(slot) = fc.loop_stack[i].iter_local {
-            fc.emit_u16(Op::GetLocal, slot);
-            fc.emit(Op::IteratorClose);
-        }
-    }
-}
-
-/// Emit all pending finally bodies (innermost first) before a return/break/continue.
-///
-/// This ensures `try { return x; } finally { cleanup(); }` runs the cleanup
-/// before the return takes effect.
-///
-/// Each finally body is compiled with *itself* temporarily removed from
-/// `fc.finally_stack` (outer finallies remain).  Without this, a
-/// `return` *inside* the finally body would trigger another
-/// `emit_pending_finally_bodies` that sees the same finally on the stack
-/// and recurses infinitely.  The outer finallies must stay visible, so a
-/// nested `return` inside one finally still forwards through its enclosing
-/// finallies correctly.
-fn emit_pending_finally_bodies(
-    fc: &mut FunctionCompiler,
-    prog: &Program,
-    analysis: &ScopeAnalysis,
-    func_scopes: &mut [FunctionScope],
-) -> Result<(), CompileError> {
-    let saved = std::mem::take(&mut fc.finally_stack);
-    // Iterate innermost-to-outermost: indices (n-1)..=0 in reverse.
-    for i in (0..saved.len()).rev() {
-        // Outer finallies remain on the stack; this finally is excluded
-        // from its own compile (prevents self-recursion on `return`).
-        fc.finally_stack = saved[..i].to_vec();
-        compile_finalizer(fc, prog, analysis, func_scopes, saved[i])?;
-    }
-    fc.finally_stack = saved;
+    fc.finish_target();
     Ok(())
 }
