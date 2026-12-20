@@ -127,7 +127,7 @@ pub(super) fn wrap_in_array_iterator(
     let mut rooted = ctx.vm.push_temp_root(JsValue::Object(arr_id));
     let iter_id = rooted.alloc_object(Object {
         kind: ObjectKind::ArrayIterator(ArrayIterState {
-            array_id: arr_id,
+            array_id: Some(arr_id),
             index: 0,
             kind: 0, // Values
         }),

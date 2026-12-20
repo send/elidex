@@ -19,6 +19,16 @@ impl VmInner {
         obj_val: JsValue,
     ) -> Result<JsValue, VmError> {
         if let JsValue::Object(obj_id) = obj_val {
+            // A data-* attribute can shadow a prototype slot without
+            // changing the shape of either the dataset or its prototype.
+            #[cfg(feature = "engine")]
+            if matches!(
+                self.get_object(obj_id).kind,
+                ObjectKind::DOMStringMap { .. }
+            ) {
+                let name = self.constant_to_string_id(func_id, name_idx)?;
+                return self.get_property_val(obj_val, name);
+            }
             // IC fast path: object receiver + Shaped storage + shape guard
             let ic_hit = {
                 let obj = self.objects[obj_id.0 as usize].as_ref().unwrap();

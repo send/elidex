@@ -70,21 +70,15 @@ impl VmInner {
         let pk = PropertyKey::String(key);
         match obj {
             JsValue::Object(id) => {
-                // DOMStringMap (HTMLElement.dataset) named-property
-                // exotic [[Get]] — `dataset.fooBar` reads the
-                // `data-foo-bar` attribute via the `dataset.get`
-                // handler.  Returning `Some(_)` short-circuits
-                // before the ordinary prototype walk; `None`
-                // (absent attribute) falls through so
-                // `dataset.toString` still resolves to
-                // `Object.prototype.toString`.
+                // Dot and bracket reads share Web IDL named-property visibility.
                 #[cfg(feature = "engine")]
-                if matches!(self.get_object(id).kind, ObjectKind::DOMStringMap { .. }) {
-                    if let Some(result) =
-                        super::host::dataset::try_get(self, id, JsValue::String(key))
-                    {
-                        return result;
-                    }
+                if matches!(
+                    self.get_object(id).kind,
+                    ObjectKind::DOMStringMap { .. }
+                        | ObjectKind::NamedNodeMap
+                        | ObjectKind::HtmlCollection
+                ) {
+                    return self.get_element(obj, JsValue::String(key));
                 }
                 // CSSStyleDeclaration named-property exotic [[Get]] —
                 // `style.color` reads via `style.getPropertyValue`

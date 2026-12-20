@@ -549,8 +549,9 @@ fn native_rule_list_item(
 }
 
 /// Indexed-property exotic dispatch from `ops_element::get_element` — `list[i]`
-/// returns the same wrapper as `list.item(i)`.  Returns `None` for non-numeric
-/// keys so prototype-chain access (`length`) still resolves.
+/// returns the same wrapper as `list.item(i)` for supported indices only.
+/// Web IDL #LegacyPlatformObjectGetOwnProperty and CSSOM
+/// #the-cssrulelist-interface leave other keys to ordinary lookup.
 pub(crate) fn try_indexed_get_rule_list(
     vm: &mut VmInner,
     id: ObjectId,
@@ -584,7 +585,7 @@ pub(crate) fn try_indexed_get_rule_list(
         _ => return None,
     };
     if !vm.is_bound() {
-        return Some(Ok(JsValue::Null));
+        return None;
     }
     let mut ctx = NativeContext::new_call(vm);
     let id_value = match invoke_dom_api(
@@ -597,10 +598,10 @@ pub(crate) fn try_indexed_get_rule_list(
         Err(e) => return Some(Err(e)),
     };
     let JsValue::Number(rule_id_f) = id_value else {
-        return Some(Ok(JsValue::Null));
+        return None;
     };
     if rule_id_f < 0.0 {
-        return Some(Ok(JsValue::Null));
+        return None;
     }
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let rule_id = rule_id_f as u64;
@@ -698,7 +699,8 @@ fn native_style_sheet_list_item(
     Ok(JsValue::Object(id))
 }
 
-/// Indexed-property exotic for `document.styleSheets[i]`.
+/// CSSOM #the-stylesheetlist-interface. Outside the supported range,
+/// only the explicit `item` method returns null.
 pub(crate) fn try_indexed_get_style_sheet_list(
     vm: &mut VmInner,
     id: ObjectId,
@@ -738,11 +740,9 @@ pub(crate) fn try_indexed_get_style_sheet_list(
         Some(hd) if hd.is_bound() => elidex_dom_api::collect_stylesheet_owners(document, hd.dom())
             .get(idx as usize)
             .copied(),
-        _ => return Some(Ok(JsValue::Null)),
+        _ => return None,
     };
-    let Some(owner) = owner_opt else {
-        return Some(Ok(JsValue::Null));
-    };
+    let owner = owner_opt?;
     let wrapper = vm.alloc_or_cached_stylesheet(owner);
     Some(Ok(JsValue::Object(wrapper)))
 }

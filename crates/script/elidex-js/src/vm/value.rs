@@ -894,10 +894,10 @@ pub const ARRAY_ITER_KIND_VALUES: ArrayIterKind = 0;
 
 /// State for an array/iterable iterator.
 pub struct ArrayIterState {
-    /// The array being iterated.
-    pub array_id: ObjectId,
-    /// Current index.
-    pub index: usize,
+    /// Iterated object, released permanently on completion.
+    pub array_id: Option<ObjectId>,
+    /// Current safe-integer index, including on 32-bit builds.
+    pub index: u64,
     /// 0 = Values, 1 = Keys, 2 = Entries.
     pub kind: ArrayIterKind,
 }
