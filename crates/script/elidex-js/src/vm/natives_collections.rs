@@ -274,11 +274,11 @@ mod tests {
             vm.set_global("arm", JsValue::Object(arm_gc));
             let callback = vm
                 .eval(
-                    "var sum = 0; (function(v,k,owner) {
+                    "(function(v,k,owner) {
                        owner.clear();
                        arm();
                        var trigger = [];
-                       sum = k.n + v.n + trigger.length;
+                       globalThis.sum = k.n + v.n + trigger.length;
                      });",
                 )
                 .unwrap();
@@ -293,7 +293,7 @@ mod tests {
                 for_each::<false>(&mut ctx, owner, &[callback]).unwrap();
             }
             assert!(!vm.inner.force_gc_before_next_alloc);
-            assert_eq!(vm.eval("sum").unwrap(), JsValue::Number(expected));
+            assert_eq!(vm.get_global("sum"), Some(JsValue::Number(expected)));
         }
     }
 }
