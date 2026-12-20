@@ -358,3 +358,153 @@ fn prototype_survives_gc_after_global_removal() {
     };
     assert_eq!(result, "a=1&b=2");
 }
+
+// Web IDL §3.2.25 and §3.2.21.1. The union and each nested sequence
+// acquire their own method and cache next on the resulting iterator.
+#[test]
+fn ctor_honors_overrides_at_both_levels() {
+    assert!(eval_bool(
+        &mut Vm::new(),
+        "let reads = 0, calls = 0, nextReads = 0;
+         function wrap(obj, items) {
+             Object.defineProperty(obj, Symbol.iterator, {get() {
+                 reads++;
+                 return function() {
+                     if (this !== obj) throw 42;
+                     calls++;
+                     let i = 0;
+                     return {get next() {
+                         nextReads++;
+                         return function() {
+                             return i < items.length ? {value: items[i++]} : {done:true};
+                         };
+                     }};
+                 };
+             }});
+             return obj;
+         }
+         const pair = wrap(['bad','0'], ['ok','1']);
+         const p = wrap(new URLSearchParams('old=2'), [pair]);
+         new URLSearchParams(p).toString() === 'ok=1' &&
+         reads === 2 && calls === 2 && nextReads === 2;"
+    ));
+    assert!(eval_bool(
+        &mut Vm::new(),
+        "const pair = ['bad','0'];
+         pair[Symbol.iterator] = function(){return ['ok','1'].values()};
+         new URLSearchParams([pair]).toString() === 'ok=1';"
+    ));
+}
+
+#[test]
+fn ctor_record_rechecks_descriptors() {
+    assert!(eval_bool(
+        &mut Vm::new(),
+        "const r = { get a() {
+             delete this.b;
+             Object.defineProperty(this,'c',{enumerable:true});
+             this.d = 4;
+             return 1;
+         }, b:2 };
+         Object.defineProperty(r,'c',{configurable:true,value:3});
+         Object.defineProperty(r,Symbol.iterator,{value:null});
+         new URLSearchParams(r).toString() === 'a=1&c=3';"
+    ));
+}
+
+#[test]
+fn ctor_record_rejects_symbol_before_get() {
+    assert!(eval_bool(
+        &mut Vm::new(),
+        "let reads = 0;
+         function rejects(r) {
+             try { new URLSearchParams(r); } catch(e) { return e instanceof TypeError; }
+         }
+         const input = {};
+         Object.defineProperty(input, Symbol(), {
+             enumerable:true, get(){reads++; return 1;}
+         });
+         rejects(input) && reads === 0 &&
+         rejects({a:1,[Symbol.iterator]:null});"
+    ));
+}
+
+#[test]
+fn ctor_record_usv_collision_preserves_first_position() {
+    assert!(eval_bool(
+        &mut Vm::new(),
+        r"const p = new URLSearchParams({'\uD800':'a',x:'1','\uDC00':'\uD800'});
+          p.size === 2 && p.get('\uFFFD') === '\uFFFD' &&
+          p.keys().next().value === '\uFFFD';"
+    ));
+}
+
+#[test]
+fn ctor_converts_sequence_to_scalar_values_before_serialization() {
+    assert!(eval_bool(
+        &mut Vm::new(),
+        r"new URLSearchParams([['\uD800','\uDC00']]).get('\uFFFD') === '\uFFFD';"
+    ));
+}
+
+#[test]
+fn ctor_string_union_and_boxed_rows() {
+    assert!(eval_bool(
+        &mut Vm::new(),
+        "new URLSearchParams(new String('')).size === 0 &&
+         new URLSearchParams([new String('ab')]).get('a') === 'b' &&
+         new URLSearchParams(undefined).size === 0 &&
+         new URLSearchParams(null).toString() === 'null=';"
+    ));
+}
+
+#[test]
+fn ctor_later_throw_precedes_short_row_error() {
+    assert!(eval_bool(
+        &mut Vm::new(),
+        "let err;
+         try { new URLSearchParams([[],[{toString(){throw 7}}]]); } catch(e){err=e;}
+         err === 7;"
+    ));
+}
+
+// Web IDL §3.2.21.1 step 3 converts before advancing either iterator.
+// URL §6.2 initialize step 1.1 rejects arity only after conversion.
+#[test]
+fn ctor_nested_conversion_order_and_no_close() {
+    let source = "
+        let log = '', closed = 0, err;
+        function iterable(values, marker) {
+            return {[Symbol.iterator]() {
+                let i = 0;
+                return {
+                    next() {
+                        log += marker;
+                        if (FAIL === 'next' && log === 'oiaibioi') throw 9;
+                        return i < values.length ? {value:values[i++]} : {done:true};
+                    },
+                    return() { closed++; throw 8; }
+                };
+            }};
+        }
+        function item(s) {
+            return {toString() { log += s; if (s === FAIL) throw 7; return s; }};
+        }
+        const rows = [iterable([item('a'),item('b')],'i'),
+                      iterable([item('c'),item('d'),item('e')],'i'),
+                      iterable([item('f'),item('g')],'i')];
+        if (FAIL === 'valid') rows.splice(1,1);
+        try {
+            err = new URLSearchParams(iterable(rows,'o')).toString();
+        } catch (e) { err = e instanceof TypeError ? 'arity' : e; }
+        log + ':' + err + ':' + closed;";
+    for (mode, expected) in [
+        ("none", "oiaibioicidieioifigio:arity:0"),
+        ("f", "oiaibioicidieioif:7:0"),
+        ("next", "oiaibioi:9:0"),
+        ("valid", "oiaibioifigio:a=b&f=g:0"),
+    ] {
+        let script = source.replace("FAIL", &format!("'{mode}'"));
+        assert_eq!(eval_string(&mut Vm::new(), &script), expected, "{mode}");
+    }
+}
