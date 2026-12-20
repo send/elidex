@@ -1,8 +1,10 @@
 //! ECMA-262 §§24.1–2 Map and Set intrinsics.
 mod construct;
+mod group_by;
+pub(super) use group_by::object_group_by;
 mod set_operations;
 pub(super) mod weak;
-use set_operations::Operation;
+use set_operations::{Operation, Predicate};
 pub(super) mod iteration;
 use super::collections::{Brand, Collection};
 use super::shape::{PropertyAttrs, ROOT_SHAPE};
@@ -74,6 +76,21 @@ impl VmInner {
                     1,
                 ),
                 (
+                    "isDisjointFrom",
+                    |ctx, this, args| Predicate::DisjointFrom.apply(ctx.vm, this, arg(args, 0)),
+                    1,
+                ),
+                (
+                    "isSubsetOf",
+                    |ctx, this, args| Predicate::SubsetOf.apply(ctx.vm, this, arg(args, 0)),
+                    1,
+                ),
+                (
+                    "isSupersetOf",
+                    |ctx, this, args| Predicate::SupersetOf.apply(ctx.vm, this, arg(args, 0)),
+                    1,
+                ),
+                (
                     "symmetricDifference",
                     |ctx, this, args| {
                         Operation::SymmetricDifference.apply(ctx.vm, this, arg(args, 0))
@@ -102,6 +119,9 @@ impl VmInner {
         methods: &[(&str, NativeFn, u8)],
     ) -> ObjectId {
         let (proto, ctor) = self.collection_pair(brand.name(), constructor, methods);
+        if brand == Brand::Map {
+            self.install_group_by(ctor, group_by::map_group_by);
+        }
         let size_key = PropertyKey::String(self.strings.intern("size"));
         let getters: [(_, _, _, NativeFn); 2] = [
             (proto, size_key, "get size", size_getter),
@@ -154,6 +174,12 @@ impl VmInner {
             self.collection_length(id, length);
         }
         (proto, ctor)
+    }
+
+    pub(super) fn install_group_by(&mut self, ctor: ObjectId, func: NativeFn) {
+        let name = self.strings.intern("groupBy");
+        let method = self.install_native_method(ctor, name, func, PropertyAttrs::METHOD);
+        self.collection_length(method, 2);
     }
 
     fn collection_length(&mut self, id: ObjectId, length: u8) {

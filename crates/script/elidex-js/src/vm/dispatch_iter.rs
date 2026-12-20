@@ -360,7 +360,7 @@ impl VmInner {
 
     /// ECMA-262 §7.4.11 IteratorClose. GetMethod and Call run even on a
     /// throw. Step 5 preserves it before either the error or object check.
-    fn iter_close(
+    pub(super) fn iter_close(
         &mut self,
         iterator: JsValue,
         completion: CloseCompletion,

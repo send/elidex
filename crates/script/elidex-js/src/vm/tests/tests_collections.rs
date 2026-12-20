@@ -536,3 +536,182 @@ fn set_operations_cache_next_and_use_intrinsic_result() {
          [...result].join()==='1,2,3' && reads===1;",
     );
 }
+
+#[test]
+fn map_group_by_intrinsics_and_order() {
+    check(
+        "const group=Map.groupBy, proto=Map.prototype;
+        const a={toString(){throw 7;}}, b={}, sym=Symbol('s');
+        const keys=[a,b,a,-0,+0,NaN,NaN,sym,'1',1];
+        let log='';
+        proto.set=()=>{throw 8;};
+        globalThis.Map=function(){throw 9;};
+        const m=group.call(null,keys,function(v,i){
+            'use strict';
+            if(this!==undefined || !Object.is(v,keys[i]))throw 4;
+            log+=i;
+            return v;
+        });
+        const order=[...m.keys()];
+        group.length===2 && group.name==='groupBy' && log==='0123456789' &&
+        Object.getPrototypeOf(m)===proto && m.size===7 &&
+        order[0]===a && order[1]===b && 1/order[2]===Infinity &&
+        Number.isNaN(order[3]) && order[4]===sym && order[5]==='1' && order[6]===1 &&
+        m.get(a).length===2 && m.get(a)[1]===a && m.get(a)!==m.get(b) &&
+        1/m.get(0)[0]===-Infinity && m.get(NaN).length===2;",
+    );
+}
+
+#[test]
+fn map_group_by_iterates_once_and_checks_callback_first() {
+    check(
+        "let reads=0;
+        const items={}; Object.defineProperty(items,Symbol.iterator,{get(){reads++; return function(){
+            let i=0;return {get next(){reads++;return function(){
+               return i===4?{done:true}:{value:++i};
+            };}};
+        };}});
+        let bad=false;
+        try{Map.groupBy(items,null);}catch(e){bad=e instanceof TypeError;}
+        const m=Map.groupBy(items,x=>x%2);
+        bad && reads===2 && m.get(1).join()==='1,3' && m.get(0).join()==='2,4';",
+    );
+    check("Map.groupBy([],()=>0).size===0;");
+    check("Map.groupBy('aba',x=>x).get('a').join('')==='aa';");
+}
+
+#[test]
+fn map_group_by_abrupt_close() {
+    check(
+        "let closed=0;
+        const token={};
+        function run(step){
+            const items={[Symbol.iterator](){return {
+                next(){if(step)throw token;return {value:1};},
+                return(){closed++;throw 7;}
+            };}};
+            try{Map.groupBy(items,()=>{throw token;});}catch(e){return e===token;}
+        }
+        run(true) && closed===0 && run(false) && closed===1;",
+    );
+}
+
+#[test]
+fn map_group_by_roots_transient_keys_and_values() {
+    let mut vm = Vm::new();
+    let gc = vm.inner.create_native_function("gc", |ctx, _, _| {
+        ctx.vm.collect_garbage();
+        Ok(JsValue::Undefined)
+    });
+    vm.set_global("gc", JsValue::Object(gc));
+    assert_eq!(
+        vm.eval(
+            "let i=0;
+        const items={[Symbol.iterator](){return {next(){
+            gc();return i===3?{done:true}:{value:{n:++i}};
+        }};}};
+        const groups=Map.groupBy(items,v=>{gc();return {key:v.n};});
+        gc();
+        const pairs=[...groups];
+        pairs.length===3 && pairs[0][0].key===1 && pairs[0][1][0].n===1 &&
+        pairs[2][0].key===3 && pairs[2][1][0].n===3;"
+        )
+        .unwrap(),
+        JsValue::Boolean(true)
+    );
+}
+
+#[test]
+fn object_group_by_own_data_properties() {
+    check(
+        "const group=Object.groupBy;
+        const result=group(['__proto__',10,'constructor',2,'2','__proto__'],x=>x);
+        const desc=Object.getOwnPropertyDescriptor(result,'__proto__');
+        group.name==='groupBy' && group.length===2 &&
+        Object.getPrototypeOf(result)===null &&
+        Object.getPrototypeOf(group([],x=>x))===null &&
+        Object.keys(result).join(',')==='2,10,__proto__,constructor' &&
+        desc.enumerable && desc.writable && desc.configurable &&
+        Array.isArray(desc.value) && desc.value.join(',')==='__proto__,__proto__' &&
+        result.constructor[0]==='constructor' && result[2][0]===2 && result[2][1]==='2';",
+    );
+}
+
+#[test]
+fn object_group_by_property_keys_coerce_and_close() {
+    check(
+        "const key=Symbol('k'), other=Symbol('k');
+        const result=Object.groupBy([key,other,key],x=>({
+            [Symbol.toPrimitive](hint){if(hint!=='string')throw 1;return x;}
+        }));
+        Object.keys(result).length===0 && Object.getOwnPropertySymbols(result).length===2 &&
+        result[key].length===2 && result[other][0]===other;",
+    );
+    check(
+        "let closed=0, caught=false;
+        const source={[Symbol.iterator](){return {
+            next(){return {value:1};},return(){closed++;throw 2;}
+        };}};
+        try{Object.groupBy(source,()=>({toString(){throw 1;}}));}
+        catch(e){caught=e===1;}
+        caught && closed===1;",
+    );
+}
+
+#[test]
+fn set_predicates_membership_and_brand() {
+    check(
+        "const a=new Set([NaN,-0]), b=new Set([0,NaN,3]), c=new Set([4]);
+        let branded=false;
+        try{Set.prototype.isSubsetOf.call({}, {get size(){throw 1;}});}
+        catch(e){branded=e instanceof TypeError;}
+        branded && a.isSubsetOf.length===1 && a.isSupersetOf.length===1 &&
+        a.isDisjointFrom.length===1 && a.isSubsetOf(b) && b.isSupersetOf(a) &&
+        !a.isSupersetOf(b) && !b.isSubsetOf(a) && !a.isDisjointFrom(b) &&
+        b.isDisjointFrom(c) && c.isDisjointFrom(b) && new Set().isSubsetOf(a);",
+    );
+}
+
+#[test]
+fn set_predicates_size_shortcuts_and_live_has() {
+    check(
+        "const s=new Set([1,2]);let log='';
+        const other={get size(){log+='s';return 1;},
+          get has(){log+='h';return ()=>{throw 1;};},
+          get keys(){log+='k';return ()=>{throw 2;};}};
+        !s.isSubsetOf(other) && !new Set().isSupersetOf(other) && log==='shkshk';",
+    );
+    check(
+        "function test(method,want) {
+            const s=new Set([1,2]);let log='';
+            const other={size:2,keys(){throw 1;},has(k){
+                if(this!==other)throw 2;
+                log+=k;if(k===1){s.delete(2);s.add(3);}
+                return k===1?want:!want;
+            }};
+            return !s[method](other) && log==='13';
+        }
+        test('isSubsetOf',true) && test('isDisjointFrom',false);",
+    );
+}
+
+#[test]
+fn set_predicates_iterator_close() {
+    check(
+        "const s=new Set([1,2]);let closed=0;
+        function test(name,key,finish) {
+            const other={size:1,has(){throw 1;},keys(){
+                if(this!==other)throw 2;
+                let once=false;
+                return {next(){if(once)return {done:true};once=true;return {value:key};},
+                        return(){closed++;return finish();}};
+            }};
+            try{return s[name](other);}catch(e){return e;}
+        }
+        test('isSupersetOf',1,()=>{})===true && test('isDisjointFrom',3,()=>{})===true &&
+        closed===0 && test('isSupersetOf',3,()=>({}))===false &&
+        test('isDisjointFrom',1,()=>({}))===false &&
+        test('isSupersetOf',3,()=>{throw 42;})===42 &&
+        test('isDisjointFrom',1,()=>0) instanceof TypeError && closed===4;",
+    );
+}

@@ -276,6 +276,7 @@ impl VmInner {
                 ("fromEntries", native_object_from_entries),
             ],
         );
+        self.install_group_by(ctor_id, super::natives_collections::object_group_by);
         // §20.1.2.21 `Object.prototype` (BUILTIN) + §20.1.3.1
         // `Object.prototype.constructor` (METHOD) + the `Object` global binding,
         // via the shared sibling helper. %Object.prototype% is created by
