@@ -891,3 +891,84 @@ fn cyclic_cell_padding_is_absent_in_probes_then_uses_the_column_slot() {
         }
     }
 }
+
+#[test]
+fn real_cell_content_sets_minimum_width() {
+    let (mut dom, table, cells) = create_simple_table(
+        1,
+        2,
+        ComputedStyle {
+            width: Dimension::Length(60.),
+            border_spacing_h: 0.,
+            border_spacing_v: 0.,
+            ..default_table_style()
+        },
+    );
+    for &cell in &cells {
+        {
+            let mut s = dom.world().get::<&mut ComputedStyle>(cell).unwrap();
+            s.padding.left = Dimension::Percentage(10.);
+            s.border_right.width = 4.;
+            s.border_right.style = BorderStyle::Solid;
+        }
+        let child = dom.create_element_ownerless_fixture("div", Attributes::default());
+        dom.append_child(cell, child);
+        dom.world_mut()
+            .insert_one(
+                child,
+                ComputedStyle {
+                    display: Display::Block,
+                    width: Dimension::Length(40.),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    }
+    do_layout_table(
+        &mut dom,
+        table,
+        60.,
+        None,
+        Point::ZERO,
+        &FontDatabase::new(),
+        0,
+        test_layout_child,
+    );
+    assert_eq!(get_layout(&dom, cells[0]).border_box().size.width, 44.);
+}
+
+#[test]
+fn collapsed_cell_uses_half_the_winning_border() {
+    let (mut dom, table, cells) = create_simple_table(
+        1,
+        2,
+        ComputedStyle {
+            width: Dimension::Length(200.),
+            border_collapse: BorderCollapse::Collapse,
+            table_layout: TableLayout::Fixed,
+            ..default_table_style()
+        },
+    );
+    {
+        let mut s = dom.world().get::<&mut ComputedStyle>(cells[1]).unwrap();
+        s.border_left.width = 8.;
+        s.border_left.style = BorderStyle::Solid;
+    }
+    do_layout_table(
+        &mut dom,
+        table,
+        200.,
+        None,
+        Point::ZERO,
+        &FontDatabase::new(),
+        0,
+        test_layout_child,
+    );
+    assert_eq!(
+        (
+            get_layout(&dom, cells[0]).content.size.width,
+            get_layout(&dom, cells[1]).content.size.width
+        ),
+        (96., 96.)
+    );
+}

@@ -10,6 +10,7 @@ mod fragmentation;
 mod grid_alignment;
 mod positioned_root;
 mod provenance;
+mod references;
 mod table_fixup;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
