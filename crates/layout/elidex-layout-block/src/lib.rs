@@ -226,27 +226,44 @@ impl Default for UsedAssignment {
     }
 }
 
+/// An assigned dimension can position a box without resolving percentages
+/// inside it (CSS Sizing 3 §2, definite and indefinite sizes).
+#[derive(Clone, Copy, Debug)]
+pub struct AssignedAxis {
+    pub used: Option<f32>,
+    reference: Option<f32>,
+}
+
+impl AssignedAxis {
+    /// Only consult the box's own sizing rules when no size was assigned.
+    pub fn reference_or_else(self, fallback: impl FnOnce() -> Option<f32>) -> Option<f32> {
+        if self.used.is_some() {
+            self.reference
+        } else {
+            fallback()
+        }
+    }
+}
+
 impl UsedAssignment {
     /// Prefer established axes; otherwise use the formatter's fit target.
     #[must_use]
-    pub fn target(self) -> Size<Option<f32>> {
-        match self.fit {
-            FitTarget::None => self.content,
-            FitTarget::ShrinkToFit(fit) | FitTarget::GridArea(fit) => Size {
-                width: self.content.width.or(fit.width),
-                height: self.content.height.or(fit.height),
-            },
-        }
-    }
-
-    /// Physical sizing targets in the requested inline/block order.
-    #[must_use]
-    pub fn axes(self, horizontal: bool) -> (Option<f32>, Option<f32>) {
-        let target = self.target();
-        if horizontal {
-            (target.width, target.height)
-        } else {
-            (target.height, target.width)
+    pub fn axis(self, width: bool) -> AssignedAxis {
+        let select = |size: Size<Option<f32>>| if width { size.width } else { size.height };
+        let used = select(self.content).or_else(|| match self.fit {
+            FitTarget::None => None,
+            FitTarget::ShrinkToFit(fit) | FitTarget::GridArea(fit) => select(fit),
+        });
+        let definite = self.definite_for_percentages;
+        AssignedAxis {
+            used,
+            reference: used.filter(|_| {
+                if width {
+                    definite.width
+                } else {
+                    definite.height
+                }
+            }),
         }
     }
 

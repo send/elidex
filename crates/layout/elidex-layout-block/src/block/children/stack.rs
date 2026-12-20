@@ -366,7 +366,7 @@ pub fn stack_block_children(
             let used = crate::block::used_replaced_size(
                 &child_style,
                 natural,
-                child_input.assigned.content,
+                child_input.assigned,
                 child_input.basis.size,
                 &padding,
                 &border,

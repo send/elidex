@@ -125,7 +125,7 @@ pub fn layout_grid(
     let margin_right = margin.right;
 
     let h_pb = horizontal_pb(&padding, &border);
-    let content_width = input.assigned.target().width.unwrap_or_else(|| {
+    let content_width = input.assigned.axis(true).used.unwrap_or_else(|| {
         elidex_layout_block::resolve_content_width(&style, input, h_pb, margin_left + margin_right)
     });
     let content_x = offset_x + margin_left + border.left + padding.left;
@@ -136,9 +136,10 @@ pub fn layout_grid(
     // In vertical writing modes, the inline axis is physical Y (height) and
     // block axis is physical X (width).
     let is_horizontal_wm = style.writing_mode.is_horizontal();
+    let assigned_block = input.assigned.axis(!is_horizontal_wm);
     let (container_inline_size, block_available) = if is_horizontal_wm {
         // Horizontal: inline = width, block = height
-        let avail_h = input.assigned.target().height.or_else(|| {
+        let avail_h = assigned_block.reference_or_else(|| {
             resolve_explicit_height(&style, input.basis.size.height, &padding, &border)
         });
         (content_width, avail_h)
@@ -146,7 +147,7 @@ pub fn layout_grid(
         // Vertical: inline = height (physical Y), block = width (physical X)
         let v_pb = elidex_layout_block::vertical_pb(&padding, &border);
         let v_margin = margin_top + margin_bottom;
-        let inline_h = input.assigned.target().height.unwrap_or_else(|| {
+        let inline_h = input.assigned.axis(false).used.unwrap_or_else(|| {
             let available = input.available_height().unwrap_or(containing_inline);
             let auto = (available - v_pb - v_margin).max(0.);
             elidex_layout_block::block::AxisSizing::new(&style, false).preferred(
@@ -158,12 +159,13 @@ pub fn layout_grid(
         // Block available = content_width (physical width = block direction).
         (
             inline_h,
-            input.assigned.target().width.or_else(|| {
+            assigned_block.reference_or_else(|| {
                 (style.width != elidex_plugin::Dimension::Auto).then_some(content_width)
             }),
         )
     };
 
+    let used_block = assigned_block.used.or(block_available);
     let mut gap_col =
         elidex_layout_block::resolve_dimension_value(style.column_gap, container_inline_size, 0.0)
             .max(0.0);
@@ -183,7 +185,7 @@ pub fn layout_grid(
             &EmptyContainerParams {
                 content_origin,
                 content_width,
-                resolved_height: input.assigned.target().height.or_else(|| {
+                resolved_height: input.assigned.axis(false).used.or_else(|| {
                     resolve_explicit_height(&style, input.basis.size.height, &padding, &border)
                 }),
                 padding,
@@ -504,8 +506,7 @@ pub fn layout_grid(
         row_positions: &row_positions,
         content_origin,
         container_inline_size,
-        block_extent: block_available
-            .unwrap_or_else(|| track::total_track_size(&row_tracks, gap_row)),
+        block_extent: used_block.unwrap_or_else(|| track::total_track_size(&row_tracks, gap_row)),
         direction: style.direction,
         subgrid_ctx: subgrid_ctx.as_ref(),
         writing_mode: style.writing_mode,
@@ -527,11 +528,11 @@ pub fn layout_grid(
     // In vertical: width = block, height = inline.
     let total_row_size = track::total_track_size(&row_tracks, gap_row);
     let (final_content_width, mut final_content_height) = if is_horizontal_wm {
-        (content_width, block_available.unwrap_or(total_row_size))
+        (content_width, used_block.unwrap_or(total_row_size))
     } else {
         // Vertical: width = block-size (row tracks), height = inline-size
         // #11-intrinsic-contribution-producer: vertical used widths can escape min/max limits.
-        let block_size = block_available.unwrap_or(total_row_size);
+        let block_size = used_block.unwrap_or(total_row_size);
         (block_size, container_inline_size)
     };
 

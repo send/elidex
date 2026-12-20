@@ -54,7 +54,8 @@ pub fn layout_multicol(
     let wm = WritingModeContext::new(style.writing_mode, style.direction);
     let is_horizontal = wm.is_horizontal();
 
-    let (assigned_inline, assigned_block) = input.assigned.axes(is_horizontal);
+    let assigned_inline = input.assigned.axis(is_horizontal).used;
+    let assigned_block = input.assigned.axis(!is_horizontal);
 
     // --- Resolve box model ---
     let containing_inline = input.basis.inline().unwrap_or(0.0);
@@ -115,7 +116,7 @@ pub fn layout_multicol(
     let axis = elidex_layout_block::block::AxisSizing::new(&style, !is_horizontal);
     let pb = elidex_layout_block::block_pb(&wm, &padding, &border);
     let (min_block, max_block_size) = axis.limits(containing_block, pb);
-    let definite_height = assigned_block.or_else(|| {
+    let definite_height = assigned_block.reference_or_else(|| {
         axis.specified(containing_block, pb)
             .map(|size| clamp_min_max(size, min_block, max_block_size))
     });
@@ -238,8 +239,10 @@ pub fn layout_multicol(
     }
 
     // --- Resolve final block size ---
-    let final_block =
-        definite_height.unwrap_or_else(|| clamp_min_max(block_cursor, min_block, max_block_size));
+    let final_block = assigned_block
+        .used
+        .or(definite_height)
+        .unwrap_or_else(|| clamp_min_max(block_cursor, min_block, max_block_size));
 
     // --- Build LayoutBox ---
     let (phys_width, phys_height) = if is_horizontal {

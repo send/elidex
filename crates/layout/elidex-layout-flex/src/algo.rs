@@ -228,7 +228,7 @@ pub(crate) fn layout_items_cross(
             },
             viewport: env.viewport,
             basis: elidex_layout_block::PercentageBasis::new(
-                Some(ctx.content_width),
+                ctx.resolved_width,
                 ctx.resolved_height,
                 ctx.writing_mode,
             ),
@@ -276,7 +276,7 @@ fn resolve_explicit_cross(dom: &EcsDom, entity: Entity, ctx: &FlexContext) -> Op
             let containing = if ctx.horizontal {
                 ctx.resolved_height?
             } else {
-                ctx.containing.width
+                ctx.resolved_width?
             };
             let resolved = containing * pct / 100.0;
             let pb = if ctx.horizontal {
@@ -446,7 +446,7 @@ fn relayout_item_at_position(
     let child_input = LayoutInput {
         available_height_if_indefinite: None,
         basis: elidex_layout_block::PercentageBasis::new(
-            Some(ctx.content_width),
+            ctx.resolved_width,
             ctx.resolved_height,
             ctx.writing_mode,
         ),

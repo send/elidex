@@ -258,21 +258,17 @@ pub fn layout_block_inner(
     if intrinsic.is_some() && matches!(sizing.fit, crate::FitTarget::ShrinkToFit(_)) {
         sizing.fit = crate::FitTarget::None;
     }
-    let (assigned_inline, assigned_block) = sizing.axes(is_horizontal);
+    let inline_assignment = sizing.axis(is_horizontal);
+    let block_assignment = sizing.axis(!is_horizontal);
+    let assigned_inline = inline_assignment.used;
+    let assigned_block = block_assignment.used;
     let replaced = intrinsic.map(|natural| {
         established.unwrap_or_else(|| {
             let reference = elidex_plugin::Size {
                 width: width_reference,
                 height: containing_height,
             };
-            used_replaced_size(
-                &style,
-                natural,
-                sizing.target(),
-                reference,
-                &padding,
-                &border,
-            )
+            used_replaced_size(&style, natural, sizing, reference, &padding, &border)
         })
     });
 
@@ -364,31 +360,18 @@ pub fn layout_block_inner(
     // In horizontal: explicit height. In vertical: explicit width.
     let axis = AxisSizing::new(&style, !is_horizontal);
     let pb = crate::block_pb(&wm, &padding, &border);
-    let child_containing_block = if assigned_block.is_some() {
-        let definite = input.assigned.definite_for_percentages;
-        assigned_block.filter(|_| {
-            if is_horizontal {
-                definite.height
-            } else {
-                definite.width
-            }
-        })
-    } else {
+    let child_containing_block = block_assignment.reference_or_else(|| {
         axis.specified(containing_block, pb)
             .map(|size| axis.constrained(size, containing_block, pb))
-    };
+    });
 
     // Keep available space for layout independent of the reference used by percentages.
-    let inline_definite = if assigned_inline.is_some() {
-        let definite = input.assigned.definite_for_percentages;
-        if is_horizontal {
-            definite.width
-        } else {
-            definite.height
-        }
-    } else {
-        matches!(inline_size_dim, Dimension::Length(_)) || inline_reference.is_some()
-    };
+    let inline_definite = inline_assignment
+        .reference_or_else(|| {
+            (matches!(inline_size_dim, Dimension::Length(_)) || inline_reference.is_some())
+                .then_some(content_inline)
+        })
+        .is_some();
     let (child_phys_width, child_width_definite, child_phys_height) = if is_horizontal {
         (content_inline, inline_definite, child_containing_block)
     } else {

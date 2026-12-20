@@ -222,7 +222,8 @@ pub fn layout_table(
         .resolved_margins(&style, input.basis.inline().unwrap_or(0.0));
     let h_margin = margin.left + margin.right;
 
-    let (assigned_inline, assigned_block) = input.assigned.axes(is_horizontal_wm);
+    let assigned_inline = input.assigned.axis(is_horizontal_wm).used;
+    let assigned_block = input.assigned.axis(!is_horizontal_wm);
     // Resolve table width.
     let content_width = assigned_inline.unwrap_or_else(|| {
         elidex_layout_block::resolve_content_width(&style, input, h_pb, h_margin)
@@ -237,8 +238,8 @@ pub fn layout_table(
                 offset_x + margin.left + border.left + padding.left,
                 offset_y + margin.top + border.top + padding.top,
             ),
-            input.assigned.target().width.unwrap_or(0.0),
-            input.assigned.target().height.unwrap_or(0.0),
+            input.assigned.axis(true).used.unwrap_or(0.0),
+            input.assigned.axis(false).used.unwrap_or(0.0),
             None,
         );
         dom.set_layout_box(entity, lb.clone());
@@ -396,7 +397,7 @@ pub fn layout_table(
 
     if num_cols == 0 || num_rows == 0 {
         // Empty table.
-        let width = input.assigned.target().width.unwrap_or_else(|| {
+        let width = input.assigned.axis(true).used.unwrap_or_else(|| {
             let natural = if is_horizontal_wm {
                 content_width
             } else if style.width != elidex_plugin::Dimension::Auto {
@@ -413,7 +414,7 @@ pub fn layout_table(
                 style.box_sizing,
             )
         });
-        let height = input.assigned.target().height.unwrap_or_else(|| {
+        let height = input.assigned.axis(false).used.unwrap_or_else(|| {
             let natural = explicit_height()
                 .unwrap_or(caption_top_height)
                 .max(caption_top_height);
@@ -537,7 +538,8 @@ pub fn layout_table(
     // Pre-compute the table's explicit content height for cell percentage-height
     // resolution (CSS 2.1 §17.5.3). If the table has an explicit height, cell
     // percentage heights resolve against the content-box height; otherwise auto.
-    let table_explicit_height = assigned_block.or_else(explicit_height);
+    let table_explicit_height = assigned_block.reference_or_else(explicit_height);
+    let used_height = assigned_block.used.or(table_explicit_height);
 
     // Compute row heights by laying out each cell with its resolved column width.
     let mut row_heights = vec![0.0_f32; num_rows];
@@ -660,7 +662,7 @@ pub fn layout_table(
     let pre_redistribution_row_height: f32 =
         row_heights.iter().sum::<f32>() + spacing_v * (num_rows as f32 + 1.0);
     let min_for_redistribution = caption_top_height + pre_redistribution_row_height;
-    let redistribution_height = table_explicit_height.unwrap_or(min_for_redistribution);
+    let redistribution_height = used_height.unwrap_or(min_for_redistribution);
     if redistribution_height > min_for_redistribution {
         let surplus = redistribution_height - min_for_redistribution;
         redistribute_surplus(&mut row_heights, surplus);
@@ -895,7 +897,7 @@ pub fn layout_table(
     // Determine final table height.
     let total_caption_height = caption_top_height + caption_bottom_height;
     let min_content_height = total_caption_height + table_content_height_from_rows;
-    let preferred = table_explicit_height.unwrap_or(min_content_height);
+    let preferred = used_height.unwrap_or(min_content_height);
     // CSS 2.1 §17.5.3: rows and captions set a minimum for the table's preferred height.
     let established = if is_horizontal_wm {
         input.assigned.content.height

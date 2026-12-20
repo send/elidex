@@ -251,3 +251,58 @@ fn fixed_children_share_one_principal_mode_scan() {
         assert_eq!(get_layout(&dom, child).padding.top, 30.);
     }
 }
+
+#[test]
+fn absolute_flex_children_only_use_definite_heights() {
+    use elidex_plugin::AlignItems;
+    let fonts = FontDatabase::new();
+    for (kind, h, bottom, expected) in [
+        ("auto", Dimension::Auto, Dimension::Auto, 20.),
+        ("length", Dimension::Length(100.), Dimension::Auto, 50.),
+        ("stretch", Dimension::Auto, Dimension::Length(100.), 50.),
+    ] {
+        let (mut dom, _, _, body) = build_styled_dom();
+        let parent = add(
+            &mut dom,
+            body,
+            "div",
+            ComputedStyle {
+                display: Display::Block,
+                position: Position::Relative,
+                width: Dimension::Length(200.),
+                height: Dimension::Length(200.),
+                ..Default::default()
+            },
+        );
+        let flex = add(
+            &mut dom,
+            parent,
+            "div",
+            ComputedStyle {
+                display: Display::Flex,
+                position: Position::Absolute,
+                width: Dimension::Length(200.),
+                height: h,
+                top: Dimension::ZERO,
+                bottom,
+                align_items: AlignItems::FlexStart,
+                ..Default::default()
+            },
+        );
+        let item = |height| ComputedStyle {
+            display: Display::Block,
+            width: Dimension::Length(40.),
+            height,
+            ..Default::default()
+        };
+        add(&mut dom, flex, "div", item(Dimension::Length(100.)));
+        let half = add(&mut dom, flex, "div", item(Dimension::Percentage(50.)));
+        add(&mut dom, half, "div", item(Dimension::Length(20.)));
+        layout_tree(&mut dom, Size::new(416., 416.), &fonts);
+        let result = (
+            get_layout(&dom, flex).content.size.height,
+            get_layout(&dom, half).content.size.height,
+        );
+        assert_eq!(result, (100., expected), "{kind}");
+    }
+}

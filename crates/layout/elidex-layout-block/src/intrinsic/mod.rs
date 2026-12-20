@@ -169,7 +169,7 @@ fn explicit_intrinsic(
         let size = crate::block::used_replaced_size(
             style,
             natural,
-            indefinite,
+            crate::UsedAssignment::default(),
             indefinite,
             &sanitize_padding(style),
             &sanitize_border(style),

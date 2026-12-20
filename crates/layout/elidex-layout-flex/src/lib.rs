@@ -220,6 +220,7 @@ impl FlexItem {
 pub(crate) struct FlexContext {
     pub(crate) content_origin: Point,
     pub(crate) content_width: f32,
+    pub(crate) resolved_width: Option<f32>,
     pub(crate) horizontal: bool,
     pub(crate) container_main: f32,
     pub(crate) direction: FlexDirection,
@@ -299,13 +300,15 @@ pub fn layout_flex(
     } = margin;
 
     let h_pb = horizontal_pb(&padding, &border);
-    let content_width = input.assigned.target().width.unwrap_or_else(|| {
+    let width = input.assigned.axis(true);
+    let height = input.assigned.axis(false);
+    let content_width = width.used.unwrap_or_else(|| {
         elidex_layout_block::resolve_content_width(&style, input, h_pb, margin_left + margin_right)
     });
     let content_x = offset_x + margin_left + border.left + padding.left;
     let content_y = offset_y + margin_top + border.top + padding.top;
     let horizontal = is_main_horizontal(style.flex_direction, style.writing_mode);
-    let container_main = input.assigned.axes(horizontal).0.unwrap_or_else(|| {
+    let container_main = input.assigned.axis(horizontal).used.unwrap_or_else(|| {
         resolve_container_main(&style, horizontal, content_width, containing_height)
     });
 
@@ -318,7 +321,7 @@ pub fn layout_flex(
             &EmptyContainerParams {
                 content_origin: Point::new(content_x, content_y),
                 content_width,
-                resolved_height: input.assigned.target().height.or_else(|| {
+                resolved_height: height.used.or_else(|| {
                     resolve_explicit_height(&style, input.basis.size.height, &padding, &border)
                 }),
                 padding,
@@ -344,12 +347,13 @@ pub fn layout_flex(
     };
 
     // Container's own definite height for children's percentage height resolution.
-    let resolved_height =
-        input.assigned.target().height.or_else(|| {
-            resolve_explicit_height(&style, input.basis.size.height, &padding, &border)
-        });
+    let resolved_height = height.reference_or_else(|| {
+        resolve_explicit_height(&style, input.basis.size.height, &padding, &border)
+    });
 
+    let resolved_width = width.reference_or_else(|| Some(content_width));
     let ctx = FlexContext {
+        resolved_width,
         content_origin: Point::new(content_x, content_y),
         content_width,
         horizontal,
@@ -364,7 +368,7 @@ pub fn layout_flex(
             height: containing_height,
         },
         inline_containing: elidex_layout_block::PercentageBasis::new(
-            Some(content_width),
+            resolved_width,
             resolved_height,
             style.writing_mode,
         )
@@ -432,7 +436,7 @@ pub fn layout_flex(
     let (mut line_cross_sizes, total_line_cross) =
         algo::compute_line_cross_sizes(&items, &line_ranges, &line_baselines);
 
-    let container_cross = input.assigned.axes(horizontal).1.unwrap_or_else(|| {
+    let container_cross = input.assigned.axis(!horizontal).used.unwrap_or_else(|| {
         algo::resolve_container_cross(&style, &ctx, containing_width, total_line_cross)
     });
     // CSS Flexbox §9.4 (#cross-sizing): a single line takes the definite container cross size.
@@ -490,7 +494,7 @@ pub fn layout_flex(
         };
 
     // --- Container LayoutBox ---
-    let content_height = input.assigned.target().height.unwrap_or_else(|| {
+    let content_height = height.used.unwrap_or_else(|| {
         algo::compute_container_height(&ctx, &items, &line_ranges, total_line_cross)
     });
 

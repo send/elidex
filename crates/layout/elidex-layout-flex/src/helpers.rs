@@ -136,7 +136,7 @@ pub(crate) fn collect_flex_items(
                 item_context: elidex_layout_block::ItemContext::Independent,
                 viewport: env.viewport,
                 basis: elidex_layout_block::PercentageBasis::new(
-                    Some(ctx.content_width),
+                    ctx.resolved_width,
                     ctx.resolved_height,
                     ctx.writing_mode,
                 ),
@@ -191,7 +191,7 @@ pub(crate) fn collect_flex_items(
             (
                 child_style.min_width,
                 child_style.max_width,
-                Some(ctx.content_width),
+                ctx.resolved_width,
             )
         };
         let mut min_cross = resolve_min_max(cross_min, cross_basis, 0.0);
@@ -267,7 +267,7 @@ fn compute_automatic_minimum(
         child_style.height
     };
     let mut basis = elidex_layout_block::PercentageBasis::new(
-        Some(ctx.content_width),
+        ctx.resolved_width,
         ctx.resolved_height,
         ctx.writing_mode,
     );

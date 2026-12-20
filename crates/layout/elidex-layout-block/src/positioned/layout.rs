@@ -148,7 +148,7 @@ pub fn layout_absolutely_positioned(
         crate::block::used_replaced_size(
             &style,
             natural,
-            crate::UsedAssignment::default().content,
+            crate::UsedAssignment::default(),
             basis.size,
             &padding,
             &border,

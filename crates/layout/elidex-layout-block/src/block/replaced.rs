@@ -17,7 +17,7 @@ thread_local! { pub(super) static SOLVE_COUNT: std::cell::Cell<usize> = const { 
 pub(crate) fn used_replaced_size(
     style: &ComputedStyle,
     natural: NaturalSize,
-    assigned: Size<Option<f32>>,
+    assigned: crate::UsedAssignment,
     reference: Size<Option<f32>>,
     padding: &EdgeSizes,
     border: &EdgeSizes,
@@ -34,9 +34,10 @@ pub(crate) fn used_replaced_size(
     let clamp_height = |value| clamp_min_max(value, height_limits.0, height_limits.1);
 
     let used_width = assigned
-        .width
+        .axis(true)
+        .used
         .or_else(|| width.specified(reference.width, width_pb).map(clamp_width));
-    let used_height = assigned.height.or_else(|| {
+    let used_height = assigned.axis(false).used.or_else(|| {
         height
             .specified(reference.height, height_pb)
             .map(clamp_height)

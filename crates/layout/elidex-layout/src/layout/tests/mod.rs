@@ -43,7 +43,7 @@ pub(super) fn record_flex_dispatch(
             formatter,
             incoming_width: input.containing.width,
             containing_width: effective.containing.width,
-            assigned_width: effective.assigned.target().width,
+            assigned_width: effective.assigned.axis(true).used,
             shrink_to_fit: !std::ptr::eq(input, effective),
         }));
     }
