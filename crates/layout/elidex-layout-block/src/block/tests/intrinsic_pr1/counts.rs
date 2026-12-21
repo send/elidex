@@ -190,7 +190,7 @@ fn block_walk_checks_each_direct_atomic_a_bounded_number_of_times() {
     let m = fx.measure(d);
     let checks = DIRECT_ATOMIC_CHECKS.replace(0);
     let mut case = Case::new("block walk, direct atomics");
-    case.eq("value", m, (1.0, N as f32));
+    case.eq("value", m, (1.0, 1000.0));
     case.holds(
         &format!("checks at N = {N} (≤ 2·N)"),
         checks,
