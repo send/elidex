@@ -350,7 +350,7 @@ In the order of §1.
 | Unit | Deleted | Left after it |
 |---|---|---|
 | PR 0 (landed) | `resolve_replaced_width` and `resolve_replaced_height` as two functions (one solver returns both axes, §6.5); the `replaced` parameter of `AxisSizing`'s `constrained` | Nothing for layout's replaced sizing in normal flow. Since #1131 positioned layout calls the solver too (positioned/layout.rs), and `stack_block_children` resolves a block-level replaced child's two axes with it before dispatch (block/children/stack.rs) (read) |
-| PR 1 | `min_content_inline_size` and `max_content_inline_size` (one function over collected items returns both, §7.1(c)); `explicit_intrinsic` (replaced by the box rule); `inner_intrinsic_sizes`; the pass in `compute_block_intrinsic` that hands every child to the inline measure after the child loop; the hand-written margin additions in `compute_block_intrinsic`, `collect_child_intrinsic_sizes` and `compute_grid_intrinsic`; the style write in `collect_grid_items` (moved to `layout_grid` until BX-2b); the inline derivation of `child_containing_block` in `layout_block_inner` (moved into `AxisSizing::definite_content_size` (NEW), which layout and the measure call, §7.1(b)) | `max_content_width` still walks for floats and absolutely positioned boxes, and passes "atomics count zero" to the inline measure, as today. The floor for an inline box's edges (§7.1(d)) stays until the line-box memo's PR-1b |
+| PR 1 | `min_content_inline_size` and `max_content_inline_size` (one function over collected items returns both, §7.1(c)); `explicit_intrinsic` (replaced by the box rule); `inner_intrinsic_sizes`; the pass in `compute_block_intrinsic` that hands every child to the inline measure after the child loop; the hand-written margin additions in `compute_block_intrinsic`, `collect_child_intrinsic_sizes` and `compute_grid_intrinsic`; the style write in `collect_grid_items` (moved to `layout_grid` until BX-2b); the inline derivation of `child_containing_block` in `layout_block_inner`, and the three other hand-built copies of the same "specified then constrained" composition: `resolved_height` in elidex-layout-flex's lib.rs, `definite_height` in elidex-layout-multicol's lib.rs (`limits` then `clamp_min_max`), and the float's width in `layout_float` (block/children/helpers.rs) (all moved into `AxisSizing::definite_content_size` (NEW), which layout and the measure call, §7.1(b); §10.1 D36) | `max_content_width` still walks for floats and absolutely positioned boxes, and passes "atomics count zero" to the inline measure, as today. The floor for an inline box's edges (§7.1(d)) stays until the line-box memo's PR-1b |
 | Entry PR | `GridIntrinsicFn` and its parameter; `ChildLayoutFn` as a separate parameter and field; the `match` on `display` in `compute_intrinsic_sizes` of elidex-layout-block (§5.2) | The table and flex measures are still in elidex-layout-block |
 | Text-item PR | The two places that skip a child without a style, in `collect_grid_items` and in `collect_flex_items`; the copy of the grouping rule in `collect_child_intrinsic_sizes`; the painter's own run collection and its fallback inside a flex or grid container (§6.4) | Element items are still probed |
 | PR 5 | The probe layouts in `collect_flex_items` and `compute_automatic_minimum`; `collect_child_intrinsic_sizes` (the flex measure reads flex layout's item list); `compute_flex_intrinsic` leaves elidex-layout-block for the flex crate | Nothing for flex |
@@ -727,8 +727,9 @@ table.rs, and grid helpers.rs) (read). `intrinsic_contribution` reaches that pro
 block-level child, so it takes the same value; the horizontal flag is `container_mode.is_horizontal()`.
 `own_sizing` keeps its `horizontal: bool`, because it reads no reference.
 
-**The percentage reference** (§10.1 D33). One function derives the reference a box gives its children,
-and layout and every measure entry PR 1 adds call it:
+**The percentage reference** (§10.1 D33). One function derives the reference a box gives its children
+(and a box's own size where its style makes it definite), and layout and every measure entry PR 1 adds
+call it:
 
 - **`AxisSizing::definite_content_size` (NEW)**, in elidex-layout-block's block/sizing.rs beside
   `specified` and `constrained`:
@@ -744,6 +745,14 @@ and layout and every measure entry PR 1 adds call it:
   Inputs: the box's own style on one physical axis (`AxisSizing::new(style, width)`), the reference the
   box's container gives it on that axis (`None` where indefinite), and the box's padding plus border on
   that axis. The body is today's composition, `specified` then `constrained` with the same reference.
+  Layout computes the padding input as today (`block_pb` over `resolve_padding` against the containing
+  block's inline size). The measure computes it with a percentage padding as zero (`sanitize_padding`,
+  helpers.rs): padding percentages resolve against the containing block's inline size, the size being
+  measured, so they are cyclic, and CSS Sizing 3 §5.2.1 rule 4 says "For the min size properties, as well
+  as for margins and paddings (and gutters), a cyclic percentage is resolved against zero for determining
+  intrinsic size contributions" (`webref body css-sizing-3 cyclic-percentage-contribution`). Layout
+  resolves it, so a box with `box-sizing: border-box`, a stated size and a percentage padding on that
+  axis gives its children a smaller reference in layout than in the measure (§7.7 case 40).
 - **Layout calls it.** PR 1 moves the inline computation of `child_containing_block` in
   `layout_block_inner` (block/mod.rs) into it, so that line becomes
   `block_assignment.reference_or_else(|| axis.definite_content_size(containing_block, pb))`, with no
@@ -751,21 +760,47 @@ and layout and every measure entry PR 1 adds call it:
   gives children the used inline size, so an auto-width block is definite there where the function gives
   `None`; no value of PR 1 differs by it, because a child in the box's own orientation is asked on that
   axis, which its entry drops (next bullet), and an orthogonal child takes the probe or counts zero (§7.2).
+  PR 1 also moves the three other places in layout that build the same composition by hand (PM 2713;
+  §10.1 D36), each still behind its own `reference_or_else` where it has one: `resolved_height` in
+  `layout_flex` (elidex-layout-flex lib.rs), the reference a flex container gives its items on the
+  vertical axis; `definite_height` in `layout_multicol` (elidex-layout-multicol lib.rs), which calls
+  `limits` and `clamp_min_max` itself, the same as `constrained` (`limits` stays, since the balance limit
+  and the auto height read `min_block` and `max_block_size` too); and the specified width of a float in
+  `layout_float` (block/children/helpers.rs), the box's own size on its inline axis, which the doc
+  comment's first sentence covers. Each move is behaviour-preserving: the body is the one each site has,
+  with the same reference and padding plus border (read at dabc0feb6). Tests on main that pin each
+  site's value and pass unchanged: flex, `column_content_height_drives_basis_and_limit` (border-box
+  `height: 40px` with `padding-top: 10px` gives the items a 30 reference) and
+  `zero_and_absent_column_height` (elidex-layout-flex tests/references.rs), and
+  `absolute_flex_children_only_use_definite_heights` (its `length` row; elidex-layout
+  tests/references.rs); multicol, `multicol_max_height_includes_padding` (border-box, percentage
+  `max-height` clamping a length; elidex-layout tests/references.rs) and `auto_vs_balance_fill`
+  (elidex-layout-multicol tests/fill.rs); float, `float_width_is_applied_once` (a percentage width;
+  elidex-layout tests/references.rs) and `float_explicit_width_unchanged` (elidex-layout-block
+  tests/float_layout.rs). No test on main clamps the flex container's or the float's specified size by
+  its own minimum or maximum; §7.7 case 39 guards that part.
 - **The cyclic case yields no reference.** `content_sizes` and `intrinsic_contribution` set the reference
   on the axis they are asked about to `None` before anything reads it (CSS Sizing 3 §5.2.1), so the
   function never resolves a percentage on the asked axis.
 - **The block content measure of a box B, and the closure of its runs**, call it once per physical axis
   on B's style and B's own reference (as the entry hands it, the asked axis already `None`), and hand that
   one value to the block walk and to the run closure. This is the containing block layout gives a
-  block-level child and, through `layout_atomic_items`' `containing_block_size`, an atomic.
+  block-level child and, through `layout_atomic_items`' `containing_block_size`, an atomic, except
+  where B has a percentage padding on that axis under `box-sizing: border-box` and a stated size: the
+  measure takes that padding as zero (rule 4, above) and layout resolves it. That case is a difference
+  by rule, outside the ≡ check, and §7.7 case 40 asserts its values.
 - A caller from layout passes the percentage basis it gives the box (the `basis` of its `LayoutInput`):
   `shrink_to_fit_input` and the item sizing in position.rs.
 - **The flex and grid callers pass `None` on both axes in PR 1, as main.** `collect_child_intrinsic_sizes`
   (the flex measure) and the `col_contribs` closure of `compute_grid_intrinsic` call
-  `intrinsic_contribution` from PR 1 on (below), and neither holds a reference to hand on (read at
-  dabc0feb6): the flex measure is reached through `compute_intrinsic_sizes`, which has no reference, so it
-  knows nothing of its container's reference; a grid item's reference is its grid area, which the column
-  measure has not sized (it resolves tracks against 0). PR 5 and PR 4 replace `None` by the reference
+  `intrinsic_contribution` from PR 1 on (below), and neither holds a reference to hand on. In PR 1
+  `content_sizes` reaches the flex, grid and table measures holding the box's reference (an
+  `inline-flex` atomic in a run, a flex block child in the walk), and drops it there: its `display` match,
+  as `compute_intrinsic_sizes`' is at dabc0feb6, calls `compute_flex_intrinsic`, the `grid` pointer
+  (`compute_grid_intrinsic`) and `compute_table_intrinsic`, none of whose signatures takes a reference,
+  so `collect_child_intrinsic_sizes` and `col_contribs` have none. PR 5, PR 4 and PR 2 add it to those
+  arms. For grid the container's reference would not be the item's anyway: a grid item's reference is
+  its grid area, which the column measure has not sized (it resolves tracks against 0). PR 5 and PR 4 replace `None` by the reference
   their layout has (the flex container's content box, the grid area; the table of what is left out).
 - `compute_intrinsic_sizes` and `intrinsic_on_parent_axis` keep their signatures and start with no
   reference, as main. Their table callers and the orthogonal probe move to the entries in PR 2 and PR 4.
@@ -1029,7 +1064,7 @@ measured value (invariant A as a test); they need fact 3 of §6.1.
 | 22 | D > `x`, an empty block, `x` | w(x) / w(x) | w(x) / 2·w(x) |
 | 23 | D with `white-space: nowrap` > `img` with `width: 50%`, `ib(40)`, no space | 40 / 100 with or without the nowrap fix (a max-content copied into min-content gives 100 / 100) | 0 / 0 |
 | 24 | A mixed chain 12 deep: at each level an empty block beside an auto-width `inline-block` that holds the next level; innermost `ib(10)`. Measures of the innermost box during one measure of the outermost | 1; value 10 / 10 | same (guard: a walk that measured the `inline-block` in the child loop and again as an atomic gives 2048, derived) |
-| 25 | D with `height: 40px` > `img` with `display: block; height: 50%`; D > P `inline-block` with `height: 30px` > `img` with `height: 100px; max-height: 100%`, P measured | 40 / 40, placed 40 wide; 60 / 60, placed 60 wide. The height percentage is on the axis not asked, so it is not cyclic (CSS Sizing 3 §5.2.1), and it resolves because the containing block's height is specified explicitly (CSS2 §10.5 for `height`, §10.7 for `max-height`), which the replaced box's used height then takes (CSS2 §10.6.2; §10.1 D33). PR 1 closes `#11-replaced-percentage-height-ignored` | 60 / 60, placed 40 wide (#1131 resolves it in layout); 0 / 0, placed 60 wide (the image's own measure gives 200) |
+| 25 | D with `height: 40px` > `img` with `display: block; height: 50%`; D > P `inline-block` with `height: 30px` > `img` with `height: 100px; max-height: 100%`, P measured | 40 / 40, placed 40 wide; 60 / 60, placed 60 wide. The height percentage is on the axis not asked, so it is not cyclic (CSS Sizing 3 §5.2.1), and it resolves because the containing block's height is specified explicitly (CSS2 §10.5 for `height`, §10.7 for `max-height`), and the width follows the used height through the ratio (CSS2 §10.3.2; §10.1 D33). PR 1 closes `#11-replaced-percentage-height-ignored` | 60 / 60, placed 40 wide (#1131 resolves it in layout); 0 / 0, placed 60 wide (the image's own measure gives 200) |
 | 26 ≡ | D > `ib(40)`, `<br>`, `ib(60)`; D with `white-space: pre` > `ib(40)`, a line feed, `ib(60)` | 60 / 60 each | 0 / 0 each |
 | 27 | D > `ib(10)` with `margin-right: -30px`, `ib(60)`, `ib(40)` | 60 / 80 (a floor at zero per item gives 60 / 100) | 0 / 0 |
 | 28 | D > `ib(40)`, space, an empty block, space, `ib(30)` | 40 / 40 + s; 40 / 40 is the prerequisite PR's (§7.3) | 40 / 40 |
@@ -1043,8 +1078,13 @@ measured value (invariant A as a test); they need fact 3 of §6.1.
 | 36 | D > an empty block, then `<img style="display:inline">` as a direct child | 60 / 60, not 60 plus a `span` floor | same (guard: main's loop measures the image as a child) |
 | 37 ≡ | D > a `<meter>` at UA style (`display: inline`) holding `x` | w(x) / w(x), plus the meter's padding, border and margins on that axis (none in the UA sheet) | 0 / 0 |
 | 38 ≡ | D > a `<button>` with no padding or border holding `<span style="display:inline-block;width:200px"></span>` | 54 / 54: the button's box, not the child that overflows it. Engine-defined until `#11-button-layout`, under which a button is sized from its children; whichever of PR 1 and that slot's PR lands second updates this expected value and §7.1(a)'s button bullet | 0 / 0 |
+| 39 | Orchestrator, in a block 200px wide and `height: 200px`. A flex container with `flex-direction: column; box-sizing: border-box; padding-top: 10px; height: 50%; max-height: 60px` > an item with `height: 50%`; the same container with `height: 20px; min-height: 40px` and no padding. A `float: left` box with `box-sizing: border-box; padding-left: 10px; width: 50%; max-width: 60px`; the same float with `width: 20px; min-width: 40px` and no padding. Used content sizes | container height 50, item height 25; 40, item 20. Float width 50; 40 | same (guard: no test on main clamps these two sites' specified size by the box's own limits; D36's move of `resolved_height` and of `layout_float`'s width must keep them) |
+| 40 | D > P `inline-block` > B `display: block; box-sizing: border-box; height: 40px; padding-top: 10%` > `img` with `display: block; height: 50%`; P measured, D laid out | P 40 / 40, P placed 40 wide; the image placed 36 × 18 (B's padding-top 4 in layout, so B's content height 36). Not ≡: the measure takes B's padding-top as 0 (CSS Sizing 3 §5.2.1 rule 4, §7.1(b)) and gives the image a reference of 40, layout resolves it. A documented difference by rule | 60 / 60 (the measure ignores the image's percentage height, as case 25's first fixture), P placed 60 wide, the image placed 34 wide |
+| 41 ≡ | F `display: inline-flex` (row, `nowrap`) > two `<div>`s, each with `margin: 0 5px; min-width: 100px` holding `x`; F's content sizes, and D > F measured | 220 / 220 for F and for D: each item is 100 by the box rule plus its 10 of margins, from `OwnSizing` only (a margin left in `collect_child_intrinsic_sizes` as well gives 240 / 240) | F 2·w(x) + 20 / 2·w(x) + 20; D 0 / 0 |
 
-Values in cases 36 to 38 are derived, and §7.8's "Before" run confirms them. Case 37 is an atomic that is
+Values in cases 36 to 41 are derived, and §7.8's "Before" run confirms them. No flex test on main puts
+an item's margin into the flex measure (searched: the tests that call `compute_intrinsic_sizes`,
+`intrinsic_on_parent_axis` or `shrink_to_fit`, and every test with `InlineFlex`), so case 41 is new. Case 37 is an atomic that is
 neither replaced nor `inline-*` (a default `<meter>` or `<progress>` lays out its fallback text as an
 `inline-block` `<span>` would); case 38 is a `<button>` sized as a replaced box that lays out a child wider
 than its natural size. II-1 made an inline `<iframe>` atomic (`is_replaced` answers for `IframeData`), so
@@ -1241,6 +1281,7 @@ The D-numbers are this memo's own; none is reused.
 | D33 | The percentage reference of a replaced box in the measure. Since #1131 layout resolves a percentage `height` on a replaced box against a definite containing block, while `explicit_intrinsic` passes none, so the two differ (case 25) | The measure passes the reference, as layout does since #1131, so that layout and the measure agree (invariant A). CSS Sizing 3 §5.2.1 treats specially only "a percentage value that resolves against a size in the same axis as the intrinsic size contribution"; a percentage on the other axis resolves as usual. PR 1 carries it, not the entry PR: the entry PR changes no behaviour (D1, §5.2), and PR 1 creates `content_sizes` and `intrinsic_contribution`, which the reference travels through (§7.1(b)), so it is one parameter of functions PR 1 creates. The entry PR's measure value takes the same parameter. PR 1 closes `#11-replaced-percentage-height-ignored` (D25) | PM 2712 |
 | D34 | Where the compressible-replaced predicate of §7.1(a) lives | In elidex-layout-block's helpers.rs, beside `control_box` and `is_atomic_inline_element`: one place for how layout treats a control (One issue, one way). Not in elidex-form. It yields to IBP-classify's answer when that lands | PM 2712 |
 | D35 | How the measure asks the solver for one axis as if its preferred size were auto and it had no limits (§7.1(a), §7.8) | An explicit parameter of `used_replaced_size` (block/replaced.rs) that names that axis; layout's callers pass none. Not a copy of `ComputedStyle` with the axis edited: a copied style is a forged value that could reach other readers | PM 2712 |
+| D36 | Whether the three other places in layout that build "specified then constrained" by hand move to `AxisSizing::definite_content_size` with `child_containing_block`: `resolved_height` (elidex-layout-flex lib.rs), `definite_height` (elidex-layout-multicol lib.rs, `limits` then `clamp_min_max`), and the float's width in `layout_float` (block/children/helpers.rs) | Yes, in PR 1 (§5.3, §7.1(b)): one function derives a box's size where its own style makes it definite (One issue, one way). The move is behaviour-preserving, with the same reference and padding plus border at each site. Tests on main pin each site's value (named in §7.1(b)), and §7.7 case 39 guards the part none pins, the clamp by the box's own limits at the flex and float sites | PM 2713 |
 
 ### §10.2 Open
 
