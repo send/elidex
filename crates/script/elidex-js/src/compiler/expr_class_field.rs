@@ -125,10 +125,8 @@ fn push_key(
                 fc.emit_u32(Op::PushConst, idx);
             }
         }
-        StaticField::Private(name) => {
-            let idx = fc.add_name_u16(prog.interner.get(*name))?;
-            fc.emit_u32(Op::PushConst, idx);
-        }
+        // The private name is the operand of its definition instead.
+        StaticField::Private(_) => {}
     }
     Ok(())
 }
@@ -171,7 +169,7 @@ fn compile_field_initializer(
         // The parameter slot of the analysis's placeholder.
         fc.emit_u16(Op::GetLocal, 0); //                   [this key]
     } else {
-        push_key(fc, prog, analysis, func_scopes, field)?; // [this key]
+        push_key(fc, prog, analysis, func_scopes, field)?; // [this key] ([this] if private)
     }
     let anonymous = anonymous_definition(prog, value);
     // §10.2.9 SetFunctionName step 3: a private name names a function after
@@ -182,7 +180,7 @@ fn compile_field_initializer(
             let mut description = vec![u16::from(b'#')];
             description.extend_from_slice(prog.interner.get(*name));
             let idx = fc.add_name_u16(&description)?;
-            fc.emit_u32(Op::PushConst, idx); //            [this key description]
+            fc.emit_u32(Op::PushConst, idx); //            [this description]
             true
         }
         _ => false,
@@ -202,7 +200,18 @@ fn compile_field_initializer(
     if private_description {
         fc.emit_u8(Op::PopUnder, 1);
     }
-    fc.emit(Op::DefineField); //                           [this]
+    match field {
+        // PrivateFieldAdd (ECMA-262 §7.3.27) does not depend on the object
+        // being extensible, so a private field must not go through the
+        // public definition's checks.  Until private names have their own
+        // storage (slice plan row 5), the value stays a named property under
+        // the bare name, defined as before.
+        StaticField::Private(name) => {
+            let idx = fc.add_name_u16(prog.interner.get(*name))?;
+            fc.emit_u32(Op::DefineProperty, idx); //       [this]
+        }
+        StaticField::Public { .. } => fc.emit(Op::DefineField), // [this]
+    }
     fc.emit(Op::Pop);
     fc.emit(Op::ReturnUndefined);
 

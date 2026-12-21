@@ -520,8 +520,12 @@ impl Parser<'_> {
     ) -> ClassMember {
         let (key, computed) = self.parse_property_key();
 
-        // Check for constructor (identifier or string literal key)
-        if !is_static && !computed && key_matches_name(&key, self.atoms.constructor) {
+        let names_constructor = !computed && key_matches_name(&key, self.atoms.constructor);
+        let is_method = matches!(self.at(), TokenKind::LParen);
+
+        // Check for constructor (identifier or string literal key).  A field
+        // of that name is not a constructor; it is rejected below.
+        if !is_static && is_method && names_constructor {
             if *seen_constructor {
                 self.error(
                     JsParseErrorKind::UnexpectedToken,
@@ -559,7 +563,7 @@ impl Parser<'_> {
         }
 
         // Method
-        if matches!(self.at(), TokenKind::LParen) {
+        if is_method {
             let is_ctor = *method_kind == MethodKind::Constructor;
             // V11: super() only allowed in constructors of classes with extends
             let func =
@@ -578,7 +582,15 @@ impl Parser<'_> {
             };
         }
 
-        // Property (field)
+        // Property (field).  ECMA-262 §15.7.1: a FieldDefinition, static or
+        // not, whose PropName is "constructor" is a Syntax Error; a computed
+        // key has no PropName, so `['constructor'] = 1` is allowed.
+        if names_constructor {
+            self.error(
+                JsParseErrorKind::UnexpectedToken,
+                "Class fields cannot be named 'constructor'".into(),
+            );
+        }
         let value = self.parse_field_initializer();
         self.expect_semicolon();
         let end = value.map_or(start, |v| self.exprs.get(v).span);

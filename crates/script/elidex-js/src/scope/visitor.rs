@@ -563,8 +563,11 @@ fn visit_class(prog: &Program, state: &mut ScopeState, class: &Class) {
     // B9: class bodies are always strict (ECMA-262 §15.7.1).
     state.push_expression_scope(ScopeKind::Block, true, class.span);
     if let Some(name) = class.name {
+        // Step 3.a creates it with CreateImmutableBinding(classBinding, true):
+        // a write to it throws a TypeError, as a `const` one does.  The outer
+        // binding of a class declaration stays mutable.
         let scope = state.current_scope();
-        state.add_binding(prog, scope, name, BindingKind::Class, class.span, false);
+        state.add_binding(prog, scope, name, BindingKind::Const, class.span, false);
     }
     if let Some(sc) = class.super_class {
         visit_expr(prog, state, sc);

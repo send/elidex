@@ -63,6 +63,26 @@ fn static_elements_see_the_class_name() {
     ]);
 }
 
+/// The class's own name inside the class is an immutable binding (ECMA-262
+/// §15.7.14 step 3.a, CreateImmutableBinding with strict true), so a write
+/// throws a TypeError; the binding a class declaration makes outside stays
+/// mutable.
+#[test]
+fn the_inner_class_name_cannot_be_written() {
+    check_bodies(&[
+        (
+            "const D = class C { static x = (C = 1); static y = C; }; return D.y;",
+            "TypeError",
+        ),
+        (
+            "let r; const D = class C { static { try { C = 1; } catch (e) { r = e instanceof TypeError; } } }; \
+             return r + ':' + typeof D;",
+            "true:function",
+        ),
+        ("class C {} C = 1; return C;", "1"),
+    ]);
+}
+
 #[test]
 fn heritage_and_keys_run_before_the_name_is_initialized() {
     check_bodies(
@@ -215,6 +235,32 @@ fn a_static_field_is_defined_not_assigned() {
              return ('x' in C) + ':' + C.x + ':' + C['two words'] + ':' + C[3];",
             "true:undefined:1:2",
         ),
+    ]);
+}
+
+/// A static private field is added with PrivateFieldAdd (ECMA-262 §7.3.27),
+/// which does not depend on the class being extensible.
+#[test]
+fn a_static_private_field_does_not_depend_on_extensibility() {
+    check_bodies(&[(
+        "let n = 0; class C { static { Object.freeze(this); } static #x = 1; static { n = 1; } } return n;",
+        "1",
+    )]);
+}
+
+/// ECMA-262 §15.7.1: a field whose PropName is "constructor" is a Syntax
+/// Error, static or not.  A computed key has no PropName.
+#[test]
+fn a_field_named_constructor_is_an_early_error() {
+    assert_rejected(&[
+        "class C { static constructor = 1; }",
+        "class C { constructor = 1; }",
+        "class C { 'constructor'; }",
+        "class C { static 'constructor'; }",
+    ]);
+    assert_accepted(&[
+        "class C { static ['constructor'] = 1; }",
+        "class C { ['constructor'] = 1; constructor() {} }",
     ]);
 }
 

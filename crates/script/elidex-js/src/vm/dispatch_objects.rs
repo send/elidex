@@ -80,11 +80,7 @@ impl VmInner {
             .checked_sub(2)
             .ok_or_else(|| VmError::internal("stack underflow on a computed definition"))?;
         let key = self.stack[operands];
-        // ECMA-262 §7.1.21 ToPropertyKey.
-        let key = self
-            .to_primitive(key, "string")
-            .and_then(|key| self.make_property_key(key));
-        let defined = key.and_then(|key| {
+        let defined = self.to_property_key(key).and_then(|key| {
             let Some(&JsValue::Object(object)) = operands.checked_sub(1).map(|at| &self.stack[at])
             else {
                 return Err(VmError::internal("computed definition on a non-object"));
@@ -131,9 +127,7 @@ impl VmInner {
     /// §7.1.21 ToPropertyKey. Keep the operand rooted during user code.
     pub(super) fn op_to_property_key(&mut self) -> Result<(), VmError> {
         let key = self.peek()?;
-        let result = self
-            .to_primitive(key, "string")
-            .and_then(|v| self.make_property_key(v));
+        let result = self.to_property_key(key);
         self.pop()?;
         self.stack.push(match result? {
             PropertyKey::String(s) => JsValue::String(s),
