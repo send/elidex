@@ -1,7 +1,7 @@
 //! The boxes of a table after fixup (CSS Tables 3 §2.2.1): what [`crate::layout_table`]
 //! lays out, and what the fixup walk before layout visits below a table.
 
-use elidex_ecs::{EcsDom, Entity};
+use elidex_ecs::{EcsDom, Entity, MAX_ANCESTOR_DEPTH};
 use elidex_plugin::Display;
 
 use crate::fixup::{fixup, Container};
@@ -94,8 +94,8 @@ pub fn fixup_table(dom: &mut EcsDom, table: Entity) -> Option<Vec<Entity>> {
 /// own children, which are out of the flat tree while the slot has assigned nodes (DOM
 /// §4.2.2.3 find flattened slottables: fallback only when nothing is assigned). The table's
 /// boxes after fixup are then not the ones a walk could read before it, so the walk does
-/// not go below the table, and its first fixup is the one inside [`crate::layout_table`],
-/// which runs under [`crate::fixup::LeftOutLayout`] there. The right boxes come with
+/// not go below the table, and its first fixup is the one inside [`crate::layout_table`].
+/// [`in_left_out_table`] names the parents below such a table. The right boxes come with
 /// `#11-anonymous-table-fixup-source-preservation` (BX-4).
 ///
 /// Read before fixup, the walk and layout agree: fixup adds only anonymous wrappers, which
@@ -120,4 +120,44 @@ pub(crate) fn walk_leaves_out(dom: &EcsDom, table: Entity) -> bool {
                     _ => false,
                 },
             )
+}
+
+/// Whether `node` is a table that [`walk_leaves_out`], or is below one: the parents whose
+/// first fixup is the one inside layout. The fixup walk before layout does not visit them,
+/// and the assertion in [`crate::fixup`] that fixup inside layout writes nothing does not
+/// apply to them; both ask here.
+///
+/// The climb goes to each node's flat tree parent (CSS Shadow 1 §4.1), which is how fixup
+/// and in-flow layout reach a box, or, for a node out of the flat tree, to its parent in
+/// the node tree, which is how `collect_positioned_descendants` reaches a positioned box
+/// from its containing block. A node out of the flat tree below a left-out table is
+/// fallback content of a slot that has assigned nodes, or a node that fixup moved into an
+/// anonymous wrapper among such a slot's own children; either can show once the slot's
+/// assignment changes during layout, and the node tree is the one path to its table.
+///
+/// `outside` is an ancestor known not to be below a left-out table, where the climb stops:
+/// the walk passes the containing block it collected `node` from. `None` climbs to the top.
+/// The climb reads the display of each node on the way and runs [`walk_leaves_out`] on
+/// each table, so on a page without slots it costs the climb and the children of the
+/// tables on it.
+pub fn in_left_out_table(dom: &EcsDom, node: Entity, outside: Option<Entity>) -> bool {
+    let mut current = node;
+    for _ in 0..MAX_ANCESTOR_DEPTH {
+        if Some(current) == outside {
+            return false;
+        }
+        let table = elidex_layout_block::try_get_style(dom, current)
+            .is_some_and(|style| matches!(style.display, Display::Table | Display::InlineTable));
+        if table && walk_leaves_out(dom, current) {
+            return true;
+        }
+        let Some(parent) = dom
+            .flat_tree_parent(current)
+            .or_else(|| dom.get_parent(current))
+        else {
+            return false;
+        };
+        current = parent;
+    }
+    false
 }

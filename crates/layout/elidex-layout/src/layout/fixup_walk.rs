@@ -146,8 +146,7 @@ fn dispatch_children(
         }
         // `layout_table` returns before its fixup at the depth limit. Captions and cells
         // get no viewport. A table with a slot among its parts is left to layout's own
-        // fixup calls, with everything below it, its positioned descendants included
-        // (`layout_table` lays them out).
+        // fixup calls, with everything below it (`in_left_out_table`).
         Display::Table | Display::InlineTable => {
             if depth >= MAX_LAYOUT_DEPTH {
                 return false;
@@ -274,6 +273,14 @@ fn atomic_inlines(dom: &EcsDom, run: &[Entity], depth: u32, next: &mut Vec<Task>
 
 /// `layout_positioned_children` of a containing block: its absolutely positioned
 /// descendants, and its fixed ones if it lays them out, one deeper with its viewport.
+///
+/// The walk visits no parent that [`in_left_out_table`] names. Below a table it stops at
+/// a left-out one, so every box it reaches through its own tasks is outside; a positioned
+/// descendant is collected through the node tree from its containing block and can lie
+/// below a left-out table between the two, so it is asked here, with the climb stopping at
+/// the containing block, which the walk reached and so is outside.
+///
+/// [`in_left_out_table`]: elidex_layout_table::in_left_out_table
 fn positioned_descendants(dom: &EcsDom, visit: Visit, next: &mut Vec<Task>) {
     if visit.depth >= MAX_LAYOUT_DEPTH {
         return;
@@ -284,11 +291,19 @@ fn positioned_descendants(dom: &EcsDom, visit: Visit, next: &mut Vec<Task>) {
     } else {
         Vec::new()
     };
-    next.extend(absolute.into_iter().chain(fixed).map(|entity| {
-        Task::Dispatch(Visit {
-            entity,
-            depth: visit.depth + 1,
-            viewport: visit.viewport,
-        })
-    }));
+    next.extend(
+        absolute
+            .into_iter()
+            .chain(fixed)
+            .filter(|&entity| {
+                !elidex_layout_table::in_left_out_table(dom, entity, Some(visit.entity))
+            })
+            .map(|entity| {
+                Task::Dispatch(Visit {
+                    entity,
+                    depth: visit.depth + 1,
+                    viewport: visit.viewport,
+                })
+            }),
+    );
 }

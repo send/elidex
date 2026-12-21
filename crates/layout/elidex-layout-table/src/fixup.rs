@@ -224,7 +224,7 @@ pub(crate) fn fixup(dom: &mut EcsDom, parent: Entity, container: Container) -> V
     #[cfg(feature = "fixtures")]
     trace::record(parent, after_walk);
     debug_assert!(
-        !(written && after_walk && !LEFT_OUT.get()),
+        !(written && after_walk && !crate::in_left_out_table(dom, parent, None)),
         "table fixup inside layout wrote to {parent:?}, a parent the fixup walk did not visit"
     );
     wrappers
@@ -232,35 +232,11 @@ pub(crate) fn fixup(dom: &mut EcsDom, parent: Entity, container: Container) -> V
 
 thread_local! {
     static AFTER_WALK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    static LEFT_OUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-/// Marks, while it lives, the layout of a table that the fixup walk leaves out
-/// ([`crate::structure::walk_leaves_out`]) and of everything below it. Fixup there runs
-/// first inside layout, so the assertion that it writes nothing does not apply.
-#[must_use = "the mark ends when the guard is dropped"]
-pub(crate) struct LeftOutLayout {
-    previous: bool,
-}
-
-impl LeftOutLayout {
-    /// Start the mark. Call before the table's own fixup.
-    pub(crate) fn begin() -> Self {
-        Self {
-            previous: LEFT_OUT.replace(true),
-        }
-    }
-}
-
-impl Drop for LeftOutLayout {
-    fn drop(&mut self) {
-        LEFT_OUT.set(self.previous);
-    }
 }
 
 /// Marks, while it lives, the layout that follows the fixup walk of `elidex-layout`. The
 /// fixup calls inside layout then find nothing to do, and a debug build asserts that they
-/// write nothing. BX-2b (`docs/plans/2026-12-render-constructs-bx2-box-relation.md`)
+/// write nothing, except on the parents that [`crate::in_left_out_table`] names. BX-2b (`docs/plans/2026-12-render-constructs-bx2-box-relation.md`)
 /// deletes them.
 #[must_use = "the mark ends when the guard is dropped"]
 pub struct LayoutAfterWalk {

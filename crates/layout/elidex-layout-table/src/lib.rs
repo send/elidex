@@ -54,7 +54,7 @@ use helpers::{
     box_total_height, build_table_layout_box, collect_col_info, compute_column_widths,
     TableColumnInput,
 };
-pub use structure::fixup_table;
+pub use structure::{fixup_table, in_left_out_table};
 // Re-exported for tests (col_span.rs uses `crate::col_span_count`).
 #[cfg(test)]
 pub(crate) use helpers::col_span_count;
@@ -257,8 +257,6 @@ pub fn layout_table(
     let content_x = offset_x + margin.left + border.left + padding.left;
     let mut cursor_y = offset_y + margin.top + border.top + padding.top;
 
-    // The fixup walk before layout leaves this table to the fixup calls below.
-    let _left_out = structure::walk_leaves_out(dom, entity).then(fixup::LeftOutLayout::begin);
     // Fixup, rows and the grid come first: nothing is measured on loose table parts.
     let structure::TableStructure {
         children,
