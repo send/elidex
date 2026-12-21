@@ -18,6 +18,26 @@ use block::{compute_block_intrinsic, compute_flex_intrinsic};
 pub use own::{own_sizing, OwnSizing, Stated};
 use table::compute_table_intrinsic;
 
+#[cfg(test)]
+thread_local! {
+    /// The entity whose measures are counted, and the calls of a measure entry
+    /// ([`compute_intrinsic_sizes`], [`content_sizes`], [`intrinsic_contribution`]) for it
+    /// (plan §7.7 cases 24 and 31(a)).
+    pub(crate) static MEASURES: std::cell::Cell<(Option<Entity>, usize)> =
+        const { std::cell::Cell::new((None, 0)) };
+}
+
+/// Counts a call of a measure entry for `entity` ([`MEASURES`]).
+#[cfg(test)]
+fn count_measure(entity: Entity) {
+    MEASURES.with(|cell| {
+        let (tracked, count) = cell.get();
+        if tracked == Some(entity) {
+            cell.set((tracked, count + 1));
+        }
+    });
+}
+
 pub type GridIntrinsicFn = fn(&mut EcsDom, Entity, &[Entity], &LayoutEnv<'_>) -> IntrinsicSizes;
 
 /// Min-content and max-content sizes of `entity` (border box) on its own inline axis: the box
@@ -35,6 +55,8 @@ pub fn compute_intrinsic_sizes(
     if env.depth >= MAX_LAYOUT_DEPTH {
         return IntrinsicSizes::default();
     }
+    #[cfg(test)]
+    count_measure(entity);
     let style = get_style(dom, entity);
     let horizontal = style.writing_mode.is_horizontal();
     let indefinite = Size {
@@ -60,6 +82,8 @@ pub fn content_sizes(
     if env.depth >= MAX_LAYOUT_DEPTH {
         return IntrinsicSizes::default();
     }
+    #[cfg(test)]
+    count_measure(entity);
     let style = get_style(dom, entity);
     content_sizes_of(dom, entity, &style, reference, env, grid)
 }
@@ -80,6 +104,8 @@ pub fn intrinsic_contribution(
     if env.depth >= MAX_LAYOUT_DEPTH {
         return IntrinsicSizes::default();
     }
+    #[cfg(test)]
+    count_measure(child);
     let style = get_style(dom, child);
     let horizontal = container_mode.is_horizontal();
     let own = own::own_sizing_of(dom, child, &style, horizontal);

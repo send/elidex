@@ -1,11 +1,20 @@
 //! §7.7 cases 17, 24 and 31(a): deep chains, the value of one measure, and what a measure
 //! may run (§7.2: the measure enters a probe exactly where main's does). The counts of measure
-//! calls these cases also name (calls of the inline measure in case 17, measures of the
-//! innermost box in cases 24 and 31(a)) need a counter in the measure, which main does not
-//! have; they are left to PR 1, which adds it.
+//! calls read the measure's `#[cfg(test)]` counters: calls of the inline measure
+//! (`MEASURE_CALLS`) and calls of a measure entry for one box (`MEASURES`).
 
 use super::*;
+use crate::inline::measure::MEASURE_CALLS;
+use crate::intrinsic::MEASURES;
 use elidex_ecs::InlineFlow;
+
+/// Counts the calls of a measure entry for `tracked` while `run` runs.
+fn measures_of<T>(tracked: Entity, run: impl FnOnce() -> T) -> (T, usize) {
+    MEASURES.set((Some(tracked), 0));
+    let out = run();
+    let (_, count) = MEASURES.replace((None, 0));
+    (out, count)
+}
 
 /// Case 17: 12 auto-width `inline-block`s nested, the innermost holding `ib(10)`. One measure
 /// of level k gives 10 / 10.
@@ -31,10 +40,36 @@ fn case17_nested_inline_blocks_value() {
     case.done();
 }
 
+/// Case 17: calls of the inline measure during one measure of level k: one per level from k
+/// down to the innermost, 13 − k.
+#[test]
+fn case17_calls_of_the_inline_measure() {
+    let mut case = Case::new("case 17 count");
+    for k in [1usize, 6] {
+        let mut fx = Fx::new();
+        let d = fx.d();
+        let mut levels = Vec::new();
+        let mut parent = d;
+        for _ in 0..12 {
+            parent = fx.auto_ib(parent, |_| {});
+            levels.push(parent);
+        }
+        fx.ib(parent, 10.0);
+        MEASURE_CALLS.set(0);
+        fx.measure(levels[k - 1]);
+        case.count(
+            &format!("calls of the inline measure, level {k}"),
+            MEASURE_CALLS.get(),
+            13 - k,
+        );
+    }
+    case.done();
+}
+
 /// Case 24: a mixed chain 12 deep, each level an empty block beside an auto-width
 /// `inline-block` that holds the next level; the innermost level is an empty block beside
-/// `ib(10)`. One measure of
-/// the outermost gives 10 / 10.
+/// `ib(10)`. One measure of the outermost gives 10 / 10 and measures `ib(10)` once (a walk
+/// that measured each `inline-block` in the child loop and again as an atomic gives 2048).
 #[test]
 fn case24_mixed_chain_value() {
     let mut fx = Fx::new();
@@ -45,9 +80,11 @@ fn case24_mixed_chain_value() {
         parent = fx.auto_ib(parent, |_| {});
     }
     fx.block(parent, |_| {});
-    fx.ib(parent, 10.0);
+    let inner = fx.ib(parent, 10.0);
     let mut case = Case::new("case 24");
-    case.eq("measure of the outermost", fx.measure(d), (10.0, 10.0));
+    let (m, measures) = measures_of(inner, || fx.measure(d));
+    case.eq("measure of the outermost", m, (10.0, 10.0));
+    case.count("measures of the innermost box", measures, 1);
     case.done();
 }
 
@@ -106,21 +143,22 @@ fn snapshot(dom: &EcsDom, root: Entity) -> Snapshot {
     out
 }
 
-/// Case 31(a): one measure of D holding the alternating chain (n = 12) runs no layout, writes
-/// nothing, and gives 0 / 0 (an orthogonal box inside an atomic counts zero until PR 4, §7.2).
+/// Case 31(a): one measure of D holding the alternating chain (n = 12) runs no layout,
+/// measures nothing below the first orthogonal block, writes nothing, and gives 0 / 0 (an orthogonal box inside an atomic counts zero until PR 4, §7.2).
 #[test]
 fn case31a_measure_of_the_alternating_chain() {
     let mut fx = Fx::new();
     let d = fx.d();
-    let (_, b_list, _) = alternating_chain(&mut fx, d, 12);
+    let (_, b_list, inner) = alternating_chain(&mut fx, d, 12);
     let before = snapshot(&fx.dom, d);
     reset_counts(&b_list);
-    let m = fx.measure(d);
+    let (m, measures) = measures_of(inner, || fx.measure(d));
     let (dispatches, probes) = (DISPATCHES.get(), TRACKED_PROBES.get());
     let after = snapshot(&fx.dom, d);
     let mut case = Case::new("case 31(a)");
     case.eq("value", m, (0.0, 0.0));
     case.count("probes of a B", probes, 0);
+    case.count("measures of the innermost box", measures, 0);
     case.count("layout dispatches", dispatches, 0);
     case.holds(
         "tree and components equal before and after",

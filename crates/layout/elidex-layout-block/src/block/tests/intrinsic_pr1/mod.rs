@@ -25,6 +25,7 @@ use std::cell::{Cell, RefCell};
 
 mod checks;
 mod counts;
+mod grid_item;
 mod values_a;
 mod values_b;
 
