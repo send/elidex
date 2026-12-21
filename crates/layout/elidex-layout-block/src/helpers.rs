@@ -503,8 +503,8 @@ pub fn is_atomic_inline_element(dom: &EcsDom, entity: Entity) -> bool {
 /// the controls §5.2.2 lists as "considered to be replaced elements for the purpose of the
 /// percentage-sized replaced element rule": an `<input>` of a type that is not button-like,
 /// a `<select>`, a `<textarea>`, a `<progress>` and a `<meter>`. It does not imply that
-/// [`replaced_size`] answers for the box (a `<meter>` and a `<progress>` lay out their
-/// children, [`ControlBox::Ordinary`]). Button-like inputs, a `<button>` and an `<output>`
+/// `replaced_size` answers for the box (a `<meter>` and a `<progress>` lay out their
+/// children, `ControlBox::Ordinary`). Button-like inputs, a `<button>` and an `<output>`
 /// are not listed; a hidden `<input>` is left out (engine-defined: HTML gives it no box,
 /// `#11-ua-sheet-hidden-elements-incomplete`).
 #[must_use]

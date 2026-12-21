@@ -115,29 +115,32 @@ fn alternating_chain(fx: &mut Fx, d: Entity, n: usize) -> (Vec<Entity>, Vec<Enti
     (a_list, b_list, inner)
 }
 
-type Snapshot = Vec<(
-    Entity,
-    Vec<Entity>,
-    Option<ComputedStyle>,
-    Option<LayoutBox>,
-    Option<InlineFlow>,
-)>;
+/// What one entity holds after a pass: its children, `ComputedStyle`, `LayoutBox` and
+/// `InlineFlow`.
+#[derive(Debug, PartialEq)]
+struct Held {
+    entity: Entity,
+    children: Vec<Entity>,
+    style: Option<ComputedStyle>,
+    layout: Option<LayoutBox>,
+    flow: Option<InlineFlow>,
+}
 
 /// Every entity under `root` (inclusive): its children, `ComputedStyle`, `LayoutBox` and
 /// `InlineFlow`.
-fn snapshot(dom: &EcsDom, root: Entity) -> Snapshot {
+fn snapshot(dom: &EcsDom, root: Entity) -> Vec<Held> {
     let mut out = Vec::new();
     let mut stack = vec![root];
     while let Some(e) = stack.pop() {
         let children = dom.composed_children(e);
         let world = dom.world();
-        out.push((
-            e,
-            children.clone(),
-            world.get::<&ComputedStyle>(e).ok().map(|s| (*s).clone()),
-            world.get::<&LayoutBox>(e).ok().map(|b| (*b).clone()),
-            world.get::<&InlineFlow>(e).ok().map(|f| (*f).clone()),
-        ));
+        out.push(Held {
+            entity: e,
+            children: children.clone(),
+            style: world.get::<&ComputedStyle>(e).ok().map(|s| (*s).clone()),
+            layout: world.get::<&LayoutBox>(e).ok().map(|b| (*b).clone()),
+            flow: world.get::<&InlineFlow>(e).ok().map(|f| (*f).clone()),
+        });
         stack.extend(children);
     }
     out

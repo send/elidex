@@ -125,7 +125,7 @@ pub struct GridItemSizing {
 }
 
 impl GridItemSizing {
-    /// Whether [`Self::resolve`] reads `inner_inline` for an item with `style` in an area
+    /// Whether `Self::resolve` reads `inner_inline` for an item with `style` in an area
     /// whose percentage basis is `basis`: only on the item's own inline axis, only for an item
     /// that is not replaced, and then by whether the area is definite on that axis. Where it
     /// is indefinite (an orthogonal item whose inline axis runs along rows not yet sized),
