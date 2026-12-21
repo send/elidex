@@ -24,7 +24,9 @@
 
 use super::super::value::JsValue;
 use super::super::Vm;
-use super::{assert_ctor_requires_new, assert_illegal_constructor, eval_bool};
+#[cfg(feature = "engine")]
+use super::assert_illegal_constructor;
+use super::{assert_ctor_requires_new, eval_bool};
 
 // ---------------------------------------------------------------------------
 // CallableOnly — Symbol (ECMA-262 §10.3 + §20.4.1.1)

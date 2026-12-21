@@ -2,8 +2,8 @@
 //! `RangeError` (`src/stack_guard.rs`, checked by `resource_limit::check_entry`).
 //!
 //! A missing check overflows the stack, which aborts the test process.  Each
-//! body therefore runs on a thread of its own with a known stack size: 2 MiB is
-//! what every thread that runs page script gets.
+//! body therefore runs on a thread of its own with a known stack size: 2 MiB,
+//! less than the `elidex_plugin::SCRIPT_THREAD_STACK_SIZE` page script gets.
 
 use super::super::error::STACK_EXHAUSTED_MSG;
 use super::super::value::JsValue;
@@ -55,14 +55,68 @@ fn endless_recursion_is_a_range_error() {
     on_thread(PAGE_THREAD, assert_every_recursion_ends_in_the_limit);
 }
 
-/// A quarter of the reserve still suffices.  This turns red long before a
-/// growing interpreter frame endangers the real reserve.
+/// The most stack any recursion takes below a passing check.  A quarter of the
+/// reserve stays unused, so this turns red long before a growing interpreter
+/// frame endangers the reserve.
+const MOST_USED_BELOW_THE_CHECK: usize = 192 * 1024;
+
+/// The pattern the stack below the check line is painted with.
+const PAINT: u8 = 0xA5;
+
+/// The stack below the check line is painted first; after the recursions, the
+/// lowest byte that no longer holds the paint is the deepest any of them went.
 #[test]
 fn the_reserve_has_a_margin() {
     on_thread(PAGE_THREAD, || {
-        test_seam::set_reserve(64 * 1024);
+        let line = test_seam::check_line();
+        // Clear of the guard page and of anything the OS keeps at the bottom.
+        let floor = test_seam::bound() + 16 * 1024;
+        paint_down_to(floor);
         assert_every_recursion_ends_in_the_limit();
+        let deepest = lowest_overwritten(floor, line);
+        let used = line - deepest;
+        println!("deepest use below the check line: {used} bytes");
+        assert!(
+            used <= MOST_USED_BELOW_THE_CHECK,
+            "{used} bytes used below the check line"
+        );
     });
+}
+
+/// Paint this thread's stack from well below the caller's frame down to
+/// `floor`, one byte at a time from the top, so that on Windows every page is
+/// touched in order and the stack grows into it.
+#[inline(never)]
+#[allow(unsafe_code)]
+fn paint_down_to(floor: usize) {
+    const PAGE: usize = 4096;
+    // A local, not `&0u8`: a constant's reference is promoted to a static.
+    let local = 0u8;
+    let here = std::ptr::from_ref(std::hint::black_box(&local)).addr();
+    let top = here - 64 * 1024;
+    let mut at = here;
+    while at > top {
+        at -= PAGE;
+        // SAFETY: `at` lies in this thread's stack below the live frames; the
+        // read only makes the stack grow past it, page by page.
+        unsafe { std::ptr::with_exposed_provenance::<u8>(at).read_volatile() };
+    }
+    let mut at = top;
+    while at > floor {
+        at -= 1;
+        // SAFETY: `at` lies in this thread's own stack, between its lower bound
+        // and 64 KiB below the live frames, a range no frame occupies now.
+        unsafe { std::ptr::with_exposed_provenance_mut::<u8>(at).write_volatile(PAINT) };
+    }
+}
+
+/// The lowest address in `floor..line` whose byte is no longer [`PAINT`].
+#[allow(unsafe_code)]
+fn lowest_overwritten(floor: usize, line: usize) -> usize {
+    (floor..line)
+        // SAFETY: the range was painted by `paint_down_to`, so it is mapped.
+        .find(|&at| unsafe { std::ptr::with_exposed_provenance::<u8>(at).read_volatile() } != PAINT)
+        .unwrap_or(line)
 }
 
 /// Without the OS's bound even a thread with a small stack gets the error.

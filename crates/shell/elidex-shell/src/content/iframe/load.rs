@@ -343,7 +343,7 @@ pub(in crate::content) fn make_out_of_process_entry(
 ) -> IframeEntry {
     let (parent_chan, iframe_chan) = crate::ipc::channel_pair::<BrowserToIframe, IframeToBrowser>();
 
-    let thread = std::thread::spawn(move || {
+    let thread = elidex_plugin::spawn_script_thread(move || {
         let visible = loop {
             match iframe_chan.recv_timeout(std::time::Duration::from_secs(60)) {
                 Ok(BrowserToIframe::Activate { visible }) => break visible,
