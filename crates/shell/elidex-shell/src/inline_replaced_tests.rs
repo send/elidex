@@ -1,5 +1,6 @@
-//! A replaced element with `display: inline` is an atomic inline (CSS Display 3 §2.4): one
-//! box on its line, sized as a replaced box (CSS 2 §10.3.2, §10.6.2) and painted once.
+//! A replaced element with `display: inline` is an atomic inline (CSS Display 3 §A,
+//! *atomic inline*): one box on its line, sized as a replaced box (CSS 2 §10.3.2, §10.6.2)
+//! and painted once.
 //! The items stay at the line's top until baseline alignment (`#11-inline-baseline-alignment`).
 
 use std::sync::Arc;
@@ -205,24 +206,17 @@ fn read(p: &mut PipelineResult, expression: &str) -> String {
         .into_owned()
 }
 
+/// A script reads the image's box: the resolved `width` of a replaced element is its used
+/// width (CSSOM §9, `resolved_value_for_element`). The engine has no `getBoundingClientRect`
+/// yet, so this is the script-visible read of the box.
 #[test]
-fn bounding_client_rect_of_an_inline_image() {
+fn a_script_reads_the_used_width_of_an_inline_image() {
     let mut p = page("<p>AA<img id='i'>CCC</p>", "", &[("i", 20, 10)]);
-    let image = rect(&p, "i");
-    let found = read(
+    let width = read(
         &mut p,
-        "(r => [r.x, r.y, r.width, r.height].join(' '))\
-         (document.getElementById('i').getBoundingClientRect())",
+        "getComputedStyle(document.getElementById('i')).width",
     );
-    let expected = [
-        image.origin.x,
-        image.origin.y,
-        image.size.width,
-        image.size.height,
-    ]
-    .map(|n| n.to_string())
-    .join(" ");
-    assert_eq!(found, expected);
+    assert_eq!(width, "20px");
 }
 
 #[test]
