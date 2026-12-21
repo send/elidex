@@ -697,3 +697,27 @@ fn slot_that_is_the_table_keeps_the_height_of_its_cells_in_the_next_layout() {
         .collect();
     assert_eq!(heights, [30.0, 30.0]);
 }
+
+/// The row that fixup made for the fallback cell of a slot that is the table stays among
+/// the slot's own children when nodes are assigned later. It is out of the flat tree, so
+/// the table has the row of the assigned cell only.
+#[test]
+fn slot_that_is_the_table_leaves_out_the_row_of_its_fallback() {
+    let mut p = Page::new();
+    let host = p.add(p.body, Display::Block);
+    let root = p.dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
+    let table = p.slot(root, "");
+    p.style(table, Display::Table);
+    let after = p.add(root, Display::Block);
+    p.add(table, Display::TableCell);
+    p.layout();
+    p.add(host, Display::TableCell);
+    p.add(host, Display::None);
+    let heights: Vec<f32> = (0..2)
+        .map(|_| {
+            p.layout();
+            p.origin(after).1 - p.origin(table).1
+        })
+        .collect();
+    assert_eq!(heights, [30.0, 30.0]);
+}
