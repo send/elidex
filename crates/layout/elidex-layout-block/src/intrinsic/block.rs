@@ -2,9 +2,51 @@
 
 use crate::{get_style, inline, resolve_dimension_value, total_gap, IntrinsicSizes, LayoutEnv};
 use elidex_ecs::{EcsDom, Entity};
-use elidex_plugin::{FlexDirection, FlexWrap};
+use elidex_plugin::{ComputedStyle, FlexDirection, FlexWrap, Size};
+use elidex_text::ShapeAxis;
 
-use super::intrinsic_on_parent_axis;
+use super::{intrinsic_contribution, intrinsic_on_parent_axis};
+
+/// The inline measure of `children` as one run of `parent` (CSS Sizing 3 §5.1), each atomic
+/// giving `atomic`'s contribution.
+pub(super) fn run_content_sizes(
+    dom: &mut EcsDom,
+    children: &[Entity],
+    parent_style: &ComputedStyle,
+    parent: Entity,
+    env: &LayoutEnv<'_>,
+    atomic: &mut dyn FnMut(&mut EcsDom, Entity) -> IntrinsicSizes,
+) -> IntrinsicSizes {
+    let (items, ..) = inline::collect_inline_items(dom, children, parent_style, parent, false);
+    let axis = ShapeAxis::from_mode(parent_style.writing_mode, parent_style.text_orientation);
+    inline::inline_content_sizes(&items, env.font_db, axis, &mut |entity| atomic(dom, entity))
+}
+
+/// The percentage reference `style`'s box gives its children where its own style makes its
+/// size definite (`AxisSizing::definite_content_size`), from the box's own `reference`.
+/// Percentage padding is zero (CSS Sizing 3 §5.2.1 rule 4).
+pub(super) fn child_reference(
+    style: &ComputedStyle,
+    reference: Size<Option<f32>>,
+) -> Size<Option<f32>> {
+    let padding = crate::sanitize_padding(style);
+    let border = crate::sanitize_border(style);
+    let axis = |width: bool, reference: Option<f32>, pb: f32| {
+        crate::block::AxisSizing::new(style, width).definite_content_size(reference, pb)
+    };
+    Size {
+        width: axis(
+            true,
+            reference.width,
+            crate::horizontal_pb(&padding, &border),
+        ),
+        height: axis(
+            false,
+            reference.height,
+            crate::vertical_pb(&padding, &border),
+        ),
+    }
+}
 
 /// Block intrinsic sizing.
 ///
@@ -14,6 +56,7 @@ pub(super) fn compute_block_intrinsic(
     dom: &mut EcsDom,
     entity: Entity,
     children: &[Entity],
+    reference: Size<Option<f32>>,
     env: &LayoutEnv<'_>,
     grid: super::GridIntrinsicFn,
 ) -> IntrinsicSizes {
@@ -39,33 +82,28 @@ pub(super) fn compute_block_intrinsic(
             max = max.max(outer.max_content);
         }
         // Also check inline content mixed in.
-        let inline_min =
-            inline::min_content_inline_size(dom, children, &style, entity, env.font_db);
-        let inline_max =
-            inline::max_content_inline_size(dom, children, &style, entity, env.font_db);
+        let inline = run_content_sizes(dom, children, &style, entity, env, &mut |_, _| {
+            IntrinsicSizes::default()
+        });
         IntrinsicSizes {
-            min_content: min.max(inline_min),
-            max_content: max.max(inline_max),
+            min_content: min.max(inline.min_content),
+            max_content: max.max(inline.max_content),
         }
     } else {
-        // #11-intrinsic-contribution-producer: text-only measurement drops atomic inline contributions.
-        // Pure inline children.
-        IntrinsicSizes {
-            min_content: inline::min_content_inline_size(
+        // Pure inline children: one run, each atomic giving its contribution under the
+        // "no probe" mark (plan §7.2).
+        let child_reference = child_reference(&style, reference);
+        let marked = env.deeper_without_probes();
+        run_content_sizes(dom, children, &style, entity, env, &mut |dom, atomic| {
+            intrinsic_contribution(
                 dom,
-                children,
-                &style,
-                entity,
-                env.font_db,
-            ),
-            max_content: inline::max_content_inline_size(
-                dom,
-                children,
-                &style,
-                entity,
-                env.font_db,
-            ),
-        }
+                atomic,
+                style.writing_mode,
+                child_reference,
+                &marked,
+                grid,
+            )
+        })
     }
 }
 
@@ -187,22 +225,15 @@ fn collect_child_intrinsic_sizes(
                     })
             });
             if visible {
-                result.push(IntrinsicSizes {
-                    min_content: inline::min_content_inline_size(
-                        dom,
-                        text,
-                        parent_style,
-                        parent,
-                        env.font_db,
-                    ),
-                    max_content: inline::max_content_inline_size(
-                        dom,
-                        text,
-                        parent_style,
-                        parent,
-                        env.font_db,
-                    ),
-                });
+                // Text only: no atomic reaches this run.
+                result.push(run_content_sizes(
+                    dom,
+                    text,
+                    parent_style,
+                    parent,
+                    env,
+                    &mut |_, _| IntrinsicSizes::default(),
+                ));
             }
             remaining = tail;
         }

@@ -34,7 +34,7 @@ use elidex_text::measure_text;
 #[cfg(test)]
 pub(crate) use elidex_text::{FontDatabase, TextMeasureParams};
 
-pub use measure::{max_content_inline_size, min_content_inline_size};
+pub(crate) use measure::inline_content_sizes;
 
 // Re-exported so descendants (`atomic`, `measure`, `pack`, `tests`) keep reaching
 // these as `super::…` / `super::super::…` — the split moved the definitions, not

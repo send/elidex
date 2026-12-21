@@ -144,6 +144,7 @@ fn env(fonts: &FontDatabase) -> LayoutEnv<'_> {
         viewport: None,
         layout_generation: 0,
         is_probe: false,
+        no_probe: false,
     }
 }
 

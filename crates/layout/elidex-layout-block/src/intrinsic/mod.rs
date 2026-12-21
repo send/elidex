@@ -141,7 +141,7 @@ fn content_sizes_of(
         Display::Table | Display::InlineTable => {
             compute_table_intrinsic(dom, entity, &children, env, grid)
         }
-        _ => compute_block_intrinsic(dom, entity, &children, env, grid),
+        _ => compute_block_intrinsic(dom, entity, &children, reference, env, grid),
     }
 }
 
@@ -184,7 +184,8 @@ pub fn intrinsic_on_parent_axis(
 }
 
 /// The border-box block extent of a box in the flow orthogonal to `parent_mode`: a probe
-/// layout at its max-content inline size. The one place the measure calls layout.
+/// layout at its max-content inline size. The one place the measure calls layout; zero
+/// under the "no probe" mark ([`LayoutEnv::no_probe`]).
 fn orthogonal_extent(
     dom: &mut EcsDom,
     entity: Entity,
@@ -192,6 +193,12 @@ fn orthogonal_extent(
     env: &LayoutEnv<'_>,
     grid: GridIntrinsicFn,
 ) -> f32 {
+    // Under the "no probe" mark the atomic term of a run reached this box: it counts zero,
+    // as main's measure counted the whole atomic (plan §7.2; lifted by the block-extent
+    // question).
+    if env.no_probe {
+        return 0.0;
+    }
     let horizontal = parent_mode.is_horizontal();
     let inline = compute_intrinsic_sizes(dom, entity, env, grid).max_content;
     let mut input = crate::LayoutInput::probe(env, inline);

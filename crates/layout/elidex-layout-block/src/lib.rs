@@ -566,6 +566,12 @@ pub struct LayoutEnv<'a> {
     /// laid by `layout_atomic_items` during an ancestor's intrinsic-sizing /
     /// balanced-fill probe) suppresses its fragment-tree store write.
     pub is_probe: bool,
+    /// The "no probe" mark of the intrinsic measure: set on the measure of an atomic inline
+    /// that main's measure did not reach, and carried by [`Self::deeper`]. Under it the
+    /// orthogonal branch of the measure, its one way into layout, gives zero instead of a
+    /// probe layout, so the atomic term adds no way into a probe. Layout entries start with
+    /// it off ([`Self::from_input`]).
+    pub no_probe: bool,
 }
 
 impl<'a> LayoutEnv<'a> {
@@ -580,6 +586,17 @@ impl<'a> LayoutEnv<'a> {
             viewport: input.viewport,
             layout_generation: input.layout_generation,
             is_probe: input.is_probe,
+            no_probe: false,
+        }
+    }
+
+    /// Return a copy with `depth` incremented by 1 and the "no probe" mark set
+    /// ([`Self::no_probe`]).
+    #[must_use]
+    pub fn deeper_without_probes(&self) -> Self {
+        Self {
+            no_probe: true,
+            ..self.deeper()
         }
     }
 

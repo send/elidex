@@ -1,86 +1,84 @@
 //! Inline content measurement (min/max content, segment widths).
 
-use elidex_ecs::{EcsDom, Entity};
-use elidex_plugin::ComputedStyle;
+use elidex_ecs::Entity;
 use elidex_text::{
     find_break_opportunities, measure_on_axis, trim_mandatory_break, BreakOpportunity,
     FontDatabase, ShapeAxis, TextMeasureParams,
 };
 
-use super::{collect_inline_items, InlineItem};
+use super::InlineItem;
+use crate::IntrinsicSizes;
 
-/// Compute min-content inline size (maximum word width) for intrinsic sizing.
+/// Min-content and max-content inline sizes of the items of one inline run (CSS Sizing 3
+/// §5.1), on the inline axis `axis` of the run's formatting context.
 ///
-/// Min-content = the width of the longest unbreakable segment.
-/// Text is split by whitespace; each word's width is measured individually.
-/// Atomic inline-level boxes contribute zero (their intrinsic width
-/// is not yet computed at this stage).
-pub fn min_content_inline_size(
-    dom: &EcsDom,
-    children: &[Entity],
-    parent_style: &ComputedStyle,
-    parent_entity: Entity,
-    font_db: &FontDatabase,
-) -> f32 {
-    let (items, ..) = collect_inline_items(dom, children, parent_style, parent_entity, false);
-    let axis = ShapeAxis::from_mode(parent_style.writing_mode, parent_style.text_orientation);
-    let mut max_word = 0.0_f32;
-    for item in &items {
-        if let InlineItem::Text(run) = item {
-            let families = run.family_refs();
-            let params = run.measure_params(&families);
-            // Split by whitespace and measure each word individually.
-            for word in run.text.split_whitespace() {
-                if let Some(m) = measure_on_axis(font_db, &params, word, axis) {
-                    max_word = max_word.max(m.width);
-                }
-            }
-        }
-    }
-    max_word
-}
-
-/// Compute max-content inline size (no soft wrapping) for shrink-to-fit width.
+/// `items` is the list [`super::collect_inline_items`] returned, the list layout packs.
+/// `atomic` gives the outer contribution of an atomic inline on this context's inline axis.
 ///
-/// Forced line breaks stay (CSS Sizing 3 §2.1), so this is the widest of the lines they
-/// make. Atomic inline-level boxes contribute zero (their intrinsic width
-/// is not yet computed at this stage).
-pub fn max_content_inline_size(
-    dom: &EcsDom,
-    children: &[Entity],
-    parent_style: &ComputedStyle,
-    parent_entity: Entity,
+/// The items are cut into forced lines at each forced break. Max-content is the largest
+/// forced line, a line being the sum of its text and atomics. Min-content is the largest
+/// piece, a piece being a stretch in which layout takes no soft wrap opportunity: a word of
+/// text, or an atomic, which has a soft wrap opportunity before and after it (CSS Text 3
+/// §5.5) and is one pack item in layout. An atomic adds its max-content contribution to a
+/// line and its min-content contribution to its piece; a placeholder adds nothing. The
+/// result's max is floored by its min, and both by zero, at the end and not per item, so a
+/// negative margin takes from its line as it does in layout.
+pub(crate) fn inline_content_sizes(
+    items: &[InlineItem],
     font_db: &FontDatabase,
-) -> f32 {
-    let (items, ..) = collect_inline_items(dom, children, parent_style, parent_entity, false);
-    let axis = ShapeAxis::from_mode(parent_style.writing_mode, parent_style.text_orientation);
+    axis: ShapeAxis,
+    atomic: &mut dyn FnMut(Entity) -> IntrinsicSizes,
+) -> IntrinsicSizes {
+    #[cfg(test)]
+    MEASURE_CALLS.set(MEASURE_CALLS.get() + 1);
+    let mut min = 0.0_f32;
     let mut widest = 0.0_f32;
     let mut line = 0.0_f32;
-    for item in &items {
-        if let InlineItem::Text(run) = item {
-            let families = run.family_refs();
-            let params = run.measure_params(&families);
-            let mut measure = |text: &str| {
-                let shown = trim_mandatory_break(text);
-                if let Some(m) = measure_on_axis(font_db, &params, shown, axis) {
-                    line += m.width;
+    for item in items {
+        match item {
+            InlineItem::Text(run) => {
+                let families = run.family_refs();
+                let params = run.measure_params(&families);
+                // Min-content: each word is measured on its own.
+                for word in run.text.split_whitespace() {
+                    if let Some(m) = measure_on_axis(font_db, &params, word, axis) {
+                        min = min.max(m.width);
+                    }
                 }
-                widest = widest.max(line);
-                if shown.len() < text.len() {
-                    line = 0.0;
+                // Max-content: forced breaks stay (CSS Sizing 3 §2.1).
+                let mut measure = |text: &str| {
+                    let shown = trim_mandatory_break(text);
+                    if let Some(m) = measure_on_axis(font_db, &params, shown, axis) {
+                        line += m.width;
+                    }
+                    widest = widest.max(line);
+                    if shown.len() < text.len() {
+                        line = 0.0;
+                    }
+                };
+                let mut start = 0;
+                for (end, kind) in find_break_opportunities(&run.text) {
+                    if kind == BreakOpportunity::Mandatory {
+                        measure(&run.text[start..end]);
+                        start = end;
+                    }
                 }
-            };
-            let mut start = 0;
-            for (end, kind) in find_break_opportunities(&run.text) {
-                if kind == BreakOpportunity::Mandatory {
-                    measure(&run.text[start..end]);
-                    start = end;
-                }
+                measure(&run.text[start..]);
             }
-            measure(&run.text[start..]);
+            InlineItem::Atomic { entity, .. } => {
+                let sizes = atomic(*entity);
+                min = min.max(sizes.min_content);
+                line += sizes.max_content;
+                widest = widest.max(line);
+            }
+            InlineItem::Placeholder(_) => {}
         }
     }
-    widest
+    let min = min.max(0.0);
+    IntrinsicSizes {
+        min_content: min,
+        max_content: widest.max(min),
+    }
 }
 
 /// Measure a segment's full and trimmed widths.
@@ -116,4 +114,6 @@ pub(super) fn measure_segment_widths(
 #[cfg(test)]
 thread_local! {
     pub(super) static PACK_BYTES:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};
+    /// Calls of [`inline_content_sizes`] (plan §7.7 case 17).
+    pub(crate) static MEASURE_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
