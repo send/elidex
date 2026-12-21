@@ -415,6 +415,7 @@ impl VmInner {
     /// then a Symbol is the key itself (step 2) and anything else its
     /// ToString (step 3).  ToPrimitive can run script, so the caller keeps
     /// `value` rooted.
+    #[allow(clippy::wrong_self_convention)] // matches the abstract operation name
     pub(crate) fn to_property_key(&mut self, value: JsValue) -> Result<PropertyKey, VmError> {
         let primitive = self.to_primitive(value, "string")?;
         self.make_property_key(primitive)
