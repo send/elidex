@@ -309,6 +309,11 @@ impl VmInner {
     ) -> Result<JsValue, VmError> {
         super::coerce::require_object_coercible(obj)?;
         if let JsValue::Object(id) = obj {
+            #[cfg(feature = "engine")]
+            if self.remote_window(id).is_some() {
+                let pk = self.make_property_key(key)?;
+                return self.get_property_value(id, pk);
+            }
             // A Number key on a TypedArray uses indexed access before ordinary
             // lookup. A valid index reads its element. An invalid index returns
             // undefined (§10.4.5.17 step 1), including NaN and fractions.
@@ -580,7 +585,7 @@ impl VmInner {
                 return Ok(());
             }
             let proto = self.get_object(id).prototype;
-            match super::array_index::lookup(self, proto, idx, None) {
+            match super::array_index::lookup(self, proto, idx, None)? {
                 #[cfg(feature = "engine")]
                 super::array_index::Lookup::InvalidTypedIndex => return Ok(()),
                 super::array_index::Lookup::Found(prop) if !prop.writable => {
@@ -684,6 +689,11 @@ impl VmInner {
         // §7.2.1 RequireObjectCoercible: `null[k] = v` / `undefined[k] = v` throw.
         super::coerce::require_object_coercible(obj)?;
         if let JsValue::Object(id) = obj {
+            #[cfg(feature = "engine")]
+            if self.remote_window(id).is_some() {
+                self.make_property_key(key)?;
+                return Err(self.deny_window_access());
+            }
             // TypedArray integer-indexed write dispatches ahead of
             // the Array / Arguments fast path — see
             // `try_typed_array_element_set` for rationale.
@@ -710,8 +720,7 @@ impl VmInner {
             // Symbol key → §10.1.9 OrdinarySet directly (no string conversion).
             if let JsValue::Symbol(sid) = key {
                 let pk = PropertyKey::Symbol(sid);
-                self.ordinary_set(id, pk, val, obj)?;
-                return Ok(());
+                return self.ordinary_set(id, pk, val, obj).map(|_| ());
             }
             // DOMStringMap (HTMLElement.dataset) named-property
             // exotic [[Set]] — `dataset.fooBar = "x"` writes the

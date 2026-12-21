@@ -10,7 +10,7 @@ use elidex_ecs::{EcsDom, Entity};
 
 use crate::event_dispatch::DispatchEvent;
 use crate::event_listener::ListenerId;
-use crate::host_effects::{IdbVersionChangeRequest, ParentMessage, StorageChange};
+use crate::host_effects::{IdbVersionChangeRequest, StorageChange};
 use crate::mutation::MutationRecord;
 use crate::navigation::{HistoryAction, HistoryStepEvents, NavigationRequest, WindowOpenIntent};
 use crate::outcome::ScriptFailure;
@@ -336,16 +336,8 @@ pub trait HostDriver {
     /// program's scope, not this transport's.
     fn take_pending_focus(&mut self) -> bool;
 
-    /// Take the iframe→parent `postMessage` intents staged this turn (WHATWG
-    /// HTML §9.3.3 Posting messages — `#dom-window-postmessage-options`), in
-    /// call order, for the shell to forward to the parent document.  Each
-    /// carries its `targetOrigin` verbatim because the §9.3.3 origin gate
-    /// compares against the TARGET (parent) window's origin, which only the
-    /// receiving side knows — see [`ParentMessage`].  Only an iframe-depth
-    /// engine enqueues here; a top-level engine's `postMessage` self-delivers
-    /// internally (boa-parity context routing, superseded at S5-8/B1 by the
-    /// real `WindowProxy` model).
-    fn take_pending_parent_messages(&mut self) -> Vec<ParentMessage>;
+    /// Install the shell endpoints before running a child document's scripts.
+    fn install_window_routes(&mut self, routes: crate::WindowRoutes);
 
     /// The earliest pending timer deadline (WHATWG HTML §8.7) — the shell
     /// event-loop scheduler's next-wake hint, or `None` when no timer is
@@ -428,11 +420,10 @@ pub trait HostDriver {
     ///
     /// **Membership, stated intrinsically**: exactly the three channels above — the
     /// ones this engine stages session-history and navigation intent onto. That is
-    /// the whole rule at this layer. The four channels a caller might reach for and
+    /// the whole rule at this layer. The three channels a caller might reach for and
     /// must not — [`take_pending_storage_changes`](Self::take_pending_storage_changes),
     /// [`take_pending_idb_versionchange_requests`](Self::take_pending_idb_versionchange_requests),
-    /// [`take_pending_focus`](Self::take_pending_focus),
-    /// [`take_pending_parent_messages`](Self::take_pending_parent_messages) — plus
+    /// [`take_pending_focus`](Self::take_pending_focus) — plus
     /// [`take_pending_scroll`](Self::take_pending_scroll), are not session-history
     /// staging at all; each has its own drain point. `window.open` IS included
     /// despite being §7.2.2.1 rather than session history, because it is staged and
@@ -520,15 +511,7 @@ pub trait HostDriver {
     #[must_use]
     fn origin(&self) -> elidex_plugin::SecurityOrigin;
 
-    /// The document's origin as its identity-preserving `storage_origin_key`
-    /// (WHATWG HTML §9.3.3 "Posting messages" gate input): a tuple origin's
-    /// serialization, or the per-VM opaque **sentinel** for an opaque origin
-    /// (never the lossy `"null"`, so distinct opaque origins never alias). This
-    /// is the SAME serialization the send side resolves `targetOrigin` to
-    /// (`ParentMessage.target_origin`, §9.3.3 steps 4-5), so the receive-side
-    /// parent-message gate compares like-for-like by construction. Distinct from
-    /// [`Self::origin`] (a `SecurityOrigin`) and from the DISPLAYED
-    /// `MessageEvent.origin` (where an opaque origin IS `"null"`, §7.1.1).
+    /// The identity-preserving key used for origin-partitioned storage.
     #[must_use]
     fn storage_origin_key(&self) -> String;
 

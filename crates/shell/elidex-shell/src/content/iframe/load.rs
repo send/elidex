@@ -2,6 +2,7 @@
 
 use elidex_navigation::NavigationController;
 use elidex_plugin::{SandboxingFlagSet, SecurityOrigin};
+use elidex_script_session::HostDriver;
 
 use super::referrer::{compute_referrer, iframe_referrer_policy};
 use super::thread::iframe_thread_main;
@@ -344,15 +345,15 @@ pub(in crate::content) fn make_out_of_process_entry(
     let (parent_chan, iframe_chan) = crate::ipc::channel_pair::<BrowserToIframe, IframeToBrowser>();
 
     let thread = std::thread::spawn(move || {
-        let visible = loop {
+        let (visible, routes) = loop {
             match iframe_chan.recv_timeout(std::time::Duration::from_secs(60)) {
-                Ok(BrowserToIframe::Activate { visible }) => break visible,
+                Ok(BrowserToIframe::Activate { visible, routes }) => break (visible, routes),
                 Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
                 _ => return,
             }
         };
         let activation = crate::DocumentActivation {
-            defer_until_registered: false,
+            defer_until_registered: true,
             visible,
             ..activation
         };
@@ -396,7 +397,9 @@ pub(in crate::content) fn make_out_of_process_entry(
         );
 
         oop_pipeline.transition_generation = transition_generation;
-        iframe_thread_main(oop_pipeline, &iframe_chan, activation.visible);
+        oop_pipeline.runtime.install_window_routes(routes.clone());
+        oop_pipeline.run_initial_scripts();
+        iframe_thread_main(oop_pipeline, &iframe_chan, activation.visible, &routes);
     });
 
     IframeEntry {

@@ -14,6 +14,7 @@
 
 mod lifecycle;
 mod load;
+mod messages;
 mod referrer;
 mod render;
 pub(super) mod thread;
@@ -22,7 +23,7 @@ mod types;
 use std::collections::HashMap;
 
 use elidex_ecs::Entity;
-use elidex_script_session::{HostDriver, ParentMessage};
+use elidex_script_session::{HostDriver, WindowRoutes};
 
 pub(super) use lifecycle::{
     check_lazy_iframes, find_iframe_by_name, navigate_iframe, rescan_iframes_by_diff,
@@ -53,6 +54,7 @@ use lifecycle::unload_iframe_handle;
 #[derive(Default)]
 pub struct IframeRegistry {
     entries: HashMap<Entity, IframeEntry>,
+    pub(in crate::content) inbox: messages::WindowInbox,
     /// Entities awaiting lazy load (`loading="lazy"` iframes not yet in viewport).
     lazy_pending: Vec<(Entity, u64)>,
 }
@@ -64,16 +66,38 @@ impl IframeRegistry {
         Self::default()
     }
 
-    /// Insert a new iframe entry.
-    pub fn insert(&mut self, entity: Entity, entry: IframeEntry, visible: bool) {
+    pub(in crate::content) fn insert(
+        &mut self,
+        entity: Entity,
+        entry: IframeEntry,
+        visible: bool,
+        parent: &crate::PipelineResult,
+    ) {
+        let routes = self.inbox.register(entity, parent);
+        self.activate(entity, entry, visible, routes);
+    }
+
+    fn activate(
+        &mut self,
+        entity: Entity,
+        entry: IframeEntry,
+        visible: bool,
+        routes: WindowRoutes,
+    ) {
         let entry = self.entries.entry(entity).insert_entry(entry).into_mut();
-        if let IframeHandle::OutOfProcess(oop) = &entry.handle {
-            let _ = oop.channel.send(BrowserToIframe::Activate { visible });
+        match &mut entry.handle {
+            IframeHandle::OutOfProcess(oop) => {
+                let _ = oop
+                    .channel
+                    .send(BrowserToIframe::Activate { visible, routes });
+            }
+            IframeHandle::InProcess(ip) => ip.pipeline.runtime.install_window_routes(routes),
         }
     }
 
     /// Remove an iframe entry, returning it if present.
     pub fn remove(&mut self, entity: Entity) -> Option<IframeEntry> {
+        self.inbox.retire(entity);
         self.entries.remove(&entity)
     }
 
@@ -112,24 +136,8 @@ impl IframeRegistry {
         self.entries.is_empty()
     }
 
-    /// Drain iframe→parent `postMessage`s from ALL iframes, normalising both
-    /// transports onto `Vec<ParentMessage>` so the parent's single §9.3.3 gate
-    /// (`parent_message_allowed`) sees one input shape (One-issue-one-way):
-    /// - OOP: `try_recv` the iframe thread's `IframeToBrowser::PostMessage` (the
-    ///   display-list update is a side effect of the same channel drain);
-    /// - in-process: `take_pending_parent_messages()` off the child pipeline's
-    ///   VM FIFO (§6.1 gap-close — pre-VM this same-origin `parent.postMessage`
-    ///   path was never drained, so the message never reached the parent).
-    ///
-    /// Both feed the same `Vec<ParentMessage>` → the same gate at the parent
-    /// event-loop chokepoint. Returns an owned `Vec` so the `self.entries`
-    /// borrow is released before the parent dispatches (borrow-discipline).
-    pub fn drain_parent_messages(
-        &mut self,
-        dom: &elidex_ecs::EcsDom,
-        system_visible: bool,
-    ) -> (Vec<ParentMessage>, bool) {
-        let mut parent_messages = Vec::new();
+    /// Drain the display channels. Window tasks have a document-owned queue.
+    pub fn drain_frames(&mut self, dom: &elidex_ecs::EcsDom, system_visible: bool) -> bool {
         let mut frame_admitted = false;
         for (&entity, entry) in &mut self.entries {
             let current = entry.is_current(dom, entity);
@@ -158,30 +166,18 @@ impl IframeRegistry {
                                 oop.display_list = display_list;
                                 oop.needs_animation_frame = needs_animation_frame;
                             }
-                            IframeToBrowser::PostMessage {
-                                data,
-                                origin,
-                                target_origin,
-                            } => {
-                                parent_messages.push(ParentMessage {
-                                    data,
-                                    origin,
-                                    target_origin,
-                                });
-                            }
                         }
                     }
                 }
-                IframeHandle::InProcess(ip) => {
-                    parent_messages.extend(ip.pipeline.runtime.take_pending_parent_messages());
-                }
+                IframeHandle::InProcess(_) => {}
             }
         }
-        (parent_messages, frame_admitted)
+        frame_admitted
     }
 
     /// Shut down all iframes gracefully (WHATWG HTML §7.1.3).
     pub fn shutdown_all(&mut self) {
+        self.inbox.disconnect_all();
         self.lazy_pending.clear();
         for (_, entry) in self.entries.drain() {
             unload_iframe_handle(entry.handle);
@@ -251,7 +247,12 @@ mod tests {
         assert!(registry.is_empty());
 
         let (entity, entry) = make_test_entry();
-        registry.insert(entity, entry, true);
+        registry.activate(
+            entity,
+            entry,
+            true,
+            crate::content::test_support::capture_routes().0,
+        );
 
         assert_eq!(registry.len(), 1);
         assert!(registry.get(entity).is_some());
@@ -264,8 +265,8 @@ mod tests {
     #[test]
     fn iframe_registry_drain_empty() {
         let mut registry = IframeRegistry::new();
-        let (messages, _) = registry.drain_parent_messages(&elidex_ecs::EcsDom::new(), true);
-        assert!(messages.is_empty());
+        assert!(!registry.drain_frames(&elidex_ecs::EcsDom::new(), true));
+        assert!(registry.inbox.take().is_empty());
     }
 
     #[test]
@@ -278,7 +279,12 @@ mod tests {
     fn iframe_registry_iter() {
         let mut registry = IframeRegistry::new();
         let (entity, entry) = make_test_entry();
-        registry.insert(entity, entry, true);
+        registry.activate(
+            entity,
+            entry,
+            true,
+            crate::content::test_support::capture_routes().0,
+        );
 
         let count = registry.iter().count();
         assert_eq!(count, 1);

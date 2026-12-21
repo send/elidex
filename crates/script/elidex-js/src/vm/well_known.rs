@@ -83,6 +83,8 @@ macro_rules! define_well_known_strings {
 define_well_known_strings! {
     "core" {
         undefined => "undefined",
+        window_post_message => "postMessage",
+        window_then => "then",
         null => "null",
         r#true => "true",
         r#false => "false",

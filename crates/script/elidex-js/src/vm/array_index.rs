@@ -151,6 +151,15 @@ fn dense_property(vm: &mut VmInner, id: ObjectId, index: usize) -> Option<Proper
 }
 
 pub(super) fn own_property(vm: &mut VmInner, id: ObjectId, key: PropertyKey) -> Option<Property> {
+    #[cfg(feature = "engine")]
+    if vm.remote_window(id).is_some() {
+        // Snapshot keys are drawn from window_keys, all non-enumerable.
+        let value = vm.window_property(id, key).ok()??;
+        return Some(Property {
+            configurable: true,
+            ..Property::builtin(value)
+        });
+    }
     if let Some((slot, attrs)) = vm.get_object(id).storage.get(key, &vm.shapes) {
         return Some(Property::from_attrs(*slot, attrs));
     }
@@ -184,12 +193,9 @@ pub(super) fn lookup(
     current: Option<ObjectId>,
     index: usize,
     key: Option<PropertyKey>,
-) -> Lookup {
+) -> Result<Lookup, VmError> {
     // Set must never invoke an indexed getter.
-    let Ok(found) = walk(vm, current, index, key, |_, _| {
-        Ok::<_, std::convert::Infallible>(None)
-    });
-    found
+    walk(vm, current, index, key, |_, _| Ok(None))
 }
 
 pub(super) fn lookup_for_get(
@@ -215,15 +221,20 @@ pub(super) fn lookup_for_get(
     Ok(walk(vm, Some(receiver), index, key, host)?.property())
 }
 
-fn walk<E>(
+fn walk(
     vm: &mut VmInner,
     mut current: Option<ObjectId>,
     index: usize,
     key: Option<PropertyKey>,
-    mut host: impl FnMut(&mut VmInner, ObjectId) -> Result<Option<JsValue>, E>,
-) -> Result<Lookup, E> {
+    mut host: impl FnMut(&mut VmInner, ObjectId) -> Result<Option<JsValue>, VmError>,
+) -> Result<Lookup, VmError> {
     for _ in 0..super::coerce::PROTO_CHAIN_LIMIT {
         let Some(id) = current else { break };
+        // HTML §7.2.3. Restricted windows expose no indexed keys.
+        #[cfg(feature = "engine")]
+        if vm.remote_window(id).is_some() {
+            return Err(vm.deny_window_access());
+        }
         if let Some(value) = host(vm, id)? {
             return Ok(Lookup::Found(Property::data(value)));
         }
@@ -345,6 +356,18 @@ impl OwnSnapshot {
     }
 
     fn ordered(vm: &VmInner, source: ObjectId, slots: &[JsValue], virtual_len: usize) -> Self {
+        #[cfg(feature = "engine")]
+        if vm.remote_window(source).is_some() {
+            return Self {
+                source,
+                remaining: vm
+                    .window_keys()
+                    .into_iter()
+                    .map(OwnKey::Named)
+                    .collect::<Vec<_>>()
+                    .into_iter(),
+            };
+        }
         let mut indices = Vec::new();
         let keys = vm.get_object(source).storage.iter_keys(&vm.shapes);
         let mut names = Vec::with_capacity(keys.size_hint().0);

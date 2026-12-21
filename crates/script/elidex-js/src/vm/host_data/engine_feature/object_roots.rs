@@ -118,6 +118,7 @@ impl HostData {
         self.listener_store
             .values()
             .copied()
+            .chain(self.remote_windows.iter().copied())
             // D-17 `#11-custom-elements-vm`: every registered CE
             // constructor + cached whenDefined Promise must stay
             // GC-rooted for the registry's lifetime — otherwise an
