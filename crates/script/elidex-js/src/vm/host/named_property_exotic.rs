@@ -44,7 +44,7 @@ pub(super) fn visible_for_get(vm: &VmInner, id: ObjectId, sid: StringId) -> bool
             || !key_on_prototype_chain(vm, id, sid))
 }
 
-/// WebIDL §3.10 named-property visibility — wrappers that are *not*
+/// Web IDL §3.9.7 named-property visibility — wrappers that are *not*
 /// `[LegacyOverrideBuiltIns]` must defer to any prototype-chain
 /// member that already exposes the key as an own property.  Returns
 /// `true` when the dispatch site should fall through to the ordinary

@@ -491,11 +491,16 @@ fn dataset_traps_after_unbind_do_not_panic() {
     vm.eval(
         "var d = document.createElement('div'); \
          d.setAttribute('data-foo', '1'); \
-         globalThis.ds = d.dataset;",
+         globalThis.ds = d.dataset;globalThis.sym=Symbol();ds[sym]=7;",
     )
     .unwrap();
     vm.unbind();
 
+    // Unbinding removes virtual keys but keeps ordinary own properties.
+    assert_eq!(
+        vm.eval("Object.assign({},ds)[sym]").unwrap(),
+        JsValue::Number(7.0)
+    );
     // [[Get]] falls through → undefined for data-* keys post-unbind.
     let r = vm.eval("globalThis.ds.foo;").unwrap();
     assert!(matches!(r, JsValue::Undefined), "{r:?}");

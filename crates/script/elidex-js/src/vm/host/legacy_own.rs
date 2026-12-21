@@ -133,6 +133,7 @@ pub(in crate::vm) fn keys(vm: &mut VmInner, id: ObjectId) -> Result<Vec<OwnKey>,
     Ok(keys)
 }
 
+#[cold]
 pub(in crate::vm) fn descriptor(
     vm: &mut VmInner,
     id: ObjectId,

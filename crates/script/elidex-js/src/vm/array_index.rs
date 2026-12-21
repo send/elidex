@@ -285,6 +285,7 @@ impl OwnKey {
         Ok(self.ordinary(vm, id))
     }
 
+    #[inline]
     pub(super) fn ordinary(self, vm: &mut VmInner, id: ObjectId) -> Option<Property> {
         match self {
             Self::Named(key) => own_property(vm, id, key),
@@ -316,8 +317,8 @@ impl OwnKey {
     ) -> Result<JsValue, VmError> {
         let source = JsValue::Object(id);
         match vm.get_object(id).kind {
-            ref kind if kind.has_virtual_names() => vm.resolve_slot(prop.slot, source),
             ObjectKind::Array { .. } | ObjectKind::Ordinary => vm.resolve_slot(prop.slot, source),
+            ref kind if kind.has_virtual_names() => vm.resolve_slot(prop.slot, source),
             _ => {
                 let raw = self.as_value(vm, id);
                 vm.get_element(source, raw)
