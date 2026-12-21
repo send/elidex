@@ -77,20 +77,24 @@ fn non_row_in_a_row_group_is_measured_in_its_row() {
     assert_eq!([first[0], second[0]], [100.0, 100.0]);
 }
 
+/// Two adjacent non-cells in a row share one anonymous cell, so the table is as wide as
+/// the cell and the wider block of the two, not as all three.
 #[test]
-fn non_cell_in_a_row_is_measured_in_its_cell() {
+fn non_cells_in_a_row_are_measured_in_one_cell() {
     let mut p = Page::new();
     let body = p.body;
     let table = el(&mut p, body, styled(Display::InlineTable));
     let row = el(&mut p, table, styled(Display::TableRow));
     cell(&mut p, row, Display::TableCell, 30.0);
+    cell(&mut p, row, Display::Block, 30.0);
     cell(&mut p, row, Display::Block, 70.0);
     let [first, second] = widths_twice(&mut p, &[table]);
     assert_eq!([first[0], second[0]], [100.0, 100.0]);
 }
 
 /// Orphan cells in `container` (a child of the body with this style), measured by the
-/// container's sizing.
+/// container's sizing. With `item`, the cells are in a block that is the container's one
+/// child.
 fn orphan_cells_in(container: ComputedStyle, item: bool) -> [Vec<f32>; 2] {
     let mut p = Page::new();
     let body = p.body;
@@ -104,11 +108,14 @@ fn orphan_cells_in(container: ComputedStyle, item: bool) -> [Vec<f32>; 2] {
     widths_twice(&mut p, &[outer, parent, a, b])
 }
 
-// The widths of the containers below are wrong for another reason: `max_content_width` does
-// not read table structure (`#11-inline-atomic-intrinsic-contribution`).
+// A float and an absolutely positioned box are 70px wide where the anonymous table they
+// hold is 100px: their shrink-to-fit measure, `max_content_width`, reads no table
+// structure (`#11-intrinsic-contribution-producer`, row 9 of its plan).
 
 #[test]
 fn orphan_cells_in_a_float_are_measured_after_fixup() {
+    // Cannot be red before the walk: `max_content_width` gives the same width whether the
+    // cells are wrapped or not, and the float wraps them before laying them out.
     let [first, second] = orphan_cells_in(
         ComputedStyle {
             float: Float::Left,
@@ -121,6 +128,8 @@ fn orphan_cells_in_a_float_are_measured_after_fixup() {
 
 #[test]
 fn orphan_cells_in_an_absolutely_positioned_box_are_measured_after_fixup() {
+    // Cannot be red before the walk: `max_content_width` gives the same width whether the
+    // cells are wrapped or not, and the box wraps them before laying them out.
     let [first, second] = orphan_cells_in(
         ComputedStyle {
             position: Position::Absolute,
@@ -131,16 +140,22 @@ fn orphan_cells_in_an_absolutely_positioned_box_are_measured_after_fixup() {
     assert_eq!(first, second);
 }
 
+// The containers below are inline-level, so their one item is measured for the
+// container's shrink-to-fit width. (In a block-level flex or grid container the item is
+// stretched to the container, and its measure does not show in any width.)
+
 #[test]
 fn orphan_cells_in_a_flex_item_are_measured_after_fixup() {
-    let [first, second] = orphan_cells_in(styled(Display::Flex), true);
+    let [first, second] = orphan_cells_in(styled(Display::InlineFlex), true);
     assert_eq!(first, second);
+    assert_eq!(first[..2], [100.0, 100.0]);
 }
 
 #[test]
 fn orphan_cells_in_a_grid_item_are_measured_after_fixup() {
-    let [first, second] = orphan_cells_in(styled(Display::Grid), true);
+    let [first, second] = orphan_cells_in(styled(Display::InlineGrid), true);
     assert_eq!(first, second);
+    assert_eq!(first[..2], [100.0, 100.0]);
 }
 
 #[test]
