@@ -8,7 +8,7 @@
 
 use super::{build_pipeline_interactive, PipelineResult};
 use elidex_ecs::Entity;
-use elidex_plugin::{Point, Rect};
+use elidex_plugin::{Point, Rect, Size};
 use elidex_render::DisplayItem;
 
 /// The default family `serif` has no font on the Linux CI, and text without a font is not painted.
@@ -195,19 +195,114 @@ fn a_script_reads_the_used_width_of_an_inline_widget() {
     assert_eq!(resolved_width(&mut inline, "s"), "auto");
 }
 
-/// The same padding and border on the `<button>` and its control, so the boxes compare
-/// without a font metric.
-const SAME_BOX: &str = "#b { display: inline-block; padding: 3px; border: 2px solid; margin: 0 }";
+/// The natural size of a `<button>` (`elidex_form::form_intrinsic_size`): engine-defined until
+/// button layout sizes the box from its children (HTML §15.5.3, `#11-button-layout`).
+const BUTTON: Size = Size {
+    width: 54.0,
+    height: 21.0,
+};
 
-/// A `<button>` always uses button layout (HTML §15.5.3–4) and lays out its children: its
-/// `value` is the submission value, not a label, so an empty `<button>` is an empty box — not
-/// the size of a drawn button, and no glyph of its `value`.
+fn size_of(p: &PipelineResult, name: &str) -> Size {
+    rect_of(p, name).expect("a box").size
+}
+
+/// An empty `<button>` keeps its natural size (`BUTTON`) and the UA padding and border, 7px
+/// and 2px wide in all, and does not paint its `value`: that is the submission value, not a
+/// label.
 #[test]
 fn an_empty_button_does_not_paint_its_value() {
-    let p = page("<p><button id='b' value='x'></button></p>", SAME_BOX);
-    let control = page("<p><span id='b'></span></p>", SAME_BOX);
-    assert_eq!(rect_of(&p, "b"), rect_of(&control, "b"));
+    let p = page("<p><button id='b' value='x'></button></p>", "");
+    assert_eq!(
+        size_of(&p, "b"),
+        Size::new(BUTTON.width + 14.0, BUTTON.height + 4.0)
+    );
     assert!(starts_of(&p, &ids_of("x")).is_empty(), "{:?}", runs(&p));
+}
+
+/// A `<button>` without padding or border whose child is as large as its natural size.
+fn button_page(container: &str, button: &str) -> PipelineResult {
+    page(
+        &format!(
+            "<div style='position: relative; width: 400px; {container}'>\
+             <button id='b' value='x' style='padding: 0; border: 0; margin: 0; {button}'>\
+             <span id='s' style='display: block; width: 54px; height: 21px'></span>\
+             </button></div>"
+        ),
+        "",
+    )
+}
+
+/// A `<button>` is sized as a replaced box from its natural size (`BUTTON`) in every
+/// formatting context, but lays out its children inside that box and never paints its
+/// `value`.
+#[track_caller]
+fn assert_button_box(p: &PipelineResult) {
+    assert_eq!(size_of(p, "b"), BUTTON);
+    assert_eq!(size_of(p, "s"), BUTTON, "the child is laid out");
+    assert!(starts_of(p, &ids_of("x")).is_empty(), "{:?}", runs(p));
+}
+
+#[test]
+fn a_block_button_keeps_its_natural_width() {
+    assert_button_box(&button_page("", "display: block"));
+}
+
+#[test]
+fn an_absolutely_positioned_button_keeps_its_natural_width() {
+    assert_button_box(&button_page("", "position: absolute; left: 0; right: 0"));
+}
+
+/// With `align-self: normal` a grid item with a natural size is not stretched (CSS Grid 2
+/// §6.2), so the button keeps its natural height in a 100px row.
+#[test]
+fn a_grid_button_keeps_its_natural_height() {
+    assert_button_box(&button_page(
+        "display: grid; grid-template-rows: 100px",
+        "align-self: normal; width: 54px",
+    ));
+}
+
+/// A hidden `<input>` laid out as a block keeps its natural size zero
+/// (`elidex_form::form_intrinsic_size`): its specified `height` and red background make no
+/// band. That it has no box at all (HTML §15.3.1) is `#11-ua-sheet-hidden-elements-incomplete`.
+#[test]
+fn a_block_hidden_input_has_no_width() {
+    let p = page(
+        "<div style='width: 400px'><input id='h' type='hidden' style='display: block; \
+         padding: 0; border: 0; height: 10px; background: red'></div>",
+        "",
+    );
+    assert_eq!(size_of(&p, "h").width, 0.0);
+    let painted: Vec<_> = p
+        .display_list
+        .iter()
+        .filter(|item| matches!(item, DisplayItem::SolidRect { rect, .. } if rect.size.width > 0.0))
+        .collect();
+    assert!(painted.is_empty(), "{painted:?}");
+}
+
+/// `width` does not apply to table rows and row groups (CSS 2 §10.2), so their resolved
+/// `width` is the computed `auto`; `transform-origin` applies to them (transformable elements,
+/// CSS Transforms 1 §1.2, §4), so its resolved value is the used value: the centre of the
+/// box's border box (`transform-origin: 50% 50%`).
+#[test]
+fn a_script_reads_width_and_transform_origin_of_table_rows() {
+    let mut p = page(
+        "<table style='border-spacing: 0'><tbody id='g'><tr id='r'>\
+         <td style='padding: 0; width: 100px; height: 20px'></td></tr></tbody></table>",
+        "",
+    );
+    for name in ["r", "g"] {
+        assert_eq!(resolved_width(&mut p, name), "auto", "{name}");
+        let origin = read(
+            &mut p,
+            &format!("getComputedStyle(document.getElementById('{name}')).transformOrigin"),
+        );
+        let row = size_of(&p, name);
+        let centre = format!("{}px, {}px", row.width / 2.0, row.height / 2.0);
+        assert_eq!(origin, centre, "{name}");
+        assert_eq!(row.height, 20.0, "{name}");
+    }
 }
 
 /// An `<input>` button's label is its `value` (HTML §15.5.12), drawn inside its box.
