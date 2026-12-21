@@ -238,7 +238,7 @@ impl SwCoordinator {
         };
         let sw_script_url = script_url.clone();
         let sw_scope = scope.clone();
-        let thread = std::thread::spawn(move || {
+        let thread = elidex_plugin::spawn_script_thread(move || {
             elidex_js::vm::sw_thread::sw_thread_main(
                 sw_script_url,
                 sw_scope,
