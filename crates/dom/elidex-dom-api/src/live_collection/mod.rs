@@ -327,7 +327,7 @@ impl LiveCollection {
             // ByClassNames with empty vec always returns empty.
             CollectionFilter::ByClassNames(names) if names.is_empty() => {}
             CollectionFilter::Options | CollectionFilter::DatalistOptions => {
-                populate_options(root, dom, out)
+                populate_options(root, dom, out);
             }
             CollectionFilter::SelectedOptions => populate_selected_options(root, dom, out),
             CollectionFilter::DirectChildrenByTagName(tags) => {
