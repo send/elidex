@@ -4,7 +4,7 @@
 use elidex_ecs::{EcsDom, Entity};
 use elidex_plugin::Display;
 
-use crate::fixup::{fixup, Container};
+use crate::fixup::{fixup, table_part_children, Container};
 use crate::{build_cell_grid, collect_all_rows, CellInfo, RowInfo};
 
 /// A table's parts once fixup has run on the table, its row groups and its rows.
@@ -24,10 +24,11 @@ pub(crate) struct TableStructure {
 /// groups (non-rows into rows) and on each row (non-cells into cells), then build the grid.
 pub(crate) fn table_structure(dom: &mut EcsDom, table: Entity) -> TableStructure {
     // Wrap the children that are not proper table children in anonymous rows.
-    let anonymous_rows = fixup(dom, table, Container::Table);
+    fixup(dom, table, Container::Table);
 
     // Collect children by role.
-    let children = elidex_layout_block::composed_children_flat(dom, table);
+    let children =
+        elidex_layout_block::flatten_contents(dom, &table_part_children(dom, table).nodes);
     let mut captions: Vec<Entity> = Vec::new();
     let mut row_groups: Vec<Entity> = Vec::new();
     let mut direct_rows: Vec<Entity> = Vec::new();
@@ -44,13 +45,6 @@ pub(crate) fn table_structure(dom: &mut EcsDom, table: Entity) -> TableStructure
             _ => {}
         }
     }
-    // When the table is a slot that has assigned nodes, its own children are not in the
-    // flat tree (DOM §4.2.2). The row that holds assigned nodes moved there carries
-    // `ForeignTableWrapper` and comes back from `fixup`; this is the one place such a row
-    // joins the direct rows.
-    let found: std::collections::HashSet<Entity> = direct_rows.iter().copied().collect();
-    direct_rows.extend(anonymous_rows.iter().filter(|row| !found.contains(row)));
-
     // Collect all rows (from row groups + direct rows).
     let rows = collect_all_rows(dom, &row_groups, &direct_rows);
     // Wrap non-cell content in rows (CSS 2.1 §17.2.1 Stage 2 Rule 3).
