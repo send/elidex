@@ -708,9 +708,6 @@ pub(crate) fn try_indexed_get(
                 // only `namedItem` below).
                 None
             } else {
-                if !super::named_property_exotic::visible_for_get(vm, id, sid) {
-                    return None;
-                }
                 vm.live_collection_states
                     .get_mut(&id)?
                     .named_item(dom, key_units)

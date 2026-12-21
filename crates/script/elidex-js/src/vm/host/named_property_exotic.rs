@@ -1,4 +1,4 @@
-//! Shared helpers for WebIDL §3.10 named-property exotic dispatch.
+//! Shared helpers for Web IDL §3.9 named-property exotic dispatch.
 //!
 //! Wrapper types like `DOMStringMap` (`HTMLElement.dataset`) and
 //! `Storage` (`localStorage` / `sessionStorage`) implement the named-
@@ -35,43 +35,49 @@ pub(super) fn coerce_key_or_none(
 /// Web IDL #dfn-named-property-visibility, steps 2–5. Callers check
 /// support separately. HTML DOMStringMap has `[LegacyOverrideBuiltIns]`,
 /// whereas DOM NamedNodeMap and HTMLCollection do not.
-pub(super) fn visible_for_get(vm: &VmInner, id: ObjectId, sid: StringId) -> bool {
+pub(in crate::vm) fn visible_for_get(
+    vm: &mut VmInner,
+    id: ObjectId,
+    sid: StringId,
+) -> Result<bool, VmError> {
     let obj = vm.get_object(id);
-    obj.storage
+    if obj
+        .storage
         .get(PropertyKey::String(sid), &vm.shapes)
-        .is_none()
-        && (matches!(obj.kind, ObjectKind::DOMStringMap { .. })
-            || !key_on_prototype_chain(vm, id, sid))
+        .is_some()
+    {
+        return Ok(false);
+    }
+    Ok(
+        matches!(obj.kind, ObjectKind::DOMStringMap { .. })
+            || !key_on_prototype_chain(vm, id, sid)?,
+    )
 }
 
-/// Web IDL §3.9.7 named-property visibility — wrappers that are *not*
-/// `[LegacyOverrideBuiltIns]` must defer to any prototype-chain
-/// member that already exposes the key as an own property.  Returns
-/// `true` when the dispatch site should fall through to the ordinary
-/// trap so inherited members like `Object.prototype.toString` /
-/// `Object.prototype.hasOwnProperty` / interface-prototype methods
-/// (`getItem` / `setItem` / `length` for Storage; nothing for
-/// DOMStringMap which has an empty prototype) are not shadowed by a
-/// hypothetical supported-name collision.
+/// Web IDL §3.9.7 step 5. A supported name hidden by a higher own
+/// property also blocks the receiver: either way some prototype owns
+/// the key. Inspect raw support to avoid recursively walking the chain.
 pub(super) fn key_on_prototype_chain(
-    vm: &VmInner,
+    vm: &mut VmInner,
     receiver_id: ObjectId,
-    key_sid: StringId,
-) -> bool {
+    sid: StringId,
+) -> Result<bool, VmError> {
+    let key = PropertyKey::String(sid);
     let mut current = vm.get_object(receiver_id).prototype;
-    while let Some(proto_id) = current {
-        let proto = vm.get_object(proto_id);
-        if vm.is_array_length(proto_id, PropertyKey::String(key_sid))
-            || super::super::coerce_format::parse_array_index_u32(vm.strings.get(key_sid))
-                .is_some_and(|i| proto.kind.has_dense_element(i as usize))
-            || proto
-                .storage
-                .get(PropertyKey::String(key_sid), &vm.shapes)
-                .is_some()
-        {
-            return true;
-        }
+    while let Some(id) = current {
+        let proto = vm.get_object(id);
         current = proto.prototype;
+        let legacy = proto.kind.has_virtual_names();
+        if (sid == vm.well_known.length
+            && matches!(
+                proto.kind,
+                ObjectKind::Array { .. } | ObjectKind::StringWrapper(_)
+            ))
+            || super::super::array_index::own_property(vm, id, key).is_some()
+            || (legacy && super::legacy_own::supports_key(vm, id, sid)?)
+        {
+            return Ok(true);
+        }
     }
-    false
+    Ok(false)
 }

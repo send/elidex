@@ -124,7 +124,12 @@ pub(crate) fn try_get(
         Ok(sid) => sid,
         Err(e) => return Some(Err(e)),
     };
-    if !visible_for_get(vm, id, sid) || !vm.is_bound() {
+    match visible_for_get(vm, id, sid) {
+        Ok(false) => return None,
+        Err(e) => return Some(Err(e)),
+        Ok(true) => {}
+    }
+    if !vm.is_bound() {
         return None;
     }
     let mut ctx = NativeContext::new_call(vm);
@@ -216,12 +221,7 @@ pub(crate) fn collect_keys(
             let keys: Vec<_> = elidex_dom_api::decode_dataset_keys(&joined)
                 .map(|key| vm.strings.intern_dom(&key))
                 .collect();
-            // §3.9.6 step 3 preserves attribute order, including numeric names.
-            let filtered = keys
-                .into_iter()
-                .filter(|sid| visible_for_get(vm, id, *sid))
-                .collect();
-            Ok(filtered)
+            Ok(keys)
         }
         _ => Err(VmError::type_error(
             "DOMStringMap dataset.keys must return a string",

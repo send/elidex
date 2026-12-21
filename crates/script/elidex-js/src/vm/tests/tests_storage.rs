@@ -677,3 +677,17 @@ fn legacy_own_storage_hidden_by_dense_prototype() {
         r#"7|a|a|3|{"a":"ok"}|true"#
     );
 }
+
+#[test]
+fn legacy_own_virtual_prototype_shadows_storage() {
+    assert_eq!(
+        run(r"
+        const s=localStorage,d=document.createElement('div').dataset;
+        s.setItem('a','stored');d.a='inherited';Object.setPrototypeOf(s,d);
+        const before=[s.a,Object.keys(s).length,Object.prototype.hasOwnProperty.call(s,'a')];
+        delete d.a;
+        before.concat([s.a,Object.keys(s).join()]).join('|')
+    "),
+        "inherited|0|false|stored|a"
+    );
+}

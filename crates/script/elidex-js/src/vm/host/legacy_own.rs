@@ -106,21 +106,39 @@ fn prefix(vm: &mut VmInner, id: ObjectId) -> Result<(usize, Vec<StringId>), VmEr
     Ok((n as usize, Vec::new()))
 }
 
+pub(super) fn supports_key(vm: &mut VmInner, id: ObjectId, sid: StringId) -> Result<bool, VmError> {
+    let index = parse_array_index_u32(vm.strings.get(sid));
+    let kind = &vm.get_object(id).kind;
+    let names_only = named_only(kind);
+    if !names_only
+        && index.is_none()
+        && !matches!(kind, ObjectKind::HtmlCollection | ObjectKind::NamedNodeMap)
+    {
+        return Ok(false);
+    }
+    let (len, names) = prefix(vm, id)?;
+    if !names_only {
+        if let Some(i) = index {
+            return Ok((i as usize) < len);
+        }
+    }
+    Ok(names.contains(&sid))
+}
+
 pub(in crate::vm) fn keys(vm: &mut VmInner, id: ObjectId) -> Result<Vec<OwnKey>, VmError> {
     let (len, names) = prefix(vm, id)?;
-    let obj = vm.get_object(id);
+    let names_only = named_only(&vm.get_object(id).kind);
     let mut keys = Vec::with_capacity(len + names.len());
     keys.extend((0..len).map(OwnKey::Dense));
     for sid in names {
-        if named_only(&obj.kind)
-            || (parse_array_index_u32(vm.strings.get(sid)).is_none()
-                && visible_for_get(vm, id, sid))
+        if (names_only || parse_array_index_u32(vm.strings.get(sid)).is_none())
+            && visible_for_get(vm, id, sid)?
         {
             keys.push(OwnKey::Named(PropertyKey::String(sid)));
         }
     }
     let mut symbols = Vec::new();
-    for (k, _) in obj.storage.iter_keys(&vm.shapes) {
+    for (k, _) in vm.get_object(id).storage.iter_keys(&vm.shapes) {
         match k {
             PropertyKey::Symbol(_) => symbols.push(OwnKey::Named(k)),
             PropertyKey::String(s)

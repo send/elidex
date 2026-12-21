@@ -689,9 +689,6 @@ pub(crate) fn try_indexed_get(
                 let qname_sid = vm.strings.intern_dom(name);
                 return Some((owner, qname_sid));
             }
-            if !super::named_property_exotic::visible_for_get(vm, id, sid) {
-                return None;
-            }
             let key_str = vm.strings.dom_string(sid);
             // Bracket access uses the original ID without HTML case folding.
             names.contains(&key_str).then_some((owner, sid))

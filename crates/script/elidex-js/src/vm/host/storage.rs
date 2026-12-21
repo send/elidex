@@ -631,8 +631,10 @@ pub(crate) fn try_has(
         Ok(sid) => sid,
         Err(e) => return Some(Err(e)),
     };
-    if !visible_for_get(vm, id, sid) {
-        return None;
+    match visible_for_get(vm, id, sid) {
+        Ok(false) => return None,
+        Err(e) => return Some(Err(e)),
+        Ok(true) => {}
     }
     if !vm.is_bound() {
         return None;
@@ -655,8 +657,10 @@ pub(crate) fn try_get(
         Ok(sid) => sid,
         Err(e) => return Some(Err(e)),
     };
-    if !visible_for_get(vm, id, sid) {
-        return None;
+    match visible_for_get(vm, id, sid) {
+        Ok(false) => return None,
+        Err(e) => return Some(Err(e)),
+        Ok(true) => {}
     }
     if !vm.is_bound() {
         return None;
@@ -687,8 +691,10 @@ pub(crate) fn try_set(
         Ok(sid) => sid,
         Err(e) => return Some(Err(e)),
     };
-    if key_on_prototype_chain(vm, id, key_sid) {
-        return None;
+    match key_on_prototype_chain(vm, id, key_sid) {
+        Ok(true) => return None,
+        Err(e) => return Some(Err(e)),
+        Ok(false) => {}
     }
     let val_sid = match super::super::coerce::to_string(vm, value) {
         Ok(sid) => sid,
@@ -718,8 +724,10 @@ pub(crate) fn try_delete(
         Ok(sid) => sid,
         Err(e) => return Some(Err(e)),
     };
-    if key_on_prototype_chain(vm, id, key_sid) {
-        return None;
+    match key_on_prototype_chain(vm, id, key_sid) {
+        Ok(true) => return None,
+        Err(e) => return Some(Err(e)),
+        Ok(false) => {}
     }
     if !vm.is_bound() {
         return Some(Ok(true));
@@ -732,8 +740,7 @@ pub(crate) fn try_delete(
 }
 
 /// `[[OwnPropertyKeys]]` / for-in enumeration helper.  Returns the
-/// supported property names (stored keys) in insertion order, with
-/// any prototype-shadowed keys filtered out.
+/// supported property names in insertion order before visibility filtering.
 pub(crate) fn collect_keys(
     vm: &mut VmInner,
     id: ObjectId,
@@ -745,14 +752,10 @@ pub(crate) fn collect_keys(
     let backend = backend_for(vm, is_local);
     let raw_keys = backend.keys();
     drop(backend);
-    let filtered = raw_keys
+    Some(Ok(raw_keys
         .into_iter()
-        .filter_map(|k| {
-            let sid = vm.strings.intern(&k);
-            visible_for_get(vm, id, sid).then_some(sid)
-        })
-        .collect();
-    Some(Ok(filtered))
+        .map(|k| vm.strings.intern(&k))
+        .collect()))
 }
 
 impl VmInner {
