@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 use std::thread::JoinHandle;
 
-use elidex_plugin::{channel_pair, LocalChannel};
+use elidex_plugin::{channel_pair, spawn_script_thread, LocalChannel};
 
 use crate::handle::WorkerHandle;
 use crate::types::{ParentToWorker, WorkerToParent};
@@ -113,7 +113,7 @@ where
     F: FnOnce(LocalChannel<WorkerToParent, ParentToWorker>) + Send + 'static,
 {
     let (parent_channel, worker_channel) = channel_pair::<ParentToWorker, WorkerToParent>();
-    let thread: JoinHandle<()> = std::thread::spawn(move || body(worker_channel));
+    let thread: JoinHandle<()> = spawn_script_thread(move || body(worker_channel));
     WorkerHandle::new(name, parent_channel, thread)
 }
 

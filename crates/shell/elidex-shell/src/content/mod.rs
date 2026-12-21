@@ -500,7 +500,7 @@ pub(crate) fn spawn_content_thread(
     wake: crate::WakeHandle,
 ) -> JoinHandle<()> {
     let channel = BrowserChannel::new(channel, wake);
-    std::thread::spawn(move || {
+    elidex_plugin::spawn_script_thread(move || {
         content_thread_main(
             channel,
             network_handle,
@@ -526,7 +526,7 @@ pub(crate) fn spawn_content_thread_url(
     wake: crate::WakeHandle,
 ) -> JoinHandle<()> {
     let channel = BrowserChannel::new(channel, wake);
-    std::thread::spawn(move || {
+    elidex_plugin::spawn_script_thread(move || {
         content_thread_main_url(
             channel,
             network_handle,
@@ -550,7 +550,7 @@ pub(crate) fn spawn_content_thread_blank(
     wake: crate::WakeHandle,
 ) -> JoinHandle<()> {
     let channel = BrowserChannel::new(channel, wake);
-    std::thread::spawn(move || {
+    elidex_plugin::spawn_script_thread(move || {
         content_thread_main(
             channel,
             network_handle,
