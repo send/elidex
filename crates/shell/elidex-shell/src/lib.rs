@@ -71,29 +71,15 @@ use animation::{
 
 use app::App;
 
-/// User event delivered to the winit event loop to schedule a repaint.
-///
-/// The content thread runs the browser loop under `ControlFlow::Wait`; a
-/// content-initiated frame (timers / rAF / animation / async DOM / the
-/// `SetViewport` round-trip's corrected frame) would otherwise paint only on the
-/// next OS-driven event. Sending this wakes the loop so the produced frame
-/// reaches a rendering opportunity (WHATWG HTML §8.1.7.3). Browser-internal: the
-/// content thread never references this type — it holds only a [`WakeHandle`].
+/// Work has arrived on a browser IPC channel under ControlFlow::Wait.
 #[derive(Debug, Clone, Copy)]
 pub enum WakeEvent {
-    /// Request a redraw of the active window (drains pending content messages).
+    /// Drain pending messages and present only if the visible state changed.
     Repaint,
 }
 
-/// A windowing-agnostic "wake the browser to repaint" callback handed to a
-/// content thread at spawn.
-///
-/// Keeps `content/` free of `winit` types (the content thread is the CSS/renderer
-/// owner per *concurrency-by-ownership*): it calls `wake()` after a
-/// display/chrome-affecting send, knowing only "notify the host", not the winit
-/// `EventLoopProxy`. Each content thread owns its own boxed closure (built from a
-/// cloned `EventLoopProxy<WakeEvent>` in the browser half), so `Send` suffices.
-pub type WakeHandle = Box<dyn Fn() + Send>;
+/// Windowing-independent notification for a successful channel send.
+pub type WakeHandle = Box<dyn Fn() + Send + Sync>;
 
 /// Build the CSS property registry with all standard property handlers.
 ///

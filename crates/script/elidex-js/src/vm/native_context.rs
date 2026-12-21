@@ -266,7 +266,7 @@ impl NativeContext<'_> {
         obj_id: value::ObjectId,
         key: value::PropertyKey,
     ) -> Result<Option<JsValue>, VmError> {
-        let exists = coerce::get_property(self.vm, obj_id, key).is_some();
+        let exists = self.vm.lookup_property(obj_id, key)?.is_some();
         if !exists {
             return Ok(None);
         }

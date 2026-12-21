@@ -93,6 +93,27 @@ pub(in super::super) fn native_object_define_property(
             ));
         }
 
+        // Web IDL §3.9.3 step 2. Test the original descriptor before
+        // filling defaults. A generic descriptor has no data field.
+        #[cfg(feature = "engine")]
+        if matches!(ctx.get_object(obj_id).kind, ObjectKind::DOMStringMap { .. }) {
+            if let PropertyKey::String(sid) = key {
+                if !has_data {
+                    return Err(VmError::type_error(
+                        "DOMStringMap requires a data descriptor",
+                    ));
+                }
+                if let Some(result) = super::super::host::dataset::try_set(
+                    ctx.vm,
+                    obj_id,
+                    JsValue::String(sid),
+                    has_value.unwrap_or(JsValue::Undefined),
+                ) {
+                    result?;
+                    return Ok(obj_val);
+                }
+            }
+        }
         if ctx.vm.is_array_length(obj_id, key) {
             let writable = has_writable.map(|v| super::super::coerce::to_boolean(ctx.vm, v));
             ctx.vm.array_set_length(
