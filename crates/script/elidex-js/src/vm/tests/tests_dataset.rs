@@ -470,7 +470,7 @@ fn dataset_delete_with_null_key_vacuous_true() {
 //
 // `el.dataset` retained across `Vm::unbind()` must not panic.
 // [[Get]] / [[Has]] / [[OwnKeys]] fall through to ordinary semantics
-// (sealed wrapper → no own keys); [[Set]] / [[Delete]] still apply
+// (no expandos in this fixture); [[Set]] / [[Delete]] still apply
 // the usual `ToPropertyKey` / `ToString(value)` coercions (so
 // Symbol-keyed access or a Symbol RHS still throws TypeError), but
 // the bound-state DOM mutation is skipped — the trap returns
@@ -499,7 +499,7 @@ fn dataset_traps_after_unbind_do_not_panic() {
     // [[Get]] falls through → undefined for data-* keys post-unbind.
     let r = vm.eval("globalThis.ds.foo;").unwrap();
     assert!(matches!(r, JsValue::Undefined), "{r:?}");
-    // [[Has]] falls through → false (sealed wrapper, no inherited
+    // [[Has]] falls through → false (no own or inherited
     // 'foo' on Object.prototype).
     let r = vm.eval("'foo' in globalThis.ds;").unwrap();
     assert!(matches!(r, JsValue::Boolean(false)), "{r:?}");
@@ -621,5 +621,37 @@ fn legacy_own_attributes_tokens_and_node_list() {
        Object.values(t).join(),Object.keys(e.childNodes).join(),JSON.stringify(t)].join("|")
     "#),
         r#"0,1,class,id|0,1|false|true|a,b|0|{"0":"a","1":"b"}"#
+    );
+}
+
+#[test]
+fn legacy_own_dense_hole_and_live_names() {
+    assert_eq!(
+        run(r#"
+      const e=document.createElement("div");e.id="a";e.setAttribute("name","b");
+      const f=document.createElement("div");f.id="b";
+      document.body.appendChild(e);document.body.appendChild(f);
+      const c=document.body.children, a=Array(1);
+      Object.setPrototypeOf(a,c);
+      const before=Object.getOwnPropertyNames(c).join();
+      const copy={set 0(v){document.body.removeChild(f)}};
+      Object.assign(copy,c);
+      [before,a[0]===e,Object.keys(copy).join(),Object.keys(c).join()].join("|")
+    "#),
+        "0,1,a,b|true|0|0"
+    );
+}
+
+#[test]
+fn legacy_own_reentrant_prototype_and_symbol() {
+    assert_eq!(
+        run(r#"
+      const d=document.createElement('div').dataset;
+      d.x={toString(){Object.setPrototypeOf(d,{x:42});return 'new'}};
+      const s=Symbol();d[s]=4;
+      const a=[];for(const k in d)a.push(k);
+      [d.x,a.join(),({...d})[s],Object.getOwnPropertyNames(d).join()].join('|')
+    "#),
+        "new|x|4|x"
     );
 }
