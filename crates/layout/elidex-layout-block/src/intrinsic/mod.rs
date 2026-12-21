@@ -173,6 +173,7 @@ fn explicit_intrinsic(
             indefinite,
             &sanitize_padding(style),
             &sanitize_border(style),
+            None,
         );
         let inline_size = if inline_horizontal {
             size.width

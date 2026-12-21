@@ -497,6 +497,53 @@ pub fn is_atomic_inline_element(dom: &EcsDom, entity: Entity) -> bool {
     }
 }
 
+/// Whether rule 3 of CSS Sizing 3 §5.2.1 (*compressible replaced elements*) applies to the
+/// element: its min-content contribution under a cyclic percentage preferred or maximum size
+/// is zero. That is an image or a drawn canvas (`ImageData`), an iframe (`IframeData`), and
+/// the controls §5.2.2 lists as "considered to be replaced elements for the purpose of the
+/// percentage-sized replaced element rule": an `<input>` of a type that is not button-like,
+/// a `<select>`, a `<textarea>`, a `<progress>` and a `<meter>`. It does not imply that
+/// [`replaced_size`] answers for the box (a `<meter>` and a `<progress>` lay out their
+/// children, [`ControlBox::Ordinary`]). Button-like inputs, a `<button>` and an `<output>`
+/// are not listed; a hidden `<input>` is left out (engine-defined: HTML gives it no box,
+/// `#11-ua-sheet-hidden-elements-incomplete`).
+#[must_use]
+pub fn is_compressible_replaced(dom: &EcsDom, entity: Entity) -> bool {
+    use elidex_form::FormControlKind as Kind;
+    if let Ok(control) = dom.world().get::<&elidex_form::FormControlState>(entity) {
+        return match control.kind {
+            Kind::TextInput
+            | Kind::Password
+            | Kind::Email
+            | Kind::Url
+            | Kind::Tel
+            | Kind::Search
+            | Kind::Number
+            | Kind::Range
+            | Kind::Date
+            | Kind::DatetimeLocal
+            | Kind::Time
+            | Kind::Week
+            | Kind::Month
+            | Kind::File
+            | Kind::Checkbox
+            | Kind::Radio
+            | Kind::TextArea
+            | Kind::Select
+            | Kind::Meter
+            | Kind::Progress => true,
+            Kind::SubmitButton
+            | Kind::ResetButton
+            | Kind::Button
+            | Kind::Color
+            | Kind::Output
+            | Kind::Hidden => false,
+        };
+    }
+    dom.world().get::<&ImageData>(entity).is_ok()
+        || dom.world().get::<&elidex_ecs::IframeData>(entity).is_ok()
+}
+
 /// Whether the element's box is a non-replaced inline box: `display: inline` and not an
 /// atomic inline ([`is_atomic_inline_element`]).
 fn is_non_replaced_inline_box(dom: &EcsDom, entity: Entity, style: &ComputedStyle) -> bool {

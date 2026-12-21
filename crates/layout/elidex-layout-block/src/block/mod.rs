@@ -270,7 +270,7 @@ pub fn layout_block_inner(
                 width: width_reference,
                 height: containing_height,
             };
-            used_replaced_size(&style, natural, sizing, reference, &padding, &border)
+            used_replaced_size(&style, natural, sizing, reference, &padding, &border, None)
         })
     });
 
