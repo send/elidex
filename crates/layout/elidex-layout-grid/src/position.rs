@@ -309,9 +309,11 @@ pub(super) fn area_input<'a>(
             }
         }
     };
-    let inner_inline = elidex_layout_block::intrinsic::inner_intrinsic_sizes(
+    let basis = elidex_layout_block::PercentageBasis::new(width, height, owner_mode);
+    let inner_inline = elidex_layout_block::intrinsic::content_sizes(
         dom,
         item.entity,
+        basis.size,
         &env.deeper(),
         crate::compute_grid_intrinsic,
     );
@@ -327,7 +329,7 @@ pub(super) fn area_input<'a>(
     };
     let prelim_input = LayoutInput {
         item_context: elidex_layout_block::ItemContext::GridArea(sizing),
-        basis: elidex_layout_block::PercentageBasis::new(width, height, owner_mode),
+        basis,
         containing: area,
         offset: origin,
         ..LayoutInput::probe(env, area.width)

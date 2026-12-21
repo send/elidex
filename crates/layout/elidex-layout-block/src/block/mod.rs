@@ -34,7 +34,7 @@ pub use margin::resolve_margin;
 
 use children::shift_block_children;
 use margin::{apply_margin_auto_centering, collapse_margins};
-pub(crate) use replaced::used_replaced_size;
+pub(crate) use replaced::{used_replaced_size, ContentAxis};
 
 /// Returns `true` if the display value establishes a block-level box.
 ///

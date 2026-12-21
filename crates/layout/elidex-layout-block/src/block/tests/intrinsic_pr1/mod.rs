@@ -16,7 +16,7 @@
 //! cannot call the orchestrator, so the fit is repeated here; it is test code only.
 
 use super::*;
-use crate::intrinsic::{compute_intrinsic_sizes, inner_intrinsic_sizes};
+use crate::intrinsic::{compute_intrinsic_sizes, content_sizes};
 use crate::{FitTarget, IntrinsicSizes, LayoutEnv, LayoutInput, LayoutOutcome};
 use elidex_ecs::InlineFlow;
 use elidex_plugin::{Position, Size, WhiteSpace, WritingMode};
@@ -123,7 +123,7 @@ fn test_layout(dom: &mut EcsDom, entity: Entity, input: &LayoutInput<'_>) -> Lay
                 .unwrap_or(input.basis.inline().unwrap_or(0.0))
         };
         let env = LayoutEnv::from_input(input, test_layout);
-        let inner = inner_intrinsic_sizes(dom, entity, &env, no_grid);
+        let inner = content_sizes(dom, entity, input.basis.size, &env, no_grid);
         let extent = crate::block::fit_inline_content(&style, input, available, &inner);
         let mut fitted = *input;
         fitted.assigned.fit = FitTarget::ShrinkToFit(Size {

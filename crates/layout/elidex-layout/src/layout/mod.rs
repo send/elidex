@@ -151,9 +151,10 @@ fn shrink_to_fit_input<'a>(
         && inline_size == elidex_plugin::Dimension::Auto
     {
         let env = elidex_layout_block::LayoutEnv::from_input(input, dispatch_layout_child);
-        let inner = elidex_layout_block::intrinsic::inner_intrinsic_sizes(
+        let inner = elidex_layout_block::intrinsic::content_sizes(
             dom,
             entity,
+            input.basis.size,
             &env,
             elidex_layout_grid::compute_grid_intrinsic,
         );
