@@ -150,3 +150,82 @@ fn a_default_meter_and_progress_keep_their_text() {
     );
     assert_meter_and_progress_keep_their_text(&p);
 }
+
+/// The value of a script expression, as a string.
+fn read(p: &mut PipelineResult, expression: &str) -> String {
+    let script =
+        format!("document.documentElement.setAttribute('data-answer', String({expression}))");
+    let result = p.eval_script(&script);
+    assert!(result.error.is_none(), "{expression}: {:?}", result.error);
+    let root = p.dom.query_by_tag("html")[0];
+    p.dom
+        .get_attribute(root, "data-answer")
+        .expect("an answer")
+        .to_scalar()
+        .into_owned()
+}
+
+fn resolved_width(p: &mut PipelineResult, name: &str) -> String {
+    read(
+        p,
+        &format!("getComputedStyle(document.getElementById('{name}')).width"),
+    )
+}
+
+/// `width` applies to an atomic inline (CSS 2 §10.2), so its resolved value is the used width
+/// (CSSOM §9) — the same as the element's with `display: inline-block`. It does not apply to a
+/// non-replaced inline box, so a `<span>` keeps the computed `auto`.
+#[test]
+fn a_script_reads_the_used_width_of_an_inline_widget() {
+    let markup = |display: &str| {
+        format!(
+            "<p><button id='b' style='display: {display}'>Cancel</button>\
+             <meter id='m' style='display: {display}' value='0.5'>50%</meter>\
+             <progress id='g' style='display: {display}' value='0.5'>50%</progress>\
+             <span id='s'>span</span></p>"
+        )
+    };
+    let mut inline = page(&markup("inline"), "");
+    let mut control = page(&markup("inline-block"), "");
+    for name in ["b", "m", "g"] {
+        let used = resolved_width(&mut control, name);
+        assert!(used.ends_with("px"), "{name}: {used}");
+        assert_eq!(resolved_width(&mut inline, name), used, "{name}");
+    }
+    assert_eq!(resolved_width(&mut inline, "s"), "auto");
+}
+
+/// The same padding and border on the `<button>` and its control, so the boxes compare
+/// without a font metric.
+const SAME_BOX: &str = "#b { display: inline-block; padding: 3px; border: 2px solid; margin: 0 }";
+
+/// A `<button>` always uses button layout (HTML §15.5.3–4) and lays out its children: its
+/// `value` is the submission value, not a label, so an empty `<button>` is an empty box — not
+/// the size of a drawn button, and no glyph of its `value`.
+#[test]
+fn an_empty_button_does_not_paint_its_value() {
+    let p = page("<p><button id='b' value='x'></button></p>", SAME_BOX);
+    let control = page("<p><span id='b'></span></p>", SAME_BOX);
+    assert_eq!(rect_of(&p, "b"), rect_of(&control, "b"));
+    assert!(starts_of(&p, &ids_of("x")).is_empty(), "{:?}", runs(&p));
+}
+
+/// An `<input>` button's label is its `value` (HTML §15.5.12), drawn inside its box.
+#[test]
+fn an_input_button_paints_its_value() {
+    let p = page("<p><input id='b' type='button' value='x'></p>", "");
+    let button = rect_of(&p, "b").expect("a box");
+    let starts = starts_of(&p, &ids_of("x"));
+    assert_eq!(starts.len(), 1, "x painted once: {:?}", runs(&p));
+    assert!(contains(button, starts[0]), "{starts:?} in {button:?}");
+}
+
+/// A block `<output>` is an ordinary element (HTML §4.10.12): its box is as tall as its text,
+/// as a `<div>`'s is — not a drawn control's default height.
+#[test]
+fn a_block_output_lays_out_its_text() {
+    let p = page("<output id='o' style='display: block'>42</output>", "");
+    let control = page("<div id='o'>42</div>", "");
+    assert_eq!(runs(&p), runs(&control));
+    assert_eq!(rect_of(&p, "o"), rect_of(&control, "o"));
+}
