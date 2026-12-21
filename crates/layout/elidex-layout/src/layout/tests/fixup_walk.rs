@@ -7,13 +7,13 @@ use super::*;
 use elidex_plugin::{Float, Position};
 
 /// A child of `parent` with this style.
-fn el(p: &mut Page, parent: Entity, style: ComputedStyle) -> Entity {
+pub(super) fn el(p: &mut Page, parent: Entity, style: ComputedStyle) -> Entity {
     let node = p.add(parent, style.display);
     p.dom.world_mut().insert_one(node, style).unwrap();
     node
 }
 
-fn styled(display: Display) -> ComputedStyle {
+pub(super) fn styled(display: Display) -> ComputedStyle {
     ComputedStyle {
         display,
         ..Default::default()
