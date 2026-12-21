@@ -67,23 +67,94 @@ pub(crate) fn table_structure(dom: &mut EcsDom, table: Entity) -> TableStructure
     }
 }
 
-/// Run table fixup on `table` as [`crate::layout_table`] does, and return the boxes it
-/// dispatches: its captions, then the cells of its grid. `None` for a table that
-/// `walk_leaves_out`: it gets no fixup here, and the walk visits nothing below it.
+/// How many rows of the grid [`crate::layout_table`] places: none without a column.
+pub(crate) fn placed_rows(num_cols: usize, num_rows: usize) -> usize {
+    if num_cols == 0 {
+        0
+    } else {
+        num_rows
+    }
+}
+
+/// A row or row group whose positioned descendants [`crate::layout_table`] lays out once
+/// the rows are placed, against the area of the rows in `rows`.
+pub(crate) struct RowOwner {
+    pub(crate) entity: Entity,
+    pub(crate) rows: std::ops::Range<usize>,
+}
+
+/// The rows, then the row groups, that own their positioned descendants, among the placed
+/// `rows` of a grid of `num_rows` rows. Rows and row groups are sized without child
+/// dispatch, so [`crate::layout_table`] lays out these descendants itself, and the fixup
+/// walk before layout visits them through [`fixup_table`].
+pub(crate) fn positioned_row_owners(
+    dom: &EcsDom,
+    rows: &[RowInfo],
+    num_rows: usize,
+) -> Vec<RowOwner> {
+    let owns = |style: &elidex_plugin::ComputedStyle, range: &std::ops::Range<usize>| {
+        elidex_layout_block::positioned::owns_positioned_descendants(style)
+            && range.start < range.end
+            && range.end <= num_rows
+    };
+    let mut owners = Vec::new();
+    for (index, row) in rows.iter().enumerate() {
+        let range = index..index + 1;
+        if owns(&elidex_layout_block::get_style(dom, row.entity), &range) {
+            owners.push(RowOwner {
+                entity: row.entity,
+                rows: range,
+            });
+        }
+    }
+    for group in crate::collect_row_group_infos(dom, rows) {
+        let range = group.start_row..group.end_row;
+        if !owns(&group.style, &range) {
+            continue;
+        }
+        if let Some(entity) = dom.get_parent(rows[group.start_row].entity) {
+            owners.push(RowOwner {
+                entity,
+                rows: range,
+            });
+        }
+    }
+    owners
+}
+
+/// What [`crate::layout_table`] dispatches below a table, as [`fixup_table`] returns it.
+pub struct TableDispatch {
+    /// The boxes it lays out as children: its captions, then the cells of its grid.
+    pub parts: Vec<Entity>,
+    /// The rows and row groups whose positioned descendants it lays out, with the table's
+    /// own input (`positioned_row_owners`).
+    pub positioned_owners: Vec<Entity>,
+}
+
+/// Run table fixup on `table` as [`crate::layout_table`] does, and return what it
+/// dispatches below the table. `None` for a table that `walk_leaves_out`: it gets no
+/// fixup here, and the walk visits nothing below it.
 ///
 /// Called by the fixup walk before layout, so that no size is measured before fixup.
-pub fn fixup_table(dom: &mut EcsDom, table: Entity) -> Option<Vec<Entity>> {
+pub fn fixup_table(dom: &mut EcsDom, table: Entity) -> Option<TableDispatch> {
     if walk_leaves_out(dom, table) {
         return None;
     }
     let structure = table_structure(dom, table);
-    Some(
-        structure
+    let placed = placed_rows(structure.num_cols, structure.num_rows);
+    let rows = &structure.rows[..placed.min(structure.rows.len())];
+    let positioned_owners = positioned_row_owners(dom, rows, structure.num_rows)
+        .into_iter()
+        .map(|owner| owner.entity)
+        .collect();
+    Some(TableDispatch {
+        parts: structure
             .captions
             .into_iter()
             .chain(structure.cells.iter().map(|cell| cell.entity))
             .collect(),
-    )
+        positioned_owners,
+    })
 }
 
 /// Whether the fixup walk before layout leaves `table` and everything below it to the

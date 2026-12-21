@@ -145,16 +145,24 @@ fn dispatch_children(
             owns
         }
         // `layout_table` returns before its fixup at the depth limit. Captions and cells
-        // get no viewport. A table with a slot among its parts is left to layout's own
-        // fixup calls, with everything below it (`in_left_out_table`).
+        // get no viewport; the positioned descendants of rows and row groups are laid out
+        // with the table's own input. A table with a slot among its parts is left to
+        // layout's own fixup calls, with everything below it (`in_left_out_table`).
         Display::Table | Display::InlineTable => {
             if depth >= MAX_LAYOUT_DEPTH {
                 return false;
             }
-            let Some(parts) = elidex_layout_table::fixup_table(dom, entity) else {
+            let Some(dispatch) = elidex_layout_table::fixup_table(dom, entity) else {
                 return false;
             };
-            next.extend(parts.into_iter().map(task(depth + 1, false)));
+            next.extend(dispatch.parts.into_iter().map(task(depth + 1, false)));
+            next.extend(dispatch.positioned_owners.into_iter().map(|owner| {
+                Task::Positioned(Visit {
+                    entity: owner,
+                    depth,
+                    viewport,
+                })
+            }));
             owns
         }
         _ if elidex_plugin::is_multicol(style) => {

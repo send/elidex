@@ -54,7 +54,7 @@ use helpers::{
     box_total_height, build_table_layout_box, collect_col_info, compute_column_widths,
     TableColumnInput,
 };
-pub use structure::{fixup_table, in_left_out_table};
+pub use structure::{fixup_table, in_left_out_table, TableDispatch};
 // Re-exported for tests (col_span.rs uses `crate::col_span_count`).
 #[cfg(test)]
 pub(crate) use helpers::col_span_count;
@@ -340,7 +340,7 @@ pub fn layout_table(
     });
 
     // The grid can be cut to fewer rows; nothing after it may name a row past the cut.
-    let placed = if num_cols == 0 { 0 } else { num_rows };
+    let placed = structure::placed_rows(num_cols, num_rows);
     tracks::drop_unplaced(dom, &row_groups, &mut all_rows, placed);
 
     // Invariant: build_cell_grid guarantees cell indices are within bounds.
@@ -797,46 +797,36 @@ pub fn layout_table(
     if !input.is_probe {
         let env = elidex_layout_block::LayoutEnv::from_input(input, layout_child);
         let inline_extent = (total_table_width - 2. * spacing_h).max(0.);
-        let finish_rows =
-            |dom: &mut EcsDom, owner, owner_style: &ComputedStyle, start: usize, end: usize| {
-                if !elidex_layout_block::positioned::owns_positioned_descendants(owner_style)
-                    || start >= end
-                    || end > num_rows
-                {
-                    return;
-                }
-                let offset = row_y_offsets[start];
-                let extent = row_y_offsets[end - 1] + row_heights[end - 1] - offset;
-                let area = if is_horizontal_wm {
-                    elidex_plugin::Rect::new(
-                        content_x + spacing_h,
-                        cursor_y + offset,
-                        inline_extent,
-                        extent,
-                    )
-                } else {
-                    elidex_plugin::Rect::new(
-                        cursor_y + offset,
-                        content_x + spacing_h,
-                        extent,
-                        inline_extent,
-                    )
-                };
-                elidex_layout_block::positioned::layout_positioned_children(
-                    dom,
-                    owner,
-                    &area,
-                    &std::collections::HashMap::new(),
-                    &env,
-                );
+        let owners = structure::positioned_row_owners(dom, &all_rows, num_rows);
+        for structure::RowOwner {
+            entity: owner,
+            rows,
+        } in owners
+        {
+            let offset = row_y_offsets[rows.start];
+            let extent = row_y_offsets[rows.end - 1] + row_heights[rows.end - 1] - offset;
+            let area = if is_horizontal_wm {
+                elidex_plugin::Rect::new(
+                    content_x + spacing_h,
+                    cursor_y + offset,
+                    inline_extent,
+                    extent,
+                )
+            } else {
+                elidex_plugin::Rect::new(
+                    cursor_y + offset,
+                    content_x + spacing_h,
+                    extent,
+                    inline_extent,
+                )
             };
-        for (index, row) in all_rows.iter().enumerate() {
-            finish_rows(dom, row.entity, &row_styles[index], index, index + 1);
-        }
-        for group in &row_group_infos {
-            if let Some(owner) = dom.get_parent(all_rows[group.start_row].entity) {
-                finish_rows(dom, owner, &group.style, group.start_row, group.end_row);
-            }
+            elidex_layout_block::positioned::layout_positioned_children(
+                dom,
+                owner,
+                &area,
+                &std::collections::HashMap::new(),
+                &env,
+            );
         }
     }
 
