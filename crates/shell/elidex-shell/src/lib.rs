@@ -327,7 +327,7 @@ fn screen_cascade(
 }
 
 impl elidex_script_session::LayoutReader for ScreenRead {
-    fn refresh(&mut self, dom: &mut EcsDom, target: Entity) -> bool {
+    fn refresh(&mut self, dom: &mut EcsDom, target: Entity, property: &str) -> bool {
         capture_before_change(dom, self.document);
         let sheets = screen_sheets(dom, self.document, &self.registry);
         // Use this read's rule definitions with the already sampled time.
@@ -341,7 +341,7 @@ impl elidex_script_session::LayoutReader for ScreenRead {
             &self.animations,
         );
         layout_tree(dom, self.viewport, &self.fonts);
-        elidex_layout::width_applies(dom, target)
+        elidex_layout::geometry_applies(dom, target, property)
     }
 }
 

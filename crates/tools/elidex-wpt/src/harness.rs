@@ -98,7 +98,7 @@ fn run_on_document(test: &WptTestCase, dom: &mut EcsDom, document: Entity) -> Wp
                 &style,
                 dom,
                 entity,
-                needs_layout.then(|| elidex_layout::width_applies(dom, entity)),
+                needs_layout.then(|| elidex_layout::geometry_applies(dom, entity, prop)),
             );
             if computed_str != *expected_str {
                 failures.push(format!(

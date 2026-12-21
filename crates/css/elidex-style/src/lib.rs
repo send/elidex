@@ -297,21 +297,24 @@ pub fn needs_screen_geometry(property: &str) -> bool {
 }
 
 /// Read the target's current screen box after a rendering owner has refreshed it.
-/// `width_applies` says whether `width` applies to the target's box (CSS 2 §10.2: not to a
-/// non-replaced inline box); the resolved value is the used value only where it applies
-/// (CSSOM §9). `None` means there is no current layout pass.
+/// `applies` says whether `property` applies to the target's box — `width`: CSS 2 §10.2 (not
+/// to non-replaced inline boxes, table rows and row groups); `transform-origin`: CSS
+/// Transforms 1 §4 (transformable elements, §1.2: not non-replaced inline boxes, table
+/// columns and column groups). Layout answers it per property
+/// (`elidex_layout::geometry_applies`); the resolved value is the used value only where the
+/// property applies (CSSOM §9). `None` means there is no current layout pass.
 #[must_use]
 pub fn resolved_value_for_element(
     property: &str,
     style: &ComputedStyle,
     dom: &EcsDom,
     target: Entity,
-    width_applies: Option<bool>,
+    applies: Option<bool>,
 ) -> String {
     use elidex_plugin::{BoxModel, BoxSizing, Display, LengthUnit};
     let fallback = || serialize_resolved_value(property, style);
     if !needs_screen_geometry(property)
-        || width_applies != Some(true)
+        || applies != Some(true)
         || matches!(style.display, Display::None | Display::Contents)
     {
         return fallback();
@@ -325,15 +328,7 @@ pub fn resolved_value_for_element(
     let border = fragment.border_box();
     let px = |n| CssValue::Length(n, LengthUnit::Px);
     match property {
-        "width"
-            if !matches!(
-                style.display,
-                Display::TableRow
-                    | Display::TableRowGroup
-                    | Display::TableHeaderGroup
-                    | Display::TableFooterGroup
-            ) =>
-        {
+        "width" => {
             let width = if style.box_sizing == BoxSizing::BorderBox {
                 border.size.width
             } else {
@@ -341,12 +336,7 @@ pub fn resolved_value_for_element(
             };
             px(width).to_css_string()
         }
-        "transform-origin"
-            if !matches!(
-                style.display,
-                Display::TableColumn | Display::TableColumnGroup
-            ) =>
-        {
+        "transform-origin" => {
             let (x, y, z) = style.transform_origin;
             let local = elidex_plugin::transform_math::local_origin_pair(&(x, y), border.size);
             let mut axes = vec![px(local.x), px(local.y)];
