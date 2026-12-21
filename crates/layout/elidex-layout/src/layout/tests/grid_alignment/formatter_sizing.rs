@@ -310,6 +310,50 @@ fn auto_block_margins_exclude_the_item_from_the_shared_row_baseline() {
 }
 
 #[test]
+fn orthogonal_row_probe_uses_intrinsic_inline_space_without_a_percentage_basis() {
+    for mode in [WritingMode::VerticalLr, WritingMode::VerticalRl] {
+        for width in [Dimension::Auto, Dimension::Percentage(50.)] {
+            let mut dom = EcsDom::new();
+            let doc = dom.create_document_root();
+            let grid = add(
+                &mut dom,
+                Some(doc),
+                ComputedStyle {
+                    display: Display::Grid,
+                    writing_mode: mode,
+                    height: Length(100.),
+                    align_items: elidex_plugin::AlignItems::Start,
+                    ..Default::default()
+                },
+            );
+            let item = add(
+                &mut dom,
+                Some(grid),
+                ComputedStyle {
+                    display: Display::Block,
+                    width,
+                    ..Default::default()
+                },
+            );
+            add(
+                &mut dom,
+                Some(item),
+                ComputedStyle {
+                    display: Display::Block,
+                    width: Length(80.),
+                    height: Length(20.),
+                    ..Default::default()
+                },
+            );
+            layout(&mut dom, grid, false);
+            assert_eq!(get_layout(&dom, grid).content.size.width, 80.);
+            let expected = if width == Dimension::Auto { 80. } else { 40. };
+            assert_eq!(get_layout(&dom, item).content.size.width, expected);
+        }
+    }
+}
+
+#[test]
 fn mixed_row_baselines_are_relative_to_the_grid_after_measurement() {
     use elidex_plugin::AlignItems;
     let grid = |n| ComputedStyle {

@@ -133,14 +133,20 @@ impl GridItemSizing {
                     end: f32| {
             // CSS Grid 2 §12.1: a row contribution has a definite column
             // span, but no row extent to stretch into or resolve percentages.
-            let Some(available) = available else {
-                return (None, Some(start), Some(end));
-            };
             let sizing = AxisSizing::new(style, width);
+            let child_inline = width == style.writing_mode.is_horizontal();
+            let Some(available) = available else {
+                // An orthogonal item's inline axis runs along the rows.
+                // Fit its content without making the row a percentage basis.
+                let fit = (child_inline && !self.replaced).then(|| {
+                    let size = sizing.preferred(None, self.inner_inline.max_content, pb);
+                    sizing.constrained(size, None, pb)
+                });
+                return (fit, Some(start), Some(end));
+            };
             let start_auto = start_dim == Dimension::Auto;
             let end_auto = end_dim == Dimension::Auto;
             let room = (available - pb - start - end).max(0.0_f32);
-            let child_inline = width == style.writing_mode.is_horizontal();
             let auto = if stretch && !start_auto && !end_auto {
                 Some(room)
             } else if child_inline && !self.replaced {
