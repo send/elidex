@@ -12,6 +12,7 @@ mod float_layout;
 mod fragmentation_advanced;
 mod fragmentation_breaks;
 mod height_replaced;
+mod intrinsic_pr1;
 mod margin_collapse;
 mod shift_probe_guard;
 mod whitespace;

@@ -1,0 +1,131 @@
+//! §7.7 cases 17, 24 and 31(a): deep chains, the value of one measure, and what a measure
+//! may run (§7.2: the measure enters a probe exactly where main's does). The counts of measure
+//! calls these cases also name (calls of the inline measure in case 17, measures of the
+//! innermost box in cases 24 and 31(a)) need a counter in the measure, which main does not
+//! have; they are left to PR 1, which adds it.
+
+use super::*;
+use elidex_ecs::InlineFlow;
+
+/// Case 17: 12 auto-width `inline-block`s nested, the innermost holding `ib(10)`. One measure
+/// of level k gives 10 / 10.
+#[test]
+fn case17_nested_inline_blocks_value() {
+    let mut case = Case::new("case 17");
+    for k in [1usize, 6] {
+        let mut fx = Fx::new();
+        let d = fx.d();
+        let mut levels = Vec::new();
+        let mut parent = d;
+        for _ in 0..12 {
+            parent = fx.auto_ib(parent, |_| {});
+            levels.push(parent);
+        }
+        fx.ib(parent, 10.0);
+        case.eq(
+            &format!("measure of level {k}"),
+            fx.measure(levels[k - 1]),
+            (10.0, 10.0),
+        );
+    }
+    case.done();
+}
+
+/// Case 24: a mixed chain 12 deep, each level an empty block beside an auto-width
+/// `inline-block` that holds the next level; the innermost level is an empty block beside
+/// `ib(10)`. One measure of
+/// the outermost gives 10 / 10.
+#[test]
+fn case24_mixed_chain_value() {
+    let mut fx = Fx::new();
+    let d = fx.d();
+    let mut parent = d;
+    for _ in 0..12 {
+        fx.block(parent, |_| {});
+        parent = fx.auto_ib(parent, |_| {});
+    }
+    fx.block(parent, |_| {});
+    fx.ib(parent, 10.0);
+    let mut case = Case::new("case 24");
+    case.eq("measure of the outermost", fx.measure(d), (10.0, 10.0));
+    case.done();
+}
+
+/// The alternating chain of §7.2: an auto-width `inline-block` A₁ in D whose only child is a
+/// block B₁ in the orthogonal writing mode, whose only content is an `inline-block` A₂ in B₁'s
+/// mode, and so on for `n` levels, with a 10×10 box inside Bₙ. Returns (A, B, innermost).
+fn alternating_chain(fx: &mut Fx, d: Entity, n: usize) -> (Vec<Entity>, Vec<Entity>, Entity) {
+    let (mut a_list, mut b_list) = (Vec::new(), Vec::new());
+    let mut parent = d;
+    let mut mode = WritingMode::HorizontalTb;
+    for _ in 0..n {
+        let a = fx.auto_ib(parent, |s| s.writing_mode = mode);
+        mode = if mode == WritingMode::HorizontalTb {
+            WritingMode::VerticalRl
+        } else {
+            WritingMode::HorizontalTb
+        };
+        let b = fx.block(a, |s| s.writing_mode = mode);
+        a_list.push(a);
+        b_list.push(b);
+        parent = b;
+    }
+    let inner = fx.block(parent, |s| {
+        s.writing_mode = mode;
+        s.width = px(10.0);
+        s.height = px(10.0);
+    });
+    (a_list, b_list, inner)
+}
+
+type Snapshot = Vec<(
+    Entity,
+    Vec<Entity>,
+    Option<ComputedStyle>,
+    Option<LayoutBox>,
+    Option<InlineFlow>,
+)>;
+
+/// Every entity under `root` (inclusive): its children, `ComputedStyle`, `LayoutBox` and
+/// `InlineFlow`.
+fn snapshot(dom: &EcsDom, root: Entity) -> Snapshot {
+    let mut out = Vec::new();
+    let mut stack = vec![root];
+    while let Some(e) = stack.pop() {
+        let children = dom.composed_children(e);
+        let world = dom.world();
+        out.push((
+            e,
+            children.clone(),
+            world.get::<&ComputedStyle>(e).ok().map(|s| (*s).clone()),
+            world.get::<&LayoutBox>(e).ok().map(|b| (*b).clone()),
+            world.get::<&InlineFlow>(e).ok().map(|f| (*f).clone()),
+        ));
+        stack.extend(children);
+    }
+    out
+}
+
+/// Case 31(a): one measure of D holding the alternating chain (n = 12) runs no layout, writes
+/// nothing, and gives 0 / 0 (an orthogonal box inside an atomic counts zero until PR 4, §7.2).
+#[test]
+fn case31a_measure_of_the_alternating_chain() {
+    let mut fx = Fx::new();
+    let d = fx.d();
+    let (_, b_list, _) = alternating_chain(&mut fx, d, 12);
+    let before = snapshot(&fx.dom, d);
+    reset_counts(&b_list);
+    let m = fx.measure(d);
+    let (dispatches, probes) = (DISPATCHES.get(), TRACKED_PROBES.get());
+    let after = snapshot(&fx.dom, d);
+    let mut case = Case::new("case 31(a)");
+    case.eq("value", m, (0.0, 0.0));
+    case.count("probes of a B", probes, 0);
+    case.count("layout dispatches", dispatches, 0);
+    case.holds(
+        "tree and components equal before and after",
+        (),
+        before == after,
+    );
+    case.done();
+}
