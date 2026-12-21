@@ -181,6 +181,12 @@ pub(crate) mod test_seam {
         BOUND_UNKNOWN.with(|cell| cell.set(true));
     }
 
+    /// The address below which this thread's checks fail: the bound plus the
+    /// reserve.
+    pub(crate) fn check_line() -> usize {
+        bound() + reserve()
+    }
+
     /// The bound this thread's checks use.
     pub(crate) fn bound() -> usize {
         let _ = super::ensure_stack();
