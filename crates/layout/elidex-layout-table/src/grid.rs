@@ -6,7 +6,7 @@
 use elidex_ecs::{Attributes, EcsDom, Entity};
 use elidex_plugin::Display;
 
-use crate::fixup::{fixup, table_part_children, Container};
+use crate::fixup::{fixup, Container};
 
 // ---------------------------------------------------------------------------
 // Table dimension limits (WHATWG §4.9.11)
@@ -109,7 +109,7 @@ pub(crate) fn collect_all_rows(
             fixup(dom, rg, Container::RowGroup);
 
             // Re-read children after potential wrapping.
-            let rg_children = table_part_children(dom, rg).nodes;
+            let rg_children = dom.composed_children(rg);
             let group_start = rows.len();
             for &child in &rg_children {
                 let child_style = elidex_layout_block::get_style(dom, child);
@@ -181,7 +181,7 @@ pub(crate) fn build_cell_grid(dom: &EcsDom, rows: &[RowInfo]) -> (Vec<CellInfo>,
     let mut max_col = 0_usize;
 
     for (r, row_info) in rows.iter().enumerate().take(num_rows) {
-        let row_children = table_part_children(dom, row_info.entity).nodes;
+        let row_children = dom.composed_children(row_info.entity);
         let mut col = 0_usize;
 
         for &child in &row_children {

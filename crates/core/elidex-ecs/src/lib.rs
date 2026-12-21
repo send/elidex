@@ -31,11 +31,10 @@ pub(crate) use components::ShadowHost;
 pub use components::{
     AnonymousTableMarker, AttrData, AttrEntityCache, AttributeKey, Attributes, BackgroundImages,
     BaseFrozenUrl, ColumnFlowSlice, CommentData, DialogReturnValue, DocTypeData, DocumentBaseUrl,
-    ElementState, ForeignTableWrapper, IframeData, ImageData, InlineFlow, InlineFlowLine,
-    InlineFlowRun, InlineFragment, InlineStyle, IsModalDialog, LinkStylesheet, ListItemMarker,
-    LoadingAttribute, Namespace, NodeKind, OutputDefaultValue, OutputValueOverride,
-    PseudoElementMarker, ScrollState, ShadowRoot, ShadowRootMode, SlotAssignmentMode, TagType,
-    TextContent,
+    ElementState, IframeData, ImageData, InlineFlow, InlineFlowLine, InlineFlowRun, InlineFragment,
+    InlineStyle, IsModalDialog, LinkStylesheet, ListItemMarker, LoadingAttribute, Namespace,
+    NodeKind, OutputDefaultValue, OutputValueOverride, PseudoElementMarker, ScrollState,
+    ShadowRoot, ShadowRootMode, SlotAssignmentMode, TagType, TextContent,
 };
 pub use dom::equality::{
     DOCUMENT_POSITION_CONTAINED_BY, DOCUMENT_POSITION_CONTAINS, DOCUMENT_POSITION_DISCONNECTED,

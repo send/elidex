@@ -12,7 +12,7 @@
 
 use std::ops::Range;
 
-use elidex_ecs::{AnonymousTableMarker, Attributes, EcsDom, Entity, ForeignTableWrapper, TagType};
+use elidex_ecs::{AnonymousTableMarker, Attributes, EcsDom, Entity, TagType};
 use elidex_layout_block::table_parts::{
     is_proper_table_child, is_table_non_root, table_part_boxes,
 };
@@ -86,14 +86,14 @@ struct Source {
 fn collect(
     dom: &EcsDom,
     container: Container,
-    children: Vec<Entity>,
+    parent: Entity,
     depth: u32,
     sources: &mut Vec<Source>,
 ) {
     if depth >= MAX_LAYOUT_DEPTH {
         return;
     }
-    for node in children {
+    for node in dom.composed_children(parent) {
         let display = try_get_style(dom, node).map(|style| style.display);
         let kind = if is_wrapper(dom, node, container.wrapper().0) {
             Kind::Wrapper
@@ -110,8 +110,7 @@ fn collect(
             kind,
         });
         if kind == Kind::Contents {
-            let children = table_part_children(dom, node).nodes;
-            collect(dom, container, children, depth + 1, sources);
+            collect(dom, container, node, depth + 1, sources);
         }
     }
 }
@@ -156,26 +155,17 @@ impl Run {
 /// Give the children of `parent` the anonymous wrappers they need, and return all its
 /// wrappers.
 pub(crate) fn fixup(dom: &mut EcsDom, parent: Entity, container: Container) -> Vec<Entity> {
-    let PartChildren {
-        nodes,
-        own_children_out: hidden,
-    } = table_part_children(dom, parent);
     let mut sources = Vec::new();
-    collect(dom, container, nodes, 0, &mut sources);
+    collect(dom, container, parent, 0, &mut sources);
     let (tag, display) = container.wrapper();
     let parent_style = get_style(dom, parent);
-    let found: Vec<Entity> = sources
-        .iter()
-        .filter(|s| s.kind == Kind::Wrapper)
-        .map(|s| s.node)
-        .collect();
-    let mut wrappers: Vec<Entity> = Vec::new();
-    for node in found {
+    let mut wrappers = Vec::new();
+    for source in sources.iter().filter(|s| s.kind == Kind::Wrapper) {
         // A restyle matched the wrapper's tag against the author's rules; an anonymous
         // box takes no styling but inheritance (§2.2.2).
         let style = inherit_for_anonymous(&parent_style, display);
-        let _ = dom.world_mut().insert_one(node, style);
-        wrappers.push(node);
+        let _ = dom.world_mut().insert_one(source.node, style);
+        wrappers.push(source.node);
     }
     let boxes = boxes(dom, container, &sources);
     let runs = runs(container, &sources, &boxes);
@@ -220,11 +210,6 @@ pub(crate) fn fixup(dom: &mut EcsDom, parent: Entity, container: Container) -> V
             let Some(wrapper) = create_wrapper(dom, home, place, tag, style) else {
                 continue;
             };
-            // A foreign run's wrapper lands among the own children of `parent`; while they
-            // are out of the flat tree, the marker is how `table_part_children` finds it.
-            if foreign && hidden {
-                let _ = dom.world_mut().insert_one(wrapper, ForeignTableWrapper);
-            }
             wrappers.push(wrapper);
             (wrapper, None)
         };
@@ -239,7 +224,7 @@ pub(crate) fn fixup(dom: &mut EcsDom, parent: Entity, container: Container) -> V
     #[cfg(feature = "fixtures")]
     trace::record(parent, after_walk);
     debug_assert!(
-        !(written && after_walk),
+        !(written && after_walk && !LEFT_OUT.get()),
         "table fixup inside layout wrote to {parent:?}, a parent the fixup walk did not visit"
     );
     wrappers
@@ -247,6 +232,30 @@ pub(crate) fn fixup(dom: &mut EcsDom, parent: Entity, container: Container) -> V
 
 thread_local! {
     static AFTER_WALK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static LEFT_OUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Marks, while it lives, the layout of a table that the fixup walk leaves out
+/// ([`crate::structure::walk_leaves_out`]) and of everything below it. Fixup there runs
+/// first inside layout, so the assertion that it writes nothing does not apply.
+#[must_use = "the mark ends when the guard is dropped"]
+pub(crate) struct LeftOutLayout {
+    previous: bool,
+}
+
+impl LeftOutLayout {
+    /// Start the mark. Call before the table's own fixup.
+    pub(crate) fn begin() -> Self {
+        Self {
+            previous: LEFT_OUT.replace(true),
+        }
+    }
+}
+
+impl Drop for LeftOutLayout {
+    fn drop(&mut self) {
+        LEFT_OUT.set(self.previous);
+    }
 }
 
 /// Marks, while it lives, the layout that follows the fixup walk of `elidex-layout`. The
@@ -381,63 +390,6 @@ fn runs(container: Container, sources: &[Source], boxes: &[Option<Display>]) -> 
         }
     }
     runs
-}
-
-/// The children of a table part, as table fixup and the readers of rows and cells see them.
-pub(crate) struct PartChildren {
-    pub(crate) nodes: Vec<Entity>,
-    /// Whether the part is a slot that has had assigned nodes, so that its own children
-    /// other than the [`ForeignTableWrapper`]s are out of the flat tree.
-    pub(crate) own_children_out: bool,
-}
-
-/// The children of `part`, a table, row group or row, or a parent of misparented table
-/// parts: its composed children, except for a slot that has a [`ForeignTableWrapper`]
-/// among its own children. There they are the nodes still assigned to the slot, then its
-/// marked wrappers in their order, and no fallback content.
-///
-/// The marked wrappers hold nodes that fixup moved out of the slot's assignment (see
-/// [`Run::foreign`]). The slot had assigned nodes, so its own children are not in the
-/// flat tree (DOM §4.2.2.3 find flattened slottables: fallback only when the slot has no
-/// assigned nodes); moving them into the wrapper does not make the fallback appear. The
-/// wrappers are the generated rows or cells of the part (CSS Tables 3 §2.2.1 step 2), so a
-/// node assigned later joins the one beside it (step 2.1), and a row group's or row's
-/// reader finds the rows (step 2.2) and cells (step 2.3) in them.
-///
-/// Every read of a table part's children in this crate goes through here, so that a slot
-/// is read one way. Without slots this is `composed_children` and two component checks.
-pub(crate) fn table_part_children(dom: &EcsDom, part: Entity) -> PartChildren {
-    let composed = dom.composed_children(part);
-    if dom.get_shadow_root(part).is_some() || !dom.is_slot_element(part) {
-        return PartChildren {
-            nodes: composed,
-            own_children_out: false,
-        };
-    }
-    let own = dom.children(part);
-    let marked: Vec<Entity> = own
-        .iter()
-        .copied()
-        .filter(|&node| dom.world().get::<&ForeignTableWrapper>(node).is_ok())
-        .collect();
-    let showing_fallback = composed == own;
-    if marked.is_empty() {
-        return PartChildren {
-            nodes: composed,
-            own_children_out: !showing_fallback,
-        };
-    }
-    // With every assigned node moved, `composed_children` falls back to the own children.
-    let mut nodes = if showing_fallback {
-        Vec::new()
-    } else {
-        composed
-    };
-    nodes.extend(marked);
-    PartChildren {
-        nodes,
-        own_children_out: true,
-    }
 }
 
 /// Before which child of `home` a foreign run that starts with `first` goes: the one that
