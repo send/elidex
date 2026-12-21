@@ -824,7 +824,8 @@ fn native_textarea_set_selection_direction(
     let Some(entity) = textarea_check(ctx, this, "selectionDirection")? else {
         return Ok(JsValue::Undefined);
     };
-    super::selection_api::set_selection_direction(ctx, entity, args)?;
+    let direction = Some(super::dom_bridge::coerce_first_arg_to_string_id(ctx, args)?);
+    super::selection_api::set_selection_direction(ctx, entity, direction);
     Ok(JsValue::Undefined)
 }
 
