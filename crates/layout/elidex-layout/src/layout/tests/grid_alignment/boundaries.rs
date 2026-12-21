@@ -370,12 +370,14 @@ fn empty_auto_fit_tracks_collapse_their_gutters_beside_an_authored_track() {
                 ComputedStyle::default(),
                 ComputedStyle {
                     justify_self: JustifySelf::Start,
-                    grid_template_columns: GridTrackList::AutoRepeat {
-                        before: TrackSection::from_tracks(vec![TrackSize::Length(30.)]),
-                        pattern: TrackSection::from_tracks(vec![TrackSize::Length(20.)]),
-                        mode,
-                        after: TrackSection::from_tracks(vec![]),
-                    },
+                    grid_template_columns: GridTrackList::AutoRepeat(Box::new(
+                        elidex_plugin::AutoRepeatTracks {
+                            before: TrackSection::from_tracks(vec![TrackSize::Length(30.)]),
+                            pattern: TrackSection::from_tracks(vec![TrackSize::Length(20.)]),
+                            mode,
+                            after: TrackSection::from_tracks(vec![]),
+                        },
+                    )),
                     column_gap: Dimension::Length(7.),
                     ..Default::default()
                 },

@@ -146,12 +146,12 @@ fn resolve_track_list(value: &CssValue, ctx: &ResolveContext) -> GridTrackList {
             let after = items
                 .get(4)
                 .map_or_else(TrackSection::default, resolve_section);
-            GridTrackList::AutoRepeat {
+            GridTrackList::AutoRepeat(Box::new(elidex_plugin::AutoRepeatTracks {
                 before,
                 pattern,
                 mode,
                 after,
-            }
+            }))
         }
         CssValue::List(items) => GridTrackList::Explicit(TrackSection::from_tracks(
             items

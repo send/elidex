@@ -44,10 +44,10 @@ pub use channel::{channel_pair, LocalChannel};
 pub use color::{named_color, parse_color};
 pub use computed_style::{
     is_multicol, validate_area_rectangles, AlignContent, AlignItems, AlignSelf, AlignmentSafety,
-    AutoRepeatMode, BorderCollapse, BorderSide, BorderStyle, BoxDecorationBreak, BoxSizing,
-    BreakInsideValue, BreakValue, CaptionSide, Clear, ColumnFill, ColumnSpan, ComputedStyle,
-    ContentItem, ContentValue, CounterResetEntry, Dimension, Direction, Display, EmptyCells,
-    FlexBasis, FlexDirection, FlexWrap, Float, FontStyle, GridAutoFlow, GridLine,
+    AutoRepeatMode, AutoRepeatTracks, BorderCollapse, BorderSide, BorderStyle, BoxDecorationBreak,
+    BoxSizing, BreakInsideValue, BreakValue, CaptionSide, Clear, ColumnFill, ColumnSpan,
+    ComputedStyle, ContentItem, ContentValue, CounterResetEntry, Dimension, Direction, Display,
+    EmptyCells, FlexBasis, FlexDirection, FlexWrap, Float, FontStyle, GridAutoFlow, GridLine,
     GridTemplateAreas, GridTrackList, JustifyContent, JustifyItems, JustifySelf, LineHeight,
     ListStylePosition, ListStyleType, MarginBoxContent, MulticolInfo, NamedPageSize, Overflow,
     PageGeometry, PageSelector, Position, PreparedPage, PreparedPages, TableLayout, TextAlign,
