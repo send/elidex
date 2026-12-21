@@ -28,7 +28,13 @@ pub(super) fn run_content_sizes(
 ) -> IntrinsicSizes {
     let (items, ..) = inline::collect_inline_items(dom, children, parent_style, parent, false);
     let axis = ShapeAxis::from_mode(parent_style.writing_mode, parent_style.text_orientation);
-    inline::inline_content_sizes(&items, env.font_db, axis, &mut |entity| atomic(dom, entity))
+    inline::inline_content_sizes(
+        &items,
+        env.font_db,
+        axis,
+        inline::Wanted::Both,
+        &mut |entity| atomic(dom, entity),
+    )
 }
 
 /// The percentage reference `style`'s box gives its children where its own style makes its

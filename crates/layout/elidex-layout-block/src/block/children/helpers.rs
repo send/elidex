@@ -214,9 +214,13 @@ fn run_max_content(
 ) -> f32 {
     let (items, ..) = crate::inline::collect_inline_items(dom, children, style, entity, false);
     let axis = elidex_text::ShapeAxis::from_mode(style.writing_mode, style.text_orientation);
-    crate::inline::inline_content_sizes(&items, font_db, axis, &mut |_| {
-        crate::IntrinsicSizes::default()
-    })
+    crate::inline::inline_content_sizes(
+        &items,
+        font_db,
+        axis,
+        crate::inline::Wanted::Max,
+        &mut |_| crate::IntrinsicSizes::default(),
+    )
     .max_content
 }
 

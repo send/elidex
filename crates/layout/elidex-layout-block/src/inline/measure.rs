@@ -24,14 +24,19 @@ use crate::IntrinsicSizes;
 /// line and its min-content contribution to its piece; a placeholder adds nothing. The
 /// result's max is floored by its min, and both by zero, at the end and not per item, so a
 /// negative margin takes from its line as it does in layout.
+///
+/// `wanted` says which sizes the caller reads. With [`Wanted::Max`] no word is measured for
+/// min-content: the result's `min_content` is 0 and its max is floored by zero alone.
 pub(crate) fn inline_content_sizes(
     items: &[InlineItem],
     font_db: &FontDatabase,
     axis: ShapeAxis,
+    wanted: Wanted,
     atomic: &mut dyn FnMut(Entity) -> IntrinsicSizes,
 ) -> IntrinsicSizes {
     #[cfg(test)]
     MEASURE_CALLS.set(MEASURE_CALLS.get() + 1);
+    let want_min = wanted == Wanted::Both;
     let mut min = 0.0_f32;
     let mut widest = 0.0_f32;
     let mut line = 0.0_f32;
@@ -41,9 +46,13 @@ pub(crate) fn inline_content_sizes(
                 let families = run.family_refs();
                 let params = run.measure_params(&families);
                 // Min-content: each word is measured on its own.
-                for word in run.text.split_whitespace() {
-                    if let Some(m) = measure_on_axis(font_db, &params, word, axis) {
-                        min = min.max(m.width);
+                if want_min {
+                    for word in run.text.split_whitespace() {
+                        #[cfg(test)]
+                        WORD_MEASURES.set(WORD_MEASURES.get() + 1);
+                        if let Some(m) = measure_on_axis(font_db, &params, word, axis) {
+                            min = min.max(m.width);
+                        }
                     }
                 }
                 // Max-content: forced breaks stay (CSS Sizing 3 §2.1).
@@ -69,7 +78,9 @@ pub(crate) fn inline_content_sizes(
             }
             InlineItem::Atomic { entity, .. } => {
                 let sizes = atomic(*entity);
-                min = min.max(sizes.min_content);
+                if want_min {
+                    min = min.max(sizes.min_content);
+                }
                 line += sizes.max_content;
             }
             InlineItem::Placeholder(_) => {}
@@ -82,6 +93,15 @@ pub(crate) fn inline_content_sizes(
         min_content: min,
         max_content: widest.max(min),
     }
+}
+
+/// Which content sizes a caller of [`inline_content_sizes`] reads.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Wanted {
+    /// Min-content and max-content.
+    Both,
+    /// Max-content only.
+    Max,
 }
 
 /// Measure a segment's full and trimmed widths.
@@ -119,4 +139,6 @@ thread_local! {
     pub(super) static PACK_BYTES:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};
     /// Calls of [`inline_content_sizes`] (plan §7.7 case 17).
     pub(crate) static MEASURE_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Words [`inline_content_sizes`] measures on their own for min-content.
+    pub(crate) static WORD_MEASURES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }

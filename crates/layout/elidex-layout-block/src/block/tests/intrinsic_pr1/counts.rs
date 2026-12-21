@@ -1,10 +1,12 @@
 //! §7.7 cases 17, 24 and 31(a): deep chains, the value of one measure, and what a measure
 //! may run (§7.2: the measure enters a probe exactly where main's does). The counts of measure
 //! calls read the measure's `#[cfg(test)]` counters: calls of the inline measure
-//! (`MEASURE_CALLS`) and calls of a measure entry for one box (`MEASURES`).
+//! (`MEASURE_CALLS`) and calls of a measure entry for one box (`MEASURES`). The block walk's
+//! checks for a direct atomic (`DIRECT_ATOMIC_CHECKS`) and the words the inline measure
+//! measures for min-content (`WORD_MEASURES`) are counted the same way.
 
 use super::*;
-use crate::inline::measure::MEASURE_CALLS;
+use crate::inline::measure::{MEASURE_CALLS, WORD_MEASURES};
 use crate::intrinsic::{DIRECT_ATOMIC_CHECKS, MEASURES};
 use elidex_ecs::InlineFlow;
 
@@ -194,5 +196,24 @@ fn block_walk_checks_each_direct_atomic_a_bounded_number_of_times() {
         checks,
         checks <= 2 * N,
     );
+    case.done();
+}
+
+/// A caller that reads only max-content measures no word for min-content: the max-content of
+/// `a b c` for a float (`max_content_width`) measures 0 words, where the block measure, which
+/// reads both sizes, measures the 3. The max-content is the same in both.
+#[test]
+fn max_content_only_measures_no_word_for_min_content() {
+    let mut fx = Fx::new();
+    fx.font();
+    let d = fx.d();
+    fx.text(d, "a b c");
+    let mut case = Case::new("max-content only");
+    WORD_MEASURES.set(0);
+    let max = crate::block::children::max_content_width(&fx.dom, d, &fx.fonts, 0);
+    case.count("words measured, max only", WORD_MEASURES.replace(0), 0);
+    let (_, both_max) = fx.measure(d);
+    case.count("words measured, both", WORD_MEASURES.replace(0), 3);
+    case.eq1("max-content, max only ≡ both", max, both_max);
     case.done();
 }
