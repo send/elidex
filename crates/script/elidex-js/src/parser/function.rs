@@ -413,7 +413,7 @@ impl Parser<'_> {
                 self.at(),
                 TokenKind::Eq | TokenKind::Semicolon | TokenKind::RBrace
             ) {
-                let value = self.parse_optional_initializer();
+                let value = self.parse_field_initializer();
                 self.expect_semicolon();
                 let end = value.map_or(start, |v| self.exprs.get(v).span);
                 return ClassMember {
@@ -482,7 +482,7 @@ impl Parser<'_> {
                 };
             }
 
-            let value = self.parse_optional_initializer();
+            let value = self.parse_field_initializer();
             self.expect_semicolon();
             let end = value.map_or(start, |v| self.exprs.get(v).span);
             return ClassMember {
@@ -579,7 +579,7 @@ impl Parser<'_> {
         }
 
         // Property (field)
-        let value = self.parse_optional_initializer();
+        let value = self.parse_field_initializer();
         self.expect_semicolon();
         let end = value.map_or(start, |v| self.exprs.get(v).span);
         ClassMember {
@@ -591,6 +591,33 @@ impl Parser<'_> {
             },
             span: start.merge(end),
         }
+    }
+
+    /// Parse a class field's optional `= Initializer` (ECMA-262 §15.7.1
+    /// `FieldDefinition : ClassElementName Initializer?`).
+    ///
+    /// The initializer is the body of its own function (§15.7.10
+    /// ClassFieldDefinitionEvaluation steps 2.e-2.f: OrdinaryFunctionCreate
+    /// over the Initializer, then MakeMethod), so it is
+    /// parsed in a fresh function context: labels and loop/switch state do not
+    /// leak in, `new.target` is allowed, `super.x` is allowed (the function is
+    /// a method, `in_method`), and `super()` is an early error (§15.7.1:
+    /// "It is a Syntax Error if Initializer is present and Initializer
+    /// Contains SuperCall is true"), since the constructor flags are cleared.
+    /// The grammar passes `[?Yield, ?Await]` through, so `yield` and `await`
+    /// keep the meaning they have outside the class.
+    fn parse_field_initializer(&mut self) -> Option<NodeId<Expr>> {
+        if !matches!(self.at(), TokenKind::Eq) {
+            return None;
+        }
+        self.advance();
+        let outer = self.context;
+        Some(
+            self.with_function_context(outer.await_is_keyword(), outer.in_generator, |this| {
+                this.context.in_method = true;
+                this.parse_assignment_expression()
+            }),
+        )
     }
 }
 
