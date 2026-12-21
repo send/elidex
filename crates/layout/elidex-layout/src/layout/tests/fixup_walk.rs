@@ -176,3 +176,42 @@ fn absolutely_positioned_child_between_two_direct_cells() {
 fn get_style_of(p: &Page, node: Entity) -> ComputedStyle {
     (*p.dom.world().get::<&ComputedStyle>(node).unwrap()).clone()
 }
+
+/// F5 (`docs/plans/2026-12-render-constructs-bx2-box-relation.md` §8): fixup writes the tree
+/// in the first layout, and a second layout of the unchanged page writes nothing — also
+/// below a scroll container and below a box that is measured for shrink-to-fit.
+#[test]
+fn page_laid_out_twice_is_written_to_only_in_the_first_layout() {
+    let mut p = Page::new();
+    let body = p.body;
+    let table = el(&mut p, body, styled(Display::InlineTable));
+    two_cells(&mut p, table);
+    let scroller = el(
+        &mut p,
+        body,
+        ComputedStyle {
+            overflow_x: elidex_plugin::Overflow::Scroll,
+            overflow_y: elidex_plugin::Overflow::Scroll,
+            height: Dimension::Length(50.0),
+            ..styled(Display::Block)
+        },
+    );
+    let group = el(&mut p, scroller, styled(Display::TableRowGroup));
+    two_cells(&mut p, group);
+    let probe = el(&mut p, body, styled(Display::InlineFlex));
+    let item = el(&mut p, probe, styled(Display::Block));
+    let row = el(&mut p, item, styled(Display::TableRow));
+    cell(&mut p, row, Display::TableCell, 30.0);
+    cell(&mut p, row, Display::Block, 70.0);
+    let before = p.dom.inclusive_descendants_version(body);
+    p.layout();
+    let after_first = p.dom.inclusive_descendants_version(body);
+    assert_ne!(
+        after_first, before,
+        "fixup writes the tree in the first layout"
+    );
+    let tree = p.flat(body);
+    p.layout();
+    assert_eq!(p.flat(body), tree);
+    assert_eq!(p.dom.inclusive_descendants_version(body), after_first);
+}
