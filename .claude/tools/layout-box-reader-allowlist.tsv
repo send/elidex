@@ -100,6 +100,7 @@ import	crates/layout/elidex-layout-flex/src/lib.rs	FlexBasis, FlexDirection, Fle
 producer	crates/layout/elidex-layout-flex/src/lib.rs	let lb = LayoutBox {
 import	crates/layout/elidex-layout-grid/src/lib.rs	AlignItems, EdgeSizes, GridAutoFlow, GridLine, GridTrackList, JustifyItems, LayoutBox, Point,
 producer	crates/layout/elidex-layout-grid/src/lib.rs	let lb = LayoutBox {
+producer	crates/layout/elidex-layout-grid/src/lib.rs	row_measurement: Option<(f32, LayoutBox)>,
 producer	crates/layout/elidex-layout-grid/src/position.rs	) -> (LayoutInput<'a>, LayoutBox) {
 pending-migration:C-3c	crates/layout/elidex-layout-grid/src/position.rs	.get::<&LayoutBox>(first_item.entity)
 import	crates/layout/elidex-layout-grid/src/position.rs	AlignItems, CssSize, Direction, GridTrackList, JustifyItems, LayoutBox, Point, Size,

@@ -308,3 +308,110 @@ fn auto_block_margins_exclude_the_item_from_the_shared_row_baseline() {
         }
     }
 }
+
+#[test]
+fn orthogonal_row_probe_uses_intrinsic_inline_space_without_a_percentage_basis() {
+    for mode in [WritingMode::VerticalLr, WritingMode::VerticalRl] {
+        for width in [Dimension::Auto, Dimension::Percentage(50.)] {
+            let mut dom = EcsDom::new();
+            let doc = dom.create_document_root();
+            let grid = add(
+                &mut dom,
+                Some(doc),
+                ComputedStyle {
+                    display: Display::Grid,
+                    writing_mode: mode,
+                    height: Length(100.),
+                    align_items: elidex_plugin::AlignItems::Start,
+                    ..Default::default()
+                },
+            );
+            let item = add(
+                &mut dom,
+                Some(grid),
+                ComputedStyle {
+                    display: Display::Block,
+                    width,
+                    ..Default::default()
+                },
+            );
+            add(
+                &mut dom,
+                Some(item),
+                ComputedStyle {
+                    display: Display::Block,
+                    width: Length(80.),
+                    height: Length(20.),
+                    ..Default::default()
+                },
+            );
+            layout(&mut dom, grid, false);
+            assert_eq!(get_layout(&dom, grid).content.size.width, 80.);
+            let expected = if width == Dimension::Auto { 80. } else { 40. };
+            assert_eq!(get_layout(&dom, item).content.size.width, expected);
+        }
+    }
+}
+
+#[test]
+fn mixed_row_baselines_are_relative_to_the_grid_after_measurement() {
+    use elidex_plugin::AlignItems;
+    let grid = |n| ComputedStyle {
+        display: Display::Grid,
+        align_items: AlignItems::Baseline,
+        grid_template_columns: GridTrackList::Explicit(TrackSection::from_tracks(
+            vec![TrackSize::Length(100.); n],
+        )),
+        ..Default::default()
+    };
+    let block = || ComputedStyle {
+        display: Display::Block,
+        ..Default::default()
+    };
+    let mut reference = None;
+    for offset in [0., 37., 83.] {
+        let (mut dom, _, _, body) = build_styled_dom();
+        let root = add(
+            &mut dom,
+            Some(body),
+            ComputedStyle {
+                margin_top: Length(offset),
+                margin_left: Length(offset),
+                ..grid(3)
+            },
+        );
+        let text = add(&mut dom, Some(root), block());
+        let padded = |mut style: ComputedStyle, px| {
+            style.padding.top = Length(px);
+            style
+        };
+        let image = add(&mut dom, Some(root), padded(block(), 3.));
+        dom.world_mut()
+            .insert_one(
+                image,
+                elidex_ecs::ImageData {
+                    width: 40,
+                    height: 20,
+                    pixels: vec![0; 3200].into(),
+                },
+            )
+            .unwrap();
+        let nested = add(&mut dom, Some(root), padded(grid(1), 6.));
+        let inner = add(&mut dom, Some(nested), block());
+        for parent in [text, inner] {
+            let node = dom.create_text_ownerless_fixture("Grid");
+            assert!(dom.append_child(parent, node));
+        }
+        layout_tree(&mut dom, Size::new(600., 500.), &FONTS);
+        let row = get_layout(&dom, root);
+        let shared = row.first_baseline.unwrap();
+        let items = [text, image, nested].map(|id| get_layout(&dom, id));
+        let readings = (shared, items.each_ref().map(|item| item.first_baseline));
+        assert_eq!(readings, *reference.get_or_insert(readings));
+        for item in items {
+            let baseline = item.first_baseline.unwrap_or(item.content.size.height);
+            let relative = item.content.origin.y - row.content.origin.y + baseline;
+            assert!((relative - shared).abs() < 0.001);
+        }
+    }
+}

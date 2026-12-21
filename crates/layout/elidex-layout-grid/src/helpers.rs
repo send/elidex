@@ -8,7 +8,7 @@ use elidex_layout_block::{
 };
 use elidex_plugin::{
     AlignContent, AlignmentSafety, ComputedStyle, CssSize, Display, EdgeSizes, GridAutoFlow,
-    GridLine, JustifyContent, JustifyItems, JustifySelf, Rect, Size, TrackSize,
+    GridLine, JustifyContent, JustifyItems, JustifySelf, Rect, Size, TrackSize, WritingMode,
 };
 
 use elidex_layout_block::block::resolve_margin;
@@ -82,6 +82,7 @@ pub(crate) fn collect_grid_items(
             (is_subgrid_rows, is_subgrid_cols)
         };
         items.push(GridItem {
+            row_measurement: None,
             entity: child,
             source_order: i,
             order: child_style.order,
@@ -219,27 +220,14 @@ pub(crate) fn measure_item_content(
     }
 }
 
-/// Compute intrinsic content sizes per track.
-///
-/// Returns `(min_content_sizes, max_content_sizes)` per track.
-/// For items spanning a single track, contribute their full size.
-/// For multi-span items, distribute proportionally.
-#[allow(clippy::cast_precision_loss)]
-/// Build per-item track contributions for the track sizing algorithm.
-pub(crate) fn build_contributions(
+/// Keep the two existing column probes independent of row sizing.
+pub(crate) fn column_contributions(
     items: &[GridItem],
-    is_column: bool,
-    horizontal_inline: bool,
+    horizontal: bool,
 ) -> Vec<track::TrackContribution> {
-    let horizontal = is_column == horizontal_inline;
     items
         .iter()
         .map(|item| {
-            let (start, span) = if is_column {
-                (item.col_start, item.col_span)
-            } else {
-                (item.row_start, item.row_span)
-            };
             let (min, max, margin) = if horizontal {
                 (
                     item.min_content_size.width,
@@ -254,13 +242,78 @@ pub(crate) fn build_contributions(
                 )
             };
             track::TrackContribution {
-                start,
-                span,
+                start: item.col_start,
+                span: item.col_span,
                 min_content: min + margin,
                 max_content: max + margin,
             }
         })
         .collect()
+}
+
+/// CSS Grid 2 §§12.1, 11.5: after column sizing the entire span, including
+/// distributed space between its tracks, is available for row measurement.
+pub(super) fn row_contributions(
+    dom: &mut EcsDom,
+    items: &mut [GridItem],
+    mode: WritingMode,
+    env: &LayoutEnv<'_>,
+    parent: Option<&elidex_layout_block::SubgridContext>,
+    columns: &[track::ResolvedTrack],
+    positions: &[f32],
+) -> Vec<track::TrackContribution> {
+    let horizontal = mode.is_horizontal();
+    items
+        .iter_mut()
+        .map(|item| {
+            let inline =
+                crate::position::cell_span_size(columns, positions, item.col_start, item.col_span);
+            let (mut input, _) = crate::position::area_input(
+                dom,
+                item,
+                env,
+                mode,
+                elidex_plugin::Point::ZERO,
+                inline,
+                None,
+            );
+            if item.is_subgrid_cols || item.is_subgrid_rows {
+                input.subgrid = parent;
+            }
+            let lb = (env.layout_child)(dom, item.entity, &input).layout_box;
+            let outer = lb.margin_box().size;
+            item.row_measurement = Some((inline, lb));
+            let extent = if horizontal {
+                outer.height
+            } else {
+                outer.width
+            };
+            track::TrackContribution {
+                start: item.row_start,
+                span: item.row_span,
+                min_content: extent,
+                max_content: extent,
+            }
+        })
+        .collect()
+}
+
+/// Keep the subgrid boundary adjustment separate from the item's own contribution.
+pub(super) fn subgrid_edges(style: &ComputedStyle, inline: f32, horizontal: bool) -> (f32, f32) {
+    let margin = elidex_layout_block::resolve_margins(style, inline);
+    let padding = elidex_layout_block::resolve_padding(style, inline);
+    let border = sanitize_border(style);
+    if horizontal {
+        (
+            margin.left + padding.left + border.left,
+            margin.right + padding.right + border.right,
+        )
+    } else {
+        (
+            margin.top + padding.top + border.top,
+            margin.bottom + padding.bottom + border.bottom,
+        )
+    }
 }
 
 // ---------------------------------------------------------------------------
