@@ -751,8 +751,11 @@ fn slot_that_is_the_table_after_its_only_cell_moves_as_on_main() {
     let fallback = p.text(table, "F");
     let x = p.add(host, Display::TableCell);
     let heights = heights_in_two_layouts(&mut p, table, after);
-    let got = (heights, seen(&p, fallback), seen(&p, x));
-    assert_eq!(got, (vec![30.0, 34.20156], true, true));
+    // The second layout adds the fallback as a cell: a line of text, whose height depends
+    // on the font found, so only "taller than the first" is stated.
+    assert_eq!(heights[0], 30.0);
+    assert!(heights[1] > 30.0, "{heights:?}");
+    assert!(seen(&p, fallback) && seen(&p, x));
 }
 
 /// A cell assigned to a slot that is the table after a layout, beside the cell moved
