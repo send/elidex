@@ -1068,3 +1068,16 @@ fn legacy_own_options_descriptor_flags() {
     ");
     assert_eq!(out, "true,true,false,false,true");
 }
+
+#[test]
+fn legacy_own_numeric_names_deduplicate_only_supported_indices() {
+    let out = run(r"
+        const p=document.createElement('div'),e=document.createElement('i');
+        e.id='9';p.appendChild(e);
+        const c=p.children;
+        const names=Object.getOwnPropertyNames(c).join();
+        const missing=Object.getOwnPropertyDescriptor(c,'9')===undefined; e.id='0';
+        [names,missing,Object.getOwnPropertyNames(c).join(),Object.keys(c).join()].join('|')
+    ");
+    assert_eq!(out, "0,9|true|0|0");
+}

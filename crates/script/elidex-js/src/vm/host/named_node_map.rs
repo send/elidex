@@ -691,7 +691,9 @@ pub(crate) fn try_indexed_get(
             }
             let key_str = vm.strings.dom_string(sid);
             // Bracket access uses the original ID without HTML case folding.
-            names.contains(&key_str).then_some((owner, sid))
+            (names.contains(&key_str)
+                && elidex_dom_api::live_collection::supports_attribute_name(dom, owner, &key_str))
+            .then_some((owner, sid))
         }
         _ => None,
     }

@@ -11,6 +11,13 @@ use elidex_plugin::DomString;
 // Types
 // ---------------------------------------------------------------------------
 
+/// DOM §4.9.1. Every attribute has an index, but only qualified names
+/// unchanged by HTML ASCII lowercasing are supported as named properties.
+#[must_use]
+pub fn supports_attribute_name(dom: &EcsDom, owner: Entity, name: &DomString) -> bool {
+    dom.resolve_attribute_qname(owner, name).as_ref() == name
+}
+
 /// Filter criterion for a live collection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CollectionFilter {

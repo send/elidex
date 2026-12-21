@@ -884,3 +884,32 @@ fn attribute_replacement_returns_exact_snapshot_once() {
         vm.unbind();
     }
 }
+
+#[test]
+fn legacy_own_moved_svg_attribute_has_index_but_no_html_name() {
+    let mut vm = Vm::new();
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    setup_with_root_and_svg(&mut vm, &mut session, &mut dom);
+    let result = vm
+        .eval(
+            r"
+        const m=document.createElement('div').attributes;
+        const before=Object.getOwnPropertyNames(svg.attributes).join();
+        m.setNamedItem(svg.attributes.removeNamedItem('viewBox'));
+
+        [before,m.length,m[0].name,Object.getOwnPropertyNames(m).join(),
+         m.viewBox===undefined,m.hasOwnProperty('viewBox'),'viewBox' in m].join('|')
+    ",
+        )
+        .unwrap();
+    assert_eq!(
+        result,
+        JsValue::String(
+            vm.inner
+                .strings
+                .intern("0,viewBox|1|viewBox|0|true|false|false")
+        )
+    );
+    vm.unbind();
+}

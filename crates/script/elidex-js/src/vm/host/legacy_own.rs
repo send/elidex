@@ -82,9 +82,20 @@ fn prefix(vm: &mut VmInner, id: ObjectId) -> Result<(usize, Vec<StringId>), VmEr
             let Some(&owner) = ctx.vm.named_node_map_states.get(&id) else {
                 return Ok((0, Vec::new()));
             };
-            let names = super::named_node_map::attribute_names_snapshot_if_bound(&mut ctx, owner);
+            let mut names =
+                super::named_node_map::attribute_names_snapshot_if_bound(&mut ctx, owner);
+            let len = names.len();
+            if let Some(host) = ctx.host_if_bound() {
+                names.retain(|name| {
+                    elidex_dom_api::live_collection::supports_attribute_name(
+                        host.dom(),
+                        owner,
+                        name,
+                    )
+                });
+            }
             return Ok((
-                names.len(),
+                len,
                 names
                     .iter()
                     .map(|name| ctx.vm.strings.intern_dom(name))
@@ -127,11 +138,12 @@ pub(super) fn supports_key(vm: &mut VmInner, id: ObjectId, sid: StringId) -> Res
 
 pub(in crate::vm) fn keys(vm: &mut VmInner, id: ObjectId) -> Result<Vec<OwnKey>, VmError> {
     let (len, names) = prefix(vm, id)?;
-    let names_only = named_only(&vm.get_object(id).kind);
     let mut keys = Vec::with_capacity(len + names.len());
     keys.extend((0..len).map(OwnKey::Dense));
     for sid in names {
-        if (names_only || parse_array_index_u32(vm.strings.get(sid)).is_none())
+        // §3.9.6 step 3 includes out-of-range numeric names even though
+        // §3.9.1 does not give them a named descriptor. Avoid duplicates.
+        if !parse_array_index_u32(vm.strings.get(sid)).is_some_and(|i| (i as usize) < len)
             && visible_for_get(vm, id, sid)?
         {
             keys.push(OwnKey::Named(PropertyKey::String(sid)));
