@@ -16,7 +16,8 @@ use crate::IntrinsicSizes;
 /// `atomic` gives the outer contribution of an atomic inline on this context's inline axis.
 ///
 /// The items are cut into forced lines at each forced break. Max-content is the largest
-/// forced line, a line being the sum of its text and atomics. Min-content is the largest
+/// forced line, a line being the sum of its text and atomics, negative ones included, taken
+/// only where the line ends (a forced break or the end of content). Min-content is the largest
 /// piece, a piece being a stretch in which layout takes no soft wrap opportunity: a word of
 /// text, or an atomic, which has a soft wrap opportunity before and after it (CSS Text 3
 /// §5.5) and is one pack item in layout. An atomic adds its max-content contribution to a
@@ -51,8 +52,9 @@ pub(crate) fn inline_content_sizes(
                     if let Some(m) = measure_on_axis(font_db, &params, shown, axis) {
                         line += m.width;
                     }
-                    widest = widest.max(line);
+                    // A forced line ends here: only now is its sum final.
                     if shown.len() < text.len() {
+                        widest = widest.max(line);
                         line = 0.0;
                     }
                 };
@@ -69,11 +71,12 @@ pub(crate) fn inline_content_sizes(
                 let sizes = atomic(*entity);
                 min = min.max(sizes.min_content);
                 line += sizes.max_content;
-                widest = widest.max(line);
             }
             InlineItem::Placeholder(_) => {}
         }
     }
+    // The end of content ends the last forced line.
+    let widest = widest.max(line);
     let min = min.max(0.0);
     IntrinsicSizes {
         min_content: min,

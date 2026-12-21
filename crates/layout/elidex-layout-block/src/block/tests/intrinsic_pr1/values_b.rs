@@ -194,6 +194,25 @@ fn case27_negative_margin_takes_from_the_line() {
     case.done();
 }
 
+/// Case 27, trailing: the negative term comes last. A line's sum is final only where the line
+/// ends, so the third atomic takes 20px back from the 120px the first two reached, as layout's
+/// advance does (`place_item` adds each item's full width to `current_inline`).
+#[test]
+fn case27_negative_margin_at_the_end_of_the_line() {
+    let mut fx = Fx::new();
+    let d = fx.d();
+    fx.ib(d, 60.0);
+    fx.ib(d, 60.0);
+    fx.ib_with(d, 10.0, |s| s.margin_left = px(-30.0));
+    let mut case = Case::new("case 27, trailing");
+    case.eq(
+        "D > ib(60), ib(60), ib(10) margin-left -30",
+        fx.measure(d),
+        (60.0, 100.0),
+    );
+    case.done();
+}
+
 /// Case 28: a collapsible space at the end of a run, after an atomic, is added to max-content
 /// (the min-content prerequisite PR's instance 5).
 #[test]
