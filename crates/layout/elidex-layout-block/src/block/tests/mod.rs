@@ -89,11 +89,10 @@ fn make_block_child_with_break(
 fn base_input(font_db: &FontDatabase) -> crate::LayoutInput<'_> {
     crate::LayoutInput {
         available_height_if_indefinite: None,
-        containing_width_definite: true,
+        basis: crate::PercentageBasis::horizontal(elidex_plugin::CssSize::definite(400.0, 1000.0)),
         item_context: crate::ItemContext::NormalFlow,
         assigned: crate::UsedAssignment::default(),
         containing: elidex_plugin::CssSize::definite(400.0, 1000.0),
-        containing_inline_size: 400.0,
         offset: elidex_plugin::Point::ZERO,
         font_db,
         depth: 0,
@@ -121,4 +120,105 @@ fn make_dom_with_image(style: ComputedStyle, img_w: u32, img_h: u32) -> (EcsDom,
         },
     );
     (dom, img)
+}
+
+#[test]
+fn absolute_content_height_is_indefinite_for_descendant_percentages() {
+    use elidex_plugin::Position;
+    let (mut dom, root) = make_dom_with_block_div(ComputedStyle {
+        position: Position::Relative,
+        height: Dimension::Length(300.),
+        ..block_style()
+    });
+    let abs = make_block_child(&mut dom, root, 0.);
+    dom.world_mut()
+        .insert_one(
+            abs,
+            ComputedStyle {
+                position: Position::Absolute,
+                top: Dimension::ZERO,
+                width: Dimension::Length(200.),
+                height: Dimension::Auto,
+                bottom: Dimension::Auto,
+                ..block_style()
+            },
+        )
+        .unwrap();
+    make_block_child(&mut dom, abs, 100.);
+    let half = make_block_child(&mut dom, abs, 0.);
+    dom.world().get::<&mut ComputedStyle>(half).unwrap().height = Dimension::Percentage(50.);
+    make_block_child(&mut dom, half, 20.);
+    crate::layout_block_only(&mut dom, root, &base_input(&FontDatabase::new()));
+    let height = |e| {
+        dom.world()
+            .get::<&elidex_plugin::LayoutBox>(e)
+            .unwrap()
+            .content
+            .size
+            .height
+    };
+    assert_eq!((height(abs), height(half)), (120., 20.));
+}
+
+#[test]
+fn vertical_bfc_places_float_against_used_inline_extent() {
+    use elidex_plugin::{Overflow, WritingMode};
+    let (mut dom, root) = make_dom_with_block_div(ComputedStyle {
+        writing_mode: WritingMode::VerticalLr,
+        overflow_x: Overflow::Hidden,
+        overflow_y: Overflow::Hidden,
+        ..block_style()
+    });
+    let f = make_float_child(&mut dom, root, Float::Right, 20., 80.);
+    dom.world()
+        .get::<&mut ComputedStyle>(f)
+        .unwrap()
+        .writing_mode = WritingMode::VerticalLr;
+    let fonts = FontDatabase::new();
+    let mut input = base_input(&fonts);
+    input.containing = elidex_plugin::CssSize::width_only(800.);
+    input.basis = crate::PercentageBasis::horizontal(input.containing);
+    let lb = crate::layout_block_only(&mut dom, root, &input).layout_box;
+    let y = dom
+        .world()
+        .get::<&elidex_plugin::LayoutBox>(f)
+        .unwrap()
+        .content
+        .origin
+        .y;
+    assert_eq!((lb.content.size.height, y), (800., 720.));
+
+    // Auto floats also use the available extent to cap shrink-to-fit.
+    dom.world().get::<&mut ComputedStyle>(f).unwrap().height = Dimension::Auto;
+    let child = make_block_child(&mut dom, f, 80.);
+    dom.world().get::<&mut ComputedStyle>(child).unwrap().width = Dimension::Length(80.);
+    crate::layout_block_only(&mut dom, root, &input);
+    let content = dom
+        .world()
+        .get::<&elidex_plugin::LayoutBox>(f)
+        .unwrap()
+        .content;
+    assert_eq!((content.size.height, content.origin.y), (80., 720.));
+}
+
+#[test]
+fn orthogonal_intrinsic_padding_uses_indefinite_parent_inline_axis() {
+    let mut style = ComputedStyle {
+        writing_mode: elidex_plugin::WritingMode::VerticalLr,
+        width: Dimension::Length(20.),
+        height: Dimension::Length(100.),
+        ..block_style()
+    };
+    style.padding.left = Dimension::Percentage(10.);
+    let (mut dom, child) = make_dom_with_block_div(style);
+    let fonts = FontDatabase::new();
+    let env = crate::LayoutEnv::from_input(&base_input(&fonts), crate::layout_block_only);
+    let size = crate::intrinsic::intrinsic_on_parent_axis(
+        &mut dom,
+        child,
+        elidex_plugin::WritingMode::HorizontalTb,
+        &env,
+        |_, _, _, _| unreachable!(),
+    );
+    assert_eq!((size.min_content, size.max_content), (20., 20.));
 }

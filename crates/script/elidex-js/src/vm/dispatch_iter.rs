@@ -1,11 +1,19 @@
 //! Iterator-protocol opcode handlers extracted from the main dispatch loop.
 
+use super::array_index::{OwnKey, OwnSnapshot};
 use super::coerce::{get_property, PROTO_CHAIN_LIMIT};
-use super::ops::DENSE_ARRAY_LEN_LIMIT;
 use super::value::{
-    ForInState, JsValue, Object, ObjectKind, PropertyKey, PropertyStorage, VmError,
+    ForInCursor, ForInState, JsValue, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage,
+    StringId, VmError, VmErrorKind,
 };
 use super::VmInner;
+
+/// ECMA-262 §7.4.11 distinguishes incoming throws from every other completion.
+#[derive(Clone, Copy)]
+pub(super) enum CloseCompletion {
+    Throw,
+    NonThrow,
+}
 
 /// Format a `usize` into a stack-allocated buffer, returning a `&str`.
 /// Avoids heap allocation from `i.to_string()`.
@@ -49,33 +57,14 @@ impl VmInner {
             Some(_) => return Err(VmError::type_error("@@iterator must return an object")),
             None => return Err(VmError::type_error("value is not iterable")),
         };
-        let result = self.spread_iter_loop(iterator, arr_val);
-        if result.is_err() {
-            // IteratorClose (§7.4.11): if .return() also throws, its error
-            // takes precedence over the original iteration error.
-            if let JsValue::Object(iter_id) = iterator {
-                let return_key = PropertyKey::String(self.well_known.return_str);
-                if let Some(return_result) = get_property(self, iter_id, return_key) {
-                    let return_fn = self.resolve_property(return_result, iterator)?;
-                    self.call_value(return_fn, iterator, &[])?;
-                }
-            }
-            return result;
-        }
-        Ok(())
-    }
-
-    /// Inner loop for [`Self::op_array_spread`] — extracted so iteration errors can
-    /// be caught and `IteratorClose` called before propagating.
-    fn spread_iter_loop(&mut self, iterator: JsValue, arr_val: JsValue) -> Result<(), VmError> {
-        while let Some(value) = self.iter_next(iterator)? {
+        let (mut frame, next) = self.root_iterator(iterator)?;
+        // ECMA-262 §§13.2.4.1, 13.3.8.1: ArrayAccumulation and
+        // ArgumentListEvaluation propagate IteratorStepValue failures
+        // directly, without looking up return.
+        while let Some(value) = frame.iter_next_with_method(iterator, next)? {
             if let JsValue::Object(arr_id) = arr_val {
-                let arr = self.get_object_mut(arr_id);
-                if let ObjectKind::Array { ref mut elements } = arr.kind {
-                    if elements.len() >= DENSE_ARRAY_LEN_LIMIT {
-                        return Err(VmError::range_error("Array allocation failed"));
-                    }
-                    elements.push(value);
+                if let Some(index) = frame.get_object(arr_id).kind.array_len() {
+                    frame.write_array_index(arr_id, index, value)?;
                 }
             }
         }
@@ -88,15 +77,56 @@ impl VmInner {
     /// For strings, looks up `@@iterator` on `String.prototype`.
     pub(super) fn op_get_iterator(&mut self) -> Result<(), VmError> {
         let val = self.pop()?;
-        if let Some(iter) = self.resolve_iterator(val)? {
-            if matches!(iter, JsValue::Object(_)) {
-                self.stack.push(iter);
-            } else {
-                return Err(VmError::type_error("@@iterator must return an object"));
-            }
-        } else {
+        let Some(iterator) = self.resolve_iterator(val)? else {
             return Err(VmError::type_error("value is not iterable"));
+        };
+        let record = {
+            let (mut frame, next) = self.root_iterator(iterator)?;
+            frame.alloc_object(Object {
+                kind: ObjectKind::IteratorRecord {
+                    iterator,
+                    next,
+                    done: false,
+                },
+                storage: PropertyStorage::shaped(super::shape::ROOT_SHAPE),
+                prototype: None,
+                extensible: false,
+            })
+        };
+        self.stack.push(JsValue::Object(record));
+        Ok(())
+    }
+
+    fn iterator_parts(&self) -> Result<(JsValue, JsValue, bool), VmError> {
+        if let JsValue::Object(id) = self.peek()? {
+            if let ObjectKind::IteratorRecord {
+                iterator,
+                next,
+                done,
+            } = &self.get_object(id).kind
+            {
+                return Ok((*iterator, *next, *done));
+            }
         }
+        Err(VmError::internal("expected iterator record"))
+    }
+
+    fn mark_iterator_done(&mut self) -> Result<(), VmError> {
+        if let JsValue::Object(id) = self.peek()? {
+            if let ObjectKind::IteratorRecord { done, .. } = &mut self.get_object_mut(id).kind {
+                *done = true;
+                return Ok(());
+            }
+        }
+        Err(VmError::internal("expected iterator record"))
+    }
+
+    /// ECMA-262 §15.5.5 yield* calls the saved method with the resume value.
+    pub(super) fn op_unpack_iterator(&mut self) -> Result<(), VmError> {
+        let (iterator, next, _) = self.iterator_parts()?;
+        self.pop()?;
+        self.stack.push(iterator);
+        self.stack.push(next);
         Ok(())
     }
 
@@ -136,235 +166,250 @@ impl VmInner {
         Ok(None)
     }
 
-    /// `Op::ForInIterator` — collect enumerable string keys from the object
-    /// and its prototype chain into a `ForInIterator` object.
+    /// ECMA-262 §§14.7.5.6 and 14.7.5.10.1. Keep the source on the
+    /// operand stack while boxing it and allocating the iterator.
     pub(super) fn op_for_in_iterator(&mut self) -> Result<(), VmError> {
-        let obj = self.pop()?;
-        // Collect enumerable string keys from the object and its
-        // prototype chain, skipping shadowed properties.
-        let keys = if let JsValue::Object(obj_id) = obj {
-            // DOMStringMap (HTMLElement.dataset) for-in: yield only
-            // the supported property names (camelCase keys backing
-            // each `data-*` attribute) per WebIDL §3.10.  No
-            // ordinary own keys are visible (the wrapper is sealed
-            // with `extensible: false`), and prototype enumeration
-            // skips because `Object.prototype` has no enumerable
-            // properties.
-            #[cfg(feature = "engine")]
-            if let Some(keys) = self.try_named_property_exotic_keys(obj_id)? {
-                let iter_obj = self.alloc_object(Object {
-                    kind: ObjectKind::ForInIterator(ForInState { keys, index: 0 }),
-                    storage: PropertyStorage::shaped(super::shape::ROOT_SHAPE),
-                    prototype: None,
-                    extensible: true,
-                });
-                self.stack.push(JsValue::Object(iter_obj));
-                return Ok(());
-            }
-            let mut keys = Vec::new();
-            let mut seen = std::collections::HashSet::new();
-            let mut current = Some(obj_id);
-            // ECMA-262 §10.1.11.1 OrdinaryOwnPropertyKeys: integer indices in ascending numeric order first,
-            // then string keys in insertion order.
-            if let Some(obj_ref) = self.objects[obj_id.0 as usize].as_ref() {
-                // Collect integer indices from elements (non-Empty) + storage.
-                let mut index_keys: Vec<(usize, super::value::StringId)> = Vec::new();
-                let mut non_index_keys: Vec<super::value::StringId> = Vec::new();
-                if let ObjectKind::Array { ref elements } = obj_ref.kind {
-                    let mut buf = [0u8; 20];
-                    for (i, elem) in elements.iter().enumerate() {
-                        if !elem.is_empty() {
-                            let s = format_usize(i, &mut buf);
-                            let idx_str = self.strings.intern(s);
-                            if seen.insert(idx_str) {
-                                index_keys.push((i, idx_str));
-                            }
-                        }
-                    }
-                }
-                // Own storage properties on the first object.
-                for (key, attrs) in obj_ref.storage.iter_keys(&self.shapes) {
-                    if let PropertyKey::String(sid) = key {
-                        if attrs.enumerable && seen.insert(sid) {
-                            let units = self.strings.get(sid);
-                            if let Some(idx) = super::ops::parse_array_index_u16(units) {
-                                index_keys.push((idx, sid));
-                            } else {
-                                non_index_keys.push(sid);
-                            }
-                        }
-                    }
-                }
-                index_keys.sort_unstable_by_key(|(idx, _)| *idx);
-                keys.extend(index_keys.into_iter().map(|(_, sid)| sid));
-                keys.extend(non_index_keys);
-                // Continue with prototype chain (skip obj_id, already processed).
-                current = obj_ref.prototype;
-            }
-            // Prototype-chain cap matches `find_inherited_property` /
-            // bind depth: prevents attacker-built deep chains from causing
-            // unbounded iteration in `for (k in obj)`.
-            let mut hops = 0usize;
-            while let Some(id) = current {
-                if hops >= PROTO_CHAIN_LIMIT {
-                    return Err(VmError::range_error(
-                        "Prototype chain depth exceeded in for-in iteration",
-                    ));
-                }
-                hops += 1;
-                let obj_ref = self.objects[id.0 as usize]
-                    .as_ref()
-                    .ok_or_else(|| VmError::type_error("cannot iterate freed object"))?;
-                for (key, attrs) in obj_ref.storage.iter_keys(&self.shapes) {
-                    if let PropertyKey::String(sid) = key {
-                        if attrs.enumerable && seen.insert(sid) {
-                            keys.push(sid);
-                        }
-                    }
-                }
-                current = obj_ref.prototype;
-            }
-            keys
+        let value = self.peek()?;
+        let current = if value.is_nullish() {
+            None
         } else {
-            Vec::new()
+            let id = super::coerce::to_object(self, value)?;
+            *self.stack.last_mut().expect("source") = JsValue::Object(id);
+            Some(id)
         };
-        let iter_obj = self.alloc_object(Object {
-            kind: ObjectKind::ForInIterator(ForInState { keys, index: 0 }),
+        let iter = self.alloc_object(Object {
+            kind: ObjectKind::ForInIterator(ForInState {
+                current,
+                cursor: current.map(|_| Box::default()),
+            }),
             storage: PropertyStorage::shaped(super::shape::ROOT_SHAPE),
             prototype: None,
             extensible: true,
         });
-        self.stack.push(JsValue::Object(iter_obj));
+        *self.stack.last_mut().expect("source") = JsValue::Object(iter);
         Ok(())
     }
 
-    /// `Op::ForInNext` — advance the for-in iterator, pushing the next key
-    /// and a done flag.
+    fn for_in_state(&mut self, iter: ObjectId) -> &mut ForInState {
+        let ObjectKind::ForInIterator(state) = &mut self.get_object_mut(iter).kind else {
+            unreachable!("ForInNext requires a for-in iterator")
+        };
+        state
+    }
+
     pub(super) fn op_for_in_next(&mut self) -> Result<(), VmError> {
-        // Stack: [iterator] → [iterator key done]
-        let iter_val = *self
-            .stack
-            .last()
-            .ok_or_else(|| VmError::internal("empty stack on ForInNext"))?;
-        if let JsValue::Object(iter_id) = iter_val {
-            let iter_obj = self.objects[iter_id.0 as usize]
-                .as_mut()
-                .ok_or_else(|| VmError::internal("freed for-in iterator"))?;
-            if let ObjectKind::ForInIterator(state) = &mut iter_obj.kind {
-                if state.index < state.keys.len() {
-                    let key_sid = state.keys[state.index];
-                    state.index += 1;
-                    let key_val = JsValue::String(key_sid);
-                    self.stack.push(key_val);
-                    self.stack.push(JsValue::Boolean(false)); // not done
-                } else {
-                    self.stack.push(JsValue::Undefined);
-                    self.stack.push(JsValue::Boolean(true)); // done
-                }
+        let JsValue::Object(iter) = self.peek()? else {
+            return Err(VmError::internal("expected for-in iterator"));
+        };
+        // The cursor contains no heap handles. Leave current in the
+        // stack-rooted iterator across host calls and drop it on failure.
+        let state = self.for_in_state(iter);
+        let next = if let (Some(id), Some(mut cursor)) = (state.current, state.cursor.take()) {
+            let result = self.next_for_in_key(iter, id, &mut cursor);
+            let state = self.for_in_state(iter);
+            if matches!(result, Ok(Some(_))) {
+                state.cursor = Some(cursor);
             } else {
-                self.stack.push(JsValue::Undefined);
-                self.stack.push(JsValue::Boolean(true));
+                state.current = None;
             }
+            result?
         } else {
-            self.stack.push(JsValue::Undefined);
-            self.stack.push(JsValue::Boolean(true));
-        }
+            None
+        };
+        self.stack
+            .push(next.map_or(JsValue::Undefined, JsValue::String));
+        self.stack.push(JsValue::Boolean(next.is_none()));
         Ok(())
+    }
+
+    /// §14.7.5.10.2.1. Snapshot each tier on entry. A deleted
+    /// candidate does not shadow a later inherited property.
+    fn next_for_in_key(
+        &mut self,
+        iter: ObjectId,
+        mut id: ObjectId,
+        cursor: &mut ForInCursor,
+    ) -> Result<Option<StringId>, VmError> {
+        loop {
+            if cursor.remaining.is_none() {
+                // Array length is a permanent non-enumerable own key
+                // outside named storage. Record its shadow at tier entry.
+                if self.get_object(id).kind.array_len().is_some() {
+                    cursor.visited.insert(self.well_known.length);
+                }
+                let keys = self.for_in_keys(id)?;
+                cursor.visited.reserve(keys.len());
+                cursor.remaining = Some(keys.enumerate());
+            }
+            for (pos, key) in cursor.remaining.as_mut().expect("tier snapshot") {
+                let name = match key {
+                    OwnKey::Named(PropertyKey::Symbol(_)) => continue,
+                    OwnKey::Named(PropertyKey::String(s)) => s,
+                    OwnKey::Dense(i) => self.strings.intern(format_usize(i, &mut [0; 20])),
+                };
+                let hashbrown::hash_set::Entry::Vacant(entry) = cursor.visited.entry(name) else {
+                    continue;
+                };
+                if let Some(enumerable) = self.for_in_enumerable(id, key, name, pos)? {
+                    entry.insert();
+                    if enumerable {
+                        return Ok(Some(name));
+                    }
+                }
+            }
+            let Some(proto) = self.get_object(id).prototype else {
+                return Ok(None);
+            };
+            if cursor.hops >= PROTO_CHAIN_LIMIT {
+                return Err(VmError::range_error(
+                    "Prototype chain depth exceeded in for-in iteration",
+                ));
+            }
+            cursor.hops += 1;
+            cursor.remaining = None;
+            id = proto;
+            self.for_in_state(iter).current = Some(id);
+        }
+    }
+
+    fn for_in_keys(&mut self, id: ObjectId) -> Result<std::vec::IntoIter<OwnKey>, VmError> {
+        #[cfg(feature = "engine")]
+        if let Some(keys) = self.try_named_property_exotic_keys(id)? {
+            return Ok(keys
+                .into_iter()
+                .map(|s| OwnKey::Named(PropertyKey::String(s)))
+                .collect::<Vec<_>>()
+                .into_iter());
+        }
+        Ok(OwnSnapshot::for_in(self, id))
+    }
+
+    fn for_in_enumerable(
+        &mut self,
+        id: ObjectId,
+        key: OwnKey,
+        name: StringId,
+        pos: usize,
+    ) -> Result<Option<bool>, VmError> {
+        #[cfg(feature = "engine")]
+        match self.get_object(id).kind {
+            ObjectKind::DOMStringMap { .. } => {
+                return super::host::dataset::try_has(self, id, JsValue::String(name)).transpose()
+            }
+            #[cfg(feature = "compat-webapi")]
+            ObjectKind::Storage { .. } => {
+                return super::host::storage::try_has(self, id, JsValue::String(name))
+                    .transpose()
+                    .map(|present| present.filter(|&v| v))
+            }
+            _ => {}
+        }
+        // Named keys usually retain their insertion position. Check the
+        // current shape and key before using the slot, since numeric ordering
+        // and mutations can both change the correspondence.
+        if let (OwnKey::Named(k), PropertyStorage::Shaped { shape, .. }) =
+            (key, &self.get_object(id).storage)
+        {
+            if let Some((stored, attrs)) = self.shapes[*shape as usize].ordered_entries.get(pos) {
+                if *stored == k {
+                    return Ok(Some(attrs.enumerable));
+                }
+            }
+        }
+        #[cfg(not(feature = "engine"))]
+        let _ = name;
+        Ok(key.current(self, id).map(|p| p.enumerable))
     }
 
     /// `Op::IteratorNext` — call `iterator.next()` and push `value` + `done`.
     pub(super) fn op_iterator_next(&mut self) -> Result<(), VmError> {
-        let iter_val = *self
-            .stack
-            .last()
-            .ok_or_else(|| VmError::internal("empty stack on IteratorNext"))?;
-        match self.iter_next(iter_val) {
-            Ok(Some(value)) => {
-                self.stack.push(value);
-                self.stack.push(JsValue::Boolean(false));
+        let (iterator, next, done) = self.iterator_parts()?;
+        let value = if done {
+            None
+        } else {
+            // ECMA-262 IteratorStepValue sets [[Done]] on exhaustion and
+            // on abrupt completion of next, done or value access.
+            let step = self.iter_next_with_method(iterator, next);
+            if !matches!(step, Ok(Some(_))) {
+                self.mark_iterator_done()?;
             }
-            Ok(None) => {
-                self.stack.push(JsValue::Undefined);
-                self.stack.push(JsValue::Boolean(true));
-            }
-            Err(e) => return Err(e),
-        }
+            step?
+        };
+        self.stack.push(value.unwrap_or(JsValue::Undefined));
+        self.stack.push(JsValue::Boolean(value.is_none()));
         Ok(())
     }
 
     /// `Op::IteratorRest` — collect remaining iterator elements into a new array.
     pub(super) fn op_iterator_rest(&mut self) -> Result<(), VmError> {
-        let iter_val = self.pop()?;
-        // Root collected elements on the stack so GC (triggered by
-        // alloc_object) can see them.
-        let stack_root_base = self.stack.len();
-        loop {
-            match self.iter_next(iter_val) {
-                Ok(Some(value)) => {
-                    if self.stack.len() - stack_root_base >= DENSE_ARRAY_LEN_LIMIT {
-                        // §7.4.11: close iterator on abrupt completion;
-                        // if `.return()` throws, that takes precedence
-                        // over the range-error.
-                        self.stack.truncate(stack_root_base);
-                        let close_result = self.iter_close(iter_val);
-                        return Err(close_result
-                            .err()
-                            .unwrap_or_else(|| VmError::range_error("Array allocation failed")));
-                    }
-                    self.stack.push(value);
-                }
-                Ok(None) => break,
-                Err(e) => {
-                    // `.next()` threw — iterator abandoned, no close.
-                    self.stack.truncate(stack_root_base);
-                    return Err(e);
-                }
-            }
-        }
-        // Copy elements (keeping originals on stack as GC roots during alloc).
-        let elements: Vec<JsValue> = self.stack[stack_root_base..].to_vec();
-        // create_array_object may trigger GC — elements are rooted on the stack.
-        let arr = self.create_array_object(elements);
-        // Now safe to remove the temporary roots.
-        self.stack.truncate(stack_root_base);
+        let (iterator, next, done) = self.iterator_parts()?;
+        let elements = if done {
+            Ok(Vec::new())
+        } else {
+            self.collect_remaining(iterator, next, "Array allocation failed")
+        };
+        self.pop()?;
+        let arr = self.create_array_object(elements?);
         self.stack.push(JsValue::Object(arr));
         Ok(())
     }
 
-    /// `Op::IteratorClose` — call `iterator.return()` if present.
-    pub(super) fn op_iterator_close(&mut self) -> Result<(), VmError> {
-        let iter_val = self.pop()?;
-        self.iter_close(iter_val)
+    /// `Op::IteratorClose` — keep the record rooted across the return getter and call.
+    pub(super) fn op_iterator_close(&mut self, completion: CloseCompletion) -> Result<(), VmError> {
+        let (iterator, _, done) = self.iterator_parts()?;
+        let result = if done {
+            Ok(())
+        } else {
+            self.mark_iterator_done()?;
+            self.iter_close(iterator, completion)
+        };
+        self.pop()?;
+        result
     }
 
-    /// IteratorClose (§7.4.11) on an iterator value already held by the
-    /// caller — does not pop from the stack.  Invokes `iterator.return()`
-    /// if present; no-op for non-object iterators.  Used by abrupt
-    /// completion paths (e.g. `collect_iterator` / `op_iterator_rest`
-    /// aborting on `DENSE_ARRAY_LEN_LIMIT`) where the spec requires
-    /// closing the iterator and, if `.return()` itself throws, having
-    /// that new throw take precedence over the triggering abrupt
-    /// completion.
-    ///
-    /// `iter_val` is rooted on `self.stack` for the duration of the
-    /// `.return()` call — without this the iterator would only be
-    /// held in a Rust local, and a user-defined `.return()` that
-    /// triggers GC could collect it mid-call.  Callers therefore do
-    /// not need to root the iterator themselves.
-    pub(crate) fn iter_close(&mut self, iter_val: JsValue) -> Result<(), VmError> {
-        let JsValue::Object(iter_id) = iter_val else {
+    /// Native callers keep their original error in Rust. Root any thrown
+    /// JS value just as IteratorCloseThrow does on the operand stack.
+    pub(super) fn close_on_throw(&mut self, iterator: JsValue, error: VmError) -> VmError {
+        let mut frame = self.push_stack_scope();
+        if let VmErrorKind::ThrowValue(value) = error.kind {
+            frame.stack.push(value);
+        }
+        let _ = frame.iter_close(iterator, CloseCompletion::Throw);
+        error
+    }
+
+    /// ECMA-262 §7.4.11 IteratorClose. GetMethod and Call run even on a
+    /// throw. Step 5 preserves it before either the error or object check.
+    pub(super) fn iter_close(
+        &mut self,
+        iterator: JsValue,
+        completion: CloseCompletion,
+    ) -> Result<(), VmError> {
+        let mut frame = self.push_stack_scope();
+        frame.stack.push(iterator);
+        let inner = frame.call_iterator_return(iterator);
+        if matches!(completion, CloseCompletion::Throw) {
             return Ok(());
+        }
+        match inner? {
+            None | Some(JsValue::Object(_)) => Ok(()),
+            Some(_) => Err(VmError::type_error(
+                "iterator.return() must return an object",
+            )),
+        }
+    }
+
+    /// GetMethod (§7.3.10) treats null and undefined as absent. Keep a
+    /// present method's result distinct even when it returns undefined.
+    fn call_iterator_return(&mut self, iterator: JsValue) -> Result<Option<JsValue>, VmError> {
+        let JsValue::Object(id) = iterator else {
+            return Err(VmError::type_error("iterator must be an object"));
         };
-        self.stack.push(iter_val);
-        let return_key = PropertyKey::String(self.well_known.return_str);
-        let result = match get_property(self, iter_id, return_key) {
-            Some(return_result) => match self.resolve_property(return_result, iter_val) {
-                Ok(return_fn) => self.call_value(return_fn, iter_val, &[]).map(|_| ()),
-                Err(e) => Err(e),
-            },
-            None => Ok(()),
-        };
-        self.stack.pop();
-        result
+        let key = PropertyKey::String(self.well_known.return_str);
+        let method = self.get_property_value(id, key)?;
+        if method.is_nullish() {
+            return Ok(None);
+        }
+        self.call_value(method, iterator, &[]).map(Some)
     }
 }

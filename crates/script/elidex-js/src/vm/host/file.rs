@@ -26,14 +26,8 @@
 //!
 //! ## Scope
 //!
-//! - `new File(bits, name, options?)` — `bits` = `Array<BufferSource |
-//!   Blob | USVString>`; `options` = `{type?: USVString, lastModified?:
-//!   long long, endings?: "transparent" | "native"}`.  Reuses
-//!   `Blob`'s `collect_blob_parts_bytes` (now `endings`-aware) so
-//!   File and Blob ctors share the same iterator-protocol + part
-//!   coercion path.
-//! - `.name` exposes the filename stored by the constructor. See
-//!   `native_file_constructor` for the VM’s slash conversion.
+//! - File and Blob share BlobPart conversion and byte processing.
+//! - `.name` preserves the supplied USVString (File API §4.1 step 2).
 //! - `.lastModified` IDL readonly attr (long long, epoch ms; default
 //!   `Date.now()` at construction time per FileAPI §4.1 step 3).
 //! - File API §4.1 step 1 delegates to blob-part processing (§3.1.1).
@@ -42,17 +36,15 @@
 
 #![cfg(feature = "engine")]
 
-use std::sync::Arc;
-
 use super::super::shape::{self, PropertyAttrs};
 use super::super::value::{
     JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage, StringId,
     VmError,
 };
+use super::super::webidl_string::to_usv_string;
 use super::super::{NativeFn, VmInner};
 use super::blob::{
-    collect_blob_parts_bytes_with_endings, parse_blob_options_endings, parse_blob_options_type,
-    BlobData, EndingsKind,
+    parse_blob_options_endings, parse_blob_options_type, process_blob_parts, BlobData, EndingsKind,
 };
 use super::events::install_ctor;
 
@@ -182,24 +174,12 @@ fn native_file_constructor(
     let name_arg = args[1];
     let options_arg = args.get(2).copied().unwrap_or(JsValue::Undefined);
 
-    // Parse `options` first so `endings` is known before bits coercion
-    // (need to thread endings into the per-part normalize step).
-    let (type_sid, endings, last_modified_ms) = parse_file_options(ctx, options_arg)?;
-
-    // Coerce bits using Blob's helper extended with the endings flag.
-    // File API §4.1 step 1 uses the blob-part algorithm in §3.1.1.
-    let bytes: Arc<[u8]> = collect_blob_parts_bytes_with_endings(ctx, bits_arg, endings)?;
-
-    // File API §4.1 step 2 uses the supplied USVString filename directly.
-    // The VM additionally replaces each slash with a colon.
-    let name_sid_raw = super::super::coerce::to_string(ctx.vm, name_arg)?;
-    let name_str = ctx.vm.strings.get_utf8(name_sid_raw);
-    let name_sid = if name_str.contains('/') {
-        let replaced = name_str.replace('/', ":");
-        ctx.vm.strings.intern(&replaced)
-    } else {
-        name_sid_raw
-    };
+    let (bytes, (name_sid, type_sid, last_modified_ms)) =
+        process_blob_parts(ctx, Some(bits_arg), |ctx| {
+            let name = to_usv_string(ctx, name_arg)?;
+            let (mime, endings, modified) = parse_file_options(ctx, options_arg)?;
+            Ok((endings, (name, mime, modified)))
+        })?;
 
     // Promote the pre-allocated Ordinary instance to File — do not
     // touch `prototype` so the `new.target.prototype` chain installed
@@ -238,8 +218,9 @@ fn parse_file_options(
             super::super::natives_date::now_epoch_ms(),
         )),
         JsValue::Object(opts_id) => {
-            let type_sid = parse_blob_options_type(ctx, options)?;
+            // Web IDL §3.2.17 visits inherited members first, in lexical order.
             let endings = parse_blob_options_endings(ctx, options, "File")?;
+            let type_sid = parse_blob_options_type(ctx, options)?;
             let last_modified_key = PropertyKey::String(ctx.vm.well_known.last_modified);
             let last_modified_val = ctx.get_property_value(opts_id, last_modified_key)?;
             let last_modified_ms = match last_modified_val {

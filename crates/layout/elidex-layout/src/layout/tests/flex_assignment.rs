@@ -53,11 +53,10 @@ fn run_at_generation(dom: &mut EcsDom, parent: Entity, width: f32, generation: u
     let fonts = FontDatabase::new();
     let input = LayoutInput {
         available_height_if_indefinite: None,
-        containing_width_definite: true,
+        basis: elidex_layout_block::PercentageBasis::horizontal(CssSize::width_only(width)),
         item_context: elidex_layout_block::ItemContext::NormalFlow,
         assigned: UsedAssignment::default(),
         containing: CssSize::width_only(width),
-        containing_inline_size: width,
         offset: Point::ZERO,
         font_db: &fonts,
         depth: 0,
@@ -359,7 +358,7 @@ fn empty_and_depth_limited_boxes_keep_assigned_zero_and_signed_edges() {
         for depth in [0, elidex_layout_block::MAX_LAYOUT_DEPTH] {
             let input = LayoutInput {
                 available_height_if_indefinite: None,
-                containing_width_definite: true,
+                basis: elidex_layout_block::PercentageBasis::horizontal(CssSize::width_only(100.0)),
                 item_context: elidex_layout_block::ItemContext::NormalFlow,
                 assigned: UsedAssignment {
                     content: Size {
@@ -379,7 +378,6 @@ fn empty_and_depth_limited_boxes_keep_assigned_zero_and_signed_edges() {
                     ..Default::default()
                 },
                 containing: CssSize::width_only(100.0),
-                containing_inline_size: 100.0,
                 offset: Point::new(10.0, 20.0),
                 font_db: &fonts,
                 depth,
@@ -720,7 +718,7 @@ fn empty_vertical_table_direct_receiver_clamps_only_the_missing_axis() {
         let fonts = FontDatabase::new();
         let input = LayoutInput {
             available_height_if_indefinite: None,
-            containing_width_definite: true,
+            basis: elidex_layout_block::PercentageBasis::horizontal(CssSize::width_only(200.0)),
             item_context: elidex_layout_block::ItemContext::NormalFlow,
             assigned: UsedAssignment {
                 content: Size {
@@ -730,7 +728,6 @@ fn empty_vertical_table_direct_receiver_clamps_only_the_missing_axis() {
                 ..UsedAssignment::default()
             },
             containing: CssSize::width_only(200.0),
-            containing_inline_size: 200.0,
             offset: Point::ZERO,
             font_db: &fonts,
             depth: 0,

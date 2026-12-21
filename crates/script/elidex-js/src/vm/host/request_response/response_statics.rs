@@ -115,7 +115,7 @@ pub(super) fn native_response_static_redirect(
     let headers_id = g.create_headers(HeadersGuard::None);
     let location_name = g.strings.intern("location");
     if let Some(state) = g.headers_states.get_mut(&headers_id) {
-        state.list.push((location_name, abs_url_sid));
+        state.list_mut().push((location_name, abs_url_sid));
         state.guard = HeadersGuard::Immutable;
     }
     let empty_sid = g.well_known.empty;

@@ -406,6 +406,8 @@ fn refire(
     request: ObjectId,
     op: &RequestOperation,
 ) -> Result<JsValue, VmError> {
+    // A key getter may have advanced the cursor or aborted its transaction.
+    require_iterable(ctx, cursor_id, "cursor iteration")?;
     request::async_execute(ctx, None, None, op, Some(cursor_id), Some(request))?;
     if let Some(c) = ctx.vm.idb_cursor_states.get_mut(&cursor_id) {
         c.got_value = false;

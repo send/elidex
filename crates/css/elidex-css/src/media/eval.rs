@@ -228,17 +228,12 @@ fn resolve_calc(expr: &CalcExpr, env: &MediaEnvironment) -> f64 {
 /// viewport units against the queried viewport.
 #[allow(clippy::match_same_arms)] // `px` (identity) is kept explicit alongside the non_exhaustive fallback.
 fn resolve_px(value: f64, unit: LengthUnit, env: &MediaEnvironment) -> f64 {
+    if let Some(basis) = unit.viewport_basis(env.viewport_width, env.viewport_height) {
+        return value / 100. * basis;
+    }
     match unit {
         LengthUnit::Px => value,
         LengthUnit::Em | LengthUnit::Rem => value * env.root_font_size_px,
-        LengthUnit::Vw | LengthUnit::Lvw => value / 100.0 * env.viewport_width,
-        LengthUnit::Vh | LengthUnit::Lvh => value / 100.0 * env.viewport_height,
-        LengthUnit::Vmin | LengthUnit::Lvmin => {
-            value / 100.0 * env.viewport_width.min(env.viewport_height)
-        }
-        LengthUnit::Vmax | LengthUnit::Lvmax => {
-            value / 100.0 * env.viewport_width.max(env.viewport_height)
-        }
         // Physical calc leaves use the same CSS Values §6.2 ratio as literals.
         _ => value * unit.physical_px_ratio().unwrap_or(1.0),
     }

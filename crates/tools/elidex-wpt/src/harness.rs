@@ -2,11 +2,11 @@
 
 use std::collections::HashMap;
 
-use elidex_css::{parse_selector_from_str, parse_stylesheet, Origin};
+use elidex_css::{parse_selector_from_str, parse_stylesheet_with_registry, Origin};
 use elidex_ecs::{EcsDom, Entity, TagType};
 use elidex_html_parser::parse_html;
 use elidex_plugin::ComputedStyle;
-use elidex_style::{resolve_styles, serialize_resolved_value};
+use elidex_style::{resolve_styles, resolved_value_for_element};
 
 /// A single WPT-style test case.
 #[derive(Debug, Clone, serde::Deserialize)]
@@ -35,19 +35,34 @@ pub struct WptTestResult {
 /// Run a single test case and return the result.
 #[must_use]
 pub fn run_test_case(test: &WptTestCase) -> WptTestResult {
-    let parsed = parse_html(&test.html);
-    let mut dom = parsed.dom;
-    let stylesheet = parse_stylesheet(&test.css, Origin::Author);
-    resolve_styles(
-        &mut dom,
-        &[&stylesheet],
-        elidex_plugin::Size::new(1280.0, 720.0),
-    );
+    let mut parsed = parse_html(&test.html);
+    run_on_document(test, &mut parsed.dom, parsed.document)
+}
 
+fn run_on_document(test: &WptTestCase, dom: &mut EcsDom, document: Entity) -> WptTestResult {
+    let stylesheet = parse_stylesheet_with_registry(
+        &test.css,
+        Origin::Author,
+        elidex_style::default_css_property_registry(),
+    );
+    resolve_styles(dom, &[&stylesheet], elidex_plugin::Size::new(1280.0, 720.0));
+
+    let needs_layout = test.expected.values().any(|props| {
+        props
+            .keys()
+            .any(|prop| elidex_style::needs_screen_geometry(prop))
+    });
+    if needs_layout {
+        elidex_layout::layout_tree(
+            dom,
+            elidex_plugin::Size::new(1280., 720.),
+            &elidex_text::FontDatabase::new(),
+        );
+    }
     let mut failures = Vec::new();
 
     for (selector_str, props) in &test.expected {
-        let entity = find_element_by_selector(&dom, parsed.document, selector_str);
+        let entity = find_element_by_selector(dom, document, selector_str);
         let Some(entity) = entity else {
             failures.push(format!("selector '{selector_str}' matched no element"));
             continue;
@@ -78,7 +93,13 @@ pub fn run_test_case(test: &WptTestCase) -> WptTestResult {
             // production, not worked around here; a list-property test will
             // then correctly fail until it lands. No list-property test
             // cases exist today.
-            let computed_str = serialize_resolved_value(prop, &style);
+            let computed_str = resolved_value_for_element(
+                prop,
+                &style,
+                dom,
+                entity,
+                needs_layout.then(|| elidex_layout::is_replaced(dom, entity)),
+            );
             if computed_str != *expected_str {
                 failures.push(format!(
                     "{selector_str} {{ {prop}: expected '{expected_str}', got '{computed_str}' }}"
@@ -235,6 +256,47 @@ mod tests {
     // resolved-value tests are added once that production gap is fixed (a
     // property-aware separator fixes production and this harness together),
     // not against a harness-local list serializer.
+
+    #[test]
+    fn geometry_uses_the_laid_out_target() {
+        let test = case(
+            "resolved geometry",
+            "<div><p></p></div>",
+            "div {width:300px} p {width:50%;height:40px;transform-origin:25% 50%}",
+            &[
+                ("p", "width", "150px"),
+                ("p", "transform-origin", "37.5px, 20px"),
+            ],
+        );
+        let result = run_test_case(&test);
+        assert!(result.passed, "{:?}", result.failures);
+    }
+
+    #[test]
+    fn moving_the_same_box_preserves_local_origin() {
+        use elidex_plugin::BoxModel;
+        let mut test = case(
+            "local origin",
+            "<div></div>",
+            "",
+            &[("div", "transform-origin", "25px, 20px")],
+        );
+        let mut parsed = parse_html(&test.html);
+        let target = find_element_by_selector(&parsed.dom, parsed.document, "div").unwrap();
+        for (x, y) in [(11., 13.), (31., 7.)] {
+            test.css = format!("div{{position:absolute;left:{x}px;top:{y}px;width:100px;height:40px;transform-origin:25% 50%;transform:scale(2)}}");
+            let result = run_on_document(&test, &mut parsed.dom, parsed.document);
+            assert!(result.passed, "{:?}", result.failures);
+            let rect = parsed
+                .dom
+                .screen_geometry()
+                .unwrap()
+                .principal_fragment(target)
+                .unwrap()
+                .border_box();
+            assert_eq!((rect.origin.x, rect.origin.y), (x, y));
+        }
+    }
 
     #[test]
     fn empty_suite() {

@@ -9,7 +9,7 @@ use crate::arena::NodeId;
 use crate::ast::*;
 use crate::span::Span;
 
-use super::{has_use_strict, BindingKind, ScopeKind, ScopeState};
+use super::{has_use_strict, BindingKind, ScopeKind, ScopePart, ScopeState};
 
 /// Visit a statement for scope analysis.
 #[allow(clippy::too_many_lines)]
@@ -71,7 +71,7 @@ pub(super) fn visit_stmt(prog: &Program, state: &mut ScopeState, stmt_id: NodeId
         }
 
         StmtKind::Block(body) => {
-            state.push_scope(ScopeKind::Block, state.is_strict(), span);
+            state.push_stmt_scope(stmt_id, ScopePart::Body, ScopeKind::Block, span);
             for &s in body {
                 visit_stmt(prog, state, s);
             }
@@ -85,7 +85,7 @@ pub(super) fn visit_stmt(prog: &Program, state: &mut ScopeState, stmt_id: NodeId
             body,
         } => {
             state.visit_loop(|state| {
-                state.push_scope(ScopeKind::Block, state.is_strict(), span);
+                state.push_stmt_scope(stmt_id, ScopePart::Body, ScopeKind::Block, span);
                 if let Some(init) = init {
                     match init {
                         ForInit::Declaration { kind, declarators } => {
@@ -116,7 +116,7 @@ pub(super) fn visit_stmt(prog: &Program, state: &mut ScopeState, stmt_id: NodeId
             left, right, body, ..
         } => {
             state.visit_loop(|state| {
-                state.push_scope(ScopeKind::Block, state.is_strict(), span);
+                state.push_stmt_scope(stmt_id, ScopePart::Body, ScopeKind::Block, span);
                 match left {
                     ForInOfLeft::Declaration { kind, pattern } => {
                         visit_pattern_binding(prog, state, *pattern, (*kind).into());
@@ -134,7 +134,7 @@ pub(super) fn visit_stmt(prog: &Program, state: &mut ScopeState, stmt_id: NodeId
             cases,
         } => {
             visit_expr(prog, state, *discriminant);
-            state.push_scope(ScopeKind::Block, state.is_strict(), span);
+            state.push_stmt_scope(stmt_id, ScopePart::Body, ScopeKind::Block, span);
             for case in cases {
                 if let Some(t) = case.test {
                     visit_expr(prog, state, t);
@@ -151,14 +151,14 @@ pub(super) fn visit_stmt(prog: &Program, state: &mut ScopeState, stmt_id: NodeId
             handler,
             finalizer,
         } => {
-            state.push_scope(ScopeKind::Block, state.is_strict(), span);
+            state.push_stmt_scope(stmt_id, ScopePart::TryBlock, ScopeKind::Block, span);
             for &s in block {
                 visit_stmt(prog, state, s);
             }
             state.pop_scope();
 
             if let Some(h) = handler {
-                state.push_scope(ScopeKind::Catch, state.is_strict(), h.span);
+                state.push_stmt_scope(stmt_id, ScopePart::Catch, ScopeKind::Catch, h.span);
                 if let Some(p) = h.param {
                     visit_pattern_binding(prog, state, p, BindingKind::CatchParam);
                 }
@@ -169,7 +169,7 @@ pub(super) fn visit_stmt(prog: &Program, state: &mut ScopeState, stmt_id: NodeId
             }
 
             if let Some(f) = finalizer {
-                state.push_scope(ScopeKind::Block, state.is_strict(), span);
+                state.push_stmt_scope(stmt_id, ScopePart::Finalizer, ScopeKind::Block, span);
                 for &s in f {
                     visit_stmt(prog, state, s);
                 }
@@ -291,9 +291,21 @@ pub(super) fn visit_expr(prog: &Program, state: &mut ScopeState, expr_id: NodeId
             }
         }
 
-        ExprKind::Binary { left, right, .. } | ExprKind::Logical { left, right, .. } => {
-            visit_expr(prog, state, *left);
-            visit_expr(prog, state, *right);
+        // The parser builds `a + b + …` without nesting, so the left operands can be deeper
+        // than the recursion limit.
+        ExprKind::Binary { .. } | ExprKind::Logical { .. } => {
+            let mut leftmost = expr_id;
+            let mut rights = Vec::new();
+            while let ExprKind::Binary { left, right, .. } | ExprKind::Logical { left, right, .. } =
+                &prog.exprs.get(leftmost).kind
+            {
+                leftmost = *left;
+                rights.push(*right);
+            }
+            visit_expr(prog, state, leftmost);
+            for right in rights.into_iter().rev() {
+                visit_expr(prog, state, right);
+            }
         }
 
         ExprKind::DynamicImport { source, options } => {
@@ -405,7 +417,7 @@ pub(super) fn visit_expr(prog: &Program, state: &mut ScopeState, expr_id: NodeId
         ExprKind::Function(f) => visit_function(prog, state, f, true),
         ExprKind::Class(c) => visit_class(prog, state, c),
         ExprKind::Arrow(arrow) => {
-            state.push_scope(ScopeKind::Function, state.is_strict(), arrow.span);
+            state.push_expression_scope(ScopeKind::Function, state.is_strict(), arrow.span);
             let arrow_scope_idx = state.current_scope();
             state.scopes[arrow_scope_idx].is_arrow = true;
             visit_params(prog, state, &arrow.params);
@@ -459,7 +471,7 @@ fn visit_function(prog: &Program, state: &mut ScopeState, func: &Function, is_ex
         });
     }
 
-    state.push_scope(ScopeKind::Function, is_strict, func.span);
+    state.push_expression_scope(ScopeKind::Function, is_strict, func.span);
 
     if is_expression {
         if let Some(name) = func.name {
@@ -541,7 +553,7 @@ fn visit_class(prog: &Program, state: &mut ScopeState, class: &Class) {
 
     // B26: create inner scope for class name (visible within class body).
     // B9: class bodies are always strict (ECMA-262 §15.7.1).
-    state.push_scope(ScopeKind::Block, true, class.span);
+    state.push_expression_scope(ScopeKind::Block, true, class.span);
     if let Some(name) = class.name {
         let scope = state.current_scope();
         state.add_binding(prog, scope, name, BindingKind::Class, class.span, false);
@@ -552,6 +564,17 @@ fn visit_class(prog: &Program, state: &mut ScopeState, class: &Class) {
 
 fn visit_class_body(prog: &Program, state: &mut ScopeState, body: &[ClassMember]) {
     for member in body {
+        if let ClassMemberKind::Method {
+            key: PropertyKey::Computed(key),
+            ..
+        }
+        | ClassMemberKind::Property {
+            key: PropertyKey::Computed(key),
+            ..
+        } = &member.kind
+        {
+            visit_expr(prog, state, *key);
+        }
         match &member.kind {
             ClassMemberKind::Method { function: f, .. }
             | ClassMemberKind::PrivateMethod { function: f, .. } => {
@@ -563,7 +586,7 @@ fn visit_class_body(prog: &Program, state: &mut ScopeState, body: &[ClassMember]
             }
             ClassMemberKind::StaticBlock(stmts) => {
                 // B9: class body is always strict
-                state.push_scope(ScopeKind::StaticBlock, true, member.span);
+                state.push_expression_scope(ScopeKind::StaticBlock, true, member.span);
                 for &s in stmts {
                     visit_stmt(prog, state, s);
                 }

@@ -1,7 +1,6 @@
 //! Object and array creation opcode handlers extracted from the main dispatch loop.
 
 use super::coerce;
-use super::ops::{parse_array_index_u16, DENSE_ARRAY_LEN_LIMIT};
 use super::value::{JsValue, ObjectKind, PropertyKey, PropertyValue, VmError};
 use super::VmInner;
 
@@ -27,6 +26,11 @@ impl VmInner {
         let val = self.pop()?;
         let obj_val = self.peek()?;
         if let JsValue::Object(id) = obj_val {
+            // A field initializer can receive an Array returned by super().
+            // CreateDataProperty cannot replace its non-configurable length.
+            if self.is_array_length(id, pk) {
+                return Err(VmError::type_error("Cannot redefine array length"));
+            }
             // Sync global object writes to the globals HashMap.
             if id == self.global_object {
                 self.globals.insert(name_id, val);
@@ -47,6 +51,13 @@ impl VmInner {
         if let JsValue::Object(id) = obj_val {
             match self.make_property_key(key) {
                 Ok(pk) => {
+                    if self.is_array_length(id, pk) {
+                        self.throw_error(
+                            VmError::type_error("Cannot redefine array length"),
+                            entry_frame_depth,
+                        )?;
+                        return Ok(());
+                    }
                     // Sync global object writes to globals HashMap.
                     if id == self.global_object {
                         if let PropertyKey::String(sid) = pk {
@@ -105,11 +116,8 @@ impl VmInner {
         let val = self.pop()?;
         let arr_val = self.peek()?;
         if let JsValue::Object(id) = arr_val {
-            if let ObjectKind::Array { ref mut elements } = self.get_object_mut(id).kind {
-                if elements.len() >= DENSE_ARRAY_LEN_LIMIT {
-                    return Err(VmError::range_error("Array allocation failed"));
-                }
-                elements.push(val);
+            if let Some(index) = self.get_object(id).kind.array_len() {
+                self.write_array_index(id, index, val)?;
             }
         }
         Ok(())
@@ -119,68 +127,56 @@ impl VmInner {
     pub(crate) fn op_array_hole(&mut self) -> Result<(), VmError> {
         let arr_val = self.peek()?;
         if let JsValue::Object(id) = arr_val {
-            if let ObjectKind::Array { ref mut elements } = self.get_object_mut(id).kind {
-                if elements.len() >= DENSE_ARRAY_LEN_LIMIT {
-                    return Err(VmError::range_error("Array allocation failed"));
-                }
-                elements.push(JsValue::Empty);
+            if let Some(index) = self.get_object(id).kind.array_len() {
+                self.write_array_index(id, index, JsValue::Empty)?;
             }
         }
+        Ok(())
+    }
+
+    /// §7.1.21 ToPropertyKey. Keep the operand rooted during user code.
+    pub(super) fn op_to_property_key(&mut self) -> Result<(), VmError> {
+        let key = self.peek()?;
+        let result = self
+            .to_primitive(key, "string")
+            .and_then(|v| self.make_property_key(v));
+        self.pop()?;
+        self.stack.push(match result? {
+            PropertyKey::String(s) => JsValue::String(s),
+            PropertyKey::Symbol(s) => JsValue::Symbol(s),
+        });
         Ok(())
     }
 
     /// `SpreadObject` — copy all enumerable own properties from source to target.
     /// Accessor properties invoke their getter via Get (ECMA-262 §7.3.25
     /// `CopyDataProperties` step 4.c.ii.1).
-    pub(crate) fn op_spread_object(&mut self) -> Result<(), VmError> {
+    pub(crate) fn op_spread_object(&mut self, count: u16) -> Result<(), VmError> {
+        let mut excluded = std::collections::HashSet::new();
+        for _ in 0..count {
+            excluded.insert(match self.pop()? {
+                JsValue::String(s) => PropertyKey::String(s),
+                JsValue::Symbol(s) => PropertyKey::Symbol(s),
+                _ => return Err(VmError::internal("invalid rest exclusion key")),
+            });
+        }
         let source = self.pop()?;
         let obj_val = self.peek()?;
         if let (JsValue::Object(src_id), JsValue::Object(dst_id)) = (source, obj_val) {
             let is_global = dst_id == self.global_object;
-            // §7.3.25 CopyDataProperties: snapshot keys in ES order, then Get per key.
-            // Array element indices (ascending) come before string keys.
-            let keys: Vec<PropertyKey> = {
-                let elem_indices: Vec<usize> = match &self.get_object(src_id).kind {
-                    ObjectKind::Array { ref elements } => elements
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, e)| !e.is_empty())
-                        .map(|(i, _)| i)
-                        .collect(),
-                    _ => Vec::new(),
-                };
-                let mut ks = Vec::new();
-                for i in elem_indices {
-                    let sid = self.strings.intern(&i.to_string());
-                    ks.push(PropertyKey::String(sid));
-                }
-                let obj = self.get_object(src_id);
-                for (k, attrs) in obj.storage.iter_keys(&self.shapes) {
-                    if attrs.enumerable {
-                        ks.push(k);
+            // ECMA-262 §7.3.25 CopyDataProperties. Source was popped above.
+            let mut scope = self.push_stack_scope();
+            scope.stack.push(source);
+            let mut keys = super::array_index::OwnSnapshot::new(&scope, src_id);
+            let excluded = (!excluded.is_empty()).then_some(&excluded);
+            while let Some((key, value)) = keys.next_value_excluding(&mut scope, false, excluded)? {
+                let key = key.materialize(&mut scope);
+                if is_global {
+                    if let PropertyKey::String(sid) = key {
+                        scope.globals.insert(sid, value);
                     }
                 }
-                ks
-            };
-            // GC safety: root resolved values on the stack while getters
-            // for subsequent properties may trigger allocations / GC.
-            let stack_base = self.stack.len();
-            for key in &keys {
-                let val = self.get_property_value(src_id, *key)?;
-                self.stack.push(val);
-            }
-            let values: Vec<JsValue> = self.stack.drain(stack_base..).collect();
-            let props: Vec<(PropertyKey, JsValue)> = keys.into_iter().zip(values).collect();
-            // Apply resolved values to destination.
-            if is_global {
-                for (k, v) in &props {
-                    if let PropertyKey::String(sid) = k {
-                        self.globals.insert(*sid, *v);
-                    }
-                }
-            }
-            for (k, v) in props {
-                self.upsert_data_property(dst_id, k, v, super::shape::PropertyAttrs::DATA);
+                scope.upsert_data_property(dst_id, key, value, super::shape::PropertyAttrs::DATA);
             }
         }
         Ok(())
@@ -221,34 +217,66 @@ impl VmInner {
         Ok(())
     }
 
-    /// Define a computed-key getter or setter accessor (class accessor,
+    /// Define a computed-key getter or setter accessor (object or class,
     /// ECMA-262 §15.4.5 MethodDefinitionEvaluation `get` / `set` productions).
     /// Stack: `[object key closure]` → `[object]`.
     pub(crate) fn op_define_computed_accessor(
         &mut self,
         is_getter: bool,
+        enumerable: bool,
         entry_frame_depth: usize,
     ) -> Result<(), VmError> {
         let closure = self.pop()?;
         let key_val = self.pop()?;
         let obj_val = self.peek()?;
         if let (JsValue::Object(obj_id), JsValue::Object(fn_id)) = (obj_val, closure) {
-            // B-2 (P0a-1 §5.2): the key's error is thrown where the element
-            // is evaluated (ECMA-262 §17 paragraph 1), like
-            // `op_define_computed_property`.
-            match self.make_property_key(key_val) {
-                // Class elements are non-enumerable: §15.4.5 takes `enumerable`
-                // as an argument and §15.7.13 ClassElementEvaluation passes
-                // `false`.
-                Ok(pk) => self.define_accessor_impl(obj_id, pk, fn_id, is_getter, false)?,
+            // Keep both operands alive while ToPropertyKey runs user code.
+            let key = {
+                let mut roots = self.push_stack_scope();
+                roots.stack.extend([key_val, closure]);
+                roots
+                    .to_primitive(key_val, "string")
+                    .and_then(|v| roots.make_property_key(v))
+            };
+            match key {
+                Ok(pk) => self.define_accessor_impl(obj_id, pk, fn_id, is_getter, enumerable)?,
                 Err(e) => self.throw_error(e, entry_frame_depth)?,
             }
         }
         Ok(())
     }
 
+    // §10.2.9 SetFunctionName. Preserve UTF-16 code units in property names
+    // and distinguish an absent Symbol description from an empty one.
+    fn set_accessor_name(&mut self, id: super::value::ObjectId, key: PropertyKey, getter: bool) {
+        let prefix = if getter { "get " } else { "set " };
+        let mut name: Vec<u16> = prefix.encode_utf16().collect();
+        match key {
+            PropertyKey::String(s) => name.extend_from_slice(self.strings.get(s)),
+            PropertyKey::Symbol(s) => {
+                if let Some(desc) = self.symbols[s.0 as usize].description {
+                    name.push(u16::from(b'['));
+                    name.extend_from_slice(self.strings.get(desc));
+                    name.push(u16::from(b']'));
+                }
+            }
+        }
+        let name = self.strings.intern_utf16(&name);
+        if let ObjectKind::Function(f) = &mut self.get_object_mut(id).kind {
+            f.name = Some(name);
+        }
+        self.define_shaped_property(
+            id,
+            PropertyKey::String(self.well_known.name),
+            PropertyValue::Data(JsValue::String(name)),
+            super::shape::PropertyAttrs {
+                configurable: true,
+                ..super::shape::PropertyAttrs::BUILTIN
+            },
+        );
+    }
+
     /// Shared implementation for `DefineGetter`/`DefineSetter`/`DefineComputedGetter`/`DefineComputedSetter`.
-    #[allow(clippy::too_many_lines)]
     fn define_accessor_impl(
         &mut self,
         obj_id: super::value::ObjectId,
@@ -262,6 +290,7 @@ impl VmInner {
             ReconfigureData,
             New,
         }
+        self.set_accessor_name(fn_id, pk, is_getter);
         let (init_get, init_set) = if is_getter {
             (Some(fn_id), None)
         } else {
@@ -305,15 +334,7 @@ impl VmInner {
                     }
                 };
                 if needs_reconfigure {
-                    let obj = self.objects[obj_id.0 as usize].as_mut().unwrap();
-                    if let super::value::PropertyStorage::Dictionary(vec) = &mut obj.storage {
-                        if let Some((_, prop)) = vec.iter_mut().find(|(k, _)| *k == pk) {
-                            prop.enumerable = accessor_attrs.enumerable;
-                            prop.configurable = accessor_attrs.configurable;
-                        }
-                    } else {
-                        self.reconfigure_property(obj_id, pk, accessor_attrs, None);
-                    }
+                    self.reconfigure_property(obj_id, pk, accessor_attrs, None);
                 }
             }
             AccessorAction::ReconfigureData => {
@@ -321,21 +342,7 @@ impl VmInner {
                     getter: init_get,
                     setter: init_set,
                 };
-                let obj = self.objects[obj_id.0 as usize].as_ref().unwrap();
-                let is_dict = matches!(&obj.storage, super::value::PropertyStorage::Dictionary(_));
-                if is_dict {
-                    let obj = self.objects[obj_id.0 as usize].as_mut().unwrap();
-                    if let super::value::PropertyStorage::Dictionary(vec) = &mut obj.storage {
-                        if let Some((_, prop)) = vec.iter_mut().find(|(k, _)| *k == pk) {
-                            prop.slot = accessor_slot;
-                            prop.writable = accessor_attrs.writable;
-                            prop.enumerable = accessor_attrs.enumerable;
-                            prop.configurable = accessor_attrs.configurable;
-                        }
-                    }
-                } else {
-                    self.reconfigure_property(obj_id, pk, accessor_attrs, Some(accessor_slot));
-                }
+                self.reconfigure_property(obj_id, pk, accessor_attrs, Some(accessor_slot));
             }
             AccessorAction::New => {
                 if !self.get_object(obj_id).extensible {
@@ -400,21 +407,6 @@ impl VmInner {
                 "Cannot use 'in' operator to search for property in non-object",
             ));
         };
-        // DOMStringMap (HTMLElement.dataset) named-property exotic
-        // [[HasProperty]] — `'fooBar' in el.dataset` must check the
-        // supported-name set (data-* attributes), not the ordinary
-        // own + prototype walk (the wrapper is sealed and inherits
-        // no own members).  Symbol keys fall through to ordinary so
-        // `Symbol.iterator in dataset` resolves via Object.prototype.
-        #[cfg(feature = "engine")]
-        if matches!(
-            self.get_object(obj_id).kind,
-            ObjectKind::DOMStringMap { .. }
-        ) {
-            if let Some(result) = super::host::dataset::try_has(self, obj_id, lhs) {
-                return result;
-            }
-        }
         // Storage (`localStorage` / `sessionStorage`) named-property
         // exotic [[HasProperty]] — `'k' in localStorage` checks the
         // stored-name set.  Built-in method names (`getItem` /
@@ -427,22 +419,11 @@ impl VmInner {
             }
         }
         let pk = self.make_property_key(lhs)?;
-        let obj = self.get_object(obj_id);
-        Ok(match (&obj.kind, &pk) {
-            (ObjectKind::Array { ref elements }, PropertyKey::String(key_id)) => {
-                let key_units = self.strings.get(*key_id);
-                if let Some(idx) = parse_array_index_u16(key_units) {
-                    if idx < elements.len() && !elements[idx].is_empty() {
-                        true
-                    } else {
-                        // Index beyond elements or hole — fall back to property storage.
-                        coerce::get_property(self, obj_id, pk).is_some()
-                    }
-                } else {
-                    coerce::get_property(self, obj_id, pk).is_some()
-                }
+        if let Some(i) = self.array_index_key(obj_id, pk) {
+            if self.get_object(obj_id).kind.has_dense_element(i) {
+                return Ok(true);
             }
-            _ => coerce::get_property(self, obj_id, pk).is_some(),
-        })
+        }
+        Ok(self.lookup_property(obj_id, pk)?.is_some())
     }
 }

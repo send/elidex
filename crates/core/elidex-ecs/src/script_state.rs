@@ -1,0 +1,68 @@
+//! The state of a script element (WHATWG HTML §4.12.1.1 Processing model).
+
+use hecs::Entity;
+
+/// What HTML keeps about one script element.
+///
+/// An element without the component has HTML's initial values, which are
+/// [`ScriptState::default`]. The parsers write it when they create a script
+/// element, *prepare the script element* updates it (`elidex-script-element`),
+/// and a clone takes over *already started*.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScriptState {
+    /// *Already started*: the element never runs again.
+    pub already_started: bool,
+    /// *Parser document*. An element that has one is *parser-inserted*.
+    pub parser_document: Option<Entity>,
+    /// *Intended document*: where the script may run if its parser prepares it.
+    pub intended_document: Option<Entity>,
+    /// *Force async*.
+    pub force_async: bool,
+}
+
+impl Default for ScriptState {
+    fn default() -> Self {
+        Self {
+            already_started: false,
+            parser_document: None,
+            intended_document: None,
+            force_async: true,
+        }
+    }
+}
+
+impl ScriptState {
+    /// The state of a script element that the parser of `document` creates
+    /// (HTML §13.2.6.4.4, a start tag "script", steps 2 to 4).
+    #[must_use]
+    pub fn parsed_in(document: Entity) -> Self {
+        Self {
+            already_started: false,
+            parser_document: Some(document),
+            intended_document: Some(document),
+            force_async: false,
+        }
+    }
+
+    /// The state of a script element that an ordinary fragment parser creates
+    /// (the same start tag, steps 2 to 5). It never runs, so the Document of
+    /// the fragment parser, which is gone afterwards, is not kept.
+    #[must_use]
+    pub fn parsed_in_fragment() -> Self {
+        Self {
+            already_started: true,
+            force_async: false,
+            ..Self::default()
+        }
+    }
+
+    /// The state of a clone of a started script (HTML §4.12.1.1, the cloning
+    /// steps): everything else has its initial value.
+    #[must_use]
+    pub fn started() -> Self {
+        Self {
+            already_started: true,
+            ..Self::default()
+        }
+    }
+}

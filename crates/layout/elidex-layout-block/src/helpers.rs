@@ -2,25 +2,10 @@
 
 use elidex_ecs::{EcsDom, Entity, ImageData};
 use elidex_plugin::{
-    AlignItems, AlignSelf, BoxSizing, ComputedStyle, Dimension, Display, EdgeSizes, Size,
-    WritingMode, WritingModeContext,
+    AlignItems, AlignSelf, ComputedStyle, Dimension, Display, EdgeSizes, Size, WritingModeContext,
 };
 
 use super::MAX_LAYOUT_DEPTH;
-
-/// Compute the inline-axis containing size from the element's writing mode.
-///
-/// Used when a layout function constructs `LayoutInput` for its children.
-/// In `horizontal-tb`, inline size equals physical width. In vertical writing
-/// modes, inline size equals physical height.
-#[must_use]
-pub fn compute_inline_containing(wm: WritingMode, width: f32, height: Option<f32>) -> f32 {
-    if wm.is_horizontal() {
-        width
-    } else {
-        height.unwrap_or(width)
-    }
-}
 
 /// Replace non-finite f32 values (NaN, infinity) with 0.0.
 #[must_use]
@@ -183,7 +168,7 @@ pub fn block_pb(wm: &WritingModeContext, padding: &EdgeSizes, border: &EdgeSizes
 pub fn resolve_dimension_value(dim: Dimension, containing: f32, auto_value: f32) -> f32 {
     match dim {
         Dimension::Length(px) => px,
-        Dimension::Percentage(pct) => containing * pct / 100.0,
+        Dimension::Percentage(pct) => elidex_plugin::css_resolve::percentage_of(containing, pct),
         Dimension::Auto => auto_value,
     }
 }
@@ -191,20 +176,22 @@ pub fn resolve_dimension_value(dim: Dimension, containing: f32, auto_value: f32)
 /// Resolve a `Dimension` to a pixel value for min/max constraints.
 ///
 /// `Auto` returns `default_value` (0.0 for min-*, infinity for max-*).
-/// Percentages against indefinite or non-positive containing sizes return
+/// Percentages against indefinite or negative containing sizes return
 /// `default_value`. Negative results are clamped to 0.
 #[must_use]
-pub fn resolve_min_max(dim: Dimension, containing: f32, default_value: f32) -> f32 {
+pub fn resolve_min_max(
+    dim: Dimension,
+    containing: impl Into<Option<f32>>,
+    default_value: f32,
+) -> f32 {
     match dim {
         Dimension::Length(px) if px.is_finite() => px.max(0.0),
-        Dimension::Percentage(pct) => {
-            // Guard against indefinite containing sizes (flex) and zero/negative.
-            if containing > 0.0 && containing < f32::MAX / 2.0 {
-                sanitize(containing * pct / 100.0).max(0.0)
-            } else {
-                default_value
-            }
-        }
+        Dimension::Percentage(pct) => containing
+            .into()
+            .filter(|size| (0.0..f32::MAX / 2.).contains(size))
+            .map_or(default_value, |size| {
+                elidex_plugin::css_resolve::percentage_of(size, pct).clamp(0., f32::MAX)
+            }),
         _ => default_value,
     }
 }
@@ -237,22 +224,12 @@ pub fn total_gap(count: usize, gap: f32) -> f32 {
 #[must_use]
 pub fn resolve_content_width(
     style: &ComputedStyle,
-    containing_width: f32,
+    input: &crate::LayoutInput<'_>,
     h_pb: f32,
     h_margin: f32,
 ) -> f32 {
-    let auto_value = (containing_width - h_margin - h_pb).max(0.0);
-    let mut w = sanitize(resolve_dimension_value(
-        style.width,
-        containing_width,
-        auto_value,
-    ));
-    if style.box_sizing == BoxSizing::BorderBox {
-        if let Dimension::Length(_) | Dimension::Percentage(_) = style.width {
-            w = (w - h_pb).max(0.0);
-        }
-    }
-    w
+    let auto = (input.containing.width - h_margin - h_pb).max(0.);
+    crate::block::AxisSizing::new(style, true).preferred(input.basis.size.width, auto, h_pb)
 }
 
 /// Adjust min/max constraint values for `box-sizing: border-box`.
@@ -327,30 +304,11 @@ pub fn restore_descendant_styles(dom: &mut EcsDom, saved: &[(Entity, ComputedSty
 pub fn resolve_explicit_height(
     style: &ComputedStyle,
     containing_height: Option<f32>,
+    padding: &EdgeSizes,
+    border: &EdgeSizes,
 ) -> Option<f32> {
-    let bb_pb = || {
-        let p = sanitize_padding(style);
-        let b = sanitize_border(style);
-        vertical_pb(&p, &b)
-    };
-    match style.height {
-        Dimension::Length(px) if px.is_finite() => {
-            if style.box_sizing == BoxSizing::BorderBox {
-                Some((px - bb_pb()).max(0.0))
-            } else {
-                Some(px)
-            }
-        }
-        Dimension::Percentage(pct) => containing_height.map(|ch| {
-            let resolved = ch * pct / 100.0;
-            if style.box_sizing == BoxSizing::BorderBox {
-                (resolved - bb_pb()).max(0.0)
-            } else {
-                resolved
-            }
-        }),
-        _ => None,
-    }
+    crate::block::AxisSizing::new(style, false)
+        .specified(containing_height, vertical_pb(padding, border))
 }
 
 /// Get composed children with `display: contents` flattened.
@@ -440,7 +398,9 @@ fn with_replaced_content<T>(
     }
 }
 
-pub(crate) fn is_replaced(dom: &EcsDom, entity: Entity) -> bool {
+/// Whether layout substitutes image, form control or frame content.
+#[must_use]
+pub fn is_replaced(dom: &EcsDom, entity: Entity) -> bool {
     with_replaced_content(dom, entity, |_| ()).is_some()
 }
 

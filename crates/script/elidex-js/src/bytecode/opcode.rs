@@ -9,8 +9,8 @@
 /// - No suffix: zero operands (1-byte instruction)
 /// - `u8`: one byte operand
 /// - `u16`: two-byte operand (little-endian)
-/// - `i16`: signed two-byte operand (jump offsets)
-/// - `Wide` prefix: doubles operand widths to u32/i32
+/// - `i32`: relative branch offset, `u32`: index, count or absolute handler position
+/// - `Wide` prefix: reserved
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Op {
@@ -25,7 +25,7 @@ pub enum Op {
     PushFalse,
     /// Operand: i8. `[ -- Number]`
     PushI8,
-    /// Operand: u16 (constant index). `[ -- value]`
+    /// Operand: u32 (constant index). `[ -- value]`
     PushConst,
     /// `[v -- v v]`
     Dup,
@@ -98,15 +98,15 @@ pub enum Op {
     SetUpvalue,
 
     // ── Global access ───────────────────────────────────────────────
-    /// Operand: u16 (constant index for name). `[ -- value]`
+    /// Operand: u32 (constant index for name). `[ -- value]`
     GetGlobal,
-    /// Operand: u16 (constant index for name). `[value -- value]`
+    /// Operand: u32 (constant index for name). `[value -- value]`
     SetGlobal,
 
     // ── Property access ─────────────────────────────────────────────
-    /// Operand: u16 (constant index for name). `[object -- value]`
+    /// Operand: u32 (constant index for name), u32 (property IC index). `[object -- value]`
     GetProp,
-    /// Operand: u16 (constant index for name). `[object value -- value]`
+    /// Operand: u32 (constant index for name), u32 (property IC index). `[object value -- value]`
     SetProp,
     /// `[object key -- value]`
     GetElem,
@@ -134,19 +134,19 @@ pub enum Op {
     GetElemRef,
     /// `[object key value -- value]`
     SetElem,
-    /// Operand: u16 (constant index). `[object -- bool]`
+    /// Operand: u32 (constant index). `[object -- bool]`
     DeleteProp,
     /// `[object key -- bool]`
     DeleteElem,
-    /// Operand: u16 (constant index for #name). `[object -- value]`
+    /// Operand: u32 (constant index for #name). `[object -- value]`
     GetPrivate,
-    /// Operand: u16 (constant index for #name). `[object value -- value]`
+    /// Operand: u32 (constant index for #name). `[object value -- value]`
     SetPrivate,
-    /// Operand: u16 (constant index). `[object -- bool]`
+    /// Operand: u32 (constant index). `[object -- bool]`
     PrivateIn,
-    /// Operand: u16 (constant index for name). `[ -- value]`
+    /// Operand: u32 (constant index for name). `[ -- value]`
     GetSuperProp,
-    /// Operand: u16 (constant index for name). `[value -- value]`
+    /// Operand: u32 (constant index for name). `[value -- value]`
     SetSuperProp,
     /// `[key -- value]`
     GetSuperElem,
@@ -191,7 +191,7 @@ pub enum Op {
     BitNot,
     /// `[a -- string]`
     TypeOf,
-    /// Operand: u16 (constant index for name). `[ -- string]`
+    /// Operand: u32 (constant index for name). `[ -- string]`
     /// Does NOT throw on unresolved globals.
     TypeOfGlobal,
     /// `[a -- undefined]`
@@ -201,7 +201,7 @@ pub enum Op {
     /// Operand: u16 (local index), u8 (0=postfix, 1=prefix). `[ -- value]`
     IncLocal,
     DecLocal,
-    /// Operand: u16 (name constant), u8 (prefix flag). `[object -- value]`
+    /// Operand: u32 (name constant), u8 (prefix flag). `[object -- value]`
     IncProp,
     DecProp,
     /// Operand: u8 (prefix flag). `[object key -- value]`
@@ -209,26 +209,28 @@ pub enum Op {
     DecElem,
 
     // ── Control flow ────────────────────────────────────────────────
-    /// Operand: i16 (relative offset). Unconditional jump.
+    /// Operand: i32 (relative offset). Unconditional jump.
     Jump,
-    /// Operand: i16. `[cond -- ]` Jump if falsy (pops).
+    /// Operand: i32. `[cond -- ]` Jump if falsy (pops).
     JumpIfFalse,
-    /// Operand: i16. `[cond -- ]` Jump if truthy (pops).
+    /// Operand: i32. `[cond -- ]` Jump if truthy (pops).
     JumpIfTrue,
-    /// Operand: i16. `[val -- val]` Jump if nullish (does NOT pop).
+    /// Operand: i32. `[val -- val]` Jump if nullish (does NOT pop).
     JumpIfNullish,
-    /// Operand: i16. `[val -- val]` Jump if NOT nullish (does NOT pop).
+    /// Operand: i32. `[val -- val]` Jump if NOT nullish (does NOT pop).
     JumpIfNotNullish,
 
     // ── Function operations ─────────────────────────────────────────
-    /// Operand: u8 (argc). `[callee arg0..argN -- result]`
+    /// Operand: u8 (argc), u32 (call IC index). `[callee arg0..argN -- result]`
     Call,
-    /// Operand: u8 (argc). `[receiver callee arg0..argN -- result]`
+    /// Operand: u8 (argc), u32 (call IC index). `[receiver callee arg0..argN -- result]`
     CallMethod,
     /// Operand: u8 (argc). `[constructor arg0..argN -- instance]`
     New,
     /// `[callee args_array -- result]`
     CallSpread,
+    /// `[receiver callee args_array -- result]`
+    CallMethodSpread,
     /// `[constructor args_array -- instance]`
     NewSpread,
     /// `[value -- ]` Return TOS from function.
@@ -237,28 +239,30 @@ pub enum Op {
     ReturnUndefined,
     /// `[ -- this]`
     PushThis,
-    /// Operand: u16 (constant index → CompiledFunction). `[ -- closure]`
+    /// Operand: u32 (constant index → CompiledFunction). `[ -- closure]`
     /// Followed by N upvalue descriptors.
     Closure,
 
     // ── Object/Array creation ───────────────────────────────────────
     /// `[ -- obj]`
     CreateObject,
-    /// Operand: u16 (constant index for name). `[object value -- object]`
+    /// Operand: u32 (constant index for name). `[object value -- object]`
     DefineProperty,
     /// `[object key value -- object]`
     DefineComputedProperty,
     /// Like DefineComputedProperty but non-enumerable (for class methods). `[object key value -- object]`
     DefineComputedMethod,
-    /// Operand: u16 (constant index for name), u8 (flags: bit 0 = enumerable). `[object closure -- object]`
+    /// Operand: u32 (constant index for name), u8 (flags: bit 0 = enumerable). `[object closure -- object]`
     DefineGetter,
-    /// Operand: u16 (constant index for name), u8 (flags: bit 0 = enumerable). `[object closure -- object]`
+    /// Operand: u32 (constant index for name), u8 (flags: bit 0 = enumerable). `[object closure -- object]`
     DefineSetter,
-    /// Computed-key getter: `[object key closure -- object]`. Non-enumerable (class accessor).
+    /// Computed-key getter: `[object key closure -- object]`. Operand: u8 (bit 0 = enumerable).
     DefineComputedGetter,
-    /// Computed-key setter: `[object key closure -- object]`. Non-enumerable (class accessor).
+    /// Computed-key setter: `[object key closure -- object]`. Operand: u8 (bit 0 = enumerable).
     DefineComputedSetter,
-    /// `[object source -- object]`
+    /// §7.1.21 ToPropertyKey. `[value -- string_or_symbol]`.
+    ToPropertyKey,
+    /// Operand: u16 excluded key count. `[object source keys... -- object]`
     SpreadObject,
     /// `[ -- array]`
     CreateArray,
@@ -270,48 +274,45 @@ pub enum Op {
     ArrayHole,
 
     // ── Template literals ───────────────────────────────────────────
-    /// Operand: u16 (count). `[s0..sN -- result]`
+    /// Operand: u32 (count). `[s0..sN -- result]`
     TemplateConcat,
     /// Operand: u8 (expr count). `[tag template_obj e0..eN -- result]`
     TaggedTemplate,
 
     // ── Destructuring ───────────────────────────────────────────────
-    /// `[iterable -- iterator]`
+    /// `[iterable -- record]`
     GetIterator,
-    /// `[iterator -- iterator value done]`
+    /// `[record -- iterator next]` for yield delegation.
+    UnpackIterator,
+    /// `[record -- record value done]`
     IteratorNext,
-    /// `[iterator -- ]`
+    /// `[record -- ]`
     IteratorClose,
-    /// `[iterator -- array]`
+    /// An incoming throw stays on the stack. [throw record -- throw]
+    IteratorCloseThrow,
+    /// `[record -- array]`
     IteratorRest,
-    /// Operand: u16 (constant index for name). `[object -- object value]`
+    /// Operand: u32 (constant index for name). `[object -- object value]`
     DestructureProp,
     /// `[object key -- object value]`
     DestructureElem,
     /// Operand: u16 (count of already-destructured keys). `[object key0..keyN -- rest_object]`
     ObjectRest,
-    /// Operand: i16 (jump offset). `[value -- value_or_replaced]`
+    /// Operand: i32 (jump offset). `[value -- value_or_replaced]`
     DefaultIfUndefined,
 
     // ── Exception handling ──────────────────────────────────────────
-    /// Operand: u16 (catch offset), u16 (finally offset; 0xFFFF = none).
+    /// Operand: u32 catch PC, u32 finally PC (u32::MAX = absent).
     PushExceptionHandler,
     /// `[ -- ]`
     PopExceptionHandler,
     /// `[value -- ]`
     Throw,
-    /// Operand: u16 (constant index of the message). `[ -- ]` Always throws a
+    /// Operand: u32 (constant index of the message). `[ -- ]` Always throws a
     /// `TypeError` carrying that message; control never falls through.
     ///
-    /// The emit path for a construct the compiler cannot yet lower. The umbrella's
-    /// **I-1** requires such a path to raise a *loud, **scoped*** error, and a
-    /// `CompileError` is loud but not scoped — it fails the whole script, so one
-    /// unsupported construct anywhere costs every other statement in the file.
-    /// This keeps the failure local to the statement that executes it, and
-    /// catchable, exactly as `Op::CheckTdz` does for the TDZ `ReferenceError`.
-    /// Reserve it for constructs that are genuinely unimplemented; a construct the
-    /// *language* rejects belongs in the parser or a `CompileError`.
-    ThrowUnsupported,
+    /// Used for reached immutable writes and scoped runtime rejections.
+    ThrowTypeError,
     /// `[ -- exception]`
     PushException,
     /// End-of-finally-body marker.  Consults `frame.pending_completion`
@@ -324,11 +325,11 @@ pub enum Op {
     EndFinally,
 
     // ── Class operations ────────────────────────────────────────────
-    /// Operand: u16 (constant index → class descriptor). `[super_or_undefined -- class]`
+    /// Operand: u32 (constant index → class descriptor). `[super_or_undefined -- class]`
     CreateClass,
-    /// Operand: u16 (name constant), u8 (flags: static|kind). `[class closure -- class]`
+    /// Operand: u32 (name constant), u8 (flags: static|kind). `[class closure -- class]`
     DefineMethod,
-    /// Operand: u16 (name constant), u8 (flags). `[class value -- class]`
+    /// Operand: u32 (name constant), u8 (flags). `[class value -- class]`
     DefineField,
     /// Operand: u8 (argc). `[arg0..argN -- this]`
     ///
@@ -378,12 +379,16 @@ pub enum Op {
     Debugger,
     /// Operand: u16 (module binding index). `[ -- value]`
     GetModuleVar,
-    /// Operand: u16 (jump table constant index). `[discriminant -- ]`
+    /// Operand: u32 (jump table constant index). `[discriminant -- ]`
     SwitchJump,
     /// `[object -- for_in_iterator]`
     ForInIterator,
     /// `[for_in_iterator -- for_in_iterator key done]`
     ForInNext,
+    /// `[value -- numeric]` ToNumeric followed by addition of a same-type unit.
+    IncrementNumeric,
+    /// `[value -- numeric]` ToNumeric followed by subtraction of a same-type unit.
+    DecrementNumeric,
     /// Next opcode uses 32-bit operands instead of 16-bit.
     Wide,
 }
@@ -445,7 +450,7 @@ impl Op {
             | Self::SetSuperProp
             | Self::GetSuperElem => ThisEnvRead::Reads,
 
-            // Creates the child function its u16 constant names: reads iff
+            // Creates the child function its u32 constant names: reads iff
             // that child is an arrow that observes the record.
             Self::Closure => ThisEnvRead::ByChildConstant,
 
@@ -522,6 +527,7 @@ impl Op {
             | Self::CallMethod
             | Self::New
             | Self::CallSpread
+            | Self::CallMethodSpread
             | Self::NewSpread
             | Self::Return
             | Self::ReturnUndefined
@@ -533,6 +539,7 @@ impl Op {
             | Self::DefineSetter
             | Self::DefineComputedGetter
             | Self::DefineComputedSetter
+            | Self::ToPropertyKey
             | Self::SpreadObject
             | Self::CreateArray
             | Self::ArrayPush
@@ -541,8 +548,10 @@ impl Op {
             | Self::TemplateConcat
             | Self::TaggedTemplate
             | Self::GetIterator
+            | Self::UnpackIterator
             | Self::IteratorNext
             | Self::IteratorClose
+            | Self::IteratorCloseThrow
             | Self::IteratorRest
             | Self::DestructureProp
             | Self::DestructureElem
@@ -551,7 +560,7 @@ impl Op {
             | Self::PushExceptionHandler
             | Self::PopExceptionHandler
             | Self::Throw
-            | Self::ThrowUnsupported
+            | Self::ThrowTypeError
             | Self::PushException
             | Self::EndFinally
             | Self::CreateClass
@@ -569,6 +578,8 @@ impl Op {
             | Self::SwitchJump
             | Self::ForInIterator
             | Self::ForInNext
+            | Self::IncrementNumeric
+            | Self::DecrementNumeric
             | Self::Wide => ThisEnvRead::No,
         }
     }
@@ -626,16 +637,16 @@ impl Op {
             | Self::CreateObject
             | Self::DefineComputedProperty
             | Self::DefineComputedMethod
-            | Self::DefineComputedGetter
-            | Self::DefineComputedSetter
-            | Self::SpreadObject
+            | Self::ToPropertyKey
             | Self::CreateArray
             | Self::ArrayPush
             | Self::ArraySpread
             | Self::ArrayHole
             | Self::GetIterator
+            | Self::UnpackIterator
             | Self::IteratorNext
             | Self::IteratorClose
+            | Self::IteratorCloseThrow
             | Self::IteratorRest
             | Self::DestructureElem
             | Self::PopExceptionHandler
@@ -649,6 +660,7 @@ impl Op {
             | Self::DynamicImport
             | Self::Debugger
             | Self::CallSpread
+            | Self::CallMethodSpread
             | Self::NewSpread
             | Self::SuperCallSpread
             | Self::ForInIterator
@@ -656,10 +668,14 @@ impl Op {
             | Self::CreateArguments
             | Self::SetPrototype
             | Self::AssertConstructor
+            | Self::IncrementNumeric
+            | Self::DecrementNumeric
             | Self::Wide => 0,
 
             // 1-byte operand (u8 or i8)
             Self::PushI8
+            | Self::DefineComputedGetter
+            | Self::DefineComputedSetter
             | Self::PopUnder
             | Self::New
             | Self::SuperCall
@@ -667,14 +683,18 @@ impl Op {
             | Self::IncElem
             | Self::DecElem => 1,
 
-            // 2-byte operand (u16 or i16)
-            Self::PushConst
+            // 2-byte operand (u16)
+            Self::SpreadObject
             | Self::GetLocal
             | Self::SetLocal
             | Self::CheckTdz
             | Self::InitLocal
             | Self::GetUpvalue
             | Self::SetUpvalue
+            | Self::GetModuleVar
+            | Self::ObjectRest => 2,
+            Self::IncLocal | Self::DecLocal => 3,
+            Self::PushConst
             | Self::GetGlobal
             | Self::SetGlobal
             | Self::DeleteProp
@@ -684,36 +704,28 @@ impl Op {
             | Self::GetSuperProp
             | Self::SetSuperProp
             | Self::TypeOfGlobal
+            | Self::Closure
+            | Self::DefineProperty
+            | Self::TemplateConcat
+            | Self::DestructureProp
+            | Self::CreateClass
+            | Self::ThrowTypeError
+            | Self::SwitchJump
             | Self::Jump
             | Self::JumpIfFalse
             | Self::JumpIfTrue
             | Self::JumpIfNullish
             | Self::JumpIfNotNullish
-            | Self::Closure
-            | Self::DefineProperty
-            | Self::TemplateConcat
-            | Self::DestructureProp
-            | Self::ObjectRest
-            | Self::DefaultIfUndefined
-            | Self::CreateClass
-            | Self::GetModuleVar
-            | Self::ThrowUnsupported
-            | Self::SwitchJump => 2,
-
-            // 3-byte operand (u8 + u16 call IC index, or u16 + u8)
+            | Self::DefaultIfUndefined => 4,
             Self::Call
             | Self::CallMethod
-            | Self::IncLocal
-            | Self::DecLocal
             | Self::IncProp
             | Self::DecProp
             | Self::DefineMethod
             | Self::DefineField
             | Self::DefineGetter
-            | Self::DefineSetter => 3,
-
-            // 4-byte operand (u16 + u16)
-            Self::GetProp | Self::SetProp | Self::PushExceptionHandler => 4,
+            | Self::DefineSetter => 5,
+            Self::GetProp | Self::SetProp | Self::PushExceptionHandler => 8,
         }
     }
 }

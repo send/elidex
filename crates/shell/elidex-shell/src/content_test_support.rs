@@ -188,11 +188,10 @@ fn finalize_test_content_state(
 ) -> ContentState {
     let viewport_cell = crate::ipc::ViewportCell::new(viewport);
     let mut state = ContentState::new(
-        content,
+        super::BrowserChannel::new(content, Box::new(|| {})),
         elidex_navigation::NavigationController::new(),
         pipeline,
         test_web_storage(),
-        Box::new(|| {}),
         viewport_cell,
         0,
         0,
@@ -341,8 +340,13 @@ pub(super) fn in_process_entry(state: &ContentState) -> &InProcessIframe {
 /// `parse_progressive_str` (strict first, tolerant fallback), as the loader
 /// parses a fetched document.
 pub(super) fn synth_loaded(html: &str, url: &str) -> elidex_navigation::LoadedDocument {
-    let parsed = elidex_html_parser::parse_progressive_str(html);
-    let scripts = elidex_navigation::extract_inline_scripts(&parsed.dom, parsed.document);
+    let mut parsed = elidex_html_parser::parse_progressive_str(html);
+    let scripts = elidex_navigation::prepare_inline_scripts(
+        &mut parsed.dom,
+        parsed.document,
+        &parsed.scripts,
+        elidex_plugin::SandboxingFlagSet::unsandboxed(),
+    );
     elidex_navigation::LoadedDocument {
         dom: parsed.dom,
         document: parsed.document,

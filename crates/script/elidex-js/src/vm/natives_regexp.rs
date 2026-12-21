@@ -5,9 +5,7 @@
 //! UTF-8 ↔ UTF-16 round-trip conversions and ensures that `lastIndex`,
 //! `.index`, and capture ranges are correct UTF-16 code unit indices.
 
-use super::value::{
-    JsValue, NativeContext, Object, ObjectKind, PropertyKey, PropertyStorage, VmError,
-};
+use super::value::{JsValue, NativeContext, ObjectKind, PropertyKey, VmError};
 
 /// Helper: intern a WTF-16 sub-slice.
 fn intern_u16_range(
@@ -128,12 +126,7 @@ pub(super) fn native_regexp_exec(
         }
     }
 
-    let arr_id = ctx.alloc_object(Object {
-        kind: ObjectKind::Array { elements },
-        storage: PropertyStorage::shaped(super::shape::ROOT_SHAPE),
-        prototype: ctx.vm.array_prototype,
-        extensible: true,
-    });
+    let arr_id = ctx.vm.create_array_object(elements);
 
     // .index is already a UTF-16 code unit index (no conversion).
     let index_key = PropertyKey::String(ctx.vm.well_known.index);

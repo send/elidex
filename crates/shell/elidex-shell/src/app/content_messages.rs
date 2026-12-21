@@ -1,11 +1,6 @@
 //! Browser-side drain of the content→browser IPC message stream.
-//!
-//! Extracted verbatim from `app/mod.rs` (no behavior change): the
-//! [`ContentToBrowser`] dispatcher is the browser-thread counterpart to the
-//! OS-event dispatcher in `threaded.rs`, and a self-contained cohesion seam, so it
-//! lives in its own module to keep `app/mod.rs` under the project's 1000-line
-//! guideline (touch-time split). [`App::drain_content_messages`] is invoked once per
-//! frame from `handle_redraw_threaded`; the per-tab drain cap lives here with it.
+//! A wake drains coordination traffic even when presentation is suspended.
+//! Every send queues a wake, so the per-tab cap cannot strand a backlog.
 
 use std::sync::Arc;
 
@@ -16,17 +11,18 @@ use super::tab::TabId;
 use super::App;
 
 impl App {
-    /// Maximum messages to drain per tab per frame.
+    /// Maximum messages to drain per tab per drain.
     ///
     /// Prevents a runaway content thread from monopolizing the browser thread's
-    /// event loop. Any remaining messages will be drained on the next frame.
+    /// event loop. Any remaining messages will be drained on the next wake.
     const MAX_DRAIN_PER_TAB: usize = 1000;
 
-    /// Drain all pending messages from all tabs.
+    /// Drain messages from all tabs. Return whether presentation is needed.
     #[allow(clippy::too_many_lines)]
-    pub(super) fn drain_content_messages(&mut self) {
+    pub(super) fn drain_content_messages(&mut self) -> bool {
+        let mut redraw = false;
         let Some(mgr) = &mut self.tab_manager else {
-            return;
+            return false;
         };
         let mut new_tab_urls: Vec<url::Url> = Vec::new();
         // Collect (source_tab_id, storage_change) for cross-tab broadcast.
@@ -37,26 +33,40 @@ impl App {
             Vec::new();
         for tab in mgr.tabs_mut() {
             let mut drained = 0;
-            while drained < Self::MAX_DRAIN_PER_TAB {
-                let Ok(msg) = tab.channel.try_recv() else {
-                    break;
+            while tab.connected && drained < Self::MAX_DRAIN_PER_TAB {
+                let msg = match tab.channel.try_recv() {
+                    Ok(msg) => msg,
+                    Err(crossbeam_channel::TryRecvError::Empty) => break,
+                    Err(crossbeam_channel::TryRecvError::Disconnected) => {
+                        // Keep the last frame and the tab itself available for closing.
+                        tab.connected = false;
+                        tab.current_origin = None;
+                        redraw |= tab.can_go_back || tab.can_go_forward;
+                        tab.can_go_back = false;
+                        tab.can_go_forward = false;
+                        break;
+                    }
                 };
                 drained += 1;
                 match msg {
                     ContentToBrowser::DisplayListReady(dl) => {
+                        redraw = true;
                         tab.display_list = dl;
                     }
                     ContentToBrowser::TitleChanged(title) => {
+                        redraw = true;
                         tab.window_title = title;
                     }
                     ContentToBrowser::NavigationState {
                         can_go_back,
                         can_go_forward,
                     } => {
+                        redraw = true;
                         tab.can_go_back = can_go_back;
                         tab.can_go_forward = can_go_forward;
                     }
                     ContentToBrowser::UrlChanged(url) => {
+                        redraw = true;
                         tab.chrome.set_url(&url);
                         tab.current_origin = Some(url.origin().ascii_serialization());
                         // Record visit in browser.sqlite history.
@@ -78,6 +88,7 @@ impl App {
                         );
                     }
                     ContentToBrowser::OpenNewTab(url) => {
+                        redraw = true;
                         new_tab_urls.push(url);
                     }
                     ContentToBrowser::FocusWindow => {
@@ -129,49 +140,20 @@ impl App {
                         update_via_cache,
                     } => {
                         if let Some(ref np) = self.network_process {
-                            // Acquire the per-origin Cache API connection (owned
-                            // Arc) up front, releasing the `origin_storage` borrow
-                            // immediately so `register` can take `&mut self.…`.
-                            let cache_conn = self.origin_storage.as_ref().and_then(|osm| {
-                                elidex_storage_core::OriginKey::from_url(&scope)
-                                    .and_then(|key| osm.cache_connection(&key).ok())
-                            });
-                            match cache_conn {
-                                Some(cache_conn) => {
-                                    self.sw_coordinator.register(
-                                        &script_url,
-                                        &scope,
-                                        &page_url,
-                                        update_via_cache,
-                                        cache_conn,
-                                        np,
-                                        &tab.channel,
-                                    );
-                                }
-                                None => {
-                                    // A SW with no Cache API connection is
-                                    // non-functional; skip the spawn, but the
-                                    // register() promise must STILL settle (never
-                                    // hang) — reply failure (§4 Part 1 hung-promise
-                                    // invariant).
-                                    let _ =
-                                        tab.channel
-                                            .send(crate::ipc::BrowserToContent::SwRegistered(
-                                            Box::new(crate::ipc::SwRegisteredData {
-                                                scope: scope.clone(),
-                                                success: false,
-                                                error: Some(
-                                                    elidex_api_sw::SwRegisterError::TypeError(
-                                                        "service worker cache storage unavailable"
-                                                            .to_owned(),
-                                                    ),
-                                                ),
-                                                worker: None,
-                                                update_via_cache,
-                                            }),
-                                        ));
-                                }
-                            }
+                            self.sw_coordinator.register(
+                                &script_url,
+                                &scope,
+                                &page_url,
+                                update_via_cache,
+                                |validated_scope| {
+                                    let storage = self.origin_storage.as_ref()?;
+                                    let key =
+                                        elidex_storage_core::OriginKey::from_url(validated_scope)?;
+                                    storage.cache_connection(&key).ok()
+                                },
+                                || np.create_renderer_handle(),
+                                &tab.channel,
+                            );
                         }
                     }
                     ContentToBrowser::SwUpdate { scope } => {
@@ -393,6 +375,156 @@ impl App {
                     wake,
                 );
                 mgr.create_tab(browser_chan, thread, chrome, title);
+            }
+        }
+        redraw
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::{
+        repaint::Repaint,
+        tab::TabManager,
+        test_support::{app_at, base},
+    };
+    use crate::content::BrowserChannel;
+    use crate::ipc::channel_pair;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn coordination_wakes_a_quiet_browser_without_requesting_frames() {
+        use ContentToBrowser as Msg;
+        let mut app = app_at("<p>idle</p>", base());
+        let (browser, raw) = channel_pair();
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let sent = wakes.clone();
+        let content = BrowserChannel::new(
+            raw,
+            Box::new(move || {
+                sent.fetch_add(1, Ordering::SeqCst);
+            }),
+        );
+        let mut tabs = TabManager::new();
+        tabs.create_tab(
+            browser,
+            std::thread::spawn(|| {}),
+            crate::chrome::ChromeState::new(None),
+            String::new(),
+        );
+        app.tab_manager = Some(tabs);
+        let mut repaint = Repaint::default();
+        let mut frames = 0;
+        for hidden in [false, true] {
+            repaint.set_occluded(hidden);
+            let origin = base().origin().ascii_serialization();
+            let messages = [
+                Msg::StorageChanged {
+                    origin: origin.clone(),
+                    key: None,
+                    old_value: None,
+                    new_value: None,
+                    url: base().into(),
+                },
+                Msg::IdbVersionChangeRequest {
+                    request_id: 1,
+                    origin: origin.clone(),
+                    db_name: "db".into(),
+                    old_version: 1,
+                    new_version: Some(2),
+                },
+                Msg::IdbConnectionsClosed {
+                    request_id: 1,
+                    db_name: "db".into(),
+                },
+                Msg::SwRegister {
+                    script_url: base(),
+                    scope: base(),
+                    origin: origin.clone(),
+                    page_url: base(),
+                    update_via_cache: elidex_api_sw::UpdateViaCache::default(),
+                },
+                Msg::SwUpdate { scope: base() },
+                Msg::SwUnregister { scope: base() },
+                Msg::SwPostMessage {
+                    scope: base(),
+                    data: String::new(),
+                    origin,
+                    client_id: String::new(),
+                },
+                Msg::ManifestDiscovered { url: base() },
+                Msg::NavigationFailed {
+                    url: base(),
+                    error: "test".into(),
+                },
+            ];
+            for msg in messages {
+                let before = wakes.load(Ordering::SeqCst);
+                content.send(msg).unwrap();
+                assert_eq!(wakes.load(Ordering::SeqCst), before + 1);
+                repaint.after_messages(app.pump_browser_messages(), || frames += 1);
+                assert!(app
+                    .tab_manager
+                    .as_ref()
+                    .unwrap()
+                    .active_tab()
+                    .unwrap()
+                    .channel
+                    .is_empty());
+                assert_eq!(frames, 0);
+                assert!(!app.pump_browser_messages());
+                assert_eq!(wakes.load(Ordering::SeqCst), before + 1);
+            }
+        }
+        content.send(Msg::TitleChanged("hidden".into())).unwrap();
+        let changed = app.pump_browser_messages();
+        assert!(changed);
+        repaint.after_messages(changed, || frames += 1);
+        assert_eq!(frames, 0);
+        repaint.set_occluded(false);
+        content.send(Msg::TitleChanged("visible".into())).unwrap();
+        repaint.after_messages(app.pump_browser_messages(), || frames += 1);
+        repaint.after_messages(app.pump_browser_messages(), || frames += 1);
+        assert_eq!(frames, 1);
+        app.tab_manager.take().unwrap().shutdown_all();
+        let before = wakes.load(Ordering::SeqCst);
+        assert!(content.send(Msg::FocusWindow).is_err());
+        assert_eq!(wakes.load(Ordering::SeqCst), before);
+    }
+
+    #[test]
+    fn quiet_content_disconnect_wakes_before_thread_exit() {
+        for hidden in [false, true] {
+            for panic_on_exit in [false, true] {
+                let mut app = app_at("<p>idle</p>", base());
+                let (browser, raw) = channel_pair();
+                let (wake, events, release) = crate::app::test_support::held_exit_wake();
+                let endpoint = BrowserChannel::new(raw, wake);
+                let thread = std::thread::spawn(move || {
+                    let _endpoint = endpoint;
+                    assert!(!panic_on_exit, "simulated content failure");
+                });
+                let mut tabs = TabManager::new();
+                tabs.create_tab(
+                    browser,
+                    thread,
+                    crate::chrome::ChromeState::new(None),
+                    String::new(),
+                );
+                app.tab_manager = Some(tabs);
+                let mut repaint = Repaint::default();
+                repaint.set_occluded(hidden);
+                events
+                    .recv_timeout(std::time::Duration::from_secs(5))
+                    .unwrap();
+                repaint.after_messages(app.pump_browser_messages(), || panic!("unexpected redraw"));
+                let tab = app.tab_manager.as_ref().unwrap().active_tab().unwrap();
+                assert!(!tab.thread.is_finished());
+                assert!(!tab.connected);
+                release.send(()).unwrap();
+                app.tab_manager.take().unwrap().shutdown_all();
+                assert!(events.is_empty());
             }
         }
     }

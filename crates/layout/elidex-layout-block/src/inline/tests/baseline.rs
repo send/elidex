@@ -136,11 +136,10 @@ fn block_inline_text_baseline() {
     let children_list = dom.composed_children(parent);
     let input = crate::LayoutInput {
         available_height_if_indefinite: None,
-        containing_width_definite: true,
+        basis: crate::PercentageBasis::horizontal(elidex_plugin::CssSize::width_only(800.0)),
         item_context: crate::ItemContext::NormalFlow,
         assigned: crate::UsedAssignment::default(),
         containing: elidex_plugin::CssSize::width_only(800.0),
-        containing_inline_size: 800.0,
         offset: Point::ZERO,
         font_db: &font_db,
         depth: 0,
@@ -196,11 +195,10 @@ fn nested_block_baseline_propagation() {
     let children_list = dom.composed_children(parent);
     let input = crate::LayoutInput {
         available_height_if_indefinite: None,
-        containing_width_definite: true,
+        basis: crate::PercentageBasis::horizontal(elidex_plugin::CssSize::width_only(800.0)),
         item_context: crate::ItemContext::NormalFlow,
         assigned: crate::UsedAssignment::default(),
         containing: elidex_plugin::CssSize::width_only(800.0),
-        containing_inline_size: 800.0,
         offset: Point::ZERO,
         font_db: &font_db,
         depth: 0,
@@ -253,11 +251,10 @@ fn block_without_baseline_none() {
     let children_list = dom.composed_children(parent);
     let input = crate::LayoutInput {
         available_height_if_indefinite: None,
-        containing_width_definite: true,
+        basis: crate::PercentageBasis::horizontal(elidex_plugin::CssSize::width_only(800.0)),
         item_context: crate::ItemContext::NormalFlow,
         assigned: crate::UsedAssignment::default(),
         containing: elidex_plugin::CssSize::width_only(800.0),
-        containing_inline_size: 800.0,
         offset: Point::ZERO,
         font_db: &font_db,
         depth: 0,
@@ -315,11 +312,10 @@ fn mixed_block_inline_baseline() {
     let children_list = dom.composed_children(parent);
     let input = crate::LayoutInput {
         available_height_if_indefinite: None,
-        containing_width_definite: true,
+        basis: crate::PercentageBasis::horizontal(elidex_plugin::CssSize::width_only(800.0)),
         item_context: crate::ItemContext::NormalFlow,
         assigned: crate::UsedAssignment::default(),
         containing: elidex_plugin::CssSize::width_only(800.0),
-        containing_inline_size: 800.0,
         offset: Point::ZERO,
         font_db: &font_db,
         depth: 0,

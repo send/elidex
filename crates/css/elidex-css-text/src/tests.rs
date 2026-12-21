@@ -12,8 +12,174 @@ fn parse_value(name: &str, input_str: &str) -> CssValue {
 }
 
 #[test]
+fn list_style_type_admission_and_computed_names() {
+    use elidex_plugin::{register_css_handler, CssPropertyRegistry};
+
+    let mut registry = CssPropertyRegistry::new();
+    register_css_handler(&mut registry, TextHandler);
+    let mut failures = Vec::new();
+    let ctx = ResolveContext::default();
+    for (keyword, expected) in [
+        ("disc", ListStyleType::Disc),
+        ("circle", ListStyleType::Circle),
+        ("square", ListStyleType::Square),
+        ("decimal", ListStyleType::Decimal),
+        ("decimal-leading-zero", ListStyleType::DecimalLeadingZero),
+        ("lower-roman", ListStyleType::LowerRoman),
+        ("upper-roman", ListStyleType::UpperRoman),
+        ("lower-alpha", ListStyleType::LowerAlpha),
+        ("upper-alpha", ListStyleType::UpperAlpha),
+        ("lower-latin", ListStyleType::LowerLatin),
+        ("upper-latin", ListStyleType::UpperLatin),
+        ("none", ListStyleType::None),
+    ] {
+        let canonical = CssValue::Keyword(keyword.into());
+        let mixed = format!("{}{}", keyword[..1].to_ascii_uppercase(), &keyword[1..]);
+        let escaped = format!(r"\{:x} {}", keyword.as_bytes()[0], &keyword[1..]);
+        for spelling in [keyword, &mixed, &escaped] {
+            let mut check = |route: &str, parsed: Option<&CssValue>| {
+                let mut style = ComputedStyle::default();
+                if let Some(value) = parsed {
+                    TextHandler.resolve("list-style-type", value, &ctx, &mut style);
+                }
+                let computed = TextHandler.get_computed("list-style-type", &style);
+                if parsed != Some(&canonical)
+                    || style.list_style_type != expected
+                    || computed != canonical
+                {
+                    failures.push(format!(
+                        "{keyword} {spelling:?} {route}: {parsed:?} -> {:?} -> {computed:?}",
+                        style.list_style_type
+                    ));
+                }
+            };
+            for name in ["list-style-type", "list-style"] {
+                let css = format!("{name}: {spelling}");
+                for handlers in [None, Some(&registry)] {
+                    let declarations =
+                        elidex_css::parse_declaration_block_with_registry(&css, handlers);
+                    let value = match declarations.as_slice() {
+                        [rest @ .., decl]
+                            if decl.property == "list-style-type"
+                                && !decl.important
+                                && rest.len() == usize::from(name == "list-style") =>
+                        {
+                            Some(&decl.value)
+                        }
+                        _ => None,
+                    };
+                    check(&format!("{name} registered={}", handlers.is_some()), value);
+                }
+            }
+            // Registered declarations prefer the built-in parser, so exercise the handler directly too.
+            let mut input = cssparser::ParserInput::new(spelling);
+            let mut parser = cssparser::Parser::new(&mut input);
+            let result = TextHandler.parse("list-style-type", &mut parser);
+            let value = match result.as_deref() {
+                Ok([decl]) if decl.property == "list-style-type" && parser.is_exhausted() => {
+                    Some(&decl.value)
+                }
+                _ => None,
+            };
+            check("TextHandler", value);
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn list_style_position_cssom_values() {
+    use elidex_css::parse_value_for_property;
+    use elidex_plugin::CssPropertyRegistry;
+
+    let mut registry = CssPropertyRegistry::new();
+    TextHandler::register(&mut registry);
+    let name = "list-style-position";
+    for handlers in [None, Some(&registry)] {
+        let parsed = parse_value_for_property(name, "InSiDe", handlers).unwrap();
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].property, name);
+        assert_eq!(parsed[0].value, CssValue::Keyword("inside".into()));
+        for invalid in ["", "none", "disc", "inside outside", "inside !important"] {
+            assert!(
+                parse_value_for_property(name, invalid, handlers).is_none(),
+                "{invalid}"
+            );
+        }
+        let expanded = parse_value_for_property("list-style", "none outside", handlers).unwrap();
+        assert_eq!(expanded.len(), 2);
+        assert_eq!(expanded[1].value, CssValue::Keyword("none".into()));
+        assert_eq!(expanded[0].property, name);
+        assert_eq!(expanded[0].value, CssValue::Keyword("outside".into()));
+    }
+}
+
+#[test]
+fn list_style_position_handler() {
+    let name = "list-style-position";
+    assert!(TextHandler.property_names().contains(&name));
+    assert!(TextHandler.is_inherited(name));
+    assert!(TextHandler.affects_layout(name));
+    assert_eq!(
+        TextHandler.initial_value(name),
+        CssValue::Keyword("outside".into())
+    );
+    let mut style = ComputedStyle::default();
+    for (input, expected) in [(r"\69 nSiDe", "inside"), ("Outside", "outside")] {
+        let value = parse_value(name, input);
+        assert_eq!(value, CssValue::Keyword(expected.into()));
+        TextHandler.resolve(name, &value, &ResolveContext::default(), &mut style);
+        assert_eq!(TextHandler.get_computed(name, &style), value);
+    }
+}
+
+#[test]
+fn list_style_type_handler_consumes_one_identifier() {
+    let mut input = cssparser::ParserInput::new("upper-roman inside");
+    let mut parser = cssparser::Parser::new(&mut input);
+    TextHandler.parse("list-style-type", &mut parser).unwrap();
+    parser.expect_ident_matching("inside").unwrap();
+    for invalid in ["42", "unrepresented"] {
+        let mut input = cssparser::ParserInput::new(invalid);
+        let mut parser = cssparser::Parser::new(&mut input);
+        assert!(TextHandler.parse("list-style-type", &mut parser).is_err());
+    }
+}
+
+#[test]
+fn cssom_attribute_webkit_requires_prefixed_support() {
+    use elidex_css::css_style_attributes;
+    use elidex_plugin::CssPropertyRegistry;
+
+    let mut registry = CssPropertyRegistry::new();
+    let names = [
+        "WebkitExampleName",
+        "webkitExampleName",
+        "-webkit-example-name",
+    ];
+    registry.register_static("example-name", Box::new(TextHandler));
+    for name in names {
+        assert!(!css_style_attributes(&registry).contains_key(name));
+    }
+    registry.register_dynamic("-webkit-example-name".into(), Box::new(TextHandler));
+    registry.register_dynamic("--custom".into(), Box::new(TextHandler));
+    let attributes = css_style_attributes(&registry);
+    assert!(!attributes.contains_key("--custom"));
+    for name in names {
+        assert_eq!(attributes.get(name).copied(), Some("-webkit-example-name"));
+    }
+    for name in [
+        "webkit-example-name", // [spec] Invalid mixed CSS and IDL spelling.
+        "webkitExample-name",
+        "Webkitexamplename",
+    ] {
+        assert!(!attributes.contains_key(name));
+    }
+}
+
+#[test]
 fn property_names_count() {
-    assert_eq!(TextHandler.property_names().len(), 19);
+    assert_eq!(TextHandler.property_names().len(), 20);
 }
 
 #[test]

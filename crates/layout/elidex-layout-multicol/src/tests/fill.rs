@@ -166,7 +166,9 @@ fn nested_text_between_siblings_survives_auto_and_balanced_fill() {
         }
         let input = LayoutInput {
             containing: CssSize::definite(160.0, 800.0),
-            containing_inline_size: 160.0,
+            basis: elidex_layout_block::PercentageBasis::horizontal(CssSize::definite(
+                160.0, 800.0,
+            )),
             ..make_input(&font_db)
         };
         layout_multicol(&mut dom, owner, &input, layout_child_fn);
@@ -229,7 +231,9 @@ fn mixed_child_keeps_both_run_keys_in_the_resumed_column() {
             dom.append_child(child, last);
             let input = LayoutInput {
                 containing: CssSize::definite(2.0, 100.0),
-                containing_inline_size: 2.0,
+                basis: elidex_layout_block::PercentageBasis::horizontal(CssSize::definite(
+                    2.0, 100.0,
+                )),
                 ..make_input(&font_db)
             };
             layout_multicol(&mut dom, owner, &input, layout_child_fn);

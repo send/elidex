@@ -151,6 +151,11 @@ pub(crate) enum PendingTask {
         old_url_sid: StringId,
         new_url_sid: StringId,
     },
+    /// HTML §8.1.4.7 "notify about rejected promises" step 4: report the
+    /// promises that were rejected without a handler at a microtask checkpoint
+    /// (`natives_promise.rs`).  Being a task, it runs outside every other
+    /// event's dispatch, and its listeners' microtasks end with it.
+    NotifyRejectedPromises { promises: Vec<ObjectId> },
 }
 
 // ---------------------------------------------------------------------------
@@ -222,6 +227,24 @@ impl VmInner {
         self.task_drain_depth = self.task_drain_depth.saturating_sub(1);
     }
 
+    /// The end of an engine turn: run the queued tasks, then the custom-element
+    /// reactions, until neither leaves a task: a reaction can queue one
+    /// (`postMessage`, a rejected promise), and no loop is woken for it.
+    pub(crate) fn settle_tasks_and_reactions(&mut self) {
+        loop {
+            self.drain_tasks();
+            self.flush_ce_reactions();
+            if self.task_drain_depth > 0 {
+                // Inside a running task: its own turn continues.
+                return;
+            }
+            if self.pending_tasks.is_empty() {
+                break;
+            }
+        }
+        self.rejections_reported_this_turn = false;
+    }
+
     #[allow(clippy::needless_pass_by_value)] // task is destructured then dropped; ownership matches a one-shot run
     fn execute_task(&mut self, task: PendingTask) {
         match task {
@@ -286,6 +309,10 @@ impl VmInner {
                 new_url_sid,
             } => {
                 super::history_events::dispatch_hashchange_task(self, old_url_sid, new_url_sid);
+            }
+            PendingTask::NotifyRejectedPromises { promises } => {
+                self.rejections_reported_this_turn = true;
+                super::super::natives_promise::report_rejected_promises(self, &promises);
             }
         }
     }
@@ -485,15 +512,9 @@ pub(super) fn native_window_post_message(
     let arg1 = args.get(1).copied().unwrap_or(JsValue::Undefined);
     let (target_origin, transfer_val) = extract_signature(ctx, arg1, args.get(2).copied())?;
 
-    // 3. targetOrigin parse + validate FIRST.  The window-post-message steps
-    //    (WHATWG HTML §9.3.3) order the targetOrigin parse (steps 4–5, the
-    //    SyntaxError source) BEFORE StructuredSerializeWithTransfer (step 7,
-    //    the DataCloneError source covering BOTH the transfer list AND the
-    //    message clone).  So an invalid `targetOrigin` combined with a
-    //    non-empty transfer list — or an uncloneable message — must surface
-    //    SyntaxError, never DataCloneError.  One parse, shared by both routing
-    //    paths below (one spec order, two contexts): `validate_target_origin`
-    //    returns the parsed URL, or `None` for the `"*"` / `"/"` keywords.
+    // Finish Web IDL conversion before the HTML §9.3.3 window post
+    // message steps. Parse targetOrigin before checking transfer support.
+    let transfer = super::structured_clone_binding::TransferList::convert(ctx, transfer_val)?;
     let target_origin_str = ctx.vm.strings.get_utf8(target_origin);
     let parsed_target = validate_target_origin(ctx.vm, &target_origin_str)?;
 
@@ -501,7 +522,7 @@ pub(super) fn native_window_post_message(
     // targetOrigin. HTML §2.7.8 checks each transfer list item individually.
     // VM defect: even valid nonempty lists are rejected with DataCloneError
     // (#11-history-state-structured-serialize-fidelity).
-    validate_transfer(ctx, transfer_val)?;
+    transfer.check(ctx, message)?;
 
     // 4b. iframe→parent routing (S5-6a, B16 — WHATWG HTML §9.3.3 Posting
     //     messages, `#dom-window-postmessage-options`).  In an iframe
@@ -653,14 +674,6 @@ fn coerce_to_string_or_default(
         JsValue::Undefined => Ok(ctx.vm.strings.intern(default_str)),
         other => coerce::to_string(ctx.vm, other),
     }
-}
-
-fn validate_transfer(ctx: &mut NativeContext<'_>, transfer: JsValue) -> Result<(), VmError> {
-    super::structured_clone_binding::ensure_empty_transfer_list(
-        ctx,
-        transfer,
-        "Failed to execute 'postMessage' on 'Window'",
-    )
 }
 
 /// Current window's origin as a StringId — `window.postMessage`'s origin is

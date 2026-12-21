@@ -190,12 +190,29 @@ impl LiveCollection {
 
     /// Number of entities in the collection.
     pub fn length(&mut self, dom: &EcsDom) -> usize {
+        if let (CollectionFilter::ChildNodes, Some(root)) = (&self.filter, self.root) {
+            return dom.exposed_child_count(root);
+        }
         self.refresh_if_stale(dom);
         self.cached_snapshot.len()
     }
 
     /// Return the entity at `index`, or `None` if out of bounds.
     pub fn item(&mut self, index: usize, dom: &EcsDom) -> Option<Entity> {
+        // DOM §4.2.10.1, #dom-node-childnodes. Read the exposed endpoints
+        // directly. Leave cached_version untouched until a full refresh.
+        if let (CollectionFilter::ChildNodes, Some(root)) = (&self.filter, self.root) {
+            let len = dom.exposed_child_count(root);
+            if index >= len {
+                return None;
+            }
+            if index == 0 {
+                return dom.first_exposed_child(root);
+            }
+            if index == len - 1 {
+                return dom.last_exposed_child(root);
+            }
+        }
         self.refresh_if_stale(dom);
         self.cached_snapshot.get(index).copied()
     }

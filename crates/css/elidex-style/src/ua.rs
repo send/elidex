@@ -5,7 +5,7 @@
 
 use std::sync::OnceLock;
 
-use elidex_css::{parse_stylesheet, Origin, Stylesheet};
+use elidex_css::{parse_stylesheet_with_registry, Origin, Stylesheet};
 
 /// The UA stylesheet CSS source.
 ///
@@ -196,7 +196,13 @@ legend {
 #[must_use]
 pub fn ua_stylesheet() -> &'static Stylesheet {
     static UA: OnceLock<Stylesheet> = OnceLock::new();
-    UA.get_or_init(|| parse_stylesheet(UA_CSS, Origin::UserAgent))
+    UA.get_or_init(|| {
+        parse_stylesheet_with_registry(
+            UA_CSS,
+            Origin::UserAgent,
+            crate::default_css_property_registry(),
+        )
+    })
 }
 
 #[cfg(test)]

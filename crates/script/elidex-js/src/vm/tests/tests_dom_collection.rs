@@ -928,3 +928,129 @@ fn cache_persists_across_iter_constructions() {
 }
 
 mod cross_layer;
+
+#[test]
+fn borrowed_array_dom_lists_and_dataset() {
+    assert_eq!(
+        run(r"
+    var p=document.body;
+    p.appendChild(document.createElement('a'));
+    p.appendChild(document.createElement('b'));
+    var list=document.querySelectorAll('body > *'), log='';
+    [].forEach.call(list,function(n){log+=n.tagName;});
+    var copy=[].slice.call(list);
+    var pos=[].indexOf.call(p.children,copy[1]);
+    p.setAttribute('data-length','1');
+    p.setAttribute('data-0','ok');
+    log+':'+pos+':'+[].join.call(p.dataset);
+ "),
+        "AB:1:ok"
+    );
+}
+
+#[test]
+fn borrowed_array_token_list_miss_reaches_prototype() {
+    assert_eq!(
+        run(r"
+    var e=document.createElement('div');
+    e.className='a b';
+    var tokens=e.classList;
+    Object.getPrototypeOf(tokens)[1]='inherited';
+    [].map.call(tokens,function(v,i){if(!i)e.className='a';return v;}).join();
+ "),
+        "a,inherited"
+    );
+}
+
+#[test]
+fn borrowed_array_live_list_skips_deleted_tail() {
+    let result = run("
+       var p=document.body;
+       p.appendChild(document.createElement('a'));
+       p.appendChild(document.createElement('b'));
+       var log='';
+       [].forEach.call(p.childNodes, function(node,i,list){
+          log+=node.tagName;
+          if(!i)p.removeChild(p.lastChild);
+       });
+       log;
+    ");
+    assert_eq!(result, "A");
+}
+
+#[test]
+fn borrowed_array_select_and_attributes() {
+    let value = run("
+       var select=document.createElement('select');
+       var option=document.createElement('option');
+       option.id='selected';
+       select.appendChild(option);
+       var attrs=[].slice.call(option.attributes);
+       [].map.call(select.options, n=>n.id).join()+':'+attrs[0].name;
+    ");
+    assert_eq!(value, "selected:id");
+}
+
+#[test]
+fn borrowed_array_named_property_visibility() {
+    let out = run(r"
+        var e=document.createElement('div');
+        e.setAttribute('length','a');
+        var attrs=[].slice.call(e.attributes);
+        e.setAttribute('data-length','1');
+        e.setAttribute('data-0','own');
+        e.setAttribute('data-to-locale-string','x');
+        e.setAttribute('data-join','x');
+        var d=e.dataset, proto=Object.getPrototypeOf(d), error='';
+        proto[0]='inherited';
+        proto.join=function(){return 42;};
+        try { [].toLocaleString.call({0:d,length:1}); } catch(e){error=e.name;}
+        [attrs.length,attrs[0].value,[].at.call(d,0),error,
+         [].toString.call(d)===Object.prototype.toString.call(d)].join(':');
+    ");
+    assert_eq!(out, "1:a:own:TypeError:true");
+}
+
+#[test]
+fn borrowed_array_reads_inherited_host_indices() {
+    assert_eq!(
+        run(r"
+            var p=document.createElement('div');
+            p.className='first second';
+            p.appendChild(document.createElement('a'));
+            p.appendChild(document.createElement('b'));
+            p.setAttribute('data-0','data');
+            function borrow(proto, length) {
+                var a=Object.create(proto);
+                Object.defineProperty(a,'length',{value:length});
+                return a;
+            }
+            var list=borrow(p.childNodes,2);
+            var names=[].map.call(list,n=>n.tagName).join();
+            var items=[].slice.call(borrow(p.children,2));
+            var tokens=[].join.call(borrow(p.classList,2));
+            var attr=[].map.call(borrow(p.attributes,1),a=>a.name).join();
+            var data=[].join.call(borrow(p.dataset,1));
+            [names,items[1]===p.lastChild,tokens,attr,data].join(':');
+        "),
+        "A,B:true:first,second:class:data"
+    );
+}
+
+#[test]
+fn borrowed_array_rechecks_inherited_indices_between_callbacks() {
+    assert_eq!(
+        run(r"
+            var p=document.createElement('div');
+            p.className='first second third';
+            var a=Object.create(p.classList);
+            Object.defineProperty(a,'length',{value:3});
+            Object.defineProperty(a,'0',{value:'own'});
+            Object.defineProperty(Object.getPrototypeOf(p.classList),'2',{
+                get(){return this===a?'fallback':'wrong'}
+            });
+            [].map.call(a,(v,i)=>{if(i===1)p.className='changed';return v}).join();
+        "),
+        "own,second,fallback"
+    );
+}

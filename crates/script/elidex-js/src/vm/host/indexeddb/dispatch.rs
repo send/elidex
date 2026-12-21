@@ -108,8 +108,24 @@ impl VmInner {
             .collect();
         let versionchange_sid = self.well_known.versionchange;
         {
-            let mut ctx = NativeContext::new_call(self);
+            // A listener may close the other connections and drop them.  The
+            // roots keep their ids valid until the loop has passed them.
+            let mut scope = self.push_stack_scope();
+            scope
+                .stack
+                .extend(targets.iter().map(|&id| JsValue::Object(id)));
+            let mut ctx = NativeContext::new_call(&mut scope);
             for db_id in targets {
+                // §5.1 step 10.2 NOTE: a connection that an earlier event has
+                // closed gets none.
+                if ctx
+                    .vm
+                    .idb_database_states
+                    .get(&db_id)
+                    .is_none_or(|s| s.closed)
+                {
+                    continue;
+                }
                 // Dispatch catches listener exceptions and continues to other connections
                 // (#11-html-report-an-exception).
                 let _ = fire_version_change_event(

@@ -56,9 +56,13 @@ ends"; it does not cover a daemon the child detached, or descendants left behind
 process alone is SIGKILLed (plan section 8, R2).
 
 Signals during waits. A waiting process can be woken by a signal (OS-defined, macOS man
-flock(2), NOTES). While the child runs, the forwarding handler returns without raising, and
-Python retries the interrupted wait (PEP 475, Python 3.5+ -- Python-defined, Python docs
-"exceptions", InterruptedError).
+flock(2), NOTES). Python runs a handler between two of its own steps, not at the moment the
+signal comes (Python docs "signal", Execution of Python signal handlers), so a signal that
+comes just before a blocking call does not interrupt that call, and its handler waits until the
+call returns. Measured 2026-12-20 (Darwin 25.6.0, Python 3.15.2): about 1 signal in 7000, in
+os.waitpid and in signal.pause alike. So the child is waited for in steps of CHILD_POLL, which
+is then the longest such delay. The blocking flock of step 5 has the same gap for SIGINT: a
+second Ctrl-C ends that wait.
 
 Order. The kernel promises no order among the waiters of one flock, so a later run could
 overtake an earlier one. A ticket is an empty file named by a number, and the flock its owner
@@ -91,6 +95,7 @@ EXIT_USAGE = 2
 EXIT_REFUSED = 73
 EXIT_CANNOT_RUN = 127
 EXIT_INTERRUPTED = 130
+CHILD_POLL = 0.1
 # By name: not every host has every signal (Windows has no SIGHUP -- Python docs "signal",
 # Availability), and a module-level reference must not break the import on a host that runs
 # unlocked (step 2).
@@ -308,7 +313,11 @@ def run(argv, env):
     for signum in state["pending"]:
         forward(signum, None)
     try:
-        _, status = os.waitpid(child.pid, 0)
+        while True:  # never a blocking wait ("Signals during waits" above)
+            reaped, status = os.waitpid(child.pid, os.WNOHANG)
+            if reaped != 0:
+                break
+            time.sleep(CHILD_POLL)
     except ChildProcessError:  # the handler reaped it
         status = state["status"]
     if status is None:

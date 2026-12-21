@@ -44,7 +44,9 @@ pub use event_handler_consumer::{
 pub use event_handler_processing::{
     process_before_handler_write, HandlerAttrsProcessed, PreBindHandlerAttrsProcessed,
 };
-pub use event_handler_reconcile::{reconcile_event_handler, HandlerReconcile};
+pub use event_handler_reconcile::{
+    complete_event_handler_compile, reconcile_event_handler, HandlerCompiled, HandlerReconcile,
+};
 pub use event_listener::{
     EventListeners, ListenerEntry, ListenerId, ListenerKind, UncompiledHandler,
 };
@@ -67,5 +69,5 @@ pub use navigation::{
 };
 pub use outcome::ScriptFailure;
 pub use scripting::scripting_disabled_for_platform_object;
-pub use session::{CssomSheetState, SessionCore};
+pub use session::{CssomSheetState, LayoutReader, SessionCore};
 pub use types::{ComponentKind, DomApiError, DomApiErrorKind, JsObjectRef, ReadyState};

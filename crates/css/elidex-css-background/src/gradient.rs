@@ -247,47 +247,15 @@ fn parse_position_value<'i>(
             _ => Err(input.new_custom_error(())),
         };
     }
-    if let Ok(pct) = input.try_parse(cssparser::Parser::expect_percentage) {
-        return Ok(CssValue::Percentage(pct * 100.0));
-    }
-    let tok = input.next()?;
-    match tok {
-        cssparser::Token::Dimension { value, unit, .. } => {
-            let lu = match unit.to_ascii_lowercase().as_str() {
-                "em" => elidex_plugin::LengthUnit::Em,
-                "rem" => elidex_plugin::LengthUnit::Rem,
-                _ => elidex_plugin::LengthUnit::Px,
-            };
-            Ok(CssValue::Length(*value, lu))
-        }
-        cssparser::Token::Number { value, .. } if *value == 0.0 => {
-            Ok(CssValue::Length(0.0, elidex_plugin::LengthUnit::Px))
-        }
-        _ => Err(input.new_custom_error(())),
-    }
+    parse_stop_position(input)
 }
 
 /// Parse a single stop position (percentage or length).
 fn parse_stop_position<'i>(
     input: &mut cssparser::Parser<'i, '_>,
 ) -> Result<CssValue, cssparser::ParseError<'i, ()>> {
-    if let Ok(pct) = input.try_parse(cssparser::Parser::expect_percentage) {
-        return Ok(CssValue::Percentage(pct * 100.0));
-    }
-    let tok = input.next()?;
-    match tok {
-        cssparser::Token::Dimension { value, unit, .. } => {
-            let lu = match unit.to_ascii_lowercase().as_str() {
-                "em" => elidex_plugin::LengthUnit::Em,
-                _ => elidex_plugin::LengthUnit::Px,
-            };
-            Ok(CssValue::Length(*value, lu))
-        }
-        cssparser::Token::Number { value, .. } if *value == 0.0 => {
-            Ok(CssValue::Length(0.0, elidex_plugin::LengthUnit::Px))
-        }
-        _ => Err(input.new_custom_error(())),
-    }
+    elidex_plugin::css_resolve::strict::parse_literal_length_or_percentage(input)
+        .map_err(|()| input.new_custom_error(()))
 }
 
 fn parse_color_stop_list<'i>(

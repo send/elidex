@@ -515,3 +515,19 @@ fn main_concurrent_workers_each_receive_their_own_reply() {
 fn worker_ctor_requires_new() {
     super::assert_ctor_requires_new("Worker('foo.js')", "Worker");
 }
+
+#[test]
+fn clone_reentry_getter_terminates_worker() {
+    with_main_vm(|vm| {
+        assert!(eval_bool_on(
+            vm,
+            r#"
+            const w = new Worker("data:text/javascript,void 0");
+            let hits = 0;
+            const b = structuredClone({get x(){hits++; w.terminate(); return 7;}});
+            w.terminate();
+            b.x === 7 && hits === 1;
+        "#
+        ));
+    });
+}

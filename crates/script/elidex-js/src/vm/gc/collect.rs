@@ -62,6 +62,13 @@ impl VmInner {
                 self.function_prototype,
                 self.bigint_prototype,
                 self.regexp_prototype,
+                self.map_iterator_prototype,
+                self.set_iterator_prototype,
+                self.map_prototype,
+                self.set_prototype,
+                self.weak_map_prototype,
+                self.weak_set_prototype,
+                self.iterator_prototype,
                 self.array_iterator_prototype,
                 self.string_iterator_prototype,
                 self.promise_prototype,
@@ -1081,6 +1088,18 @@ impl VmInner {
                 self.client_prototype,
                 #[cfg(not(feature = "engine"))]
                 None,
+                #[cfg(feature = "engine")]
+                self.headers_iterator_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.params_iterator_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.form_iterator_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
             ],
             #[cfg(feature = "engine")]
             subclass_array_proto_roots: &self.subclass_array_prototypes,
@@ -1313,7 +1332,7 @@ impl VmInner {
             ),
         };
 
-        trace_work_list(
+        let weak = trace_work_list(
             roots.objects,
             roots.upvalues,
             #[cfg(feature = "engine")]
@@ -1384,6 +1403,9 @@ impl VmInner {
             &mut self.gc_upvalue_marks,
             &mut self.gc_work_list,
         );
+
+        // Remove dead weak keys at the fixed point before IDs can be reused.
+        weak.prune(&mut self.objects, &self.gc_object_marks);
 
         // 3. Sweep phase.
         let live_count = sweep_objects(

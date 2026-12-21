@@ -95,7 +95,7 @@ fn participating_children(dom: &EcsDom, entity: Entity) -> Vec<Entity> {
 pub fn intrinsic_on_parent_axis(
     dom: &mut EcsDom,
     entity: Entity,
-    horizontal: bool,
+    parent_mode: elidex_plugin::WritingMode,
     env: &LayoutEnv<'_>,
     grid: GridIntrinsicFn,
 ) -> IntrinsicSizes {
@@ -103,14 +103,18 @@ pub fn intrinsic_on_parent_axis(
         return IntrinsicSizes::default();
     }
     let style = get_style(dom, entity);
+    let horizontal = parent_mode.is_horizontal();
     if style.writing_mode.is_horizontal() == horizontal {
         return compute_intrinsic_sizes(dom, entity, env, grid);
     }
     let inline = compute_intrinsic_sizes(dom, entity, env, grid).max_content;
     let mut input = crate::LayoutInput::probe(env, inline);
     input.item_context = crate::ItemContext::Independent;
-    input.containing_inline_size = 0.;
-    input.containing_width_definite = !horizontal;
+    input.basis = crate::PercentageBasis::new(
+        (!horizontal).then_some(inline),
+        horizontal.then_some(inline),
+        parent_mode,
+    );
     if horizontal {
         input.containing = elidex_plugin::CssSize::definite(0., inline);
     }
@@ -165,7 +169,7 @@ fn explicit_intrinsic(
         let size = crate::block::used_replaced_size(
             style,
             natural,
-            indefinite,
+            crate::UsedAssignment::default(),
             indefinite,
             &sanitize_padding(style),
             &sanitize_border(style),

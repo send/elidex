@@ -9,7 +9,7 @@
 //! fast paths) was further split out into [`super::ops_element`]
 //! during the 1000-line cleanup tranche 2.
 
-use super::coerce::{find_inherited_property, get_property, InheritedProperty, PropertyResult};
+use super::coerce::{find_inherited_property, InheritedProperty, PropertyResult};
 use super::value::{
     FuncId, JsValue, ObjectId, ObjectKind, PropertyKey, PropertyValue, StringId, VmError,
 };
@@ -28,7 +28,98 @@ pub(super) enum SetOutcome {
     NoDataWrite,
 }
 
+impl ObjectKind {
+    /// Virtual names can change without a shape transition.
+    #[inline]
+    pub(super) fn has_virtual_names(&self) -> bool {
+        #[cfg(feature = "engine")]
+        {
+            matches!(self, Self::DOMStringMap { .. })
+        }
+        #[cfg(not(feature = "engine"))]
+        {
+            let _ = self;
+            false
+        }
+    }
+}
+
+#[cfg(feature = "engine")]
+#[cold]
+#[inline(never)]
+fn virtual_name(
+    vm: &mut VmInner,
+    holder: ObjectId,
+    sid: StringId,
+) -> Result<Option<JsValue>, VmError> {
+    super::host::dataset::try_get(vm, holder, JsValue::String(sid)).transpose()
+}
+
+/// OrdinaryGet and HasProperty examine each holder before moving to its
+/// prototype. A host descriptor may shadow an inherited ordinary property.
+pub(super) fn walk_property<V: std::ops::Deref<Target = VmInner>, E>(
+    mut vm: V,
+    id: ObjectId,
+    key: PropertyKey,
+    mut host: impl FnMut(&mut V, ObjectId) -> Result<Option<JsValue>, E>,
+) -> Result<Option<PropertyResult>, E> {
+    let mut current = Some(id);
+    for _ in 0..super::coerce::PROTO_CHAIN_LIMIT {
+        let Some(holder) = current else { break };
+        let Some(obj) = vm.objects[holder.0 as usize].as_ref() else {
+            break;
+        };
+        if let Some((slot, _)) = obj.storage.get(key, &vm.shapes) {
+            return Ok(Some(match slot {
+                PropertyValue::Data(v) => PropertyResult::Data(*v),
+                PropertyValue::Accessor {
+                    getter: Some(g), ..
+                } => PropertyResult::Getter(*g),
+                PropertyValue::Accessor { getter: None, .. } => {
+                    PropertyResult::Data(JsValue::Undefined)
+                }
+            }));
+        }
+        if key == PropertyKey::String(vm.well_known.length) {
+            if let Some((length, _)) = vm.array_length_descriptor(holder) {
+                return Ok(Some(PropertyResult::Data(length)));
+            }
+        }
+        current = obj.prototype;
+        if obj.kind.has_virtual_names() {
+            if let Some(value) = host(&mut vm, holder)? {
+                return Ok(Some(PropertyResult::Data(value)));
+            }
+        }
+    }
+    Ok(None)
+}
+
 impl VmInner {
+    pub(super) fn lookup_property(
+        &mut self,
+        id: ObjectId,
+        key: PropertyKey,
+    ) -> Result<Option<PropertyResult>, VmError> {
+        #[cfg(feature = "engine")]
+        if let PropertyKey::String(sid) = key {
+            return walk_property(self, id, key, |vm, holder| virtual_name(vm, holder, sid));
+        }
+        Ok(super::coerce::get_property(self, id, key))
+    }
+
+    // §10.4.3 String exotic objects expose non-writable, non-configurable indices.
+    fn string_own_key(&self, id: ObjectId, key: PropertyKey) -> bool {
+        let (ObjectKind::StringWrapper(s), PropertyKey::String(k)) =
+            (&self.get_object(id).kind, key)
+        else {
+            return false;
+        };
+        k == self.well_known.length
+            || super::ops::parse_array_index_u16(self.strings.get(k))
+                .is_some_and(|i| i < self.strings.get(*s).len())
+    }
+
     /// Resolve a `PropertyResult` to a `JsValue`, invoking the getter if needed.
     pub(crate) fn resolve_property(
         &mut self,
@@ -50,7 +141,7 @@ impl VmInner {
         receiver: JsValue,
     ) -> Result<JsValue, VmError> {
         if let Some(proto_id) = proto {
-            match get_property(self, proto_id, pk) {
+            match self.lookup_property(proto_id, pk)? {
                 Some(result) => self.resolve_property(result, receiver),
                 None => Ok(JsValue::Undefined),
             }
@@ -70,40 +161,17 @@ impl VmInner {
         let pk = PropertyKey::String(key);
         match obj {
             JsValue::Object(id) => {
-                // DOMStringMap (HTMLElement.dataset) named-property
-                // exotic [[Get]] — `dataset.fooBar` reads the
-                // `data-foo-bar` attribute via the `dataset.get`
-                // handler.  Returning `Some(_)` short-circuits
-                // before the ordinary prototype walk; `None`
-                // (absent attribute) falls through so
-                // `dataset.toString` still resolves to
-                // `Object.prototype.toString`.
-                #[cfg(feature = "engine")]
-                if matches!(self.get_object(id).kind, ObjectKind::DOMStringMap { .. }) {
-                    if let Some(result) =
-                        super::host::dataset::try_get(self, id, JsValue::String(key))
-                    {
-                        return result;
-                    }
-                }
-                // CSSStyleDeclaration named-property exotic [[Get]] —
-                // `style.color` reads via `style.getPropertyValue`
-                // (Inline) / `getComputedStyle` (Computed) /
-                // `rule.style.getPropertyValue` (Rule, PR-B) per CSSOM
-                // §6.6.1.  Falls through on prototype-chain hits so
-                // `style.length` / `style.cssText` / `style.setProperty`
-                // resolve via the accessor / method chain.
+                // Dot and bracket reads share Web IDL named-property visibility.
                 #[cfg(feature = "engine")]
                 if matches!(
                     self.get_object(id).kind,
-                    ObjectKind::CSSStyleDeclaration { .. }
+                    ObjectKind::DOMStringMap { .. }
+                        | ObjectKind::NamedNodeMap
+                        | ObjectKind::HtmlCollection
+                        | ObjectKind::CSSStyleDeclaration { .. }
                         | ObjectKind::CSSRuleStyleDeclaration { .. }
                 ) {
-                    if let Some(result) =
-                        super::host::css_style_declaration::try_get(self, id, JsValue::String(key))
-                    {
-                        return result;
-                    }
+                    return self.get_element(obj, JsValue::String(key));
                 }
                 // Storage (localStorage / sessionStorage) named-
                 // property exotic [[Get]] — `localStorage.k` reads
@@ -118,7 +186,7 @@ impl VmInner {
                     }
                 }
                 if id == self.global_object {
-                    if let Some(result) = get_property(self, id, pk) {
+                    if let Some(result) = self.lookup_property(id, pk)? {
                         return self.resolve_property(result, obj);
                     }
                     if let Some(&val) = self.globals.get(&key) {
@@ -126,7 +194,7 @@ impl VmInner {
                     }
                     return Ok(JsValue::Undefined);
                 }
-                match get_property(self, id, pk) {
+                match self.lookup_property(id, pk)? {
                     Some(result) => self.resolve_property(result, obj),
                     None => Ok(JsValue::Undefined),
                 }
@@ -187,6 +255,9 @@ impl VmInner {
         obj_id: ObjectId,
         pk: PropertyKey,
     ) -> Option<super::ic::PropertyIC> {
+        if self.is_array_length(obj_id, pk) {
+            return None;
+        }
         let obj = self.objects[obj_id.0 as usize].as_ref()?;
         let receiver_shape = match &obj.storage {
             super::value::PropertyStorage::Shaped { shape, .. } => *shape,
@@ -259,6 +330,9 @@ impl VmInner {
         obj_id: ObjectId,
         pk: PropertyKey,
     ) -> Option<super::ic::PropertyIC> {
+        if self.is_array_length(obj_id, pk) {
+            return None;
+        }
         let obj = self.objects[obj_id.0 as usize].as_ref()?;
         let receiver_shape = match &obj.storage {
             super::value::PropertyStorage::Shaped { shape, .. } => *shape,
@@ -307,6 +381,10 @@ impl VmInner {
         id: ObjectId,
         pk: PropertyKey,
     ) -> Result<bool, VmError> {
+        #[cfg(feature = "engine")]
+        if let Some(result) = self.invalid_typed_index(id, pk) {
+            return Ok(result);
+        }
         // DOMStringMap (HTMLElement.dataset) named-property exotic
         // [[Delete]] — `delete dataset.fooBar` removes the backing
         // `data-foo-bar` attribute via the `dataset.delete` handler
@@ -324,22 +402,11 @@ impl VmInner {
                 }
             }
         }
-        // CSSStyleDeclaration named-property exotic [[Delete]] —
-        // `delete style.color` routes to `style.removeProperty`.
-        // Computed / Rule-source receivers silently no-op (read-only).
+        // CSSStyleProperties attributes live on the prototype (Web IDL
+        // §3.7.6). Only indexed keys need special deletion behavior.
         #[cfg(feature = "engine")]
-        if matches!(
-            self.get_object(id).kind,
-            super::value::ObjectKind::CSSStyleDeclaration { .. }
-                | super::value::ObjectKind::CSSRuleStyleDeclaration { .. }
-        ) {
-            if let PropertyKey::String(sid) = pk {
-                let result =
-                    super::host::css_style_declaration::try_delete(self, id, JsValue::String(sid));
-                if let Some(r) = result {
-                    return r;
-                }
-            }
+        if super::host::css_style_declaration::is_supported_index(self, id, pk)? {
+            return Ok(false);
         }
         // Storage named-property exotic [[Delete]] — `delete
         // localStorage.k` removes the stored entry.  Built-in method
@@ -357,25 +424,26 @@ impl VmInner {
                 }
             }
         }
-        // Check existence and configurability while still in Shaped mode
-        // to avoid unnecessary Dictionary conversion.
-        {
-            let obj = self.objects[id.0 as usize].as_ref().unwrap();
-            match obj.storage.get(pk, &self.shapes) {
-                None => return Ok(true), // Property doesn't exist — delete succeeds.
-                Some((_, attrs)) if !attrs.configurable => return Ok(false),
-                Some(_) => {} // configurable — proceed with delete
-            }
+        if self.is_array_length(id, pk) || self.string_own_key(id, pk) {
+            return Ok(false);
+        }
+        if let Some(i) = self.array_index_key(id, pk) {
+            return Ok(self.delete_array_index(id, pk, i));
+        }
+        if let Some(slot) = self.argument_slot_mut(id, pk) {
+            *slot = JsValue::Empty;
+            return Ok(true);
+        }
+        match self.get_object(id).storage.get(pk, &self.shapes) {
+            None => return Ok(true),
+            Some((_, attrs)) if !attrs.configurable => return Ok(false),
+            Some(_) => {}
         }
         // Only convert to Dictionary when we're actually going to remove.
-        self.convert_to_dictionary(id);
-        let obj = self.get_object_mut(id);
-        if let Some(pos) = obj.storage.dict_position(pk) {
-            obj.storage.remove_dict(pos);
-            if id == self.global_object {
-                if let PropertyKey::String(sid) = pk {
-                    self.globals.remove(&sid);
-                }
+        self.convert_to_dictionary(id).remove(pk);
+        if id == self.global_object {
+            if let PropertyKey::String(sid) = pk {
+                self.globals.remove(&sid);
             }
         }
         Ok(true)
@@ -404,6 +472,25 @@ impl VmInner {
             NoSetter,
         }
 
+        if matches!(receiver, JsValue::Object(r) if r == id) {
+            if let Some(slot) = self.argument_slot_mut(id, pk) {
+                *slot = val;
+                return Ok(SetOutcome::DataWritten);
+            }
+        }
+        if self.string_own_key(id, pk) {
+            return Err(VmError::type_error("Cannot assign to read only property"));
+        }
+        if self.is_array_length(id, pk) && matches!(receiver, JsValue::Object(r) if r == id) {
+            self.array_set_length(id, super::array_length::LengthWrite::Set(val))?;
+            return Ok(SetOutcome::DataWritten);
+        }
+        // Unsupported indices can reach an inherited setter before
+        // [[DefineOwnProperty]] is attempted on the receiver.
+        #[cfg(feature = "engine")]
+        if super::host::css_style_declaration::is_supported_index(self, id, pk)? {
+            return Err(VmError::type_error("Cannot assign to read only property"));
+        }
         // Step 1: read own descriptor on target (no mutation yet).
         let own = {
             let obj_ref = self.objects[id.0 as usize].as_ref().unwrap();
@@ -438,6 +525,9 @@ impl VmInner {
 
         // Step 2: walk prototype chain.
         match find_inherited_property(self, id, pk) {
+            // §10.4.5.6 step 1.b.ii: a different receiver gets no own property.
+            #[cfg(feature = "engine")]
+            InheritedProperty::InvalidTypedIndex => Ok(SetOutcome::NoDataWrite),
             InheritedProperty::Setter(setter_id) => {
                 self.call(setter_id, receiver, &[val])?;
                 Ok(SetOutcome::NoDataWrite)
@@ -483,11 +573,19 @@ impl VmInner {
                 return Ok(SetOutcome::DataWritten);
             }
         }
+        if let Some(i) = self.array_index_key(recv_id, pk) {
+            if !self.create_array_index(recv_id, pk, i, val)? {
+                return Err(VmError::type_error("Cannot create array index"));
+            }
+            return Ok(SetOutcome::DataWritten);
+        }
         if !self.get_object(recv_id).extensible {
             return Err(VmError::type_error(
                 "Cannot add property to a non-extensible object",
             ));
         }
+        #[cfg(feature = "engine")]
+        super::host::css_style_declaration::check_index_definition(self, recv_id, pk)?;
         self.define_shaped_property(
             recv_id,
             pk,
@@ -527,24 +625,6 @@ impl VmInner {
             if let Some(result) =
                 super::host::dataset::try_set(self, target_id, JsValue::String(key), val)
             {
-                return result;
-            }
-        }
-        // CSSStyleDeclaration named-property exotic [[Set]] —
-        // `style.color = x` routes to `style.setProperty` (Inline) /
-        // silent no-op (Computed / Rule).  Same sealed-wrapper
-        // rationale as DOMStringMap above.
-        #[cfg(feature = "engine")]
-        if matches!(
-            self.get_object(target_id).kind,
-            ObjectKind::CSSStyleDeclaration { .. } | ObjectKind::CSSRuleStyleDeclaration { .. }
-        ) {
-            if let Some(result) = super::host::css_style_declaration::try_set(
-                self,
-                target_id,
-                JsValue::String(key),
-                val,
-            ) {
                 return result;
             }
         }

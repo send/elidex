@@ -1,0 +1,2 @@
+gc/trace.rs trace_work_list ObjectKind::Array{elements,..}
+object_kind.rs module Array{elements:Vec<JsValue>,length_writable:bool,element_integrity:ElementIntegrity,indexed_descriptors:usize,}

@@ -133,7 +133,7 @@ fn composed_path_lazy_caches_empty_array_on_first_call() {
         panic!("composedPath should return an Object (Array), got {first:?}");
     };
     match &vm.inner.get_object(arr_id).kind {
-        ObjectKind::Array { elements } => {
+        ObjectKind::Array { elements, .. } => {
             assert!(elements.is_empty(), "empty path → empty array");
         }
         _ => panic!("composedPath should return an Array"),

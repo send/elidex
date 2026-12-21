@@ -110,12 +110,31 @@ impl ObserverKind {
     }
 }
 
+/// Object.seal / Object.freeze apply uniformly to existing dense slots.
+/// Unlike preventExtensions, both forbid removing a present index.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ElementIntegrity {
+    Ordinary,
+    Sealed,
+    Frozen,
+}
+
 /// The internal kind of an object.
 pub enum ObjectKind {
     /// Plain `{}` object.
     Ordinary,
+    /// ECMA-262 §§24.1.4, 24.2.5. Ordered entries separate from expandos.
+    Collection(Box<super::collections::Collection>),
+    /// ECMA-262 §§24.3–4. Only ordinary properties are unconditionally strong.
+    WeakCollection(Box<super::natives_collections::weak::Store>),
     /// Array with dense element storage.
-    Array { elements: Vec<JsValue> },
+    Array {
+        elements: Vec<JsValue>,
+        length_writable: bool,
+        element_integrity: ElementIntegrity,
+        /// Numeric names in storage pending the single index store (4b).
+        indexed_descriptors: usize,
+    },
     /// A compiled JS function (closure).
     Function(FunctionObject),
     /// A bound function (`Function.prototype.bind`).
@@ -134,10 +153,22 @@ pub enum ObjectKind {
     },
     /// An Error instance.
     Error { name: StringId },
+    /// ECMA-262 §7.4 Iterator Record kept across bytecode steps and suspension.
+    /// Internal only. Never expose this object to script.
+    IteratorRecord {
+        iterator: JsValue,
+        next: JsValue,
+        done: bool,
+    },
     /// For-in iterator state.
     ForInIterator(ForInState),
+    /// Live Map or Set cursor.
+    CollectionIterator(super::natives_collections::iteration::Cursor),
     /// Array/iterable iterator state.
     ArrayIterator(ArrayIterState),
+    /// Web IDL §3.7.9.1 default iterator with a traced target.
+    #[cfg(feature = "engine")]
+    PairIterator(super::host::pair_iterator::Cursor),
     /// String iterator state (for `String.prototype[Symbol.iterator]()`).
     StringIterator(StringIterState),
     /// The `arguments` array-like object for non-arrow functions.

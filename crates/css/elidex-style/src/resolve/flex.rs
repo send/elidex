@@ -1,8 +1,7 @@
 //! Flexbox property resolution.
 
 use elidex_plugin::{
-    AlignContent, AlignItems, AlignSelf, ComputedStyle, CssValue, FlexBasis, FlexDirection,
-    FlexWrap, JustifyContent,
+    AlignContent, AlignItems, AlignSelf, ComputedStyle, FlexDirection, FlexWrap, JustifyContent,
 };
 
 use super::helpers::resolve_keyword_enum_prop;
@@ -35,7 +34,7 @@ pub(super) fn resolve_flex_properties(
         "flex-basis",
         winners,
         parent_style,
-        |v| resolve_flex_basis(v, ctx),
+        |v| elidex_plugin::css_resolve::resolve_flex_basis(v, ctx),
         |d| {
             style.flex_basis = d;
         },
@@ -47,18 +46,6 @@ pub(super) fn resolve_flex_properties(
         |v| resolve_i32(v, 0),
         |v| style.order = v,
     );
-}
-
-/// Resolve a `CssValue` to a `FlexBasis`.
-fn resolve_flex_basis(value: &CssValue, ctx: &super::ResolveContext) -> FlexBasis {
-    use elidex_plugin::css_resolve::resolve_length;
-    match value {
-        CssValue::Keyword(k) if k == "content" => FlexBasis::Content,
-        CssValue::Length(v, unit) => FlexBasis::Length(resolve_length(*v, *unit, ctx)),
-        CssValue::Percentage(p) => FlexBasis::Percentage(*p),
-        CssValue::Number(n) if *n == 0.0 => FlexBasis::Length(0.0),
-        _ => FlexBasis::Auto,
-    }
 }
 
 /// Resolve flex keyword-enum properties (direction, wrap, alignment).

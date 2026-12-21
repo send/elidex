@@ -163,6 +163,7 @@ fn noscript_context_scripting_disabled_leaves_data_state() {
     let opts = ParseFragmentOptions {
         allow_declarative_shadow: false,
         scripting_disabled: true,
+        whole_document: false,
     };
     let roots = parse_fragment_strict("<p>x</p>", ctx, &mut dom, opts).unwrap();
     assert_eq!(roots.len(), 1);
@@ -325,6 +326,7 @@ fn declarative_shadow_opt_on_attaches_shadow_root() {
     let opts = ParseFragmentOptions {
         allow_declarative_shadow: true,
         scripting_disabled: false,
+        whole_document: false,
     };
     let roots = parse_fragment_strict(
         "<section><template shadowrootmode=\"open\"><p>s</p></template></section>",
@@ -501,6 +503,7 @@ fn rollback_despawns_shadow_root_with_no_leak() {
     let opts = ParseFragmentOptions {
         allow_declarative_shadow: true,
         scripting_disabled: false,
+        whole_document: false,
     };
     let live_before = dom.world().len();
 
@@ -676,6 +679,7 @@ fn top_level_declarative_shadow_is_plain_template() {
     let opts = ParseFragmentOptions {
         allow_declarative_shadow: true,
         scripting_disabled: false,
+        whole_document: false,
     };
 
     let roots = parse_fragment_strict(

@@ -357,6 +357,11 @@ impl DomApiHandler for DatasetGet {
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
         let key = require_dom_string_arg(args, 0)?;
+        // HTML §3.2.6.6. A dash followed by ASCII lowercase never
+        // survives the supported-name conversion (foo-bar becomes fooBar).
+        if dataset_name_has_dash_lower(&key) {
+            return Ok(JsValue::Undefined);
+        }
         let attr_name = camel_to_data_attr(&key);
         let attrs = require_attrs(this, dom)?;
         match attrs.get(&attr_name) {
@@ -437,6 +442,11 @@ impl DomApiHandler for DatasetDelete {
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
         let key = require_dom_string_arg(args, 0)?;
+        // HTML §3.2.6.6. A dash followed by ASCII lowercase never
+        // survives the supported-name conversion (foo-bar becomes fooBar).
+        if dataset_name_has_dash_lower(&key) {
+            return Ok(JsValue::Undefined);
+        }
         let attr_name = camel_to_data_attr(&key);
         // Record-producing chokepoint-route (B2-Slice-2, HTML §3.2.6.6
         // data-* attributes): `apply_remove_attribute` routes through

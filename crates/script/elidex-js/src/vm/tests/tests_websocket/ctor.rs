@@ -236,3 +236,38 @@ fn ctor_protocol_validation_order() {
         "SyntaxError|Failed to construct 'WebSocket': empty sub-protocol is not allowed",
     );
 }
+
+#[test]
+fn sequence_binding_protocols_convert_before_validation() {
+    with_ws_vm(false, |vm| {
+        let result = vm
+            .eval(
+                "let reads=0, err;
+             const protocols = [];
+             Object.defineProperty(protocols, Symbol.iterator, {get(){
+                 reads++;
+                 return function(){return ['bad token',{toString(){throw 7}}].values();};
+             }});
+             try { new WebSocket('not a url', protocols); } catch(e) { err=e; }
+             reads===1 && err===7;",
+            )
+            .unwrap();
+        assert_eq!(result, JsValue::Boolean(true));
+    });
+}
+
+#[test]
+fn sequence_binding_protocols_use_single_string_fallback() {
+    with_ws_vm(false, |vm| {
+        let result = vm
+            .eval(
+                "let reads=0, conversions=0;
+             const protocols = {toString(){ conversions++; return 'chat'; }};
+             Object.defineProperty(protocols, Symbol.iterator, {get(){ reads++; return null; }});
+             new WebSocket('ws://example.com/socket', protocols);
+             reads===1 && conversions===1;",
+            )
+            .unwrap();
+        assert_eq!(result, JsValue::Boolean(true));
+    });
+}

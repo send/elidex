@@ -92,8 +92,13 @@ impl SwClientBroadcast {
 
 #[allow(dead_code)]
 pub struct SwCoordinator {
+    /// Worker replies can arrive after the last content or display update.
+    pub(super) wake: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
     store: SwRegistrationStore,
     persistence: Option<SwPersistence>,
+    // Saving the same scope twice still leaves one row (INSERT OR REPLACE).
+    #[cfg(test)]
+    registration_saves: usize,
     handles: HashMap<String, SwHandle>,
     update_checker: UpdateChecker,
     sync_manager: SyncManager,
@@ -109,8 +114,11 @@ impl SwCoordinator {
     /// Create a new coordinator (without persistence — in-memory only).
     pub fn new() -> Self {
         Self {
+            wake: None,
             store: SwRegistrationStore::new(),
             persistence: None,
+            #[cfg(test)]
+            registration_saves: 0,
             handles: HashMap::new(),
             update_checker: UpdateChecker::new(),
             sync_manager: SyncManager::new(),
@@ -131,9 +139,12 @@ impl SwCoordinator {
         }
 
         Self {
+            wake: None,
             store,
             persistence: Some(persistence),
             client_states: HashMap::new(),
+            #[cfg(test)]
+            registration_saves: 0,
             handles: HashMap::new(),
             update_checker: UpdateChecker::new(),
             sync_manager: SyncManager::new(),
@@ -153,29 +164,38 @@ impl SwCoordinator {
         scope: &url::Url,
         page_url: &url::Url,
         update_via_cache: UpdateViaCache,
-        cache_conn: Arc<Mutex<SqliteConnection>>,
-        network_process: &elidex_net::broker::NetworkProcessHandle,
+        open_cache: impl FnOnce(&url::Url) -> Option<Arc<Mutex<SqliteConnection>>>,
+        create_network_handle: impl FnOnce() -> elidex_net::broker::NetworkHandle,
         reply_channel: &elidex_plugin::LocalChannel<
             crate::ipc::BrowserToContent,
             crate::ipc::ContentToBrowser,
         >,
     ) {
-        // Validate security constraints against the actual registering page URL.
-        // `validate_registration` owns the whole scheme/origin/scope-path/secure
-        // decision (engine-indep); we only forward its message (WHATWG SW §3.1).
-        if let Err(err) = elidex_api_sw::validate_registration(script_url, scope, page_url) {
-            tracing::warn!(error = %err, "SW registration rejected");
-            let _ = reply_channel.send(crate::ipc::BrowserToContent::SwRegistered(Box::new(
-                crate::ipc::SwRegisteredData {
-                    scope: scope.clone(),
-                    success: false,
-                    error: Some(err),
-                    worker: None,
-                    update_via_cache,
-                },
-            )));
-            return;
-        }
+        // Acquire the connection once, after validation and before publishing
+        // the registration. Both failure paths settle the same request.
+        let cache_conn = match elidex_api_sw::validate_registration(script_url, scope, page_url)
+            .and_then(|()| {
+                open_cache(scope).ok_or_else(|| {
+                    elidex_api_sw::SwRegisterError::TypeError(
+                        "service worker cache storage unavailable".to_owned(),
+                    )
+                })
+            }) {
+            Ok(conn) => conn,
+            Err(err) => {
+                tracing::warn!(error = %err, "SW registration rejected");
+                let _ = reply_channel.send(crate::ipc::BrowserToContent::SwRegistered(Box::new(
+                    crate::ipc::SwRegisteredData {
+                        scope: scope.clone(),
+                        success: false,
+                        error: Some(err),
+                        worker: None,
+                        update_via_cache,
+                    },
+                )));
+                return;
+            }
+        };
 
         let reg = SwRegistration {
             scope: scope.clone(),
@@ -189,6 +209,10 @@ impl SwCoordinator {
         self.store.register(reg.clone());
 
         if let Some(ref persistence) = self.persistence {
+            #[cfg(test)]
+            {
+                self.registration_saves += 1;
+            }
             let _ = persistence.save(&reg);
         }
 
@@ -206,8 +230,12 @@ impl SwCoordinator {
             .collect();
 
         // Spawn SW thread.
-        let nh = network_process.create_renderer_handle();
+        let nh = create_network_handle();
         let (browser_ch, sw_ch) = elidex_plugin::channel_pair();
+        let sw_ch = match &self.wake {
+            Some(wake) => sw_ch.with_send_wake(wake.clone()),
+            None => sw_ch,
+        };
         let sw_script_url = script_url.clone();
         let sw_scope = scope.clone();
         let thread = std::thread::spawn(move || {
@@ -254,73 +282,63 @@ impl SwCoordinator {
 
     /// Drain responses from all active SW threads and advance lifecycle.
     ///
-    /// Call this each frame from the browser thread event loop.
+    /// Called on browser wakes as well as before presentation.
     pub fn tick(&mut self) {
         let mut to_remove = Vec::new();
 
         for (scope_key, handle) in &mut self.handles {
-            while let Ok(msg) = handle.try_recv() {
+            let retire = loop {
+                let msg = match handle.try_recv() {
+                    Ok(msg) => msg,
+                    Err(crossbeam_channel::TryRecvError::Empty) => break false,
+                    // The endpoint disconnects before the thread finishes unwinding.
+                    Err(crossbeam_channel::TryRecvError::Disconnected) => {
+                        tracing::warn!(scope = %elidex_net::display_url(handle.scope()), "SW thread disconnected");
+                        break true;
+                    }
+                };
                 match msg {
                     elidex_api_sw::SwToContent::LifecycleComplete { event, success } => {
+                        if !success {
+                            break true;
+                        }
                         let scope = handle.scope().clone();
                         match event {
                             elidex_api_sw::LifecycleEvent::Install => {
-                                if success {
-                                    handle.set_state(SwState::Installed);
-                                    self.client_broadcasts
-                                        .push(SwClientBroadcast::StateChanged {
-                                            scope: scope.clone(),
-                                            state: SwState::Installed,
-                                        });
-                                    // Auto-activate (simplified: no waiting for controlled clients)
-                                    handle.send(elidex_api_sw::ContentToSw::Activate);
-                                    handle.set_state(SwState::Activating);
-                                    self.client_broadcasts
-                                        .push(SwClientBroadcast::StateChanged {
-                                            scope: scope.clone(),
-                                            state: SwState::Activating,
-                                        });
-                                } else {
-                                    handle.set_state(SwState::Redundant);
-                                    self.store.set_state(&scope, SwState::Redundant);
-                                    self.client_broadcasts
-                                        .push(SwClientBroadcast::StateChanged {
-                                            scope: scope.clone(),
-                                            state: SwState::Redundant,
-                                        });
-                                    to_remove.push(scope_key.clone());
-                                }
+                                handle.set_state(SwState::Installed);
+                                self.client_broadcasts
+                                    .push(SwClientBroadcast::StateChanged {
+                                        scope: scope.clone(),
+                                        state: SwState::Installed,
+                                    });
+                                // Auto-activate (simplified: no waiting for controlled clients)
+                                handle.send(elidex_api_sw::ContentToSw::Activate);
+                                handle.set_state(SwState::Activating);
+                                self.client_broadcasts
+                                    .push(SwClientBroadcast::StateChanged {
+                                        scope: scope.clone(),
+                                        state: SwState::Activating,
+                                    });
                             }
                             elidex_api_sw::LifecycleEvent::Activate => {
-                                if success {
-                                    handle.set_state(SwState::Activated);
-                                    self.store.set_state(&scope, SwState::Activated);
-                                    self.client_broadcasts
-                                        .push(SwClientBroadcast::StateChanged {
-                                            scope: scope.clone(),
-                                            state: SwState::Activated,
-                                        });
-                                    // The active worker now controls its scope.
-                                    self.client_broadcasts
-                                        .push(SwClientBroadcast::ControllerSet {
-                                            scope: scope.clone(),
-                                        });
-                                    if let Some(ref persistence) = self.persistence {
-                                        if let Some(reg) = self.store.get_by_scope(&scope) {
-                                            let _ = persistence.save(reg);
-                                        }
+                                handle.set_state(SwState::Activated);
+                                self.store.set_state(&scope, SwState::Activated);
+                                self.client_broadcasts
+                                    .push(SwClientBroadcast::StateChanged {
+                                        scope: scope.clone(),
+                                        state: SwState::Activated,
+                                    });
+                                // The active worker now controls its scope.
+                                self.client_broadcasts
+                                    .push(SwClientBroadcast::ControllerSet {
+                                        scope: scope.clone(),
+                                    });
+                                if let Some(ref persistence) = self.persistence {
+                                    if let Some(reg) = self.store.get_by_scope(&scope) {
+                                        let _ = persistence.save(reg);
                                     }
-                                    tracing::info!(scope = %elidex_net::display_url(&scope), "SW activated");
-                                } else {
-                                    handle.set_state(SwState::Redundant);
-                                    self.store.set_state(&scope, SwState::Redundant);
-                                    self.client_broadcasts
-                                        .push(SwClientBroadcast::StateChanged {
-                                            scope: scope.clone(),
-                                            state: SwState::Redundant,
-                                        });
-                                    to_remove.push(scope_key.clone());
                                 }
+                                tracing::info!(scope = %elidex_net::display_url(&scope), "SW activated");
                             }
                         }
                     }
@@ -345,12 +363,11 @@ impl SwCoordinator {
                     // not the browser thread coordinator.
                     _ => {}
                 }
-            }
+            };
 
-            // Check if thread died unexpectedly — transition to Redundant.
-            if !handle.is_alive() && handle.state() != SwState::Redundant {
+            if retire {
+                handle.set_state(SwState::Redundant);
                 let scope = handle.scope().clone();
-                tracing::warn!(scope = %elidex_net::display_url(&scope), "SW thread terminated unexpectedly");
                 self.store.set_state(&scope, SwState::Redundant);
                 self.client_broadcasts
                     .push(SwClientBroadcast::StateChanged {
@@ -609,6 +626,54 @@ mod tests {
     use super::*;
 
     #[test]
+    fn quiet_worker_disconnect_wakes_before_thread_exit() {
+        use crate::app::{
+            repaint::Repaint,
+            test_support::{base, held_exit_wake},
+        };
+        for hidden in [false, true] {
+            for panic_on_exit in [false, true] {
+                let mut coordinator = SwCoordinator::new();
+                let (wake, events, release) = held_exit_wake();
+                let (parent, worker) = elidex_plugin::channel_pair();
+                let worker = worker.with_send_wake(wake.into());
+                let thread = std::thread::spawn(move || {
+                    let _worker = worker;
+                    assert!(!panic_on_exit, "simulated worker failure");
+                });
+                let mut handle = SwHandle::new(base(), base(), parent, thread);
+                handle.set_state(SwState::Activated);
+                coordinator.handles.insert(base().to_string(), handle);
+                let mut repaint = Repaint::default();
+                repaint.set_occluded(hidden);
+                events
+                    .recv_timeout(std::time::Duration::from_secs(5))
+                    .unwrap();
+                assert!(coordinator.handles[base().as_str()].is_alive());
+                coordinator.tick();
+                assert!(coordinator.handles.is_empty());
+                assert!(matches!(
+                    coordinator.drain_client_broadcasts().as_slice(),
+                    [SwClientBroadcast::StateChanged {
+                        state: SwState::Redundant,
+                        ..
+                    }]
+                ));
+                release.send(()).unwrap();
+                coordinator.tick();
+                assert!(coordinator.drain_client_broadcasts().is_empty());
+                assert!(events
+                    .recv_timeout(std::time::Duration::from_secs(5))
+                    .is_err());
+                assert_eq!(
+                    repaint.before_wait(std::time::Instant::now(), || panic!("unexpected redraw")),
+                    winit::event_loop::ControlFlow::Wait
+                );
+            }
+        }
+    }
+
+    #[test]
     fn client_state_to_snapshot_converts_all_enum_variants() {
         let cases = [
             (
@@ -702,6 +767,64 @@ mod tests {
             script_hash: None,
             last_update_check: None,
             update_via_cache: uvc,
+        }
+    }
+
+    #[test]
+    fn registration_acquires_cache_only_after_validation() {
+        use elidex_api_sw::SwRegisterError;
+        use elidex_net::broker::NetworkHandle;
+
+        let page = url::Url::parse("https://example.com/").unwrap();
+        let script = page.join("app/sw.js").unwrap();
+        for (path, available, expected) in [
+            ("other/", true, (0, 0, 0)),
+            ("app/", false, (1, 0, 0)),
+            ("app/", true, (1, 1, 1)),
+        ] {
+            let scope = page.join(path).unwrap();
+            let mut coord =
+                SwCoordinator::with_persistence(SwPersistence::open_in_memory().unwrap());
+            let (browser, content) = reply_pair();
+            let mut opens = 0;
+            let mut starts = 0;
+            coord.register(
+                &script,
+                &scope,
+                &page,
+                UpdateViaCache::None,
+                |validated| {
+                    assert_eq!(validated, &scope);
+                    opens += 1;
+                    available
+                        .then(|| Arc::new(Mutex::new(SqliteConnection::open_in_memory().unwrap())))
+                },
+                || {
+                    starts += 1;
+                    NetworkHandle::mock_with_responses(vec![])
+                },
+                &browser,
+            );
+            let saved = coord.persistence.as_ref().unwrap().load_all().unwrap();
+            assert_eq!((opens, coord.registration_saves, starts), expected);
+            assert_eq!(saved.len(), expected.1);
+            assert_eq!(coord.store.all().len(), expected.1);
+            assert_eq!(coord.handles.len(), expected.2);
+            let Ok(crate::ipc::BrowserToContent::SwRegistered(reply)) = content.try_recv() else {
+                panic!("expected a registration reply");
+            };
+            assert_eq!(reply.scope, scope);
+            assert_eq!(reply.success, starts == 1);
+            assert_eq!(reply.worker.is_some(), reply.success);
+            match expected {
+                (0, _, _) => assert!(matches!(
+                    reply.error,
+                    Some(SwRegisterError::SecurityError(_))
+                )),
+                (1, 0, _) => assert!(matches!(reply.error, Some(SwRegisterError::TypeError(_)))),
+                _ => assert!(reply.error.is_none()),
+            }
+            assert!(content.try_recv().is_err());
         }
     }
 

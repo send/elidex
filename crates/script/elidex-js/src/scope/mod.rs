@@ -22,8 +22,27 @@ use crate::span::Span;
 /// Result of scope analysis.
 #[derive(Debug)]
 pub struct ScopeAnalysis {
+    /// Function numbers follow traversal order, starting with the script or module.
+    pub(crate) scope_to_func: Vec<usize>,
+    pub(crate) function_roots: Vec<usize>,
+    /// Only functions, arrows, static blocks and classes. Statement scopes
+    /// that share spans continue to use the statement and part below.
+    pub(crate) expression_scopes: HashMap<(ScopeKind, Span), usize>,
     pub scopes: Vec<Scope>,
     pub errors: Vec<JsParseError>,
+    /// The scopes a statement makes, as indices into `scopes`.  A `try` makes
+    /// several with one span, so neither span nor order tells them apart.
+    pub stmt_scopes: HashMap<(NodeId<Stmt>, ScopePart), usize>,
+}
+
+/// Which of a statement's scopes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ScopePart {
+    /// The only scope of a block, a `for` statement or a `switch`.
+    Body,
+    TryBlock,
+    Catch,
+    Finalizer,
 }
 
 /// A single scope in the scope tree.
@@ -69,7 +88,7 @@ impl Scope {
 }
 
 /// Kind of scope.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ScopeKind {
     Global,
     Function,
@@ -158,17 +177,25 @@ pub(crate) fn analyze(program: &Program) -> ScopeAnalysis {
     state.pop_scope();
 
     ScopeAnalysis {
+        scope_to_func: state.scope_to_func,
+        function_roots: state.function_roots,
+        expression_scopes: state.expression_scopes,
         scopes: state.scopes,
         errors: state.errors,
+        stmt_scopes: state.stmt_scopes,
     }
 }
 
 /// Mutable state for scope analysis, separated from the read-only `Program`
 /// so that visitor functions can hold shared borrows on the AST while mutating state.
 pub(super) struct ScopeState {
+    scope_to_func: Vec<usize>,
+    function_roots: Vec<usize>,
+    expression_scopes: HashMap<(ScopeKind, Span), usize>,
     pub(super) scopes: Vec<Scope>,
     pub(super) scope_stack: Vec<usize>,
     pub(super) errors: Vec<JsParseError>,
+    stmt_scopes: HashMap<(NodeId<Stmt>, ScopePart), usize>,
     pub(super) depth: u32,
     /// Number of loops around the visited node, one entry per function (or
     /// script) on the scope stack.
@@ -182,9 +209,13 @@ pub(super) struct ScopeState {
 impl ScopeState {
     fn new(program: &Program) -> Self {
         Self {
+            scope_to_func: Vec::new(),
+            function_roots: Vec::new(),
+            expression_scopes: HashMap::new(),
             scopes: Vec::new(),
             scope_stack: Vec::new(),
             errors: Vec::new(),
+            stmt_scopes: HashMap::new(),
             depth: 0,
             loop_depths: Vec::new(),
             exported_names: std::collections::HashSet::new(),
@@ -202,12 +233,22 @@ impl ScopeState {
         self.scope_stack.last().copied().unwrap_or(0)
     }
 
-    pub(super) fn push_scope(&mut self, kind: ScopeKind, is_strict: bool, span: Span) -> usize {
+    fn push_expression_scope(&mut self, kind: ScopeKind, is_strict: bool, span: Span) {
+        let index = self.push_scope(kind, is_strict, span);
+        self.expression_scopes.entry((kind, span)).or_insert(index);
+    }
+
+    fn push_scope(&mut self, kind: ScopeKind, is_strict: bool, span: Span) -> usize {
         let idx = self.scopes.len();
         let parent = self.scope_stack.last().copied();
-        if kind.is_var_boundary() {
+        let owner = if kind.is_var_boundary() {
             self.loop_depths.push(0);
-        }
+            self.function_roots.push(idx);
+            self.function_roots.len() - 1
+        } else {
+            parent.map_or(0, |p| self.scope_to_func[p])
+        };
+        self.scope_to_func.push(owner);
         self.scopes.push(Scope {
             kind,
             bindings: Vec::new(),
@@ -226,6 +267,18 @@ impl ScopeState {
         }
         self.scope_stack.push(idx);
         idx
+    }
+
+    /// Push a scope that a statement makes, as strict as the one around it.
+    pub(super) fn push_stmt_scope(
+        &mut self,
+        stmt: NodeId<Stmt>,
+        part: ScopePart,
+        kind: ScopeKind,
+        span: Span,
+    ) {
+        let idx = self.push_scope(kind, self.is_strict(), span);
+        self.stmt_scopes.insert((stmt, part), idx);
     }
 
     pub(super) fn pop_scope(&mut self) {
@@ -248,10 +301,14 @@ impl ScopeState {
         }
     }
 
-    /// Enter a recursive visit level. Returns false if max depth exceeded.
+    /// Enter a recursive visit level.  Returns false at the maximum depth, in
+    /// which case nothing was entered and there is no level to leave.
     pub(super) fn enter_recursion(&mut self) -> bool {
+        if self.depth >= MAX_NESTING_DEPTH {
+            return false;
+        }
         self.depth += 1;
-        self.depth <= MAX_NESTING_DEPTH
+        true
     }
 
     /// Leave a recursive visit level.
@@ -338,15 +395,21 @@ impl ScopeState {
                         | BindingKind::Class
                         | BindingKind::Import
                 ),
-                // E6: function conflicts with lexical/import; in strict mode also with another function
-                BindingKind::Function => matches!(
-                    existing.kind,
-                    BindingKind::Let
-                        | BindingKind::Const
-                        | BindingKind::Class
-                        | BindingKind::Import
-                        | BindingKind::Function
-                ),
+                // function conflicts with lexical/import, and with another function where it is
+                // lexical itself: in a block and at the top of a module (ECMA-262 §8.2.6, §8.2.10)
+                BindingKind::Function => match existing.kind {
+                    // ECMA-262 §14.15.1: direct lexical declarations of the catch block.
+                    BindingKind::CatchParam
+                    | BindingKind::Let
+                    | BindingKind::Const
+                    | BindingKind::Class
+                    | BindingKind::Import => true,
+                    BindingKind::Function => {
+                        let scope = self.scopes[scope_idx].kind;
+                        scope == ScopeKind::Module || !scope.is_var_boundary()
+                    }
+                    _ => false,
+                },
                 // Param conflicts with existing import, or with another Param in strict mode
                 BindingKind::Param => {
                     existing.kind == BindingKind::Import

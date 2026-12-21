@@ -523,3 +523,21 @@ fn padding_percentage_top_bottom_use_width() {
         lb.padding.bottom
     );
 }
+
+#[test]
+fn formatter_width_uses_available_space_only_for_auto() {
+    let fonts = FontDatabase::new();
+    let mut input = base_input(&fonts);
+    input.containing.width = 80.;
+    let style = ComputedStyle {
+        width: Dimension::Percentage(50.),
+        ..block_style()
+    };
+    for (basis, expected) in [(Some(200.), 100.), (None, 70.), (Some(0.), 0.)] {
+        input.basis.size.width = basis;
+        assert_eq!(
+            crate::resolve_content_width(&style, &input, 10., 0.),
+            expected
+        );
+    }
+}

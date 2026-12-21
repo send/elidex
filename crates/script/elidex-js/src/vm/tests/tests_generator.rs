@@ -644,6 +644,28 @@ fn yield_star_forwards_throw_closes_inner() {
     );
 }
 
+#[test]
+fn yield_star_missing_throw_propagates_close_failures() {
+    for (method, expected) in [
+        ("get return(){throw 'getter'}", "getter"),
+        ("return(){throw 'call'}", "call"),
+        ("return(){return 1}", "TypeError"),
+    ] {
+        let source = format!(
+            "var inner={{
+                 next(){{return {{value:1,done:false}}}},
+                 {method},
+                 [Symbol.iterator](){{return this}}
+             }};
+             function* outer(){{yield* inner}}
+             var it=outer();
+             it.next();
+             try{{it.throw('original')}}catch(e){{globalThis.out=e instanceof TypeError?'TypeError':e}}"
+        );
+        assert_eq!(eval_global_string(&source, "out"), expected, "{method}");
+    }
+}
+
 // ─── Iterator result object prototype chain (§7.4.16) ─────────────────────
 
 #[test]
@@ -682,7 +704,7 @@ fn generator_return_on_try_catch_no_finally_completes_cleanly() {
     // "no slot" as `0xFFFF` — a try/catch *without* finally was
     // mis-identified as "has finally" and `.return(v)` tried to jump
     // to ip=0xFFFF (corrupt control flow).  The decode now maps
-    // `0xFFFF → None` at `PushExceptionHandler` time; this test keeps
+    // `u32::MAX → None` at `PushExceptionHandler` time; this test keeps
     // a generator paused inside a `try/catch` (no finally) and calls
     // `.return(v)` — it must complete cleanly with `{value: v,
     // done: true}` and *not* execute the catch body (the catch is

@@ -656,46 +656,31 @@ fn text_decoder_decode_with_detached_view_throws_typeerror() {
 // loudly.
 
 #[test]
-fn blob_ctor_with_detached_buffer_part_throws_typeerror() {
+fn blob_ctor_with_detached_buffer_part_is_empty() {
     let mut vm = Vm::new();
     let buf_id = alloc_js_buffer_and_park(&mut vm, 4);
     array_buffer_detach(&mut vm.inner, buf_id);
-    let probe = "
-        var caught = null;
-        try { new Blob([buf]); } catch (e) { caught = e.name; }
-        caught;
-    ";
-    assert_eq!(eval_string(&mut vm, probe), "TypeError");
+    assert!(eval_bool(&mut vm, "new Blob([buf]).size === 0;"));
 }
 
 #[test]
-fn blob_ctor_with_detached_view_part_throws_typeerror() {
+fn blob_ctor_with_detached_view_part_is_empty() {
     let mut vm = Vm::new();
     let buf_id = alloc_js_buffer_and_park(&mut vm, 4);
     let _ = vm.eval("globalThis.u8 = new Uint8Array(buf);").unwrap();
     array_buffer_detach(&mut vm.inner, buf_id);
-    let probe = "
-        var caught = null;
-        try { new Blob([u8]); } catch (e) { caught = e.name; }
-        caught;
-    ";
-    assert_eq!(eval_string(&mut vm, probe), "TypeError");
+    assert!(eval_bool(&mut vm, "new Blob([u8]).size === 0;"));
 }
 
 #[test]
-fn file_ctor_with_detached_buffer_part_throws_typeerror() {
+fn file_ctor_with_detached_buffer_part_is_empty() {
     // File ctor delegates to the same `append_blob_part_bytes`
     // path that Blob ctor uses — regression coverage to confirm
     // the wire-in propagates via delegation.
     let mut vm = Vm::new();
     let buf_id = alloc_js_buffer_and_park(&mut vm, 4);
     array_buffer_detach(&mut vm.inner, buf_id);
-    let probe = "
-        var caught = null;
-        try { new File([buf], 'x'); } catch (e) { caught = e.name; }
-        caught;
-    ";
-    assert_eq!(eval_string(&mut vm, probe), "TypeError");
+    assert!(eval_bool(&mut vm, "new File([buf], 'x').size === 0;"));
 }
 
 #[test]
@@ -768,4 +753,24 @@ fn arraybuffer_detached_getter_is_brand_checked() {
         caught;
     ";
     assert_eq!(eval_string(&mut vm, probe), "TypeError");
+}
+
+#[test]
+fn borrowed_array_typed_iterator_checks_detachment_before_each_step() {
+    let mut vm = Vm::new();
+    let buf_id = alloc_js_buffer_and_park(&mut vm, 8);
+    vm.eval("globalThis.view = new Uint8Array(buf); globalThis.keys = [].keys.call(view);")
+        .unwrap();
+    assert!(eval_bool(
+        &mut vm,
+        "keys.next().value === 0 && [].map.call(view, x => x + 1).length === 8"
+    ));
+    array_buffer_detach(&mut vm.inner, buf_id);
+    assert_eq!(
+        eval_string(
+            &mut vm,
+            "try { keys.next(); 'miss'; } catch (e) { e.name; }"
+        ),
+        "TypeError"
+    );
 }

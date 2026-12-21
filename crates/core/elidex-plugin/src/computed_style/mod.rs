@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 
-use crate::background::BackgroundLayer;
+use crate::background::BackgroundLists;
 use crate::{BackfaceVisibility, CssColor, EdgeSizes, TransformFunction, TransformStyle};
 
 /// Define a CSS keyword enum with `Default` (first variant), `AsRef<str>`, and
@@ -104,8 +104,8 @@ pub use paged::{
 };
 pub use table::{BorderCollapse, CaptionSide, EmptyCells, TableLayout};
 pub use text::{
-    FontStyle, LineHeight, ListStyleType, TextAlign, TextDecorationLine, TextDecorationStyle,
-    TextTransform, WhiteSpace,
+    FontStyle, LineHeight, ListStylePosition, ListStyleType, TextAlign, TextDecorationLine,
+    TextDecorationStyle, TextTransform, WhiteSpace,
 };
 pub use writing_mode::{Direction, TextOrientation, UnicodeBidi, WritingMode};
 
@@ -176,6 +176,8 @@ pub struct ComputedStyle {
     pub white_space: WhiteSpace,
     /// List style type. Initial: `Disc`.
     pub list_style_type: ListStyleType,
+    /// Inherited marker position (CSS Lists 3 §3.5).
+    pub list_style_position: ListStylePosition,
     /// Writing mode. Initial: `HorizontalTb`. **Inherited.**
     pub writing_mode: WritingMode,
     /// Text orientation. Initial: `Mixed`. **Inherited.**
@@ -194,9 +196,8 @@ pub struct ComputedStyle {
     pub unicode_bidi: UnicodeBidi,
     /// Background color. Initial: transparent.
     pub background_color: CssColor,
-    /// Background image layers (CSS Backgrounds Level 3).
-    /// `None` = no background images (zero-cost default).
-    pub background_layers: Option<Box<[BackgroundLayer]>>,
+    /// Independent background longhands. None represents all initial lists.
+    pub background_lists: Option<std::sync::Arc<BackgroundLists>>,
 
     /// Overflow behavior on the x-axis. Initial: Visible.
     pub overflow_x: Overflow,
@@ -468,6 +469,7 @@ impl Default for ComputedStyle {
             text_align: TextAlign::default(),
             white_space: WhiteSpace::default(),
             list_style_type: ListStyleType::default(),
+            list_style_position: ListStylePosition::default(),
             writing_mode: WritingMode::default(),
             text_orientation: TextOrientation::default(),
             direction: Direction::default(),
@@ -478,7 +480,7 @@ impl Default for ComputedStyle {
             position: Position::default(),
             unicode_bidi: UnicodeBidi::default(),
             background_color: CssColor::TRANSPARENT,
-            background_layers: None,
+            background_lists: None,
             overflow_x: Overflow::default(),
             overflow_y: Overflow::default(),
 
@@ -647,6 +649,14 @@ impl Default for ComputedStyle {
 }
 
 impl ComputedStyle {
+    /// Borrow the unexpanded longhands, sharing initial values across styles.
+    #[must_use]
+    pub fn backgrounds(&self) -> &BackgroundLists {
+        self.background_lists
+            .as_deref()
+            .unwrap_or(BackgroundLists::initial())
+    }
+
     /// Returns `true` if this element is a scroll container on either axis.
     #[must_use]
     pub fn is_scroll_container(&self) -> bool {

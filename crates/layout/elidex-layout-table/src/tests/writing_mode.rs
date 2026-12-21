@@ -294,14 +294,15 @@ fn vertical_rl_padding_percent_resolves_against_inline_size() {
     dom.append_child(tr, td);
 
     let font_db = FontDatabase::new();
-    let containing_inline_size = 500.0;
     let input = LayoutInput {
         available_height_if_indefinite: None,
-        containing_width_definite: true,
+        basis: elidex_layout_block::PercentageBasis::from_size(
+            CssSize::definite(800.0, 500.0),
+            elidex_plugin::WritingMode::VerticalRl,
+        ),
         item_context: elidex_layout_block::ItemContext::NormalFlow,
         assigned: elidex_layout_block::UsedAssignment::default(),
         containing: CssSize::definite(800.0, 500.0),
-        containing_inline_size,
         offset: Point::ZERO,
         font_db: &font_db,
         depth: 0,

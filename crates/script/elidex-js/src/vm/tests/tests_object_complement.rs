@@ -851,3 +851,69 @@ fn function_prototype_callable() {
         "var f = function(){}; Object.getPrototypeOf(f)() === undefined;"
     ));
 }
+
+#[test]
+fn from_entries_uses_iterator_once() {
+    assert!(eval_bool(
+        "
+        let a = [['x', 1]], reads = 0, s = Symbol('k');
+        Object.defineProperty(a, Symbol.iterator, {get(){
+            reads++;
+            return function(){return [['y', 2], [s, 3], ['__proto__', 4]].values();};
+        }});
+        let o = Object.fromEntries(a);
+        reads === 1 && !('x' in o) && o.y === 2 && o[s] === 3 &&
+        o.__proto__ === 4 && Object.getPrototypeOf(o) === Object.prototype;"
+    ));
+    assert!(eval_bool("Object.fromEntries(new Map([['a',1]])).a === 1;"));
+}
+
+#[test]
+fn from_entries_closes_only_on_consumer_failure() {
+    for (step, closed, expected) in [
+        ("return {value:1}", 1, "e instanceof TypeError"),
+        (
+            "return {value:{get 0(){throw sentinel;}}}",
+            1,
+            "e === sentinel",
+        ),
+        (
+            "return {value:{get 1(){throw sentinel;}}}",
+            1,
+            "e === sentinel",
+        ),
+        (
+            "return {value:[{toString(){throw sentinel;}},1]}",
+            1,
+            "e === sentinel",
+        ),
+        ("throw sentinel", 0, "e === sentinel"),
+    ] {
+        assert!(
+            eval_bool(&format!(
+                "
+            let sentinel = {{}}, n = 0, ok = false;
+            let it = {{
+                [Symbol.iterator](){{return this;}},
+                next(){{{step}}},
+                return(){{n++;throw 2;}}
+            }};
+            try {{ Object.fromEntries(it); }}
+            catch(e) {{ ok = {expected}; }}
+            ok && n === {closed};"
+            )),
+            "{step}"
+        );
+    }
+}
+
+#[test]
+fn from_entries_reads_inherited_pair_at_hole() {
+    assert!(eval_bool(
+        "
+        const a = Array(1);
+        Object.setPrototypeOf(a, [['inherited', 7]]);
+        Object.fromEntries(a).inherited === 7;
+    "
+    ));
+}

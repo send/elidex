@@ -469,7 +469,7 @@ fn vertical_grid_percentage_references_survive_inline_sizing() {
     for paged in [false, true] {
         let input = LayoutInput {
             containing: CssSize::definite(300., 500.),
-            containing_inline_size: 300.,
+            basis: elidex_layout_block::PercentageBasis::horizontal(CssSize::definite(300., 500.)),
             fragmentainer: paged.then_some(&page),
             depth: 0,
             is_probe: false,
@@ -490,7 +490,7 @@ fn vertical_grid_percentage_references_survive_inline_sizing() {
         dispatch_layout_child(&mut dom, grid, &input);
         assert_eq!(get_layout(&dom, grid).padding.top, 30.);
 
-        for reference in [None, Some(200.)] {
+        for reference in [None, Some(0.), Some(200.), Some(500.)] {
             let height_for = |height| {
                 let mut dom = EcsDom::new();
                 let grid = add(
@@ -504,10 +504,12 @@ fn vertical_grid_percentage_references_survive_inline_sizing() {
                     },
                 );
                 let input = LayoutInput {
-                    containing: CssSize {
-                        width: 300.,
-                        height: reference,
-                    },
+                    basis: elidex_layout_block::PercentageBasis::new(
+                        Some(300.),
+                        reference,
+                        WritingMode::HorizontalTb,
+                    ),
+                    containing: CssSize::width_only(300.),
                     available_height_if_indefinite: Some(200.),
                     ..input
                 };

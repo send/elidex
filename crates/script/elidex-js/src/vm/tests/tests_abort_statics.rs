@@ -391,3 +391,22 @@ fn timeout_signal_survives_gc_via_keepalive_seam() {
         "the surviving signal must keep its timeout registration",
     );
 }
+
+#[test]
+fn sequence_binding_abort_honors_override_and_checks_before_advancing() {
+    assert!(eval_bool(
+        &mut new_vm(),
+        "const a = [];
+         a[Symbol.iterator] = function(){ return [AbortSignal.abort(7)].values(); };
+         AbortSignal.any(a).reason === 7;"
+    ));
+    assert!(eval_bool(&mut new_vm(),
+        "let n=0, closed=0, err;
+         const signals = {[Symbol.iterator]() { return {
+             next() { if (++n===1) return {value:AbortSignal.abort()}; if(n===2) return {value:0}; throw 7; },
+             return() { closed++; throw 8; }
+         }; }};
+         try { AbortSignal.any(signals); } catch(e) { err=e; }
+         err instanceof TypeError && n===2 && closed===0;"
+    ));
+}

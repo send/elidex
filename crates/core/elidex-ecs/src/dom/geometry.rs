@@ -80,6 +80,10 @@ pub struct ScreenGeometry<'a> {
     dom: &'a EcsDom,
 }
 
+/// The screen pass that produced a single box. Paged layout uses a separate
+/// fragment counter and must never make an old screen box current.
+struct ScreenGeneration(u64);
+
 impl EcsDom {
     /// The phase gate for the box-geometry seam (plan-memo §1/§2).
     ///
@@ -106,6 +110,7 @@ impl EcsDom {
     pub fn screen_layout_pass<R>(&mut self, lay_out: impl FnOnce(&mut Self) -> R) -> R {
         // Clearing is what makes the pass honest: an emptied store is definitionally not
         // a completed pass, so the phase is `Invalid` for the whole window below.
+        self.screen_generation += 1;
         self.fragment_tree.clear();
         let result = lay_out(self);
         self.fragment_tree.publish_completed_screen();
@@ -142,11 +147,26 @@ impl EcsDom {
         // despawned entity, and demoting there would be the spurious demotion this
         // branch removed from `remove_entity` and from the paged early returns
         // (Codex PR#488 R6).
-        let written = self.world.insert_one(entity, layout_box).is_ok();
+        let written = self
+            .world
+            .insert(
+                entity,
+                (layout_box, ScreenGeneration(self.screen_generation)),
+            )
+            .is_ok();
         if written {
             self.fragment_tree.invalidate();
         }
         written
+    }
+
+    /// Take the [`LayoutBox`] from an entity that this layout gives no box, through the
+    /// same chokepoint as [`set_layout_box`](Self::set_layout_box). Invalidates only if
+    /// there was one.
+    pub fn remove_layout_box(&mut self, entity: Entity) {
+        if self.world.remove_one::<LayoutBox>(entity).is_ok() {
+            self.fragment_tree.invalidate();
+        }
     }
 
     /// Read-modify-write access to an entity's [`LayoutBox`], through the same
@@ -258,6 +278,14 @@ impl ScreenGeometry<'_> {
             // fragmentainer — the store knows of none, and inventing `0` would be
             // indistinguishable from a real column 0 (see `FragmentView`). A boxless
             // entity has no `LayoutBox` here → stays empty (box-absent).
+            if !self
+                .dom
+                .world()
+                .get::<&ScreenGeneration>(entity)
+                .is_ok_and(|stamp| stamp.0 == self.dom.screen_generation)
+            {
+                return out;
+            }
             if let Ok(lb) = self.dom.world().get::<&LayoutBox>(entity) {
                 out.push(FragmentView {
                     fragmentainer: None,
@@ -328,9 +356,7 @@ mod tests {
     fn phase_gate_is_distinct_from_box_absence() {
         let mut dom = EcsDom::new();
         let e = spawn(&mut dom);
-        dom.world_mut()
-            .insert_one(e, layout_box(0.0, 0.0, 10.0, 10.0))
-            .unwrap();
+        assert!(dom.set_layout_box(e, layout_box(0.0, 0.0, 10.0, 10.0)));
 
         // Phase Invalid (default) ⇒ the whole view is None at the gate — NOT an
         // empty per-entity result.
@@ -355,11 +381,29 @@ mod tests {
     }
 
     #[test]
+    fn skipped_box_does_not_survive_the_next_screen_pass() {
+        let mut dom = EcsDom::new();
+        let e = spawn(&mut dom);
+        dom.screen_layout_pass(|d| assert!(d.set_layout_box(e, layout_box(0., 0., 10., 10.))));
+        assert!(dom
+            .screen_geometry()
+            .unwrap()
+            .principal_fragment(e)
+            .is_some());
+        dom.screen_layout_pass(|_| {});
+        assert!(dom
+            .screen_geometry()
+            .unwrap()
+            .principal_fragment(e)
+            .is_none());
+    }
+
+    #[test]
     fn n1_is_behavior_neutral_with_the_layoutbox() {
         let mut dom = EcsDom::new();
         let e = spawn(&mut dom);
         let lb = layout_box(5.0, 7.0, 100.0, 50.0);
-        dom.world_mut().insert_one(e, lb.clone()).unwrap();
+        assert!(dom.set_layout_box(e, lb.clone()));
         dom.fragment_tree_mut().publish_completed_screen();
         let geom = dom.screen_geometry().unwrap();
 

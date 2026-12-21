@@ -7,6 +7,7 @@ use crate::bytecode::opcode::Op;
 
 use super::coerce::{abstract_eq, strict_eq, to_boolean, to_number, typeof_str};
 use super::coerce_ops::{op_bitnot, op_neg, op_not, op_pos, op_void, BitwiseOp, NumericBinaryOp};
+use super::dispatch_iter::CloseCompletion;
 use super::frame::{FrameKind, HandlerEntry};
 use super::ops::{parse_array_index_u16, try_as_array_index, EndFinallyAction};
 use super::value::{JsValue, ObjectId, ObjectKind, PropertyKey, VmError, VmErrorKind};
@@ -88,7 +89,7 @@ impl VmInner {
                     self.stack.push(JsValue::Number(f64::from(val)));
                 }
                 Op::PushConst => {
-                    let idx = self.read_u16_op();
+                    let idx = self.read_u32_op();
                     // B-1 (P0a-1 §5.2): an error is thrown where the
                     // literal is evaluated (ECMA-262 §17 paragraph 1).  Before
                     // PR-1 the only error reaching this site is the lazy-regexp
@@ -175,7 +176,7 @@ impl VmInner {
 
                 // ── Global access ───────────────────────────────────
                 Op::GetGlobal => {
-                    let name_idx = self.read_u16_op();
+                    let name_idx = self.read_u32_op();
                     let name_id = self.constant_to_string_id(func_id, name_idx)?;
                     if let Some(val) = self.globals.get(&name_id).copied() {
                         self.stack.push(val);
@@ -201,7 +202,7 @@ impl VmInner {
                     }
                 }
                 Op::SetGlobal => {
-                    let name_idx = self.read_u16_op();
+                    let name_idx = self.read_u32_op();
                     let name_id = self.constant_to_string_id(func_id, name_idx)?;
                     let val = self.peek()?;
                     // §8.1.1.2.5: assigning to an undeclared binding throws
@@ -351,16 +352,14 @@ impl VmInner {
                 }
 
                 // ── Unary ───────────────────────────────────────────
-                Op::Neg => {
+                Op::Neg | Op::Pos | Op::IncrementNumeric | Op::DecrementNumeric => {
                     let a = self.pop()?;
-                    match op_neg(self, a) {
-                        Ok(r) => self.stack.push(r),
-                        Err(e) => self.throw_error(e, entry_frame_depth)?,
-                    }
-                }
-                Op::Pos => {
-                    let a = self.pop()?;
-                    match op_pos(self, a) {
+                    let result = match op {
+                        Op::Neg => op_neg(self, a),
+                        Op::Pos => op_pos(self, a),
+                        _ => self.update_numeric(a, op == Op::IncrementNumeric),
+                    };
+                    match result {
                         Ok(r) => self.stack.push(r),
                         Err(e) => self.throw_error(e, entry_frame_depth)?,
                     }
@@ -382,7 +381,7 @@ impl VmInner {
                     self.stack.push(JsValue::String(s));
                 }
                 Op::TypeOfGlobal => {
-                    let name_idx = self.read_u16_op();
+                    let name_idx = self.read_u32_op();
                     let name_id = self.constant_to_string_id(func_id, name_idx)?;
                     let val = if let Some(&v) = self.globals.get(&name_id) {
                         v
@@ -431,7 +430,7 @@ impl VmInner {
                     }
                 }
                 Op::IncProp | Op::DecProp => {
-                    let name_idx = self.read_u16_op();
+                    let name_idx = self.read_u32_op();
                     let prefix = self.read_u8_op() != 0;
                     let name_id = self.constant_to_string_id(func_id, name_idx)?;
                     let obj_val = self.pop()?;
@@ -477,32 +476,32 @@ impl VmInner {
 
                 // ── Control flow ────────────────────────────────────
                 Op::Jump => {
-                    let offset = self.read_i16_op();
+                    let offset = self.read_u32_op().cast_signed();
                     self.jump_relative(offset);
                 }
                 Op::JumpIfFalse => {
-                    let offset = self.read_i16_op();
+                    let offset = self.read_u32_op().cast_signed();
                     let val = self.pop()?;
                     if !to_boolean(self, val) {
                         self.jump_relative(offset);
                     }
                 }
                 Op::JumpIfTrue => {
-                    let offset = self.read_i16_op();
+                    let offset = self.read_u32_op().cast_signed();
                     let val = self.pop()?;
                     if to_boolean(self, val) {
                         self.jump_relative(offset);
                     }
                 }
                 Op::JumpIfNullish => {
-                    let offset = self.read_i16_op();
+                    let offset = self.read_u32_op().cast_signed();
                     let val = self.peek()?;
                     if val.is_nullish() {
                         self.jump_relative(offset);
                     }
                 }
                 Op::JumpIfNotNullish => {
-                    let offset = self.read_i16_op();
+                    let offset = self.read_u32_op().cast_signed();
                     let val = self.peek()?;
                     if !val.is_nullish() {
                         self.jump_relative(offset);
@@ -551,8 +550,8 @@ impl VmInner {
 
                 // ── Property access (Step 4 stubs) ──────────────────
                 Op::GetProp => {
-                    let name_idx = self.read_u16_op();
-                    let ic_idx = self.read_u16_op() as usize;
+                    let name_idx = self.read_u32_op();
+                    let ic_idx = self.read_u32_op() as usize;
                     let obj_val = self.pop()?;
                     match self.ic_get_prop(func_id, name_idx, ic_idx, obj_val) {
                         Ok(val) => self.stack.push(val),
@@ -562,8 +561,8 @@ impl VmInner {
                     }
                 }
                 Op::SetProp => {
-                    let name_idx = self.read_u16_op();
-                    let ic_idx = self.read_u16_op() as usize;
+                    let name_idx = self.read_u32_op();
+                    let ic_idx = self.read_u32_op() as usize;
                     let val = self.pop()?;
                     let obj_val = self.pop()?;
                     match self.ic_set_prop(func_id, name_idx, ic_idx, obj_val, val) {
@@ -600,7 +599,7 @@ impl VmInner {
                     self.stack.push(val);
                 }
                 Op::DeleteProp => {
-                    let name_idx = self.read_u16_op();
+                    let name_idx = self.read_u32_op();
                     let name_id = self.constant_to_string_id(func_id, name_idx)?;
                     let pk = PropertyKey::String(name_id);
                     let obj_val = self.pop()?;
@@ -640,17 +639,15 @@ impl VmInner {
                         _ => None,
                     };
                     // Fast path: array element present → set to Empty.
-                    let fast = arr_idx.and_then(|idx| match &self.get_object(id).kind {
-                        ObjectKind::Array { elements }
-                            if idx < elements.len() && !elements[idx].is_empty() =>
-                        {
-                            Some(idx)
-                        }
-                        _ => None,
-                    });
-                    if let Some(idx) = fast {
-                        if let ObjectKind::Array { elements } = &mut self.get_object_mut(id).kind {
-                            elements[idx] = JsValue::Empty;
+                    if let Some(allowed) =
+                        arr_idx.and_then(|idx| self.delete_present_dense(id, idx))
+                    {
+                        if !allowed {
+                            self.throw_error(
+                                VmError::type_error(NON_CONFIGURABLE_DELETE_MSG),
+                                entry_frame_depth,
+                            )?;
+                            continue;
                         }
                         self.stack.push(JsValue::Boolean(true));
                     } else {
@@ -673,7 +670,7 @@ impl VmInner {
                 // ── Object/Array creation ───────────────────────────
                 Op::CreateObject => self.op_create_object(),
                 Op::DefineProperty => {
-                    let name_idx = self.read_u16_op();
+                    let name_idx = self.read_u32_op();
                     let name_id = self.constant_to_string_id(func_id, name_idx)?;
                     self.op_define_property(name_id)?;
                 }
@@ -691,55 +688,66 @@ impl VmInner {
                         self.throw_error(e, entry_frame_depth)?;
                     }
                 }
+                Op::ToPropertyKey => {
+                    if let Err(e) = self.op_to_property_key() {
+                        self.throw_error(e, entry_frame_depth)?;
+                    }
+                }
                 Op::SpreadObject => {
-                    if let Err(e) = self.op_spread_object() {
+                    let excluded = self.read_u16_op();
+                    if let Err(e) = self.op_spread_object(excluded) {
                         self.throw_error(e, entry_frame_depth)?;
                     }
                 }
 
                 // ── Template ────────────────────────────────────────
                 Op::TemplateConcat => {
-                    let count = self.read_u16_op() as usize;
+                    let count = self.read_u32_op() as usize;
                     if let Err(e) = self.op_template_concat(count) {
                         self.throw_error(e, entry_frame_depth)?;
                     }
                 }
 
                 // ── Function call ───────────────────────────────────
-                Op::Call => {
-                    let argc = self.read_u8_op() as usize;
-                    let call_ic_idx = self.read_u16_op() as usize;
-                    if let Err(e) = self.ic_call(func_id, argc, call_ic_idx) {
-                        let thrown = self.vm_error_to_thrown(&e);
-                        if self.handle_exception(thrown, entry_frame_depth) {
-                            continue;
-                        }
-                        return Err(e);
+                Op::Call | Op::CallMethod => {
+                    let argc = usize::from(self.read_u8_op());
+                    let ic = Some(self.read_u32_op() as usize);
+                    let result = if op == Op::Call {
+                        self.ic_call(func_id, argc, ic)
+                    } else {
+                        self.ic_call_method(func_id, argc, ic)
+                    };
+                    if let Err(e) = result {
+                        self.throw_error(e, entry_frame_depth)?;
                     }
                 }
-                Op::CallMethod => {
-                    let argc = self.read_u8_op() as usize;
-                    let call_ic_idx = self.read_u16_op() as usize;
-                    if let Err(e) = self.ic_call_method(func_id, argc, call_ic_idx) {
-                        // Must route through `vm_error_to_thrown` —
-                        // the short-cut that flattens to `JsValue::String`
-                        // drops the prototype chain on DOMException / TypeError
-                        // and breaks `catch (e) { e.name === '…' }`.
-                        let thrown = self.vm_error_to_thrown(&e);
-                        if self.handle_exception(thrown, entry_frame_depth) {
+                Op::CallSpread | Op::CallMethodSpread | Op::NewSpread | Op::SuperCallSpread => {
+                    let argc = match self.lay_out_call_args() {
+                        Ok(n) => n,
+                        Err(e) => {
+                            self.throw_error(e, entry_frame_depth)?;
                             continue;
                         }
-                        return Err(e);
+                    };
+                    let result = match op {
+                        Op::CallSpread => self.ic_call(func_id, argc, None),
+                        Op::CallMethodSpread => self.ic_call_method(func_id, argc, None),
+                        Op::NewSpread => self.do_new(argc),
+                        _ => self.op_super_call(argc),
+                    };
+                    if let Err(e) = result {
+                        self.throw_error(e, entry_frame_depth)?;
                     }
                 }
-                Op::New => {
-                    let argc = self.read_u8_op() as usize;
-                    if let Err(e) = self.do_new(argc) {
-                        let thrown = self.vm_error_to_thrown(&e);
-                        if self.handle_exception(thrown, entry_frame_depth) {
-                            continue;
-                        }
-                        return Err(e);
+                Op::New | Op::SuperCall => {
+                    let argc = usize::from(self.read_u8_op());
+                    let result = if op == Op::New {
+                        self.do_new(argc)
+                    } else {
+                        self.op_super_call(argc)
+                    };
+                    if let Err(e) = result {
+                        self.throw_error(e, entry_frame_depth)?;
                     }
                 }
                 Op::PushThis => {
@@ -753,26 +761,20 @@ impl VmInner {
                     }
                 }
                 Op::Closure => {
-                    let const_idx = self.read_u16_op();
+                    let const_idx = self.read_u32_op();
                     self.create_closure(func_id, const_idx)?;
                 }
 
                 // ── Exception handling ───────────────────────────────
                 Op::PushExceptionHandler => {
-                    let catch_ip = self.read_u16_op();
-                    let finally_ip = self.read_u16_op();
-                    // Compiler encodes "no slot" as 0xFFFF; decode to
-                    // `None` here so downstream callers
-                    // (`handle_exception`, `route_to_next_finally`,
-                    // `resume_generator`'s `has_finally` check) work
-                    // with a type-safe sentinel.
-                    let decode =
-                        |ip: u16| -> Option<u32> { (ip != 0xFFFF).then_some(u32::from(ip)) };
+                    use crate::bytecode::control::handler_pc;
+                    let catch_ip = handler_pc(self.read_u32_op());
+                    let finally_ip = handler_pc(self.read_u32_op());
                     let stack_depth = self.stack.len();
                     let frame = self.frames.last_mut().unwrap();
                     frame.exception_handlers.push(HandlerEntry {
-                        catch_ip: decode(catch_ip),
-                        finally_ip: decode(finally_ip),
+                        catch_ip,
+                        finally_ip,
                         stack_depth,
                     });
                 }
@@ -780,9 +782,9 @@ impl VmInner {
                     let frame = self.frames.last_mut().unwrap();
                     frame.exception_handlers.pop();
                 }
-                Op::ThrowUnsupported => {
-                    // Body in `dispatch_helpers.rs` — see `op_throw_unsupported`.
-                    let err = self.op_throw_unsupported(func_id);
+                Op::ThrowTypeError => {
+                    // Body in `dispatch_helpers.rs` — see `op_throw_type_error`.
+                    let err = self.op_throw_type_error(func_id);
                     self.throw_error(err, entry_frame_depth)?;
                 }
                 Op::Throw => {
@@ -831,31 +833,33 @@ impl VmInner {
 
                 // ── Switch ──────────────────────────────────────────
                 Op::SwitchJump => {
-                    let _table_idx = self.read_u16_op();
+                    let _table_idx = self.read_u32_op();
                     // Will be fully implemented later.
                     self.pop()?;
                 }
 
                 // ── Accessor property definition ────────────────────
                 Op::DefineGetter => {
-                    let name_idx = self.read_u16_op();
+                    let name_idx = self.read_u32_op();
                     let flags = self.read_u8_op();
                     let name_id = self.constant_to_string_id(func_id, name_idx)?;
                     let enumerable = flags & 1 != 0;
                     self.op_define_accessor(name_id, true, enumerable)?;
                 }
                 Op::DefineSetter => {
-                    let name_idx = self.read_u16_op();
+                    let name_idx = self.read_u32_op();
                     let flags = self.read_u8_op();
                     let name_id = self.constant_to_string_id(func_id, name_idx)?;
                     let enumerable = flags & 1 != 0;
                     self.op_define_accessor(name_id, false, enumerable)?;
                 }
-                Op::DefineComputedGetter => {
-                    self.op_define_computed_accessor(true, entry_frame_depth)?;
-                }
-                Op::DefineComputedSetter => {
-                    self.op_define_computed_accessor(false, entry_frame_depth)?;
+                Op::DefineComputedGetter | Op::DefineComputedSetter => {
+                    let enumerable = self.read_u8_op() & 1 != 0;
+                    self.op_define_computed_accessor(
+                        op == Op::DefineComputedGetter,
+                        enumerable,
+                        entry_frame_depth,
+                    )?;
                 }
 
                 // ── Arguments object ────────────────────────────────
@@ -889,14 +893,6 @@ impl VmInner {
                 }
 
                 // ── Stubs for remaining opcodes ─────────────────────
-                Op::CallSpread | Op::NewSpread => {
-                    self.pop()?; // args array
-                    self.pop()?; // callee/constructor
-                    self.stack.push(JsValue::Undefined);
-                }
-                Op::SuperCallSpread => {
-                    self.op_super_call_spread(entry_frame_depth)?;
-                }
                 Op::TaggedTemplate => {
                     let _count = self.read_u8_op();
                     // Simplified stub.
@@ -909,6 +905,9 @@ impl VmInner {
                         self.throw_error(e, entry_frame_depth)?;
                     }
                 }
+                Op::UnpackIterator => {
+                    self.op_unpack_iterator()?;
+                }
                 Op::IteratorNext => {
                     if let Err(e) = self.op_iterator_next() {
                         self.throw_error(e, entry_frame_depth)?;
@@ -920,38 +919,42 @@ impl VmInner {
                     }
                 }
                 Op::IteratorClose => {
-                    if let Err(e) = self.op_iterator_close() {
+                    if let Err(e) = self.op_iterator_close(CloseCompletion::NonThrow) {
+                        self.throw_error(e, entry_frame_depth)?;
+                    }
+                }
+                Op::IteratorCloseThrow => {
+                    if let Err(e) = self.op_iterator_close(CloseCompletion::Throw) {
                         self.throw_error(e, entry_frame_depth)?;
                     }
                 }
                 Op::DestructureElem | Op::Debugger => {
                     // Destructuring stubs / no-op instructions.
                 }
-                Op::DestructureProp | Op::ObjectRest | Op::DefaultIfUndefined => {
+                Op::DefaultIfUndefined | Op::DestructureProp => {
+                    self.read_u32_op();
+                }
+                Op::ObjectRest => {
                     self.read_u16_op();
                 }
 
                 // ── Class (Step 9 stubs) ────────────────────────────
                 Op::CreateClass => {
-                    self.read_u16_op();
+                    self.read_u32_op();
                     self.pop()?; // super
                     self.stack.push(JsValue::Undefined);
                 }
                 Op::DefineMethod => {
-                    let name_idx = self.read_u16_op();
+                    let name_idx = self.read_u32_op();
                     let _flags = self.read_u8_op(); // flags byte (static|kind)
                     let name_id = self.constant_to_string_id(func_id, name_idx)?;
                     self.op_define_method(name_id)?;
                 }
                 Op::DefineField => {
-                    self.read_u16_op();
+                    self.read_u32_op();
                     self.read_u8_op();
                     self.pop()?; // value/closure
                                  // Leave class on stack.
-                }
-                Op::SuperCall => {
-                    let argc = self.read_u8_op();
-                    self.op_super_call(argc, entry_frame_depth)?;
                 }
                 Op::SetPrototype => {
                     // `[child parent -- child]` — set child.[[Prototype]] = parent.
@@ -1016,12 +1019,20 @@ impl VmInner {
                 }
 
                 // ── For-in iteration ────────────────────────────────
-                Op::ForInIterator => self.op_for_in_iterator()?,
-                Op::ForInNext => self.op_for_in_next()?,
+                Op::ForInIterator | Op::ForInNext => {
+                    let step = if op == Op::ForInIterator {
+                        self.op_for_in_iterator()
+                    } else {
+                        self.op_for_in_next()
+                    };
+                    if let Err(e) = step {
+                        self.throw_error(e, entry_frame_depth)?;
+                    }
+                }
 
                 // ── Private (Step 9 stubs) ──────────────────────────
                 Op::GetPrivate | Op::SetPrivate | Op::PrivateIn => {
-                    self.read_u16_op();
+                    self.read_u32_op();
                     // Simplified: leave as-is or push undefined.
                     if op == Op::GetPrivate {
                         self.pop()?;
@@ -1038,7 +1049,7 @@ impl VmInner {
                 }
                 Op::GetSuperProp | Op::SetSuperProp | Op::GetSuperElem => {
                     if matches!(op, Op::GetSuperProp | Op::SetSuperProp) {
-                        self.read_u16_op();
+                        self.read_u32_op();
                     }
                     if op == Op::SetSuperProp {
                         let val = self.pop()?;

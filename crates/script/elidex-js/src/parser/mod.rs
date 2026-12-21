@@ -63,6 +63,14 @@ impl ParseContext {
     }
 }
 
+/// Consecutive labels share the first non-labelled item's target.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LabelTarget {
+    Pending,
+    Iteration,
+    Other,
+}
+
 pub(crate) struct Parser<'a> {
     lexer: Lexer<'a>,
     current: Token,
@@ -76,8 +84,8 @@ pub(crate) struct Parser<'a> {
     pub(crate) patterns: Arena<Pattern>,
     /// Pre-interned atoms for fast contextual keyword comparison.
     pub(crate) atoms: WellKnownAtoms,
-    /// A5: Active labels for break/continue validation. (name, `is_iteration_label`)
-    labels: Vec<(Atom, bool)>,
+    /// Active labels, including any pending chain at the end.
+    labels: Vec<(Atom, LabelTarget)>,
     /// T2: Span of a `CoverInitializedName` (`{x = 1}`) in an object literal.
     /// Set during parse, cleared when consumed by destructuring assignment.
     cover_init_span: Option<Span>,
@@ -695,19 +703,19 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// Parse `async function` declaration or fall back to expression statement.
+    /// The caller has already recognized the contextual identifier async.
+    fn async_function_follows(&mut self) -> bool {
+        matches!(self.peek_kind(), TokenKind::Keyword(Keyword::Function)) && self.peek_no_newline()
+    }
+
     fn parse_async_or_expression(&mut self) -> NodeId<Stmt> {
-        // M13: Use peek_kind to check if next token is `function` (with no line terminator).
-        // We must check `had_newline_before` AFTER consuming `async` (i.e. on the peeked token).
-        // But since `async` is the current token, we peek to see the next token.
-        if matches!(self.peek_kind(), TokenKind::Keyword(Keyword::Function)) {
-            // Check no newline between `async` and `function` by inspecting peeked newline flag
-            let no_newline = self.peek_no_newline();
-            if no_newline {
-                return self.parse_async_function_declaration();
-            }
+        if matches!(self.peek_kind(), TokenKind::Colon) {
+            self.parse_statement()
+        } else if self.async_function_follows() {
+            self.parse_async_function_declaration()
+        } else {
+            self.parse_expression_statement()
         }
-        self.parse_expression_statement()
     }
 }
 

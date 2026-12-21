@@ -253,9 +253,12 @@ fn parse_calc_value(input: &mut Parser, depth: u32, nodes: &mut u32) -> Result<C
         return Err(());
     }
 
-    // Try parenthesized sub-expression (with depth limit).
+    // CSS Values 4 §10.1: nested calc() acts as parentheses. Both forms
+    // share the enclosing expression's depth and node budgets.
     if let Ok(expr) = input.try_parse(|i| {
-        i.expect_parenthesis_block().map_err(|_| ())?;
+        if i.try_parse(Parser::expect_parenthesis_block).is_err() {
+            i.expect_function_matching("calc").map_err(|_| ())?;
+        }
         if depth >= MAX_CALC_DEPTH {
             return Err(());
         }
@@ -268,17 +271,20 @@ fn parse_calc_value(input: &mut Parser, depth: u32, nodes: &mut u32) -> Result<C
         return Ok(expr);
     }
 
+    // CSS Values 4 §10.9.2: tokens have only one zero. Arithmetic
+    // inside a calculation may subsequently produce a signed zero.
+    let literal = |n: f32| if n == 0. { 0. } else { n };
     let token = input.next().map_err(|_| ())?;
     match *token {
-        Token::Number { value, .. } if value.is_finite() => Ok(CalcExpr::Number(value)),
+        Token::Number { value, .. } if value.is_finite() => Ok(CalcExpr::Number(literal(value))),
         Token::Dimension {
             value, ref unit, ..
         } if value.is_finite() => {
             let u = parse_length_unit(unit)?;
-            Ok(CalcExpr::Length(value, u))
+            Ok(CalcExpr::Length(literal(value), u))
         }
         Token::Percentage { unit_value, .. } if unit_value.is_finite() => {
-            Ok(CalcExpr::Percentage(unit_value * 100.0))
+            Ok(CalcExpr::Percentage(literal(unit_value) * 100.0))
         }
         _ => Err(()),
     }
@@ -366,6 +372,14 @@ mod tests {
             ("10lvmin", "lvmin", 10.),
             ("10vmax", "vmax", 20.),
             ("10lvmax", "lvmax", 20.),
+            ("10SVW", "svw", 20.),
+            ("10SVH", "svh", 10.),
+            ("10SVMIN", "svmin", 10.),
+            ("10SVMAX", "svmax", 20.),
+            ("10DVW", "dvw", 20.),
+            ("10DVH", "dvh", 10.),
+            ("10DVMIN", "dvmin", 10.),
+            ("10DVMAX", "dvmax", 20.),
         ] {
             let CssValue::Length(value, unit) = length(input).unwrap() else {
                 panic!("{input}")
@@ -559,10 +573,32 @@ mod tests {
     }
 
     #[test]
+    fn calc_shares_block_budgets() {
+        let nested = "calc((".repeat(16);
+        let ends = "))".repeat(16);
+        assert!(length_or_pct(&format!("calc({nested}1px{ends})")).is_ok());
+        assert!(length_or_pct(&format!("calc({nested}(1px){ends})")).is_err());
+        // 127 leaves, 126 additions and three inner blocks.
+        let group = |n| vec!["1px"; n].join(" + ");
+        let expr = format!(
+            "calc({}) + calc({}) + calc({})",
+            group(42),
+            group(42),
+            group(43)
+        );
+        assert!(length_or_pct(&format!("calc({expr})")).is_ok());
+        assert!(length_or_pct(&format!("calc(({expr}))")).is_err());
+    }
+
+    #[test]
     fn calc_rejects_deeply_nested() {
         // Deeply nested parentheses must be rejected to prevent stack overflow.
         let deep = format!("calc({}1px{})", "(".repeat(40), ")".repeat(40));
         assert!(length_or_pct(&deep).is_err());
+        let nested = format!("{}1px{}", "calc(".repeat(40), ")".repeat(40));
+        assert!(length_or_pct(&nested).is_err());
+        assert!(length_or_pct("calc(calc(1px + 2px) * 3)").is_ok());
+        assert!(length_or_pct("calc(calc(1px + 2) * 3)").is_err());
     }
 
     #[test]

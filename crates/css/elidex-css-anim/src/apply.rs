@@ -5,7 +5,7 @@
 
 use elidex_plugin::{
     ComputedStyle, CssColor, CssValue, Dimension, FlexBasis, FontStyle, LengthUnit, LineHeight,
-    ListStyleType, VerticalAlign, Visibility,
+    ListStylePosition, ListStyleType, VerticalAlign, Visibility,
 };
 
 /// Apply an animated value to the corresponding `ComputedStyle` field.
@@ -28,7 +28,7 @@ pub fn apply_animated_value(style: &mut ComputedStyle, property: &str, value: &C
         }
         "perspective" => {
             if let CssValue::Length(v, LengthUnit::Px) | CssValue::Number(v) = value {
-                if v.is_finite() && *v > 0.0 {
+                if v.is_finite() && *v >= 0.0 {
                     style.perspective = Some(*v);
                     style.has_perspective = true;
                 }
@@ -165,6 +165,9 @@ pub fn apply_animated_value(style: &mut ComputedStyle, property: &str, value: &C
                     style.font_style = v;
                 }
             }
+        }
+        "list-style-position" => {
+            elidex_plugin::resolve_keyword!(value, style.list_style_position, ListStylePosition);
         }
         "list-style-type" => {
             if let CssValue::Keyword(kw) = value {
@@ -527,6 +530,17 @@ mod tests {
         );
         assert_eq!(style.perspective, Some(500.0));
         assert!(style.has_perspective);
+    }
+
+    #[test]
+    fn apply_list_style_position() {
+        let mut style = ComputedStyle::default();
+        apply_animated_value(
+            &mut style,
+            "list-style-position",
+            &CssValue::Keyword("inside".into()),
+        );
+        assert_eq!(style.list_style_position, ListStylePosition::Inside);
     }
 
     #[test]

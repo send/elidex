@@ -213,7 +213,9 @@ fn to_css_string_transform_none() {
 
 #[test]
 fn to_css_string_perspective_func_none() {
-    let val = CssValue::TransformList(vec![TransformFunction::PerspectiveFunc(0.0)]);
+    let val = CssValue::TransformList(vec![TransformFunction::PerspectiveFunc(CssValue::Keyword(
+        "none".into(),
+    ))]);
     assert_eq!(val.to_css_string(), "perspective(none)");
 }
 

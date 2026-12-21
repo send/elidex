@@ -9,7 +9,7 @@
 #![cfg(feature = "engine")]
 
 use super::super::super::value::{JsValue, NativeContext, ObjectKind, StringId, VmError};
-use super::iteration::{sort_and_combine, wrap_in_array_iterator};
+use super::super::pair_iterator::{Kind, Source};
 use super::{
     append_entry, fill_headers_from_init, is_blocked_by_guard, join_values_comma_space,
     require_headers_this, require_mutable, take_name_arg, take_name_value_args,
@@ -91,8 +91,9 @@ pub(super) fn native_headers_set(
     if let Some(state) = ctx.vm.headers_states.get_mut(&id) {
         // Remove every existing entry with the same lowercase name,
         // then append once — WHATWG Fetch §5.2 "set a header".
-        state.list.retain(|(n, _)| *n != name_sid);
-        state.list.push((name_sid, value_sid));
+        let list = state.list_mut();
+        list.retain(|(n, _)| *n != name_sid);
+        list.push((name_sid, value_sid));
     }
     Ok(JsValue::Undefined)
 }
@@ -111,7 +112,7 @@ pub(super) fn native_headers_delete(
         return Ok(JsValue::Undefined);
     }
     if let Some(state) = ctx.vm.headers_states.get_mut(&id) {
-        state.list.retain(|(n, _)| *n != name_sid);
+        state.list_mut().retain(|(n, _)| *n != name_sid);
     }
     Ok(JsValue::Undefined)
 }
@@ -135,7 +136,7 @@ pub(super) fn native_headers_get(
         .headers_states
         .get(&id)
         .map(|s| {
-            s.list
+            s.list()
                 .iter()
                 .filter(|(n, _)| *n == name_sid)
                 .map(|(_, v)| *v)
@@ -162,7 +163,7 @@ pub(super) fn native_headers_has(
         .vm
         .headers_states
         .get(&id)
-        .is_some_and(|s| s.list.iter().any(|(n, _)| *n == name_sid));
+        .is_some_and(|s| s.list().iter().any(|(n, _)| *n == name_sid));
     Ok(JsValue::Boolean(present))
 }
 
@@ -181,7 +182,7 @@ pub(super) fn native_headers_get_set_cookie(
         .headers_states
         .get(&id)
         .map(|s| {
-            s.list
+            s.list()
                 .iter()
                 .filter(|(n, _)| *n == set_cookie_sid)
                 .map(|(_, v)| JsValue::String(*v))
@@ -197,34 +198,7 @@ pub(super) fn native_headers_for_each(
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let id = require_headers_this(ctx, this, "forEach")?;
-    let callback = match args.first().copied().unwrap_or(JsValue::Undefined) {
-        JsValue::Object(cb_id) if ctx.vm.get_object(cb_id).kind.is_callable() => cb_id,
-        _ => {
-            return Err(VmError::type_error(
-                "Failed to execute 'forEach' on 'Headers': \
-                 parameter 1 is not of type 'Function'.",
-            ));
-        }
-    };
-    let this_arg = args.get(1).copied().unwrap_or(JsValue::Undefined);
-    // Snapshot the sort-and-combine output so user mutations inside
-    // the callback do not affect the remaining iteration (matches
-    // `Map.prototype.forEach` precedent).
-    let entries = sort_and_combine(ctx.vm, id);
-    let headers_val = JsValue::Object(id);
-    for (name_sid, value_sid) in entries {
-        // WHATWG §5.2 forEach order: callback(value, name, headers).
-        ctx.call_function(
-            callback,
-            this_arg,
-            &[
-                JsValue::String(value_sid),
-                JsValue::String(name_sid),
-                headers_val,
-            ],
-        )?;
-    }
-    Ok(JsValue::Undefined)
+    Source::Headers.for_each(ctx, id, args)
 }
 
 pub(super) fn native_headers_keys(
@@ -233,12 +207,7 @@ pub(super) fn native_headers_keys(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let id = require_headers_this(ctx, this, "keys")?;
-    let entries = sort_and_combine(ctx.vm, id);
-    let arr: Vec<JsValue> = entries
-        .into_iter()
-        .map(|(n, _)| JsValue::String(n))
-        .collect();
-    Ok(wrap_in_array_iterator(ctx, arr))
+    Ok(Source::Headers.iterator(ctx, id, Kind::Keys))
 }
 
 pub(super) fn native_headers_values(
@@ -247,12 +216,7 @@ pub(super) fn native_headers_values(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let id = require_headers_this(ctx, this, "values")?;
-    let entries = sort_and_combine(ctx.vm, id);
-    let arr: Vec<JsValue> = entries
-        .into_iter()
-        .map(|(_, v)| JsValue::String(v))
-        .collect();
-    Ok(wrap_in_array_iterator(ctx, arr))
+    Ok(Source::Headers.iterator(ctx, id, Kind::Values))
 }
 
 pub(super) fn native_headers_entries(
@@ -261,15 +225,5 @@ pub(super) fn native_headers_entries(
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let id = require_headers_this(ctx, this, "entries")?;
-    let entries = sort_and_combine(ctx.vm, id);
-    let pairs: Vec<JsValue> = entries
-        .into_iter()
-        .map(|(n, v)| {
-            JsValue::Object(
-                ctx.vm
-                    .create_array_object(vec![JsValue::String(n), JsValue::String(v)]),
-            )
-        })
-        .collect();
-    Ok(wrap_in_array_iterator(ctx, pairs))
+    Ok(Source::Headers.iterator(ctx, id, Kind::Entries))
 }
