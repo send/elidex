@@ -513,6 +513,22 @@ impl OwnSnapshot {
             if strings_only && matches!(key, OwnKey::Named(PropertyKey::Symbol(_))) {
                 continue;
             }
+            // ECMA-262 §7.3.25 and §20.1.2.1. A present dense array
+            // slot without indexed descriptors is enumerable data. Recheck
+            // the live storage on every step since a setter may redefine it.
+            if let OwnKey::Dense(i) = key {
+                if let ObjectKind::Array {
+                    elements,
+                    indexed_descriptors: 0,
+                    ..
+                } = &vm.get_object(self.source).kind
+                {
+                    if let Some(&value) = elements.get(i).filter(|v| !v.is_empty()) {
+                        return Ok(Some((key, value)));
+                    }
+                    continue;
+                }
+            }
             let Some(prop) = self.strategy.descriptor(vm, self.source, key, pos)? else {
                 continue;
             };
