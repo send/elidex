@@ -85,6 +85,20 @@ impl TrackSection {
     }
 }
 
+/// CSS Grid 1 §7.2.3.2. Only an auto-repeat list needs three sections.
+/// Keep this payload out of both default track lists on every element.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AutoRepeatTracks {
+    /// Tracks before the repetition.
+    pub before: TrackSection,
+    /// Tracks repeated together.
+    pub pattern: TrackSection,
+    /// Whether empty tracks collapse.
+    pub mode: AutoRepeatMode,
+    /// Tracks after the repetition.
+    pub after: TrackSection,
+}
+
 /// A grid track list that may contain an auto-repeat section.
 ///
 /// CSS Grid Level 1 §7.2.3.2 allows at most one `repeat(auto-fill/auto-fit, ...)`
@@ -94,16 +108,7 @@ pub enum GridTrackList {
     /// All tracks are explicit (no auto-repeat).
     Explicit(TrackSection),
     /// Contains one auto-repeat section.
-    AutoRepeat {
-        /// Tracks before the auto-repeat.
-        before: TrackSection,
-        /// The pattern to repeat.
-        pattern: TrackSection,
-        /// `auto-fill` or `auto-fit`.
-        mode: AutoRepeatMode,
-        /// Tracks after the auto-repeat.
-        after: TrackSection,
-    },
+    AutoRepeat(Box<AutoRepeatTracks>),
     /// CSS Grid Level 2 §2: `subgrid` — inherits track sizing from the parent grid.
     ///
     /// `line_names` contains optional line names declared after the `subgrid` keyword.
@@ -141,12 +146,9 @@ impl GridTrackList {
     pub fn len(&self) -> usize {
         match self {
             Self::Explicit(s) => s.tracks.len(),
-            Self::AutoRepeat {
-                before,
-                pattern,
-                after,
-                ..
-            } => before.tracks.len() + pattern.tracks.len() + after.tracks.len(),
+            Self::AutoRepeat(r) => {
+                r.before.tracks.len() + r.pattern.tracks.len() + r.after.tracks.len()
+            }
             // Subgrid has no own tracks — actual tracks come from the parent.
             Self::Subgrid { .. } => 0,
         }
@@ -170,12 +172,13 @@ impl GridTrackList {
             Self::Explicit(s) => s.clone(),
             // Subgrid: no own tracks — return empty section (parent provides tracks).
             Self::Subgrid { .. } => TrackSection::default(),
-            Self::AutoRepeat {
-                before,
-                pattern,
-                after,
-                mode: _,
-            } => {
+            Self::AutoRepeat(repeat) => {
+                let AutoRepeatTracks {
+                    before,
+                    pattern,
+                    after,
+                    ..
+                } = repeat.as_ref();
                 let repeat_count = compute_auto_repeat_count(
                     &before.tracks,
                     &pattern.tracks,
@@ -212,13 +215,7 @@ impl GridTrackList {
     /// Whether this is an `auto-fit` repeat (empty tracks should collapse).
     #[must_use]
     pub fn is_auto_fit(&self) -> bool {
-        matches!(
-            self,
-            Self::AutoRepeat {
-                mode: AutoRepeatMode::AutoFit,
-                ..
-            }
-        )
+        matches!(self,Self::AutoRepeat(repeat) if repeat.mode==AutoRepeatMode::AutoFit)
     }
 
     /// Returns the range of track indices that belong to the auto-repeat section
@@ -227,12 +224,13 @@ impl GridTrackList {
     pub fn auto_repeat_range(&self, available: f32, gap: f32) -> Option<std::ops::Range<usize>> {
         match self {
             Self::Explicit(_) | Self::Subgrid { .. } => None,
-            Self::AutoRepeat {
-                before,
-                pattern,
-                after,
-                mode: _,
-            } => {
+            Self::AutoRepeat(repeat) => {
+                let AutoRepeatTracks {
+                    before,
+                    pattern,
+                    after,
+                    ..
+                } = repeat.as_ref();
                 let repeat_count = compute_auto_repeat_count(
                     &before.tracks,
                     &pattern.tracks,

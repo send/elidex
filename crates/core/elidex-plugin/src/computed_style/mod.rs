@@ -96,8 +96,9 @@ pub use flex::{
 pub use float_visibility::{Clear, Float, VerticalAlign, Visibility};
 pub use fragmentation::{BoxDecorationBreak, BreakInsideValue, BreakValue};
 pub use grid::{
-    validate_area_rectangles, AutoRepeatMode, GridAutoFlow, GridLine, GridTemplateAreas,
-    GridTrackList, JustifyItems, JustifySelf, TrackBreadth, TrackSection, TrackSize,
+    validate_area_rectangles, AutoRepeatMode, AutoRepeatTracks, GridAutoFlow, GridLine,
+    GridTemplateAreas, GridTrackList, JustifyItems, JustifySelf, TrackBreadth, TrackSection,
+    TrackSize,
 };
 pub use paged::{
     MarginBoxContent, NamedPageSize, PageGeometry, PageSelector, PreparedPage, PreparedPages,

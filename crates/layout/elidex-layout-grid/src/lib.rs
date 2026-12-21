@@ -40,8 +40,8 @@ use elidex_plugin::{
 use elidex_layout_block::horizontal_pb;
 
 use helpers::{
-    build_contributions, build_track_definitions, collect_grid_items, distribute_tracks,
-    measure_item_content, percentage_tracks_to_auto, resolve_grid_abspos_cb,
+    build_track_definitions, collect_grid_items, column_contributions, distribute_tracks,
+    measure_item_content, percentage_tracks_to_auto, resolve_grid_abspos_cb, row_contributions,
 };
 
 // ---------------------------------------------------------------------------
@@ -67,6 +67,8 @@ struct GridItem {
     grid_row_end: GridLine,
     grid_column_start: GridLine,
     grid_column_end: GridLine,
+    /// Column span and measured box for alignment within this sizing pass.
+    row_measurement: Option<(f32, LayoutBox)>,
     /// Resolved margins.
     margin: EdgeSizes,
     /// Padding + border on each side.
@@ -285,6 +287,7 @@ pub fn layout_grid(
     let mut col_positions: Vec<f32> = Vec::new();
     let mut row_positions: Vec<f32> = Vec::new();
 
+    let grid_env = elidex_layout_block::LayoutEnv::from_input(input, layout_child);
     for pass in 0..max_passes {
         // --- 8. Measure content sizes (initial layout) ---
         // Measure at inline-available width (column = inline axis).
@@ -298,8 +301,7 @@ pub fn layout_grid(
         );
 
         // --- Build per-item intrinsic size contributions ---
-        let mut col_contribs = build_contributions(&items, true, is_horizontal_wm);
-        let mut row_contribs = build_contributions(&items, false, is_horizontal_wm);
+        let mut col_contribs = column_contributions(&items, is_horizontal_wm);
 
         // CSS Grid L2 §2.5: subgrid m/b/p contributes to parent track sizing.
         // A subgrid's margin, border, and padding on the subgridded axis are
@@ -323,27 +325,6 @@ pub fn layout_grid(
                     &mut col_contribs,
                     item.col_start,
                     item.col_span,
-                    mbp_start,
-                    mbp_end,
-                );
-            }
-            if item.is_subgrid_rows {
-                // Block-axis (row) m/b/p: horizontal→top/bottom, vertical→left/right.
-                let (mbp_start, mbp_end) = if is_horizontal_wm {
-                    (
-                        item.margin.top + item.pb.top,
-                        item.margin.bottom + item.pb.bottom,
-                    )
-                } else {
-                    (
-                        item.margin.left + item.pb.left,
-                        item.margin.right + item.pb.right,
-                    )
-                };
-                add_subgrid_axis_mbp(
-                    &mut row_contribs,
-                    item.row_start,
-                    item.row_span,
                     mbp_start,
                     mbp_end,
                 );
@@ -378,6 +359,42 @@ pub fn layout_grid(
                 ct
             };
 
+        col_positions = track::compute_track_positions(&col_tracks, gap_col);
+        if !col_track_list.is_subgrid()
+            || input.subgrid.and_then(|sg| sg.col_sizes.as_ref()).is_none()
+        {
+            distribute_tracks(
+                &mut col_positions,
+                &col_tracks,
+                gap_col,
+                container_inline_size,
+                style.justify_content,
+                style.justify_content_safety,
+            );
+        }
+        let mut row_contribs = row_contributions(
+            dom,
+            &mut items,
+            style.writing_mode,
+            &grid_env,
+            input.subgrid,
+            &col_tracks,
+            &col_positions,
+        );
+        for item in items.iter().filter(|item| item.is_subgrid_rows) {
+            let inline = position::cell_span_size(
+                &col_tracks,
+                &col_positions,
+                item.col_start,
+                item.col_span,
+            );
+            let (start, end) = helpers::subgrid_edges(
+                &elidex_layout_block::get_style(dom, item.entity),
+                inline,
+                !is_horizontal_wm,
+            );
+            add_subgrid_axis_mbp(&mut row_contribs, item.row_start, item.row_span, start, end);
+        }
         // --- 10. Resolve row tracks ---
         row_tracks =
             if let Some(parent) = inherited_parent_tracks(row_track_list, input.subgrid, false) {
@@ -410,23 +427,7 @@ pub fn layout_grid(
                 rt
             };
 
-        // --- 11. Compute track positions ---
-        col_positions = track::compute_track_positions(&col_tracks, gap_col);
         row_positions = track::compute_track_positions(&row_tracks, gap_row);
-
-        // --- 11b. Track distribution (justify-content / align-content) ---
-        if !col_track_list.is_subgrid()
-            || input.subgrid.and_then(|sg| sg.col_sizes.as_ref()).is_none()
-        {
-            distribute_tracks(
-                &mut col_positions,
-                &col_tracks,
-                gap_col,
-                container_inline_size,
-                style.justify_content,
-                style.justify_content_safety,
-            );
-        }
         if !row_track_list.is_subgrid()
             || input.subgrid.and_then(|sg| sg.row_sizes.as_ref()).is_none()
         {
@@ -468,6 +469,17 @@ pub fn layout_grid(
         }
     }
 
+    // CSS Gaps 1 §2.3: cyclic gutters contribute zero to intrinsic
+    // sizing, then resolve against the resulting content box for layout.
+    let total_row_size = track::total_track_size(&row_tracks, gap_row);
+    if block_available.is_none()
+        && matches!(style.row_gap, elidex_plugin::Dimension::Percentage(_))
+        && !(row_track_list.is_subgrid() && input.subgrid.and_then(|sg| sg.row_gap).is_some())
+    {
+        gap_row =
+            elidex_layout_block::resolve_dimension_value(style.row_gap, total_row_size, 0.).max(0.);
+        row_positions = track::compute_track_positions(&row_tracks, gap_row);
+    }
     // --- Parse break token for resumption ---
     let (resume_row, resume_child_bts) = match input.break_token {
         Some(bt) => match &bt.mode_data {
@@ -506,12 +518,11 @@ pub fn layout_grid(
         row_positions: &row_positions,
         content_origin,
         container_inline_size,
-        block_extent: used_block.unwrap_or_else(|| track::total_track_size(&row_tracks, gap_row)),
+        block_extent: used_block.unwrap_or(total_row_size),
         direction: style.direction,
         subgrid_ctx: subgrid_ctx.as_ref(),
         writing_mode: style.writing_mode,
     };
-    let grid_env = elidex_layout_block::LayoutEnv::from_input(input, layout_child);
     let grid_baseline = position::position_items(dom, &items, &placement, &grid_env);
 
     // --- 12b. Fragmentation (CSS Grid L1 §10) ---
@@ -526,7 +537,6 @@ pub fn layout_grid(
     // CSS Grid §7.1: column tracks = inline axis, row tracks = block axis.
     // In horizontal: width = inline, height = block.
     // In vertical: width = block, height = inline.
-    let total_row_size = track::total_track_size(&row_tracks, gap_row);
     let (final_content_width, mut final_content_height) = if is_horizontal_wm {
         (content_width, used_block.unwrap_or(total_row_size))
     } else {
@@ -695,7 +705,7 @@ fn compute_grid_fragmentation(
     // Account for rows before resume_row (already consumed in prior fragment).
     for (row_idx, track) in row_tracks.iter().enumerate().take(resume_row.min(num_rows)) {
         consumed += track.size;
-        if row_idx + 1 < num_rows {
+        if row_idx + 1 < resume_row.min(num_rows) {
             consumed += gap_row;
         }
     }
@@ -772,6 +782,11 @@ fn compute_grid_fragmentation(
             });
         }
 
+        // CSS Grid 2 §11.1: discard the gutter at a fragment boundary.
+        // Charge it only when both adjacent rows are in this fragment.
+        if row_idx > resume_row {
+            consumed += gap_row;
+        }
         // Add this row's size to consumed.
         consumed += row_size;
 
@@ -792,11 +807,6 @@ fn compute_grid_fragmentation(
                 };
                 return (Some(bt), propagated_before, propagated_after);
             }
-        }
-
-        // Add row gap after this row (before the next).
-        if row_idx + 1 < num_rows {
-            consumed += gap_row;
         }
     }
 

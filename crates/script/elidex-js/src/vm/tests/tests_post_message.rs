@@ -719,3 +719,124 @@ fn clone_reentry_post_message_queues_only_after_success() {
     );
     vm.unbind();
 }
+
+#[test]
+fn window_receiver_restricted_properties_and_identity_survive_gc() {
+    use elidex_script_session::{NavigableId, WindowRoutes};
+    setup_bound_vm!(vm, session, dom, doc);
+    let parent = NavigableId::fresh();
+    vm.host_data().unwrap().window_routes = Some(WindowRoutes {
+        parent: parent.clone(),
+        top: parent,
+        send: std::sync::Arc::new(|_| panic!("unexpected send")),
+    });
+    // Object IDs are not GC roots. Neither reference below can keep the
+    // wrapper or method alive in the VM while the document is unbound.
+    let eval_object_handle = |vm: &mut Vm, expression: &str| {
+        let JsValue::Object(id) = vm.eval(expression).unwrap() else {
+            panic!("expected {expression} to be an object");
+        };
+        id
+    };
+    let wrapper = eval_object_handle(&mut vm, "parent");
+    let method = eval_object_handle(&mut vm, "parent.postMessage");
+    vm.eval(
+        r"
+        globalThis.resolved = false;
+        Promise.resolve(parent).then(value => { globalThis.resolved = value === parent; });
+    ",
+    )
+    .unwrap();
+    vm.unbind();
+    vm.inner.collect_garbage();
+    // SAFETY: the original stack bindings still live and the VM is unbound.
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    assert_eq!(eval_object_handle(&mut vm, "top"), wrapper);
+    assert_eq!(eval_object_handle(&mut vm, "parent.postMessage"), method);
+    for condition in [
+        "parent.postMessage === top.postMessage",
+        "globalThis.resolved && parent.then === undefined && 'then' in parent",
+        "Object.getPrototypeOf(parent) === null && Object.keys(parent).length === 0",
+        "Object.getOwnPropertyNames(parent).join(',') === 'postMessage,then'",
+        "Object.getOwnPropertySymbols(parent).length === 3",
+        "Object.getOwnPropertySymbols(parent)[0] === Symbol.toStringTag",
+        "Object.getOwnPropertySymbols(parent)[1] === Symbol.hasInstance",
+        "Object.getOwnPropertySymbols(parent)[2] === Symbol.isConcatSpreadable",
+        "typeof Reflect === 'undefined' || Reflect.ownKeys(parent).length === 5",
+        "Object.getOwnPropertyDescriptor(parent,'postMessage').configurable === true",
+        "Object.getOwnPropertyDescriptor(parent,'postMessage').writable === false",
+    ] {
+        assert!(eval_bool(&mut vm, condition), "{condition}");
+    }
+    for operation in [
+        "Object.assign(parent, {postMessage: window.postMessage.bind(window), then: 42})",
+        "Object.assign(parent, {then: 42})",
+        "Object.prototype.propertyIsEnumerable.call(parent,'document')",
+        "String(parent)",
+        "parent.foo",
+        "parent.document",
+        "parent['x']",
+        "'x' in parent",
+        "parent.foo = 1",
+        "parent.postMessage = 1",
+        "delete parent.then",
+        "Object.defineProperty(parent, 'foo', {value:1})",
+        "Object.getOwnPropertyDescriptor(parent,'foo')",
+        "JSON.stringify(parent)",
+    ] {
+        let script = format!(
+            "(function(){{try {{ {operation}; return 'ok'; }} catch(e){{return e.name;}} }})()"
+        );
+        assert_eq!(
+            eval_string(&mut vm, &script),
+            "SecurityError",
+            "{operation}"
+        );
+    }
+    assert_eq!(eval_object_handle(&mut vm, "parent.postMessage"), method);
+    assert!(eval_bool(&mut vm, "parent.then === undefined"));
+    vm.unbind();
+}
+
+#[test]
+fn window_receiver_internal_operations_preserve_conversion_order() {
+    use elidex_script_session::{NavigableId, WindowRoutes};
+    setup_bound_vm!(vm, session, dom, doc);
+    let parent = NavigableId::fresh();
+    vm.host_data().unwrap().window_routes = Some(WindowRoutes {
+        parent: parent.clone(),
+        top: parent,
+        send: std::sync::Arc::new(|_| panic!("unexpected send")),
+    });
+    for (operation, expected) in [
+        ("structuredClone(parent)", "DataCloneError"),
+        ("window.postMessage({p:parent},'*')", "DataCloneError"),
+        ("Object.preventExtensions(parent)", "TypeError"),
+        ("Object.freeze(parent)", "TypeError"),
+        ("Object.seal(parent)", "TypeError"),
+        (
+            "Object.defineProperty(parent,'x',{get value(){throw 42}})",
+            "42",
+        ),
+        ("parent[{toString(){throw 42}}] = 1", "42"),
+    ] {
+        let script=format!("(function(){{ try {{ {operation}; return 'ok'; }} catch(e){{return e === 42 ? '42' : e.name;}} }})()");
+        assert_eq!(eval_string(&mut vm, &script), expected, "{operation}");
+    }
+    assert!(eval_bool(
+        &mut vm,
+        "Object.isExtensible(parent) && !Object.isSealed(parent) && !Object.isFrozen(parent)"
+    ));
+    for op in [
+        "Object.getOwnPropertyDescriptor(parent,key).configurable",
+        "Object.prototype.hasOwnProperty.call(parent,key)",
+        "!Object.prototype.propertyIsEnumerable.call(parent,key)",
+    ] {
+        let script=format!("(function(){{ globalThis.n=0; const key={{toString(){{return ++globalThis.n===1?'then':'document'}}}}; return ({op}) && globalThis.n===1; }})()");
+        assert!(eval_bool(&mut vm, &script), "{op}");
+    }
+    vm.unbind();
+}

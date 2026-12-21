@@ -244,6 +244,9 @@ impl VmInner {
         key: value::PropertyKey,
         new: value::Property,
     ) -> Result<(), VmError> {
+        // A cross-origin window refuses every definition.
+        #[cfg(feature = "engine")]
+        self.check_window_write(obj_id)?;
         let existing = if matches!(
             self.get_object(obj_id).kind,
             ObjectKind::Arguments { .. } | ObjectKind::Array { .. }

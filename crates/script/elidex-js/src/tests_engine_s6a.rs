@@ -448,157 +448,89 @@ fn window_focus_sets_pending_flag_and_take_drains_it() {
 }
 
 // ---------------------------------------------------------------------------
-// B16 — iframe parent-message out-queue (WHATWG HTML §9.3.3)
+// HTML §9.3.3 — outbound messages use the addressed Window.
 // ---------------------------------------------------------------------------
 
+fn parent_routes() -> (
+    elidex_script_session::WindowRoutes,
+    std::sync::mpsc::Receiver<elidex_script_session::WindowMessage>,
+) {
+    use elidex_script_session::{NavigableId, WindowRoutes};
+    let parent = NavigableId::fresh();
+    let (tx, rx) = std::sync::mpsc::channel();
+    (
+        WindowRoutes {
+            parent: parent.clone(),
+            top: parent.clone(),
+            send: std::sync::Arc::new(move |msg| {
+                assert_eq!(msg.target, parent);
+                tx.send(msg).unwrap();
+            }),
+        },
+        rx,
+    )
+}
+
 #[test]
-fn iframe_depth_routes_post_message_to_parent_fifo() {
+fn addressed_parent_fifo_and_normalized_target() {
+    use elidex_script_session::TargetOrigin;
     let (mut engine, mut session, mut dom, doc) = fresh_unbound();
     engine.set_current_url(Some(url("https://iframe.example/child")));
     engine.set_iframe_depth(1);
+    let (routes, rx) = parent_routes();
+    engine.install_window_routes(routes);
     let mut ctx = ScriptContext::new(&mut session, &mut dom, doc);
     bind_engine(&mut engine, &mut ctx);
-    // In an iframe document, postMessage is parent-directed: it must NOT
-    // self-deliver (boa's context-routed queue, mirrored by depth).
     let r = ScriptEngine::eval(
         &mut engine,
-        "globalThis.got = false;\
-         window.addEventListener('message', function() { globalThis.got = true; });\
-         window.postMessage('hello', 'https://parent.example');\
-         window.postMessage('again', '*');",
+        r#"
+        globalThis.got = "";
+        window.addEventListener("message", e => { globalThis.got += e.data; });
+        parent.postMessage("hello", "https://parent.example:8443/path?q=1#frag");
+        window.postMessage("local","*");
+        top.postMessage.call(window, "again","*");
+    "#,
         &mut ctx,
     );
     assert!(r.outcome.is_ok(), "{:?}", r.error);
-    assert_eq!(
-        eval_string(&mut engine, "globalThis.got ? 'delivered' : 'suppressed'"),
-        "suppressed",
-        "iframe postMessage must not self-deliver"
-    );
+    assert_eq!(eval_string(&mut engine, "globalThis.got"), "local");
     engine.unbind();
-
-    let msgs = engine.take_pending_parent_messages();
-    assert_eq!(msgs.len(), 2, "{msgs:?}");
-    // FIFO call order; data is the boa-parity ToString wire form.  A URL
-    // targetOrigin is resolved to its ORIGIN serialization before queuing
-    // (§9.3.3 step 5.3), so a bare-origin URL round-trips unchanged and "*"
-    // rides verbatim — the receive side then origin-gates.
+    let msgs: Vec<_> = rx.try_iter().collect();
+    assert_eq!(msgs.len(), 2);
     assert_eq!(msgs[0].data, "hello");
-    assert_eq!(msgs[0].target_origin, "https://parent.example");
+    assert_eq!(
+        msgs[0].target_origin,
+        TargetOrigin::Exact(elidex_plugin::SecurityOrigin::from_url(&url(
+            "https://parent.example:8443"
+        )))
+    );
     assert_eq!(msgs[1].data, "again");
-    assert_eq!(msgs[1].target_origin, "*");
-    // Sender origin (→ MessageEvent.origin) is captured at enqueue on every
-    // message, independent of the per-message targetOrigin gate.
-    assert_eq!(msgs[0].origin, "https://iframe.example");
-    assert_eq!(msgs[1].origin, "https://iframe.example");
-    // Drain-once: a second take is empty.
-    assert!(engine.take_pending_parent_messages().is_empty());
+    assert_eq!(msgs[1].target_origin, TargetOrigin::Any);
+    assert!(msgs
+        .iter()
+        .all(|m| m.origin.serialize() == "https://iframe.example"));
 }
 
-/// Regression (Codex PR#453 review): a URL `targetOrigin` carrying a path /
-/// query must be normalized to its ORIGIN serialization before being queued
-/// for the parent (WHATWG HTML §9.3.3 window post message steps, step 5.3
-/// "Set targetOrigin to parsedURL's origin").  Enqueuing the raw URL would
-/// make the receiving-side origin gate reject a legitimately same-origin
-/// message.
 #[test]
-fn iframe_post_message_target_origin_normalized_to_origin() {
+fn opaque_sender_slash_and_opaque_url_have_distinct_identities() {
     let (mut engine, mut session, mut dom, doc) = fresh_unbound();
-    engine.set_current_url(Some(url("https://iframe.example/child")));
     engine.set_iframe_depth(1);
+    let (routes, rx) = parent_routes();
+    engine.install_window_routes(routes);
     let mut ctx = ScriptContext::new(&mut session, &mut dom, doc);
     bind_engine(&mut engine, &mut ctx);
     let r = ScriptEngine::eval(
         &mut engine,
-        "window.postMessage('m', 'https://parent.example:8443/path?q=1#frag');",
+        "parent.postMessage('slash','/');parent.postMessage('url','data:text/html,y');",
         &mut ctx,
     );
     assert!(r.outcome.is_ok(), "{:?}", r.error);
     engine.unbind();
-
-    let msgs = engine.take_pending_parent_messages();
-    assert_eq!(msgs.len(), 1, "{msgs:?}");
-    // Origin only: scheme + host + non-default port, no path/query/fragment.
-    assert_eq!(msgs[0].target_origin, "https://parent.example:8443");
-    // Sender origin captured at enqueue (→ MessageEvent.origin).
-    assert_eq!(msgs[0].origin, "https://iframe.example");
-}
-
-/// An opaque (sandboxed) sender's `MessageEvent.origin` is `"null"` (§9.3.3
-/// serializes the sender origin; an opaque origin serializes to `"null"`, and
-/// opaque senders are deliberately indistinguishable to the receiver). This is
-/// the DISPLAYED-origin case — deliberately NOT the identity-preserving sentinel
-/// used for the storage-partition KEY (`IdbVersionChangeRequest.origin`), so the
-/// two must not be unified onto one derivation.
-#[test]
-fn iframe_post_message_opaque_sender_origin_is_null() {
-    // No `set_current_url` → opaque sender origin.
-    let (mut engine, mut session, mut dom, doc) = fresh_unbound();
-    engine.set_iframe_depth(1);
-    let mut ctx = ScriptContext::new(&mut session, &mut dom, doc);
-    bind_engine(&mut engine, &mut ctx);
-    let r = ScriptEngine::eval(&mut engine, "window.postMessage('m', '*');", &mut ctx);
-    assert!(r.outcome.is_ok(), "{:?}", r.error);
-    engine.unbind();
-
-    let msgs = engine.take_pending_parent_messages();
-    assert_eq!(msgs.len(), 1, "{msgs:?}");
-    assert_eq!(msgs[0].origin, "null");
-}
-
-/// Regression (Codex PR#453 R11, P1): an opaque sender's `"/"` targetOrigin must
-/// carry the IDENTITY-PRESERVING key (the per-VM sentinel), NOT the display
-/// `"null"` — otherwise the future receiver gate would let any opaque parent
-/// match. (The `MessageEvent.origin` sender field stays the display `"null"`;
-/// only the gate KEY is identity-preserving.)
-#[test]
-fn iframe_post_message_opaque_sender_slash_target_is_identity_key() {
-    // No `set_current_url` → opaque sender origin.
-    let (mut engine, mut session, mut dom, doc) = fresh_unbound();
-    engine.set_iframe_depth(1);
-    let mut ctx = ScriptContext::new(&mut session, &mut dom, doc);
-    bind_engine(&mut engine, &mut ctx);
-    let r = ScriptEngine::eval(&mut engine, "window.postMessage('m', '/');", &mut ctx);
-    assert!(r.outcome.is_ok(), "{:?}", r.error);
-    engine.unbind();
-
-    let msgs = engine.take_pending_parent_messages();
-    assert_eq!(msgs.len(), 1, "{msgs:?}");
-    // The gate KEY is the identity-preserving sentinel...
-    assert!(
-        msgs[0].target_origin.starts_with("opaque-origin:"),
-        "opaque '/' gate key must be the identity sentinel, got {:?}",
-        msgs[0].target_origin
-    );
-    assert_ne!(msgs[0].target_origin, "null");
-    // ...while the displayed sender origin stays the spec `"null"`.
-    assert_eq!(msgs[0].origin, "null");
-}
-
-/// Regression (Codex PR#453 R11): an opaque URL targetOrigin (e.g. `data:`) is a
-/// fresh opaque that can never be same-origin with the parent, so the message is
-/// undeliverable and FAIL-CLOSED at the send site — never enqueued with a lossy
-/// `"null"` gate the receiver could alias.
-#[test]
-fn iframe_post_message_opaque_url_target_is_fail_closed() {
-    let (mut engine, mut session, mut dom, doc) = fresh_unbound();
-    engine.set_current_url(Some(url("https://iframe.example/child")));
-    engine.set_iframe_depth(1);
-    let mut ctx = ScriptContext::new(&mut session, &mut dom, doc);
-    bind_engine(&mut engine, &mut ctx);
-    // A valid, syntactically-parseable URL whose origin is opaque.
-    let r = ScriptEngine::eval(
-        &mut engine,
-        "window.postMessage('m', 'data:text/html,x');",
-        &mut ctx,
-    );
-    assert!(r.outcome.is_ok(), "{:?}", r.error);
-    engine.unbind();
-
-    // Fail-closed: undeliverable opaque target → nothing enqueued.
-    assert!(
-        engine.take_pending_parent_messages().is_empty(),
-        "opaque URL target must be dropped at the send site"
-    );
+    let msgs: Vec<_> = rx.try_iter().collect();
+    assert_eq!(msgs.len(), 2);
+    assert_eq!(msgs[0].origin.serialize(), "null");
+    assert!(msgs[0].target_origin.permits(&msgs[0].origin));
+    assert!(!msgs[1].target_origin.permits(&msgs[0].origin));
 }
 
 /// Regression (Codex PR#453 R12): the message is serialized BEFORE the
@@ -610,11 +542,13 @@ fn iframe_post_message_throwing_tostring_surfaces_before_fail_closed() {
     let (mut engine, mut session, mut dom, doc) = fresh_unbound();
     engine.set_current_url(Some(url("https://iframe.example/child")));
     engine.set_iframe_depth(1);
+    let (routes, rx) = parent_routes();
+    engine.install_window_routes(routes);
     let mut ctx = ScriptContext::new(&mut session, &mut dom, doc);
     bind_engine(&mut engine, &mut ctx);
     let r = ScriptEngine::eval(
         &mut engine,
-        "window.postMessage({ toString() { throw new Error('boom'); } }, 'data:text/html,y');",
+        "parent.postMessage({ toString() { throw new Error('boom'); } }, 'data:text/html,y');",
         &mut ctx,
     );
     assert!(
@@ -622,11 +556,11 @@ fn iframe_post_message_throwing_tostring_surfaces_before_fail_closed() {
         "a throwing toString must surface before the fail-closed drop"
     );
     engine.unbind();
-    assert!(engine.take_pending_parent_messages().is_empty());
+    assert!(rx.try_recv().is_err());
 }
 
 #[test]
-fn top_level_post_message_self_delivers_and_fifo_stays_empty() {
+fn top_level_post_message_self_delivers() {
     let (mut engine, mut session, mut dom, doc) = fresh_unbound();
     // Default depth 0 = top-level: the existing VM-internal self-delivery is
     // UNCHANGED and nothing reaches the parent FIFO.
@@ -646,7 +580,6 @@ fn top_level_post_message_self_delivers_and_fifo_stays_empty() {
         "top-level postMessage keeps self-delivering"
     );
     engine.unbind();
-    assert!(engine.take_pending_parent_messages().is_empty());
 }
 
 // ---------------------------------------------------------------------------
@@ -699,4 +632,38 @@ fn deliver_idb_versionchange_without_connection_is_noop() {
     // Unbound is also a defensive no-op (assume-bound contract, gated like
     // `deliver_history_step_events`).
     engine.deliver_idb_versionchange("nowhere", 1, Some(2));
+}
+
+#[test]
+fn dictionary_reads_follow_window_property_semantics() {
+    let (mut engine, mut session, mut dom, doc) = fresh_unbound();
+    engine.set_current_url(Some(url("https://iframe.example/child")));
+    engine.set_iframe_depth(1);
+    engine.install_window_routes(parent_routes().0);
+    let mut ctx = ScriptContext::new(&mut session, &mut dom, doc);
+    bind_engine(&mut engine, &mut ctx);
+    let result = eval_string(
+        &mut engine,
+        r#"
+        (() => {
+            const stream = new ReadableStream();
+            function read(f) {
+                try { f(); return "ok"; } catch (e) { return e.name; }
+            }
+            return [
+                read(() => stream.getReader(parent)),
+                stream.locked,
+                read(() => new EventSource("https://iframe.example/events", parent)),
+                read(() => new ReadableStream(parent)),
+                read(() => new ReadableStream({}, parent)),
+                read(() => new CountQueuingStrategy(parent))
+            ].join(",");
+        })()
+    "#,
+    );
+    engine.unbind();
+    assert_eq!(
+        result,
+        "SecurityError,false,SecurityError,SecurityError,SecurityError,SecurityError"
+    );
 }

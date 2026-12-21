@@ -18,12 +18,13 @@ pub(crate) fn track_list_to_css(list: &GridTrackList) -> CssValue {
             }
             CssValue::List(items)
         }
-        GridTrackList::AutoRepeat {
-            before,
-            pattern,
-            mode,
-            after,
-        } => {
+        GridTrackList::AutoRepeat(repeat) => {
+            let elidex_plugin::AutoRepeatTracks {
+                before,
+                pattern,
+                mode,
+                after,
+            } = repeat.as_ref();
             let mode_str = match mode {
                 AutoRepeatMode::AutoFill => "auto-fill",
                 AutoRepeatMode::AutoFit => "auto-fit",
