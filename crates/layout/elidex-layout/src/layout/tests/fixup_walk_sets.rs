@@ -93,7 +93,8 @@ fn on_deep_stack(test: impl FnOnce() + Send + 'static) {
 
 /// The relative block collects the fixed box through the inline
 /// (`collect_positioned_descendants` passes boxes that do not own positioned descendants)
-/// and lays it out with its viewport. The test states only that the walk and layout agree.
+/// and lays it out with its viewport, so the cell is wrapped. A transform does not apply to
+/// a non-replaced inline box, so the inline is no containing block for the fixed box.
 #[test]
 fn fixed_box_in_a_transformed_static_inline_in_a_relative_block() {
     let mut p = Page::new();
@@ -110,7 +111,8 @@ fn fixed_box_in_a_transformed_static_inline_in_a_relative_block() {
     let fixed = el(&mut p, inline, positioned(Display::Block, Position::Fixed));
     let cell = p.add(fixed, Display::TableCell);
     let visited = screen(&mut p);
-    assert_eq!(wrapped(&p.dom, cell), visited.contains(&fixed));
+    assert!(visited.contains(&fixed));
+    assert!(wrapped(&p.dom, cell));
 }
 
 /// A replaced inline stops the collection of positioned descendants (§4.2).
@@ -276,13 +278,13 @@ fn control_that_is_flex() {
 /// An orphan cell in an absolutely positioned box is wrapped when a containing block lays
 /// the box out: a static inline passes it to the document, and a relative block lays it
 /// out. A relative inline owns no positioned descendants, so the document collects through
-/// it; for that case the test states only that the walk and layout agree.
+/// it and lays the box out too.
 #[test]
 fn absolutely_positioned_box_in_an_inline_and_in_a_block() {
     for (parent, reached) in [
-        (positioned(Display::Inline, Position::Static), Some(true)),
-        (positioned(Display::Inline, Position::Relative), None),
-        (positioned(Display::Block, Position::Relative), Some(true)),
+        (positioned(Display::Inline, Position::Static), true),
+        (positioned(Display::Inline, Position::Relative), true),
+        (positioned(Display::Block, Position::Relative), true),
     ] {
         let mut p = Page::new();
         let body = p.body;
@@ -294,7 +296,6 @@ fn absolutely_positioned_box_in_an_inline_and_in_a_block() {
         );
         let cell = p.add(absolute, Display::TableCell);
         let visited = screen(&mut p);
-        let reached = reached.unwrap_or_else(|| visited.contains(&absolute));
         assert_eq!(visited.contains(&absolute), reached);
         assert_eq!(wrapped(&p.dom, cell), reached);
     }
