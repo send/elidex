@@ -35,7 +35,11 @@ pub mod quota;
 #[cfg(test)]
 mod forced_break_tests;
 #[cfg(test)]
+mod inline_form_control_tests;
+#[cfg(test)]
 mod inline_level_tests;
+#[cfg(test)]
+mod inline_replaced_tests;
 #[cfg(test)]
 mod net_test_support;
 #[cfg(test)]
@@ -323,7 +327,7 @@ fn screen_cascade(
 }
 
 impl elidex_script_session::LayoutReader for ScreenRead {
-    fn refresh(&mut self, dom: &mut EcsDom, target: Entity) -> bool {
+    fn refresh(&mut self, dom: &mut EcsDom, target: Entity, property: &str) -> bool {
         capture_before_change(dom, self.document);
         let sheets = screen_sheets(dom, self.document, &self.registry);
         // Use this read's rule definitions with the already sampled time.
@@ -337,7 +341,7 @@ impl elidex_script_session::LayoutReader for ScreenRead {
             &self.animations,
         );
         layout_tree(dom, self.viewport, &self.fonts);
-        elidex_layout::is_replaced(dom, target)
+        elidex_layout::geometry_applies(dom, target, property)
     }
 }
 

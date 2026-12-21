@@ -59,7 +59,7 @@ fn wrapped(dom: &EcsDom, node: Entity) -> bool {
 
 /// Make `node` replaced, as a stand-in for a form control: elidex-layout has no
 /// `elidex-form`. Layout tells a replaced element by `is_replaced` (elidex-layout-block
-/// helpers), which answers the same for `ImageData` as for `FormControlState`; layout
+/// helpers), which answers the same for `ImageData` as for a control the engine draws; layout
 /// dispatch, the walk and `collect_positioned_descendants` all ask it, and
 /// `dispatch_inner` picks flex, grid and table by `display` before any of them asks.
 fn replaced(p: &mut Page, node: Entity) {

@@ -412,12 +412,18 @@ pub fn layout_block_inner(
         }
     });
 
-    let content_block = if let Some(size) = replaced {
+    // A `<button>` is sized as a replaced box but lays out its children inside that size
+    // (`NaturalSize::lays_out_children`); any other replaced box lays out none.
+    let lays_out_children = intrinsic.is_some_and(|natural| natural.lays_out_children);
+    let replaced_block = replaced.map(|size| {
         if is_horizontal {
             size.height
         } else {
             size.width
         }
+    });
+    let content_block = if let Some(size) = replaced_block.filter(|_| !lays_out_children) {
+        size
     } else if children.is_empty() || depth >= MAX_LAYOUT_DEPTH {
         0.0
     } else if children_are_block(dom, &children) {
@@ -455,8 +461,10 @@ pub fn layout_block_inner(
             layout_generation: input.layout_generation,
             is_probe: input.is_probe,
         };
+        // HTML §15.5.3: a button establishes a new formatting context for its contents.
         let is_bfc = matches!(input.item_context, crate::ItemContext::Independent)
-            || establishes_bfc(&style);
+            || establishes_bfc(&style)
+            || lays_out_children;
         let mut result =
             stack_block_children(dom, &children, &child_input, layout_child, is_bfc, entity);
 
@@ -584,6 +592,8 @@ pub fn layout_block_inner(
         // vertical-rl/lr: physical width (column widths stacked horizontally)
         inline_result.height
     };
+    // The children of a `<button>` may overflow its replaced size; the box keeps that size.
+    let content_block = replaced_block.unwrap_or(content_block);
 
     // --- Resolve block-size ---
     let block_size = assigned_block.unwrap_or_else(|| {

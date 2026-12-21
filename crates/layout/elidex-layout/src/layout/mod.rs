@@ -121,7 +121,9 @@ fn shrink_to_fit_input<'a>(
     style: &ComputedStyle,
 ) -> Option<LayoutInput<'a>> {
     // CSS 2.1 §10.3.5: Inline-level containers (inline-flex, inline-grid,
-    // inline-table) shrink to fit on their own inline axis.
+    // inline-table) shrink to fit on their own inline axis. An atomic element with
+    // `display: inline` (`is_atomic_inline_element`) is laid out as `inline-block`
+    // (HTML §15.5.3: button layout behaves as `inline-block` for an inline outer display).
     let horizontal = style.writing_mode.is_horizontal();
     let (inline_size, assigned_inline, available_inline) = if horizontal {
         (
@@ -138,10 +140,13 @@ fn shrink_to_fit_input<'a>(
                 .unwrap_or(input.basis.inline().unwrap_or(0.0)),
         )
     };
-    if matches!(
+    let inline_level = matches!(
         style.display,
         Display::InlineBlock | Display::InlineFlex | Display::InlineGrid | Display::InlineTable
-    ) && matches!(input.assigned.fit, elidex_layout_block::FitTarget::None)
+    ) || (style.display == Display::Inline
+        && elidex_layout_block::helpers::is_atomic_inline_element(dom, entity));
+    if inline_level
+        && matches!(input.assigned.fit, elidex_layout_block::FitTarget::None)
         && assigned_inline.is_none()
         && inline_size == elidex_plugin::Dimension::Auto
     {
