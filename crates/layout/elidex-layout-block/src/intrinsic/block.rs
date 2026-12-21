@@ -8,6 +8,14 @@ use elidex_text::ShapeAxis;
 use super::intrinsic_contribution;
 use crate::block::FlowChild;
 
+#[cfg(test)]
+thread_local! {
+    /// Direct-child entries a run's atomic closure inspects to tell a direct atomic from a
+    /// nested one (plan §7.7: the block walk visits each child a bounded number of times).
+    pub(crate) static DIRECT_ATOMIC_CHECKS: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
+
 /// The inline measure of `children` as one run of `parent` (CSS Sizing 3 §5.1), each atomic
 /// giving `atomic`'s contribution.
 pub(super) fn run_content_sizes(
@@ -154,6 +162,7 @@ impl BlockWalk<'_, '_> {
         let marked = self.env.deeper_without_probes();
         let full = self.env.deeper();
         let (reference, grid) = (self.reference, self.grid);
+        let mut next_direct = 0;
         let mut sizes = run_content_sizes(
             dom,
             run,
@@ -161,7 +170,13 @@ impl BlockWalk<'_, '_> {
             self.parent,
             self.env,
             &mut |dom, atomic| {
-                let env = if direct_atomics.contains(&atomic) {
+                // The collector emits each direct atomic once, in child order, with the
+                // atomics nested in a run's inline boxes between them; so the next direct
+                // atomic is the only one this atomic can be.
+                #[cfg(test)]
+                DIRECT_ATOMIC_CHECKS.set(DIRECT_ATOMIC_CHECKS.get() + 1);
+                let env = if direct_atomics.get(next_direct) == Some(&atomic) {
+                    next_direct += 1;
                     &full
                 } else {
                     &marked

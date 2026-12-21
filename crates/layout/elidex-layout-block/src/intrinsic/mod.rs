@@ -9,6 +9,9 @@ mod block;
 mod own;
 mod table;
 
+#[cfg(test)]
+pub(crate) use block::DIRECT_ATOMIC_CHECKS;
+
 use crate::{composed_children_flat, get_style, IntrinsicSizes, LayoutEnv, MAX_LAYOUT_DEPTH};
 use elidex_ecs::{EcsDom, Entity};
 

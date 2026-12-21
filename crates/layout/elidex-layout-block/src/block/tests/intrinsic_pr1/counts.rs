@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::inline::measure::MEASURE_CALLS;
-use crate::intrinsic::MEASURES;
+use crate::intrinsic::{DIRECT_ATOMIC_CHECKS, MEASURES};
 use elidex_ecs::InlineFlow;
 
 /// Counts the calls of a measure entry for `tracked` while `run` runs.
@@ -167,6 +167,32 @@ fn case31a_measure_of_the_alternating_chain() {
         "tree and components equal before and after",
         (),
         before == after,
+    );
+    case.done();
+}
+
+/// The block walk tells a direct atomic from a nested one with a bounded number of checks per
+/// atomic: an empty block followed by N `inline-block`s with no white space between them
+/// (a box with a block-level child, so every atomic is a direct one) takes at most 2·N
+/// checks. A search of the direct atomics from the start for each atomic takes N(N+1)/2.
+#[test]
+fn block_walk_checks_each_direct_atomic_a_bounded_number_of_times() {
+    const N: usize = 1000;
+    let mut fx = Fx::new();
+    let d = fx.d();
+    fx.block(d, |_| {});
+    for _ in 0..N {
+        fx.ib(d, 1.0);
+    }
+    DIRECT_ATOMIC_CHECKS.set(0);
+    let m = fx.measure(d);
+    let checks = DIRECT_ATOMIC_CHECKS.replace(0);
+    let mut case = Case::new("block walk, direct atomics");
+    case.eq("value", m, (1.0, N as f32));
+    case.holds(
+        &format!("checks at N = {N} (≤ 2·N)"),
+        checks,
+        checks <= 2 * N,
     );
     case.done();
 }
