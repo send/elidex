@@ -115,6 +115,15 @@ fn collect(
     }
 }
 
+/// The children of `parent` as fixup of it as `container` reads them ([`collect`]):
+/// `contents` elements looked through where the readers of the container do so, each
+/// listed before its own children.
+pub(crate) fn sources_of(dom: &EcsDom, parent: Entity, container: Container) -> Vec<Entity> {
+    let mut sources = Vec::new();
+    collect(dom, container, parent, 0, &mut sources);
+    sources.into_iter().map(|source| source.node).collect()
+}
+
 /// Whether `node` is an anonymous wrapper with this tag. The tag names the kind of the
 /// wrapper also after a restyle, which gives it the author's `display` for that tag.
 fn is_wrapper(dom: &EcsDom, node: Entity, tag: &str) -> bool {

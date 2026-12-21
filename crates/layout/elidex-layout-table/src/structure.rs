@@ -4,7 +4,7 @@
 use elidex_ecs::{EcsDom, Entity, MAX_ANCESTOR_DEPTH};
 use elidex_plugin::Display;
 
-use crate::fixup::{fixup, Container};
+use crate::fixup::{fixup, sources_of, Container};
 use crate::{build_cell_grid, collect_all_rows, CellInfo, RowInfo};
 
 /// A table's parts once fixup has run on the table, its row groups and its rows.
@@ -158,39 +158,48 @@ pub fn fixup_table(dom: &mut EcsDom, table: Entity) -> Option<TableDispatch> {
 }
 
 /// Whether the fixup walk before layout leaves `table` and everything below it to the
-/// fixup calls inside layout: the table, one of its row groups or one of its rows is a
-/// slot.
+/// fixup calls inside layout: a slot is among the table's parts, that is, the table, one
+/// of its row groups or one of its rows is a slot, or a slot is among the children that
+/// fixup of one of them reads, `contents` elements looked through where fixup does so.
 ///
 /// Fixup moves a node assigned to such a slot into an anonymous wrapper among the slot's
 /// own children, which are out of the flat tree while the slot has assigned nodes (DOM
-/// §4.2.2.3 find flattened slottables: fallback only when nothing is assigned). The table's
-/// boxes after fixup are then not the ones a walk could read before it, so the walk does
-/// not go below the table, and its first fixup is the one inside [`crate::layout_table`].
-/// [`in_left_out_table`] names the parents below such a table. The right boxes come with
-/// `#11-anonymous-table-fixup-source-preservation` (BX-4).
+/// §4.2.2.3 find flattened slottables: fallback only when nothing is assigned), and once
+/// the slot has nothing assigned its fallback shows, after fixup read the children. The
+/// table's boxes after fixup are then not the ones a walk could read before it, so the
+/// walk does not go below the table, and its first fixup is the one inside
+/// [`crate::layout_table`]. [`in_left_out_table`] names the parents below such a table.
+/// The right boxes come with `#11-anonymous-table-fixup-source-preservation` (BX-4).
 ///
-/// Read before fixup, the walk and layout agree: fixup adds only anonymous wrappers, which
-/// are not slots, and moves no row group or row.
+/// Each container is read through `sources_of`, the list fixup itself reads, so the
+/// predicate and fixup see the same children. Read before fixup, the walk and layout
+/// agree: fixup adds only anonymous wrappers, which are not slots, moves no row group or
+/// row, and moves a loose child only into a row whose children are then children the
+/// table's own fixup read.
 pub(crate) fn walk_leaves_out(dom: &EcsDom, table: Entity) -> bool {
-    let slot_row = |node: Entity| {
-        elidex_layout_block::get_style(dom, node).display == Display::TableRow
-            && dom.is_slot_element(node)
+    let display = |node: Entity| elidex_layout_block::try_get_style(dom, node).map(|s| s.display);
+    let has_slot = |parent: Entity, container: Container| {
+        dom.is_slot_element(parent)
+            || sources_of(dom, parent, container)
+                .into_iter()
+                .any(|node| dom.is_slot_element(node))
     };
-    dom.is_slot_element(table)
-        || elidex_layout_block::composed_children_flat(dom, table)
+    let row =
+        |node: Entity| display(node) == Some(Display::TableRow) && has_slot(node, Container::Row);
+    has_slot(table, Container::Table)
+        || sources_of(dom, table, Container::Table)
             .into_iter()
-            .any(
-                |child| match elidex_layout_block::get_style(dom, child).display {
-                    Display::TableHeaderGroup
-                    | Display::TableRowGroup
-                    | Display::TableFooterGroup => {
-                        dom.is_slot_element(child)
-                            || dom.composed_children(child).into_iter().any(slot_row)
-                    }
-                    Display::TableRow => dom.is_slot_element(child),
-                    _ => false,
-                },
-            )
+            .any(|child| match display(child) {
+                Some(
+                    Display::TableHeaderGroup | Display::TableRowGroup | Display::TableFooterGroup,
+                ) => {
+                    has_slot(child, Container::RowGroup)
+                        || sources_of(dom, child, Container::RowGroup)
+                            .into_iter()
+                            .any(row)
+                }
+                _ => row(child),
+            })
 }
 
 /// Whether `node` is a table that `walk_leaves_out`, or is below one: the parents whose
@@ -209,8 +218,8 @@ pub(crate) fn walk_leaves_out(dom: &EcsDom, table: Entity) -> bool {
 /// `outside` is an ancestor known not to be below a left-out table, where the climb stops:
 /// the walk passes the containing block it collected `node` from. `None` climbs to the top.
 /// The climb reads the display of each node on the way and runs `walk_leaves_out` on each
-/// table, so on a page without slots it costs the climb and the children of the tables on
-/// it.
+/// table, so on a page without slots it costs the climb and the children of the tables,
+/// row groups and rows on it.
 pub fn in_left_out_table(dom: &EcsDom, node: Entity, outside: Option<Entity>) -> bool {
     let mut current = node;
     for _ in 0..MAX_ANCESTOR_DEPTH {
