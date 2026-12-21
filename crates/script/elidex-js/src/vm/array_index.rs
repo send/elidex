@@ -270,7 +270,22 @@ impl OwnKey {
         }
     }
 
-    pub(super) fn current(self, vm: &mut VmInner, id: ObjectId) -> Option<Property> {
+    /// Recheck support and visibility after any preceding callback (Web IDL §3.9.1).
+    pub(super) fn current(
+        self,
+        vm: &mut VmInner,
+        id: ObjectId,
+    ) -> Result<Option<Property>, VmError> {
+        #[cfg(feature = "engine")]
+        if vm.get_object(id).kind.has_virtual_names() {
+            if let Some(prop) = super::host::legacy_own::descriptor(vm, id, self)? {
+                return Ok(Some(prop));
+            }
+        }
+        Ok(self.ordinary(vm, id))
+    }
+
+    pub(super) fn ordinary(self, vm: &mut VmInner, id: ObjectId) -> Option<Property> {
         match self {
             Self::Named(key) => own_property(vm, id, key),
             Self::Dense(i)
@@ -301,6 +316,7 @@ impl OwnKey {
     ) -> Result<JsValue, VmError> {
         let source = JsValue::Object(id);
         match vm.get_object(id).kind {
+            ref kind if kind.has_virtual_names() => vm.resolve_slot(prop.slot, source),
             ObjectKind::Array { .. } | ObjectKind::Ordinary => vm.resolve_slot(prop.slot, source),
             _ => {
                 let raw = self.as_value(vm, id);
@@ -323,9 +339,16 @@ impl OwnSnapshot {
         Self::ordered(vm, source, dense(vm, source), 0)
     }
 
-    /// §14.7.5.10.2.1 takes all string keys, including non-enumerable
-    /// shadows. Virtual indices share the same merge as Array elements.
-    pub(super) fn for_in(vm: &VmInner, source: ObjectId) -> std::vec::IntoIter<OwnKey> {
+    /// Web IDL §3.9.6 and ECMA-262 §10.1.11.1. Retain keys across
+    /// callbacks, never a borrowed collection or a stale descriptor.
+    pub(super) fn capture(vm: &mut VmInner, source: ObjectId) -> Result<Self, VmError> {
+        #[cfg(feature = "engine")]
+        if vm.get_object(source).kind.has_virtual_names() {
+            return Ok(Self {
+                source,
+                remaining: super::host::legacy_own::keys(vm, source)?.into_iter(),
+            });
+        }
         let (slots, virtual_len) = match &vm.get_object(source).kind {
             ObjectKind::Arguments { values } => (values.as_slice(), 0),
             ObjectKind::StringWrapper(s) => (&[][..], vm.strings.get(*s).len()),
@@ -339,9 +362,9 @@ impl OwnSnapshot {
                 &[][..],
                 (*byte_length / u32::from(element_kind.bytes_per_element())) as usize,
             ),
-            _ => (dense(vm, source), 0),
+            _ => return Ok(Self::new(vm, source)),
         };
-        Self::ordered(vm, source, slots, virtual_len).remaining
+        Ok(Self::ordered(vm, source, slots, virtual_len))
     }
 
     fn ordered(vm: &VmInner, source: ObjectId, slots: &[JsValue], virtual_len: usize) -> Self {
@@ -389,24 +412,23 @@ impl OwnSnapshot {
         }
     }
 
-    #[cfg(feature = "engine")]
-    pub(super) fn into_keys(self) -> impl Iterator<Item = OwnKey> {
+    pub(super) fn into_keys(self) -> std::vec::IntoIter<OwnKey> {
         self.remaining
     }
 
-    pub(super) fn enumerable_strings(self, vm: &mut VmInner) -> Vec<super::value::StringId> {
-        self.remaining
-            .filter_map(|key| {
-                let prop = key.current(vm, self.source)?;
-                if !prop.enumerable {
-                    return None;
+    pub(super) fn enumerable_strings(
+        self,
+        vm: &mut VmInner,
+    ) -> Result<Vec<super::value::StringId>, VmError> {
+        let mut result = Vec::with_capacity(self.remaining.len());
+        for key in self.remaining {
+            if key.current(vm, self.source)?.is_some_and(|p| p.enumerable) {
+                if let PropertyKey::String(sid) = key.materialize(vm) {
+                    result.push(sid);
                 }
-                match key.materialize(vm) {
-                    PropertyKey::String(sid) => Some(sid),
-                    PropertyKey::Symbol(_) => None,
-                }
-            })
-            .collect()
+            }
+        }
+        Ok(result)
     }
 
     /// The caller roots the source. Only keys survive across callbacks.
@@ -432,7 +454,7 @@ impl OwnSnapshot {
             if strings_only && matches!(key, OwnKey::Named(PropertyKey::Symbol(_))) {
                 continue;
             }
-            let Some(prop) = key.current(vm, self.source) else {
+            let Some(prop) = key.current(vm, self.source)? else {
                 continue;
             };
             if !prop.enumerable {

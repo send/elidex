@@ -409,36 +409,6 @@ pub(in super::super) fn native_object_get_own_property_descriptor(
 ) -> Result<JsValue, VmError> {
     let obj_id = to_object_arg(ctx, args)?;
     let prop = args.get(1).copied().unwrap_or(JsValue::Undefined);
-    // DOMStringMap (HTMLElement.dataset) named-property exotic
-    // [[GetOwnProperty]] — supported names ARE own properties at
-    // the WebIDL level (writable, enumerable, configurable), so
-    // `Object.getOwnPropertyDescriptor(dataset, 'fooBar')` must
-    // return a real data descriptor when `data-foo-bar` is set.
-    // Without this branch, we'd return `undefined` (sealed wrapper
-    // has no entries in `storage`), which breaks Reflect-style
-    // introspection and structuredClone-of-descriptors.
-    #[cfg(feature = "engine")]
-    if matches!(ctx.get_object(obj_id).kind, ObjectKind::DOMStringMap { .. }) {
-        if let Some(result) = super::super::host::dataset::try_get(ctx.vm, obj_id, prop) {
-            let value = result?;
-            return Ok(JsValue::Object(build_data_descriptor(
-                ctx, value, true, true, true,
-            )));
-        }
-    }
-    // Storage named-property exotic [[GetOwnProperty]] — supported
-    // names are own properties (writable/enumerable/configurable per
-    // WebIDL §3.10) so `Object.getOwnPropertyDescriptor(localStorage,
-    // 'k')` reflects the stored entry.
-    #[cfg(all(feature = "engine", feature = "compat-webapi"))]
-    if matches!(ctx.get_object(obj_id).kind, ObjectKind::Storage { .. }) {
-        if let Some(result) = super::super::host::storage::try_get(ctx.vm, obj_id, prop) {
-            let value = result?;
-            return Ok(JsValue::Object(build_data_descriptor(
-                ctx, value, true, true, true,
-            )));
-        }
-    }
     let key = to_property_key(ctx, prop)?;
     if key == PropertyKey::String(ctx.vm.well_known.length) {
         if let Some((value, writable)) = ctx.vm.array_length_descriptor(obj_id) {
@@ -447,7 +417,7 @@ pub(in super::super) fn native_object_get_own_property_descriptor(
             )));
         }
     }
-    let Some(prop) = super::super::array_index::own_property(ctx.vm, obj_id, key) else {
+    let Some(prop) = super::super::array_index::OwnKey::Named(key).current(ctx.vm, obj_id)? else {
         return Ok(JsValue::Undefined);
     };
     // Build the descriptor object.
@@ -519,6 +489,17 @@ pub(in super::super) fn native_object_get_own_property_names(
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let obj_id = to_object_arg(ctx, args)?;
+    if ctx.get_object(obj_id).kind.has_virtual_names() {
+        let keys = super::super::array_index::OwnSnapshot::capture(ctx.vm, obj_id)?;
+        let names = keys
+            .into_keys()
+            .filter_map(|k| match k.materialize(ctx.vm) {
+                PropertyKey::String(s) => Some(JsValue::String(s)),
+                PropertyKey::Symbol(_) => None,
+            })
+            .collect();
+        return Ok(create_array(ctx, names));
+    }
     // §10.1.11.1 OrdinaryOwnPropertyKeys: array element indices (ascending),
     // then named property indices (ascending), then other string keys
     // (insertion order). Non-string keys (symbols) are excluded.

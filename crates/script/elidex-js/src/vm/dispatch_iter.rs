@@ -130,42 +130,6 @@ impl VmInner {
         Ok(())
     }
 
-    /// WebIDL §3.10 named-property exotic for-in collection.
-    /// Returns `Some(keys)` when `obj_id` is a `DOMStringMap` or
-    /// `Storage` wrapper (sealed wrappers whose enumerable keys
-    /// come from the supported-property-names hook, not the
-    /// ordinary storage walk).  Returns `None` so the ordinary
-    /// for-in path runs for everything else.
-    ///
-    /// Errors from the underlying handler propagate (a stale
-    /// `Entity` or bridge failure on `dataset.keys` / a storage
-    /// backend error on the Storage path surfaces as a thrown
-    /// exception instead of a silent "no own keys").
-    #[cfg(feature = "engine")]
-    fn try_named_property_exotic_keys(
-        &mut self,
-        obj_id: super::value::ObjectId,
-    ) -> Result<Option<Vec<super::value::StringId>>, VmError> {
-        let kind = self.objects[obj_id.0 as usize].as_ref().map(|o| &o.kind);
-        if matches!(kind, Some(ObjectKind::DOMStringMap { .. })) {
-            if let Some(result) = super::host::dataset::collect_keys(self, obj_id) {
-                return Ok(Some(result?));
-            }
-        }
-        // Storage [[OwnPropertyKeys]] — gated with the `Legacy` Web Storage
-        // surface (A2); absent in `App`-profile builds.
-        #[cfg(all(feature = "engine", feature = "compat-webapi"))]
-        if matches!(
-            self.objects[obj_id.0 as usize].as_ref().map(|o| &o.kind),
-            Some(ObjectKind::Storage { .. })
-        ) {
-            if let Some(result) = super::host::storage::collect_keys(self, obj_id) {
-                return Ok(Some(result?));
-            }
-        }
-        Ok(None)
-    }
-
     /// ECMA-262 §§14.7.5.6 and 14.7.5.10.1. Keep the source on the
     /// operand stack while boxing it and allocating the iterator.
     pub(super) fn op_for_in_iterator(&mut self) -> Result<(), VmError> {
@@ -250,7 +214,7 @@ impl VmInner {
                 let hashbrown::hash_set::Entry::Vacant(entry) = cursor.visited.entry(name) else {
                     continue;
                 };
-                if let Some(enumerable) = self.for_in_enumerable(id, key, name, pos)? {
+                if let Some(enumerable) = self.for_in_enumerable(id, key, pos)? {
                     entry.insert();
                     if enumerable {
                         return Ok(Some(name));
@@ -273,36 +237,17 @@ impl VmInner {
     }
 
     fn for_in_keys(&mut self, id: ObjectId) -> Result<std::vec::IntoIter<OwnKey>, VmError> {
-        #[cfg(feature = "engine")]
-        if let Some(keys) = self.try_named_property_exotic_keys(id)? {
-            return Ok(keys
-                .into_iter()
-                .map(|s| OwnKey::Named(PropertyKey::String(s)))
-                .collect::<Vec<_>>()
-                .into_iter());
-        }
-        Ok(OwnSnapshot::for_in(self, id))
+        Ok(OwnSnapshot::capture(self, id)?.into_keys())
     }
 
     fn for_in_enumerable(
         &mut self,
         id: ObjectId,
         key: OwnKey,
-        name: StringId,
         pos: usize,
     ) -> Result<Option<bool>, VmError> {
-        #[cfg(feature = "engine")]
-        match self.get_object(id).kind {
-            ObjectKind::DOMStringMap { .. } => {
-                return super::host::dataset::try_has(self, id, JsValue::String(name)).transpose()
-            }
-            #[cfg(feature = "compat-webapi")]
-            ObjectKind::Storage { .. } => {
-                return super::host::storage::try_has(self, id, JsValue::String(name))
-                    .transpose()
-                    .map(|present| present.filter(|&v| v))
-            }
-            _ => {}
+        if self.get_object(id).kind.has_virtual_names() {
+            return Ok(key.current(self, id)?.map(|p| p.enumerable));
         }
         // Named keys usually retain their insertion position. Check the
         // current shape and key before using the slot, since numeric ordering
@@ -316,9 +261,7 @@ impl VmInner {
                 }
             }
         }
-        #[cfg(not(feature = "engine"))]
-        let _ = name;
-        Ok(key.current(self, id).map(|p| p.enumerable))
+        Ok(key.ordinary(self, id).map(|p| p.enumerable))
     }
 
     /// `Op::IteratorNext` — call `iterator.next()` and push `value` + `done`.
