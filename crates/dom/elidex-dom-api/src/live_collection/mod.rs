@@ -56,6 +56,8 @@ pub enum CollectionFilter {
     FormControls,
     /// HTML §4.10.7: the select element's list of options.
     Options,
+    /// HTML §4.10.8: ordinary HTMLCollection, without select's indexed setter.
+    DatalistOptions,
     /// HTML §4.10.7: filter the select's list of options by selectedness.
     /// The live collection reflects changes on subsequent length/item access.
     SelectedOptions,
@@ -324,7 +326,9 @@ impl LiveCollection {
             CollectionFilter::ElementChildren => collect_direct_children(dom, root, out, false),
             // ByClassNames with empty vec always returns empty.
             CollectionFilter::ByClassNames(names) if names.is_empty() => {}
-            CollectionFilter::Options => populate_options(root, dom, out),
+            CollectionFilter::Options | CollectionFilter::DatalistOptions => {
+                populate_options(root, dom, out)
+            }
             CollectionFilter::SelectedOptions => populate_selected_options(root, dom, out),
             CollectionFilter::DirectChildrenByTagName(tags) => {
                 populate_direct_children_with_tags(root, dom, tags, out);
@@ -555,6 +559,7 @@ fn matches_filter(entity: Entity, filter: &CollectionFilter, dom: &EcsDom) -> bo
         | CollectionFilter::ElementChildren
         | CollectionFilter::Snapshot
         | CollectionFilter::Options
+        | CollectionFilter::DatalistOptions
         | CollectionFilter::SelectedOptions
         | CollectionFilter::DirectChildrenByTagName(_)
         | CollectionFilter::TableRows => false,

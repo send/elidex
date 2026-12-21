@@ -1121,3 +1121,43 @@ fn legacy_own_readonly_definitions() {
     ");
     assert_eq!(out, "4,true,true,42");
 }
+
+#[test]
+fn legacy_own_datalist_indices_are_readonly() {
+    let out = run(r"
+        const d=document.createElement('datalist'), c=d.options;
+        const a=document.createElement('option');
+        let errors=0;
+        try{Object.defineProperty(c,'0',{value:a});}catch(e){if(e instanceof TypeError) errors++;}
+        try{Object.assign(c,{0:a});}catch(e){if(e instanceof TypeError) errors++;}
+        const before=c.length;
+        d.appendChild(a);
+        [errors,before,c[0]===a,Object.getOwnPropertyDescriptor(c,'0').writable,typeof c.add].join()
+    ");
+    assert_eq!(out, "2,0,true,false,undefined");
+}
+
+#[test]
+fn legacy_own_options_sparse_guard_before_mutation() {
+    let out = run(r"
+        const c=document.createElement('select').options;
+        let rejected=false;
+        try{c[100001]=document.createElement('option');}catch(e){rejected=e instanceof TypeError;}
+        [rejected,c.length].join()
+    ");
+    assert_eq!(out, "true,0");
+}
+
+#[test]
+fn legacy_own_options_self_replacement() {
+    let out = run(r"
+        const s=document.createElement('select'), a=document.createElement('option'), b=document.createElement('option');
+        s.appendChild(a); s.appendChild(b);
+        const m=new MutationObserver(()=>{});
+        m.observe(s,{childList:true});
+        s.options[0]=a;
+        const r=m.takeRecords();
+        [r.length,r[0].removedNodes[0]===a,r[1].addedNodes[0]===a,r[1].nextSibling===b,s.options[0]===a].join()
+    ");
+    assert_eq!(out, "2,true,true,true,true");
+}

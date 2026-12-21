@@ -36,9 +36,9 @@
 use elidex_ecs::{Attributes, EcsDom, Entity, TagType};
 use elidex_plugin::JsValue;
 use elidex_script_session::{
-    apply_append_child, apply_insert_before, apply_remove_child, apply_remove_children_reversed,
-    apply_replace_child_checked, DomApiError, DomApiErrorKind, DomApiHandler, JsObjectRef,
-    SessionCore,
+    apply_append_child, apply_insert_before, apply_insertion, apply_remove_child,
+    apply_remove_children_reversed, apply_replace_child_checked, DomApiError, DomApiErrorKind,
+    DomApiHandler, JsObjectRef, SessionCore,
 };
 
 use super::tree::hierarchy_error;
@@ -314,19 +314,30 @@ impl DomApiHandler for OptionsSetIndex {
             let parent = dom
                 .get_parent(old)
                 .ok_or_else(|| not_found_error("missing option parent"))?;
-            apply_replace_child_checked(dom, parent, element, old)
+            if element == old {
+                // DOM §4.2.3 replace steps 6–10 and §4.5 adopt step 2.
+                // Adoption removes old before the suppressed removal step.
+                // Insert at the saved position with old already detached.
+                let next = dom.next_exposed_sibling(old);
+                let removal = apply_remove_child(dom, parent, old)
+                    .ok_or_else(|| hierarchy_error("options.index.set"))?;
+                session.push_notify_record(removal);
+                apply_insertion(dom, parent, element, next)
+            } else {
+                apply_replace_child_checked(dom, parent, element, old)
+            }
         } else {
             let gap = index - length;
-            // Engine allocation guard for a single sparse write. The HTML
-            // length limit itself does not apply to indexed assignment.
+            // VM-defined allocation guard. HTML §2.6.4.3 steps 3–5
+            // would fill any gap. Reject more than 100,000 new blanks
+            // before mutation, independent of the final length.
             if gap > MAX_OPTIONS {
                 return Err(DomApiError::type_error("Option allocation limit exceeded"));
             }
             if gap > 0 {
                 append_blank_options(select, gap, session, dom);
             }
-            let records = apply_append_child(dom, select, element);
-            (!records.is_empty(), records)
+            apply_insertion(dom, select, element, None)
         };
         for record in records {
             session.push_notify_record(record);
