@@ -55,14 +55,14 @@ fn prefix(vm: &mut VmInner, id: ObjectId) -> Result<(usize, Vec<StringId>), VmEr
             ))
         }
         ObjectKind::HtmlCollection | ObjectKind::NodeList => {
-            let named = matches!(ctx.get_object(id).kind, ObjectKind::HtmlCollection);
+            let is_html_collection = matches!(ctx.get_object(id).kind, ObjectKind::HtmlCollection);
             let (len, names) = super::dom_collection::with_collection(
                 &mut ctx,
                 id,
                 (0, Vec::new()),
                 |dom, coll| {
                     let len = coll.length(dom);
-                    let names = if named {
+                    let names = if is_html_collection {
                         coll.supported_names(dom)
                     } else {
                         Vec::new()
@@ -151,7 +151,12 @@ pub(in crate::vm) fn descriptor(
     };
     let mut prop = Property::data(value);
     if !named_only(&vm.get_object(id).kind) {
-        prop.writable = false;
+        // Web IDL §3.9.1. HTMLOptionsCollection has an indexed setter
+        // but inherits the read-only HTMLCollection named getter.
+        prop.writable = index
+            && vm.live_collection_states.get(&id).is_some_and(|coll| {
+                matches!(coll.filter(), elidex_dom_api::CollectionFilter::Options)
+            });
         prop.enumerable = index;
     }
     Ok(Some(prop))

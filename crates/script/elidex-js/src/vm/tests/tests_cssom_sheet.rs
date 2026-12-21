@@ -1032,7 +1032,7 @@ fn borrowed_array_reads_inherited_sheet_rule_and_style_indices() {
 fn legacy_own_css_lists_and_declarations() {
     let out = run_with_css(
         "div { color:red; }",
-        r#"
+        r"
         const sheets=document.styleSheets,rules=sheets[0].cssRules;
         const style=rules[0].style,inline=document.createElement('div').style;
         inline.setProperty('color','red');
@@ -1042,7 +1042,7 @@ fn legacy_own_css_lists_and_declarations() {
           return [Object.keys(x).join(),d.value===x[0],d.enumerable,d.writable,
              Object.isExtensible(x),rejected].join();
         }).join('|')
-    "#,
+    ",
     );
     assert_eq!(out, ["0,true,true,false,true,true"; 4].join("|"));
 }

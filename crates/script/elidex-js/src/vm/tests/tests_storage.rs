@@ -666,14 +666,14 @@ fn for_in_live_storage_rechecks_presence() {
 #[test]
 fn legacy_own_storage_hidden_by_dense_prototype() {
     assert_eq!(
-        run(r#"
+        run(r"
         const s=localStorage;
         s.setItem('0','x');s.setItem('length','hidden');s.setItem('a','ok');
         const sym=Symbol(); s[sym]=3;
         Object.setPrototypeOf(s,[7]);
         [s[0],Object.keys(s).join(),Object.getOwnPropertyNames(s).join(),
          Object.assign({},s)[sym], JSON.stringify(s),Object.isExtensible(s)].join('|')
-    "#),
+    "),
         r#"7|a|a|3|{"a":"ok"}|true"#
     );
 }

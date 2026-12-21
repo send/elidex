@@ -645,13 +645,13 @@ fn legacy_own_dense_hole_and_live_names() {
 #[test]
 fn legacy_own_reentrant_prototype_and_symbol() {
     assert_eq!(
-        run(r#"
+        run(r"
       const d=document.createElement('div').dataset;
       d.x={toString(){Object.setPrototypeOf(d,{x:42});return 'new'}};
       const s=Symbol();d[s]=4;
       const a=[];for(const k in d)a.push(k);
       [d.x,a.join(),({...d})[s],Object.getOwnPropertyNames(d).join()].join('|')
-    "#),
+    "),
         "new|x|4|x"
     );
 }

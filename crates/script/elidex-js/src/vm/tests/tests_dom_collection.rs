@@ -1054,3 +1054,17 @@ fn borrowed_array_rechecks_inherited_indices_between_callbacks() {
         "own,second,fallback"
     );
 }
+
+#[test]
+fn legacy_own_options_descriptor_flags() {
+    let out = run(r"
+        const select=document.createElement('select');
+        const opt=document.createElement('option');
+        opt.id='first';select.appendChild(opt);
+        const c=select.options;
+        const i=Object.getOwnPropertyDescriptor(c,'0');
+        const n=Object.getOwnPropertyDescriptor(c,'first');
+        [i.writable,i.enumerable,n.writable,n.enumerable,n.value===opt].join();
+    ");
+    assert_eq!(out, "true,true,false,false,true");
+}
