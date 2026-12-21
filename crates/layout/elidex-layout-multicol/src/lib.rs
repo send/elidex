@@ -22,7 +22,7 @@ use algo::{compute_column_geometry, ColumnGeometry};
 use fill::{fill_columns_balanced, fill_columns_sequential, ColumnFillEnv};
 
 /// Segment of children between `column-span: all` elements.
-enum Segment {
+pub enum Segment {
     /// Normal children to be laid out across columns.
     Normal(Vec<Entity>),
     /// A `column-span: all` element that spans the full container width.
@@ -627,7 +627,8 @@ fn reposition_midbreak_atomics(
 ///
 /// Absolutely/fixedly positioned children are excluded from column content
 /// entirely — they are laid out separately via `layout_positioned_children`.
-fn split_segments(dom: &EcsDom, children: &[Entity]) -> Vec<Segment> {
+#[must_use]
+pub fn split_segments(dom: &EcsDom, children: &[Entity]) -> Vec<Segment> {
     let mut segments = Vec::new();
     let mut current_normal: Vec<Entity> = Vec::new();
 

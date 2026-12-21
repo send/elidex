@@ -15,7 +15,7 @@ pub(crate) use helpers::max_content_width;
 
 pub(in crate::block) use shift::shift_block_children;
 pub use shift::{shift_descendants, shift_descendants_excluding_own_fragments};
-pub use stack::stack_block_children;
+pub use stack::{flow_child, stack_block_children, FlowChild};
 
 /// Result of stacking block children, including margin info for parent-child collapse.
 pub struct StackResult {

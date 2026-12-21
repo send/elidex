@@ -27,7 +27,8 @@ use elidex_text::FontDatabase;
 use crate::{sanitize_border, LayoutInput, MAX_LAYOUT_DEPTH};
 
 pub use children::{
-    shift_descendants, shift_descendants_excluding_own_fragments, stack_block_children, StackResult,
+    flow_child, shift_descendants, shift_descendants_excluding_own_fragments, stack_block_children,
+    FlowChild, StackResult,
 };
 pub use margin::resolve_margin;
 
@@ -65,7 +66,8 @@ pub fn is_block_level(display: Display) -> bool {
 /// When this returns `true` and inline children are also present,
 /// [`stack_block_children`] wraps consecutive inline runs in anonymous
 /// block boxes (CSS 2.1 §9.2.1.1).
-fn children_are_block(dom: &EcsDom, children: &[Entity]) -> bool {
+#[must_use]
+pub fn children_are_block(dom: &EcsDom, children: &[Entity]) -> bool {
     children
         .iter()
         .any(|&child| crate::try_get_style(dom, child).is_some_and(|s| is_block_level(s.display)))

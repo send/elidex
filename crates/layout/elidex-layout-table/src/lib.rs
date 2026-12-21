@@ -23,6 +23,7 @@ mod fixup;
 mod fragment;
 mod grid;
 mod helpers;
+mod structure;
 mod tracks;
 
 #[cfg(test)]
@@ -41,8 +42,10 @@ use elidex_plugin::{
 
 use algo::resolve_collapsed_borders;
 pub(crate) use algo::CollapsedBorders;
-pub use fixup::wrap_misparented_table_parts;
+#[cfg(feature = "fixtures")]
+pub use fixup::trace;
 use fixup::{fixup, Container};
+pub use fixup::{wrap_misparented_table_parts, LayoutAfterWalk};
 pub(crate) use grid::{
     build_cell_grid, cell_available_width, collect_all_rows, span_end_col, span_end_row, CellInfo,
     RowInfo,
@@ -51,6 +54,7 @@ use helpers::{
     box_total_height, build_table_layout_box, collect_col_info, compute_column_widths,
     TableColumnInput,
 };
+pub use structure::{fixup_table, in_left_out_table, TableDispatch};
 // Re-exported for tests (col_span.rs uses `crate::col_span_count`).
 #[cfg(test)]
 pub(crate) use helpers::col_span_count;
@@ -253,31 +257,16 @@ pub fn layout_table(
     let content_x = offset_x + margin.left + border.left + padding.left;
     let mut cursor_y = offset_y + margin.top + border.top + padding.top;
 
-    // Wrap the children that are not proper table children in anonymous rows.
-    let anonymous_rows = fixup(dom, entity, Container::Table);
-
-    // Collect children by role.
-    let children = elidex_layout_block::composed_children_flat(dom, entity);
-    let mut captions: Vec<Entity> = Vec::new();
-    let mut row_groups: Vec<Entity> = Vec::new();
-    let mut direct_rows: Vec<Entity> = Vec::new();
-
-    for &child in &children {
-        let child_style = elidex_layout_block::get_style(dom, child);
-        match child_style.display {
-            Display::TableCaption => captions.push(child),
-            Display::TableHeaderGroup | Display::TableRowGroup | Display::TableFooterGroup => {
-                row_groups.push(child);
-            }
-            Display::TableRow => direct_rows.push(child),
-            // Columns are read separately below. After fixup, what is left has no box.
-            _ => {}
-        }
-    }
-    // When the table is a slot that still has assigned nodes, its own children, such as a
-    // row made from the others, are not in the flat tree (DOM §4.2.2).
-    let found: std::collections::HashSet<Entity> = direct_rows.iter().copied().collect();
-    direct_rows.extend(anonymous_rows.iter().filter(|row| !found.contains(row)));
+    // Fixup, rows and the grid come first: nothing is measured on loose table parts.
+    let structure::TableStructure {
+        children,
+        captions,
+        row_groups,
+        rows: mut all_rows,
+        cells,
+        num_cols,
+        num_rows,
+    } = structure::table_structure(dom, entity);
 
     // Partition captions by position relative to the table grid.
     // CSS Tables L3 §4.1: `top`/`bottom` are physical; `block-start`/`block-end`
@@ -329,9 +318,6 @@ pub fn layout_table(
         cursor_y += caption_top_height;
     }
 
-    // Collect all rows (from row groups + direct rows).
-    let mut all_rows = collect_all_rows(dom, &row_groups, &direct_rows);
-
     // Identify thead/tfoot row groups for repetition in continuation fragments
     // (CSS 2.1 §17.5.4).
     let thead_entity = bt_thead_entity.or_else(|| {
@@ -353,13 +339,8 @@ pub fn layout_table(
             .copied()
     });
 
-    // Wrap non-cell content in rows (CSS 2.1 §17.2.1 Stage 2 Rule 3).
-    wrap_non_cell_content_in_rows(dom, &all_rows);
-
-    // Build cell grid from rows.
-    let (cells, num_cols, num_rows) = build_cell_grid(dom, &all_rows);
     // The grid can be cut to fewer rows; nothing after it may name a row past the cut.
-    let placed = if num_cols == 0 { 0 } else { num_rows };
+    let placed = structure::placed_rows(num_cols, num_rows);
     tracks::drop_unplaced(dom, &row_groups, &mut all_rows, placed);
 
     // Invariant: build_cell_grid guarantees cell indices are within bounds.
@@ -816,46 +797,36 @@ pub fn layout_table(
     if !input.is_probe {
         let env = elidex_layout_block::LayoutEnv::from_input(input, layout_child);
         let inline_extent = (total_table_width - 2. * spacing_h).max(0.);
-        let finish_rows =
-            |dom: &mut EcsDom, owner, owner_style: &ComputedStyle, start: usize, end: usize| {
-                if !elidex_layout_block::positioned::owns_positioned_descendants(owner_style)
-                    || start >= end
-                    || end > num_rows
-                {
-                    return;
-                }
-                let offset = row_y_offsets[start];
-                let extent = row_y_offsets[end - 1] + row_heights[end - 1] - offset;
-                let area = if is_horizontal_wm {
-                    elidex_plugin::Rect::new(
-                        content_x + spacing_h,
-                        cursor_y + offset,
-                        inline_extent,
-                        extent,
-                    )
-                } else {
-                    elidex_plugin::Rect::new(
-                        cursor_y + offset,
-                        content_x + spacing_h,
-                        extent,
-                        inline_extent,
-                    )
-                };
-                elidex_layout_block::positioned::layout_positioned_children(
-                    dom,
-                    owner,
-                    &area,
-                    &std::collections::HashMap::new(),
-                    &env,
-                );
+        let owners = structure::positioned_row_owners(dom, &all_rows, num_rows);
+        for structure::RowOwner {
+            entity: owner,
+            rows,
+        } in owners
+        {
+            let offset = row_y_offsets[rows.start];
+            let extent = row_y_offsets[rows.end - 1] + row_heights[rows.end - 1] - offset;
+            let area = if is_horizontal_wm {
+                elidex_plugin::Rect::new(
+                    content_x + spacing_h,
+                    cursor_y + offset,
+                    inline_extent,
+                    extent,
+                )
+            } else {
+                elidex_plugin::Rect::new(
+                    cursor_y + offset,
+                    content_x + spacing_h,
+                    extent,
+                    inline_extent,
+                )
             };
-        for (index, row) in all_rows.iter().enumerate() {
-            finish_rows(dom, row.entity, &row_styles[index], index, index + 1);
-        }
-        for group in &row_group_infos {
-            if let Some(owner) = dom.get_parent(all_rows[group.start_row].entity) {
-                finish_rows(dom, owner, &group.style, group.start_row, group.end_row);
-            }
+            elidex_layout_block::positioned::layout_positioned_children(
+                dom,
+                owner,
+                &area,
+                &std::collections::HashMap::new(),
+                &env,
+            );
         }
     }
 

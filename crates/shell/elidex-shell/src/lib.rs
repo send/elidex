@@ -41,6 +41,8 @@ mod net_test_support;
 #[cfg(test)]
 mod slot_projection_tests;
 #[cfg(test)]
+mod table_fixup_tests;
+#[cfg(test)]
 mod table_track_tests;
 #[cfg(test)]
 mod tests;

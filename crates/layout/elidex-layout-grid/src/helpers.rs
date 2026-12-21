@@ -35,17 +35,13 @@ pub(crate) fn collect_grid_items(
 ) -> Vec<GridItem> {
     let mut items = Vec::new();
     for (i, &child) in children.iter().enumerate() {
-        let Some(mut child_style) = elidex_layout_block::try_get_style(dom, child) else {
-            // #11-intrinsic-contribution-producer: visible text still needs an anonymous grid item.
-            continue; // Text node — skip.
-        };
-        if child_style.display == Display::None {
-            continue;
-        }
+        // #11-intrinsic-contribution-producer: visible text still needs an anonymous grid item.
         // Absolutely positioned grid children are removed from grid layout.
-        if elidex_layout_block::positioned::is_absolutely_positioned(&child_style) {
+        let Some(mut child_style) = elidex_layout_block::try_get_style(dom, child)
+            .filter(|style| elidex_layout_block::helpers::is_container_item(Some(style)))
+        else {
             continue;
-        }
+        };
 
         // Grid §6.1: blockify grid items.
         let blockified = child_style.display.blockify();

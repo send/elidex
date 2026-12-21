@@ -398,6 +398,16 @@ fn with_replaced_content<T>(
     }
 }
 
+/// Whether a child of a flex or grid container with this style (`None` for a text
+/// node) is laid out as one of its items: an element that has a box and is in flow.
+#[must_use]
+pub fn is_container_item(style: Option<&elidex_plugin::ComputedStyle>) -> bool {
+    style.is_some_and(|style| {
+        style.display != elidex_plugin::Display::None
+            && !crate::positioned::is_absolutely_positioned(style)
+    })
+}
+
 /// Whether layout substitutes image, form control or frame content.
 #[must_use]
 pub fn is_replaced(dom: &EcsDom, entity: Entity) -> bool {
