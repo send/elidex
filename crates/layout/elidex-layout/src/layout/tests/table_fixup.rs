@@ -398,6 +398,31 @@ fn white_space_between_parts_makes_no_cell() {
     }
 }
 
+/// `::before { content: ""; display: table-cell }`, in a table and in a row.
+#[test]
+fn generated_cell_without_text_is_a_cell() {
+    for in_row in [false, true] {
+        for content in ["", " "] {
+            let mut page = Page::new();
+            let table = page.add(page.body, Display::Table);
+            let parent = if in_row {
+                page.add(table, Display::TableRow)
+            } else {
+                table
+            };
+            let before = page.text(parent, content);
+            page.style(before, Display::TableCell);
+            page.dom
+                .world_mut()
+                .insert_one(before, elidex_ecs::PseudoElementMarker)
+                .unwrap();
+            let cell = page.add(parent, Display::TableCell);
+            page.layout();
+            page.assert_one_row(&[before, cell]);
+        }
+    }
+}
+
 #[test]
 fn comment_between_parts_makes_no_cell() {
     let expected = spaced_cells(Gap::Nothing, WhiteSpace::Normal);
