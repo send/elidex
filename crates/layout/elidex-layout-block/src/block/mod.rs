@@ -362,10 +362,8 @@ pub fn layout_block_inner(
     // In horizontal: explicit height. In vertical: explicit width.
     let axis = AxisSizing::new(&style, !is_horizontal);
     let pb = crate::block_pb(&wm, &padding, &border);
-    let child_containing_block = block_assignment.reference_or_else(|| {
-        axis.specified(containing_block, pb)
-            .map(|size| axis.constrained(size, containing_block, pb))
-    });
+    let child_containing_block =
+        block_assignment.reference_or_else(|| axis.definite_content_size(containing_block, pb));
 
     // Keep available space for layout independent of the reference used by percentages.
     let inline_definite = inline_assignment

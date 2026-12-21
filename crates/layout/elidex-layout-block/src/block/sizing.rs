@@ -52,6 +52,15 @@ impl AxisSizing {
         })
     }
 
+    /// The box's content-box size on this physical axis where its own style makes it definite:
+    /// a finite length, or a percentage of a definite `reference`, under `box-sizing` and clamped
+    /// by the box's limits (CSS 2 §10.4, §10.7). `None` otherwise. It is the percentage reference
+    /// the box gives its children on this axis when no caller assigns one.
+    pub fn definite_content_size(&self, reference: Option<f32>, pb: f32) -> Option<f32> {
+        self.specified(reference, pb)
+            .map(|size| self.constrained(size, reference, pb))
+    }
+
     pub fn constrained(&self, value: f32, reference: Option<f32>, pb: f32) -> f32 {
         let (min, max) = self.limits(reference, pb);
         clamp_min_max(value, min, max)

@@ -264,9 +264,7 @@ pub(super) fn layout_float(
     // CSS 2 §10.3.5: resolve specified floats once, shrink auto floats to fit.
     let axis = super::super::AxisSizing::new(&child_style, is_horizontal);
     let reference = input.basis.inline();
-    let specified = axis
-        .specified(reference, i_pb)
-        .map(|size| axis.constrained(size, reference, i_pb));
+    let specified = axis.definite_content_size(reference, i_pb);
     let shrink_inline = specified.unwrap_or_else(|| {
         let available =
             (used_inline_size(input, wm) - margin_inline_start - margin_inline_end - i_pb).max(0.);
