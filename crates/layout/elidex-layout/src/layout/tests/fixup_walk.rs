@@ -215,3 +215,47 @@ fn page_laid_out_twice_is_written_to_only_in_the_first_layout() {
     assert_eq!(p.flat(body), tree);
     assert_eq!(p.dom.inclusive_descendants_version(body), after_first);
 }
+
+/// An absolutely positioned block holding an orphan cell, in a relatively positioned
+/// `owner` (a row, or a row group whose row is `row`) beside a cell. `layout_table` lays
+/// out the block after the rows are placed, with `owner` as its containing block; the
+/// walk visits it there too, so the orphan cell is wrapped before layout. Widths of the
+/// table, the block and the orphan cell in two layouts.
+fn positioned_block_in_a_relative_part(group: bool) -> [Vec<f32>; 2] {
+    let mut p = Page::new();
+    let body = p.body;
+    let table = el(&mut p, body, styled(Display::InlineTable));
+    let relative = |display| ComputedStyle {
+        position: Position::Relative,
+        ..styled(display)
+    };
+    let row = if group {
+        let owner = el(&mut p, table, relative(Display::TableRowGroup));
+        el(&mut p, owner, styled(Display::TableRow))
+    } else {
+        el(&mut p, table, relative(Display::TableRow))
+    };
+    cell(&mut p, row, Display::TableCell, 30.0);
+    let abs = el(
+        &mut p,
+        row,
+        ComputedStyle {
+            position: Position::Absolute,
+            ..styled(Display::Block)
+        },
+    );
+    let orphan = cell(&mut p, abs, Display::TableCell, 20.0);
+    widths_twice(&mut p, &[table, abs, orphan])
+}
+
+#[test]
+fn positioned_block_in_a_relative_row_is_measured_after_fixup() {
+    let [first, second] = positioned_block_in_a_relative_part(false);
+    assert_eq!(first, second);
+}
+
+#[test]
+fn positioned_block_in_a_relative_row_group_is_measured_after_fixup() {
+    let [first, second] = positioned_block_in_a_relative_part(true);
+    assert_eq!(first, second);
+}

@@ -920,3 +920,28 @@ fn positioned_fallback_of_a_slot_that_is_the_table_shown_during_layout_as_on_mai
         vec![(true, true, (0.0, 30.0)), (true, true, (0.0, 0.0))]
     );
 }
+
+/// A table in a shadow root holds a `contents` slot with a fallback cell F, and cell X is
+/// assigned to the slot. Fixup moves X into an anonymous row, so the slot has nothing
+/// assigned and F shows after that fixup read the table's children. In each of two
+/// layouts: the table's height, and whether X and F are in the flat tree.
+#[test]
+fn contents_slot_in_a_table_with_a_fallback_cell_as_on_main() {
+    // Main's value; the right one comes with BX-4 (`#11-anonymous-table-fixup-source-preservation`).
+    let mut p = Page::new();
+    let host = p.add(p.body, Display::Block);
+    let root = p.dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
+    let table = p.add(root, Display::Table);
+    let slot = p.slot(table, "");
+    let f = p.add(slot, Display::TableCell);
+    let after = p.add(root, Display::Block);
+    let x = p.add(host, Display::TableCell);
+    let got: Vec<(f32, bool, bool)> = (0..2)
+        .map(|_| {
+            p.layout();
+            let height = p.origin(after).1 - p.origin(table).1;
+            (height, seen(&p, x), seen(&p, f))
+        })
+        .collect();
+    assert_eq!(got, vec![(30.0, true, true), (60.0, true, true)]);
+}
