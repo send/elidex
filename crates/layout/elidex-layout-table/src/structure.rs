@@ -122,24 +122,24 @@ pub(crate) fn walk_leaves_out(dom: &EcsDom, table: Entity) -> bool {
             )
 }
 
-/// Whether `node` is a table that [`walk_leaves_out`], or is below one: the parents whose
+/// Whether `node` is a table that `walk_leaves_out`, or is below one: the parents whose
 /// first fixup is the one inside layout. The fixup walk before layout does not visit them,
-/// and the assertion in [`crate::fixup`] that fixup inside layout writes nothing does not
-/// apply to them; both ask here.
+/// and the assertion in `fixup` that fixup inside layout writes nothing does not apply to
+/// them; both ask here.
 ///
-/// The climb goes to each node's flat tree parent (CSS Shadow 1 §4.1), which is how fixup
-/// and in-flow layout reach a box, or, for a node out of the flat tree, to its parent in
-/// the node tree, which is how `collect_positioned_descendants` reaches a positioned box
-/// from its containing block. A node out of the flat tree below a left-out table is
+/// The climb goes to each node's flat tree parent (`EcsDom::flat_tree_parent`), which is
+/// how fixup and in-flow layout reach a box, or, for a node out of the flat tree, to its
+/// parent in the node tree, which is how `collect_positioned_descendants` reaches a
+/// positioned box from its containing block. A node out of the flat tree below a left-out table is
 /// fallback content of a slot that has assigned nodes, or a node that fixup moved into an
 /// anonymous wrapper among such a slot's own children; either can show once the slot's
 /// assignment changes during layout, and the node tree is the one path to its table.
 ///
 /// `outside` is an ancestor known not to be below a left-out table, where the climb stops:
 /// the walk passes the containing block it collected `node` from. `None` climbs to the top.
-/// The climb reads the display of each node on the way and runs [`walk_leaves_out`] on
-/// each table, so on a page without slots it costs the climb and the children of the
-/// tables on it.
+/// The climb reads the display of each node on the way and runs `walk_leaves_out` on each
+/// table, so on a page without slots it costs the climb and the children of the tables on
+/// it.
 pub fn in_left_out_table(dom: &EcsDom, node: Entity, outside: Option<Entity>) -> bool {
     let mut current = node;
     for _ in 0..MAX_ANCESTOR_DEPTH {
