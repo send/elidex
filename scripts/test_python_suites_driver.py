@@ -330,7 +330,7 @@ class TestStep1Pins(DriverCase, unittest.TestCase):
             self.assertEqual(step1[-1][:2], ["-I", "-S"], step1[-1])
             shown_so_far.append(spec)
         calls = H.read_calls(b)
-        self.assertTrue(calls, "the refusal never asked the fake mise")
+        self.assertTrue(calls, "the refusal never asked the fake mise:\n%s" % out)
         for call in calls:
             e = call["environ"]
             self.assertEqual(H.isolation_problems(e, tmp_root), [])
