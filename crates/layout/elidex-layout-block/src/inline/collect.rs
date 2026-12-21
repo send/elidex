@@ -229,7 +229,8 @@ pub enum InlineChild {
     Hidden,
     /// Absolutely positioned: a placeholder for its static position.
     OutOfFlow,
-    /// An atomic inline-level box, laid out by the dispatcher.
+    /// An atomic inline-level box, laid out by the dispatcher: an `inline-*` display, or a
+    /// replaced element with `display: inline`.
     Atomic,
     /// A pseudo-element: its generated text, no children.
     Generated,
@@ -248,7 +249,12 @@ pub fn inline_child(dom: &EcsDom, child: Entity, style: &ComputedStyle) -> Inlin
         InlineChild::Hidden
     } else if crate::positioned::is_absolutely_positioned(style) {
         InlineChild::OutOfFlow
-    } else if is_atomic_inline(style.display) {
+    } else if is_atomic_inline(style.display)
+        || (style.display == Display::Inline && crate::helpers::is_replaced(dom, child))
+    {
+        // An atomic inline is an inline-level box that establishes a formatting context or
+        // is replaced (CSS Display 3 §A, *atomic inline*): an `inline-*` display, or an
+        // element with `display: inline` that layout substitutes content for (`is_replaced`).
         InlineChild::Atomic
     } else if dom.world().get::<&PseudoElementMarker>(child).is_ok() {
         InlineChild::Generated
