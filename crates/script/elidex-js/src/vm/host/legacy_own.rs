@@ -200,7 +200,7 @@ fn set_option(vm: &mut VmInner, id: ObjectId, index: u32, value: JsValue) -> Res
     let select = vm
         .live_collection_states
         .get(&id)
-        .and_then(|coll| coll.root())
+        .and_then(elidex_dom_api::LiveCollection::root)
         .ok_or_else(|| VmError::type_error("Detached options collection"))?;
     let option = match value {
         JsValue::Null | JsValue::Undefined => JsValue::Null,
