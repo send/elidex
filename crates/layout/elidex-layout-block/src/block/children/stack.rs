@@ -16,6 +16,34 @@ use super::helpers::{flush_inline_run, layout_float};
 use super::{make_block_break_token, StackResult};
 use crate::BlockContinuation;
 
+/// What a child of a block container is to [`stack_block_children`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FlowChild {
+    /// `display: none`: no box.
+    Hidden,
+    /// Absolutely positioned: out of flow, laid out by its containing block.
+    OutOfFlow,
+    /// Text or an inline-level element: part of an inline run.
+    Inline,
+    /// A floated block-level box.
+    Float,
+    /// An in-flow block-level box.
+    InFlow,
+}
+
+/// How [`stack_block_children`] treats a child with this style (`None` for a text node).
+#[must_use]
+pub fn flow_child(style: Option<&elidex_plugin::ComputedStyle>) -> FlowChild {
+    match style {
+        None => FlowChild::Inline,
+        Some(style) if style.display == Display::None => FlowChild::Hidden,
+        Some(style) if crate::positioned::is_absolutely_positioned(style) => FlowChild::OutOfFlow,
+        Some(style) if !is_block_level(style.display) => FlowChild::Inline,
+        Some(style) if style.float != Float::None => FlowChild::Float,
+        Some(_) => FlowChild::InFlow,
+    }
+}
+
 /// Stack block-level children along the block axis with margin collapse.
 ///
 /// Writing-mode-aware: the block axis is vertical in `horizontal-tb` and
@@ -131,21 +159,16 @@ pub fn stack_block_children(
             continue;
         }
         let child_style = crate::try_get_style(dom, child);
+        let kind = flow_child(child_style.as_ref());
 
         // Skip display: none entirely.
-        if child_style
-            .as_ref()
-            .is_some_and(|s| s.display == Display::None)
-        {
+        if kind == FlowChild::Hidden {
             continue;
         }
 
         // CSS 2.1 §9.3.1/§9.6: absolutely positioned elements are removed from flow.
         // Record static position before skipping (CSS 2.1 §10.3.7 / §10.6.4).
-        if child_style
-            .as_ref()
-            .is_some_and(crate::positioned::is_absolutely_positioned)
-        {
+        if kind == FlowChild::OutOfFlow {
             let static_pos = if is_horizontal {
                 Point::new(input.offset.x, cursor_block)
             } else {
@@ -155,11 +178,7 @@ pub fn stack_block_children(
             continue;
         }
 
-        let is_block = child_style
-            .as_ref()
-            .is_some_and(|s| is_block_level(s.display));
-
-        if !is_block {
+        if kind == FlowChild::Inline {
             // Text node or inline element — collect for anonymous block box.
             if inline_run.is_empty() {
                 inline_run_start_idx = Some(idx);
@@ -263,7 +282,7 @@ pub fn stack_block_children(
         // --- Floated children: out of normal flow (CSS 2.1 §9.5) ---
         // TODO(G9): Float fragmentation — push float to next fragmentainer if it
         // overflows. Requires fragmentainer-aware float placement (CSS Frag §4.1).
-        if child_float != Float::None {
+        if kind == FlowChild::Float {
             layout_float(
                 dom,
                 child,

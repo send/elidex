@@ -5,7 +5,7 @@ use elidex_layout_block::{
     block::AxisSizing, clamp_min_max, effective_align, horizontal_pb, sanitize, sanitize_border,
     vertical_pb, LayoutInput,
 };
-use elidex_plugin::{BoxSizing, ComputedStyle, Dimension, Display, FlexBasis, Visibility};
+use elidex_plugin::{BoxSizing, ComputedStyle, Dimension, FlexBasis, Visibility};
 
 use super::{resolve_flex_basis, FlexContext, FlexItem};
 
@@ -36,16 +36,13 @@ pub(crate) fn collect_flex_items(
 ) -> Vec<FlexItem> {
     let mut items = Vec::new();
     for (source_order, &child) in children.iter().enumerate() {
-        let Some(child_style) = elidex_layout_block::try_get_style(dom, child) else {
+        let child_style = elidex_layout_block::try_get_style(dom, child);
+        // Absolutely positioned flex children are removed from flex layout.
+        let Some(child_style) = child_style
+            .filter(|style| elidex_layout_block::helpers::is_container_item(Some(style)))
+        else {
             continue;
         };
-        if child_style.display == Display::None {
-            continue;
-        }
-        // Absolutely positioned flex children are removed from flex layout.
-        if elidex_layout_block::positioned::is_absolutely_positioned(&child_style) {
-            continue;
-        }
 
         let item_inline = ctx.item_basis().inline().unwrap_or(0.);
         let (pb_main, pb_cross) = compute_pb(&child_style, ctx.horizontal, item_inline);

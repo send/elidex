@@ -43,6 +43,7 @@ pub use measure::{max_content_inline_size, min_content_inline_size};
 // `TextMeasureParams` left with the collection and styled-run code, so they are
 // re-exported for the reason `LayoutBox` and `FontDatabase` already were.
 pub(crate) use collect::collect_inline_items;
+pub use collect::{inline_child, InlineChild};
 pub(crate) use styled_run::InlineItem;
 pub use styled_run::StyledRun;
 pub(in crate::inline) use whitespace::is_collapsible_space;
