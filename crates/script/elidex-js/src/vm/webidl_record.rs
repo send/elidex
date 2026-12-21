@@ -3,7 +3,6 @@
 
 use super::array_index::OwnSnapshot;
 use super::value::{JsValue, NativeContext, ObjectId, PropertyKey, StringId, VmError};
-use super::VmInner;
 use std::collections::HashMap;
 
 /// The caller selects ByteString or USVString conversion. On a string or

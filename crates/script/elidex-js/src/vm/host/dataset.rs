@@ -97,11 +97,7 @@ use super::named_property_exotic::{coerce_key_or_none, visible_for_get};
 /// `el.setAttribute('data-foo-bar', _)`).  Returns `None` in every
 /// other case — Symbol / non-coercible keys, absent `data-*` keys,
 /// and post-unbind — so the dispatch site falls through to the
-/// ordinary `[[HasProperty]]` / prototype walk.  Without this
-/// fall-through, inherited methods like `'toString' in el.dataset`
-/// would incorrectly return `false` because the wrapper itself is
-/// sealed: the prototype-chain walk is the only path that surfaces
-/// `Object.prototype` members.
+/// ordinary `[[HasProperty]]` / prototype walk.
 pub(crate) fn try_has(
     vm: &mut VmInner,
     id: ObjectId,

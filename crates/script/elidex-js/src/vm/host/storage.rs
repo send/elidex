@@ -635,9 +635,6 @@ pub(crate) fn try_has(
         return None;
     }
     if !vm.is_bound() {
-        // Match `super::dataset::try_has` post-unbind contract:
-        // fall through to ordinary [[HasProperty]] (which on a
-        // sealed wrapper with no own data returns `false`).
         return None;
     }
     let key_str = vm.strings.get_utf8(sid);

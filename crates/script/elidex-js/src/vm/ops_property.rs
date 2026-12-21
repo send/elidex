@@ -615,9 +615,6 @@ impl VmInner {
         // DOMStringMap (HTMLElement.dataset) named-property exotic
         // [[Set]] — `dataset.fooBar = x` writes the
         // `data-foo-bar` attribute via the `dataset.set` handler.
-        // Bypasses the ordinary set path because the wrapper is
-        // sealed (`extensible: false`) — `ordinary_set` would
-        // otherwise reject the write with "non-extensible".
         #[cfg(feature = "engine")]
         if matches!(
             self.get_object(target_id).kind,
