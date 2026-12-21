@@ -35,6 +35,8 @@ pub mod quota;
 #[cfg(test)]
 mod forced_break_tests;
 #[cfg(test)]
+mod inline_form_control_tests;
+#[cfg(test)]
 mod inline_level_tests;
 #[cfg(test)]
 mod inline_replaced_tests;
