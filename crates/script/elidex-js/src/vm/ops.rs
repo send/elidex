@@ -226,7 +226,7 @@ impl VmInner {
                 // Object, including primitive wrappers — a user-defined
                 // Symbol.toPrimitive on a wrapper must be honored.
                 let to_prim_key = PropertyKey::Symbol(self.well_known_symbols.to_primitive);
-                let exotic_to_prim = match get_property(self, obj_id, to_prim_key) {
+                let exotic_to_prim = match self.lookup_property(obj_id, to_prim_key)? {
                     Some(PropertyResult::Data(v)) => Some(v),
                     Some(PropertyResult::Getter(g)) => Some(self.call(g, val, &[])?),
                     None => None,

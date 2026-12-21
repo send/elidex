@@ -49,7 +49,7 @@
 //! `parse_sandbox`) is covered by the in-process tests above and the
 //! `elidex-plugin` unit tests. The OOP pipeline lives on its own thread, so
 //! the oracle is the IPC channel: `postMessage` from the initial script is
-//! forwarded as `IframeToBrowser::PostMessage` whose `origin` field is
+//! forwarded as `WindowMessage` whose `origin` field is
 //! `bridge.origin().serialize()` captured **at call time** — a direct probe
 //! of the origin the initial script observed (and message presence/absence
 //! probes the `allow-scripts` eval gate). The thread's `Navigate` re-build
@@ -420,7 +420,7 @@ fn credentialless_iframe_persists_flag_and_opaque_origin() {
 #[test]
 fn oop_iframe_flags_installed_before_initial_scripts() {
     let loaded = synth_loaded(
-        r#"<script>postMessage("s5-4b-gate-probe","*");</script>"#,
+        r#"<script>parent.postMessage("s5-4b-gate-probe","*");</script>"#,
         "https://other.example/",
     );
     let entry = make_out_of_process_entry(
@@ -456,7 +456,7 @@ fn oop_iframe_flags_installed_before_initial_scripts() {
 #[test]
 fn oop_sandboxed_iframe_initial_script_observes_opaque_origin() {
     let loaded = synth_loaded(
-        r#"<script>postMessage("s5-4b-origin-probe","*");</script>"#,
+        r#"<script>parent.postMessage("s5-4b-origin-probe","*");</script>"#,
         "https://other.example/",
     );
     let entry = make_out_of_process_entry(
@@ -494,7 +494,7 @@ fn oop_sandboxed_iframe_initial_script_observes_opaque_origin() {
 fn oop_unsandboxed_iframe_initial_script_observes_tuple_origin() {
     let url = "https://other.example/";
     let loaded = synth_loaded(
-        r#"<script>postMessage("s5-4b-tuple-probe","*");</script>"#,
+        r#"<script>parent.postMessage("s5-4b-tuple-probe","*");</script>"#,
         url,
     );
     let entry = make_out_of_process_entry(
@@ -536,7 +536,7 @@ fn oop_unsandboxed_iframe_initial_script_observes_tuple_origin() {
 #[test]
 fn oop_cross_origin_iframe_initial_script_observes_parent_origin_referrer() {
     let loaded = synth_loaded(
-        r#"<script>postMessage(document.referrer,"*");</script>"#,
+        r#"<script>parent.postMessage(document.referrer,"*");</script>"#,
         "https://other.example/",
     );
     let entry = make_out_of_process_entry(

@@ -231,7 +231,8 @@ fn try_load_iframe_entity(
         return;
     }
     state.iframes.remove_lazy_pending(entity);
-    if let Some(previous) = state.iframes.remove(entity) {
+    // Keep the navigable while this connection changes documents.
+    if let Some(previous) = state.iframes.entries.remove(&entity) {
         unload_iframe_entry(state, entity, previous);
     }
     let ctx = build_load_context(state, entity, &parent_origin);
@@ -398,7 +399,9 @@ fn register_iframe_entry(
     entry.incarnation = state.pipeline.dom.iframe_incarnation(entity);
     entry.loaded_src.clone_from(&data.src);
     entry.loaded_srcdoc.clone_from(&data.srcdoc);
-    state.iframes.insert(entity, entry, state.system_visible);
+    state
+        .iframes
+        .insert(entity, entry, state.system_visible, &state.pipeline);
     let entry = state
         .iframes
         .get_mut(entity)

@@ -34,7 +34,10 @@ impl ObjectKind {
     pub(super) fn has_virtual_names(&self) -> bool {
         #[cfg(feature = "engine")]
         {
-            matches!(self, Self::DOMStringMap { .. })
+            matches!(
+                self,
+                Self::DOMStringMap { .. } | Self::RestrictedWindow { .. }
+            )
         }
         #[cfg(not(feature = "engine"))]
         {
@@ -50,9 +53,17 @@ impl ObjectKind {
 fn virtual_name(
     vm: &mut VmInner,
     holder: ObjectId,
-    sid: StringId,
+    key: PropertyKey,
 ) -> Result<Option<JsValue>, VmError> {
-    super::host::dataset::try_get(vm, holder, JsValue::String(sid)).transpose()
+    if let Some(value) = vm.window_property(holder, key)? {
+        return Ok(Some(value));
+    }
+    match key {
+        PropertyKey::String(sid) => {
+            super::host::dataset::try_get(vm, holder, JsValue::String(sid)).transpose()
+        }
+        PropertyKey::Symbol(_) => Ok(None),
+    }
 }
 
 /// OrdinaryGet and HasProperty examine each holder before moving to its
@@ -102,9 +113,10 @@ impl VmInner {
         key: PropertyKey,
     ) -> Result<Option<PropertyResult>, VmError> {
         #[cfg(feature = "engine")]
-        if let PropertyKey::String(sid) = key {
-            return walk_property(self, id, key, |vm, holder| virtual_name(vm, holder, sid));
+        {
+            walk_property(self, id, key, |vm, holder| virtual_name(vm, holder, key))
         }
+        #[cfg(not(feature = "engine"))]
         Ok(super::coerce::get_property(self, id, key))
     }
 
@@ -382,6 +394,8 @@ impl VmInner {
         pk: PropertyKey,
     ) -> Result<bool, VmError> {
         #[cfg(feature = "engine")]
+        self.check_window_write(id)?;
+        #[cfg(feature = "engine")]
         if let Some(result) = self.invalid_typed_index(id, pk) {
             return Ok(result);
         }
@@ -524,7 +538,7 @@ impl VmInner {
         }
 
         // Step 2: walk prototype chain.
-        match find_inherited_property(self, id, pk) {
+        match find_inherited_property(self, id, pk)? {
             // §10.4.5.6 step 1.b.ii: a different receiver gets no own property.
             #[cfg(feature = "engine")]
             InheritedProperty::InvalidTypedIndex => Ok(SetOutcome::NoDataWrite),
@@ -611,6 +625,8 @@ impl VmInner {
             JsValue::Object(id) => id,
             _ => super::coerce::to_object(self, obj)?,
         };
+        #[cfg(feature = "engine")]
+        self.check_window_write(target_id)?;
         // DOMStringMap (HTMLElement.dataset) named-property exotic
         // [[Set]] — `dataset.fooBar = x` writes the
         // `data-foo-bar` attribute via the `dataset.set` handler.

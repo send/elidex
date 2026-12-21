@@ -1,9 +1,6 @@
 //! A new live Document gets a fresh identity even on history reconstruction.
 
-use std::sync::atomic::{AtomicU64, Ordering};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct DocumentGeneration(u64);
+pub(crate) use elidex_script_session::DocumentGeneration;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct DocumentActivation {
@@ -103,9 +100,8 @@ impl DocumentActivation {
     }
 
     pub fn new(visible: bool) -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
         Self {
-            generation: DocumentGeneration(NEXT.fetch_add(1, Ordering::Relaxed)),
+            generation: DocumentGeneration::fresh(),
             visible,
             defer_until_registered: false,
         }

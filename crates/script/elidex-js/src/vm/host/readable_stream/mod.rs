@@ -277,10 +277,7 @@ pub(super) fn extract_optional_callable(
     debug_label: &str,
 ) -> Result<Option<JsValue>, VmError> {
     let key = PropertyKey::String(name_sid);
-    let value = match super::super::coerce::get_property(ctx.vm, obj_id, key) {
-        Some(prop) => ctx.vm.resolve_property(prop, JsValue::Object(obj_id))?,
-        None => return Ok(None),
-    };
+    let value = ctx.get_property_value(obj_id, key)?;
     if matches!(value, JsValue::Undefined) {
         return Ok(None);
     }
@@ -342,10 +339,7 @@ pub(super) fn native_readable_stream_constructor(
         JsValue::Undefined | JsValue::Null => (1.0, None),
         JsValue::Object(strat_id) => {
             let hwm_key = PropertyKey::String(ctx.vm.well_known.high_water_mark);
-            let hwm_value = match super::super::coerce::get_property(ctx.vm, strat_id, hwm_key) {
-                Some(prop) => ctx.vm.resolve_property(prop, strategy_arg)?,
-                None => JsValue::Undefined,
-            };
+            let hwm_value = ctx.get_property_value(strat_id, hwm_key)?;
             let hwm = normalize_high_water_mark(hwm_value)?;
             let size_sid = ctx.vm.well_known.size;
             let size_alg = extract_optional_callable(ctx, strat_id, size_sid, "size")?;

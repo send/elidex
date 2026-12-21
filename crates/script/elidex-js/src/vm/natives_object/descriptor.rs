@@ -191,6 +191,8 @@ pub(in super::super) fn native_object_define_property(
     #[cfg(feature = "engine")]
     super::super::host::css_style_declaration::check_index_definition(ctx.vm, obj_id, key)?;
 
+    #[cfg(feature = "engine")]
+    ctx.vm.check_window_write(obj_id)?;
     // §10.1.6.3: Validate attribute changes against existing non-configurable property.
     if let Some(existing) = existing {
         if !existing.configurable {
@@ -336,6 +338,19 @@ pub(in super::super) fn native_object_get_own_property_symbols(
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let obj_id = to_object_arg(ctx, args)?;
+    #[cfg(feature = "engine")]
+    if ctx.vm.remote_window(obj_id).is_some() {
+        let keys = ctx
+            .vm
+            .window_keys()
+            .into_iter()
+            .filter_map(|k| match k {
+                PropertyKey::Symbol(id) => Some(JsValue::Symbol(id)),
+                PropertyKey::String(_) => None,
+            })
+            .collect();
+        return Ok(create_array(ctx, keys));
+    }
     let syms: Vec<JsValue> = ctx
         .get_object(obj_id)
         .storage
@@ -409,6 +424,15 @@ pub(in super::super) fn native_object_get_own_property_descriptor(
 ) -> Result<JsValue, VmError> {
     let obj_id = to_object_arg(ctx, args)?;
     let prop = args.get(1).copied().unwrap_or(JsValue::Undefined);
+    #[cfg(feature = "engine")]
+    if ctx.vm.remote_window(obj_id).is_some() {
+        let key = ctx.vm.make_property_key(prop)?;
+        if let Some(value) = ctx.vm.window_property(obj_id, key)? {
+            return Ok(JsValue::Object(build_data_descriptor(
+                ctx, value, false, false, true,
+            )));
+        }
+    }
     // DOMStringMap (HTMLElement.dataset) named-property exotic
     // [[GetOwnProperty]] — supported names ARE own properties at
     // the WebIDL level (writable, enumerable, configurable), so
@@ -519,6 +543,19 @@ pub(in super::super) fn native_object_get_own_property_names(
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let obj_id = to_object_arg(ctx, args)?;
+    #[cfg(feature = "engine")]
+    if ctx.vm.remote_window(obj_id).is_some() {
+        let keys = ctx
+            .vm
+            .window_keys()
+            .into_iter()
+            .filter_map(|k| match k {
+                PropertyKey::String(id) => Some(JsValue::String(id)),
+                PropertyKey::Symbol(_) => None,
+            })
+            .collect();
+        return Ok(create_array(ctx, keys));
+    }
     // §10.1.11.1 OrdinaryOwnPropertyKeys: array element indices (ascending),
     // then named property indices (ascending), then other string keys
     // (insertion order). Non-string keys (symbols) are excluded.

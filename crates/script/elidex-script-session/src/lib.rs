@@ -27,6 +27,7 @@ mod outcome;
 pub mod scripting;
 mod session;
 mod types;
+mod window_message;
 
 pub use cssom_api::CssomApiHandler;
 pub use dom_api::DomApiHandler;
@@ -51,7 +52,7 @@ pub use event_listener::{
     EventListeners, ListenerEntry, ListenerId, ListenerKind, UncompiledHandler,
 };
 pub use event_queue::{EventQueue, QueuedEvent};
-pub use host_effects::{IdbVersionChangeRequest, ParentMessage, StorageChange};
+pub use host_effects::{IdbVersionChangeRequest, StorageChange};
 pub use identity_map::IdentityMap;
 pub use mutation::{
     apply_adopt_node, apply_adopt_node_checked, apply_append_child, apply_insert_before,
@@ -70,4 +71,7 @@ pub use navigation::{
 pub use outcome::ScriptFailure;
 pub use scripting::scripting_disabled_for_platform_object;
 pub use session::{CssomSheetState, LayoutReader, SessionCore};
-pub use types::{ComponentKind, DomApiError, DomApiErrorKind, JsObjectRef, ReadyState};
+pub use types::{
+    ComponentKind, DocumentGeneration, DomApiError, DomApiErrorKind, JsObjectRef, ReadyState,
+};
+pub use window_message::{DocumentTarget, NavigableId, TargetOrigin, WindowMessage, WindowRoutes};

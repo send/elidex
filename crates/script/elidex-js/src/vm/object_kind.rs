@@ -127,6 +127,12 @@ pub enum ObjectKind {
     Collection(Box<super::collections::Collection>),
     /// ECMA-262 §§24.3–4. Only ordinary properties are unconditionally strong.
     WeakCollection(Box<super::natives_collections::weak::Store>),
+    /// HTML §7.2.3. Restricted WindowProxy with virtual own properties.
+    #[cfg(feature = "engine")]
+    RestrictedWindow {
+        target: elidex_script_session::NavigableId,
+        method: ObjectId,
+    },
     /// Array with dense element storage.
     Array {
         elements: Vec<JsValue>,
