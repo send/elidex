@@ -721,3 +721,94 @@ fn slot_that_is_the_table_leaves_out_the_row_of_its_fallback() {
         .collect();
     assert_eq!(heights, [30.0, 30.0]);
 }
+
+/// A slot that is a table part, in a shadow root whose host has `children`, with a block
+/// after it to measure its height by.
+fn slot_part(p: &mut Page, display: Display, in_table: bool) -> (Entity, Entity, Entity) {
+    let host = p.add(p.body, Display::Block);
+    let root = p.dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
+    let parent = if in_table {
+        p.add(root, Display::Table)
+    } else {
+        root
+    };
+    let slot = p.slot(parent, "");
+    p.style(slot, display);
+    let after = p.add(root, Display::Block);
+    (host, slot, after)
+}
+
+/// The height of the box before `after` in its shadow root, in each of two layouts.
+fn heights_in_two_layouts(p: &mut Page, before: Entity, after: Entity) -> Vec<f32> {
+    (0..2)
+        .map(|_| {
+            p.layout();
+            p.origin(after).1 - p.origin(before).1
+        })
+        .collect()
+}
+
+/// A slot that is the table, with fallback text, gets its only assigned cell moved into
+/// a row. The slot then has no assigned nodes, but its fallback stays out of the table
+/// while the row of moved nodes is there: the table has the cell only, and no layout
+/// after the walk writes to it.
+#[test]
+fn slot_that_is_the_table_keeps_its_fallback_out_after_its_cell_moves() {
+    let mut p = Page::new();
+    let (host, table, after) = slot_part(&mut p, Display::Table, false);
+    let fallback = p.text(table, "F");
+    let x = p.add(host, Display::TableCell);
+    let heights = heights_in_two_layouts(&mut p, table, after);
+    assert_eq!(heights, [30.0, 30.0]);
+    assert_eq!(p.dom.get_parent(fallback), Some(table));
+    let row = p.dom.get_parent(x).unwrap();
+    assert_eq!(p.dom.children(row), [x]);
+}
+
+/// A cell assigned to a slot that is the table after a layout joins the row of the cell
+/// moved there before (CSS Tables 3 §2.2.1 step 2.1: consecutive cells share one row).
+#[test]
+fn cell_assigned_later_to_a_slot_that_is_the_table_joins_the_moved_row() {
+    let mut p = Page::new();
+    let (host, table, after) = slot_part(&mut p, Display::Table, false);
+    p.add(host, Display::None);
+    let x = p.add(host, Display::TableCell);
+    p.layout();
+    let y = p.add(host, Display::TableCell);
+    let heights = heights_in_two_layouts(&mut p, table, after);
+    assert_eq!(heights, [30.0, 30.0]);
+    assert_eq!(p.dom.get_parent(x), p.dom.get_parent(y));
+}
+
+/// A slot that is a row group gets a row for its assigned cell, and the grid has that
+/// row (CSS Tables 3 §2.2.1 step 2.2).
+#[test]
+fn slot_that_is_a_row_group_keeps_the_row_of_its_assigned_cell() {
+    let mut p = Page::new();
+    let (host, group, after) = slot_part(&mut p, Display::TableRowGroup, true);
+    let table = p.dom.get_parent(group).unwrap();
+    p.add(host, Display::None);
+    let x = p.add(host, Display::TableCell);
+    let heights = heights_in_two_layouts(&mut p, table, after);
+    assert_eq!(heights, [30.0, 30.0]);
+    assert_eq!(get_layout(&p.dom, x).content.size.height, 30.0);
+}
+
+/// A slot that is a row gets a cell for its assigned block, and the grid has that cell
+/// (CSS Tables 3 §2.2.1 step 2.3).
+#[test]
+fn slot_that_is_a_row_keeps_the_cell_of_its_assigned_block() {
+    let mut p = Page::new();
+    let (host, row, after) = slot_part(&mut p, Display::TableRow, true);
+    let table = p.dom.get_parent(row).unwrap();
+    p.add(host, Display::None);
+    let x = p.add(host, Display::Block);
+    p.dom
+        .world_mut()
+        .get::<&mut ComputedStyle>(x)
+        .unwrap()
+        .height = Dimension::Length(30.0);
+    let heights = heights_in_two_layouts(&mut p, table, after);
+    assert_eq!(heights, [30.0, 30.0]);
+    assert_eq!(get_layout(&p.dom, x).content.size.height, 30.0);
+}
