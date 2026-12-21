@@ -116,10 +116,8 @@ pub fn layout_multicol(
     let axis = elidex_layout_block::block::AxisSizing::new(&style, !is_horizontal);
     let pb = elidex_layout_block::block_pb(&wm, &padding, &border);
     let (min_block, max_block_size) = axis.limits(containing_block, pb);
-    let definite_height = assigned_block.reference_or_else(|| {
-        axis.specified(containing_block, pb)
-            .map(|size| clamp_min_max(size, min_block, max_block_size))
-    });
+    let definite_height =
+        assigned_block.reference_or_else(|| axis.definite_content_size(containing_block, pb));
 
     // --- Collect children and split into segments ---
     let children = composed_children_flat(dom, entity);

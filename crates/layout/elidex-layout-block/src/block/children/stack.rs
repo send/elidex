@@ -389,6 +389,7 @@ pub fn stack_block_children(
                 child_input.basis.size,
                 &padding,
                 &border,
+                None,
             );
             child_input.assigned.content = elidex_plugin::Size {
                 width: Some(used.width),

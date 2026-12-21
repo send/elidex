@@ -34,7 +34,7 @@ pub use margin::resolve_margin;
 
 use children::shift_block_children;
 use margin::{apply_margin_auto_centering, collapse_margins};
-pub(crate) use replaced::used_replaced_size;
+pub(crate) use replaced::{used_replaced_size, ContentAxis};
 
 /// Returns `true` if the display value establishes a block-level box.
 ///
@@ -270,7 +270,7 @@ pub fn layout_block_inner(
                 width: width_reference,
                 height: containing_height,
             };
-            used_replaced_size(&style, natural, sizing, reference, &padding, &border)
+            used_replaced_size(&style, natural, sizing, reference, &padding, &border, None)
         })
     });
 
@@ -362,10 +362,8 @@ pub fn layout_block_inner(
     // In horizontal: explicit height. In vertical: explicit width.
     let axis = AxisSizing::new(&style, !is_horizontal);
     let pb = crate::block_pb(&wm, &padding, &border);
-    let child_containing_block = block_assignment.reference_or_else(|| {
-        axis.specified(containing_block, pb)
-            .map(|size| axis.constrained(size, containing_block, pb))
-    });
+    let child_containing_block =
+        block_assignment.reference_or_else(|| axis.definite_content_size(containing_block, pb));
 
     // Keep available space for layout independent of the reference used by percentages.
     let inline_definite = inline_assignment

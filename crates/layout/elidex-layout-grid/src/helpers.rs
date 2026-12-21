@@ -27,9 +27,24 @@ use crate::GridItem;
 // Item collection
 // ---------------------------------------------------------------------------
 
+/// Write each item's blockified `display` (CSS Grid 2 §6.1) back to its style. Layout does
+/// this and the grid measure does not; BX-2b removes the write from layout too.
+pub(crate) fn blockify_item_styles(dom: &mut EcsDom, items: &[GridItem]) {
+    for item in items {
+        let Some(mut style) = elidex_layout_block::try_get_style(dom, item.entity) else {
+            continue;
+        };
+        let blockified = style.display.blockify();
+        if blockified != style.display {
+            style.display = blockified;
+            let _ = dom.world_mut().insert_one(item.entity, style);
+        }
+    }
+}
+
 /// Collect grid items from children, skipping `display:none` and text nodes.
 pub(crate) fn collect_grid_items(
-    dom: &mut EcsDom,
+    dom: &EcsDom,
     children: &[Entity],
     container_style: &ComputedStyle,
 ) -> Vec<GridItem> {
@@ -43,12 +58,10 @@ pub(crate) fn collect_grid_items(
             continue;
         };
 
-        // Grid §6.1: blockify grid items.
-        let blockified = child_style.display.blockify();
-        if blockified != child_style.display {
-            child_style.display = blockified;
-            let _ = dom.world_mut().insert_one(child, child_style.clone());
-        }
+        // Grid §6.1: blockify grid items. The collector classifies on its local copy and
+        // writes no style; `layout_grid` writes the blockified `display` back
+        // (`blockify_item_styles`), so the grid measure writes none.
+        child_style.display = child_style.display.blockify();
 
         let align = effective_align(child_style.align_self, container_style.align_items);
         let justify = effective_justify(child_style.justify_self, container_style.justify_items);
@@ -645,25 +658,25 @@ pub fn compute_grid_intrinsic(
     let col_contribs: Vec<_> = items
         .iter()
         .map(|item| {
-            let sizes = elidex_layout_block::intrinsic::intrinsic_on_parent_axis(
+            // No percentage reference: a grid item's is its grid area, which the column
+            // measure has not sized (PR 4 hands it, plan §7.1(b)).
+            let indefinite = elidex_plugin::Size {
+                width: None,
+                height: None,
+            };
+            let sizes = elidex_layout_block::intrinsic::intrinsic_contribution(
                 dom,
                 item.entity,
                 style.writing_mode,
+                indefinite,
                 &deeper,
                 compute_grid_intrinsic,
             );
-            let child_style = elidex_layout_block::get_style(dom, item.entity);
-            let margins = elidex_layout_block::resolve_margins(&child_style, 0.);
-            let inline_margin = if style.writing_mode.is_horizontal() {
-                margins.horizontal()
-            } else {
-                margins.vertical()
-            };
             track::TrackContribution {
                 start: item.col_start,
                 span: item.col_span,
-                min_content: sizes.min_content + inline_margin,
-                max_content: sizes.max_content + inline_margin,
+                min_content: sizes.min_content,
+                max_content: sizes.max_content,
             }
         })
         .collect();

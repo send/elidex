@@ -40,8 +40,9 @@ use elidex_plugin::{
 use elidex_layout_block::horizontal_pb;
 
 use helpers::{
-    build_track_definitions, collect_grid_items, column_contributions, distribute_tracks,
-    measure_item_content, percentage_tracks_to_auto, resolve_grid_abspos_cb, row_contributions,
+    blockify_item_styles, build_track_definitions, collect_grid_items, column_contributions,
+    distribute_tracks, measure_item_content, percentage_tracks_to_auto, resolve_grid_abspos_cb,
+    row_contributions,
 };
 
 // ---------------------------------------------------------------------------
@@ -201,6 +202,7 @@ pub fn layout_grid(
 
     // --- 2. Collect child items (skip display:none) ---
     let mut items = collect_grid_items(dom, &children, &style);
+    blockify_item_styles(dom, &items);
 
     // --- 3. Sort by order (stable) ---
     items.sort_by(|a, b| {
