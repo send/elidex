@@ -44,8 +44,10 @@ pub(crate) fn table_structure(dom: &mut EcsDom, table: Entity) -> TableStructure
             _ => {}
         }
     }
-    // When the table is a slot that still has assigned nodes, its own children, such as a
-    // row made from the others, are not in the flat tree (DOM §4.2.2).
+    // When the table is a slot that has assigned nodes, its own children are not in the
+    // flat tree (DOM §4.2.2). The row that holds assigned nodes moved there carries
+    // `ForeignTableWrapper` and comes back from `fixup`; this is the one place such a row
+    // joins the direct rows.
     let found: std::collections::HashSet<Entity> = direct_rows.iter().copied().collect();
     direct_rows.extend(anonymous_rows.iter().filter(|row| !found.contains(row)));
 

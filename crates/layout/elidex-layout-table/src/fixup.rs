@@ -12,7 +12,7 @@
 
 use std::ops::Range;
 
-use elidex_ecs::{AnonymousTableMarker, Attributes, EcsDom, Entity, TagType};
+use elidex_ecs::{AnonymousTableMarker, Attributes, EcsDom, Entity, ForeignTableWrapper, TagType};
 use elidex_layout_block::table_parts::{
     is_proper_table_child, is_table_non_root, table_part_boxes,
 };
@@ -159,13 +159,29 @@ pub(crate) fn fixup(dom: &mut EcsDom, parent: Entity, container: Container) -> V
     collect(dom, container, parent, 0, &mut sources);
     let (tag, display) = container.wrapper();
     let parent_style = get_style(dom, parent);
-    let mut wrappers = Vec::new();
-    for source in sources.iter().filter(|s| s.kind == Kind::Wrapper) {
+    let hidden = own_children_hidden(dom, parent);
+    // A wrapper of moved nodes among hidden own children is not a source; it is found by
+    // its marker. The others there are fallback content, out of the flat tree.
+    let marked = hidden.then(|| {
+        dom.children(parent)
+            .into_iter()
+            .filter(|&node| {
+                is_wrapper(dom, node, tag) && dom.world().get::<&ForeignTableWrapper>(node).is_ok()
+            })
+            .collect::<Vec<_>>()
+    });
+    let found = sources
+        .iter()
+        .filter(|s| s.kind == Kind::Wrapper)
+        .map(|s| s.node)
+        .chain(marked.into_iter().flatten());
+    let mut wrappers: Vec<Entity> = Vec::new();
+    for node in found.collect::<Vec<_>>() {
         // A restyle matched the wrapper's tag against the author's rules; an anonymous
         // box takes no styling but inheritance (§2.2.2).
         let style = inherit_for_anonymous(&parent_style, display);
-        let _ = dom.world_mut().insert_one(source.node, style);
-        wrappers.push(source.node);
+        let _ = dom.world_mut().insert_one(node, style);
+        wrappers.push(node);
     }
     let boxes = boxes(dom, container, &sources);
     let runs = runs(container, &sources, &boxes);
@@ -210,6 +226,11 @@ pub(crate) fn fixup(dom: &mut EcsDom, parent: Entity, container: Container) -> V
             let Some(wrapper) = create_wrapper(dom, home, place, tag, style) else {
                 continue;
             };
+            // A foreign run's wrapper lands among the own children of `parent`; while they
+            // are hidden, the marker is how the next call finds it.
+            if foreign && hidden {
+                let _ = dom.world_mut().insert_one(wrapper, ForeignTableWrapper);
+            }
             wrappers.push(wrapper);
             (wrapper, None)
         };
@@ -366,6 +387,14 @@ fn runs(container: Container, sources: &[Source], boxes: &[Option<Display>]) -> 
         }
     }
     runs
+}
+
+/// Whether `parent` is a slot with assigned nodes, so that its own children are not in
+/// the flat tree (DOM §4.2.2) and [`collect`] does not read them.
+fn own_children_hidden(dom: &EcsDom, parent: Entity) -> bool {
+    dom.get_shadow_root(parent).is_none()
+        && dom.is_slot_element(parent)
+        && dom.composed_children(parent) != dom.children(parent)
 }
 
 /// Before which child of `home` a foreign run that starts with `first` goes: the one that

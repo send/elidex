@@ -675,6 +675,19 @@ impl ScrollState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AnonymousTableMarker;
 
+/// Marker for an anonymous table wrapper that table fixup made for a foreign run: nodes
+/// it moved out of a shadow host or a `contents` element into the table.
+///
+/// Such a wrapper is put among the children of the table's own element. When the table
+/// is a slot that has assigned nodes, those children are not in the flat tree, so the
+/// next fixup does not meet the wrapper there and finds it by this marker. A wrapper made
+/// for the slot's own fallback content does not carry it and stays out of the table.
+///
+/// Removed with the moving itself by `#11-render-constructs-in-dom-tree` (BX-4,
+/// docs/plans/2026-12-render-constructs-out-of-dom-tree.md, BX-4's row (Removes)).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ForeignTableWrapper;
+
 /// Data for an Attr node (WHATWG DOM §4.9).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AttrData {
