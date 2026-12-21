@@ -48,7 +48,7 @@ pub(in super::super) fn native_object_define_property(
     };
 
     // Extract descriptor fields.
-    let (new_prop, existing) = if let JsValue::Object(desc_id) = desc_val {
+    let new_prop = if let JsValue::Object(desc_id) = desc_val {
         let get_key = PropertyKey::String(ctx.vm.well_known.get);
         let set_key = PropertyKey::String(ctx.vm.well_known.set);
         let value_key = PropertyKey::String(ctx.vm.well_known.value);
@@ -142,9 +142,7 @@ pub(in super::super) fn native_object_define_property(
         };
 
         // A generic descriptor preserves the current kind (§10.1.6.3).
-        let new_prop = if has_accessor
-            || (!has_data && existing.is_some_and(|p| p.attrs().is_accessor))
-        {
+        if has_accessor || (!has_data && existing.is_some_and(|p| p.attrs().is_accessor)) {
             let getter = match has_get {
                 Some(getter) => getter,
                 None => existing.and_then(|p| match p.slot {
@@ -180,8 +178,7 @@ pub(in super::super) fn native_object_define_property(
                 configurable: configurable
                     .unwrap_or_else(|| existing.is_some_and(|p| p.configurable)),
             }
-        };
-        (new_prop, existing)
+        }
     } else {
         return Err(VmError::type_error(
             "Property description must be an object",

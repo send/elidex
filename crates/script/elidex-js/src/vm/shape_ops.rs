@@ -798,14 +798,14 @@ fn refused_redefinition(existing: &value::Property, new: &value::Property) -> Op
         ),
         (
             Accessor {
-                getter: old_getter,
-                setter: old_setter,
+                getter: stored_get,
+                setter: stored_set,
             },
             Accessor { getter, setter },
         ) => {
-            if !same_value(or_undefined(old_getter), or_undefined(getter)) {
+            if !same_value(or_undefined(stored_get), or_undefined(getter)) {
                 Some("Cannot redefine property: cannot change getter of non-configurable accessor")
-            } else if !same_value(or_undefined(old_setter), or_undefined(setter)) {
+            } else if !same_value(or_undefined(stored_set), or_undefined(setter)) {
                 Some("Cannot redefine property: cannot change setter of non-configurable accessor")
             } else {
                 None
