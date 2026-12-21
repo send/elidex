@@ -350,7 +350,7 @@ In the order of §1.
 | Unit | Deleted | Left after it |
 |---|---|---|
 | PR 0 (landed) | `resolve_replaced_width` and `resolve_replaced_height` as two functions (one solver returns both axes, §6.5); the `replaced` parameter of `AxisSizing`'s `constrained` | Nothing for layout's replaced sizing in normal flow. Since #1131 positioned layout calls the solver too (positioned/layout.rs), and `stack_block_children` resolves a block-level replaced child's two axes with it before dispatch (block/children/stack.rs) (read) |
-| PR 1 | `min_content_inline_size` and `max_content_inline_size` (one function over collected items returns both, §7.1(c)); `explicit_intrinsic` (replaced by the box rule); `inner_intrinsic_sizes`; the pass in `compute_block_intrinsic` that hands every child to the inline measure after the child loop; the hand-written margin additions in `compute_block_intrinsic`, `collect_child_intrinsic_sizes` and `compute_grid_intrinsic`; the style write in `collect_grid_items` (moved to `layout_grid` until BX-2b) | `max_content_width` still walks for floats and absolutely positioned boxes, and passes "atomics count zero" to the inline measure, as today. The floor for an inline box's edges (§7.1(d)) stays until the line-box memo's PR-1b |
+| PR 1 | `min_content_inline_size` and `max_content_inline_size` (one function over collected items returns both, §7.1(c)); `explicit_intrinsic` (replaced by the box rule); `inner_intrinsic_sizes`; the pass in `compute_block_intrinsic` that hands every child to the inline measure after the child loop; the hand-written margin additions in `compute_block_intrinsic`, `collect_child_intrinsic_sizes` and `compute_grid_intrinsic`; the style write in `collect_grid_items` (moved to `layout_grid` until BX-2b); the inline derivation of `child_containing_block` in `layout_block_inner` (moved into `AxisSizing::definite_content_size` (NEW), which layout and the measure call, §7.1(b)) | `max_content_width` still walks for floats and absolutely positioned boxes, and passes "atomics count zero" to the inline measure, as today. The floor for an inline box's edges (§7.1(d)) stays until the line-box memo's PR-1b |
 | Entry PR | `GridIntrinsicFn` and its parameter; `ChildLayoutFn` as a separate parameter and field; the `match` on `display` in `compute_intrinsic_sizes` of elidex-layout-block (§5.2) | The table and flex measures are still in elidex-layout-block |
 | Text-item PR | The two places that skip a child without a style, in `collect_grid_items` and in `collect_flex_items`; the copy of the grouping rule in `collect_child_intrinsic_sizes`; the painter's own run collection and its fallback inside a flex or grid container (§6.4) | Element items are still probed |
 | PR 5 | The probe layouts in `collect_flex_items` and `compute_automatic_minimum`; `collect_child_intrinsic_sizes` (the flex measure reads flex layout's item list); `compute_flex_intrinsic` leaves elidex-layout-block for the flex crate | Nothing for flex |
@@ -617,7 +617,7 @@ it, right also when the item holds an image, a form control or an `inline-block`
 | The edges of an inline box (padding, border, margin of a `span`) in a run's sizes | PR-1b of the line-box memo, which owns the edge term of both sizes | Layout gives them no advance; the measure keeps main's value ((d)) |
 | A table box whose stated width is below its content's minimum (CSS Tables 3 §3.9.1) | PR 2 | The stated width is the contribution, as on main |
 | The flex, grid and table rules that combine content sizes with `OwnSizing` (§5.1, §8) | PR 5, PR 4, PR 2 | Probes, as on main |
-| A percentage reference that layout makes definite and styles do not state (a stretched flex or grid item, a table cell; §10.1 D33) | PR 5, PR 4, PR 2, whose callers pass the reference their layout has | Indefinite in the measure, as on main |
+| A percentage reference that a layout caller assigns and the box's style does not state (layout takes an assigned reference first, `reference_or_else`): a stretched flex or grid item, a table cell, an absolutely positioned box with both block-axis insets (positioned/layout.rs sets `definite_for_percentages` from them, read). Also a flex or grid item's reference where the container's style states it, since those two callers pass `None` in PR 1 (§7.1(b); §10.1 D33) | PR 5, PR 4, PR 2, PR 3, whose callers pass the reference their layout has | Indefinite in the measure, as on main |
 | `text-indent` | no unit: nothing under crates/ reads the property (searched) | No effect in layout or in the measure |
 
 **(a) The box rule** — intrinsic/mod.rs. `explicit_intrinsic` is replaced by `OwnSizing` (§5.1) and its
@@ -727,18 +727,51 @@ table.rs, and grid helpers.rs) (read). `intrinsic_contribution` reaches that pro
 block-level child, so it takes the same value; the horizontal flag is `container_mode.is_horizontal()`.
 `own_sizing` keeps its `horizontal: bool`, because it reads no reference.
 
-**The percentage reference** (§10.1 D33). Who passes what:
+**The percentage reference** (§10.1 D33). One function derives the reference a box gives its children,
+and layout and every measure entry PR 1 adds call it:
 
-- The block content measure of a box B, and the closure of its runs, pass B's children B's content-box
-  size on each physical axis where it is definite: a finite length `width` or `height`, or a percentage
-  of B's own definite reference, under `box-sizing` and clamped by B's limits, by the same
-  `specified` and `limits` of `AxisSizing` that layout uses; otherwise `None`. This is the containing block layout
-  gives a block-level child and, through `layout_atomic_items`' `containing_block_size`, an atomic.
+- **`AxisSizing::definite_content_size` (NEW)**, in elidex-layout-block's block/sizing.rs beside
+  `specified` and `constrained`:
+
+  ```rust
+  /// The box's content-box size on this physical axis where its own style makes it definite:
+  /// a finite length, or a percentage of a definite `reference`, under `box-sizing` and clamped
+  /// by the box's limits. `None` otherwise. It is the percentage reference the box gives its
+  /// children on this axis when no caller assigns one.
+  pub fn definite_content_size(&self, reference: Option<f32>, pb: f32) -> Option<f32>
+  ```
+
+  Inputs: the box's own style on one physical axis (`AxisSizing::new(style, width)`), the reference the
+  box's container gives it on that axis (`None` where indefinite), and the box's padding plus border on
+  that axis. The body is today's composition, `specified` then `constrained` with the same reference.
+- **Layout calls it.** PR 1 moves the inline computation of `child_containing_block` in
+  `layout_block_inner` (block/mod.rs) into it, so that line becomes
+  `block_assignment.reference_or_else(|| axis.definite_content_size(containing_block, pb))`, with no
+  change of value (One issue, one way). Layout calls it on the box's block axis. On the inline axis layout
+  gives children the used inline size, so an auto-width block is definite there where the function gives
+  `None`; no value of PR 1 differs by it, because a child in the box's own orientation is asked on that
+  axis, which its entry drops (next bullet), and an orthogonal child takes the probe or counts zero (§7.2).
+- **The cyclic case yields no reference.** `content_sizes` and `intrinsic_contribution` set the reference
+  on the axis they are asked about to `None` before anything reads it (CSS Sizing 3 §5.2.1), so the
+  function never resolves a percentage on the asked axis.
+- **The block content measure of a box B, and the closure of its runs**, call it once per physical axis
+  on B's style and B's own reference (as the entry hands it, the asked axis already `None`), and hand that
+  one value to the block walk and to the run closure. This is the containing block layout gives a
+  block-level child and, through `layout_atomic_items`' `containing_block_size`, an atomic.
 - A caller from layout passes the percentage basis it gives the box (the `basis` of its `LayoutInput`):
   `shrink_to_fit_input` and the item sizing in position.rs.
+- **The flex and grid callers pass `None` on both axes in PR 1, as main.** `collect_child_intrinsic_sizes`
+  (the flex measure) and the `col_contribs` closure of `compute_grid_intrinsic` call
+  `intrinsic_contribution` from PR 1 on (below), and neither holds a reference to hand on (read at
+  dabc0feb6): the flex measure is reached through `compute_intrinsic_sizes`, which has no reference, so it
+  knows nothing of its container's reference; a grid item's reference is its grid area, which the column
+  measure has not sized (it resolves tracks against 0). PR 5 and PR 4 replace `None` by the reference
+  their layout has (the flex container's content box, the grid area; the table of what is left out).
 - `compute_intrinsic_sizes` and `intrinsic_on_parent_axis` keep their signatures and start with no
-  reference, as main; their callers (flex, table, the orthogonal probe) move to the entries in PR 5, PR 2
-  and PR 4, each with the reference its layout has (§7.1's table of what is left out).
+  reference, as main. Their table callers and the orthogonal probe move to the entries in PR 2 and PR 4.
+  The flex caller's entry moves in PR 1 and only its reference waits for PR 5, which deletes the caller
+  (§5.3): PR 1 deletes its hand-written margins (§5.3), and the entry PR after it (D21) may change no
+  value (D1), so a later move would leave two ways to a contribution until PR 5.
 
 Only a replaced box's content sizes read the reference (the solver's other axis, (a)); a non-replaced
 box reads it only to pass it on. So the reference changes a value only where a replaced box has a
@@ -748,7 +781,7 @@ Both new entries return zero at `MAX_LAYOUT_DEPTH`, as `compute_intrinsic_sizes`
 `intrinsic_on_parent_axis` do. Those two keep their signatures and return the border-box form of the
 contribution (no margins); table cells keep calling the second. `with_inline_margins` goes into
 `OwnSizing`. The three places that call `intrinsic_on_parent_axis` and then add margins by hand call
-`intrinsic_contribution` instead: the block walk of `compute_block_intrinsic`,
+`intrinsic_contribution` instead, with the references above: the block walk of `compute_block_intrinsic`,
 `collect_child_intrinsic_sizes`, and the `col_contribs` closure of `compute_grid_intrinsic`
 (crates/layout/elidex-layout-grid/src/helpers.rs). `inner_intrinsic_sizes` is deleted; its two callers
 ask `content_sizes`. The `grid` parameter is today's pointer; the entry PR removes it (§5.2).
@@ -996,7 +1029,7 @@ measured value (invariant A as a test); they need fact 3 of §6.1.
 | 22 | D > `x`, an empty block, `x` | w(x) / w(x) | w(x) / 2·w(x) |
 | 23 | D with `white-space: nowrap` > `img` with `width: 50%`, `ib(40)`, no space | 40 / 100 with or without the nowrap fix (a max-content copied into min-content gives 100 / 100) | 0 / 0 |
 | 24 | A mixed chain 12 deep: at each level an empty block beside an auto-width `inline-block` that holds the next level; innermost `ib(10)`. Measures of the innermost box during one measure of the outermost | 1; value 10 / 10 | same (guard: a walk that measured the `inline-block` in the child loop and again as an atomic gives 2048, derived) |
-| 25 | D with `height: 40px` > `img` with `display: block; height: 50%`; D > P `inline-block` with `height: 30px` > `img` with `height: 100px; max-height: 100%`, P measured | 40 / 40, placed 40 wide; 60 / 60, placed 60 wide. The height percentage is on the axis not asked, so it is not cyclic and resolves against the definite containing block (CSS Sizing 3 §5.2.1; §10.1 D33). PR 1 closes `#11-replaced-percentage-height-ignored` | 60 / 60, placed 40 wide (#1131 resolves it in layout); 0 / 0, placed 60 wide (the image's own measure gives 200) |
+| 25 | D with `height: 40px` > `img` with `display: block; height: 50%`; D > P `inline-block` with `height: 30px` > `img` with `height: 100px; max-height: 100%`, P measured | 40 / 40, placed 40 wide; 60 / 60, placed 60 wide. The height percentage is on the axis not asked, so it is not cyclic (CSS Sizing 3 §5.2.1), and it resolves because the containing block's height is specified explicitly (CSS2 §10.5 for `height`, §10.7 for `max-height`), which the replaced box's used height then takes (CSS2 §10.6.2; §10.1 D33). PR 1 closes `#11-replaced-percentage-height-ignored` | 60 / 60, placed 40 wide (#1131 resolves it in layout); 0 / 0, placed 60 wide (the image's own measure gives 200) |
 | 26 ≡ | D > `ib(40)`, `<br>`, `ib(60)`; D with `white-space: pre` > `ib(40)`, a line feed, `ib(60)` | 60 / 60 each | 0 / 0 each |
 | 27 | D > `ib(10)` with `margin-right: -30px`, `ib(60)`, `ib(40)` | 60 / 80 (a floor at zero per item gives 60 / 100) | 0 / 0 |
 | 28 | D > `ib(40)`, space, an empty block, space, `ib(30)` | 40 / 40 + s; 40 / 40 is the prerequisite PR's (§7.3) | 40 / 40 |
@@ -1009,7 +1042,7 @@ measured value (invariant A as a test); they need fact 3 of §6.1.
 | 35 | Each fixture of §6.5's table that has no percentage, as a block child of D: D's measure against the placed box. Its `<button>` fixture is the first test of that fixture (§6.5) | equal, at the "Expected" border-box width | same (guard: since PR 0 `explicit_intrinsic` asks the solver, so main is equal too; PR 1 must keep it through the solver's axis parameter and the box rule, §10.1 D35) |
 | 36 | D > an empty block, then `<img style="display:inline">` as a direct child | 60 / 60, not 60 plus a `span` floor | same (guard: main's loop measures the image as a child) |
 | 37 ≡ | D > a `<meter>` at UA style (`display: inline`) holding `x` | w(x) / w(x), plus the meter's padding, border and margins on that axis (none in the UA sheet) | 0 / 0 |
-| 38 ≡ | D > a `<button>` with no padding or border holding `<span style="display:inline-block;width:200px"></span>` | 54 / 54: the button's box, not the child that overflows it | 0 / 0 |
+| 38 ≡ | D > a `<button>` with no padding or border holding `<span style="display:inline-block;width:200px"></span>` | 54 / 54: the button's box, not the child that overflows it. Engine-defined until `#11-button-layout`, under which a button is sized from its children; whichever of PR 1 and that slot's PR lands second updates this expected value and §7.1(a)'s button bullet | 0 / 0 |
 
 Values in cases 36 to 38 are derived, and §7.8's "Before" run confirms them. Case 37 is an atomic that is
 neither replaced nor `inline-*` (a default `<meter>` or `<progress>` lays out its fallback text as an
