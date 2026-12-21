@@ -771,9 +771,9 @@ call it:
   with the same reference and padding plus border (read at dabc0feb6). Tests on main that pin each
   site's value and pass unchanged: flex, `column_content_height_drives_basis_and_limit` (border-box
   `height: 40px` with `padding-top: 10px` gives the items a 30 reference) and
-  `zero_and_absent_column_height` (elidex-layout-flex tests/references.rs), and
-  `absolute_flex_children_only_use_definite_heights` (its `length` row; elidex-layout
-  tests/references.rs); multicol, `multicol_max_height_includes_padding` (border-box, percentage
+  `zero_and_absent_column_height` (elidex-layout-flex tests/references.rs) (not
+  `absolute_flex_children_only_use_definite_heights`: positioned layout assigns that container a
+  definite height, so `reference_or_else` never reaches the moved code); multicol, `multicol_max_height_includes_padding` (border-box, percentage
   `max-height` clamping a length; elidex-layout tests/references.rs) and `auto_vs_balance_fill`
   (elidex-layout-multicol tests/fill.rs); float, `float_width_is_applied_once` (a percentage width;
   elidex-layout tests/references.rs) and `float_explicit_width_unchanged` (elidex-layout-block
