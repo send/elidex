@@ -125,7 +125,53 @@ pub struct GridItemSizing {
 }
 
 impl GridItemSizing {
+    /// Whether [`Self::resolve`] reads `inner_inline` for an item with `style` in an area
+    /// whose percentage basis is `basis`: only on the item's own inline axis, only for an item
+    /// that is not replaced, and then by whether the area is definite on that axis. Where it
+    /// is indefinite (an orthogonal item whose inline axis runs along rows not yet sized),
+    /// when the preferred size is not a finite length; where it is definite, when the axis is
+    /// not subgridded, the item is not stretched with neither margin auto, and the preferred
+    /// size does not resolve against the area. The caller measures the content only then.
+    #[must_use]
+    pub fn uses_inner_inline(&self, style: &ComputedStyle, basis: &crate::PercentageBasis) -> bool {
+        if self.replaced {
+            return false;
+        }
+        let width = style.writing_mode.is_horizontal();
+        let inline = basis.inline().unwrap_or(0.0);
+        let padding = crate::resolve_padding(style, inline);
+        let border = crate::sanitize_border(style);
+        let (available, pb, stretch, subgridded, start, end) = if width {
+            (
+                basis.size.width,
+                padding.horizontal() + border.horizontal(),
+                self.stretch.width,
+                self.subgridded.width,
+                style.margin_left,
+                style.margin_right,
+            )
+        } else {
+            (
+                basis.size.height,
+                padding.vertical() + border.vertical(),
+                self.stretch.height,
+                self.subgridded.height,
+                style.margin_top,
+                style.margin_bottom,
+            )
+        };
+        let sizing = AxisSizing::new(style, width);
+        match available {
+            None => sizing.specified(None, pb).is_none(),
+            Some(available) => {
+                let stretched = stretch && start != Dimension::Auto && end != Dimension::Auto;
+                !subgridded && !stretched && sizing.specified(Some(available), pb).is_none()
+            }
+        }
+    }
+
     pub(crate) fn resolve(self, style: &ComputedStyle, input: &LayoutInput<'_>) -> UsedAssignment {
+        let reads_inner = self.uses_inner_inline(style, &input.basis);
         let area = input.basis.size;
         let inline = input.basis.inline().unwrap_or(0.0);
         let padding = crate::resolve_padding(style, inline);
@@ -147,6 +193,7 @@ impl GridItemSizing {
             let Some(available) = available else {
                 // An orthogonal item's inline axis runs along the rows.
                 // Fit its content without making the row a percentage basis.
+                // `inner_inline` is read only where `reads_inner` holds.
                 let fit = (child_inline && !self.replaced).then(|| {
                     let size = sizing.preferred(None, self.inner_inline.max_content, pb);
                     sizing.constrained(size, None, pb)
@@ -158,7 +205,7 @@ impl GridItemSizing {
             let room = (available - pb - start - end).max(0.0_f32);
             let auto = if stretch && !start_auto && !end_auto {
                 Some(room)
-            } else if child_inline && !self.replaced {
+            } else if child_inline && reads_inner {
                 Some(crate::intrinsic::shrink_to_fit_width(
                     &self.inner_inline,
                     room,

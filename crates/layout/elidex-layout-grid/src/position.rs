@@ -310,23 +310,27 @@ pub(super) fn area_input<'a>(
         }
     };
     let basis = elidex_layout_block::PercentageBasis::new(width, height, owner_mode);
-    let inner_inline = elidex_layout_block::intrinsic::content_sizes(
-        dom,
-        item.entity,
-        basis.size,
-        &env.deeper(),
-        crate::compute_grid_intrinsic,
-    );
-    let sizing = elidex_layout_block::block::GridItemSizing {
+    let mut sizing = elidex_layout_block::block::GridItemSizing {
         stretch: physical_axes(inline_stretch, block_stretch),
         subgridded: physical_axes(item.is_subgrid_cols, item.is_subgrid_rows),
-        inner_inline,
+        inner_inline: elidex_layout_block::IntrinsicSizes::default(),
         replaced: natural.is_some(),
         measured: Size {
             width: None,
             height: None,
         },
     };
+    // The content is measured only where `resolve` reads it.
+    let item_style = elidex_layout_block::get_style(dom, item.entity);
+    if sizing.uses_inner_inline(&item_style, &basis) {
+        sizing.inner_inline = elidex_layout_block::intrinsic::content_sizes(
+            dom,
+            item.entity,
+            basis.size,
+            &env.deeper(),
+            crate::compute_grid_intrinsic,
+        );
+    }
     let prelim_input = LayoutInput {
         item_context: elidex_layout_block::ItemContext::GridArea(sizing),
         basis,
