@@ -97,7 +97,6 @@ impl IframeRegistry {
 
     /// Remove an iframe entry, returning it if present.
     pub fn remove(&mut self, entity: Entity) -> Option<IframeEntry> {
-        self.inbox.retire(entity);
         self.entries.remove(&entity)
     }
 

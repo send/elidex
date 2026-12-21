@@ -633,3 +633,37 @@ fn deliver_idb_versionchange_without_connection_is_noop() {
     // `deliver_history_step_events`).
     engine.deliver_idb_versionchange("nowhere", 1, Some(2));
 }
+
+#[test]
+fn dictionary_reads_follow_window_property_semantics() {
+    let (mut engine, mut session, mut dom, doc) = fresh_unbound();
+    engine.set_current_url(Some(url("https://iframe.example/child")));
+    engine.set_iframe_depth(1);
+    engine.install_window_routes(parent_routes().0);
+    let mut ctx = ScriptContext::new(&mut session, &mut dom, doc);
+    bind_engine(&mut engine, &mut ctx);
+    let result = eval_string(
+        &mut engine,
+        r#"
+        (() => {
+            const stream = new ReadableStream();
+            function read(f) {
+                try { f(); return "ok"; } catch (e) { return e.name; }
+            }
+            return [
+                read(() => stream.getReader(parent)),
+                stream.locked,
+                read(() => new EventSource("https://iframe.example/events", parent)),
+                read(() => new ReadableStream(parent)),
+                read(() => new ReadableStream({}, parent)),
+                read(() => new CountQueuingStrategy(parent))
+            ].join(",");
+        })()
+    "#,
+    );
+    engine.unbind();
+    assert_eq!(
+        result,
+        "SecurityError,false,SecurityError,SecurityError,SecurityError,SecurityError"
+    );
+}
