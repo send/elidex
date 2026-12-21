@@ -519,9 +519,10 @@ impl OwnSnapshot {
             if !prop.enumerable {
                 continue;
             }
-            let value = match self.strategy {
-                KeySource::Exotic => key.get(vm, self.source, prop)?,
-                _ => vm.resolve_slot(prop.slot, JsValue::Object(self.source))?,
+            let value = if matches!(self.strategy, KeySource::Exotic) {
+                key.get(vm, self.source, prop)?
+            } else {
+                vm.resolve_slot(prop.slot, JsValue::Object(self.source))?
             };
             return Ok(Some((key, value)));
         }
