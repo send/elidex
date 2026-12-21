@@ -90,7 +90,9 @@ fn the_reserve_has_a_margin() {
 #[allow(unsafe_code)]
 fn paint_down_to(floor: usize) {
     const PAGE: usize = 4096;
-    let here = std::ptr::from_ref(std::hint::black_box(&0u8)).addr();
+    // A local, not `&0u8`: a constant's reference is promoted to a static.
+    let local = 0u8;
+    let here = std::ptr::from_ref(std::hint::black_box(&local)).addr();
     let top = here - 64 * 1024;
     let mut at = here;
     while at > top {

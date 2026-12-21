@@ -66,7 +66,6 @@ fn init_low() -> usize {
     low
 }
 
-#[cfg(not(test))]
 #[inline]
 fn reserve() -> usize {
     RESERVE
@@ -78,7 +77,7 @@ fn known_low() -> Option<usize> {
 }
 
 #[cfg(test)]
-use test_seam::{known_low, reserve};
+use test_seam::known_low;
 
 #[cfg(target_os = "macos")]
 #[allow(unsafe_code)]
@@ -153,12 +152,7 @@ pub(crate) mod test_seam {
     use std::cell::Cell;
 
     thread_local! {
-        static RESERVE: Cell<usize> = const { Cell::new(super::RESERVE) };
         static BOUND_UNKNOWN: Cell<bool> = const { Cell::new(false) };
-    }
-
-    pub(super) fn reserve() -> usize {
-        RESERVE.with(Cell::get)
     }
 
     pub(super) fn known_low() -> Option<usize> {
@@ -167,11 +161,6 @@ pub(crate) mod test_seam {
         } else {
             super::os_low()
         }
-    }
-
-    /// Ask for `bytes` in place of the production reserve on this thread.
-    pub(crate) fn set_reserve(bytes: usize) {
-        RESERVE.with(|cell| cell.set(bytes));
     }
 
     /// Act as if the OS did not report this thread's stack.  Call it before the
@@ -184,7 +173,7 @@ pub(crate) mod test_seam {
     /// The address below which this thread's checks fail: the bound plus the
     /// reserve.
     pub(crate) fn check_line() -> usize {
-        bound() + reserve()
+        bound() + super::reserve()
     }
 
     /// The bound this thread's checks use.
