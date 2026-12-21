@@ -1,0 +1,317 @@
+//! A replaced element with `display: inline` is an atomic inline (CSS Display 3 §2.4): one
+//! box on its line, sized as a replaced box (CSS 2 §10.3.2, §10.6.2) and painted once.
+//! The items stay at the line's top until baseline alignment (`#11-inline-baseline-alignment`).
+
+use std::sync::Arc;
+
+use super::pipeline::build_paged_pipeline;
+use super::{build_pipeline_interactive, re_render, PipelineResult};
+use elidex_ecs::{Entity, ImageData};
+use elidex_plugin::{EdgeSizes, PageGeometry, Point, Rect, Size};
+use elidex_render::{DisplayItem, DisplayList, IframeDisplayList};
+
+/// The default family `serif` has no font on the Linux CI, and text without a font is not painted.
+const BASE: &str = "* { font-family: Arial, Liberation Sans, DejaVu Sans, Noto Sans } \
+    body, p { margin: 0 } p { width: 400px } iframe { border: 0 }";
+
+fn node(p: &PipelineResult, name: &str) -> Entity {
+    p.dom.find_by_id(p.document, name).expect("an element")
+}
+
+/// The page, with a decoded picture of `size` on each image named in `pictures`.
+fn page(html: &str, css: &str, pictures: &[(&str, u32, u32)]) -> PipelineResult {
+    let mut p = build_pipeline_interactive(html, &format!("{BASE} {css}"));
+    for &(name, width, height) in pictures {
+        let image = node(&p, name);
+        let pixels = vec![255; usize::try_from(width * height * 4).unwrap()];
+        let picture = ImageData {
+            pixels: Arc::new(pixels),
+            width,
+            height,
+        };
+        p.dom.world_mut().insert_one(image, picture).unwrap();
+    }
+    re_render(&mut p);
+    p
+}
+
+fn rect_of(p: &PipelineResult, name: &str) -> Option<Rect> {
+    p.dom
+        .screen_geometry()
+        .expect("a completed layout")
+        .union_border_boxes(node(p, name))
+}
+
+#[track_caller]
+fn rect(p: &PipelineResult, name: &str) -> Rect {
+    rect_of(p, name).expect("a box")
+}
+
+/// Where the painted text run of `glyphs` glyphs starts.
+#[track_caller]
+fn text_start(p: &PipelineResult, glyphs: usize) -> Point {
+    let starts: Vec<Point> = p
+        .display_list
+        .iter()
+        .filter_map(|item| match item {
+            DisplayItem::Text { glyphs: run, .. } if run.len() == glyphs => Some(run[0].position),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(starts.len(), 1, "one run of {glyphs} glyphs: {starts:?}");
+    starts[0]
+}
+
+/// The areas pictures are painted into.
+fn pictures(list: &DisplayList) -> Vec<Rect> {
+    list.iter()
+        .filter_map(|item| match item {
+            DisplayItem::Image { painting_area, .. } => Some(*painting_area),
+            _ => None,
+        })
+        .collect()
+}
+
+#[track_caller]
+fn assert_near(actual: f32, expected: f32) {
+    assert!((actual - expected).abs() < 0.01, "{actual}, not {expected}");
+}
+
+/// The element `name` sits between the runs `AA` and `CCC` on one line, at its top.
+#[track_caller]
+fn assert_between_the_words(p: &PipelineResult, name: &str, line_top: f32) {
+    let (before, after) = (text_start(p, 2), text_start(p, 3));
+    assert_eq!(after.y, before.y, "{name}: one line");
+    let found = rect(p, name);
+    assert!(before.x < found.origin.x, "{name}: {found:?} after AA");
+    assert_near(after.x, found.right());
+    assert_eq!(found.origin.y, line_top, "{name}: at the line's top");
+}
+
+#[test]
+fn an_image_stays_between_the_words_around_it() {
+    let p = page(
+        "<p>AA<img id='i' width='20' height='10'>CCC</p>",
+        "",
+        &[("i", 40, 20)],
+    );
+    assert_between_the_words(&p, "i", 0.);
+    let image = rect(&p, "i");
+    assert_eq!(image.size, Size::new(20., 10.));
+    assert_eq!(pictures(&p.display_list), vec![image]);
+    let hit = elidex_layout::hit_test(&p.dom, image.center()).expect("a hit");
+    assert_eq!(hit.entity, node(&p, "i"));
+}
+
+#[test]
+fn an_image_is_sized_by_attributes_by_css_and_by_its_ratio() {
+    for (attributes, css, size) in [
+        ("", "", Size::new(40., 20.)),
+        ("width='20' height='5'", "", Size::new(20., 5.)),
+        (
+            "width='20' height='5'",
+            "#i { width: 30px; height: 12px }",
+            Size::new(30., 12.),
+        ),
+        ("width='20'", "", Size::new(20., 10.)),
+        ("", "#i { height: 10px }", Size::new(20., 10.)),
+    ] {
+        let p = page(
+            &format!("<p><img id='i' {attributes}></p>"),
+            css,
+            &[("i", 40, 20)],
+        );
+        assert_eq!(
+            rect(&p, "i"),
+            Rect::from_origin_size(Point::ZERO, size),
+            "{attributes} {css}"
+        );
+    }
+}
+
+#[test]
+fn an_image_that_does_not_fit_goes_to_the_next_line() {
+    let p = page(
+        "<p><img id='a'><img id='b'><img id='c'></p>",
+        "p { width: 100px }",
+        &[("a", 40, 10), ("b", 40, 10), ("c", 40, 10)],
+    );
+    let [a, b, c] = ["a", "b", "c"].map(|name| rect(&p, name).origin);
+    assert_eq!((a, b), (Point::new(0., 0.), Point::new(40., 0.)));
+    assert_eq!(c.x, 0.);
+    assert!(c.y >= 10., "{c:?}");
+}
+
+#[test]
+fn an_image_in_a_span_a_link_and_a_table_cell() {
+    for html in [
+        "<p>AA<span><img id='i'></span>CCC</p>",
+        "<p>AA<a href='#x'><img id='i'></a>CCC</p>",
+        "<table><tr><td>AA<img id='i'>CCC</td></tr></table>",
+    ] {
+        let p = page(
+            html,
+            "table, td { border-spacing: 0; padding: 0 }",
+            &[("i", 20, 10)],
+        );
+        let line_top = rect(&p, "i").origin.y;
+        assert_between_the_words(&p, "i", line_top);
+        assert_eq!(rect(&p, "i").size, Size::new(20., 10.), "{html}");
+        assert_eq!(pictures(&p.display_list), vec![rect(&p, "i")], "{html}");
+    }
+}
+
+#[test]
+fn a_relatively_positioned_image_moves_from_its_place_on_the_line() {
+    let html = "<p>AA<img id='i'>CCC</p>";
+    let control = page(html, "", &[("i", 20, 10)]);
+    let p = page(
+        html,
+        "#i { position: relative; left: 3px; top: 5px }",
+        &[("i", 20, 10)],
+    );
+    let (placed, moved) = (rect(&control, "i"), rect(&p, "i"));
+    assert_eq!(
+        moved,
+        Rect::new(placed.origin.x + 3., placed.origin.y + 5., 20., 10.)
+    );
+    // The words keep the place the image leaves.
+    assert_eq!(text_start(&p, 3), text_start(&control, 3));
+    assert_eq!(pictures(&p.display_list), vec![moved]);
+}
+
+#[test]
+fn images_follow_each_other_down_a_vertical_line() {
+    let p = page(
+        "<p><img id='a'><img id='b'></p>",
+        "p { writing-mode: vertical-lr; height: 300px }",
+        &[("a", 10, 30), ("b", 10, 30)],
+    );
+    assert_eq!(rect(&p, "a"), Rect::new(0., 0., 10., 30.));
+    assert_eq!(rect(&p, "b"), Rect::new(0., 30., 10., 30.));
+}
+
+/// The value of a script expression, as a string.
+fn read(p: &mut PipelineResult, expression: &str) -> String {
+    let script =
+        format!("document.documentElement.setAttribute('data-answer', String({expression}))");
+    let result = p.eval_script(&script);
+    assert!(result.error.is_none(), "{expression}: {:?}", result.error);
+    let root = p.dom.query_by_tag("html")[0];
+    p.dom
+        .get_attribute(root, "data-answer")
+        .expect("an answer")
+        .to_scalar()
+        .into_owned()
+}
+
+#[test]
+fn bounding_client_rect_of_an_inline_image() {
+    let mut p = page("<p>AA<img id='i'>CCC</p>", "", &[("i", 20, 10)]);
+    let image = rect(&p, "i");
+    let found = read(
+        &mut p,
+        "(r => [r.x, r.y, r.width, r.height].join(' '))\
+         (document.getElementById('i').getBoundingClientRect())",
+    );
+    let expected = [
+        image.origin.x,
+        image.origin.y,
+        image.size.width,
+        image.size.height,
+    ]
+    .map(|n| n.to_string())
+    .join(" ");
+    assert_eq!(found, expected);
+}
+
+#[test]
+fn a_printed_inline_image_is_painted_in_its_place() {
+    let mut p = page("<p>AA<img id='i'>CCC</p>", "", &[("i", 20, 10)]);
+    let on_screen = rect(&p, "i");
+    let device = PageGeometry {
+        sheet: Size::new(400., 300.),
+        margins: EdgeSizes::uniform(0.),
+    };
+    let (printed, _) = build_paged_pipeline(
+        &mut p.dom,
+        &p.stylesheets,
+        &p.font_db,
+        device,
+        p.engine_mode,
+    );
+    assert_eq!(printed.pages.len(), 1);
+    assert_eq!(pictures(&printed.pages[0]), vec![on_screen]);
+}
+
+#[test]
+fn an_iframe_stays_between_the_words_with_its_page() {
+    let mut p = page(
+        "<p>AA<iframe id='f'></iframe>CCC</p>",
+        "p { width: 600px }",
+        &[],
+    );
+    let frame = node(&p, "f");
+    let inner = Arc::new(DisplayList::default());
+    p.dom
+        .world_mut()
+        .insert_one(frame, IframeDisplayList(Arc::clone(&inner)))
+        .unwrap();
+    re_render(&mut p);
+    assert_between_the_words(&p, "f", 0.);
+    let found = rect(&p, "f");
+    assert_eq!(found.size, Size::new(300., 150.));
+    let lists: Vec<Rect> = p
+        .display_list
+        .iter()
+        .filter_map(|item| match item {
+            DisplayItem::SubDisplayList { clip, list, .. } if Arc::ptr_eq(list, &inner) => {
+                Some(*clip)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(lists, vec![found]);
+}
+
+#[test]
+fn a_drawn_canvas_stays_between_the_words_with_its_bitmap() {
+    let mut p = page(
+        "<p>AA<canvas id='c' width='20' height='10'></canvas>CCC</p>",
+        "",
+        &[],
+    );
+    read(
+        &mut p,
+        "document.getElementById('c').getContext('2d').fillRect(0, 0, 20, 10)",
+    );
+    p.sync_dirty_canvases();
+    re_render(&mut p);
+    assert_between_the_words(&p, "c", 0.);
+    let canvas = rect(&p, "c");
+    assert_eq!(canvas.size, Size::new(20., 10.));
+    assert_eq!(pictures(&p.display_list), vec![canvas]);
+}
+
+#[test]
+fn a_form_control_set_to_display_inline_stays_between_the_words() {
+    let p = page(
+        "<p>AA<input id='b' style='display: inline; width: 30px; margin: 0'>CCC</p>",
+        "",
+        &[],
+    );
+    assert_between_the_words(&p, "b", 0.);
+}
+
+/// Unchanged by the atomic inline: an image without a picture has no box
+/// (`#11-img-alt-text-rendering`).
+#[test]
+fn an_image_without_a_picture_has_no_box() {
+    let p = page(
+        "<p>AA<img id='i' alt='x' width='20' height='10'>CCC</p>",
+        "",
+        &[],
+    );
+    assert_eq!(rect_of(&p, "i"), None);
+    assert!(pictures(&p.display_list).is_empty());
+}

@@ -37,6 +37,8 @@ mod forced_break_tests;
 #[cfg(test)]
 mod inline_level_tests;
 #[cfg(test)]
+mod inline_replaced_tests;
+#[cfg(test)]
 mod net_test_support;
 #[cfg(test)]
 mod slot_projection_tests;
