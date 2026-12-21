@@ -431,8 +431,13 @@ pub(crate) fn walk(
                         });
                         break;
                     }
-                    if let Ok(fcs) = ctx.dom.world().get::<&FormControlState>(entity) {
-                        emit_form_control(entity, lb, &fcs, style, ctx);
+                    // The engine draws a control's content only where layout substitutes
+                    // it (`is_replaced`); a `<button>` with children, `<meter>`, `<progress>`
+                    // and `<output>` paint their laid-out children instead.
+                    if elidex_layout_block::helpers::is_replaced(ctx.dom, entity) {
+                        if let Ok(fcs) = ctx.dom.world().get::<&FormControlState>(entity) {
+                            emit_form_control(entity, lb, &fcs, style, ctx);
+                        }
                     }
                 }
             }

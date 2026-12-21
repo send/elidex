@@ -366,10 +366,10 @@ pub fn try_get_style(dom: &EcsDom, entity: Entity) -> Option<ComputedStyle> {
         .map(|s| (*s).clone())
 }
 
-/// Detect intrinsic dimensions from `ImageData`, `FormControlState`, or `IframeData`.
+/// Natural dimensions of an element whose content layout substitutes ([`is_replaced`]).
 ///
-/// Returns `Some(Size)` for replaced elements (images, form controls, iframes),
-/// `None` otherwise.
+/// Returns `Some(Size)` for an image, an iframe, a drawn canvas or a control the engine
+/// draws, `None` otherwise.
 #[must_use]
 pub fn get_intrinsic_size(dom: &EcsDom, entity: Entity) -> Option<Size> {
     replaced_size(dom, entity, None).map(|natural| natural.size)
@@ -381,6 +381,8 @@ enum ReplacedContent<'a> {
     Iframe(&'a elidex_ecs::IframeData),
 }
 
+/// Reads the content layout substitutes for `entity`, if any: the one place that answers
+/// [`is_replaced`].
 fn with_replaced_content<T>(
     dom: &EcsDom,
     entity: Entity,
@@ -389,7 +391,7 @@ fn with_replaced_content<T>(
     if let Ok(img) = dom.world().get::<&ImageData>(entity) {
         Some(read(ReplacedContent::Image(&img)))
     } else if let Ok(control) = dom.world().get::<&elidex_form::FormControlState>(entity) {
-        Some(read(ReplacedContent::Control(&control)))
+        draws_control(dom, entity, &control).then(|| read(ReplacedContent::Control(&control)))
     } else {
         dom.world()
             .get::<&elidex_ecs::IframeData>(entity)
@@ -408,10 +410,47 @@ pub fn is_container_item(style: Option<&elidex_plugin::ComputedStyle>) -> bool {
     })
 }
 
-/// Whether layout substitutes image, form control or frame content.
+/// Whether the engine draws the control itself, so that layout substitutes its content: an
+/// `<input>` other than hidden, a `<select>`, a `<textarea>`, and a `<button>` without
+/// children (whose `value` is drawn as its label, engine-defined). A `<button>` with children
+/// uses button layout (HTML §15.5.3–4) and lays them out; `<meter>` and `<progress>` lay out
+/// their fallback children until their gauge is drawn (`#11-meter-progress-not-painted`);
+/// `<output>` is an ordinary element (HTML §4.10.12) and a hidden `<input>` is not a widget.
+fn draws_control(dom: &EcsDom, entity: Entity, control: &elidex_form::FormControlState) -> bool {
+    use elidex_form::FormControlKind as Kind;
+    match control.kind {
+        Kind::Output | Kind::Hidden | Kind::Meter | Kind::Progress => false,
+        Kind::SubmitButton | Kind::ResetButton | Kind::Button if dom.has_tag(entity, "button") => {
+            dom.get_first_child(entity).is_none()
+        }
+        _ => true,
+    }
+}
+
+/// Whether layout substitutes the element's content instead of laying out its children:
+/// an image with its picture and a drawn canvas (HTML §15.4.1–2, `ImageData`), an iframe
+/// (`IframeData`), and a control the engine draws (`draws_control`). Such an element is
+/// sized as a replaced box (CSS 2 §10.3.2, §10.6.2) and no box is made below it.
 #[must_use]
 pub fn is_replaced(dom: &EcsDom, entity: Entity) -> bool {
     with_replaced_content(dom, entity, |_| ()).is_some()
+}
+
+/// Whether an element with `display: inline` is one atomic item on its line (CSS Display 3
+/// §A, *atomic inline*): a replaced element ([`is_replaced`]), or a widget HTML §15.5
+/// renders as an `inline-block` box — an `<input>` of any type but hidden (§15.5.6–12), a
+/// `<button>` (§15.5.3–4, button layout), a `<meter>` (§15.5.14), a `<progress>` (§15.5.15),
+/// a `<select>` (§15.5.16) and a `<textarea>` (§15.5.17). A widget whose content is not
+/// substituted lays out its children inside the atomic box. `<output>` (HTML §4.10.12) and a
+/// hidden `<input>` are ordinary inline elements.
+#[must_use]
+pub fn is_atomic_inline_element(dom: &EcsDom, entity: Entity) -> bool {
+    use elidex_form::FormControlKind as Kind;
+    is_replaced(dom, entity)
+        || dom
+            .world()
+            .get::<&elidex_form::FormControlState>(entity)
+            .is_ok_and(|control| !matches!(control.kind, Kind::Output | Kind::Hidden))
 }
 
 /// Natural dimensions of a replaced element.
