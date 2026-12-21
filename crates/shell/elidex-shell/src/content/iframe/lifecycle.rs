@@ -692,7 +692,9 @@ mod tests {
     #[test]
     fn lazy_to_eager_flip_loads_immediately_on_rescan_without_scroll() {
         let (mut state, _guard) = build_test_content_state(
-            r#"<iframe loading="lazy" srcdoc="<p>lazy</p>"></iframe>"#,
+            // Far below the viewport: an inline iframe has a box on its line, and a lazy
+            // one near the viewport loads at once (`check_lazy_iframes`).
+            r#"<div style="height:5000px"></div><iframe loading="lazy" srcdoc="<p>lazy</p>"></iframe>"#,
             "",
         );
         let entity = single_iframe_entity(&state);
@@ -753,7 +755,9 @@ mod tests {
     #[test]
     fn still_lazy_iframe_redefers_idempotently_on_rescan() {
         let (mut state, _guard) = build_test_content_state(
-            r#"<iframe loading="lazy" srcdoc="<p>lazy</p>"></iframe>"#,
+            // Far below the viewport: an inline iframe has a box on its line, and a lazy
+            // one near the viewport loads at once (`check_lazy_iframes`).
+            r#"<div style="height:5000px"></div><iframe loading="lazy" srcdoc="<p>lazy</p>"></iframe>"#,
             "",
         );
         let entity = single_iframe_entity(&state);
