@@ -876,3 +876,44 @@ fn slot_row_group_that_becomes_contents_after_its_cell_moves_as_on_main() {
     let got = (first, heights, seen(&p, x));
     assert_eq!(got, (0.0, vec![0.0, 0.0], false));
 }
+
+/// A slot that is the table, in a relatively positioned block of its shadow root, gets
+/// cell X, and its fallback is an absolutely positioned block A holding an orphan cell C.
+/// Fixup inside layout moves X into a row, so the fallback shows; A's containing block is
+/// outside the table and lays A out after it. In each of two layouts: whether A and C are
+/// in the flat tree, and C's offset from the table's top.
+#[test]
+fn positioned_fallback_of_a_slot_that_is_the_table_shown_during_layout_as_on_main() {
+    // Main's value; the right one comes with BX-4 (`#11-anonymous-table-fixup-source-preservation`).
+    let mut p = Page::new();
+    let host = p.add(p.body, Display::Block);
+    let root = p.dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
+    let block = p.add(root, Display::Block);
+    p.dom
+        .world_mut()
+        .get::<&mut ComputedStyle>(block)
+        .unwrap()
+        .position = Position::Relative;
+    let table = p.slot(block, "");
+    p.style(table, Display::Table);
+    let a = p.add(table, Display::Block);
+    p.dom
+        .world_mut()
+        .get::<&mut ComputedStyle>(a)
+        .unwrap()
+        .position = Position::Absolute;
+    let c = p.add(a, Display::TableCell);
+    p.add(host, Display::TableCell);
+    let got: Vec<(bool, bool, (f32, f32))> = (0..2)
+        .map(|_| {
+            p.layout();
+            let top = p.origin(table);
+            let cell = p.origin(c);
+            (seen(&p, a), seen(&p, c), (cell.0 - top.0, cell.1 - top.1))
+        })
+        .collect();
+    assert_eq!(
+        got,
+        vec![(true, true, (0.0, 30.0)), (true, true, (0.0, 0.0))]
+    );
+}
