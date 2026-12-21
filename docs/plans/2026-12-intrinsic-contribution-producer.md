@@ -423,7 +423,7 @@ the line feed and `br` PR and, if it is small, the nowrap fix (§10.1 D6) before
 PR 1 in it is on main except the nowrap fix: no commit since the planning base names it, and §7.8 checks
 layout's wrapping (§7.3). BF-1 (landed as #1068,
 b9cdd3ffb) edits elidex-layout-block/src/intrinsic/table.rs and the table fixup, and no function of
-PR 1's (read from its branch diff before it landed). Table text (d52843a61) edits the flush in
+PR 1's (read from its branch diff before it landed). Table text (#1090, a289cad3c) edits the flush in
 block/children/helpers.rs and inline reconcile and pack, not `max_content_width` (the earlier plan
 review's reading).
 
