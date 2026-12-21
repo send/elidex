@@ -691,3 +691,16 @@ fn legacy_own_virtual_prototype_shadows_storage() {
         "inherited|0|false|stored|a"
     );
 }
+
+#[test]
+fn legacy_own_storage_named_setter() {
+    let out = run(r"
+        const s=localStorage;
+        s.getItem='v';
+        Object.defineProperty(s,'x',{value:7});
+        let rejected=false;
+        try {Object.defineProperty(s,'y',{});}catch(e){rejected=e instanceof TypeError;}
+        [s.key(0),s.getItem('getItem'),s.getItem('x'),Object.keys(s).join(),rejected].join()
+    ");
+    assert_eq!(out, "getItem,v,7,x,true");
+}

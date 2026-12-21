@@ -33,7 +33,7 @@ pub use markup::{
 };
 pub use option_disabled::is_option_disabled;
 pub use props::{GetAttribute, RemoveAttribute, SetAttribute};
-pub use select::{OptionsAdd, OptionsRemove, OptionsSetLength};
+pub use select::{OptionsAdd, OptionsRemove, OptionsSetIndex, OptionsSetLength};
 pub use tree::{
     collect_text_content, validate_attribute_name, AppendChild, InsertAdjacentElement,
     InsertAdjacentText, InsertBefore, RemoveChild, ReplaceChild,

@@ -188,6 +188,7 @@ pub fn create_dom_registry_with_policy(policy: SpecLevelPolicy) -> DomHandlerReg
     // brand-check resolves both to the `<select>` entity (`this`).
     reg("options.add", Box::new(super::OptionsAdd));
     reg("options.remove", Box::new(super::OptionsRemove));
+    reg("options.index.set", Box::new(super::OptionsSetIndex));
     reg("options.length.set", Box::new(super::OptionsSetLength));
 
     // --- Dataset ---
@@ -570,6 +571,7 @@ mod tests {
             "insertAdjacentText",
             "options.add",
             "options.remove",
+            "options.index.set",
             "options.length.set",
             "dataset.get",
             "dataset.set",

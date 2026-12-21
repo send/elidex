@@ -93,26 +93,17 @@ pub(in super::super) fn native_object_define_property(
             ));
         }
 
-        // Web IDL §3.9.3 step 2. Test the original descriptor before
-        // filling defaults. A generic descriptor has no data field.
+        // Test the original descriptor before filling defaults (Web IDL §3.9.3).
         #[cfg(feature = "engine")]
-        if matches!(ctx.get_object(obj_id).kind, ObjectKind::DOMStringMap { .. }) {
-            if let PropertyKey::String(sid) = key {
-                if !has_data {
-                    return Err(VmError::type_error(
-                        "DOMStringMap requires a data descriptor",
-                    ));
-                }
-                if let Some(result) = super::super::host::dataset::try_set(
-                    ctx.vm,
-                    obj_id,
-                    JsValue::String(sid),
-                    has_value.unwrap_or(JsValue::Undefined),
-                ) {
-                    result?;
-                    return Ok(obj_val);
-                }
-            }
+        if ctx.get_object(obj_id).kind.has_virtual_names()
+            && super::super::host::legacy_own::try_define(
+                ctx.vm,
+                obj_id,
+                key,
+                has_data.then_some(has_value.unwrap_or(JsValue::Undefined)),
+            )?
+        {
+            return Ok(obj_val);
         }
         if ctx.vm.is_array_length(obj_id, key) {
             let writable = has_writable.map(|v| super::super::coerce::to_boolean(ctx.vm, v));
@@ -187,9 +178,6 @@ pub(in super::super) fn native_object_define_property(
             "Property description must be an object",
         ));
     };
-
-    #[cfg(feature = "engine")]
-    super::super::host::css_style_declaration::check_index_definition(ctx.vm, obj_id, key)?;
 
     // §10.1.6.3: Validate attribute changes against existing non-configurable property.
     if let Some(existing) = existing {

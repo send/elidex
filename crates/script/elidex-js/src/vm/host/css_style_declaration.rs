@@ -605,25 +605,6 @@ pub(crate) fn try_indexed_get(
     }
 }
 
-/// Web IDL §3.9.3 step 1: without an indexed setter, even an
-/// out-of-range array index cannot be defined. "01" is an ordinary key.
-pub(crate) fn check_index_definition(
-    vm: &VmInner,
-    id: ObjectId,
-    key: super::super::value::PropertyKey,
-) -> Result<(), VmError> {
-    if matches!(
-        vm.get_object(id).kind,
-        ObjectKind::CSSStyleDeclaration { .. } | ObjectKind::CSSRuleStyleDeclaration { .. }
-    ) && matches!(key,super::super::value::PropertyKey::String(sid) if super::super::coerce_format::parse_array_index_u32(vm.strings.get(sid)).is_some())
-    {
-        return Err(VmError::type_error(
-            "Cannot define read-only CSS declaration index",
-        ));
-    }
-    Ok(())
-}
-
 /// Web IDL §3.9.1 and §3.9.4: only supported indices are own
 /// read-only properties. CSSOM §6.6.1 item() returns "" otherwise.
 pub(crate) fn is_supported_index(

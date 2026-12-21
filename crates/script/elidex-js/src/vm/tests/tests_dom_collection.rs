@@ -1081,3 +1081,43 @@ fn legacy_own_numeric_names_deduplicate_only_supported_indices() {
     ");
     assert_eq!(out, "0,9|true|0|0");
 }
+
+#[test]
+fn legacy_own_options_index_mutations() {
+    let out = run(r"
+        const s=document.createElement('select'), c=s.options;
+        const a=document.createElement('option'), b=document.createElement('option');
+        Object.assign(c,{0:a});
+        const added=c.length===1 && c[0]===a;
+        Object.defineProperty(c,'2',{value:b});
+        const gap=c.length===3 && c[2]===b;
+        c[1]=null;
+        c[4294967294]=undefined;
+        const removed=c.length===2 && c[1]===b;
+        const g=document.createElement('optgroup');
+        s.appendChild(g); g.appendChild(a);
+        c[1]=document.createElement('option');
+        const replaced=c[1]!==a && c[1].parentNode===g;
+        let invalid=false;
+        try{c[3]=g;}catch(e){invalid=e instanceof TypeError;}
+        [added,gap,removed,replaced,invalid,c.length].join()
+    ");
+    assert_eq!(out, "true,true,true,true,true,2");
+}
+
+#[test]
+fn legacy_own_readonly_definitions() {
+    let out = run(r"
+        const p=document.createElement('div'),e=document.createElement('i');
+        e.id='x';p.appendChild(e);
+        const c=p.children;
+        let errors=0;
+        try{Object.defineProperty(p.classList,'0',{value:7});}catch(e){if(e instanceof TypeError) errors++;}
+        try{c[0]=7;}catch(e){if(e instanceof TypeError) errors++;}
+        try{Object.defineProperty(c,'x',{value:7});}catch(e){if(e instanceof TypeError) errors++;}
+        try{e.attributes.id=7;}catch(e){if(e instanceof TypeError) errors++;}
+        c['01']=42;
+        [errors,c[0]===e,c.x===e,c['01']].join()
+    ");
+    assert_eq!(out, "4,true,true,42");
+}

@@ -489,8 +489,16 @@ impl VmInner {
         // Unsupported indices can reach an inherited setter before
         // [[DefineOwnProperty]] is attempted on the receiver.
         #[cfg(feature = "engine")]
-        if super::host::css_style_declaration::is_supported_index(self, id, pk)? {
-            return Err(VmError::type_error("Cannot assign to read only property"));
+        if self.get_object(id).kind.has_virtual_names()
+            && super::host::legacy_own::try_set_index(
+                self,
+                id,
+                pk,
+                val,
+                matches!(receiver,JsValue::Object(r) if r==id),
+            )?
+        {
+            return Ok(SetOutcome::DataWritten);
         }
         // Step 1: read own descriptor on target (no mutation yet).
         let own = {
@@ -586,7 +594,11 @@ impl VmInner {
             ));
         }
         #[cfg(feature = "engine")]
-        super::host::css_style_declaration::check_index_definition(self, recv_id, pk)?;
+        if self.get_object(recv_id).kind.has_virtual_names()
+            && super::host::legacy_own::try_define(self, recv_id, pk, Some(val))?
+        {
+            return Ok(SetOutcome::DataWritten);
+        }
         self.define_shaped_property(
             recv_id,
             pk,

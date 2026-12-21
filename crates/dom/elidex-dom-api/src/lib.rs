@@ -98,8 +98,9 @@ pub use element::{
     GetInnerHtml, GetOffsetHeight, GetOffsetLeft, GetOffsetParent, GetOffsetTop, GetOffsetWidth,
     GetScrollHeight, GetScrollLeft, GetScrollTop, GetScrollWidth, HasAttribute,
     InsertAdjacentElement, InsertAdjacentHtml, InsertAdjacentText, InsertBefore, OptionsAdd,
-    OptionsRemove, OptionsSetLength, RemoveAttribute, RemoveChild, ReplaceChild, ScrollIntoView,
-    SerializeOptions, SetAttribute, SetClassName, SetId, SetInnerHtml, ToggleAttribute,
+    OptionsRemove, OptionsSetIndex, OptionsSetLength, RemoveAttribute, RemoveChild, ReplaceChild,
+    ScrollIntoView, SerializeOptions, SetAttribute, SetClassName, SetId, SetInnerHtml,
+    ToggleAttribute,
 };
 pub use live_collection::{CollectionFilter, CollectionKind, LiveCollection};
 pub use node_methods::{

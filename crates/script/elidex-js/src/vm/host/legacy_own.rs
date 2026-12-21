@@ -184,11 +184,104 @@ pub(in crate::vm) fn descriptor(
     if !named_only(&vm.get_object(id).kind) {
         // Web IDL §3.9.1. HTMLOptionsCollection has an indexed setter
         // but inherits the read-only HTMLCollection named getter.
-        prop.writable = index
-            && vm.live_collection_states.get(&id).is_some_and(|coll| {
-                matches!(coll.filter(), elidex_dom_api::CollectionFilter::Options)
-            });
+        prop.writable = index && has_indexed_setter(vm, id);
         prop.enumerable = index;
     }
     Ok(Some(prop))
+}
+
+fn has_indexed_setter(vm: &VmInner, id: ObjectId) -> bool {
+    vm.live_collection_states
+        .get(&id)
+        .is_some_and(|coll| matches!(coll.filter(), elidex_dom_api::CollectionFilter::Options))
+}
+
+fn set_option(vm: &mut VmInner, id: ObjectId, index: u32, value: JsValue) -> Result<bool, VmError> {
+    let select = vm
+        .live_collection_states
+        .get(&id)
+        .and_then(|coll| coll.root())
+        .ok_or_else(|| VmError::type_error("Detached options collection"))?;
+    let option = match value {
+        JsValue::Null | JsValue::Undefined => JsValue::Null,
+        JsValue::Object(o) if matches!(vm.get_object(o).kind, ObjectKind::HostObject { .. }) => {
+            value
+        }
+        _ => return Err(VmError::type_error("Expected an HTMLOptionElement")),
+    };
+    super::dom_bridge::invoke_dom_api(
+        &mut NativeContext::new_call(vm),
+        "options.index.set",
+        select,
+        &[JsValue::Number(f64::from(index)), option],
+    )?;
+    Ok(true)
+}
+
+/// Web IDL §3.9.2. Unsupported indices can reach inherited setters.
+/// Supported indices without setters are read-only even with another receiver.
+pub(in crate::vm) fn try_set_index(
+    vm: &mut VmInner,
+    id: ObjectId,
+    key: PropertyKey,
+    value: JsValue,
+    same_receiver: bool,
+) -> Result<bool, VmError> {
+    let PropertyKey::String(sid) = key else {
+        return Ok(false);
+    };
+    if named_only(&vm.get_object(id).kind) {
+        return Ok(false);
+    }
+    let Some(index) = parse_array_index_u32(vm.strings.get(sid)) else {
+        return Ok(false);
+    };
+    if has_indexed_setter(vm, id) {
+        if same_receiver {
+            return set_option(vm, id, index, value);
+        }
+    } else if supports_key(vm, id, sid)? {
+        return Err(VmError::type_error("Cannot assign to read only property"));
+    }
+    Ok(false)
+}
+
+/// Web IDL §3.9.3. None denotes an accessor or generic descriptor.
+/// Check supported names independently of prototype visibility.
+pub(in crate::vm) fn try_define(
+    vm: &mut VmInner,
+    id: ObjectId,
+    key: PropertyKey,
+    value: Option<JsValue>,
+) -> Result<bool, VmError> {
+    let PropertyKey::String(sid) = key else {
+        return Ok(false);
+    };
+    let data = || value.ok_or_else(|| VmError::type_error("Expected a data descriptor"));
+    let obj = vm.get_object(id);
+    if !named_only(&obj.kind) {
+        if let Some(index) = parse_array_index_u32(vm.strings.get(sid)) {
+            if !has_indexed_setter(vm, id) {
+                return Err(VmError::type_error("Cannot define read-only index"));
+            }
+            return set_option(vm, id, index, data()?);
+        }
+    }
+    let raw = JsValue::String(sid);
+    let result = match obj.kind {
+        ObjectKind::DOMStringMap { .. } => super::dataset::try_set(vm, id, raw, data()?),
+        _ if obj.storage.get(key, &vm.shapes).is_some() => return Ok(false),
+        #[cfg(feature = "compat-webapi")]
+        ObjectKind::Storage { .. } => super::storage::try_set(vm, id, raw, data()?),
+        ObjectKind::HtmlCollection | ObjectKind::NamedNodeMap => {
+            if supports_key(vm, id, sid)? {
+                return Err(VmError::type_error(
+                    "Cannot define read-only named property",
+                ));
+            }
+            return Ok(false);
+        }
+        _ => return Ok(false),
+    };
+    Ok(result.transpose()?.is_some())
 }
