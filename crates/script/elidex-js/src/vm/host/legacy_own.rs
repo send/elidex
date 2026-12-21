@@ -143,7 +143,7 @@ pub(in crate::vm) fn keys(vm: &mut VmInner, id: ObjectId) -> Result<Vec<OwnKey>,
     for sid in names {
         // §3.9.6 step 3 includes out-of-range numeric names even though
         // §3.9.1 does not give them a named descriptor. Avoid duplicates.
-        if !parse_array_index_u32(vm.strings.get(sid)).is_some_and(|i| (i as usize) < len)
+        if parse_array_index_u32(vm.strings.get(sid)).is_none_or(|i| i as usize >= len)
             && visible_for_get(vm, id, sid)?
         {
             keys.push(OwnKey::Named(PropertyKey::String(sid)));
