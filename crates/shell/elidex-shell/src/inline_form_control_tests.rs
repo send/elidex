@@ -1,9 +1,9 @@
 //! Form controls on a line: which are atomic inlines and which keep their children.
 //!
-//! A widget of HTML §15.5 renders as an `inline-block` box (`inline_is_atomic`), but only the
-//! controls the engine draws itself have their content substituted (`is_replaced`): a
-//! `<button>` with children, `<meter>` and `<progress>` lay out their children, and `<output>`
-//! and a hidden `<input>` are ordinary inline elements. Glyphs are compared by id against a
+//! A widget of HTML §15.5 renders as an `inline-block` box (`is_atomic_inline_element`), but
+//! only the controls the engine draws itself have their content substituted (`is_replaced`): a
+//! `<button>`, `<meter>` and `<progress>` lay out their children, and `<output>` and a hidden
+//! `<input>` are ordinary inline elements. Glyphs are compared by id against a
 //! control page, never by a font metric.
 
 use super::{build_pipeline_interactive, PipelineResult};

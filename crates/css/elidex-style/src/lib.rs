@@ -297,21 +297,22 @@ pub fn needs_screen_geometry(property: &str) -> bool {
 }
 
 /// Read the target's current screen box after a rendering owner has refreshed it.
-/// A missing replacement classification means there is no current layout pass.
+/// `width_applies` says whether `width` applies to the target's box (CSS 2 §10.2: not to a
+/// non-replaced inline box); the resolved value is the used value only where it applies
+/// (CSSOM §9). `None` means there is no current layout pass.
 #[must_use]
 pub fn resolved_value_for_element(
     property: &str,
     style: &ComputedStyle,
     dom: &EcsDom,
     target: Entity,
-    replaced: Option<bool>,
+    width_applies: Option<bool>,
 ) -> String {
     use elidex_plugin::{BoxModel, BoxSizing, Display, LengthUnit};
     let fallback = || serialize_resolved_value(property, style);
     if !needs_screen_geometry(property)
-        || replaced.is_none()
+        || width_applies != Some(true)
         || matches!(style.display, Display::None | Display::Contents)
-        || (style.display == Display::Inline && replaced == Some(false))
     {
         return fallback();
     }

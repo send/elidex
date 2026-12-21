@@ -432,7 +432,7 @@ pub(crate) fn walk(
                         break;
                     }
                     // The engine draws a control's content only where layout substitutes
-                    // it (`is_replaced`); a `<button>` with children, `<meter>`, `<progress>`
+                    // it (`is_replaced`); a `<button>`, `<meter>`, `<progress>`
                     // and `<output>` paint their laid-out children instead.
                     if elidex_layout_block::helpers::is_replaced(ctx.dom, entity) {
                         if let Ok(fcs) = ctx.dom.world().get::<&FormControlState>(entity) {

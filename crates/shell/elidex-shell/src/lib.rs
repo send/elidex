@@ -341,7 +341,7 @@ impl elidex_script_session::LayoutReader for ScreenRead {
             &self.animations,
         );
         layout_tree(dom, self.viewport, &self.fonts);
-        elidex_layout::is_replaced(dom, target)
+        elidex_layout::width_applies(dom, target)
     }
 }
 

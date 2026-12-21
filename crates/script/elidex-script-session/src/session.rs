@@ -68,7 +68,9 @@ pub struct SessionCore {
 
 /// Rendering owner supplied at document binding. Refresh must not dispatch script.
 pub trait LayoutReader: std::fmt::Debug + Send + Sync {
-    /// Publish current screen geometry and report whether the target is replaced.
+    /// Publish current screen geometry and report whether `width` applies to the target's
+    /// box (CSS 2 §10.2: not to a non-replaced inline box), which decides whether its
+    /// resolved `width` is the used value (CSSOM §9).
     fn refresh(&mut self, dom: &mut EcsDom, target: Entity) -> bool;
 }
 
@@ -78,7 +80,8 @@ impl SessionCore {
         self.layout_reader = Some(Box::new(reader));
     }
 
-    /// A session without a renderer can only expose computed values.
+    /// Whether `width` applies to the target's box ([`LayoutReader::refresh`]); `None` when
+    /// there is no renderer, which can only expose computed values.
     pub fn refresh_layout(&mut self, dom: &mut EcsDom, target: Entity) -> Option<bool> {
         Some(self.layout_reader.as_mut()?.refresh(dom, target))
     }

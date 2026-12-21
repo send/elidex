@@ -411,18 +411,17 @@ pub fn is_container_item(style: Option<&elidex_plugin::ComputedStyle>) -> bool {
 }
 
 /// Whether the engine draws the control itself, so that layout substitutes its content: an
-/// `<input>` other than hidden, a `<select>`, a `<textarea>`, and a `<button>` without
-/// children (whose `value` is drawn as its label, engine-defined). A `<button>` with children
-/// uses button layout (HTML §15.5.3–4) and lays them out; `<meter>` and `<progress>` lay out
-/// their fallback children until their gauge is drawn (`#11-meter-progress-not-painted`);
-/// `<output>` is an ordinary element (HTML §4.10.12) and a hidden `<input>` is not a widget.
+/// `<input>` other than hidden (an `<input>` button's label is its `value`, HTML §15.5.12), a
+/// `<select>` and a `<textarea>`. A `<button>` uses button layout (HTML §15.5.3–4) and always
+/// lays out its children — its `value` is the submission value, not a label, so an empty
+/// `<button>` is an empty box; `<meter>` and `<progress>` lay out their fallback children
+/// until their gauge is drawn (`#11-meter-progress-not-painted`); `<output>` is an ordinary
+/// element (HTML §4.10.12) and a hidden `<input>` is not a widget.
 fn draws_control(dom: &EcsDom, entity: Entity, control: &elidex_form::FormControlState) -> bool {
     use elidex_form::FormControlKind as Kind;
     match control.kind {
         Kind::Output | Kind::Hidden | Kind::Meter | Kind::Progress => false,
-        Kind::SubmitButton | Kind::ResetButton | Kind::Button if dom.has_tag(entity, "button") => {
-            dom.get_first_child(entity).is_none()
-        }
+        Kind::SubmitButton | Kind::ResetButton | Kind::Button => !dom.has_tag(entity, "button"),
         _ => true,
     }
 }
@@ -451,6 +450,18 @@ pub fn is_atomic_inline_element(dom: &EcsDom, entity: Entity) -> bool {
             .world()
             .get::<&elidex_form::FormControlState>(entity)
             .is_ok_and(|control| !matches!(control.kind, Kind::Output | Kind::Hidden))
+}
+
+/// Whether `width` and `height` apply to the element's box (CSS 2 §10.2, §10.5): they do not
+/// apply to a non-replaced inline box, so this holds unless the element has `display: inline`
+/// and is not an atomic inline ([`is_atomic_inline_element`]). The resolved value of `width`
+/// is the used value only where it applies (CSSOM §9, `resolved_value_for_element`).
+#[must_use]
+pub fn width_applies(dom: &EcsDom, entity: Entity) -> bool {
+    dom.world()
+        .get::<&ComputedStyle>(entity)
+        .is_ok_and(|style| style.display != Display::Inline)
+        || is_atomic_inline_element(dom, entity)
 }
 
 /// Natural dimensions of a replaced element.
