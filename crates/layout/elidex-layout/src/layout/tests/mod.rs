@@ -5,6 +5,7 @@ use elidex_ecs::Attributes;
 use elidex_plugin::{CssSize, Dimension, LayoutBox, Point, Size, TrackSection};
 
 mod basic;
+mod fixup_walk;
 mod flex_assignment;
 mod fragmentation;
 mod grid_alignment;

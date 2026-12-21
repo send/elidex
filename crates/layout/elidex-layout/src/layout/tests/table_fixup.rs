@@ -14,14 +14,14 @@ const SIZE: Size = Size {
     height: 400.0,
 };
 
-struct Page {
-    dom: EcsDom,
-    body: Entity,
+pub(super) struct Page {
+    pub(super) dom: EcsDom,
+    pub(super) body: Entity,
     fonts: FontDatabase,
 }
 
 impl Page {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let mut dom = EcsDom::new();
         let root = dom.create_document_root();
         let body = dom.create_element_ownerless_fixture("body", Attributes::default());
@@ -35,7 +35,7 @@ impl Page {
         page
     }
 
-    fn style(&mut self, node: Entity, display: Display) {
+    pub(super) fn style(&mut self, node: Entity, display: Display) {
         let mut style = ComputedStyle {
             display,
             ..Default::default()
@@ -47,7 +47,7 @@ impl Page {
         self.dom.world_mut().insert_one(node, style).unwrap();
     }
 
-    fn detached(&mut self, display: Display) -> Entity {
+    pub(super) fn detached(&mut self, display: Display) -> Entity {
         let node = self
             .dom
             .create_element_ownerless_fixture("div", Attributes::default());
@@ -55,7 +55,7 @@ impl Page {
         node
     }
 
-    fn add(&mut self, parent: Entity, display: Display) -> Entity {
+    pub(super) fn add(&mut self, parent: Entity, display: Display) -> Entity {
         let node = self.detached(display);
         assert!(self.dom.append_child(parent, node));
         node
@@ -72,12 +72,12 @@ impl Page {
         assert!(self.dom.append_child(parent, node));
     }
 
-    fn layout(&mut self) {
+    pub(super) fn layout(&mut self) {
         layout_tree(&mut self.dom, SIZE, &self.fonts);
     }
 
     /// The flat tree below `node`, in order.
-    fn flat(&self, node: Entity) -> Vec<Entity> {
+    pub(super) fn flat(&self, node: Entity) -> Vec<Entity> {
         let mut out = vec![node];
         for child in self.dom.composed_children(node) {
             out.extend(self.flat(child));
