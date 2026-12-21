@@ -79,9 +79,9 @@ pub(super) fn define_static_field(
     fc.emit(Op::Dup); //                                   [ctor ctor]
     let Some(value) = value else {
         // §7.3.32 step 4.a: no initializer, the value is undefined.
-        push_key(fc, prog, analysis, func_scopes, field)?; // [ctor ctor key]
+        push_key(fc, prog, analysis, func_scopes, field)?; // [ctor ctor key] ([ctor ctor] if private)
         fc.emit(Op::PushUndefined);
-        fc.emit(Op::DefineField); //                       [ctor ctor]
+        emit_definition(fc, prog, field)?; //              [ctor ctor]
         fc.emit(Op::Pop); //                               [ctor]
         return Ok(());
     };
@@ -127,6 +127,30 @@ fn push_key(
         }
         // The private name is the operand of its definition instead.
         StaticField::Private(_) => {}
+    }
+    Ok(())
+}
+
+/// Define the field on the object under its key and value: `[obj key value
+/// -- obj]` for a public field, `[obj value -- obj]` for a private one,
+/// whose name is the operand (`push_key` pushes nothing for it).
+///
+/// PrivateFieldAdd (ECMA-262 §7.3.27) does not depend on the object being
+/// extensible, so a private field does not go through the public
+/// definition's checks.  Until private names have their own storage (slice
+/// plan row 5), its value stays a named property under the bare name,
+/// defined as before.
+fn emit_definition(
+    fc: &mut FunctionCompiler,
+    prog: &Program,
+    field: &StaticField<'_>,
+) -> Result<(), CompileError> {
+    match field {
+        StaticField::Private(name) => {
+            let idx = fc.add_name_u16(prog.interner.get(*name))?;
+            fc.emit_u32(Op::DefineProperty, idx);
+        }
+        StaticField::Public { .. } => fc.emit(Op::DefineField),
     }
     Ok(())
 }
@@ -200,18 +224,7 @@ fn compile_field_initializer(
     if private_description {
         fc.emit_u8(Op::PopUnder, 1);
     }
-    match field {
-        // PrivateFieldAdd (ECMA-262 §7.3.27) does not depend on the object
-        // being extensible, so a private field must not go through the
-        // public definition's checks.  Until private names have their own
-        // storage (slice plan row 5), the value stays a named property under
-        // the bare name, defined as before.
-        StaticField::Private(name) => {
-            let idx = fc.add_name_u16(prog.interner.get(*name))?;
-            fc.emit_u32(Op::DefineProperty, idx); //       [this]
-        }
-        StaticField::Public { .. } => fc.emit(Op::DefineField), // [this]
-    }
+    emit_definition(fc, prog, field)?; //                  [this]
     fc.emit(Op::Pop);
     fc.emit(Op::ReturnUndefined);
 

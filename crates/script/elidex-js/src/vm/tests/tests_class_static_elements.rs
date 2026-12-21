@@ -245,6 +245,15 @@ fn a_static_private_field_does_not_depend_on_extensibility() {
     check_bodies(&[(
         "let n = 0; class C { static { Object.freeze(this); } static #x = 1; static { n = 1; } } return n;",
         "1",
+    ),
+    // Without an initializer: the class value under the definition stays.
+    (
+        "class C { static #x; static #y = 2; static z = 3; } return typeof C + ':' + C.z;",
+        "function:3",
+    ),
+    (
+        "let n = 0; class C { static { Object.freeze(this); } static #x; static { n = 1; } } return n;",
+        "1",
     )]);
 }
 
