@@ -326,7 +326,33 @@ impl OwnKey {
     }
 }
 
+// The source kind is stable across script callbacks. Cache only the
+// lookup strategy, never the result of a property read.
+#[derive(Clone, Copy)]
+enum KeySource {
+    Ordinary,
+    #[cfg(feature = "engine")]
+    Legacy,
+    Exotic,
+}
+impl KeySource {
+    #[inline]
+    fn descriptor(
+        self,
+        vm: &mut VmInner,
+        id: ObjectId,
+        key: OwnKey,
+    ) -> Result<Option<Property>, VmError> {
+        match self {
+            #[cfg(feature = "engine")]
+            Self::Legacy => key.current(vm, id),
+            _ => Ok(key.ordinary(vm, id)),
+        }
+    }
+}
+
 pub(super) struct OwnSnapshot {
+    strategy: KeySource,
     source: ObjectId,
     remaining: std::vec::IntoIter<OwnKey>,
 }
@@ -346,6 +372,7 @@ impl OwnSnapshot {
         if vm.get_object(source).kind.has_virtual_names() {
             return Ok(Self {
                 source,
+                strategy: KeySource::Legacy,
                 remaining: super::host::legacy_own::keys(vm, source)?.into_iter(),
             });
         }
@@ -368,6 +395,10 @@ impl OwnSnapshot {
     }
 
     fn ordered(vm: &VmInner, source: ObjectId, slots: &[JsValue], virtual_len: usize) -> Self {
+        let strategy = match vm.get_object(source).kind {
+            ObjectKind::Ordinary | ObjectKind::Array { .. } => KeySource::Ordinary,
+            _ => KeySource::Exotic,
+        };
         let mut indices = Vec::new();
         let keys = vm.get_object(source).storage.iter_keys(&vm.shapes);
         let mut names = Vec::with_capacity(keys.size_hint().0);
@@ -388,6 +419,7 @@ impl OwnSnapshot {
             names.extend(symbols);
             return Self {
                 source,
+                strategy,
                 remaining: names.into_iter(),
             };
         }
@@ -408,6 +440,7 @@ impl OwnSnapshot {
         items.extend(symbols);
         Self {
             source,
+            strategy,
             remaining: items.into_iter(),
         }
     }
@@ -422,7 +455,11 @@ impl OwnSnapshot {
     ) -> Result<Vec<super::value::StringId>, VmError> {
         let mut result = Vec::with_capacity(self.remaining.len());
         for key in self.remaining {
-            if key.current(vm, self.source)?.is_some_and(|p| p.enumerable) {
+            if self
+                .strategy
+                .descriptor(vm, self.source, key)?
+                .is_some_and(|p| p.enumerable)
+            {
                 if let PropertyKey::String(sid) = key.materialize(vm) {
                     result.push(sid);
                 }
@@ -440,6 +477,7 @@ impl OwnSnapshot {
         self.next_value_excluding(vm, strings_only, None)
     }
 
+    #[inline]
     pub(super) fn next_value_excluding(
         &mut self,
         vm: &mut VmInner,
@@ -454,13 +492,16 @@ impl OwnSnapshot {
             if strings_only && matches!(key, OwnKey::Named(PropertyKey::Symbol(_))) {
                 continue;
             }
-            let Some(prop) = key.current(vm, self.source)? else {
+            let Some(prop) = self.strategy.descriptor(vm, self.source, key)? else {
                 continue;
             };
             if !prop.enumerable {
                 continue;
             }
-            let value = key.get(vm, self.source, prop)?;
+            let value = match self.strategy {
+                KeySource::Exotic => key.get(vm, self.source, prop)?,
+                _ => vm.resolve_slot(prop.slot, JsValue::Object(self.source))?,
+            };
             return Ok(Some((key, value)));
         }
         Ok(None)
