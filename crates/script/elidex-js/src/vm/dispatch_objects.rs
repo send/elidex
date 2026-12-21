@@ -4,6 +4,16 @@ use super::coerce;
 use super::value::{JsValue, ObjectKind, PropertyKey, PropertyValue, VmError};
 use super::VmInner;
 
+/// The SetFunctionName prefix of a `get` or `set` element (ECMA-262 §15.4.5
+/// MethodDefinitionEvaluation).
+fn accessor_prefix(is_getter: bool) -> &'static str {
+    if is_getter {
+        "get"
+    } else {
+        "set"
+    }
+}
+
 impl VmInner {
     /// `CreateObject` — allocate an ordinary object with `Object.prototype`.
     pub(crate) fn op_create_object(&mut self) {
@@ -191,7 +201,7 @@ impl VmInner {
         let obj_val = self.peek()?;
         if let (JsValue::Object(obj_id), JsValue::Object(fn_id)) = (obj_val, closure) {
             let key = PropertyKey::String(name_id);
-            self.set_accessor_name(fn_id, key, is_getter);
+            self.set_function_name(fn_id, key, Some(accessor_prefix(is_getter)));
             let property = self.with_accessor_half(obj_id, key, fn_id, is_getter, enumerable);
             self.define_own_property_or_throw(obj_id, key, property)?;
         }
@@ -212,16 +222,47 @@ impl VmInner {
             return Err(VmError::internal("accessor is not a function"));
         };
         self.define_under_key(entry_frame_depth, |vm, object, key| {
-            vm.set_accessor_name(function, key, is_getter);
+            vm.set_function_name(function, key, Some(accessor_prefix(is_getter)));
             vm.with_accessor_half(object, key, function, is_getter, enumerable)
         })
     }
 
-    // §10.2.9 SetFunctionName. Preserve UTF-16 code units in property names
-    // and distinguish an absent Symbol description from an empty one.
-    fn set_accessor_name(&mut self, id: super::value::ObjectId, key: PropertyKey, getter: bool) {
-        let prefix = if getter { "get " } else { "set " };
-        let mut name: Vec<u16> = prefix.encode_utf16().collect();
+    /// `SetFunctionName` — `[key fn -- key fn]`: name the anonymous function
+    /// or class at TOS after the key beneath it (§8.4.5 NamedEvaluation).
+    /// The key is a property key already (a computed key went through
+    /// `ToPropertyKey` where its element was evaluated) or a numeric literal,
+    /// so the conversion runs no script.
+    pub(super) fn op_set_function_name(&mut self) -> Result<(), VmError> {
+        let JsValue::Object(function) = self.peek()? else {
+            return Err(VmError::internal("SetFunctionName on a non-object"));
+        };
+        let at = self
+            .stack
+            .len()
+            .checked_sub(2)
+            .ok_or_else(|| VmError::internal("stack underflow on SetFunctionName"))?;
+        let key = self.make_property_key(self.stack[at])?;
+        self.set_function_name(function, key, None);
+        Ok(())
+    }
+
+    /// ECMA-262 §10.2.9 SetFunctionName, `prefix` without its trailing space
+    /// (step 5.a adds it).  The key is a property key: a private name reaches
+    /// here as the string of its description (step 3).  Preserve UTF-16 code
+    /// units in property names and distinguish an absent Symbol description
+    /// from an empty one (step 2).  Step 1 asserts that the function has no own
+    /// `name` yet; every caller names a function it has just created.
+    fn set_function_name(
+        &mut self,
+        id: super::value::ObjectId,
+        key: PropertyKey,
+        prefix: Option<&str>,
+    ) {
+        let mut name: Vec<u16> = Vec::new();
+        if let Some(prefix) = prefix {
+            name.extend(prefix.encode_utf16());
+            name.push(u16::from(b' '));
+        }
         match key {
             PropertyKey::String(s) => name.extend_from_slice(self.strings.get(s)),
             PropertyKey::Symbol(s) => {

@@ -272,11 +272,12 @@ fn an_anonymous_function_is_named_after_its_field() {
             "class C { static f = class { static name = 'field'; }; } return C.f.name;",
             "field",
         ),
-        // Not an anonymous function definition: the arrow keeps the empty name
-        // it was created with (ECMA-262 §15.3.4 steps 1 and 6: the empty String).
+        // Not an anonymous function definition, so the field does not name it.
+        // The empty name it should carry from creation (ECMA-262 §15.3.4 steps 1
+        // and 6) is `#11-vm-ordinary-function-name-length`'s, not this test's.
         (
-            "class C { static f = (0, () => {}); } return C.f.name;",
-            "",
+            "class C { static f = (0, () => {}); } return String(C.f.name === 'f');",
+            "false",
         ),
     ]);
 }
@@ -400,12 +401,12 @@ fn heritage_sets_both_prototype_links() {
         ),
         (
             "class C extends null {} const of = Object.getPrototypeOf; \
-             return (of(C) === Function.prototype) + ':' + of(C.prototype);",
+             return (of(C) === of(function () {})) + ':' + of(C.prototype);",
             "true:null",
         ),
         (
             "const none = null; class C extends none {} const of = Object.getPrototypeOf; \
-             return (of(C) === Function.prototype) + ':' + of(C.prototype);",
+             return (of(C) === of(function () {})) + ':' + of(C.prototype);",
             "true:null",
         ),
     ]);

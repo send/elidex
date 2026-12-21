@@ -8,10 +8,11 @@ use crate::bytecode::opcode::Op;
 
 use super::function::FunctionCompiler;
 use super::resolve::FunctionScope;
-use super::CompileError;
+use super::{CompileError, CompileErrorKind};
 use crate::scope::{ScopeAnalysis, ScopeKind};
 
 use super::expr::{compile_expr, compile_property_key};
+use super::expr_class_field::{define_static_field, evaluate_field_key, StaticField};
 use super::expr_function::{compile_nested_function, compile_static_block, FunctionCreation};
 
 // ── Class compilation ──────────────────────────────────────────────
@@ -98,16 +99,55 @@ fn synthesize_default_class_ctor(
 /// 1. Compile the constructor (or create a default one) as a function →
 ///    `Closure`, which also makes the prototype object
 /// 2. Link both to the superclass
-/// 3. Define the elements on the prototype object or the constructor
+/// 3. Define the elements in two walks (ECMA-262 §15.7.14 steps 26-32)
+///
+/// `named_by_key_below`: the class is an anonymous one that NamedEvaluation
+/// (§8.4.5) names after the property key just below it on the stack.
 ///
 /// Stack effect: pushes the constructor (class) value.
-#[allow(clippy::too_many_lines)]
 pub(super) fn compile_class(
     fc: &mut FunctionCompiler,
     prog: &Program,
     analysis: &ScopeAnalysis,
     func_scopes: &mut [FunctionScope],
     class: &Class,
+    named_by_key_below: bool,
+) -> Result<(), CompileError> {
+    // ECMA-262 §15.7.14 steps 1-2 and 8.a: the heritage and the elements are
+    // evaluated in classEnv, the scope the analysis made with the class's span
+    // (it holds the class's own name, uninitialized until step 28.a).  Leave it
+    // again whether or not compiling succeeds.
+    let class_scope = *analysis
+        .expression_scopes
+        .get(&(ScopeKind::Block, class.span))
+        .ok_or_else(|| CompileError {
+            kind: CompileErrorKind::Syntax,
+            message: format!("no class scope found for the class at {:?}", class.span),
+        })?;
+    let saved_scope_idx = fc.current_scope_idx;
+    fc.current_scope_idx = class_scope;
+    let result = compile_class_in_scope(
+        fc,
+        prog,
+        analysis,
+        func_scopes,
+        class,
+        named_by_key_below,
+        class_scope,
+    );
+    fc.current_scope_idx = saved_scope_idx;
+    result
+}
+
+#[allow(clippy::too_many_lines)]
+fn compile_class_in_scope(
+    fc: &mut FunctionCompiler,
+    prog: &Program,
+    analysis: &ScopeAnalysis,
+    func_scopes: &mut [FunctionScope],
+    class: &Class,
+    named_by_key_below: bool,
+    class_scope: usize,
 ) -> Result<(), CompileError> {
     // 1. Find and compile the constructor method, or create a default one.
     let constructor = class.body.iter().find(|m| {
@@ -184,6 +224,13 @@ pub(super) fn compile_class(
         fc.emit_u32(Op::Closure, idx);
     }
     // Stack: [constructor]
+    if named_by_key_below {
+        // §15.7.14 step 14.b (CreateBuiltinFunction with className) or 15.d
+        // (SetFunctionName): the constructor is named when it is created,
+        // before any element is evaluated, so a static element sees the name
+        // and can replace or delete it.
+        fc.emit(Op::SetFunctionName);
+    }
 
     // 2. Super-class chain setup ([C16] ClassDefinitionEvaluation —
     // `constructorParent` = super_class for derived classes (so
@@ -286,9 +333,22 @@ pub(super) fn compile_class(
         }
     }
 
-    // 3. Define prototype methods.
+    // 3. First walk, in source order (§15.7.14 step 26): define the methods
+    // and accessors, and evaluate the fields' computed keys
+    // (ClassElementEvaluation, §15.7.13).  A static field's key waits in a
+    // hidden local for the second walk.
+    let mut key_slots: Vec<Option<u16>> = Vec::with_capacity(class.body.len());
     for member in &class.body {
-        match &member.kind {
+        let key_slot = match &member.kind {
+            // Nothing to define in this walk: the constructor was made in
+            // step 1, and private fields and static blocks wait for the second.
+            ClassMemberKind::Method {
+                kind: MethodKind::Constructor,
+                ..
+            }
+            | ClassMemberKind::PrivateField { .. }
+            | ClassMemberKind::StaticBlock(_)
+            | ClassMemberKind::Empty => None,
             ClassMemberKind::Method {
                 key,
                 function,
@@ -296,10 +356,6 @@ pub(super) fn compile_class(
                 is_static,
                 ..
             } => {
-                if matches!(kind, MethodKind::Constructor) {
-                    continue;
-                }
-
                 let child = compile_nested_function(
                     fc,
                     prog,
@@ -346,6 +402,7 @@ pub(super) fn compile_class(
                     // After: [ctor proto]
                     fc.emit(Op::Pop); // [ctor]
                 }
+                None
             }
             ClassMemberKind::PrivateMethod {
                 name,
@@ -392,51 +449,53 @@ pub(super) fn compile_class(
                     emit_define_op(fc, define_op, idx);
                     fc.emit(Op::Pop); // [ctor]
                 }
+                None
             }
+            ClassMemberKind::Property { key, is_static, .. } => {
+                evaluate_field_key(fc, prog, analysis, func_scopes, key, *is_static)?
+            }
+        };
+        key_slots.push(key_slot);
+    }
+
+    // Stack: [constructor]. This is the class value.
+
+    // §15.7.14 step 28: initialize the class's own name binding, after every
+    // element is defined (a computed key reading the name throws) and before
+    // any static element runs (one reading the name sees the class).
+    if let Some(name) = class.name {
+        if let Some(info) = func_scopes[fc.func_scope_idx]
+            .locals
+            .get(&(class_scope, name))
+        {
+            let slot = info.slot;
+            fc.emit(Op::Dup); // keep class on stack
+            fc.emit_u16(Op::InitLocal, slot);
+            fc.emit_u16(Op::SetLocal, slot);
+            fc.emit(Op::Pop); // pop the dup
+        }
+    }
+
+    // 4. Second walk, in source order (§15.7.14 step 32): the static fields
+    // and static blocks, each with the class as `this`.
+    for (member, key_slot) in class.body.iter().zip(key_slots) {
+        match &member.kind {
             ClassMemberKind::Property {
                 key,
                 value,
-                is_static,
+                is_static: true,
                 ..
             } => {
-                // Static properties are defined on the constructor.
-                // Instance properties would be initialized in the constructor, but
-                // for simplicity we skip instance field initializers for now.
-                if *is_static {
-                    fc.emit(Op::Dup); // [ctor ctor]
-                    let name = compile_property_key(fc, prog, analysis, func_scopes, key)?;
-                    if let Some(val_expr) = value {
-                        compile_expr(fc, prog, analysis, func_scopes, *val_expr)?;
-                    } else {
-                        fc.emit(Op::PushUndefined);
-                    }
-                    if let Some(idx) = name {
-                        fc.emit_u32(Op::DefineProperty, idx);
-                    } else {
-                        fc.emit(Op::DefineComputedProperty);
-                    }
-                    // [ctor ctor]
-                    fc.emit(Op::Pop); // [ctor]
-                }
-                // Non-static properties: skip (would need field initializer injection).
+                let field = StaticField::Public { key, key_slot };
+                define_static_field(fc, prog, analysis, func_scopes, &field, *value, member.span)?;
             }
             ClassMemberKind::PrivateField {
                 name,
                 value,
-                is_static,
+                is_static: true,
             } => {
-                if *is_static {
-                    fc.emit(Op::Dup); // [ctor ctor]
-                    if let Some(val_expr) = value {
-                        compile_expr(fc, prog, analysis, func_scopes, *val_expr)?;
-                    } else {
-                        fc.emit(Op::PushUndefined);
-                    }
-                    let name_u16 = prog.interner.get(*name);
-                    let idx = fc.add_name_u16(name_u16)?;
-                    fc.emit_u32(Op::DefineProperty, idx); // [ctor ctor]
-                    fc.emit(Op::Pop); // [ctor]
-                }
+                let field = StaticField::Private(*name);
+                define_static_field(fc, prog, analysis, func_scopes, &field, *value, member.span)?;
             }
             ClassMemberKind::StaticBlock(stmts) => {
                 // Static blocks execute as strict, with `this` bound to the class.
@@ -455,31 +514,7 @@ pub(super) fn compile_class(
                 } // [ctor result] — this=ctor
                 fc.emit(Op::Pop); // [ctor] — discard result
             }
-            ClassMemberKind::Empty => {}
-        }
-    }
-
-    // Stack: [constructor]. This is the class value.
-
-    // Initialize the inner class name binding so that methods can reference
-    // the class via upvalue capture. The scope analysis creates a Block scope
-    // with the class span that contains a Class binding for the name.
-    if let Some(name) = class.name {
-        // Find the inner block scope for this class (ScopeKind::Block with class.span).
-        if let Some(&inner_idx) = analysis
-            .expression_scopes
-            .get(&(ScopeKind::Block, class.span))
-        {
-            if let Some(info) = func_scopes[fc.func_scope_idx]
-                .locals
-                .get(&(inner_idx, name))
-            {
-                let slot = info.slot;
-                fc.emit(Op::Dup); // keep class on stack
-                fc.emit_u16(Op::InitLocal, slot);
-                fc.emit_u16(Op::SetLocal, slot);
-                fc.emit(Op::Pop); // pop the dup
-            }
+            _ => {}
         }
     }
 

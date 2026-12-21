@@ -7,6 +7,7 @@ mod exit;
 mod expr;
 mod expr_assign;
 mod expr_class;
+mod expr_class_field;
 mod expr_function;
 mod expr_member;
 mod expr_object;

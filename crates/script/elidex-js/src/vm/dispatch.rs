@@ -696,6 +696,11 @@ impl VmInner {
                         self.throw_error(e, entry_frame_depth)?;
                     }
                 }
+                Op::SetFunctionName => {
+                    if let Err(e) = self.op_set_function_name() {
+                        self.throw_error(e, entry_frame_depth)?;
+                    }
+                }
                 Op::SpreadObject => {
                     let excluded = self.read_u16_op();
                     if let Err(e) = self.op_spread_object(excluded) {
@@ -954,10 +959,9 @@ impl VmInner {
                     self.op_define_method(name_id)?;
                 }
                 Op::DefineField => {
-                    self.read_u32_op();
-                    self.read_u8_op();
-                    self.pop()?; // value/closure
-                                 // Leave class on stack.
+                    // ECMA-262 §7.3.6 CreateDataPropertyOrThrow; the operands
+                    // stay rooted until the property is defined.
+                    self.op_define_computed(super::shape::PropertyAttrs::DATA, entry_frame_depth)?;
                 }
                 Op::SetPrototype => {
                     // `[child parent -- child]` — set child.[[Prototype]] = parent.
