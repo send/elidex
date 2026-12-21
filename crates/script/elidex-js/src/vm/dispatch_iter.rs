@@ -249,17 +249,8 @@ impl VmInner {
         if self.get_object(id).kind.has_virtual_names() {
             return Ok(key.current(self, id)?.map(|p| p.enumerable));
         }
-        // Named keys usually retain their insertion position. Check the
-        // current shape and key before using the slot, since numeric ordering
-        // and mutations can both change the correspondence.
-        if let (OwnKey::Named(k), PropertyStorage::Shaped { shape, .. }) =
-            (key, &self.get_object(id).storage)
-        {
-            if let Some((stored, attrs)) = self.shapes[*shape as usize].ordered_entries.get(pos) {
-                if *stored == k {
-                    return Ok(Some(attrs.enumerable));
-                }
-            }
+        if let Some(prop) = key.shaped_at(self, id, pos) {
+            return Ok(Some(prop.enumerable));
         }
         Ok(key.ordinary(self, id).map(|p| p.enumerable))
     }

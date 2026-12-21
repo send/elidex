@@ -285,6 +285,19 @@ impl OwnKey {
         Ok(self.ordinary(vm, id))
     }
 
+    /// A snapshot position is only a hint. Key reordering, deletion or
+    /// a different shape after a callback must fall back to a fresh lookup.
+    #[inline]
+    pub(super) fn shaped_at(self, vm: &VmInner, id: ObjectId, pos: usize) -> Option<Property> {
+        let Self::Named(key) = self else { return None };
+        let super::value::PropertyStorage::Shaped { shape, slots, .. } = &vm.get_object(id).storage
+        else {
+            return None;
+        };
+        let (stored, attrs) = vm.shapes[*shape as usize].ordered_entries.get(pos)?;
+        (*stored == key).then(|| Property::from_attrs(slots[pos], *attrs))
+    }
+
     #[inline]
     pub(super) fn ordinary(self, vm: &mut VmInner, id: ObjectId) -> Option<Property> {
         match self {
@@ -343,17 +356,19 @@ impl KeySource {
         vm: &mut VmInner,
         id: ObjectId,
         key: OwnKey,
+        pos: usize,
     ) -> Result<Option<Property>, VmError> {
         match self {
             #[cfg(feature = "engine")]
             Self::Legacy => key.current(vm, id),
-            _ => Ok(key.ordinary(vm, id)),
+            _ => Ok(key.shaped_at(vm, id, pos).or_else(|| key.ordinary(vm, id))),
         }
     }
 }
 
 pub(super) struct OwnSnapshot {
     strategy: KeySource,
+    position: usize,
     source: ObjectId,
     remaining: std::vec::IntoIter<OwnKey>,
 }
@@ -374,6 +389,7 @@ impl OwnSnapshot {
             return Ok(Self {
                 source,
                 strategy: KeySource::Legacy,
+                position: 0,
                 remaining: super::host::legacy_own::keys(vm, source)?.into_iter(),
             });
         }
@@ -421,6 +437,7 @@ impl OwnSnapshot {
             return Self {
                 source,
                 strategy,
+                position: 0,
                 remaining: names.into_iter(),
             };
         }
@@ -442,6 +459,7 @@ impl OwnSnapshot {
         Self {
             source,
             strategy,
+            position: 0,
             remaining: items.into_iter(),
         }
     }
@@ -455,10 +473,10 @@ impl OwnSnapshot {
         vm: &mut VmInner,
     ) -> Result<Vec<super::value::StringId>, VmError> {
         let mut result = Vec::with_capacity(self.remaining.len());
-        for key in self.remaining {
+        for (pos, key) in self.remaining.enumerate() {
             if self
                 .strategy
-                .descriptor(vm, self.source, key)?
+                .descriptor(vm, self.source, key, pos)?
                 .is_some_and(|p| p.enumerable)
             {
                 if let PropertyKey::String(sid) = key.materialize(vm) {
@@ -486,6 +504,8 @@ impl OwnSnapshot {
         excluded: Option<&std::collections::HashSet<PropertyKey>>,
     ) -> Result<Option<(OwnKey, JsValue)>, VmError> {
         for key in self.remaining.by_ref() {
+            let pos = self.position;
+            self.position += 1;
             // §7.3.25 CopyDataProperties checks excludedItems before Get.
             if excluded.is_some_and(|keys| keys.contains(&key.materialize(vm))) {
                 continue;
@@ -493,7 +513,7 @@ impl OwnSnapshot {
             if strings_only && matches!(key, OwnKey::Named(PropertyKey::Symbol(_))) {
                 continue;
             }
-            let Some(prop) = self.strategy.descriptor(vm, self.source, key)? else {
+            let Some(prop) = self.strategy.descriptor(vm, self.source, key, pos)? else {
                 continue;
             };
             if !prop.enumerable {
