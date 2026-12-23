@@ -299,10 +299,7 @@ fn content_sizes_do_not_change() {
         text(&mut dom, owner, "111");
         let fonts = fonts();
         let env = crate::LayoutEnv::from_input(&base_input(&fonts), crate::BLOCK_ONLY);
-        let sizes =
-            crate::intrinsic::compute_intrinsic_sizes(&mut dom, owner, &env, |_, _, _, _| {
-                crate::IntrinsicSizes::default()
-            });
+        let sizes = crate::intrinsic::compute_intrinsic_sizes(&mut dom, owner, &env);
         (sizes.min_content, sizes.max_content)
     };
     let expected = sizes(NO_EDGE);
