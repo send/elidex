@@ -254,7 +254,7 @@ pub(super) fn bracket(
                     &refs,
                     &p.registry,
                     p.viewport,
-                    elidex_css::media::Medium::Screen,
+                    p.device_facts.media_environment(p.viewport),
                     p.engine_mode,
                 );
             }

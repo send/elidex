@@ -368,16 +368,13 @@ pub fn resolve_styles(
     author_stylesheets: &[&Stylesheet],
     viewport: Size,
 ) -> ViewportOverflow {
-    // Screen medium — the continuous-output default. Paged/print output resolves
-    // via `resolve_styles_with_compat(.., Medium::Print, ..)` so `@media print`
-    // applies (mediaqueries-5 §2.3 / CSS Conditional §2).
     resolve_styles_with_compat(
         dom,
         author_stylesheets,
         &[],
         &no_hints,
         viewport,
-        Medium::Screen,
+        MediaEnvironment::for_viewport(viewport, Medium::Screen),
         None,
     )
 }
@@ -395,18 +392,12 @@ pub fn resolve_styles_with_compat(
     extra_ua_sheets: &[&Stylesheet],
     hint_generator: &dyn Fn(Entity, &EcsDom) -> Vec<Declaration>,
     viewport: Size,
-    medium: Medium,
+    media: MediaEnvironment,
     _registry: Option<&CssPropertyRegistry>,
 ) -> ViewportOverflow {
     dom.prepare_slot_projections();
     let sheets = style_sheets(dom, author_stylesheets, extra_ua_sheets);
-    apply_document_style(
-        dom,
-        &sheets,
-        hint_generator,
-        viewport,
-        media_environment(viewport, medium),
-    )
+    apply_document_style(dom, &sheets, hint_generator, viewport, media)
 }
 
 fn style_sheets<'a>(
@@ -418,15 +409,6 @@ fn style_sheets<'a>(
         .chain(extra.iter().copied())
         .chain(authors.iter().copied())
         .collect()
-}
-
-fn media_environment(sheet: Size, medium: Medium) -> MediaEnvironment {
-    MediaEnvironment {
-        medium,
-        viewport_width: f64::from(sheet.width),
-        viewport_height: f64::from(sheet.height),
-        ..MediaEnvironment::default()
-    }
 }
 
 fn apply_document_style(

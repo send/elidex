@@ -304,7 +304,10 @@ pub fn prepare_print_style(
     device: PageGeometry,
 ) -> PreparedPages {
     let sheets = crate::style_sheets(dom, authors, extra);
-    let media = crate::media_environment(device.sheet, elidex_css::media::Medium::Print);
+    let media = elidex_css::media::MediaEnvironment::for_viewport(
+        device.sheet,
+        elidex_css::media::Medium::Print,
+    );
     let ctx = ResolveContext {
         viewport: device.area().size,
         ..ResolveContext::default()
