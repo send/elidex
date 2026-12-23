@@ -430,7 +430,7 @@ fn compile_class_in_scope(
                         _ => Op::DefineProperty,
                     };
                     let idx = fc.add_name_u16(name_u16)?;
-                    emit_define_op(fc, define_op, idx);
+                    emit_private_define_op(fc, define_op, idx);
                     fc.emit(Op::Pop); // [ctor]
                 } else {
                     fc.emit(Op::Dup); // [ctor ctor]
@@ -446,7 +446,7 @@ fn compile_class_in_scope(
                         _ => Op::DefineProperty,
                     };
                     let idx = fc.add_name_u16(name_u16)?;
-                    emit_define_op(fc, define_op, idx);
+                    emit_private_define_op(fc, define_op, idx);
                     fc.emit(Op::Pop); // [ctor]
                 }
                 None
@@ -554,11 +554,11 @@ fn emit_class_method_define(
     Ok(())
 }
 
-/// Emit a class-member define op with its name operand. DefineGetter /
-/// DefineSetter carry a flags byte: class accessors are non-enumerable (0).
-fn emit_define_op(fc: &mut FunctionCompiler, op: Op, name_idx: u32) {
+/// Emit a private method's define op with its name operand.  DefineGetter /
+/// DefineSetter carry a flags byte: not enumerable, private name (bit 1).
+fn emit_private_define_op(fc: &mut FunctionCompiler, op: Op, name_idx: u32) {
     if matches!(op, Op::DefineGetter | Op::DefineSetter) {
-        fc.emit_u32_u8(op, name_idx, 0);
+        fc.emit_u32_u8(op, name_idx, 2);
     } else {
         fc.emit_u32(op, name_idx);
     }

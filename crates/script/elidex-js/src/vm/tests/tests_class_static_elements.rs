@@ -257,6 +257,35 @@ fn a_static_private_field_does_not_depend_on_extensibility() {
     )]);
 }
 
+/// A private name is not a property key, so a private element is not checked
+/// against the class's own properties (`prototype` is not configurable).
+#[test]
+fn a_static_private_element_is_not_checked_against_public_properties() {
+    check_bodies(&[
+        (
+            "class C { static get #prototype() { return 1; } static x = 2; } return C.x;",
+            "2",
+        ),
+        (
+            "class C { static set #prototype(v) {} static x = 2; } return C.x;",
+            "2",
+        ),
+        (
+            "class C { static #prototype() {} static x = 2; } return C.x;",
+            "2",
+        ),
+        (
+            "class C { static #prototype = 1; static x = 2; } return C.x;",
+            "2",
+        ),
+        // A public accessor of that name is.
+        (
+            "try { class C { static get ['prototype']() {} } } catch (e) { return e.name; }",
+            "TypeError",
+        ),
+    ]);
+}
+
 /// ECMA-262 §15.7.1: a field whose PropName is "constructor" is a Syntax
 /// Error, static or not.  A computed key has no PropName.
 #[test]

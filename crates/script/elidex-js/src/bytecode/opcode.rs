@@ -252,9 +252,11 @@ pub enum Op {
     DefineComputedProperty,
     /// Like DefineComputedProperty but non-enumerable (for class methods). `[object key value -- object]`
     DefineComputedMethod,
-    /// Operand: u32 (constant index for name), u8 (flags: bit 0 = enumerable). `[object closure -- object]`
+    /// Operand: u32 (constant index for name), u8 (flags: bit 0 = enumerable,
+    /// bit 1 = private name). `[object closure -- object]`
     DefineGetter,
-    /// Operand: u32 (constant index for name), u8 (flags: bit 0 = enumerable). `[object closure -- object]`
+    /// Operand: u32 (constant index for name), u8 (flags: bit 0 = enumerable,
+    /// bit 1 = private name). `[object closure -- object]`
     DefineSetter,
     /// Computed-key getter: `[object key closure -- object]`. Operand: u8 (bit 0 = enumerable).
     DefineComputedGetter,

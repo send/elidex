@@ -863,15 +863,13 @@ impl VmInner {
                     let name_idx = self.read_u32_op();
                     let flags = self.read_u8_op();
                     let name_id = self.constant_to_string_id(func_id, name_idx)?;
-                    let enumerable = flags & 1 != 0;
-                    self.op_define_accessor(name_id, true, enumerable)?;
+                    self.op_define_accessor(name_id, true, flags)?;
                 }
                 Op::DefineSetter => {
                     let name_idx = self.read_u32_op();
                     let flags = self.read_u8_op();
                     let name_id = self.constant_to_string_id(func_id, name_idx)?;
-                    let enumerable = flags & 1 != 0;
-                    self.op_define_accessor(name_id, false, enumerable)?;
+                    self.op_define_accessor(name_id, false, flags)?;
                 }
                 Op::DefineComputedGetter | Op::DefineComputedSetter => {
                     let enumerable = self.read_u8_op() & 1 != 0;

@@ -277,6 +277,26 @@ impl VmInner {
             }
         }
 
+        // §10.1.6.3 step 2.a.  A dense element that is promoted to a stored
+        // property is not new.
+        if existing.is_none() && !self.get_object(obj_id).extensible {
+            return Err(VmError::type_error(
+                "Cannot define property on a non-extensible object",
+            ));
+        }
+        self.write_own_property(obj_id, key, new);
+        Ok(())
+    }
+
+    /// Write a complete own property, new or in place of the one stored under
+    /// `key`, without validating it: the last step of
+    /// [`Self::define_own_property_or_throw`].
+    pub(super) fn write_own_property(
+        &mut self,
+        obj_id: ObjectId,
+        key: value::PropertyKey,
+        new: value::Property,
+    ) {
         // Shape transitions keep the inline caches.
         let new_attrs = new.attrs();
         let stored_attrs = self
@@ -292,16 +312,7 @@ impl VmInner {
                 }
             }
             Some(_) => self.reconfigure_property(obj_id, key, new_attrs, Some(new.slot)),
-            // A dense element that is promoted to a stored property is not new
-            // (§10.1.6.3 step 2.a).
-            None => {
-                if existing.is_none() && !self.get_object(obj_id).extensible {
-                    return Err(VmError::type_error(
-                        "Cannot define property on a non-extensible object",
-                    ));
-                }
-                self.define_shaped_property(obj_id, key, new.slot, new_attrs);
-            }
+            None => self.define_shaped_property(obj_id, key, new.slot, new_attrs),
         }
 
         if obj_id == self.global_object {
@@ -316,7 +327,6 @@ impl VmInner {
                 }
             }
         }
-        Ok(())
     }
 
     /// Convert a Shaped object to Dictionary mode (on deletion or transition overflow).

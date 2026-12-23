@@ -185,19 +185,29 @@ impl VmInner {
     }
 
     /// Define a getter or setter accessor on the object at TOS (named key, `DefineGetter`/`DefineSetter`).
+    ///
+    /// PrivateMethodOrAccessorAdd (ECMA-262 §7.3.28) does not validate against
+    /// the object's properties.  Until private names have their own storage
+    /// (slice plan row 5), a private accessor stays a property under the bare
+    /// name, written without the public definition's checks.
     pub(crate) fn op_define_accessor(
         &mut self,
         name_id: super::value::StringId,
         is_getter: bool,
-        enumerable: bool,
+        flags: u8,
     ) -> Result<(), VmError> {
+        let (enumerable, private) = (flags & 1 != 0, flags & 2 != 0);
         let closure = self.pop()?;
         let obj_val = self.peek()?;
         if let (JsValue::Object(obj_id), JsValue::Object(fn_id)) = (obj_val, closure) {
             let key = PropertyKey::String(name_id);
             self.set_function_name(fn_id, key, Some(accessor_prefix(is_getter)));
             let property = self.with_accessor_half(obj_id, key, fn_id, is_getter, enumerable);
-            self.define_own_property_or_throw(obj_id, key, property)?;
+            if private {
+                self.write_own_property(obj_id, key, property);
+            } else {
+                self.define_own_property_or_throw(obj_id, key, property)?;
+            }
         }
         Ok(())
     }
