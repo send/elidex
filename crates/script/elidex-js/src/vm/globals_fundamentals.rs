@@ -230,7 +230,9 @@ impl VmInner {
         };
         let array = concrete(native_array_iterator_next);
         let string = concrete(native_string_iterator_next);
+        self.install_builtin_tag(array, "Array Iterator"); // ECMA-262 §23.1.5.2.2
         self.array_iterator_prototype = Some(array);
+        self.install_builtin_tag(string, "String Iterator"); // ECMA-262 §22.1.5.1.2
         self.string_iterator_prototype = Some(string);
     }
 
@@ -335,6 +337,23 @@ impl VmInner {
         self.globals.insert(name, JsValue::Object(ctor_id));
     }
 
+    pub(in crate::vm) fn install_builtin_tag(
+        &mut self,
+        target: super::value::ObjectId,
+        name: &str,
+    ) {
+        let tag = self.strings.intern(name);
+        self.define_shaped_property(
+            target,
+            PropertyKey::Symbol(self.well_known_symbols.to_string_tag),
+            PropertyValue::Data(JsValue::String(tag)),
+            PropertyAttrs {
+                writable: false,
+                ..PropertyAttrs::METHOD
+            },
+        );
+    }
+
     pub(super) fn register_math_global(&mut self) {
         let obj_id = self.create_object_with_methods(&[
             ("abs", native_math_abs),
@@ -385,6 +404,7 @@ impl VmInner {
                 PropertyAttrs::BUILTIN,
             );
         }
+        self.install_builtin_tag(obj_id, "Math"); // ECMA-262 §21.3.1.9
         let name = self.strings.intern("Math");
         self.globals.insert(name, JsValue::Object(obj_id));
     }
@@ -394,6 +414,7 @@ impl VmInner {
             ("stringify", super::natives_json::native_json_stringify),
             ("parse", super::natives_json::native_json_parse),
         ]);
+        self.install_builtin_tag(obj_id, "JSON"); // ECMA-262 §25.5.5
         let name = self.strings.intern("JSON");
         self.globals.insert(name, JsValue::Object(obj_id));
     }
