@@ -3,6 +3,7 @@
 # Excluded sites, by hand, one per line; then run `python3 scripts/site_list.py --write`:
 #   { url = "https://…", reason = "what prevents a look", date = 2026-12-23 },
 excluded = [
+  { url = "https://dmm.co.jp", reason = "adult content", date = 2026-12-23 },
 ]
 
 # The sites, written by `python3 scripts/site_list.py --write`.
@@ -35,10 +36,10 @@ site = [
   { url = "https://recruit.co.jp", category = "corporate", language = "ja" },
   { url = "https://softbank.jp", category = "corporate", language = "ja" },
   { url = "https://ana.co.jp", category = "corporate", language = "ja" },
-  { url = "https://dmm.co.jp", category = "entertainment", language = "ja" },
   { url = "https://game8.jp", category = "entertainment", language = "ja" },
   { url = "https://gamewith.jp", category = "entertainment", language = "ja" },
   { url = "https://cmoa.jp", category = "entertainment", language = "ja" },
+  { url = "https://kakuyomu.jp", category = "entertainment", language = "ja" },
   { url = "https://rakuten-sec.co.jp", category = "finance", language = "ja" },
   { url = "https://mizuhobank.co.jp", category = "finance", language = "ja" },
   { url = "https://sbisec.co.jp", category = "finance", language = "ja" },
