@@ -172,7 +172,7 @@ fn js_to_idb_key_depth(
                     let mut keys = Vec::with_capacity(len.min(1024));
                     for i in 0..len {
                         let key = crate::vm::array_index::OwnKey::Dense(i);
-                        let Some(prop) = key.current(ctx.vm, id) else {
+                        let Some(prop) = key.ordinary(ctx.vm, id) else {
                             return Err(dom_exc(ctx, "DataError", "key array contains a hole"));
                         };
                         let elem = key.get(ctx.vm, id, prop)?;
@@ -324,7 +324,7 @@ fn reject_non_json_storable(
             // JSON.stringify reads, ignoring any shadowed dense slots.
             for i in 0..len {
                 let key = crate::vm::array_index::OwnKey::Dense(i);
-                if let Some(prop) = key.current(ctx.vm, id) {
+                if let Some(prop) = key.ordinary(ctx.vm, id) {
                     let child = key.get(ctx.vm, id, prop)?;
                     reject_non_json_storable(ctx, child, seen)?;
                 }

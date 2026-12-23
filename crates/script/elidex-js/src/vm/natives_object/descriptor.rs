@@ -93,26 +93,17 @@ pub(in super::super) fn native_object_define_property(
             ));
         }
 
-        // Web IDL §3.9.3 step 2. Test the original descriptor before
-        // filling defaults. A generic descriptor has no data field.
+        // Test the original descriptor before filling defaults (Web IDL §3.9.3).
         #[cfg(feature = "engine")]
-        if matches!(ctx.get_object(obj_id).kind, ObjectKind::DOMStringMap { .. }) {
-            if let PropertyKey::String(sid) = key {
-                if !has_data {
-                    return Err(VmError::type_error(
-                        "DOMStringMap requires a data descriptor",
-                    ));
-                }
-                if let Some(result) = super::super::host::dataset::try_set(
-                    ctx.vm,
-                    obj_id,
-                    JsValue::String(sid),
-                    has_value.unwrap_or(JsValue::Undefined),
-                ) {
-                    result?;
-                    return Ok(obj_val);
-                }
-            }
+        if super::super::host::legacy_own::supports(&ctx.get_object(obj_id).kind)
+            && super::super::host::legacy_own::try_define(
+                ctx.vm,
+                obj_id,
+                key,
+                has_data.then_some(has_value.unwrap_or(JsValue::Undefined)),
+            )?
+        {
+            return Ok(obj_val);
         }
         if ctx.vm.is_array_length(obj_id, key) {
             let writable = has_writable.map(|v| super::super::coerce::to_boolean(ctx.vm, v));
@@ -184,9 +175,6 @@ pub(in super::super) fn native_object_define_property(
             "Property description must be an object",
         ));
     };
-
-    #[cfg(feature = "engine")]
-    super::super::host::css_style_declaration::check_index_definition(ctx.vm, obj_id, key)?;
 
     ctx.vm.define_own_property_or_throw(obj_id, key, new_prop)?;
     Ok(obj_val)
@@ -293,36 +281,6 @@ pub(in super::super) fn native_object_get_own_property_descriptor(
             )));
         }
     }
-    // DOMStringMap (HTMLElement.dataset) named-property exotic
-    // [[GetOwnProperty]] — supported names ARE own properties at
-    // the WebIDL level (writable, enumerable, configurable), so
-    // `Object.getOwnPropertyDescriptor(dataset, 'fooBar')` must
-    // return a real data descriptor when `data-foo-bar` is set.
-    // Without this branch, we'd return `undefined` (sealed wrapper
-    // has no entries in `storage`), which breaks Reflect-style
-    // introspection and structuredClone-of-descriptors.
-    #[cfg(feature = "engine")]
-    if matches!(ctx.get_object(obj_id).kind, ObjectKind::DOMStringMap { .. }) {
-        if let Some(result) = super::super::host::dataset::try_get(ctx.vm, obj_id, prop) {
-            let value = result?;
-            return Ok(JsValue::Object(build_data_descriptor(
-                ctx, value, true, true, true,
-            )));
-        }
-    }
-    // Storage named-property exotic [[GetOwnProperty]] — supported
-    // names are own properties (writable/enumerable/configurable per
-    // WebIDL §3.10) so `Object.getOwnPropertyDescriptor(localStorage,
-    // 'k')` reflects the stored entry.
-    #[cfg(all(feature = "engine", feature = "compat-webapi"))]
-    if matches!(ctx.get_object(obj_id).kind, ObjectKind::Storage { .. }) {
-        if let Some(result) = super::super::host::storage::try_get(ctx.vm, obj_id, prop) {
-            let value = result?;
-            return Ok(JsValue::Object(build_data_descriptor(
-                ctx, value, true, true, true,
-            )));
-        }
-    }
     let key = to_property_key(ctx, prop)?;
     if key == PropertyKey::String(ctx.vm.well_known.length) {
         if let Some((value, writable)) = ctx.vm.array_length_descriptor(obj_id) {
@@ -331,7 +289,7 @@ pub(in super::super) fn native_object_get_own_property_descriptor(
             )));
         }
     }
-    let Some(prop) = super::super::array_index::own_property(ctx.vm, obj_id, key) else {
+    let Some(prop) = super::super::array_index::OwnKey::Named(key).current(ctx.vm, obj_id)? else {
         return Ok(JsValue::Undefined);
     };
     // Build the descriptor object.
@@ -403,18 +361,16 @@ pub(in super::super) fn native_object_get_own_property_names(
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let obj_id = to_object_arg(ctx, args)?;
-    #[cfg(feature = "engine")]
-    if ctx.vm.remote_window(obj_id).is_some() {
-        let keys = ctx
-            .vm
-            .window_keys()
-            .into_iter()
-            .filter_map(|k| match k {
-                PropertyKey::String(id) => Some(JsValue::String(id)),
+    if ctx.get_object(obj_id).kind.has_virtual_names() {
+        let keys = super::super::array_index::OwnSnapshot::capture(ctx.vm, obj_id)?;
+        let names = keys
+            .into_keys()
+            .filter_map(|k| match k.materialize(ctx.vm) {
+                PropertyKey::String(s) => Some(JsValue::String(s)),
                 PropertyKey::Symbol(_) => None,
             })
             .collect();
-        return Ok(create_array(ctx, keys));
+        return Ok(create_array(ctx, names));
     }
     // §10.1.11.1 OrdinaryOwnPropertyKeys: array element indices (ascending),
     // then named property indices (ascending), then other string keys

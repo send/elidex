@@ -489,3 +489,37 @@ fn options_length_above_html_growth_limit_emits_no_record() {
     assert_eq!(vm.eval("sel.options.length").unwrap(), JsValue::Number(0.0));
     vm.unbind();
 }
+
+#[test]
+fn legacy_own_options_index_records() {
+    let mut vm = Vm::new();
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    setup_select(&mut vm, &mut session, &mut dom);
+    vm.eval(
+        r"
+        globalThis.records=null;
+        const mo=new MutationObserver(function(r){globalThis.records=r;});
+        mo.observe(sel,{childList:true});
+        globalThis.a=document.createElement('option');
+        globalThis.b=document.createElement('option');
+        sel.options[2]=a;
+        Object.defineProperty(sel.options,'2',{value:b});
+        sel.options[2]=null;
+    ",
+    )
+    .unwrap();
+    assert_eq!(
+        vm.eval(
+            r"
+        records.length===4 && records[0].addedNodes.length===2 &&
+        records[1].addedNodes[0]===a &&
+        records[2].removedNodes[0]===a && records[2].addedNodes[0]===b &&
+        records[3].removedNodes[0]===b
+    "
+        )
+        .unwrap(),
+        JsValue::Boolean(true)
+    );
+    vm.unbind();
+}

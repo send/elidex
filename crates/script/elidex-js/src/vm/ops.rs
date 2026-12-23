@@ -5,8 +5,10 @@ use super::coerce::{get_property, to_boolean, to_number, to_string, PropertyResu
 use super::coerce_ops::{
     abstract_relational, op_bitwise, op_numeric_binary, BitwiseOp, NumericBinaryOp,
 };
-use super::frame::{Upvalue, UpvalueState};
-use super::value::{FuncId, JsValue, ObjectKind, PropertyKey, PropertyValue, VmError, VmErrorKind};
+use super::frame::{HandlerEntry, Upvalue, UpvalueState};
+use super::value::{
+    FrameCompletion, FuncId, JsValue, ObjectKind, PropertyKey, PropertyValue, VmError, VmErrorKind,
+};
 use super::VmInner;
 use crate::bytecode::compiled::Constant;
 
@@ -72,24 +74,6 @@ impl VmInner {
         }
         Ok(frame.stack[start..].to_vec())
     }
-}
-
-/// Action signalled by [`VmInner::op_end_finally`] back to the dispatch
-/// loop.  Keeps the loop's control-flow (return / continue) local to
-/// dispatch while the decision logic lives alongside other ops.
-pub(crate) enum EndFinallyAction {
-    /// No pending completion — fall through to the next opcode.
-    Continue,
-    /// The helper rewrote `frame.ip` (routed to an outer finally, or a
-    /// catch via `handle_exception`) or popped an inline frame; the
-    /// dispatch loop should continue normally.
-    Jumped,
-    /// Entry-frame return — the helper popped the entry frame; the
-    /// dispatch loop must return `Ok(v)` from `run()`.
-    EntryReturn(JsValue),
-    /// Uncaught throw — helper already unwound frames; dispatch must
-    /// return `Err(VmError::throw(e))`.
-    ThrowUncaught(JsValue),
 }
 
 /// Try to interpret an `f64` as a valid ES array index (0..=2^32−2).
@@ -427,6 +411,24 @@ impl VmInner {
 // ---------------------------------------------------------------------------
 
 impl VmInner {
+    /// Direct throws and throws resumed after finally have the same
+    /// diagnostic. handle_exception unwinds through the entry frame's
+    /// handlers, leaving the entry frame itself for the caller.
+    pub(super) fn throw_value(
+        &mut self,
+        value: JsValue,
+        entry_frame_depth: usize,
+    ) -> Result<(), VmError> {
+        if self.handle_exception(value, entry_frame_depth) {
+            Ok(())
+        } else {
+            Err(VmError {
+                kind: VmErrorKind::ThrowValue(value),
+                message: "uncaught throw".into(),
+            })
+        }
+    }
+
     /// Try to handle an exception by finding a handler in the current or parent frames.
     /// Returns `true` if a handler was found and ip was redirected, `false` if unhandled.
     pub(crate) fn handle_exception(
@@ -443,20 +445,7 @@ impl VmInner {
             }
             let frame_idx = self.frames.len() - 1;
 
-            // Check if this frame has a handler.
-            if let Some(handler) = self.frames[frame_idx].exception_handlers.pop() {
-                // Unwind stack to the handler's recorded depth.
-                self.stack.truncate(handler.stack_depth);
-
-                // Jump to catch block if present, otherwise finally.
-                if let Some(ip) = handler.catch_ip {
-                    self.frames[frame_idx].ip = ip as usize;
-                } else if let Some(ip) = handler.finally_ip {
-                    self.frames[frame_idx].ip = ip as usize;
-                } else {
-                    // Neither catch nor finally — shouldn't happen but continue unwinding.
-                    continue;
-                }
+            if self.route_abrupt(FrameCompletion::Throw(thrown_value)) {
                 return true;
             }
 
@@ -470,101 +459,34 @@ impl VmInner {
         }
     }
 
-    /// Execute `Op::EndFinally`: consult `pending_completion` on the
-    /// current frame and resume the completion that entered the finally
-    /// (routing to an outer finally, returning, or re-throwing).
-    /// Returns an [`EndFinallyAction`] describing how the dispatch loop
-    /// should react — the loop's own control-flow statements
-    /// (`continue` / `return`) stay local to dispatch.
-    pub(crate) fn op_end_finally(
-        &mut self,
-        frame_idx: usize,
-        entry_frame_depth: usize,
-    ) -> EndFinallyAction {
-        let pending = self
-            .frames
-            .last_mut()
-            .expect("op_end_finally runs inside an active frame")
-            .pending_completion
-            .take();
-        match pending.as_deref().copied() {
-            None | Some(super::value::FrameCompletion::Normal(_)) => EndFinallyAction::Continue,
-            Some(super::value::FrameCompletion::Return(v)) => {
-                // Walk outer handlers for another finally.  If found,
-                // route there; the resumed EndFinally at that finally's
-                // tail will take over propagation.
-                if let Some(target_ip) =
-                    self.route_to_next_finally(super::value::FrameCompletion::Return(v))
-                {
-                    self.frames
-                        .last_mut()
-                        .expect("op_end_finally runs inside an active frame")
-                        .ip = target_ip;
-                    return EndFinallyAction::Jumped;
-                }
-                // No more finallies — perform the return.
-                if frame_idx == entry_frame_depth {
-                    self.pop_frame();
-                    EndFinallyAction::EntryReturn(v)
-                } else {
-                    self.complete_inline_frame(v);
-                    EndFinallyAction::Continue
-                }
-            }
-            Some(super::value::FrameCompletion::Throw(e)) => {
-                // Re-raise.  handle_exception handles cross-frame routing
-                // (intermediate finallies + entry frame boundary).  If no
-                // handler, propagate as VmError.
-                if self.handle_exception(e, entry_frame_depth) {
-                    return EndFinallyAction::Jumped;
-                }
-                while self.frames.len() > entry_frame_depth + 1 {
-                    let frame = self.frames.pop().unwrap();
-                    self.close_upvalues(&frame.local_upvalue_ids);
-                    self.stack.truncate(frame.cleanup_base);
-                }
-                EndFinallyAction::ThrowUncaught(e)
-            }
-        }
-    }
-
-    /// Route a pending abrupt completion (from [`super::value::FrameCompletion`])
-    /// to the next outer finally block on the current frame, if any.
-    ///
-    /// Pops handlers that cannot host the completion (catch-only handlers,
-    /// skipped for Return completions per §13.15 since `.return(v)` must
-    /// bypass `catch`), truncates the stack, and writes `pending_completion`
-    /// on the frame so the reached finally's trailing `Op::EndFinally` will
-    /// resume propagation.  Returns the bytecode offset to jump to, or
-    /// `None` if no outer finally exists in the current frame.
-    ///
-    /// Invariant: `finally_ip == Some(_)` in a handler whose try
-    /// statement has a finally clause — the compiler emits a valid
-    /// `finally_ip` for every such handler (including the
-    /// try/finally-without-catch layout).  `None` means the original
-    /// bytecode encoded `u32::MAX` for the no-slot sentinel.
-    pub(super) fn route_to_next_finally(
-        &mut self,
-        completion: super::value::FrameCompletion,
-    ) -> Option<usize> {
-        let frame = self
-            .frames
-            .last_mut()
-            .expect("route_to_next_finally runs inside an active frame");
-        while let Some(handler) = frame.exception_handlers.pop() {
-            if let Some(ip) = handler.finally_ip {
-                let target_ip = ip as usize;
-                let stack_depth = handler.stack_depth;
-                frame.pending_completion = Some(Box::new(completion));
+    /// ECMA-262 §14.15.3. Leaving an active finally abruptly supersedes
+    /// its completion. A catch nested *inside* it stops unwinding earlier.
+    pub(super) fn route_abrupt(&mut self, completion: FrameCompletion) -> bool {
+        let frame = self.frames.last_mut().expect("active frame");
+        while let Some(entry) = frame.exception_handlers.pop() {
+            let HandlerEntry::Protected {
+                catch_ip,
+                finally_ip,
+                stack_depth,
+            } = entry
+            else {
+                continue;
+            };
+            if let (FrameCompletion::Throw(_), Some(ip)) = (completion, catch_ip) {
                 self.stack.truncate(stack_depth);
-                return Some(target_ip);
+                frame.ip = ip as usize;
+                return true;
             }
-            // Catch-only handler: skip for abrupt completions that bypass
-            // catch (Return).  Throw is routed by `handle_exception`, not
-            // this function, so we'd only get here with Return in practice
-            // — still skip uniformly for clarity.
+            if let Some(ip) = finally_ip {
+                self.stack.truncate(stack_depth);
+                frame
+                    .exception_handlers
+                    .push(HandlerEntry::Finally(completion));
+                frame.ip = ip as usize;
+                return true;
+            }
         }
-        None
+        false
     }
 
     pub(crate) fn pop_frame(&mut self) {

@@ -220,6 +220,20 @@ impl VmInner {
         use super::host;
         match self.get_object(id).kind {
             ObjectKind::HtmlCollection | ObjectKind::NodeList | ObjectKind::NamedNodeMap => {
+                // Visibility can query other host objects. Finish it before
+                // borrowing the DOM for the indexed or named lookup.
+                if let JsValue::String(sid) = key {
+                    if !matches!(self.get_object(id).kind, ObjectKind::NodeList)
+                        && super::coerce_format::parse_array_index_u32(self.strings.get(sid))
+                            .is_none()
+                    {
+                        match host::named_property_exotic::visible_for_get(self, id, sid) {
+                            Ok(false) => return None,
+                            Err(e) => return Some(Err(e)),
+                            Ok(true) => {}
+                        }
+                    }
+                }
                 let is_live_collection =
                     !matches!(self.get_object(id).kind, ObjectKind::NamedNodeMap);
                 // Two-phase lookup:
