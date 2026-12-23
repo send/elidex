@@ -40,33 +40,17 @@ fn enumerable_values(
     let mut scope = vm.push_stack_scope();
     scope.stack.push(JsValue::Object(id));
     let start = scope.stack.len();
-    if matches!(
-        scope.get_object(id).kind,
-        ObjectKind::Array { .. } | ObjectKind::Ordinary
-    ) {
-        let mut keys = OwnSnapshot::new(&scope, id);
-        while let Some((key, value)) = keys.next_value(&mut scope, true)? {
-            let item = if pairs {
-                let PropertyKey::String(sid) = key.materialize(&mut scope) else {
-                    unreachable!()
-                };
-                JsValue::Object(scope.create_array_object(vec![JsValue::String(sid), value]))
-            } else {
-                value
+    let mut keys = OwnSnapshot::capture(&mut scope, id)?;
+    while let Some((key, value)) = keys.next_value(&mut scope, true)? {
+        let item = if pairs {
+            let PropertyKey::String(sid) = key.materialize(&mut scope) else {
+                unreachable!()
             };
-            scope.stack.push(item);
-        }
-    } else {
-        // Preserve exotic key and value hooks.
-        for sid in collect_own_keys_es_order(&mut scope, id)? {
-            let value = scope.get_property_value(id, PropertyKey::String(sid))?;
-            let item = if pairs {
-                JsValue::Object(scope.create_array_object(vec![JsValue::String(sid), value]))
-            } else {
-                value
-            };
-            scope.stack.push(item);
-        }
+            JsValue::Object(scope.create_array_object(vec![JsValue::String(sid), value]))
+        } else {
+            value
+        };
+        scope.stack.push(item);
     }
     let items = scope.stack.split_off(start);
     Ok(JsValue::Object(scope.create_array_object(items)))
@@ -87,7 +71,7 @@ pub(in super::super) fn native_object_assign(
             continue;
         };
         // ECMA-262 §20.1.2.1. A target setter can change later source descriptors.
-        let mut keys = OwnSnapshot::new(&vm, src_id);
+        let mut keys = OwnSnapshot::capture(&mut vm, src_id)?;
         while let Some((key, value)) = keys.next_value(&mut vm, false)? {
             let js_key = key.as_value(&mut vm, target_id);
             // ECMA-262 §20.1.2.1 step 3.a.iii.2.b: Set with Throw=true.

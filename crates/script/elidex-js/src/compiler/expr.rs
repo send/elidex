@@ -12,6 +12,7 @@ use super::{CompileError, CompileErrorKind};
 use crate::scope::ScopeAnalysis;
 
 use super::expr_assign::{compile_assignment, compile_identifier_load};
+use super::expr_class_field::throw_if_suspending_in_field_initializer;
 use super::expr_member::{
     compile_arguments, compile_call_expr, compile_member_property, compile_optional_chain_expr,
     CallSite,
@@ -214,7 +215,9 @@ pub fn compile_expr(
 
         ExprKind::Await(arg) => {
             compile_expr(fc, prog, analysis, func_scopes, *arg)?;
-            fc.emit(Op::Await);
+            if !throw_if_suspending_in_field_initializer(fc, analysis, "await")? {
+                fc.emit(Op::Await);
+            }
         }
 
         ExprKind::Yield { argument, delegate } => {
@@ -226,15 +229,19 @@ pub fn compile_expr(
                     message: "yield* requires an operand".into(),
                 })?;
                 compile_expr(fc, prog, analysis, func_scopes, arg_id)?;
-                fc.emit(Op::GetIterator);
-                fc.emit(Op::YieldStar);
+                if !throw_if_suspending_in_field_initializer(fc, analysis, "yield*")? {
+                    fc.emit(Op::GetIterator);
+                    fc.emit(Op::YieldStar);
+                }
             } else {
                 if let Some(arg) = argument {
                     compile_expr(fc, prog, analysis, func_scopes, *arg)?;
                 } else {
                     fc.emit(Op::PushUndefined);
                 }
-                fc.emit(Op::Yield);
+                if !throw_if_suspending_in_field_initializer(fc, analysis, "yield")? {
+                    fc.emit(Op::Yield);
+                }
             }
         }
 
@@ -291,7 +298,7 @@ pub fn compile_expr(
         }
 
         ExprKind::Class(class) => {
-            compile_class(fc, prog, analysis, func_scopes, class)?;
+            compile_class(fc, prog, analysis, func_scopes, class, false)?;
         }
 
         // Tagged templates — not yet implemented.

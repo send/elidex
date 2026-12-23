@@ -1,0 +1,34 @@
+# render-constructs allowlist (BX-0). Plan: docs/plans/2026-12-render-constructs-bx0-census-ratchet.md, 4.1.
+# Checker: .claude/tools/render_constructs_ratchet.py. Columns, TAB-separated: section id kind path normalised_text.
+#   section: produce (the five rendering paths' tree writes, creators, marker and content writes) | read (production reads of a marker type)
+#   id: W1-W3, W12-W15, E1, E4-E5 (producers) and K1-K8 (compensating readers); the three producer-side reads carry their producer's ID.
+# Edited by hand only to delete rows. A deletion lands in the commit that deletes or rewrites the line. BX-3 and BX-4 empty the
+# file and BX-5 deletes it. A moved line is a path edit of its row, text and ID unchanged. There is no command that adds a row.
+produce	W1	write	crates/layout/elidex-layout-table/src/fixup.rs	let inserted = dom.insert_children_before(wrapper, &members, reference);
+produce	W2	write	crates/layout/elidex-layout-table/src/fixup.rs	if !dom.insert_children_before(home, &[wrapper], reference) {
+produce	W3	write	crates/layout/elidex-layout-table/src/fixup.rs	let _ = dom.destroy_entity(wrapper);
+produce	W12	write	crates/css/elidex-style/src/pseudo.rs	if dom.world().get::<&PseudoElementMarker>(child).is_ok() && !dom.destroy_entity(child) {
+produce	W13	write	crates/css/elidex-style/src/pseudo.rs	let _ = dom.insert_before(entity, pe_entity, fc);
+produce	W14	write	crates/css/elidex-style/src/pseudo.rs	let _ = dom.append_child(entity, pe_entity);
+produce	W15	write	crates/css/elidex-style/src/pseudo.rs	let _ = dom.append_child(entity, pe_entity);
+produce	E1	create	crates/layout/elidex-layout-table/src/fixup.rs	let wrapper = dom.create_element_with_owner(tag, Attributes::default(), owner);
+produce	E1	mark	crates/layout/elidex-layout-table/src/fixup.rs	.insert(wrapper, (AnonymousTableMarker, style));
+produce	E4	create	crates/css/elidex-style/src/pseudo.rs	let pe_entity = dom.create_text_with_owner(String::new(), owner);
+produce	E4	mark	crates/css/elidex-style/src/pseudo.rs	let _ = dom.world_mut().insert_one(pe_entity, PseudoElementMarker);
+produce	E5	content	crates/css/elidex-style/src/generated_content.rs	let _ = dom.world_mut().insert_one(entity, TextContent(text.into()));
+read	W12	read	crates/css/elidex-style/src/pseudo.rs	if dom.world().get::<&PseudoElementMarker>(child).is_ok() && !dom.destroy_entity(child) {
+read	K1	read	crates/core/elidex-ecs/src/dom/tree/mutation.rs	.get::<&crate::PseudoElementMarker>(child)
+read	K2	read	crates/core/elidex-ecs/src/dom/slot/mod.rs	) && self.world.get::<&PseudoElementMarker>(node).is_err()
+read	K2	read	crates/core/elidex-ecs/src/dom/slot/mod.rs	&& self.world.get::<&PseudoElementMarker>(child).is_err()
+read	K2	read	crates/core/elidex-ecs/src/dom/slot/mod.rs	&& self.world.get::<&PseudoElementMarker>(child).is_err()
+read	K3	read	crates/core/elidex-ecs/src/dom/slot/mutation.rs	if self.world.get::<&PseudoElementMarker>(child).is_ok() || self.is_shadow_root(child) {
+read	K3	read	crates/core/elidex-ecs/src/dom/slot/mutation.rs	if self.world.get::<&PseudoElementMarker>(child).is_ok() || self.is_shadow_root(child) {
+read	K4	read	crates/core/elidex-ecs/src/dom/text_data.rs	if self.world.get::<&crate::PseudoElementMarker>(child).is_ok() {
+read	K5	read	crates/css/elidex-style/src/walk.rs	dom.world().get::<&PseudoElementMarker>(entity).is_ok()
+read	K6	read	crates/core/elidex-render/src/builder/inline.rs	if dom.world().get::<&PseudoElementMarker>(entity).is_ok() {
+read	K6	read	crates/layout/elidex-layout-block/src/table_parts.rs	let generated = dom.world().get::<&PseudoElementMarker>(child).is_ok();
+read	K6	read	crates/layout/elidex-layout-block/src/inline/collect.rs	} else if dom.world().get::<&PseudoElementMarker>(child).is_ok() {
+read	K7	read	crates/core/elidex-ecs/src/dom/slot/evidence.rs	self.world.get::<&crate::PseudoElementMarker>(node).is_ok()
+read	K8	read	crates/dom/elidex-form/src/select/mod.rs	.get::<&elidex_ecs::PseudoElementMarker>(node)
+read	E1	read	crates/layout/elidex-layout-table/src/fixup.rs	dom.world().get::<&AnonymousTableMarker>(node).is_ok()
+read	E5	read	crates/css/elidex-style/src/generated_content.rs	if dom.world().get::<&PseudoElementMarker>(entity).is_ok() {

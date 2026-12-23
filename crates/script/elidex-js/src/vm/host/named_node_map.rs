@@ -118,7 +118,7 @@ impl VmInner {
             kind: ObjectKind::NamedNodeMap,
             storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
             prototype: Some(proto),
-            extensible: false,
+            extensible: true,
         });
         self.named_node_map_states.insert(id, owner);
         id
@@ -170,7 +170,7 @@ fn attribute_names_snapshot(dom: &EcsDom, owner: Entity) -> Vec<elidex_plugin::D
 /// natives invoked on NamedNodeMap wrappers retained across
 /// `Vm::unbind()` — `HostData::dom()` would otherwise assert
 /// `is_bound()` and panic.
-fn attribute_names_snapshot_if_bound(
+pub(super) fn attribute_names_snapshot_if_bound(
     ctx: &mut NativeContext<'_>,
     owner: Entity,
 ) -> Vec<elidex_plugin::DomString> {
@@ -683,12 +683,11 @@ pub(crate) fn try_indexed_get(
                 let qname_sid = vm.strings.intern_dom(name);
                 return Some((owner, qname_sid));
             }
-            if !super::named_property_exotic::visible_for_get(vm, id, sid) {
-                return None;
-            }
             let key_str = vm.strings.dom_string(sid);
             // Bracket access uses the original ID without HTML case folding.
-            names.contains(&key_str).then_some((owner, sid))
+            (names.contains(&key_str)
+                && elidex_dom_api::live_collection::supports_attribute_name(dom, owner, &key_str))
+            .then_some((owner, sid))
         }
         _ => None,
     }

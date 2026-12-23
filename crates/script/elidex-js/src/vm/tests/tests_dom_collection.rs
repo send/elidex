@@ -1054,3 +1054,110 @@ fn borrowed_array_rechecks_inherited_indices_between_callbacks() {
         "own,second,fallback"
     );
 }
+
+#[test]
+fn legacy_own_options_descriptor_flags() {
+    let out = run(r"
+        const select=document.createElement('select');
+        const opt=document.createElement('option');
+        opt.id='first';select.appendChild(opt);
+        const c=select.options;
+        const i=Object.getOwnPropertyDescriptor(c,'0');
+        const n=Object.getOwnPropertyDescriptor(c,'first');
+        [i.writable,i.enumerable,n.writable,n.enumerable,n.value===opt].join();
+    ");
+    assert_eq!(out, "true,true,false,false,true");
+}
+
+#[test]
+fn legacy_own_numeric_names_deduplicate_only_supported_indices() {
+    let out = run(r"
+        const p=document.createElement('div'),e=document.createElement('i');
+        e.id='9';p.appendChild(e);
+        const c=p.children;
+        const names=Object.getOwnPropertyNames(c).join();
+        const missing=Object.getOwnPropertyDescriptor(c,'9')===undefined; e.id='0';
+        [names,missing,Object.getOwnPropertyNames(c).join(),Object.keys(c).join()].join('|')
+    ");
+    assert_eq!(out, "0,9|true|0|0");
+}
+
+#[test]
+fn legacy_own_options_index_mutations() {
+    let out = run(r"
+        const s=document.createElement('select'), c=s.options;
+        const a=document.createElement('option'), b=document.createElement('option');
+        Object.assign(c,{0:a});
+        const added=c.length===1 && c[0]===a;
+        Object.defineProperty(c,'2',{value:b});
+        const gap=c.length===3 && c[2]===b;
+        c[1]=null;
+        c[4294967294]=undefined;
+        const removed=c.length===2 && c[1]===b;
+        const g=document.createElement('optgroup');
+        s.appendChild(g); g.appendChild(a);
+        c[1]=document.createElement('option');
+        const replaced=c[1]!==a && c[1].parentNode===g;
+        let invalid=false;
+        try{c[3]=g;}catch(e){invalid=e instanceof TypeError;}
+        [added,gap,removed,replaced,invalid,c.length].join()
+    ");
+    assert_eq!(out, "true,true,true,true,true,2");
+}
+
+#[test]
+fn legacy_own_readonly_definitions() {
+    let out = run(r"
+        const p=document.createElement('div'),e=document.createElement('i');
+        e.id='x';p.appendChild(e);
+        const c=p.children;
+        let errors=0;
+        try{Object.defineProperty(p.classList,'0',{value:7});}catch(e){if(e instanceof TypeError) errors++;}
+        try{c[0]=7;}catch(e){if(e instanceof TypeError) errors++;}
+        try{Object.defineProperty(c,'x',{value:7});}catch(e){if(e instanceof TypeError) errors++;}
+        try{e.attributes.id=7;}catch(e){if(e instanceof TypeError) errors++;}
+        c['01']=42;
+        [errors,c[0]===e,c.x===e,c['01']].join()
+    ");
+    assert_eq!(out, "4,true,true,42");
+}
+
+#[test]
+fn legacy_own_datalist_indices_are_readonly() {
+    let out = run(r"
+        const d=document.createElement('datalist'), c=d.options;
+        const a=document.createElement('option');
+        let errors=0;
+        try{Object.defineProperty(c,'0',{value:a});}catch(e){if(e instanceof TypeError) errors++;}
+        try{Object.assign(c,{0:a});}catch(e){if(e instanceof TypeError) errors++;}
+        const before=c.length;
+        d.appendChild(a);
+        [errors,before,c[0]===a,Object.getOwnPropertyDescriptor(c,'0').writable,typeof c.add].join()
+    ");
+    assert_eq!(out, "2,0,true,false,undefined");
+}
+
+#[test]
+fn legacy_own_options_sparse_guard_before_mutation() {
+    let out = run(r"
+        const c=document.createElement('select').options;
+        let rejected=false;
+        try{c[100001]=document.createElement('option');}catch(e){rejected=e instanceof TypeError;}
+        [rejected,c.length].join()
+    ");
+    assert_eq!(out, "true,0");
+}
+
+#[test]
+fn legacy_own_options_self_replacement() {
+    let out = run(r"
+        const s=document.createElement('select'), a=document.createElement('option'), b=document.createElement('option');
+        s.appendChild(a); s.appendChild(b);
+        const m=new MutationObserver(()=>{});
+        m.observe(s,{childList:true});
+        s.options[0]=a;
+        const r=m.takeRecords();
+        [r.length,r[0].removedNodes[0]===a,r[1].addedNodes[0]===a,r[1].nextSibling===b,s.options[0]===a].join()
+    ");
+    assert_eq!(out, "2,true,true,true,true");
+}

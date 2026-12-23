@@ -375,20 +375,16 @@ fn c1_13_static_computed_key() {
     );
 }
 
-/// C1-14 (JS part, both): a static field initializer is emitted into the
-/// arrow, so the arrow captures and completes without `VmError::internal`.
-/// The value is today's lexical `this`, not the class (DefineField step 3.a
-/// calls the initializer with the class as receiver): that deviation is
-/// `#11-step9-class-extras`'s, so only completion is asserted.
+/// C1-14 (JS part): a static field initializer is a function of its own with
+/// the class as `this` (ECMA-262 §7.3.32 DefineField step 3.a), so the arrow
+/// around the class neither provides nor captures it.
 #[test]
-fn c1_14_static_field_initializer_completes() {
-    with_vm(|vm| {
-        let r = vm.eval(
-            "function q(){ return (() => class { static x = this })() } \
-             typeof q.call({}) === 'function'",
-        );
-        assert_eq!(r.expect("C1-14: no VmError"), JsValue::Boolean(true));
-    });
+fn c1_14_static_field_initializer_this_is_the_class() {
+    assert_true(
+        "function q(){ return (() => class { static x = this })() } \
+         const C = q.call({}); C.x === C",
+        "C1-14",
+    );
 }
 
 /// C1-14 (Rust part).

@@ -1,36 +1,39 @@
 #!/usr/bin/env bash
-#
-# Asserts that `elidex-ecs`'s `fixtures` feature is enabled from
-# `[dev-dependencies]` only (C0b, D-17 (4)). `fixtures` gates the ownerless node
-# creators; a normal or build edge that turned it on would put them in a product
-# build. Scope (program memo A8): the workspace's default-features build on the
-# host target; an edge behind a member feature no member enables is outside it
-# (the generic guard is `#11-test-only-feature-boundary-guard`).
-#
-# The population comes from cargo, not from manifest text: the tree below carries
-# normal and build edges (a build-dependency's features are on in a product
-# build) and no dev edge, so any `elidex-ecs feature "fixtures"` line in it is a
-# non-dev edge.
+# Check the default workspace build on the host target (C0b, D-17 (4)).
+# Normal and build edges must never enable a workspace crate's fixtures.
+# Inactive feature combinations remain #11-test-only-feature-boundary-guard.
 set -euo pipefail
 
-# A cargo failure aborts here (set -e); it must never read as "no violation".
-tree="$(cargo tree --workspace -e normal,build,features -i elidex-ecs)"
+# Read resolved features, including forwarded features. Cargo failure is fatal.
+# Use Cargo's own package labels as opaque identities in both trees. The
+# depth-zero roots are the workspace members. This also distinguishes a
+# registry crate of the same name without comparing shell and Cargo paths.
+args=(--workspace -e normal,build --prefix none)
+members="$(cargo tree "${args[@]}" --depth 0 --format '{p}|')"
+tree="$(cargo tree "${args[@]}" --format '{p}|{f}|')"
 
-# Matched against the variable, not through a pipe: under pipefail, `grep -q`
-# exiting on an early match SIGPIPEs the writer and the pipeline reads as
-# "no match".
-#
-# Non-vacuity: the tree renders feature nodes (`elidex-ecs feature "default"`
-# is always there), so a flag or format change cannot make the check vacuous.
-if [[ "$tree" != *'elidex-ecs feature "default"'* ]]; then
-  echo 'check-fixture-boundary: cargo tree printed no `elidex-ecs feature "default"` node; refusing to pass on output without feature nodes' >&2
-  exit 1
-fi
+# Require a known member and at least one populated feature list. An empty
+# workspace or a changed output format must not silently pass the check.
+awk -F '[|]' '
+  $0 == "---" { reading_tree = 1; next }
+  !reading_tree { if (NF == 2 && $1 != "") member[$1] = 1; next }
+  ($1 in member) && NF >= 3 {
+    if ($1 ~ /^elidex-ecs v/) ecs = 1
+    if ($2 != "") features = 1
+    if (("," $2 ",") ~ /,fixtures,/) {
+      print "check-fixture-boundary: fixtures enabled outside [dev-dependencies] for " $1 > "/dev/stderr"
+      failed = 1
+    }
+  }
+  END {
+    if (!ecs || !features) {
+      print "check-fixture-boundary: missing workspace member or feature data" > "/dev/stderr"
+      exit 1
+    }
+    if (failed) exit 1
+  }
+' <<<"$members
+---
+$tree"
 
-if [[ "$tree" == *'elidex-ecs feature "fixtures"'* ]]; then
-  echo 'check-fixture-boundary: `fixtures` is enabled outside [dev-dependencies] (normal or build edge):' >&2
-  /usr/bin/grep -F 'elidex-ecs feature "fixtures"' <<<"$tree" >&2 || true
-  exit 1
-fi
-
-echo 'check-fixture-boundary: ok (`fixtures` is not enabled from any normal or build edge of the default-features build)'
+echo 'check-fixture-boundary: ok (no workspace fixtures on normal or build edges)'

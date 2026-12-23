@@ -3,94 +3,19 @@
 //! - `write_number_es`: ECMA-262 §6.1.6.1.20 Number::toString
 //! - `collect_own_keys_es_order`: ECMA-262 §10.1.11.1 OrdinaryOwnPropertyKeys
 
-use super::value::{ObjectId, PropertyKey, StringId, VmError};
+use super::value::{ObjectId, StringId, VmError};
 use super::VmInner;
 
 // ---------------------------------------------------------------------------
 // ES key enumeration order (§10.1.11.1 OrdinaryOwnPropertyKeys)
 // ---------------------------------------------------------------------------
 
-/// Collect own enumerable string keys in ES spec order (§10.1.11.1):
-/// array-index keys in ascending numeric order, then other string keys
-/// in insertion order.
-///
-/// Returns a `Result` so handler-side errors from the
-/// `super::host::dataset::collect_keys` (engine-only) DOMStringMap branch surface
-/// at `Object.keys/values/entries`, `JSON.stringify`, and record-coercion
-/// callers instead of silently degrading to an empty key set.
+/// Snapshot enumerable strings in the receiver's own key order.
 pub(crate) fn collect_own_keys_es_order(
     vm: &mut VmInner,
     obj_id: ObjectId,
 ) -> Result<Vec<StringId>, VmError> {
-    use super::value::ObjectKind;
-
-    // DOMStringMap (HTMLElement.dataset) named-property exotic
-    // [[OwnPropertyKeys]] — supported names are the camelCase form
-    // of every `data-*` attribute on the owner element (WHATWG
-    // HTML §3.2.6).  The wrapper is sealed at construction
-    // (`extensible: false`), so it cannot accumulate ordinary own
-    // properties; the supported names alone make up the full key
-    // set.  Branch off here before the ordinary key collection
-    // because `dataset.keys` needs `&mut VmInner`.
-    #[cfg(feature = "engine")]
-    {
-        let is_dataset = matches!(vm.get_object(obj_id).kind, ObjectKind::DOMStringMap { .. });
-        if is_dataset {
-            if let Some(result) = super::host::dataset::collect_keys(vm, obj_id) {
-                return result;
-            }
-        }
-        // Storage [[OwnPropertyKeys]] — stored keys in insertion
-        // order, prototype-shadowed names filtered. Gated with the rest of the
-        // `Legacy` Web Storage surface (A2): absent in `App`-profile builds.
-        #[cfg(all(feature = "engine", feature = "compat-webapi"))]
-        if matches!(vm.get_object(obj_id).kind, ObjectKind::Storage { .. }) {
-            if let Some(result) = super::host::storage::collect_keys(vm, obj_id) {
-                return result;
-            }
-        }
-    }
-
-    let obj = vm.get_object(obj_id);
-
-    let ObjectKind::StringWrapper(sid) = obj.kind else {
-        return Ok(super::array_index::OwnSnapshot::new(vm, obj_id).enumerable_strings(vm));
-    };
-    let string_len = vm.strings.get(sid).len();
-
-    let mut index_keys: Vec<(u32, StringId)> = Vec::new();
-    let mut other_keys: Vec<StringId> = Vec::new();
-
-    // Add StringWrapper index keys
-    #[allow(clippy::cast_possible_truncation)]
-    for idx in 0..string_len {
-        let key_str = idx.to_string();
-        let sid = vm.strings.intern(&key_str);
-        index_keys.push((idx as u32, sid));
-    }
-
-    let obj = vm.get_object(obj_id);
-    for (k, attrs) in obj.storage.iter_keys(&vm.shapes) {
-        if !attrs.enumerable {
-            continue;
-        }
-        let sid = match k {
-            PropertyKey::String(s) => s,
-            PropertyKey::Symbol(_) => continue,
-        };
-        match parse_array_index_u32(vm.strings.get(sid)) {
-            Some(idx) => index_keys.push((idx, sid)),
-            None => other_keys.push(sid),
-        }
-    }
-
-    index_keys.sort_by_key(|(idx, _)| *idx);
-    index_keys.dedup_by_key(|(idx, _)| *idx);
-
-    let mut keys = Vec::with_capacity(index_keys.len() + other_keys.len());
-    keys.extend(index_keys.into_iter().map(|(_, sid)| sid));
-    keys.extend(other_keys);
-    Ok(keys)
+    super::array_index::OwnSnapshot::capture(vm, obj_id)?.enumerable_strings(vm)
 }
 
 /// Parse a WTF-16 string as an ES array index (0..2^32-2). Returns `None` for

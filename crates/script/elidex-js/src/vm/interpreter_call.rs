@@ -420,7 +420,6 @@ impl VmInner {
             home_class,
             kind,
             generator: None,
-            pending_completion: None,
         };
 
         // Async / generator: the coroutine owns the frame (see
@@ -577,7 +576,6 @@ impl VmInner {
             home_class,
             kind: FrameKind::Function,
             generator: None,
-            pending_completion: None,
         };
 
         // Register the frame before the first allocation: the frame can be
