@@ -28,11 +28,7 @@ pub(in crate::block) fn shift_block_children(
     if delta.abs() < f32::EPSILON {
         return;
     }
-    let v = if wm.is_horizontal() {
-        Vector::y_only(delta)
-    } else {
-        Vector::x_only(delta)
-    };
+    let v = wm.block_vector(delta);
     // Margin-collapse is an ancestor reposition of an already-built subtree, so a
     // standalone box fragment under it moves too (no own-fragment exclusion).
     shift_descendants_inner(dom, children, v, true, None, None, is_probe);

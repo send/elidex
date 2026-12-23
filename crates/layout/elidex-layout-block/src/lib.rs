@@ -18,13 +18,11 @@ pub mod table_parts;
 #[path = "source_progress/ordered_map.rs"]
 mod ordered_map;
 
-use std::cell::RefCell;
-
 use elidex_ecs::{EcsDom, Entity};
 use elidex_plugin::{CssSize, EdgeSizes, LayoutBox, Point, Size};
 use elidex_text::FontDatabase;
 
-use crate::block::float::FloatContext;
+use crate::block::float::FloatFrame;
 
 // Re-export all helpers for backward compatibility.
 pub use helpers::{
@@ -457,12 +455,12 @@ pub struct LayoutInput<'a> {
     pub font_db: &'a FontDatabase,
     /// Recursion depth guard.
     pub depth: u32,
-    /// Float context from the nearest ancestor BFC.
+    /// Floats of the nearest ancestor BFC, seen from `offset`.
     ///
     /// Non-BFC blocks forward this to children for float propagation
-    /// (CSS 2.1 9.5). BFC-establishing elements create their own
-    /// `FloatContext` and ignore this field.
-    pub float_ctx: Option<&'a RefCell<FloatContext>>,
+    /// (CSS 2.1 9.5), moved to each child's own start. BFC-establishing
+    /// elements create their own `FloatContext` and ignore this field.
+    pub float_ctx: Option<FloatFrame<'a>>,
     /// Viewport dimensions for fixed positioning.
     ///
     /// Set at the root layout and propagated downward. Fixed-positioned

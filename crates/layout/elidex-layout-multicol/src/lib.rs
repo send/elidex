@@ -177,11 +177,6 @@ pub fn layout_multicol(
             }
             Segment::Spanner(spanner_entity) => {
                 // Lay out spanner at full container width.
-                let (spanner_x, spanner_y) = if is_horizontal {
-                    (content_origin.x, content_origin.y + block_cursor)
-                } else {
-                    (content_origin.x + block_cursor, content_origin.y)
-                };
                 let spanner_input = LayoutInput {
                     available_height_if_indefinite: None,
                     basis: elidex_layout_block::PercentageBasis::new(
@@ -211,7 +206,7 @@ pub fn layout_multicol(
                             Some(content_inline)
                         },
                     },
-                    offset: Point::new(spanner_x, spanner_y),
+                    offset: content_origin + wm.block_vector(block_cursor),
                     font_db: input.font_db,
                     depth: input.depth + 1,
                     float_ctx: None,
