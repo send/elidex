@@ -163,13 +163,17 @@ pub(crate) fn try_set(
     if !vm.is_bound() {
         return Some(Ok(()));
     }
-    let mut ctx = NativeContext::new_call(vm);
+    let mark = vm.element_queue_length();
     let result = invoke_dom_api(
-        &mut ctx,
+        &mut NativeContext::new_call(vm),
         "dataset.set",
         entity,
         &[JsValue::String(key_sid), JsValue::String(val_sid)],
     );
+    let thrown = result
+        .as_ref()
+        .map_or_else(VmError::thrown_value, |_| JsValue::Undefined);
+    vm.leave_element_queue(mark, &[JsValue::Object(id), value, thrown]);
     Some(result.map(|_| ()))
 }
 
@@ -189,13 +193,17 @@ pub(crate) fn try_delete(
         Ok(false) => return None,
         Err(e) => return Some(Err(e)),
     }
-    let mut ctx = NativeContext::new_call(vm);
+    let mark = vm.element_queue_length();
     let result = invoke_dom_api(
-        &mut ctx,
+        &mut NativeContext::new_call(vm),
         "dataset.delete",
         entity,
         &[JsValue::String(key_sid)],
     );
+    let thrown = result
+        .as_ref()
+        .map_or_else(VmError::thrown_value, |_| JsValue::Undefined);
+    vm.leave_element_queue(mark, &[JsValue::Object(id), thrown]);
     Some(result.map(|_| true))
 }
 
