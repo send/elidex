@@ -1,8 +1,10 @@
 //! Resolving flexible lengths (CSS Flexbox 1 §9.7) through `layout_tree`. Every case runs as a
 //! row 600px wide and as a column 600px high; `width` stands for the main size in the cases.
 //! Margins and paddings are the same on all sides. An empty item has an automatic minimum of 0.
+//! `item>child` is an item with one child.
 
 use super::column_flex_cross::Page;
+use super::column_flex_main::check as check_auto_height;
 use super::*;
 use std::fmt::Write as _;
 
@@ -31,7 +33,14 @@ fn check(cases: &[Case<'_>]) {
             let container = page.add(page.body, &css);
             let nodes: Vec<_> = items
                 .iter()
-                .map(|css| page.add(container, &axis(css)))
+                .map(|css| {
+                    let (own, child) = css.split_once('>').unwrap_or((css, ""));
+                    let item = page.add(container, &axis(own));
+                    if !child.is_empty() {
+                        page.add(item, &axis(child));
+                    }
+                    item
+                })
                 .collect();
             page.layout();
             let origin = get_layout(&page.dom, container).content.origin;
@@ -236,6 +245,122 @@ fn a_share_of_zero_free_space_leaves_the_flex_base_size() {
             "width:601px;height:601px",
             items,
             &[[0., 400.], [400., 200.]],
+        ),
+    ]);
+}
+
+/// §9.2 step 3: under `border-box` the inner flex base size is negative where the padding is
+/// larger than the specified size. The comments give outer sizes.
+#[test]
+fn a_border_box_base_size_is_not_floored_at_zero() {
+    check(&[
+        // The base sizes are 0 and 0: 150 each.
+        (
+            "width:300px;height:300px",
+            &[
+                "flex:1 1 0px;box-sizing:border-box;padding:20px;min-width:0",
+                "flex:1 1 0px;min-width:40px",
+            ],
+            &[[0., 150.], [150., 150.]],
+        ),
+        // Two cards with different paddings are equal.
+        (
+            "width:300px;height:300px",
+            &[
+                "flex:1;box-sizing:border-box;padding:10px>width:20px",
+                "flex:1;box-sizing:border-box;padding:40px>width:20px",
+            ],
+            &[[0., 150.], [150., 150.]],
+        ),
+        // `flex-basis:auto`: 20 and 100, and 90 more for each.
+        (
+            "width:300px;height:300px",
+            &[
+                "flex:1 1 auto;width:20px;box-sizing:border-box;padding:30px",
+                "flex:1 1 auto;width:100px",
+            ],
+            &[[0., 110.], [110., 190.]],
+        ),
+        // 33.33 each is below the padding of the first: frozen at 40. Then 30 each.
+        (
+            "width:100px;height:100px",
+            &[
+                "flex:1;box-sizing:border-box;padding:20px",
+                "flex:1",
+                "flex:1",
+            ],
+            &[[0., 40.], [40., 30.], [70., 30.]],
+        ),
+    ]);
+}
+
+/// The hypothetical size is floored at zero, so step 3 freezes such an item in a line that
+/// shrinks, and its negative base size is not in the scaled flex shrink factors.
+#[test]
+fn an_item_with_a_negative_base_size_does_not_shrink() {
+    check(&[
+        (
+            "width:300px;height:300px",
+            &[
+                "flex:1 1 0px;box-sizing:border-box;padding:20px;min-width:0",
+                "flex:0 1 400px",
+            ],
+            &[[0., 40.], [40., 260.]],
+        ),
+        (
+            "width:300px;height:300px",
+            &[
+                "flex:0 1 auto;width:20px;box-sizing:border-box;padding:30px",
+                "flex:0 1 100px",
+                "flex:0 1 300px",
+            ],
+            &[[0., 60.], [60., 60.], [120., 180.]],
+        ),
+        // A factor of zero in a line that grows.
+        (
+            "width:300px;height:300px",
+            &["flex:0 0 0px;box-sizing:border-box;padding:20px", "flex:1"],
+            &[[0., 40.], [40., 260.]],
+        ),
+    ]);
+}
+
+#[test]
+fn an_auto_height_with_a_negative_base_size() {
+    check_auto_height(&[
+        // The desired flex fractions are 50 + 20 and 30; with 70 both are 70 high.
+        (
+            "",
+            &[
+                "flex:1 1 0px;box-sizing:border-box;padding:10px>height:50px",
+                "flex:1 1 0px>height:30px",
+            ],
+            140.,
+            &[[0., 70.], [70., 70.]],
+        ),
+        // The first has a content box of zero. The fraction is zero, not the negative one of
+        // the second.
+        (
+            "",
+            &[
+                "flex:0 1 auto;height:20px;box-sizing:border-box;padding:30px",
+                "flex:0 1 200px>height:80px",
+            ],
+            260.,
+            &[[0., 60.], [60., 200.]],
+        ),
+        // The contribution is capped by the base size, but not below zero.
+        (
+            "",
+            &["flex:0 1 0px;box-sizing:border-box;padding:10px;min-height:0>height:50px"],
+            20.,
+            &[[0., 20.]],
+        ),
+        (
+            "",
+            &["flex:1 0 0px;box-sizing:border-box;padding:10px;min-height:0>height:50px"],
+            70.,
+            &[[0., 70.]],
         ),
     ]);
 }
