@@ -17,6 +17,7 @@ mod app;
 pub(crate) mod chrome;
 mod content;
 mod document_activation;
+pub(crate) use document_activation::PreEvalFrameInputs;
 pub use document_activation::{build_pipeline_from_loaded, build_pipeline_from_url};
 use document_activation::{DocumentActivation, DocumentGeneration};
 mod gpu;
@@ -24,7 +25,7 @@ pub mod ipc;
 pub(crate) mod key_map;
 mod pipeline;
 mod task_turn;
-pub use pipeline::{build_pipeline_interactive, PreEvalFrameInputs, PreEvalFrameState};
+pub use pipeline::{build_pipeline_interactive, PreEvalFrameState};
 // `pub(crate)` builders keep their crate-only visibility across the move — the
 // re-export mirrors the original in-`lib.rs` `pub(crate) fn` reach so every
 // `crate::build_pipeline_*` call site stays identical.

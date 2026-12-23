@@ -298,13 +298,16 @@ pub(super) fn handle_navigate(
     let network_handle = Rc::clone(&state.pipeline.network_handle);
     let font_db = Arc::clone(&state.pipeline.font_db);
 
-    match elidex_navigation::load_document(
-        url,
-        &network_handle,
-        request,
-        elidex_plugin::SandboxingFlagSet::unsandboxed(),
-    ) {
-        Ok(loaded) => {
+    let accepted = elidex_navigation::receive_document(url, request, &network_handle)
+        .and_then(|response| response.accept(elidex_navigation::Embedding::TopLevel));
+
+    match accepted {
+        Ok(accepted) => {
+            let loaded = elidex_navigation::publish_document(
+                accepted,
+                &network_handle,
+                elidex_plugin::SandboxingFlagSet::unsandboxed(),
+            );
             // The committed document's URL is the post-redirect `loaded.url`, not the
             // requested `url` (`LoadedDocument::url`): the pipeline builder installs
             // it, and the history entry, the notification and the title below read
@@ -327,7 +330,7 @@ pub(super) fn handle_navigate(
             // bridge is seeded from this snapshot inside the builder — the fresh
             // document's bridge would otherwise default to 1×/Light). Read the
             // **latest browser-published** snapshot from the viewport cell *after* the
-            // blocking `load_document` above returns: a resize/scale change that landed
+            // blocking load above returns: a resize/scale change that landed
             // during the load is observed by construction, where the old
             // `state.pipeline.viewport` snapshot would be stale. `seq` re-bases this
             // document's high-water mark below.
@@ -507,7 +510,7 @@ fn same_document_step(
 ) -> bool {
     // Update the current document URL: the shell copy (the relative-URL base for
     // the next navigation) + the runtime's `current_url` (`location.*` /
-    // `document.URL`). No `load_document`, no pipeline rebuild.
+    // `document.URL`). No fetch, no pipeline rebuild.
     state.pipeline.url = Some(target.clone());
     state.pipeline.runtime.set_current_url(Some(target.clone()));
     // For fresh fragment navigations, content mode replaces on URL equality
