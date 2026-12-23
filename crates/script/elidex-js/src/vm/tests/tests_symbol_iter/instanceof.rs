@@ -115,7 +115,7 @@ fn instanceof_global_constructors() {
         // Global bindings live in a separate table and need not appear
         // in Object.getOwnPropertyNames(globalThis). Inspect both stores.
         let global = vm.inner.global_object;
-        let mut bindings = vm.inner.globals.clone();
+        let mut names: std::collections::HashSet<_> = vm.inner.globals.keys().copied().collect();
         for key in OwnSnapshot::capture(&mut vm.inner, global)
             .unwrap()
             .into_keys()
@@ -123,17 +123,15 @@ fn instanceof_global_constructors() {
             let PropertyKey::String(name) = key.materialize(&mut vm.inner) else {
                 continue;
             };
-            if let Ok(value) = vm
-                .inner
-                .get_property_value(global, PropertyKey::String(name))
-            {
-                bindings.entry(name).or_insert(value);
-            }
+            names.insert(name);
         }
         let mut failures = Vec::new();
         let mut saw_object = false;
-        for (key, value) in bindings {
-            let JsValue::Object(id) = value else { continue };
+        for key in names {
+            let Ok(JsValue::Object(id)) = vm.inner.get_property_val(JsValue::Object(global), key)
+            else {
+                continue;
+            };
             let name = vm.get_string(key);
             // ECMA-262 §28.2.2: Proxy has no prototype property.
             if name == "Proxy" || !is_constructor(&vm.inner, id) {
@@ -141,7 +139,7 @@ fn instanceof_global_constructors() {
             }
             saw_object |= name == "Object";
             let lhs = vm.eval("({})").unwrap();
-            if vm.inner.op_instanceof(lhs, value).is_err() {
+            if vm.inner.op_instanceof(lhs, JsValue::Object(id)).is_err() {
                 failures.push(name);
             }
         }
