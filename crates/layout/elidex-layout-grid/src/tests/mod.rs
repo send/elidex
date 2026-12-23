@@ -49,6 +49,7 @@ fn do_layout_grid(
     layout_grid(dom, entity, &input, layout_child).layout_box
 }
 
+mod abspos_area;
 mod alignment_box;
 mod baseline;
 mod blockification;

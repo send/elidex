@@ -494,10 +494,11 @@ pub(crate) fn resolve_grid_abspos_cb(
     col: &GridAxisInfo<'_>,
     row: &GridAxisInfo<'_>,
     grid: &crate::position::GridPlacement<'_>,
-    padding_box: &Rect,
+    content: Rect,
+    padding: EdgeSizes,
 ) -> Rect {
     let Some(style) = elidex_layout_block::try_get_style(dom, child) else {
-        return *padding_box;
+        return content.expand(padding);
     };
 
     let columns = col.edges(
@@ -512,7 +513,7 @@ pub(crate) fn resolve_grid_abspos_cb(
         grid.row_tracks,
         grid.row_positions,
     );
-    grid.abspos_area(columns, rows, padding_box)
+    grid.abspos_area(columns, rows, content, padding)
 }
 
 impl GridAxisInfo<'_> {

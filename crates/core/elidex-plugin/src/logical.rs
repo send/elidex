@@ -5,7 +5,7 @@
 //! to/from physical coordinates via [`WritingModeContext`].
 
 use crate::computed_style::{Direction, WritingMode};
-use crate::layout_types::{EdgeSizes, Rect, Size};
+use crate::layout_types::{EdgeSizes, Rect, Size, Vector};
 
 /// Context for converting between logical and physical coordinates.
 ///
@@ -52,6 +52,18 @@ impl WritingModeContext {
             self.writing_mode,
             WritingMode::VerticalRl | WritingMode::SidewaysRl
         )
+    }
+
+    /// A physical displacement of `block` along the block axis: down in `horizontal-tb`,
+    /// right in the vertical modes. The physical direction is the same whether or not the
+    /// block direction is reversed.
+    #[must_use]
+    pub fn block_vector(self, block: f32) -> Vector {
+        if self.is_horizontal() {
+            Vector::y_only(block)
+        } else {
+            Vector::x_only(block)
+        }
     }
 }
 
@@ -312,6 +324,14 @@ mod tests {
 
         assert!(!vertical_lr().is_horizontal());
         assert!(!vertical_lr().is_block_reversed());
+    }
+
+    #[test]
+    fn block_vector_follows_the_physical_block_axis() {
+        assert_eq!(ltr_horizontal().block_vector(3.0), Vector::new(0.0, 3.0));
+        assert_eq!(rtl_horizontal().block_vector(3.0), Vector::new(0.0, 3.0));
+        assert_eq!(vertical_lr().block_vector(3.0), Vector::new(3.0, 0.0));
+        assert_eq!(vertical_rl().block_vector(3.0), Vector::new(3.0, 0.0));
     }
 
     #[test]

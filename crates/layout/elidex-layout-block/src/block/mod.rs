@@ -446,7 +446,15 @@ pub fn layout_block_inner(
             offset: Point::new(content_x, content_y),
             font_db,
             depth: depth + 1,
-            float_ctx: input.float_ctx,
+            float_ctx: input.float_ctx.map(|floats| {
+                // From the physical start, the side `content_x` and `content_y` are
+                // measured from, also in vertical-rl.
+                floats.moved_by(if is_horizontal {
+                    top + border.top + padding.top
+                } else {
+                    left + border.left + padding.left
+                })
+            }),
             scroll_limits: input.scroll_limits,
             viewport: input.viewport,
             fragmentainer: child_fragmentainer.as_ref(),
@@ -457,7 +465,7 @@ pub fn layout_block_inner(
         };
         // HTML §15.5.3: a button establishes a new formatting context for its contents.
         let is_bfc = matches!(input.item_context, crate::ItemContext::Independent)
-            || establishes_bfc(&style)
+            || establishes_bfc(&style, input.basis.writing_mode)
             || lays_out_children;
         let mut result =
             stack_block_children(dom, &children, &child_input, layout_child, is_bfc, entity);
@@ -725,8 +733,14 @@ pub fn layout_block_inner(
 ///
 /// Elements that establish a BFC prevent margin collapse with children.
 /// CSS Multi-column L1 §3.1: multicol containers also establish a BFC.
-fn establishes_bfc(style: &elidex_plugin::ComputedStyle) -> bool {
-    style.float != Float::None
+/// CSS Writing Modes 4 §3.2: so does a block container whose `writing-mode` value is not
+/// that of its parent box, `parent_mode`. So the boxes that share a BFC share a block axis.
+fn establishes_bfc(
+    style: &elidex_plugin::ComputedStyle,
+    parent_mode: elidex_plugin::WritingMode,
+) -> bool {
+    style.writing_mode != parent_mode
+        || style.float != Float::None
         || matches!(style.position, Position::Absolute | Position::Fixed)
         || style.overflow_x != Overflow::Visible
         || style.overflow_y != Overflow::Visible
