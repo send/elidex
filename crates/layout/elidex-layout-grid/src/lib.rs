@@ -162,22 +162,19 @@ pub fn layout_grid(
         // Block available = content_width (physical width = block direction).
         (
             inline_h,
-            assigned_block.reference_or_else(|| {
-                (style.width != elidex_plugin::Dimension::Auto).then_some(content_width)
-            }),
+            assigned_block.reference_or_else(|| (!style.width.is_auto()).then_some(content_width)),
         )
     };
 
     let used_block = assigned_block.used.or(block_available);
     let mut gap_col =
-        elidex_layout_block::resolve_dimension_value(style.column_gap, container_inline_size, 0.0)
+        elidex_layout_block::resolve_dimension_value(&style.column_gap, container_inline_size, 0.0)
             .max(0.0);
-    let mut gap_row = elidex_layout_block::resolve_dimension_value(
-        style.row_gap,
-        block_available.unwrap_or(0.0),
-        0.0,
-    )
-    .max(0.0);
+    let mut gap_row = style
+        .row_gap
+        .used_value(block_available)
+        .unwrap_or_default()
+        .max(0.0);
 
     // Explicit tracks can size a grid even when it has no children.
     let children = elidex_layout_block::composed_children_flat(dom, entity);
@@ -475,11 +472,11 @@ pub fn layout_grid(
     // sizing, then resolve against the resulting content box for layout.
     let total_row_size = track::total_track_size(&row_tracks, gap_row);
     if block_available.is_none()
-        && matches!(style.row_gap, elidex_plugin::Dimension::Percentage(_))
+        && style.row_gap.depends_on_percentage()
         && !(row_track_list.is_subgrid() && input.subgrid.and_then(|sg| sg.row_gap).is_some())
     {
-        gap_row =
-            elidex_layout_block::resolve_dimension_value(style.row_gap, total_row_size, 0.).max(0.);
+        gap_row = elidex_layout_block::resolve_dimension_value(&style.row_gap, total_row_size, 0.)
+            .max(0.);
         row_positions = track::compute_track_positions(&row_tracks, gap_row);
     }
     // --- Parse break token for resumption ---

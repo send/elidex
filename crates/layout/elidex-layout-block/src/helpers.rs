@@ -50,22 +50,22 @@ pub fn sanitize_edge_values(top: f32, right: f32, bottom: f32, left: f32) -> Edg
 pub fn resolve_padding(style: &ComputedStyle, containing_width: f32) -> EdgeSizes {
     EdgeSizes {
         top: sanitize_non_negative(resolve_dimension_value(
-            style.padding.top,
+            &style.padding.top,
             containing_width,
             0.0,
         )),
         right: sanitize_non_negative(resolve_dimension_value(
-            style.padding.right,
+            &style.padding.right,
             containing_width,
             0.0,
         )),
         bottom: sanitize_non_negative(resolve_dimension_value(
-            style.padding.bottom,
+            &style.padding.bottom,
             containing_width,
             0.0,
         )),
         left: sanitize_non_negative(resolve_dimension_value(
-            style.padding.left,
+            &style.padding.left,
             containing_width,
             0.0,
         )),
@@ -115,10 +115,10 @@ pub fn resolve_box_model(
 #[must_use]
 pub fn resolve_margins(style: &ComputedStyle, containing_inline_size: f32) -> EdgeSizes {
     EdgeSizes::new(
-        crate::block::resolve_margin(style.margin_top, containing_inline_size),
-        crate::block::resolve_margin(style.margin_right, containing_inline_size),
-        crate::block::resolve_margin(style.margin_bottom, containing_inline_size),
-        crate::block::resolve_margin(style.margin_left, containing_inline_size),
+        crate::block::resolve_margin(&style.margin_top, containing_inline_size),
+        crate::block::resolve_margin(&style.margin_right, containing_inline_size),
+        crate::block::resolve_margin(&style.margin_bottom, containing_inline_size),
+        crate::block::resolve_margin(&style.margin_left, containing_inline_size),
     )
 }
 
@@ -165,12 +165,8 @@ pub fn block_pb(wm: &WritingModeContext, padding: &EdgeSizes, border: &EdgeSizes
 /// - Percentage: relative to `containing`
 /// - Auto: returns `auto_value`
 #[must_use]
-pub fn resolve_dimension_value(dim: Dimension, containing: f32, auto_value: f32) -> f32 {
-    match dim {
-        Dimension::Length(px) => px,
-        Dimension::Percentage(pct) => elidex_plugin::css_resolve::percentage_of(containing, pct),
-        Dimension::Auto => auto_value,
-    }
+pub fn resolve_dimension_value(dim: &Dimension, containing: f32, auto_value: f32) -> f32 {
+    dim.used_value(Some(containing)).unwrap_or(auto_value)
 }
 
 /// Resolve a `Dimension` to a pixel value for min/max constraints.
@@ -180,20 +176,16 @@ pub fn resolve_dimension_value(dim: Dimension, containing: f32, auto_value: f32)
 /// `default_value`. Negative results are clamped to 0.
 #[must_use]
 pub fn resolve_min_max(
-    dim: Dimension,
+    dim: &Dimension,
     containing: impl Into<Option<f32>>,
     default_value: f32,
 ) -> f32 {
-    match dim {
-        Dimension::Length(px) if px.is_finite() => px.max(0.0),
-        Dimension::Percentage(pct) => containing
-            .into()
-            .filter(|size| (0.0..f32::MAX / 2.).contains(size))
-            .map_or(default_value, |size| {
-                elidex_plugin::css_resolve::percentage_of(size, pct).clamp(0., f32::MAX)
-            }),
-        _ => default_value,
-    }
+    let basis = containing
+        .into()
+        .filter(|n| (0.0..f32::MAX / 2.).contains(n));
+    dim.used_value(basis)
+        .filter(|x| x.is_finite())
+        .map_or(default_value, |x| x.max(0.))
 }
 
 /// Clamp `value` between `min` and `max`, with `min` winning on conflict.

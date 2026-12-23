@@ -72,10 +72,10 @@ pending-migration:C-3b	crates/dom/elidex-dom-api/src/element/layout_query.rs	.ge
 test	crates/dom/elidex-dom-api/src/element/layout_query.rs	LayoutBox {
 test	crates/dom/elidex-dom-api/src/element/layout_query.rs	let lb = LayoutBox {
 import	crates/dom/elidex-dom-api/src/element/layout_query.rs	use elidex_plugin::{ComputedStyle, JsValue, LayoutBox, Position};
-import	crates/layout/elidex-layout-block/src/block/children/helpers.rs	BoxSizing, Dimension, Display, EdgeSizes, Float, LayoutBox, Point, WritingModeContext,
+import	crates/layout/elidex-layout-block/src/block/children/helpers.rs	use elidex_plugin::{BoxSizing, Display, EdgeSizes, Float, LayoutBox, Point, WritingModeContext};
 producer	crates/layout/elidex-layout-block/src/block/children/helpers.rs	let lb = LayoutBox {
 producer	crates/layout/elidex-layout-block/src/block/mod.rs	) -> LayoutBox {
-import	crates/layout/elidex-layout-block/src/block/mod.rs	CssSize, Dimension, Display, EdgeSizes, Float, LayoutBox, LogicalEdges, Overflow, Point,
+import	crates/layout/elidex-layout-block/src/block/mod.rs	CssSize, Display, EdgeSizes, Float, LayoutBox, LogicalEdges, Overflow, Point, Position, Rect,
 producer	crates/layout/elidex-layout-block/src/block/mod.rs	let lb = LayoutBox {
 type-def	crates/layout/elidex-layout-block/src/inline/mod.rs	pub(crate) use elidex_plugin::LayoutBox;
 producer	crates/layout/elidex-layout-block/src/inline/pack/boxes.rs	let lb = LayoutBox {
@@ -96,7 +96,7 @@ producer	crates/layout/elidex-layout-block/src/positioned/layout.rs	let lb = eli
 producer	crates/layout/elidex-layout-block/src/positioned/mod.rs	lb: &mut elidex_plugin::LayoutBox,
 pending-migration:C-3c	crates/layout/elidex-layout-flex/src/baseline.rs	if let Ok(child_lb) = dom.world().get::<&elidex_plugin::LayoutBox>(item.entity) {
 pending-migration:C-3c	crates/layout/elidex-layout-flex/src/lib.rs	.get::<&LayoutBox>(first_item.entity)
-import	crates/layout/elidex-layout-flex/src/lib.rs	FlexBasis, FlexDirection, FlexWrap, JustifyContent, LayoutBox, Point, Rect, WritingMode,
+import	crates/layout/elidex-layout-flex/src/lib.rs	FlexDirection, FlexWrap, JustifyContent, LayoutBox, Point, Rect, WritingMode,
 producer	crates/layout/elidex-layout-flex/src/lib.rs	let lb = LayoutBox {
 import	crates/layout/elidex-layout-grid/src/lib.rs	AlignItems, EdgeSizes, GridAutoFlow, GridLine, GridTrackList, JustifyItems, LayoutBox, Point,
 producer	crates/layout/elidex-layout-grid/src/lib.rs	let lb = LayoutBox {

@@ -136,17 +136,17 @@ pub(super) fn own_sizing_of(
     };
     let (preferred, min, max, other_min) = if horizontal {
         (
-            style.width,
-            style.min_width,
-            style.max_width,
-            style.min_height,
+            &style.width,
+            &style.min_width,
+            &style.max_width,
+            &style.min_height,
         )
     } else {
         (
-            style.height,
-            style.min_height,
-            style.max_height,
-            style.min_width,
+            &style.height,
+            &style.min_height,
+            &style.max_height,
+            &style.min_width,
         )
     };
     let border_box = style.box_sizing == BoxSizing::BorderBox;
@@ -157,21 +157,18 @@ pub(super) fn own_sizing_of(
             sanitize(size).max(0.0)
         }
     };
-    let stated = |dim: Dimension| match dim {
-        Dimension::Length(px) if px.is_finite() => Stated::Length(content_box(px, edges)),
-        Dimension::Percentage(_) => Stated::Cyclic,
-        _ => Stated::Auto,
+    let stated = |dim: &Dimension| {
+        if dim.depends_on_percentage() {
+            Stated::Cyclic
+        } else {
+            dim.used_value(None)
+                .map_or(Stated::Auto, |px| Stated::Length(content_box(px, edges)))
+        }
     };
-    let min = match min {
-        Dimension::Length(px) if px.is_finite() => content_box(px, edges),
-        _ => 0.0,
-    };
+    let min = content_box(min.used_value(Some(0.)).unwrap_or_default(), edges);
     let natural = crate::helpers::replaced_size(dom, entity, None);
     let transferred_min = natural.and_then(|natural| natural.ratio).and_then(|ratio| {
-        let Dimension::Length(px) = other_min else {
-            return None;
-        };
-        px.is_finite().then(|| {
+        other_min.used_value(Some(0.)).map(|px| {
             let other = content_box(px, other_edges);
             if horizontal {
                 other * ratio
