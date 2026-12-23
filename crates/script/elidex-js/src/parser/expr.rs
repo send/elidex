@@ -284,7 +284,7 @@ impl Parser<'_> {
     }
 
     fn parse_yield_expression(&mut self, start: Span) -> NodeId<Expr> {
-        // E3: §14.4 — yield expression is not allowed in generator parameter defaults
+        // E3: §15.5.1 — yield expression is not allowed in generator parameter defaults
         if self.context.in_generator_params {
             self.error(
                 JsParseErrorKind::UnexpectedToken,

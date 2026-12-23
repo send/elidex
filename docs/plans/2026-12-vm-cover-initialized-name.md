@@ -31,7 +31,7 @@
 | `do;while(a)b()` | §12.10.1 | do-while の後の `;` は同じ行でも補う |
 | `class C { static(){} }` | §15.7 | `(` `=` `;` `}` の前の `static` は名前 |
 | `async => 1`、`for await (async of c)` | §15.3、§14.7.5 | `async x =>` 以外の `async` は識別子 |
-| `yield*` の後の改行 | §14.4 | `yield*` は operand が必須 |
+| `yield*` の後の改行 | §15.5 | `yield*` は operand が必須 |
 | `class C extends new B {}` | §15.7 | heritage は LeftHandSideExpression |
 
 **式を pattern か代入の target にする所の全部** (code で確かめた)
