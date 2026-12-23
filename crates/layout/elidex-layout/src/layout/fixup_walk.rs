@@ -30,12 +30,12 @@ use elidex_layout_block::positioned;
 use elidex_layout_block::MAX_LAYOUT_DEPTH;
 use elidex_plugin::{ComputedStyle, Display};
 
-/// Where layout starts on the root.
+/// Where layout starts on the Document.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Entry {
-    /// [`super::layout_root`]: the root is dispatched, or its children are stacked.
+    /// [`super::layout_document`]: its children are stacked.
     Screen,
-    /// [`super::layout_page_entry`]: the root is dispatched.
+    /// [`super::layout_page_entry`]: the Document is dispatched.
     Paged,
 }
 
@@ -58,31 +58,25 @@ enum Task {
     Positioned(Visit),
 }
 
-/// Run table fixup on every parent that layout from `root` reaches, before that layout.
-pub(super) fn fixup_before_layout(dom: &mut EcsDom, root: Entity, entry: Entry) {
+/// Run table fixup on every parent that layout from `document` reaches, before that layout.
+pub(super) fn fixup_before_layout(dom: &mut EcsDom, document: Entity, entry: Entry) {
     let top = Visit {
-        entity: root,
+        entity: document,
         depth: 0,
         viewport: true,
     };
     let mut tasks = Vec::new();
-    let root_display = dom
-        .world()
-        .get::<&ComputedStyle>(root)
-        .map(|style| style.display)
-        .ok();
-    match (entry, root_display) {
-        (Entry::Screen, Some(Display::None)) => return,
-        // `layout_root`: a document or a boxless root stacks its children, then lays out
-        // its positioned descendants (`finish_initial_positions`).
-        (Entry::Screen, None | Some(Display::Contents)) => {
+    match entry {
+        // `layout_document` stacks the children, then lays out the positioned
+        // descendants (`finish_initial_positions`).
+        Entry::Screen => {
             tasks.push(Task::Positioned(top));
-            let children = elidex_layout_block::composed_children_flat(dom, root);
+            let children = elidex_layout_block::composed_children_flat(dom, document);
             let mut next = Vec::new();
             flow(dom, &children, 0, true, &mut next);
             tasks.extend(next.into_iter().rev());
         }
-        _ => tasks.push(Task::Dispatch(top)),
+        Entry::Paged => tasks.push(Task::Dispatch(top)),
     }
     while let Some(task) = tasks.pop() {
         let mut next = Vec::new();
@@ -104,7 +98,7 @@ fn dispatch(dom: &mut EcsDom, visit: Visit, next: &mut Vec<Task>) {
     }
     let contains = dispatch_children(dom, visit, &style, next);
     // `dispatch_layout_child` finishes the paged document's initial containing block.
-    let document = visit.depth == 0 && visit.viewport && dom.document_root() == Some(visit.entity);
+    let document = visit.depth == 0 && visit.viewport && dom.is_document_root(visit.entity);
     if contains || document {
         next.push(Task::Positioned(visit));
     }
@@ -186,7 +180,7 @@ fn dispatch_children(
                 return false;
             }
             let root = depth == 0 && dom.get_parent(entity).is_none();
-            let document = root && dom.document_root() == Some(entity);
+            let document = root && dom.is_document_root(entity);
             let standalone = root && (!document || !viewport);
             let children = elidex_layout_block::composed_children_flat(dom, entity);
             if !children.is_empty() && depth < MAX_LAYOUT_DEPTH {

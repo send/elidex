@@ -174,3 +174,39 @@ fn document_root_set_by_create() {
     let root = dom.create_document_root();
     assert_eq!(dom.document_root(), Some(root));
 }
+
+#[test]
+fn a_new_document_root_replaces_the_earlier_one() {
+    let mut dom = EcsDom::new();
+    let first = dom.create_document_root();
+    assert!(dom.is_document_root(first));
+    let second = dom.create_document_root();
+    assert_eq!(dom.document_root(), Some(second));
+    assert!(dom.is_document_root(second) && !dom.is_document_root(first));
+}
+
+#[test]
+fn a_destroyed_document_is_not_the_root() {
+    let mut dom = EcsDom::new();
+    let first = dom.create_document_root();
+    assert!(dom.destroy_entity(first));
+    assert_eq!(dom.document_root(), None);
+    let second = dom.create_document_root();
+    assert_eq!(dom.document_root(), Some(second));
+}
+
+#[test]
+fn a_copy_of_the_document_is_not_the_root() {
+    let mut dom = EcsDom::new();
+    let root = dom.create_document_root();
+    let html = dom.create_element_ownerless_fixture("html", Attributes::default());
+    assert!(dom.append_child(root, html));
+    let deep = dom
+        .clone_subtree(root, NewNodeOwner::Document(root))
+        .unwrap();
+    let shallow = dom
+        .clone_node_shallow(root, NewNodeOwner::Document(root))
+        .unwrap();
+    assert!(!dom.is_document_root(deep) && !dom.is_document_root(shallow));
+    assert_eq!(dom.document_root(), Some(root));
+}

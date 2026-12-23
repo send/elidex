@@ -1,6 +1,6 @@
 //! Paged display-list construction and margin-box painting.
 
-use super::{find_roots, place_glyphs, walk, PaintContext};
+use super::{place_glyphs, walk, PaintContext};
 use crate::display_list::{DisplayItem, DisplayList};
 use crate::font_cache::FontCache;
 use elidex_ecs::EcsDom;
@@ -30,6 +30,7 @@ pub fn build_paged_display_lists(
 ) -> crate::display_list::PagedDisplayList {
     use crate::display_list::{DisplayList, PagedDisplayList};
 
+    let document = dom.document_root();
     let total_pages = page_fragments.len();
     let mut pages = Vec::with_capacity(total_pages);
 
@@ -68,11 +69,10 @@ pub fn build_paged_display_lists(
                 continuation_entities: None,
             };
 
-            let roots = find_roots(dom);
-            for root in roots {
+            if let Some(document) = document {
                 walk(
                     &mut ctx,
-                    root,
+                    document,
                     0,
                     &elidex_plugin::transform_math::Perspective::default(),
                     false,
@@ -134,8 +134,7 @@ pub fn build_paged_display_lists_interleaved(
 ) -> crate::display_list::PagedDisplayList {
     use crate::display_list::{DisplayList, PagedDisplayList};
 
-    let roots = find_roots(dom);
-    let Some(root) = roots.first().copied() else {
+    let Some(document) = elidex_layout::document_to_print(dom) else {
         return PagedDisplayList {
             pages: Vec::new(),
             page_size: page_ctx.select(1, false).geometry.sheet,
@@ -144,7 +143,7 @@ pub fn build_paged_display_lists_interleaved(
 
     let mode = elidex_layout::principal_writing_mode(dom);
     let (phase1_fragments, tokens) =
-        elidex_layout::layout_pages_with_tokens(dom, root, page_ctx, font_db, mode);
+        elidex_layout::layout_pages_with_tokens(dom, document, page_ctx, font_db, mode);
     let total_pages = phase1_fragments.len();
 
     // Phase 2: interleaved layout + render per page.
@@ -160,7 +159,7 @@ pub fn build_paged_display_lists_interleaved(
         // Re-layout this fragment with the correct generation stamp.
         let area = page_ctx.select(page_num, false).geometry.area();
         let outcome = elidex_layout::layout_page_entry(
-            dom, root, area, font_db, prev_token, generation, mode,
+            dom, document, area, font_db, prev_token, generation, mode,
         )
         .expect("the count pass accepted this page area");
         let is_blank = outcome.layout_box.content.size.height < 0.5
@@ -204,16 +203,13 @@ pub fn build_paged_display_lists_interleaved(
                 },
             };
 
-            let roots = find_roots(&*dom);
-            for r in roots {
-                walk(
-                    &mut ctx,
-                    r,
-                    0,
-                    &elidex_plugin::transform_math::Perspective::default(),
-                    false,
-                );
-            }
+            walk(
+                &mut ctx,
+                document,
+                0,
+                &elidex_plugin::transform_math::Perspective::default(),
+                false,
+            );
             counter_state = ctx.counter_state;
         }
 

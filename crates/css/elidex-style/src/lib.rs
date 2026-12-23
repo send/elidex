@@ -350,7 +350,7 @@ pub fn resolved_value_for_element(
 }
 
 use resolve::ResolveContext;
-use walk::{find_roots, walk_tree, WalkState};
+use walk::{walk_tree, WalkState};
 
 /// No-op hint generator: produces no extra declarations.
 fn no_hints(_entity: Entity, _dom: &EcsDom) -> Vec<Declaration> {
@@ -432,14 +432,13 @@ fn apply_document_style(
     viewport: Size,
     media_env: MediaEnvironment,
 ) -> ViewportOverflow {
+    let Some(document) = dom.document_root() else {
+        return ViewportOverflow::default();
+    };
     let ctx = ResolveContext {
         viewport,
         ..ResolveContext::default()
     };
-    // Find the document root (entity with children but no parent and no TagType).
-    // Fallback: walk all entities with TagType that have no parent.
-    let roots = find_roots(dom);
-
     let default_parent = ComputedStyle::default();
 
     let mut total_shadow_css = 0;
@@ -450,28 +449,23 @@ fn apply_document_style(
         depth: 0,
         active_slots: std::collections::HashSet::new(),
         effective_parent: None,
-        document_element: dom
-            .document_root()
-            .and_then(|root| dom.first_element_child(root)),
+        document_element: dom.first_element_child(document),
         total_shadow_css: &mut total_shadow_css,
     };
-    for root in roots {
-        state.depth = 0;
-        walk_tree(
-            dom,
-            root,
-            cascade::ElementSheets::document(all_sheets),
-            &default_parent,
-            &mut state,
-        );
-    }
+    walk_tree(
+        dom,
+        document,
+        cascade::ElementSheets::document(all_sheets),
+        &default_parent,
+        &mut state,
+    );
 
     // Final phase: resolve CSS counters + generated content (pseudo `content`,
     // list-item markers) in document order now that the cascade has spawned
     // pseudo entities and attached every `ComputedStyle`. Writes resolved text
     // to ECS components layout + render read (single source — One-issue-one-way).
-    generated_content::resolve_generated_content(dom);
+    generated_content::resolve_document(dom, document);
 
     // Propagate root overflow to viewport (CSS Overflow L3 §3.1).
-    walk::propagate_root_overflow(dom)
+    walk::propagate_root_overflow(dom, document)
 }
