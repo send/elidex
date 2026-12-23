@@ -217,3 +217,25 @@ fn gaps_margins_and_paddings_take_free_space() {
         &[[10., 110.], [150., 130.], [300., 300.]],
     )]);
 }
+
+#[test]
+fn a_share_of_zero_free_space_leaves_the_flex_base_size() {
+    let items: &[&str] = &["flex:0 1 600px;max-width:400px", "flex:0 1 200px"];
+    check(&[
+        // Shrink. -200 gives 450 and 150; the first is frozen at 400. Then nothing remains
+        // and the second has its flex base size, not the 150 of the round before.
+        ("", items, &[[0., 400.], [400., 200.]]),
+        // -201 gives 449.25 and 149.75; then -1 remains.
+        (
+            "width:599px;height:599px",
+            items,
+            &[[0., 400.], [400., 199.]],
+        ),
+        // The hypothetical sizes leave space: grow. The factors are zero, so both are frozen.
+        (
+            "width:601px;height:601px",
+            items,
+            &[[0., 400.], [400., 200.]],
+        ),
+    ]);
+}
