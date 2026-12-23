@@ -772,6 +772,7 @@ mod tests {
             (&[(XFO, "SAMEORIGIN,")], &same, false),
             (&[(XFO, "ALLOWALL,")], &same, false),
             (&[(XFO, "\"a, DENY\"")], &same, true),
+            (&[(XFO, "\"a, DENY, b\"")], &same, true),
             (&[(XFO, "\"DENY, x\""), (XFO, "DENY")], &same, false),
             (
                 &[(CSP, "default-src 'self', frame-ancestors 'none'")],
