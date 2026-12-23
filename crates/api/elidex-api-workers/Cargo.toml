@@ -11,6 +11,7 @@ keywords = ["browser-engine", "web-workers"]
 categories = ["web-programming"]
 
 [dependencies]
+elidex-api-fetch.workspace = true
 crossbeam-channel = { workspace = true }
 elidex-plugin = { workspace = true }
 url = { workspace = true }

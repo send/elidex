@@ -14,28 +14,7 @@
 
 use url::Url;
 
-/// JavaScript MIME types accepted for worker scripts (WHATWG HTML §10.2.4 —
-/// "fetch a classic worker script", essence check against the JavaScript MIME
-/// type set defined in MIME Sniffing §4.6 — the full essence list, incl. the
-/// `ecmascript` / `x-` family and the legacy `text/javascript1.x` essences).
-pub const JS_MIME_TYPES: &[&str] = &[
-    "application/ecmascript",
-    "application/javascript",
-    "application/x-ecmascript",
-    "application/x-javascript",
-    "text/ecmascript",
-    "text/javascript",
-    "text/javascript1.0",
-    "text/javascript1.1",
-    "text/javascript1.2",
-    "text/javascript1.3",
-    "text/javascript1.4",
-    "text/javascript1.5",
-    "text/jscript",
-    "text/livescript",
-    "text/x-ecmascript",
-    "text/x-javascript",
-];
+pub use elidex_api_fetch::JS_MIME_TYPES;
 
 /// Failure reasons for worker-script setup. The binding layer maps each to the
 /// spec-mandated DOM exception (URL/origin → `SecurityError`/`TypeError`,
@@ -181,35 +160,64 @@ pub fn validate_credentials(cred_opt: Option<&str>) -> Result<String, WorkerScri
     Ok(cred.to_string())
 }
 
-/// Validate a fetched worker-script response and decode its body to source
-/// text (WHATWG HTML §10.2.4 — "fetch a classic worker script": the response
-/// must be a 2xx and, when a `Content-Type` is present, carry a JavaScript MIME
-/// type). The same algorithm validates `importScripts(...)` responses.
-///
-/// `content_type` is the raw `Content-Type` header value (parameters such as
-/// `; charset=utf-8` are stripped before the essence comparison).
+/// Which classic script fetch produced a response.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScriptKind {
+    /// HTML, fetch a classic worker script, response step 3.
+    Dedicated,
+    /// Service Workers, Update, processResponse step 7.
+    Service,
+    /// HTML, fetch a classic worker-imported script, step 7.
+    Imported,
+}
+
+/// Validate a dedicated worker script with an already combined Content-Type.
 ///
 /// # Errors
-/// [`WorkerScriptError::InvalidMimeType`] for a non-JavaScript essence and
-/// [`WorkerScriptError::BadStatus`] for a non-2xx status.
+/// Returns a status or MIME error for an unusable response.
 pub fn validate_worker_script_response(
     content_type: Option<&str>,
     status: u16,
     body: &[u8],
     url: &Url,
 ) -> Result<String, WorkerScriptError> {
-    if let Some(ct) = content_type {
-        let mime = ct
-            .split(';')
-            .next()
-            .unwrap_or("")
-            .trim()
-            .to_ascii_lowercase();
-        if !mime.is_empty() && !JS_MIME_TYPES.contains(&mime.as_str()) {
-            return Err(WorkerScriptError::InvalidMimeType(mime));
-        }
-    }
+    validate_script(
+        ScriptKind::Dedicated,
+        content_type.unwrap_or_default(),
+        status,
+        body,
+        url,
+    )
+}
 
+/// Validate a fetched script using its final URL and all Content-Type fields.
+///
+/// # Errors
+/// Returns a status or MIME error for an unusable response.
+pub fn validate_fetched_script(
+    kind: ScriptKind,
+    headers: &[(String, String)],
+    status: u16,
+    body: &[u8],
+    url: &Url,
+) -> Result<String, WorkerScriptError> {
+    // Fetch §2.2.2, get a header value before splitting quoted fields.
+    let combined = headers
+        .iter()
+        .filter(|(name, _)| name.eq_ignore_ascii_case("content-type"))
+        .map(|(_, value)| value.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    validate_script(kind, &combined, status, body, url)
+}
+
+fn validate_script(
+    kind: ScriptKind,
+    content_type: &str,
+    status: u16,
+    body: &[u8],
+    url: &Url,
+) -> Result<String, WorkerScriptError> {
     if !(200..300).contains(&status) {
         return Err(WorkerScriptError::BadStatus {
             status,
@@ -217,6 +225,15 @@ pub fn validate_worker_script_response(
         });
     }
 
+    // Only the top-level classic worker algorithm exempts non-HTTP(S) URLs.
+    if kind != ScriptKind::Dedicated || matches!(url.scheme(), "http" | "https") {
+        let essence = elidex_api_fetch::script_mime_essence(content_type).unwrap_or_default();
+        if !elidex_api_fetch::is_javascript_mime_essence(essence) {
+            return Err(WorkerScriptError::InvalidMimeType(
+                essence.to_ascii_lowercase(),
+            ));
+        }
+    }
     Ok(String::from_utf8_lossy(body).to_string())
 }
 
@@ -315,6 +332,45 @@ mod tests {
     }
 
     #[test]
+    fn classic_worker_data_url_skips_mime_check() {
+        let url = Url::parse("data:text/plain,1").unwrap();
+        assert_eq!(
+            validate_worker_script_response(Some("text/plain"), 200, b"1", &url),
+            Ok("1".to_string())
+        );
+    }
+
+    #[test]
+    fn script_kind_and_combined_content_type() {
+        let data = Url::parse("data:text/plain,1").unwrap();
+        for kind in [ScriptKind::Service, ScriptKind::Imported] {
+            assert!(matches!(
+                validate_fetched_script(kind, &[], 200, b"1", &data),
+                Err(WorkerScriptError::InvalidMimeType(_))
+            ));
+        }
+        let mut headers = vec![
+            ("Content-Type".into(), "text/plain".into()),
+            (
+                "CONTENT-TYPE".into(),
+                r#"TEXT/JAVASCRIPT;p="a,text/plain,b", */*, bad"#.into(),
+            ),
+        ];
+        for kind in [
+            ScriptKind::Dedicated,
+            ScriptKind::Service,
+            ScriptKind::Imported,
+        ] {
+            assert!(validate_fetched_script(kind, &headers, 200, b"1", &base()).is_ok());
+        }
+        headers.push(("content-type".into(), "text/html".into()));
+        assert!(matches!(
+            validate_fetched_script(ScriptKind::Dedicated, &headers, 200, b"1", &base()),
+            Err(WorkerScriptError::InvalidMimeType(_))
+        ));
+    }
+
+    #[test]
     fn response_mime_and_status() {
         let url = base();
         assert_eq!(
@@ -329,8 +385,15 @@ mod tests {
             &url
         )
         .is_ok());
-        // absent Content-Type is permitted.
-        assert!(validate_worker_script_response(None, 200, b"1", &url).is_ok());
+        for missing in [None, Some(""), Some("  "), Some("; charset=utf-8")] {
+            assert!(
+                matches!(
+                    validate_worker_script_response(missing, 200, b"1", &url),
+                    Err(WorkerScriptError::InvalidMimeType(_))
+                ),
+                "{missing:?}"
+            );
+        }
         // wrong MIME rejected.
         assert!(matches!(
             validate_worker_script_response(Some("text/html"), 200, b"1", &url),
