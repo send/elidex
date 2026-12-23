@@ -674,3 +674,26 @@ fn every_turn_runs_the_report() {
         assert_eq!(log(vm), "pump");
     });
 }
+
+#[test]
+fn a_custom_race_callback_throw_rejects_only_the_discarded_child() {
+    with_logging_vm(|vm| {
+        vm.eval(
+            "
+            const input = Promise.resolve(1);
+            let child;
+            class Child extends Promise { constructor(e) { super(e); child = this } }
+            input.constructor = { [Symbol.species]: Child };
+            function C(e) { e(() => { throw 42 }, () => {}) }
+            C.resolve = x => x;
+            document.addEventListener('unhandledrejection', e => {
+                log.push(e.promise === child ? 'child' : 'other');
+            });
+            Promise.race.call(C, [input]);
+        ",
+        )
+        .unwrap();
+        vm.eval("0").unwrap();
+        assert_eq!(log(vm), "42,child");
+    });
+}

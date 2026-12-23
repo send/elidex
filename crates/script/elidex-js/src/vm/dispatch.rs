@@ -76,10 +76,9 @@ impl VmInner {
                         // `ReturnCompletion(undefined)`.
                         FrameKind::Function => JsValue::Undefined,
                     };
-                    self.pop_frame();
-                    return Ok(completion);
+                    return self.finish_frame(completion);
                 }
-                self.complete_inline_frame(JsValue::Undefined);
+                self.complete_inline_frame(JsValue::Undefined, entry_frame_depth)?;
                 continue;
             }
 
@@ -523,10 +522,9 @@ impl VmInner {
                 Op::Return => {
                     let val = self.pop()?;
                     if frame_idx == entry_frame_depth {
-                        self.pop_frame();
-                        return Ok(val);
+                        return self.finish_frame(val);
                     }
-                    self.complete_inline_frame(val);
+                    self.complete_inline_frame(val, entry_frame_depth)?;
                 }
                 Op::ReturnUndefined => {
                     if frame_idx == entry_frame_depth {
@@ -547,16 +545,11 @@ impl VmInner {
                             // §10.2.2 [[Construct]] returns thisArg for a base
                             // constructor (step 13) or reads the derived
                             // binding via ? GetThisBinding (steps 14–17).
-                            // VM-defined substitution in complete_inline_frame
-                            // or construct_synchronous can mask an uninitialized
-                            // binding (conformance defect, R-JS-2). §9.1.1.3.3
-                            // step 2 requires ReferenceError in that case.
                             FrameKind::Function => JsValue::Undefined,
                         };
-                        self.pop_frame();
-                        return Ok(return_val);
+                        return self.finish_frame(return_val);
                     }
-                    self.complete_inline_frame(JsValue::Undefined);
+                    self.complete_inline_frame(JsValue::Undefined, entry_frame_depth)?;
                 }
 
                 // ── Property access (Step 4 stubs) ──────────────────
@@ -835,10 +828,9 @@ impl VmInner {
                         FrameCompletion::Return(value) => {
                             if !self.route_abrupt(saved) {
                                 if frame_idx == entry_frame_depth {
-                                    self.pop_frame();
-                                    return Ok(value);
+                                    return self.finish_frame(value);
                                 }
-                                self.complete_inline_frame(value);
+                                self.complete_inline_frame(value, entry_frame_depth)?;
                             }
                         }
                     }
@@ -1161,29 +1153,31 @@ impl VmInner {
         }
     }
 
-    /// Pop a non-entry call frame pushed by the single dispatcher, restore
-    /// parent state, and push the return value onto the caller's stack.
-    ///
-    /// An object wins (ECMA-262 §10.2.2 step 12). VM-defined fallback
-    /// uses the frame's current `new_instance` when set. Step 13 allows
-    /// thisArg only for base. Applying this to derived constructors is a
-    /// conformance defect (R-JS-2). Steps 14–17 require TypeError for a
-    /// non-undefined primitive and GetThisBinding for undefined, throwing
-    /// ReferenceError if uninitialized (§9.1.1.3.3 step 2).
-    pub(crate) fn complete_inline_frame(&mut self, return_value: JsValue) {
-        let frame = self.frames.pop().unwrap();
-        self.close_upvalues(&frame.local_upvalue_ids);
-        let final_val = if let Some(instance_id) = frame.new_instance {
-            if matches!(return_value, JsValue::Object(_)) {
-                return_value
-            } else {
-                JsValue::Object(instance_id)
-            }
+    /// ECMA-262 §10.2.2 steps 12–17. Both inline and reentrant runs
+    /// must read the live receiver before dropping a constructor frame.
+    fn finish_frame(&mut self, value: JsValue) -> Result<JsValue, VmError> {
+        let frame = self.frames.last().unwrap();
+        let result = if !frame.mode.is_construct() || matches!(value, JsValue::Object(_)) {
+            Ok(value)
+        } else if !self.get_compiled(frame.func_id).is_derived_ctor {
+            Ok(frame.new_instance.map_or(value, JsValue::Object))
+        } else if !matches!(value, JsValue::Undefined) {
+            Err(VmError::type_error(
+                "Derived constructor must return an object or undefined",
+            ))
         } else {
-            return_value
+            self.this_binding(&frame.this_env)?
         };
-        self.stack.truncate(frame.cleanup_base);
-        self.stack.push(final_val);
+        self.pop_frame();
+        result
+    }
+
+    fn complete_inline_frame(&mut self, value: JsValue, depth: usize) -> Result<(), VmError> {
+        match self.finish_frame(value) {
+            Ok(value) => self.stack.push(value),
+            Err(error) => self.throw_error(error, depth)?,
+        }
+        Ok(())
     }
 
     // Helper methods live in dispatch_helpers.rs.

@@ -47,18 +47,14 @@ pub enum UpvalueState {
 
 /// The non-lexical part of a Function Environment Record's
 /// \[\[ThisBindingStatus\]\] together with its \[\[ThisValue\]\]
-/// (ECMA-262 Function Environment Records, Table 17).  Only `initialized`
-/// exists while every construct frame is bound at entry (the
-/// pre-allocation contract); `uninitialized` lands with its first
-/// constructor in R-JS-3 (`docs/plans/2026-11-vm-native-construct-r-js.md`
-/// §1.3.1, slot `#11-vm-derived-constructor-this-binding`).  Until then two
-/// throws are missing, defects against the spec owned by that slot:
-/// GetThisBinding step 2 (`this` before `super()` in a derived constructor
-/// throws a ReferenceError) and BindThisValue step 2 (a second `super()`
-/// throws a ReferenceError).  `lexical` is not a state of this record: a
-/// lexical (arrow) frame holds a handle to its enclosing record instead
-/// (`FrameThisEnv::lexical`).
+/// (ECMA-262 Function Environment Records, Table 17). Derived constructors
+/// carry a pre-allocated receiver until super() initializes the binding.
+/// GetThisBinding (§9.1.1.3.3 step 2) throws before that transition.
+/// BindThisValue step 2 (rejecting a second super call) remains open under
+/// `#11-vm-derived-constructor-this-binding`. Arrows share the enclosing record.
+#[derive(Clone, Copy)]
 enum ThisBinding {
+    Uninitialized(JsValue),
     /// \[\[ThisBindingStatus\]\] is `initialized`; the value is \[\[ThisValue\]\].
     Initialized(JsValue),
 }
@@ -84,7 +80,7 @@ impl ThisEnvironment {
     /// The value the collector traces from a boxed record (read only).
     pub(in crate::vm) fn traced_value(&self) -> Option<JsValue> {
         match &self.binding {
-            ThisBinding::Initialized(v) => Some(*v),
+            ThisBinding::Initialized(v) | ThisBinding::Uninitialized(v) => Some(*v),
         }
     }
 }
@@ -128,6 +124,17 @@ impl FrameThisEnv {
         Self(FrameThisRepr::Inline(ThisEnvironment {
             binding: ThisBinding::Initialized(v),
         }))
+    }
+
+    /// ECMA-262 §10.2.2 step 6 skips OrdinaryCallBindThis for derived constructors.
+    pub(super) fn for_construct(receiver: JsValue, derived: bool) -> Self {
+        if derived {
+            Self(FrameThisRepr::Inline(ThisEnvironment {
+                binding: ThisBinding::Uninitialized(receiver),
+            }))
+        } else {
+            Self::bound(receiver)
+        }
     }
 
     /// An arrow frame: its closure's handle, or `Unobserved` when the
@@ -178,21 +185,21 @@ impl VmInner {
             .frames
             .last()
             .ok_or_else(|| VmError::internal("box_this_environment: no frame"))?;
-        let value = match &frame.this_env.0 {
+        let binding = match &frame.this_env.0 {
             FrameThisRepr::Cell(id) => return Ok(*id),
             FrameThisRepr::Unobserved => {
                 debug_assert!(false, "{UNOBSERVED}");
                 return Err(VmError::internal(UNOBSERVED));
             }
-            FrameThisRepr::Inline(r) => match &r.binding {
-                ThisBinding::Initialized(v) => *v,
-            },
+            FrameThisRepr::Inline(r) => r.binding,
         };
-        let fresh = ThisEnvironment {
-            binding: ThisBinding::Initialized(value),
-        };
+        // An arrow can invoke super even after its constructor has returned.
+        let constructor = frame.home_class.zip(match frame.mode {
+            CallMode::Construct { new_target } => Some(new_target),
+            CallMode::Call => None,
+        });
         let id = ThisEnvId(self.alloc_object(Object {
-            kind: ObjectKind::ThisEnvironment(fresh),
+            kind: ObjectKind::ThisEnvironment(ThisEnvironment { binding }, constructor),
             storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
             prototype: None,
             extensible: false,
@@ -212,6 +219,44 @@ impl VmInner {
         &self,
         env: &FrameThisEnv,
     ) -> Result<Result<JsValue, VmError>, VmError> {
+        match self.binding_record(env)?.binding {
+            ThisBinding::Initialized(v) => Ok(Ok(v)),
+            ThisBinding::Uninitialized(_) => Ok(Err(VmError::reference_error(
+                "Must call super() before accessing this",
+            ))),
+        }
+    }
+
+    /// SuperCall (§13.3.7.1) needs the receiver even before GetThisBinding
+    /// succeeds. An arrow uses the constructor captured by the same cell.
+    pub(super) fn super_receiver(
+        &self,
+        frame: &CallFrame,
+    ) -> Result<(ObjectId, ObjectId, JsValue), VmError> {
+        let (record, home, target) = match &frame.this_env.0 {
+            FrameThisRepr::Inline(record) => {
+                let (Some(home), CallMode::Construct { new_target }) =
+                    (frame.home_class, frame.mode)
+                else {
+                    return Err(VmError::syntax_error("'super' keyword unexpected here"));
+                };
+                (record, home, new_target)
+            }
+            FrameThisRepr::Cell(id) => {
+                let ObjectKind::ThisEnvironment(record, Some((home, target))) =
+                    &self.get_object(id.0).kind
+                else {
+                    return Err(VmError::syntax_error("'super' keyword unexpected here"));
+                };
+                (record, *home, *target)
+            }
+            FrameThisRepr::Unobserved => return Err(VmError::internal("unobserved super call")),
+        };
+        let (ThisBinding::Uninitialized(v) | ThisBinding::Initialized(v)) = record.binding;
+        Ok((home, target, v))
+    }
+
+    fn binding_record<'a>(&'a self, env: &'a FrameThisEnv) -> Result<&'a ThisEnvironment, VmError> {
         const UNOBSERVED: &str =
             "this_binding: read of an unobserved arrow frame's this-environment";
         let record = match &env.0 {
@@ -222,9 +267,7 @@ impl VmInner {
                 return Err(VmError::internal(UNOBSERVED));
             }
         };
-        match &record.binding {
-            ThisBinding::Initialized(v) => Ok(Ok(*v)),
-        }
+        Ok(record)
     }
 
     /// Today's swap of the pre-allocated receiver for the value `super()`
@@ -256,7 +299,7 @@ impl VmInner {
 
     fn this_environment_record(&self, id: ThisEnvId) -> Result<&ThisEnvironment, VmError> {
         match &self.get_object(id.0).kind {
-            ObjectKind::ThisEnvironment(r) => Ok(r),
+            ObjectKind::ThisEnvironment(r, _) => Ok(r),
             _ => Err(VmError::internal(
                 "this-environment handle names no this-environment",
             )),
@@ -268,7 +311,7 @@ impl VmInner {
         id: ThisEnvId,
     ) -> Result<&mut ThisEnvironment, VmError> {
         match &mut self.get_object_mut(id.0).kind {
-            ObjectKind::ThisEnvironment(r) => Ok(r),
+            ObjectKind::ThisEnvironment(r, _) => Ok(r),
             _ => Err(VmError::internal(
                 "this-environment handle names no this-environment",
             )),
@@ -345,12 +388,7 @@ pub struct CallFrame {
     /// Stack position to truncate to on return (accounts for callee/receiver
     /// slots below `base` that the caller left on the stack).
     pub cleanup_base: usize,
-    /// VM-defined fallback for non-object returns, updated by `super()`.
-    /// Distinct from `new.target`. Using this for derived constructors
-    /// is a conformance defect (R-JS-2). ECMA-262 §10.2.2 steps 13–17
-    /// reserve thisArg for base. Derived requires TypeError for a primitive
-    /// other than undefined and GetThisBinding for undefined, throwing
-    /// ReferenceError if uninitialized (§9.1.1.3.3 step 2).
+    /// Base receiver. Derived returns read the shared this-environment.
     pub new_instance: Option<ObjectId>,
     /// `[[Call]]` vs `[[Construct]]` discipline for this frame
     /// (ECMA-262 §10.2.1 / §10.2.2). Replaces the pre-D-17b-r1

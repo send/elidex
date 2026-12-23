@@ -742,7 +742,7 @@ fn replace_child_fires_disconnected_for_replaced_element() {
         "globalThis.__log = []; \
          globalThis.__nextId = 0; \
          class MyEl extends HTMLElement { \
-             constructor() { globalThis.__nextId++; this._id = globalThis.__nextId; } \
+             constructor() { super(); globalThis.__nextId++; this._id = globalThis.__nextId; } \
              connectedCallback() { globalThis.__log.push('C' + this._id); } \
              disconnectedCallback() { globalThis.__log.push('D' + this._id); } \
          } \
@@ -797,6 +797,44 @@ fn attribute_key_observed_names_are_exact_during_upgrade_and_mutation() {
         "log.join(',')",
     );
     assert_eq!(out, "true:null:before,true:before:null,true:null:after");
+}
+
+#[test]
+fn derived_binding_custom_element_creation_paths() {
+    let mut parsed =
+        elidex_html_parser::parse_html("<!doctype html><body><x-cell></x-cell></body>");
+    let mut session = SessionCore::new();
+    let mut vm = Vm::new();
+    #[allow(unsafe_code)]
+    // SAFETY: both borrowed resources outlive vm and are untouched until unbind.
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut parsed.dom, parsed.document);
+    }
+    vm.eval(
+        "globalThis.parsed=document.querySelector('x-cell');
+        globalThis.detached=document.createElement('x-cell');
+        class Cell extends HTMLElement {
+            constructor(){
+                const read=()=>this;
+                let caught=false;
+                try { read() } catch(e) { caught=e instanceof ReferenceError }
+                super();
+                this.ok=caught && read()===this;
+            }
+        }
+        customElements.define('x-cell',Cell);
+        globalThis.created=document.createElement('x-cell');
+        customElements.upgrade(detached)",
+    )
+    .unwrap();
+    let result = vm
+        .eval("[parsed,created,detached].map(el=>String(el.ok)).join(',')")
+        .unwrap();
+    vm.unbind();
+    let JsValue::String(id) = result else {
+        panic!()
+    };
+    assert_eq!(vm.get_string(id), "true,true,true");
 }
 
 // --- Instance fields (ECMA-262 §13.3.7.1 SuperCall evaluation step 12) ---

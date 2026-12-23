@@ -21,7 +21,7 @@
 //! walker (`unwrap_bound_chain` in `vm/host/typed_array_static.rs`) is
 //! `#11-vm-typed-array-create-construct`'s.
 
-use super::value::{CallShape, JsValue, ObjectId, ObjectKind, StringId, VmError};
+use super::value::{CallShape, JsValue, ObjectId, ObjectKind, PropertyKey, StringId, VmError};
 use super::VmInner;
 
 /// The classifier's answer for a non-bound object: has it a
@@ -147,5 +147,26 @@ impl VmInner {
                 Err(VmError::illegal_constructor(&self.strings.get_utf8(name)))
             }
         }
+    }
+}
+
+/// ECMA-262 §7.3.22. None selects the caller's intrinsic default.
+pub(super) fn species_constructor(
+    vm: &mut VmInner,
+    receiver: ObjectId,
+) -> Result<Option<ObjectId>, VmError> {
+    let ctor = vm.get_property_value(receiver, PropertyKey::String(vm.well_known.constructor))?;
+    let id = match ctor {
+        JsValue::Undefined => return Ok(None),
+        JsValue::Object(id) => id,
+        _ => return Err(VmError::type_error("constructor must be an object")),
+    };
+    let key = PropertyKey::Symbol(vm.well_known_symbols.species);
+    let mut scope = vm.push_stack_scope();
+    scope.stack.push(ctor);
+    match scope.get_property_value(id, key)? {
+        JsValue::Undefined | JsValue::Null => Ok(None),
+        JsValue::Object(id) if is_constructor(&scope, id) => Ok(Some(id)),
+        _ => Err(VmError::type_error("@@species is not a constructor")),
     }
 }
