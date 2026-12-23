@@ -337,14 +337,129 @@ fn bytecode_of_unwrapped_member_forms() {
 }
 
 const BYTECODE: &[(&str, &str)] = &[
-    ("o.x;", ""),
-    ("o[k];", ""),
-    ("o.m();", ""),
-    ("o[k](a);", ""),
-    ("o.m(...a);", ""),
-    ("delete o.x;", ""),
-    ("delete o[k];", ""),
-    ("o.p += v;", ""),
-    ("o.p ??= v;", ""),
-    ("delete this.#x;", ""),
+    (
+        "o.x;",
+        r#"=== Script ===
+--- <script> (locals=0, params=0, upvalues=0, strict) ---
+  0000: GetGlobal 0 ; "o"
+  0005: GetProp 1, ic=0 ; "x"
+  0014: PopCompletion
+  0015: ReturnUndefined
+"#,
+    ),
+    (
+        "o[k];",
+        r#"=== Script ===
+--- <script> (locals=0, params=0, upvalues=0, strict) ---
+  0000: GetGlobal 0 ; "o"
+  0005: GetGlobal 1 ; "k"
+  0010: GetElem
+  0011: PopCompletion
+  0012: ReturnUndefined
+"#,
+    ),
+    (
+        "o.m();",
+        r#"=== Script ===
+--- <script> (locals=0, params=0, upvalues=0, strict) ---
+  0000: GetGlobal 0 ; "o"
+  0005: Dup
+  0006: GetProp 1, ic=0 ; "m"
+  0015: CallMethod argc=0, ic=0
+  0021: PopCompletion
+  0022: ReturnUndefined
+"#,
+    ),
+    (
+        "o[k](a);",
+        r#"=== Script ===
+--- <script> (locals=0, params=0, upvalues=0, strict) ---
+  0000: GetGlobal 0 ; "o"
+  0005: Dup
+  0006: GetGlobal 1 ; "k"
+  0011: GetElem
+  0012: GetGlobal 2 ; "a"
+  0017: CallMethod argc=1, ic=0
+  0023: PopCompletion
+  0024: ReturnUndefined
+"#,
+    ),
+    (
+        "o.m(...a);",
+        r#"=== Script ===
+--- <script> (locals=0, params=0, upvalues=0, strict) ---
+  0000: GetGlobal 0 ; "o"
+  0005: Dup
+  0006: GetProp 1, ic=0 ; "m"
+  0015: CreateArray
+  0016: GetGlobal 2 ; "a"
+  0021: ArraySpread
+  0022: CallMethodSpread
+  0023: PopCompletion
+  0024: ReturnUndefined
+"#,
+    ),
+    (
+        "delete o.x;",
+        r#"=== Script ===
+--- <script> (locals=0, params=0, upvalues=0, strict) ---
+  0000: GetGlobal 0 ; "o"
+  0005: DeleteProp 1 ; "x"
+  0010: PopCompletion
+  0011: ReturnUndefined
+"#,
+    ),
+    (
+        "delete o[k];",
+        r#"=== Script ===
+--- <script> (locals=0, params=0, upvalues=0, strict) ---
+  0000: GetGlobal 0 ; "o"
+  0005: GetGlobal 1 ; "k"
+  0010: DeleteElem
+  0011: PopCompletion
+  0012: ReturnUndefined
+"#,
+    ),
+    (
+        "o.p += v;",
+        r#"=== Script ===
+--- <script> (locals=0, params=0, upvalues=0, strict) ---
+  0000: GetGlobal 0 ; "o"
+  0005: Dup
+  0006: GetProp 1, ic=0 ; "p"
+  0015: GetGlobal 2 ; "v"
+  0020: Add
+  0021: SetProp 1, ic=1 ; "p"
+  0030: PopCompletion
+  0031: ReturnUndefined
+"#,
+    ),
+    (
+        "o.p ??= v;",
+        r#"=== Script ===
+--- <script> (locals=0, params=0, upvalues=0, strict) ---
+  0000: GetGlobal 0 ; "o"
+  0005: Dup
+  0006: GetProp 1, ic=0 ; "p"
+  0015: JumpIfNotNullish 20 (-> 40)
+  0020: Pop
+  0021: GetGlobal 2 ; "v"
+  0026: SetProp 1, ic=1 ; "p"
+  0035: Jump 2 (-> 42)
+  0040: PopUnder 1
+  0042: PopCompletion
+  0043: ReturnUndefined
+"#,
+    ),
+    (
+        "delete this.#x;",
+        r#"=== Script ===
+--- <script> (locals=0, params=0, upvalues=0, strict) ---
+  0000: PushThis
+  0001: Pop
+  0002: PushTrue
+  0003: PopCompletion
+  0004: ReturnUndefined
+"#,
+    ),
 ];
