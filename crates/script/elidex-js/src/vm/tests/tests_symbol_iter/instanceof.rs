@@ -98,3 +98,43 @@ fn instanceof_get_method_propagates_an_abrupt_getter() {
          try { 1 instanceof target; false } catch (e) { e === marker }"
     ));
 }
+
+#[cfg(feature = "engine")]
+#[test]
+fn instanceof_global_constructors() {
+    use crate::vm::tests::tests_worker::{eval_str_on, with_worker_vm, WORKER_URL};
+    use crate::vm::tests::tests_worker_parent::with_main_vm;
+    use crate::vm::{construct_admission::is_constructor, value::JsValue, Vm};
+
+    fn check(vm: &mut Vm) -> Vec<String> {
+        let names = eval_str_on(vm, "Object.getOwnPropertyNames(globalThis).join(',')");
+        let mut failures = Vec::new();
+        let mut saw_object = false;
+        for name in names.split(',') {
+            // ECMA-262 §28.2.2: Proxy has no prototype property.
+            if name == "Proxy" {
+                continue;
+            }
+            let expr = format!("globalThis[{name:?}]");
+            let Ok(JsValue::Object(id)) = vm.eval(&expr) else {
+                continue;
+            };
+            if !is_constructor(&vm.inner, id) {
+                continue;
+            }
+            saw_object |= name == "Object";
+            if vm.eval(&format!("({{}}) instanceof {expr}")).is_err() {
+                failures.push(name.to_owned());
+            }
+        }
+        assert!(saw_object);
+        failures
+    }
+
+    let window = with_main_vm(check);
+    let worker = with_worker_vm("", WORKER_URL, true, check);
+    assert!(
+        window.is_empty() && worker.is_empty(),
+        "window {window:?}, worker {worker:?}"
+    );
+}
