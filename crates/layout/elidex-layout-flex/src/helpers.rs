@@ -5,7 +5,7 @@ use elidex_layout_block::{
     block::AxisSizing, clamp_min_max, effective_align, horizontal_pb, sanitize, sanitize_border,
     vertical_pb, LayoutInput,
 };
-use elidex_plugin::{BoxSizing, ComputedStyle, Dimension, FlexBasis, Visibility};
+use elidex_plugin::{BoxSizing, ComputedStyle, Visibility};
 
 use super::{resolve_flex_basis, FlexContext, FlexItem};
 
@@ -56,38 +56,38 @@ pub(crate) fn collect_flex_items(
         ) = if ctx.horizontal {
             let (ms, me) = if ctx.reversed_main() {
                 (
-                    child_style.margin_right == Dimension::Auto,
-                    child_style.margin_left == Dimension::Auto,
+                    child_style.margin_right.is_auto(),
+                    child_style.margin_left.is_auto(),
                 )
             } else {
                 (
-                    child_style.margin_left == Dimension::Auto,
-                    child_style.margin_right == Dimension::Auto,
+                    child_style.margin_left.is_auto(),
+                    child_style.margin_right.is_auto(),
                 )
             };
             (
                 ms,
                 me,
-                child_style.margin_top == Dimension::Auto,
-                child_style.margin_bottom == Dimension::Auto,
+                child_style.margin_top.is_auto(),
+                child_style.margin_bottom.is_auto(),
             )
         } else {
             let (ms, me) = if ctx.reversed_main() {
                 (
-                    child_style.margin_bottom == Dimension::Auto,
-                    child_style.margin_top == Dimension::Auto,
+                    child_style.margin_bottom.is_auto(),
+                    child_style.margin_top.is_auto(),
                 )
             } else {
                 (
-                    child_style.margin_top == Dimension::Auto,
-                    child_style.margin_bottom == Dimension::Auto,
+                    child_style.margin_top.is_auto(),
+                    child_style.margin_bottom.is_auto(),
                 )
             };
             (
                 ms,
                 me,
-                child_style.margin_left == Dimension::Auto,
-                child_style.margin_right == Dimension::Auto,
+                child_style.margin_left.is_auto(),
+                child_style.margin_right.is_auto(),
             )
         };
 
@@ -105,15 +105,15 @@ pub(crate) fn collect_flex_items(
 
         // CSS spec: stretch only applies when the cross-size property is auto.
         let cross_size_auto = if ctx.horizontal {
-            matches!(child_style.height, Dimension::Auto)
+            child_style.height.is_auto()
         } else {
-            matches!(child_style.width, Dimension::Auto)
+            child_style.width.is_auto()
         };
 
         let basis = resolve_flex_basis(&child_style, ctx.horizontal, ctx.main_reference, pb_main);
         // CSS Flexbox §9.2 step 3(B): flex-basis: content → max-content size.
         // flex-basis: auto with width: auto → layout at container width.
-        let is_content_basis = matches!(child_style.flex_basis, FlexBasis::Content);
+        let is_content_basis = child_style.flex_basis.is_content();
         let hypo_main = if let Some(px) = basis {
             sanitize(px).max(0.0)
         } else {
@@ -142,11 +142,11 @@ pub(crate) fn collect_flex_items(
             AxisSizing::new(&child_style, ctx.horizontal).limits(ctx.main_reference, pb_main);
         // CSS Flexbox §4.5: resolve the automatic minimum separately.
         let minimum = if ctx.horizontal {
-            child_style.min_width
+            &child_style.min_width
         } else {
-            child_style.min_height
+            &child_style.min_height
         };
-        if minimum == Dimension::Auto {
+        if minimum.is_auto() {
             min_main = compute_automatic_minimum(dom, child, &child_style, ctx, env, pb_main);
             // #11-flex-automatic-minimum-uses-specified-size: retain the existing border-box adjustment until the probe ignores the preferred main size.
             if child_style.box_sizing == BoxSizing::BorderBox {
@@ -231,12 +231,12 @@ fn compute_automatic_minimum(
     // CSS Flexbox §4.5: a preferred percentage main size must not set
     // the content size suggestion. Preserve the cross-axis reference.
     let preferred = if ctx.horizontal {
-        child_style.width
+        &child_style.width
     } else {
-        child_style.height
+        &child_style.height
     };
     let mut basis = ctx.item_basis();
-    if matches!(preferred, Dimension::Percentage(_)) {
+    if preferred.depends_on_percentage() {
         if ctx.horizontal {
             basis.size.width = None;
         } else {
@@ -260,8 +260,8 @@ fn compute_automatic_minimum(
     // Comes from the item's computed main size property (width/height),
     // NOT from flex-basis.
     let specified_suggestion = {
-        match preferred {
-            Dimension::Length(px) if px.is_finite() => {
+        match preferred.used_value(None) {
+            Some(px) if px.is_finite() => {
                 if child_style.box_sizing == BoxSizing::BorderBox {
                     (px - pb_main).max(0.0)
                 } else {

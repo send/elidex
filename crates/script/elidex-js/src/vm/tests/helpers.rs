@@ -273,7 +273,6 @@ pub(crate) fn forged_frame(
         home_class: None,
         kind: super::super::frame::FrameKind::Function,
         generator: None,
-        pending_completion: None,
     }
 }
 

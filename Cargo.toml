@@ -2,7 +2,6 @@
 resolver = "2"
 members = [
     "crates/core/elidex-plugin",
-    "crates/core/elidex-plugin-macros",
     "crates/core/elidex-ecs",
     "crates/core/elidex-render",
     "crates/core/elidex-sandbox",
@@ -104,9 +103,6 @@ serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros", "net", "io-util", "fs"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-syn = { version = "2", features = ["full"] }
-quote = "1"
-proc-macro2 = "1"
 phf = "0.14"
 phf_codegen = "0.14"
 caseless = "0.2"

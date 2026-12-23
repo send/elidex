@@ -111,6 +111,15 @@ impl FunctionCompiler {
         }
     }
 
+    /// Module evaluation cannot suspend yet (VM slice M).
+    pub(super) fn reject_unsupported_await(&mut self) -> Result<bool, CompileError> {
+        if self.is_async {
+            return Ok(false);
+        }
+        super::expr_assign::emit_unsupported(self, "top-level await is not supported")?;
+        Ok(true)
+    }
+
     fn allocate_cache(count: &mut u32) -> Result<u32, CompileError> {
         let index = *count;
         *count = index
@@ -492,24 +501,24 @@ mod tests {
         slots
     }
 
-    /// A finalizer is compiled once per way into it.  Each copy has to find `x` in the
-    /// scope of the finalizer, not in the one the copy is made from.
+    /// Normal and abrupt runtime entry share a single body. Each inline
+    /// copy for an explicit jump must use the same finalizer scope.
     #[test]
     fn every_copy_of_a_finalizer_uses_its_scope() {
         for (source, copies) in [
-            ("try {} finally { let x; }", 2),
-            ("try {} catch (e) {} finally { let x; }", 2),
+            ("try {} finally { let x; }", 1),
+            ("try {} catch (e) {} finally { let x; }", 1),
             (
                 "while (a) { try { if (b) break; if (c) continue; } finally { let x; } }",
-                4,
+                3,
             ),
             (
                 "while (a) { try { break; } catch (e) { continue; } finally { let x; } }",
-                4,
+                3,
             ),
             (
                 "while (a) { try { try { break; } finally {} } finally { let x; } }",
-                3,
+                2,
             ),
         ] {
             let (program, analysis) = analyze(source);

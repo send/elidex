@@ -311,7 +311,10 @@ fn classify(kind: &ObjectKind) -> CloneKind {
         ObjectKind::Generator(_) => CloneKind::Unclonable("Generator"),
         ObjectKind::HostObject { .. } => CloneKind::Unclonable("HostObject"),
         ObjectKind::Event { .. } => CloneKind::Unclonable("Event"),
-        ObjectKind::IteratorRecord { .. }
+        ObjectKind::AsyncFromSync { .. }
+        | ObjectKind::AsyncUnwrap { .. }
+        | ObjectKind::AsyncRejectClose { .. }
+        | ObjectKind::IteratorRecord { .. }
         | ObjectKind::ForInIterator(_)
         | ObjectKind::CollectionIterator(_)
         | ObjectKind::ArrayIterator(_)
@@ -538,10 +541,10 @@ fn clone_properties(
     let keys: Vec<_> = OwnSnapshot::new(vm, src)
         .into_keys()
         .filter(|key| !matches!(key, OwnKey::Named(PropertyKey::Symbol(_))))
-        .filter(|key| key.current(vm, src).is_some_and(|p| p.enumerable))
+        .filter(|key| key.ordinary(vm, src).is_some_and(|p| p.enumerable))
         .collect();
     for key in keys {
-        let Some(prop) = key.current(vm, src) else {
+        let Some(prop) = key.ordinary(vm, src) else {
             continue;
         };
         let value = key.get(vm, src, prop)?;

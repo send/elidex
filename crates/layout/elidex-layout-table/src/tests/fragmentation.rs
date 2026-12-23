@@ -73,7 +73,7 @@ fn create_table_with_height(
                 td,
                 ComputedStyle {
                     display: Display::TableCell,
-                    height: Dimension::Length(cell_height),
+                    height: Dimension::Length(f64::from(cell_height)),
                     ..Default::default()
                 },
             );

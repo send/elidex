@@ -158,13 +158,26 @@ pub enum ObjectKind {
         compiled: Box<regress::Regex>,
     },
     /// An Error instance.
-    Error { name: StringId },
+    Error {
+        name: StringId,
+    },
     /// ECMA-262 §7.4 Iterator Record kept across bytecode steps and suspension.
     /// Internal only. Never expose this object to script.
     IteratorRecord {
         iterator: JsValue,
         next: JsValue,
         done: bool,
+    },
+    /// §27.1.5.1. Internal adapter with its captured synchronous record.
+    AsyncFromSync {
+        record: ObjectId,
+    },
+    /// §27.1.5.4 fulfillment and rejection closures.
+    AsyncUnwrap {
+        done: bool,
+    },
+    AsyncRejectClose {
+        iterator: JsValue,
     },
     /// For-in iterator state.
     ForInIterator(ForInState),
@@ -178,7 +191,9 @@ pub enum ObjectKind {
     /// String iterator state (for `String.prototype[Symbol.iterator]()`).
     StringIterator(StringIterState),
     /// The `arguments` array-like object for non-arrow functions.
-    Arguments { values: Vec<JsValue> },
+    Arguments {
+        values: Vec<JsValue>,
+    },
     /// Wrapper object for Number primitives (§10.2.1.2 this-boxing).
     NumberWrapper(f64),
     /// A Date object (ECMA-262 §21.4).  Holds the `[[DateValue]]` internal
@@ -308,7 +323,9 @@ pub enum ObjectKind {
     /// The variant carries no `ObjectId` references, so GC has nothing
     /// to trace.  The wrapper itself is kept alive by `wrapper_cache`
     /// (rooted via `HostData::gc_root_object_ids`).
-    HostObject { entity_bits: u64 },
+    HostObject {
+        entity_bits: u64,
+    },
     /// `AbortSignal` instance (WHATWG DOM §3.2 Interface AbortSignal).  An EventTarget that
     /// is *not* a Node — its prototype chain skips `Node.prototype`
     /// and goes directly `AbortSignal.prototype → EventTarget.prototype
@@ -352,7 +369,9 @@ pub enum ObjectKind {
     ///
     /// GC contract: trace marks `signal_id` so the paired signal
     /// survives as long as the controller is reachable.
-    AbortController { signal_id: ObjectId },
+    AbortController {
+        signal_id: ObjectId,
+    },
     /// `MediaQueryList` instance (CSSOM-View §4.2) — the live object
     /// returned by `window.matchMedia(query)`.  An `EventTarget` that
     /// is *not* a `Node`: the prototype chain skips `Node.prototype`
@@ -579,7 +598,9 @@ pub enum ObjectKind {
     /// `dataset_wrapper_cache` entries whose value `ObjectId` was
     /// collected.
     #[cfg(feature = "engine")]
-    DOMStringMap { entity_bits: u64 },
+    DOMStringMap {
+        entity_bits: u64,
+    },
     /// `CSSStyleDeclaration` instance (CSSOM §6.6.1) — backs both
     /// `Element.style` (mutable inline-style) and the read-only
     /// declaration returned by `window.getComputedStyle(el)`.
@@ -602,14 +623,19 @@ pub enum ObjectKind {
     /// `style_wrapper_cache` entries whose value `ObjectId` was
     /// collected; Computed wrappers are not cached so no prune needed.
     #[cfg(feature = "engine")]
-    CSSStyleDeclaration { source: u8, key_bits: u64 },
+    CSSStyleDeclaration {
+        source: u8,
+        key_bits: u64,
+    },
     /// `CSSStyleSheet` instance (CSSOM §6.1.2) for a style or loaded link element.
     /// The shared wrapper interner keys the sheet by its owner entity.
     ///
     /// GC contract: the owner bits carry no object reference. Sweep removes
     /// entries for collected wrappers from the shared wrapper store.
     #[cfg(feature = "engine")]
-    CSSStyleSheet { entity_bits: u64 },
+    CSSStyleSheet {
+        entity_bits: u64,
+    },
     /// `CSSRuleList` instance (CSSOM §6.4.1) — `[[Indexed]]` legacy
     /// platform object backing `CSSStyleSheet.cssRules`.  Fresh-alloc
     /// on every `cssRules` read. CSSOM §6.1.2 requires repeated reads
@@ -617,7 +643,9 @@ pub enum ObjectKind {
     ///
     /// GC contract: same as [`Self::CSSStyleSheet`] — payload-free.
     #[cfg(feature = "engine")]
-    CSSRuleList { sheet_entity_bits: u64 },
+    CSSRuleList {
+        sheet_entity_bits: u64,
+    },
     /// `CSSStyleRule` instance (CSSOM §6.4.3) — opaque rule wrapper
     /// keyed by `(sheet entity, rule_id)` where `rule_id` is the stable
     /// id issued by [`elidex_css::Stylesheet::next_rule_id`] at parse /
@@ -661,7 +689,9 @@ pub enum ObjectKind {
     ///
     /// GC contract: payload-free.
     #[cfg(feature = "engine")]
-    StyleSheetList { document_entity_bits: u64 },
+    StyleSheetList {
+        document_entity_bits: u64,
+    },
     /// `Attr` instance (WHATWG DOM §4.9.2) — the wrapper returned by
     /// `getAttributeNode` / `setAttributeNode` / NamedNodeMap
     /// indexed + named access.  Payload-free; the backing
@@ -889,7 +919,9 @@ pub enum ObjectKind {
     /// reachable.  The stream's own trace fan-out then handles the
     /// queue and source callbacks.
     #[cfg(feature = "engine")]
-    ReadableStreamDefaultController { stream_id: ObjectId },
+    ReadableStreamDefaultController {
+        stream_id: ObjectId,
+    },
     /// Internal callable that handles the `start`-completion of a
     /// `ReadableStream` source (WHATWG Streams §4.2.4 step 10/11).
     /// Allocated by the constructor and registered as the fulfil
@@ -919,7 +951,10 @@ pub enum ObjectKind {
     /// `ReadableStream` (WHATWG Streams §4.4.2).  Settles the
     /// caller's `cancel()` Promise with the source-cancel result.
     #[cfg(feature = "engine")]
-    ReadableStreamCancelStep { promise: ObjectId, is_reject: bool },
+    ReadableStreamCancelStep {
+        promise: ObjectId,
+        is_reject: bool,
+    },
     /// Observer-family instance — `MutationObserver` (WHATWG DOM §4.3.1),
     /// `ResizeObserver` (W3C Resize Observer §2.1), or
     /// `IntersectionObserver` (W3C Intersection Observer §2.2),
@@ -990,7 +1025,9 @@ pub enum ObjectKind {
     /// with this variant absent (the pre-existing `engine`-off case), so
     /// tightening the gate needs no new catch-all arm.
     #[cfg(all(feature = "engine", feature = "compat-webapi"))]
-    Storage { is_local: bool },
+    Storage {
+        is_local: bool,
+    },
     /// `StorageEvent` instance (WHATWG HTML §12.2.4). Subclass of
     /// `Event`; the `key` / `oldValue` / `newValue` / `url` /
     /// `storageArea` attributes live as own-data props at terminal
@@ -1017,7 +1054,9 @@ pub enum ObjectKind {
     /// the cache entry survives only while the owner element
     /// wrapper is reachable via `HostData::wrapper_cache`.
     #[cfg(feature = "engine")]
-    ValidityState { entity_bits: u64 },
+    ValidityState {
+        entity_bits: u64,
+    },
     /// `DataTransfer` instance (HTML §6.11.3) — the
     /// data container for clipboard / drag-and-drop events.
     /// Payload-free; the mutable state (drop-effect / effect-allowed
@@ -1051,7 +1090,10 @@ pub enum ObjectKind {
     /// DataTransfer + the resolved item index are both live (sweep
     /// prunes entries whose value `ObjectId` was collected).
     #[cfg(feature = "engine")]
-    DataTransferItem { parent_dt_id: ObjectId, index: u32 },
+    DataTransferItem {
+        parent_dt_id: ObjectId,
+        index: u32,
+    },
     /// `DataTransferItemList` wrapper (HTML §6.11.3.1).  Indexed
     /// platform object reflecting the parent DataTransfer's item
     /// list.  Payload-free apart from the parent reference; every
@@ -1061,7 +1103,9 @@ pub enum ObjectKind {
     ///
     /// GC contract: trace marks `parent_dt_id`.
     #[cfg(feature = "engine")]
-    DataTransferItemList { parent_dt_id: ObjectId },
+    DataTransferItemList {
+        parent_dt_id: ObjectId,
+    },
     /// `Touch` instance (Touch Events §3).  Payload-free; the
     /// 12 implemented attributes (identifier / target / coordinates / radii /
     /// rotation / force) live in
@@ -1096,7 +1140,9 @@ pub enum ObjectKind {
     /// consistency.  Sweep tail unregisters the RangeId from
     /// `LiveRangeRegistry` so the registry doesn't leak.
     #[cfg(feature = "engine")]
-    Range { range_id: u64 },
+    Range {
+        range_id: u64,
+    },
     /// `StaticRange` instance (WHATWG DOM §5.5). Eager / immutable
     /// boundary holder — NOT registered in `LiveRangeRegistry`,
     /// boundaries are captured at construction time and may become
@@ -1138,7 +1184,9 @@ pub enum ObjectKind {
     /// the filter naturally; sweep tail in `vm/gc/prune.rs`
     /// prunes the state-table entry alongside.
     #[cfg(feature = "engine")]
-    TreeWalker { walker_id: u64 },
+    TreeWalker {
+        walker_id: u64,
+    },
     /// `NodeIterator` instance (WHATWG DOM §6.1).  Stateful pre-
     /// order iterator with WHATWG DOM §6.1 NodeIterator pre-remove steps
     /// adjustment on DOM mutation.  State lives in
@@ -1153,7 +1201,9 @@ pub enum ObjectKind {
     /// cycle).  Sweep tail prunes `node_iterator_instances` + the
     /// shared `node_iterator_states_shared` map under the mutex.
     #[cfg(feature = "engine")]
-    NodeIterator { iterator_id: u64 },
+    NodeIterator {
+        iterator_id: u64,
+    },
     /// `Selection` per-document singleton (Selection API §3, formerly
     /// WHATWG HTML §7.5.5).  Payload-free brand: the single per-document
     /// `Selection` state lives in `HostData::selection_state` (an
@@ -1594,6 +1644,8 @@ impl ObjectKind {
                 Self::Function(_)
                     | Self::NativeFunction(_)
                     | Self::BoundFunction { .. }
+                    | Self::AsyncUnwrap { .. }
+                    | Self::AsyncRejectClose { .. }
                     | Self::PromiseResolver { .. }
                     | Self::PromiseCombinatorStep(_)
                     | Self::PromiseFinallyStep { .. }

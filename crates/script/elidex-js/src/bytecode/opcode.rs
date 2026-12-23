@@ -296,6 +296,13 @@ pub enum Op {
     IteratorClose,
     /// An incoming throw stays on the stack. [throw record -- throw]
     IteratorCloseThrow,
+    // Async iteration (§14.7.5.7). Await remains a separate suspension point.
+    GetAsyncIterator,
+    AsyncIteratorNext,
+    UnpackAsyncStep,
+    AsyncIteratorReturn,
+    CheckIteratorReturn,
+
     /// `[record -- array]`
     IteratorRest,
     /// Operand: u32 (constant index for name). `[object -- object value]`
@@ -321,13 +328,9 @@ pub enum Op {
     ThrowTypeError,
     /// `[ -- exception]`
     PushException,
-    /// End-of-finally-body marker.  Consults `frame.pending_completion`
-    /// (set when the finally was entered via an externally injected abrupt
-    /// completion — e.g. `Generator.prototype.return`) and resumes that
-    /// completion if present.  `None`/`Normal` → no-op, fall through to
-    /// normal code after the try statement.  `Return(v)` → perform return
-    /// (walking further outer finallies).  `Throw(e)` → re-raise.
-    /// `[ -- ]`
+    /// Normal entry to a finally body. Abrupt entry supplies its own completion.
+    BeginFinally,
+    /// Resume the completion held by the innermost active finally.
     EndFinally,
 
     // ── Class operations ────────────────────────────────────────────
@@ -571,6 +574,11 @@ impl Op {
             | Self::IteratorNext
             | Self::IteratorClose
             | Self::IteratorCloseThrow
+            | Self::GetAsyncIterator
+            | Self::AsyncIteratorNext
+            | Self::UnpackAsyncStep
+            | Self::AsyncIteratorReturn
+            | Self::CheckIteratorReturn
             | Self::IteratorRest
             | Self::DestructureProp
             | Self::DestructureElem
@@ -581,6 +589,7 @@ impl Op {
             | Self::Throw
             | Self::ThrowTypeError
             | Self::PushException
+            | Self::BeginFinally
             | Self::EndFinally
             | Self::CreateClass
             | Self::DefineMethod
@@ -669,11 +678,17 @@ impl Op {
             | Self::IteratorNext
             | Self::IteratorClose
             | Self::IteratorCloseThrow
+            | Self::GetAsyncIterator
+            | Self::AsyncIteratorNext
+            | Self::UnpackAsyncStep
+            | Self::AsyncIteratorReturn
+            | Self::CheckIteratorReturn
             | Self::IteratorRest
             | Self::DestructureElem
             | Self::PopExceptionHandler
             | Self::Throw
             | Self::PushException
+            | Self::BeginFinally
             | Self::EndFinally
             | Self::Yield
             | Self::Await

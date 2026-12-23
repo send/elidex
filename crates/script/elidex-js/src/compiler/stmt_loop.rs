@@ -53,6 +53,22 @@ pub(super) fn compile_for_in(
     Ok(())
 }
 
+/// §7.4.11. An injected return can fail while closing. For an incoming
+/// throw the original exception wins, even when the close runs user code.
+pub(super) fn emit_iterator_cleanup(fc: &mut FunctionCompiler, patch: u32) {
+    let normal = fc.emit_jump(Op::Jump);
+    let catch = fc.pc();
+    fc.emit(Op::PushException);
+    fc.emit(Op::Swap);
+    fc.emit(Op::IteratorCloseThrow);
+    fc.emit(Op::Throw);
+    let returning = fc.pc();
+    fc.emit(Op::IteratorClose);
+    fc.emit(Op::EndFinally);
+    fc.patch_exception_handler(patch, Some(catch), Some(returning));
+    fc.patch_jump(normal);
+}
+
 /// `for (left of right) body` — ECMA-262 §14.7.5.
 pub(super) fn compile_for_of(
     fc: &mut FunctionCompiler,
@@ -71,37 +87,13 @@ pub(super) fn compile_for_of(
     fc.emit_u16(Op::SetLocal, iter_slot);
     fc.emit(Op::Pop);
 
-    // §7.4.11 + §14.7.5.7: a throw from `IteratorNext` itself
-    // (i.e. the iterator's own `.next()` threw) does NOT trigger
-    // IteratorClose — the iterator is already considered closed.
-    // Only abrupt completions *after* a successful step (e.g.
-    // throw from the loop body) close the iterator.  Gate the
-    // catch handler's IteratorClose on `close_flag`, set true
-    // after each successful IteratorNext and reset to false
-    // before the next step.
-    let close_flag_slot = func_scopes[fc.func_scope_idx].reserve_slot()?;
-    fc.emit(Op::PushFalse);
-    fc.emit_u16(Op::SetLocal, close_flag_slot);
-    fc.emit(Op::Pop);
-
-    // Wrap the loop body in an implicit exception handler so that
-    // an uncaught throw from the body closes the iterator.
+    // The handler depth includes the iterator record. IteratorNext
+    // marks it done on exhaustion or a failed step (§7.4.10).
     let handler_patch_pos = fc.emit_exception_handler();
-
     let loop_start = fc.pc();
     fc.enter_loop(Iteration::Iterate(iter_slot));
-    // Reset close_flag = false before IteratorNext so a throw
-    // from .next() itself skips the catch handler's close.
-    fc.emit(Op::PushFalse);
-    fc.emit_u16(Op::SetLocal, close_flag_slot);
-    fc.emit(Op::Pop);
-    fc.emit(Op::IteratorNext); // [iterator value done]
-    let exit_patch = fc.emit_jump(Op::JumpIfTrue); // if done, exit
-                                                   // IteratorNext succeeded → arm close_flag for any
-                                                   // subsequent abrupt (e.g. body throw).
-    fc.emit(Op::PushTrue);
-    fc.emit_u16(Op::SetLocal, close_flag_slot);
-    fc.emit(Op::Pop);
+    fc.emit(Op::IteratorNext);
+    let exit_patch = fc.emit_jump(Op::JumpIfTrue);
     // Bind `left` to value (value is on stack).
     compile_forin_left_binding(fc, prog, analysis, func_scopes, left)?;
     compile_stmt(fc, prog, analysis, func_scopes, body)?;
@@ -112,27 +104,65 @@ pub(super) fn compile_for_of(
     fc.emit(Op::PopExceptionHandler);
     fc.emit(Op::Pop); // pop leftover value from done path
     fc.emit(Op::Pop); // normal exhaustion: discard iterator without calling .return()
-    let end_patch = fc.emit_jump(Op::Jump); // jump over catch handler
+    emit_iterator_cleanup(fc, handler_patch_pos);
+    fc.finish_target();
+    Ok(())
+}
 
-    // Catch handler: gate IteratorClose on close_flag, then re-throw the
-    // original exception.
-    let catch_ip = fc.pc();
-    // Save the incoming throw before return() can handle another exception
-    // and overwrite current_exception (ECMA-262 §7.4.11 step 5).
+/// §7.4.15 steps 3–7. Only an absent method skips Await.
+pub(super) fn emit_async_close(fc: &mut FunctionCompiler, slot: u16) {
+    fc.emit_u16(Op::GetLocal, slot);
+    fc.emit(Op::AsyncIteratorReturn);
+    let absent = fc.emit_jump(Op::JumpIfFalse);
+    fc.emit(Op::Await);
+    fc.emit(Op::CheckIteratorReturn);
+    fc.patch_jump(absent);
+}
+
+/// §14.7.5.7 step 8. Only binding and body failures require close.
+pub(super) fn compile_for_await(
+    fc: &mut FunctionCompiler,
+    prog: &Program,
+    analysis: &ScopeAnalysis,
+    func_scopes: &mut [FunctionScope],
+    left: &ForInOfLeft,
+    right: NodeId<Expr>,
+    body: NodeId<Stmt>,
+) -> Result<(), CompileError> {
+    compile_expr(fc, prog, analysis, func_scopes, right)?;
+    let iter = func_scopes[fc.func_scope_idx].reserve_slot()?;
+    let value = func_scopes[fc.func_scope_idx].reserve_slot()?;
+    fc.emit(Op::GetAsyncIterator);
+    fc.emit_u16(Op::SetLocal, iter);
+    fc.emit(Op::Pop);
+    let start = fc.pc();
+    fc.emit_u16(Op::GetLocal, iter);
+    fc.emit(Op::AsyncIteratorNext);
+    fc.emit(Op::Await);
+    fc.emit(Op::UnpackAsyncStep);
+    let done = fc.emit_jump(Op::JumpIfTrue);
+    fc.emit_u16(Op::SetLocal, value);
+    fc.emit(Op::Pop);
+    let protected = fc.emit_exception_handler();
+    fc.enter_loop(Iteration::AsyncIterate(iter));
+    fc.emit_u16(Op::GetLocal, value);
+    compile_forin_left_binding(fc, prog, analysis, func_scopes, left)?;
+    compile_stmt(fc, prog, analysis, func_scopes, body)?;
+    fc.patch_continues(fc.pc());
+    fc.emit(Op::PopExceptionHandler);
+    fc.emit_jump_to(Op::Jump, start);
+
+    // §7.4.15 step 5. Keep the original throw below the awaited close,
+    // including while a rejection overwrites current_exception.
+    let failed = fc.pc();
+    fc.patch_exception_handler(protected, Some(failed), None);
     fc.emit(Op::PushException);
-    fc.emit_u16(Op::GetLocal, close_flag_slot);
-    let skip_close = fc.emit_jump(Op::JumpIfFalse);
-    fc.emit_u16(Op::GetLocal, iter_slot);
-    fc.emit(Op::IteratorCloseThrow);
-    fc.patch_jump(skip_close);
+    let closing = fc.emit_exception_handler();
+    emit_async_close(fc, iter);
+    fc.emit(Op::PopExceptionHandler);
+    fc.patch_exception_handler(closing, Some(fc.pc()), None);
     fc.emit(Op::Throw);
-
-    fc.patch_jump(end_patch);
-
-    // Patch the exception handler: catch_ip = catch handler,
-    // no finally_ip.
-    fc.patch_exception_handler(handler_patch_pos, Some(catch_ip), None);
-
+    fc.patch_jump(done);
     fc.finish_target();
     Ok(())
 }

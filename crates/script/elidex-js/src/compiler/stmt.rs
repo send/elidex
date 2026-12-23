@@ -100,8 +100,11 @@ pub fn compile_stmt(
             left,
             right,
             body,
-            is_await: _,
+            is_await,
         } => {
+            if *is_await && fc.reject_unsupported_await()? {
+                return Ok(());
+            }
             with_scope(
                 fc,
                 prog,
@@ -111,7 +114,12 @@ pub fn compile_stmt(
                 |_, _| {},
                 &[],
                 |fc, func_scopes| {
-                    stmt_loop::compile_for_of(fc, prog, analysis, func_scopes, left, *right, *body)
+                    let compile = if *is_await {
+                        stmt_loop::compile_for_await
+                    } else {
+                        stmt_loop::compile_for_of
+                    };
+                    compile(fc, prog, analysis, func_scopes, left, *right, *body)
                 },
             )?;
         }
@@ -245,16 +253,9 @@ pub fn compile_stmt(
 
         StmtKind::Throw(expr_id) => {
             compile_expr(fc, prog, analysis, func_scopes, *expr_id)?;
-            // NOTE: DO NOT pre-emit pending finally bodies OR iterator
-            // closes here.  Unlike `return`/`break`/`continue`, a `throw`
-            // routes through the runtime's exception-handler mechanism,
-            // which naturally transfers control to the nearest catch
-            // (which falls through to finally) or to a for-of body's
-            // catch handler (which performs the IteratorClose).
-            // Pre-emitting either inline would cause it to run twice
-            // when caught locally — for finally bodies (per the bug fix
-            // in PR2 commit 9), and for iterators (the for-of catch
-            // handler also closes via close_flag).
+            // Throw uses the runtime handler stack. Inlining cleanup here
+            // would run a finalizer or close an iterator twice, or even
+            // close one before a local catch handles the throw.
             fc.emit(Op::Throw);
         }
 
@@ -297,142 +298,55 @@ pub fn compile_stmt(
             )?;
             fc.regions.pop();
             fc.emit(Op::PopExceptionHandler);
-            if finalizer.is_some() && handler.is_none() {
-                fc.regions.pop();
-            }
-
-            // ── try/finally without catch: two-copy layout ──────────
-            //
-            //   PushExceptionHandler(catch=rethrow_entry,
-            //                        finally=normal_finally_pc)
-            //   <try body>
-            //   PopExceptionHandler
-            //   <finally body>          ← normal path (also the finally_ip
-            //   Op::EndFinally           target for `Generator.prototype
-            //   Jump(end)                .return` injection when we need to
-            //   rethrow_entry:           run finally before returning)
-            //   PushException
-            //   <finally body>          (duplicate for exception path)
-            //   Throw                   ← re-throw the saved exception
-            //   end:
-            //
-            // The `finally_ip` in the exception handler points at the
-            // *normal-path* finally body — `handle_exception` still routes
-            // throws through `catch_ip` (rethrow_entry) because `catch_ip`
-            // takes precedence, but `Op::EndFinally` / `.return` routing
-            // use `finally_ip` to reach the finally body without the
-            // PushException-then-Throw wrapper.
-            //
-            // When a catch block is present the original layout is kept:
-            // exception → catch → finally (shared), with finally_ip
-            // pointing at the shared finally body.
-
-            if handler.is_none() && finalizer.is_some() {
-                // Normal path: run finally body, then jump over rethrow.
-                let normal_finally_pc = fc.pc();
-                compile_finalizer(fc, prog, analysis, func_scopes, stmt_id)?;
-                fc.emit(Op::EndFinally);
-                let end_jump = fc.emit_jump(Op::Jump);
-
-                // Exception path: PushException → finally body → Throw.
-                // No EndFinally here: the trailing Throw handles abrupt
-                // completion propagation (re-raising the saved exception).
-                let rethrow_entry = fc.pc();
-                fc.emit(Op::PushException);
-                fc.regions.push(Region::Residue(1));
-                compile_finalizer(fc, prog, analysis, func_scopes, stmt_id)?;
-                fc.regions.pop();
-                fc.emit(Op::Throw);
-
-                fc.patch_jump(end_jump);
-
-                // Patch handler: catch_ip = rethrow_entry,
-                //                finally_ip = normal_finally_pc.
-                fc.patch_exception_handler(
-                    handler_patch_pos,
-                    Some(rethrow_entry),
-                    Some(normal_finally_pc),
-                );
-            } else {
-                // Original layout for try/catch, try/catch/finally.
-                let finally_jump = fc.emit_jump(Op::Jump); // jump over catch
-
-                // Catch block.
-                let catch_offset = handler.as_ref().map(|_| fc.pc());
-                // If there's a finally block, we need a second exception handler
-                // around the catch body so that throws/returns inside catch
-                // still execute finally.
-                let catch_rethrow_patch = if handler.is_some() && finalizer.is_some() {
-                    let patch = fc.emit_exception_handler();
+            // §14.15.3. The catch body cannot catch itself, but has the
+            // same finally target as the protected block on return or throw.
+            let mut catch_offset = None;
+            let mut catch_patch = None;
+            if let Some(catch) = handler {
+                let skip_catch = fc.emit_jump(Op::Jump);
+                catch_offset = Some(fc.pc());
+                if finalizer.is_some() {
+                    catch_patch = Some(fc.emit_exception_handler());
                     fc.regions.push(Region::Handler);
-                    Some(patch)
-                } else {
-                    None
-                };
-
-                if let Some(catch) = handler {
-                    with_scope(
-                        fc,
-                        prog,
-                        analysis,
-                        func_scopes,
-                        (stmt_id, ScopePart::Catch),
-                        |fc, func_scopes| {
-                            bind_catch_parameter(fc, prog, analysis, func_scopes, catch);
-                        },
-                        &catch.body,
-                        |fc, func_scopes| {
-                            compile_statements(fc, prog, analysis, func_scopes, &catch.body)
-                        },
-                    )?;
                 }
-
-                // Pop the catch-body exception handler (if we pushed one).
-                if catch_rethrow_patch.is_some() {
+                with_scope(
+                    fc,
+                    prog,
+                    analysis,
+                    func_scopes,
+                    (stmt_id, ScopePart::Catch),
+                    |fc, func_scopes| bind_catch_parameter(fc, prog, analysis, func_scopes, catch),
+                    &catch.body,
+                    |fc, func_scopes| {
+                        compile_statements(fc, prog, analysis, func_scopes, &catch.body)
+                    },
+                )?;
+                if catch_patch.is_some() {
                     fc.regions.pop();
                     fc.emit(Op::PopExceptionHandler);
                 }
+                fc.patch_jump(skip_catch);
+            }
 
-                fc.patch_jump(finally_jump);
-
-                // Finally block (if present).  Emit `Op::EndFinally` after
-                // the body so externally injected abrupt completions that
-                // routed here (via `handle_exception` falling through to
-                // `finally_ip`, or `Generator.prototype.return`) can resume
-                // propagation.  For normal fall-through pending_completion
-                // is `None` and EndFinally is a no-op.
-                //
-                let finally_pc = if finalizer.is_some() {
-                    fc.regions.pop();
-                    let pc = fc.pc();
-                    compile_finalizer(fc, prog, analysis, func_scopes, stmt_id)?;
-                    fc.emit(Op::EndFinally);
-                    Some(pc)
-                } else {
-                    None
-                };
-
-                fc.patch_exception_handler(handler_patch_pos, catch_offset, finally_pc);
-
-                // Patch the catch-body exception handler (if present).
-                // This handler routes exceptions thrown inside `catch` to a
-                // rethrow stub that runs `finally` body then re-throws.
-                // No EndFinally here: the trailing Throw handles propagation.
-                if let Some(patch_pos) = catch_rethrow_patch {
-                    let end_jump = fc.emit_jump(Op::Jump); // skip rethrow stub on normal path
-
-                    let rethrow_entry = fc.pc();
-                    fc.emit(Op::PushException);
-                    fc.regions.push(Region::Residue(1));
-                    compile_finalizer(fc, prog, analysis, func_scopes, stmt_id)?;
-                    fc.regions.pop();
-                    fc.emit(Op::Throw);
-
-                    fc.patch_jump(end_jump);
-
-                    // Patch: catch_ip = rethrow_entry, no finally_ip.
-                    fc.patch_exception_handler(patch_pos, Some(rethrow_entry), None);
-                }
+            let finally_pc = if finalizer.is_some() {
+                fc.regions.pop();
+                // Normal fallthrough needs its own completion too. Abrupt
+                // entry already installed one and jumps straight to the body.
+                fc.emit(Op::BeginFinally);
+                let pc = fc.pc();
+                // A break/continue/return leaving this body discards only
+                // this activation, just like unwinding a protected region.
+                fc.regions.push(Region::Handler);
+                compile_finalizer(fc, prog, analysis, func_scopes, stmt_id)?;
+                fc.regions.pop();
+                fc.emit(Op::EndFinally);
+                Some(pc)
+            } else {
+                None
+            };
+            fc.patch_exception_handler(handler_patch_pos, catch_offset, finally_pc);
+            if let Some(patch) = catch_patch {
+                fc.patch_exception_handler(patch, None, finally_pc);
             }
         }
 

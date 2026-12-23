@@ -26,15 +26,14 @@ pub struct ColumnGeometry {
 pub fn compute_column_geometry(
     available_inline_size: f32,
     column_count: Option<u32>,
-    column_width: Dimension,
+    column_width: &Dimension,
     column_gap: f32,
 ) -> ColumnGeometry {
     let gap = column_gap.max(0.0);
 
-    let resolved_width = match column_width {
-        Dimension::Length(px) if px.is_finite() && px > 0.0 => Some(px),
-        _ => None,
-    };
+    let resolved_width = column_width
+        .used_value(None)
+        .filter(|px| px.is_finite() && *px > 0.);
 
     let n = match (resolved_width, column_count) {
         // column-width only: N = max(1, floor((available + gap) / (width + gap)))
@@ -83,7 +82,7 @@ mod tests {
 
     #[test]
     fn column_count_only() {
-        let g = compute_column_geometry(600.0, Some(3), Dimension::Auto, 20.0);
+        let g = compute_column_geometry(600.0, Some(3), &Dimension::Auto, 20.0);
         assert_eq!(g.count, 3);
         // (600 - 2*20) / 3 = 186.666...
         assert!((g.width - 186.666_66).abs() < 0.01);
@@ -93,7 +92,7 @@ mod tests {
     #[test]
     fn column_width_only() {
         // available=600, width=200, gap=0 → N = floor((600+0)/(200+0)) = 3
-        let g = compute_column_geometry(600.0, None, Dimension::Length(200.0), 0.0);
+        let g = compute_column_geometry(600.0, None, &Dimension::Length(200.0), 0.0);
         assert_eq!(g.count, 3);
         assert_eq!(g.width, 200.0);
     }
@@ -103,7 +102,7 @@ mod tests {
         // count=2, width=100, gap=20, available=600
         // floor((600+20)/(100+20)) = floor(5.166) = 5
         // N = min(2, 5) = 2
-        let g = compute_column_geometry(600.0, Some(2), Dimension::Length(100.0), 20.0);
+        let g = compute_column_geometry(600.0, Some(2), &Dimension::Length(100.0), 20.0);
         assert_eq!(g.count, 2);
         // W = (600 - 20) / 2 = 290
         assert_eq!(g.width, 290.0);
@@ -111,7 +110,7 @@ mod tests {
 
     #[test]
     fn single_column() {
-        let g = compute_column_geometry(600.0, Some(1), Dimension::Auto, 20.0);
+        let g = compute_column_geometry(600.0, Some(1), &Dimension::Auto, 20.0);
         assert_eq!(g.count, 1);
         assert_eq!(g.width, 600.0);
         assert_eq!(g.gap, 20.0);
@@ -120,7 +119,7 @@ mod tests {
     #[test]
     fn gap_subtracted() {
         // 3 columns with 10px gap: W = (300 - 2*10) / 3 = 93.333...
-        let g = compute_column_geometry(300.0, Some(3), Dimension::Auto, 10.0);
+        let g = compute_column_geometry(300.0, Some(3), &Dimension::Auto, 10.0);
         assert_eq!(g.count, 3);
         assert!((g.width - 93.333_33).abs() < 0.01);
     }
@@ -128,21 +127,21 @@ mod tests {
     #[test]
     fn narrow_available_with_width() {
         // available=50, width=200 → N = max(1, floor((50+0)/200)) = 1
-        let g = compute_column_geometry(50.0, None, Dimension::Length(200.0), 0.0);
+        let g = compute_column_geometry(50.0, None, &Dimension::Length(200.0), 0.0);
         assert_eq!(g.count, 1);
         assert_eq!(g.width, 50.0);
     }
 
     #[test]
     fn zero_gap() {
-        let g = compute_column_geometry(400.0, Some(4), Dimension::Auto, 0.0);
+        let g = compute_column_geometry(400.0, Some(4), &Dimension::Auto, 0.0);
         assert_eq!(g.count, 4);
         assert_eq!(g.width, 100.0);
     }
 
     #[test]
     fn negative_gap_clamped() {
-        let g = compute_column_geometry(400.0, Some(2), Dimension::Auto, -10.0);
+        let g = compute_column_geometry(400.0, Some(2), &Dimension::Auto, -10.0);
         assert_eq!(g.gap, 0.0);
         assert_eq!(g.width, 200.0);
     }

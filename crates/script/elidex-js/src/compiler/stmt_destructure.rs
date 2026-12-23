@@ -72,14 +72,7 @@ pub(super) fn compile_destructure_pattern(
 
             if let Some(patch) = handler {
                 fc.emit(Op::PopExceptionHandler);
-                let normal = fc.emit_jump(Op::Jump);
-                fc.patch_exception_handler(patch, Some(fc.pc()), None);
-                // Save the incoming throw before return() can run user code.
-                fc.emit(Op::PushException);
-                fc.emit(Op::Swap); // [exception iterator]
-                fc.emit(Op::IteratorCloseThrow);
-                fc.emit(Op::Throw);
-                fc.patch_jump(normal);
+                super::stmt_loop::emit_iterator_cleanup(fc, patch);
             }
 
             // Rest consumes the record. Neither rest nor normal close may

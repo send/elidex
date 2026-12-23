@@ -11,6 +11,7 @@ mod array_length;
 mod array_like;
 mod array_mutation;
 mod array_sort;
+mod async_iter;
 pub mod coerce;
 pub(crate) mod coerce_format;
 pub(crate) mod coerce_ops;
@@ -249,6 +250,8 @@ pub(crate) struct VmInner {
     pub(crate) weak_map_prototype: Option<ObjectId>,
     pub(crate) weak_set_prototype: Option<ObjectId>,
     pub(crate) iterator_prototype: Option<ObjectId>,
+    pub(crate) async_iterator_prototype: Option<ObjectId>,
+    pub(crate) async_from_sync_prototype: Option<ObjectId>,
     /// Shared prototype for array iterator objects (next + @@iterator).
     pub(crate) array_iterator_prototype: Option<ObjectId>,
     /// Shared prototype for string iterator objects (next + @@iterator).

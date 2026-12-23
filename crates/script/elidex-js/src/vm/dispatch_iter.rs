@@ -87,25 +87,34 @@ impl VmInner {
         let Some(iterator) = self.resolve_iterator(val)? else {
             return Err(VmError::type_error("value is not iterable"));
         };
-        let record = {
-            let (mut frame, next) = self.root_iterator(iterator)?;
-            frame.alloc_object(Object {
-                kind: ObjectKind::IteratorRecord {
-                    iterator,
-                    next,
-                    done: false,
-                },
-                storage: PropertyStorage::shaped(super::shape::ROOT_SHAPE),
-                prototype: None,
-                extensible: false,
-            })
-        };
+        let record = self.new_iterator_record(iterator)?;
         self.stack.push(JsValue::Object(record));
         Ok(())
     }
 
+    pub(super) fn new_iterator_record(&mut self, iterator: JsValue) -> Result<ObjectId, VmError> {
+        let (mut frame, next) = self.root_iterator(iterator)?;
+        Ok(frame.alloc_object(Object {
+            kind: ObjectKind::IteratorRecord {
+                iterator,
+                next,
+                done: false,
+            },
+            storage: PropertyStorage::shaped(super::shape::ROOT_SHAPE),
+            prototype: None,
+            extensible: false,
+        }))
+    }
+
     fn iterator_parts(&self) -> Result<(JsValue, JsValue, bool), VmError> {
-        if let JsValue::Object(id) = self.peek()? {
+        self.record_parts(self.peek()?)
+    }
+
+    pub(super) fn record_parts(
+        &self,
+        record: JsValue,
+    ) -> Result<(JsValue, JsValue, bool), VmError> {
+        if let JsValue::Object(id) = record {
             if let ObjectKind::IteratorRecord {
                 iterator,
                 next,
@@ -178,42 +187,6 @@ impl VmInner {
         } else {
             DelegateStep::Complete(value)
         })
-    }
-
-    /// WebIDL §3.10 named-property exotic for-in collection.
-    /// Returns `Some(keys)` when `obj_id` is a `DOMStringMap` or
-    /// `Storage` wrapper (sealed wrappers whose enumerable keys
-    /// come from the supported-property-names hook, not the
-    /// ordinary storage walk).  Returns `None` so the ordinary
-    /// for-in path runs for everything else.
-    ///
-    /// Errors from the underlying handler propagate (a stale
-    /// `Entity` or bridge failure on `dataset.keys` / a storage
-    /// backend error on the Storage path surfaces as a thrown
-    /// exception instead of a silent "no own keys").
-    #[cfg(feature = "engine")]
-    fn try_named_property_exotic_keys(
-        &mut self,
-        obj_id: super::value::ObjectId,
-    ) -> Result<Option<Vec<super::value::StringId>>, VmError> {
-        let kind = self.objects[obj_id.0 as usize].as_ref().map(|o| &o.kind);
-        if matches!(kind, Some(ObjectKind::DOMStringMap { .. })) {
-            if let Some(result) = super::host::dataset::collect_keys(self, obj_id) {
-                return Ok(Some(result?));
-            }
-        }
-        // Storage [[OwnPropertyKeys]] — gated with the `Legacy` Web Storage
-        // surface (A2); absent in `App`-profile builds.
-        #[cfg(all(feature = "engine", feature = "compat-webapi"))]
-        if matches!(
-            self.objects[obj_id.0 as usize].as_ref().map(|o| &o.kind),
-            Some(ObjectKind::Storage { .. })
-        ) {
-            if let Some(result) = super::host::storage::collect_keys(self, obj_id) {
-                return Ok(Some(result?));
-            }
-        }
-        Ok(None)
     }
 
     /// ECMA-262 §§14.7.5.6 and 14.7.5.10.1. Keep the source on the
@@ -300,7 +273,7 @@ impl VmInner {
                 let hashbrown::hash_set::Entry::Vacant(entry) = cursor.visited.entry(name) else {
                     continue;
                 };
-                if let Some(enumerable) = self.for_in_enumerable(id, key, name, pos)? {
+                if let Some(enumerable) = self.for_in_enumerable(id, key, pos)? {
                     entry.insert();
                     if enumerable {
                         return Ok(Some(name));
@@ -323,52 +296,22 @@ impl VmInner {
     }
 
     fn for_in_keys(&mut self, id: ObjectId) -> Result<std::vec::IntoIter<OwnKey>, VmError> {
-        #[cfg(feature = "engine")]
-        if let Some(keys) = self.try_named_property_exotic_keys(id)? {
-            return Ok(keys
-                .into_iter()
-                .map(|s| OwnKey::Named(PropertyKey::String(s)))
-                .collect::<Vec<_>>()
-                .into_iter());
-        }
-        Ok(OwnSnapshot::for_in(self, id))
+        Ok(OwnSnapshot::capture(self, id)?.into_keys())
     }
 
     fn for_in_enumerable(
         &mut self,
         id: ObjectId,
         key: OwnKey,
-        name: StringId,
         pos: usize,
     ) -> Result<Option<bool>, VmError> {
-        #[cfg(feature = "engine")]
-        match self.get_object(id).kind {
-            ObjectKind::DOMStringMap { .. } => {
-                return super::host::dataset::try_has(self, id, JsValue::String(name)).transpose()
-            }
-            #[cfg(feature = "compat-webapi")]
-            ObjectKind::Storage { .. } => {
-                return super::host::storage::try_has(self, id, JsValue::String(name))
-                    .transpose()
-                    .map(|present| present.filter(|&v| v))
-            }
-            _ => {}
+        if self.get_object(id).kind.has_virtual_names() {
+            return Ok(key.current(self, id)?.map(|p| p.enumerable));
         }
-        // Named keys usually retain their insertion position. Check the
-        // current shape and key before using the slot, since numeric ordering
-        // and mutations can both change the correspondence.
-        if let (OwnKey::Named(k), PropertyStorage::Shaped { shape, .. }) =
-            (key, &self.get_object(id).storage)
-        {
-            if let Some((stored, attrs)) = self.shapes[*shape as usize].ordered_entries.get(pos) {
-                if *stored == k {
-                    return Ok(Some(attrs.enumerable));
-                }
-            }
+        if let Some(prop) = key.shaped_at(self, id, pos) {
+            return Ok(Some(prop.enumerable));
         }
-        #[cfg(not(feature = "engine"))]
-        let _ = name;
-        Ok(key.current(self, id).map(|p| p.enumerable))
+        Ok(key.ordinary(self, id).map(|p| p.enumerable))
     }
 
     /// `Op::IteratorNext` — call `iterator.next()` and push `value` + `done`.
@@ -424,8 +367,10 @@ impl VmInner {
         if let VmErrorKind::ThrowValue(value) = error.kind {
             frame.stack.push(value);
         }
-        let _ = frame.iter_close(iterator, CloseCompletion::Throw);
-        error
+        frame
+            .iter_close(iterator, CloseCompletion::Throw)
+            .err()
+            .unwrap_or(error)
     }
 
     /// ECMA-262 §7.4.11 IteratorClose. GetMethod and Call run even on a
@@ -440,7 +385,11 @@ impl VmInner {
         let name = frame.well_known.return_str;
         let inner = frame.call_iterator_method(iterator, name, &[]);
         if matches!(completion, CloseCompletion::Throw) {
-            return Ok(());
+            // Preserve the incoming JS throw, but surface VM exhaustion.
+            return match inner {
+                Err(error) if error.is_resource_limit() => Err(error),
+                _ => Ok(()),
+            };
         }
         match inner? {
             None | Some(JsValue::Object(_)) => Ok(()),
@@ -452,7 +401,7 @@ impl VmInner {
 
     /// GetMethod (§7.3.10) treats null and undefined as absent. Keep a
     /// present method's result distinct even when it returns undefined.
-    fn call_iterator_method(
+    pub(super) fn call_iterator_method(
         &mut self,
         iterator: JsValue,
         name: StringId,

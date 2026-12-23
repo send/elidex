@@ -168,6 +168,28 @@ impl VmInner {
                     }
                     current_id = next_id;
                 }
+                ObjectKind::AsyncUnwrap { done } => {
+                    let done = *done;
+                    let value = owned_args
+                        .as_deref()
+                        .unwrap_or(args)
+                        .first()
+                        .copied()
+                        .unwrap_or(JsValue::Undefined);
+                    let mut scope = self.push_stack_scope();
+                    scope.stack.push(value);
+                    return Ok(JsValue::Object(scope.create_iter_result(value, done)));
+                }
+                ObjectKind::AsyncRejectClose { iterator } => {
+                    let iterator = *iterator;
+                    let reason = owned_args
+                        .as_deref()
+                        .unwrap_or(args)
+                        .first()
+                        .copied()
+                        .unwrap_or(JsValue::Undefined);
+                    return Err(self.close_on_throw(iterator, VmError::throw(reason)));
+                }
                 ObjectKind::PromiseResolver { promise, is_reject } => {
                     // ECMA-262 CreateResolvingFunctions: invoking a Promise
                     // resolve/reject function empties its promiseOrEmpty record
@@ -420,7 +442,6 @@ impl VmInner {
             home_class,
             kind,
             generator: None,
-            pending_completion: None,
         };
 
         // Async / generator: the coroutine owns the frame (see
@@ -577,7 +598,6 @@ impl VmInner {
             home_class,
             kind: FrameKind::Function,
             generator: None,
-            pending_completion: None,
         };
 
         // Register the frame before the first allocation: the frame can be

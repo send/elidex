@@ -16,6 +16,9 @@ use pair::{classify, Pair};
 #[must_use]
 pub fn interpolate(from: &CssValue, to: &CssValue, t: f64, property: &str) -> Option<CssValue> {
     Some(match classify(property, from, to) {
+        Pair::Computed(a, b, range) => a
+            .interpolate(&b, t, range)
+            .map_or_else(|| discrete(from, to, t), |value| value.to_css_value()),
         Pair::Number(a, b) => CssValue::Number(lerp(a, b, t)),
         Pair::Integer(a, b) => {
             let n = weighted_sum(f64::from(a), f64::from(b), t);
