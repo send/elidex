@@ -124,9 +124,6 @@ mod engine_feature {
         /// World (PR #434 `docs/plans/2026-06-agent-scoped-ecsdom-world.md` §6);
         /// interim form unchanged until B1.
         pub(crate) wrapper_store: HashMap<WrapperKey, ObjectId>,
-        // CSSOM membership between turns. No session pointers or VM object IDs.
-        pub(crate) cssom_active: HashMap<elidex_ecs::Entity, std::collections::HashSet<u64>>,
-        pub(crate) cssom_removed: HashMap<(elidex_ecs::Entity, u64), u64>,
         pub(crate) cssom_identity: std::sync::Weak<()>,
         /// Shared cookie storage owned by the embedding shell
         /// (PR6).  Populated via [`Self::install_cookie_jar`]
@@ -590,8 +587,6 @@ mod engine_feature {
                 bind_epoch: 0,
                 listener_store: HashMap::new(),
                 wrapper_store: HashMap::new(),
-                cssom_active: HashMap::new(),
-                cssom_removed: HashMap::new(),
                 cssom_identity: std::sync::Weak::new(),
                 cookie_jar: None,
                 sandbox_flags: elidex_plugin::SandboxingFlagSet::unsandboxed(),

@@ -367,3 +367,34 @@ fn fresh_rule_lists_do_not_accumulate_on_a_live_sheet() {
     );
     vm.unbind();
 }
+
+#[test]
+fn bound_gc_releases_unbound_survivors() {
+    let mut vm = Vm::new();
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    let doc = build_doc_with_style(&mut dom, "p{}");
+    // SAFETY: each binding borrows both values exclusively until unbind.
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    vm.eval(
+        "globalThis.s=document.styleSheets[0];globalThis.d=s.cssRules[0].style;s.deleteRule(0);",
+    )
+    .unwrap();
+    vm.unbind();
+    vm.inner.collect_garbage();
+    assert_eq!(count_wrapper_kind(&vm, WrapperKind::CssStyleRule), 1);
+    assert_eq!(session.detached_rules.roots().len(), 1);
+    // SAFETY: the previous binding ended before GC.
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    vm.eval("globalThis.d=null;0;").unwrap();
+    vm.inner.collect_garbage();
+    assert_eq!(count_wrapper_kind(&vm, WrapperKind::CssStyleRule), 0);
+    vm.unbind();
+    assert!(session.detached_rules.roots().is_empty());
+}

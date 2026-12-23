@@ -121,15 +121,9 @@ impl HostData {
                 .retain(|key, _| key.kind != WrapperKind::StyleSheet);
             self.cssom_identity = identity;
         }
-        self.cssom_active.clear();
-        self.cssom_removed.clear();
     }
 
     pub fn unbind(&mut self) {
-        if self.is_bound() {
-            self.cssom_active = self.session().active_cssom_rule_ids();
-            self.cssom_removed = self.session().detached_rules.roots().clone();
-        }
         self.session_ptr = std::ptr::null_mut();
         self.dom_ptr = std::ptr::null_mut();
         self.document_entity = None;

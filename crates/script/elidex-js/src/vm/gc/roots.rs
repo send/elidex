@@ -364,10 +364,11 @@ pub(super) fn mark_roots(
                         (key.owner, key.subkey)
                     {
                         if hd.get_cached_wrapper(entity).is_some()
-                            && roots
-                                .active_cssom_rule_ids
-                                .get(&entity)
-                                .is_some_and(|ids| ids.contains(&rule_id))
+                            && (!hd.is_bound()
+                                || roots
+                                    .active_cssom_rule_ids
+                                    .get(&entity)
+                                    .is_some_and(|ids| ids.contains(&rule_id)))
                         {
                             mark_object(id, obj_marks, work);
                         }

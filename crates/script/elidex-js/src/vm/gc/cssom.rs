@@ -31,12 +31,14 @@ impl CssomEdges {
         let Some(hd) = host else {
             return edges;
         };
+        // Membership is unavailable between turns. Conservatively group
+        // by owner until the next bound GC separates deleted subtrees.
         let members = if hd.is_bound() {
-            hd.session().detached_rules.roots()
+            Some(hd.session().detached_rules.roots())
         } else {
-            &hd.cssom_removed
+            None
         };
-        if members.is_empty() && active.is_empty() {
+        if members.is_some_and(HashMap::is_empty) && active.is_empty() {
             return edges;
         }
         // An uninterned object can still be reachable through JavaScript.
@@ -62,9 +64,9 @@ impl CssomEdges {
             let Some(owner) = Entity::from_bits(bits) else {
                 continue;
             };
-            let component = match rule {
-                None => Some(Component::Sheet(owner)),
-                Some(id) => members
+            let component = match (members, rule) {
+                (None, _) | (_, None) => Some(Component::Sheet(owner)),
+                (Some(members), Some(id)) => members
                     .get(&(owner, id))
                     .copied()
                     .map(Component::Removed)

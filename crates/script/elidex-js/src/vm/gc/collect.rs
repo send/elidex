@@ -36,11 +36,10 @@ impl VmInner {
         // rewrite) become unmarked → swept → pruned by the sweep-tail
         // `retain`.  Without this gate, insertRule/deleteRule cycles
         // would accumulate permanently-pinned cache entries (Copilot
-        // R9 finding).  Use the last membership snapshot between turns.
+        // R9 finding).  Between turns, keep wrappers by owner until the next bound GC.
         #[cfg(feature = "engine")]
         let active_cssom_rule_ids = match self.host_data.as_deref_mut() {
             Some(hd) if hd.is_bound() => hd.session().active_cssom_rule_ids(),
-            Some(hd) => hd.cssom_active.clone(),
             _ => std::collections::HashMap::new(),
         };
 
