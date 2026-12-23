@@ -111,6 +111,7 @@ caseless = "0.2"
 icu_properties = "2"
 unicode-normalization = "0.1"
 fontdb = "0.24"
+linebender_resource_handle = "0.1.1"
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 rustybuzz = "0.20"
 bytes = "1"

@@ -1,5 +1,4 @@
-//! Flexbox algorithm phases: line splitting, flexible length resolution,
-//! cross-size resolution, and positioning.
+//! Flexbox algorithm phases: line splitting, cross-size resolution, and positioning.
 
 use elidex_ecs::EcsDom;
 use elidex_layout_block::{clamp_min_max, total_gap, LayoutInput};
@@ -23,13 +22,6 @@ pub(crate) struct LineGeometry {
     pub(crate) container_main: f32,
     pub(crate) container_cross: f32,
 }
-
-/// Epsilon for floating-point comparison in the flex freeze loop.
-///
-/// Values within this tolerance of their min/max-clamped result are
-/// considered "not violated" — the final clamp pass after the loop
-/// corrects any remaining sub-pixel differences.
-const FLEX_FREEZE_EPSILON: f32 = 0.001;
 
 // ---------------------------------------------------------------------------
 // Line splitting (§9.3)
@@ -95,105 +87,6 @@ pub(crate) fn build_line_ranges(
         lines.push((line_start, items.len()));
     }
     (lines, strut_lines)
-}
-
-// ---------------------------------------------------------------------------
-// Flexible length resolution (§9.7)
-// ---------------------------------------------------------------------------
-
-/// Resolve flexible lengths with min/max clamping (CSS §9.7).
-///
-/// Uses a simplified freeze loop: after initial grow/shrink distribution,
-/// items that violate min/max constraints are frozen at their clamped size,
-/// and remaining free space is redistributed among unfrozen items.
-// CSS Flexbox 1 §9.7: finite f32 factors may overflow when added or
-// multiplied by a base size. Narrow only the final distributed size.
-#[allow(clippy::cast_possible_truncation)]
-pub(crate) fn resolve_flexible_lengths(items: &mut [FlexItem], container_main: f32, gap_main: f32) {
-    if items.is_empty() {
-        return;
-    }
-    // Subtract total gap from available space.
-    let total_gap = total_gap(items.len(), gap_main);
-
-    let mut frozen = vec![false; items.len()];
-
-    // Iterative freeze loop (max iterations = item count to guarantee termination).
-    for _ in 0..items.len() {
-        let total_hypo: f32 = items
-            .iter()
-            .enumerate()
-            .map(|(i, it)| {
-                if frozen[i] {
-                    it.final_main + it.pb_main + it.margin_main
-                } else {
-                    it.hypo_main + it.pb_main + it.margin_main
-                }
-            })
-            .sum();
-        let free_space = container_main - total_hypo - total_gap;
-
-        if free_space > 0.0 {
-            let total_grow: f64 = items
-                .iter()
-                .enumerate()
-                .filter(|(i, _)| !frozen[*i])
-                .map(|(_, it)| f64::from(it.grow))
-                .sum();
-            if total_grow > 0.0 {
-                for (i, item) in items.iter_mut().enumerate() {
-                    if !frozen[i] && item.grow > 0.0 {
-                        let portion = f64::from(free_space) * (f64::from(item.grow) / total_grow);
-                        item.final_main = (f64::from(item.hypo_main) + portion)
-                            .clamp(0., f64::from(f32::MAX))
-                            as f32;
-                    }
-                }
-            }
-        } else if free_space < 0.0 {
-            // CSS Flexbox §9.7: scaled flex shrink factor uses flex base size.
-            let total_shrink_scaled: f64 = items
-                .iter()
-                .enumerate()
-                .filter(|(i, _)| !frozen[*i])
-                .map(|(_, it)| f64::from(it.shrink) * f64::from(it.flex_base_size))
-                .sum();
-            if total_shrink_scaled > 0.0 {
-                for (i, item) in items.iter_mut().enumerate() {
-                    if !frozen[i] && item.shrink > 0.0 {
-                        let scaled = f64::from(item.shrink) * f64::from(item.flex_base_size);
-                        let portion = f64::from(free_space.abs()) * (scaled / total_shrink_scaled);
-                        item.final_main = (f64::from(item.hypo_main) - portion).max(0.0) as f32;
-                    }
-                }
-            }
-        }
-
-        // Freeze items that violate min/max constraints.
-        let mut any_frozen = false;
-        for (i, item) in items.iter_mut().enumerate() {
-            if frozen[i] {
-                continue;
-            }
-            let clamped = clamp_min_max(item.final_main, item.min_main, item.max_main);
-            // Epsilon accounts for floating-point rounding during grow/shrink
-            // distribution. The final clamp pass (after the loop) corrects any
-            // remaining sub-pixel violations.
-            if (clamped - item.final_main).abs() > FLEX_FREEZE_EPSILON {
-                item.final_main = clamped;
-                frozen[i] = true;
-                any_frozen = true;
-            }
-        }
-        if !any_frozen {
-            break;
-        }
-    }
-
-    // Final clamp for any remaining items.
-    for item in items.iter_mut() {
-        item.final_main = clamp_min_max(item.final_main, item.min_main, item.max_main);
-    }
 }
 
 // ---------------------------------------------------------------------------

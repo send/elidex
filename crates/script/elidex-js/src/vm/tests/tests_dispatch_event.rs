@@ -55,7 +55,7 @@ fn build_simple_tree(vm: &mut Vm, session: &mut SessionCore, dom: &mut EcsDom) {
     vm.set_global("html", JsValue::Object(html_wrapper));
 }
 
-fn eval_tree_string(script: &str) -> String {
+pub(super) fn eval_tree_string(script: &str) -> String {
     let mut vm = Vm::new();
     let mut session = SessionCore::new();
     let mut dom = EcsDom::new();
@@ -323,15 +323,15 @@ fn dispatch_missing_arg_throws_type_error() {
 #[test]
 fn composed_path_returns_path_during_dispatch() {
     // During dispatch on a bubbling event, composedPath() returns
-    // the propagation path (root → target).
+    // the propagation path (target → root).
     let out = eval_tree_number(
         "var len = -1;\
          el.addEventListener('c', function (e) { len = e.composedPath().length; });\
          el.dispatchEvent(new Event('c', {bubbles: true, composed: true}));\
          len;",
     );
-    // path = [doc, html, body, p] → length 4.
-    assert_eq!(out, 4.0);
+    // composedPath() starts at p and ends at Window.
+    assert_eq!(out, 5.0);
 }
 
 #[test]

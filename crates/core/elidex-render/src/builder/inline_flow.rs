@@ -15,7 +15,6 @@ use elidex_plugin::{
 use elidex_text::FontDatabase;
 
 use crate::display_list::DisplayList;
-use crate::font_cache::FontCache;
 
 use super::inline::{
     emit_text_segment, emit_vertical_text_segment, vertical_text_orientation, StyledTextSegment,
@@ -99,7 +98,7 @@ pub(super) fn emit_inline_flow(
     let mut atomics: Vec<Entity> = Vec::new();
     {
         // Copy the shared `&EcsDom` out so reads borrow the DOM (not `ctx`), leaving
-        // `ctx.font_db`/`font_cache`/`dl` free for the text emit (disjoint fields).
+        // `ctx.font_db`/`dl` free for the text emit (disjoint fields).
         let dom = ctx.dom;
         let Ok(flow) = dom.world().get::<&InlineFlow>(first) else {
             return;
@@ -184,7 +183,6 @@ pub(super) fn emit_inline_flow(
                         line.block_size,
                         line.justify_word_spacing,
                         ctx.font_db,
-                        ctx.font_cache,
                         ctx.dl,
                     );
                 }
@@ -205,7 +203,6 @@ pub(super) fn emit_inline_flow(
                         line.block_size,
                         line.justify_word_spacing,
                         ctx.font_db,
-                        ctx.font_cache,
                         ctx.dl,
                     );
                 }
@@ -240,7 +237,6 @@ fn emit_flow_text_run(
     block_size: f32,
     justify_word_spacing: f32,
     font_db: &FontDatabase,
-    font_cache: &mut FontCache,
     dl: &mut DisplayList,
 ) {
     let Ok(style) = dom.world().get::<&ComputedStyle>(entity) else {
@@ -259,9 +255,7 @@ fn emit_flow_text_run(
         // axis, CSS Text 3 §6.4) — layout always persists `justify_word_spacing = 0`
         // for vertical, so there is no value to thread into the vertical emit.
         let center_x = block_start + block_size / 2.0;
-        emit_vertical_text_segment(
-            text, &seg, orient, center_x, cursor, visible, font_db, font_cache, dl,
-        );
+        emit_vertical_text_segment(text, &seg, orient, center_x, cursor, visible, font_db, dl);
     } else {
         // `text-align: justify` extra advance (CSS Text 3 §6.4), applied by
         // `place_glyphs` at each within-run word-separator cluster. In the identity
@@ -277,7 +271,6 @@ fn emit_flow_text_run(
             justify_word_spacing,
             visible,
             font_db,
-            font_cache,
             dl,
         );
     }
