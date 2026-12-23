@@ -73,24 +73,6 @@ fn is_generated_pseudo(dom: &EcsDom, entity: Entity) -> bool {
     dom.world().get::<&PseudoElementMarker>(entity).is_ok()
 }
 
-/// Find root entities to start the tree walk.
-///
-/// Uses the cached document root from `EcsDom` when available (O(1)),
-/// falling back to scanning all entities for backward compatibility.
-pub(crate) fn find_roots(dom: &EcsDom) -> Vec<Entity> {
-    if let Some(root) = dom.document_root() {
-        return vec![root];
-    }
-    // Fallback: scan all entities that have no parent.
-    let mut roots = Vec::new();
-    for entity in &mut dom.world().query::<Entity>() {
-        if dom.get_parent(entity).is_none() {
-            roots.push(entity);
-        }
-    }
-    roots
-}
-
 /// CSS Display §2.8 and Appendix B's HTML elements with suppressed contents.
 fn element_subject(dom: &EcsDom, entity: Entity, document_element: Option<Entity>) -> StyleSubject {
     if Some(entity) == document_element {
@@ -557,22 +539,11 @@ fn is_link_element(dom: &EcsDom, entity: Entity) -> bool {
 // Root overflow propagation (CSS Overflow L3 §3.1)
 // ---------------------------------------------------------------------------
 
-/// Find the `<html>` element entity among the roots.
-fn find_html_entity(dom: &EcsDom) -> Option<Entity> {
-    let roots = find_roots(dom);
-    for root in roots {
-        // The root itself might be <html>.
-        if dom.has_tag(root, "html") {
-            return Some(root);
-        }
-        // Or <html> might be a child of the document root.
-        for child in dom.children(root) {
-            if dom.has_tag(child, "html") {
-                return Some(child);
-            }
-        }
-    }
-    None
+/// Find the `<html>` child of `document`.
+fn find_html_child(dom: &EcsDom, document: Entity) -> Option<Entity> {
+    dom.children(document)
+        .into_iter()
+        .find(|&child| dom.has_tag(child, "html"))
 }
 
 /// Find the first `<body>` child of `html`.
@@ -592,8 +563,8 @@ fn find_body_child(dom: &EcsDom, html: Entity) -> Option<Entity> {
 /// 4. Otherwise → default viewport overflow (auto/auto).
 ///
 /// Viewport normalization: `visible` → `auto`, `clip` → `hidden`.
-pub(crate) fn propagate_root_overflow(dom: &mut EcsDom) -> ViewportOverflow {
-    let Some(html) = find_html_entity(dom) else {
+pub(crate) fn propagate_root_overflow(dom: &mut EcsDom, document: Entity) -> ViewportOverflow {
+    let Some(html) = find_html_child(dom, document) else {
         return ViewportOverflow::default();
     };
 

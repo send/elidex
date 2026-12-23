@@ -310,20 +310,14 @@ impl EcsDom {
     /// A local edge can survive below suppressed fallback without reaching that document.
     #[must_use]
     pub fn in_document_flat_tree(&mut self, mut node: Entity) -> bool {
-        let Some(document) = self.document_root() else {
-            return false;
-        };
         let mut seen = HashSet::new();
-        while node != document {
-            if !seen.insert(node) {
-                return false;
-            }
+        while seen.insert(node) {
             let Some(parent) = self.prepare_flat_tree_parent(node) else {
-                return false;
+                return self.is_document_root(node);
             };
             node = parent;
         }
-        true
+        false
     }
 
     pub(in crate::dom) fn slot_tree_root(

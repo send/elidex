@@ -101,21 +101,6 @@ fn u4_fragment_build_never_links_the_throwaway() {
     assert_eq!(marked(&dom), 1);
 }
 
-// ---- U6: I is not a render / layout / hit-test root ----
-#[test]
-fn u6_root_entities_excludes_the_inert_document() {
-    let mut dom = EcsDom::new();
-    let d = dom.create_document_root();
-    let html = el_in(&mut dom, "html", d);
-    assert!(dom.append_child(d, html));
-    let i = dom.appropriate_template_contents_owner_document(d);
-    let child = el_in(&mut dom, "div", i);
-    assert!(dom.append_child(i, child));
-    let roots = dom.root_entities();
-    assert!(!roots.contains(&i));
-    assert!(roots.contains(&d), "control: the document is a root");
-}
-
 // ---- U7: destroying D destroys its I ----
 #[test]
 fn u7_destroying_the_document_destroys_its_inert_document() {

@@ -664,7 +664,7 @@ pub fn layout_block_inner(
     // Screen and paged document entries with a viewport finish in the
     // orchestrator. A width-only block entry has no such caller.
     let root = input.depth == 0 && dom.get_parent(entity).is_none();
-    let document = root && dom.document_root() == Some(entity);
+    let document = root && dom.is_document_root(entity);
     let standalone = root && (!document || input.viewport.is_none());
     if !input.is_probe
         && !matches!(input.item_context, crate::ItemContext::TableCell)
