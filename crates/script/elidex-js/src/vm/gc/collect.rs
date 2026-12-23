@@ -61,6 +61,7 @@ impl VmInner {
                 self.function_prototype,
                 self.bigint_prototype,
                 self.regexp_prototype,
+                self.regexp_exec,
                 self.map_iterator_prototype,
                 self.set_iterator_prototype,
                 self.map_prototype,

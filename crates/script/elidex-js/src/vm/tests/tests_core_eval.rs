@@ -812,3 +812,33 @@ fn eval_global_object_member_write_is_read_by_identifier() {
     // lookup (GetGlobal).
     assert_eq!(eval_number("globalThis.testGlobal = 42; testGlobal;"), 42.0,);
 }
+
+#[test]
+fn eval_comma_expression_statement_runs_every_part_in_order() {
+    assert_eq!(
+        eval_string(
+            "var log = ''; var f = c => { log += c }; var x, y; \
+             f('a'), f('b'), f('c'); x = 1, y = 2; log + x + y;"
+        ),
+        "abc12"
+    );
+}
+
+/// ECMA-262 §15.3 and §12.10.1: the line after an arrow's block body is a new
+/// statement; after an expression body, `(` continues the body.
+#[test]
+fn eval_line_after_an_arrow_body() {
+    for source in [
+        "let n = 0; x => { n = 2; }\n(n = 1); n;",
+        "let n = 0; () => { n = 2; }\n(function () { n = 1; })(); n;",
+        "let n = 0; async x => { n = 2; }\n(n = 1); n;",
+        "let n = 0; async () => { n = 2; }\n(n = 1); n;",
+        "let n = 0, f; f = x => { n = 2; }\n(n = 1); typeof f === 'function' ? n : 3;",
+        "let n = 0; let f = () => { n = 2; }\n(n = 1); typeof f === 'function' ? n : 3;",
+        "let n = 0; x => { n = 2; }\n/a/.test('a') ? (n = 1) : 3; n;",
+        "let n = 0, f; f = () => { n = 2; }\n/a/.test('a') ? (n = 1) : 3; n;",
+        "let x = v => v; let f = () => x\n(1); f();",
+    ] {
+        assert_eq!(eval_number(source), 1.0, "{source}");
+    }
+}

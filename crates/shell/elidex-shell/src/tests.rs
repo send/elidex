@@ -1,6 +1,7 @@
 mod animation;
 mod hidden_elements;
 mod resolved_geometry;
+mod script_this;
 
 use super::*;
 use elidex_plugin::{EventPayload, MouseEventInit};
