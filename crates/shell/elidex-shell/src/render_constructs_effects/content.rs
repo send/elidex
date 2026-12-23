@@ -65,5 +65,5 @@ pub(crate) fn input(click: bool) {
 }
 
 pub(crate) fn height(p: &crate::PipelineResult) -> f32 {
-    super::scroll::compute_content_height(&p.dom)
+    super::scroll::content_extent(&p.dom).height
 }

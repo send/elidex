@@ -15,7 +15,7 @@ impl EcsDom {
     /// Associate a parsed Document with its navigable (HTML §4.8.5).
     /// Frames parsed before activation become eligible at this boundary.
     pub fn activate_iframe_containers(&mut self, document: Entity) {
-        if self.document_root() == Some(document)
+        if self.is_document_root(document)
             && self.world.get::<&NavigableDocument>(document).is_err()
         {
             self.world

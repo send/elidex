@@ -1,5 +1,5 @@
 """The files of the three exit gates (security `G1`, WPT `G2`, 100 sites `G3`) and their form rules.
-Plan of record: docs/plans/2026-12-gc1-gate-table-and-known-failures.md (§4.1, §4.2).
+Plan of record: the GC-1 plan under `docs/plans/` (§4.1, §4.2).
 
 Each file holds only the lists named here; a list without an entry is left out.
   gates/table.toml
@@ -11,7 +11,7 @@ Each file holds only the lists named here; a list without an entry is left out.
     [[failure]]  `gate`, `id`, optional `facet`, `slot`, `reason`.
   gates/declarations.toml
     [[declaration]]  the subject of a weakening (`gate`, `id` and optional `facet`, or `job` alone),
-             `change` (the text `scripts/gate_changes.py` prints), `reason`, `basis`.
+             `change` (the text the change check `gate_changes.py` prints), `reason`, `basis`.
 
 The rules. Each problem starts with its rule's ID.
   F1  a file is missing, is not UTF-8 or TOML, has a key other than its lists, or an entry has an

@@ -315,9 +315,8 @@ fn a_zero_write_paged_early_return_leaves_the_phase_alone() {
     // `CompletedScreen`. Deliberately NOT done — the invariant is about the store's
     // CONTENTS, not about which mode is executing. `CompletedScreen` means "the store
     // reflects a completed screen pass", and a paged attempt that bails on
-    // `roots.is_empty()` or a non-positive content area writes NOTHING (`find_roots` /
-    // `find_roots_mut` both take `&EcsDom`), so the store still holds exactly that and
-    // `Some` is the truthful answer.
+    // a missing or empty Document or a non-positive content area writes NOTHING, so the
+    // store still holds exactly that and `Some` is the truthful answer.
     //
     // Invalidating there would be a spurious demotion — the same defect this branch
     // removed from `remove_entity` one round earlier (a mutator that writes nothing must
@@ -360,7 +359,7 @@ fn a_zero_write_paged_early_return_leaves_the_phase_alone() {
         "a zero-write paged early return must not demote the published screen pass"
     );
 
-    // The SECOND zero-write arm of the same fn — `roots.is_empty()`. Pinning only the
+    // The SECOND zero-write arm of the same fn — no Document to print. Pinning only the
     // non-positive-area arm would leave the decision half-covered, and a "fix" that
     // added the invalidate to this arm alone would pass.
     let mut empty_dom = EcsDom::new();
@@ -368,9 +367,9 @@ fn a_zero_write_paged_early_return_leaves_the_phase_alone() {
     let sane = elidex_style::page::fixture(400.0, 600.0, 10.0, "");
     let pages = layout_paged(&mut empty_dom, &sane, &font_db);
 
-    assert!(pages.is_empty(), "no layout roots ⇒ nothing laid out");
+    assert!(pages.is_empty(), "no Document ⇒ nothing laid out");
     assert!(
         empty_dom.screen_geometry().is_some(),
-        "the roots.is_empty() early return is a zero-write path too — no demotion"
+        "the no-Document early return is a zero-write path too — no demotion"
     );
 }

@@ -54,6 +54,8 @@ mod table_fixup_tests;
 mod table_track_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod unrendered_document_tests;
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -120,13 +122,13 @@ const BLANK_TAB_CSS: &str = "body { background-color: #ffffff; color: #333333; f
 /// The style-compat policy is derived **in parallel** to the Web-API
 /// `SpecLevelPolicy` from the same one [`EngineMode`], so the CSS pipeline carries
 /// no dependency on a Web-API classification enum (web-api-compat-split design
-/// §5 / R3-6). `medium` reaches both arms so no `@media` is dropped in either mode.
+/// §5 / R3-6). Both arms evaluate `@media` with the same device facts.
 fn resolve_with_mode(
     dom: &mut EcsDom,
     author_stylesheets: &[&Stylesheet],
     registry: &elidex_plugin::CssPropertyRegistry,
     viewport: Size,
-    medium: elidex_css::media::Medium,
+    media: elidex_css::media::MediaEnvironment,
     engine_mode: EngineMode,
 ) -> ViewportOverflow {
     if engine_mode.style_compat_policy().presentational_compat() {
@@ -137,14 +139,13 @@ fn resolve_with_mode(
             &[legacy_ua],
             &get_presentational_hints,
             viewport,
-            medium,
+            media,
             Some(registry),
         )
     } else {
         // Core (BrowserCore/App): modern UA baseline only — no legacy UA sheet,
         // no presentational hints. This is the `elidex_style::resolve_styles`
-        // surface, threaded with the call site's `medium` so paged/print output
-        // keeps `@media print` even in core mode. The modern baseline (core
+        // surface with the caller's media environment. The modern baseline (core
         // `ua_stylesheet`) carries the standard §15.3 conforming rendering since
         // the UA-sheet reclassification (#408), so dropping the legacy sheet drops
         // only obsolete-element rendering (strike/big/center) + presentational
@@ -155,7 +156,7 @@ fn resolve_with_mode(
             &[],
             &no_hints,
             viewport,
-            medium,
+            media,
             None,
         )
     }
@@ -260,6 +261,8 @@ pub struct PipelineResult {
     transition_generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// Current viewport dimensions for layout.
     pub viewport: Size,
+    /// Window facts shared by CSS, the script runtime and new child frames.
+    pub(crate) device_facts: crate::ipc::DeviceFacts,
     /// Whether the text input caret should be visible in the display list.
     ///
     /// Set by the content thread's caret blink timer. Defaults to `true`.
@@ -285,6 +288,7 @@ struct ScreenRead {
     document: Entity,
     registry: Arc<elidex_plugin::CssPropertyRegistry>,
     viewport: Size,
+    media: elidex_css::media::MediaEnvironment,
     mode: EngineMode,
     fonts: Arc<FontDatabase>,
     animations: AnimationEngine,
@@ -317,17 +321,11 @@ fn screen_cascade(
     sheets: &[Arc<Stylesheet>],
     registry: &elidex_plugin::CssPropertyRegistry,
     viewport: Size,
+    media: elidex_css::media::MediaEnvironment,
     mode: EngineMode,
 ) -> ViewportOverflow {
     let refs: Vec<&Stylesheet> = sheets.iter().map(AsRef::as_ref).collect();
-    resolve_with_mode(
-        dom,
-        &refs,
-        registry,
-        viewport,
-        elidex_css::media::Medium::Screen,
-        mode,
-    )
+    resolve_with_mode(dom, &refs, registry, viewport, media, mode)
 }
 
 impl elidex_script_session::LayoutReader for ScreenRead {
@@ -337,9 +335,19 @@ impl elidex_script_session::LayoutReader for ScreenRead {
         // Use this read's rule definitions with the already sampled time.
         self.animations.sync_stylesheets(
             &sheets,
-            &elidex_style::media_environment(self.viewport, elidex_css::media::Medium::Screen),
+            &elidex_css::media::MediaEnvironment::for_viewport(
+                self.viewport,
+                elidex_css::media::Medium::Screen,
+            ),
         );
-        screen_cascade(dom, &sheets, &self.registry, self.viewport, self.mode);
+        screen_cascade(
+            dom,
+            &sheets,
+            &self.registry,
+            self.viewport,
+            self.media,
+            self.mode,
+        );
         animation::apply_samples(
             dom,
             self.document,
@@ -358,6 +366,7 @@ impl PipelineResult {
             document: self.document,
             registry: Arc::clone(&self.registry),
             viewport: self.viewport,
+            media: self.device_facts.media_environment(self.viewport),
             mode: self.engine_mode,
             fonts: Arc::clone(&self.font_db),
             animations: self.animation_engine.clone(),
@@ -801,13 +810,18 @@ pub(crate) fn re_render(result: &mut PipelineResult) {
     let collected = screen_sheets(&mut result.dom, result.document, &result.registry);
     result.animation_engine.sync_stylesheets(
         &collected,
-        &elidex_style::media_environment(result.viewport, elidex_css::media::Medium::Screen),
+        &elidex_css::media::MediaEnvironment::for_viewport(
+            result.viewport,
+            elidex_css::media::Medium::Screen,
+        ),
     );
+    let media = result.device_facts.media_environment(result.viewport);
     result.viewport_overflow = screen_cascade(
         &mut result.dom,
         &collected,
         &result.registry,
         result.viewport,
+        media,
         result.engine_mode,
     );
 

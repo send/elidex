@@ -209,7 +209,7 @@
 # Step 3(b) checks the naming clause; the other clauses are the wrapper's own
 # test body, reviewed in the wrapper's PR.
 #
-# The pins for every clause above live in scripts/test_python_suites_{driver,regime,member,sched,interrupt,ci}.py
+# The pins for every clause above live in scripts/test_python_suites_{driver,regime,member,sched,interrupt,ci,gates}.py
 # (set members, so they run here too, with the helper modules python_suites_fixtures.py /
 # python_suites_readers.py, which are not members; none ever runs this driver on the live tree --
 # only on scratch repositories). `scripts/test_python_pin.py` (Step 1's reader and refusal)

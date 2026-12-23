@@ -29,7 +29,6 @@ use elidex_ecs::{
 use elidex_plugin::{ComputedStyle, ContentItem, ContentValue, Display, ListStyleType};
 
 use crate::counter::{apply_implicit_list_counters_from_dom, CounterState};
-use crate::walk::find_roots;
 
 /// Resolve CSS counters + generated content (pseudo `content`, list-item
 /// markers) in document order, writing the results to ECS components.
@@ -40,14 +39,15 @@ use crate::walk::find_roots;
 /// `ComputedStyle`) and before layout (so layout reads resolved text). Exposed
 /// for callers that build a styled DOM directly and need only this phase.
 pub fn resolve_generated_content(dom: &mut EcsDom) {
-    // A fresh counter state per root: `find_roots` may return multiple disconnected
-    // trees (the fallback scan), which behave as independent documents — counter
-    // scope (CSS Lists 3 §4.3) must not leak across them.
-    dom.prepare_slot_projections();
-    for root in find_roots(dom) {
-        let mut state = CounterState::new();
-        resolve_tree(dom, root, &mut state, 0);
+    if let Some(document) = dom.document_root() {
+        resolve_document(dom, document);
     }
+}
+
+/// [`resolve_generated_content`] for the Document that the caller already has.
+pub(crate) fn resolve_document(dom: &mut EcsDom, document: Entity) {
+    dom.prepare_slot_projections();
+    resolve_tree(dom, document, &mut CounterState::new(), 0);
 }
 
 /// Document-order recursion: drive the counter machine and resolve generated
@@ -335,43 +335,6 @@ mod tests {
                 "stale marker must be removed when the element becomes {hidden:?}"
             );
         }
-    }
-
-    #[test]
-    fn counters_independent_across_roots() {
-        // Copilot PR#273 R2: a fresh CounterState per root — disconnected trees are
-        // independent documents, so `list-item` must restart, not leak across them.
-        let mut dom = EcsDom::new();
-        let mut lis = Vec::new();
-        for _ in 0..2 {
-            // Parentless <ol> → a separate root (find_roots fallback scan).
-            let ol = dom.create_element_ownerless_fixture("ol", Attributes::default());
-            let _ = dom.world_mut().insert_one(
-                ol,
-                ComputedStyle {
-                    display: Display::Block,
-                    ..Default::default()
-                },
-            );
-            let li = dom.create_element_ownerless_fixture("li", Attributes::default());
-            let _ = dom.world_mut().insert_one(
-                li,
-                ComputedStyle {
-                    display: Display::ListItem,
-                    list_style_type: ListStyleType::Decimal,
-                    ..Default::default()
-                },
-            );
-            let _ = dom.append_child(ol, li);
-            lis.push(li);
-        }
-        resolve_generated_content(&mut dom);
-        assert_eq!(marker(&dom, lis[0]).as_deref(), Some("1"));
-        assert_eq!(
-            marker(&dom, lis[1]).as_deref(),
-            Some("1"),
-            "second root's list-item must restart at 1 (no cross-root counter leak)"
-        );
     }
 
     #[test]

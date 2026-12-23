@@ -54,7 +54,8 @@ fn sheet_size(value: Option<&&CssValue>, device: Size, ctx: &ResolveContext) -> 
 
 /// Conditional page rules use the device sheet, even after @page changes the area.
 fn print_rules(sheet: &Stylesheet, device: Size) -> impl Iterator<Item = &elidex_css::PageRule> {
-    let media = crate::media_environment(device, elidex_css::media::Medium::Print);
+    let media =
+        elidex_css::media::MediaEnvironment::for_viewport(device, elidex_css::media::Medium::Print);
     sheet
         .page_rules
         .iter()
@@ -314,7 +315,10 @@ pub fn prepare_print_style(
     device: PageGeometry,
 ) -> PreparedPages {
     let sheets = crate::style_sheets(dom, authors, extra);
-    let media = crate::media_environment(device.sheet, elidex_css::media::Medium::Print);
+    let media = elidex_css::media::MediaEnvironment::for_viewport(
+        device.sheet,
+        elidex_css::media::Medium::Print,
+    );
     let ctx = ResolveContext {
         viewport: device.area().size,
         ..ResolveContext::default()

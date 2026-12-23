@@ -36,6 +36,7 @@ impl VmInner {
             PropertyValue::Data(JsValue::Object(finally)),
             PropertyAttrs::METHOD,
         );
+        self.install_builtin_tag(proto_id, "Promise"); // ECMA-262 §27.5.5.5
         self.promise_prototype = Some(proto_id);
 
         // Promise constructor (`new`-only per ECMA-262 §27.5.3.1 step 1
@@ -201,6 +202,7 @@ impl VmInner {
             ("throw", native_generator_throw),
         ]);
         self.get_object_mut(proto_id).prototype = self.iterator_prototype;
+        self.install_builtin_tag(proto_id, "Generator"); // ECMA-262 §27.8.1.5
         self.generator_prototype = Some(proto_id);
     }
 }

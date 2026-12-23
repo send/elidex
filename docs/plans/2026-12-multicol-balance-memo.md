@@ -2,8 +2,8 @@
 
 Layout · slot `#11-multicol-nested-balance-exponential`, narrowed by PM 2723 A3-1 to the case of §6 · PM 2690
 (proposal), PM 2711 (accepted as one per-PR unit; plan and `/elidex-plan-review` before code; Re-eval-date
-2027-01-31), PM 2720, PM 2723, PM 2729, PM 2730 · planning base main 9e06a7d52 ·
-**lands after BX-2b** (BF-2 has landed; §5.8) · one PR, one crate (elidex-layout-multicol)
+2027-02-28 since PM 2775, was 2027-01-31), PM 2720, PM 2723, PM 2729, PM 2730 · planning base main 9e06a7d52 ·
+**on hold, and not built as a mechanism of its own** (PM 2744, PM 2768; §1) · one crate (elidex-layout-multicol)
 
 Revision 3, 2026-12-23. It applies the Codex plan review of a6d67ed72 (REVISE, IMP 3; PM records,
 handoff/codex-lanes/dom/gate-a6d67ed7.md) and PM 2729 / PM 2730. The search's probe and trials now run at a fixed
@@ -18,6 +18,16 @@ No cargo command was run for this memo. The proposal is handoff/layout/multicol-
 records; §4 lists where it does not match 9e06a7d52.
 
 ## §1. Purpose
+
+**Decided since (PM 2768, 2026-12-23):** the umbrella (docs/plans/2026-12-layout-reuse-within-pass.md) builds no
+kept result now. Nested balanced multicol is one of its named exponential shapes, with receiver
+`#11-kept-layout-result-shapes-above-constant`; if it has to be fixed, the umbrella's units K0 and K1 are built, and
+the memo below is not revived as a mechanism of its own. So "lands after BX-2b" no longer applies, and the duties
+PM 2729 gave this plan (O1: read the style generation once it exists; O2: a BX-0 census row and a place in BX-1's
+closed set for `ColumnBalanceMemo` and `BalanceSearch`) lapse with the components. One premise below is false
+(PM 2767): the fixup calls inside layout do write the tree below a table one of whose parts is a slot, which the
+walk leaves out; where §4 and §9 say they find nothing to do or are no-ops, read "for the parents the walk
+visits". The call in `dispatch_inner` stays until BX-4.
 
 **On hold: no code starts from this plan as it stands** (PM 2744). It is reviewed again after the umbrella for one shared
 mechanism, in which flex, grid, tables and multicol use the result of a first layout again when a second one has the same
@@ -91,7 +101,7 @@ state (PM 2711). PM 2711 accepted it as one per-PR unit, with this plan and `/el
 
 | Pair | Required intersection |
 |---|---|
-| K × S | Inputs not in the key (computed style, font database) must not change inside a scope. Style is resolved before layout, and after BX-2b layout writes no `ComputedStyle` and no tree: BF-2 (landed) runs table fixup before layout, and BX-2b deletes the old fixup calls, the blockify write of `collect_grid_items` and the style save and restore around the grid item probe (§5.8). The version in the key catches a tree, text or attribute edit that reaches a scope anyway (a test that edits inside a scope it opened, M2 (b)). |
+| K × S | Inputs not in the key (computed style, font database) must not change inside a scope. Style is resolved before layout, and after BX-4 layout writes no `ComputedStyle` and no tree: BF-2 (landed) runs table fixup before layout; the writer-removal PR deletes the blockify write of `collect_grid_items` and the style save and restore around the grid item probe; BX-2b removes table layout's own fixup calls for a table the walk did not leave out; the call in `dispatch_inner` and the left-out exception go with BX-4 (PM 2767, PM 2775; §5.8). The version in the key catches a tree, text or attribute edit that reaches a scope anyway (a test that edits inside a scope it opened, M2 (b)). |
 | K × P | `is_probe` is not in the key, so an outer probe pass and the outer final pass share a nested container's entry. That is sound because no reader of `is_probe` changes a block extent: its readers gate the fragment-store push, the column shift, positioned layout and the `InlineFlow` write (read, §9). |
 | K × F | The fragmentainer context is not in the key. The outer probe pass gives a nested container none, and each trial pass gives it one whose size is that trial's height. Because `layout_multicol` reads neither field, the outcome is the same, and leaving them out is what lets the outer passes hit. |
 | K × W | The memo holds a height (or "empty"), not geometry. A hit recomputes the render state by running the final pass at the current position, so a wrong key could at worst give a wrong height. Geometry of an earlier position could survive only where that pass does not reach, and a search with such a place is not remembered (§5.4). |
@@ -182,7 +192,8 @@ Other facts read for this plan:
 - Nothing on the layout path catches an unwind (`git grep -n catch_unwind -- crates` hits elidex-ecs slot
   mutation, its tests and parser tests only). The drop guard of §5.3 does not rely on this.
 - Layout writes no tree and no style in production at 9e06a7d52, but the code that could is still there until
-  BX-2b. The call of `wrap_misparented_table_parts` in `dispatch_inner` finds nothing to do, because the fixup
+  BX-2b. The call of `wrap_misparented_table_parts` in `dispatch_inner` finds nothing to do on the parents the walk
+  visited (not below a table one of whose parts is a slot; §1, PM 2767), because the fixup
   walk of BF-2 (#1156, 7ab7fc96f, an ancestor of 9e06a7d52) has run before layout (its comment at
   crates/layout/elidex-layout/src/layout/mod.rs:198–199). `blockify_item_styles` (crates/layout/elidex-layout-grid/src/helpers.rs:32,
   called once at lib.rs:205) writes only when `display.blockify()` differs, and the style pass's
@@ -235,7 +246,7 @@ stored key no longer matches the next layout: one extra search, never a wrong hi
 | Field | Source | Why it is in the key |
 |---|---|---|
 | `first_child: Entity` | `children[0]` of the segment | Identifies the segment. A container with spanners searches once per segment (§3; CSS Multicol 1 §6.1) |
-| `tree_version: u64` | `dom.inclusive_descendants_version(container)` | The rendering-input version, as D5 requires: the part that exists at 9e06a7d52 (§4, claim 2). After BX-2b no production write reaches it inside a scope (K × S). It is the invalidation for an edit that does (a test that edits inside a scope it opened, M2 (b)) and the mechanism that stays if the lifetime bound is ever lifted (PM 2729 O1) |
+| `tree_version: u64` | `dom.inclusive_descendants_version(container)` | The rendering-input version, as D5 requires: the part that exists at 9e06a7d52 (§4, claim 2). After BX-4 no production write reaches it inside a scope (K × S). It is the invalidation for an edit that does (a test that edits inside a scope it opened, M2 (b)) and the mechanism that stays if the lifetime bound is ever lifted (PM 2729 O1) |
 | `geometry: ColumnGeometry` | `env.geom`: count, width, gap | Column count and width decide every trial pass. They are a function of style and of the available inline size, which no version covers. The gap is not read by the search; it stays because it is part of the same value, constant for a given width, so it costs no hit. `ColumnGeometry` gains `PartialEq` |
 | `max_block: Option<f32>` | the `max_height` argument; `None` = unbounded | The search's upper bound: `min(definite, max-block-size)` or `max-block-size` alone (`layout_normal_segment`). It is a layout input (a percentage resolves against the enclosing trial height, §6), which no version covers |
 | `writing_mode: WritingModeContext` | `env.col_ctx.wm` | Selects the block axis of every pass. It is style, which no version covers at 9e06a7d52; inside a scope it is constant, so it adds no miss |
@@ -277,7 +288,7 @@ same layout inputs, so the outcome is the same (K). **The lifetime is the scope*
 only while the balanced search during which it was written is enclosed by a search that is still running. The
 scope is not part of the key; it bounds the time in which the parts the version lacks (style, viewport) cannot
 change. Inside that time layout is the only code that runs on the `EcsDom`: it holds `&mut EcsDom` and is
-single-threaded, and after BX-2b it writes neither style nor tree (K × S).
+single-threaded, and after BX-4 it writes neither style nor tree (K × S).
 
 `BalanceSearchGuard` (NEW) holds the `&mut EcsDom` for the search, derefs to it, and owns the marker:
 
@@ -412,7 +423,8 @@ engine is labelled as one and not attributed to a specification):
   - **BX-2b** (§9 there; waits for BF-1 and BF-2, both landed) deletes the old fixup calls (in `dispatch_inner`
     and in table layout), the blockify write of `collect_grid_items`, and `save_descendant_styles` /
     `restore_descendant_styles` around the grid item probe (K8 there). It removes **every `ComputedStyle` write
-    and every tree write from layout**. In production those writes are already no-ops at 9e06a7d52 (§4), so
+    and every tree write from layout**, as this plan read it; after PM 2767 the call in `dispatch_inner` stays
+    until BX-4 (§1). In production those writes are already no-ops at 9e06a7d52 for the parents the walk visits (§4), so
     BX-2b changes no result; it makes K × S structural (no code left that could write) instead of a fact
     argued from the code. It has not landed at 9e06a7d52.
 - **`layout-table-track-boxes` and `l1-c1b1-block-references-main`** (both edit fill.rs, lib.rs or the tests of
@@ -651,8 +663,8 @@ Where a search gives 0 hits and so decides a claim, a control is listed.
 - `git grep -n 'layout_positioned_children(' -- crates/layout ':!**/tests/**'` finds the calls in block mod.rs, flex,
   table (two) and multicol lib.rs, and `finish_initial_positions`; each is under a `!is_probe` gate (read), except the
   call of `finish_initial_positions` that runs after the root's layout.
-- `git grep -n 'compute_content_extent' -- crates/shell/elidex-shell/src/content/scroll.rs` finds the reader of raw
-  `LayoutBox`es named in §10.1, PM 2737 O7.
+- `git grep -n 'fn content_extent' -- crates/shell/elidex-shell/src/content/scroll.rs` finds the scroll extent named
+  in §10.1, PM 2737 O7. Since BX-1 (#1196) it walks the document root's flat tree, not every `LayoutBox`.
 - `git diff --stat 9e06a7d52 0d1f69185` lists only crates/script/elidex-js, crates/shell/elidex-shell/src/app and
   docs/architecture/shell.md.
 - `git grep -n 'layout_generation' -- crates/layout/elidex-layout-table/src/tracks.rs` finds the `RowTracks`
@@ -711,7 +723,7 @@ Where a search gives 0 hits and so decides a claim, a control is listed.
 | PM 2730, IMP 2 | A cut-off is reported to the enclosing searches, and a search that contains one is not remembered (§5.4) | PM 2730 |
 | PM 2730, IMP 3 | "Each pass lays the next level out exactly once" is a condition of the linear cost (§6); M8 measures the shape that breaks it | PM 2730 |
 | PM 2730, slot | `#11-multicol-nested-balance-residual-cost` (Owner Layout, Re-eval 2027-03-31) replaces the name of PM 2723 A3-1 and collects three shapes: percentage heights, a search cut off at the column cap, re-placement at a column break | PM 2730 |
-| PM 2737 O7 | **The final pass needs a prerequisite PR.** The search finds a height that fits at (0, 0), but the final pass adds at the real position, because `stack_block_children` keeps an absolute cursor. Its sum can come out above the height, and it then breaks once more than the search did. Example (derived, checked in f32): one column, two 60.35px blocks, content at y = 1000.3: 120.69999695 in the frame, 120.70001221 at 1000.3, so the second block lands in an overflow column. On main both fit. Decision: `stack_block_children` keeps its cursor relative to its own start and adds the start only where it writes a position. That is `#11-block-stack-cursor-absolute-coordinates` (Owner Layout), one PR before this one. Rejected: running the final pass in the frame and shifting the result, which also moves boxes that this layout did not write (a hidden subtree keeps its old boxes, and `compute_content_extent` reads them), and accepting the regression. One corner stays: an in-flow grid item that overflows its area is placed by the edges of the real scrollport, which the frame does not have, so its extent in the final pass can differ from the trials; the nested height stays a function of the key | PM 2737 |
+| PM 2737 O7 | **The final pass needs a prerequisite PR.** The search finds a height that fits at (0, 0), but the final pass adds at the real position, because `stack_block_children` keeps an absolute cursor. Its sum can come out above the height, and it then breaks once more than the search did. Example (derived, checked in f32): one column, two 60.35px blocks, content at y = 1000.3: 120.69999695 in the frame, 120.70001221 at 1000.3, so the second block lands in an overflow column. On main both fit. Decision: `stack_block_children` keeps its cursor relative to its own start and adds the start only where it writes a position. That is `#11-block-stack-cursor-absolute-coordinates` (Owner Layout), one PR before this one. Rejected: running the final pass in the frame and shifting the result, which also moves boxes that this layout did not write (a hidden subtree keeps its old boxes; that the scroll extent read them was a second reason until BX-1, #1196, since which `content_extent` walks the document root's flat tree and does not reach them), and accepting the regression. One corner stays: an in-flow grid item that overflows its area is placed by the edges of the real scrollport, which the frame does not have, so its extent in the final pass can differ from the trials; the nested height stays a function of the key | PM 2737 |
 | PM 2744 | On hold until the umbrella for one shared mechanism is decided (§1). It withdraws PM 2711's exclusion of a general mechanism; the rest of PM 2711 stands | PM 2744 |
 | PM 2737, accepted | A search with a cut-off costs more than today, (p + 2)^d against p^d, and the resolved height of a multicol at a fractional position can differ from main. A correct result comes first | PM 2737 |
 

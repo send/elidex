@@ -5,7 +5,6 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use elidex_css::media::Medium;
 use elidex_css::Stylesheet;
 use elidex_dom_compat::parse_compat_stylesheet_with_registry;
 use elidex_ecs::EcsDom;
@@ -206,7 +205,7 @@ fn prepare_script_runtime(
         &stylesheet_refs,
         registry,
         viewport,
-        Medium::Screen,
+        device_facts.media_environment(viewport),
         engine_mode,
     );
 
@@ -387,7 +386,7 @@ impl PipelineResult {
             &stylesheet_refs,
             &self.registry,
             self.viewport,
-            Medium::Screen,
+            self.device_facts.media_environment(self.viewport),
             self.engine_mode,
         );
 
@@ -602,6 +601,7 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
         SandboxingFlagSet::unsandboxed(),
     );
 
+    let device_facts = crate::ipc::DeviceFacts::default();
     let (session, runtime, viewport_overflow) = prepare_script_runtime(
         &mut dom,
         document,
@@ -615,7 +615,7 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
         // explicit choice (D6 — not a silent in-pipeline guess).
         Size::new(DEFAULT_VIEWPORT_WIDTH, DEFAULT_VIEWPORT_HEIGHT),
         // No window → default device facts (1× / Light); C3 facts are a window thing.
-        crate::ipc::DeviceFacts::default(),
+        device_facts,
         EngineMode::BrowserCompat,
         activation,
         // Top-level document: no frame security (unsandboxed, URL-derived origin).
@@ -626,7 +626,7 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
 
     let animation_engine = elidex_css_anim::engine::AnimationEngine::from_stylesheets(
         &stylesheets,
-        &elidex_style::media_environment(
+        &elidex_css::media::MediaEnvironment::for_viewport(
             Size::new(DEFAULT_VIEWPORT_WIDTH, DEFAULT_VIEWPORT_HEIGHT),
             elidex_css::media::Medium::Screen,
         ),
@@ -652,6 +652,7 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
         animation_engine,
         transition_generation: std::sync::Arc::default(),
         viewport: Size::new(DEFAULT_VIEWPORT_WIDTH, DEFAULT_VIEWPORT_HEIGHT),
+        device_facts,
         caret_visible: true,
         viewport_overflow,
         scroll_offset: Vector::<f32>::ZERO,
@@ -723,7 +724,10 @@ pub(crate) fn build_pipeline_interactive_with_network(
 
     let animation_engine = elidex_css_anim::engine::AnimationEngine::from_stylesheets(
         &stylesheets,
-        &elidex_style::media_environment(viewport, elidex_css::media::Medium::Screen),
+        &elidex_css::media::MediaEnvironment::for_viewport(
+            viewport,
+            elidex_css::media::Medium::Screen,
+        ),
     );
 
     let mut result = PipelineResult {
@@ -746,6 +750,7 @@ pub(crate) fn build_pipeline_interactive_with_network(
         animation_engine,
         transition_generation: std::sync::Arc::default(),
         viewport,
+        device_facts,
         caret_visible: true,
         viewport_overflow,
         scroll_offset: Vector::<f32>::ZERO,
@@ -832,7 +837,10 @@ pub(crate) fn build_pipeline_interactive_shared(
 
     let animation_engine = elidex_css_anim::engine::AnimationEngine::from_stylesheets(
         &stylesheets,
-        &elidex_style::media_environment(viewport, elidex_css::media::Medium::Screen),
+        &elidex_css::media::MediaEnvironment::for_viewport(
+            viewport,
+            elidex_css::media::Medium::Screen,
+        ),
     );
 
     let mut result = PipelineResult {
@@ -855,6 +863,7 @@ pub(crate) fn build_pipeline_interactive_shared(
         animation_engine,
         transition_generation: std::sync::Arc::default(),
         viewport,
+        device_facts,
         caret_visible: true,
         viewport_overflow,
         scroll_offset: Vector::<f32>::ZERO,
@@ -937,7 +946,10 @@ pub(crate) fn build_pipeline_from_loaded_for_activation(
 
     let animation_engine = elidex_css_anim::engine::AnimationEngine::from_stylesheets(
         &stylesheets,
-        &elidex_style::media_environment(viewport, elidex_css::media::Medium::Screen),
+        &elidex_css::media::MediaEnvironment::for_viewport(
+            viewport,
+            elidex_css::media::Medium::Screen,
+        ),
     );
 
     let mut result = PipelineResult {
@@ -960,6 +972,7 @@ pub(crate) fn build_pipeline_from_loaded_for_activation(
         animation_engine,
         transition_generation: std::sync::Arc::default(),
         viewport,
+        device_facts,
         caret_visible: true,
         viewport_overflow,
         scroll_offset: Vector::<f32>::ZERO,

@@ -64,6 +64,7 @@ fn registered_sheet_preserves_builtin_admission() {
 
 mod background;
 mod cascade;
+mod document_root;
 pub(crate) mod entered_children;
 mod flex_grammar;
 mod item_display;
@@ -149,7 +150,7 @@ fn media_medium_threads_through_resolve() {
             &[],
             &no_hints,
             Size::new(800.0, 600.0),
-            medium,
+            elidex_css::media::MediaEnvironment::for_viewport(Size::new(800.0, 600.0), medium),
             None,
         );
         get_style(&dom, div)
