@@ -63,7 +63,8 @@ The reactions of all elements also sit in one flat list. HTML gives each element
 |---|---|---|
 | `ic_call`, `ic_call_method` | the callee, read again by `populate_call_ic` | `call_dispatch` keeps it on the stack until the exit is over; nothing allocates after that |
 | `do_new`, native path | the new instance | it is `this`, on the stack as above; the result is pushed at once |
-| `construct_synchronous`, native path | the instance | the caller's frame holds it as `new_instance`, or the function's own stack scope holds the one it allocated |
+| `construct_synchronous`, native path | the instance | during the call it is `this`, on the stack as above. Around the call: from `super()`, the frame's this-environment holds it (`FrameThisEnv::for_construct`, or the environment cell for an arrow), and the collector follows both; for `new` from Rust, the function's own stack scope holds the one it allocated |
+| `host/custom_elements/upgrade.rs`, over `construct_synchronous` | the wrapper of the element | during the call it is `this`; afterwards only its id is compared, and nothing is allocated before that. S2 rewrites this file, so check it again afterwards |
 | `natives_promise_capability`, over `construct_synchronous` | the constructor and the executor | both are in its stack scope; it pushes the result at once |
 
 The writes of item 4b are entered with the collector on, from `SetElem`, `SetProp`, `DeleteProp` and `DeleteElem`. These have taken the object and the value off the stack, and push the value again afterwards. So these three
@@ -74,7 +75,7 @@ For a native, the exit must therefore run inside the stack scope of `call_dispat
 ### What changes with the recursion
 
 Today a callback that causes the next callback makes a new wave, and after 16 waves the rest waits. With the exit the second callback runs inside the first one, as in HTML. Endless mutual recursion must end in the engine's call depth check, like any other
-recursion through a native. That check does not exist yet: without it the process aborts, which is worse than today. So S2 waits for the guard. Every callback goes through `with_call_mode`, where the check sits, and a callback that is
+recursion through a native. That check is on main (#1079). Every callback goes through `with_call_mode`, where the check sits, and a callback that is
 refused is reported like one that threw. Its reaction is already off the queue, so nothing runs it later. The cap of 16 goes away. At mark 0 a wave can only come from a reaction that ran, and the callback's own natives have already emptied theirs.
 
 ### Operations without `[CEReactions]`
@@ -143,9 +144,10 @@ Tests that read a log in a second `eval` don't notice the change. Those that rea
 ## §7. VM P4's answers
 
 1. The native arm of `call_dispatch_rooted` stays the one place for calls to natives (items 4b and 4c were found later). GDI-1a/1b don't touch it, and R-JS-3 still goes through it. All callers run inside `with_call_mode`, so the stack never looks empty at the exit (R4).
-2. There is no stack limit today. VM P4 does the guard's PR-1a first.
+2. The stack limit is on main: the guard's PR-1a, #1079.
 3. One function that S3 extends is the right cut. The checkpoint program does not use this exit. Its PR 2 changes `flush_ce_reactions` to one clean-up per batch, which fits §2 item 5, and leaves `define()` to S2 if S2 lands first (E5).
-4. S2 can go when S1 and the guard have landed.
+4. S1 and the guard have landed, so S2 can go.
+5. The WebAssembly arm calls the exit in the native arm's order: `gc_enabled` back first, then the exit with the result rooted, inside the stack scope of `call_dispatch`. No objection to items 4b and 4c (2026-12-23).
 
 ## §8. Not here
 
