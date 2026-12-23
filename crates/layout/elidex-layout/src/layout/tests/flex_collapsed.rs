@@ -348,7 +348,9 @@ fn a_collapsed_item_takes_no_part_in_the_main_axis() {
 #[test]
 fn the_baseline_of_a_collapsed_item_is_not_used() {
     let own = "display:flex;align-items:baseline;width:10px";
-    let large = format!("{own};visibility:collapse>width:10px;height:30px;margin-bottom:10px");
+    // The child is an item, too: with the inherited value it has no part in the baseline.
+    let child = "visibility:visible;width:10px;height:30px;margin-bottom:10px";
+    let large = format!("{own};visibility:collapse>{child}");
     let small = format!("{own}>width:10px;height:15px;margin-bottom:5px");
     for (align, y) in [("baseline", 0.), ("center", 10.)] {
         let css = format!("align-items:{align}");
