@@ -382,6 +382,20 @@ fn lines_end_at_the_maximum_height_only() {
             100.,
             &[[0., 40.], [60., 40.], [0., 40.]],
         ),
+        // The contributions are 50 each (§9.9.3), so the container is 100 high, but the
+        // hypothetical sizes are 100: one item in each line.
+        (
+            "flex-wrap:wrap",
+            &["height:50px;flex:0 1 100px", "height:50px;flex:0 1 100px"],
+            100.,
+            &[[0., 100.], [0., 100.]],
+        ),
+        (
+            "flex-wrap:wrap-reverse",
+            &["height:50px;flex:0 1 100px", "height:50px;flex:0 1 100px"],
+            100.,
+            &[[0., 100.], [0., 100.]],
+        ),
         // 300 - 120 = 180 free, 60 each.
         (
             "flex-wrap:wrap;min-height:300px",
@@ -620,4 +634,79 @@ fn a_column_in_a_vertical_writing_mode_fills_its_width() {
     page.layout();
     let got = [fixed, grows].map(|node| get_layout(&page.dom, node).content.size.width);
     assert_eq!(got, [60., 240.]);
+}
+
+/// Sizes with a fraction are rounded when they are added up. The container is the sum of the
+/// items, so they are in one line all the same.
+#[test]
+fn rounding_does_not_end_a_line() {
+    for height in ["10.1", "33.3", "0.7", "1234.56"] {
+        for count in [3, 7, 40] {
+            let mut page = Page::new();
+            let container = page.column(page.body, "flex-wrap:wrap;row-gap:0.1px");
+            let items: Vec<_> = (0..count)
+                .map(|_| page.add(container, &format!("width:10px;height:{height}px")))
+                .collect();
+            page.layout();
+            for item in items {
+                let x = get_layout(&page.dom, item).content.origin.x;
+                assert_eq!(x, 0., "{count} items of {height}");
+            }
+        }
+    }
+}
+
+/// The content size of an item is not its stated height (§9.9.3).
+#[test]
+fn the_content_of_a_nested_container_counts_under_a_stated_height() {
+    check(&[
+        // The larger of 100 and 10, capped by the base size of 100.
+        (
+            "",
+            &["display:flex;flex-direction:column;height:10px;flex:0 1 100px>height:100px;flex:none"],
+            100.,
+            &[[0., 100.]],
+        ),
+        (
+            "",
+            &["display:flex;height:10px;flex:0 1 100px>height:100px"],
+            100.,
+            &[[0., 100.]],
+        ),
+        (
+            "",
+            &["display:flex;flex-direction:column;height:50px;flex:1>height:80px;flex:none"],
+            80.,
+            &[[0., 80.]],
+        ),
+        (
+            "",
+            &["display:flex;flex-direction:column;height:50px;flex:1>height:20px"],
+            50.,
+            &[[0., 50.]],
+        ),
+        (
+            "",
+            &["display:grid;height:50px;flex:1>height:20px"],
+            50.,
+            &[[0., 50.]],
+        ),
+    ]);
+}
+
+/// The flex fraction is 100, and 100 * 1e37 is not a finite `f32`.
+#[test]
+fn a_huge_factor_gives_a_finite_size() {
+    let mut page = Page::new();
+    let container = page.column(page.body, "");
+    let items = [
+        "flex-basis:0px;height:100px;flex-grow:1",
+        "flex-basis:0px;height:0;flex-grow:1e37",
+    ]
+    .map(|css| page.add(container, css));
+    page.layout();
+    for node in [container, items[0], items[1]] {
+        let height = get_layout(&page.dom, node).content.size.height;
+        assert!(height.is_finite(), "{height}");
+    }
 }
