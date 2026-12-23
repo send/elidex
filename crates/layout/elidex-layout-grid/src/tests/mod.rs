@@ -83,7 +83,7 @@ fn make_grid_child(
             child,
             ComputedStyle {
                 display: Display::Block,
-                height: Dimension::Length(height),
+                height: Dimension::Length(f64::from(height)),
                 ..Default::default()
             },
         )

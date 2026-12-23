@@ -368,13 +368,13 @@ fn measure_in_area<'a>(
         (
             rect.size.width,
             rect.size.height,
-            [style.height, style.min_height, style.max_height],
+            [&style.height, &style.min_height, &style.max_height],
         )
     } else {
         (
             rect.size.height,
             rect.size.width,
-            [style.width, style.min_width, style.max_width],
+            [&style.width, &style.min_width, &style.max_width],
         )
     };
     let (prelim_input, sizing) =
@@ -384,10 +384,8 @@ fn measure_in_area<'a>(
     let cached = item.row_measurement.as_ref().filter(|(span, _)| {
         span.to_bits() == inline.to_bits()
             && subgrid.is_none()
-            && !dims
-                .iter()
-                .any(|dim| matches!(dim, elidex_plugin::Dimension::Percentage(_)))
-            && (dims[0] != elidex_plugin::Dimension::Auto
+            && !dims.iter().any(|dim| dim.depends_on_percentage())
+            && (!dims[0].is_auto()
                 || prelim_input
                     .resolve_item(style)
                     .assigned
@@ -452,12 +450,13 @@ fn start_input<'a>(
     }
     let style = elidex_layout_block::get_style(dom, item.entity);
     if [
-        style.margin_left,
-        style.margin_right,
-        style.margin_top,
-        style.margin_bottom,
+        &style.margin_left,
+        &style.margin_right,
+        &style.margin_top,
+        &style.margin_bottom,
     ]
-    .contains(&elidex_plugin::Dimension::Auto)
+    .iter()
+    .any(|dim| dim.is_auto())
     {
         return None;
     }

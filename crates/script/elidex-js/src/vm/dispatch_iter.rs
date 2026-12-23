@@ -87,25 +87,34 @@ impl VmInner {
         let Some(iterator) = self.resolve_iterator(val)? else {
             return Err(VmError::type_error("value is not iterable"));
         };
-        let record = {
-            let (mut frame, next) = self.root_iterator(iterator)?;
-            frame.alloc_object(Object {
-                kind: ObjectKind::IteratorRecord {
-                    iterator,
-                    next,
-                    done: false,
-                },
-                storage: PropertyStorage::shaped(super::shape::ROOT_SHAPE),
-                prototype: None,
-                extensible: false,
-            })
-        };
+        let record = self.new_iterator_record(iterator)?;
         self.stack.push(JsValue::Object(record));
         Ok(())
     }
 
+    pub(super) fn new_iterator_record(&mut self, iterator: JsValue) -> Result<ObjectId, VmError> {
+        let (mut frame, next) = self.root_iterator(iterator)?;
+        Ok(frame.alloc_object(Object {
+            kind: ObjectKind::IteratorRecord {
+                iterator,
+                next,
+                done: false,
+            },
+            storage: PropertyStorage::shaped(super::shape::ROOT_SHAPE),
+            prototype: None,
+            extensible: false,
+        }))
+    }
+
     fn iterator_parts(&self) -> Result<(JsValue, JsValue, bool), VmError> {
-        if let JsValue::Object(id) = self.peek()? {
+        self.record_parts(self.peek()?)
+    }
+
+    pub(super) fn record_parts(
+        &self,
+        record: JsValue,
+    ) -> Result<(JsValue, JsValue, bool), VmError> {
+        if let JsValue::Object(id) = record {
             if let ObjectKind::IteratorRecord {
                 iterator,
                 next,
@@ -358,8 +367,10 @@ impl VmInner {
         if let VmErrorKind::ThrowValue(value) = error.kind {
             frame.stack.push(value);
         }
-        let _ = frame.iter_close(iterator, CloseCompletion::Throw);
-        error
+        frame
+            .iter_close(iterator, CloseCompletion::Throw)
+            .err()
+            .unwrap_or(error)
     }
 
     /// ECMA-262 §7.4.11 IteratorClose. GetMethod and Call run even on a
@@ -374,7 +385,11 @@ impl VmInner {
         let name = frame.well_known.return_str;
         let inner = frame.call_iterator_method(iterator, name, &[]);
         if matches!(completion, CloseCompletion::Throw) {
-            return Ok(());
+            // Preserve the incoming JS throw, but surface VM exhaustion.
+            return match inner {
+                Err(error) if error.is_resource_limit() => Err(error),
+                _ => Ok(()),
+            };
         }
         match inner? {
             None | Some(JsValue::Object(_)) => Ok(()),
@@ -386,7 +401,7 @@ impl VmInner {
 
     /// GetMethod (§7.3.10) treats null and undefined as absent. Keep a
     /// present method's result distinct even when it returns undefined.
-    fn call_iterator_method(
+    pub(super) fn call_iterator_method(
         &mut self,
         iterator: JsValue,
         name: StringId,

@@ -160,6 +160,7 @@ impl VmInner {
         // objects. No constructable `Generator` global is exposed (spec);
         // users obtain generators by calling `function* g() { ... }` forms.
         self.register_generator_prototype();
+        self.register_async_iterators();
 
         // EventTarget.prototype — shared root of the DOM wrapper
         // prototype chain (WHATWG DOM §2.7).  Carries only the three

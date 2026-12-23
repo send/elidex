@@ -241,15 +241,21 @@ mod tests {
         let px = |v| CssValue::Length(v, LengthUnit::Px);
         let pct = CssValue::Percentage;
         for (from, to, expected) in [
-            (px(0.), pct(100.), pct(25.)),
-            (pct(100.), px(0.), pct(75.)),
-            (pct(0.), px(100.), px(25.)),
-            (px(100.), pct(0.), px(75.)),
+            (px(0.), pct(100.), 50.),
+            (pct(100.), px(0.), 150.),
+            (pct(0.), px(100.), 25.),
+            (px(100.), pct(0.), 75.),
+            (px(100.), pct(50.), 100.),
         ] {
-            assert_eq!(interpolate(&from, &to, 0.25, "height"), Some(expected));
+            assert!(transitionable_pair("height", &from, &to));
+            let sample = interpolate(&from, &to, 0.25, "height").unwrap();
+            let value = elidex_plugin::css_resolve::resolve_dimension(
+                &sample,
+                &elidex_plugin::ResolveContext::default(),
+            );
+            assert_eq!(value.used_value(Some(200.)), Some(expected));
         }
         for (name, from, to) in [
-            ("width", px(100.), pct(50.)),
             (
                 "background-size",
                 CssValue::SpaceList(vec![px(10.), px(5.)]),

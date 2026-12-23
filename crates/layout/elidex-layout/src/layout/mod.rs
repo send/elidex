@@ -127,13 +127,13 @@ fn shrink_to_fit_input<'a>(
     let horizontal = style.writing_mode.is_horizontal();
     let (inline_size, assigned_inline, available_inline) = if horizontal {
         (
-            style.width,
+            &style.width,
             input.assigned.content.width,
             input.containing.width,
         )
     } else {
         (
-            style.height,
+            &style.height,
             input.assigned.content.height,
             input
                 .available_height()
@@ -148,7 +148,7 @@ fn shrink_to_fit_input<'a>(
     if inline_level
         && matches!(input.assigned.fit, elidex_layout_block::FitTarget::None)
         && assigned_inline.is_none()
-        && inline_size == elidex_plugin::Dimension::Auto
+        && inline_size.is_auto()
     {
         let env = elidex_layout_block::LayoutEnv::from_input(input, dispatch_layout_child);
         let inner = elidex_layout_block::intrinsic::content_sizes(
@@ -283,8 +283,8 @@ fn publish_relative_offset(
     positioned::apply_relative_offset(
         &mut offset_lb,
         style,
-        input.containing.width,
-        input.containing.height,
+        input.basis.size.width,
+        input.basis.size.height,
     );
     let delta = offset_lb.content.origin - lb.content.origin;
     dom.set_layout_box(entity, offset_lb);

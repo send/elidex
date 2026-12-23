@@ -8,6 +8,19 @@ use elidex_plugin::{
     ListStylePosition, ListStyleType, VerticalAlign, Visibility,
 };
 
+/// Range of an animated property backed by a computed dimension.
+pub(crate) fn dimension_range(property: &str) -> Option<elidex_plugin::css_resolve::LengthRange> {
+    use elidex_plugin::css_resolve::LengthRange;
+    match property {
+        "width" | "min-width" | "max-width" | "height" | "min-height" | "max-height"
+        | "flex-basis" | "padding-left" | "padding-top" | "padding-right" | "padding-bottom"
+        | "column-gap" | "row-gap" => Some(LengthRange::NonNegative),
+        "margin-left" | "margin-right" | "margin-top" | "margin-bottom" | "left" | "top"
+        | "right" | "bottom" => Some(LengthRange::All),
+        _ => None,
+    }
+}
+
 /// Apply an animated value to the corresponding `ComputedStyle` field.
 ///
 /// Only handles animatable properties (those listed in [`crate::interpolate::is_animatable`]).
@@ -200,11 +213,12 @@ fn apply_color(field: &mut CssColor, value: &CssValue) {
 fn apply_dimension(field: &mut Dimension, value: &CssValue) {
     match value {
         CssValue::Length(v, LengthUnit::Px) | CssValue::Number(v) if v.is_finite() => {
-            *field = Dimension::Length(*v);
+            *field = Dimension::Length(f64::from(*v));
         }
         CssValue::Percentage(p) if p.is_finite() => {
-            *field = Dimension::Percentage(*p);
+            *field = Dimension::Percentage(f64::from(*p));
         }
+        CssValue::ComputedLength(dim) => field.clone_from(dim),
         CssValue::Auto => {
             *field = Dimension::Auto;
         }
@@ -215,14 +229,16 @@ fn apply_dimension(field: &mut Dimension, value: &CssValue) {
 fn apply_flex_basis(field: &mut FlexBasis, value: &CssValue) {
     match value {
         CssValue::Length(v, LengthUnit::Px) | CssValue::Number(v) if v.is_finite() => {
-            *field = FlexBasis::Length(*v);
+            *field = FlexBasis::Length(f64::from(*v));
         }
         CssValue::Percentage(p) if p.is_finite() => {
-            *field = FlexBasis::Percentage(*p);
+            *field = FlexBasis::Percentage(f64::from(*p));
         }
+        CssValue::ComputedLength(dim) => *field = FlexBasis::from(dim.clone()),
         CssValue::Auto => {
             *field = FlexBasis::Auto;
         }
+        CssValue::Keyword(k) if k == "auto" => *field = FlexBasis::Auto,
         CssValue::Keyword(k) if k == "content" => {
             *field = FlexBasis::Content;
         }

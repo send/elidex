@@ -46,17 +46,8 @@ pub(crate) use constraints::{
 /// A definite 0px CB dimension correctly resolves to 0.
 #[must_use]
 pub fn resolve_offset(dim: &Dimension, containing: f32) -> Option<f32> {
-    match dim {
-        Dimension::Length(px) => Some(sanitize(*px)),
-        Dimension::Percentage(pct) => {
-            if containing >= 0.0 && containing.is_finite() {
-                Some(sanitize(containing * pct / 100.0))
-            } else {
-                None
-            }
-        }
-        Dimension::Auto => None,
-    }
+    dim.used_value((containing >= 0. && containing.is_finite()).then_some(containing))
+        .map(sanitize)
 }
 
 /// Returns `true` if the element is absolutely positioned (absolute or fixed).
@@ -117,17 +108,17 @@ pub fn collect_abspos_static_positions(
 pub fn apply_relative_offset(
     lb: &mut elidex_plugin::LayoutBox,
     style: &ComputedStyle,
-    containing_width: f32,
+    containing_width: Option<f32>,
     containing_height: Option<f32>,
 ) {
-    let ch = containing_height.unwrap_or(0.0);
     let wm = WritingModeContext::new(style.writing_mode, style.direction);
 
-    // Resolve all four physical offsets.
-    let left = resolve_offset(&style.left, containing_width);
-    let right = resolve_offset(&style.right, containing_width);
-    let top = resolve_offset(&style.top, ch);
-    let bottom = resolve_offset(&style.bottom, ch);
+    // The formatter's available space can differ from the containing
+    // block's percentage basis, notably in vertical columns.
+    let left = style.left.used_value(containing_width);
+    let right = style.right.used_value(containing_width);
+    let top = style.top.used_value(containing_height);
+    let bottom = style.bottom.used_value(containing_height);
 
     if wm.is_horizontal() {
         // Inline axis = horizontal: direction determines winner.

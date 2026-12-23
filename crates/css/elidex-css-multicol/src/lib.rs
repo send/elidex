@@ -4,7 +4,7 @@
 use elidex_plugin::{
     css_resolve::{keyword_from, resolve_to_px, strict::parse_length_unit},
     parse_css_keyword as parse_keyword, BorderStyle, ColumnFill, ColumnSpan, ComputedStyle,
-    CssColor, CssPropertyHandler, CssValue, Dimension, LengthUnit, ParseError, PropertyDeclaration,
+    CssColor, CssPropertyHandler, CssValue, LengthUnit, ParseError, PropertyDeclaration,
     ResolveContext,
 };
 
@@ -92,13 +92,8 @@ impl CssPropertyHandler for MulticolHandler {
                 };
             }
             "column-width" => {
-                style.column_width = match value {
-                    CssValue::Auto | CssValue::Keyword(_) => Dimension::Auto,
-                    _ => {
-                        let px = resolve_to_px(value, ctx).max(0.0);
-                        Dimension::Length(px)
-                    }
-                };
+                style.column_width =
+                    elidex_plugin::css_resolve::resolve_non_negative_dimension(value, ctx);
             }
             "column-fill" => {
                 elidex_plugin::resolve_keyword!(value, style.column_fill, ColumnFill);
@@ -145,11 +140,7 @@ impl CssPropertyHandler for MulticolHandler {
                 Some(n) => CssValue::Number(n as f32),
                 None => CssValue::Auto,
             },
-            "column-width" => match style.column_width {
-                Dimension::Auto => CssValue::Auto,
-                Dimension::Length(px) => CssValue::Length(px, LengthUnit::Px),
-                Dimension::Percentage(p) => CssValue::Percentage(p),
-            },
+            "column-width" => style.column_width.to_css_value(),
             "column-fill" => keyword_from(&style.column_fill),
             "column-span" => keyword_from(&style.column_span),
             "column-rule-width" => CssValue::Length(style.column_rule_width, LengthUnit::Px),
@@ -295,6 +286,7 @@ fn resolve_rule_color(value: &CssValue, current_color: CssColor) -> CssColor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use elidex_plugin::Dimension;
 
     fn parse_prop(name: &str, css: &str) -> Vec<PropertyDeclaration> {
         let handler = MulticolHandler;

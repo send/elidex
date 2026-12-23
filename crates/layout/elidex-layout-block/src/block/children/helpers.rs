@@ -3,9 +3,7 @@
 use std::collections::HashMap;
 
 use elidex_ecs::{EcsDom, Entity};
-use elidex_plugin::{
-    BoxSizing, Dimension, Display, EdgeSizes, Float, LayoutBox, Point, WritingModeContext,
-};
+use elidex_plugin::{BoxSizing, Display, EdgeSizes, Float, LayoutBox, Point, WritingModeContext};
 
 use crate::LayoutInput;
 
@@ -167,17 +165,13 @@ pub(crate) fn max_content_width(
             let cp = crate::sanitize_padding(&cs);
             let cb = crate::sanitize_border(&cs);
             let child_h_pb = crate::horizontal_pb(&cp, &cb);
-            let child_w = match cs.width {
-                Dimension::Length(px) if px.is_finite() => {
+            let child_w = match cs.width.used_value(None) {
+                Some(px) if px.is_finite() => {
                     if cs.box_sizing == BoxSizing::BorderBox {
                         px.max(0.0)
                     } else {
                         px + child_h_pb
                     }
-                }
-                Dimension::Percentage(_) => {
-                    // Percentage width is indeterminate for max-content; use content.
-                    max_content_width(dom, child, font_db, depth + 1) + child_h_pb
                 }
                 _ => max_content_width(dom, child, font_db, depth + 1) + child_h_pb,
             };
@@ -244,10 +238,10 @@ pub(super) fn layout_float(
     // Resolve margins for the float's margin box.
     // CSS Box Model Level 3 §5.3: margin % refers to containing block's inline size.
     let containing_inline = input.basis.inline().unwrap_or(0.0);
-    let margin_top = resolve_margin(child_style.margin_top, containing_inline);
-    let margin_right = resolve_margin(child_style.margin_right, containing_inline);
-    let margin_bottom = resolve_margin(child_style.margin_bottom, containing_inline);
-    let margin_left = resolve_margin(child_style.margin_left, containing_inline);
+    let margin_top = resolve_margin(&child_style.margin_top, containing_inline);
+    let margin_right = resolve_margin(&child_style.margin_right, containing_inline);
+    let margin_bottom = resolve_margin(&child_style.margin_bottom, containing_inline);
+    let margin_left = resolve_margin(&child_style.margin_left, containing_inline);
 
     let padding = crate::resolve_padding(&child_style, containing_inline);
     let border = crate::sanitize_border(&child_style);

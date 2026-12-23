@@ -94,10 +94,12 @@ impl Default for BorderSide {
 }
 
 /// A resolved dimension value: lengths are always in px, percentages in `0..100` range.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub enum Dimension {
-    Length(f32),
-    Percentage(f32),
+    Length(f64),
+    Percentage(f64),
+    /// A length and a percentage awaiting a reference.
+    Calc(crate::css_resolve::MixedLength),
     #[default]
     Auto,
 }

@@ -29,7 +29,7 @@ fn cell(p: &mut Page, parent: Entity, display: Display, width: f32) -> Entity {
         p,
         cell,
         ComputedStyle {
-            width: Dimension::Length(width),
+            width: Dimension::Length(f64::from(width)),
             height: Dimension::Length(10.0),
             ..styled(Display::Block)
         },

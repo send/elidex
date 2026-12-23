@@ -763,18 +763,26 @@ pub(super) fn native_promise_resolve(
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let value = args.first().copied().unwrap_or(JsValue::Undefined);
+    Ok(JsValue::Object(promise_resolve(ctx.vm, value)))
+}
+
+/// Shared intrinsic PromiseResolve for Await, the adapter and Promise.resolve.
+/// A suspended operand has left the frame, so root it across allocation.
+pub(super) fn promise_resolve(vm: &mut VmInner, value: JsValue) -> ObjectId {
     // PromiseResolve (§27.5.4.7.1 step 1) reads a promise’s `constructor`; it
     // returns that promise only if the value matches the supplied constructor.
     // The VM skips the getter and receiver comparison, suppressing getter errors.
     // Receiver: VM P4 slice-plan row 9da (`#11-vm-builtin-prototype-static-sweep`).
     if let JsValue::Object(id) = value {
-        if matches!(ctx.get_object(id).kind, ObjectKind::Promise(_)) {
-            return Ok(value);
+        if matches!(vm.get_object(id).kind, ObjectKind::Promise(_)) {
+            return id;
         }
     }
-    let id = create_promise(ctx.vm);
-    let _ = settle_promise(ctx.vm, id, false, value);
-    Ok(JsValue::Object(id))
+    let mut scope = vm.push_stack_scope();
+    scope.stack.push(value);
+    let id = create_promise(&mut scope);
+    let _ = settle_promise(&mut scope, id, false, value);
+    id
 }
 
 /// `Promise.reject` (ECMA-262 §27.5.4.6).

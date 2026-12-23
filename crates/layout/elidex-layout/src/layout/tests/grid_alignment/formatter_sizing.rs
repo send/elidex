@@ -24,6 +24,49 @@ fn container(dom: &mut EcsDom, doc: Entity, height: f32) -> Entity {
 }
 
 #[test]
+fn mixed_width_and_padding_follow_the_area_in_screen_and_paged_layout() {
+    use elidex_plugin::{
+        css_resolve::resolve_non_negative_dimension, CalcExpr, CssValue, LengthUnit,
+    };
+    let mixed = resolve_non_negative_dimension(
+        &CssValue::Calc(Box::new(CalcExpr::Add(
+            Box::new(CalcExpr::Percentage(10.)),
+            Box::new(CalcExpr::Length(2., LengthUnit::Px)),
+        ))),
+        &elidex_plugin::ResolveContext::default(),
+    );
+    for paged in [false, true] {
+        for (span, expected) in [(100., 12.), (200., 22.)] {
+            let mut dom = EcsDom::new();
+            let doc = dom.create_document_root();
+            let grid = container(&mut dom, doc, 60.);
+            dom.world_mut()
+                .get::<&mut ComputedStyle>(grid)
+                .unwrap()
+                .grid_template_columns =
+                GridTrackList::Explicit(TrackSection::from_tracks(vec![TrackSize::Length(span)]));
+            let mut style = ComputedStyle {
+                display: Display::Block,
+                width: mixed.clone(),
+                height: Length(40.),
+                box_sizing: elidex_plugin::BoxSizing::BorderBox,
+                ..Default::default()
+            };
+            style.padding.top = mixed.clone();
+            let child = add(&mut dom, Some(grid), style);
+            layout(&mut dom, grid, paged);
+            let lb = get_layout(&dom, child);
+            assert_eq!(lb.content.size, Size::new(expected, 40. - expected));
+            assert_eq!(lb.padding.top, expected);
+            assert_eq!(
+                dom.world().get::<&ComputedStyle>(child).unwrap().width,
+                mixed
+            );
+        }
+    }
+}
+
+#[test]
 fn inline_image_reconciles_its_auto_axis_with_the_authored_opposite_axis() {
     for paged in [false, true] {
         for (mode, width, height) in [
@@ -72,7 +115,7 @@ fn table_rows_determine_used_height_before_grid_distributes_auto_margins() {
                 ComputedStyle {
                     display: Display::Table,
                     height: Length(40.),
-                    margin_top: margin,
+                    margin_top: margin.clone(),
                     margin_bottom: margin,
                     ..Default::default()
                 },
@@ -283,8 +326,8 @@ fn auto_block_margins_exclude_the_item_from_the_shared_row_baseline() {
                 ComputedStyle {
                     display: Display::Block,
                     height: Length(20.),
-                    margin_top: margin,
-                    margin_bottom: margin,
+                    margin_top: margin.clone(),
+                    margin_bottom: margin.clone(),
                     ..Default::default()
                 },
             );
@@ -331,7 +374,7 @@ fn orthogonal_row_probe_uses_intrinsic_inline_space_without_a_percentage_basis()
                 Some(grid),
                 ComputedStyle {
                     display: Display::Block,
-                    width,
+                    width: width.clone(),
                     ..Default::default()
                 },
             );
