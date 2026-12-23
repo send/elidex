@@ -306,6 +306,7 @@ fn add_or_put(
     // (a deletion is a task).  Only operational failures (`ConstraintError`
     // duplicate key, backend errors) are delivered through the request.
     //
+    // `#11-idb-store-handles-by-name`
     // VM defect: the key conversion of step 8 runs script too, which in an
     // upgrade can delete the store and create one of the same name.  Stores are
     // looked up by name, so the write goes to the new store; the specification

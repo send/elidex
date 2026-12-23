@@ -202,6 +202,7 @@ fn an_aborted_upgrade_reverts_the_connection() {
     assert_eq!(got, ["0:", "1:s"]);
 }
 
+/// `#11-idb-store-handles-by-name`
 /// A record of a VM defect: the key conversion of §4.5 add or put step 8 runs a
 /// getter, which here replaces the store with one of the same name and another
 /// `autoIncrement`.  The request fails and nothing is written to the new store;
