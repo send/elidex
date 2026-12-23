@@ -9,7 +9,7 @@ use elidex_ecs::EcsDom;
 use elidex_layout_block::{LayoutEnv, LayoutInput, SubgridContext};
 use elidex_plugin::{
     AlignItems, CssSize, Direction, GridTrackList, JustifyItems, LayoutBox, Point, Size,
-    WritingMode,
+    WritingMode, WritingModeContext,
 };
 
 use crate::track;
@@ -117,6 +117,9 @@ pub(crate) struct GridPlacement<'a> {
     pub(crate) subgrid_ctx: Option<&'a SubgridContext>,
     /// Container's writing mode (CSS Writing Modes §6.3).
     pub(crate) writing_mode: WritingMode,
+    /// The flow the container has as its items' containing block. `direction` places the
+    /// tracks and is the container's own.
+    pub(crate) item_flow: WritingModeContext,
 }
 
 // ---------------------------------------------------------------------------
@@ -289,12 +292,12 @@ pub(super) fn area_input<'a>(
     dom: &mut EcsDom,
     item: &GridItem,
     env: &LayoutEnv<'a>,
-    owner_mode: WritingMode,
+    owner_flow: WritingModeContext,
     origin: Point,
     inline: f32,
     block: Option<f32>,
 ) -> (LayoutInput<'a>, elidex_layout_block::block::GridItemSizing) {
-    let is_horizontal_wm = owner_mode.is_horizontal();
+    let is_horizontal_wm = owner_flow.is_horizontal();
     let (width, height) = if is_horizontal_wm {
         (Some(inline), block)
     } else {
@@ -322,7 +325,7 @@ pub(super) fn area_input<'a>(
             }
         }
     };
-    let basis = elidex_layout_block::PercentageBasis::new(width, height, owner_mode);
+    let basis = elidex_layout_block::PercentageBasis::new(width, height, owner_flow);
     let mut sizing = elidex_layout_block::block::GridItemSizing {
         stretch: physical_axes(inline_stretch, block_stretch),
         subgridded: physical_axes(item.is_subgrid_cols, item.is_subgrid_rows),
@@ -345,10 +348,9 @@ pub(super) fn area_input<'a>(
     }
     let prelim_input = LayoutInput {
         item_context: elidex_layout_block::ItemContext::GridArea(sizing),
-        basis,
         containing: area,
         offset: origin,
-        ..LayoutInput::probe(env, area.width)
+        ..LayoutInput::probe(env, basis, area.width)
     };
     (prelim_input, sizing)
 }
@@ -359,10 +361,10 @@ fn measure_in_area<'a>(
     env: &LayoutEnv<'a>,
     rect: elidex_plugin::Rect,
     subgrid: Option<&SubgridContext>,
-    owner_mode: WritingMode,
+    owner_flow: WritingModeContext,
     style: &elidex_plugin::ComputedStyle,
 ) -> (LayoutInput<'a>, LayoutBox) {
-    let horizontal = owner_mode.is_horizontal();
+    let horizontal = owner_flow.is_horizontal();
     let (inline, block, dims) = if horizontal {
         (
             rect.size.width,
@@ -377,7 +379,7 @@ fn measure_in_area<'a>(
         )
     };
     let (prelim_input, sizing) =
-        area_input(dom, item, env, owner_mode, rect.origin, inline, Some(block));
+        area_input(dom, item, env, owner_flow, rect.origin, inline, Some(block));
     // The column span already governed inline sizing during row measurement.
     // Only reuse the box when a definite row cannot change its block size.
     let cached = item.row_measurement.as_ref().filter(|(span, _)| {
@@ -466,7 +468,15 @@ fn start_input<'a>(
     } else {
         (rect.size.height, rect.size.width)
     };
-    let (input, _) = area_input(dom, item, env, mode, rect.origin, inline, Some(block));
+    let (input, _) = area_input(
+        dom,
+        item,
+        env,
+        placement.item_flow,
+        rect.origin,
+        inline,
+        Some(block),
+    );
     let input = input.resolve_item(&style);
     if mode == WritingMode::VerticalRl
         || placement.direction == Direction::Rtl
@@ -518,7 +528,7 @@ pub(crate) fn position_items(
             env,
             rect,
             subgrid.as_ref(),
-            placement.writing_mode,
+            placement.item_flow,
             &style,
         );
         (input, lb, subgrid)
