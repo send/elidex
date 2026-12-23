@@ -75,7 +75,8 @@ fn separators(text: &str) -> usize {
 ///
 /// The trailing hang is trimmed only when BOTH (a) `group_is_line_last` — nothing (a
 /// sub-flow run or positioned atomic) sits inline-after this group on the line — AND
-/// (b) the group's own last member is a text run. If the line ends with an `AtomicBox`,
+/// (b) the group's own last member is a text run; the hang goes on into the run before one
+/// that is white space alone. If the line ends with an `AtomicBox`,
 /// or a sub-flow follows the top-level group (`text ␠ <span rel>…</span>`), the
 /// preceding text run's trailing space sits BETWEEN inline-level content — a genuine
 /// opportunity, not a line-end hang — so it is kept (trimming it would under-count,
@@ -84,18 +85,26 @@ pub(super) fn justify_opportunity_counts(
     runs: &[InlineFlowRun],
     group_is_line_last: bool,
 ) -> Vec<usize> {
-    let last_idx = runs.len().checked_sub(1);
-    let trim_last = group_is_line_last && matches!(runs.last(), Some(InlineFlowRun::Text { .. }));
-    runs.iter()
-        .enumerate()
-        .map(|(i, r)| match r {
-            InlineFlowRun::Text { text, .. } if trim_last && Some(i) == last_idx => {
-                separators(text.trim_end_matches(super::super::is_collapsible_space))
+    // Whether nothing but white space has followed, seen from the end of the line.
+    let mut at_end = group_is_line_last;
+    let mut counts: Vec<usize> = runs
+        .iter()
+        .rev()
+        .map(|run| match run {
+            InlineFlowRun::Text { text, .. } if at_end => {
+                let kept = text.trim_end_matches(super::super::is_collapsible_space);
+                at_end = kept.is_empty();
+                separators(kept)
             }
             InlineFlowRun::Text { text, .. } => separators(text),
-            InlineFlowRun::AtomicBox { .. } => 0,
+            InlineFlowRun::AtomicBox { .. } => {
+                at_end = false;
+                0
+            }
         })
-        .collect()
+        .collect();
+    counts.reverse();
+    counts
 }
 
 /// Bake the *between-run* `text-align: justify` expansion into the top-level group's

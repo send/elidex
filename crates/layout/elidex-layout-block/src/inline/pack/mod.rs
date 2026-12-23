@@ -564,10 +564,13 @@ impl LinePacker {
                     measure,
                 );
                 // Do not wrap before a forced break or the spaces in front of it,
-                // even on an overflowing line (UAX #14 LB6, LB7).
+                // even on an overflowing line (UAX #14 LB6, LB7). Nor before collapsible
+                // white space alone: at the end of a line it is removed (CSS Text 3 §4.1.2),
+                // so it needs no room there.
                 let line_limit = |line: &fit::Fit| {
-                    if line.trimmed <= 0.0
-                        && trim_mandatory_break(&line.text).len() < line.text.len()
+                    if super::collapses_away(&line.text, run.white_space)
+                        || line.trimmed <= 0.0
+                            && trim_mandatory_break(&line.text).len() < line.text.len()
                     {
                         f32::INFINITY
                     } else {
@@ -747,8 +750,12 @@ impl LinePacker {
         self.on_line = true;
         self.any_rendered_content |= contributes_content;
         // Trailing collapsible-whitespace hang of this (now last-placed) segment,
-        // used by flush_line for the trimmed line width (text-align).
-        self.current_line_last_hang = (full_width - trimmed_width).max(0.0);
+        // used by flush_line for the trimmed line width (text-align). White space alone
+        // adds to the hang that is already at the end of the line.
+        if contributes_content {
+            self.current_line_last_hang = 0.0;
+        }
+        self.current_line_last_hang += (full_width - trimmed_width).max(0.0);
 
         if entity != self.parent_entity {
             // Collect tentatively for the current line; flush_line commits these into
