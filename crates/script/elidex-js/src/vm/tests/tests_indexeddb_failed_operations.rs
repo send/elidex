@@ -10,29 +10,20 @@
 use super::super::value::JsValue;
 use super::super::Vm;
 use super::helpers::{arm_gc_at_alloc, armed_gc_fired, signal_id};
-use super::tests_indexeddb_common::{eval_string, with_vm};
+use super::tests_indexeddb_common::{eval_string, with_vm, ATTEMPT};
 
 /// Opens a new database made by `upgrade` (`db` in scope there) as
-/// `globalThis.db`, with an empty `__log` and these helpers.  `attempt(name, f)`
-/// logs the exception `f` throws, or the outcome of the request it returns; a
-/// failed request's `error` event is canceled.  `dump(tx, ...reads)` logs how
+/// `globalThis.db`, with an empty `__log`, [`ATTEMPT`] and these helpers.
+/// `dump(tx, ...reads)` logs how
 /// `tx` ends and then the results of the `reads` in a new transaction.
 /// `thrown(f)` is the name of the exception `f` throws, or `'no throw'`.
 fn open_db(vm: &mut Vm, upgrade: &str) {
     vm.eval(&format!(
         "globalThis.__log = [];
+         {ATTEMPT}
          globalThis.thrown = (f) => {{
              try {{ f(); }} catch (e) {{ return e.name; }}
              return 'no throw';
-         }};
-         globalThis.attempt = (name, f) => {{
-             let r;
-             try {{ r = f(); }} catch (e) {{ __log.push(name + ' threw ' + e.name); return; }}
-             r.onsuccess = () => __log.push(name + '=' + JSON.stringify(r.result));
-             r.onerror = (e) => {{
-                 e.preventDefault();
-                 __log.push(name + ' failed ' + r.error.name);
-             }};
          }};
          globalThis.dump = (tx, ...reads) => {{
              const read = (end) => () => {{
@@ -155,7 +146,7 @@ fn x22_the_cursor_keeps_its_key_when_the_record_is_gone() {
              };
              dump(tx, ['all', (s) => s.getAll()]);",
         ),
-        "at 1; other key threw DataError; delete=undefined; update=1; at 2; complete; \
+        "at 1; other key:DataError; delete=undefined; update=1; at 2; complete; \
          all=[{\"id\":1,\"n\":1},{\"id\":2}]"
     );
 }
@@ -181,7 +172,7 @@ fn x23_a_failed_cursor_update_changes_nothing() {
                       ['a', (s) => s.index('a').getKey('old')],
                       ['z', (s) => s.index('z').getKey('old')]);",
         ),
-        r#"update failed ConstraintError; complete; get={"id":1,"u":1,"n":"old"}; u1=1; u2=2; a=1; z=1"#
+        r#"update:request ConstraintError; complete; get={"id":1,"u":1,"n":"old"}; u1=1; u2=2; a=1; z=1"#
     );
 }
 
@@ -211,7 +202,7 @@ fn x23_a_failed_operation_restores_the_key_generator() {
         );
         (name, log)
     });
-    let expected = "first=1; second failed ConstraintError; third=2; complete; keys=[1,2]";
+    let expected = "first=1; second:request ConstraintError; third=2; complete; keys=[1,2]";
     assert_eq!(got, cases.map(|(name, _)| (name, expected.to_owned())));
 }
 
@@ -319,7 +310,7 @@ fn x25_the_requests_after_the_failed_one_are_aborted() {
              tx.addEventListener('abort', () => __log.push(tx.error.name,
                  'same error: ' + (add.error === last.error || add.error === tx.error)));",
         ),
-        "put=2; add failed AbortError; last failed AbortError; abort; ConstraintError; \
+        "put=2; add:request AbortError; last:request AbortError; abort; ConstraintError; \
          same error: false; keys=[1]"
     );
 }
@@ -467,4 +458,92 @@ fn x36_the_cursor_is_checked_again_after_the_key_is_converted() {
             "3; InvalidStateError; 2; 1; complete",
         ]
     );
+}
+
+/// Values the stored JSON can hold but the crate's JSON reader cannot: a string
+/// with an unpaired surrogate, and nesting of 128 levels or more
+/// (`#11-idb-structured-clone-storage`).
+const UNREADABLE: [(&str, &str); 2] = [
+    ("surrogate", "'\\ud800'"),
+    (
+        "200 levels",
+        "(() => { let v = 0; for (let i = 0; i < 200; i++) v = [v]; return v; })()",
+    ),
+];
+
+/// A store with an index cannot take such a value: the request fails with
+/// `UnknownError` (VM-defined), never a record that is in no index.
+#[test]
+fn an_unreadable_value_fails_the_put_to_an_indexed_store() {
+    const STORE: &str =
+        "db.createObjectStore('s', { keyPath: 'id' }).createIndex('u', 'u', { unique: true });";
+    for (name, value) in UNREADABLE {
+        let canceled = format!(
+            "const tx = db.transaction('s', 'readwrite'), s = tx.objectStore('s');
+             attempt('bad', () => s.put({{ id: 1, u: 1, s: {value} }}));
+             attempt('good', () => s.put({{ id: 2, u: 2 }}));
+             dump(tx, ['keys', (s) => s.getAllKeys()], ['u', (s) => s.index('u').count()]);"
+        );
+        assert_eq!(
+            run(STORE, &canceled),
+            "bad:request UnknownError; good=2; complete; keys=[2]; u=1",
+            "{name}"
+        );
+        let uncanceled = format!(
+            "const tx = db.transaction('s', 'readwrite');
+             const r = tx.objectStore('s').put({{ id: 1, u: 1, s: {value} }});
+             r.onerror = () => __log.push(r.error.name);
+             tx.oncomplete = () => __log.push('complete');
+             tx.onabort = () => __log.push('abort ' + tx.error.name);"
+        );
+        assert_eq!(
+            run(STORE, &uncanceled),
+            "UnknownError; abort UnknownError",
+            "{name}"
+        );
+    }
+}
+
+/// Without an index nothing reads the value, which is stored and read back.
+#[test]
+fn an_unreadable_value_is_stored_without_an_index() {
+    for (name, value) in UNREADABLE {
+        let script = format!(
+            "const tx = db.transaction('s', 'readwrite'), s = tx.objectStore('s');
+             const value = {value};
+             s.put({{ s: value }}, 1);
+             const r = s.get(1);
+             r.onsuccess = () => __log.push('equal ' + (JSON.stringify(r.result.s) === JSON.stringify(value)));
+             tx.oncomplete = () => __log.push('complete');"
+        );
+        assert_eq!(
+            run("db.createObjectStore('s');", &script),
+            "equal true; complete",
+            "{name}"
+        );
+    }
+}
+
+/// `createIndex` over such a record aborts the upgrade with that error.
+#[test]
+fn create_index_over_an_unreadable_record_aborts_the_upgrade() {
+    for (name, value) in UNREADABLE {
+        let script = format!(
+            "const o = indexedDB.open('unreadable', 1);
+             o.onupgradeneeded = (e) => {{
+                 const s = e.target.result.createObjectStore('s');
+                 s.put({{ u: 1, s: {value} }}, 1);
+                 const tx = e.target.transaction;
+                 tx.oncomplete = () => __log.push('complete');
+                 tx.onabort = () => __log.push('abort ' + tx.error.name);
+                 s.createIndex('u', 'u');
+             }};
+             o.onsuccess = () => __log.push('success');"
+        );
+        assert_eq!(
+            run("db.createObjectStore('s');", &script),
+            "abort UnknownError",
+            "{name}"
+        );
+    }
 }

@@ -4,11 +4,13 @@
 //! Each index has its own `SQLite` table mapping index-key → primary-key.
 
 use rusqlite::{params, OptionalExtension};
+use serde_json::Value;
 
 use crate::backend::{BackendError, IdbBackend};
 use crate::key::IdbKey;
-use crate::key_path::{extract_key_from_json, KeyPathEval};
+use crate::key_path::{extract_key, JsonReader, KeyPath, KeyPathEval};
 use crate::key_range::IdbKeyRange;
+use crate::ops::with_savepoint;
 use crate::util;
 
 /// Metadata for an index.
@@ -60,12 +62,7 @@ pub fn create_index(
         )));
     }
 
-    backend
-        .conn()
-        .execute_batch("SAVEPOINT create_idx")
-        .map_err(BackendError::from)?;
-
-    let result = (|| -> Result<(), BackendError> {
+    with_savepoint(backend, || {
         backend.conn().execute(
             "INSERT INTO _idb_indexes (db_name, store_name, index_name, key_path, is_unique, multi_entry) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![db_name, store_name, index_name, key_path, i32::from(unique), i32::from(multi_entry)],
@@ -89,25 +86,8 @@ pub fn create_index(
             index_name,
             key_path,
             multi_entry,
-        )?;
-
-        Ok(())
-    })();
-
-    match result {
-        Ok(()) => {
-            backend
-                .conn()
-                .execute_batch("RELEASE create_idx")
-                .map_err(BackendError::from)?;
-            Ok(())
-        }
-        Err(e) => {
-            let _ = backend.conn().execute_batch("ROLLBACK TO create_idx");
-            let _ = backend.conn().execute_batch("RELEASE create_idx");
-            Err(e)
-        }
-    }
+        )
+    })
 }
 
 /// Delete an index.
@@ -319,6 +299,7 @@ pub fn update_indexes_for_put(
         return Ok(());
     }
     let pk_bytes = primary_key.serialize();
+    let value = parse_stored_value(value)?;
 
     for idx in &indexes {
         let idx_table = util::index_table_name(db_name, store_name, &idx.name);
@@ -329,7 +310,7 @@ pub fn update_indexes_for_put(
         )?;
 
         // Extract index key(s) from value
-        let index_keys = extract_index_keys(value, &idx.key_path, idx.multi_entry);
+        let index_keys = extract_index_keys(&value, &idx.key_path, idx.multi_entry);
         for ik in &index_keys {
             let ik_bytes = ik.serialize();
             backend
@@ -484,11 +465,24 @@ pub fn get_index_meta(
         })
 }
 
+/// A stored value, to read index keys from.  The JSON reader refuses some of
+/// what the storage form holds (an unpaired surrogate, deep nesting); such a
+/// value is an error here, never a record left out of an index
+/// (`#11-idb-structured-clone-storage`).
+fn parse_stored_value(value: &str) -> Result<Value, BackendError> {
+    serde_json::from_str(value).map_err(|e| {
+        BackendError::Internal(format!(
+            "the stored value cannot be read for the index: {e}"
+        ))
+    })
+}
+
 /// The index keys of a stored value (§6.1 "store a record" step 5): none when
 /// the key path yields no valid key; with `multi_entry`, one per subkey of an
 /// array key.
-fn extract_index_keys(value: &str, key_path: &str, multi_entry: bool) -> Vec<IdbKey> {
-    match extract_key_from_json(value, key_path, multi_entry) {
+fn extract_index_keys(value: &Value, key_path: &str, multi_entry: bool) -> Vec<IdbKey> {
+    let key_path = KeyPath::String(key_path.to_owned());
+    match extract_key(&mut JsonReader::default(), value, &key_path, multi_entry) {
         KeyPathEval::Key(IdbKey::Array(subkeys)) if multi_entry => subkeys,
         KeyPathEval::Key(key) => vec![key],
         KeyPathEval::Failure | KeyPathEval::Invalid | KeyPathEval::Unsupported => Vec::new(),
@@ -523,7 +517,7 @@ fn populate_index(
         get_index_meta(backend, db_name, store_name, index_name).is_ok_and(|m| m.unique);
 
     for (pk_bytes, value) in &rows {
-        let index_keys = extract_index_keys(value, key_path, multi_entry);
+        let index_keys = extract_index_keys(&parse_stored_value(value)?, key_path, multi_entry);
         for ik in &index_keys {
             let ik_bytes = ik.serialize();
             backend
@@ -943,5 +937,45 @@ mod tests {
         assert!(is_valid_key_path(r"\u0023", start, ascii_continue));
         assert!(!is_valid_key_path("#a", ascii_start, part));
         assert!(!is_valid_key_path("a#", start, ascii_continue));
+    }
+
+    /// JSON that `serde_json` refuses: an unpaired surrogate, and nesting past
+    /// its recursion limit.
+    fn unreadable() -> [String; 2] {
+        [
+            r#"{"id":1,"name":"a","s":"\ud800"}"#.to_owned(),
+            format!(
+                r#"{{"id":1,"name":"a","s":{}0{}}}"#,
+                "[".repeat(200),
+                "]".repeat(200)
+            ),
+        ]
+    }
+
+    #[test]
+    fn put_of_an_unreadable_value_fails_only_with_an_index() {
+        for value in unreadable() {
+            let b = setup();
+            let key = IdbKey::Number(1.0);
+            update_indexes_for_put(&b, "db", "users", &key, &value).unwrap();
+            create_index(&b, "db", "users", "by_name", "name", false, false).unwrap();
+            let err = update_indexes_for_put(&b, "db", "users", &key, &value).unwrap_err();
+            assert!(matches!(err, BackendError::Internal(_)), "{err}");
+        }
+    }
+
+    #[test]
+    fn create_index_over_an_unreadable_record_fails() {
+        for value in unreadable() {
+            let b = setup();
+            ops::test_support::put(&b, "db", "users", None, r#"{"id":1}"#).unwrap();
+            let table = b.data_table("db", "users");
+            b.conn()
+                .execute(&format!("UPDATE [{table}] SET value = ?1"), params![value])
+                .unwrap();
+            let err = create_index(&b, "db", "users", "by_name", "name", false, false).unwrap_err();
+            assert!(matches!(err, BackendError::Internal(_)), "{err}");
+            assert!(b.list_index_names("db", "users").unwrap().is_empty());
+        }
     }
 }

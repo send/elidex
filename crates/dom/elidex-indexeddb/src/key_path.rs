@@ -46,6 +46,9 @@ pub trait KeyPathValue {
     /// The own property `name` of an Object (`None` when it has none).
     fn own_property(&mut self, v: Self::Value, name: &str) -> Option<Self::Value>;
 
+    /// The element `index` of an Array (`None` for a hole).
+    fn element(&mut self, v: Self::Value, index: usize) -> Option<Self::Value>;
+
     /// Whether two Arrays are the same object (the `seen` set of §7.4).
     fn same_object(&mut self, a: Self::Value, b: Self::Value) -> bool;
 
@@ -210,7 +213,7 @@ fn convert<R: KeyPathValue>(
                 let len = reader.array_length(*v);
                 array_key((0..len).map(|i| {
                     // A hole is invalid.
-                    match reader.own_property(*v, &i.to_string()) {
+                    match reader.element(*v, i) {
                         Some(entry) => convert(reader, &Evaluated::Value(entry), seen, depth + 1),
                         None => KeyPathEval::Invalid,
                     }
@@ -254,15 +257,16 @@ fn convert_multi_entry<R: KeyPathValue>(reader: &mut R, array: R::Value) -> KeyP
     let mut seen = vec![array];
     let mut keys = Vec::new();
     for i in 0..reader.array_length(array) {
-        let Some(entry) = reader.own_property(array, &i.to_string()) else {
+        let Some(entry) = reader.element(array, i) else {
             continue;
         };
         if let KeyPathEval::Key(key) = convert(reader, &Evaluated::Value(entry), &mut seen, 1) {
-            if !keys.contains(&key) {
-                keys.push(key);
-            }
+            keys.push(key);
         }
     }
+    // The order of a record's index keys is not observable.
+    keys.sort();
+    keys.dedup();
     KeyPathEval::Key(IdbKey::Array(keys))
 }
 
@@ -319,15 +323,11 @@ impl<'a> KeyPathValue for JsonReader<'a> {
     }
 
     fn own_property(&mut self, v: &'a Value, name: &str) -> Option<&'a Value> {
-        match v {
-            Value::Object(map) => map.get(name),
-            Value::Array(items) => items.get(
-                name.parse::<usize>()
-                    .ok()
-                    .filter(|i| i.to_string() == name)?,
-            ),
-            _ => None,
-        }
+        v.as_object()?.get(name)
+    }
+
+    fn element(&mut self, v: &'a Value, index: usize) -> Option<&'a Value> {
+        v.as_array()?.get(index)
     }
 
     fn same_object(&mut self, a: &'a Value, b: &'a Value) -> bool {
@@ -360,26 +360,6 @@ impl<'a> KeyPathValue for JsonReader<'a> {
 
     fn file_last_modified(&mut self, _: &'a Value) -> f64 {
         unreachable!("JSON holds no File")
-    }
-}
-
-/// [`could_inject`] on the JSON storage form; unparsable JSON is refused.
-#[cfg(test)]
-pub(crate) fn could_inject_into_json(json: &str, key_path: &str) -> bool {
-    serde_json::from_str::<Value>(json)
-        .is_ok_and(|value| could_inject(&mut JsonReader::default(), &value, key_path))
-}
-
-/// [`extract_key`] on the JSON storage form; unparsable JSON is a failure.
-pub(crate) fn extract_key_from_json(json: &str, key_path: &str, multi_entry: bool) -> KeyPathEval {
-    match serde_json::from_str::<Value>(json) {
-        Ok(value) => extract_key(
-            &mut JsonReader::default(),
-            &value,
-            &KeyPath::String(key_path.to_owned()),
-            multi_entry,
-        ),
-        Err(_) => KeyPathEval::Failure,
     }
 }
 
@@ -470,7 +450,7 @@ mod tests {
     #[test]
     fn multi_entry_table() {
         let cases = [
-            (json!([2, 1, 1, {}, null, 2]), array(vec![n(2), n(1)])),
+            (json!([2, 1, 1, {}, null, 2]), array(vec![n(1), n(2)])),
             (json!([]), array(vec![])),
             (json!("x"), key(s("x"))),
             (json!({}), KeyPathEval::Invalid),

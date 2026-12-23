@@ -9,7 +9,7 @@ use elidex_indexeddb::IdbKey;
 use super::super::host::indexeddb::value::{clone_for_storage, JsCloneValue};
 use super::super::value::JsValue;
 use super::super::Vm;
-use super::tests_indexeddb_common::{eval_string, with_vm};
+use super::tests_indexeddb_common::{eval_string, with_vm, ATTEMPT};
 
 /// §2.6 / §6.1 store a record step 5.1: an index key is the §7.1 extraction on
 /// the stored value, for records put after and before `createIndex`.
@@ -69,6 +69,7 @@ fn x20_index_keys_follow_the_key_path_algorithm() {
 #[test]
 fn x15_put_step_11_throws_data_error_at_the_call() {
     with_vm(|vm| {
+        vm.eval(ATTEMPT).unwrap();
         vm.eval(
             "globalThis.__log = [];
              const o = indexedDB.open('x15', 1);
@@ -80,19 +81,11 @@ fn x15_put_step_11_throws_data_error_at_the_call() {
              };
              o.onsuccess = (e) => {
                  const tx = e.target.result.transaction(['gen', 'deep', 'len'], 'readwrite');
-                 const attempt = (name, value) => {
-                     try {
-                         const req = tx.objectStore(name).put(value);
-                         req.onsuccess = () => __log.push(name + '=' + req.result);
-                         req.onerror = (ev) => {
-                             ev.preventDefault();
-                             __log.push(name + ':request ' + req.error.name);
-                         };
-                     } catch (err) { __log.push(name + ':' + err.name); }
-                 };
-                 attempt('gen', { id: {} });     // 11.2: invalid key
-                 attempt('deep', { a: 1 });      // 11.4.2: cannot inject
-                 attempt('len', { s: 'abc' });   // 11.1: String length
+                 const put = (name, value) =>
+                     attempt(name, () => tx.objectStore(name).put(value));
+                 put('gen', { id: {} });     // 11.2: invalid key
+                 put('deep', { a: 1 });      // 11.4.2: cannot inject
+                 put('len', { s: 'abc' });   // 11.1: String length
              };",
         )
         .unwrap();
@@ -162,23 +155,13 @@ fn x21_create_object_store_checks_in_step_order() {
 }
 
 /// Run `body` against store `s` (created with `options`, holding `seed`), with
-/// `store`, `attempt(label, fn)` and `cursor` (on the first record) in scope,
-/// then log the stored records.  `attempt` logs what `fn` throws, or the
-/// outcome of the request it returns.
+/// `store`, [`ATTEMPT`]'s `attempt` and `cursor` (on the first record) in scope,
+/// then log the stored records.
 fn run(options: &str, seed: &str, body: &str) -> String {
     with_vm(|vm| {
         vm.eval(&format!(
             "globalThis.__log = [];
-             const attempt = (label, fn) => {{
-                 try {{
-                     const req = fn();
-                     req.onsuccess = () => __log.push(label + '=' + JSON.stringify(req.result));
-                     req.onerror = (e) => {{
-                         e.preventDefault();
-                         __log.push(label + ':request ' + req.error.name);
-                     }};
-                 }} catch (e) {{ __log.push(label + ':' + (e.name || e)); }}
-             }};
+             {ATTEMPT}
              const o = indexedDB.open('run', 1);
              o.onupgradeneeded = (e) => {{
                  const s = e.target.result.createObjectStore('s', {options});
@@ -241,10 +224,9 @@ fn x15_vi_step_11_reads_the_clone() {
     );
 }
 
-/// A key found on an Array's own named property.  The guard does not look at
-/// such properties and the storage form drops them
-/// (`#11-idb-structured-clone-storage`), so a Date or binary key found there is
-/// refused like any other (the spec stores both; `#11-idb-binary-key`).
+/// A key found on an Array's own named property passes step 11, and the value
+/// is then refused: the storage form holds an Array's elements only
+/// (`#11-idb-structured-clone-storage`; the spec stores it).
 #[test]
 fn a_key_on_an_array_property() {
     assert_eq!(
@@ -257,8 +239,8 @@ fn a_key_on_an_array_property() {
              attempt('nested', () => store.put(value([[new Date(0)]])));
              attempt('binary', () => store.put(value(new Uint8Array(1))));",
         ),
-        "date:DataCloneError; nested:DataCloneError; binary:DataCloneError; \
-         number=5; all=[{\"a\":[1]}]"
+        "number:DataCloneError; date:DataCloneError; nested:DataCloneError; \
+         binary:DataCloneError; all=[]"
     );
 }
 
@@ -482,7 +464,7 @@ fn js_clone_value_list_multi_entry_and_injection_tables() {
         for (source, expected) in [
             (
                 "[2, 1, , 1, {}, NaN, new Uint8Array(1), new Number(3), 2]",
-                array(&[2.0, 1.0]),
+                array(&[1.0, 2.0]),
             ),
             ("({})", Invalid),
         ] {

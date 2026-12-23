@@ -527,9 +527,6 @@ pub(crate) fn native_req_get_transaction(
 
 /// A new `"AbortError"` `DOMException`.
 pub(super) fn build_abort_error(vm: &mut VmInner, message: &str) -> ObjectId {
-    let name = vm.strings.intern("AbortError");
-    match vm.build_dom_exception(name, message) {
-        JsValue::Object(id) => id,
-        _ => unreachable!("build_dom_exception returned a non-object"),
-    }
+    let name = vm.well_known.abort_error;
+    value::dom_exception_object(vm, name, message)
 }

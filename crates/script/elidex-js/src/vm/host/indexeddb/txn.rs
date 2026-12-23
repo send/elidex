@@ -94,27 +94,15 @@ pub(super) fn finalize_commit(vm: &mut VmInner, txn_id: ObjectId) {
 /// `AbortError` of its own (step 6), then queue the deferred
 /// [`PendingTask::IdbAbortDone`] for the `abort` event.
 pub(crate) fn abort_transaction(vm: &mut VmInner, txn_id: ObjectId, error: Option<ObjectId>) {
-    let Some(st) = vm.idb_transaction_states.get(&txn_id) else {
-        return;
-    };
-    if st.state == IdbTxnState::Finished {
-        return;
-    }
-    // A finished transaction is no longer a root, nor is its request list once
-    // taken, and each `AbortError` below is an allocation.
-    let roots: Vec<JsValue> = std::iter::once(txn_id)
-        .chain(st.upgrade_request)
-        .chain(error)
-        .chain(st.request_list.iter().copied())
-        .map(JsValue::Object)
-        .collect();
     let mut scope = vm.push_stack_scope();
-    scope.stack.extend(roots);
     let vm = &mut *scope;
     let (backend_txn, requests, upgrade_handle, upgrade_old_version, upgrade_request, db) = {
         let Some(st) = vm.idb_transaction_states.get_mut(&txn_id) else {
             return;
         };
+        if st.state == IdbTxnState::Finished {
+            return;
+        }
         st.state = IdbTxnState::Finished;
         // §4.10 `error`: record the abort cause so `transaction.error` reports
         // it (overrides any earlier value; the last abort cause wins).
@@ -130,6 +118,16 @@ pub(crate) fn abort_transaction(vm: &mut VmInner, txn_id: ObjectId, error: Optio
             st.db,
         )
     };
+    // A finished transaction is no longer a root, nor is its request list once
+    // taken, and each `AbortError` below is an allocation.  Nothing above
+    // allocates on the VM heap.
+    vm.stack.extend(
+        std::iter::once(txn_id)
+            .chain(upgrade_request)
+            .chain(error)
+            .chain(requests.iter().copied())
+            .map(JsValue::Object),
+    );
     if let Some(mut bt) = backend_txn {
         if let Some(backend) = vm.idb_backend.clone() {
             let _ = bt.abort(backend.conn());

@@ -98,7 +98,7 @@ fn store_record<'a>(
 /// operation"), on `Ok` it is released into the enclosing transaction.  Every
 /// write path uses it: the transaction continues when the request's `error`
 /// event is `preventDefault`'d.
-fn with_savepoint<T>(
+pub(crate) fn with_savepoint<T>(
     backend: &IdbBackend,
     body: impl FnOnce() -> Result<T, BackendError>,
 ) -> Result<T, BackendError> {
@@ -314,7 +314,7 @@ pub fn count(
 #[cfg(test)]
 pub(crate) mod test_support {
     use super::{check_put_key_post, BackendError, IdbBackend, IdbKey, PutRecord};
-    use crate::key_path::{could_inject_into_json, extract_key_from_json};
+    use crate::key_path::{could_inject, extract_key, JsonReader, KeyPath};
 
     /// [`check_put_key_post`] and the record, reading the key from the JSON.
     pub(crate) fn record(
@@ -323,10 +323,12 @@ pub(crate) mod test_support {
         key: Option<IdbKey>,
         value: &str,
     ) -> Result<PutRecord, BackendError> {
+        let json: serde_json::Value = serde_json::from_str(value).expect("a JSON value");
         let checked = check_put_key_post(key_path, auto_increment, key, |path| {
+            let key_path = KeyPath::String(path.to_owned());
             (
-                extract_key_from_json(value, path, false),
-                could_inject_into_json(value, path),
+                extract_key(&mut JsonReader::default(), &json, &key_path, false),
+                could_inject(&mut JsonReader::default(), &json, path),
             )
         })?;
         Ok(checked

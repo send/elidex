@@ -330,11 +330,7 @@ impl VmInner {
         if pending.is_empty() {
             return;
         }
-        let abort_sid = self.strings.intern("AbortError");
-        let exc = match self.build_dom_exception(abort_sid, message) {
-            JsValue::Object(id) => Some(id),
-            _ => None,
-        };
+        let exc = Some(request::build_abort_error(self, message));
         for rid in pending {
             if let Some(s) = self.idb_request_states.get_mut(&rid) {
                 s.ready_state = IdbReadyState::Done;

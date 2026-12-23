@@ -2260,7 +2260,8 @@ PM が pmo に渡す文言。`#11-idb-connection-queue` の範囲は C-3 の着�
   読み戻し、UTF-8 に写せない String (対の無い surrogate) の key。Trigger と Re-eval は変えない。」
 - **`#11-idb-structured-clone-storage` (C-2-ops の着地で本文に足す)**: 「prereq C-2-ops (<PR>、<sha>) の後に、保存形式だけが原因で仕様と違うもの: (a) primitive wrapper は primitive に開いて保存される (読み戻した値と、
   その値の上の index の key)、(b) key path の途中に primitive wrapper を持つ値への key の注入は、検査を通った後に操作の中で失敗する、(c) `undefined`・Date・binary を含む値は step 11 を通った後に DataCloneError。
-  (d) Array の own の名前付きの property は key として使えるが、保存した値からは落ちる (guard は見ない)。
+  (d) Array の自分の enumerable な文字列 key のうち添字でない物を持つ値は DataCloneError で断る (仕様は保存して残す。例: `str.match()` の結果)。
+  (e) crate の JSON の読み手が読めない値 (対の無い surrogate を含む文字列、128 段以上の入れ子) は、index のある store では操作が UnknownError で失敗する (仕様は index に載せる)。
   形式を替える時に `reject_non_json_storable` と `clone_to_json` が一緒に消える。」
 - `#11-idb-connection-queue` → **範囲を狭める (閉じない)**: 「同じ backend の上の transaction の直列化 (§2.7.2、作成順の 1 つずつ、start は
   database task、始まる前の request の記録、upgrade の transaction も同じ順) と、同じ VM の中の connection queue (§2.8.2、§5.1 step 1〜3・

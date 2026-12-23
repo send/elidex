@@ -19,10 +19,10 @@
 
 #![cfg(feature = "engine")]
 
-use super::super::super::array_index::OwnKey;
+use super::super::super::array_index::{OwnKey, OwnSnapshot};
 use super::super::super::coerce_format::parse_array_index_u32;
 use super::super::super::value::{
-    JsValue, NativeContext, ObjectId, ObjectKind, PropertyKey, PropertyValue, VmError,
+    JsValue, NativeContext, ObjectId, ObjectKind, PropertyKey, PropertyValue, StringId, VmError,
 };
 use super::super::super::VmInner;
 use super::super::blob::BlobData;
@@ -31,29 +31,6 @@ use elidex_indexeddb::key_path::{KeyPathValue, ValueKind};
 
 /// Maximum nested-array key depth (matches the backend `key.rs` bound).
 const MAX_KEY_DEPTH: usize = 64;
-
-/// Whether a WTF-16 code-unit sequence contains an unpaired (lone) surrogate.
-/// Such strings have no UTF-8 representation, so they cannot be a backend
-/// string key without aliasing (see [`js_to_idb_key`]'s String arm).
-fn has_unpaired_surrogate(units: &[u16]) -> bool {
-    let mut i = 0;
-    while i < units.len() {
-        let u = units[i];
-        if (0xD800..=0xDBFF).contains(&u) {
-            // High surrogate: must be immediately followed by a low surrogate.
-            if i + 1 >= units.len() || !(0xDC00..=0xDFFF).contains(&units[i + 1]) {
-                return true;
-            }
-            i += 2;
-        } else if (0xDC00..=0xDFFF).contains(&u) {
-            // Low surrogate with no preceding high surrogate.
-            return true;
-        } else {
-            i += 1;
-        }
-    }
-    false
-}
 
 /// A query argument that is either a single key or an `IDBKeyRange`
 /// (W3C IDB §4.5 `get` / `getAll` / `count` / `delete` accept both) — the
@@ -68,8 +45,12 @@ pub(super) fn backend_error_to_dom_exception(
     err: &elidex_indexeddb::BackendError,
 ) -> ObjectId {
     let name_sid = vm.strings.intern(err.dom_exception_name());
-    let message = err.to_string();
-    match vm.build_dom_exception(name_sid, &message) {
+    dom_exception_object(vm, name_sid, &err.to_string())
+}
+
+/// A new `DOMException` wrapper.
+pub(super) fn dom_exception_object(vm: &mut VmInner, name: StringId, message: &str) -> ObjectId {
+    match vm.build_dom_exception(name, message) {
         JsValue::Object(id) => id,
         _ => unreachable!("build_dom_exception returned a non-object"),
     }
@@ -144,14 +125,14 @@ fn js_to_idb_key_depth(
             // silently aliasing — same defensive stance as the `MAX_KEY_DEPTH`
             // array-depth rejection below (a faithful WTF-16 key store is
             // deferred to `#11-idb-binary-key`).
-            if has_unpaired_surrogate(ctx.get_u16(sid)) {
-                return Err(dom_exc(
+            match String::from_utf16(ctx.get_u16(sid)) {
+                Ok(key) => Ok(elidex_indexeddb::IdbKey::String(key)),
+                Err(_) => Err(dom_exc(
                     ctx,
                     "DataError",
                     "string key contains an unpaired surrogate (not representable)",
-                ));
+                )),
             }
-            Ok(elidex_indexeddb::IdbKey::String(ctx.get_utf8(sid)))
         }
         JsValue::Object(id) => {
             let length = ctx.get_object(id).kind.array_len();
@@ -251,6 +232,14 @@ impl KeyPathValue for JsCloneValue<'_> {
         }
     }
 
+    fn element(&mut self, v: JsValue, index: usize) -> Option<JsValue> {
+        let JsValue::Object(id) = v else { return None };
+        match OwnKey::Dense(index).ordinary(self.0, id)?.slot {
+            PropertyValue::Data(value) => Some(value),
+            PropertyValue::Accessor { .. } => None,
+        }
+    }
+
     fn same_object(&mut self, a: JsValue, b: JsValue) -> bool {
         matches!((a, b), (JsValue::Object(a), JsValue::Object(b)) if a == b)
     }
@@ -271,9 +260,7 @@ impl KeyPathValue for JsCloneValue<'_> {
 
     fn string_key(&mut self, v: JsValue) -> Option<String> {
         match v {
-            JsValue::String(s) if !has_unpaired_surrogate(self.0.strings.get(s)) => {
-                Some(self.0.strings.get_utf8(s))
-            }
+            JsValue::String(s) => String::from_utf16(self.0.strings.get(s)).ok(),
             _ => None,
         }
     }
@@ -413,8 +400,8 @@ fn reject_non_json_storable(
     let proto = obj.prototype;
     let kind = match &obj.kind {
         // JSON-representable containers: recurse their stored data values.
-        // (An Array serializes only its indexed elements, matching
-        // `JSON.stringify`; extra string-keyed props on an array are ignored.)
+        // The JSON copy holds an Array's elements only, so an Array with
+        // another own enumerable string-keyed property is refused below.
         kind @ ObjectKind::Array { .. } => Kind::Array(kind.array_len().expect("Array")),
         // An ordinary object is JSON-representable UNLESS it is error-like (its
         // meaningful state — `message` / `name` — lives in non-enumerable
@@ -441,16 +428,26 @@ fn reject_non_json_storable(
     let children: Vec<JsValue> = match kind {
         Kind::Reject(label) => return Err(reject_unstorable(ctx, label)),
         Kind::Array(len) => {
-            // Only present indices can contribute children to this cloned data graph.
-            for key in crate::vm::array_index::OwnSnapshot::new(ctx.vm, id)?.into_keys() {
-                let crate::vm::array_index::OwnKey::Dense(i) = key else {
-                    continue;
-                };
-                if i < len {
-                    if let Some(prop) = key.ordinary(ctx.vm, id) {
-                        let child = key.get(ctx.vm, id, prop)?;
-                        reject_non_json_storable(ctx, child, seen)?;
+            for key in OwnSnapshot::new(ctx.vm, id)?.into_keys() {
+                match key {
+                    // Only present indices can contribute children to this
+                    // cloned data graph.
+                    OwnKey::Dense(i) if i < len => {
+                        if let Some(prop) = key.ordinary(ctx.vm, id) {
+                            let child = key.get(ctx.vm, id, prop)?;
+                            reject_non_json_storable(ctx, child, seen)?;
+                        }
                     }
+                    OwnKey::Named(PropertyKey::String(name))
+                        if key.ordinary(ctx.vm, id).is_some_and(|p| p.enumerable) =>
+                    {
+                        let name = ctx.vm.strings.get_utf8(name);
+                        return Err(reject_unstorable(
+                            ctx,
+                            &format!("an Array with a property named '{name}'"),
+                        ));
+                    }
+                    _ => {}
                 }
             }
             return Ok(());
