@@ -156,10 +156,7 @@ impl JsonSerializer {
         }
         self.stack.push(obj_id);
 
-        let len = match &ctx.get_object(obj_id).kind {
-            ObjectKind::Array { elements } => elements.len(),
-            _ => 0,
-        };
+        let len = ctx.get_object(obj_id).kind.array_len().unwrap_or_default();
 
         self.output.push('[');
         if len == 0 {
@@ -450,10 +447,7 @@ fn stringify_impl(
             // coercion below now runs a user-overridden `toString` / `valueOf`,
             // which can mutate a later replacer index; a snapshot would keep the
             // stale value and diverge from spec.
-            let len = match &ctx.get_object(obj_id).kind {
-                ObjectKind::Array { elements } => elements.len(),
-                _ => 0,
-            };
+            let len = ctx.get_object(obj_id).kind.array_len().unwrap_or_default();
             let mut list = Vec::new();
             for k in 0..len {
                 #[allow(clippy::cast_precision_loss)]

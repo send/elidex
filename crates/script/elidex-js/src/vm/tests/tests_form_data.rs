@@ -562,3 +562,40 @@ mod fetch_default_content_type {
         );
     }
 }
+
+#[test]
+fn form_data_usv_names_and_values() {
+    assert!(eval_bool(
+        &mut Vm::new(),
+        r"const f=new FormData();
+          f.append('\uD800','x');
+          const found=f.get('\uFFFD')==='x' && f.has('\uDC00');
+          f.append('\uDC00','\uD800');
+          const both=f.getAll('\uFFFD').join()==='x,\uFFFD';
+          f.set('\uD800','\uDC00');
+          const one=f.getAll('\uDC00').join()==='\uFFFD';
+          f.delete('\uFFFD');
+          found && both && one && !f.has('\uD800');"
+    ));
+}
+
+#[test]
+fn form_data_usv_filename_before_encoding() {
+    let mut vm = Vm::new();
+    let JsValue::Object(id) = vm
+        .eval(
+            r"const f=new FormData();
+          f.append('a',new Blob([]),'\uD800');
+          f.set('b',new Blob([]),'\uDC00');
+          f;",
+        )
+        .unwrap()
+    else {
+        panic!("expected FormData")
+    };
+    let entries = &vm.inner.form_data_states[&id];
+    assert_eq!(entries.len(), 2);
+    for entry in entries {
+        assert_eq!(vm.inner.strings.get(entry.filename.unwrap()), &[0xfffd]);
+    }
+}

@@ -68,6 +68,7 @@ fn multi_style_line_height_uses_max() {
         viewport: None,
         layout_generation: 0,
         is_probe: false,
+        no_probe: false,
     };
     let h = layout_inline_context(&mut dom, &children, 800.0, parent, Point::ZERO, &env).height;
     assert!(

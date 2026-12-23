@@ -3,7 +3,7 @@
 //! - `Op::Yield`-based generators (value yielding, received-value
 //!   forwarding via `.next(arg)`, return, iterator protocol).
 //! - `.return(v)` / `.throw(e)` with `finally` forwarding (PR2.5).
-//! - `yield*` (delegating yield) via bytecode expansion (PR2.5).
+//! - `yield*` (delegating yield) via `Op::YieldStar` (§15.5.5).
 
 use super::{eval_bool, eval_global_number, eval_global_string, eval_number, eval_string};
 
@@ -578,10 +578,7 @@ fn yield_star_forwards_next_arg_to_inner() {
 }
 
 #[test]
-fn yield_star_forwards_return_via_iterator_close() {
-    // `.return(v)` on outer while suspended inside yield* runs the
-    // inner iterator's `.return()` (via IteratorClose), then completes
-    // with `v`.
+fn yield_star_forwards_return_value() {
     assert_eq!(
         eval_global_string(
             "globalThis.log = []; \
@@ -603,11 +600,6 @@ fn yield_star_forwards_return_via_iterator_close() {
 
 #[test]
 fn yield_star_throw_caught_by_outer_try_catch() {
-    // Outer `.throw(e)` while inside yield*: our simplified path closes
-    // inner and rethrows — so an outer `try/catch` *around* the yield*
-    // must see the thrown value.  (Spec-correct `iter.throw` method
-    // forwarding is deferred; this verifies the close-then-rethrow
-    // fallback interacts correctly with an outer catch.)
     assert_eq!(
         eval_string(
             "function* inner() { yield 1; yield 2; } \
@@ -621,10 +613,7 @@ fn yield_star_throw_caught_by_outer_try_catch() {
 }
 
 #[test]
-fn yield_star_forwards_throw_closes_inner() {
-    // `.throw(e)` on outer while inside yield*: close inner then rethrow.
-    // (Proper `iter.throw` method forwarding is a future spec-alignment
-    // task — this verifies the close-and-rethrow fallback path.)
+fn yield_star_missing_throw_closes_before_type_error() {
     assert_eq!(
         eval_global_string(
             "globalThis.log = []; \
@@ -633,15 +622,37 @@ fn yield_star_forwards_throw_closes_inner() {
                return(v) { globalThis.log.push('inner.return'); return { value: v, done: true }; }, \
                [Symbol.iterator]() { return this; }, \
              }; \
-             function* outer() { try { yield* inner; } catch(e) { globalThis.log.push('caught:' + e); } } \
+             function* outer() { try { yield* inner; } catch(e) { globalThis.log.push('caught:' + e.name); } } \
              var it = outer(); \
              it.next(); \
              it.throw('boom'); \
              globalThis.out = globalThis.log.join(',');",
             "out"
         ),
-        "inner.return,caught:boom"
+        "inner.return,caught:TypeError"
     );
+}
+
+#[test]
+fn yield_star_missing_throw_propagates_close_failures() {
+    for (method, expected) in [
+        ("get return(){throw 'getter'}", "getter"),
+        ("return(){throw 'call'}", "call"),
+        ("return(){return 1}", "TypeError"),
+    ] {
+        let source = format!(
+            "var inner={{
+                 next(){{return {{value:1,done:false}}}},
+                 {method},
+                 [Symbol.iterator](){{return this}}
+             }};
+             function* outer(){{yield* inner}}
+             var it=outer();
+             it.next();
+             try{{it.throw('original')}}catch(e){{globalThis.out=e instanceof TypeError?'TypeError':e}}"
+        );
+        assert_eq!(eval_global_string(&source, "out"), expected, "{method}");
+    }
 }
 
 // ─── Iterator result object prototype chain (§7.4.16) ─────────────────────
@@ -682,7 +693,7 @@ fn generator_return_on_try_catch_no_finally_completes_cleanly() {
     // "no slot" as `0xFFFF` — a try/catch *without* finally was
     // mis-identified as "has finally" and `.return(v)` tried to jump
     // to ip=0xFFFF (corrupt control flow).  The decode now maps
-    // `0xFFFF → None` at `PushExceptionHandler` time; this test keeps
+    // `u32::MAX → None` at `PushExceptionHandler` time; this test keeps
     // a generator paused inside a `try/catch` (no finally) and calls
     // `.return(v)` — it must complete cleanly with `{value: v,
     // done: true}` and *not* execute the catch body (the catch is
@@ -807,4 +818,177 @@ fn yield_outside_generator_function_rejected() {
     assert!(crate::vm::Vm::new()
         .eval("function f() { yield 1; }")
         .is_err());
+}
+
+// ECMA-262 §15.5.5 steps 8.a–c. Each case starts with a fresh delegate.
+fn delegation_case(methods: &str, body: &str, expected: &str) {
+    let source = format!(
+        r#"
+        var log = [], token = {{}}, more = {{done:false, value:1}};
+        var inner = {{
+            [Symbol.iterator]() {{ return this }},
+            next(x) {{ return x === undefined ? more : {{done:true,value:x}} }},
+            {methods}
+        }};
+        function* outer() {{
+            try {{ var x = yield* inner; log.push("normal"); return x; }}
+            catch(e) {{ log.push(e instanceof TypeError ? "TypeError" : e); }}
+            finally {{ log.push("finally"); }}
+        }}
+        var it = outer();
+        {body}
+        globalThis.out = log.join(",");
+    "#
+    );
+    assert_eq!(eval_global_string(&source, "out"), expected, "{source}");
+}
+
+#[test]
+fn yield_star_throw_done_completes_expression() {
+    delegation_case(
+        "throw(e){ log.push(this===inner,e===token,arguments.length); return {done:true,value:42} }",
+        "it.next(); log.push(it.throw(token).value);",
+        "true,true,1,normal,finally,42",
+    );
+}
+
+#[test]
+fn yield_star_return_done_replaces_outer_value() {
+    delegation_case(
+        "return(v){ log.push(this===inner,v===token,arguments.length); return {done:true,value:42} }",
+        "it.next(); log.push(it.return(token).value);",
+        "true,true,1,finally,42",
+    );
+}
+
+#[test]
+fn yield_star_abrupt_can_suspend_again() {
+    delegation_case(
+        "throw(e){return more}, return(v){return more}",
+        "it.next(); log.push(it.throw(1)===more); log.push(it.return(2)===more); log.push(it.next(3).value);",
+        "true,true,normal,finally,3",
+    );
+}
+
+#[test]
+fn yield_star_yields_result_without_reading_value() {
+    delegation_case(
+        "",
+        "Object.defineProperty(more,'value',{get(){log.push('read')}}); log.push(it.next()===more);",
+        "true",
+    );
+}
+
+#[test]
+fn yield_star_missing_throw_closes_with_no_arguments() {
+    delegation_case(
+        "throw:null,return(){log.push(arguments.length);return {}}",
+        "it.next();it.throw(token);",
+        "0,TypeError,finally",
+    );
+}
+
+#[test]
+fn yield_star_invalid_throw_does_not_close() {
+    for (method, expected) in [
+        ("throw:1", "TypeError,finally"),
+        ("throw(){return 1}", "TypeError,finally"),
+        ("get throw(){throw 'getter'}", "getter,finally"),
+        ("throw(){throw 'call'}", "call,finally"),
+        ("throw(){return {get done(){throw 'done'}}}", "done,finally"),
+        (
+            "throw(){return {done:true,get value(){throw 'value'}}}",
+            "value,finally",
+        ),
+    ] {
+        delegation_case(
+            &format!("{method},return(){{log.push('close');return {{}}}}"),
+            "it.next();it.throw(token);",
+            expected,
+        );
+    }
+}
+
+#[test]
+fn yield_star_return_errors_are_catchable() {
+    for (method, expected) in [
+        ("return:1", "TypeError,finally"),
+        ("return(){return 1}", "TypeError,finally"),
+        ("get return(){throw 'getter'}", "getter,finally"),
+        ("return(){throw 'call'}", "call,finally"),
+        (
+            "return(){return {get done(){throw 'done'}}}",
+            "done,finally",
+        ),
+        (
+            "return(){return {done:true,get value(){throw 'value'}}}",
+            "value,finally",
+        ),
+    ] {
+        delegation_case(method, "it.next();it.return(token);", expected);
+    }
+}
+
+#[test]
+fn yield_star_validates_next_before_done() {
+    delegation_case(
+        "next(){return 1},return(){log.push('close');return {}}",
+        "it.next();",
+        "TypeError,finally",
+    );
+}
+
+#[test]
+fn yield_star_absent_return_preserves_input_across_finally() {
+    delegation_case(
+        "return:null",
+        "it.next(); var r=it.return(token); log.push(r.done,r.value===token);",
+        "finally,true,true",
+    );
+}
+
+#[test]
+fn yield_star_nested_generators_resume_pending_return() {
+    assert_eq!(
+        eval_string(
+            r"
+        function* inner() { try { yield 1; } finally { yield 2; } }
+        function* middle() { return yield* inner(); }
+        function* outer() { try { return yield* middle(); } finally { yield 3; } }
+        var it=outer();
+        [it.next().value,it.return(4).value,it.next().value,it.next().value,it.next().done].join(',');
+    "
+        ),
+        "1,2,3,4,true"
+    );
+}
+
+#[test]
+fn yield_star_preserves_pending_finally_and_captured_next() {
+    assert_eq!(
+        eval_string(
+            r"
+        var more={done:false}, log=[];
+        var inner={
+            [Symbol.iterator]() { return this; },
+            next(x) { log.push(arguments.length, x); return x ? {done:true} : more; },
+            return(x) { this.next = null; return more; }
+        };
+        function* g() { try { yield 0; } finally { yield* inner; } }
+        var it=g(); it.next(); it.return(8);
+        log.push(it.return(1)===more); log.push(it.next(2).value);
+        log.join(',');
+    "
+        ),
+        "1,,true,1,2,8"
+    );
+}
+
+#[test]
+fn yield_star_reads_abrupt_method_on_each_resume() {
+    delegation_case(
+        "get throw(){log.push('get');return function(v){return more}}",
+        "it.next(); it.throw(1); inner.return=()=>({done:true,value:7}); it.throw(2); log.push(it.return(3).value);",
+        "get,get,finally,7",
+    );
 }

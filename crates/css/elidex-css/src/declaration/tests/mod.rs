@@ -214,6 +214,7 @@ fn parse_inline_style_preserves_space_separated_list() {
 
 #[test]
 fn value_for_property_rejects_invalid_custom_property_name() {
+    assert!(parse_value_for_property("--", "1", None).is_none());
     // Codex #335 R7 F23: a name that merely starts with `--` but carries
     // CSS delimiters is not a valid custom-property name (CSS Syntax 3 —
     // a `--` dashed-ident is a single ident token). Accepting it would let
@@ -289,7 +290,6 @@ fn shorthand_longhands_covers_every_multi_longhand_value_parse() {
         ("padding", "10px"),
         ("border", "1px solid red"),
         ("border-top", "1px solid red"),
-        ("background", "red"),
         ("font", "16px serif"),
         ("flex", "1"),
         ("flex-flow", "row wrap"),

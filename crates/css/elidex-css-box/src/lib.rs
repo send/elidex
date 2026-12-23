@@ -5,7 +5,8 @@ use elidex_plugin::{
     css_resolve::{
         dimension_to_css_value, keyword_from, parse_length_percentage_auto,
         parse_length_percentage_auto_or_none, parse_non_negative_length_or_percentage,
-        resolve_color, resolve_dimension, resolve_to_px,
+        resolve_color, resolve_dimension, resolve_non_negative_dimension,
+        resolve_spacing_dimension, resolve_to_px,
     },
     parse_css_keyword as parse_keyword, BorderStyle, BoxDecorationBreak, BoxSizing,
     BreakInsideValue, BreakValue, ComputedStyle, ContentItem, ContentValue, CssPropertyHandler,
@@ -139,7 +140,13 @@ impl CssPropertyHandler for BoxHandler {
                 parse_length_percentage_auto_or_none(input)?
             }
 
-            "min-width" | "min-height" => parse_length_percentage_auto(input)?,
+            "min-width" | "min-height" => {
+                if input.try_parse(|i| i.expect_ident_matching("auto")).is_ok() {
+                    CssValue::Auto
+                } else {
+                    parse_non_negative_length_or_percentage(input)?
+                }
+            }
 
             "border-radius" | "row-gap" | "column-gap" | "padding-top" | "padding-right"
             | "padding-bottom" | "padding-left" => parse_non_negative_length_or_percentage(input)?,
@@ -219,22 +226,22 @@ impl CssPropertyHandler for BoxHandler {
                 }
             }
 
-            "width" => style.width = resolve_dimension(value, ctx),
-            "height" => style.height = resolve_dimension(value, ctx),
-            "min-width" => style.min_width = resolve_dimension(value, ctx),
-            "min-height" => style.min_height = resolve_dimension(value, ctx),
-            "max-width" => style.max_width = resolve_max_dimension(value, ctx),
-            "max-height" => style.max_height = resolve_max_dimension(value, ctx),
+            "width" => style.width = resolve_non_negative_dimension(value, ctx),
+            "height" => style.height = resolve_non_negative_dimension(value, ctx),
+            "min-width" => style.min_width = resolve_non_negative_dimension(value, ctx),
+            "min-height" => style.min_height = resolve_non_negative_dimension(value, ctx),
+            "max-width" => style.max_width = resolve_non_negative_dimension(value, ctx),
+            "max-height" => style.max_height = resolve_non_negative_dimension(value, ctx),
 
             "margin-top" => style.margin_top = resolve_dimension(value, ctx),
             "margin-right" => style.margin_right = resolve_dimension(value, ctx),
             "margin-bottom" => style.margin_bottom = resolve_dimension(value, ctx),
             "margin-left" => style.margin_left = resolve_dimension(value, ctx),
 
-            "padding-top" => style.padding.top = resolve_padding_dimension(value, ctx),
-            "padding-right" => style.padding.right = resolve_padding_dimension(value, ctx),
-            "padding-bottom" => style.padding.bottom = resolve_padding_dimension(value, ctx),
-            "padding-left" => style.padding.left = resolve_padding_dimension(value, ctx),
+            "padding-top" => style.padding.top = resolve_spacing_dimension(value, ctx),
+            "padding-right" => style.padding.right = resolve_spacing_dimension(value, ctx),
+            "padding-bottom" => style.padding.bottom = resolve_spacing_dimension(value, ctx),
+            "padding-left" => style.padding.left = resolve_spacing_dimension(value, ctx),
 
             "border-top-width" => style.border_top.width = resolve_to_px(value, ctx).max(0.0),
             "border-right-width" => style.border_right.width = resolve_to_px(value, ctx).max(0.0),
@@ -301,8 +308,8 @@ impl CssPropertyHandler for BoxHandler {
             }
 
             "content" => resolve_content(value, &mut style.content),
-            "row-gap" => style.row_gap = resolve_gap_dimension(value, ctx),
-            "column-gap" => style.column_gap = resolve_gap_dimension(value, ctx),
+            "row-gap" => style.row_gap = resolve_spacing_dimension(value, ctx),
+            "column-gap" => style.column_gap = resolve_spacing_dimension(value, ctx),
 
             "top" => style.top = resolve_dimension(value, ctx),
             "right" => style.right = resolve_dimension(value, ctx),
@@ -515,11 +522,11 @@ impl CssPropertyHandler for BoxHandler {
     /// owns — all *structural* (no omit-initial): the value list collapses purely
     /// on component equality, so the shared helpers do the whole job.
     ///
-    /// - rectangular (4 longhands): `margin` / `padding` / `border-radius`
+    /// - rectangular (4 longhands): `margin` / `padding` / `inset` / `border-radius`
     /// - axis-pair (2 longhands): `overflow` (x/y), `gap` (row/column)
     fn serialize_shorthand(&self, property: &str, longhands: &[(&str, &str)]) -> Option<String> {
         match property {
-            "margin" | "padding" | "border-radius" => {
+            "margin" | "padding" | "inset" | "border-radius" => {
                 elidex_plugin::serialize_rectangular(longhands)
             }
             "overflow" | "gap" => elidex_plugin::serialize_axis_pair(longhands),
@@ -660,34 +667,6 @@ fn resolve_border_style_and_zero_width(value: &CssValue, style: &mut BorderStyle
     resolve_border_style(value, style);
     if matches!(*style, BorderStyle::None | BorderStyle::Hidden) {
         *width = 0.0;
-    }
-}
-
-/// Resolve a padding value to a `Dimension`, preserving percentages.
-///
-/// CSS Box Model §4: padding cannot be negative, and `auto` is invalid.
-fn resolve_padding_dimension(value: &CssValue, ctx: &ResolveContext) -> Dimension {
-    match resolve_dimension(value, ctx) {
-        Dimension::Length(px) => Dimension::Length(px.max(0.0)),
-        Dimension::Percentage(p) => Dimension::Percentage(p.max(0.0)),
-        Dimension::Auto => Dimension::ZERO,
-    }
-}
-
-/// Resolve a gap value to a `Dimension`, preserving percentages.
-fn resolve_gap_dimension(value: &CssValue, ctx: &ResolveContext) -> Dimension {
-    match resolve_dimension(value, ctx) {
-        Dimension::Length(px) => Dimension::Length(px.max(0.0)),
-        Dimension::Percentage(p) => Dimension::Percentage(p.max(0.0)),
-        Dimension::Auto => Dimension::ZERO,
-    }
-}
-
-/// Resolve `max-width`/`max-height`: `none` keyword maps to `Auto`.
-fn resolve_max_dimension(value: &CssValue, ctx: &ResolveContext) -> Dimension {
-    match value {
-        CssValue::Keyword(k) if k == "none" => Dimension::Auto,
-        _ => resolve_dimension(value, ctx),
     }
 }
 

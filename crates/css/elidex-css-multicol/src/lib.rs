@@ -2,7 +2,7 @@
 //! column-fill, column-span, column-rule-*, columns shorthand).
 
 use elidex_plugin::{
-    css_resolve::{keyword_from, parse_length_unit, resolve_to_px},
+    css_resolve::{keyword_from, resolve_to_px, strict::parse_length_unit},
     parse_css_keyword as parse_keyword, BorderStyle, ColumnFill, ColumnSpan, ComputedStyle,
     CssColor, CssPropertyHandler, CssValue, Dimension, LengthUnit, ParseError, PropertyDeclaration,
     ResolveContext,
@@ -234,7 +234,8 @@ fn parse_column_width(input: &mut cssparser::Parser<'_, '_>) -> Result<CssValue,
         cssparser::Token::Dimension {
             value, ref unit, ..
         } if value >= 0.0 => {
-            let u = parse_length_unit(unit);
+            let u = parse_length_unit(unit)
+                .map_err(|()| ParseError::simple("unsupported length unit"))?;
             Ok(CssValue::Length(value, u))
         }
         cssparser::Token::Number { value: 0.0, .. } => Ok(CssValue::Length(0.0, LengthUnit::Px)),
@@ -269,7 +270,8 @@ fn parse_border_width(input: &mut cssparser::Parser<'_, '_>) -> Result<CssValue,
         cssparser::Token::Dimension {
             value, ref unit, ..
         } if value >= 0.0 => {
-            let u = parse_length_unit(unit);
+            let u = parse_length_unit(unit)
+                .map_err(|()| ParseError::simple("unsupported length unit"))?;
             Ok(CssValue::Length(value, u))
         }
         cssparser::Token::Number { value: 0.0, .. } => Ok(CssValue::Length(0.0, LengthUnit::Px)),

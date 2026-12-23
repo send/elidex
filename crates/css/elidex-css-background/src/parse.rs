@@ -38,13 +38,13 @@ pub(crate) fn parse_bg_repeat(
     // Shorthand keywords
     match first_lower.as_str() {
         "repeat-x" => {
-            return Ok(CssValue::List(vec![
+            return Ok(CssValue::SpaceList(vec![
                 CssValue::Keyword("repeat".into()),
                 CssValue::Keyword("no-repeat".into()),
             ]));
         }
         "repeat-y" => {
-            return Ok(CssValue::List(vec![
+            return Ok(CssValue::SpaceList(vec![
                 CssValue::Keyword("no-repeat".into()),
                 CssValue::Keyword("repeat".into()),
             ]));
@@ -73,7 +73,7 @@ pub(crate) fn parse_bg_repeat(
     });
 
     match second {
-        Ok(s) => Ok(CssValue::List(vec![
+        Ok(s) => Ok(CssValue::SpaceList(vec![
             CssValue::Keyword(first_lower),
             CssValue::Keyword(s),
         ])),
@@ -112,11 +112,9 @@ pub(crate) fn parse_bg_size(input: &mut cssparser::Parser<'_, '_>) -> Result<Css
     }
     // auto | <length-percentage>
     let first = parse_size_value(input)?;
-    let second = input.try_parse(parse_size_value).ok();
-    match second {
-        Some(s) => Ok(CssValue::List(vec![first, s])),
-        None => Ok(first),
-    }
+    // CSS Backgrounds 3 §2.9.1: serialize the implicit second axis too.
+    let second = input.try_parse(parse_size_value).unwrap_or(CssValue::Auto);
+    Ok(CssValue::SpaceList(vec![first, second]))
 }
 
 pub(crate) fn parse_size_value(
@@ -125,5 +123,6 @@ pub(crate) fn parse_size_value(
     if input.try_parse(|i| i.expect_ident_matching("auto")).is_ok() {
         return Ok(CssValue::Auto);
     }
-    elidex_plugin::css_resolve::parse_non_negative_length_or_percentage(input)
+    elidex_plugin::css_resolve::strict::parse_non_negative_length_or_percentage(input)
+        .map_err(|()| ParseError::simple("expected non-negative background size"))
 }

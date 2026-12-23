@@ -1,8 +1,17 @@
 //! Font database wrapping [`fontdb`] for font discovery and metric queries.
 
+mod matcher;
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static READS:std::cell::RefCell<Vec<fontdb::ID>>=const{std::cell::RefCell::new(Vec::new())};
+}
+use matcher::Index;
+
 /// Wraps [`fontdb::Database`] for font lookup and metric extraction.
 pub struct FontDatabase {
     db: fontdb::Database,
+    index: Index,
 }
 
 impl std::fmt::Debug for FontDatabase {
@@ -31,21 +40,48 @@ pub(crate) fn pixel_scale(face: &rustybuzz::Face, font_size: f32) -> Option<f32>
     Some(font_size / f32::from(upem))
 }
 
+impl FontMetrics {
+    pub(crate) fn from_face(face: &rustybuzz::Face<'_>, size: f32) -> Option<Self> {
+        let scale = pixel_scale(face, size)?;
+        Some(Self {
+            ascent: f32::from(face.ascender()) * scale,
+            descent: f32::from(face.descender()) * scale,
+            line_gap: f32::from(face.line_gap()) * scale,
+        })
+    }
+}
+
 impl FontDatabase {
     /// Creates a new font database loaded with system fonts.
     pub fn new() -> Self {
         let mut db = fontdb::Database::new();
         db.load_system_fonts();
-        Self { db }
+        Self {
+            index: Index::new(&db),
+            db,
+        }
     }
 
     /// Construct an isolated database containing only the supplied fixture font.
-    #[cfg(feature = "fixtures")]
+    #[cfg(any(test, feature = "fixtures"))]
     #[must_use]
     pub fn from_fixture(data: &[u8]) -> Self {
+        Self::from_fixtures(&[data], "")
+    }
+
+    /// Load only the declared faces, with an explicit generic serif mapping.
+    #[cfg(any(test, feature = "fixtures"))]
+    #[must_use]
+    pub fn from_fixtures(fonts: &[&[u8]], serif: &str) -> Self {
         let mut db = fontdb::Database::new();
-        db.load_font_data(data.to_vec());
-        Self { db }
+        for bytes in fonts {
+            db.load_font_data(bytes.to_vec());
+        }
+        db.set_serif_family(serif);
+        Self {
+            index: Index::new(&db),
+            db,
+        }
     }
 
     /// Returns `true` if the database contains at least one font face.
@@ -72,24 +108,9 @@ impl FontDatabase {
         weight: u16,
         style: fontdb::Style,
     ) -> Option<fontdb::ID> {
-        let family_list: Vec<fontdb::Family<'_>> = families
+        families
             .iter()
-            .map(|name| match *name {
-                "serif" => fontdb::Family::Serif,
-                "sans-serif" => fontdb::Family::SansSerif,
-                "monospace" => fontdb::Family::Monospace,
-                "cursive" => fontdb::Family::Cursive,
-                "fantasy" => fontdb::Family::Fantasy,
-                _ => fontdb::Family::Name(name),
-            })
-            .collect();
-        let query = fontdb::Query {
-            families: &family_list,
-            weight: fontdb::Weight(weight),
-            style,
-            ..fontdb::Query::default()
-        };
-        self.db.query(&query)
+            .find_map(|name| self.index.family(&self.db, name, weight, style))
     }
 
     /// Check whether the font with the given ID contains a glyph for `ch`.
@@ -110,18 +131,7 @@ impl FontDatabase {
     pub fn font_metrics(&self, id: fontdb::ID, font_size: f32) -> Option<FontMetrics> {
         self.db.with_face_data(id, |data, face_index| {
             let face = rustybuzz::Face::from_slice(data, face_index)?;
-            let scale = pixel_scale(&face, font_size)?;
-
-            // ttf_parser::Face methods via Deref: ascender(), descender(), line_gap()
-            let ascent = f32::from(face.ascender()) * scale;
-            let descent = f32::from(face.descender()) * scale;
-            let line_gap = f32::from(face.line_gap()) * scale;
-
-            Some(FontMetrics {
-                ascent,
-                descent,
-                line_gap,
-            })
+            FontMetrics::from_face(&face, font_size)
         })?
     }
 
@@ -133,16 +143,15 @@ impl FontDatabase {
     /// Used by `elidex-render` to create Vello `FontData` instances.
     #[must_use]
     pub fn with_face_data<R>(&self, id: fontdb::ID, f: impl FnOnce(&[u8], u32) -> R) -> Option<R> {
+        #[cfg(test)]
+        READS.with_borrow_mut(|ids| ids.push(id));
         self.db.with_face_data(id, f)
     }
 }
 
 /// Convert [`elidex_plugin::FontStyle`] to [`fontdb::Style`].
 ///
-/// Font-style fallback (italic ↔ oblique) is delegated to fontdb, which
-/// implements the CSS Fonts Level 3 §5.2 font matching algorithm. When the
-/// exact style is unavailable, fontdb automatically substitutes oblique for
-/// italic and vice versa.
+/// CSS Fonts 4 §5.2 style matching happens in the family index.
 #[must_use]
 pub fn to_fontdb_style(fs: elidex_plugin::FontStyle) -> fontdb::Style {
     match fs {

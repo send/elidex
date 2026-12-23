@@ -44,7 +44,7 @@ pub(super) fn compute_table_intrinsic(
             Some(Display::TableCell) => {
                 // Direct cell (anonymous row): treat as column 0.
                 let cell_sizes =
-                    intrinsic_on_parent_axis(dom, child, horizontal, &env.deeper(), grid);
+                    intrinsic_on_parent_axis(dom, child, style.writing_mode, &env.deeper(), grid);
                 if col_min.is_empty() {
                     col_min.push(0.0);
                     col_max.push(0.0);
@@ -78,7 +78,8 @@ pub(super) fn compute_table_intrinsic(
                 .unwrap_or(1)
                 .clamp(1, 1000);
 
-            let cell_sizes = intrinsic_on_parent_axis(dom, cell, horizontal, &env.deeper(), grid);
+            let cell_sizes =
+                intrinsic_on_parent_axis(dom, cell, style.writing_mode, &env.deeper(), grid);
 
             // Grow column vectors as needed.
             while col_min.len() < col_idx + colspan {

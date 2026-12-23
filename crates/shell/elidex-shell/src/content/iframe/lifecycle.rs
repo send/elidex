@@ -231,7 +231,8 @@ fn try_load_iframe_entity(
         return;
     }
     state.iframes.remove_lazy_pending(entity);
-    if let Some(previous) = state.iframes.remove(entity) {
+    // Keep the navigable while this connection changes documents.
+    if let Some(previous) = state.iframes.entries.remove(&entity) {
         unload_iframe_entry(state, entity, previous);
     }
     let ctx = build_load_context(state, entity, &parent_origin);
@@ -398,7 +399,9 @@ fn register_iframe_entry(
     entry.incarnation = state.pipeline.dom.iframe_incarnation(entity);
     entry.loaded_src.clone_from(&data.src);
     entry.loaded_srcdoc.clone_from(&data.srcdoc);
-    state.iframes.insert(entity, entry, state.system_visible);
+    state
+        .iframes
+        .insert(entity, entry, state.system_visible, &state.pipeline);
     let entry = state
         .iframes
         .get_mut(entity)
@@ -504,7 +507,7 @@ mod tests {
         ]);
         let (_browser, content) = crate::ipc::channel_pair();
         let state = crate::content::load_initial_document(
-            content,
+            crate::content::BrowserChannel::new(content, Box::new(|| {})),
             std::rc::Rc::new(handle),
             std::sync::Arc::new(elidex_net::CookieJar::new()),
             crate::content::test_support::test_web_storage(),
@@ -513,7 +516,6 @@ mod tests {
                 crate::DEFAULT_VIEWPORT_WIDTH,
                 crate::DEFAULT_VIEWPORT_HEIGHT,
             )),
-            Box::new(|| {}),
         )
         .expect("the first load succeeds");
 
@@ -690,7 +692,9 @@ mod tests {
     #[test]
     fn lazy_to_eager_flip_loads_immediately_on_rescan_without_scroll() {
         let (mut state, _guard) = build_test_content_state(
-            r#"<iframe loading="lazy" srcdoc="<p>lazy</p>"></iframe>"#,
+            // Far below the viewport: an inline iframe has a box on its line, and a lazy
+            // one near the viewport loads at once (`check_lazy_iframes`).
+            r#"<div style="height:5000px"></div><iframe loading="lazy" srcdoc="<p>lazy</p>"></iframe>"#,
             "",
         );
         let entity = single_iframe_entity(&state);
@@ -751,7 +755,9 @@ mod tests {
     #[test]
     fn still_lazy_iframe_redefers_idempotently_on_rescan() {
         let (mut state, _guard) = build_test_content_state(
-            r#"<iframe loading="lazy" srcdoc="<p>lazy</p>"></iframe>"#,
+            // Far below the viewport: an inline iframe has a box on its line, and a lazy
+            // one near the viewport loads at once (`check_lazy_iframes`).
+            r#"<div style="height:5000px"></div><iframe loading="lazy" srcdoc="<p>lazy</p>"></iframe>"#,
             "",
         );
         let entity = single_iframe_entity(&state);

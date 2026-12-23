@@ -95,9 +95,19 @@ pub fn resolve_origin_dim(dim: &Dimension, ref_size: f32) -> f32 {
 /// with non-finite guard.
 #[must_use]
 pub fn resolve_origin_pair(dim: &(Dimension, Dimension), bb: &Rect) -> Point<f64> {
+    let offset = local_origin_pair(dim, bb.size);
     Point::new(
-        finite_or_zero(bb.origin.x + resolve_origin_dim(&dim.0, bb.size.width)),
-        finite_or_zero(bb.origin.y + resolve_origin_dim(&dim.1, bb.size.height)),
+        finite_or_zero(bb.origin.x + offset.x),
+        finite_or_zero(bb.origin.y + offset.y),
+    )
+}
+
+/// CSS Transforms 1 §4. CSSOM exposes offsets local to the reference box.
+#[must_use]
+pub fn local_origin_pair(dim: &(Dimension, Dimension), size: Size) -> Point {
+    Point::new(
+        resolve_origin_dim(&dim.0, size.width),
+        resolve_origin_dim(&dim.1, size.height),
     )
 }
 
@@ -161,19 +171,17 @@ pub(super) fn compute_transform(
 
     // 1. Parent perspective (translate to origin, apply, translate back)
     if let Some(d) = parent_perspective.distance {
-        if d > 0.0 {
-            apply_around_origin(
-                &mut mat,
-                mat4::Vec3::new(
-                    parent_perspective.origin.x,
-                    parent_perspective.origin.y,
-                    0.0,
-                ),
-                |m| {
-                    *m = mul_4x4(&perspective_4x4(f64::from(d)), m);
-                },
-            );
-        }
+        apply_around_origin(
+            &mut mat,
+            mat4::Vec3::new(
+                parent_perspective.origin.x,
+                parent_perspective.origin.y,
+                0.0,
+            ),
+            |m| {
+                *m = mul_4x4(&perspective_4x4(f64::from(d)), m);
+            },
+        );
     }
 
     // 2–4. Transform functions around transform-origin

@@ -820,7 +820,7 @@ FROZEN_LITERAL = {
     ]),
     "K6": ("BX-3", [
         ('read', 'read', 'let generated = dom.world().get::<&PseudoElementMarker>(child).is_ok();'),
-        ('read', 'read', 'if dom.world().get::<&PseudoElementMarker>(child).is_ok() {'),
+        ('read', 'read', '} else if dom.world().get::<&PseudoElementMarker>(child).is_ok() {'),
         ('read', 'read', 'if dom.world().get::<&PseudoElementMarker>(entity).is_ok() {'),
     ]),
     "K7": ("BX-3", [

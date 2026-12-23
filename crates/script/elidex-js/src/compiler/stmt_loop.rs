@@ -4,25 +4,27 @@
 //! graph rather than the line count: `compile_forin_left_binding` moved because
 //! only these arms call it.
 //!
-//! Each arm is entered from `compile_stmt` and re-enters it for the loop body.
+//! Each arm is entered from `compile_stmt`, a `for` in its own scope, and
+//! re-enters it for the loop body.
 
 use crate::arena::NodeId;
 #[allow(clippy::wildcard_imports)]
 use crate::ast::*;
 use crate::bytecode::opcode::Op;
 use crate::scope::ScopeAnalysis;
-use crate::span::Span;
 
+use super::exit::Iteration;
 use super::expr::compile_expr;
-use super::expr_assign::{emit_unsupported, unsupported_member_target};
+use super::expr_assign::{
+    compile_identifier_store, emit_unsupported, unsupported_member_target, Store,
+};
 use super::function::FunctionCompiler;
 use super::resolve::FunctionScope;
-use super::stmt::{compile_stmt, find_child_block_scope};
+use super::stmt::compile_stmt;
 use super::stmt_destructure::{compile_destructure_pattern, compile_pattern_store};
 use super::CompileError;
 
 /// `for (left in right) body` — ECMA-262 §14.7.5.
-#[allow(clippy::too_many_arguments)] // (fc, prog, analysis, func_scopes) is the compiler-wide convention
 pub(super) fn compile_for_in(
     fc: &mut FunctionCompiler,
     prog: &Program,
@@ -31,34 +33,27 @@ pub(super) fn compile_for_in(
     left: &ForInOfLeft,
     right: NodeId<Expr>,
     body: NodeId<Stmt>,
-    span: Span,
 ) -> Result<(), CompileError> {
-    let saved_scope = fc.current_scope_idx;
-    if let Some(child_scope) = find_child_block_scope(analysis, fc.current_scope_idx, span) {
-        fc.current_scope_idx = child_scope;
-    }
     compile_expr(fc, prog, analysis, func_scopes, right)?;
     fc.emit(Op::ForInIterator);
     let loop_start = fc.pc();
-    fc.push_loop(loop_start);
+    fc.enter_loop(Iteration::Enumerate);
     fc.emit(Op::ForInNext); // [iterator key done]
     let exit_patch = fc.emit_jump(Op::JumpIfTrue); // if done, exit
                                                    // Bind `left` to key (key is on stack).
     compile_forin_left_binding(fc, prog, analysis, func_scopes, left)?;
     compile_stmt(fc, prog, analysis, func_scopes, body)?;
     // Patch continue jumps to loop_start.
-    fc.patch_continue_jumps_to(loop_start);
+    fc.patch_continues(loop_start);
     fc.emit_jump_to(Op::Jump, loop_start);
     fc.patch_jump(exit_patch);
     fc.emit(Op::Pop); // pop leftover key from done path
     fc.emit(Op::Pop); // pop iterator
-    fc.pop_loop();
-    fc.current_scope_idx = saved_scope;
+    fc.finish_target();
     Ok(())
 }
 
 /// `for (left of right) body` — ECMA-262 §14.7.5.
-#[allow(clippy::too_many_arguments)] // (fc, prog, analysis, func_scopes) is the compiler-wide convention
 pub(super) fn compile_for_of(
     fc: &mut FunctionCompiler,
     prog: &Program,
@@ -67,17 +62,11 @@ pub(super) fn compile_for_of(
     left: &ForInOfLeft,
     right: NodeId<Expr>,
     body: NodeId<Stmt>,
-    span: Span,
 ) -> Result<(), CompileError> {
-    let saved_scope = fc.current_scope_idx;
-    if let Some(child_scope) = find_child_block_scope(analysis, fc.current_scope_idx, span) {
-        fc.current_scope_idx = child_scope;
-    }
     compile_expr(fc, prog, analysis, func_scopes, right)?;
     fc.emit(Op::GetIterator);
     // Save iterator to a temp local so return/throw can close it.
-    let iter_slot = func_scopes[fc.func_scope_idx].next_local;
-    func_scopes[fc.func_scope_idx].next_local += 1;
+    let iter_slot = func_scopes[fc.func_scope_idx].reserve_slot()?;
     fc.emit(Op::Dup);
     fc.emit_u16(Op::SetLocal, iter_slot);
     fc.emit(Op::Pop);
@@ -90,20 +79,17 @@ pub(super) fn compile_for_of(
     // catch handler's IteratorClose on `close_flag`, set true
     // after each successful IteratorNext and reset to false
     // before the next step.
-    let close_flag_slot = func_scopes[fc.func_scope_idx].next_local;
-    func_scopes[fc.func_scope_idx].next_local += 1;
+    let close_flag_slot = func_scopes[fc.func_scope_idx].reserve_slot()?;
     fc.emit(Op::PushFalse);
     fc.emit_u16(Op::SetLocal, close_flag_slot);
     fc.emit(Op::Pop);
 
     // Wrap the loop body in an implicit exception handler so that
     // an uncaught throw from the body closes the iterator.
-    let handler_pos = fc.pc();
-    fc.emit_u16_u16(Op::PushExceptionHandler, 0, 0);
-    let handler_patch_pos = handler_pos + 1; // offset of catch u16
+    let handler_patch_pos = fc.emit_exception_handler();
 
     let loop_start = fc.pc();
-    fc.push_for_of_loop(loop_start, iter_slot);
+    fc.enter_loop(Iteration::Iterate(iter_slot));
     // Reset close_flag = false before IteratorNext so a throw
     // from .next() itself skips the catch handler's close.
     fc.emit(Op::PushFalse);
@@ -120,7 +106,7 @@ pub(super) fn compile_for_of(
     compile_forin_left_binding(fc, prog, analysis, func_scopes, left)?;
     compile_stmt(fc, prog, analysis, func_scopes, body)?;
     // Patch continue jumps to loop_start.
-    fc.patch_continue_jumps_to(loop_start);
+    fc.patch_continues(loop_start);
     fc.emit_jump_to(Op::Jump, loop_start);
     fc.patch_jump(exit_patch);
     fc.emit(Op::PopExceptionHandler);
@@ -130,23 +116,15 @@ pub(super) fn compile_for_of(
 
     // Catch handler: gate IteratorClose on close_flag, then re-throw the
     // original exception.
-    //
-    // ⚠ A throw from `Op::IteratorClose` skips the re-throw below, so
-    // `.return()`'s error wins.  §7.4.11 IteratorClose says the opposite: step
-    // 5 returns the *original* `completion` when it is a throw, and only a
-    // non-throw completion reaches step 6 where `innerResult`'s error is
-    // surfaced.  This handler only ever runs on a throw, so the original should
-    // always win.  Pre-existing, moved verbatim from `stmt.rs`; owned by
-    // `#11-vm-iteratorclose-precedence-convention`, which carries the same
-    // inversion at 15 sites and must change `iter_close`'s signature to fix it
-    // completion-kind-dependently rather than per-site.
     let catch_ip = fc.pc();
+    // Save the incoming throw before return() can handle another exception
+    // and overwrite current_exception (ECMA-262 §7.4.11 step 5).
+    fc.emit(Op::PushException);
     fc.emit_u16(Op::GetLocal, close_flag_slot);
     let skip_close = fc.emit_jump(Op::JumpIfFalse);
     fc.emit_u16(Op::GetLocal, iter_slot);
-    fc.emit(Op::IteratorClose);
+    fc.emit(Op::IteratorCloseThrow);
     fc.patch_jump(skip_close);
-    fc.emit(Op::PushException);
     fc.emit(Op::Throw);
 
     fc.patch_jump(end_patch);
@@ -155,8 +133,7 @@ pub(super) fn compile_for_of(
     // no finally_ip.
     fc.patch_exception_handler(handler_patch_pos, Some(catch_ip), None);
 
-    fc.pop_loop();
-    fc.current_scope_idx = saved_scope;
+    fc.finish_target();
     Ok(())
 }
 
@@ -170,7 +147,7 @@ pub(super) fn compile_while(
     body: NodeId<Stmt>,
 ) -> Result<(), CompileError> {
     let loop_start = fc.pc();
-    fc.push_loop(loop_start);
+    fc.enter_loop(Iteration::Plain);
 
     compile_expr(fc, prog, analysis, func_scopes, test)?;
     let exit_patch = fc.emit_jump(Op::JumpIfFalse);
@@ -178,11 +155,11 @@ pub(super) fn compile_while(
     compile_stmt(fc, prog, analysis, func_scopes, body)?;
 
     // Patch continue jumps to loop_start (test re-evaluation).
-    fc.patch_continue_jumps_to(loop_start);
+    fc.patch_continues(loop_start);
 
     fc.emit_jump_to(Op::Jump, loop_start);
     fc.patch_jump(exit_patch);
-    fc.pop_loop();
+    fc.finish_target();
     Ok(())
 }
 
@@ -196,18 +173,17 @@ pub(super) fn compile_do_while(
     test: NodeId<Expr>,
 ) -> Result<(), CompileError> {
     let loop_start = fc.pc();
-    // continue_target is a placeholder; actual continue jumps are
-    // collected via continue_patches and patched to the test PC.
-    fc.push_loop(loop_start);
+    // Continue at the test after the body.
+    fc.enter_loop(Iteration::Plain);
 
     compile_stmt(fc, prog, analysis, func_scopes, body)?;
 
     // Patch continue jumps to here (the test evaluation).
-    fc.patch_continue_jumps();
+    fc.patch_continues(fc.pc());
 
     compile_expr(fc, prog, analysis, func_scopes, test)?;
     fc.emit_jump_to(Op::JumpIfTrue, loop_start);
-    fc.pop_loop();
+    fc.finish_target();
     Ok(())
 }
 
@@ -222,12 +198,7 @@ pub(super) fn compile_for(
     test: Option<NodeId<Expr>>,
     update: Option<NodeId<Expr>>,
     body: NodeId<Stmt>,
-    span: Span,
 ) -> Result<(), CompileError> {
-    let saved_scope = fc.current_scope_idx;
-    if let Some(child_scope) = find_child_block_scope(analysis, fc.current_scope_idx, span) {
-        fc.current_scope_idx = child_scope;
-    }
     // Init.
     if let Some(for_init) = init {
         match for_init {
@@ -268,9 +239,8 @@ pub(super) fn compile_for(
     }
 
     let loop_start = fc.pc();
-    // continue_target is a placeholder; actual continue jumps are
-    // collected via continue_patches and patched before the update.
-    fc.push_loop(loop_start);
+    // Continue at the update after the body.
+    fc.enter_loop(Iteration::Plain);
 
     // Test.
     let exit_patch = if let Some(test_expr) = test {
@@ -284,7 +254,7 @@ pub(super) fn compile_for(
     compile_stmt(fc, prog, analysis, func_scopes, body)?;
 
     // Patch continue jumps to here (before update expression).
-    fc.patch_continue_jumps();
+    fc.patch_continues(fc.pc());
 
     // Update.
     if let Some(update_expr) = update {
@@ -296,8 +266,7 @@ pub(super) fn compile_for(
     if let Some(patch) = exit_patch {
         fc.patch_jump(patch);
     }
-    fc.pop_loop();
-    fc.current_scope_idx = saved_scope;
+    fc.finish_target();
     Ok(())
 }
 
@@ -325,37 +294,8 @@ fn compile_forin_left_binding(
             // Assignment target (e.g. `for (x in obj)`).
             let expr = prog.exprs.get(*expr_id);
             if let ExprKind::Identifier(atom) = &expr.kind {
-                // Store the value to the identifier.
-                let loc = super::resolve::resolve_identifier(
-                    *atom,
-                    fc.func_scope_idx,
-                    fc.current_scope_idx,
-                    func_scopes,
-                    analysis,
-                );
-                match loc {
-                    super::resolve::VarLocation::Local(slot) => {
-                        fc.emit_u16(Op::SetLocal, slot);
-                        fc.emit(Op::Pop);
-                    }
-                    super::resolve::VarLocation::Upvalue(idx) => {
-                        fc.emit_u16(Op::SetUpvalue, idx);
-                        fc.emit(Op::Pop);
-                    }
-                    super::resolve::VarLocation::Global => {
-                        let name = prog.interner.get(*atom);
-                        let idx = fc.add_name_u16(name);
-                        fc.emit_u16(Op::SetGlobal, idx);
-                        fc.emit(Op::Pop);
-                    }
-                    // No store path for an import binding, so the value was
-                    // discarded and the loop ran with the target unwritten.
-                    // Slot: `#11-vm-assignment-target-completeness`.
-                    super::resolve::VarLocation::Module(_) => {
-                        fc.emit(Op::Pop);
-                        emit_unsupported(fc, "assignment to an imported binding is not supported");
-                    }
-                }
+                compile_identifier_store(fc, prog, analysis, func_scopes, *atom, Store::Assign)?;
+                fc.emit(Op::Pop);
             } else {
                 // A for-in/of head is a third *lowering* of an assignment
                 // target, not a third set of targets. ECMA-262 §14.7.5.7
@@ -401,7 +341,7 @@ fn compile_forin_left_binding(
                     _ => "this for-in/of assignment target is not yet supported",
                 };
                 fc.emit(Op::Pop);
-                emit_unsupported(fc, message);
+                emit_unsupported(fc, message)?;
             }
         }
     }

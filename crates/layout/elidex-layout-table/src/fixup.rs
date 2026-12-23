@@ -115,6 +115,15 @@ fn collect(
     }
 }
 
+/// The children of `parent` as fixup of it as `container` reads them ([`collect`]):
+/// `contents` elements looked through where the readers of the container do so, each
+/// listed before its own children.
+pub(crate) fn sources_of(dom: &EcsDom, parent: Entity, container: Container) -> Vec<Entity> {
+    let mut sources = Vec::new();
+    collect(dom, container, parent, 0, &mut sources);
+    sources.into_iter().map(|source| source.node).collect()
+}
+
 /// Whether `node` is an anonymous wrapper with this tag. The tag names the kind of the
 /// wrapper also after a restyle, which gives it the author's `display` for that tag.
 fn is_wrapper(dom: &EcsDom, node: Entity, tag: &str) -> bool {
@@ -220,7 +229,82 @@ pub(crate) fn fixup(dom: &mut EcsDom, parent: Entity, container: Container) -> V
     if written {
         dom.prepare_slot_projections();
     }
+    let after_walk = AFTER_WALK.get();
+    #[cfg(feature = "fixtures")]
+    trace::record(parent, after_walk);
+    debug_assert!(
+        !(written && after_walk && !crate::in_left_out_table(dom, parent, None)),
+        "table fixup inside layout wrote to {parent:?}, a parent the fixup walk did not visit"
+    );
     wrappers
+}
+
+thread_local! {
+    static AFTER_WALK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Marks, while it lives, the layout that follows the fixup walk of `elidex-layout`. The
+/// fixup calls inside layout then find nothing to do, and a debug build asserts that they
+/// write nothing, except on the parents that [`crate::in_left_out_table`] names. BX-2b (`docs/plans/2026-12-render-constructs-bx2-box-relation.md`)
+/// deletes them.
+#[must_use = "the mark ends when the guard is dropped"]
+pub struct LayoutAfterWalk {
+    previous: bool,
+}
+
+impl LayoutAfterWalk {
+    /// Start the mark. Call after the walk, before layout.
+    pub fn begin() -> Self {
+        Self {
+            previous: AFTER_WALK.replace(true),
+        }
+    }
+}
+
+impl Drop for LayoutAfterWalk {
+    fn drop(&mut self) {
+        AFTER_WALK.set(self.previous);
+    }
+}
+
+/// A record of the parents table fixup runs on, for tests that compare the walk before
+/// layout with the calls inside layout.
+#[cfg(feature = "fixtures")]
+pub mod trace {
+    use elidex_ecs::Entity;
+
+    thread_local! {
+        static CALLS: std::cell::RefCell<Option<Vec<FixupCall>>> =
+            const { std::cell::RefCell::new(None) };
+    }
+
+    /// One run of table fixup.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct FixupCall {
+        /// The parent whose children fixup looked at.
+        pub parent: Entity,
+        /// Whether it ran inside layout, after the walk ([`super::LayoutAfterWalk`]).
+        pub in_layout: bool,
+    }
+
+    /// Start recording on this thread, dropping what was recorded before.
+    pub fn start() {
+        CALLS.set(Some(Vec::new()));
+    }
+
+    /// Stop recording and return the calls.
+    #[must_use]
+    pub fn finish() -> Vec<FixupCall> {
+        CALLS.take().unwrap_or_default()
+    }
+
+    pub(super) fn record(parent: Entity, in_layout: bool) {
+        CALLS.with_borrow_mut(|calls| {
+            if let Some(calls) = calls {
+                calls.push(FixupCall { parent, in_layout });
+            }
+        });
+    }
 }
 
 /// The box type of each source, if it has a box.
@@ -359,6 +443,7 @@ pub fn inherit_for_anonymous(parent_style: &ComputedStyle, display: Display) -> 
         text_align: parent_style.text_align,
         white_space: parent_style.white_space,
         list_style_type: parent_style.list_style_type,
+        list_style_position: parent_style.list_style_position,
         writing_mode: parent_style.writing_mode,
         text_orientation: parent_style.text_orientation,
         direction: parent_style.direction,

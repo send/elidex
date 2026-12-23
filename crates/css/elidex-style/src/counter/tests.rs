@@ -251,6 +251,25 @@ fn multiple_counters_on_one_element() {
 }
 
 #[test]
+fn list_style_counter_names_format_without_marker_punctuation() {
+    for (kind, expected) in [
+        (ListStyleType::DecimalLeadingZero, ["01", "04", "27"]),
+        (ListStyleType::LowerRoman, ["i", "iv", "xxvii"]),
+        (ListStyleType::UpperRoman, ["I", "IV", "XXVII"]),
+        (ListStyleType::LowerAlpha, ["a", "d", "aa"]),
+        (ListStyleType::LowerLatin, ["a", "d", "aa"]),
+        (ListStyleType::UpperAlpha, ["A", "D", "AA"]),
+        (ListStyleType::UpperLatin, ["A", "D", "AA"]),
+    ] {
+        assert_eq!(
+            [1, 4, 27].map(|n| format_counter_value(n, kind)),
+            expected,
+            "{kind}"
+        );
+    }
+}
+
+#[test]
 fn format_decimal_and_alpha() {
     assert_eq!(format_counter_value(1, ListStyleType::Decimal), "1");
     assert_eq!(format_counter_value(42, ListStyleType::Decimal), "42");

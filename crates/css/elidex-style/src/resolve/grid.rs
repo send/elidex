@@ -146,12 +146,12 @@ fn resolve_track_list(value: &CssValue, ctx: &ResolveContext) -> GridTrackList {
             let after = items
                 .get(4)
                 .map_or_else(TrackSection::default, resolve_section);
-            GridTrackList::AutoRepeat {
+            GridTrackList::AutoRepeat(Box::new(elidex_plugin::AutoRepeatTracks {
                 before,
                 pattern,
                 mode,
                 after,
-            }
+            }))
         }
         CssValue::List(items) => GridTrackList::Explicit(TrackSection::from_tracks(
             items
@@ -176,6 +176,8 @@ fn resolve_auto_track_list(value: &CssValue, ctx: &ResolveContext) -> Vec<TrackS
 fn resolve_track_size(value: &CssValue, ctx: &ResolveContext) -> TrackSize {
     match value {
         CssValue::Length(v, LengthUnit::Fr) => TrackSize::Fr(*v),
+        CssValue::Calc(expr) => elidex_plugin::css_resolve::absolute_calc(expr, ctx)
+            .map_or(TrackSize::Auto, |px| TrackSize::Length(px.max(0.))),
         CssValue::Length(v, unit) => TrackSize::Length(resolve_length(*v, *unit, ctx)),
         CssValue::Percentage(v) => TrackSize::Percentage(*v),
         CssValue::Keyword(k) if k == "min-content" => TrackSize::MinMax(
@@ -200,6 +202,8 @@ fn resolve_track_size(value: &CssValue, ctx: &ResolveContext) -> TrackSize {
 fn resolve_track_breadth(value: &CssValue, ctx: &ResolveContext) -> TrackBreadth {
     match value {
         CssValue::Length(v, LengthUnit::Fr) => TrackBreadth::Fr(*v),
+        CssValue::Calc(expr) => elidex_plugin::css_resolve::absolute_calc(expr, ctx)
+            .map_or(TrackBreadth::Auto, |px| TrackBreadth::Length(px.max(0.))),
         CssValue::Length(v, unit) => TrackBreadth::Length(resolve_length(*v, *unit, ctx)),
         CssValue::Percentage(v) => TrackBreadth::Percentage(*v),
         CssValue::Keyword(k) if k == "min-content" => TrackBreadth::MinContent,

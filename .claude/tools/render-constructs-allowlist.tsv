@@ -27,7 +27,7 @@ read	K4	read	crates/core/elidex-ecs/src/dom/text_data.rs	if self.world.get::<&cr
 read	K5	read	crates/css/elidex-style/src/walk.rs	dom.world().get::<&PseudoElementMarker>(entity).is_ok()
 read	K6	read	crates/core/elidex-render/src/builder/inline.rs	if dom.world().get::<&PseudoElementMarker>(entity).is_ok() {
 read	K6	read	crates/layout/elidex-layout-block/src/table_parts.rs	let generated = dom.world().get::<&PseudoElementMarker>(child).is_ok();
-read	K6	read	crates/layout/elidex-layout-block/src/inline/collect.rs	if dom.world().get::<&PseudoElementMarker>(child).is_ok() {
+read	K6	read	crates/layout/elidex-layout-block/src/inline/collect.rs	} else if dom.world().get::<&PseudoElementMarker>(child).is_ok() {
 read	K7	read	crates/core/elidex-ecs/src/dom/slot/evidence.rs	self.world.get::<&crate::PseudoElementMarker>(node).is_ok()
 read	K8	read	crates/dom/elidex-form/src/select/mod.rs	.get::<&elidex_ecs::PseudoElementMarker>(node)
 read	E1	read	crates/layout/elidex-layout-table/src/fixup.rs	dom.world().get::<&AnonymousTableMarker>(node).is_ok()

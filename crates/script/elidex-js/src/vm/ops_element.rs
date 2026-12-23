@@ -39,13 +39,13 @@
 //! `classify_typed_array_string_key`), both engine-only, are private to this module
 //! since they're only consumed by the element-access methods.
 
-use super::coerce::{get_property, to_string};
+use super::coerce::to_string;
 #[cfg(feature = "engine")]
 use super::value::StringId;
 use super::value::{JsValue, ObjectKind, PropertyKey, VmError};
 use super::VmInner;
 
-use super::ops::{parse_array_index_u16, try_as_array_index, DENSE_ARRAY_LEN_LIMIT};
+use super::ops::{parse_array_index_u16, try_as_array_index};
 
 /// Classification of a WTF-16 string key against the TypedArray
 /// integer-indexed exotic object contract (ECMA-262 §10.4.5 + §7.1.23
@@ -193,11 +193,127 @@ impl VmInner {
         Ok((key, value))
     }
 
-    #[allow(clippy::too_many_lines)]
     pub(crate) fn get_element(&mut self, obj: JsValue, key: JsValue) -> Result<JsValue, VmError> {
-        // §7.2.1 RequireObjectCoercible: `null[key]` / `undefined[key]` throw.
+        self.lookup_element(obj, key, JsValue::Undefined)
+    }
+
+    /// ECMA-262 §7.3.11 followed immediately by §7.3.2. A single lookup
+    /// distinguishes holes from present undefined without probing host
+    /// collections twice. Only a present property invokes its getter.
+    pub(super) fn get_present_index(
+        &mut self,
+        id: super::value::ObjectId,
+        key: JsValue,
+    ) -> Result<Option<JsValue>, VmError> {
+        let value = self.lookup_element(JsValue::Object(id), key, JsValue::Empty)?;
+        Ok((!value.is_empty()).then_some(value))
+    }
+
+    // Web IDL §3.9.1. A missing virtual property falls through to
+    // ordinary lookup, including when the wrapper is a prototype.
+    #[cfg(feature = "engine")]
+    pub(super) fn try_host_property(
+        &mut self,
+        id: super::value::ObjectId,
+        key: JsValue,
+    ) -> Option<Result<JsValue, VmError>> {
+        use super::host;
+        match self.get_object(id).kind {
+            ObjectKind::HtmlCollection | ObjectKind::NodeList | ObjectKind::NamedNodeMap => {
+                let is_live_collection =
+                    !matches!(self.get_object(id).kind, ObjectKind::NamedNodeMap);
+                // Two-phase lookup:
+                //
+                //   1. With a shared `&EcsDom` borrow (obtained
+                //      through a raw-pointer detach from
+                //      `HostData::dom_shared`), call the typed
+                //      helper to produce an `Entity` (for live
+                //      collections) or `(owner, qname_sid)`
+                //      (for NamedNodeMap).  The helper must not
+                //      itself allocate wrappers — doing so
+                //      would mutably reborrow `host_data`
+                //      (`wrapper_cache` / `attr_states`) while
+                //      the `&EcsDom` derived from the same
+                //      `HostData` reborrow chain is still live,
+                //      a Stacked Borrows violation.
+                //   2. Drop the `&EcsDom` borrow, then allocate
+                //      the wrapper on the clean `&mut VmInner`.
+                //
+                // `dom_shared()` panics when `HostData` is
+                // unbound.  Collection wrappers can outlive
+                // `Vm::unbind()` when they remain reachable
+                // from ordinary JS roots (e.g. `globalThis.hc
+                // = ...`); the side tables
+                // (`live_collection_states` /
+                // `named_node_map_states`) are NOT GC roots —
+                // they are pruned after the mark phase based on
+                // whether the key `ObjectId` was itself marked.
+                // Post-unbind indexed access on a retained
+                // wrapper therefore falls through to normal
+                // prototype lookup rather than panicking.
+                let entity_hit: Option<elidex_ecs::Entity>;
+                let nnm_hit: Option<(elidex_ecs::Entity, super::value::StringId)>;
+                if let Some(hd) = self.host_data.as_deref().filter(|h| h.is_bound()) {
+                    #[allow(unsafe_code)]
+                    let dom_ptr: *const elidex_ecs::EcsDom = hd.dom_shared();
+                    #[allow(unsafe_code)]
+                    let dom = unsafe { &*dom_ptr };
+                    if is_live_collection {
+                        entity_hit =
+                            super::host::dom_collection::try_indexed_get(self, dom, id, key);
+                        nnm_hit = None;
+                    } else {
+                        entity_hit = None;
+                        nnm_hit = super::host::named_node_map::try_indexed_get(self, dom, id, key);
+                    }
+                    // `dom` / `dom_ptr` fall out of scope here
+                    // — subsequent wrapper allocation runs with
+                    // no outstanding DOM borrow aliasing
+                    // `host_data`.
+                } else {
+                    entity_hit = None;
+                    nnm_hit = None;
+                }
+                if let Some(e) = entity_hit {
+                    return Some(Ok(JsValue::Object(self.create_element_wrapper(e))));
+                }
+                if let Some((owner, qname_sid)) = nnm_hit {
+                    let attr_id = self.cached_or_alloc_attr_live(owner, qname_sid);
+                    return Some(Ok(JsValue::Object(attr_id)));
+                }
+                None
+            }
+            ObjectKind::DOMTokenList { .. } => host::class_list::try_indexed_get(self, id, key),
+            ObjectKind::DOMStringMap { .. } => host::dataset::try_get(self, id, key),
+            ObjectKind::CSSStyleDeclaration { .. } | ObjectKind::CSSRuleStyleDeclaration { .. } => {
+                host::css_style_declaration::try_indexed_get(self, id, key)
+            }
+            ObjectKind::CSSRuleList { .. } => {
+                host::cssom_sheet::try_indexed_get_rule_list(self, id, key)
+            }
+            ObjectKind::StyleSheetList { .. } => {
+                host::cssom_sheet::try_indexed_get_style_sheet_list(self, id, key)
+            }
+            #[cfg(feature = "compat-webapi")]
+            ObjectKind::Storage { .. } => host::storage::try_get(self, id, key),
+            _ => None,
+        }
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn lookup_element(
+        &mut self,
+        obj: JsValue,
+        key: JsValue,
+        missing: JsValue,
+    ) -> Result<JsValue, VmError> {
         super::coerce::require_object_coercible(obj)?;
         if let JsValue::Object(id) = obj {
+            #[cfg(feature = "engine")]
+            if self.remote_window(id).is_some() {
+                let pk = self.make_property_key(key)?;
+                return self.get_property_value(id, pk);
+            }
             // A Number key on a TypedArray uses indexed access before ordinary
             // lookup. A valid index reads its element. An invalid index returns
             // undefined (§10.4.5.17 step 1), including NaN and fractions.
@@ -214,7 +330,9 @@ impl VmInner {
                         TypedArrayStringKey::IntegerIndex(i) => {
                             let len_elem =
                                 byte_length / u32::from(element_kind.bytes_per_element());
-                            if i < len_elem {
+                            if i < len_elem
+                                && !super::host::array_buffer::is_detached_buffer(self, buffer_id)
+                            {
                                 return Ok(super::host::typed_array::read_element_raw(
                                     self,
                                     buffer_id,
@@ -223,9 +341,9 @@ impl VmInner {
                                     element_kind,
                                 ));
                             }
-                            return Ok(JsValue::Undefined);
+                            return Ok(missing);
                         }
-                        TypedArrayStringKey::CanonicalNonInteger => return Ok(JsValue::Undefined),
+                        TypedArrayStringKey::CanonicalNonInteger => return Ok(missing),
                         TypedArrayStringKey::NotNumeric => {}
                     }
                 }
@@ -235,15 +353,15 @@ impl VmInner {
                 if let Some(idx) = try_as_array_index(n) {
                     let obj_ref = self.get_object(id);
                     match &obj_ref.kind {
-                        ObjectKind::Array { ref elements } => {
-                            let elem = elements.get(idx).copied().unwrap_or(JsValue::Empty);
-                            if !elem.is_empty() {
-                                return Ok(elem);
+                        ObjectKind::Array { .. } => {
+                            if let Some(v) = self.dense_index(id, idx) {
+                                return Ok(v);
                             }
-                            // Hole or out-of-range: fall through to property/prototype lookup.
                         }
-                        ObjectKind::Arguments { ref values } if idx < values.len() => {
-                            return Ok(values[idx]);
+                        ObjectKind::Arguments { values } => {
+                            if let Some(&v) = values.get(idx).filter(|v| !v.is_empty()) {
+                                return Ok(v);
+                            }
                         }
                         ObjectKind::StringWrapper(sid) => {
                             if let Some(&unit) = self.strings.get(*sid).get(idx) {
@@ -256,178 +374,52 @@ impl VmInner {
                 }
             }
 
-            // PR5b §C3: HTMLCollection / NodeList indexed + legacy
-            // named property access.  Delegates to a shared helper
-            // that re-traverses the backing filter and resolves
-            // both numeric indices and (HTMLCollection-only)
-            // `id` / HTML-namespace `name` lookups.  Falls through
-            // to the standard property / prototype lookup on miss
-            // so that `.length` / `.item` still see the prototype
-            // accessor / method.
+            // Resolve the key once even when a CSSStyleProperties attribute
+            // misses and the wrapper's ordinary properties supply the value.
             #[cfg(feature = "engine")]
-            {
-                let kind_snapshot = &self.get_object(id).kind;
-                let is_live_collection = matches!(
-                    kind_snapshot,
-                    ObjectKind::HtmlCollection | ObjectKind::NodeList
-                );
-                let is_named_node_map = matches!(kind_snapshot, ObjectKind::NamedNodeMap);
-                if is_live_collection || is_named_node_map {
-                    // Two-phase lookup:
-                    //
-                    //   1. With a shared `&EcsDom` borrow (obtained
-                    //      through a raw-pointer detach from
-                    //      `HostData::dom_shared`), call the typed
-                    //      helper to produce an `Entity` (for live
-                    //      collections) or `(owner, qname_sid)`
-                    //      (for NamedNodeMap).  The helper must not
-                    //      itself allocate wrappers — doing so
-                    //      would mutably reborrow `host_data`
-                    //      (`wrapper_cache` / `attr_states`) while
-                    //      the `&EcsDom` derived from the same
-                    //      `HostData` reborrow chain is still live,
-                    //      a Stacked Borrows violation.
-                    //   2. Drop the `&EcsDom` borrow, then allocate
-                    //      the wrapper on the clean `&mut VmInner`.
-                    //
-                    // `dom_shared()` panics when `HostData` is
-                    // unbound.  Collection wrappers can outlive
-                    // `Vm::unbind()` when they remain reachable
-                    // from ordinary JS roots (e.g. `globalThis.hc
-                    // = ...`); the side tables
-                    // (`live_collection_states` /
-                    // `named_node_map_states`) are NOT GC roots —
-                    // they are pruned after the mark phase based on
-                    // whether the key `ObjectId` was itself marked.
-                    // Post-unbind indexed access on a retained
-                    // wrapper therefore falls through to normal
-                    // prototype lookup rather than panicking.
-                    let entity_hit: Option<elidex_ecs::Entity>;
-                    let nnm_hit: Option<(elidex_ecs::Entity, super::value::StringId)>;
-                    if let Some(hd) = self.host_data.as_deref().filter(|h| h.is_bound()) {
-                        #[allow(unsafe_code)]
-                        let dom_ptr: *const elidex_ecs::EcsDom = hd.dom_shared();
-                        #[allow(unsafe_code)]
-                        let dom = unsafe { &*dom_ptr };
-                        if is_live_collection {
-                            entity_hit =
-                                super::host::dom_collection::try_indexed_get(self, dom, id, key);
-                            nnm_hit = None;
-                        } else {
-                            entity_hit = None;
-                            nnm_hit =
-                                super::host::named_node_map::try_indexed_get(self, dom, id, key);
-                        }
-                        // `dom` / `dom_ptr` fall out of scope here
-                        // — subsequent wrapper allocation runs with
-                        // no outstanding DOM borrow aliasing
-                        // `host_data`.
-                    } else {
-                        entity_hit = None;
-                        nnm_hit = None;
-                    }
-                    if let Some(e) = entity_hit {
-                        return Ok(JsValue::Object(self.create_element_wrapper(e)));
-                    }
-                    if let Some((owner, qname_sid)) = nnm_hit {
-                        let attr_id = self.cached_or_alloc_attr_live(owner, qname_sid);
-                        return Ok(JsValue::Object(attr_id));
-                    }
-                }
-            }
-
-            // DOMTokenList (Element.classList) indexed-property
-            // exotic — `tokens[i]` returns the i-th token string for
-            // an in-range integer index.  Out-of-range integer
-            // indices short-circuit to `Undefined` (browsers do not
-            // surface inherited `Object.prototype` members at numeric
-            // indices); only non-canonical numeric or non-numeric
-            // keys fall through to the regular `Object` property
-            // dispatch / prototype chain.
-            #[cfg(feature = "engine")]
-            if matches!(self.get_object(id).kind, ObjectKind::DOMTokenList { .. }) {
-                if let Some(result) = super::host::class_list::try_indexed_get(self, id, key) {
-                    return result;
-                }
-            }
-            // DOMStringMap (HTMLElement.dataset) named-property
-            // exotic [[Get]] — `dataset.fooBar` reads through to the
-            // backing `data-foo-bar` attribute via the
-            // `dataset.get` handler.  Symbol keys fall through to
-            // the prototype chain (so `Symbol.iterator` / etc.
-            // resolve via `Object.prototype`).
-            #[cfg(feature = "engine")]
-            if matches!(self.get_object(id).kind, ObjectKind::DOMStringMap { .. }) {
-                if let Some(result) = super::host::dataset::try_get(self, id, key) {
-                    return result;
-                }
-            }
-            // CSSStyleDeclaration (Element.style + getComputedStyle)
-            // indexed-property exotic AND named-property exotic
-            // [[Get]] (CSSOM §6.6.1).  The named-getter path
-            // (`style.color`) reads via `style.getPropertyValue`
-            // (Inline) or `getComputedStyle` (Computed).  The indexed-
-            // getter path (`style[0]`) returns the i-th declared
-            // property name for Inline, empty string for Computed.
-            // Symbol / non-coercible keys fall through to the
-            // prototype chain.
-            #[cfg(feature = "engine")]
-            if matches!(
+            let key = if matches!(
                 self.get_object(id).kind,
                 ObjectKind::CSSStyleDeclaration { .. } | ObjectKind::CSSRuleStyleDeclaration { .. }
             ) {
-                // Indexed access first — numeric keys never resolve as
-                // named properties (CSSOM §6.6.1 indexed getter takes
-                // precedence over named getter for canonical numeric
-                // index strings).
-                if let Some(result) =
-                    super::host::css_style_declaration::try_indexed_get(self, id, key)
-                {
-                    return result;
+                match key {
+                    JsValue::Number(_) | JsValue::String(_) | JsValue::Symbol(_) => key,
+                    _ => JsValue::String(to_string(self, key)?),
                 }
-                if let Some(result) = super::host::css_style_declaration::try_get(self, id, key) {
-                    return result;
-                }
-            }
-            // CSSOM §§6.4.1 and 6.2.2 define the supported list indices.
-            // Web IDL §3.9.1 invokes the indexed getter for a supported index.
-            // These handlers also intercept out-of-bounds array indices.
+            } else {
+                key
+            };
             #[cfg(feature = "engine")]
-            if matches!(self.get_object(id).kind, ObjectKind::CSSRuleList { .. }) {
-                if let Some(result) =
-                    super::host::cssom_sheet::try_indexed_get_rule_list(self, id, key)
-                {
-                    return result;
-                }
-            }
-            #[cfg(feature = "engine")]
-            if matches!(self.get_object(id).kind, ObjectKind::StyleSheetList { .. }) {
-                if let Some(result) =
-                    super::host::cssom_sheet::try_indexed_get_style_sheet_list(self, id, key)
-                {
-                    return result;
-                }
-            }
-            // Storage named-property exotic [[Get]] — bracket-form
-            // `localStorage["k"]` reads the stored value, falling
-            // through to the prototype chain for built-in method
-            // names.
-            #[cfg(all(feature = "engine", feature = "compat-webapi"))]
-            if matches!(self.get_object(id).kind, ObjectKind::Storage { .. }) {
-                if let Some(result) = super::host::storage::try_get(self, id, key) {
-                    return result;
-                }
+            if let Some(result) = self.try_host_property(id, key) {
+                return result;
             }
             // Symbol key -> direct property lookup.
             if let JsValue::Symbol(sid) = key {
                 let pk = PropertyKey::Symbol(sid);
-                return match get_property(self, id, pk) {
+                return match self.lookup_property(id, pk)? {
                     Some(result) => self.resolve_property(result, obj),
-                    None => Ok(JsValue::Undefined),
+                    None => Ok(missing),
                 };
             }
-            // Fall back to string key property lookup.
-            let key_id = to_string(self, key)?;
+            // Indexed exotics have already had their turn. Ordinary storage
+            // can only contain interned keys. Probing a hole must not create
+            // a permanent entry (#11-vm-wtf16-interner-exhaustion).
+            let key_id = match key {
+                JsValue::Number(n) if n.is_finite() => {
+                    let mut name = String::with_capacity(24);
+                    super::coerce_format::write_number_es(n, &mut name);
+                    let Some(sid) = self.strings.lookup(&name) else {
+                        if let Some(i) = try_as_array_index(n) {
+                            if let Some(p) = super::array_index::lookup_for_get(self, id, i, None)?
+                            {
+                                return self.resolve_slot(p.slot, obj);
+                            }
+                        }
+                        return Ok(missing);
+                    };
+                    sid
+                }
+                _ => to_string(self, key)?,
+            };
             // StringWrapper: index access and length
             if let ObjectKind::StringWrapper(sid) = self.get_object(id).kind {
                 if key_id == self.well_known.length {
@@ -459,7 +451,9 @@ impl VmInner {
                         TypedArrayStringKey::IntegerIndex(i) => {
                             let len_elem =
                                 byte_length / u32::from(element_kind.bytes_per_element());
-                            if i < len_elem {
+                            if i < len_elem
+                                && !super::host::array_buffer::is_detached_buffer(self, buffer_id)
+                            {
                                 return Ok(super::host::typed_array::read_element_raw(
                                     self,
                                     buffer_id,
@@ -468,37 +462,25 @@ impl VmInner {
                                     element_kind,
                                 ));
                             }
-                            return Ok(JsValue::Undefined);
+                            return Ok(missing);
                         }
                         TypedArrayStringKey::CanonicalNonInteger => {
-                            return Ok(JsValue::Undefined);
+                            return Ok(missing);
                         }
                         TypedArrayStringKey::NotNumeric => {}
                     }
                 }
             }
-            // String key that parses as array index → check elements first.
-            if matches!(self.get_object(id).kind, ObjectKind::Array { .. }) {
-                let key_units = self.strings.get(key_id);
-                if let Some(idx) = parse_array_index_u16(key_units) {
-                    let elem = {
-                        let obj_ref = self.get_object(id);
-                        if let ObjectKind::Array { ref elements } = obj_ref.kind {
-                            elements.get(idx).copied().unwrap_or(JsValue::Empty)
-                        } else {
-                            JsValue::Empty
-                        }
-                    };
-                    if !elem.is_empty() {
-                        return Ok(elem);
-                    }
-                    // Hole: fall through to property/prototype lookup.
-                }
-            }
             let pk = PropertyKey::String(key_id);
-            match get_property(self, id, pk) {
+            if let Some(i) = parse_array_index_u16(self.strings.get(key_id)) {
+                return match super::array_index::lookup_for_get(self, id, i, Some(pk))? {
+                    Some(p) => self.resolve_slot(p.slot, obj),
+                    None => Ok(missing),
+                };
+            }
+            match self.lookup_property(id, pk)? {
                 Some(result) => self.resolve_property(result, obj),
-                None => Ok(JsValue::Undefined),
+                None => Ok(missing),
             }
         } else if let JsValue::String(sid) = obj {
             // String bracket access: str[index] returns a single UTF-16 code unit.
@@ -534,7 +516,7 @@ impl VmInner {
                 return Ok(JsValue::Number(len));
             }
             if let Some(proto_id) = self.string_prototype {
-                match get_property(self, proto_id, pk) {
+                match self.lookup_property(proto_id, pk)? {
                     Some(result) => self.resolve_property(result, obj),
                     None => Ok(JsValue::Undefined),
                 }
@@ -560,39 +542,64 @@ impl VmInner {
         }
     }
 
-    /// Check whether an array element write at `idx` should be rejected
-    /// due to non-extensible / frozen constraints. Returns `Some(result)`
-    /// to early-return from the caller, or `None` to proceed.
-    fn check_array_element_write(
-        &self,
-        obj_id: super::value::ObjectId,
-        idx: usize,
-    ) -> Option<Result<(), VmError>> {
-        let obj = self.get_object(obj_id);
-        if !matches!(obj.kind, ObjectKind::Array { .. }) || obj.extensible {
+    // §§10.4.5.6–7. None for non-numeric names, otherwise whether the index is invalid.
+    #[cfg(feature = "engine")]
+    pub(super) fn invalid_typed_index(
+        &mut self,
+        id: super::value::ObjectId,
+        key: PropertyKey,
+    ) -> Option<bool> {
+        let PropertyKey::String(sid) = key else {
             return None;
-        }
-        let is_new = match &obj.kind {
-            ObjectKind::Array { elements } => {
-                idx >= elements.len() || elements.get(idx).is_some_and(|v| v.is_empty())
-            }
-            _ => false,
         };
-        // Frozen = non-extensible + all named properties are non-writable+non-configurable.
-        // Requires at least one named property to distinguish from preventExtensions.
-        let mut has_named_props = false;
-        let is_frozen = !is_new
-            && obj.storage.iter_keys(&self.shapes).all(|(_, attrs)| {
-                has_named_props = true;
-                !attrs.configurable && (attrs.is_accessor || !attrs.writable)
-            })
-            && has_named_props;
-        if is_new || is_frozen {
-            return Some(Err(VmError::type_error(
-                "Cannot assign to read only property",
-            )));
+        let ObjectKind::TypedArray {
+            buffer_id,
+            byte_length,
+            element_kind,
+            ..
+        } = self.get_object(id).kind
+        else {
+            return None;
+        };
+        match classify_typed_array_string_key(self, sid) {
+            TypedArrayStringKey::NotNumeric => None,
+            TypedArrayStringKey::CanonicalNonInteger => Some(true),
+            TypedArrayStringKey::IntegerIndex(i) => Some(
+                i >= byte_length / u32::from(element_kind.bytes_per_element())
+                    || super::host::array_buffer::is_detached_buffer(self, buffer_id),
+            ),
         }
-        None
+    }
+
+    // A hole can reach a prototype setter even on a non-extensible
+    // receiver. An uninterned index cannot have a named descriptor.
+    fn set_array_index(
+        &mut self,
+        id: super::value::ObjectId,
+        idx: usize,
+        val: JsValue,
+    ) -> Result<(), VmError> {
+        if self.dense_index(id, idx).is_none() {
+            if let Some(sid) = self.strings.lookup(&idx.to_string()) {
+                self.ordinary_set(id, PropertyKey::String(sid), val, JsValue::Object(id))?;
+                return Ok(());
+            }
+            let proto = self.get_object(id).prototype;
+            match super::array_index::lookup(self, proto, idx, None)? {
+                #[cfg(feature = "engine")]
+                super::array_index::Lookup::InvalidTypedIndex => return Ok(()),
+                super::array_index::Lookup::Found(prop) if !prop.writable => {
+                    return Err(VmError::type_error("Cannot assign to read only property"))
+                }
+                _ => {}
+            }
+            if !self.get_object(id).extensible {
+                return Err(VmError::type_error("Cannot extend array"));
+            }
+        } else if self.get_object(id).kind.frozen_elements() {
+            return Err(VmError::type_error("Cannot assign to read only property"));
+        }
+        self.write_array_index(id, idx, val)
     }
 
     /// TypedArray integer-indexed-write fast path (ECMA-262 §10.4.5.18
@@ -682,6 +689,11 @@ impl VmInner {
         // §7.2.1 RequireObjectCoercible: `null[k] = v` / `undefined[k] = v` throw.
         super::coerce::require_object_coercible(obj)?;
         if let JsValue::Object(id) = obj {
+            #[cfg(feature = "engine")]
+            if self.remote_window(id).is_some() {
+                self.make_property_key(key)?;
+                return Err(self.deny_window_access());
+            }
             // TypedArray integer-indexed write dispatches ahead of
             // the Array / Arguments fast path — see
             // `try_typed_array_element_set` for rationale.
@@ -692,27 +704,12 @@ impl VmInner {
             // Numeric key → Array/Arguments dense-storage fast path.
             if let JsValue::Number(n) = key {
                 if let Some(idx) = try_as_array_index(n) {
-                    // Check extensible/frozen before taking mutable borrow.
-                    if let Some(reject) = self.check_array_element_write(id, idx) {
-                        return reject;
-                    }
                     let obj_ref = self.get_object_mut(id);
                     match &mut obj_ref.kind {
-                        ObjectKind::Array { ref mut elements } => {
-                            if idx >= elements.len() {
-                                if idx >= DENSE_ARRAY_LEN_LIMIT {
-                                    return Err(VmError::range_error("Array allocation failed"));
-                                }
-                                let new_len = idx + 1;
-                                elements
-                                    .try_reserve(new_len - elements.len())
-                                    .map_err(|_| VmError::range_error("Array allocation failed"))?;
-                                elements.resize(new_len, JsValue::Empty);
-                            }
-                            elements[idx] = val;
-                            return Ok(());
-                        }
-                        ObjectKind::Arguments { ref mut values } if idx < values.len() => {
+                        ObjectKind::Array { .. } => return self.set_array_index(id, idx, val),
+                        ObjectKind::Arguments { ref mut values }
+                            if values.get(idx).is_some_and(|v| !v.is_empty()) =>
+                        {
                             values[idx] = val;
                             return Ok(());
                         }
@@ -723,8 +720,7 @@ impl VmInner {
             // Symbol key → §10.1.9 OrdinarySet directly (no string conversion).
             if let JsValue::Symbol(sid) = key {
                 let pk = PropertyKey::Symbol(sid);
-                self.ordinary_set(id, pk, val, obj)?;
-                return Ok(());
+                return self.ordinary_set(id, pk, val, obj).map(|_| ());
             }
             // DOMStringMap (HTMLElement.dataset) named-property
             // exotic [[Set]] — `dataset.fooBar = "x"` writes the
@@ -738,23 +734,6 @@ impl VmInner {
                     return result;
                 }
             }
-            // CSSStyleDeclaration named-property exotic [[Set]] —
-            // `style.color = "red"` routes to `style.setProperty`
-            // (CSSOM §6.6.1 named setter).  Per design review IMP-1/2:
-            // raw write, no `parse_declaration_block` shorthand expand
-            // (matches Chrome).  Computed / Rule-source receivers
-            // silently no-op (read-only block).
-            #[cfg(feature = "engine")]
-            if matches!(
-                self.get_object(id).kind,
-                ObjectKind::CSSStyleDeclaration { .. } | ObjectKind::CSSRuleStyleDeclaration { .. }
-            ) {
-                if let Some(result) =
-                    super::host::css_style_declaration::try_set(self, id, key, val)
-                {
-                    return result;
-                }
-            }
             // Storage named-property exotic [[Set]] — bracket-form
             // `localStorage["k"] = v` mirrors `setItem`.  May surface
             // a QuotaExceededError DOMException.
@@ -764,29 +743,18 @@ impl VmInner {
                     return result;
                 }
             }
-            let key_id = to_string(self, key)?;
+            let key_id = if matches!(key, JsValue::Object(_)) {
+                let mut roots = self.push_stack_scope();
+                roots.stack.extend([obj, key, val]);
+                to_string(&mut roots, key)?
+            } else {
+                to_string(self, key)?
+            };
             // Numeric-string key on Array → dense-storage fast path.
             if matches!(self.get_object(id).kind, ObjectKind::Array { .. }) {
                 let key_units = self.strings.get(key_id);
                 if let Some(idx) = parse_array_index_u16(key_units) {
-                    if let Some(reject) = self.check_array_element_write(id, idx) {
-                        return reject;
-                    }
-                    let obj_ref = self.get_object_mut(id);
-                    if let ObjectKind::Array { ref mut elements } = obj_ref.kind {
-                        if idx >= elements.len() {
-                            if idx >= DENSE_ARRAY_LEN_LIMIT {
-                                return Err(VmError::range_error("Array allocation failed"));
-                            }
-                            let new_len = idx + 1;
-                            elements
-                                .try_reserve(new_len - elements.len())
-                                .map_err(|_| VmError::range_error("Array allocation failed"))?;
-                            elements.resize(new_len, JsValue::Empty);
-                        }
-                        elements[idx] = val;
-                        return Ok(());
-                    }
+                    return self.set_array_index(id, idx, val);
                 }
             }
             return self.set_property_val(obj, key_id, val);

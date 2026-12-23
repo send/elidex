@@ -2,9 +2,10 @@
 
 use super::EcsDom;
 use crate::{Entity, TemplateContentsWalk};
+use std::sync::Arc;
 
 #[derive(Default)]
-pub(super) struct IframeConnection(Option<u64>);
+pub(super) struct IframeConnection(Option<Arc<u64>>);
 
 /// Installed by the browsing-context owner. Parser and cloned Documents stay inert
 /// even when they own a connected subtree in this World.
@@ -31,7 +32,22 @@ impl EcsDom {
         self.world
             .get::<&IframeConnection>(entity)
             .ok()
-            .and_then(|connection| connection.0)
+            .and_then(|connection| connection.0.as_deref().copied())
+    }
+
+    /// HTML §4.8.5 iframe removing steps. Only the ECS component owns the
+    /// current connection. A thread can check it without retaining it or
+    /// reading the DOM, including before the shell's next registry scan.
+    pub fn iframe_connection_check(
+        &self,
+        entity: Entity,
+    ) -> impl Fn() -> bool + Send + Sync + 'static {
+        let token = self
+            .world
+            .get::<&IframeConnection>(entity)
+            .ok()
+            .and_then(|connection| connection.0.as_ref().map(Arc::downgrade));
+        move || token.as_ref().is_some_and(|weak| weak.strong_count() != 0)
     }
 
     fn document_is_root_of_connection(&self, mut node: Entity) -> bool {
@@ -82,7 +98,7 @@ impl EcsDom {
         }
         for entity in targets {
             if let Ok(mut connection) = self.world.get::<&mut IframeConnection>(entity) {
-                connection.0 = connected.then_some(self.link_revision);
+                connection.0 = connected.then(|| Arc::new(self.link_revision));
             }
         }
     }

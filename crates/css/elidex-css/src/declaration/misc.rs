@@ -9,7 +9,7 @@ use elidex_plugin::css_resolve::strict::{
     parse_length_or_percentage, parse_non_negative_length_or_percentage,
 };
 
-use super::{parse_color_property, parse_value_property, try_keyword_value, try_parse_keyword};
+use super::{parse_value_property, try_keyword_value, try_parse_keyword};
 use super::{single_decl, Declaration};
 
 // --- Border radius parsing ---
@@ -408,35 +408,46 @@ pub(super) fn parse_max_dimension(input: &mut Parser, name: &str) -> Vec<Declara
     parse_value_property(input, name, parse_non_negative_length_or_percentage)
 }
 
-// --- List-style shorthand ---
-
-/// Parse `list-style` shorthand, extracting only `list-style-type`.
-///
-/// Rejects declarations with extra unknown tokens after the keyword, while
-/// allowing `!important` (starts with `!`) to remain for the caller.
+/// CSS Lists 3 §3.6. Assign none to unfilled roles only after reading
+/// explicit components. Only none can occupy the image slot until the
+/// shared image parser lands (list-style plan §2).
 pub(super) fn parse_list_style_shorthand(input: &mut Parser) -> Vec<Declaration> {
-    let allowed = &["disc", "circle", "square", "decimal", "none"];
-    input
-        .try_parse(|i| -> Result<Vec<Declaration>, ()> {
-            let kw = try_parse_keyword(i, allowed).map_err(|_| ())?;
-            // Reject trailing tokens that are not `!important`.
-            // Peek via try_parse (always rolls back on Err).
-            let has_extra = i
-                .try_parse(|peek| {
-                    let tok = peek.next().map_err(|_| ())?;
-                    if matches!(tok, Token::Delim('!')) {
-                        Err(()) // Likely !important — roll back, allow
-                    } else {
-                        Ok(()) // Unknown extra token — signal rejection
-                    }
-                })
-                .is_ok();
-            if has_extra {
-                return Err(());
+    use elidex_plugin::{css_resolve::keyword_from, ListStylePosition, ListStyleType};
+
+    let mut position = None;
+    let mut kind = None;
+    let mut none_count = 0;
+    while let Ok(ident) = input.try_parse(cssparser::Parser::expect_ident_cloned) {
+        if let Some(value) = ListStylePosition::from_keyword(&ident) {
+            if position.replace(value).is_some() {
+                return Vec::new();
             }
-            Ok(single_decl("list-style-type", CssValue::Keyword(kw)))
-        })
-        .unwrap_or_default()
+        } else {
+            match ListStyleType::from_keyword(&ident) {
+                Some(ListStyleType::None) if none_count < 2 => none_count += 1,
+                Some(ListStyleType::None) | None => return Vec::new(),
+                Some(value) if kind.is_none() => kind = Some(value),
+                Some(_) => return Vec::new(),
+            }
+        }
+    }
+    // The declaration parser validates remaining tokens and priority.
+    if none_count == 0 && position.is_none() && kind.is_none() {
+        return Vec::new();
+    }
+    if none_count == 2 && kind.is_some() {
+        return Vec::new();
+    }
+    if none_count > 0 {
+        kind.get_or_insert(ListStyleType::None);
+    }
+    vec![
+        Declaration::new(
+            "list-style-position",
+            keyword_from(&position.unwrap_or_default()),
+        ),
+        Declaration::new("list-style-type", keyword_from(&kind.unwrap_or_default())),
+    ]
 }
 
 // --- Content property ---
@@ -590,22 +601,6 @@ pub(super) fn parse_border_spacing(input: &mut Parser) -> Vec<Declaration> {
             ])
         })
         .unwrap_or_default()
-}
-
-// --- Background shorthand ---
-
-/// CSS Backgrounds 3 §2.10: a color-only background resets every omitted
-/// longhand to its initial value. Other layer grammars are handled separately.
-pub(super) fn parse_background_shorthand(input: &mut Parser) -> Vec<Declaration> {
-    let mut declarations = parse_color_property(input, "background-color");
-    if !declarations.is_empty() {
-        for member in super::shorthand_longhands("background") {
-            if member != "background-color" {
-                declarations.push(Declaration::new(member, CssValue::Initial));
-            }
-        }
-    }
-    declarations
 }
 
 // --- Multi-column shorthands ---

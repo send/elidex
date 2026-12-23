@@ -15,6 +15,16 @@ use super::super::is_block_level;
 use super::super::margin::resolve_margin;
 use super::shift::shift_descendants;
 
+/// Available inline space for lines and floats (CSS Writing Modes 4 §7.2).
+/// A finite layout extent can coexist with an indefinite percentage basis.
+pub(super) fn used_inline_size(input: &LayoutInput<'_>, wm: WritingModeContext) -> f32 {
+    if wm.is_horizontal() {
+        input.containing.width
+    } else {
+        input.available_height().unwrap_or(input.containing.width)
+    }
+}
+
 /// Result of flushing an inline run.
 pub(super) struct InlineRunResult {
     /// Block-axis extent consumed by the inline run.
@@ -49,13 +59,7 @@ pub(super) fn flush_inline_run(
     let parent_style = crate::get_style(dom, parent_entity);
     let is_horizontal = wm.is_horizontal();
 
-    // Inline-axis available size for line breaking.
-    // CSS Writing Modes Level 3 §3.1: In vertical modes, inline axis = vertical.
-    let inline_size = if is_horizontal {
-        input.containing.width
-    } else {
-        input.available_height().unwrap_or(input.containing.width)
-    };
+    let inline_size = used_inline_size(input, wm);
 
     // Content origin: inline-start position is fixed, block position is the cursor.
     let content_origin = if is_horizontal {
@@ -84,9 +88,7 @@ pub(super) fn flush_inline_run(
         if is_horizontal {
             input.containing.height
         } else {
-            input
-                .containing_width_definite
-                .then_some(input.containing.width)
+            input.basis.size.width
         },
         content_origin,
         env,
@@ -102,6 +104,7 @@ pub(super) fn flush_inline_run(
         column_runs
             .atomic_repositions
             .extend(slice.atomic_repositions);
+        column_runs.line_rects.extend(slice.line_rects);
     }
     static_positions.extend(result.static_positions);
 
@@ -162,13 +165,7 @@ pub(crate) fn max_content_width(
             }
             // Flush inline run before block child.
             if !inline_run.is_empty() {
-                let inline_w = crate::inline::max_content_inline_size(
-                    dom,
-                    &inline_run,
-                    &style,
-                    entity,
-                    font_db,
-                );
+                let inline_w = run_max_content(dom, &inline_run, &style, entity, font_db);
                 max_w = max_w.max(inline_w);
                 inline_run.clear();
             }
@@ -194,15 +191,37 @@ pub(crate) fn max_content_width(
         }
         // Flush trailing inline run.
         if !inline_run.is_empty() {
-            let inline_w =
-                crate::inline::max_content_inline_size(dom, &inline_run, &style, entity, font_db);
+            let inline_w = run_max_content(dom, &inline_run, &style, entity, font_db);
             max_w = max_w.max(inline_w);
         }
         max_w
     } else {
         // All inline children — sum of text widths without line breaking.
-        crate::inline::max_content_inline_size(dom, &children, &style, entity, font_db)
+        run_max_content(dom, &children, &style, entity, font_db)
     }
+}
+
+/// The max-content of `children` as one inline run of `entity`, with atomics counted zero:
+/// `max_content_width` holds no `&mut EcsDom` to measure them, so a float or an absolutely
+/// positioned box whose only content is an atomic is 0 wide
+/// (`#11-intrinsic-contribution-producer`, PR 3 deletes `max_content_width`).
+fn run_max_content(
+    dom: &EcsDom,
+    children: &[Entity],
+    style: &elidex_plugin::ComputedStyle,
+    entity: Entity,
+    font_db: &elidex_text::FontDatabase,
+) -> f32 {
+    let (items, ..) = crate::inline::collect_inline_items(dom, children, style, entity, false);
+    let axis = elidex_text::ShapeAxis::from_mode(style.writing_mode, style.text_orientation);
+    crate::inline::inline_content_sizes(
+        &items,
+        font_db,
+        axis,
+        crate::inline::Wanted::Max,
+        &mut |_| crate::IntrinsicSizes::default(),
+    )
+    .max_content
 }
 
 /// Layout a floated child and place it via the float context.
@@ -230,7 +249,7 @@ pub(super) fn layout_float(
 
     // Resolve margins for the float's margin box.
     // CSS Box Model Level 3 §5.3: margin % refers to containing block's inline size.
-    let containing_inline = input.containing_inline_size;
+    let containing_inline = input.basis.inline().unwrap_or(0.0);
     let margin_top = resolve_margin(child_style.margin_top, containing_inline);
     let margin_right = resolve_margin(child_style.margin_right, containing_inline);
     let margin_bottom = resolve_margin(child_style.margin_bottom, containing_inline);
@@ -258,39 +277,31 @@ pub(super) fn layout_float(
         (margin_left, margin_right)
     };
 
-    // Inline-size dimension from style (CSS width is physical, but float sizing
-    // operates on inline-axis: width in horizontal, height in vertical).
-    let inline_size_dim = if is_horizontal {
-        child_style.width
+    // CSS 2 §10.3.5: resolve specified floats once, shrink auto floats to fit.
+    let axis = super::super::AxisSizing::new(&child_style, is_horizontal);
+    let reference = input.basis.inline();
+    let specified = axis.definite_content_size(reference, i_pb);
+    let shrink_inline = specified.unwrap_or_else(|| {
+        let available =
+            (used_inline_size(input, wm) - margin_inline_start - margin_inline_end - i_pb).max(0.);
+        max_content_width(dom, child, input.font_db, input.depth)
+            .min(available)
+            .max(0.)
+    });
+    let mut assigned = crate::UsedAssignment {
+        margin: EdgeSizes {
+            top: Some(margin_top),
+            right: Some(margin_right),
+            bottom: Some(margin_bottom),
+            left: Some(margin_left),
+        },
+        ..Default::default()
+    };
+    if is_horizontal {
+        assigned.content.width = specified;
     } else {
-        child_style.height
-    };
-
-    // Shrink-to-fit inline-size.
-    let shrink_inline = match inline_size_dim {
-        Dimension::Length(px) if px.is_finite() => {
-            if child_style.box_sizing == BoxSizing::BorderBox {
-                (px - i_pb).max(0.0)
-            } else {
-                px
-            }
-        }
-        Dimension::Percentage(pct) => {
-            let resolved = containing_inline * pct / 100.0;
-            if child_style.box_sizing == BoxSizing::BorderBox {
-                (resolved - i_pb).max(0.0)
-            } else {
-                resolved
-            }
-        }
-        // CSS 2.1 §10.3.5: shrink-to-fit for auto inline-size floats.
-        _ => {
-            let available =
-                (containing_inline - margin_inline_start - margin_inline_end - i_pb).max(0.0);
-            let preferred = max_content_width(dom, child, input.font_db, input.depth);
-            preferred.min(available).max(0.0)
-        }
-    };
+        assigned.content.height = specified;
+    }
 
     // Layout the float's contents at a temporary position.
     let temp_input = LayoutInput {
@@ -299,9 +310,9 @@ pub(super) fn layout_float(
         } else {
             None
         },
-        containing_width_definite: is_horizontal || input.containing_width_definite,
+        basis: input.basis,
         item_context: crate::ItemContext::NormalFlow,
-        assigned: crate::UsedAssignment::default(),
+        assigned,
         containing: elidex_plugin::CssSize {
             width: if is_horizontal {
                 shrink_inline.max(0.0)
@@ -314,7 +325,6 @@ pub(super) fn layout_float(
                 Some(shrink_inline.max(0.0))
             },
         },
-        containing_inline_size: shrink_inline.max(0.0),
         offset: elidex_plugin::Point::ZERO,
         font_db: input.font_db,
         depth: input.depth + 1,
@@ -394,25 +404,4 @@ pub(super) fn layout_float(
             input.is_probe,
         );
     }
-}
-
-/// Resolve the final block-axis size for a block element.
-///
-/// Writing-mode-aware: resolves the block-axis dimension (`height` in
-/// `horizontal-tb`, `width` in vertical modes) with border-box adjustment
-/// and min/max block-size constraints.
-///
-/// `content_block_size` is used when the block-size is auto.
-pub fn resolve_block_height(
-    style: &elidex_plugin::ComputedStyle,
-    content_block_size: f32,
-    containing_block_size: Option<f32>,
-    padding: &EdgeSizes,
-    border: &EdgeSizes,
-    wm: &WritingModeContext,
-) -> f32 {
-    let axis = super::super::sizing::AxisSizing::new(style, !wm.is_horizontal());
-    let pb = crate::block_pb(wm, padding, border);
-    let size = axis.preferred(containing_block_size, content_block_size, pb);
-    axis.constrained(size, containing_block_size, pb)
 }

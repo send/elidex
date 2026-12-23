@@ -6,74 +6,51 @@
 use elidex_plugin::transform_math::MatrixPair;
 mod transform_lists;
 use elidex_plugin::{weighted_sum, CssColor, CssValue, TransformFunction};
-pub(crate) use transform_lists::transform_transitionable;
+use transform_lists::transform_transitionable;
 
-/// Interpolate between two CSS values at progress `t` (0.0..=1.0).
-///
-/// Continuous interpolation for numeric types (Number, Length, Percentage,
-/// Color, Time). Falls back to discrete interpolation (flip at 50%) for
-/// non-numeric or mismatched types.
-///
-/// The `property` parameter enables property-specific interpolation rules
-/// (e.g. `visibility` uses special interpolation per CSS Transitions Level 1).
+mod pair;
+pub(crate) use pair::transitionable_pair;
+use pair::{classify, Pair};
+
+/// Sample a pair of computed values, including discrete keyframe pairs.
 #[must_use]
 pub fn interpolate(from: &CssValue, to: &CssValue, t: f64, property: &str) -> Option<CssValue> {
-    // CSS Transitions Level 1: visibility has special interpolation.
-    // Any value between `visible` and another value produces `visible`;
-    // it only flips to the non-visible value at the endpoint.
-    if property == "visibility" {
-        if let (CssValue::Keyword(a), CssValue::Keyword(b)) = (from, to) {
-            if a == "visible" && b != "visible" {
-                return Some(if t < 1.0 { from.clone() } else { to.clone() });
-            }
-            if b == "visible" && a != "visible" {
-                return Some(if t > 0.0 { to.clone() } else { from.clone() });
-            }
-        }
-    }
-
-    match (from, to) {
-        (CssValue::Number(a), CssValue::Number(b)) => Some(CssValue::Number(lerp(*a, *b, t))),
-        (CssValue::Integer(a), CssValue::Integer(b)) => {
-            let n = weighted_sum(f64::from(*a), f64::from(*b), t);
+    Some(match classify(property, from, to) {
+        Pair::Number(a, b) => CssValue::Number(lerp(a, b, t)),
+        Pair::Integer(a, b) => {
+            let n = weighted_sum(f64::from(a), f64::from(b), t);
             // CSS Values 4 §§5.2–5.2.1: round to nearest, with ties toward +∞.
             let rounded = if n.fract() == -0.5 {
                 n.ceil()
             } else {
                 n.round()
             };
-            // The integer computed fields support i32; this conversion saturates.
+            // Conversion saturates at the i32 limits of computed integer fields.
             #[allow(clippy::cast_possible_truncation)]
-            Some(CssValue::Integer(rounded as i32))
+            CssValue::Integer(rounded as i32)
         }
-
-        // Length ↔ Length (same unit)
-        (CssValue::Length(a, ua), CssValue::Length(b, ub)) if ua == ub => {
-            Some(CssValue::Length(lerp(*a, *b, t), *ua))
+        Pair::Length(a, b, unit) => CssValue::Length(lerp(a, b, t), unit),
+        Pair::Percentage(a, b) => CssValue::Percentage(lerp(a, b, t)),
+        Pair::Color(a, b) => CssValue::Color(interpolate_color(a, b, t)),
+        Pair::Time(a, b) => CssValue::Time(lerp(a, b, t)),
+        Pair::FromVisible => {
+            if t < 1.0 {
+                from.clone()
+            } else {
+                to.clone()
+            }
         }
-
-        // Percentage ↔ Percentage
-        (CssValue::Percentage(a), CssValue::Percentage(b)) => {
-            Some(CssValue::Percentage(lerp(*a, *b, t)))
+        Pair::ToVisible => {
+            if t > 0.0 {
+                to.clone()
+            } else {
+                from.clone()
+            }
         }
-
-        // Color ↔ Color (RGBA interpolation, premultiplied alpha)
-        (CssValue::Color(a), CssValue::Color(b)) => {
-            Some(CssValue::Color(interpolate_color(a, b, t)))
-        }
-
-        // Time ↔ Time
-        (CssValue::Time(a), CssValue::Time(b)) => Some(CssValue::Time(lerp(*a, *b, t))),
-
-        (CssValue::TransformList(_), _) | (_, CssValue::TransformList(_)) => {
-            Some(transform_lists::sample(from, to, t))
-        }
-
-        // Discrete interpolation for non-animatable types (auto, keywords,
-        // strings, mismatched types). Per CSS Transitions L1 §4, these
-        // flip at the 50% point rather than smoothly interpolating.
-        _ => Some(discrete(from, to, t)),
-    }
+        Pair::Transform => transform_lists::sample(from, to, t),
+        Pair::ZeroMixed => lerp_css_value(from, to, t),
+        Pair::UnsupportedSample | Pair::Discrete => discrete(from, to, t),
+    })
 }
 
 /// Discrete interpolation: returns `from` before 50%, `to` at/after 50%.
@@ -146,7 +123,7 @@ pub fn interpolate_color(from: &CssColor, to: &CssColor, t: f64) -> CssColor {
 ///
 /// Properties not yet interpolatable:
 /// - `filter`, `clip-path`: require dedicated `ComputedStyle` fields
-/// - `background-position`, `background-size`: stored in `BackgroundLayer`, not as `CssValue`
+/// - `background-position`, `background-size`: stored in `BackgroundLists`, not as `CssValue`
 pub const ANIMATABLE_PROPERTIES: &[&str] = &[
     // Transforms
     "transform",
@@ -219,6 +196,7 @@ pub const ANIMATABLE_PROPERTIES: &[&str] = &[
     "column-gap",
     // Miscellaneous
     "list-style-type",
+    "list-style-position",
     "visibility",
     "vertical-align",
     "column-count",
@@ -316,9 +294,6 @@ fn interpolate_function(a: &TransformFunction, b: &TransformFunction, t: f64) ->
         }
         (TransformFunction::SkewY(aa), TransformFunction::SkewY(ba)) => {
             TransformFunction::SkewY(lerp(*aa, *ba, t))
-        }
-        (TransformFunction::PerspectiveFunc(ad), TransformFunction::PerspectiveFunc(bd)) => {
-            TransformFunction::PerspectiveFunc(lerp(*ad, *bd, t))
         }
         _ => interpolate_rotation(a, b, t),
     }
@@ -663,6 +638,19 @@ mod tests {
     }
 
     #[test]
+    fn list_style_position_is_discrete() {
+        let property = "list-style-position";
+        assert!(is_animatable(property));
+        let from = CssValue::Keyword("outside".into());
+        let to = CssValue::Keyword("inside".into());
+        assert_eq!(
+            interpolate(&from, &to, 0.49, property).as_ref(),
+            Some(&from)
+        );
+        assert_eq!(interpolate(&from, &to, 0.5, property).as_ref(), Some(&to));
+    }
+
+    #[test]
     fn interpolate_keywords_discrete() {
         let from = CssValue::Keyword("block".into());
         let to = CssValue::Keyword("none".into());
@@ -771,7 +759,10 @@ mod tests {
     fn primitive_pairing_pads_each_function_after_the_end_of_a_list() {
         use TransformFunction::{PerspectiveFunc, Rotate};
         let none = CssValue::Keyword("none".into());
-        let target = CssValue::TransformList(vec![PerspectiveFunc(200.), Rotate(720.)]);
+        let target = CssValue::TransformList(vec![
+            PerspectiveFunc(CssValue::Length(200., elidex_plugin::LengthUnit::Px)),
+            Rotate(720.),
+        ]);
         for (from, to, t) in [(&none, &target, 0.25), (&target, &none, 0.75)] {
             let Some(CssValue::TransformList(sample)) = interpolate(from, to, t, "transform")
             else {
@@ -781,6 +772,23 @@ mod tests {
             assert_eq!(sample[1], Rotate(180.));
             let matrix = elidex_plugin::transform_math::function_to_4x4_no_resolve(&sample[0]);
             assert!((matrix[11] + 0.25 / 200.).abs() < 1e-12);
+        }
+    }
+
+    #[test]
+    fn perspective_pairs_clamp_used_depth_and_interpolate_projection() {
+        let perspective =
+            |depth| CssValue::TransformList(vec![TransformFunction::PerspectiveFunc(depth)]);
+        let none = perspective(CssValue::Keyword("none".into()));
+        for d in [0., 0.5, 1., 200.] {
+            let target = perspective(CssValue::Length(d, elidex_plugin::LengthUnit::Px));
+            let Some(CssValue::TransformList(sample)) =
+                interpolate(&none, &target, 0.5, "transform")
+            else {
+                panic!("missing perspective pair");
+            };
+            let matrix = elidex_plugin::transform_math::function_to_4x4_no_resolve(&sample[0]);
+            assert!((matrix[11] + 0.5 / f64::from(d.max(1.))).abs() < 1e-12);
         }
     }
 

@@ -2,6 +2,7 @@
 
 use elidex_navigation::NavigationController;
 use elidex_plugin::{SandboxingFlagSet, SecurityOrigin};
+use elidex_script_session::HostDriver;
 
 use super::referrer::{compute_referrer, iframe_referrer_policy};
 use super::thread::iframe_thread_main;
@@ -133,7 +134,7 @@ fn load_iframe_from_url(
         .map(elidex_net::broker::NetworkProcessHandle::create_renderer_handle);
     let effective_handle: &elidex_net::broker::NetworkHandle =
         credentialless_handle.as_ref().unwrap_or(ctx.network_handle);
-    match elidex_navigation::load_document(resolved, effective_handle, None) {
+    match elidex_navigation::load_document(resolved, effective_handle, None, sandbox_flags) {
         Ok(loaded) => {
             let doc_origin = SecurityOrigin::from_url(&loaded.url);
             if !check_framing_allowed(&loaded.response_headers, ctx.parent_origin, &doc_origin) {
@@ -343,16 +344,16 @@ pub(in crate::content) fn make_out_of_process_entry(
 ) -> IframeEntry {
     let (parent_chan, iframe_chan) = crate::ipc::channel_pair::<BrowserToIframe, IframeToBrowser>();
 
-    let thread = std::thread::spawn(move || {
-        let visible = loop {
+    let thread = elidex_plugin::spawn_script_thread(move || {
+        let (visible, routes) = loop {
             match iframe_chan.recv_timeout(std::time::Duration::from_secs(60)) {
-                Ok(BrowserToIframe::Activate { visible }) => break visible,
+                Ok(BrowserToIframe::Activate { visible, routes }) => break (visible, routes),
                 Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
                 _ => return,
             }
         };
         let activation = crate::DocumentActivation {
-            defer_until_registered: false,
+            defer_until_registered: true,
             visible,
             ..activation
         };
@@ -396,7 +397,9 @@ pub(in crate::content) fn make_out_of_process_entry(
         );
 
         oop_pipeline.transition_generation = transition_generation;
-        iframe_thread_main(oop_pipeline, &iframe_chan, activation.visible);
+        oop_pipeline.runtime.install_window_routes(routes.clone());
+        oop_pipeline.run_initial_scripts();
+        iframe_thread_main(oop_pipeline, &iframe_chan, activation.visible, &routes);
     });
 
     IframeEntry {

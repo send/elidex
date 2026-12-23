@@ -234,3 +234,68 @@ fn ctor_blob_parts_conversion_error_propagates_without_close() {
          threw && !globalThis.returnCalled;"
     ));
 }
+
+#[test]
+fn ctor_converts_parts_before_options() {
+    let mut vm = Vm::new();
+    assert_eq!(
+        eval_string(
+            &mut vm,
+            r#"
+        var log = [];
+        new Blob([{toString(){log.push("part");return "x";}}], {
+            get type(){log.push("type");return "";},
+            get endings(){log.push("endings");return "native";}
+        });
+        log.join(",");
+    "#
+        ),
+        "part,endings,type"
+    );
+}
+
+#[test]
+fn ctor_copies_view_after_options() {
+    assert_eq!(
+        eval_global_string(
+            r#"
+        var view = new Uint8Array([65]);
+        var b = new Blob([view], {get type(){view[0]=66;return "";}});
+        b.text().then(s=>{globalThis.result=s;});
+    "#,
+            "result"
+        ),
+        "B"
+    );
+}
+
+#[test]
+fn ctor_detach_during_options_leaves_empty_buffer_parts() {
+    let mut vm = Vm::new();
+    // structuredClone does not support transfer yet. Exercise its detach
+    // effect directly from the getter, including a view of the same buffer.
+    let detach = vm.inner.create_native_function("detach", |ctx, _, args| {
+        let JsValue::Object(id) = args[0] else {
+            unreachable!()
+        };
+        super::super::host::array_buffer::array_buffer_detach(ctx.vm, id);
+        Ok(JsValue::Undefined)
+    });
+    vm.set_global("detach", JsValue::Object(detach));
+    assert!(eval_bool(
+        &mut vm,
+        r#"
+        function check(file) {
+            const buf = new ArrayBuffer(4);
+            const parts = [buf, new Uint8Array(buf), "x"];
+            const opts = {get type(){
+                detach(buf);
+                return "";
+            }};
+            const result = file ? new File(parts,"x",opts) : new Blob(parts,opts);
+            return buf.byteLength===0 && result.size===1;
+        }
+        check(false) && check(true);
+    "#
+    ));
+}

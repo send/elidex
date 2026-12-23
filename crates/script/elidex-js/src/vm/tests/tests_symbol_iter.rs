@@ -1,3 +1,5 @@
+mod drain;
+
 use super::{eval, eval_bool, eval_number, eval_string};
 
 // ── M4-10.1: Computed class member keys ────────────────────────────
@@ -609,4 +611,171 @@ fn eval_symbol_to_string_type_error() {
         eval_string("var r; try { '' + Symbol(); } catch(e) { r = e.message; } r;"),
         "Cannot convert a Symbol value to a string",
     );
+}
+
+// ECMA-262 §14.7.5.7: the outer loop must resume its own iterator.
+#[test]
+fn exit_cleanup_break_removes_inner_iterator() {
+    let observed = eval_string(
+        r"
+        (function() {
+            var a, b, trace = [];
+            for (a of [1, 2]) {
+                trace.push(a);
+                // A leaked inner iterator can otherwise restart this cycle forever.
+                if (trace.length >= 3) return 'limit:' + trace.join(',');
+                for (b of [1, 2]) { break; }
+            }
+            return trace.join(',');
+        })()
+        ",
+    );
+    assert_eq!(observed, "1,2");
+}
+
+// ECMA-262 §14.7.5.7: a later throw must not close the same iterator again.
+#[test]
+fn exit_cleanup_break_closes_iterator_only_once() {
+    let observed = eval_string(
+        r"
+        let n = 0, steps = 0;
+        const it = {
+            [Symbol.iterator]() {
+                return {
+                    next() {
+                        if (++steps > 1) throw 'limit';
+                        return { value: 1, done: false };
+                    },
+                    return() { n++; return {}; }
+                };
+            }
+        };
+        function f() {
+            for (const x of it) { break; }
+            throw 7;
+        }
+        let r;
+        try { f(); } catch (e) { r = e; }
+        'n=' + n + ',r=' + r;
+        ",
+    );
+    assert_eq!(observed, "n=1,r=7");
+}
+
+// ECMA-262 §14.7.5.7, §7.4.11: a caught throw inside return() must
+// not replace the original abrupt completion of the loop body.
+#[test]
+fn exit_cleanup_abrupt_iterator_preserves_body_throw() {
+    let observed = eval_string(
+        r"
+        let steps = 0, closes = 0, x;
+        const it = {
+            [Symbol.iterator]() { return this; },
+            next() {
+                if (++steps > 1) throw 'limit';
+                return { value: 1, done: false };
+            },
+            return() {
+                closes++;
+                try { throw 2; } catch {}
+                return {};
+            }
+        };
+        let result;
+        try { for (x of it) { throw 1; } }
+        catch (e) { result = e; }
+        'throw:' + result + ',closes=' + closes;
+        ",
+    );
+    assert_eq!(observed, "throw:1,closes=1");
+}
+
+#[test]
+fn exit_cleanup_abrupt_iterator_preserves_const_assignment_throw() {
+    let observed = eval_string(
+        r"
+        const x = 1;
+        let steps = 0, closes = 0, result = 'miss';
+        const src = {
+            [Symbol.iterator]() { return this; },
+            next() {
+                if (++steps > 1) throw 'limit';
+                return { value: 2, done: false };
+            },
+            return() {
+                closes++;
+                try { throw 7; } catch (e) {}
+                return {};
+            }
+        };
+        try { for (x of src) { break; } }
+        catch (e) { result = e === 7 ? 'leaked' : e.name; }
+        [result, x, steps, closes].join(',');
+    ",
+    );
+    assert_eq!(observed, "TypeError,1,1,1");
+}
+
+#[test]
+fn collections_iterators_share_identity_method() {
+    assert!(eval_bool(
+        "var a = [].values(), s = 'a'[Symbol.iterator]();
+         var ap = Object.getPrototypeOf(a), sp = Object.getPrototypeOf(s);
+         var common = Object.getPrototypeOf(ap);
+         ap !== sp && common !== Object.prototype && Object.getPrototypeOf(sp) === common &&
+         common.hasOwnProperty(Symbol.iterator) && !ap.hasOwnProperty(Symbol.iterator) &&
+         !sp.hasOwnProperty(Symbol.iterator) && a[Symbol.iterator]() === a &&
+         s[Symbol.iterator]() === s && a[Symbol.iterator] === s[Symbol.iterator];"
+    ));
+}
+
+#[test]
+fn collections_generators_inherit_iterator_through_function_prototype() {
+    assert!(eval_bool(
+        "function* g() { yield 7; }
+         var it = g(), gp = Object.getPrototypeOf(g.prototype);
+         var parent = Object.getPrototypeOf(gp), sym = Symbol.iterator;
+         var shared = new Set().values()[sym];
+         Object.getPrototypeOf(it) === g.prototype &&
+         Object.getPrototypeOf(g.call(null)) === g.prototype &&
+         !g.prototype.hasOwnProperty(sym) && !gp.hasOwnProperty(sym) &&
+         parent === Object.getPrototypeOf(Object.getPrototypeOf([].values())) &&
+         it[sym] === shared && it[sym]() === it && it.next().value === 7;"
+    ));
+    assert!(eval_bool(
+        "function* g() {} var gp = Object.getPrototypeOf(g.prototype);
+         var p = {}; g.prototype = p;
+         var first = g(); g.prototype = null;
+         Object.getPrototypeOf(first) === p && Object.getPrototypeOf(g()) === gp;"
+    ));
+}
+
+#[test]
+fn string_iterator_coerces_once_at_creation() {
+    assert!(eval_bool(
+        "const boxed = new String('ab');
+         const it = boxed[Symbol.iterator]();
+         it.next().value === 'a' && it.next().value === 'b' && it.next().done;"
+    ));
+    assert!(eval_bool(
+        "let n = 0;
+         const obj = {toString() { ++n; return 'xy'; }};
+         const it = String.prototype[Symbol.iterator].call(obj);
+         n === 1 && it.next().value === 'x' && it.next().value === 'y' && n === 1;"
+    ));
+}
+
+#[test]
+fn string_iterator_preserves_errors_and_instance_override() {
+    assert!(eval_bool(
+        "const iter = String.prototype[Symbol.iterator];
+         function err(x) { try { iter.call(x); } catch(e) { return e; } }
+         err(null) instanceof TypeError && err(undefined) instanceof TypeError &&
+         err(Symbol()) instanceof TypeError && err({toString(){throw 7}}) === 7;"
+    ));
+    assert!(eval_bool(
+        "const s = new String('ab');
+         s[Symbol.iterator] = function() { return ['override'].values(); };
+         [...s].join() === 'override';"
+    ));
 }

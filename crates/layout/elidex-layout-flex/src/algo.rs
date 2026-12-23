@@ -1,13 +1,9 @@
 //! Flexbox algorithm phases: line splitting, flexible length resolution,
 //! cross-size resolution, and positioning.
 
-use elidex_ecs::{EcsDom, Entity};
-use elidex_layout_block::{
-    clamp_min_max, resolve_explicit_height, sanitize, total_gap, LayoutInput,
-};
-use elidex_plugin::{
-    AlignItems, BoxSizing, ComputedStyle, CssSize, Dimension, EdgeSizes, FlexWrap, Point, Size,
-};
+use elidex_ecs::EcsDom;
+use elidex_layout_block::{clamp_min_max, total_gap, LayoutInput};
+use elidex_plugin::{AlignItems, CssSize, EdgeSizes, FlexWrap, Point, Size};
 
 use super::align::{apply_justify_safety, compute_justify_offsets};
 
@@ -98,6 +94,9 @@ fn split_into_lines(
 /// Uses a simplified freeze loop: after initial grow/shrink distribution,
 /// items that violate min/max constraints are frozen at their clamped size,
 /// and remaining free space is redistributed among unfrozen items.
+// CSS Flexbox 1 §9.7: finite f32 factors may overflow when added or
+// multiplied by a base size. Narrow only the final distributed size.
+#[allow(clippy::cast_possible_truncation)]
 pub(crate) fn resolve_flexible_lengths(items: &mut [FlexItem], container_main: f32, gap_main: f32) {
     if items.is_empty() {
         return;
@@ -123,34 +122,36 @@ pub(crate) fn resolve_flexible_lengths(items: &mut [FlexItem], container_main: f
         let free_space = container_main - total_hypo - total_gap;
 
         if free_space > 0.0 {
-            let total_grow: f32 = items
+            let total_grow: f64 = items
                 .iter()
                 .enumerate()
                 .filter(|(i, _)| !frozen[*i])
-                .map(|(_, it)| it.grow)
+                .map(|(_, it)| f64::from(it.grow))
                 .sum();
             if total_grow > 0.0 {
                 for (i, item) in items.iter_mut().enumerate() {
                     if !frozen[i] && item.grow > 0.0 {
-                        let portion = free_space * (item.grow / total_grow);
-                        item.final_main = (item.hypo_main + portion).max(0.0);
+                        let portion = f64::from(free_space) * (f64::from(item.grow) / total_grow);
+                        item.final_main = (f64::from(item.hypo_main) + portion)
+                            .clamp(0., f64::from(f32::MAX))
+                            as f32;
                     }
                 }
             }
         } else if free_space < 0.0 {
             // CSS Flexbox §9.7: scaled flex shrink factor uses flex base size.
-            let total_shrink_scaled: f32 = items
+            let total_shrink_scaled: f64 = items
                 .iter()
                 .enumerate()
                 .filter(|(i, _)| !frozen[*i])
-                .map(|(_, it)| it.shrink * it.flex_base_size)
+                .map(|(_, it)| f64::from(it.shrink) * f64::from(it.flex_base_size))
                 .sum();
             if total_shrink_scaled > 0.0 {
                 for (i, item) in items.iter_mut().enumerate() {
                     if !frozen[i] && item.shrink > 0.0 {
-                        let scaled = item.shrink * item.flex_base_size;
-                        let portion = free_space.abs() * (scaled / total_shrink_scaled);
-                        item.final_main = (item.hypo_main - portion).max(0.0);
+                        let scaled = f64::from(item.shrink) * f64::from(item.flex_base_size);
+                        let portion = f64::from(free_space.abs()) * (scaled / total_shrink_scaled);
+                        item.final_main = (f64::from(item.hypo_main) - portion).max(0.0) as f32;
                     }
                 }
             }
@@ -200,8 +201,7 @@ pub(crate) fn layout_items_cross(
     for item in items.iter_mut() {
         // Optimization: skip layout if the item has an explicit cross size.
         // The cross size is known without layout, avoiding a redundant pass.
-        if let Some(explicit_cross) = resolve_explicit_cross(dom, item.entity, ctx) {
-            item.definite_preferred_cross = true;
+        if let Some(explicit_cross) = item.preferred_cross {
             item.final_cross = explicit_cross + item.pb_cross;
             continue;
         }
@@ -209,13 +209,6 @@ pub(crate) fn layout_items_cross(
             item.final_main
         } else {
             ctx.content_width
-        };
-        // In vertical writing mode, inline size is height, not width.
-        // If height is indefinite, use 0.0 (not width — that's the wrong axis).
-        let child_inline = if ctx.writing_mode.is_horizontal() {
-            child_containing
-        } else {
-            ctx.resolved_height.unwrap_or(0.0)
         };
         let child_input = LayoutInput {
             item_context: elidex_layout_block::ItemContext::Independent,
@@ -230,8 +223,8 @@ pub(crate) fn layout_items_cross(
                 width: child_containing,
                 height: ctx.resolved_height,
             },
-            containing_inline_size: child_inline,
             viewport: env.viewport,
+            basis: ctx.item_basis(),
             ..LayoutInput::probe(env, child_containing)
         };
         let child_lb = (env.layout_child)(dom, item.entity, &child_input).layout_box;
@@ -242,59 +235,6 @@ pub(crate) fn layout_items_cross(
         };
         // child_lb is used only for cross-size computation above; descendants
         // will be re-laid out at the final position in position_items.
-    }
-}
-
-/// Try to resolve the cross-axis content size from the item's explicit style,
-/// avoiding a layout call. Returns `None` if the cross size depends on content.
-fn resolve_explicit_cross(dom: &EcsDom, entity: Entity, ctx: &FlexContext) -> Option<f32> {
-    let style = elidex_layout_block::get_style(dom, entity);
-    let dim = if ctx.horizontal {
-        style.height
-    } else {
-        style.width
-    };
-    match dim {
-        Dimension::Length(px) if px.is_finite() => {
-            let pb = if ctx.horizontal {
-                let p = elidex_layout_block::resolve_padding(&style, ctx.inline_containing);
-                let b = elidex_layout_block::sanitize_border(&style);
-                p.top + b.top + p.bottom + b.bottom
-            } else {
-                let p = elidex_layout_block::resolve_padding(&style, ctx.inline_containing);
-                let b = elidex_layout_block::sanitize_border(&style);
-                p.left + b.left + p.right + b.right
-            };
-            if style.box_sizing == BoxSizing::BorderBox {
-                Some((px - pb).max(0.0))
-            } else {
-                Some(px.max(0.0))
-            }
-        }
-        Dimension::Percentage(pct) => {
-            // Percentage cross size needs a definite containing size.
-            let containing = if ctx.horizontal {
-                ctx.resolved_height?
-            } else {
-                ctx.containing.width
-            };
-            let resolved = containing * pct / 100.0;
-            let pb = if ctx.horizontal {
-                let p = elidex_layout_block::resolve_padding(&style, ctx.inline_containing);
-                let b = elidex_layout_block::sanitize_border(&style);
-                p.top + b.top + p.bottom + b.bottom
-            } else {
-                let p = elidex_layout_block::resolve_padding(&style, ctx.inline_containing);
-                let b = elidex_layout_block::sanitize_border(&style);
-                p.left + b.left + p.right + b.right
-            };
-            if style.box_sizing == BoxSizing::BorderBox {
-                Some((resolved - pb).max(0.0))
-            } else {
-                Some(resolved.max(0.0))
-            }
-        }
-        _ => None,
     }
 }
 
@@ -348,35 +288,6 @@ pub(crate) fn stretch_items(
             }
         }
     }
-}
-
-/// Resolve the flex container's cross-axis size.
-///
-/// The cross axis is perpendicular to the main axis:
-/// - `flex-direction: row` + `horizontal-tb` → cross = height (vertical)
-/// - `flex-direction: column` + `horizontal-tb` → cross = width (horizontal)
-/// - `flex-direction: row` + `vertical-rl/lr` → cross = width (horizontal)
-/// - `flex-direction: column` + `vertical-rl/lr` → cross = height (vertical)
-///
-/// If the cross-axis dimension is explicitly set (via `width` or `height`
-/// depending on `ctx.horizontal`), that value is used. Otherwise falls back
-/// to `total_line_cross` (the sum of all flex line cross sizes).
-pub(crate) fn resolve_container_cross(
-    style: &ComputedStyle,
-    ctx: &FlexContext,
-    containing_width: f32,
-    total_line_cross: f32,
-) -> f32 {
-    let explicit = if ctx.horizontal {
-        resolve_explicit_height(style, ctx.containing.height)
-    } else {
-        match style.width {
-            Dimension::Length(px) => Some(sanitize(px)),
-            Dimension::Percentage(pct) => Some(sanitize(containing_width * pct / 100.0)),
-            Dimension::Auto => None,
-        }
-    };
-    explicit.unwrap_or(total_line_cross)
 }
 
 // ---------------------------------------------------------------------------
@@ -433,7 +344,7 @@ fn relayout_item_at_position(
     let child_containing_width = if !ctx.horizontal && stretched {
         item_content_width
     } else {
-        ctx.containing.width
+        ctx.content_width
     };
     let child_containing_height = if ctx.horizontal && stretched {
         Some(item_content_height)
@@ -443,16 +354,9 @@ fn relayout_item_at_position(
 
     // Re-layout the item at its final margin-box position so
     // descendants get correct absolute coordinates.
-    // In vertical writing mode, the inline dimension is height, not width.
-    // If height is indefinite, use 0.0 (not width — that's the block axis).
-    let child_inline_size = if ctx.writing_mode.is_horizontal() {
-        child_containing_width
-    } else {
-        child_containing_height.unwrap_or(0.0)
-    };
     let child_input = LayoutInput {
         available_height_if_indefinite: None,
-        containing_width_definite: true,
+        basis: ctx.item_basis(),
         item_context: elidex_layout_block::ItemContext::Independent,
         assigned: elidex_layout_block::UsedAssignment {
             content: Size {
@@ -460,8 +364,8 @@ fn relayout_item_at_position(
                 height: Some(item_content_height),
             },
             definite_for_percentages: Size {
-                width: ctx.horizontal || stretched || item.definite_preferred_cross,
-                height: !ctx.horizontal || stretched || item.definite_preferred_cross,
+                width: ctx.horizontal || stretched || item.preferred_cross.is_some(),
+                height: !ctx.horizontal || stretched || item.preferred_cross.is_some(),
             },
             margin,
             ..Default::default()
@@ -470,7 +374,6 @@ fn relayout_item_at_position(
             width: child_containing_width,
             height: child_containing_height,
         },
-        containing_inline_size: child_inline_size,
         offset: margin_box_pos,
         font_db: env.font_db,
         depth: env.depth + 1,
@@ -633,7 +536,6 @@ pub(crate) fn position_items(
 }
 
 pub(crate) fn compute_container_height(
-    style: &ComputedStyle,
     ctx: &FlexContext,
     items: &[FlexItem],
     line_ranges: &[(usize, usize)],
@@ -642,8 +544,7 @@ pub(crate) fn compute_container_height(
     if ctx.horizontal {
         // Auto height: include cross-axis gaps between lines.
         let cross_gaps = total_gap(line_ranges.len(), ctx.gap_cross);
-        resolve_explicit_height(style, ctx.containing.height)
-            .unwrap_or(total_line_cross + cross_gaps)
+        ctx.resolved_height.unwrap_or(total_line_cross + cross_gaps)
     } else {
         let max_line_main: f32 = line_ranges
             .iter()
@@ -656,7 +557,7 @@ pub(crate) fn compute_container_height(
                 item_sum + total_gap(e - s, ctx.gap_main)
             })
             .fold(0.0_f32, f32::max);
-        resolve_explicit_height(style, ctx.containing.height).unwrap_or(max_line_main)
+        ctx.resolved_height.unwrap_or(max_line_main)
     }
 }
 

@@ -278,15 +278,13 @@ pub(crate) fn resolve_block_axis(props: &BlockAxisProps) -> AxisResult {
 
 /// Resolve a CSS size dimension (width or height) to a content-box pixel value.
 ///
-/// Handles Length, Percentage (against `containing`), and Auto (falls back to
-/// `intrinsic`). Applies border-box adjustment when `adjust_border_box` is true.
+/// Auto stays unresolved for the inset equations. Replaced sizes are solved separately.
 #[must_use]
 pub(crate) fn resolve_size_value(
     dim: elidex_plugin::Dimension,
     containing: f32,
     pb: f32,
     adjust_border_box: bool,
-    intrinsic: Option<f32>,
 ) -> Option<f32> {
     use crate::sanitize;
     match dim {
@@ -310,7 +308,7 @@ pub(crate) fn resolve_size_value(
                 None
             }
         }
-        elidex_plugin::Dimension::Auto => intrinsic,
+        elidex_plugin::Dimension::Auto => None,
     }
 }
 

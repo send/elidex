@@ -197,10 +197,8 @@ fn x15_i_missing_inline_key_is_a_synchronous_data_error() {
 }
 
 /// Install the `toJSON` hook on `Object.prototype` around `body` (removed
-/// even when `body` throws).  The hook records `globalThis.__ran`.  An own
-/// accessor would prove nothing: this VM's clone skips own accessors, and the
-/// script that the clone step can run is an inherited `toJSON`, called when
-/// the clone is serialized.
+/// even when `body` throws).  The hook records `globalThis.__ran`. This checks
+/// the later JSON serialization step independently of own getters.
 fn with_to_json_hook(body: &str) -> String {
     format!(
         "Object.prototype.toJSON = function () {{ globalThis.__ran = true; return {{}}; }};
@@ -441,6 +439,60 @@ fn x16_ii_second_open_of_same_version_does_not_wait_for_the_first_upgrade() {
         assert_eq!(
             log, "0:upgradeneeded,1:success,0:success",
             "base: the second success is delivered during the first upgrade"
+        );
+    });
+}
+
+#[test]
+fn sequence_binding_store_names_use_iterator_and_deduplicate() {
+    with_vm(|vm| {
+        open_with_store(vm, "sequence_scope", "{}");
+        assert!(eval_bool(
+            vm,
+            "let reads=0;
+             const names=['missing'];
+             Object.defineProperty(names, Symbol.iterator, {get() {
+                 reads++; return function(){return ['s','s'].values();};
+             }});
+             const tx=__db.transaction(names);
+             reads===1 && tx.objectStoreNames.length===1 && tx.objectStoreNames[0]==='s';"
+        ));
+    });
+}
+
+#[test]
+fn sequence_binding_transaction_rechecks_connection_after_conversion() {
+    with_vm(|vm| {
+        open_with_store(vm, "sequence_reentry", "{}");
+        assert!(eval_bool(
+            vm,
+            "const names={[Symbol.iterator](){ __db.close(); return ['s'].values(); }};
+             let err;
+             try { __db.transaction(names); } catch(e) {err=e;}
+             err.name==='InvalidStateError';"
+        ));
+    });
+}
+
+#[test]
+fn sequence_binding_transaction_mode_error_order() {
+    with_vm(|vm| {
+        open_with_store(vm, "mode_order", "{}");
+        let errors = eval_string(
+            vm,
+            "function error(names,mode){
+                 try { __db.transaction(names,mode); } catch(e) { return e.name; }
+             }
+             const results = [error([], 'versionchange'),
+                              error('missing', 'versionchange'),
+                              error('s', 'versionchange')];
+             __db.close();
+             results.push(error('s','versionchange'), error('s','bogus'));
+             results.join();",
+        );
+        assert_eq!(
+            errors,
+            "InvalidAccessError,NotFoundError,TypeError,InvalidStateError,TypeError"
         );
     });
 }

@@ -339,3 +339,20 @@ pub(super) fn entry_url(app: &App, index: usize) -> Option<String> {
         .entry(index)
         .map(|e| e.url.as_str().to_string())
 }
+
+/// Hold the notifying thread inside endpoint drop until the browser has
+/// drained the wake. This makes a JoinHandle::is_finished race deterministic.
+pub(super) fn held_exit_wake() -> (
+    crate::WakeHandle,
+    crossbeam_channel::Receiver<()>,
+    crossbeam_channel::Sender<()>,
+) {
+    let (notify, events) = crossbeam_channel::unbounded();
+    let (release, wait) = crossbeam_channel::bounded(1);
+    let wake = Box::new(move || {
+        if notify.send(()).is_ok() {
+            let _ = wait.recv_timeout(std::time::Duration::from_secs(10));
+        }
+    });
+    (wake, events, release)
+}

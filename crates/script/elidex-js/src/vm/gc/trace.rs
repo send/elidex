@@ -10,11 +10,16 @@
 //! larger of the two and the only one whose body grows linearly
 //! with `ObjectKind` variants, so it lives here.
 //!
+//! Engine side-table helpers in `host` receive only the maps used by each arm.
+//!
 //! Sweep + IC invalidation + the `collect_garbage` orchestrator
 //! stay in [`super::sweep`] / [`super::collect`] alongside the
 //! bit-vector helpers and the single-object [`super::mark_value`] /
 //! [`super::mark_object`] / [`super::mark_upvalue`] /
 //! [`super::mark_frame`] primitives that this tracer calls back into.
+
+#[cfg(feature = "engine")]
+mod host;
 
 use super::super::coroutine_types::SuspendedFrame;
 use super::super::frame::Upvalue;
@@ -220,8 +225,10 @@ pub(super) fn trace_work_list(
     obj_marks: &mut [u64],
     uv_marks: &mut [u64],
     work: &mut Vec<u32>,
-) {
+) -> super::weak::Ephemerons {
+    let mut weak = super::weak::Ephemerons::default();
     while let Some(obj_idx) = work.pop() {
+        weak.activate(obj_idx, obj_marks, work);
         let Some(obj) = &objects[obj_idx as usize] else {
             continue;
         };
@@ -236,7 +243,7 @@ pub(super) fn trace_work_list(
 
         // ObjectKind — exhaustive, no wildcard
         match &obj.kind {
-            ObjectKind::Array { elements } => {
+            ObjectKind::Array { elements, .. } => {
                 for &v in elements {
                     mark_value(v, obj_marks, work);
                 }
@@ -265,8 +272,35 @@ pub(super) fn trace_work_list(
                     mark_value(v, obj_marks, work);
                 }
             }
+            ObjectKind::CollectionIterator(cursor) => {
+                if let Some(owner) = cursor.owner {
+                    mark_object(owner, obj_marks, work);
+                }
+            }
+            ObjectKind::WeakCollection(store) => weak.visit(obj_idx, store, obj_marks, work),
+            ObjectKind::Collection(store) => {
+                for (key, value) in store.entries() {
+                    mark_value(key, obj_marks, work);
+                    if let Some(v) = value {
+                        mark_value(v, obj_marks, work);
+                    }
+                }
+            }
+            ObjectKind::IteratorRecord { iterator, next, .. } => {
+                mark_value(*iterator, obj_marks, work);
+                mark_value(*next, obj_marks, work);
+            }
+            #[cfg(feature = "engine")]
+            ObjectKind::PairIterator(cursor) => mark_object(cursor.target, obj_marks, work),
+            ObjectKind::ForInIterator(state) => {
+                if let Some(id) = state.current {
+                    mark_object(id, obj_marks, work);
+                }
+            }
             ObjectKind::ArrayIterator(state) => {
-                mark_object(state.array_id, obj_marks, work);
+                if let Some(id) = state.array_id {
+                    mark_object(id, obj_marks, work);
+                }
             }
             ObjectKind::Arguments { values } => {
                 for &v in values {
@@ -343,40 +377,9 @@ pub(super) fn trace_work_list(
                     }
                 }
             }
-            // `AbortSignal`'s mutable state lives out-of-band in
-            // `VmInner::abort_signal_states`, keyed by this object's
-            // own `ObjectId`.  Trace it now so reachable callbacks +
-            // the `reason` value survive the sweep.  An entry that's
-            // missing from the map is treated as empty (matches a
-            // freshly allocated signal whose state was never
-            // touched — should not happen because
-            // `create_abort_signal` always inserts, but defensive
-            // here costs nothing and makes the trace robust to
-            // partial construction).
             #[cfg(feature = "engine")]
             ObjectKind::AbortSignal => {
-                if let Some(state) = abort_signal_states.get(&ObjectId(obj_idx)) {
-                    if let Some(reason) = state.reason {
-                        mark_value(reason, obj_marks, work);
-                    }
-                    // `state.links` (the DOM §3.2 source signals / dependent
-                    // signals weak sets) is NOT traced: the sets are weak by
-                    // spec, so a member reachable only through them is
-                    // collectable and the sweep tail prunes it
-                    // (`DependentLinks::retain_live`).  The §3.2.1 root for a
-                    // listenered dependent is the keepalive arm slot
-                    // `#11-abort-signal-dependent-keepalive`, not a trace edge.
-                    // The signal's own `'abort'` listeners + `onabort`
-                    // handler now live in the unified `vm_event_listeners`
-                    // home; their callback `ObjectId`s are rooted via
-                    // `HostData::listener_store` (`gc_root_object_ids`),
-                    // not here.  `bound_listener_removals` carries
-                    // (ListenerId → DispatchTarget) pairs — neither the
-                    // `Entity` bits nor the `VmObject` target `ObjectId`
-                    // are marked (a signal must NOT keep a bound target
-                    // alive), and the `ListenerId → callback` lookup goes
-                    // through `listener_store`.  No tracing needed here.
-                }
+                host::abort_signal(obj_idx, abort_signal_states, obj_marks, work);
             }
             // `MediaQueryList` (CSSOM-View §4.2): its out-of-band state
             // (`media_query_list_registry`) is a CSS AST + a `bool` + the
@@ -396,94 +399,25 @@ pub(super) fn trace_work_list(
             ObjectKind::AbortController { signal_id } => {
                 mark_object(*signal_id, obj_marks, work);
             }
-            // --- IndexedDB (D-20 `#11-indexed-db-vm`) ---
             #[cfg(feature = "engine")]
             ObjectKind::IdbRequest => {
-                if let Some(state) = idb_request_states.get(&ObjectId(obj_idx)) {
-                    mark_value(state.result, obj_marks, work);
-                    if let Some(err) = state.error {
-                        mark_object(err, obj_marks, work);
-                    }
-                    if let Some(src) = state.source {
-                        mark_object(src, obj_marks, work);
-                    }
-                    if let Some(txn) = state.transaction {
-                        mark_object(txn, obj_marks, work);
-                    }
-                    match &state.deferred {
-                        Some(super::super::host::indexeddb::DeferredOutcome::Success(v)) => {
-                            mark_value(*v, obj_marks, work);
-                        }
-                        Some(super::super::host::indexeddb::DeferredOutcome::Error(e)) => {
-                            mark_object(*e, obj_marks, work);
-                        }
-                        // The staged cursor-iteration outcome roots the cursor
-                        // across the continue→delivery window — the handler's
-                        // `e.target.result` local drops on return and
-                        // `request.result` is reset on re-fire, so this is the
-                        // cursor's (and its snapshots') only root then (DR-3).
-                        Some(super::super::host::indexeddb::DeferredOutcome::CursorIteration {
-                            cursor_id,
-                        }) => {
-                            mark_object(*cursor_id, obj_marks, work);
-                        }
-                        None => {}
-                    }
-                    // `on<event>` handlers + `addEventListener` callbacks now
-                    // live in the unified `vm_event_listeners` home; their
-                    // callback `ObjectId`s are rooted via
-                    // `HostData::listener_store` (`gc_root_object_ids`), not
-                    // here.
-                }
+                host::idb_request(obj_idx, idb_request_states, obj_marks, work);
             }
             #[cfg(feature = "engine")]
             ObjectKind::IdbTransaction => {
-                if let Some(state) = idb_transaction_states.get(&ObjectId(obj_idx)) {
-                    if let Some(db) = state.db {
-                        mark_object(db, obj_marks, work);
-                    }
-                    for &req in &state.request_list {
-                        mark_object(req, obj_marks, work);
-                    }
-                    if let Some(req) = state.upgrade_request {
-                        mark_object(req, obj_marks, work);
-                    }
-                    if let Some(err) = state.error {
-                        mark_object(err, obj_marks, work);
-                    }
-                    // Handlers + listeners now live in `vm_event_listeners`
-                    // (rooted via `listener_store`).
-                }
+                host::idb_transaction(obj_idx, idb_transaction_states, obj_marks, work);
             }
             #[cfg(feature = "engine")]
             ObjectKind::IdbObjectStore => {
-                if let Some(state) = idb_object_store_states.get(&ObjectId(obj_idx)) {
-                    if let Some(txn) = state.transaction {
-                        mark_object(txn, obj_marks, work);
-                    }
-                    // The per-store IDBIndex handle cache (§4.5 `index()`
-                    // same-instance identity) keeps each vended index alive
-                    // while the store lives.
-                    for &idx in state.index_handles.values() {
-                        mark_object(idx, obj_marks, work);
-                    }
-                }
+                host::idb_object_store(obj_idx, idb_object_store_states, obj_marks, work);
             }
             #[cfg(feature = "engine")]
             ObjectKind::IdbIndex => {
-                if let Some(state) = idb_index_states.get(&ObjectId(obj_idx)) {
-                    mark_object(state.object_store, obj_marks, work);
-                }
+                host::idb_index(obj_idx, idb_index_states, obj_marks, work);
             }
             #[cfg(feature = "engine")]
             ObjectKind::IdbCursor => {
-                if let Some(state) = idb_cursor_states.get(&ObjectId(obj_idx)) {
-                    mark_object(state.source, obj_marks, work);
-                    mark_object(state.request, obj_marks, work);
-                    mark_value(state.key, obj_marks, work);
-                    mark_value(state.primary_key, obj_marks, work);
-                    mark_value(state.value, obj_marks, work);
-                }
+                host::idb_cursor(obj_idx, idb_cursor_states, obj_marks, work);
             }
             // IDBFactory singleton + IDBKeyRange carry no `ObjectId`
             // references (backend `IdbKeyRange` holds only `IdbKey` values).
@@ -530,12 +464,13 @@ pub(super) fn trace_work_list(
             ObjectKind::ServiceWorkerContainer
             | ObjectKind::ServiceWorkerRegistration
             | ObjectKind::ServiceWorker => {}
+            #[cfg(feature = "engine")]
+            ObjectKind::RestrictedWindow { method, .. } => mark_object(*method, obj_marks, work),
             // No ObjectId references — only StringId / scalar fields.
             ObjectKind::Ordinary
             | ObjectKind::NativeFunction(_)
             | ObjectKind::RegExp { .. }
             | ObjectKind::Error { .. }
-            | ObjectKind::ForInIterator(_)
             | ObjectKind::StringIterator(_)
             | ObjectKind::NumberWrapper(_)
             // `Date`'s `[[DateValue]]` is a plain `f64` — no GC edges.
@@ -574,72 +509,17 @@ pub(super) fn trace_work_list(
             // variant itself is gated behind `feature = "engine"`.
             #[cfg(feature = "engine")]
             ObjectKind::Headers => {}
-            // `Request` / `Response` carry their paired Headers
-            // as an `ObjectId` in `request_states` /
-            // `response_states`.  Without marking it here the
-            // companion Headers would be collected whenever the
-            // user code only retained the Request / Response
-            // itself.  Body bytes (`body_data[id]`) are plain
-            // `Vec<u8>` — no ObjectId fan-out, so no marking
-            // required.  URL / method / statusText are pool-
-            // permanent StringIds.
-            //
-            // Entries missing from `request_states` /
-            // `response_states` are treated as empty (matches a
-            // freshly allocated instance whose state was never
-            // installed — defensive, should not happen).
-            //
-            // `trace_work_list`'s immutable borrow on `objects`
-            // forbids us from also borrowing `VmInner` here, so
-            // the trace function takes the two state maps as
-            // explicit args (see the match signature below).
             #[cfg(feature = "engine")]
             ObjectKind::Request => {
-                if let Some(headers_id) =
-                    request_states.get(&ObjectId(obj_idx)).map(|s| s.headers_id)
-                {
-                    mark_object(headers_id, obj_marks, work);
-                }
-                if let Some(&stream_id) = body_streams.get(&ObjectId(obj_idx)) {
-                    mark_object(stream_id, obj_marks, work);
-                }
+                host::request(obj_idx, request_states, body_streams, obj_marks, work);
             }
             #[cfg(feature = "engine")]
             ObjectKind::Response => {
-                if let Some(headers_id) = response_states
-                    .get(&ObjectId(obj_idx))
-                    .map(|s| s.headers_id)
-                {
-                    mark_object(headers_id, obj_marks, work);
-                }
-                if let Some(&stream_id) = body_streams.get(&ObjectId(obj_idx)) {
-                    mark_object(stream_id, obj_marks, work);
-                }
+                host::response(obj_idx, response_states, body_streams, obj_marks, work);
             }
-            // `ArrayBuffer` / `Blob` payloads are bytes-only —
-            // ArrayBuffer's `Vec<u8>` and Blob's `Arc<[u8]>` both
-            // hold no ObjectId references, so there is nothing to
-            // fan out here.  The sweep tail prunes `body_data`
-            // (ArrayBuffer storage, shared with Request / Response)
-            // and `blob_data` (Blob storage) entries whose key was
-            // collected, mirroring `headers_states` /
-            // `abort_signal_states`.
-            //
-            // Wasm-backed ArrayBuffer exception: when the buffer
-            // aliases wasm linear memory (DR-11), the routing layer
-            // assumes `wasm_memory_storage[mem_id]` survives as long
-            // as the buffer wrapper does — otherwise the next
-            // routing access panics via `.expect("coupling
-            // invariant")`.  The Memory→buffer mark direction is
-            // wired at `WasmMemory` below; here we wire the
-            // buffer→Memory back-mark so a JS-rooted `.buffer`
-            // outliving its parent `mem` keeps the underlying
-            // payload alive.
             #[cfg(feature = "engine")]
             ObjectKind::ArrayBuffer => {
-                if let Some(&mem_id) = wasm_backed_buffers.get(&ObjectId(obj_idx)) {
-                    mark_object(mem_id, obj_marks, work);
-                }
+                host::array_buffer(obj_idx, wasm_backed_buffers, obj_marks, work);
             }
             #[cfg(feature = "engine")]
             ObjectKind::Blob => {}
@@ -738,23 +618,9 @@ pub(super) fn trace_work_list(
             // fan-out is a no-op.
             #[cfg(feature = "engine")]
             ObjectKind::Crypto | ObjectKind::SubtleCrypto => {}
-            // `CryptoKey`: the key material side-store (`crypto_key_states`)
-            // holds only bytes + enums (no `ObjectId`), but the cached
-            // `algorithm` / `usages` wrappers (`[[algorithm_cached]]` /
-            // `[[usages_cached]]`, §13.4) are JS objects that must survive
-            // while the key is reachable — they persist across native
-            // calls, when GC runs, so mark both if built.  The sweep tail
-            // prunes both side-stores for collected keys.
             #[cfg(feature = "engine")]
             ObjectKind::CryptoKey => {
-                if let Some(cache) = crypto_key_js_cache.get(&ObjectId(obj_idx)) {
-                    if let Some(algorithm) = cache.algorithm {
-                        mark_object(algorithm, obj_marks, work);
-                    }
-                    if let Some(usages) = cache.usages {
-                        mark_object(usages, obj_marks, work);
-                    }
-                }
+                host::crypto_key(obj_idx, crypto_key_js_cache, obj_marks, work);
             }
             // `CustomElementRegistry` is a payload-free singleton.
             // Registered constructor `ObjectId`s + pending whenDefined
@@ -814,116 +680,25 @@ pub(super) fn trace_work_list(
             // via that map's own root). S5-2.
             #[cfg(feature = "engine")]
             ObjectKind::VisualViewport => {}
-            // `URLSearchParams`'s entry list lives in
-            // `url_search_params_states` and carries only interned
-            // `StringId`s (pool-permanent).  The wrapper does have
-            // a back-edge into `usp_parent_url` (Phase 4 of slot
-            // #9.5) — when that side-table maps the searchParams
-            // `ObjectId` to a parent URL, mark the URL so a script
-            // holding only the searchParams keeps the URL alive
-            // (matches `URLSearchParams` mutation routing through
-            // `usp_parent_url` in `host::url_search_params`).
-            // Sweep tail prunes dead-key entries — same pattern
-            // as `headers_states`.
             #[cfg(feature = "engine")]
             ObjectKind::URLSearchParams => {
-                if let Some(&parent_url) = usp_parent_url.get(&ObjectId(obj_idx)) {
-                    mark_object(parent_url, obj_marks, work);
-                }
+                host::url_search_params(obj_idx, usp_parent_url, obj_marks, work);
             }
-            // `URL` per-instance state (`url_states`) holds a
-            // [`url::Url`] (pool-permanent string contents, no
-            // `ObjectId`) plus the linked `URLSearchParams`
-            // `ObjectId` allocated by the constructor for the
-            // `searchParams` IDL attribute.  Mark that link so
-            // `let p = new URL("…").searchParams; …` keeps the URL
-            // alive when only the searchParams reference is held
-            // (the `usp_parent_url` arm above is the symmetric
-            // half).  `search_params: None` (Phase 1 standalone)
-            // is a no-op.  Sweep tail prunes dead-key entries.
             #[cfg(feature = "engine")]
             ObjectKind::URL => {
-                if let Some(state) = url_states.get(&ObjectId(obj_idx)) {
-                    if let Some(sp_id) = state.search_params {
-                        mark_object(sp_id, obj_marks, work);
-                    }
-                }
+                host::url(obj_idx, url_states, obj_marks, work);
             }
-            // `FormData`'s entry list (`form_data_states`) carries
-            // Blob `ObjectId`s for `FormDataValue::Blob` entries;
-            // mark each one so the Blobs survive as long as the
-            // FormData itself is reachable.  String entries hold
-            // only pool-permanent `StringId`s.  Filenames are
-            // `StringId`s too (no marking required).
             #[cfg(feature = "engine")]
             ObjectKind::FormData => {
-                if let Some(entries) = form_data_states.get(&ObjectId(obj_idx)) {
-                    for entry in entries {
-                        if let super::super::host::form_data::FormDataValue::Blob(blob_id) =
-                            entry.value
-                        {
-                            mark_object(blob_id, obj_marks, work);
-                        }
-                    }
-                }
+                host::form_data(obj_idx, form_data_states, obj_marks, work);
             }
-            // `ReadableStream` per-instance state holds the
-            // controller / reader back-refs, queue chunks (arbitrary
-            // `JsValue`s for default streams), the source callbacks
-            // (`start` / `pull` / `cancel`), the queuing-strategy
-            // size algorithm, and the stored error reason.  All
-            // need marking so a stream that is reachable through a
-            // user variable keeps its enqueued chunks + source
-            // callbacks alive between read() ticks.
             #[cfg(feature = "engine")]
             ObjectKind::ReadableStream => {
-                if let Some(state) = readable_stream_states.get(&ObjectId(obj_idx)) {
-                    mark_object(state.controller_id, obj_marks, work);
-                    if let Some(reader_id) = state.reader_id {
-                        mark_object(reader_id, obj_marks, work);
-                    }
-                    for &(chunk, _size) in &state.queue {
-                        mark_value(chunk, obj_marks, work);
-                    }
-                    if let Some(alg) = state.size_algorithm {
-                        mark_value(alg, obj_marks, work);
-                    }
-                    if let Some(cb) = state.source_start {
-                        mark_value(cb, obj_marks, work);
-                    }
-                    if let Some(cb) = state.source_pull {
-                        mark_value(cb, obj_marks, work);
-                    }
-                    if let Some(cb) = state.source_cancel {
-                        mark_value(cb, obj_marks, work);
-                    }
-                    if let Some(uso) = state.underlying_source {
-                        mark_value(uso, obj_marks, work);
-                    }
-                    mark_value(state.stored_error, obj_marks, work);
-                }
+                host::readable_stream(obj_idx, readable_stream_states, obj_marks, work);
             }
-            // `ReadableStreamDefaultReader` owns the FIFO of
-            // pending `read()` Promises (spec §4.3.2
-            // `[[readRequests]]`) plus the cached `closed` Promise;
-            // all live in `readable_stream_reader_states`.  Mark
-            // each so a reader reachable through user code keeps
-            // its in-flight reads' Promises alive until they
-            // settle.  The stream back-ref is also marked here so
-            // a reader that has outlived the user's reference to
-            // the stream still keeps the stream alive (matches
-            // spec §4.3 ownership of the parent stream).
             #[cfg(feature = "engine")]
             ObjectKind::ReadableStreamDefaultReader => {
-                if let Some(state) = readable_stream_reader_states.get(&ObjectId(obj_idx)) {
-                    if let Some(stream_id) = state.stream_id {
-                        mark_object(stream_id, obj_marks, work);
-                    }
-                    for &p in &state.pending_read_promises {
-                        mark_object(p, obj_marks, work);
-                    }
-                    mark_object(state.closed_promise, obj_marks, work);
-                }
+                host::readable_stream_default_reader(obj_idx, readable_stream_reader_states, obj_marks, work);
             }
             // `ReadableStreamDefaultController` only carries the
             // parent stream's `ObjectId` inline; mark it so the
@@ -950,41 +725,9 @@ pub(super) fn trace_work_list(
             ObjectKind::ReadableStreamCancelStep { promise, .. } => {
                 mark_object(*promise, obj_marks, work);
             }
-            // D-9 events-modern-input (slot `#11-events-modern-input`).
-            // `DataTransfer` state holds `[SameObject]` wrapper
-            // caches + per-entry blob references — mark all
-            // reachable ObjectIds.
             #[cfg(feature = "engine")]
             ObjectKind::DataTransfer => {
-                if let Some(state) = data_transfer_states.get(&ObjectId(obj_idx)) {
-                    if let Some(items_wrapper) = state.items_wrapper {
-                        mark_object(items_wrapper, obj_marks, work);
-                    }
-                    if let Some(files_wrapper) = state.files_wrapper {
-                        mark_object(files_wrapper, obj_marks, work);
-                    }
-                    for entry in &state.items {
-                        if let super::super::host::events_modern::DataTransferEntry::File {
-                            file_id,
-                            ..
-                        } = entry
-                        {
-                            mark_object(*file_id, obj_marks, work);
-                        }
-                    }
-                    // D-14 `#11-file-api` — `file_entries` carries the
-                    // `[SameObject]` File wrapper IDs surfaced via
-                    // `DataTransfer.files`.  Mark them so the FileList
-                    // wrapper + each File survives across GC cycles
-                    // while the DataTransfer is reachable.
-                    for &file_id in &state.file_entries {
-                        mark_object(file_id, obj_marks, work);
-                    }
-                    // `drag_image_entity` is raw `entity_bits` (not an
-                    // ObjectId); the corresponding HostObject wrapper
-                    // is rooted via `HostData::wrapper_cache` separately,
-                    // so no extra mark needed here.
-                }
+                host::data_transfer(obj_idx, data_transfer_states, obj_marks, work);
             }
             // `DataTransferItem` / `DataTransferItemList` carry the
             // parent DataTransfer `ObjectId` inline; mark it so the
@@ -997,26 +740,13 @@ pub(super) fn trace_work_list(
             ObjectKind::DataTransferItemList { parent_dt_id } => {
                 mark_object(*parent_dt_id, obj_marks, work);
             }
-            // `Touch` state holds the EventTarget `target` ObjectId
-            // (HostObject / AbortSignal / etc.).  Mark it so the
-            // target survives as long as the Touch is reachable.
             #[cfg(feature = "engine")]
             ObjectKind::Touch => {
-                if let Some(state) = touch_states.get(&ObjectId(obj_idx)) {
-                    if let Some(target) = state.target {
-                        mark_object(target, obj_marks, work);
-                    }
-                }
+                host::touch(obj_idx, touch_states, obj_marks, work);
             }
-            // `TouchList` state holds the ordered Vec of member
-            // `Touch` ObjectIds; mark each.
             #[cfg(feature = "engine")]
             ObjectKind::TouchList => {
-                if let Some(state) = touch_list_states.get(&ObjectId(obj_idx)) {
-                    for &touch_id in &state.items {
-                        mark_object(touch_id, obj_marks, work);
-                    }
-                }
+                host::touch_list(obj_idx, touch_list_states, obj_marks, work);
             }
             // D-8 PR-A2 — `Range` carries only the registry ID
             // inline.  Range struct fields (start/end containers,
@@ -1087,27 +817,11 @@ pub(super) fn trace_work_list(
             ObjectKind::File => {}
             #[cfg(feature = "engine")]
             ObjectKind::FileList => {
-                if let Some(state) = file_list_data.get(&ObjectId(obj_idx)) {
-                    for &file_id in &state.file_ids {
-                        mark_object(file_id, obj_marks, work);
-                    }
-                }
+                host::file_list(obj_idx, file_list_data, obj_marks, work);
             }
             #[cfg(feature = "engine")]
             ObjectKind::FileReader => {
-                if let Some(state) = file_reader_data.get(&ObjectId(obj_idx)) {
-                    if let Some(blob) = state.target_blob {
-                        mark_object(blob, obj_marks, work);
-                    }
-                    if let Some(err) = state.error {
-                        mark_object(err, obj_marks, work);
-                    }
-                    if let super::super::host::file_reader::ReaderResult::ArrayBuffer(buf_id) =
-                        state.result
-                    {
-                        mark_object(buf_id, obj_marks, work);
-                    }
-                }
+                host::file_reader(obj_idx, file_reader_data, obj_marks, work);
             }
             // `WebSocket` / `EventSource` carry no traceable `ObjectId`
             // fields: their on* handlers + addEventListener listeners
@@ -1121,39 +835,13 @@ pub(super) fn trace_work_list(
             // collected.
             #[cfg(feature = "engine")]
             ObjectKind::WasmModule => {}
-            // D-16 `#11-wasm-vm` (WASM JS API §5.2) — `WebAssembly.Instance`.
-            // Mark `module_id` (always set at ctor time — keeps the parent
-            // Module alive) + `exports_id` if `Some` (the cached
-            // wrapper-identity-stable exports namespace per
-            // `initialize an instance object` step 3; without marking it
-            // the namespace + per-export wrappers would be collected
-            // even while the Instance is reachable, breaking the
-            // `i.exports === i.exports` identity contract).
             #[cfg(feature = "engine")]
             ObjectKind::WasmInstance => {
-                if let Some(payload) = wasm_instance_storage.get(&ObjectId(obj_idx)) {
-                    mark_object(payload.module_id, obj_marks, work);
-                    if let Some(exports_id) = payload.exports_id {
-                        mark_object(exports_id, obj_marks, work);
-                    }
-                }
+                host::wasm_instance(obj_idx, wasm_instance_storage, obj_marks, work);
             }
-            // D-16 `#11-wasm-vm` (WASM JS API §5.3) — `WebAssembly.Memory`.
-            // Mark `buffer_id` if `Some` (the cached JS `ArrayBuffer`
-            // aliasing wasm linear memory must survive while the Memory
-            // is reachable so `mem.buffer === mem.buffer` ergonomics
-            // hold; IDL has no `[SameObject]`, this is an elidex impl
-            // choice motivated by `Object.isFrozen` + identity-across-
-            // access patterns).  The stashed `view: WasmMemoryView` is
-            // not a JS ObjectId reference (engine-bridge state only), so
-            // no mark needed — drop-on-payload-drop is sufficient.
             #[cfg(feature = "engine")]
             ObjectKind::WasmMemory => {
-                if let Some(payload) = wasm_memory_storage.get(&ObjectId(obj_idx)) {
-                    if let Some(buffer_id) = payload.buffer_id {
-                        mark_object(buffer_id, obj_marks, work);
-                    }
-                }
+                host::wasm_memory(obj_idx, wasm_memory_storage, obj_marks, work);
             }
             // D-16 `#11-wasm-vm` (WASM JS API §5.4 / §5.5) —
             // `WebAssembly.Table` / `WebAssembly.Global`.  No internal
@@ -1162,21 +850,13 @@ pub(super) fn trace_work_list(
             // prunes the matching storage map.
             #[cfg(feature = "engine")]
             ObjectKind::WasmTable | ObjectKind::WasmGlobal => {}
-            // D-16 `#11-wasm-vm` (WASM JS API §5.6) — exported function.
-            // Mark `instance_id` so the parent `WasmInstance` (and
-            // through it the wasm module + linker state) survives for
-            // the lifetime of the exported function; the engine-indep
-            // `WasmFunc` clone carries its own `WasmStoreHandle` (F1
-            // D-ii) so structural shared-store invariants are preserved
-            // independently of GC.
             #[cfg(feature = "engine")]
             ObjectKind::WasmExportedFunction => {
-                if let Some(payload) = wasm_exported_func_storage.get(&ObjectId(obj_idx)) {
-                    mark_object(payload.instance_id, obj_marks, work);
-                }
+                host::wasm_exported_function(obj_idx, wasm_exported_func_storage, obj_marks, work);
             }
         }
     }
+    weak
 }
 
 fn trace_storage(storage: &PropertyStorage, obj_marks: &mut [u64], work: &mut Vec<u32>) {
@@ -1186,8 +866,8 @@ fn trace_storage(storage: &PropertyStorage, obj_marks: &mut [u64], work: &mut Ve
                 trace_property_value(slot, obj_marks, work);
             }
         }
-        PropertyStorage::Dictionary(vec) => {
-            for (_, prop) in vec {
+        PropertyStorage::Dictionary(dict) => {
+            for (_, prop) in dict.iter() {
                 trace_property_value(&prop.slot, obj_marks, work);
             }
         }

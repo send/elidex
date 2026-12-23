@@ -148,7 +148,7 @@ FROZEN = {
     "K6": ("BX-3", (
         ('read', 'read', 'let generated = dom.world().get::<&PseudoElementMarker>(child).is_ok();'),
         ('read', 'read', 'if dom.world().get::<&PseudoElementMarker>(entity).is_ok() {'),
-        ('read', 'read', 'if dom.world().get::<&PseudoElementMarker>(child).is_ok() {'),
+        ('read', 'read', '} else if dom.world().get::<&PseudoElementMarker>(child).is_ok() {'),
     )),
     "K7": ("BX-3", (
         ('read', 'read', 'self.world.get::<&crate::PseudoElementMarker>(node).is_ok()'),
@@ -699,7 +699,9 @@ KNOWN_MEMBERS = (
     ("is-root", "crates/core/elidex-render/src/builder/walk.rs", "|| ctx.dom.get_parent(entity).is_none();"),
     ("is-root", "crates/layout/elidex-layout/src/hit_test.rs", "|| dom.get_parent(entity).is_none();"),
     ("membership-walk", "crates/layout/elidex-layout-table/src/fragment.rs", "if dom.get_parent(ri.entity) == Some(thead) {"),
-    ("membership-walk", "crates/layout/elidex-layout-table/src/lib.rs", "let parent = dom.get_parent(all_rows[i].entity);"),
+    # BF-2 stores the group on each row. The first-row parent lookup now identifies
+    # the owner of a positioned range, not the group used for track sizing.
+    ("membership-walk", "crates/layout/elidex-layout-table/src/structure.rs", "if let Some(entity) = dom.get_parent(rows[group.start_row].entity) {"),
     ("membership-walk", "crates/core/elidex-render/src/builder/paint/mod.rs", "current = dom.get_parent(current)?;"),
     ("membership-walk", "crates/core/elidex-render/src/builder/walk.rs", "let parent = dom.get_parent(current)?;"),
     ("membership-walk", "crates/dom/elidex-a11y/src/tree.rs", "let mut parent = dom.get_parent(entity);"),

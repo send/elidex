@@ -95,21 +95,8 @@ pub enum BgPositionAxis {
     Length(f32),
     /// Percentage (0.0 = start, 100.0 = end).
     Percentage(f32),
-    /// Edge offset: `right 10px` → `Edge(Right, 10.0)`.
-    Edge(PositionEdge, f32),
-}
-
-/// Named edge for background-position offsets.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum PositionEdge {
-    /// Left edge (default for x-axis).
-    Left,
-    /// Right edge.
-    Right,
-    /// Top edge (default for y-axis).
-    Top,
-    /// Bottom edge.
-    Bottom,
+    /// Percentage of the used basis plus an absolute offset in CSS pixels.
+    Mixed { percent: f32, px: f32 },
 }
 
 /// Background size for a single layer.
@@ -129,14 +116,8 @@ impl Default for BgSize {
     }
 }
 
-/// A dimension value for background-size.
-#[derive(Clone, Debug, PartialEq)]
-pub enum BgSizeDimension {
-    /// Length in pixels.
-    Length(f32),
-    /// Percentage of the painting area.
-    Percentage(f32),
-}
+/// Size and position have the same computed length-percentage representation.
+pub type BgSizeDimension = BgPositionAxis;
 
 /// Background repeat for a single layer.
 #[derive(Clone, Debug, PartialEq)]
@@ -194,35 +175,90 @@ pub enum BgAttachment {
     Local,
 }
 
-/// A single resolved background layer.
+/// Nonempty comma-separated values of one background longhand.
 #[derive(Clone, Debug, PartialEq)]
-pub struct BackgroundLayer {
-    /// The background image for this layer.
-    pub image: BackgroundImage,
-    /// Position within the positioning area.
-    pub position: BgPosition,
-    /// Size of the background image.
-    pub size: BgSize,
-    /// Repeat mode.
-    pub repeat: BgRepeat,
-    /// Positioning area (where position is calculated against).
-    pub origin: BoxArea,
-    /// Painting area (where the image is clipped to).
-    pub clip: BoxArea,
-    /// Attachment mode.
-    pub attachment: BgAttachment,
+pub struct BackgroundList<T>(std::sync::Arc<[T]>);
+
+impl<T> BackgroundList<T> {
+    /// Construct one longhand value.
+    #[must_use]
+    pub fn single(value: T) -> Self {
+        Self(std::sync::Arc::new([value]))
+    }
+    /// Reject an empty list so used-layer matching always has a valid divisor.
+    pub fn from_values(values: impl Iterator<Item = T>) -> Option<Self> {
+        let items: std::sync::Arc<[T]> = values.collect();
+        (!items.is_empty()).then_some(Self(items))
+    }
+    #[must_use]
+    pub fn values(&self) -> &[T] {
+        &self.0
+    }
+    fn at(&self, i: usize) -> &T {
+        &self.0[i % self.0.len()]
+    }
 }
 
-impl Default for BackgroundLayer {
-    fn default() -> Self {
-        Self {
-            image: BackgroundImage::None,
-            position: BgPosition::default(),
-            size: BgSize::default(),
-            repeat: BgRepeat::default(),
-            origin: BoxArea::PaddingBox,
-            clip: BoxArea::BorderBox,
-            attachment: BgAttachment::Scroll,
-        }
+/// CSS Backgrounds 3 §2.1. Match lists only for painting, never for serialization.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BackgroundLists {
+    pub images: BackgroundList<BackgroundImage>,
+    pub positions: BackgroundList<BgPosition>,
+    pub sizes: BackgroundList<BgSize>,
+    pub repeats: BackgroundList<BgRepeat>,
+    pub origins: BackgroundList<BoxArea>,
+    pub clips: BackgroundList<BoxArea>,
+    pub attachments: BackgroundList<BgAttachment>,
+}
+
+impl BackgroundLists {
+    #[must_use]
+    pub fn initial() -> &'static Self {
+        static INITIAL: std::sync::LazyLock<BackgroundLists> =
+            std::sync::LazyLock::new(|| BackgroundLists {
+                images: BackgroundList::single(BackgroundImage::None),
+                positions: BackgroundList::single(BgPosition::default()),
+                sizes: BackgroundList::single(BgSize::default()),
+                repeats: BackgroundList::single(BgRepeat::default()),
+                origins: BackgroundList::single(BoxArea::PaddingBox),
+                clips: BackgroundList::single(BoxArea::BorderBox),
+                attachments: BackgroundList::single(BgAttachment::Scroll),
+            });
+        &INITIAL
     }
+    /// CSS Backgrounds 3 §2.2 includes even a final none image.
+    #[must_use]
+    pub fn color_clip(&self) -> BoxArea {
+        *self.clips.at(self.images.values().len() - 1)
+    }
+    /// Iterate in declaration order without expanding shorter lists.
+    pub fn layers(
+        &self,
+    ) -> impl DoubleEndedIterator<Item = BackgroundLayer<'_>> + ExactSizeIterator {
+        self.images
+            .values()
+            .iter()
+            .enumerate()
+            .map(|(i, image)| BackgroundLayer {
+                image,
+                position: self.positions.at(i),
+                size: self.sizes.at(i),
+                repeat: self.repeats.at(i),
+                origin: *self.origins.at(i),
+                clip: *self.clips.at(i),
+                attachment: *self.attachments.at(i),
+            })
+    }
+}
+
+/// A borrowed view of one used layer, indexed by its original image slot.
+#[derive(Debug)]
+pub struct BackgroundLayer<'a> {
+    pub image: &'a BackgroundImage,
+    pub position: &'a BgPosition,
+    pub size: &'a BgSize,
+    pub repeat: &'a BgRepeat,
+    pub origin: BoxArea,
+    pub clip: BoxArea,
+    pub attachment: BgAttachment,
 }

@@ -9,7 +9,7 @@ use std::time::Duration;
 /// PR-A: a content-initiated frame must **wake** the browser event loop so it
 /// reaches a rendering opportunity (WHATWG HTML §8.1.7.3) under
 /// `ControlFlow::Wait`. Inject a counting `WakeHandle` and assert the initial
-/// `DisplayListReady` send (via `notify_browser`) invoked it.
+/// `DisplayListReady` send (via `BrowserChannel`) invoked it.
 #[test]
 fn content_thread_wake_fires_on_display_list() {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -40,7 +40,7 @@ fn content_thread_wake_fires_on_display_list() {
     let msg = browser.recv_timeout(Duration::from_secs(5)).unwrap();
     assert!(matches!(msg, ContentToBrowser::DisplayListReady(_)));
 
-    // The send routes through `notify_browser`, which calls `wake()` right after
+    // The send routes through `BrowserChannel`, which calls `wake()` right after
     // the channel send — poll briefly for it to land (the wake runs on the
     // content thread a hair after the message is enqueued).
     let mut fired = false;
@@ -926,4 +926,32 @@ fn visibilitychange_fires_at_document_with_bubbles_true() {
         state.pipeline.runtime.eval_string("seen.join('|')"),
         "true,true,false,false"
     );
+}
+
+#[test]
+fn hidden_repaint_keeps_page_timer_script_and_ipc_running() {
+    let (mut state, browser) = build_test_content_state("<body><div id='probe'></div></body>", "");
+    super::test_support::drain_browser(&browser);
+    browser
+        .send(BrowserToContent::VisibilityChanged { visible: false })
+        .unwrap();
+    let mut last_frame = std::time::Instant::now();
+    assert!(super::event_loop::pump_turn(&mut state, &mut last_frame).is_continue());
+    assert!(!state.system_visible);
+    super::test_support::drain_browser(&browser);
+    let result = state.pipeline.eval_script(
+        "setTimeout(()=>document.getElementById('probe').setAttribute('data-fired','yes'),0);",
+    );
+    assert!(result.outcome.is_ok());
+    for _ in 0..10 {
+        if state.pipeline.runtime.next_timer_deadline().is_none() {
+            break;
+        }
+        assert!(super::event_loop::pump_turn(&mut state, &mut last_frame).is_continue());
+    }
+    assert_eq!(
+        probe_attr(&state.pipeline, "probe", "data-fired").as_deref(),
+        Some("yes")
+    );
+    assert!(super::test_support::count_display_lists(&browser) > 0);
 }

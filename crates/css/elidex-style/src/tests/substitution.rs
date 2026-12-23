@@ -6,6 +6,66 @@ fn computed_custom(declarations: &str, property: &str) -> String {
 }
 
 #[test]
+fn list_style_type_substitution_and_inheritance() {
+    use elidex_plugin::ListStyleType;
+    for name in ["list-style-type", "list-style"] {
+        for (tokens, expected) in [
+            ("upper-latin", ListStyleType::UpperLatin),
+            ("square inside inside", ListStyleType::LowerAlpha),
+        ] {
+            let (_, _, style) = resolve_single(&format!(
+                "body {{ list-style-type: lower-alpha }} div {{ --s: {tokens}; {name}: disc; {name}: var(--s) }}"
+            ));
+            assert_eq!(style.list_style_type, expected, "{name}: {tokens}");
+        }
+    }
+}
+
+#[test]
+fn list_style_position_inheritance_and_resets() {
+    for (css, position, kind) in [
+        ("", "inside", "circle"),
+        ("list-style: inherit", "inside", "circle"),
+        ("list-style: unset", "inside", "circle"),
+        ("list-style: initial", "outside", "disc"),
+        ("list-style-position: initial", "outside", "circle"),
+        ("list-style-position: outside inside", "inside", "circle"),
+        ("list-style: square", "outside", "square"),
+        ("list-style: inside", "inside", "disc"),
+        (
+            "list-style-position: outside !important; list-style: inside none",
+            "outside",
+            "none",
+        ),
+        (
+            "list-style: none outside; list-style-position: InSiDe",
+            "inside",
+            "none",
+        ),
+        ("--s: outside none; list-style: var(--s)", "outside", "none"),
+        (
+            "list-style: outside; list-style: var(--missing)",
+            "inside",
+            "circle",
+        ),
+    ] {
+        let (_, _, style) = resolve_single(&format!(
+            "body {{ list-style-position: inside; list-style-type: circle }} div {{ {css} }}"
+        ));
+        assert_eq!(
+            serialize_resolved_value("list-style-position", &style),
+            position,
+            "{css}"
+        );
+        assert_eq!(
+            serialize_resolved_value("list-style-type", &style),
+            kind,
+            "{css}"
+        );
+    }
+}
+
+#[test]
 fn substitutions_preserve_token_boundaries_and_source() {
     for (declarations, expected) in [
         ("--x:a/*b*/; --m:var(--x)*", "a/*b*/*"),
@@ -169,16 +229,16 @@ fn literal_and_substituted_background_reset_the_prior_image() {
     for declaration in [
         "background:red",
         "--red:red; background:var(--red)",
-        "--bad:20px; background:var(--bad)",
+        "--bad:none none; background:var(--bad)",
     ] {
         let sheet = elidex_css::parse_stylesheet_with_registry(
             &format!("body {{background-image:url(picture.png); {declaration} }}"),
             Origin::Author,
-            Some(registry),
+            registry,
         );
         let (mut dom, _, _, body) = build_simple_dom();
         resolve_styles(&mut dom, &[&sheet], Size::new(800., 600.));
-        assert!(get_style(&dom, body).background_layers.is_none());
+        assert!(get_style(&dom, body).background_lists.is_none());
         let sheets = [&sheet];
         let entries = super::super::cascade::collect_and_cascade(
             body,
@@ -192,7 +252,7 @@ fn literal_and_substituted_background_reset_the_prior_image() {
         if declaration.contains("--bad") {
             let result =
                 super::super::resolve::resolve_candidates(&entries, &ComputedStyle::default());
-            for member in elidex_css::shorthand_longhands("background") {
+            for member in elidex_css::declaration_members("background", Some(registry)) {
                 assert_eq!(result.ordinary()[member.as_str()], &CssValue::Unset);
             }
         }
@@ -211,7 +271,7 @@ fn producing_rules_keep_their_admitting_registry() {
     let first = parse_stylesheet_with_registry(
         "body {transform:rotate(5deg)}",
         Origin::Author,
-        Some(&registered),
+        &registered,
     );
     let frozen = first.grammar_registry.as_ref().unwrap();
     assert!(std::ptr::eq(
@@ -229,7 +289,7 @@ fn producing_rules_keep_their_admitting_registry() {
             let second = parse_stylesheet_with_registry(
                 &format!("body {{{source}}}"),
                 Origin::Author,
-                Some(if supported { &registered } else { &empty }),
+                if supported { &registered } else { &empty },
             );
             let count = second.rules[0]
                 .declarations
@@ -246,7 +306,7 @@ fn producing_rules_keep_their_admitting_registry() {
                     "body {transform:rotate(5deg)}"
                 },
                 Origin::Author,
-                Some(&registered),
+                &registered,
             );
             let result = get_style(&dom, body).transform;
             resolve_styles(&mut dom, &[&expected], Size::new(800., 600.));
@@ -267,7 +327,7 @@ fn animation_style_reads_the_resolved_winners() {
             let sheet = elidex_css::parse_stylesheet_with_registry(
                 &format!("body {{ --a:fade; animation-name:{value} }}"),
                 Origin::Author,
-                Some(registry),
+                registry,
             );
             let (mut dom, _, _, body) = build_simple_dom();
             resolve_styles(&mut dom, &[&sheet], Size::new(800., 600.));
@@ -397,7 +457,7 @@ fn valid_authored_font_family_winners_are_typed_lists() {
         let sheet = elidex_css::parse_stylesheet_with_registry(
             &format!("body {{{decls}}}"),
             Origin::Author,
-            Some(default_css_property_registry()),
+            default_css_property_registry(),
         );
         let (dom, _, _, body) = build_simple_dom();
         let sheets = [&sheet];
@@ -444,7 +504,6 @@ fn receiving_grammars_match_direct_declarations() {
         ("font-family", "monospace"),
         ("border-top", "2px solid red"),
         ("border-spacing", "2px 3px"),
-        ("background", "#0d1117"),
         ("margin", "2px 3px"),
         ("border-radius", "2px"),
         ("grid-template", "10px / 1fr"),
@@ -512,7 +571,7 @@ fn external_shorthand_is_admitted_only_by_its_producer() {
     let first = elidex_css::parse_stylesheet_with_registry(
         "body {test-margin:7}",
         Origin::Author,
-        Some(&registered),
+        &registered,
     );
     for (value, number, expected) in [
         ("var(--x)", "2", "2px"),
@@ -523,7 +582,7 @@ fn external_shorthand_is_admitted_only_by_its_producer() {
             let sheet = elidex_css::parse_stylesheet_with_registry(
                 &format!("body {{--x:{number};test-margin:{value}}}"),
                 Origin::Author,
-                Some(if supported { &registered } else { &empty }),
+                if supported { &registered } else { &empty },
             );
             assert_eq!(
                 sheet.rules[0].declarations.len(),
@@ -540,7 +599,7 @@ fn external_shorthand_is_admitted_only_by_its_producer() {
 }
 
 #[test]
-fn inline_registry_and_builtin_shadow_grammar_are_distinct() {
+fn inline_and_shadow_share_registered_grammar_after_substitution() {
     let (mut dom, _, _, body) = build_simple_dom();
     let child = dom.create_element_ownerless_fixture("div", Attributes::default());
     dom.append_child(body, child);
@@ -555,19 +614,20 @@ fn inline_registry_and_builtin_shadow_grammar_are_distinct() {
     );
     resolve_styles(&mut dom, &[&ua], Size::new(800., 600.));
     let style = get_style(&dom, child);
-    assert!(style.transform.is_empty());
+    assert!(!style.transform.is_empty());
     assert_eq!(style.color, CssColor::RED);
-    let mut transforms = Vec::new();
+    let inline = dom.create_element_ownerless_fixture("div", Attributes::default());
+    dom.append_child(body, inline);
+    resolve_styles(&mut dom, &[&ua], Size::new(800., 600.));
+    assert!(get_style(&dom, inline).transform.is_empty());
     for input in ["transform:rotate(15deg)", "transform:var(--motion)"] {
         dom.world_mut()
-            .get::<&mut Attributes>(child)
+            .get::<&mut Attributes>(inline)
             .unwrap()
             .set("style", input);
         resolve_styles(&mut dom, &[&ua], Size::new(800., 600.));
-        transforms.push(get_style(&dom, child).transform);
+        assert_eq!(style.transform, get_style(&dom, inline).transform);
     }
-    assert!(!transforms[0].is_empty());
-    assert_eq!(transforms[0], transforms[1]);
 }
 
 #[test]

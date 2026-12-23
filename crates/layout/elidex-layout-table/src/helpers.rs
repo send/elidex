@@ -4,7 +4,7 @@
 //! and the `TableColumnInput` parameter struct.
 
 use elidex_ecs::{Attributes, EcsDom, Entity};
-use elidex_layout_block::{horizontal_pb, sanitize_border, LayoutEnv, LayoutInput};
+use elidex_layout_block::{horizontal_pb, LayoutEnv, LayoutInput};
 use elidex_plugin::{
     BoxSizing, ComputedStyle, Dimension, Display, EdgeSizes, LayoutBox, Point, Rect, TableLayout,
 };
@@ -28,21 +28,6 @@ pub(crate) fn box_total_height(lb: &LayoutBox) -> f32 {
         + lb.padding.bottom
         + lb.border.bottom
         + lb.margin.bottom
-}
-
-/// Cell width adjusted for the collapsed border half-width model.
-#[inline]
-#[must_use]
-pub(crate) fn collapse_adjusted_width(
-    cell_width: f32,
-    is_collapse: bool,
-    cb: &CollapsedBorders,
-) -> f32 {
-    if is_collapse {
-        (cell_width - cb.left / 2.0 - cb.right / 2.0).max(0.0)
-    } else {
-        cell_width
-    }
 }
 
 /// Build the final `LayoutBox` for the table element.
@@ -192,41 +177,12 @@ pub(crate) fn col_span_count(dom: &EcsDom, entity: Entity) -> usize {
 // Table height
 // ---------------------------------------------------------------------------
 
-/// Resolve the table's content height.
-#[must_use]
-pub(crate) fn resolve_table_height(
-    style: &ComputedStyle,
-    containing_height: Option<f32>,
-    v_pb: f32,
-    min_height: f32,
-) -> f32 {
-    let explicit = match style.height {
-        Dimension::Length(px) if px.is_finite() => {
-            if style.box_sizing == BoxSizing::BorderBox {
-                Some((px - v_pb).max(0.0))
-            } else {
-                Some(px)
-            }
-        }
-        Dimension::Percentage(pct) => containing_height.map(|ch| {
-            let resolved = ch * pct / 100.0;
-            if style.box_sizing == BoxSizing::BorderBox {
-                (resolved - v_pb).max(0.0)
-            } else {
-                resolved
-            }
-        }),
-        _ => None,
-    };
-    explicit.unwrap_or(min_height).max(min_height)
-}
-
 /// Clamp the unassigned physical content extent of an empty table.
 pub(super) fn constrain_empty_extent(
     natural: f32,
     min: Dimension,
     max: Dimension,
-    reference: f32,
+    reference: Option<f32>,
     edges: f32,
     sizing: BoxSizing,
 ) -> f32 {
@@ -327,18 +283,24 @@ pub(crate) fn compute_column_widths(
             .map(|(i, cell)| {
                 // Layout cell with a very small width to get min-content,
                 // and with a very large width to get max-content.
-                let min_input = LayoutInput::probe(env, 1.0);
-                let min_lb = (env.layout_child)(dom, cell.entity, &min_input).layout_box;
-                let max_input = LayoutInput::probe(env, f32::MAX / 4.0);
-                let max_lb = (env.layout_child)(dom, cell.entity, &max_input).layout_box;
-                let cs = elidex_layout_block::get_style(dom, cell.entity);
-                let p = elidex_layout_block::resolve_padding(&cs, available_for_cols);
-                let b = sanitize_border(&cs);
-                let cell_h_pb = horizontal_pb(&p, &b);
-                // min-content = content width from narrow probe + cell pb
-                let mut min_w = min_lb.content.size.width + cell_h_pb;
-                // max-content = content width from wide probe + cell pb
-                let mut max_w = max_lb.content.size.width + cell_h_pb;
+                // CSS Tables 3 §3.8.2 and CSS Sizing 3 §5.2.1: cyclic
+                // percentage padding contributes zero in both probes. Take
+                // the offsets from the box the child actually measured.
+                let mut measure = |available| {
+                    let input = LayoutInput {
+                        basis: elidex_layout_block::PercentageBasis::new(
+                            None,
+                            None,
+                            style.writing_mode,
+                        ),
+                        ..LayoutInput::probe(env, available)
+                    };
+                    let lb = (env.layout_child)(dom, cell.entity, &input).layout_box;
+                    lb.content.size.width + horizontal_pb(&lb.padding, &lb.border)
+                };
+                let mut min_w = measure(1.);
+                let mut max_w = measure(f32::MAX / 4.);
+
                 // In the collapsing border model, subtract collapsed border half-widths
                 // from intrinsic sizes (CSS 2.1 §17.6.2).
                 if is_collapse {

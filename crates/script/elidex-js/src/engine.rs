@@ -13,8 +13,8 @@ use elidex_css::media::{ColorScheme, ReducedMotion};
 use elidex_ecs::Entity;
 use elidex_script_session::{
     DispatchEvent, EvalResult, HistoryAction, HistoryStepEvents, HostDriver,
-    IdbVersionChangeRequest, ListenerId, MutationRecord, NavigationRequest, ParentMessage,
-    ScriptContext, ScriptEngine, ScriptFailure, StorageChange, WindowOpenIntent,
+    IdbVersionChangeRequest, ListenerId, MutationRecord, NavigationRequest, ScriptContext,
+    ScriptEngine, ScriptFailure, StorageChange, WindowOpenIntent,
 };
 
 use crate::vm::host_data::HostData;
@@ -167,8 +167,7 @@ impl ElidexJsEngine {
     /// reentrancy-guarded, so re-running them after an `eval`-only batch (whose
     /// queues are already empty) is an idempotent no-op.
     fn settle_tasks_and_reactions(&mut self) {
-        self.vm.inner.drain_tasks();
-        self.vm.inner.flush_ce_reactions();
+        self.vm.inner.settle_tasks_and_reactions();
     }
 }
 
@@ -209,8 +208,16 @@ impl ScriptEngine for ElidexJsEngine {
         // here so the bound raw pointers stay valid. `vm.eval` runs the full
         // post-script microtask + task + CE checkpoint internally (HTML §8.1.4.4
         // "clean up after running script").
+        //
+        // A failure is reported here, once, so a caller may ignore the result
+        // (step 8.3.1 "Report an exception").  HTML reports before the
+        // clean-up; `vm.eval` has run it already, so the drains' own reports
+        // come first (`#11-html-report-an-exception`).
         let r = self.vm.eval(source).map(|_| ());
-        eval_result(r.map_err(|e| self.vm.inner.exception_text(&e)))
+        eval_result(r.map_err(|e| {
+            self.vm.inner.report_exception("JS Script Error", &e);
+            self.vm.inner.exception_text(&e)
+        }))
     }
 
     fn call_listener(
@@ -242,9 +249,14 @@ impl ScriptEngine for ElidexJsEngine {
         // invocation, so the callable the reconcile leaves is invoked as is.
         // No-op for `addEventListener` listeners.
         if is_handler {
-            self.vm
+            if let Err(error) = self
+                .vm
                 .inner
-                .ensure_event_handler_current(current_target, listener_id);
+                .ensure_event_handler_current(current_target, listener_id)
+            {
+                self.vm.inner.report_exception("JS Listener Error", &error);
+                return Err(ScriptFailure);
+            }
         }
 
         // 1. Resolve the listener function ObjectId from HostData's
@@ -540,14 +552,19 @@ impl HostDriver for ElidexJsEngine {
             .is_some_and(HostData::take_pending_focus)
     }
 
-    fn take_pending_parent_messages(&mut self) -> Vec<ParentMessage> {
-        self.vm
-            .host_data()
-            .map_or_else(Vec::new, HostData::take_pending_parent_messages)
+    fn install_window_routes(&mut self, routes: elidex_script_session::WindowRoutes) {
+        if let Some(host) = self.vm.host_data() {
+            host.window_routes = Some(routes);
+        }
     }
 
     fn next_timer_deadline(&self) -> Option<Instant> {
         self.vm.inner.next_timer_deadline()
+    }
+
+    fn has_queued_tasks(&self) -> bool {
+        let vm = &self.vm.inner;
+        !vm.pending_tasks.is_empty() || !vm.pending_rejections.is_empty()
     }
 
     fn sw_controller_scope(&self) -> Option<url::Url> {
@@ -651,9 +668,6 @@ impl HostDriver for ElidexJsEngine {
     }
 
     fn storage_origin_key(&self) -> String {
-        // Delegate to the same VM serialization the send side uses
-        // (`pending_tasks.rs` resolves `targetOrigin == "/"` via this), so the
-        // receive-side gate key is byte-identical to `ParentMessage.target_origin`.
         self.vm.inner.storage_origin_key()
     }
 

@@ -4,6 +4,71 @@ use super::*;
 use elidex_ecs::PseudoElementMarker;
 use elidex_plugin::{ContentItem, ContentValue, ListStyleType};
 
+#[test]
+fn list_style_text_marker_adds_one_period() {
+    use elidex_plugin::{ComputedStyle, Display, LayoutBox};
+    use elidex_text::{shape_text, to_fontdb_style};
+
+    let fonts = FontDatabase::new();
+    for (kind, value, bare) in [
+        (ListStyleType::DecimalLeadingZero, 1, "01"),
+        (ListStyleType::LowerRoman, 4, "iv"),
+        (ListStyleType::UpperRoman, 4, "IV"),
+        (ListStyleType::LowerAlpha, 27, "aa"),
+        (ListStyleType::LowerLatin, 27, "aa"),
+        (ListStyleType::UpperAlpha, 27, "AA"),
+        (ListStyleType::UpperLatin, 27, "AA"),
+    ] {
+        let style = ComputedStyle {
+            display: Display::ListItem,
+            font_family: test_font_family_strings(),
+            list_style_type: kind,
+            counter_increment: vec![("list-item".into(), value)],
+            ..ComputedStyle::default()
+        };
+        let font = fonts
+            .query(
+                &families_as_refs(&style.font_family),
+                style.font_weight,
+                to_fontdb_style(style.font_style),
+            )
+            .expect("marker test needs a font with Latin letters, digits and period");
+        let expected = shape_text(&fonts, font, style.font_size, &format!("{bare}.")).unwrap();
+        let expected_ids: Vec<_> = expected
+            .glyphs
+            .iter()
+            .map(|g| u32::from(g.glyph_id))
+            .collect();
+        assert!(!expected_ids.is_empty() && !expected_ids.contains(&0));
+        let (mut dom, item) = setup_block_element(
+            style,
+            LayoutBox {
+                content: Rect::new(60.0, 0.0, 200.0, 30.0),
+                ..LayoutBox::default()
+            },
+        );
+        elidex_style::resolve_generated_content(&mut dom);
+        assert_eq!(
+            dom.world()
+                .get::<&elidex_ecs::ListItemMarker>(item)
+                .unwrap()
+                .0,
+            bare
+        );
+        let list = build_display_list(&dom, &fonts);
+        let text: Vec<_> = list
+            .iter()
+            .filter_map(|item| match item {
+                DisplayItem::Text { glyphs, .. } => Some(glyphs),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(text.len(), 1, "{kind}");
+        let actual: Vec<_> = text[0].iter().map(|g| g.glyph_id).collect();
+        assert_eq!(actual, expected_ids, "{kind}");
+    }
+}
+
 // ---------------------------------------------------------------------------
 // 1. list_marker_uses_counter_state — decimal markers still work
 // ---------------------------------------------------------------------------

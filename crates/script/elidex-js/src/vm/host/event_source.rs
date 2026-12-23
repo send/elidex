@@ -328,7 +328,7 @@ fn native_event_source_constructor(
 ///
 /// - `undefined` / `null` / missing → default `EventSourceInit { withCredentials: false }`.
 /// - Object → read `withCredentials` via the prototype chain
-///   (`coerce::get_property`); apply `ToBoolean` (defaults to
+///   and apply `ToBoolean` (defaults to
 ///   `false` when the property is missing or `undefined`).
 /// - Other primitives throw `TypeError` under WebIDL §3.2.17 step 1.
 fn parse_event_source_init(
@@ -342,16 +342,7 @@ fn parse_event_source_init(
         JsValue::Undefined | JsValue::Null => Ok(false),
         JsValue::Object(obj_id) => {
             let key = PropertyKey::String(ctx.vm.well_known.with_credentials);
-            let raw = match super::super::coerce::get_property(ctx.vm, obj_id, key) {
-                Some(super::super::coerce::PropertyResult::Data(v)) => v,
-                Some(super::super::coerce::PropertyResult::Getter(g)) => {
-                    // Honour user-side getter side-effects (matches
-                    // WebIDL dictionary semantics + the EventInit
-                    // precedent at `events.rs::parse_event_init`).
-                    ctx.vm.call(g, JsValue::Object(obj_id), &[])?
-                }
-                None => JsValue::Undefined,
-            };
+            let raw = ctx.get_property_value(obj_id, key)?;
             Ok(super::super::coerce::to_boolean(ctx.vm, raw))
         }
         _ => Err(VmError::type_error(

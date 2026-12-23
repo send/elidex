@@ -22,14 +22,16 @@ fn do_layout_grid_fragmented(
 ) -> LayoutOutcome {
     let input = LayoutInput {
         available_height_if_indefinite: None,
-        containing_width_definite: true,
+        basis: elidex_layout_block::PercentageBasis::horizontal(CssSize {
+            width: containing_width,
+            height: containing_height,
+        }),
         item_context: elidex_layout_block::ItemContext::NormalFlow,
         assigned: elidex_layout_block::UsedAssignment::default(),
         containing: CssSize {
             width: containing_width,
             height: containing_height,
         },
-        containing_inline_size: containing_width,
         offset,
         font_db,
         depth,
@@ -799,5 +801,35 @@ fn resume_with_child_break_tokens() {
             }
             other => panic!("expected Grid break token, got {other:?}"),
         }
+    }
+}
+
+#[test]
+fn percentage_gap_is_discarded_at_forced_and_automatic_breaks() {
+    for forced in [false, true] {
+        let mut container = grid_container(1);
+        container.row_gap = Dimension::Percentage(10.);
+        let mut second = grid_item(50.);
+        if forced {
+            second.break_before = BreakValue::Page;
+        }
+        let (mut dom, root, _) = make_grid_dom(container, &[grid_item(50.), second]);
+        let out = do_layout_grid_fragmented(
+            &mut dom,
+            root,
+            100.,
+            None,
+            Point::ZERO,
+            &FontDatabase::new(),
+            0,
+            layout_block_only,
+            Some(FragmentainerContext {
+                available_block_size: 100.,
+                fragmentation_type: FragmentationType::Page,
+            }),
+            None,
+        );
+        assert_eq!(out.break_token.unwrap().consumed_block_size, 50.);
+        assert_eq!(out.layout_box.content.size.height, 50.);
     }
 }

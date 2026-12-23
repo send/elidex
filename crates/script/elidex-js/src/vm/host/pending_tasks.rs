@@ -49,6 +49,7 @@ use super::super::value::{
 use super::super::VmInner;
 use super::event_target_dispatch::dispatch_script_event;
 use super::structured_clone::clone_value;
+use elidex_script_session::{TargetOrigin, WindowMessage};
 
 // ---------------------------------------------------------------------------
 // Task variants
@@ -63,11 +64,9 @@ use super::structured_clone::clone_value;
 /// the caller synchronously.
 #[derive(Clone, Debug)]
 pub(crate) enum PendingTask {
-    /// The same-window path queues cloned data after comparing targetOrigin.
-    /// It captures the serialized sender origin at enqueue time. HTML §9.3.3
-    /// checks the target origin in queued step 8.1 and reads the sender origin
-    /// in 8.2 (#11-postmessage-target-origin-opaque-compare).
+    /// HTML §9.3.3 step 8.1 checks the receiving document at dispatch.
     PostMessage {
+        target_origin: TargetOrigin,
         target_window_id: ObjectId,
         data: JsValue,
         origin_sid: StringId,
@@ -151,6 +150,11 @@ pub(crate) enum PendingTask {
         old_url_sid: StringId,
         new_url_sid: StringId,
     },
+    /// HTML §8.1.4.7 "notify about rejected promises" step 4: report the
+    /// promises that were rejected without a handler at a microtask checkpoint
+    /// (`natives_promise.rs`).  Being a task, it runs outside every other
+    /// event's dispatch, and its listeners' microtasks end with it.
+    NotifyRejectedPromises { promises: Vec<ObjectId> },
 }
 
 // ---------------------------------------------------------------------------
@@ -222,16 +226,38 @@ impl VmInner {
         self.task_drain_depth = self.task_drain_depth.saturating_sub(1);
     }
 
+    /// The end of an engine turn: run the queued tasks, then the custom-element
+    /// reactions, until neither leaves a task: a reaction can queue one
+    /// (`postMessage`, a rejected promise), and no loop is woken for it.
+    pub(crate) fn settle_tasks_and_reactions(&mut self) {
+        loop {
+            self.drain_tasks();
+            self.flush_ce_reactions();
+            if self.task_drain_depth > 0 {
+                // Inside a running task: its own turn continues.
+                return;
+            }
+            if self.pending_tasks.is_empty() {
+                break;
+            }
+        }
+        self.rejections_reported_this_turn = false;
+    }
+
     #[allow(clippy::needless_pass_by_value)] // task is destructured then dropped; ownership matches a one-shot run
     fn execute_task(&mut self, task: PendingTask) {
         match task {
             PendingTask::PostMessage {
+                target_origin,
                 target_window_id,
                 data,
                 origin_sid,
                 last_event_id_sid,
                 source_window_id,
             } => {
+                if !target_origin.permits(&self.document_origin()) {
+                    return;
+                }
                 dispatch_post_message(
                     self,
                     target_window_id,
@@ -286,6 +312,10 @@ impl VmInner {
                 new_url_sid,
             } => {
                 super::history_events::dispatch_hashchange_task(self, old_url_sid, new_url_sid);
+            }
+            PendingTask::NotifyRejectedPromises { promises } => {
+                self.rejections_reported_this_turn = true;
+                super::super::natives_promise::report_rejected_promises(self, &promises);
             }
         }
     }
@@ -469,9 +499,21 @@ fn dispatch_post_message(
 #[allow(clippy::similar_names)] // arg1 mirrors WebIDL parameter indexing
 pub(super) fn native_window_post_message(
     ctx: &mut NativeContext<'_>,
-    _this: JsValue,
+    this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
+    // Web IDL §3.7. An ordinary operation uses its receiver before conversion.
+    let target = match this {
+        JsValue::Undefined | JsValue::Null => None,
+        JsValue::Object(id) if id == ctx.vm.global_object => None,
+        JsValue::Object(id) => Some(
+            ctx.vm
+                .remote_window(id)
+                .cloned()
+                .ok_or_else(|| VmError::type_error("Expected a Window receiver"))?,
+        ),
+        _ => return Err(VmError::type_error("Expected a Window receiver")),
+    };
     // 1. Binding-level arg count check (WebIDL "not enough
     //    arguments" — sync TypeError before §9.3.3 proper).
     let Some(&message) = args.first() else {
@@ -485,105 +527,48 @@ pub(super) fn native_window_post_message(
     let arg1 = args.get(1).copied().unwrap_or(JsValue::Undefined);
     let (target_origin, transfer_val) = extract_signature(ctx, arg1, args.get(2).copied())?;
 
-    // 3. targetOrigin parse + validate FIRST.  The window-post-message steps
-    //    (WHATWG HTML §9.3.3) order the targetOrigin parse (steps 4–5, the
-    //    SyntaxError source) BEFORE StructuredSerializeWithTransfer (step 7,
-    //    the DataCloneError source covering BOTH the transfer list AND the
-    //    message clone).  So an invalid `targetOrigin` combined with a
-    //    non-empty transfer list — or an uncloneable message — must surface
-    //    SyntaxError, never DataCloneError.  One parse, shared by both routing
-    //    paths below (one spec order, two contexts): `validate_target_origin`
-    //    returns the parsed URL, or `None` for the `"*"` / `"/"` keywords.
-    let target_origin_str = ctx.vm.strings.get_utf8(target_origin);
-    let parsed_target = validate_target_origin(ctx.vm, &target_origin_str)?;
+    // Finish Web IDL conversion before the HTML §9.3.3 window post
+    // message steps. Parse targetOrigin before checking transfer support.
+    let transfer = super::structured_clone_binding::TransferList::convert(ctx, transfer_val)?;
+    // One document per VM. Restricted methods execute in the caller's realm.
+    let origin = ctx.vm.document_origin();
+    let text = ctx.vm.strings.get_utf8(target_origin);
+    let target_origin = TargetOrigin::resolve(&text, &origin).map_err(|_| {
+        VmError::dom_exception(
+            ctx.vm.well_known.dom_exc_syntax_error,
+            format!("Failed to execute 'postMessage' on 'Window': Invalid target origin '{text}'."),
+        )
+    })?;
 
     // HTML §9.3.3 step 7 calls StructuredSerializeWithTransfer after resolving
     // targetOrigin. HTML §2.7.8 checks each transfer list item individually.
     // VM defect: even valid nonempty lists are rejected with DataCloneError
     // (#11-history-state-structured-serialize-fidelity).
-    validate_transfer(ctx, transfer_val)?;
+    transfer.check(ctx, message)?;
 
-    // 4b. iframe→parent routing (S5-6a, B16 — WHATWG HTML §9.3.3 Posting
-    //     messages, `#dom-window-postmessage-options`).  In an iframe
-    //     document's VM, `parent` / `top` resolve to `globalThis`
-    //     (single-window stubs, `window.rs`), so a `postMessage` here is
-    //     parent-DIRECTED: enqueue onto the `HostData` parent-message FIFO
-    //     for the shell to forward to the parent document, instead of
-    //     self-delivering.  The §9.3.3 origin gate is NOT applied here — it
-    //     compares against the TARGET (parent) window's origin, which this
-    //     VM cannot know, so the resolved `targetOrigin` rides the payload and
-    //     the receiving side gates.  boa-parity interim: the routing-by-depth
-    //     mirrors boa's context-routed single queue (top-level → self,
-    //     iframe → parent), including its `ToString`-serialized `data` wire
-    //     format; the real WindowProxy browsing-context targeting replaces
-    //     this wholesale at S5-8/B1.
-    let iframe_depth = ctx
-        .vm
-        .host_data
-        .as_deref()
-        .map_or(0, super::super::host_data::HostData::iframe_depth);
-    if iframe_depth > 0 {
-        // HTML §9.3.3 step 7 calls StructuredSerializeWithTransfer before the
-        // receiving window checks the origin at step 8.1. VM defect: the
-        // iframe-to-parent path converts the message to a string for transport
+    if let Some(target) = target {
+        // Window-to-window data still uses the string transport
         // (#11-history-state-structured-serialize-fidelity).
-        let data_sid = coerce::to_string(ctx.vm, message)?;
-        let data = ctx.vm.strings.get_utf8(data_sid);
-        // §9.3.3 RESOLVES `targetOrigin` at send time; the payload carries an
-        // IDENTITY-PRESERVING origin key so the receiving-side gate can compare
-        // origin-to-origin WITHOUT aliasing distinct opaque origins (a display
-        // `"null"` would let any opaque parent match any opaque target):
-        //   - step 5.3: a URL target → its parsed URL's ORIGIN. A TUPLE origin
-        //     serializes (`ascii_serialization()` matches `match_target_origin`'s
-        //     target-side form); an OPAQUE URL origin (e.g. `data:`) is a FRESH
-        //     opaque that can never be same-origin with the parent, so the
-        //     message is undeliverable — FAIL CLOSED (drop, don't enqueue, AFTER
-        //     the serialization above) rather than emit a lossy `"null"` for the
-        //     future gate to alias.
-        //   - step 4: "/" → the SENDER's origin as its identity-preserving
-        //     `storage_origin_key` (opaque sender → the per-VM sentinel, NOT
-        //     `"null"`; a tuple sender → its serialization).  Resolved HERE —
-        //     carried verbatim the receiver gate (which compares against the
-        //     PARENT's origin) would read "/" as its own origin and always pass.
-        //   - "*" (parse → `None`, not "/") rides verbatim: any origin.
-        let target_origin = match &parsed_target {
-            Some(parsed) => {
-                let parsed_origin = parsed.origin();
-                if parsed_origin.is_tuple() {
-                    parsed_origin.ascii_serialization()
-                } else {
-                    // Opaque URL target: undeliverable → fail closed.
-                    return Ok(JsValue::Undefined);
-                }
-            }
-            None if target_origin_str == "/" => ctx.vm.storage_origin_key(),
-            None => target_origin_str,
-        };
-        // Sender origin (→ parent-side `MessageEvent.origin`, §9.3.3),
-        // captured HERE where incumbentSettings's origin is authoritative —
-        // opaque/sandbox senders serialize to `"null"`, the correct value.
-        let origin = ctx.vm.document_origin().serialize();
-        if let Some(host) = ctx.vm.host_data.as_deref_mut() {
-            host.enqueue_parent_message(elidex_script_session::ParentMessage {
-                data,
-                origin,
+        let sid = coerce::to_string(ctx.vm, message)?;
+        let data = ctx.vm.strings.get_utf8(sid);
+        if let Some(routes) = ctx
+            .vm
+            .host_data
+            .as_deref()
+            .and_then(|hd| hd.window_routes.as_ref())
+        {
+            (routes.send)(WindowMessage {
+                target,
                 target_origin,
+                origin,
+                data,
             });
         }
         return Ok(JsValue::Undefined);
     }
 
-    // 5. Structured serialize `message` (the spec's serialize step;
-    //    rethrow).  Clone throws surface synchronously; origin mismatch
-    //    is a silent return (checked after, step 6).
     let cloned = clone_value(ctx.vm, message)?;
-
-    // 6. Resolve target origin match vs own origin.
-    let own_origin_sid = compute_own_origin_sid(ctx.vm);
-    if !match_target_origin(ctx, parsed_target.as_ref(), own_origin_sid) {
-        // The mismatch is dropped before queueing (#11-postmessage-target-origin-opaque-compare).
-        return Ok(JsValue::Undefined);
-    }
+    let own_origin_sid = ctx.vm.strings.intern(&origin.serialize());
 
     // 7. Determine target & source windows.  Phase 2 same-window
     //    only — target is the caller's globalThis, source is the
@@ -595,6 +580,7 @@ pub(super) fn native_window_post_message(
     //    `eval` (after microtasks); until then `message` listeners
     //    observe nothing.
     ctx.vm.queue_task(PendingTask::PostMessage {
+        target_origin,
         target_window_id,
         data: cloned,
         origin_sid: own_origin_sid,
@@ -652,73 +638,5 @@ fn coerce_to_string_or_default(
     match v {
         JsValue::Undefined => Ok(ctx.vm.strings.intern(default_str)),
         other => coerce::to_string(ctx.vm, other),
-    }
-}
-
-fn validate_transfer(ctx: &mut NativeContext<'_>, transfer: JsValue) -> Result<(), VmError> {
-    super::structured_clone_binding::ensure_empty_transfer_list(
-        ctx,
-        transfer,
-        "Failed to execute 'postMessage' on 'Window'",
-    )
-}
-
-/// Current window's origin as a StringId — `window.postMessage`'s origin is
-/// **incumbentSettings's origin** (WHATWG HTML §9.3.3 "window post message
-/// steps"), i.e. the document's settings-object origin: opaque (`"null"`) for
-/// a sandboxed doc.  Reads the canonical [`VmInner::document_origin`] resolver
-/// rather than `current_url.origin()` directly, so the sandbox override is
-/// honoured (S1b §5 unification).
-fn compute_own_origin_sid(vm: &mut VmInner) -> StringId {
-    let origin_str = vm.document_origin().serialize();
-    vm.strings.intern(&origin_str)
-}
-
-/// Syntax-validate a `targetOrigin` string (WHATWG HTML §9.3.3's
-/// sender-side parse step): `"*"` and `"/"` are keywords (no parse,
-/// returns `None`); anything else must parse as a URL — `SyntaxError`
-/// otherwise — and returns the parsed URL for the caller's origin
-/// compare.  Shared by [`match_target_origin`] (the same-window gate) and
-/// the iframe→parent enqueue branch (which validates syntax but defers
-/// the origin gate to the receiving side).
-fn validate_target_origin(
-    vm: &VmInner,
-    target_origin_str: &str,
-) -> Result<Option<url::Url>, VmError> {
-    if target_origin_str == "*" || target_origin_str == "/" {
-        return Ok(None);
-    }
-    match url::Url::parse(target_origin_str) {
-        Ok(u) => Ok(Some(u)),
-        Err(_) => Err(VmError::dom_exception(
-            vm.well_known.dom_exc_syntax_error,
-            format!(
-                "Failed to execute 'postMessage' on 'Window': Invalid target origin '{target_origin_str}'.",
-            ),
-        )),
-    }
-}
-
-/// Match a pre-parsed `targetOrigin` (the [`validate_target_origin`]
-/// output — parsed by the caller BEFORE serialize, per the spec's step
-/// order) against own origin.
-///
-/// - `"*"` / `"/"` (`None`) → match: `"*"` always matches; `"/"` means
-///   "restrict the message to the same origin as the source", and this path
-///   is same-window only (source and target share the settings object),
-///   so the comparison is trivially satisfied.
-/// - a parsed URL → compare its origin to own origin.
-fn match_target_origin(
-    ctx: &mut NativeContext<'_>,
-    parsed_target: Option<&url::Url>,
-    own_origin_sid: StringId,
-) -> bool {
-    match parsed_target {
-        None => true,
-        Some(u) => {
-            let target_origin_serialized = u.origin().ascii_serialization();
-            let own_origin_str = ctx.vm.strings.get_utf8(own_origin_sid);
-            target_origin_serialized == own_origin_str
-        }
     }
 }

@@ -13,12 +13,13 @@ use std::collections::HashMap;
 
 use elidex_ecs::{EcsDom, Entity, InlineFlowLine, InlineFlowRun};
 use elidex_plugin::{Direction, LayoutBox, Point, TextAlign, WhiteSpace};
-use elidex_text::{measure_text, BreakOpportunity, FontDatabase};
+use elidex_text::{measure_text, trim_mandatory_break, BreakOpportunity, FontDatabase};
 
 use super::measure::measure_segment_widths;
 use super::InlineItem;
 
 mod boxes;
+mod fit;
 mod fragment;
 mod items;
 mod justify;
@@ -43,6 +44,8 @@ use justify::{align_offset, bake_justify, justify_opportunity_counts, resolve_al
 /// along their inline axis.
 #[derive(Clone, Copy)]
 pub(super) struct FlowAlign {
+    pub parent_nowrap: bool,
+    pub axis: elidex_text::ShapeAxis,
     pub text_align: TextAlign,
     pub direction: Direction,
     pub containing_inline_size: f32,
@@ -95,6 +98,7 @@ pub(super) struct LinePacker {
     /// (CSS 2.1 §10.3.7 left/right / §10.6.4 top, mapped to logical axes).
     /// Stored as `Point(inline_pos, block_pos)` in logical coordinates.
     pub static_positions: HashMap<Entity, (usize, Point)>,
+    lookahead_bytes: usize,
     current_inline: f32,
     current_line_height: f32,
     current_block_offset: f32,
@@ -136,14 +140,6 @@ pub(super) struct LinePacker {
     /// `current_line_entity_rects`), discarded on a suppressed line. The line's
     /// `text-align` offset is shared across all groups on the line (line-level).
     current_line_runs: HashMap<Entity, Vec<InlineFlowRun>>,
-    /// Entity of the most recent flow member placed on the current line (text or
-    /// atomic), or `None` at line start. Text break-pieces coalesce into one run
-    /// only when **immediately** preceded by the same entity — with per-group
-    /// buckets, a group's `last` run is no longer the globally-last placement, so a
-    /// same-entity run separated by an intervening positioned-sub-flow member (e.g.
-    /// `a` and `c` in `a<span rel>b</span>c`, both the parent's text) must NOT merge
-    /// across the gap. This tracks the contiguity the single-Vec model got for free.
-    last_placed_entity: Option<Entity>,
     /// Trailing collapsible-whitespace "hang" of the last segment placed on the
     /// current line (`full_width − trimmed_width`), subtracted from the line
     /// advance to get the trimmed line width for `text-align` (CSS Text 3 §4.1.2
@@ -180,6 +176,7 @@ impl LinePacker {
             line_boxes: Vec::new(),
             entity_bounds: HashMap::new(),
             static_positions: HashMap::new(),
+            lookahead_bytes: 0,
             current_inline: 0.0,
             current_line_height: 0.0,
             current_block_offset: 0.0,
@@ -190,7 +187,6 @@ impl LinePacker {
             first_baseline: None,
             flow_align,
             current_line_runs: HashMap::new(),
-            last_placed_entity: None,
             current_line_last_hang: 0.0,
             flow_lines: HashMap::new(),
             current_line_relpos_atomics: Vec::new(),
@@ -405,10 +401,6 @@ impl LinePacker {
         self.current_line_height = 0.0;
         self.current_line_last_hang = 0.0;
         self.any_rendered_content = false;
-        // New line starts a fresh run even for the same entity (its buckets were
-        // drained/cleared above, but reset explicitly so coalescing can't reach
-        // across the line break).
-        self.last_placed_entity = None;
     }
 
     /// Commit this line's inline-element rectangles into `entity_bounds` in PAINTED
@@ -485,29 +477,35 @@ impl LinePacker {
         }
     }
 
+    pub fn reserve_lookahead(&mut self, pieces: &[PackItem]) {
+        self.lookahead_bytes = pieces
+            .iter()
+            .map(|p| match p {
+                PackItem::Text { text, .. } => text.len(),
+                _ => 0,
+            })
+            .sum::<usize>()
+            .saturating_mul(8);
+    }
+
     // A per-PackItem dispatch (Text / Atomic / Placeholder) with baseline capture +
     // the static-vs-positioned atomic routing inline — naturally long, like the
     // sibling `layout_inline_context_fragmented` / `layout_atomic_items`.
     #[allow(clippy::too_many_lines)]
     pub fn pack(
         &mut self,
-        pi: &PackItem,
+        pieces: &[PackItem],
         items: &[InlineItem],
         dom: &EcsDom,
         font_db: &FontDatabase,
         containing_inline_size: f32,
         is_vertical: bool,
-    ) {
+    ) -> usize {
         self.placed_line = self.line_boxes.len();
-        match pi {
-            PackItem::Text {
-                item_index,
-                text,
-                break_after,
-                ..
-            } => {
+        match &pieces[0] {
+            PackItem::Text { item_index, .. } => {
                 let InlineItem::Text(run) = &items[*item_index] else {
-                    return;
+                    return 1;
                 };
                 let fam = run.family_refs();
                 let params = run.measure_params(&fam);
@@ -516,13 +514,58 @@ impl LinePacker {
                 } else {
                     run.line_height
                 };
-                let (seg_width, trimmed_width) = measure_segment_widths(font_db, &params, text);
+                let axis = self.flow_align.axis;
+                let nowrap = matches!(run.white_space, WhiteSpace::Pre | WhiteSpace::NoWrap);
+                // Suppressing internal cuts does not suppress a normal parent's
+                // break opportunity before the child (CSS Text 3 §5.5).
+                let limit = if nowrap && self.flow_align.parent_nowrap {
+                    f32::INFINITY
+                } else {
+                    containing_inline_size
+                };
+                let measure = |s: &str| {
+                    measure_segment_widths(font_db, &params, trim_mandatory_break(s), axis)
+                };
+                let mut line = fit::fit(
+                    pieces,
+                    *item_index,
+                    limit - self.current_inline,
+                    &mut self.lookahead_bytes,
+                    measure,
+                );
+                // Do not wrap before a forced break or the spaces in front of it,
+                // even on an overflowing line (UAX #14 LB6, LB7).
+                let line_limit = |line: &fit::Fit| {
+                    if line.trimmed <= 0.0
+                        && trim_mandatory_break(&line.text).len() < line.text.len()
+                    {
+                        f32::INFINITY
+                    } else {
+                        limit
+                    }
+                };
+                if self.on_line && self.current_inline + line.trimmed > line_limit(&line) {
+                    self.flush_line(FlushReason::SoftWrap);
+                    self.on_line = false;
+                    if !nowrap {
+                        line = fit::fit(
+                            pieces,
+                            *item_index,
+                            limit,
+                            &mut self.lookahead_bytes,
+                            measure,
+                        );
+                    }
+                }
+                let text = line.text.as_str();
+                // Keep the break for line generation, but exclude it from measurement and paint.
+                let shown = trim_mandatory_break(text);
 
                 // Whether this segment gives the line its height (generates a box).
                 // For preserved white-space (`pre`/`pre-wrap`) every non-empty segment
                 // is rendered content and occupies a line — including a lone preserved
-                // segment break (`"\n"`), whose end-of-text break is filtered out of
-                // `find_break_opportunities` so `force_break` never runs (e.g.
+                // segment break (`"\n"`) that ends the content, after which
+                // `build_pack_items` makes no break so `force_break` never runs (e.g.
                 // `<pre>\n</pre>`). For collapsible white-space a segment of only
                 // collapsible white space hangs / collapses away and generates no box
                 // (CSS 2 §9.2.2.1); rendered content is "has a non-collapsible character
@@ -548,7 +591,7 @@ impl LinePacker {
                 // suppressed collapsible-whitespace segments, so the baseline reflects
                 // the first rendered line rather than whitespace that generates no box.
                 if contributes_content && self.first_baseline.is_none() && !is_vertical {
-                    if let Some(metrics) = measure_text(font_db, &params, text) {
+                    if let Some(metrics) = measure_text(font_db, &params, "") {
                         let em_height = metrics.ascent - metrics.descent;
                         // Guard: em_height can be 0/negative (malformed font metrics) or
                         // line_height can be NaN/inf from bad CSS — sanitize to avoid
@@ -564,19 +607,23 @@ impl LinePacker {
                 }
 
                 self.place_item(
-                    seg_width,
-                    trimmed_width,
+                    line.full,
+                    line.trimmed,
                     seg_line_advance,
                     run.entity,
-                    containing_inline_size,
+                    line_limit(&line),
                     contributes_content,
-                    FlowMember::Text(text),
-                    run.group_key,
+                    FlowMember::Text(shown),
+                    run.group_key.filter(|_| !shown.is_empty()),
                 );
 
-                if *break_after == Some(BreakOpportunity::Mandatory) {
+                if line.forced {
                     self.force_break();
+                } else if line.wrap {
+                    self.flush_line(FlushReason::SoftWrap);
+                    self.on_line = false;
                 }
+                return line.count;
             }
             PackItem::Atomic { item_index } => {
                 let InlineItem::Atomic {
@@ -587,7 +634,7 @@ impl LinePacker {
                     positioned,
                 } = &items[*item_index]
                 else {
-                    return;
+                    return 1;
                 };
 
                 // Capture baseline from atomic box if no text baseline yet.
@@ -651,6 +698,7 @@ impl LinePacker {
                 );
             }
         }
+        1
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -686,8 +734,8 @@ impl LinePacker {
                 entity,
                 InlineLineRect {
                     ordinal: self.line_boxes.len(),
-                    inline_start: seg_inline_start,
-                    inline_end: seg_inline_start + full_width,
+                    inline_start: seg_inline_start.min(self.current_inline),
+                    inline_end: seg_inline_start.max(self.current_inline),
                     block_start: self.current_block_offset,
                     block_size: self.current_line_height,
                 },
@@ -703,18 +751,9 @@ impl LinePacker {
         //   `group_key`. Layout repositions its box preserving the offset (3p-b-2).
         // - Text / static Atomic: into the render-run-group bucket, but only with a
         //   group key (a positioned subtree with a direct block child has `None`,
-        //   records nothing → render legacy). Text coalesces contiguous same-entity
-        //   break-pieces on this line into one run so render shapes whole words rather
-        //   than per-break fragments (CSS Text 3 §5.6 Shaping Across Intra-word
-        //   Breaks). "Contiguous" = the IMMEDIATELY-previous placed member was the
-        //   same entity (`last_placed_entity`) — NOT merely the group bucket's last
-        //   run, which with sub-flows can be a same-entity run separated by an
-        //   intervening positioned member (the `a … c` gap in `a<span rel>b</span>c`).
-        //   Same entity ⟹ same group, so the bucket's last IS that previous run. A
-        //   different-entity / post-flush / atomic-interrupted segment starts a fresh
-        //   run (an atomic's entity differs from surrounding text, so the contiguity
-        //   check breaks naturally). static Atomic: its own AtomicBox member at this
-        //   position (render walk()s the entity at its repositioned LayoutBox).
+        //   records nothing → render legacy). Preserve the
+        //   exact span measured by fit, including boundaries between text
+        //   nodes sharing an entity: joining them here could change kerning.
         match member {
             FlowMember::PositionedAtomic => {
                 self.current_line_relpos_atomics
@@ -722,18 +761,14 @@ impl LinePacker {
             }
             FlowMember::Text(text) => {
                 if let Some(gk) = group_key {
-                    let coalesce = self.last_placed_entity == Some(entity);
-                    let bucket = self.current_line_runs.entry(gk).or_default();
-                    match bucket.last_mut() {
-                        Some(InlineFlowRun::Text { text: t, .. }) if coalesce => {
-                            t.push_str(text);
-                        }
-                        _ => bucket.push(InlineFlowRun::Text {
+                    self.current_line_runs
+                        .entry(gk)
+                        .or_default()
+                        .push(InlineFlowRun::Text {
                             entity,
-                            text: text.to_string(),
+                            text: text.to_owned(),
                             inline_start: seg_inline_start,
-                        }),
-                    }
+                        });
                 }
             }
             FlowMember::Atomic => {
@@ -748,9 +783,6 @@ impl LinePacker {
                 }
             }
         }
-        // Track the last placed entity for the next member's contiguity check
-        // (updated for every placed text/atomic member, recorded or not).
-        self.last_placed_entity = Some(entity);
     }
 
     fn force_break(&mut self) {

@@ -14,14 +14,14 @@ const SIZE: Size = Size {
     height: 400.0,
 };
 
-struct Page {
-    dom: EcsDom,
-    body: Entity,
+pub(super) struct Page {
+    pub(super) dom: EcsDom,
+    pub(super) body: Entity,
     fonts: FontDatabase,
 }
 
 impl Page {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let mut dom = EcsDom::new();
         let root = dom.create_document_root();
         let body = dom.create_element_ownerless_fixture("body", Attributes::default());
@@ -35,7 +35,7 @@ impl Page {
         page
     }
 
-    fn style(&mut self, node: Entity, display: Display) {
+    pub(super) fn style(&mut self, node: Entity, display: Display) {
         let mut style = ComputedStyle {
             display,
             ..Default::default()
@@ -47,7 +47,7 @@ impl Page {
         self.dom.world_mut().insert_one(node, style).unwrap();
     }
 
-    fn detached(&mut self, display: Display) -> Entity {
+    pub(super) fn detached(&mut self, display: Display) -> Entity {
         let node = self
             .dom
             .create_element_ownerless_fixture("div", Attributes::default());
@@ -55,7 +55,7 @@ impl Page {
         node
     }
 
-    fn add(&mut self, parent: Entity, display: Display) -> Entity {
+    pub(super) fn add(&mut self, parent: Entity, display: Display) -> Entity {
         let node = self.detached(display);
         assert!(self.dom.append_child(parent, node));
         node
@@ -72,12 +72,12 @@ impl Page {
         assert!(self.dom.append_child(parent, node));
     }
 
-    fn layout(&mut self) {
+    pub(super) fn layout(&mut self) {
         layout_tree(&mut self.dom, SIZE, &self.fonts);
     }
 
     /// The flat tree below `node`, in order.
-    fn flat(&self, node: Entity) -> Vec<Entity> {
+    pub(super) fn flat(&self, node: Entity) -> Vec<Entity> {
         let mut out = vec![node];
         for child in self.dom.composed_children(node) {
             out.extend(self.flat(child));
@@ -662,8 +662,45 @@ fn row_group_past_the_last_row_of_the_grid_is_skipped() {
     assert_eq!(get_layout(&p.dom, cell).content.size.height, 30.0);
 }
 
+// Slots that are table parts. Fixup moves their assigned nodes into anonymous wrappers
+// among the slot's own children, out of the flat tree; the fixup walk leaves such a table
+// to the fixup calls inside layout (`walk_leaves_out` in elidex-layout-table), so each test
+// here pins the values that layout gives without the walk.
+
+/// A slot that is a table part, in a shadow root whose host has `children`, with a block
+/// after it to measure its height by.
+fn slot_part(p: &mut Page, display: Display, in_table: bool) -> (Entity, Entity, Entity) {
+    let host = p.add(p.body, Display::Block);
+    let root = p.dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
+    let parent = if in_table {
+        p.add(root, Display::Table)
+    } else {
+        root
+    };
+    let slot = p.slot(parent, "");
+    p.style(slot, display);
+    let after = p.add(root, Display::Block);
+    (host, slot, after)
+}
+
+/// The height of the box before `after` in its shadow root, in each of two layouts.
+fn heights_in_two_layouts(p: &mut Page, before: Entity, after: Entity) -> Vec<f32> {
+    (0..2)
+        .map(|_| {
+            p.layout();
+            p.origin(after).1 - p.origin(before).1
+        })
+        .collect()
+}
+
+/// Whether `node` is in the document's flat tree.
+fn seen(p: &Page, node: Entity) -> bool {
+    p.flat(p.body).contains(&node)
+}
+
 #[test]
 fn slot_that_is_the_table_has_the_height_of_its_cells_at_once() {
+    // Main's value; the right one comes with BX-4 (`#11-anonymous-table-fixup-source-preservation`).
     let mut p = Page::new();
     let host = p.add(p.body, Display::Block);
     let root = p.dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
@@ -674,4 +711,237 @@ fn slot_that_is_the_table_has_the_height_of_its_cells_at_once() {
     p.add(host, Display::None);
     p.layout();
     assert_eq!(p.origin(after).1 - p.origin(table).1, 30.0);
+}
+
+/// The anonymous row of a slot that is the table sits among the slot's own children,
+/// which are out of the flat tree while the slot has assigned nodes.
+#[test]
+fn slot_that_is_the_table_has_the_height_of_its_cells_in_two_layouts_as_on_main() {
+    // Main's value; the right one comes with BX-4 (`#11-anonymous-table-fixup-source-preservation`).
+    let mut p = Page::new();
+    let (host, table, after) = slot_part(&mut p, Display::Table, false);
+    p.add(host, Display::TableCell);
+    p.add(host, Display::None);
+    let heights = heights_in_two_layouts(&mut p, table, after);
+    assert_eq!(heights, [30.0, 0.0]);
+}
+
+/// The row that fixup made for the fallback cell of a slot that is the table stays among
+/// the slot's own children when nodes are assigned later.
+#[test]
+fn slot_that_is_the_table_with_a_fallback_row_then_an_assigned_cell_as_on_main() {
+    // Main's value; the right one comes with BX-4 (`#11-anonymous-table-fixup-source-preservation`).
+    let mut p = Page::new();
+    let (host, table, after) = slot_part(&mut p, Display::Table, false);
+    p.add(table, Display::TableCell);
+    p.layout();
+    p.add(host, Display::TableCell);
+    p.add(host, Display::None);
+    let heights = heights_in_two_layouts(&mut p, table, after);
+    assert_eq!(heights, [30.0, 0.0]);
+}
+
+/// A slot that is the table, with fallback text, gets its only assigned cell moved into
+/// a row, and then has no assigned nodes.
+#[test]
+fn slot_that_is_the_table_after_its_only_cell_moves_as_on_main() {
+    // Main's value; the right one comes with BX-4 (`#11-anonymous-table-fixup-source-preservation`).
+    let mut p = Page::new();
+    let (host, table, after) = slot_part(&mut p, Display::Table, false);
+    let fallback = p.text(table, "F");
+    let x = p.add(host, Display::TableCell);
+    let heights = heights_in_two_layouts(&mut p, table, after);
+    // The second layout adds the fallback as a cell: a line of text, whose height depends
+    // on the font found, so only "taller than the first" is stated.
+    assert_eq!(heights[0], 30.0);
+    assert!(heights[1] > 30.0, "{heights:?}");
+    assert!(seen(&p, fallback) && seen(&p, x));
+}
+
+/// A cell assigned to a slot that is the table after a layout, beside the cell moved
+/// into a row before.
+#[test]
+fn cell_assigned_later_to_a_slot_that_is_the_table_as_on_main() {
+    // Main's value; the right one comes with BX-4 (`#11-anonymous-table-fixup-source-preservation`).
+    let mut p = Page::new();
+    let (host, table, after) = slot_part(&mut p, Display::Table, false);
+    p.add(host, Display::None);
+    let x = p.add(host, Display::TableCell);
+    p.layout();
+    let y = p.add(host, Display::TableCell);
+    let heights = heights_in_two_layouts(&mut p, table, after);
+    let got = (
+        heights,
+        p.dom.get_parent(x) == p.dom.get_parent(y),
+        seen(&p, x),
+        seen(&p, y),
+    );
+    assert_eq!(got, (vec![30.0, 0.0], false, false, false));
+}
+
+/// A slot that is a row group, with an assigned cell that fixup moves into a row.
+#[test]
+fn slot_that_is_a_row_group_with_an_assigned_cell_as_on_main() {
+    // Main's value; the right one comes with BX-4 (`#11-anonymous-table-fixup-source-preservation`).
+    let mut p = Page::new();
+    let (host, group, after) = slot_part(&mut p, Display::TableRowGroup, true);
+    let table = p.dom.get_parent(group).unwrap();
+    p.add(host, Display::None);
+    let x = p.add(host, Display::TableCell);
+    let heights = heights_in_two_layouts(&mut p, table, after);
+    let got = (heights, seen(&p, x));
+    assert_eq!(got, (vec![0.0, 0.0], false));
+}
+
+/// A slot that is a row, with an assigned block that fixup moves into a cell.
+#[test]
+fn slot_that_is_a_row_with_an_assigned_block_as_on_main() {
+    // Main's value; the right one comes with BX-4 (`#11-anonymous-table-fixup-source-preservation`).
+    let mut p = Page::new();
+    let (host, row, after) = slot_part(&mut p, Display::TableRow, true);
+    let table = p.dom.get_parent(row).unwrap();
+    p.add(host, Display::None);
+    let x = p.add(host, Display::Block);
+    p.dom
+        .world_mut()
+        .get::<&mut ComputedStyle>(x)
+        .unwrap()
+        .height = Dimension::Length(30.0);
+    let heights = heights_in_two_layouts(&mut p, table, after);
+    let got = (heights, seen(&p, x));
+    assert_eq!(got, (vec![0.0, 0.0], false));
+}
+
+/// A slot that is the table gets cell X; then a row R of one cell and a cell Y are
+/// assigned after it. Each cell: whether it is in the flat tree, and its offset from the
+/// table's top.
+#[test]
+fn row_and_cell_assigned_after_a_moved_cell_to_a_slot_that_is_the_table_as_on_main() {
+    // Main's value; the right one comes with BX-4 (`#11-anonymous-table-fixup-source-preservation`).
+    let mut p = Page::new();
+    let (host, table, after) = slot_part(&mut p, Display::Table, false);
+    let x = p.add(host, Display::TableCell);
+    p.layout();
+    let row = p.add(host, Display::TableRow);
+    let r = p.add(row, Display::TableCell);
+    let y = p.add(host, Display::TableCell);
+    let heights = heights_in_two_layouts(&mut p, table, after);
+    let top = p.origin(table).1;
+    let cells: Vec<(bool, f32)> = [x, r, y]
+        .iter()
+        .map(|&cell| (seen(&p, cell), p.origin(cell).1 - top))
+        .collect();
+    assert_eq!(
+        (heights, cells),
+        (
+            vec![60.0, 30.0],
+            vec![(false, 0.0), (true, 0.0), (false, 30.0)]
+        )
+    );
+}
+
+/// A slot that is the table, with a fallback cell F, gets cell X; X is then removed from
+/// the host, so nothing is assigned.
+#[test]
+fn slot_that_is_the_table_after_its_moved_cell_is_removed_as_on_main() {
+    // Main's value; the right one comes with BX-4 (`#11-anonymous-table-fixup-source-preservation`).
+    let mut p = Page::new();
+    let (host, table, after) = slot_part(&mut p, Display::Table, false);
+    let f = p.add(table, Display::TableCell);
+    let x = p.add(host, Display::TableCell);
+    p.layout();
+    let first = p.origin(after).1 - p.origin(table).1;
+    let home = p.dom.get_parent(x).unwrap();
+    assert!(p.dom.remove_child(home, x));
+    let heights = heights_in_two_layouts(&mut p, table, after);
+    let got = (first, heights, seen(&p, f));
+    assert_eq!(got, (30.0, vec![30.0, 30.0], true));
+}
+
+/// A slot that is a row group gets a hidden node and cell X, and then becomes a
+/// `contents` element.
+#[test]
+fn slot_row_group_that_becomes_contents_after_its_cell_moves_as_on_main() {
+    // Main's value; the right one comes with BX-4 (`#11-anonymous-table-fixup-source-preservation`).
+    let mut p = Page::new();
+    let (host, group, after) = slot_part(&mut p, Display::TableRowGroup, true);
+    let table = p.dom.get_parent(group).unwrap();
+    p.add(host, Display::None);
+    let x = p.add(host, Display::TableCell);
+    p.layout();
+    let first = p.origin(after).1 - p.origin(table).1;
+    p.dom
+        .world_mut()
+        .get::<&mut ComputedStyle>(group)
+        .unwrap()
+        .display = Display::Contents;
+    let heights = heights_in_two_layouts(&mut p, table, after);
+    let got = (first, heights, seen(&p, x));
+    assert_eq!(got, (0.0, vec![0.0, 0.0], false));
+}
+
+/// A slot that is the table, in a relatively positioned block of its shadow root, gets
+/// cell X, and its fallback is an absolutely positioned block A holding an orphan cell C.
+/// Fixup inside layout moves X into a row, so the fallback shows; A's containing block is
+/// outside the table and lays A out after it. In each of two layouts: whether A and C are
+/// in the flat tree, and C's offset from the table's top.
+#[test]
+fn positioned_fallback_of_a_slot_that_is_the_table_shown_during_layout_as_on_main() {
+    // Main's value; the right one comes with BX-4 (`#11-anonymous-table-fixup-source-preservation`).
+    let mut p = Page::new();
+    let host = p.add(p.body, Display::Block);
+    let root = p.dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
+    let block = p.add(root, Display::Block);
+    p.dom
+        .world_mut()
+        .get::<&mut ComputedStyle>(block)
+        .unwrap()
+        .position = Position::Relative;
+    let table = p.slot(block, "");
+    p.style(table, Display::Table);
+    let a = p.add(table, Display::Block);
+    p.dom
+        .world_mut()
+        .get::<&mut ComputedStyle>(a)
+        .unwrap()
+        .position = Position::Absolute;
+    let c = p.add(a, Display::TableCell);
+    p.add(host, Display::TableCell);
+    let got: Vec<(bool, bool, (f32, f32))> = (0..2)
+        .map(|_| {
+            p.layout();
+            let top = p.origin(table);
+            let cell = p.origin(c);
+            (seen(&p, a), seen(&p, c), (cell.0 - top.0, cell.1 - top.1))
+        })
+        .collect();
+    assert_eq!(
+        got,
+        vec![(true, true, (0.0, 30.0)), (true, true, (0.0, 0.0))]
+    );
+}
+
+/// A table in a shadow root holds a `contents` slot with a fallback cell F, and cell X is
+/// assigned to the slot. Fixup moves X into an anonymous row, so the slot has nothing
+/// assigned and F shows after that fixup read the table's children. In each of two
+/// layouts: the table's height, and whether X and F are in the flat tree.
+#[test]
+fn contents_slot_in_a_table_with_a_fallback_cell_as_on_main() {
+    // Main's value; the right one comes with BX-4 (`#11-anonymous-table-fixup-source-preservation`).
+    let mut p = Page::new();
+    let host = p.add(p.body, Display::Block);
+    let root = p.dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
+    let table = p.add(root, Display::Table);
+    let slot = p.slot(table, "");
+    let f = p.add(slot, Display::TableCell);
+    let after = p.add(root, Display::Block);
+    let x = p.add(host, Display::TableCell);
+    let got: Vec<(f32, bool, bool)> = (0..2)
+        .map(|_| {
+            p.layout();
+            let height = p.origin(after).1 - p.origin(table).1;
+            (height, seen(&p, x), seen(&p, f))
+        })
+        .collect();
+    assert_eq!(got, vec![(30.0, true, true), (60.0, true, true)]);
 }

@@ -5,11 +5,13 @@
 //! Split from `globals.rs` (pure move) to keep that file under the project's
 //! 1000-line convention.
 
+use super::array_like::{dispatch, Method};
+use super::array_sort::native_array_sort;
 use super::natives::{
     native_array_constructor, native_array_is_array, native_array_iterator_next,
-    native_array_values, native_iterator_self, native_object_assign, native_object_constructor,
-    native_object_create, native_object_define_property, native_object_entries,
-    native_object_freeze, native_object_from_entries, native_object_get_own_property_descriptor,
+    native_iterator_self, native_object_assign, native_object_constructor, native_object_create,
+    native_object_define_property, native_object_entries, native_object_freeze,
+    native_object_from_entries, native_object_get_own_property_descriptor,
     native_object_get_own_property_names, native_object_get_own_property_symbols,
     native_object_get_prototype_of, native_object_has_own_property, native_object_is,
     native_object_is_extensible, native_object_is_frozen, native_object_is_prototype_of,
@@ -18,19 +20,7 @@ use super::natives::{
     native_object_prototype_to_string, native_object_seal, native_object_set_prototype_of,
     native_object_value_of, native_object_values, native_string_iterator_next,
 };
-use super::natives_array::{
-    native_array_concat, native_array_copy_within, native_array_fill, native_array_includes,
-    native_array_index_of, native_array_join, native_array_last_index_of, native_array_pop,
-    native_array_push, native_array_reverse, native_array_shift, native_array_slice,
-    native_array_sort, native_array_splice, native_array_to_locale_string, native_array_to_string,
-    native_array_unshift,
-};
-use super::natives_array_hof::{
-    native_array_entries, native_array_every, native_array_filter, native_array_find,
-    native_array_find_index, native_array_flat, native_array_flat_map, native_array_for_each,
-    native_array_from, native_array_keys, native_array_map, native_array_of, native_array_reduce,
-    native_array_reduce_right, native_array_some,
-};
+use super::natives_array_hof::{native_array_from, native_array_of};
 use super::natives_function::{
     native_function_apply, native_function_bind, native_function_call, native_function_to_string,
 };
@@ -139,8 +129,13 @@ impl VmInner {
         });
         self.array_prototype = Some(arr_proto);
 
-        // Array.prototype[Symbol.iterator] = native_array_values
-        let iter_fn_id = self.create_native_function("[Symbol.iterator]", native_array_values);
+        macro_rules! method {
+            ($method:ident) => {
+                |ctx, this, args| dispatch(ctx, this, args, Method::$method)
+            };
+        }
+        // Array.prototype[Symbol.iterator] and values share one function.
+        let iter_fn_id = self.create_native_function("[Symbol.iterator]", method!(Values));
         let sym_iter_key = PropertyKey::Symbol(self.well_known_symbols.iterator);
         self.define_shaped_property(
             arr_proto,
@@ -159,36 +154,37 @@ impl VmInner {
 
         // Array.prototype methods (ECMA-262 §23.1.3)
         let methods: &[(&str, NativeFn)] = &[
-            ("push", native_array_push),
-            ("pop", native_array_pop),
-            ("shift", native_array_shift),
-            ("unshift", native_array_unshift),
-            ("reverse", native_array_reverse),
+            ("push", method!(Push)),
+            ("pop", method!(Pop)),
+            ("shift", method!(Shift)),
+            ("unshift", method!(Unshift)),
+            ("reverse", method!(Reverse)),
             ("sort", native_array_sort),
-            ("splice", native_array_splice),
-            ("fill", native_array_fill),
-            ("copyWithin", native_array_copy_within),
-            ("slice", native_array_slice),
-            ("concat", native_array_concat),
-            ("join", native_array_join),
-            ("indexOf", native_array_index_of),
-            ("lastIndexOf", native_array_last_index_of),
-            ("includes", native_array_includes),
-            ("forEach", native_array_for_each),
-            ("map", native_array_map),
-            ("filter", native_array_filter),
-            ("every", native_array_every),
-            ("some", native_array_some),
-            ("reduce", native_array_reduce),
-            ("reduceRight", native_array_reduce_right),
-            ("find", native_array_find),
-            ("findIndex", native_array_find_index),
-            ("flat", native_array_flat),
-            ("flatMap", native_array_flat_map),
-            ("entries", native_array_entries),
-            ("keys", native_array_keys),
-            ("toString", native_array_to_string),
-            ("toLocaleString", native_array_to_locale_string),
+            ("splice", method!(Splice)),
+            ("fill", method!(Fill)),
+            ("copyWithin", method!(CopyWithin)),
+            ("at", super::array_like::at),
+            ("slice", method!(Slice)),
+            ("concat", method!(Concat)),
+            ("join", method!(Join)),
+            ("indexOf", method!(IndexOf)),
+            ("lastIndexOf", method!(LastIndexOf)),
+            ("includes", method!(Includes)),
+            ("forEach", method!(ForEach)),
+            ("map", method!(Map)),
+            ("filter", method!(Filter)),
+            ("every", method!(Every)),
+            ("some", method!(Some)),
+            ("reduce", method!(Reduce)),
+            ("reduceRight", method!(ReduceRight)),
+            ("find", method!(Find)),
+            ("findIndex", method!(FindIndex)),
+            ("flat", method!(Flat)),
+            ("flatMap", method!(FlatMap)),
+            ("entries", method!(Entries)),
+            ("keys", method!(Keys)),
+            ("toString", method!(ToString)),
+            ("toLocaleString", method!(ToLocaleString)),
         ];
         for &(name, func) in methods {
             let fn_id = self.create_native_function(name, func);
@@ -206,53 +202,36 @@ impl VmInner {
         let next_key = PropertyKey::String(self.well_known.next);
         let sym_iter_key = PropertyKey::Symbol(self.well_known_symbols.iterator);
 
-        // Array iterator prototype with `next` + `@@iterator`
-        let arr_next_fn = self.create_native_function("next", native_array_iterator_next);
-        let arr_iter_self_fn =
-            self.create_native_function("[Symbol.iterator]", native_iterator_self);
-        let arr_iter_proto = self.alloc_object(Object {
-            kind: ObjectKind::Ordinary,
-            storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
-            prototype: self.object_prototype,
-            extensible: true,
-        });
+        // ECMA-262 §27.1.3.3.18. Install the shared self-returning @@iterator.
+        let parent = self.create_object_with_methods(&[]);
+        let identity = self.create_native_function("[Symbol.iterator]", native_iterator_self);
         self.define_shaped_property(
-            arr_iter_proto,
-            next_key,
-            PropertyValue::Data(JsValue::Object(arr_next_fn)),
-            PropertyAttrs::METHOD,
-        );
-        self.define_shaped_property(
-            arr_iter_proto,
+            parent,
             sym_iter_key,
-            PropertyValue::Data(JsValue::Object(arr_iter_self_fn)),
+            PropertyValue::Data(JsValue::Object(identity)),
             PropertyAttrs::METHOD,
         );
-        self.array_iterator_prototype = Some(arr_iter_proto);
-
-        // String iterator prototype with `next` + `@@iterator`
-        let str_next_fn = self.create_native_function("next", native_string_iterator_next);
-        let str_iter_self_fn =
-            self.create_native_function("[Symbol.iterator]", native_iterator_self);
-        let str_iter_proto = self.alloc_object(Object {
-            kind: ObjectKind::Ordinary,
-            storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
-            prototype: self.object_prototype,
-            extensible: true,
-        });
-        self.define_shaped_property(
-            str_iter_proto,
-            next_key,
-            PropertyValue::Data(JsValue::Object(str_next_fn)),
-            PropertyAttrs::METHOD,
-        );
-        self.define_shaped_property(
-            str_iter_proto,
-            sym_iter_key,
-            PropertyValue::Data(JsValue::Object(str_iter_self_fn)),
-            PropertyAttrs::METHOD,
-        );
-        self.string_iterator_prototype = Some(str_iter_proto);
+        self.iterator_prototype = Some(parent);
+        let mut concrete = |next: super::NativeFn| {
+            let proto = self.alloc_object(Object {
+                kind: ObjectKind::Ordinary,
+                storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
+                prototype: Some(parent),
+                extensible: true,
+            });
+            let method = self.create_native_function("next", next);
+            self.define_shaped_property(
+                proto,
+                next_key,
+                PropertyValue::Data(JsValue::Object(method)),
+                PropertyAttrs::METHOD,
+            );
+            proto
+        };
+        let array = concrete(native_array_iterator_next);
+        let string = concrete(native_string_iterator_next);
+        self.array_iterator_prototype = Some(array);
+        self.string_iterator_prototype = Some(string);
     }
 
     pub(super) fn register_object_global(&mut self) {
@@ -297,6 +276,7 @@ impl VmInner {
                 ("fromEntries", native_object_from_entries),
             ],
         );
+        self.install_group_by(ctor_id, super::natives_collections::object_group_by);
         // §20.1.2.21 `Object.prototype` (BUILTIN) + §20.1.3.1
         // `Object.prototype.constructor` (METHOD) + the `Object` global binding,
         // via the shared sibling helper. %Object.prototype% is created by

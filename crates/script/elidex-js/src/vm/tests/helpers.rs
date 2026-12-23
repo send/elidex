@@ -208,6 +208,7 @@ pub(crate) fn assert_ctor_requires_new(expr: &str, interface: &str) {
 /// quotes (e.g. `"Crypto"`, `"FileList"`).  One call per the 16
 /// IllegalConstructor sites covered by plan-memo
 /// `m4-12-pr-vm-native-illegal-constructor-shape-plan.md` §3.2 (+ AbortSignal).
+#[cfg(feature = "engine")]
 pub(crate) fn assert_illegal_constructor(interface: &str) {
     let expected = format!("Failed to construct '{interface}': Illegal constructor");
     for expr in [format!("new {interface}()"), format!("{interface}()")] {

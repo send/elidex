@@ -211,3 +211,28 @@ fn distinct_kinds_on_same_entity_do_not_collide() {
     );
     vm.unbind();
 }
+
+#[test]
+fn weak_collections_node_key_survives_rebind() {
+    let mut vm = Vm::new();
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    let doc = build_doc(&mut dom);
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    vm.eval("globalThis.m=new WeakMap();m.set(document.querySelector('body'),{v:42});undefined;")
+        .unwrap();
+    vm.inner.collect_garbage();
+    vm.unbind();
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    assert_eq!(
+        vm.eval("m.get(document.querySelector('body')).v").unwrap(),
+        JsValue::Number(42.0)
+    );
+    vm.unbind();
+}

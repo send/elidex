@@ -20,11 +20,7 @@ fn animation_properties_parsed_from_stylesheet() {
     let css = "div { animation-name: fadeIn; animation-duration: 1s; \
                transition-property: opacity; transition-duration: 0.3s; }";
     let registry = create_css_property_registry();
-    let ss = elidex_css::parse_stylesheet_with_registry(
-        css,
-        elidex_css::Origin::Author,
-        Some(&registry),
-    );
+    let ss = elidex_css::parse_stylesheet_with_registry(css, elidex_css::Origin::Author, &registry);
     assert_eq!(ss.rules.len(), 1);
     let decl_props: Vec<&str> = ss.rules[0]
         .declarations

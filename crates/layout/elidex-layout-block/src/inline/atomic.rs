@@ -29,8 +29,9 @@ pub(super) fn layout_atomic_items(
     containing_block_size: Option<f32>,
     content_origin: Point,
     env: &crate::LayoutEnv<'_>,
-    is_vertical: bool,
+    writing_mode: elidex_plugin::WritingMode,
 ) -> HashMap<Entity, Point> {
+    let is_vertical = !writing_mode.is_horizontal();
     let mut unoffset_origins = HashMap::new();
     let (containing, containing_width_definite) = if is_vertical {
         (
@@ -59,11 +60,14 @@ pub(super) fn layout_atomic_items(
         {
             let input = crate::LayoutInput {
                 available_height_if_indefinite: None,
-                containing_width_definite,
+                basis: crate::PercentageBasis::new(
+                    containing_width_definite.then_some(containing.width),
+                    containing.height,
+                    writing_mode,
+                ),
                 item_context: crate::ItemContext::NormalFlow,
                 assigned: crate::UsedAssignment::default(),
                 containing,
-                containing_inline_size,
                 offset: content_origin,
                 font_db: env.font_db,
                 depth: env.depth + 1,

@@ -621,10 +621,10 @@ pub(super) fn copy_headers_entries(
         .vm
         .headers_states
         .get(&src_id)
-        .map(|s| s.list.clone())
+        .map(|s| s.list().to_vec())
         .unwrap_or_default();
     if let Some(state) = ctx.vm.headers_states.get_mut(&dst_id) {
-        state.list.extend(entries);
+        state.list_mut().extend(entries);
     }
 }
 
@@ -638,8 +638,8 @@ pub(super) fn ensure_content_type(
 ) {
     let ct_name_sid = ctx.vm.well_known.content_type;
     if let Some(state) = ctx.vm.headers_states.get_mut(&headers_id) {
-        if !state.list.iter().any(|(n, _)| *n == ct_name_sid) {
-            state.list.push((ct_name_sid, default_ct_sid));
+        if !state.list().iter().any(|(n, _)| *n == ct_name_sid) {
+            state.list_mut().push((ct_name_sid, default_ct_sid));
         }
     }
 }

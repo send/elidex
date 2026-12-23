@@ -381,7 +381,7 @@ fn post_message_nonempty_transfer_throws_data_clone_error() {
 /// `DataCloneError`. WHATWG HTML §9.3.3 orders the targetOrigin parse
 /// (steps 4–5, SyntaxError) BEFORE StructuredSerializeWithTransfer (step 7,
 /// the DataCloneError source that also raises "not all items transferable").
-/// The transfer validation must run after the targetOrigin parse, not before.
+/// The support check follows targetOrigin parsing and argument conversion precedes it.
 #[test]
 fn post_message_bad_origin_with_transfer_throws_syntax_error_not_data_clone() {
     setup_bound_vm!(vm, session, dom, doc);
@@ -498,7 +498,7 @@ fn listener_with_aborted_signal_does_not_fire() {
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
-// Copilot R4 #2 regression — `validate_transfer` must follow WebIDL
+// Transfer list conversion follows Web IDL
 // `sequence<object>` semantics.  A non-iterable object (e.g. `{}`)
 // raises TypeError, NOT DataCloneError.  An empty iterable (e.g. a
 // fresh `Set()`) passes.  A non-empty iterable raises
@@ -662,5 +662,181 @@ fn signal_abort_during_listener_body_removes_remaining() {
     .unwrap();
     assert_eq!(eval_number(&mut vm, "globalThis.first;"), 1.0);
     assert_eq!(eval_number(&mut vm, "globalThis.second;"), 0.0);
+    vm.unbind();
+}
+
+#[test]
+fn sequence_binding_post_message_conversion_origin_and_clone_order() {
+    setup_bound_vm!(vm, session, dom, doc);
+    for args in ["origin, transfer", "{targetOrigin:origin,transfer}"] {
+        let src = "
+            (function(){
+                function send(message,origin,transfer) {
+                    try { window.postMessage(message,ARGS); return 'ok'; }
+                    catch(e) {
+                        if (e===7) return 'conversion';
+                        if (e.name==='DataCloneError' && !e.message.includes('Transferable')) return 'message';
+                        return e.name;
+                    }
+                }
+                const t=[];
+                t[Symbol.iterator]=function(){throw 7;};
+                let reads=0;
+                const bad={get x(){ reads++; throw 8; }, fn:function(){}};
+                return [send(1,'not a url',t), send(1,'not a url',[{}]),
+                        send(bad,'*',[{}]),reads,send(1,'*',[])].join();
+            })();"
+            .replace("ARGS", args);
+        assert_eq!(
+            eval_string(&mut vm, &src),
+            "conversion,SyntaxError,DataCloneError,0,ok",
+            "{args}"
+        );
+    }
+    vm.unbind();
+}
+
+#[test]
+fn clone_reentry_post_message_queues_only_after_success() {
+    setup_bound_vm!(vm, session, dom, doc);
+    vm.eval(
+        "
+        globalThis.log = [];
+        window.addEventListener('message', e => log.push(e.data.x));
+        try { window.postMessage({get x(){throw 42;}}, '*'); }
+        catch(e){log.push(e);}
+        try { window.postMessage({get x(){throw 43;}}, '*', [new ArrayBuffer(1)]); }
+        catch(e){log.push(e);}
+        window.postMessage({get x(){
+            window.postMessage({x:'inner'}, '*');
+            return 'outer';
+        }}, '*');",
+    )
+    .unwrap();
+    assert_eq!(
+        eval_string(&mut vm, "globalThis.log.join()"),
+        "42,43,inner,outer"
+    );
+    vm.unbind();
+}
+
+#[test]
+fn window_receiver_restricted_properties_and_identity_survive_gc() {
+    use elidex_script_session::{NavigableId, WindowRoutes};
+    setup_bound_vm!(vm, session, dom, doc);
+    let parent = NavigableId::fresh();
+    vm.host_data().unwrap().window_routes = Some(WindowRoutes {
+        parent: parent.clone(),
+        top: parent,
+        send: std::sync::Arc::new(|_| panic!("unexpected send")),
+    });
+    // Object IDs are not GC roots. Neither reference below can keep the
+    // wrapper or method alive in the VM while the document is unbound.
+    let eval_object_handle = |vm: &mut Vm, expression: &str| {
+        let JsValue::Object(id) = vm.eval(expression).unwrap() else {
+            panic!("expected {expression} to be an object");
+        };
+        id
+    };
+    let wrapper = eval_object_handle(&mut vm, "parent");
+    let method = eval_object_handle(&mut vm, "parent.postMessage");
+    vm.eval(
+        r"
+        globalThis.resolved = false;
+        Promise.resolve(parent).then(value => { globalThis.resolved = value === parent; });
+    ",
+    )
+    .unwrap();
+    vm.unbind();
+    vm.inner.collect_garbage();
+    // SAFETY: the original stack bindings still live and the VM is unbound.
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    assert_eq!(eval_object_handle(&mut vm, "top"), wrapper);
+    assert_eq!(eval_object_handle(&mut vm, "parent.postMessage"), method);
+    for condition in [
+        "parent.postMessage === top.postMessage",
+        "globalThis.resolved && parent.then === undefined && 'then' in parent",
+        "Object.getPrototypeOf(parent) === null && Object.keys(parent).length === 0",
+        "Object.getOwnPropertyNames(parent).join(',') === 'postMessage,then'",
+        "Object.getOwnPropertySymbols(parent).length === 3",
+        "Object.getOwnPropertySymbols(parent)[0] === Symbol.toStringTag",
+        "Object.getOwnPropertySymbols(parent)[1] === Symbol.hasInstance",
+        "Object.getOwnPropertySymbols(parent)[2] === Symbol.isConcatSpreadable",
+        "typeof Reflect === 'undefined' || Reflect.ownKeys(parent).length === 5",
+        "Object.getOwnPropertyDescriptor(parent,'postMessage').configurable === true",
+        "Object.getOwnPropertyDescriptor(parent,'postMessage').writable === false",
+    ] {
+        assert!(eval_bool(&mut vm, condition), "{condition}");
+    }
+    for operation in [
+        "Object.assign(parent, {postMessage: window.postMessage.bind(window), then: 42})",
+        "Object.assign(parent, {then: 42})",
+        "Object.prototype.propertyIsEnumerable.call(parent,'document')",
+        "String(parent)",
+        "parent.foo",
+        "parent.document",
+        "parent['x']",
+        "'x' in parent",
+        "parent.foo = 1",
+        "parent.postMessage = 1",
+        "delete parent.then",
+        "Object.defineProperty(parent, 'foo', {value:1})",
+        "Object.getOwnPropertyDescriptor(parent,'foo')",
+        "JSON.stringify(parent)",
+    ] {
+        let script = format!(
+            "(function(){{try {{ {operation}; return 'ok'; }} catch(e){{return e.name;}} }})()"
+        );
+        assert_eq!(
+            eval_string(&mut vm, &script),
+            "SecurityError",
+            "{operation}"
+        );
+    }
+    assert_eq!(eval_object_handle(&mut vm, "parent.postMessage"), method);
+    assert!(eval_bool(&mut vm, "parent.then === undefined"));
+    vm.unbind();
+}
+
+#[test]
+fn window_receiver_internal_operations_preserve_conversion_order() {
+    use elidex_script_session::{NavigableId, WindowRoutes};
+    setup_bound_vm!(vm, session, dom, doc);
+    let parent = NavigableId::fresh();
+    vm.host_data().unwrap().window_routes = Some(WindowRoutes {
+        parent: parent.clone(),
+        top: parent,
+        send: std::sync::Arc::new(|_| panic!("unexpected send")),
+    });
+    for (operation, expected) in [
+        ("structuredClone(parent)", "DataCloneError"),
+        ("window.postMessage({p:parent},'*')", "DataCloneError"),
+        ("Object.preventExtensions(parent)", "TypeError"),
+        ("Object.freeze(parent)", "TypeError"),
+        ("Object.seal(parent)", "TypeError"),
+        (
+            "Object.defineProperty(parent,'x',{get value(){throw 42}})",
+            "42",
+        ),
+        ("parent[{toString(){throw 42}}] = 1", "42"),
+    ] {
+        let script=format!("(function(){{ try {{ {operation}; return 'ok'; }} catch(e){{return e === 42 ? '42' : e.name;}} }})()");
+        assert_eq!(eval_string(&mut vm, &script), expected, "{operation}");
+    }
+    assert!(eval_bool(
+        &mut vm,
+        "Object.isExtensible(parent) && !Object.isSealed(parent) && !Object.isFrozen(parent)"
+    ));
+    for op in [
+        "Object.getOwnPropertyDescriptor(parent,key).configurable",
+        "Object.prototype.hasOwnProperty.call(parent,key)",
+        "!Object.prototype.propertyIsEnumerable.call(parent,key)",
+    ] {
+        let script=format!("(function(){{ globalThis.n=0; const key={{toString(){{return ++globalThis.n===1?'then':'document'}}}}; return ({op}) && globalThis.n===1; }})()");
+        assert!(eval_bool(&mut vm, &script), "{op}");
+    }
     vm.unbind();
 }

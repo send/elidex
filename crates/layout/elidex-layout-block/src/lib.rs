@@ -29,12 +29,11 @@ use crate::block::float::FloatContext;
 // Re-export all helpers for backward compatibility.
 pub use helpers::{
     adjust_min_max_for_border_box, block_pb, clamp_min_max, composed_children_flat,
-    compute_inline_containing, effective_align, flatten_contents, get_intrinsic_size, get_style,
-    horizontal_pb, inline_pb, resolve_box_model, resolve_content_width, resolve_dimension_value,
-    resolve_explicit_height, resolve_margins, resolve_min_max, resolve_padding,
-    restore_descendant_styles, sanitize, sanitize_border, sanitize_edge_values,
-    sanitize_non_negative, sanitize_padding, save_descendant_styles, total_gap, try_get_style,
-    vertical_pb,
+    effective_align, flatten_contents, get_intrinsic_size, get_style, horizontal_pb, inline_pb,
+    resolve_box_model, resolve_content_width, resolve_dimension_value, resolve_explicit_height,
+    resolve_margins, resolve_min_max, resolve_padding, restore_descendant_styles, sanitize,
+    sanitize_border, sanitize_edge_values, sanitize_non_negative, sanitize_padding,
+    save_descendant_styles, total_gap, try_get_style, vertical_pb,
 };
 
 // ---------------------------------------------------------------------------
@@ -227,28 +226,57 @@ impl Default for UsedAssignment {
     }
 }
 
+/// An assigned dimension can position a box without resolving percentages
+/// inside it (CSS Sizing 3 §2, definite and indefinite sizes).
+#[derive(Clone, Copy, Debug)]
+pub struct AssignedAxis {
+    pub used: Option<f32>,
+    reference: Option<f32>,
+}
+
+impl AssignedAxis {
+    /// Only consult the box's own sizing rules when no size was assigned.
+    pub fn reference_or_else(self, fallback: impl FnOnce() -> Option<f32>) -> Option<f32> {
+        if self.used.is_some() {
+            self.reference
+        } else {
+            fallback()
+        }
+    }
+}
+
 impl UsedAssignment {
     /// Prefer established axes; otherwise use the formatter's fit target.
     #[must_use]
-    pub fn target(self) -> Size<Option<f32>> {
-        match self.fit {
-            FitTarget::None => self.content,
-            FitTarget::ShrinkToFit(fit) | FitTarget::GridArea(fit) => Size {
-                width: self.content.width.or(fit.width),
-                height: self.content.height.or(fit.height),
-            },
+    pub fn axis(self, width: bool) -> AssignedAxis {
+        let select = |size: Size<Option<f32>>| if width { size.width } else { size.height };
+        let used = select(self.content).or_else(|| match self.fit {
+            FitTarget::None => None,
+            FitTarget::ShrinkToFit(fit) | FitTarget::GridArea(fit) => select(fit),
+        });
+        let definite = self.definite_for_percentages;
+        AssignedAxis {
+            used,
+            reference: used.filter(|_| {
+                if width {
+                    definite.width
+                } else {
+                    definite.height
+                }
+            }),
         }
     }
 
-    /// Physical sizing targets in the requested inline/block order.
-    #[must_use]
-    pub fn axes(self, horizontal: bool) -> (Option<f32>, Option<f32>) {
-        let target = self.target();
-        if horizontal {
-            (target.width, target.height)
-        } else {
-            (target.height, target.width)
-        }
+    /// Resolve only edges not already assigned by the parent.
+    pub fn resolved_margins(self, style: &elidex_plugin::ComputedStyle, inline: f32) -> EdgeSizes {
+        let edge =
+            |value: Option<f32>, dim| value.unwrap_or_else(|| block::resolve_margin(dim, inline));
+        EdgeSizes::new(
+            edge(self.margin.top, style.margin_top),
+            edge(self.margin.right, style.margin_right),
+            edge(self.margin.bottom, style.margin_bottom),
+            edge(self.margin.left, style.margin_left),
+        )
     }
 
     /// Apply the established margins to the formatter's resolved edges.
@@ -274,6 +302,9 @@ pub enum ScrollEdge {
 pub struct ScrollLimits {
     pub x: Option<ScrollEdge>,
     pub y: Option<ScrollEdge>,
+    /// Writing mode of the initial containing block. Like viewport_edges,
+    /// this survives nested scrollports and is used by viewport-fixed children.
+    pub viewport_mode: elidex_plugin::WritingMode,
     /// Root scroll edges before any descendant scroll container replaced them.
     viewport_edges: (Option<ScrollEdge>, Option<ScrollEdge>),
     /// Sizing pass used to establish a scrollport's own padding-box frame.
@@ -281,6 +312,20 @@ pub struct ScrollLimits {
 }
 
 impl ScrollLimits {
+    /// Capture the viewport context once at the root of a screen or page layout.
+    #[must_use]
+    pub fn root(
+        mode: elidex_plugin::WritingMode,
+        style: &elidex_plugin::ComputedStyle,
+        rect: elidex_plugin::Rect,
+    ) -> Self {
+        Self {
+            viewport_mode: mode,
+            ..Self::default()
+        }
+        .for_scrollport(style, rect, true)
+    }
+
     #[must_use]
     pub fn for_viewport(self) -> Self {
         Self {
@@ -345,26 +390,67 @@ pub enum ItemContext {
     GridArea(block::GridItemSizing),
 }
 
+/// Physical percentage bases selected by the containing block, before the
+/// formatting algorithm chooses its available space. An indefinite axis has
+/// no reference, even when the algorithm needs a finite working dimension.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PercentageBasis {
+    /// Physical width and height, including definite zeroes.
+    pub size: elidex_plugin::Size<Option<f32>>,
+    /// The containing block establishes the axis for percentage edges.
+    pub writing_mode: elidex_plugin::WritingMode,
+}
+
+impl PercentageBasis {
+    /// Select an independently definite reference on each physical axis.
+    #[must_use]
+    pub fn new(
+        width: Option<f32>,
+        height: Option<f32>,
+        writing_mode: elidex_plugin::WritingMode,
+    ) -> Self {
+        Self {
+            size: elidex_plugin::Size { width, height },
+            writing_mode,
+        }
+    }
+
+    /// A definite width and optional height from the owning formatting context.
+    #[must_use]
+    pub fn from_size(size: CssSize, writing_mode: elidex_plugin::WritingMode) -> Self {
+        Self::new(Some(size.width), size.height, writing_mode)
+    }
+
+    /// Horizontal initial containing block.
+    #[must_use]
+    pub fn horizontal(size: CssSize) -> Self {
+        Self::from_size(size, elidex_plugin::WritingMode::HorizontalTb)
+    }
+
+    /// CSS Box 4 §4.1: percentage padding uses the containing inline size.
+    #[must_use]
+    pub fn inline(self) -> Option<f32> {
+        if self.writing_mode.is_horizontal() {
+            self.size.width
+        } else {
+            self.size.height
+        }
+    }
+}
+
 /// Contextual parameters for a single child layout invocation.
 #[derive(Debug, Clone, Copy)]
 pub struct LayoutInput<'a> {
+    /// Containing block references, independent of the available space.
+    pub basis: PercentageBasis,
     /// Available physical height when the percentage reference in `containing.height` is indefinite.
     pub available_height_if_indefinite: Option<f32>,
-    /// Whether the available physical width is a definite percentage reference.
-    pub containing_width_definite: bool,
     /// Whether this box establishes an independent context as a flex item (Flexbox §4).
     pub item_context: ItemContext,
     /// Assignments for this box only.
     pub assigned: UsedAssignment,
-    /// Available containing dimensions. Width definiteness is recorded separately.
+    /// Algorithmic available space. Percentages use `basis`.
     pub containing: CssSize,
-    /// Inline-axis size of the containing block (for margin/padding % resolution).
-    ///
-    /// CSS Box Model Level 3 5.3: margin/padding percentages refer to the
-    /// containing block's **inline size**. In `horizontal-tb`, this equals
-    /// `containing_width`. In vertical writing modes, this equals the
-    /// physical height of the containing block.
-    pub containing_inline_size: f32,
     /// Offset from the containing block origin.
     pub offset: Point,
     /// Font database for text measurement.
@@ -439,11 +525,10 @@ impl<'a> LayoutInput<'a> {
     pub fn probe(env: &LayoutEnv<'a>, containing_width: f32) -> Self {
         Self {
             available_height_if_indefinite: None,
-            containing_width_definite: true,
+            basis: crate::PercentageBasis::horizontal(CssSize::width_only(containing_width)),
             item_context: crate::ItemContext::NormalFlow,
             assigned: UsedAssignment::default(),
             containing: CssSize::width_only(containing_width),
-            containing_inline_size: containing_width,
             offset: Point::ZERO,
             font_db: env.font_db,
             depth: env.depth + 1,
@@ -481,6 +566,12 @@ pub struct LayoutEnv<'a> {
     /// laid by `layout_atomic_items` during an ancestor's intrinsic-sizing /
     /// balanced-fill probe) suppresses its fragment-tree store write.
     pub is_probe: bool,
+    /// The "no probe" mark of the intrinsic measure: set on the measure of an atomic inline
+    /// that main's measure did not reach, and carried by [`Self::deeper`]. Under it the
+    /// orthogonal branch of the measure, its one way into layout, gives zero instead of a
+    /// probe layout, so the atomic term adds no way into a probe. Layout entries start with
+    /// it off ([`Self::from_input`]).
+    pub no_probe: bool,
 }
 
 impl<'a> LayoutEnv<'a> {
@@ -495,6 +586,17 @@ impl<'a> LayoutEnv<'a> {
             viewport: input.viewport,
             layout_generation: input.layout_generation,
             is_probe: input.is_probe,
+            no_probe: false,
+        }
+    }
+
+    /// Return a copy with `depth` incremented by 1 and the "no probe" mark set
+    /// ([`Self::no_probe`]).
+    #[must_use]
+    pub fn deeper_without_probes(&self) -> Self {
+        Self {
+            no_probe: true,
+            ..self.deeper()
         }
     }
 
@@ -588,34 +690,21 @@ mod tests {
     use elidex_plugin::{Direction, LayoutBox, WritingMode, WritingModeContext};
 
     #[test]
-    fn compute_inline_containing_horizontal() {
-        // horizontal-tb: inline size = physical width
-        assert_eq!(
-            compute_inline_containing(WritingMode::HorizontalTb, 800.0, Some(600.0)),
-            800.0
-        );
-        assert_eq!(
-            compute_inline_containing(WritingMode::HorizontalTb, 800.0, None),
-            800.0
-        );
-    }
-
-    #[test]
-    fn compute_inline_containing_vertical() {
-        // vertical-rl/lr: inline size = physical height
-        assert_eq!(
-            compute_inline_containing(WritingMode::VerticalRl, 800.0, Some(600.0)),
-            600.0
-        );
-        assert_eq!(
-            compute_inline_containing(WritingMode::VerticalLr, 800.0, Some(400.0)),
-            400.0
-        );
-        // When height is None, falls back to width
-        assert_eq!(
-            compute_inline_containing(WritingMode::VerticalRl, 800.0, None),
-            800.0
-        );
+    fn percentage_edges_follow_the_owner_axis_even_when_indefinite() {
+        for height in [None, Some(0.), Some(600.)] {
+            let horizontal = PercentageBasis::new(Some(800.), height, WritingMode::HorizontalTb);
+            assert_eq!(horizontal.inline(), Some(800.));
+            for mode in [
+                WritingMode::VerticalRl,
+                WritingMode::VerticalLr,
+                WritingMode::SidewaysRl,
+            ] {
+                assert_eq!(
+                    PercentageBasis::new(Some(800.), height, mode).inline(),
+                    height
+                );
+            }
+        }
     }
 
     #[test]

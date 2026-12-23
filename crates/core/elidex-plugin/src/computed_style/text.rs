@@ -38,6 +38,14 @@ keyword_enum! {
 }
 
 keyword_enum! {
+    /// Marker placement (CSS Lists 3 §3.5).
+    ListStylePosition {
+        Outside => "outside",
+        Inside => "inside",
+    }
+}
+
+keyword_enum! {
     /// The CSS `list-style-type` property.
     ListStyleType {
         Disc => "disc",

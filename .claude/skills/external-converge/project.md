@@ -8,9 +8,9 @@ Loaded by `~/.claude/skills/external-converge/SKILL.md` (the full multi-round co
 
 ## build_verify
 
-`cargo fmt --all && mise run ci`
+`cargo fmt --all`、続けて repo `CLAUDE.md`「Push 前」の項の検査
 
-Per CLAUDE.md "Push 前: mise run ci". cargo task は (default features の `check-default` を除き) `--all-features` で gate されているので feature-gated code (`#![cfg(feature = "engine")]` 等) も含めて回る (`mise.toml` の各 task 参照)。cargo task が走るのは変更が `.github/ci-paths.yml` の filter に当たる時 (`ci-scope:` の行で分かる。review の修正が `crates/` に入っていれば走る)。
+何を走らせるかは同項が正。判定は EXIT code と log で行い、全部の検証は push の後の GitHub の CI が行う。
 
 ## layering
 

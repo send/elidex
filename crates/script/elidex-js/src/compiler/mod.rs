@@ -3,6 +3,7 @@
 //! Compiles a parsed and scope-analyzed ES2020+ program into bytecode
 //! that can be executed by the elidex-js interpreter (M4-10).
 
+mod exit;
 mod expr;
 mod expr_assign;
 mod expr_class;
@@ -10,21 +11,21 @@ mod expr_function;
 mod expr_member;
 mod expr_object;
 mod expr_ops;
-mod expr_yield_star;
 pub mod function;
 pub mod resolve;
 mod stmt;
 mod stmt_destructure;
 mod stmt_loop;
 
-use crate::ast::{Program, StmtKind};
-use crate::bytecode::compiled::{CompiledScript, Constant};
-use crate::bytecode::opcode::Op;
-use crate::scope::{BindingKind, ScopeAnalysis};
+use crate::ast::Program;
+#[cfg(feature = "engine")]
+use crate::ast::{ExprKind, StmtKind};
+use crate::bytecode::compiled::CompiledScript;
+use crate::scope::ScopeAnalysis;
 
+use expr_function::{compile_body, initialize_var_slots};
 use function::FunctionCompiler;
 use resolve::build_function_scopes;
-use stmt::compile_stmt;
 
 /// Compilation error.
 #[derive(Debug)]
@@ -42,16 +43,19 @@ pub enum CompileErrorKind {
     /// source-size / AST-node limits and `MAX_NESTING_DEPTH` — the same
     /// source fails the same way at any depth; P0a-1 §4.1 item 4).
     Syntax,
-    /// A probe found too little stack while compiling: not a verdict about
-    /// the source (ECMA-262 §17 paragraph 3: not an early error).  Mapped to
-    /// `VmErrorKind::ResourceLimit` by `VmInner::eval`.  Not yet mapped at
-    /// the other two `compile_script` callers: `native_import_scripts`
-    /// (`vm/host/worker_scope.rs`, P0b-VM-1 D-11) and `lazy_compile_handler`
-    /// (`vm/host/event_handler_attrs.rs`, P0b-L3 D-1).
+    /// Insufficient stack or bytecode capacity during compilation. All VM
+    /// entry points retain this distinction from syntax errors (ECMA-262 §17).
     ResourceLimit,
 }
 
 impl CompileError {
+    fn limit(resource: &str) -> Self {
+        Self {
+            kind: CompileErrorKind::ResourceLimit,
+            message: format!("{resource} exceeds bytecode limit"),
+        }
+    }
+
     /// True for [`CompileErrorKind::ResourceLimit`] only.
     pub fn is_resource_limit(&self) -> bool {
         self.kind == CompileErrorKind::ResourceLimit
@@ -80,80 +84,17 @@ pub fn compile(
     analysis: &ScopeAnalysis,
     source: &str,
 ) -> Result<CompiledScript, CompileError> {
-    let (mut func_scopes, _scope_to_func) = build_function_scopes(analysis);
+    let mut func_scopes = build_function_scopes(analysis)?;
 
     let is_strict = analysis.scopes.first().is_some_and(|s| s.is_strict);
 
     let mut fc = FunctionCompiler::new(0, 0, is_strict);
     fc.name = Some("<script>".to_string());
 
-    // Initialize var-declared locals to undefined (ECMA-262 §10.2.11 FunctionDeclarationInstantiation).
-    // Sort by slot index for deterministic bytecode output.
-    let mut var_slots: Vec<u16> = func_scopes[0]
-        .locals
-        .values()
-        .filter(|info| matches!(info.kind, BindingKind::Var | BindingKind::Function))
-        .map(|info| info.slot)
-        .collect();
-    var_slots.sort_unstable();
-    for slot in var_slots {
-        fc.emit(Op::PushUndefined);
-        fc.emit_u16(Op::SetLocal, slot);
-        fc.emit(Op::Pop);
-    }
+    initialize_var_slots(&mut fc, &func_scopes, 0);
+    compile_body(&mut fc, program, analysis, &mut func_scopes, &program.body)?;
 
-    // Hoist function declarations: compile and store before executing any statements.
-    for &stmt_id in &program.body {
-        let stmt = program.stmts.get(stmt_id);
-        if let StmtKind::FunctionDeclaration(func) = &stmt.kind {
-            if let Some(name) = &func.name {
-                let child_func = expr::compile_nested_function(
-                    &mut fc,
-                    program,
-                    analysis,
-                    &mut func_scopes,
-                    func,
-                    expr::FunctionCreation::Ordinary,
-                )?;
-                let idx = fc.add_constant(Constant::Function(Box::new(child_func)));
-                fc.emit_u16(Op::Closure, idx);
-                let loc = resolve::resolve_identifier(
-                    *name,
-                    fc.func_scope_idx,
-                    fc.current_scope_idx,
-                    &mut func_scopes,
-                    analysis,
-                );
-                match loc {
-                    resolve::VarLocation::Local(slot) => {
-                        fc.emit_u16(Op::SetLocal, slot);
-                        fc.emit(Op::Pop);
-                    }
-                    resolve::VarLocation::Global => {
-                        let name_u16 = program.interner.get(*name);
-                        let name_idx = fc.add_name_u16(name_u16);
-                        fc.emit_u16(Op::SetGlobal, name_idx);
-                        fc.emit(Op::Pop);
-                    }
-                    _ => {
-                        fc.emit(Op::Pop);
-                    }
-                }
-            }
-        }
-    }
-
-    // Compile top-level statements.
-    for &stmt_id in &program.body {
-        compile_stmt(&mut fc, program, analysis, &mut func_scopes, stmt_id)?;
-    }
-
-    // Ensure the function ends with a return.
-    if !fc.ends_with_return() {
-        fc.emit(Op::ReturnUndefined);
-    }
-
-    let top_level = fc.finish(&func_scopes[0]);
+    let top_level = fc.finish(&func_scopes[0])?;
 
     Ok(CompiledScript {
         top_level,
@@ -164,6 +105,41 @@ pub fn compile(
 
 /// Convenience: parse + analyze + compile in one step.
 pub fn compile_script(source: &str) -> Result<CompiledScript, CompileError> {
+    compile_script_if(source, |_| Ok(()))
+}
+
+/// [`compile_script`] for a source built by putting a function body between
+/// `(function (…) {` and `})`: a body that closes the function itself
+/// (`}), f(), (function () {`) is not a FunctionBody, so it is a syntax error
+/// here although the whole text is a valid script.
+#[cfg(feature = "engine")]
+pub(crate) fn compile_function_expression(source: &str) -> Result<CompiledScript, CompileError> {
+    compile_script_if(source, |program| {
+        let mut expr = match program.body.as_slice() {
+            [only] => match program.stmts.get(*only).kind {
+                StmtKind::Expression(expr) => Some(expr),
+                _ => None,
+            },
+            _ => None,
+        };
+        while let Some(id) = expr {
+            expr = match program.exprs.get(id).kind {
+                ExprKind::Paren(inner) => Some(inner),
+                ExprKind::Function(_) => return Ok(()),
+                _ => None,
+            };
+        }
+        Err(CompileError {
+            kind: CompileErrorKind::Syntax,
+            message: "the source is not a function body".to_string(),
+        })
+    })
+}
+
+fn compile_script_if(
+    source: &str,
+    accept: impl FnOnce(&Program) -> Result<(), CompileError>,
+) -> Result<CompiledScript, CompileError> {
     #[cfg(test)]
     crate::vm::resource_limit::compile_hook()?;
     let output = crate::parse_script(source);
@@ -173,6 +149,7 @@ pub fn compile_script(source: &str) -> Result<CompiledScript, CompileError> {
             message: format!("parse errors: {:?}", output.errors),
         });
     }
+    accept(&output.program)?;
     let analysis = crate::analyze_scopes(&output.program);
     if !analysis.errors.is_empty() {
         return Err(CompileError {

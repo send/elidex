@@ -3,6 +3,7 @@
 use std::fmt::{self, Write as _};
 
 use super::compiled::{CompiledFunction, CompiledScript, Constant};
+use super::control::{destination, handler_pc, word};
 use super::opcode::Op;
 
 /// Disassemble a compiled script into a human-readable string.
@@ -46,7 +47,7 @@ fn disassemble_function(func: &CompiledFunction, name: &str, out: &mut String, i
         let mut operand_str = String::new();
 
         match operand_size {
-            0 | 5.. => {}
+            0 | 6..=7 | 9.. => {}
             1 => {
                 if pc + 1 < func.bytecode.len() {
                     let val = func.bytecode[pc + 1];
@@ -60,61 +61,73 @@ fn disassemble_function(func: &CompiledFunction, name: &str, out: &mut String, i
             2 => {
                 if pc + 2 < func.bytecode.len() {
                     let val = read_u16(&func.bytecode, pc + 1);
-                    if matches!(
-                        op,
-                        Op::Jump
-                            | Op::JumpIfFalse
-                            | Op::JumpIfTrue
-                            | Op::JumpIfNullish
-                            | Op::JumpIfNotNullish
-                            | Op::DefaultIfUndefined
-                    ) {
-                        let offset = val as i16;
-                        let target = (pc as i32) + 3 + i32::from(offset);
-                        operand_str = format!(" {offset} (-> {target})");
-                    } else {
-                        operand_str = format!(" {val}");
-                        // Annotate with constant value if it's a constant reference.
-                        if matches!(
-                            op,
-                            Op::PushConst | Op::GetGlobal | Op::SetGlobal | Op::TypeOfGlobal
-                        ) {
-                            if let Some(constant) = func.constants.get(val as usize) {
-                                let _ = write!(operand_str, " ; {}", format_constant(constant));
-                            }
-                        }
-                    }
+                    operand_str = format!(" {val}");
                 }
             }
             3 => {
                 if pc + 4 <= func.bytecode.len() {
+                    let slot = read_u16(&func.bytecode, pc + 1);
+                    let flag = func.bytecode[pc + 3];
+                    operand_str = format!(" {slot}, {flag}");
+                }
+            }
+            5 => {
+                if pc + 6 <= func.bytecode.len() {
                     if matches!(op, Op::Call | Op::CallMethod) {
-                        // u8 argc + u16 call_ic_idx
                         let argc = func.bytecode[pc + 1];
-                        let ic_idx = read_u16(&func.bytecode, pc + 2);
-                        operand_str = format!(" argc={argc}, ic={ic_idx}");
+                        let ic = word(&func.bytecode, pc + 2);
+                        operand_str = format!(" argc={argc}, ic={ic}");
                     } else {
-                        // u16 + u8 (default for DefineMethod etc.)
-                        let val = read_u16(&func.bytecode, pc + 1);
-                        let flag = func.bytecode[pc + 3];
-                        operand_str = format!(" {val}, {flag}");
+                        let name = word(&func.bytecode, pc + 1);
+                        let flag = func.bytecode[pc + 5];
+                        operand_str = format!(" {name}, {flag}");
+                    }
+                }
+            }
+            8 if matches!(op, Op::GetProp | Op::SetProp) => {
+                if pc + 9 <= func.bytecode.len() {
+                    let name = word(&func.bytecode, pc + 1);
+                    let ic = word(&func.bytecode, pc + 5);
+                    operand_str = format!(" {name}, ic={ic}");
+                    if let Some(constant) = func.constants.get(name as usize) {
+                        let _ = write!(operand_str, " ; {}", format_constant(constant));
+                    }
+                }
+            }
+            4 if matches!(
+                op,
+                Op::Jump
+                    | Op::JumpIfTrue
+                    | Op::JumpIfFalse
+                    | Op::JumpIfNullish
+                    | Op::JumpIfNotNullish
+                    | Op::DefaultIfUndefined
+            ) =>
+            {
+                if pc + 5 <= func.bytecode.len() {
+                    let offset = word(&func.bytecode, pc + 1).cast_signed();
+                    if let Ok(end) = u32::try_from(pc + 5) {
+                        let target = destination(end, offset);
+                        operand_str = format!(" {offset} (-> {target})");
                     }
                 }
             }
             4 => {
                 if pc + 5 <= func.bytecode.len() {
-                    let a = read_u16(&func.bytecode, pc + 1);
-                    let b = read_u16(&func.bytecode, pc + 3);
-                    if matches!(op, Op::GetProp | Op::SetProp) {
-                        // u16 name_idx + u16 ic_idx: annotate name from constants
-                        let mut name_str = format!(" {a}, ic={b}");
-                        if let Some(constant) = func.constants.get(a as usize) {
-                            let _ = write!(name_str, " ; {}", format_constant(constant));
+                    let index = word(&func.bytecode, pc + 1);
+                    operand_str = format!(" {index}");
+                    if op != Op::TemplateConcat {
+                        if let Some(constant) = func.constants.get(index as usize) {
+                            let _ = write!(operand_str, " ; {}", format_constant(constant));
                         }
-                        operand_str = name_str;
-                    } else {
-                        operand_str = format!(" {a}, {b}");
                     }
+                }
+            }
+            8 => {
+                if pc + 9 <= func.bytecode.len() {
+                    let catch = handler_pc(word(&func.bytecode, pc + 1));
+                    let finally = handler_pc(word(&func.bytecode, pc + 5));
+                    operand_str = format!(" catch={catch:?}, finally={finally:?}");
                 }
             }
         }
@@ -140,7 +153,7 @@ fn format_constant(c: &Constant) -> String {
         Constant::Number(n) => format!("{n}"),
         Constant::Wtf16(v) => format!("\"{}\"", String::from_utf16_lossy(v)),
         Constant::BigInt(s) => format!("{s}n"),
-        Constant::Function(_) => "<function>".to_string(),
+        Constant::Function(_) | Constant::RegisteredFunction(_) => "<function>".to_string(),
         Constant::RegExp { pattern, flags } => format!("/{pattern}/{flags}"),
         Constant::TemplateObject { .. } => "<template>".to_string(),
     }
@@ -204,7 +217,7 @@ mod tests {
     fn disasm_push_const() {
         let script = CompiledScript {
             top_level: simple_function(
-                vec![Op::PushConst as u8, 0, 0, Op::Return as u8],
+                vec![Op::PushConst as u8, 0, 0, 0, 0, Op::Return as u8],
                 vec![Constant::Number(42.0)],
             ),
             source: String::new(),
@@ -217,9 +230,55 @@ mod tests {
     }
 
     #[test]
+    fn index_width_decodes_mixed_operands_and_following_return() {
+        let mut code = vec![Op::GetProp as u8];
+        code.extend_from_slice(&65_536u32.to_le_bytes());
+        code.extend_from_slice(&65_537u32.to_le_bytes());
+        code.extend_from_slice(&[Op::CallMethod as u8, 3]);
+        code.extend_from_slice(&65_538u32.to_le_bytes());
+        code.push(Op::DefineGetter as u8);
+        code.extend_from_slice(&65_539u32.to_le_bytes());
+        code.extend_from_slice(&[1, Op::IncLocal as u8, 2, 0, 1, Op::Return as u8]);
+        let script = CompiledScript {
+            top_level: simple_function(code, vec![]),
+            source: String::new(),
+            line_starts: vec![0],
+        };
+        let output = disassemble_script(&script);
+        for line in [
+            "0000: GetProp 65536, ic=65537",
+            "0009: CallMethod argc=3, ic=65538",
+            "0015: DefineGetter 65539, 1",
+            "0021: IncLocal 2, 1",
+            "0025: Return",
+        ] {
+            assert!(output.contains(line), "{output}");
+        }
+    }
+
+    #[test]
+    fn branch_width_handler_and_next_instruction() {
+        let mut code = vec![Op::PushExceptionHandler as u8];
+        code.extend_from_slice(&65_535u32.to_le_bytes());
+        code.extend_from_slice(&u32::MAX.to_le_bytes());
+        code.push(Op::JumpIfNullish as u8);
+        code.extend_from_slice(&(-14i32).to_le_bytes());
+        code.push(Op::Return as u8);
+        let script = CompiledScript {
+            top_level: simple_function(code, vec![]),
+            source: String::new(),
+            line_starts: vec![0],
+        };
+        let output = disassemble_script(&script);
+        assert!(output.contains("catch=Some(65535), finally=None"));
+        assert!(output.contains("0009: JumpIfNullish -14 (-> 0)"));
+        assert!(output.contains("0014: Return"));
+    }
+
+    #[test]
     fn disasm_jump() {
         let script = CompiledScript {
-            top_level: simple_function(vec![Op::Jump as u8, 3, 0, Op::Pop as u8], vec![]),
+            top_level: simple_function(vec![Op::Jump as u8, 1, 0, 0, 0, Op::Pop as u8], vec![]),
             source: String::new(),
             line_starts: vec![0],
         };

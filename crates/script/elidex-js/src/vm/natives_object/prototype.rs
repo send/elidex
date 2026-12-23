@@ -3,7 +3,6 @@
 //! and Object.prototype methods (hasOwnProperty, valueOf, isPrototypeOf,
 //! propertyIsEnumerable).
 
-use super::super::coerce_format::parse_array_index_u32;
 use super::super::value::{
     JsValue, NativeContext, Object, ObjectKind, PropertyKey, PropertyStorage, VmError,
 };
@@ -123,6 +122,12 @@ pub(in super::super) fn native_object_has_own_property(
 ) -> Result<JsValue, VmError> {
     let obj_id = super::super::coerce::to_object(ctx.vm, this)?;
     let prop = args.first().copied().unwrap_or(JsValue::Undefined);
+    #[cfg(feature = "engine")]
+    if ctx.vm.remote_window(obj_id).is_some() {
+        let key = ctx.vm.make_property_key(prop)?;
+        let _ = ctx.vm.window_property(obj_id, key)?;
+        return Ok(JsValue::Boolean(true));
+    }
     // DOMStringMap (HTMLElement.dataset) named-property exotic
     // [[GetOwnProperty]] — supported names ARE own properties at
     // the WebIDL level, so `el.dataset.hasOwnProperty('fooBar')`
@@ -144,24 +149,16 @@ pub(in super::super) fn native_object_has_own_property(
         }
     }
     let key = to_property_key(ctx, prop)?;
-    // Check storage first
-    if ctx.get_object(obj_id).storage.has(key, &ctx.vm.shapes) {
+    if ctx.vm.is_array_length(obj_id, key) {
         return Ok(JsValue::Boolean(true));
     }
-    // StringWrapper: virtual index properties + "length"
-    if let ObjectKind::StringWrapper(sid) = ctx.get_object(obj_id).kind {
-        if let PropertyKey::String(key_sid) = key {
-            if key_sid == ctx.vm.well_known.length {
-                return Ok(JsValue::Boolean(true));
-            }
-            let key_units = ctx.vm.strings.get(key_sid);
-            if let Some(idx) = parse_array_index_u32(key_units) {
-                let str_len = ctx.vm.strings.get(sid).len();
-                if (idx as usize) < str_len {
-                    return Ok(JsValue::Boolean(true));
-                }
-            }
-        }
+    if super::super::array_index::own_property(ctx.vm, obj_id, key).is_some() {
+        return Ok(JsValue::Boolean(true));
+    }
+    if matches!(ctx.get_object(obj_id).kind, ObjectKind::StringWrapper(_))
+        && key == PropertyKey::String(ctx.vm.well_known.length)
+    {
+        return Ok(JsValue::Boolean(true));
     }
     Ok(JsValue::Boolean(false))
 }
@@ -217,6 +214,10 @@ pub(in super::super) fn native_object_property_is_enumerable(
     };
     let prop = args.first().copied().unwrap_or(JsValue::Undefined);
     let key = to_property_key(ctx, prop)?;
+    #[cfg(feature = "engine")]
+    if ctx.vm.window_property(obj_id, key)?.is_some() {
+        return Ok(JsValue::Boolean(false));
+    }
     let result = ctx
         .get_object(obj_id)
         .storage

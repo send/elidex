@@ -9,18 +9,33 @@ use crate::{clamp_min_max, horizontal_pb, vertical_pb};
 #[cfg(test)]
 thread_local! { pub(super) static SOLVE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 
+/// A physical axis the measure asks the solver about as content (CSS Sizing 3 §5.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ContentAxis {
+    Width,
+    Height,
+}
+
 /// Used content-box width and height of a replaced element.
 ///
 /// The axes are solved together, because through the natural ratio a limit on one changes
 /// the other. `assigned` are used sizes the container has set: they are taken as they are.
 /// `reference` is what percentages resolve against, `None` if it is indefinite.
+///
+/// `content_axis` is the axis whose content size the intrinsic measure asks for: that axis
+/// is solved as if its preferred size were `auto` and it had no minimum or maximum (CSS
+/// Sizing 3 §5.1, the box "as if its preferred size were auto"), while the other axis keeps
+/// its stated size and limits, which reach the asked axis through the ratio (CSS 2 §10.4).
+/// The box rule then applies the asked axis's own properties (`OwnSizing::contribution`).
+/// Layout passes `None` and solves both axes from the style.
 pub(crate) fn used_replaced_size(
     style: &ComputedStyle,
     natural: NaturalSize,
-    assigned: Size<Option<f32>>,
+    assigned: crate::UsedAssignment,
     reference: Size<Option<f32>>,
     padding: &EdgeSizes,
     border: &EdgeSizes,
+    content_axis: Option<ContentAxis>,
 ) -> Size {
     #[cfg(test)]
     SOLVE_COUNT.set(SOLVE_COUNT.get() + 1);
@@ -28,19 +43,34 @@ pub(crate) fn used_replaced_size(
     let height_pb = vertical_pb(padding, border);
     let width = AxisSizing::new(style, true);
     let height = AxisSizing::new(style, false);
-    let width_limits = width.limits(reference.width, width_pb);
-    let height_limits = height.limits(reference.height, height_pb);
+    let width_open = content_axis == Some(ContentAxis::Width);
+    let height_open = content_axis == Some(ContentAxis::Height);
+    let no_limits = (0.0, f32::INFINITY);
+    let width_limits = if width_open {
+        no_limits
+    } else {
+        width.limits(reference.width, width_pb)
+    };
+    let height_limits = if height_open {
+        no_limits
+    } else {
+        height.limits(reference.height, height_pb)
+    };
     let clamp_width = |value| clamp_min_max(value, width_limits.0, width_limits.1);
     let clamp_height = |value| clamp_min_max(value, height_limits.0, height_limits.1);
 
-    let used_width = assigned
-        .width
-        .or_else(|| width.specified(reference.width, width_pb).map(clamp_width));
-    // A percentage `height` is taken as `auto` also where its reference is definite:
-    // `#11-replaced-percentage-height-ignored`.
-    let used_height = assigned
-        .height
-        .or_else(|| height.specified(None, height_pb).map(clamp_height));
+    let used_width = assigned.axis(true).used.or_else(|| {
+        (!width_open)
+            .then(|| width.specified(reference.width, width_pb))
+            .flatten()
+            .map(clamp_width)
+    });
+    let used_height = assigned.axis(false).used.or_else(|| {
+        (!height_open)
+            .then(|| height.specified(reference.height, height_pb))
+            .flatten()
+            .map(clamp_height)
+    });
     let used = match (used_width, used_height, natural.ratio) {
         (Some(width), Some(height), _) => Size::new(width, height),
         (Some(width), None, Some(ratio)) => Size::new(width, clamp_height(width / ratio)),

@@ -92,11 +92,10 @@ fn geometry_with_root(
     };
     let input = LayoutInput {
         available_height_if_indefinite: None,
-        containing_width_definite: true,
+        basis: elidex_layout_block::PercentageBasis::horizontal(CssSize::definite(300.0, 500.0)),
         item_context: elidex_layout_block::ItemContext::NormalFlow,
         assigned: elidex_layout_block::UsedAssignment::default(),
         containing: CssSize::definite(300.0, 500.0),
-        containing_inline_size: 300.0,
         offset: Point::new(40.0, 40.0),
         font_db: &FONTS,
         depth: 0,

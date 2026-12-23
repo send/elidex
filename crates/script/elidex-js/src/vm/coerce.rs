@@ -755,6 +755,43 @@ pub(crate) fn abstract_eq(vm: &mut VmInner, a: JsValue, b: JsValue) -> Result<bo
             abstract_eq(vm, JsValue::Number(n), b)?
         }
 
+        // BigInt == String → parse string as BigInt
+        (JsValue::BigInt(bi), JsValue::String(s)) | (JsValue::String(s), JsValue::BigInt(bi)) => {
+            let text = vm.strings.get_utf8(s);
+            match super::dispatch_helpers::parse_bigint_literal(trim_js(&text)) {
+                Some(parsed) => vm.bigints.get(bi) == &parsed,
+                None => false,
+            }
+        }
+
+        // Boolean == x → ToNumber(Boolean) == x
+        (JsValue::Boolean(bl), _) => {
+            let n = if bl { 1.0 } else { 0.0 };
+            abstract_eq(vm, JsValue::Number(n), b)?
+        }
+        (_, JsValue::Boolean(bl)) => {
+            let n = if bl { 1.0 } else { 0.0 };
+            abstract_eq(vm, a, JsValue::Number(n))?
+        }
+
+        // ECMA-262 §7.2.13 steps 11–12. Only these primitives trigger
+        // ToPrimitive. Ordinary object comparisons with null or undefined
+        // fall through to step 14 without running user code.
+        (
+            JsValue::String(_) | JsValue::Number(_) | JsValue::BigInt(_) | JsValue::Symbol(_),
+            JsValue::Object(_),
+        ) => {
+            let prim = vm.to_primitive(b, "default")?;
+            abstract_eq(vm, a, prim)?
+        }
+        (
+            JsValue::Object(_),
+            JsValue::String(_) | JsValue::Number(_) | JsValue::BigInt(_) | JsValue::Symbol(_),
+        ) => {
+            let prim = vm.to_primitive(a, "default")?;
+            abstract_eq(vm, prim, b)?
+        }
+
         // BigInt == BigInt handled by same_type above.
         // §7.2.13 steps 13–14 compare a finite Number by mathematical value.
         // A non-finite Number compares unequal.
@@ -781,55 +818,6 @@ pub(crate) fn abstract_eq(vm: &mut VmInner, a: JsValue, b: JsValue) -> Result<bo
             }
         }
 
-        // BigInt == String → parse string as BigInt
-        (JsValue::BigInt(bi), JsValue::String(s)) | (JsValue::String(s), JsValue::BigInt(bi)) => {
-            let text = vm.strings.get_utf8(s);
-            match super::dispatch_helpers::parse_bigint_literal(trim_js(&text)) {
-                Some(parsed) => vm.bigints.get(bi) == &parsed,
-                None => false,
-            }
-        }
-
-        // BigInt == Boolean: compare against canonical 0n / 1n without
-        // constructing a temporary BigInt.
-        (JsValue::BigInt(bi), JsValue::Boolean(bl))
-        | (JsValue::Boolean(bl), JsValue::BigInt(bi)) => {
-            use num_traits::{One, Zero};
-            let v = vm.bigints.get(bi);
-            if bl {
-                v.is_one()
-            } else {
-                v.is_zero()
-            }
-        }
-
-        // #11-vm-loose-equality-symbol-and-nullish-object
-        // VM defect: this arm also rejects Symbol/Object pairs. §7.2.13
-        // steps 11–12 require converting that object before comparison.
-        (JsValue::Symbol(_), _) | (_, JsValue::Symbol(_)) => false,
-
-        // Boolean == x → ToNumber(Boolean) == x
-        (JsValue::Boolean(bl), _) => {
-            let n = if bl { 1.0 } else { 0.0 };
-            abstract_eq(vm, JsValue::Number(n), b)?
-        }
-        (_, JsValue::Boolean(bl)) => {
-            let n = if bl { 1.0 } else { 0.0 };
-            abstract_eq(vm, a, JsValue::Number(n))?
-        }
-
-        // #11-vm-loose-equality-symbol-and-nullish-object
-        // §7.2.13 steps 11–12 convert the object when paired with a String,
-        // Number, BigInt or Symbol. VM defect: these arms also convert an
-        // ordinary object paired with null or undefined. Step 14 returns false.
-        (JsValue::Object(_), _) => {
-            let prim = vm.to_primitive(a, "default")?;
-            abstract_eq(vm, prim, b)?
-        }
-        (_, JsValue::Object(_)) => {
-            let prim = vm.to_primitive(b, "default")?;
-            abstract_eq(vm, a, prim)?
-        }
         _ => false,
     })
 }
@@ -893,35 +881,10 @@ pub(crate) fn get_property(
     obj_id: ObjectId,
     key: PropertyKey,
 ) -> Option<PropertyResult> {
-    let mut current = Some(obj_id);
-    for _ in 0..PROTO_CHAIN_LIMIT {
-        let Some(id) = current else { break };
-        if let Some(obj) = vm.objects[id.0 as usize].as_ref() {
-            // Check own properties.
-            if let Some((val, _attrs)) = obj.storage.get(key, &vm.shapes) {
-                return Some(match val {
-                    super::value::PropertyValue::Data(v) => PropertyResult::Data(*v),
-                    super::value::PropertyValue::Accessor {
-                        getter: Some(g), ..
-                    } => PropertyResult::Getter(*g),
-                    super::value::PropertyValue::Accessor { getter: None, .. } => {
-                        PropertyResult::Data(JsValue::Undefined)
-                    }
-                });
-            }
-            // Check array length.
-            if key == PropertyKey::String(vm.well_known.length) {
-                if let ObjectKind::Array { ref elements } = obj.kind {
-                    #[allow(clippy::cast_precision_loss)] // JS array length is always safe
-                    return Some(PropertyResult::Data(JsValue::Number(elements.len() as f64)));
-                }
-            }
-            current = obj.prototype;
-        } else {
-            break;
-        }
-    }
-    None
+    let Ok(found) = super::ops_property::walk_property(vm, obj_id, key, |_, _| {
+        Ok::<_, std::convert::Infallible>(None)
+    });
+    found
 }
 
 /// Result of looking up an inherited property on the prototype chain.
@@ -932,46 +895,77 @@ pub(crate) fn get_property(
 /// - AccessorNoSetter: reject the set (same as WritableFalse).
 /// - None: no inherited property found; create own property.
 pub(crate) enum InheritedProperty {
+    #[cfg(feature = "engine")]
+    InvalidTypedIndex,
     Setter(ObjectId),
     WritableFalse,
     AccessorNoSetter,
     None,
 }
 
+fn inherited_descriptor(val: &super::value::PropertyValue, writable: bool) -> InheritedProperty {
+    match val {
+        super::value::PropertyValue::Accessor {
+            setter: Some(s), ..
+        } => InheritedProperty::Setter(*s),
+        super::value::PropertyValue::Accessor { setter: None, .. } => {
+            InheritedProperty::AccessorNoSetter
+        }
+        super::value::PropertyValue::Data(_) if !writable => InheritedProperty::WritableFalse,
+        super::value::PropertyValue::Data(_) => InheritedProperty::None,
+    }
+}
+
 /// Look up an inherited property on an object's prototype chain (§10.1.9).
 ///
 /// Skips the object's own properties and walks prototypes only.
 pub(crate) fn find_inherited_property(
-    vm: &VmInner,
+    vm: &mut VmInner,
     obj_id: ObjectId,
     key: PropertyKey,
-) -> InheritedProperty {
+) -> Result<InheritedProperty, VmError> {
     // Start from the prototype, not the object itself.
     let start = vm.objects[obj_id.0 as usize]
         .as_ref()
         .and_then(|o| o.prototype);
+    if let PropertyKey::String(sid) = key {
+        if let Some(i) = super::ops::parse_array_index_u16(vm.strings.get(sid)) {
+            return Ok(match super::array_index::lookup(vm, start, i, Some(key))? {
+                super::array_index::Lookup::Found(p) => inherited_descriptor(&p.slot, p.writable),
+                super::array_index::Lookup::Missing => InheritedProperty::None,
+                #[cfg(feature = "engine")]
+                super::array_index::Lookup::InvalidTypedIndex => {
+                    InheritedProperty::InvalidTypedIndex
+                }
+            });
+        }
+    }
     let mut current = start;
     for _ in 0..PROTO_CHAIN_LIMIT {
         let Some(id) = current else { break };
+        #[cfg(feature = "engine")]
+        vm.check_window_write(id)?;
+        #[cfg(feature = "engine")]
+        if vm.invalid_typed_index(id, key) == Some(true) {
+            return Ok(InheritedProperty::InvalidTypedIndex);
+        }
         if let Some(obj) = vm.objects[id.0 as usize].as_ref() {
-            if let Some((val, attrs)) = obj.storage.get(key, &vm.shapes) {
-                return match val {
-                    super::value::PropertyValue::Accessor {
-                        setter: Some(s), ..
-                    } => InheritedProperty::Setter(*s),
-                    super::value::PropertyValue::Accessor { setter: None, .. } => {
-                        InheritedProperty::AccessorNoSetter
-                    }
-                    super::value::PropertyValue::Data(_) if !attrs.writable => {
+            if key == PropertyKey::String(vm.well_known.length) {
+                if let Some((_, length_writable)) = vm.array_length_descriptor(id) {
+                    return Ok(if length_writable {
+                        InheritedProperty::None
+                    } else {
                         InheritedProperty::WritableFalse
-                    }
-                    super::value::PropertyValue::Data(_) => InheritedProperty::None,
-                };
+                    });
+                }
+            }
+            if let Some((val, attrs)) = obj.storage.get(key, &vm.shapes) {
+                return Ok(inherited_descriptor(val, attrs.writable));
             }
             current = obj.prototype;
         } else {
             break;
         }
     }
-    InheritedProperty::None
+    Ok(InheritedProperty::None)
 }

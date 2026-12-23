@@ -2,7 +2,7 @@
 //! atomic boxes into the ordered [`InlineItem`] list an IFC is packed from.
 
 use elidex_ecs::{EcsDom, Entity, PseudoElementMarker, TextContent};
-use elidex_plugin::{ComputedStyle, Display, Position, TextTransform};
+use elidex_plugin::{ComputedStyle, Display, Position, TextTransform, WhiteSpace};
 use elidex_text::apply_text_transform;
 
 use super::whitespace::collapse_inline_whitespace;
@@ -222,6 +222,54 @@ fn apply_text_transforms(items: &mut [InlineItem]) {
     }
 }
 
+/// What an element child of an inline run is to the run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InlineChild {
+    /// `display: none`: no box.
+    Hidden,
+    /// Absolutely positioned: a placeholder for its static position.
+    OutOfFlow,
+    /// An atomic inline-level box, laid out by the dispatcher: an `inline-*` display, or an
+    /// element with `display: inline` that `is_atomic_inline_element` names.
+    Atomic,
+    /// A pseudo-element: its generated text, no children.
+    Generated,
+    /// A `br` element: a forced line break, no children.
+    Break,
+    /// An inline element: its composed children continue the run.
+    Inline,
+}
+
+/// How the inline item collection treats the element `child` with `style`. An
+/// [`InlineChild::Inline`] element's `composed_children` are collected in turn, down to
+/// [`MAX_LAYOUT_DEPTH`] levels below the run.
+#[must_use]
+pub fn inline_child(dom: &EcsDom, child: Entity, style: &ComputedStyle) -> InlineChild {
+    if style.display == Display::None {
+        InlineChild::Hidden
+    } else if crate::positioned::is_absolutely_positioned(style) {
+        InlineChild::OutOfFlow
+    } else if is_atomic_inline(style.display)
+        || (style.display == Display::Inline
+            && crate::helpers::is_atomic_inline_element(dom, child))
+    {
+        // An atomic inline is an inline-level box that establishes a formatting context or
+        // is replaced (CSS Display 3 §A, *atomic inline*): an `inline-*` display, or an
+        // element with `display: inline` that is replaced or a widget HTML §15.5 renders as
+        // `inline-block` (`is_atomic_inline_element`).
+        InlineChild::Atomic
+    } else if dom.world().get::<&PseudoElementMarker>(child).is_ok() {
+        InlineChild::Generated
+    } else if style.display == Display::Inline
+        && dom.has_tag(child, "br")
+        && dom.is_html_namespace(child)
+    {
+        InlineChild::Break
+    } else {
+        InlineChild::Inline
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn collect_inline_items_inner(
     dom: &EcsDom,
@@ -248,13 +296,14 @@ fn collect_inline_items_inner(
     }
     for &child in children {
         if let Some(style) = crate::try_get_style(dom, child) {
-            if style.display == Display::None {
+            let kind = inline_child(dom, child, &style);
+            if kind == InlineChild::Hidden {
                 continue;
             }
             // CSS 2.1 §9.3.1/§9.6: absolutely positioned elements are removed from flow.
             // Insert a zero-width placeholder to record static position
             // (CSS 2.1 §10.3.7 / §10.6.4).
-            if crate::positioned::is_absolutely_positioned(&style) {
+            if kind == InlineChild::OutOfFlow {
                 items.push(InlineItem::Placeholder(child));
                 continue;
             }
@@ -273,7 +322,7 @@ fn collect_inline_items_inner(
             // `group_key` so a static atomic inside a relpos sub-flow becomes that
             // sub-flow's `AtomicBox` member (repositioned per group at persist);
             // `group_key` is ignored for a positioned atomic (never a flow member).
-            if is_atomic_inline(style.display) {
+            if kind == InlineChild::Atomic {
                 items.push(InlineItem::Atomic {
                     entity: child,
                     inline_size: 0.0,
@@ -290,7 +339,7 @@ fn collect_inline_items_inner(
             // text-transform no longer gate: the run persists in logical order and
             // render reorders for paint (slice 4) / transform is applied in-place
             // after collapse (no gate).
-            if dom.world().get::<&PseudoElementMarker>(child).is_ok() {
+            if kind == InlineChild::Generated {
                 if let Ok(tc) = dom.world().get::<&TextContent>(child) {
                     if track_source || !tc.0.is_empty() {
                         items.push(InlineItem::Text(StyledRun::from_style(
@@ -302,6 +351,17 @@ fn collect_inline_items_inner(
                         )));
                     }
                 }
+                continue;
+            }
+            // `br { display-outside: newline }` (HTML §15.3.4): the element is a forced
+            // line break and its children generate nothing (CSS Display 3, appendix B).
+            // `pre-line` gives the break the white-space rules of a preserved segment
+            // break (CSS Text 3 §4.1.1) whatever the element's own `white-space` is.
+            // No group key: a break has no glyph to paint.
+            if kind == InlineChild::Break {
+                let mut run = StyledRun::from_style(child, child, String::from("\n"), &style, None);
+                run.white_space = WhiteSpace::PreLine;
+                items.push(InlineItem::Text(run));
                 continue;
             }
             // Inline element: use its own style for its children. Every inline

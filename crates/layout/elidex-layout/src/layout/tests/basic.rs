@@ -897,11 +897,10 @@ fn first_child_dispatch_uses_published_display_through_contents() {
     let font_db = FontDatabase::new();
     let input = LayoutInput {
         available_height_if_indefinite: None,
-        containing_width_definite: true,
+        basis: elidex_layout_block::PercentageBasis::horizontal(CssSize::definite(200., 150.)),
         item_context: elidex_layout_block::ItemContext::NormalFlow,
         assigned: elidex_layout_block::UsedAssignment::default(),
         containing: CssSize::definite(200., 150.),
-        containing_inline_size: 200.,
         offset: Point::ZERO,
         font_db: &font_db,
         depth: 0,

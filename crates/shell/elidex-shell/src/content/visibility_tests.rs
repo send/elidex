@@ -58,9 +58,9 @@ fn failed_child_load_activates_hidden_fallback() {
 }
 
 const OOP_ANIMATION: &str = r#"<style>@keyframes k { to {opacity:0} } div {animation:k 20s linear infinite}</style><div id="x"></div><script>
-postMessage(document.visibilityState+"/"+document.hidden, "*");
-document.addEventListener("visibilitychange", () => postMessage("changed","*"));
-document.getElementById("x").addEventListener("animationstart", () => postMessage("start:"+document.visibilityState,"*"));
+parent.postMessage(document.visibilityState+"/"+document.hidden, "*");
+document.addEventListener("visibilitychange", () => parent.postMessage("changed","*"));
+document.getElementById("x").addEventListener("animationstart", () => parent.postMessage("start:"+document.visibilityState,"*"));
 </script>"#;
 
 #[test]
@@ -81,26 +81,33 @@ fn production_oop_child_advances_two_frames_after_synthetic_parent_grants() {
             .recv_timeout(std::time::Duration::from_secs(5))
             .unwrap()
     };
-    let mut messages = Vec::new();
+    let collect = |state: &ContentState| {
+        state
+            .iframes
+            .inbox
+            .take()
+            .into_iter()
+            .map(|(_, msg)| {
+                assert_eq!(msg.origin.serialize(), url.origin().ascii_serialization());
+                msg.data
+            })
+            .collect::<Vec<_>>()
+    };
     let mut frames = 0;
     while frames < 2 {
         match receive(&state) {
-            IframeToBrowser::PostMessage { data, origin, .. } => {
-                assert_eq!(origin, url.origin().ascii_serialization());
-                messages.push(data);
-            }
             IframeToBrowser::DisplayListReady { .. } => frames += 1,
             IframeToBrowser::RequestFrame(_) => panic!("hidden child requested a frame"),
         }
     }
-    assert_eq!(messages, ["hidden/true"]);
+    assert_eq!(collect(&state), ["hidden/true"]);
     visibility(&mut state, true);
     let mut admitted = 0;
     let deadline = Instant::now() + std::time::Duration::from_secs(5);
     while admitted < 3 {
         assert!(
             Instant::now() < deadline,
-            "child stopped requesting frames: {messages:?}"
+            "child stopped requesting frames after {admitted} grants"
         );
         match receive(&state) {
             IframeToBrowser::RequestFrame(generation) => {
@@ -117,11 +124,10 @@ fn production_oop_child_advances_two_frames_after_synthetic_parent_grants() {
                     .unwrap();
                 admitted += 1;
             }
-            IframeToBrowser::PostMessage { data, .. } => messages.push(data),
             IframeToBrowser::DisplayListReady { .. } => {}
         }
     }
-    assert_eq!(messages, ["hidden/true", "start:visible"]);
+    assert_eq!(collect(&state), ["start:visible"]);
     state.iframes.shutdown_all();
 }
 
@@ -145,10 +151,12 @@ fn frame_admission_requires_current_connection_generation_and_system_opportunity
         display_list: elidex_render::DisplayList::default(),
         thread: None,
     });
-    state.iframes.insert(entity, entry, state.system_visible);
+    state
+        .iframes
+        .insert(entity, entry, state.system_visible, &state.pipeline);
     assert!(matches!(
         child.try_recv(),
-        Ok(BrowserToIframe::Activate { visible: true })
+        Ok(BrowserToIframe::Activate { visible: true, .. })
     ));
     let admit = |state: &mut ContentState, generation| {
         child
@@ -156,7 +164,7 @@ fn frame_admission_requires_current_connection_generation_and_system_opportunity
             .unwrap();
         state
             .iframes
-            .drain_parent_messages(&state.pipeline.dom, state.system_visible);
+            .drain_frames(&state.pipeline.dom, state.system_visible);
         match child.try_recv().unwrap() {
             BrowserToIframe::FrameAdmission {
                 generation: addressed,
@@ -197,7 +205,7 @@ fn pump_advances_deadline_for_successive_oop_only_frames() {
         display_list: elidex_render::DisplayList::default(),
         thread: None,
     });
-    state.iframes.insert(entity, entry, true);
+    state.iframes.insert(entity, entry, true, &state.pipeline);
     assert!(matches!(
         child.try_recv(),
         Ok(BrowserToIframe::Activate { .. })
@@ -270,13 +278,13 @@ fn lazy_url_fetches_once_on_resumption_and_reconnection_creates_a_new_blank() {
 
 #[test]
 fn oop_activation_orders_first_eval_before_later_addressed_visibility() {
-    use iframe::{BrowserToIframe, IframeHandle, IframeToBrowser};
+    use iframe::{BrowserToIframe, IframeHandle};
     let child_url = "https://child.example/page";
     let loaded = super::test_support::synth_loaded(
         r#"<script>
-    postMessage("first:"+document.visibilityState+"/"+document.hidden,"*");
-    document.addEventListener("visibilitychange",()=>postMessage("event","*"));
-    document.addEventListener("message",()=>postMessage("now:"+document.visibilityState+"/"+document.hidden,"*"));
+    parent.postMessage("first:"+document.visibilityState+"/"+document.hidden,"*");
+    document.addEventListener("visibilitychange",()=>parent.postMessage("event","*"));
+    window.addEventListener("message",()=>parent.postMessage("now:"+document.visibilityState+"/"+document.hidden,"*"));
     </script>"#,
         child_url,
     );
@@ -300,7 +308,9 @@ fn oop_activation_orders_first_eval_before_later_addressed_visibility() {
     let mut entry = entry;
     entry.incarnation = state.pipeline.dom.iframe_incarnation(entity);
     visibility(&mut state, false);
-    state.iframes.insert(entity, entry, state.system_visible);
+    state
+        .iframes
+        .insert(entity, entry, state.system_visible, &state.pipeline);
     visibility(&mut state, true);
     let IframeHandle::OutOfProcess(oop) = &state.iframes.get(entity).unwrap().handle else {
         unreachable!()
@@ -313,7 +323,7 @@ fn oop_activation_orders_first_eval_before_later_addressed_visibility() {
         })
         .unwrap();
     oop.channel
-        .send(BrowserToIframe::PostMessage {
+        .send(BrowserToIframe::TestWindowMessage {
             data: "read".into(),
             origin: base().origin().ascii_serialization(),
         })
@@ -321,13 +331,18 @@ fn oop_activation_orders_first_eval_before_later_addressed_visibility() {
     let mut log = Vec::new();
     let deadline = Instant::now() + std::time::Duration::from_secs(5);
     while log.len() < 2 {
-        let msg = oop
+        let _ = oop
             .channel
             .recv_timeout(deadline.saturating_duration_since(Instant::now()))
             .unwrap();
-        if let IframeToBrowser::PostMessage { data, .. } = msg {
-            log.push(data);
-        }
+        log.extend(
+            state
+                .iframes
+                .inbox
+                .take()
+                .into_iter()
+                .map(|(_, msg)| msg.data),
+        );
     }
     assert_eq!(log, ["first:hidden/true", "now:visible/false"]);
     state.iframes.shutdown_all();
@@ -523,6 +538,7 @@ fn synthetic_oop_navigation_observes_replacement_visibility_before_parser_script
         &url,
         activation,
         &child,
+        &super::test_support::capture_routes().0,
         |url, viewport, grant, frame| {
             crate::document_activation::build_url_with_handle(
                 url,
@@ -653,4 +669,36 @@ fn hidden_reload_initializes_before_first_script_and_preserves_url_origin() {
         state.pipeline.runtime.origin().serialize(),
         url.origin().ascii_serialization()
     );
+}
+
+/// A rejection that waits for the next turn is reported in an embedded document that nothing else wakes, and what its listener
+/// changes is painted, or kept for the next paint while the tab is hidden.
+#[test]
+fn child_tasks_run_every_turn_and_repaint_the_child() {
+    for visible in [true, false] {
+        let (mut state, _browser) = build_test_content_state_with_url("<iframe></iframe>", base());
+        let frame = iframe_entity(&state);
+        state.pipeline.dom.set_attribute(frame, "srcdoc", r#"<div id="x" style="width:50px;height:50px;background:red"></div><script>var x=document.getElementById('x'); document.addEventListener('unhandledrejection',e=>{e.preventDefault(); if(e.reason===1)Promise.reject(2); else{x.setAttribute('reported','2');x.setAttribute('style','width:50px;height:50px;background:blue')}}); setTimeout(()=>Promise.reject(1),20);</script>"#);
+        assert!(iframe::rescan_iframes_by_diff(&mut state));
+        visibility(&mut state, visible);
+        let mut last_frame = Instant::now();
+        let mut before = String::new();
+        for _ in 0..40 {
+            let child = in_process_entry(&state);
+            if probe_attr(&child.pipeline, "x", "reported").is_some() {
+                break;
+            }
+            before = format!("{:?}", child.cached_display_list);
+            assert!(super::event_loop::pump_turn(&mut state, &mut last_frame).is_continue());
+        }
+        let child = in_process_entry(&state);
+        assert_eq!(
+            probe_attr(&child.pipeline, "x", "reported").as_deref(),
+            Some("2"),
+            "visible: {visible}"
+        );
+        let painted = format!("{:?}", child.cached_display_list) != before;
+        assert!(painted || child.needs_render, "visible: {visible}");
+        assert!(painted || !visible, "visible: {visible}");
+    }
 }
