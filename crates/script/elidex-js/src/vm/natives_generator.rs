@@ -582,27 +582,7 @@ pub(crate) fn drive_async_coroutine(
             // the allocation + linkage window and restore on exit; once
             // `subscribe_then` has attached the step to the awaited
             // promise's reaction list, normal reachability takes over.
-            let awaited = match yielded_value {
-                JsValue::Object(id) if matches!(vm.get_object(id).kind, ObjectKind::Promise(_)) => {
-                    id
-                }
-                other => {
-                    // `other` (e.g. an awaited plain object) has left the
-                    // coroutine's stack and is held only by this Rust
-                    // local.  `alloc_object` may collect before inserting
-                    // and requires every value reachable only through the
-                    // new object to be rooted already, so root `other` on
-                    // the VM stack across `create_promise`; once
-                    // `settle_promise` stores it as `p`'s result it is
-                    // reachable through `p`, and nothing allocates before
-                    // the GC-off window below links `p` into the graph.
-                    let mut scope = vm.push_stack_scope();
-                    scope.stack.push(other);
-                    let p = super::natives_promise::create_promise(&mut scope);
-                    let _ = super::natives_promise::settle_promise(&mut scope, p, false, other);
-                    p
-                }
-            };
+            let awaited = super::natives_promise::promise_resolve(vm, yielded_value);
             // Attach fulfil + reject continuation steps.
             let saved_gc_enabled = vm.gc_enabled;
             vm.gc_enabled = false;

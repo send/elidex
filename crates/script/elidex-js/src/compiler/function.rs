@@ -111,6 +111,15 @@ impl FunctionCompiler {
         }
     }
 
+    /// Module evaluation cannot suspend yet (VM slice M).
+    pub(super) fn reject_unsupported_await(&mut self) -> Result<bool, CompileError> {
+        if self.is_async {
+            return Ok(false);
+        }
+        super::expr_assign::emit_unsupported(self, "top-level await is not supported")?;
+        Ok(true)
+    }
+
     fn allocate_cache(count: &mut u32) -> Result<u32, CompileError> {
         let index = *count;
         *count = index

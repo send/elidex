@@ -14,6 +14,7 @@ pub(super) enum Iteration {
     Plain,
     Enumerate,
     Iterate(u16),
+    AsyncIterate(u16),
 }
 
 pub(super) enum Region {
@@ -166,6 +167,14 @@ impl FunctionCompiler {
                     self.emit_u16(Op::GetLocal, *slot);
                     self.emit(Op::IteratorClose);
                     1
+                }
+                Region::Loop {
+                    kind: Iteration::AsyncIterate(slot),
+                    ..
+                } => {
+                    self.emit(Op::PopExceptionHandler);
+                    super::stmt_loop::emit_async_close(self, *slot);
+                    0
                 }
                 Region::Loop {
                     kind: Iteration::Enumerate,

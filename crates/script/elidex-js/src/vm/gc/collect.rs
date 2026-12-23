@@ -69,6 +69,8 @@ impl VmInner {
                 self.weak_map_prototype,
                 self.weak_set_prototype,
                 self.iterator_prototype,
+                self.async_iterator_prototype,
+                self.async_from_sync_prototype,
                 self.array_iterator_prototype,
                 self.string_iterator_prototype,
                 self.promise_prototype,
