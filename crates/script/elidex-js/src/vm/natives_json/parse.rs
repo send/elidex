@@ -290,18 +290,21 @@ impl<'a> JsonParser<'a> {
         self.expect(b'[')?;
         self.skip_ws();
 
-        let mut elements = Vec::new();
         if self.peek() == Some(b']') {
             self.pos += 1;
-            return Ok(create_array(ctx, elements));
+            return Ok(create_array(ctx, Vec::new()));
         }
 
+        // The elements stay rooted on the VM stack while later ones are parsed.
+        let mut roots = ctx.vm.push_stack_scope();
+        let base = roots.stack.len();
+        let ctx = &mut NativeContext::new_call(&mut roots);
         loop {
             let val = self.parse_value(ctx)?;
-            if elements.len() >= DENSE_ARRAY_LEN_LIMIT {
+            if ctx.vm.stack.len() - base >= DENSE_ARRAY_LEN_LIMIT {
                 return Err(VmError::range_error("Array allocation failed"));
             }
-            elements.push(val);
+            ctx.vm.stack.push(val);
             self.skip_ws();
             match self.peek() {
                 Some(b',') => {
@@ -316,6 +319,7 @@ impl<'a> JsonParser<'a> {
             }
         }
 
+        let elements = ctx.vm.stack.split_off(base);
         Ok(create_array(ctx, elements))
     }
 
@@ -345,6 +349,10 @@ impl<'a> JsonParser<'a> {
             return Ok(JsValue::Object(obj_id));
         }
 
+        // Rooted while its values are parsed; they are reachable through it.
+        let mut roots = ctx.vm.push_stack_scope();
+        roots.stack.push(JsValue::Object(obj_id));
+        let ctx = &mut NativeContext::new_call(&mut roots);
         loop {
             self.skip_ws();
             if self.peek() != Some(b'"') {

@@ -138,6 +138,7 @@ mod tests_indexeddb;
 mod tests_indexeddb_common;
 mod tests_indexeddb_cursor;
 mod tests_indexeddb_events;
+mod tests_indexeddb_gc;
 mod tests_indexeddb_microtasks;
 mod tests_indexeddb_scheduling;
 mod tests_indexeddb_value;

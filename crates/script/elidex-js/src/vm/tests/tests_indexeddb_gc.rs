@@ -1,0 +1,173 @@
+//! IndexedDB values stay alive while later ones are allocated: a collection is
+//! placed at each allocation of a delivery or conversion in turn.
+
+#![cfg(feature = "engine")]
+
+use elidex_indexeddb::{IdbKey, RequestResult};
+
+use super::super::host::indexeddb::{request, value, DeferredOutcome};
+use super::super::value::JsValue;
+use super::super::Vm;
+use super::helpers::{arm_gc_at_alloc, armed_gc_fired, signal_id};
+use super::tests_indexeddb_common::{eval_string, with_vm};
+
+/// Allocate into any slot a collection freed, then render `expr`.
+fn render(vm: &mut Vm, expr: &str) -> String {
+    eval_string(
+        vm,
+        &format!("for (let i = 0; i < 300; i++) [{{ i }}, [i]]; JSON.stringify({expr})"),
+    )
+}
+
+/// Open a database holding one record, define `go` as `body`, call it so that
+/// its tasks stay queued, then drain them with a collection at allocation `k`.
+fn drain_with_gc(vm: &mut Vm, k: usize, body: &str) {
+    vm.eval(&format!(
+        "globalThis.log = [];
+         const open = indexedDB.open('gc', 1);
+         open.onupgradeneeded = (e) => {{
+             const s = e.target.result.createObjectStore('items', {{ keyPath: 'id' }});
+             s.createIndex('k', 'k');
+             s.add({{ id: [1, ['p']], k: [2, ['q']], o: [{{ b: {{}} }}] }});
+         }};
+         open.onsuccess = (e) => {{ globalThis.db = e.target.result; }};
+         globalThis.go = () => {{ {body} }};"
+    ))
+    .unwrap();
+    let go = signal_id(vm, "go");
+    vm.inner
+        .invoke_callback(go, JsValue::Undefined, &[])
+        .unwrap();
+    assert!(!vm.inner.pending_tasks.is_empty(), "control: task queued");
+    arm_gc_at_alloc(vm, k);
+    assert!(!armed_gc_fired(vm, k), "control: no collection yet");
+    vm.inner.drain_tasks();
+    assert!(armed_gc_fired(vm, k), "no collection at allocation {k}");
+}
+
+#[test]
+fn cursor_delivery_keeps_its_values() {
+    for k in 1..=13 {
+        with_vm(|vm| {
+            drain_with_gc(
+                vm,
+                k,
+                "globalThis.req = db.transaction(['items']).objectStore('items')
+                     .index('k').openCursor();
+                 req.onsuccess = () => {};",
+            );
+            let out = render(
+                vm,
+                "[req.result instanceof IDBCursorWithValue, req.result.request === req,
+                  req.result.key === req.result.key,
+                  req.result.primaryKey === req.result.primaryKey,
+                  req.result.value === req.result.value,
+                  req.result.key, req.result.primaryKey, req.result.value]",
+            );
+            assert_eq!(
+                out,
+                r#"[true,true,true,true,true,[2,["q"]],[1,["p"]],{"id":[1,["p"]],"k":[2,["q"]],"o":[{"b":{}}]}]"#,
+                "k = {k}"
+            );
+        });
+    }
+}
+
+fn finished_transaction_gets_its_event(act: &str, event: &str) {
+    with_vm(|vm| {
+        let body = format!(
+            "const t = db.transaction(['items']);
+             t.on{event} = () => log.push('{event}'); {act}"
+        );
+        drain_with_gc(vm, 1, &body);
+        assert_eq!(eval_string(vm, "log.join()"), event);
+    });
+}
+
+#[test]
+fn a_committed_transaction_is_kept_while_its_event_is_created() {
+    finished_transaction_gets_its_event("", "complete");
+}
+
+#[test]
+fn an_aborted_transaction_is_kept_while_its_event_is_created() {
+    finished_transaction_gets_its_event("t.abort();", "abort");
+}
+
+/// Run `convert` with a collection at each of `allocations` allocations.
+fn sweep(allocations: usize, expected: &str, convert: impl Fn(&mut Vm) -> JsValue) {
+    for k in 1..=allocations {
+        with_vm(|vm| {
+            arm_gc_at_alloc(vm, k);
+            let v = convert(vm);
+            assert!(armed_gc_fired(vm, k), "no collection at allocation {k}");
+            vm.set_global("converted", v);
+            assert_eq!(render(vm, "converted"), expected, "k = {k}");
+        });
+    }
+}
+
+fn nested_key() -> IdbKey {
+    let leaf = |n| IdbKey::Array(vec![IdbKey::Number(n)]);
+    IdbKey::Array(vec![leaf(1.0), IdbKey::Array(vec![leaf(2.0)]), leaf(3.0)])
+}
+
+fn success(outcome: DeferredOutcome) -> JsValue {
+    match outcome {
+        DeferredOutcome::Success(v) => v,
+        other => panic!("unexpected {other:?}"),
+    }
+}
+
+#[test]
+fn key_conversion_keeps_its_elements() {
+    sweep(5, "[[1],[[2]],[3]]", |vm| {
+        value::idb_key_to_js(&mut vm.inner, &nested_key())
+    });
+}
+
+#[test]
+fn json_conversion_keeps_the_containers_being_built() {
+    let json = r#"{"a":[{"b":[]},{}],"c":{"d":{}}}"#;
+    sweep(7, json, |vm| value::json_to_js(&mut vm.inner, json));
+}
+
+#[test]
+fn get_all_results_keep_their_elements() {
+    sweep(3, "[[{}],[{}]]", |vm| {
+        let rows = vec!["[{}]".to_string(), "[{}]".to_string()];
+        success(request::outcome_of(
+            &mut vm.inner,
+            RequestResult::Values(rows),
+            None,
+        ))
+    });
+}
+
+#[test]
+fn get_all_keys_results_keep_their_elements() {
+    let key = |n| IdbKey::Array(vec![IdbKey::Number(n)]);
+    let keys = || vec![key(1.0), key(2.0)];
+    sweep(3, "[[1],[2]]", |vm| {
+        success(request::outcome_of(
+            &mut vm.inner,
+            RequestResult::Keys(keys()),
+            None,
+        ))
+    });
+}
+
+#[test]
+fn a_staged_outcome_is_kept_while_its_request_is_created() {
+    sweep(1, "[1]", |vm| {
+        vm.eval("globalThis.staged = [1];").unwrap();
+        let v = vm.eval("const s = staged; staged = null; s").unwrap();
+        arm_gc_at_alloc(vm, 1);
+        let req =
+            request::stage_outcome(&mut vm.inner, None, None, DeferredOutcome::Success(v), None);
+        match &vm.inner.idb_request_states[&req].deferred {
+            Some(DeferredOutcome::Success(v)) => *v,
+            other => panic!("unexpected {other:?}"),
+        }
+    });
+}
