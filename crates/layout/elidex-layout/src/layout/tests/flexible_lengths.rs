@@ -411,3 +411,34 @@ fn a_huge_item_does_not_flex_the_others_in_an_auto_height() {
         assert!((height - 50.).abs() < 0.05, "{huge}: {height}");
     }
 }
+
+/// CSS Values 4 §10.12: the value of a `calc()` is clamped to the range of the property, so a
+/// negative one is a basis of 0 before `box-sizing` applies.
+#[test]
+fn a_negative_calc_is_a_basis_of_zero() {
+    for sizes in [
+        "flex:1 1 0px",
+        "flex:1 1 calc(10px - 30px)",
+        "flex:1 1 calc(10% - 100px)",
+        "flex:1 1 auto;width:0px",
+        "flex:1 1 auto;width:calc(10px - 30px)",
+        "flex:1 1 auto;width:calc(10% - 100px)",
+    ] {
+        let content_box = format!("{sizes};padding:20px");
+        let border_box = format!("{sizes};padding:20px;box-sizing:border-box");
+        check(&[
+            // The outer base sizes are 40 and 100, and 80 more for each.
+            (
+                "width:300px;height:300px",
+                &[&content_box, "flex:1 1 100px"],
+                &[[0., 120.], [120., 180.]],
+            ),
+            // 0 and 100, and 100 more for each.
+            (
+                "width:300px;height:300px",
+                &[&border_box, "flex:1 1 100px"],
+                &[[0., 100.], [100., 200.]],
+            ),
+        ]);
+    }
+}
