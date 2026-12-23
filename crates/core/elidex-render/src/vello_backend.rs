@@ -3,14 +3,12 @@
 //! Converts a [`DisplayList`] into a Vello [`Scene`] and renders it to
 //! a `wgpu::Texture` using Vello's GPU compute pipeline.
 
-use std::collections::HashMap;
 use std::num::NonZeroUsize;
-use std::sync::Arc;
 
 use vello::kurbo::{Affine, BezPath, Rect as VelloRect, Shape, Stroke};
 use vello::peniko::{
-    Blob, Color, Extend, Fill, FontData, Gradient, ImageAlphaType, ImageData as PenikoImageData,
-    ImageFormat, Mix,
+    Blob, Color, Extend, Fill, Gradient, ImageAlphaType, ImageData as PenikoImageData, ImageFormat,
+    Mix,
 };
 use vello::{AaConfig, AaSupport, Glyph, RenderParams, Renderer, RendererOptions, Scene};
 use wgpu::{Device, Queue, Texture, TextureDescriptor, TextureFormat, TextureUsages};
@@ -72,16 +70,11 @@ impl ContentPlacement {
 
 /// GPU renderer backed by Vello.
 ///
-/// Holds the Vello `Renderer`, a reusable `Scene`, and a persistent font
-/// cache to avoid per-frame allocations and preserve Vello's glyph cache
-/// across frames.
+/// Holds the Vello `Renderer` and a reusable `Scene` to avoid per-frame
+/// allocations.
 pub struct VelloRenderer {
     renderer: Renderer,
     scene: Scene,
-    /// Persistent font data cache keyed by `Arc<Vec<u8>>` pointer identity.
-    /// Keeping the same `FontData` (with the same `Blob` ID) across frames
-    /// allows Vello's internal glyph cache to hit.
-    font_cache: HashMap<*const Vec<u8>, FontData>,
 }
 
 impl VelloRenderer {
@@ -102,7 +95,6 @@ impl VelloRenderer {
         Ok(Self {
             renderer,
             scene: Scene::new(),
-            font_cache: HashMap::new(),
         })
     }
 
@@ -144,15 +136,10 @@ impl VelloRenderer {
                     Affine::IDENTITY,
                     &cp.clip_rect(),
                 );
-                build_scene_with_transform(
-                    &mut self.scene,
-                    display_list,
-                    &mut self.font_cache,
-                    cp.base_transform(),
-                );
+                build_scene_with_transform(&mut self.scene, display_list, cp.base_transform());
                 self.scene.pop_layer();
             }
-            None => build_scene(&mut self.scene, display_list, &mut self.font_cache),
+            None => build_scene(&mut self.scene, display_list),
         }
 
         // Create the render target texture.
@@ -387,24 +374,10 @@ fn gradient_line_from_angle(
 }
 
 /// Convert a [`DisplayList`] into a Vello [`Scene`].
-///
-/// The `font_cache` maps `Arc<Vec<u8>>` pointer identity to Vello `FontData`.
-/// Keeping this cache across frames preserves Vello's internal glyph cache,
-/// which keys on `Blob` ID.
-///
-/// # Safety of raw pointer keys
-///
-/// The `Arc<Vec<u8>>` references in `display_list` must outlive the returned
-/// `FontData` entries (they do, since `FontData` clones the data into its own
-/// `Blob`).
 #[allow(clippy::too_many_lines)]
 // Single match dispatcher over display list item variants.
-pub(crate) fn build_scene(
-    scene: &mut Scene,
-    display_list: &DisplayList,
-    font_cache: &mut HashMap<*const Vec<u8>, FontData>,
-) {
-    build_scene_with_transform(scene, display_list, font_cache, Affine::IDENTITY);
+pub(crate) fn build_scene(scene: &mut Scene, display_list: &DisplayList) {
+    build_scene_with_transform(scene, display_list, Affine::IDENTITY);
 }
 
 /// Sub-transform for an iframe `SubDisplayList`: compose the iframe `offset`
@@ -430,7 +403,6 @@ fn iframe_sub_transform(current: Affine, offset: Point) -> Affine {
 fn build_scene_with_transform(
     scene: &mut Scene,
     display_list: &DisplayList,
-    font_cache: &mut HashMap<*const Vec<u8>, FontData>,
     base_transform: Affine,
 ) {
     debug_assert_eq!(
@@ -816,24 +788,15 @@ fn build_scene_with_transform(
                     f64::from(clip.size.height),
                 );
                 scene.push_layer(Fill::NonZero, Mix::Normal, 1.0, sub_transform, &local_clip);
-                build_scene_with_transform(scene, list, font_cache, sub_transform);
+                build_scene_with_transform(scene, list, sub_transform);
                 scene.pop_layer();
             }
             DisplayItem::Text {
                 glyphs,
-                font_blob,
-                font_index,
+                font,
                 font_size,
                 color,
             } => {
-                let ptr = Arc::as_ptr(font_blob);
-                let font_data = font_cache
-                    .entry(ptr)
-                    .or_insert_with(|| {
-                        let blob = Blob::from(font_blob.as_ref().clone());
-                        FontData::new(blob, *font_index)
-                    })
-                    .clone();
                 let vello_color = convert_color(*color);
 
                 let vello_glyphs: Vec<Glyph> = glyphs
@@ -846,7 +809,7 @@ fn build_scene_with_transform(
                     .collect();
 
                 scene
-                    .draw_glyphs(&font_data)
+                    .draw_glyphs(font)
                     .font_size(*font_size)
                     .transform(current_transform)
                     .brush(vello_color)
