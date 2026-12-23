@@ -453,13 +453,13 @@ const BYTECODE: &[(&str, &str)] = &[
     ),
     (
         "delete this.#x;",
-        r#"=== Script ===
+        r"=== Script ===
 --- <script> (locals=0, params=0, upvalues=0, strict) ---
   0000: PushThis
   0001: Pop
   0002: PushTrue
   0003: PopCompletion
   0004: ReturnUndefined
-"#,
+",
     ),
 ];
