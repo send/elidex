@@ -88,9 +88,18 @@ pub(super) fn compile_arguments(
         (CallSite::Plain, None) => fc.emit(Op::CallSpread),
         (CallSite::Method, None) => fc.emit(Op::CallMethodSpread),
         (CallSite::New, None) => fc.emit(Op::NewSpread),
-        (CallSite::Super, None) => fc.emit(Op::SuperCallSpread),
+        (CallSite::Super, flat) => {
+            match flat {
+                Some(n) => fc.emit_u8(Op::SuperCall, n),
+                None => fc.emit(Op::SuperCallSpread),
+            }
+            // §13.3.7.1 step 12, after step 9 binds `this`.  Whether the class
+            // has fields is seen at run time: an arrow with `super()` is
+            // compiled without knowing its class.
+            fc.emit(Op::InitializeFields);
+            fc.emit(Op::Pop);
+        }
         (CallSite::New, Some(n)) => fc.emit_u8(Op::New, n),
-        (CallSite::Super, Some(n)) => fc.emit_u8(Op::SuperCall, n),
         (kind, Some(n)) => {
             let op = if matches!(kind, CallSite::Method) {
                 Op::CallMethod

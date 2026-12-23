@@ -12,7 +12,9 @@ use super::{CompileError, CompileErrorKind};
 use crate::scope::{ScopeAnalysis, ScopeKind};
 
 use super::expr::{compile_expr, compile_property_key};
-use super::expr_class_field::{define_static_field, evaluate_field_key, StaticField};
+use super::expr_class_field::{
+    define_static_field, evaluate_field_key, set_instance_elements, Field,
+};
 use super::expr_function::{compile_nested_function, compile_static_block, FunctionCreation};
 
 // ── Class compilation ──────────────────────────────────────────────
@@ -161,6 +163,19 @@ fn compile_class_in_scope(
     });
 
     let heritage = classify_heritage(prog, class.super_class);
+    // §10.2.2 [[Construct]] step 6.b, for a base constructor.  A derived one
+    // (`extends null` included, §15.7.14 step 18) defines the fields after
+    // `super()`.
+    let initializes_fields = matches!(heritage, ClassHeritage::None)
+        && class.body.iter().any(|member| {
+            matches!(
+                member.kind,
+                ClassMemberKind::Property {
+                    is_static: false,
+                    ..
+                }
+            )
+        });
     if let Some(ctor_member) = constructor {
         if let ClassMemberKind::Method { function, .. } = &ctor_member.kind {
             let child = compile_nested_function(
@@ -169,7 +184,7 @@ fn compile_class_in_scope(
                 analysis,
                 func_scopes,
                 function,
-                FunctionCreation::ClassConstructor,
+                FunctionCreation::ClassConstructor { initializes_fields },
             )?;
             let idx = fc.add_constant(Constant::Function(Box::new(child)))?;
             fc.emit_u32(Op::Closure, idx);
@@ -194,6 +209,8 @@ fn compile_class_in_scope(
             0,
             0, // u16 LE slot 0
             Op::SuperCallSpread as u8,
+            Op::InitializeFields as u8, // §15.7.14 step 14.a.6
+            Op::Pop as u8,
             Op::Pop as u8,
             Op::ReturnUndefined as u8,
         ];
@@ -213,8 +230,14 @@ fn compile_class_in_scope(
         // `extends null` here is a conformance defect (R-JS C-3).
         // Step 18 requires derived, so with the original parent the
         // default constructor must throw TypeError (14.a.4.iii).
+        let mut bytecode = Vec::new();
+        if initializes_fields {
+            // Step 14.a.6.
+            bytecode.extend([Op::InitializeFields as u8, Op::Pop as u8]);
+        }
+        bytecode.push(Op::ReturnUndefined as u8);
         let default_ctor = synthesize_default_class_ctor(
-            vec![Op::ReturnUndefined as u8],
+            bytecode,
             class.name.map(|a| prog.interner.get_utf8(a)),
             /* param_count */ 0,
             /* local_count */ 0,
@@ -335,8 +358,7 @@ fn compile_class_in_scope(
 
     // 3. First walk, in source order (§15.7.14 step 26): define the methods
     // and accessors, and evaluate the fields' computed keys
-    // (ClassElementEvaluation, §15.7.13).  A static field's key waits in a
-    // hidden local for the second walk.
+    // (ClassElementEvaluation, §15.7.13), which wait in hidden locals.
     let mut key_slots: Vec<Option<u16>> = Vec::with_capacity(class.body.len());
     for member in &class.body {
         let key_slot = match &member.kind {
@@ -451,8 +473,8 @@ fn compile_class_in_scope(
                 }
                 None
             }
-            ClassMemberKind::Property { key, is_static, .. } => {
-                evaluate_field_key(fc, prog, analysis, func_scopes, key, *is_static)?
+            ClassMemberKind::Property { key, .. } => {
+                evaluate_field_key(fc, prog, analysis, func_scopes, key)?
             }
         };
         key_slots.push(key_slot);
@@ -476,6 +498,10 @@ fn compile_class_in_scope(
         }
     }
 
+    // §15.7.14 step 30: record the instance fields before any static element
+    // runs (one can construct an instance).
+    set_instance_elements(fc, prog, analysis, func_scopes, class, &key_slots)?;
+
     // 4. Second walk, in source order (§15.7.14 step 32): the static fields
     // and static blocks, each with the class as `this`.
     for (member, key_slot) in class.body.iter().zip(key_slots) {
@@ -486,16 +512,16 @@ fn compile_class_in_scope(
                 is_static: true,
                 ..
             } => {
-                let field = StaticField::Public { key, key_slot };
-                define_static_field(fc, prog, analysis, func_scopes, &field, *value, member.span)?;
+                let field = Field::Public { key, key_slot };
+                define_static_field(fc, prog, analysis, func_scopes, field, *value, member.span)?;
             }
             ClassMemberKind::PrivateField {
                 name,
                 value,
                 is_static: true,
             } => {
-                let field = StaticField::Private(*name);
-                define_static_field(fc, prog, analysis, func_scopes, &field, *value, member.span)?;
+                let field = Field::Private(*name);
+                define_static_field(fc, prog, analysis, func_scopes, field, *value, member.span)?;
             }
             ClassMemberKind::StaticBlock(stmts) => {
                 // Static blocks execute as strict, with `this` bound to the class.
