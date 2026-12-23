@@ -1,10 +1,8 @@
 //! The main size of the container (CSS Flexbox 1 §9.2 step 3) and the max-content
 //! contributions of the items that it is made of (§9.9.1.1, §9.9.3).
 
-use elidex_ecs::EcsDom;
-use elidex_layout_block::{
-    block::AxisSizing, clamp_min_max, ItemContext, LayoutInput, LayoutOutcome,
-};
+use elidex_ecs::{EcsDom, Entity};
+use elidex_layout_block::{block::AxisSizing, clamp_min_max, ItemContext, LayoutInput};
 use elidex_plugin::ComputedStyle;
 
 use super::{algo::LayoutEnv, FlexContext, FlexItem};
@@ -108,39 +106,74 @@ pub(crate) fn longest_line(items: &[FlexItem], lines: &[(usize, usize)], gap_mai
         .fold(0.0, f32::max)
 }
 
+/// What one layout at the width of the container tells about the height of an item.
+#[derive(Clone, Copy)]
+pub(crate) struct Measured {
+    /// The size for a flex basis of `auto` or `content`.
+    pub(crate) base: f32,
+    /// The size of the content, without a stated height. `None`: the formatter does not
+    /// report it and the height is stated (`#11-layout-outcome-without-content-size`).
+    pub(crate) content: Option<f32>,
+}
+
+/// The measurement of `child`, made at the first call.
+pub(crate) fn measured(
+    cell: &mut Option<Measured>,
+    dom: &mut EcsDom,
+    child: Entity,
+    style: &ComputedStyle,
+    ctx: &FlexContext,
+    env: &LayoutEnv<'_>,
+) -> Measured {
+    *cell.get_or_insert_with(|| {
+        // §4.5: a percentage height does not set the size of the content.
+        let mut basis = ctx.item_basis();
+        if style.height.depends_on_percentage() {
+            basis.size.height = None;
+        }
+        let input = LayoutInput {
+            item_context: ItemContext::Independent,
+            ..LayoutInput::probe(env, basis, ctx.content_width)
+        };
+        let outcome = env.dispatch.layout(dom, child, &input);
+        let height = outcome.layout_box.content.size.height;
+        let stated = AxisSizing::new(style, false)
+            .specified(basis.size.height, 0.0)
+            .is_some();
+        // It is a block size, so not for an item in a vertical writing mode.
+        let reported = outcome
+            .natural_block_size
+            .filter(|_| style.writing_mode.is_horizontal());
+        let content = reported.or((!stated).then_some(height));
+        Measured {
+            base: height,
+            content,
+        }
+    })
+}
+
 /// The max-content contribution of `item` to a vertical main axis (§9.9.3), without its
-/// edges. `measured` is its content size if the flex base size came from a measurement.
+/// edges.
 pub(crate) fn main_contribution(
     dom: &mut EcsDom,
     item: &FlexItem,
     style: &ComputedStyle,
-    measured: Option<f32>,
+    cell: &mut Option<Measured>,
     ctx: &FlexContext,
     env: &LayoutEnv<'_>,
 ) -> f32 {
     let grows = item.grow > 0.0;
     let shrinks = item.shrink > 0.0;
+    let preferred = AxisSizing::new(style, false).specified(ctx.main_reference, item.pb_main);
     // The base size is the preferred size, so the contribution is not less than it.
-    let base_is_preferred = measured.is_none() && style.flex_basis.is_auto();
+    let base_is_preferred = preferred.is_some() && style.flex_basis.is_auto();
     if !grows && (!shrinks || base_is_preferred) {
         return item.hypo_main;
     }
-    let preferred = AxisSizing::new(style, false).specified(ctx.main_reference, item.pb_main);
-    let content = measured.unwrap_or_else(|| {
-        let input = LayoutInput {
-            item_context: ItemContext::Independent,
-            ..LayoutInput::probe(env, ctx.item_basis(), ctx.content_width)
-        };
-        let outcome = env.dispatch.layout(dom, item.entity, &input);
-        let height = outcome.layout_box.content.size.height;
-        // Some formatters give no content size, and a stated height is not one: the flex
-        // base size stands in for it (`#11-layout-outcome-without-content-size`).
-        reported_content(&outcome, style).unwrap_or(if preferred.is_some() {
-            item.flex_base_size
-        } else {
-            height
-        })
-    });
+    // Without a content size the flex base size stands in for it.
+    let content = measured(cell, dom, item.entity, style, ctx, env)
+        .content
+        .unwrap_or(item.flex_base_size);
     let mut size = content.max(preferred.unwrap_or(0.0));
     if !grows {
         size = size.min(item.flex_base_size);
@@ -149,12 +182,4 @@ pub(crate) fn main_contribution(
         size = size.max(item.flex_base_size);
     }
     clamp_min_max(size, item.min_main, item.max_main)
-}
-
-/// The height of the content of a measured item, apart from its stated height, if its
-/// formatter gives it. It is a block size, so not for an item in a vertical writing mode.
-pub(crate) fn reported_content(outcome: &LayoutOutcome, style: &ComputedStyle) -> Option<f32> {
-    outcome
-        .natural_block_size
-        .filter(|_| style.writing_mode.is_horizontal())
 }
