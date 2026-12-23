@@ -97,7 +97,7 @@ fn conversions_reread_and_failures() {
     assert!(eval_bool("var a=[1];var n=0;a.length={valueOf:function(){n++;a.push(2);return 1;}}; n===2 && a.length===1 && !(1 in a)"));
     assert!(eval_bool("var a=[1];var n=0, caught=false;try {a.length={valueOf:function(){return ++n;}};}catch(e){caught=e instanceof RangeError} caught && n===2 && a.length===1"));
     assert!(eval_bool("var a=[1];var n=0, caught=false;try {a.length={valueOf:function(){n++;Object.freeze(a);return 2;}};}catch(e){caught=e instanceof TypeError} caught && n===2 && a.length===1"));
-    for value in ["-1", "1.5", "NaN", "Infinity", "4294967296", "134217728"] {
+    for value in ["-1", "1.5", "NaN", "Infinity", "4294967296"] {
         assert!(
             matches!(
                 eval(&format!("var a=[];a.length={value}"))
@@ -126,14 +126,23 @@ fn gc_charges_capacity_only_once_across_refill() {
     vm.inner
         .array_set_length(id, LengthWrite::Resize(64))
         .unwrap();
+    assert_eq!(before, vm.inner.gc_bytes_since_last);
+    for i in 0..64 {
+        vm.inner
+            .write_array_index(id, i, JsValue::Undefined)
+            .unwrap();
+    }
     let after = vm.inner.gc_bytes_since_last;
     assert!(after >= before + 64 * size_of::<JsValue>());
-    for n in [0, 64] {
+    vm.inner
+        .array_set_length(id, LengthWrite::Resize(0))
+        .unwrap();
+    for i in 0..64 {
         vm.inner
-            .array_set_length(id, LengthWrite::Resize(n))
+            .write_array_index(id, i, JsValue::Undefined)
             .unwrap();
-        assert_eq!(after, vm.inner.gc_bytes_since_last);
     }
+    assert_eq!(after, vm.inner.gc_bytes_since_last);
 }
 
 #[test]
@@ -348,4 +357,77 @@ fn array_builder_charges_bulk_copy_once() {
         vm.inner.gc_bytes_since_last - before,
         elements.capacity() * size_of::<JsValue>()
     );
+}
+
+#[test]
+fn sparse_length_and_boundary_names() {
+    assert!(eval_bool(
+        r"
+        var a=[];
+        a.length=134217728;
+        a[4294967294]=7;
+        a[4294967295]=9;
+        var names=Object.getOwnPropertyNames(a).join();
+        var high=a.length===4294967295 && a[4294967294]===7;
+        a.length=0;
+        high && names==='4294967294,length,4294967295' &&
+        !(4294967294 in a) && a[4294967295]===9
+    "
+    ));
+}
+
+#[test]
+fn sparse_shrink_keeps_blocker_and_locks_length() {
+    assert!(eval_bool(
+        r"
+        var a=[1], failed=false;
+        Object.defineProperty(a, '200000000', {value:5});
+        a[4294967294]=undefined;
+        try {Object.defineProperty(a,'length',{value:0,writable:false});}
+        catch (e) {failed=e instanceof TypeError;}
+        failed && a.length===200000001 && a[0]===1 && a[200000000]===5 &&
+        !(4294967294 in a) && !Object.getOwnPropertyDescriptor(a,'length').writable
+    "
+    ));
+}
+
+#[test]
+fn sparse_length_attribute_only_preserves_elements() {
+    assert!(eval_bool(
+        r"
+        var a=[], n=0;
+        Object.defineProperty(a, '4000000000', {get(){n++;return 5;}});
+        Object.defineProperty(a,'length',{writable:false});
+        n===0 && a.length===4000000001 && (4000000000 in a) &&
+        !Object.getOwnPropertyDescriptor(a,'length').writable
+    "
+    ));
+}
+
+#[test]
+fn sparse_copy_and_iteration_use_live_ordered_keys() {
+    assert!(eval_bool(
+        r"
+        var a=[undefined], keys='';
+        a.foo=1; a[10]=10; a[2]=2;
+        Object.defineProperty(a,'1',{get(){delete a[2];return 1;},enumerable:true});
+        var names=Object.keys(a).join();
+        var copy={...a};
+        for (var k in a) keys+=k+',';
+        names==='0,1,2,10,foo' && keys==='0,1,10,foo,' &&
+        (0 in copy) && !(2 in copy) && copy[10]===10 && copy.foo===1
+    "
+    ));
+}
+
+#[test]
+fn sparse_freeze_preserves_accessors() {
+    assert!(eval_bool(
+        r"
+        var a=[], seen=0;
+        Object.defineProperty(a,'4000000000',{set(v){seen=v;},configurable:true});
+        Object.freeze(a); a[4000000000]=7;
+        seen===7 && Object.isFrozen(a) && !Object.getOwnPropertyDescriptor(a,'4000000000').configurable
+    "
+    ));
 }
