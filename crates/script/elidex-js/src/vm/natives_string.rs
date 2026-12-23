@@ -9,44 +9,7 @@ use crate::wtf16::{
 
 // -- Helpers ----------------------------------------------------------------
 
-/// Build an exec-style match result array with `.index` and `.input`.
-fn build_match_result(
-    ctx: &mut NativeContext<'_>,
-    subject: &[u16],
-    m: &regress::Match,
-    input_sid: StringId,
-) -> Result<JsValue, VmError> {
-    let mut elements = vec![JsValue::String(
-        ctx.vm.strings.intern_utf16(&subject[m.start()..m.end()]),
-    )];
-    for group in &m.captures {
-        match group {
-            Some(range) => elements.push(JsValue::String(
-                ctx.vm
-                    .strings
-                    .intern_utf16(&subject[range.start..range.end]),
-            )),
-            None => elements.push(JsValue::Undefined),
-        }
-    }
-    let arr_id = ctx.vm.create_array_object(elements);
-    let index_key = PropertyKey::String(ctx.vm.well_known.index);
-    #[allow(clippy::cast_precision_loss)]
-    ctx.vm.define_shaped_property(
-        arr_id,
-        index_key,
-        super::value::PropertyValue::Data(JsValue::Number(m.start() as f64)),
-        super::shape::PropertyAttrs::DATA,
-    );
-    let input_key = PropertyKey::String(ctx.vm.well_known.input);
-    ctx.vm.define_shaped_property(
-        arr_id,
-        input_key,
-        super::value::PropertyValue::Data(JsValue::String(input_sid)),
-        super::shape::PropertyAttrs::DATA,
-    );
-    Ok(JsValue::Object(arr_id))
-}
+use super::natives_regexp::build_match_result;
 
 /// Read the current `lastIndex` from a RegExp object (as raw f64).
 /// RegExpBuiltinExec step 2: `ℝ(? ToLength(! Get(regexp, "lastIndex")))`.
@@ -209,7 +172,7 @@ pub(super) fn native_string_includes(
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let sid = coerce_this_string(ctx, this)?;
-    let search_id = ctx.to_string_val(args.first().copied().unwrap_or(JsValue::Undefined))?;
+    let search_id = super::string_replace::plain_search(ctx, args)?;
     // §21.1.3.7 step 4-5: position argument (UTF-16 index, default 0).  Coerce
     // before acquiring slice borrows — `to_number` takes `&mut ctx`.
     let pos_trunc = match args.get(1) {
@@ -414,7 +377,7 @@ pub(super) fn native_string_starts_with(
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let sid = coerce_this_string(ctx, this)?;
-    let search_id = ctx.to_string_val(args.first().copied().unwrap_or(JsValue::Undefined))?;
+    let search_id = super::string_replace::plain_search(ctx, args)?;
     // §21.1.3.20 step 5-8: position argument (UTF-16 index, default 0).
     // Coerce before acquiring slice borrows — `to_number` takes `&mut ctx`.
     let pos_trunc = match args.get(1) {
@@ -438,7 +401,7 @@ pub(super) fn native_string_ends_with(
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let sid = coerce_this_string(ctx, this)?;
-    let search_id = ctx.to_string_val(args.first().copied().unwrap_or(JsValue::Undefined))?;
+    let search_id = super::string_replace::plain_search(ctx, args)?;
     // §21.1.3.6 step 5-8: endPosition (UTF-16 index, default len).  Coerce
     // before acquiring slice borrows — `to_number` takes `&mut ctx`.
     let end_pos_trunc = match args.get(1) {
@@ -463,75 +426,12 @@ pub(super) fn native_string_replace(
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let sid = coerce_this_string(ctx, this)?;
-    let search_val = args.first().copied().unwrap_or(JsValue::Undefined);
-
-    // RegExp first argument: operate on WTF-16 via find_from_utf16.
-    if let JsValue::Object(re_id) = search_val {
-        let regexp_flags = {
-            let obj = ctx.get_object(re_id);
-            if let ObjectKind::RegExp { flags, .. } = &obj.kind {
-                let f = ctx.vm.strings.get_utf8(*flags);
-                Some((f.contains('g'), f.contains('y')))
-            } else {
-                None
-            }
-        };
-        if let Some((is_global, _is_sticky)) = regexp_flags {
-            // #11-vm-regexp-symbol-replace owns §22.2.6.11. This branch still
-            // coerces functions to strings and inserts templates literally.
-            let replacement_id =
-                ctx.to_string_val(args.get(1).copied().unwrap_or(JsValue::Undefined))?;
-            let replacement = ctx.vm.strings.get(replacement_id).to_vec();
-            let subject = ctx.vm.strings.get(sid).to_vec();
-
-            // %Symbol.replace% steps 9.a: `? Set(regexp, "lastIndex", +0𝔽,
-            // true)` only when global.  A non-global (incl. sticky) replace
-            // uses the current lastIndex via RegExpBuiltinExec.
-            let result: Vec<u16> = if is_global {
-                set_regexp_last_index(ctx, re_id, 0)?;
-                let mut out = Vec::new();
-                let mut last_end = 0;
-                while let Some(m) = super::natives_regexp::run_regexp(ctx, re_id, &subject)? {
-                    out.extend_from_slice(&subject[last_end..m.start()]);
-                    out.extend_from_slice(&replacement);
-                    last_end = m.end();
-                    // Prevent infinite loop on zero-length match.
-                    if m.start() == m.end() {
-                        set_regexp_last_index(ctx, re_id, m.end() + 1)?;
-                    }
-                }
-                out.extend_from_slice(&subject[last_end..]);
-                out
-            } else {
-                let m = super::natives_regexp::run_regexp(ctx, re_id, &subject)?;
-                if let Some(m) = m {
-                    let mut out = Vec::with_capacity(subject.len());
-                    out.extend_from_slice(&subject[..m.start()]);
-                    out.extend_from_slice(&replacement);
-                    out.extend_from_slice(&subject[m.end()..]);
-                    out
-                } else {
-                    subject
-                }
-            };
-            // %Symbol.replace% does not reset lastIndex after the loop; the
-            // global pre-loop reset above is step 9.a.
-            let id = ctx.vm.strings.intern_utf16(&result);
-            return Ok(JsValue::String(id));
-        }
-    }
-
-    super::string_replace::replace_string(
-        ctx,
-        sid,
-        search_val,
-        args.get(1).copied().unwrap_or(JsValue::Undefined),
-        false,
-    )
+    super::string_replace::dispatch(ctx, this, args, false)
 }
 
 #[allow(clippy::too_many_lines)]
+// Symbol.match is currently read by IsRegExp. Protocol dispatch for match
+// belongs to #11-vm-regexp-symbol-match.
 pub(super) fn native_string_match(
     ctx: &mut NativeContext<'_>,
     this: JsValue,

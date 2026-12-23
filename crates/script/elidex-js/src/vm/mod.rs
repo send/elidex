@@ -251,6 +251,9 @@ pub(crate) struct VmInner {
     pub(crate) function_has_instance: Option<ObjectId>,
     /// RegExp.prototype (prototype for RegExp instances).
     pub(crate) regexp_prototype: Option<ObjectId>,
+    /// Identity of the original exec even after RegExp.prototype.exec changes.
+    pub(crate) regexp_exec: Option<ObjectId>,
+    pub(crate) regexp_initial_shape: Option<shape::ShapeId>,
     pub(crate) map_iterator_prototype: Option<ObjectId>,
     pub(crate) set_iterator_prototype: Option<ObjectId>,
     pub(crate) map_prototype: Option<ObjectId>,
