@@ -19,8 +19,8 @@ mod tests;
 
 use elidex_ecs::{EcsDom, Entity};
 use elidex_plugin::{
-    CssSize, Dimension, Display, EdgeSizes, Float, LayoutBox, LogicalEdges, Overflow, Point,
-    Position, Rect, WritingModeContext,
+    CssSize, Display, EdgeSizes, Float, LayoutBox, LogicalEdges, Overflow, Point, Position, Rect,
+    WritingModeContext,
 };
 use elidex_text::FontDatabase;
 
@@ -222,15 +222,15 @@ pub fn layout_block_inner(
     // Inline-axis margin dimensions (for auto centering).
     let (start_dim, end_dim, assigned_start, assigned_end) = if is_horizontal {
         (
-            style.margin_left,
-            style.margin_right,
+            &style.margin_left,
+            &style.margin_right,
             input.assigned.margin.left,
             input.assigned.margin.right,
         )
     } else {
         (
-            style.margin_top,
-            style.margin_bottom,
+            &style.margin_top,
+            &style.margin_bottom,
             input.assigned.margin.top,
             input.assigned.margin.bottom,
         )
@@ -278,19 +278,16 @@ pub fn layout_block_inner(
     // CSS: `width` and `height` are physical properties. In vertical modes,
     // physical height = inline-size, physical width = block-size.
     let inline_size_dim = if is_horizontal {
-        style.width
+        &style.width
     } else {
-        style.height
+        &style.height
     };
     let inline_reference = if is_horizontal {
         width_reference
     } else {
         containing_height
     };
-    let inline_size_dim = match inline_size_dim {
-        Dimension::Percentage(_) if inline_reference.is_none() => Dimension::Auto,
-        dimension => dimension,
-    };
+    let inline_auto = inline_size_dim.used_value(inline_reference).is_none();
     let inline_extra = margin_inline_start_raw + margin_inline_end_raw + i_pb;
     let mut content_inline = if let Some(size) = assigned_inline {
         size
@@ -320,19 +317,18 @@ pub fn layout_block_inner(
     // §10.3.4). Those of an inline-level box are as given, `auto` as zero (§10.3.2,
     // §10.3.9, §10.3.10), or the box would take the whole line.
     let used_inline = content_inline + i_pb;
-    let (margin_inline_start, margin_inline_end) = if !is_block_level(style.display)
-        || (matches!(inline_size_dim, Dimension::Auto) && intrinsic.is_none())
-    {
-        (margin_inline_start_raw, margin_inline_end_raw)
-    } else {
-        apply_margin_auto_centering(
-            assigned_start.or((start_dim != Dimension::Auto).then_some(margin_inline_start_raw)),
-            assigned_end.or((end_dim != Dimension::Auto).then_some(margin_inline_end_raw)),
-            available_inline,
-            used_inline,
-            style.direction,
-        )
-    };
+    let (margin_inline_start, margin_inline_end) =
+        if !is_block_level(style.display) || (inline_auto && intrinsic.is_none()) {
+            (margin_inline_start_raw, margin_inline_end_raw)
+        } else {
+            apply_margin_auto_centering(
+                assigned_start.or((!start_dim.is_auto()).then_some(margin_inline_start_raw)),
+                assigned_end.or((!end_dim.is_auto()).then_some(margin_inline_end_raw)),
+                available_inline,
+                used_inline,
+                style.direction,
+            )
+        };
 
     let margin_inline_start = assigned_start.unwrap_or(margin_inline_start);
     let margin_inline_end = assigned_end.unwrap_or(margin_inline_end);
@@ -368,7 +364,7 @@ pub fn layout_block_inner(
     // Keep available space for layout independent of the reference used by percentages.
     let inline_definite = inline_assignment
         .reference_or_else(|| {
-            (matches!(inline_size_dim, Dimension::Length(_)) || inline_reference.is_some())
+            (inline_size_dim.used_value(None).is_some() || inline_reference.is_some())
                 .then_some(content_inline)
         })
         .is_some();
@@ -510,13 +506,13 @@ pub fn layout_block_inner(
             l_padding.block_end
         };
         let block_size_dim = if is_horizontal {
-            style.height
+            &style.height
         } else {
-            style.width
+            &style.width
         };
         if block_end_border == 0.0
             && block_end_padding == 0.0
-            && matches!(block_size_dim, Dimension::Auto)
+            && block_size_dim.is_auto()
             && !is_bfc
         {
             if let Some(last_mbe) = result.last_child_margin_bottom {

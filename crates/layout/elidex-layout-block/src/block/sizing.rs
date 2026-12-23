@@ -7,19 +7,29 @@ use crate::{
 };
 
 /// Preferred size and limits of one physical axis, in content-box units.
-pub struct AxisSizing {
-    preferred: Dimension,
-    min: Dimension,
-    max: Dimension,
+pub struct AxisSizing<'a> {
+    preferred: &'a Dimension,
+    min: &'a Dimension,
+    max: &'a Dimension,
     border_box: bool,
 }
 
-impl AxisSizing {
-    pub fn new(style: &ComputedStyle, width: bool) -> Self {
+impl<'a> AxisSizing<'a> {
+    pub fn new(style: &'a ComputedStyle, width: bool) -> Self {
         let (preferred, min, max) = if width {
-            (style.width, style.min_width, style.max_width)
+            (&style.width, &style.min_width, &style.max_width)
         } else {
-            (style.height, style.min_height, style.max_height)
+            (&style.height, &style.min_height, &style.max_height)
+        };
+        // CSS Values 4 §10.11: a mixed width or height on a table
+        // internal box behaves as auto without changing its computed field.
+        let preferred = if preferred.is_mixed()
+            && (style.display.is_table_internal()
+                || style.display == elidex_plugin::Display::TableCell)
+        {
+            &Dimension::Auto
+        } else {
+            preferred
         };
         Self {
             preferred,
@@ -36,13 +46,10 @@ impl AxisSizing {
     /// The preferred size as a content-box length. `None` is `auto`, or a percentage of an
     /// indefinite size, which behaves as `auto`.
     pub fn specified(&self, reference: Option<f32>, pb: f32) -> Option<f32> {
-        let specified = match self.preferred {
-            Dimension::Length(px) if px.is_finite() => Some(px),
-            Dimension::Percentage(pct) => {
-                reference.map(|cb| elidex_plugin::css_resolve::percentage_of(cb, pct))
-            }
-            _ => None,
-        };
+        let specified = self
+            .preferred
+            .used_value(reference)
+            .filter(|px| px.is_finite());
         specified.map(|size| {
             if self.border_box {
                 (size - pb).max(0.0)
@@ -147,8 +154,8 @@ impl GridItemSizing {
                 padding.horizontal() + border.horizontal(),
                 self.stretch.width,
                 self.subgridded.width,
-                style.margin_left,
-                style.margin_right,
+                &style.margin_left,
+                &style.margin_right,
             )
         } else {
             (
@@ -156,15 +163,15 @@ impl GridItemSizing {
                 padding.vertical() + border.vertical(),
                 self.stretch.height,
                 self.subgridded.height,
-                style.margin_top,
-                style.margin_bottom,
+                &style.margin_top,
+                &style.margin_bottom,
             )
         };
         let sizing = AxisSizing::new(style, width);
         match available {
             None => sizing.specified(None, pb).is_none(),
             Some(available) => {
-                let stretched = stretch && start != Dimension::Auto && end != Dimension::Auto;
+                let stretched = stretch && !start.is_auto() && !end.is_auto();
                 !subgridded && !stretched && sizing.specified(Some(available), pb).is_none()
             }
         }
@@ -182,8 +189,8 @@ impl GridItemSizing {
                     pb: f32,
                     stretch: bool,
                     measured: Option<f32>,
-                    start_dim,
-                    end_dim,
+                    start_dim: &Dimension,
+                    end_dim: &Dimension,
                     start: f32,
                     end: f32| {
             // CSS Grid 2 §12.1: a row contribution has a definite column
@@ -200,8 +207,8 @@ impl GridItemSizing {
                 });
                 return (fit, Some(start), Some(end));
             };
-            let start_auto = start_dim == Dimension::Auto;
-            let end_auto = end_dim == Dimension::Auto;
+            let start_auto = start_dim.is_auto();
+            let end_auto = end_dim.is_auto();
             let room = (available - pb - start - end).max(0.0_f32);
             let auto = if stretch && !start_auto && !end_auto {
                 Some(room)
@@ -220,7 +227,7 @@ impl GridItemSizing {
             };
             let content = if subgridded {
                 Some(room)
-            } else if sizing.preferred == Dimension::Auto && auto.is_none() {
+            } else if sizing.preferred.is_auto() && auto.is_none() {
                 None
             } else {
                 let size = sizing.preferred(Some(available), auto.unwrap_or(0.0), pb);
@@ -247,8 +254,8 @@ impl GridItemSizing {
             padding.horizontal() + border.horizontal(),
             self.stretch.width,
             self.measured.width,
-            style.margin_left,
-            style.margin_right,
+            &style.margin_left,
+            &style.margin_right,
             margin.left,
             margin.right,
         );
@@ -258,8 +265,8 @@ impl GridItemSizing {
             padding.vertical() + border.vertical(),
             self.stretch.height,
             self.measured.height,
-            style.margin_top,
-            style.margin_bottom,
+            &style.margin_top,
+            &style.margin_bottom,
             margin.top,
             margin.bottom,
         );

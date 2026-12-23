@@ -107,7 +107,7 @@ mod tests {
                                 child,
                                 ComputedStyle {
                                     display: Display::Block,
-                                    width: Dimension::Length(f32::from(
+                                    width: Dimension::Length(f64::from(
                                         index * members + member + 1,
                                     )),
                                     ..Default::default()
@@ -298,7 +298,7 @@ mod tests {
                 td,
                 ComputedStyle {
                     display: Display::TableCell,
-                    width: Dimension::Length(width),
+                    width: Dimension::Length(f64::from(width)),
                     height: Dimension::Length(20.0),
                     ..Default::default()
                 },

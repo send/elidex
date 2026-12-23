@@ -281,35 +281,18 @@ pub(crate) fn resolve_block_axis(props: &BlockAxisProps) -> AxisResult {
 /// Auto stays unresolved for the inset equations. Replaced sizes are solved separately.
 #[must_use]
 pub(crate) fn resolve_size_value(
-    dim: elidex_plugin::Dimension,
+    dim: &elidex_plugin::Dimension,
     containing: f32,
     pb: f32,
     adjust_border_box: bool,
 ) -> Option<f32> {
-    use crate::sanitize;
-    match dim {
-        elidex_plugin::Dimension::Length(px) => {
-            let v = sanitize(px);
-            Some(if adjust_border_box {
-                (v - pb).max(0.0)
-            } else {
-                v
-            })
+    super::resolve_offset(dim, containing).map(|size| {
+        if adjust_border_box {
+            (size - pb).max(0.)
+        } else {
+            size
         }
-        elidex_plugin::Dimension::Percentage(pct) => {
-            if containing >= 0.0 && containing.is_finite() {
-                let v = sanitize(containing * pct / 100.0);
-                Some(if adjust_border_box {
-                    (v - pb).max(0.0)
-                } else {
-                    v
-                })
-            } else {
-                None
-            }
-        }
-        elidex_plugin::Dimension::Auto => None,
-    }
+    })
 }
 
 /// Compute shrink-to-fit width for an absolutely positioned element.

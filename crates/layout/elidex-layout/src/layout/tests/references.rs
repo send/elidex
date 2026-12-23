@@ -1,6 +1,83 @@
 use super::*;
 use elidex_plugin::{BoxSizing, ColumnSpan, Float, TableLayout, WritingMode};
 
+#[test]
+fn inherited_calculation_resolves_against_each_parents_content_box() {
+    let viewport = Size::new(400., 300.);
+    let fonts = FontDatabase::new();
+    let (mut dom, _, _, body) = build_styled_dom();
+    let parent = add(&mut dom, body, "span", block());
+    let child = add(&mut dom, parent, "b", block());
+    let sibling = add(&mut dom, parent, "i", block());
+    for (expression, outer, inner) in [
+        ("calc(10% + 2px)", 22., 4.2),
+        ("calc(100% - 20px)", 180., 160.),
+        ("calc(100% - 100% + 1px)", 1., 1.),
+    ] {
+        let css = format!(
+            "html,body,span,b,i{{display:block;margin:0;padding:0}}body{{width:200px}}
+             span{{width:{expression}}}b{{width:inherit}}i{{width:unset}}"
+        );
+        let sheet = elidex_css::parse_stylesheet_with_registry(
+            &css,
+            elidex_css::Origin::Author,
+            elidex_style::default_css_property_registry(),
+        );
+        elidex_style::resolve_styles(&mut dom, &[&sheet], viewport);
+        let width = |e| dom.world().get::<&ComputedStyle>(e).unwrap().width.clone();
+        assert_eq!(width(parent), width(child));
+        assert!(width(child).depends_on_percentage());
+        assert!(width(sibling).is_auto());
+        layout_tree(&mut dom, viewport, &fonts);
+        assert_eq!(get_layout(&dom, parent).content.size.width, outer);
+        assert_eq!(get_layout(&dom, child).content.size.width, inner);
+    }
+}
+
+#[test]
+fn vertical_columns_share_width_reference_with_relative_insets() {
+    let (mut dom, _, html, body) = build_styled_dom();
+    let vertical = || ComputedStyle {
+        writing_mode: WritingMode::VerticalLr,
+        ..block()
+    };
+    for entity in [html, body] {
+        dom.world_mut().insert_one(entity, vertical()).unwrap();
+    }
+    let columns = add(
+        &mut dom,
+        body,
+        "div",
+        ComputedStyle {
+            width: Dimension::Length(200.),
+            height: Dimension::Length(100.),
+            column_count: Some(2),
+            column_gap: Dimension::ZERO,
+            column_fill: elidex_plugin::ColumnFill::Auto,
+            ..vertical()
+        },
+    );
+    let item = add(
+        &mut dom,
+        columns,
+        "div",
+        ComputedStyle {
+            position: Position::Relative,
+            width: Dimension::Percentage(50.),
+            height: Dimension::Length(10.),
+            left: Dimension::Percentage(10.),
+            ..block()
+        },
+    );
+    layout_tree(&mut dom, Size::new(400., 300.), &FontDatabase::new());
+    let child = get_layout(&dom, item).content;
+    assert_eq!(child.size.width, 100.);
+    assert_eq!(
+        child.origin.x - get_layout(&dom, columns).content.origin.x,
+        20.
+    );
+}
+
 fn block() -> ComputedStyle {
     ComputedStyle {
         display: Display::Block,

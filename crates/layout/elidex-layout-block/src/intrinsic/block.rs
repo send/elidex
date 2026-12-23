@@ -1,6 +1,6 @@
 //! Block and flex intrinsic sizing.
 
-use crate::{get_style, inline, resolve_dimension_value, total_gap, IntrinsicSizes, LayoutEnv};
+use crate::{get_style, inline, total_gap, IntrinsicSizes, LayoutEnv};
 use elidex_ecs::{EcsDom, Entity};
 use elidex_plugin::{ComputedStyle, FlexDirection, FlexWrap, Size};
 use elidex_text::ShapeAxis;
@@ -250,7 +250,7 @@ pub(super) fn compute_flex_intrinsic(
     }
 
     if row {
-        let gap = resolve_dimension_value(style.column_gap, 0.0, 0.0).max(0.0);
+        let gap = crate::resolve_gap(&style.column_gap, None);
         let gap_total = total_gap(child_sizes_list.len(), gap);
         let sum_min: f32 = child_sizes_list.iter().map(|s| s.min_content).sum();
         let sum_max: f32 = child_sizes_list.iter().map(|s| s.max_content).sum();

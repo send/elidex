@@ -13,6 +13,25 @@ fn style_for(declarations: &str) -> ComputedStyle {
 }
 
 #[test]
+fn column_width_keeps_the_computed_coefficient_through_inheritance() {
+    let sheet = elidex_css::parse_stylesheet_with_registry(
+        "html {column-width:1cm} body {column-width:inherit}",
+        Origin::Author,
+        default_css_property_registry(),
+    );
+    let (mut dom, _, html, body) = build_simple_dom();
+    resolve_styles(&mut dom, &[&sheet], Size::new(800., 600.));
+    let parent = get_style(&dom, html);
+    let child = get_style(&dom, body);
+    assert_eq!(parent.column_width, child.column_width);
+    assert!(matches!(
+        get_computed("column-width", &child),
+        CssValue::ComputedLength(_)
+    ));
+    assert_eq!(child.column_width.used_value(None), Some(96. / 2.54));
+}
+
+#[test]
 fn unknown_length_units_do_not_override_valid_declarations() {
     for unit in ["ch", "ex", "lh", "dvi", "svb", "s", "deg", "bogus"] {
         for (name, pattern) in [
@@ -147,7 +166,7 @@ fn signed_zero_is_internal_to_math() {
     let style = style_for(
         "padding-left:calc(1px / -0);padding-right:calc(1px / (-1 * 0));margin-left:calc(-1px * 0)",
     );
-    assert_eq!(style.padding.left, Dimension::Length(f32::MAX));
+    assert_eq!(style.padding.left, Dimension::Length(f64::from(f32::MAX)));
     assert_eq!(style.padding.right, Dimension::ZERO);
     let Dimension::Length(px) = style.margin_left else {
         panic!()

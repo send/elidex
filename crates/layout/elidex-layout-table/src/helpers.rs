@@ -151,11 +151,14 @@ pub(crate) fn collect_col_info(
 
 /// Resolve a `<col>` or `<colgroup>` element's width to pixels.
 fn resolve_col_width(style: &ComputedStyle, available: f32) -> Option<f32> {
-    match style.width {
-        Dimension::Length(px) if px.is_finite() && px > 0.0 => Some(px),
-        Dimension::Percentage(pct) if pct > 0.0 => Some(available * pct / 100.0),
-        _ => None,
+    // CSS Values 4 §10.11 applies to columns, column groups and cells.
+    if style.width.is_mixed() {
+        return None;
     }
+    style
+        .width
+        .used_value(Some(available))
+        .filter(|px| px.is_finite() && *px > 0.)
 }
 
 /// Get the `span` count for a `<col>` element from its HTML `span` attribute.
@@ -180,8 +183,8 @@ pub(crate) fn col_span_count(dom: &EcsDom, entity: Entity) -> usize {
 /// Clamp the unassigned physical content extent of an empty table.
 pub(super) fn constrain_empty_extent(
     natural: f32,
-    min: Dimension,
-    max: Dimension,
+    min: &Dimension,
+    max: &Dimension,
     reference: Option<f32>,
     edges: f32,
     sizing: BoxSizing,
@@ -229,7 +232,7 @@ pub(crate) fn compute_column_widths(
     let is_collapse = params.is_collapse;
     let num_cols = params.num_cols;
     let available_for_cols = params.available_for_cols;
-    if style.table_layout == TableLayout::Fixed && !matches!(style.width, Dimension::Auto) {
+    if style.table_layout == TableLayout::Fixed && !style.width.is_auto() {
         // Fixed table layout: use first row cell widths.
         // Collect (index, &CellInfo) pairs to avoid re-searching for indices.
         let first_row: Vec<(usize, &CellInfo)> = cells
@@ -241,13 +244,7 @@ pub(crate) fn compute_column_widths(
             .iter()
             .map(|&(i, _)| {
                 let cs = &cell_styles[i];
-                let raw = match cs.width {
-                    Dimension::Length(px) if px.is_finite() && px > 0.0 => Some(px),
-                    Dimension::Percentage(pct) if pct > 0.0 => {
-                        Some(available_for_cols * pct / 100.0)
-                    }
-                    _ => None,
-                };
+                let raw = resolve_col_width(cs, available_for_cols);
                 // In the collapsing border model, subtract collapsed border half-widths
                 // from explicit cell widths (CSS 2.1 §17.6.2, F-4 fix).
                 if is_collapse {

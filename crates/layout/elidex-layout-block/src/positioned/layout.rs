@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 
 use elidex_ecs::{EcsDom, Entity};
-use elidex_plugin::{Dimension, Point, Rect, Size, Vector, WritingModeContext};
+use elidex_plugin::{Point, Rect, Size, Vector, WritingModeContext};
 
 use crate::{
     adjust_min_max_for_border_box, clamp_min_max, get_style, horizontal_pb, resolve_min_max,
@@ -163,10 +163,10 @@ pub fn layout_absolutely_positioned(
     let is_border_box = style.box_sizing == elidex_plugin::BoxSizing::BorderBox;
 
     // Resolve all four physical margins against inline containing size.
-    let margin_top_raw = crate::block::resolve_margin(style.margin_top, inline_containing);
-    let margin_bottom_raw = crate::block::resolve_margin(style.margin_bottom, inline_containing);
-    let margin_left_raw = crate::block::resolve_margin(style.margin_left, inline_containing);
-    let margin_right_raw = crate::block::resolve_margin(style.margin_right, inline_containing);
+    let margin_top_raw = crate::block::resolve_margin(&style.margin_top, inline_containing);
+    let margin_bottom_raw = crate::block::resolve_margin(&style.margin_bottom, inline_containing);
+    let margin_left_raw = crate::block::resolve_margin(&style.margin_left, inline_containing);
+    let margin_right_raw = crate::block::resolve_margin(&style.margin_right, inline_containing);
 
     // Resolve all four physical offsets.
     let left = resolve_offset(&style.left, cb.size.width);
@@ -229,15 +229,9 @@ pub fn layout_absolutely_positioned(
             (margin_left_raw, margin_right_raw)
         };
         let (ms_auto, me_auto) = if wm.is_inline_reversed() {
-            (
-                matches!(style.margin_right, Dimension::Auto),
-                matches!(style.margin_left, Dimension::Auto),
-            )
+            (style.margin_right.is_auto(), style.margin_left.is_auto())
         } else {
-            (
-                matches!(style.margin_left, Dimension::Auto),
-                matches!(style.margin_right, Dimension::Auto),
-            )
+            (style.margin_left.is_auto(), style.margin_right.is_auto())
         };
         let static_i = if wm.is_inline_reversed() {
             cb.size.width - (static_position.x - cb.origin.x)
@@ -249,12 +243,12 @@ pub fn layout_absolutely_positioned(
             ie,
             top,
             bottom,
-            style.width,
-            style.height,
-            style.min_width,
-            style.max_width,
-            style.min_height,
-            style.max_height,
+            &style.width,
+            &style.height,
+            &style.min_width,
+            &style.max_width,
+            &style.min_height,
+            &style.max_height,
             h_pb,
             v_pb,
             ms_raw,
@@ -263,8 +257,8 @@ pub fn layout_absolutely_positioned(
             margin_bottom_raw,
             ms_auto,
             me_auto,
-            matches!(style.margin_top, Dimension::Auto),
-            matches!(style.margin_bottom, Dimension::Auto),
+            style.margin_top.is_auto(),
+            style.margin_bottom.is_auto(),
             cb.size.width,
             cb.size.height,
             static_i,
@@ -297,26 +291,14 @@ pub fn layout_absolutely_positioned(
             (margin_left_raw, margin_right_raw)
         };
         let (ims_auto, ime_auto) = if wm.is_inline_reversed() {
-            (
-                matches!(style.margin_bottom, Dimension::Auto),
-                matches!(style.margin_top, Dimension::Auto),
-            )
+            (style.margin_bottom.is_auto(), style.margin_top.is_auto())
         } else {
-            (
-                matches!(style.margin_top, Dimension::Auto),
-                matches!(style.margin_bottom, Dimension::Auto),
-            )
+            (style.margin_top.is_auto(), style.margin_bottom.is_auto())
         };
         let (bms_auto, bme_auto) = if wm.is_block_reversed() {
-            (
-                matches!(style.margin_right, Dimension::Auto),
-                matches!(style.margin_left, Dimension::Auto),
-            )
+            (style.margin_right.is_auto(), style.margin_left.is_auto())
         } else {
-            (
-                matches!(style.margin_left, Dimension::Auto),
-                matches!(style.margin_right, Dimension::Auto),
-            )
+            (style.margin_left.is_auto(), style.margin_right.is_auto())
         };
         let static_i = if wm.is_inline_reversed() {
             cb.size.height - (static_position.y - cb.origin.y)
@@ -333,12 +315,12 @@ pub fn layout_absolutely_positioned(
             ie,
             bs,
             be,
-            style.height, // inline-size = height
-            style.width,  // block-size = width
-            style.min_height,
-            style.max_height,
-            style.min_width,
-            style.max_width,
+            &style.height, // inline-size = height
+            &style.width,  // block-size = width
+            &style.min_height,
+            &style.max_height,
+            &style.min_width,
+            &style.max_width,
             v_pb, // inline pb = vertical pb
             h_pb, // block pb = horizontal pb
             ims_raw,

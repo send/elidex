@@ -153,7 +153,7 @@ fn replaced_height_and_ratio_follow_the_selected_containing_block() {
         let mut parent = ComputedStyle {
             display: Display::Block,
             position: Position::Relative,
-            height,
+            height: height.clone(),
             ..Default::default()
         };
         parent.padding.top = Dimension::Length(10.);

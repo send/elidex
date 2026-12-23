@@ -337,11 +337,11 @@ pub fn resolved_value_for_element(
             px(width).to_css_string()
         }
         "transform-origin" => {
-            let (x, y, z) = style.transform_origin;
-            let local = elidex_plugin::transform_math::local_origin_pair(&(x, y), border.size);
+            let (x, y, z) = &style.transform_origin;
+            let local = elidex_plugin::transform_math::local_origin_pair((x, y), border.size);
             let mut axes = vec![px(local.x), px(local.y)];
             if z.abs() > f32::EPSILON {
-                axes.push(px(z));
+                axes.push(px(*z));
             }
             CssValue::List(axes).to_css_string()
         }

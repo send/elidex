@@ -849,7 +849,7 @@ fn multicol_relay_collapsing_a_span_to_whole_drops_stale_store_fragments() {
                 display: Display::Block,
                 column_count: Some(2),
                 column_fill: ColumnFill::Auto,
-                height: Dimension::Length(h),
+                height: Dimension::Length(f64::from(h)),
                 ..ComputedStyle::default()
             },
         );

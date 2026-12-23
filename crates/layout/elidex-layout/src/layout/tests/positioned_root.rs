@@ -58,7 +58,7 @@ fn document_case(
             ComputedStyle {
                 display: Display::Block,
                 position,
-                left: inset,
+                left: inset.clone(),
                 top: inset,
                 width: Dimension::Length(160.),
                 height: Dimension::Length(80.),

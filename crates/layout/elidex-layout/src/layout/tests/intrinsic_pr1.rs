@@ -33,11 +33,11 @@ fn st(display: Display) -> ComputedStyle {
 }
 
 fn px(v: f32) -> Dimension {
-    Dimension::Length(v)
+    Dimension::Length(f64::from(v))
 }
 
 fn pct(v: f32) -> Dimension {
-    Dimension::Percentage(v)
+    Dimension::Percentage(f64::from(v))
 }
 
 /// An element under `parent`, or the only child of a new document root.

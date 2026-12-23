@@ -1,9 +1,11 @@
 //! Endpoint compatibility shared by detection and sampling.
 use super::{transform_transitionable, CssColor, CssValue};
+use elidex_plugin::{css_resolve::LengthRange, Dimension, LengthUnit};
 
 // Use the same endpoint classification for transition creation, retargeting
 // and sampling. A discrete pair can still be sampled by a keyframe effect.
 pub(super) enum Pair<'a> {
+    Computed(Dimension, Dimension, LengthRange),
     Number(f32, f32),
     Integer(i32, i32),
     Length(f32, f32, elidex_plugin::LengthUnit),
@@ -21,6 +23,17 @@ pub(super) enum Pair<'a> {
 }
 
 pub(super) fn classify<'a>(property: &str, from: &'a CssValue, to: &'a CssValue) -> Pair<'a> {
+    if let Some(range) = crate::apply::dimension_range(property) {
+        let scalar = |v: &CssValue| match v {
+            CssValue::Length(px, LengthUnit::Px) => Some(Dimension::Length(f64::from(*px))),
+            CssValue::Percentage(p) => Some(Dimension::Percentage(f64::from(*p))),
+            CssValue::ComputedLength(d) if !d.is_auto() => Some(d.clone()),
+            _ => None,
+        };
+        if let (Some(a), Some(b)) = (scalar(from), scalar(to)) {
+            return Pair::Computed(a, b, range);
+        }
+    }
     match (from, to) {
         (CssValue::Number(a), CssValue::Number(b)) => Pair::Number(*a, *b),
         (CssValue::Integer(a), CssValue::Integer(b)) => Pair::Integer(*a, *b),

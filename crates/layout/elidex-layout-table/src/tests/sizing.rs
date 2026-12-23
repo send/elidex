@@ -5,6 +5,94 @@ use super::*;
 // ---------------------------------------------------------------------------
 
 #[test]
+fn mixed_internal_dimensions_have_auto_geometry_without_changing_style() {
+    use elidex_plugin::{
+        css_resolve::resolve_non_negative_dimension, CalcExpr, CssValue, LengthUnit,
+    };
+    let mixed = resolve_non_negative_dimension(
+        &CssValue::Calc(Box::new(CalcExpr::Add(
+            Box::new(CalcExpr::Percentage(10.)),
+            Box::new(CalcExpr::Length(2., LengthUnit::Px)),
+        ))),
+        &elidex_plugin::ResolveContext::default(),
+    );
+    let fonts = FontDatabase::new();
+    let layout = |table_layout, role, value: &Dimension| {
+        let mut dom = EcsDom::new();
+        let table = dom.create_element_ownerless_fixture("table", Attributes::default());
+        dom.world_mut()
+            .insert_one(
+                table,
+                ComputedStyle {
+                    table_layout,
+                    width: Dimension::Length(100.),
+                    ..default_table_style()
+                },
+            )
+            .unwrap();
+        let mut add = |parent, tag: &str, display| {
+            let e = dom.create_element_ownerless_fixture(tag, Attributes::default());
+            assert!(dom.append_child(parent, e));
+            let size = if display == role {
+                value.clone()
+            } else {
+                Dimension::Auto
+            };
+            dom.world_mut()
+                .insert_one(
+                    e,
+                    ComputedStyle {
+                        display,
+                        width: size.clone(),
+                        height: size,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            e
+        };
+        let cols = add(table, "colgroup", Display::TableColumnGroup);
+        let col = add(cols, "col", Display::TableColumn);
+        let rows = add(table, "tbody", Display::TableRowGroup);
+        let row = add(rows, "tr", Display::TableRow);
+        let first = add(row, "td", Display::TableCell);
+        let second = add(row, "td", Display::TableCell);
+        do_layout_table(
+            &mut dom,
+            table,
+            100.,
+            Some(100.),
+            Point::ZERO,
+            &fonts,
+            0,
+            test_layout_child,
+        );
+        for e in [cols, col, rows, row, first] {
+            let style = dom.world().get::<&ComputedStyle>(e).unwrap();
+            if style.display == role {
+                assert_eq!((&style.width, &style.height), (value, value));
+            }
+        }
+        [table, row, first, second].map(|e| get_layout(&dom, e).content)
+    };
+    for mode in [TableLayout::Auto, TableLayout::Fixed] {
+        for role in [
+            Display::TableColumn,
+            Display::TableColumnGroup,
+            Display::TableRow,
+            Display::TableRowGroup,
+            Display::TableCell,
+        ] {
+            assert_eq!(
+                layout(mode, role, &mixed),
+                layout(mode, role, &Dimension::Auto),
+                "{mode:?} {role:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn table_basic_two_columns() {
     let (mut dom, table, cells) = create_simple_table(1, 2, default_table_style());
     let font_db = FontDatabase::new();
@@ -155,7 +243,7 @@ fn table_auto_column_sizing() {
             cell,
             ComputedStyle {
                 display: Display::TableCell,
-                height: Dimension::Length(20.0 + i as f32 * 10.0),
+                height: Dimension::Length(20.0 + i as f64 * 10.0),
                 ..Default::default()
             },
         );
