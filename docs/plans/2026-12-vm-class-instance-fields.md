@@ -41,7 +41,7 @@ I4 own property の定義で、setter は走らず、失敗は例外。I5 記録
 | I2 × constructor の返り値 | 別の object を返すと結果が替わる | 返り値を見ない。field は開始点の `this` に付く |
 | I2 × arrow / `try` の中の `super()` | 開始点が constructor の直下とは限らない | `super()` の式の直後に毎回命令を出す |
 | I3 × I4 | 親が凍った object や setter を持つ object を返す | `Op::DefineField` (K) が TypeError を出す。setter は見ない |
-| I4 × 配列 | 添字と `length` の property は storage に無い | `define_own_property_or_throw` (K) が main の `array_index::own_property` で読む。この PR は書かない (§4.4) |
+| I4 × 配列 | 添字と `length` の property は storage に無い | `define_own_property_or_throw` (K) が main の `array_index::own_property` で読む。この PR が足すのは `length` だけ (§4.4) |
 | I5 × I2 | 初期化の途中で collection が走る | receiver、関数、key は呼び出しの前から VM の stack にある。命令より前の rest 配列の確保は、frame の登録が先 (main にある) |
 | I6 × I2 | 派生の鎖の段ごとに初期化が走る | 命令が普通の関数 frame を積む。`run()` を入れ子にしない |
 | I6 × 親の初期化式 | `class A { x = new B } class B extends A {}` は、`super()` の中の `run()` が戻る前に次の `new B` を始める。Rust の stack を段ごとに使う | 命令では避けられない。main の検査が RangeError にする (E6) |
@@ -137,14 +137,16 @@ key を捕捉してはいけない: upvalue は frame が終わるまで local �
 `super()` が arrow の中にある形は、いま field と関係なく例外になる (`#11-vm-arrow-lexical-super`、Slice S)。S が constructor を arrow から引けるように
 する時、手順 1 も同じ引き方に替える。命令の位置は変わらない。
 
-### §4.4 配列の添字: この PR で書くものは無い
+### §4.4 配列の添字と `length`
 
 `class A extends Array { 0 = 'a' }` の添字は storage でなく `elements` にある。前の版は、読み取りと書き込みを 1 つにまとめる変更をここに置いていた。
 読み取りは main の `array_index::own_property` に済んでいて、`Object.defineProperty`、K の `define_own_property_or_throw`、
-`Object.getOwnPropertyDescriptor` の三つが使う。`length` と凍った配列の要素の属性も、そこで正しく出る。
+`Object.getOwnPropertyDescriptor` の三つが使う。凍った配列の要素の属性も、そこで正しく出る。
+`length` だけは `own_property` が返さない。`Object.defineProperty` は手前で `array_set_length` に回すが、`Op::DefineField` は通らない。
+そこで `define_own_property_or_throw` の先頭でも `array_set_length` に回す (§10.4.2.1 step 1)。この PR が shape_ops.rs に書くのはこれだけ。
 配列の書き込みの持ち主を 1 つにするのは CS の layout の計画の段 4 の仕事で、この PR は並ぶ経路を作らない。
 
-実測 (4991af77c。`Object.defineProperty` に完全な descriptor を渡す。`Op::DefineField` と同じ `define_own_property_or_throw` に着く):
+実測 (4991af77c。`Object.defineProperty` に完全な descriptor を渡す。`length` のほかは `Op::DefineField` と同じ `define_own_property_or_throw` に着く):
 
 | 形 | 結果 |
 |---|---|
@@ -184,6 +186,7 @@ key を捕捉してはいけない: upvalue は frame が終わるまで local �
 | vm/instance_elements.rs (NEW) | — | 記録の型、二つの op の本体 |
 | vm/value.rs | 932 | `FunctionObject` の field 1 つ。型は上の新しい file に置き、1,000 行を超えさせない |
 | vm/ops.rs | 984 | 組み立ての 1 行 |
+| vm/shape_ops.rs | — | `define_own_property_or_throw` が配列の `length` を `array_set_length` に回す |
 | vm/dispatch.rs、vm/gc/trace.rs | 1182、890 | 腕を足す。dispatch.rs は平らな表なので分割しない (R-JS の plan §5 と同じ) |
 | vm/gc/tests.rs | 657 | 組み立ての 1 行 |
 | vm/tests/tests_class_instance_fields.rs (NEW)、vm/tests/tests_class_fields_gc.rs (NEW)、vm/tests/tests_custom_elements.rs | — | §7 |
@@ -327,7 +330,7 @@ key を捕捉してはいけない: upvalue は frame が終わるまで local �
 | 所 | 変更 | 理由 |
 |---|---|---|
 | 前提 | K だけにした | stack の検査と frame の登録の順は main にある |
-| §4.4、§5、§6 | 配列の読み書きの変更を外した。commit が 1 つ減る | `array_index::own_property` が main にある。実測の表 |
+| §4.4、§5、§6 | 配列の読み書きの変更を外した。`length` の 1 か所だけを書く | `array_index::own_property` が main にある。`length` は E7 が見つけた |
 | §4.2 | scope を作る条件と、key の placeholder を書いた | K の実装は、初期化式のある field だけを数え、placeholder を置いていない |
 | §4.2、P1 | private の instance field を定義しないことを明記した | 前の版は触れていなかった |
 | §7 | E10、E11、E12、P1 を足した | 上の二つと、K の `yield` の扱い |

@@ -416,6 +416,27 @@ fn deep_construction_through_super_is_a_range_error() {
     ]);
 }
 
+/// ECMA-262 §10.4.2.1 step 1: an array's `length` goes to ArraySetLength
+/// (§10.4.2.4), which converts the value first and refuses the configurable
+/// property a field defines.  The array keeps its length.
+#[test]
+fn a_length_field_on_an_array_throws() {
+    check_with_helpers(&[
+        ("class A extends Array { length = 1; } new A;", "TypeError"),
+        (
+            "class A extends Array { length = -1; } new A;",
+            "RangeError",
+        ),
+        (
+            "const a = [1, 2]; class P { constructor() { return a; } } \
+             class D extends P { length = 1; } \
+             let e; try { new D; } catch (x) { e = x.name; } \
+             return e + ':' + a.length + ':' + Object.getOwnPropertyNames(a).join();",
+            "TypeError:2:0,1,length",
+        ),
+    ]);
+}
+
 #[test]
 fn an_index_field_on_a_non_extensible_array() {
     check_with_helpers(&[
