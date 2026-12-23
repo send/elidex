@@ -1,6 +1,6 @@
 //! Iframe loading: URL resolution, security checks, pipeline construction.
 
-use elidex_navigation::NavigationController;
+use elidex_navigation::{Embedding, NavigationController};
 use elidex_plugin::{SandboxingFlagSet, SecurityOrigin};
 use elidex_script_session::HostDriver;
 
@@ -128,17 +128,13 @@ fn load_iframe_from_url(
         .map(elidex_net::broker::NetworkProcessHandle::create_renderer_handle);
     let effective_handle: &elidex_net::broker::NetworkHandle =
         credentialless_handle.as_ref().unwrap_or(ctx.network_handle);
-    match elidex_navigation::load_document(resolved, effective_handle, None, sandbox_flags) {
-        Ok(loaded) => {
+    let accepted = elidex_navigation::receive_document(resolved, None, effective_handle)
+        .and_then(|response| response.accept(framed_embedding(ctx.parent_origin, sandbox_flags)));
+    match accepted {
+        Ok(accepted) => {
+            let loaded =
+                elidex_navigation::publish_document(accepted, effective_handle, sandbox_flags);
             let doc_origin = SecurityOrigin::from_url(&loaded.url);
-            if !check_framing_allowed(&loaded.response_headers, ctx.parent_origin, &doc_origin) {
-                eprintln!(
-                    "iframe blocked by frame-ancestors/X-Frame-Options: {}",
-                    elidex_net::display_url(&loaded.url)
-                );
-                return error_entry(iframe_data, sandbox_flags, referrer_policy, ctx);
-            }
-
             let origin = apply_sandbox_origin(
                 doc_origin.clone(),
                 sandbox_flags,
@@ -187,6 +183,7 @@ fn load_iframe_from_url(
                     ctx.device_facts,
                     ctx.transition_generation.clone(),
                     ctx.activation,
+                    ctx.parent_origin.clone(),
                 );
             }
 
@@ -313,6 +310,9 @@ pub(super) fn make_in_process_entry(pipeline: crate::PipelineResult) -> IframeEn
 /// observe the origin / sandbox flags / depth (S5-4b ordering invariant). No
 /// post-build install sequence exists on this path anymore.
 ///
+/// `parent_origin` is the origin of the parent's document. The thread keeps it
+/// for the framing check of each later navigation.
+///
 /// `pub(in crate::content)` for the OOP-path ordering tests
 /// (`content_iframe_security_tests`), which drive this entry directly with a
 /// synthesized `LoadedDocument` — the production route requires a real
@@ -323,6 +323,7 @@ pub(in crate::content) fn make_out_of_process_entry(
     device_facts: crate::ipc::DeviceFacts,
     transition_generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
     activation: crate::DocumentActivation,
+    parent_origin: SecurityOrigin,
 ) -> IframeEntry {
     let (parent_chan, iframe_chan) = crate::ipc::channel_pair::<BrowserToIframe, IframeToBrowser>();
 
@@ -381,7 +382,13 @@ pub(in crate::content) fn make_out_of_process_entry(
         oop_pipeline.transition_generation = transition_generation;
         oop_pipeline.runtime.install_window_routes(routes.clone());
         oop_pipeline.run_initial_scripts();
-        iframe_thread_main(oop_pipeline, &iframe_chan, activation.visible, &routes);
+        iframe_thread_main(
+            oop_pipeline,
+            &iframe_chan,
+            activation.visible,
+            &routes,
+            &parent_origin,
+        );
     });
 
     IframeEntry {
@@ -415,6 +422,7 @@ fn error_entry(
             credentialless: iframe_data.credentialless,
             iframe_depth: ctx.depth,
             referrer: same_origin_referrer(referrer_policy, ctx),
+            parent_origin: ctx.parent_origin.clone(),
         },
         ctx.font_db.clone(),
         ctx.network_handle.clone(),
@@ -434,7 +442,8 @@ fn error_entry(
 /// no response, or a response that refuses framing (HTML §7.4.5).
 ///
 /// It is empty, has a new opaque origin (HTML §7.5.7 step 1) and no URL. `frame`
-/// gives the facts of the frame, which outlive the document.
+/// gives the facts of the frame, which outlive the document; its `parent_origin`
+/// is not used here.
 #[allow(clippy::too_many_arguments)] // The build inputs of `build_pipeline_interactive_shared`.
 pub(super) fn error_document(
     frame: crate::PreEvalFrameInputs,
@@ -571,27 +580,58 @@ fn build_iframe_pipeline(
 // Security helpers
 // ---------------------------------------------------------------------------
 
+/// What the framing check of a navigation in a frame reads besides the headers.
+struct FramedNavigation<'a> {
+    /// The origin of the parent's document.
+    parent_origin: &'a SecurityOrigin,
+    sandbox_flags: SandboxingFlagSet,
+    /// The URL of the response, after redirects.
+    final_url: &'a url::Url,
+}
+
+/// The [`Embedding`] of a document in a frame, for the initial load and for each
+/// later navigation.
+fn framed_embedding(
+    parent_origin: &SecurityOrigin,
+    sandbox_flags: SandboxingFlagSet,
+) -> Embedding<'_> {
+    Embedding::Framed(Box::new(move |headers, final_url| {
+        check_framing_allowed(
+            headers,
+            &FramedNavigation {
+                parent_origin,
+                sandbox_flags,
+                final_url,
+            },
+        )
+    }))
+}
+
 /// Check framing permission from response headers.
 ///
 /// Each line of `Content-Security-Policy`, and each comma-separated part of a
 /// line, is a policy of its own (CSP3 §2.2.2), and every policy with
 /// `frame-ancestors` must allow the origin that is checked. If no policy has the
 /// directive, `X-Frame-Options` decides (HTML §7.7).
-pub(super) fn check_framing_allowed(
-    headers: &std::collections::HashMap<String, Vec<String>>,
-    parent_origin: &SecurityOrigin,
-    doc_origin: &SecurityOrigin,
-) -> bool {
+///
+/// The two rules take the document's own origin differently. `'self'` is the
+/// origin of the final URL (CSP3 §2.2.2 step 4). `SAMEORIGIN` means the origin
+/// the document will have (HTML §7.3.2.1 *determine the origin*), which is opaque
+/// if the sandbox does not allow the same origin.
+fn check_framing_allowed(headers: &[(String, String)], navigation: &FramedNavigation<'_>) -> bool {
+    let parent_origin = navigation.parent_origin;
+    let self_origin = SecurityOrigin::from_url(navigation.final_url);
+    let destination_origin =
+        apply_sandbox_origin(self_origin.clone(), navigation.sandbox_flags, false);
     let mut has_frame_ancestors = false;
     let policies = headers
-        .get("content-security-policy")
-        .into_iter()
-        .flatten()
-        .flat_map(|line| line.split(','))
+        .iter()
+        .filter(|(name, _)| name.eq_ignore_ascii_case("content-security-policy"))
+        .flat_map(|(_, line)| line.split(','))
         .filter_map(elidex_plugin::parse_frame_ancestors);
     for policy in policies {
         has_frame_ancestors = true;
-        if !elidex_plugin::is_framing_allowed(&policy, parent_origin, doc_origin) {
+        if !elidex_plugin::is_framing_allowed(&policy, parent_origin, &self_origin) {
             return false;
         }
     }
@@ -599,12 +639,11 @@ pub(super) fn check_framing_allowed(
         return true;
     }
     // HTML §7.7 step 3: get, decode, and split over all lines.
-    let Some(lines) = headers.get("x-frame-options") else {
+    let Some(combined) = elidex_net::cors::get_header(headers, "x-frame-options") else {
         return true;
     };
-    let combined = lines.join(", ");
     let values: Vec<&str> = elidex_api_fetch::split_header_value(&combined).collect();
-    elidex_plugin::check_x_frame_options(&values, parent_origin, doc_origin)
+    elidex_plugin::check_x_frame_options(&values, parent_origin, &destination_origin)
 }
 
 /// Apply sandbox and credentialless origin overrides.
@@ -630,12 +669,17 @@ fn apply_sandbox_origin(
     origin
 }
 
-// The post-redirect origin derivation is co-located with the
-// [`apply_sandbox_origin`] policy it applies (rather than in `pipeline.rs` with
+// The framing check and the post-redirect origin derivation are co-located with
+// the [`apply_sandbox_origin`] policy they apply (rather than in `pipeline.rs` with
 // the [`crate::PreEvalFrameState`] bundle) so the policy stays private to this
-// module — the URL-loading builder (`build_pipeline_from_url`) invokes the
-// resolver by method dispatch instead of reaching up into the origin policy.
+// module — the URL-loading builder (`build_url_with_handle`) invokes them by
+// method dispatch instead of reaching up into the origin policy.
 impl crate::PreEvalFrameInputs {
+    /// The [`Embedding`] of the document this frame navigates to.
+    pub(crate) fn embedding(&self) -> Embedding<'_> {
+        framed_embedding(&self.parent_origin, self.sandbox_flags)
+    }
+
     /// Derive the [`crate::PreEvalFrameState`] from the **post-redirect** loaded URL.
     ///
     /// The origin is `apply_sandbox_origin(from_url(loaded_url), flags,
@@ -644,7 +688,7 @@ impl crate::PreEvalFrameInputs {
     /// the URL it actually resolved to (post-redirect), and a credentialless
     /// frame keeps its opaque origin.
     #[must_use]
-    pub fn into_pre_eval_state(self, loaded_url: &url::Url) -> crate::PreEvalFrameState {
+    pub(crate) fn into_pre_eval_state(self, loaded_url: &url::Url) -> crate::PreEvalFrameState {
         crate::PreEvalFrameState {
             origin: apply_sandbox_origin(
                 SecurityOrigin::from_url(loaded_url),
@@ -699,27 +743,24 @@ mod tests {
     }
 
     /// Response headers from `(name, value)` lines, keeping the line order.
-    fn headers(lines: &[(&str, &str)]) -> std::collections::HashMap<String, Vec<String>> {
-        let mut map = std::collections::HashMap::<String, Vec<String>>::new();
-        for (name, value) in lines {
-            map.entry((*name).to_string())
-                .or_default()
-                .push((*value).to_string());
-        }
-        map
+    fn headers(lines: &[(&str, &str)]) -> Vec<(String, String)> {
+        lines
+            .iter()
+            .map(|(name, value)| ((*name).to_string(), (*value).to_string()))
+            .collect()
     }
 
-    /// (header lines, document origin, allowed).
-    type Row<'a> = (&'a [(&'a str, &'a str)], &'a SecurityOrigin, bool);
+    /// (header lines, document URL, allowed).
+    type Row<'a> = (&'a [(&'a str, &'a str)], &'a url::Url, bool);
 
     /// The header rules of HTML §7.7 and CSP3 §2.2.2 and §6.7.2.7.
     #[test]
     fn check_framing_allowed_header_rules() {
         const XFO: &str = "x-frame-options";
         const CSP: &str = "content-security-policy";
-        let same = tuple();
-        let cross = SecurityOrigin::from_url(&url::Url::parse("https://other.example/").unwrap());
-        // The parent is `same`.
+        let same = url::Url::parse("https://example.com/").unwrap();
+        let cross = url::Url::parse("https://other.example/").unwrap();
+        // The parent is `tuple()`, the origin of `same`.
         let rows: &[Row<'_>] = &[
             (&[(XFO, "SAMEORIGIN"), (XFO, "foo")], &same, false),
             (&[(XFO, "SAMEORIGIN, foo")], &same, false),
@@ -747,11 +788,16 @@ mod tests {
             (&[(XFO, "SAMEORIGIN")], &cross, false),
             (&[(XFO, "SAMEORIGIN"), (XFO, "SAMEORIGIN")], &cross, false),
         ];
-        for (lines, document, allowed) in rows {
+        for (lines, final_url, allowed) in rows {
+            let navigation = FramedNavigation {
+                parent_origin: &tuple(),
+                sandbox_flags: SandboxingFlagSet::unsandboxed(),
+                final_url,
+            };
             assert_eq!(
-                check_framing_allowed(&headers(lines), &same, document),
+                check_framing_allowed(&headers(lines), &navigation),
                 *allowed,
-                "{lines:?}, document origin {document:?}"
+                "{lines:?}, document at {final_url}"
             );
         }
     }

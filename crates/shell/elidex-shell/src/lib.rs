@@ -17,9 +17,8 @@ mod app;
 pub(crate) mod chrome;
 mod content;
 mod document_activation;
-pub use document_activation::{
-    build_pipeline_from_loaded, build_pipeline_from_url, PreEvalFrameInputs,
-};
+pub(crate) use document_activation::PreEvalFrameInputs;
+pub use document_activation::{build_pipeline_from_loaded, build_pipeline_from_url};
 use document_activation::{DocumentActivation, DocumentGeneration};
 mod gpu;
 pub mod ipc;

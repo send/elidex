@@ -697,7 +697,7 @@ pub(crate) fn build_pipeline_interactive_shared(
     result
 }
 
-/// Build a pipeline from a pre-loaded document (from [`elidex_navigation::load_document`]).
+/// Build a pipeline from a pre-loaded document (from [`elidex_navigation::publish_document`]).
 ///
 /// Merges all stylesheets, executes all scripts in document order,
 /// resolves styles, computes layout, and builds the display list.
@@ -732,8 +732,7 @@ pub(crate) fn build_pipeline_from_loaded_for_activation(
         scripts,
         url,
         redirected,
-        response_headers: _, // Used by iframe loading for CSP/X-Frame-Options checks.
-        manifest_url: _,     // Handled by content thread → IPC → browser thread.
+        manifest_url: _, // Handled by content thread → IPC → browser thread.
     } = loaded;
 
     elidex_form::init_form_controls(&mut dom);

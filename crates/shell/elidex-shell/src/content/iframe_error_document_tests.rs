@@ -14,10 +14,16 @@ use super::test_support::{
     probe_body_attr, url,
 };
 use super::ContentState;
+use crate::net_test_support::{page_with_headers, sent_requests};
 
 /// Adds an `<iframe src>` to the document of `state` and loads it. The body's
 /// `data-log` lists the `load` and `error` events of the element.
-fn load_frame(state: &mut ContentState, src: &str) {
+pub(super) fn load_frame(state: &mut ContentState, src: &str) {
+    load_frame_with(state, src, "");
+}
+
+/// [`load_frame`] with a script that sets up the element `f` before its load.
+pub(super) fn load_frame_with(state: &mut ContentState, src: &str, setup: &str) {
     eval(
         &mut state.pipeline,
         &format!(
@@ -26,6 +32,7 @@ fn load_frame(state: &mut ContentState, src: &str) {
                  (document.body.getAttribute('data-log') || '') + e.type + ';');
              f.addEventListener('load', log);
              f.addEventListener('error', log);
+             {setup}
              f.src = '{src}';
              document.body.appendChild(f);"
         ),
@@ -34,7 +41,7 @@ fn load_frame(state: &mut ContentState, src: &str) {
 }
 
 /// What a page can tell about the frame, and the frame's own origin and URL.
-fn observed(state: &ContentState) -> (Option<String>, String, Option<String>) {
+pub(super) fn observed(state: &ContentState) -> (Option<String>, String, Option<String>) {
     let frame = &in_process_entry(state).pipeline;
     let origin = match frame.runtime.origin() {
         SecurityOrigin::Opaque(_) => "opaque".to_owned(),
@@ -48,36 +55,16 @@ fn observed(state: &ContentState) -> (Option<String>, String, Option<String>) {
 }
 
 /// `load` once, `error` never, an opaque origin, no URL.
-fn error_document() -> (Option<String>, String, Option<String>) {
+pub(super) fn error_document() -> (Option<String>, String, Option<String>) {
     (Some("load;".to_owned()), "opaque".to_owned(), None)
-}
-
-/// A mock handle that answers `url` with an HTML document and one more header.
-fn page_with_header(url: &url::Url, name: &str, value: &str) -> Rc<NetworkHandle> {
-    let response = elidex_net::Response {
-        status: 200,
-        headers: vec![
-            ("content-type".into(), "text/html".into()),
-            (name.into(), value.into()),
-        ],
-        body: "<div id=\"x\"></div>".into(),
-        url: url.clone(),
-        version: elidex_net::HttpVersion::H1,
-        url_list: vec![url.clone()],
-        is_redirect_tainted: false,
-        credentialed_network: false,
-    };
-    Rc::new(NetworkHandle::mock_with_responses(vec![(
-        url.clone(),
-        Ok(response),
-    )]))
 }
 
 #[track_caller]
 fn assert_refused(name: &str, value: &str) {
     let child = url("https://child.example/page");
     let (mut state, _browser) = build_test_content_state_with_url("<body></body>", base());
-    state.pipeline.network_handle = page_with_header(&child, name, value);
+    state.pipeline.network_handle =
+        page_with_headers(&child, &[(name, value)], "<div id=\"x\"></div>");
     load_frame(&mut state, child.as_str());
     assert_eq!(observed(&state), error_document());
     let frame = &in_process_entry(&state).pipeline;
@@ -104,7 +91,7 @@ fn assert_load_fails(client: NetClient, src: &str) {
     assert_eq!(observed(&state), error_document());
 }
 
-fn client(allow_private_ips: bool) -> NetClient {
+pub(super) fn client(allow_private_ips: bool) -> NetClient {
     NetClient::with_config(NetClientConfig {
         transport: TransportConfig {
             allow_private_ips,
@@ -152,7 +139,7 @@ fn frame_with_a_refused_connection_shows_an_error_document() {
 fn frame_at_the_nesting_limit_shows_an_error_document() {
     let child = url("https://example.com/child");
     let (mut state, _browser) = build_test_content_state_with_url("<body></body>", base());
-    state.pipeline.network_handle = page_with_header(&child, "x-test", "1");
+    state.pipeline.network_handle = page_with_headers(&child, &[], "<div id=\"x\"></div>");
     state
         .pipeline
         .runtime
@@ -166,15 +153,24 @@ fn frame_at_the_nesting_limit_shows_an_error_document() {
         .is_empty());
 }
 
-/// Navigates a frame, through the frame thread's handler, to a URL that gets no
-/// response.
+/// The URL that [`assert_failed_navigation`] navigates to.
+pub(super) fn navigation_target() -> url::Url {
+    url("https://child.example/next")
+}
+
+/// Navigates a frame, through the frame thread's handler, to
+/// [`navigation_target`]. The parent's origin is that of [`base`], and `network`
+/// gives no response or one that refuses framing.
 #[track_caller]
-fn assert_failed_navigation(sandbox_flags: SandboxingFlagSet, credentialless: bool) {
-    let target = url("https://child.example/next");
+pub(super) fn assert_failed_navigation(
+    network: &Rc<NetworkHandle>,
+    sandbox_flags: SandboxingFlagSet,
+    credentialless: bool,
+) {
+    let target = navigation_target();
     let referrer = Some(base());
     let (mut state, _browser) =
         build_test_content_state_with_url("<div id='old'></div>", url("https://child.example/"));
-    let network = Rc::new(NetworkHandle::mock_with_responses(Vec::new()));
     let frame = &mut state.pipeline;
     frame.runtime.set_sandbox_flags(sandbox_flags);
     frame.runtime.set_iframe_depth(3);
@@ -191,19 +187,20 @@ fn assert_failed_navigation(sandbox_flags: SandboxingFlagSet, credentialless: bo
         activation,
         &child,
         &capture_routes().0,
+        &SecurityOrigin::from_url(&base()),
         |url, viewport, grant, inputs| {
             crate::document_activation::build_url_with_handle(
                 url,
                 viewport,
                 grant,
                 inputs,
-                Rc::clone(&network),
+                Rc::clone(network),
                 std::sync::Arc::default(),
             )
         },
     );
 
-    assert_eq!(network.drain_recorded_requests().len(), 1);
+    assert_eq!(sent_requests(network), [format!("GET {target}")]);
     assert!(frame.dom.find_by_id(frame.document, "old").is_none());
     assert_eq!(frame.generation, activation.generation);
     assert_ne!(frame.generation, old_generation);
@@ -223,14 +220,19 @@ fn assert_failed_navigation(sandbox_flags: SandboxingFlagSet, credentialless: bo
     assert!(parent.try_recv().is_err());
 }
 
+fn no_responses() -> Rc<NetworkHandle> {
+    Rc::new(NetworkHandle::mock_with_responses(Vec::new()))
+}
+
 #[test]
 fn failed_navigation_of_a_frame_replaces_its_document() {
-    assert_failed_navigation(SandboxingFlagSet::unsandboxed(), false);
+    assert_failed_navigation(&no_responses(), SandboxingFlagSet::unsandboxed(), false);
 }
 
 #[test]
 fn failed_navigation_of_a_sandboxed_credentialless_frame_keeps_the_frame_facts() {
     assert_failed_navigation(
+        &no_responses(),
         elidex_plugin::parse_sandboxing_directive("allow-scripts"),
         true,
     );
@@ -247,7 +249,7 @@ fn srcdoc_and_blank_frames_have_the_origin_of_the_parent() {
         "src='http://['",
     ] {
         let (mut state, _browser) = build_test_content_state_with_url("<body></body>", base());
-        state.pipeline.network_handle = Rc::new(NetworkHandle::mock_with_responses(Vec::new()));
+        state.pipeline.network_handle = no_responses();
         eval(
             &mut state.pipeline,
             &format!("document.body.innerHTML = \"<iframe {attributes}></iframe>\";"),

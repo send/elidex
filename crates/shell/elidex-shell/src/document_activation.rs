@@ -10,35 +10,48 @@ pub(crate) struct DocumentActivation {
 }
 
 use crate::{PipelineResult, PreEvalFrameState};
-use elidex_plugin::Size;
+use elidex_navigation::Embedding;
+use elidex_plugin::{SandboxingFlagSet, Size};
 use std::{rc::Rc, sync::Arc};
 
 /// Deferred inputs for deriving a (sub-)frame's [`PreEvalFrameState`] **after** the
-/// document loads — used by the URL-loading rebuild (`build_pipeline_from_url`,
+/// document loads — used by the URL-loading rebuild (`build_url_with_handle`,
 /// the OOP iframe `Navigate` path) where the origin must come from the final
 /// post-redirect `loaded.url`, not the requested URL (S5-4b F-a/F-c). The
 /// srcdoc / inherited-origin paths derive their origin before the build and
 /// pass a fully-formed [`PreEvalFrameState`] instead. An error document takes
 /// these facts too, with an opaque origin of its own.
 #[derive(Clone)]
-pub struct PreEvalFrameInputs {
+pub(crate) struct PreEvalFrameInputs {
     /// Parsed `sandbox` attribute flag set (`unsandboxed()` = no `sandbox`
     /// attribute).
-    pub sandbox_flags: elidex_plugin::SandboxingFlagSet,
+    pub sandbox_flags: SandboxingFlagSet,
     /// Whether this is a `credentialless` iframe (opaques the origin).
     pub credentialless: bool,
     /// Iframe nesting depth.
     pub iframe_depth: usize,
     /// Referrer URL (parent document URL); carried across the rebuild unchanged.
     pub referrer: Option<url::Url>,
+    /// The origin of the parent's document, for the framing check. A copy of the
+    /// parent runtime's origin, which its URL does not always give.
+    pub parent_origin: elidex_plugin::SecurityOrigin,
 }
 
+// `PreEvalFrameInputs::embedding` (the framing check) and
 // `PreEvalFrameInputs::into_pre_eval_state` (the post-redirect origin
-// derivation) lives in `content/iframe/load.rs`, beside the `apply_sandbox_origin`
-// policy it applies — see that module. Keeping the derivation next to its policy
+// derivation) live in `content/iframe/load.rs`, beside the `apply_sandbox_origin`
+// policy they apply — see that module. Keeping them next to their policy
 // lets `apply_sandbox_origin` stay private to `content/iframe`; the URL-loading
-// builder below (`build_pipeline_from_url`) invokes the resolver by method
+// builder below (`build_url_with_handle`) invokes them by method
 // dispatch rather than reaching up into the sandbox-origin policy.
+
+/// What a URL is loaded into.
+pub(crate) enum UrlLoadTarget {
+    /// A top-level document: URL-derived origin, unsandboxed, no framing check.
+    TopLevel,
+    /// The document of a frame with these facts.
+    Framed(PreEvalFrameInputs),
+}
 
 /// Activate a loaded top-level document in a visible window.
 #[allow(clippy::too_many_arguments)]
@@ -71,13 +84,12 @@ pub fn build_pipeline_from_loaded(
 pub fn build_pipeline_from_url(
     url: &url::Url,
     viewport: elidex_plugin::Size,
-    pre_eval_state: Option<PreEvalFrameInputs>,
 ) -> Result<PipelineResult, elidex_navigation::LoadError> {
     build_pipeline_from_url_for_activation(
         url,
         viewport,
         DocumentActivation::new(true),
-        pre_eval_state,
+        UrlLoadTarget::TopLevel,
     )
 }
 
@@ -85,20 +97,24 @@ pub(crate) fn build_url_with_handle(
     url: &url::Url,
     viewport: elidex_plugin::Size,
     activation: crate::DocumentActivation,
-    pre_eval_state: Option<PreEvalFrameInputs>,
+    target: UrlLoadTarget,
     network_handle: Rc<elidex_net::broker::NetworkHandle>,
     cookie_jar: Arc<elidex_net::CookieJar>,
 ) -> Result<PipelineResult, elidex_navigation::LoadError> {
-    let sandbox_flags = pre_eval_state
-        .as_ref()
-        .map_or(elidex_plugin::SandboxingFlagSet::unsandboxed(), |inputs| {
-            inputs.sandbox_flags
-        });
-    let loaded = elidex_navigation::load_document(url, &network_handle, None, sandbox_flags)?;
+    let (embedding, sandbox_flags) = match &target {
+        UrlLoadTarget::TopLevel => (Embedding::TopLevel, SandboxingFlagSet::unsandboxed()),
+        UrlLoadTarget::Framed(inputs) => (inputs.embedding(), inputs.sandbox_flags),
+    };
+    let accepted =
+        elidex_navigation::receive_document(url, None, &network_handle)?.accept(embedding)?;
+    let loaded = elidex_navigation::publish_document(accepted, &network_handle, sandbox_flags);
     // Derive the frame security from the post-redirect loaded URL: the origin
     // (and its credentialless/sandbox opaqueness) is a property of the document
     // that actually loaded, not of the requested URL (F-a/F-c).
-    let pre_eval_state = pre_eval_state.map(|inputs| inputs.into_pre_eval_state(&loaded.url));
+    let pre_eval_state = match target {
+        UrlLoadTarget::TopLevel => None,
+        UrlLoadTarget::Framed(inputs) => Some(inputs.into_pre_eval_state(&loaded.url)),
+    };
     let font_db = Arc::new(elidex_text::FontDatabase::new());
     // Standalone mode is still a real browser window: persist `localStorage` to
     // the default on-disk profile (origin-scoped) rather than the per-VM in-memory
@@ -125,7 +141,7 @@ pub(crate) fn build_url_with_handle(
 /// Spawns a temporary Network Process broker to load the document (standalone mode).
 /// Content threads should use `build_pipeline_from_loaded` with a proper `NetworkHandle`.
 ///
-/// `pre_eval_state` is `Some` on the OOP iframe thread's `Navigate` re-build
+/// `target` is [`UrlLoadTarget::Framed`] on the OOP iframe thread's `Navigate` re-build
 /// (`content/iframe/thread.rs`). It carries [`PreEvalFrameInputs`] rather than
 /// a fully-formed `PreEvalFrameState` because the frame's origin must be derived
 /// from the **post-redirect** `loaded.url` (S5-4b F-a/F-c): this builder resolves
@@ -133,15 +149,15 @@ pub(crate) fn build_url_with_handle(
 /// `PreEvalFrameState.origin = apply_sandbox_origin(from_url(loaded.url), flags,
 /// credentialless)` — the same derivation the initial OOP load performs — before
 /// installing it at the pre-eval chokepoint (see [`PreEvalFrameState`]). Standalone
-/// top-level callers pass `None` (URL-derived origin, unsandboxed).
+/// top-level callers pass [`UrlLoadTarget::TopLevel`].
 pub(crate) fn build_pipeline_from_url_for_activation(
     url: &url::Url,
     viewport: Size,
     activation: crate::DocumentActivation,
-    pre_eval_state: Option<PreEvalFrameInputs>,
+    target: UrlLoadTarget,
 ) -> Result<PipelineResult, elidex_navigation::LoadError> {
     // Standalone mode: use a disconnected handle for pipeline (no broker).
-    // load_document still routes through NetworkHandle::fetch_blocking which
+    // receive_document still routes through NetworkHandle::fetch_blocking which
     // returns "network process disconnected" for disconnected handles, so
     // we create a temporary broker for standalone URL loading.
     let np = elidex_net::broker::spawn_network_process(elidex_net::NetClient::new());
@@ -150,7 +166,7 @@ pub(crate) fn build_pipeline_from_url_for_activation(
         url,
         viewport,
         activation,
-        pre_eval_state,
+        target,
         network_handle,
         Arc::clone(np.cookie_jar()),
     )?;
