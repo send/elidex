@@ -39,6 +39,9 @@ pub struct ColumnFragment {
     pub splits_run: bool,
     /// Whether the content of this column is larger than the column.
     pub overflows: bool,
+    /// Where the content of this column ends, from the start of the column. `None` if a
+    /// child that is broken here does not say where it ends.
+    pub extent: Option<f32>,
 }
 
 /// One mid-break spanning child's per-column snapshot: its box-model geometry
@@ -87,6 +90,12 @@ fn snapshot_box(dom: &EcsDom, entity: Entity) -> Option<BoxFragment> {
 
 /// Maximum number of binary search iterations for balanced fill.
 const MAX_BALANCE_ITERATIONS: u32 = 10;
+
+/// By how much content may be larger than a column and still be put in it. The specification
+/// has no such rule. elidex chose it because a parent can hand back the height that was
+/// measured for the columns, after adding and subtracting edges in `f32`: the rounding must
+/// not send content to the next column.
+const FIT_SLACK: f32 = 1.0 / 64.0;
 
 /// Maximum number of overflow columns to prevent infinite loops.
 const MAX_OVERFLOW_COLUMNS: u32 = 1000;
@@ -150,13 +159,20 @@ pub fn fill_columns_sequential(
     // Safety limit to prevent infinite loops.
     let total_limit = max_columns.min(MAX_OVERFLOW_COLUMNS);
 
+    // The containing block of the children. It does not have the slack.
+    let column_size = if env.col_ctx.child_flow.is_horizontal() {
+        elidex_plugin::Size::new(env.geom.width, column_height)
+    } else {
+        elidex_plugin::Size::new(column_height, env.geom.width)
+    };
+
     loop {
         if col_index >= total_limit {
             break;
         }
 
         let frag_ctx = FragmentainerContext {
-            available_block_size: column_height,
+            available_block_size: column_height + FIT_SLACK,
             fragmentation_type: FragmentationType::Column,
         };
 
@@ -166,7 +182,7 @@ pub fn fill_columns_sequential(
 
         let col_input = build_column_input(
             env.input,
-            env.geom,
+            column_size,
             &frag_ctx,
             col_pos,
             env.col_ctx.child_flow,
@@ -259,6 +275,7 @@ pub fn fill_columns_sequential(
             splits_run: ends_in_run(result.break_token.as_ref())
                 || ends_in_run(carry_break_token.as_ref()),
             overflows: result.overflows,
+            extent: result.extent,
         });
 
         carry_break_token = result.break_token;
@@ -301,7 +318,12 @@ thread_local! {pub(crate) static BALANCE_LIMIT: std::cell::Cell<(bool, Option<f3
 /// path): pathological content needing more columns than that is truncated, the
 /// same deliberate tradeoff that path already makes.
 ///
-/// Returns `(fragments, resolved_column_height)`.
+/// Returns `(fragments, resolved_column_height)`. The height is that of the tallest content
+/// where all of it fits in `geom.count` columns: the columns before a spanner are "shortened
+/// to fit their content" (CSS Multicol L1 §2), and elidex does the same without a spanner.
+/// The search also has [`FIT_SLACK`], so that height can be a little above the one it ended
+/// at, but never above `max_height`. A broken child that stands out of its column by more
+/// than the slack, or that does not say where it ends, keeps the height of the search.
 pub fn fill_columns_balanced(
     dom: &mut EcsDom,
     children: &[Entity],
@@ -385,7 +407,19 @@ pub fn fill_columns_balanced(
     // "not a balanced search probe of THIS multicol".)
     let best_frags = fill_columns_sequential(dom, children, env, high, u32::MAX, false);
 
-    (best_frags, high)
+    #[allow(clippy::cast_possible_truncation)]
+    let fits =
+        best_frags.len() as u32 <= env.geom.count && !best_frags.iter().any(|frag| frag.overflows);
+    let tallest = best_frags
+        .iter()
+        .try_fold(0.0_f32, |tallest, frag| Some(tallest.max(frag.extent?)));
+    let height = tallest
+        .filter(|&tallest| fits && tallest <= high + FIT_SLACK)
+        .map_or(high, |tallest| {
+            max_height.map_or(tallest, |max| tallest.min(max))
+        });
+
+    (best_frags, height)
 }
 
 /// Probe total content height by laying out with infinite available block size.
@@ -475,44 +509,31 @@ fn base_column_position(ctx: &ColumnLayoutCtx) -> Point {
 /// write (P1).
 fn build_column_input<'a>(
     input: &LayoutInput<'a>,
-    geom: &ColumnGeometry,
+    column_size: elidex_plugin::Size,
     frag_ctx: &'a FragmentainerContext,
     col_pos: Point,
     child_flow: WritingModeContext,
     break_token: Option<&'a BreakToken>,
     probe: bool,
 ) -> LayoutInput<'a> {
-    let is_horizontal = child_flow.is_horizontal();
     LayoutInput {
         available_height_if_indefinite: None,
         basis: elidex_layout_block::PercentageBasis::new(
-            Some(if is_horizontal {
-                geom.width
-            } else {
-                frag_ctx.available_block_size
-            }),
-            Some(if is_horizontal {
-                frag_ctx.available_block_size
-            } else {
-                geom.width
-            }),
+            Some(column_size.width),
+            Some(column_size.height),
             child_flow,
         ),
         item_context: elidex_layout_block::ItemContext::NormalFlow,
         assigned: elidex_layout_block::UsedAssignment::default(),
         containing: CssSize {
-            width: if is_horizontal {
-                geom.width
+            width: if child_flow.is_horizontal() {
+                column_size.width
             } else {
                 input.containing.width
             },
             // The column box forms the containing block for its non-positioned
             // children (CSS Multicol §2).
-            height: if is_horizontal {
-                Some(frag_ctx.available_block_size)
-            } else {
-                Some(geom.width)
-            },
+            height: Some(column_size.height),
         },
         offset: col_pos,
         font_db: input.font_db,
