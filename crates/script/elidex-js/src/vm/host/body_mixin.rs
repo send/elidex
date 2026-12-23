@@ -15,30 +15,21 @@
 //!
 //! ## Contracts
 //!
-//! - `disturbed` tracking (the JS-visible `bodyUsed` IDL getter
-//!   reads this set): every consumer marks the receiver in
-//!   [`super::super::VmInner::disturbed`].  A second consumer
-//!   call rejects the returned Promise with `TypeError`.
+//! - The body owns a byte vector until its stream is exposed.
+//!   Thereafter reads, cancellation and locking belong to that stream.
 //! - Promise settlement is synchronous (uses
 //!   [`super::blob::resolve_promise_sync`] /
 //!   [`super::blob::reject_promise_sync`]).  Body bytes live in
 //!   memory — the spec models reads as async, but a resolved
 //!   promise with in-memory data matches observable behaviour
 //!   once `await` has run a microtask cycle.
-//! - Empty / missing body: a Request or Response without a
-//!   `body_data` entry decodes to the empty string (`text()`),
-//!   parses to `SyntaxError` (`json()`), or produces an empty
-//!   ArrayBuffer / Blob.  Matches browsers.
-//!
-//! ## Dispatch
-//!
-//! Each native first resolves the receiver to either a `Request`
-//! or `Response` ObjectId via a small brand check.  The two
-//! variants share identical body handling, so we dispatch once and
-//! forward to the shared `do_*` helpers below.
+//! - A null body supplies empty bytes repeatedly. A present empty body
+//!   is still consumed by its first read.
 
 #![cfg(feature = "engine")]
 
+use super::super::VmInner;
+use super::readable_stream as streams;
 use std::sync::Arc;
 
 use super::super::natives_promise::create_promise;
@@ -80,15 +71,6 @@ fn body_illegal_invocation(method: &str) -> VmError {
     ))
 }
 
-/// Record the receiver as body-consumed (spec `[[disturbed]]`).
-/// Called before any read path so a concurrent re-read in the
-/// same tick still observes the consumed state (relevant for
-/// `r.text(); r.text()` back-to-back: the second call must reject
-/// immediately).
-fn mark_disturbed(ctx: &mut NativeContext<'_>, id: ObjectId) {
-    ctx.vm.disturbed.insert(id);
-}
-
 /// Produce a `TypeError` `JsValue` suitable for rejecting a
 /// settle_promise-returned capability.  Uses the same `vm_error_to_thrown`
 /// mechanism as the runtime's other throwers so `.catch(e => e)`
@@ -98,26 +80,106 @@ fn thrown_type_error(ctx: &mut NativeContext<'_>, msg: &str) -> JsValue {
     ctx.vm.vm_error_to_thrown(&err)
 }
 
-/// Take the receiver's body bytes — moves the stored `Vec<u8>`
-/// out of `body_data` (or returns empty if no entry).  Zero
-/// clones: the `disturbed` flag set by [`check_body`] guarantees
-/// one-shot consumption, so the entry would never be read again.
-///
-/// Uses `std::mem::take` (not `HashMap::remove`) so the entry
-/// stays in `body_data` as an empty `Vec` after consumption.
-/// That empty entry is the "had a body" marker that
-/// `get_or_create_body_stream` reads to decide whether `.body`
-/// should materialise an (empty closed) stream or stay `null`:
-/// receivers that *never* had a body have no `body_data` entry
-/// at all, so they keep `.body === null` even after the body
-/// mixin sets `disturbed` (Copilot R9 finding — spec requires
-/// null bodies to stay null regardless of `bodyUsed`).
-fn take_body_bytes(ctx: &mut NativeContext<'_>, id: ObjectId) -> Vec<u8> {
-    ctx.vm
+/// The object whose identity carries the bytes and disturbed flag.
+/// A missing body has neither. Only publication changes the owner.
+#[derive(Clone, Copy)]
+enum Body {
+    Null,
+    Stored(ObjectId),
+    Stream(ObjectId),
+}
+
+impl Body {
+    fn of(vm: &VmInner, id: ObjectId) -> Self {
+        if let Some(stream) = vm.body_streams.get(&id) {
+            Self::Stream(*stream)
+        } else if vm.body_data.contains_key(&id) {
+            Self::Stored(id)
+        } else {
+            Self::Null
+        }
+    }
+
+    fn used(self, vm: &VmInner) -> bool {
+        match self {
+            Self::Null => false,
+            Self::Stored(id) | Self::Stream(id) => vm.disturbed.contains(&id),
+        }
+    }
+
+    fn unusable(self, vm: &VmInner) -> bool {
+        self.used(vm)
+            || matches!(self, Self::Stream(s) if streams::stream_state(vm,s).reader_id.is_some())
+    }
+
+    fn bytes(self, vm: &VmInner) -> Option<&[u8]> {
+        match self {
+            Self::Null => None,
+            Self::Stored(id) => vm.body_data.get(&id).map(Vec::as_slice),
+            Self::Stream(s) => Some(streams::body_bytes(vm, s)),
+        }
+    }
+}
+
+pub(super) fn has_body(vm: &VmInner, id: ObjectId) -> bool {
+    !matches!(Body::of(vm, id), Body::Null)
+}
+
+pub(super) fn used(vm: &VmInner, id: ObjectId) -> bool {
+    Body::of(vm, id).used(vm)
+}
+
+pub(super) fn unusable(vm: &VmInner, id: ObjectId) -> bool {
+    Body::of(vm, id).unusable(vm)
+}
+
+/// Fetch #dom-body-body. Preserve a preceding mixin read, including its
+/// internal reader lock, when publishing an already consumed body.
+pub(super) fn stream(vm: &mut VmInner, id: ObjectId) -> Result<JsValue, VmError> {
+    match Body::of(vm, id) {
+        Body::Null => Ok(JsValue::Null),
+        Body::Stream(s) => Ok(JsValue::Object(s)),
+        Body::Stored(owner) => {
+            let bytes = vm.body_data.remove(&owner).expect("stored body");
+            let s = streams::create_body_backed_stream(vm, bytes);
+            vm.body_streams.insert(id, s);
+            if vm.disturbed.remove(&owner) {
+                streams::drain_body(vm, s)?;
+            }
+            Ok(JsValue::Object(s))
+        }
+    }
+}
+
+/// Fetch #concept-body-clone. For a buffered body, tee needs just one
+/// copy. Both branches start unpublished. A retained old stream stays
+/// locked to the tee reader and cannot deliver the original bytes again.
+pub(super) fn clone_body(vm: &mut VmInner, id: ObjectId, target: ObjectId) -> Result<(), VmError> {
+    let owner = Body::of(vm, id);
+    let Some(source) = owner.bytes(vm) else {
+        return Ok(());
+    };
+    // Allocate the new branch and reserve both map slots before taking
+    // bytes from the original. Reader acquisition also precedes the move.
+    let mut copy = Vec::new();
+    copy.try_reserve_exact(source.len())
+        .map_err(|_| VmError::range_error("Body clone allocation failed"))?;
+    copy.extend_from_slice(source);
+    let mut roots = vm.push_temp_root(JsValue::Object(target));
+    roots
         .body_data
-        .get_mut(&id)
-        .map(std::mem::take)
-        .unwrap_or_default()
+        .try_reserve(2)
+        .map_err(|_| VmError::range_error("Body clone allocation failed"))?;
+    if let Body::Stream(s) = owner {
+        if streams::stream_state(&roots, s).state == streams::ReadableStreamStateKind::Errored {
+            return Err(VmError::range_error("Cannot clone errored body"));
+        }
+        let original = streams::drain_body(&mut roots, s)?;
+        roots.body_streams.remove(&id);
+        roots.body_data.insert(id, original);
+    }
+    roots.body_data.insert(target, copy);
+    Ok(())
 }
 
 /// Return the receiver's companion-Headers `Content-Type` value,
@@ -169,70 +231,58 @@ fn content_type_of(ctx: &mut NativeContext<'_>, id: ObjectId) -> super::super::v
 // Native methods
 // ---------------------------------------------------------------------------
 
-/// Outcome of the alloc-free body-mixin prologue
-/// ([`check_body`]): either the body has already been consumed
-/// (caller must reject its Promise with TypeError) or the owner
-/// object's id is ready for the caller to take its body bytes
-/// (via [`take_body_bytes`]).
-///
-/// The Promise itself is **not** created here — callers own
-/// creation so they can root the Promise across the subsequent
-/// allocation-heavy post-processing (UTF-8 decode / JSON.parse /
-/// ArrayBuffer / Blob alloc).  Rooting at the call site is the
-/// R13 GC-safety invariant that this split enforces.
-///
-/// `Ready` no longer carries the body bytes themselves: the
-/// caller calls `take_body_bytes` to move the entry out of
-/// `body_data` (one-shot semantics enforced by `disturbed`).
-enum BodyReadCheck {
-    /// Body already consumed — caller must reject its Promise
-    /// with `TypeError("Body stream is already used")`.
+pub(super) enum BodyReadCheck {
     AlreadyUsed,
-    /// Body successfully locked for consumption; `owner_id` is
-    /// the Request / Response receiver — caller fetches body
-    /// bytes itself via the borrow / snapshot helper appropriate
-    /// to its consumer.
-    Ready { owner_id: ObjectId },
+    Errored(JsValue),
+    Ready { owner_id: ObjectId, bytes: Vec<u8> },
 }
 
-/// Allocation-free Body-mixin prologue: brand-check, check
-/// `disturbed`, mark as consumed.  Matches WHATWG Fetch §5.2
-/// "consume body" steps 1-3 minus the Promise allocation — the
-/// caller handles Promise creation + rooting + settlement.
-///
-/// This helper is deliberately alloc-free (in the VM
-/// `alloc_object` sense) so it can run **before** the caller
-/// creates and roots the Promise that the post-processing step
-/// will eventually settle.  `HashSet::insert` may grow its
-/// backing Rust `Vec` but does not touch `VmInner.objects`.
+/// Fetch #concept-body-consume-body. Reading a null body supplies an
+/// empty sequence repeatedly. An unexposed body needs no stream objects.
 fn check_body(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     method: &str,
 ) -> Result<BodyReadCheck, VmError> {
     let id = require_body_this(ctx, this, method)?;
-    if ctx.vm.disturbed.contains(&id) || is_body_locked(ctx.vm, id) {
-        return Ok(BodyReadCheck::AlreadyUsed);
-    }
-    mark_disturbed(ctx, id);
-    Ok(BodyReadCheck::Ready { owner_id: id })
+    hand_over(ctx.vm, id)
 }
 
-/// `locked` per WHATWG Fetch §5: derived from "the body's stream
-/// has a reader attached".  Phase-2 caches the body stream lazily
-/// in `VmInner::body_streams`; if no entry exists the body has
-/// never been streamed, so it is not locked.
-///
-/// `pub(super)` so `request_response_accessors::native_request_clone`
-/// / `native_response_clone` share this single derivation
-/// (Copilot R1: DRY between the body-mixin and clone paths).
-pub(super) fn is_body_locked(vm: &super::super::VmInner, id: ObjectId) -> bool {
-    let Some(stream_id) = vm.body_streams.get(&id).copied() else {
-        return false;
+/// Move the buffered bytes once. A stored body retains its empty slot so
+/// publishing the stream later materializes the same disturbed, locked state.
+pub(super) fn hand_over(vm: &mut VmInner, id: ObjectId) -> Result<BodyReadCheck, VmError> {
+    let body = Body::of(vm, id);
+    if body.unusable(vm) {
+        return Ok(BodyReadCheck::AlreadyUsed);
+    }
+    let bytes = match body {
+        Body::Null => Vec::new(),
+        Body::Stored(owner) => {
+            vm.disturbed.insert(owner);
+            std::mem::take(vm.body_data.get_mut(&owner).expect("stored body"))
+        }
+        Body::Stream(s) => {
+            let bytes = streams::drain_body(vm, s)?;
+            let state = streams::stream_state(vm, s);
+            if state.state == streams::ReadableStreamStateKind::Errored {
+                return Ok(BodyReadCheck::Errored(state.stored_error));
+            }
+            bytes
+        }
     };
-    vm.readable_stream_states
-        .get(&stream_id)
-        .is_some_and(|s| s.reader_id.is_some())
+    Ok(BodyReadCheck::Ready {
+        owner_id: id,
+        bytes,
+    })
+}
+
+/// Fetch #dom-request step 41 and Service Workers §5.4.5 steps 8–11.
+pub(super) fn take_bytes(vm: &mut VmInner, id: ObjectId) -> Result<Vec<u8>, VmError> {
+    match hand_over(vm, id)? {
+        BodyReadCheck::Ready { bytes, .. } => Ok(bytes),
+        BodyReadCheck::AlreadyUsed => Err(VmError::type_error("Body stream is already used")),
+        BodyReadCheck::Errored(_) => Err(VmError::type_error("Body stream failed")),
+    }
 }
 
 /// Immediately reject `promise` with the "Body stream is
@@ -248,7 +298,7 @@ pub(super) fn native_body_text(
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    // Check first (alloc-free), then create + root the Promise
+    // Check first, then create + root the Promise
     // for the alloc-heavy settle path (R13 GC safety).
     let check = check_body(ctx, this, "text")?;
     let promise = create_promise(ctx.vm);
@@ -257,8 +307,8 @@ pub(super) fn native_body_text(
     let ctx = &mut rooted_holder;
     match check {
         BodyReadCheck::AlreadyUsed => reject_body_already_used(ctx, promise),
-        BodyReadCheck::Ready { owner_id } => {
-            let bytes = take_body_bytes(ctx, owner_id);
+        BodyReadCheck::Errored(reason) => reject_promise_sync(ctx.vm, promise, reason),
+        BodyReadCheck::Ready { bytes, .. } => {
             let text = String::from_utf8_lossy(&bytes).into_owned();
             let sid = ctx.vm.strings.intern(&text);
             resolve_promise_sync(ctx.vm, promise, JsValue::String(sid));
@@ -279,8 +329,8 @@ pub(super) fn native_body_json(
     let ctx = &mut rooted_holder;
     match check {
         BodyReadCheck::AlreadyUsed => reject_body_already_used(ctx, promise),
-        BodyReadCheck::Ready { owner_id } => {
-            let bytes = take_body_bytes(ctx, owner_id);
+        BodyReadCheck::Errored(reason) => reject_promise_sync(ctx.vm, promise, reason),
+        BodyReadCheck::Ready { bytes, .. } => {
             let text = String::from_utf8_lossy(&bytes).into_owned();
             let sid = ctx.vm.strings.intern(&text);
             // Delegate to `JSON.parse` — matches spec §5 "consume
@@ -315,8 +365,8 @@ pub(super) fn native_body_array_buffer(
     let ctx = &mut rooted_holder;
     match check {
         BodyReadCheck::AlreadyUsed => reject_body_already_used(ctx, promise),
-        BodyReadCheck::Ready { owner_id } => {
-            let bytes = take_body_bytes(ctx, owner_id);
+        BodyReadCheck::Errored(reason) => reject_promise_sync(ctx.vm, promise, reason),
+        BodyReadCheck::Ready { bytes, .. } => {
             let buf_id = super::array_buffer::create_array_buffer_from_bytes(ctx.vm, bytes);
             resolve_promise_sync(ctx.vm, promise, JsValue::Object(buf_id));
         }
@@ -336,9 +386,9 @@ pub(super) fn native_body_blob(
     let ctx = &mut rooted_holder;
     match check {
         BodyReadCheck::AlreadyUsed => reject_body_already_used(ctx, promise),
-        BodyReadCheck::Ready { owner_id } => {
+        BodyReadCheck::Errored(reason) => reject_promise_sync(ctx.vm, promise, reason),
+        BodyReadCheck::Ready { owner_id, bytes } => {
             let type_sid = content_type_of(ctx, owner_id);
-            let bytes = take_body_bytes(ctx, owner_id);
             // BlobData stores bytes as `Arc<[u8]>` (per-spec
             // immutability), so the body Vec converts here at the
             // pool boundary.  `Arc::<[u8]>::from(Vec<u8>)` is a
