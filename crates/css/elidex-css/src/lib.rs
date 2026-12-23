@@ -12,7 +12,7 @@ pub mod escape;
 mod groups;
 pub mod media;
 pub mod page;
-pub use groups::{AtRule, GroupId, RuleTree};
+pub use groups::{AtRule, GroupId, RuleEditError, RuleTree};
 mod parser;
 mod supports;
 pub use supports::supports_condition;

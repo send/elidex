@@ -3,7 +3,7 @@
 //! Uses the `cssparser` crate for tokenization and rule-level parsing,
 //! delegating property value parsing to [`crate::declaration`].
 
-mod eof;
+pub(crate) mod eof;
 
 use cssparser::{
     AtRuleParser, CowRcStr, DeclarationParser, ParseError, Parser, ParserInput, ParserState,
@@ -115,21 +115,39 @@ pub fn parse_single_rule_with_registry(
     css: &str,
     registry: Option<&CssPropertyRegistry>,
 ) -> Option<CssRule> {
+    let sheet = parse_one(css, registry, 0, 0)?;
+    match sheet.tree.roots.as_slice() {
+        [Child::Style(_)] => sheet.rules.into_iter().next(),
+        _ => None,
+    }
+}
+
+pub(crate) fn parse_one(
+    css: &str,
+    registry: Option<&CssPropertyRegistry>,
+    next_rule_id: u64,
+    depth: usize,
+) -> Option<Stylesheet> {
     let trimmed = css.trim();
     if trimmed.is_empty() {
         return None;
     }
     let mut pi = ParserInput::new(trimmed);
     let mut input = Parser::new(&mut pi);
-    let mut sheet = Stylesheet::default();
+    let mut sheet = Stylesheet {
+        next_rule_id,
+        ..Stylesheet::default()
+    };
     let mut parser = RuleListParser {
+        nesting: depth,
+        overflow: false,
         source_len: trimmed.len(),
         sheet: &mut sheet,
         registry,
         stack: Vec::new(),
     };
     cssparser::parse_one_rule(&mut input, &mut parser).ok()?;
-    sheet.rules.pop()
+    (!parser.overflow).then_some(sheet)
 }
 
 /// Parse a CSS string into a [`Stylesheet`], with an explicit handler registry.
@@ -172,6 +190,8 @@ fn parse_sheet(
         ..Stylesheet::default()
     };
     let mut parser = RuleListParser {
+        nesting: 0,
+        overflow: false,
         source_len: css.len(),
         sheet: &mut sheet,
         registry,
@@ -182,6 +202,8 @@ fn parse_sheet(
 }
 
 struct RuleListParser<'a> {
+    nesting: usize,
+    overflow: bool,
     source_len: usize,
     sheet: &'a mut Stylesheet,
     stack: Vec<GroupId>,
@@ -208,8 +230,7 @@ enum AtRuleKind {
     Group(Condition),
 }
 
-/// All leaves are stored once, in source order. Only qualified rules yield
-/// success to the CSSOM single-style-rule parser.
+/// Each successful parse appends one child to the current list.
 impl<'i> AtRuleParser<'i> for RuleListParser<'_> {
     type Prelude = AtRuleKind;
     type AtRule = ();
@@ -260,9 +281,13 @@ impl<'i> AtRuleParser<'i> for RuleListParser<'_> {
                 prelude_text,
             ))))
         } else if name.eq_ignore_ascii_case("supports") {
+            let start = input.position();
             let matches = crate::supports::prelude(input, self.registry)
                 .map_err(|()| input.new_custom_error(()))?;
-            Ok(AtRuleKind::Group(Condition::Supports(matches)))
+            Ok(AtRuleKind::Group(Condition::Supports {
+                matches,
+                text: input.slice_from(start).trim().to_owned(),
+            }))
         } else {
             Err(input.new_custom_error(()))
         }
@@ -278,11 +303,13 @@ impl<'i> AtRuleParser<'i> for RuleListParser<'_> {
         let start = start.position();
         match prelude {
             AtRuleKind::Group(condition) => {
-                if self.stack.len() >= MAX_AT_RULE_NESTING_DEPTH {
+                if self.nesting + self.stack.len() >= MAX_AT_RULE_NESTING_DEPTH {
+                    self.overflow = true;
                     return Err(input.new_custom_error(()));
                 }
                 let header = input.slice_from(start).to_owned();
-                let id = self.sheet.tree.create(parent, condition, header);
+                let rule_id = self.sheet.allocate_rule_id();
+                let id = self.sheet.tree.create(parent, condition, header, rule_id);
                 self.stack.push(id);
                 for _ in StyleSheetParser::new(input, &mut *self) {}
                 self.stack.pop();
@@ -312,7 +339,7 @@ impl<'i> AtRuleParser<'i> for RuleListParser<'_> {
                 });
             }
         }
-        Err(input.new_custom_error(()))
+        Ok(())
     }
 }
 
@@ -363,8 +390,7 @@ impl<'i> QualifiedRuleParser<'i> for RuleListParser<'_> {
         };
 
         let order = u32::try_from(self.sheet.rules.len()).unwrap_or(u32::MAX);
-        let rule_id = self.sheet.next_rule_id;
-        self.sheet.next_rule_id = rule_id.saturating_add(1);
+        let rule_id = self.sheet.allocate_rule_id();
         let source_text = if body_text.is_empty() {
             format!("{selector_text} {{ }}")
         } else {
@@ -372,7 +398,9 @@ impl<'i> QualifiedRuleParser<'i> for RuleListParser<'_> {
         };
 
         let parent = self.stack.last().copied();
-        self.sheet.tree.append(parent, Child::Style(rule_id));
+        self.sheet
+            .tree
+            .append(parent, Child::Style(self.sheet.rules.len()));
         self.sheet.rules.push(CssRule {
             selectors,
             declarations,
