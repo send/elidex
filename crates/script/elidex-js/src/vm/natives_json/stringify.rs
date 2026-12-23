@@ -88,6 +88,9 @@ impl JsonSerializer {
         holder: ObjectId,
         key: JsValue,
     ) -> Result<bool, VmError> {
+        let mut roots = ctx.vm.push_stack_scope();
+        roots.stack.push(value);
+        let ctx = &mut NativeContext::new_call(&mut roots);
         // Normalize Empty (sparse hole) to Undefined so user code never sees it.
         let mut val = value.or_undefined();
 
@@ -120,11 +123,13 @@ impl JsonSerializer {
             }
         }
 
+        ctx.vm.stack.push(val);
         // Step 3: If replacer function, call it.
         if let Some(replacer) = self.replacer_fn {
             val = ctx.call_function(replacer, JsValue::Object(holder), &[key, val])?;
         }
 
+        ctx.vm.stack.push(val);
         // Step 4 (§25.5.4.2 SerializeJSONProperty): unwrap wrapper objects.
         // Only an Object can be a wrapper, so guard here — a primitive leaf (the
         // common case) skips the out-of-line call entirely. `unwrap_wrapper_value`
@@ -153,7 +158,7 @@ impl JsonSerializer {
                 if n.is_finite() {
                     self.index_buf.clear();
                     write_number_es(n, &mut self.index_buf);
-                    self.output.push_str(&self.index_buf)??;
+                    self.output.push_str(&self.index_buf)?;
                 } else {
                     // NaN, Infinity, -Infinity → "null"
                     self.output.push_str("null")?;
@@ -620,4 +625,21 @@ fn compute_gap(ctx: &mut NativeContext<'_>, space: JsValue) -> Result<String, Vm
         }
         _ => String::new(),
     })
+}
+
+#[cfg(test)]
+mod output_tests {
+    use super::*;
+    #[test]
+    fn count_utf16_including_quotes_and_escapes() {
+        let limit = crate::vm::ops::STRING_LEN_LIMIT;
+        let mut out = Output {
+            text: String::new(),
+            units: limit - 10,
+        };
+        quote(&[0xd83d, 0xde00, 0xd800], &mut out).unwrap();
+        assert_eq!(out.units, limit);
+        assert!(out.push(' ').is_err());
+        assert_eq!(out.text, "\"😀\\ud800\"");
+    }
 }

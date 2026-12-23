@@ -406,7 +406,7 @@ impl VmInner {
         ) else {
             return false;
         };
-        if slots.iter().any(|v| v.is_empty()) {
+        if store.occupied != store.length && slots.iter().any(|v| v.is_empty()) {
             return false;
         }
         op(slots);

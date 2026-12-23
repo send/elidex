@@ -225,3 +225,80 @@ impl ArrayStore {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn check(store: &ArrayStore) {
+        let mut occupied = 0;
+        for (i, value) in store.elements.iter().enumerate() {
+            if !value.is_empty() {
+                occupied += 1;
+                assert!(i < store.length as usize);
+                assert!(store
+                    .sparse
+                    .as_ref()
+                    .is_none_or(|t| !t.contains_key(&u32::try_from(i).unwrap())));
+            }
+        }
+        assert_eq!(occupied, store.occupied);
+        let keys = store.sparse_keys(0).unwrap();
+        assert!(keys.windows(2).all(|w| w[0] < w[1]));
+        assert!(keys.iter().all(|&k| k < store.length));
+    }
+
+    #[test]
+    fn promotion_demotion_and_shrink_fail_before_commit() {
+        let mut s = ArrayStore::new(Vec::new());
+        let mut bytes = 0;
+        let special = Property::method(JsValue::Number(1.0));
+        let data = Property::data(JsValue::Undefined);
+        s.put(0, special, &mut bytes).unwrap();
+        let old = bytes;
+        fail_next_reservation();
+        assert!(s.put(0, data, &mut bytes).is_err());
+        assert_eq!(bytes, old);
+        assert!(!s.property(0).unwrap().enumerable);
+        check(&s);
+        s.put(0, data, &mut bytes).unwrap();
+        assert_eq!(s.dense(0), Some(JsValue::Undefined));
+        check(&s);
+        s.put(0, special, &mut bytes).unwrap();
+        s.put(u32::MAX - 1, data, &mut bytes).unwrap();
+        check(&s);
+        let old = bytes;
+        fail_next_reservation();
+        assert!(s.resize(0, true).is_err());
+        assert!(s.length_writable);
+        assert_eq!(s.length, u32::MAX);
+        assert_eq!(bytes, old);
+        check(&s);
+        s.resize(0, false).unwrap();
+        check(&s);
+        s.put(0, data, &mut bytes).unwrap();
+        assert_eq!(bytes, old);
+        check(&s);
+    }
+
+    #[test]
+    fn failed_freeze_and_promotion_leave_default_slots() {
+        let mut s = ArrayStore::new(vec![JsValue::Undefined]);
+        let mut bytes = 123;
+        fail_next_reservation();
+        assert!(s.restrict(true, &mut bytes).is_err());
+        fail_next_reservation();
+        assert!(s
+            .put(0, Property::builtin(JsValue::Null), &mut bytes)
+            .is_err());
+        assert_eq!(bytes, 123);
+        assert!(s.sparse.is_none());
+        assert_eq!(s.dense(0), Some(JsValue::Undefined));
+        assert!(s.length_writable);
+        check(&s);
+        s.restrict(true, &mut bytes).unwrap();
+        assert!(!s.property(0).unwrap().writable);
+        assert!(!s.delete(0));
+        check(&s);
+    }
+}

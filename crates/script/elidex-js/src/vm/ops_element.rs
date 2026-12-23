@@ -367,9 +367,9 @@ impl VmInner {
                 if let Some(idx) = try_as_array_index(n) {
                     let obj_ref = self.get_object(id);
                     match &obj_ref.kind {
-                        ObjectKind::Array { .. } => {
-                            if let Some(v) = self.dense_index(id, idx) {
-                                return Ok(v);
+                        ObjectKind::Array { store } => {
+                            if let Some(p) = store.property(idx) {
+                                return self.resolve_slot(p.slot, obj);
                             }
                         }
                         ObjectKind::Arguments { values } => {

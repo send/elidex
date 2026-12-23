@@ -263,7 +263,7 @@ impl VmInner {
         obj_id: ObjectId,
         pk: PropertyKey,
     ) -> Option<super::ic::PropertyIC> {
-        if self.is_array_length(obj_id, pk) {
+        if self.is_array_length(obj_id, pk) || self.array_index_key(obj_id, pk).is_some() {
             return None;
         }
         let obj = self.objects[obj_id.0 as usize].as_ref()?;
@@ -338,7 +338,7 @@ impl VmInner {
         obj_id: ObjectId,
         pk: PropertyKey,
     ) -> Option<super::ic::PropertyIC> {
-        if self.is_array_length(obj_id, pk) {
+        if self.is_array_length(obj_id, pk) || self.array_index_key(obj_id, pk).is_some() {
             return None;
         }
         let obj = self.objects[obj_id.0 as usize].as_ref()?;

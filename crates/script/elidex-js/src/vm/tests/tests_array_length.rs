@@ -429,3 +429,49 @@ fn sparse_freeze_preserves_accessors() {
     "
     ));
 }
+
+#[test]
+fn sparse_gc_traces_data_and_accessor_halves() {
+    let mut vm = Vm::new();
+    vm.eval("globalThis.a=[];a[4000000000]={n:41};Object.defineProperty(a,'2000000000',{get(){return this[4000000000].n;},set(n){this[4000000000].n=n;}});").unwrap();
+    vm.inner.collect_garbage();
+    assert_eq!(
+        vm.eval("a[2000000000]++;a[2000000000]").unwrap(),
+        JsValue::Number(42.0)
+    );
+    let JsValue::Object(id) = vm.eval("a[4000000000]").unwrap() else {
+        panic!()
+    };
+    vm.eval("delete a[4000000000];").unwrap();
+    vm.inner.collect_garbage();
+    assert!(vm.inner.objects[id.0 as usize].is_none());
+}
+
+#[test]
+fn sparse_set_preserves_receiver_and_attributes() {
+    assert!(eval_bool(
+        r"
+        var p=[], a=[], reads=0;
+        Object.defineProperty(p,'4000000000',{get(){reads++;return this.n;},set(v){this.n=v;}});
+        Object.setPrototypeOf(a,p);
+        a[4000000000]=42;
+        var ok=reads===0 && (4000000000 in a) && reads===0 && a[4000000000]===42 && a.length===0;
+        Object.defineProperty(a,'4000000000',{value:1,writable:true});
+        a[4000000000]=7;
+        var d=Object.getOwnPropertyDescriptor(a,'4000000000');
+        ok && d.value===7 && !d.enumerable && !d.configurable && reads===1
+    "
+    ));
+}
+
+#[test]
+fn sparse_json_runs_getter_before_output_limit() {
+    assert!(eval_bool(
+        r"
+        var a=new Array(4294967295), caught=false;
+        Object.defineProperty(a,'0',{get(){throw 7;}});
+        try { JSON.stringify(a); } catch(e) {caught=e===7;}
+        caught
+    "
+    ));
+}
