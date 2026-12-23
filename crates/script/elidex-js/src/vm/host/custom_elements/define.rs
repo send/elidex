@@ -196,12 +196,8 @@ pub(crate) fn native_ce_define(
     // 7. Resolve any pending whenDefined() Promises for this name.
     resolve_when_defined(ctx, &name, ctor_id);
 
-    // 8. HTML §4.13.4 `define` step 18 upgrades candidates for the global
-    //    registry by enqueueing reactions. HTML §4.13.7 `[CEReactions]`
-    //    step 4 invokes reactions before return. The VM flushes its shared
-    //    queue here (`#11-ce-element-queue-grouping`).
-    ctx.vm.flush_ce_reactions();
-
+    // HTML §4.13.4 `define` step 18 upgrades the candidates by enqueueing
+    // reactions; they run at this native's exit (`leave_element_queue`).
     Ok(JsValue::Undefined)
 }
 

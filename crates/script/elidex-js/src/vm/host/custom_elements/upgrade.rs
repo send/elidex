@@ -4,9 +4,8 @@
 //!
 //! HTML §4.13.7 “invoke custom element reactions” catches and reports
 //! upgrade exceptions. The VM callers of `invoke_upgrade` log errors to
-//! stderr (`#11-html-report-an-exception`). Both the reaction drain and
-//! the synchronous `customElements.upgrade(root)` walk continue after
-//! a failed candidate.
+//! stderr (`#11-html-report-an-exception`) and continue after a failed
+//! candidate.
 
 #![cfg(feature = "engine")]
 

@@ -2,8 +2,9 @@
 //! element reactions".
 //!
 //! `VmInner::invoke_reactions_above` runs the reactions of the elements above
-//! a mark. `VmInner::flush_ce_reactions` is the checkpoint for the backup
-//! element queue: mark 0, then the microtasks.
+//! a mark. `VmInner::leave_element_queue` calls it when an operation ends.
+//! `VmInner::flush_ce_reactions` is the checkpoint for the backup element
+//! queue: mark 0, then the microtasks.
 //!
 //! HTML §4.13.7 “invoke custom element reactions” catches and reports
 //! upgrade exceptions and invokes callbacks with exception behavior
@@ -28,6 +29,37 @@ impl VmInner {
         if self.invoke_reactions_above(0) {
             self.drain_microtasks();
         }
+    }
+
+    /// The number of elements in all element queues. An operation reads it
+    /// before it can queue a reaction, and passes it to
+    /// [`Self::leave_element_queue`].
+    pub(crate) fn element_queue_length(&self) -> usize {
+        self.host_data
+            .as_deref()
+            .map_or(0, |h| h.ce_element_queues.length())
+    }
+
+    /// The end of an operation with `[CEReactions]` (HTML §4.13.7): run the
+    /// reactions that it queued above `mark`, before its caller goes on. `kept`
+    /// is rooted meanwhile: the operation's result or thrown value, and what
+    /// its caller still needs. No microtask runs here.
+    ///
+    /// Called for every native function and every exported WebAssembly function
+    /// (`call_dispatch_rooted`), and by the operations of the bytecode that
+    /// write to the DOM without a native: `dataset::try_set`,
+    /// `dataset::try_delete` and `legacy_own::set_option`. A host object that
+    /// gets a named or indexed setter or deleter with `[CEReactions]` has to
+    /// call it too. A native that queues a reaction but has no `[CEReactions]`
+    /// in its IDL (such as `click()`) must not run it here; there is none yet,
+    /// and whoever adds one has to add the distinction.
+    pub(crate) fn leave_element_queue(&mut self, mark: usize, kept: &[JsValue]) {
+        if self.element_queue_length() <= mark {
+            return;
+        }
+        let mut scope = self.push_stack_scope();
+        scope.stack.extend_from_slice(kept);
+        scope.invoke_reactions_above(mark);
     }
 
     /// Run the reactions of the elements above `mark`, one element's queue to

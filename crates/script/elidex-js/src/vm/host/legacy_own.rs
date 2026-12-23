@@ -209,13 +209,18 @@ fn set_option(vm: &mut VmInner, id: ObjectId, index: u32, value: JsValue) -> Res
         }
         _ => return Err(VmError::type_error("Expected an HTMLOptionElement")),
     };
-    super::dom_bridge::invoke_dom_api(
+    let mark = vm.element_queue_length();
+    let result = super::dom_bridge::invoke_dom_api(
         &mut NativeContext::new_call(vm),
         "options.index.set",
         select,
         &[JsValue::Number(f64::from(index)), option],
-    )?;
-    Ok(true)
+    );
+    let thrown = result
+        .as_ref()
+        .map_or_else(VmError::thrown_value, |_| JsValue::Undefined);
+    vm.leave_element_queue(mark, &[JsValue::Object(id), value, thrown]);
+    result.map(|_| true)
 }
 
 /// Web IDL §3.9.2. Unsupported indices can reach inherited setters.

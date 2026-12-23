@@ -135,12 +135,9 @@ pub(crate) fn native_ce_upgrade(
     })?;
     let root_entity = super::super::node_proto::require_node_arg(ctx, root_value, "upgrade")?;
 
-    // Walk shadow-including descendants, collect candidates, then
-    // synchronously upgrade — `customElements.upgrade()` is a sync API
-    // per HTML §4.13.4. Each candidate's constructor exception is
-    // isolated (eprintln + continue) rather than propagated so a
-    // single bad element does not abort the remaining candidates in
-    // the subtree (matches Blink's batch-upgrade isolation).
+    // Walk shadow-including descendants, collect candidates, then queue an
+    // upgrade reaction for each (HTML §4.13.4). The reactions run at this
+    // native's exit (`leave_element_queue`).
     let mut candidates: Vec<elidex_ecs::Entity> = Vec::new();
     {
         let host = ctx.host();
@@ -176,13 +173,13 @@ pub(crate) fn native_ce_upgrade(
             }
         });
     }
-    // HTML §4.13.7 “invoke custom element reactions” catches and reports
-    // upgrade exceptions. This synchronous walk logs each failure to stderr
-    // and continues with the next candidate (`#11-html-report-an-exception`).
+    let host = ctx.host();
     for entity in candidates {
-        if let Err(err) = super::upgrade::invoke_upgrade(ctx, entity) {
-            eprintln!("[CE Upgrade Error] {}", err.message);
-        }
+        elidex_custom_elements::enqueue_reaction(
+            host.dom_shared(),
+            &host.ce_element_queues,
+            elidex_custom_elements::CustomElementReaction::Upgrade(entity),
+        );
     }
     Ok(JsValue::Undefined)
 }

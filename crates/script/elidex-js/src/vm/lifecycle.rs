@@ -35,6 +35,11 @@ impl Vm {
                 // (currently `()`); we don't read the result — Drop
                 // on the boxed bridge handles cleanup.
                 hd.dom().clear_mutation_dispatcher();
+                // Custom element reactions that have not run are dropped: the
+                // elements listed in the queues, and the reactions on each of
+                // them. An element with a reaction is always listed, so none
+                // keeps one into the next bind.
+                elidex_custom_elements::discard_reactions(hd.dom_shared(), &hd.ce_element_queues);
                 // Scrub transient MutationObserver registrations (DOM §4.2.3
                 // step-15 entries) from the still-bound world. They are
                 // delivery-cycle-ephemeral (the notify microtask, §4.3 step 6.3,
@@ -297,11 +302,6 @@ impl Vm {
             if let Some(hd) = self.inner.host_data.as_deref_mut() {
                 hd.mutation_observers.clear_pending_records();
                 hd.intersection_observers.clear_root_entities();
-                // Custom element reactions that have not run are dropped:
-                // the elements listed in the queues, and the reactions on
-                // each of them. An element with a reaction is always
-                // listed, so none keeps one into the next bind.
-                //
                 // The authoritative CE REGISTRY (`ce_registry` /
                 // `ce_constructors` / `ce_constructor_to_id` /
                 // `ce_when_defined_promises` / the id counter) is
@@ -319,12 +319,6 @@ impl Vm {
                 // grain migration to per-realm components rides
                 // agent-scoped EcsDom,
                 // docs/plans/2026-06-agent-scoped-ecsdom-world.md §5.)
-                if hd.is_bound() {
-                    elidex_custom_elements::discard_reactions(
-                        hd.dom_shared(),
-                        &hd.ce_element_queues,
-                    );
-                }
             }
             // (The Attr identity cache — keyed by `(Entity, StringId)`,
             // same cross-DOM aliasing risk — is cleared by the unified

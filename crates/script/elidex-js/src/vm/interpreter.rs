@@ -11,7 +11,7 @@ use crate::bytecode::compiled::CompiledScript;
 use std::sync::Arc;
 
 use super::frame::FrameKind;
-use super::value::{FuncId, JsValue, ObjectId, VmError, VmErrorKind};
+use super::value::{FuncId, JsValue, ObjectId, VmError};
 use super::VmInner;
 
 // ---------------------------------------------------------------------------
@@ -46,27 +46,14 @@ impl VmInner {
         // stack scope holding one slot, not `push_temp_root`, because the
         // microtask drain runs user JS in every feature row and
         // `push_temp_root` is engine-only.
-        let rooted = match &result {
-            Ok(v)
-            | Err(VmError {
-                kind: VmErrorKind::ThrowValue(v),
-                ..
-            }) => *v,
-            Err(_) => JsValue::Undefined,
-        };
+        let rooted = result.as_ref().map_or_else(VmError::thrown_value, |v| *v);
         let mut guard = self.push_stack_scope();
         guard.stack.push(rooted);
         let this = &mut *guard;
         this.drain_microtasks();
-        // D-17 `#11-custom-elements-vm` — drain any Custom Elements
-        // reactions enqueued during script execution + task delivery
-        // (Insert / Remove / AttributeChange mutations land in the
-        // queue via the `CustomElementReactionConsumer`; pending
-        // upgrades from `customElements.define()` are already flushed
-        // inside `define` itself, corresponding to HTML §4.13.4 `define`
-        // step 18 and §4.13.7 `[CEReactions]` step 4). Reaction
-        // callbacks may enqueue more reactions — `flush_ce_reactions`
-        // iterates until empty.
+        // Deliver the queued tasks, then run the custom element reactions of
+        // the backup element queue. What a native queued has already run when
+        // it returned (`leave_element_queue`).
         #[cfg(feature = "engine")]
         this.settle_tasks_and_reactions();
         drop(guard);
@@ -133,14 +120,7 @@ impl VmInner {
         if self.execution_context_stack_is_empty() {
             // The microtasks run page code, which may collect: keep what the
             // callback returned or threw, as `eval` does.
-            let rooted = match &result {
-                Ok(v)
-                | Err(VmError {
-                    kind: VmErrorKind::ThrowValue(v),
-                    ..
-                }) => *v,
-                Err(_) => JsValue::Undefined,
-            };
+            let rooted = result.as_ref().map_or_else(VmError::thrown_value, |v| *v);
             let mut root = self.push_temp_root(rooted);
             root.drain_microtasks();
         }
