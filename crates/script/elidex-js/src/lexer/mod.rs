@@ -267,7 +267,7 @@ impl<'a> Lexer<'a> {
             };
 
             let span = Span::new(start, self.pos as u32);
-            let dot = matches!(kind, TokenKind::Dot | TokenKind::OptionalChain);
+            let dot = matches!(kind, TokenKind::Dot | TokenKind::OptChain);
             let member_name = std::mem::replace(&mut self.after_dot, dot)
                 && matches!(kind, TokenKind::Keyword(_));
             self.prev_allows_regexp = !member_name && !kind.is_expression_end();
