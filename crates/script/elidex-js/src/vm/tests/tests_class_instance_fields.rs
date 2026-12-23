@@ -167,7 +167,8 @@ fn a_loop_variable_in_an_initializer_is_shared_today() {
 
 #[test]
 fn a_class_can_have_many_computed_keys() {
-    let fields: String = (0..300).map(|i| format!("['k' + {i}] = {i}; ")).collect();
+    let fields: Vec<_> = (0..300).map(|i| format!("['k' + {i}] = {i}; ")).collect();
+    let fields = fields.concat();
     check_bodies(&[(
         format!(
             "class C {{ {fields} }} const c = new C; let ok = 0; \

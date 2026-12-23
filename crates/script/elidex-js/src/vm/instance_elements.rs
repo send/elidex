@@ -1,5 +1,5 @@
 //! A class's public instance fields: the record on its constructor
-//! (ECMA-262 §15.7.14 ClassDefinitionEvaluation step 30, [[Fields]]), and the
+//! (ECMA-262 §15.7.14 ClassDefinitionEvaluation step 30, `[[Fields]]`), and the
 //! op that defines them on an instance (§7.3.33 InitializeInstanceElements).
 
 use super::frame::FrameThisEnv;
