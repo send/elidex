@@ -29,8 +29,8 @@ fn make_vertical_dom(
             ComputedStyle {
                 display: Display::Block,
                 writing_mode: wm, // Inherited from parent
-                width: Dimension::Length(*w),
-                height: Dimension::Length(*h),
+                width: Dimension::Length(f64::from(*w)),
+                height: Dimension::Length(f64::from(*h)),
                 ..Default::default()
             },
         );

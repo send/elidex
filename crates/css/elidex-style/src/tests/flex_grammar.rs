@@ -1,6 +1,24 @@
 use super::*;
 
 #[test]
+fn inherited_basis_and_substituted_width_preserve_computed_values() {
+    let direct = resolve_single("div {width:calc(10% + 2px)}").2.width;
+    let variable = resolve_single("div {--w:calc(10% + 2px);width:var(--w)}")
+        .2
+        .width;
+    assert_eq!(direct, variable);
+    assert_eq!(direct.used_value(Some(100.)), Some(12.));
+    for (value, expected) in [
+        ("calc(10% + 2px)", elidex_plugin::FlexBasis::from(direct)),
+        ("content", elidex_plugin::FlexBasis::Content),
+        ("auto", elidex_plugin::FlexBasis::Auto),
+    ] {
+        let css = format!("body {{flex-basis:{value}}} div {{flex-basis:inherit}}");
+        assert_eq!(resolve_single(&css).2.flex_basis, expected);
+    }
+}
+
+#[test]
 fn flex_factor_math_and_basis_substitution_use_the_literal_grammar() {
     for value in ["calc(2 - 3 + 2) calc(-1) 1in", "1 0 1in"] {
         let direct = resolve_single(&format!("div {{ flex:{value} }}")).2;
@@ -79,8 +97,8 @@ fn inline_and_rule_substitution_validate_winning_flex_declarations() {
         resolve_styles(&mut dom, &[], Size::new(200., 100.));
         for style in [rule_style, get_style(&dom, div)] {
             assert_eq!(
-                (style.flex_grow, style.flex_shrink, style.flex_basis),
-                (grow, shrink, basis)
+                (style.flex_grow, style.flex_shrink, &style.flex_basis),
+                (grow, shrink, &basis)
             );
         }
     }

@@ -114,7 +114,7 @@ fn apply_relative_offset_top_left() {
         left: Dimension::Length(10.0),
         ..Default::default()
     };
-    apply_relative_offset(&mut lb, &style, 800.0, Some(600.0));
+    apply_relative_offset(&mut lb, &style, Some(800.0), Some(600.0));
     assert!(approx_eq(lb.content.origin.x, 20.0));
     assert!(approx_eq(lb.content.origin.y, 25.0));
 }
@@ -127,7 +127,7 @@ fn relative_top_offset() {
         top: Dimension::Length(20.0),
         ..Default::default()
     };
-    apply_relative_offset(&mut lb, &style, 800.0, Some(600.0));
+    apply_relative_offset(&mut lb, &style, Some(800.0), Some(600.0));
     assert!(approx_eq(lb.content.origin.y, 20.0));
     assert!(approx_eq(lb.content.origin.x, 0.0)); // unchanged
 }
@@ -140,7 +140,7 @@ fn relative_left_offset() {
         left: Dimension::Length(10.0),
         ..Default::default()
     };
-    apply_relative_offset(&mut lb, &style, 800.0, None);
+    apply_relative_offset(&mut lb, &style, Some(800.0), None);
     assert!(approx_eq(lb.content.origin.x, 10.0));
 }
 
@@ -152,7 +152,7 @@ fn relative_bottom_when_top_auto() {
         bottom: Dimension::Length(10.0),
         ..Default::default()
     };
-    apply_relative_offset(&mut lb, &style, 800.0, Some(600.0));
+    apply_relative_offset(&mut lb, &style, Some(800.0), Some(600.0));
     // bottom:10px → move up by 10
     assert!(approx_eq(lb.content.origin.y, 90.0));
 }
@@ -165,7 +165,7 @@ fn relative_right_when_left_auto() {
         right: Dimension::Length(10.0),
         ..Default::default()
     };
-    apply_relative_offset(&mut lb, &style, 800.0, None);
+    apply_relative_offset(&mut lb, &style, Some(800.0), None);
     // right:10px → move left by 10
     assert!(approx_eq(lb.content.origin.x, 90.0));
 }
@@ -179,7 +179,7 @@ fn relative_top_wins_over_bottom() {
         bottom: Dimension::Length(10.0),
         ..Default::default()
     };
-    apply_relative_offset(&mut lb, &style, 800.0, Some(600.0));
+    apply_relative_offset(&mut lb, &style, Some(800.0), Some(600.0));
     // top always wins
     assert!(approx_eq(lb.content.origin.y, 20.0));
 }
@@ -194,7 +194,7 @@ fn relative_left_wins_over_right_ltr() {
         direction: Direction::Ltr,
         ..Default::default()
     };
-    apply_relative_offset(&mut lb, &style, 800.0, None);
+    apply_relative_offset(&mut lb, &style, Some(800.0), None);
     // LTR: left wins
     assert!(approx_eq(lb.content.origin.x, 30.0));
 }
@@ -209,7 +209,7 @@ fn relative_right_wins_over_left_rtl() {
         direction: Direction::Rtl,
         ..Default::default()
     };
-    apply_relative_offset(&mut lb, &style, 800.0, None);
+    apply_relative_offset(&mut lb, &style, Some(800.0), None);
     // RTL: right wins → -10
     assert!(approx_eq(lb.content.origin.x, -10.0));
 }
@@ -223,6 +223,6 @@ fn relative_percentage_offset() {
         ..Default::default()
     };
     // containing height = 200 → top = 100
-    apply_relative_offset(&mut lb, &style, 800.0, Some(200.0));
+    apply_relative_offset(&mut lb, &style, Some(800.0), Some(200.0));
     assert!(approx_eq(lb.content.origin.y, 100.0));
 }

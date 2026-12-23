@@ -79,7 +79,7 @@ fn geometry_with_root(
         Some(item),
         ComputedStyle {
             display: Display::Block,
-            width: Dimension::Length(child_width),
+            width: Dimension::Length(f64::from(child_width)),
             height: Dimension::Length(10.0),
             margin_bottom: Dimension::Length(12.0),
             ..Default::default()
@@ -133,8 +133,8 @@ fn grid_fits_intrinsic_content_and_charges_decoration_once() {
                 max_width: Dimension::Length(max),
                 ..Default::default()
             };
-            style.padding.left = Dimension::Length(padding);
-            style.padding.right = Dimension::Length(padding);
+            style.padding.left = Dimension::Length(f64::from(padding));
+            style.padding.right = Dimension::Length(f64::from(padding));
             let lb = geometry(ComputedStyle::default(), style, child, paged);
             let used_margin = (100. - expected - 2. * padding) / 2.;
             assert_eq!(
@@ -274,9 +274,9 @@ fn published_grid_area_matrix() {
                                         &mut item.margin_bottom,
                                     )
                                 };
-                                *size = Dimension::Length(preferred);
-                                *lo = Dimension::Length(min);
-                                *hi = Dimension::Length(max);
+                                *size = Dimension::Length(f64::from(preferred));
+                                *lo = Dimension::Length(f64::from(min));
+                                *hi = Dimension::Length(f64::from(max));
                                 *m1 = auto(if reverse { auto_end } else { auto_start });
                                 *m2 = auto(if reverse { auto_start } else { auto_end });
                                 let logical = if used == 60. {
@@ -338,7 +338,7 @@ fn normal_replaced_and_auto_block_margin() {
                 ComputedStyle::default(),
                 ComputedStyle {
                     justify_self: align,
-                    height: Dimension::Length(height),
+                    height: Dimension::Length(f64::from(height)),
                     ..Default::default()
                 },
                 0.,
@@ -580,8 +580,8 @@ fn constrained_area_budgets_and_formatter_dispatch() {
         ] {
             let mut item = ComputedStyle {
                 justify_self: align,
-                margin_left: Dimension::Length(left),
-                margin_right: Dimension::Length(right),
+                margin_left: Dimension::Length(f64::from(left)),
+                margin_right: Dimension::Length(f64::from(right)),
                 ..Default::default()
             };
             item.padding.left = Dimension::Length(10.);
@@ -681,53 +681,51 @@ fn reversed_scroll_origin_protects_the_physical_high_edge() {
 #[test]
 fn historical_auto_sizing_controls() {
     for paged in [false, true] {
-        let zero = Dimension::Length(0.);
-        let auto = Dimension::Auto;
         let initial = ComputedStyle::default();
         for (justify, child, min, max, left, right, width) in [
             (
                 JustifySelf::Stretch,
                 0.,
-                initial.min_width,
+                initial.min_width.clone(),
                 Dimension::Length(40.),
-                zero,
-                zero,
+                Dimension::ZERO,
+                Dimension::ZERO,
                 40.,
             ),
             (
                 JustifySelf::Stretch,
                 0.,
                 Dimension::Length(120.),
-                initial.max_width,
-                zero,
-                zero,
+                initial.max_width.clone(),
+                Dimension::ZERO,
+                Dimension::ZERO,
                 120.,
             ),
             (
                 JustifySelf::Auto,
                 100.,
-                initial.min_width,
-                initial.max_width,
-                auto,
-                zero,
+                initial.min_width.clone(),
+                initial.max_width.clone(),
+                Dimension::Auto,
+                Dimension::ZERO,
                 100.,
             ),
             (
                 JustifySelf::Auto,
                 100.,
-                initial.min_width,
-                initial.max_width,
-                auto,
-                auto,
+                initial.min_width.clone(),
+                initial.max_width.clone(),
+                Dimension::Auto,
+                Dimension::Auto,
                 100.,
             ),
             (
                 JustifySelf::Start,
                 100.,
-                initial.min_width,
-                initial.max_width,
-                zero,
-                zero,
+                initial.min_width.clone(),
+                initial.max_width.clone(),
+                Dimension::ZERO,
+                Dimension::ZERO,
                 100.,
             ),
         ] {
@@ -770,7 +768,7 @@ fn historical_intrinsic_range_and_empty_auto_child() {
                 ComputedStyle::default(),
                 ComputedStyle {
                     justify_self: justify,
-                    margin_left: margin,
+                    margin_left: margin.clone(),
                     margin_right: margin,
                     flex_wrap: elidex_plugin::FlexWrap::Wrap,
                     ..Default::default()
@@ -823,8 +821,8 @@ fn historical_intrinsic_range_and_empty_auto_child() {
             ComputedStyle {
                 justify_self: JustifySelf::Start,
                 max_width: Dimension::Length(40.),
-                margin_left: auto,
-                margin_right: auto,
+                margin_left: Dimension::Auto,
+                margin_right: Dimension::Auto,
                 ..Default::default()
             },
             0.,

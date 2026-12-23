@@ -60,6 +60,42 @@ fn run(owner: ComputedStyle, item: &ComputedStyle) -> LayoutBox {
     get_lb(&dom, children[0])
 }
 
+#[test]
+fn mixed_basis_and_auto_fallback_use_the_same_main_reference() {
+    use elidex_plugin::{
+        css_resolve::resolve_non_negative_dimension, CalcExpr, CssValue, LengthUnit,
+    };
+    let mixed = resolve_non_negative_dimension(
+        &CssValue::Calc(Box::new(CalcExpr::Add(
+            Box::new(CalcExpr::Percentage(10.)),
+            Box::new(CalcExpr::Length(2., LengthUnit::Px)),
+        ))),
+        &elidex_plugin::ResolveContext::default(),
+    );
+    for horizontal in [true, false] {
+        for explicit in [true, false] {
+            let mut item = ComputedStyle::default();
+            if explicit {
+                item.flex_basis = mixed.clone().into();
+            } else if horizontal {
+                item.width = mixed.clone();
+            } else {
+                item.height = mixed.clone();
+            }
+            for (basis, expected) in [(Some(100.), Some(12.)), (Some(0.), Some(2.)), (None, None)] {
+                assert_eq!(resolve_flex_basis(&item, horizontal, basis, 0.), expected);
+            }
+            item.box_sizing = elidex_plugin::BoxSizing::BorderBox;
+            assert_eq!(
+                resolve_flex_basis(&item, horizontal, Some(100.), 4.),
+                Some(8.)
+            );
+            item.flex_basis = elidex_plugin::FlexBasis::Content;
+            assert_eq!(resolve_flex_basis(&item, horizontal, Some(100.), 4.), None);
+        }
+    }
+}
+
 fn column(height: Dimension) -> ComputedStyle {
     ComputedStyle {
         flex_direction: FlexDirection::Column,

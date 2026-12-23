@@ -57,7 +57,7 @@ fn add_multicol(dom: &mut EcsDom, parent: Entity, count: u32, height: f32) -> En
             display: Display::Block,
             column_count: Some(count),
             column_fill: ColumnFill::Auto,
-            height: Dimension::Length(height),
+            height: Dimension::Length(f64::from(height)),
             ..ComputedStyle::default()
         },
     );
