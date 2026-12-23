@@ -48,7 +48,7 @@ pub(crate) mod object_store;
 mod register;
 pub(crate) mod request;
 pub(crate) mod txn;
-mod value;
+pub(crate) mod value;
 
 /// `IDBRequest.readyState` (W3C IDB §4.1).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

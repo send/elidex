@@ -138,8 +138,15 @@ pub(super) fn commit_iteration(vm: &mut VmInner, request_id: ObjectId, cursor_id
         None => return,
     };
     if let Some((key, primary_key, value_json)) = entry {
+        // Keep the cursor (the delivery has taken the outcome that named it)
+        // and each converted value rooted while later ones are allocated.
+        let mut roots = vm.push_stack_scope();
+        roots.stack.push(JsValue::Object(cursor_id));
+        let vm = &mut *roots;
         let key_js = value::idb_key_to_js(vm, &key);
+        vm.stack.push(key_js);
         let pk_js = value::idb_key_to_js(vm, &primary_key);
+        vm.stack.push(pk_js);
         // §4.9: `value` is snapshotted only for a with-value cursor; a key-only
         // cursor has no `value` attribute.
         let value_js = if key_only {
