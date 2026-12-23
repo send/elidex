@@ -244,16 +244,24 @@ pub(super) fn visit_expr(prog: &Program, state: &mut ScopeState, expr_id: NodeId
 
     let expr = prog.exprs.get(expr_id);
     match &expr.kind {
-        // M3: §15.7.14 — `arguments` is a Syntax Error in ClassStaticBlock
+        // ECMA-262 §15.7.1: ContainsArguments (§15.7.9) of a
+        // ClassStaticBlockStatementList or of a field's Initializer is a
+        // Syntax Error.  ContainsArguments looks into arrows but not into
+        // ordinary functions or methods, which stop the walk below.
         ExprKind::Identifier(name) if *name == prog.atoms.arguments => {
             if !state.at_error_limit() {
                 for &idx in state.scope_stack.iter().rev() {
                     match state.scopes[idx].kind {
-                        ScopeKind::StaticBlock => {
+                        kind @ (ScopeKind::StaticBlock | ScopeKind::FieldInitializer) => {
+                            let place = if kind == ScopeKind::StaticBlock {
+                                "class static blocks"
+                            } else {
+                                "class field initializers"
+                            };
                             state.errors.push(crate::error::JsParseError {
                                 kind: crate::error::JsParseErrorKind::UnexpectedToken,
                                 span: expr.span,
-                                message: "'arguments' is not allowed in class static blocks".into(),
+                                message: format!("'arguments' is not allowed in {place}"),
                             });
                             break;
                         }
@@ -546,24 +554,30 @@ fn visit_params(prog: &Program, state: &mut ScopeState, params: &[Param]) {
 }
 
 fn visit_class(prog: &Program, state: &mut ScopeState, class: &Class) {
-    // super_class is evaluated in outer scope
-    if let Some(sc) = class.super_class {
-        visit_expr(prog, state, sc);
-    }
-
-    // B26: create inner scope for class name (visible within class body).
+    // B26: the class scope (ECMA-262 §15.7.14 ClassDefinitionEvaluation
+    // step 2, classEnv) holds the class's own name (step 3.a), which stays
+    // uninitialized until step 28.a.  The ClassHeritage is evaluated with
+    // classEnv as the LexicalEnvironment (step 8.a), so it resolves in this
+    // scope too: a read of the name there is a TDZ read, and a closure made
+    // there captures the binding.
     // B9: class bodies are always strict (ECMA-262 §15.7.1).
     state.push_expression_scope(ScopeKind::Block, true, class.span);
     if let Some(name) = class.name {
+        // Step 3.a creates it with CreateImmutableBinding(classBinding, true):
+        // a write to it throws a TypeError, as a `const` one does.  The outer
+        // binding of a class declaration stays mutable.
         let scope = state.current_scope();
-        state.add_binding(prog, scope, name, BindingKind::Class, class.span, false);
+        state.add_binding(prog, scope, name, BindingKind::Const, class.span, false);
     }
-    visit_class_body(prog, state, &class.body);
+    if let Some(sc) = class.super_class {
+        visit_expr(prog, state, sc);
+    }
+    visit_class_body(prog, state, class);
     state.pop_scope();
 }
 
-fn visit_class_body(prog: &Program, state: &mut ScopeState, body: &[ClassMember]) {
-    for member in body {
+fn visit_class_body(prog: &Program, state: &mut ScopeState, class: &Class) {
+    for member in &class.body {
         if let ClassMemberKind::Method {
             key: PropertyKey::Computed(key),
             ..
@@ -580,10 +594,20 @@ fn visit_class_body(prog: &Program, state: &mut ScopeState, body: &[ClassMember]
             | ClassMemberKind::PrivateMethod { function: f, .. } => {
                 visit_function(prog, state, f, false);
             }
-            ClassMemberKind::Property { value: Some(v), .. }
-            | ClassMemberKind::PrivateField { value: Some(v), .. } => {
-                visit_expr(prog, state, *v);
+            ClassMemberKind::Property {
+                value: Some(v),
+                is_static: true,
+                key,
+                ..
+            } => {
+                let computed = matches!(key, PropertyKey::Computed(_));
+                visit_field_initializer(prog, state, member.span, *v, computed);
             }
+            ClassMemberKind::PrivateField {
+                value: Some(v),
+                is_static: true,
+                ..
+            } => visit_field_initializer(prog, state, member.span, *v, false),
             ClassMemberKind::StaticBlock(stmts) => {
                 // B9: class body is always strict
                 state.push_expression_scope(ScopeKind::StaticBlock, true, member.span);
@@ -595,6 +619,50 @@ fn visit_class_body(prog: &Program, state: &mut ScopeState, body: &[ClassMember]
             _ => {}
         }
     }
+    // The instance fields' initializers share one function scope, keyed by
+    // the class's span (they run in one walk, ECMA-262 §7.3.33
+    // InitializeInstanceElements).  Nothing compiles them yet; the scope
+    // gives their code the analysis it will be compiled with, the `arguments`
+    // early error included (`docs/plans/2026-12-vm-class-instance-fields.md`
+    // §4.2 builds the function from it).
+    let mut instance = class.body.iter().filter_map(|member| match &member.kind {
+        ClassMemberKind::Property {
+            value: Some(v),
+            is_static: false,
+            ..
+        }
+        | ClassMemberKind::PrivateField {
+            value: Some(v),
+            is_static: false,
+            ..
+        } => Some(*v),
+        _ => None,
+    });
+    if let Some(first) = instance.next() {
+        state.push_expression_scope(ScopeKind::FieldInitializer, true, class.span);
+        for value in std::iter::once(first).chain(instance) {
+            visit_expr(prog, state, value);
+        }
+        state.pop_scope();
+    }
+}
+
+/// A static field's initializer: its own function scope, keyed by the
+/// member's span, whose one parameter is the computed key.
+fn visit_field_initializer(
+    prog: &Program,
+    state: &mut ScopeState,
+    span: Span,
+    value: NodeId<Expr>,
+    computed_key: bool,
+) {
+    state.push_expression_scope(ScopeKind::FieldInitializer, true, span);
+    if computed_key {
+        let scope = state.current_scope();
+        state.add_param_placeholder(scope, span);
+    }
+    visit_expr(prog, state, value);
+    state.pop_scope();
 }
 
 /// S4: Check if a function has non-simple parameters (destructuring, default, rest).

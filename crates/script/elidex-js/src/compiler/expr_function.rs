@@ -173,7 +173,7 @@ pub(super) fn compile_body(
 
 // ── Nested function compilation ────────────────────────────────────
 
-fn find_func_scope_for_span(
+pub(super) fn find_func_scope_for_span(
     analysis: &ScopeAnalysis,
     kind: ScopeKind,
     span: Span,
