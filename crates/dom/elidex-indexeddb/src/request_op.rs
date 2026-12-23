@@ -9,8 +9,8 @@
 //! to 5.6).  Everything a method throws for has been checked at the call site
 //! (`ops`, [`cursor_checks`](crate::cursor_checks)), so an error of `execute` is
 //! never thrown.  Keeping the operation as data (rather than a backend call at
-//! the call site) is what lets a later slice record it and run it when its
-//! transaction starts.
+//! the call site) lets the host record it and run it when its transaction
+//! starts.
 //!
 //! `execute` is a thin dispatch onto the existing `ops::*` / `index::*` /
 //! `cursor::*` algorithms; it adds no behaviour of its own.

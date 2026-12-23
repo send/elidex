@@ -301,11 +301,17 @@ fn add_or_put(
     require_active(ctx, txn, method)?;
     // Step 11, on the clone: an invalid in-line key, or one the value can
     // neither supply nor take from the generator, is a DataError thrown
-    // SYNCHRONOUSLY, before the request exists.  The metadata read above still
-    // holds: script that the clone runs can delete neither the store (the
-    // transaction is inactive) nor the database (a deletion is a task).  Only
-    // operational failures (`ConstraintError` duplicate key, backend errors)
-    // are delivered through the request.
+    // SYNCHRONOUSLY, before the request exists.  Script that the clone runs can
+    // delete neither the store (the transaction is inactive) nor the database
+    // (a deletion is a task).  Only operational failures (`ConstraintError`
+    // duplicate key, backend errors) are delivered through the request.
+    //
+    // VM defect: the key conversion of step 8 runs script too, which in an
+    // upgrade can delete the store and create one of the same name.  Stores are
+    // looked up by name, so the write goes to the new store; the specification
+    // writes to the deleted one.  If the key path or `autoIncrement` differ,
+    // the operation refuses the record, checked against the old store, and the
+    // request gets `UnknownError`.
     let checked = elidex_indexeddb::ops::check_put_key_post(
         key_path.as_deref(),
         auto_increment,

@@ -93,12 +93,13 @@ pub(crate) enum IdbTxnState {
 }
 
 /// Outcome of a request's backend operation, staged in
-/// [`IdbRequestState::deferred`] between issue (synchronous backend call)
-/// and delivery (the `IdbDeliver` database task that fires the event).
+/// [`IdbRequestState::deferred`] between the operation (run at issue, or at the
+/// start of its transaction) and delivery (the `IdbDeliver` database task that
+/// fires the event).
 #[derive(Debug)]
 pub(crate) enum DeferredOutcome {
     /// Result value to assign to `request.result` (already marshalled to a
-    /// `JsValue` at issue time; a heap `ObjectId` inside is GC-rooted by the
+    /// `JsValue` when the operation ran; a heap `ObjectId` inside is GC-rooted by the
     /// owning [`IdbRequestState`]'s trace step).
     Success(JsValue),
     /// `DOMException` wrapper `ObjectId` to assign to `request.error`.
@@ -217,7 +218,7 @@ pub(crate) struct IdbTransactionState {
     /// The open request associated with an upgrade transaction, if any.
     pub(crate) upgrade_request: Option<ObjectId>,
     /// Backend database handle for an upgrade transaction (needed by
-    /// `begin_upgrade` / `finish_upgrade`).  `None` for a normal txn.
+    /// `begin_upgrade` and the version of the upgrade).  `None` for a normal txn.
     pub(crate) upgrade_handle: Option<elidex_indexeddb::IdbDatabaseHandle>,
     /// The version before the upgrade, for its `versionchange` and
     /// `upgradeneeded` events.
@@ -416,12 +417,16 @@ impl VmInner {
     pub(crate) fn idb_cleanup_transactions(&mut self) {
         // Ids first: `commit_transaction` borrows the whole `VmInner`.  It
         // never inserts or removes entries.
-        let created: Vec<ObjectId> = self
+        let mut created: Vec<(u64, ObjectId)> = self
             .idb_transaction_states
             .iter_mut()
-            .filter_map(|(id, st)| std::mem::take(&mut st.cleanup_pending).then_some(*id))
+            .filter_map(|(id, st)| std::mem::take(&mut st.cleanup_pending).then_some((st.seq, *id)))
             .collect();
-        for id in created {
+        // VM-defined: §2.7.1 states no order for the cleanup.  It is the
+        // creation order here, which the `complete` events of the transactions
+        // that commit now follow.
+        created.sort_unstable_by_key(|(seq, _)| *seq);
+        for (_, id) in created {
             let Some(st) = self.idb_transaction_states.get_mut(&id) else {
                 continue;
             };

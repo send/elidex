@@ -110,8 +110,8 @@ pub(crate) fn async_execute(
     Ok(())
 }
 
-/// Run the operation recorded on `request`, if there is one: a request placed
-/// after the start has already run.
+/// Run the operation that [`async_execute`] recorded on `request` while its
+/// transaction waited to start, if there is one.
 pub(super) fn run_pending(vm: &mut VmInner, backend: &IdbBackend, request: ObjectId) {
     let Some(rs) = vm.idb_request_states.get_mut(&request) else {
         return;
@@ -185,8 +185,11 @@ pub(crate) fn outcome_of(
         // `CursorMoved` result arrives with no cursor.  `CursorMoved` is
         // returned only by the cursor variants of `RequestOperation::execute`,
         // each after `require_cursor` succeeded, i.e. after `run_recorded`
-        // passed a cursor whose state exists; every host caller of those
-        // variants passes `Some(cursor_id)`.  Check:
+        // passed a cursor whose state exists.  It gets the cursor from
+        // `async_execute`, where every host caller of those variants passes
+        // `Some(cursor_id)`, or for a recorded operation from `run_pending`,
+        // which reads it back from the `CursorIteration` that `async_execute`
+        // stored in `deferred`.  Check:
         //   /usr/bin/grep -n "CursorMoved\|require_cursor(cursor)" \
         //     crates/dom/elidex-indexeddb/src/request_op.rs
         // (each `CursorMoved` line follows a `require_cursor` line), and

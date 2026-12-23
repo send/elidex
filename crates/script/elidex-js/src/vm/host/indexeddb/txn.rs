@@ -95,12 +95,9 @@ pub(crate) fn dispatch_start_transaction(vm: &mut VmInner, txn_id: ObjectId) {
         let db_name = handle.name().to_owned();
         let (old_version, new_version) = (st.upgrade_old_version, handle.version());
         // Only an upgrade that has begun is announced to other contexts.
+        // `#11-idb-connection-queue` VM defect: see `enqueue_versionchange`.
         factory::enqueue_versionchange(vm, request_id, &db_name, old_version, Some(new_version));
-        vm.queue_task(PendingTask::IdbUpgrade {
-            txn_id,
-            old_version,
-            new_version,
-        });
+        vm.queue_task(PendingTask::IdbUpgrade { txn_id });
         return;
     }
     // The transaction is a root until it finishes, and keeps its requests.
@@ -160,7 +157,7 @@ pub(super) fn finalize_commit(vm: &mut VmInner, txn_id: ObjectId) {
 pub(crate) fn abort_transaction(vm: &mut VmInner, txn_id: ObjectId, error: Option<ObjectId>) {
     let mut scope = vm.push_stack_scope();
     let vm = &mut *scope;
-    let (backend_txn, requests, upgrade_handle, upgrade_request, db) = {
+    let (backend_txn, requests, upgrade_handle, upgrade_request, old_version, db) = {
         let Some(st) = vm.idb_transaction_states.get_mut(&txn_id) else {
             return;
         };
@@ -178,6 +175,7 @@ pub(crate) fn abort_transaction(vm: &mut VmInner, txn_id: ObjectId, error: Optio
             std::mem::take(&mut st.request_list),
             st.upgrade_handle.take(),
             st.upgrade_request,
+            st.upgrade_old_version,
             st.db,
         )
     };
@@ -196,14 +194,18 @@ pub(crate) fn abort_transaction(vm: &mut VmInner, txn_id: ObjectId, error: Optio
             let _ = bt.abort(backend.conn());
         }
     }
-    // §5.8 abort an upgrade transaction: the rollback has restored the version;
-    // what is left is the connection.
+    // §5.8 abort an upgrade transaction: the rollback has restored the database;
+    // what is left is the connection.  Its object store set (step 4) is read
+    // from the backend, so the rollback has restored that too.
     if upgrade_handle.is_some() {
         if let Some(dbid) = db {
             if let Some(dbs) = vm.idb_database_states.get_mut(&dbid) {
                 if dbs.upgrade_txn == Some(txn_id) {
                     dbs.upgrade_txn = None;
                 }
+                // §5.8 step 3: the version before the upgrade, 0 for a newly
+                // created database.
+                dbs.version = old_version;
                 // §5.1 step 10 / §5.8: a failed upgrade closes the connection —
                 // the version bump was rolled back, so the half-upgraded
                 // `IDBDatabase` (a script may have stashed `event.target.result`)
@@ -264,10 +266,7 @@ pub(crate) fn dispatch_commit_done(vm: &mut VmInner, txn_id: ObjectId) {
         st.state = IdbTxnState::Finished;
         (st.upgrade_request, st.upgrade_handle.take(), st.db)
     };
-    if let Some(handle) = upgrade_handle {
-        if let Some(backend) = vm.idb_backend.clone() {
-            let _ = elidex_indexeddb::database::finish_upgrade(&backend, &handle);
-        }
+    if upgrade_handle.is_some() {
         // The version-change transaction is over — clear the db back-ref.
         if let Some(dbid) = db {
             if let Some(dbs) = vm.idb_database_states.get_mut(&dbid) {

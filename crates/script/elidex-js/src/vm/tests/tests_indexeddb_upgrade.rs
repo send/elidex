@@ -8,7 +8,8 @@ use super::super::value::JsValue;
 use super::super::Vm;
 use super::helpers::signal_id;
 use super::tests_indexeddb_common::{
-    call_only, create_version, eval_string, finish, logged, open_stores, with_vm,
+    backend, call_only, create_version, eval_string, finish, install_backend, logged, open_stores,
+    with_vm,
 };
 
 #[test]
@@ -94,8 +95,7 @@ fn backend_swap_before_the_upgrade_task_fires_no_upgradeneeded() {
         with_vm(|vm| {
             open_leaving_upgrade_queued(vm);
             maybe_start(vm, started);
-            let other = std::rc::Rc::new(elidex_indexeddb::IdbBackend::open_in_memory().unwrap());
-            vm.install_idb_backend(other);
+            install_backend(vm);
             // `eval` drains the queued tasks only after its script has run.
             vm.eval("").unwrap();
             assert_eq!(
@@ -136,7 +136,7 @@ fn x26_a_started_upgrade_is_hidden_until_upgradeneeded() {
     for (before, tasks) in [("", 1), ("indexedDB.deleteDatabase('n');", 3)] {
         with_vm(|vm| {
             open_stores(vm, "x26", "'s'");
-            let backend = vm.inner.ensure_idb_backend().unwrap();
+            let backend = backend(vm);
             if !before.is_empty() {
                 create_version(&backend, "n", 1);
             }
@@ -168,6 +168,75 @@ fn x26_a_started_upgrade_is_hidden_until_upgradeneeded() {
             assert_eq!(
                 finish(vm),
                 "/pending/InvalidStateError,open:upgradeneeded 0,versionchange/done,open:success"
+            );
+        });
+    }
+}
+
+/// §5.8 abort an upgrade transaction, steps 3 and 4: the connection gets back
+/// the version and the object stores from before the upgrade, 0 and none for a
+/// newly created database.
+#[test]
+fn an_aborted_upgrade_reverts_the_connection() {
+    let got = [false, true].map(|existing| {
+        with_vm(|vm| {
+            if existing {
+                open_stores(vm, "revert", "'s'");
+            }
+            let version = if existing { 2 } else { 1 };
+            vm.eval(&format!(
+                "const o = indexedDB.open('revert', {version});
+                 o.onupgradeneeded = () => {{
+                     globalThis.db = o.result;
+                     o.result.createObjectStore('t');
+                     o.transaction.abort();
+                 }};"
+            ))
+            .unwrap();
+            eval_string(
+                vm,
+                "db.version + ':' + Array.prototype.join.call(db.objectStoreNames)",
+            )
+        })
+    });
+    assert_eq!(got, ["0:", "1:s"]);
+}
+
+/// A record of a VM defect: the key conversion of §4.5 add or put step 8 runs a
+/// getter, which here replaces the store with one of the same name and another
+/// `autoIncrement`.  The request fails and nothing is written to the new store;
+/// by the specification the record goes to the deleted store.
+#[test]
+fn a_store_replaced_during_the_key_conversion_fails_the_request() {
+    for method in ["put", "add"] {
+        with_vm(|vm| {
+            vm.eval(&format!(
+                "globalThis.seen = [];
+                 const o = indexedDB.open('replaced', 1);
+                 o.onupgradeneeded = () => {{
+                     const db = o.result;
+                     const store = db.createObjectStore('s');
+                     const key = Object.defineProperty([], '0', {{ enumerable: true, get() {{
+                         db.deleteObjectStore('s');
+                         db.createObjectStore('s', {{ autoIncrement: true }});
+                         return 1;
+                     }} }});
+                     const req = store.{method}('v', key);
+                     req.onsuccess = () => seen.push('success');
+                     req.onerror = (e) => {{
+                         e.preventDefault();
+                         seen.push(req.error.name);
+                         const count = o.transaction.objectStore('s').count();
+                         count.onsuccess = () => seen.push(count.result);
+                     }};
+                 }};
+                 o.onsuccess = () => seen.push('open');"
+            ))
+            .unwrap();
+            assert_eq!(
+                eval_string(vm, "seen.join()"),
+                "UnknownError,0,open",
+                "{method}"
             );
         });
     }

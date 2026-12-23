@@ -64,8 +64,14 @@ fn arg_name(
 /// the queue (`HostDriver::take_pending_idb_versionchange_requests`),
 /// broadcasts, and each receiving engine fires via
 /// `deliver_idb_versionchange` (the receive half of the wire).  The two
-/// callers are the spec's two fire sites: an upgrade that has begun
-/// (`new_version = Some`) and a deletion (`new_version = None`).
+/// callers are an upgrade that has begun (`new_version = Some`) and a deletion
+/// (`new_version = None`).
+///
+/// `#11-idb-connection-queue`
+/// VM defect: §5.1 steps 10.1 to 10.5 send `versionchange` and wait for the
+/// other connections to close before the upgrade.  Here the upgrade begins
+/// first and waits for none of them, and this VM's own connections get no
+/// event.
 pub(super) fn enqueue_versionchange(
     vm: &mut VmInner,
     request_id: ObjectId,
@@ -162,6 +168,9 @@ fn queue_open_request(ctx: &mut NativeContext<'_>, kind: OpenStepKind) -> Result
 /// for the transaction that holds it: no other transaction, and no other name's
 /// upgrade, writes what this reads.
 ///
+/// `#11-idb-connection-queue` VM defect: §5.1 steps 10.1 to 10.5 are skipped
+/// (see [`enqueue_versionchange`]).
+///
 /// An open comes to a result, delivered in a task, or to an upgrade
 /// transaction.  A deletion of a database that exists goes on to wait for the
 /// backend.
@@ -184,7 +193,6 @@ pub(super) fn decide_open_head(vm: &mut VmInner, backend: &IdbBackend, request_i
                 Ok(IdbOpenResult::UpgradeNeeded {
                     handle,
                     old_version,
-                    ..
                 }) => {
                     let db = database::create_database_wrapper(vm, handle.name(), handle.version());
                     vm.stack.push(JsValue::Object(db));
@@ -414,21 +422,19 @@ fn create_upgrade_transaction(
 ///
 /// Does nothing if the transaction is gone (unbind, backend swap) or
 /// finished.
-pub(crate) fn dispatch_idb_upgrade(
-    vm: &mut VmInner,
-    txn_id: ObjectId,
-    old_version: u64,
-    new_version: u64,
-) {
+pub(crate) fn dispatch_idb_upgrade(vm: &mut VmInner, txn_id: ObjectId) {
     let Some(st) = vm.idb_transaction_states.get_mut(&txn_id) else {
         return;
     };
     if st.state == IdbTxnState::Finished {
         return;
     }
-    let (Some(request_id), Some(db)) = (st.upgrade_request, st.db) else {
+    let (Some(request_id), Some(db), Some(handle)) =
+        (st.upgrade_request, st.db, &st.upgrade_handle)
+    else {
         return;
     };
+    let (old_version, new_version) = (st.upgrade_old_version, handle.version());
     // §5.7 step 10.4: set the transaction active.
     st.state = IdbTxnState::Active;
     // §5.7 steps 10.1 to 10.3: the request's result, transaction and done

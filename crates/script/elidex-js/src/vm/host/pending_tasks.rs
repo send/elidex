@@ -124,11 +124,7 @@ pub(crate) enum PendingTask {
     /// upgrade transaction's open request. For subsequent commit and open
     /// success delivery, see [`PendingTask::IdbCommitDone`].
     #[cfg(feature = "engine")]
-    IdbUpgrade {
-        txn_id: ObjectId,
-        old_version: u64,
-        new_version: u64,
-    },
+    IdbUpgrade { txn_id: ObjectId },
     /// Cache API §5 "queue a task" deferred Promise settlement
     /// (`#11-cache-api-vm` / D-19 PR-1, DR-A.1).  Every `caches.*` /
     /// `Cache.*` op runs its backend call synchronously at the call site,
@@ -408,17 +404,8 @@ impl VmInner {
                 super::indexeddb::txn::dispatch_abort_done(self, txn_id);
             }
             #[cfg(feature = "engine")]
-            PendingTask::IdbUpgrade {
-                txn_id,
-                old_version,
-                new_version,
-            } => {
-                super::indexeddb::factory::dispatch_idb_upgrade(
-                    self,
-                    txn_id,
-                    old_version,
-                    new_version,
-                );
+            PendingTask::IdbUpgrade { txn_id } => {
+                super::indexeddb::factory::dispatch_idb_upgrade(self, txn_id);
             }
             #[cfg(feature = "engine")]
             PendingTask::CacheDeliver {

@@ -1029,7 +1029,7 @@ ECS-native check: OO の「scheduler object が待ち行列を持ち、終わっ
   PM 1741 で受領済み)。
 - **待っている削除は消えない** (draft 14、D-iii、PM 2774)。base の `deleteDatabase` は呼び出しの場で durable になる。C-2-queue は削除を後の task に移すので、task の流れない
   bracket (microtask の checkpoint だけの bracket — §1.1 の U9 の経路) でも削除が行われることを、表を消す側で保つ:
-  - `VmInner::idb_run_waiting_deletions(&IdbBackend)` (NEW: C-2-queue、`schedule.rs`): `open_step` の kind が `Delete` の entry を (段に依らず) 集めて `queue_seq` の順に並べ、
+  - `VmInner::idb_run_waiting_deletions(&IdbBackend)` (NEW: C-2-queue、`schedule.rs`): (実装: unbind と backend の差し替えは、rollback とこの呼び出しを順にする 1 つの関数 `VmInner::idb_roll_back_and_delete` を呼ぶ。本文と DoD がこの関数の呼び手と書く所はそう読む。) `open_step` の kind が `Delete` の entry を (段に依らず) 集めて `queue_seq` の順に並べ、
     それぞれに crate の `database::delete_step` を呼ぶ — 削除の task と同じ関数。old version が 0 より大きければ、他の context への `enqueue_versionchange` も同じ判定で行う (base で
     `deleteDatabase` がしていること)。origin は呼び出しの時に取ったもの (`open_origin`、D5) で、差し替えや unbind の時の origin ではない。`HostData` の FIFO は unbind をまたいで残る。
     `delete_step` の結果と送出をまとめる関数は、削除の task と共有する。
@@ -1722,7 +1722,7 @@ C-2-ops の X19〜X25・X29・X36 は同時に生きる 2 つの transaction を
 - **大きさ**: 約 1050〜1200 行 (crate 約 270、host 約 350〜400、test 約 430〜530)。draft 14 の見積もり (1250〜1450) から C-2-upgrade (約 200〜250) が出て、判定の task と段が減った (E-i)。
   これ以上の線 (transaction だけ先・open だけ後・削除だけ後) は K7 か D-iii を途中で破るので切れない。
 - **後に残るもの** ((i)〜(iii) の受け手は C-3): (i) open は同じ名前の順に 1 つずつ判定されるが、他の接続を待たず、同じ VM の他の接続に versionchange
-  も blocked も送らない (§5.1 step 10.1〜10.5 が無い)。open の version の判定そのものは古くならない (D5、X16)。(ii) delete は占有の順で
+  も blocked も送らない (§5.1 step 10.1〜10.5 が無い)。open の version の判定そのものは古くならない (D5、X16)。`transaction()` の名前の検査は、別の接続の commit 前の upgrade が書いた store も見る: その upgrade が abort すると、呼び出しの NotFoundError の代わりに後の request が失敗する (C-3 で消える)。(ii) delete は占有の順で
   削除するが、他の接続が閉じるのを待たず blocked も送らない (§5.3 step 5〜9 が無い)。そのため `deleteDatabase(n)` の後に同じ task で開いた接続から作った transaction は、削除の後に走る:
   base の同期の NotFoundError が、作成の成功と後の request の失敗に変わる (D5)。どちらも仕様に対する欠陥 (仕様では transaction が先に終わる) で、X35 が固定し C-3 が反転する。(iii)
   version 0 の database の delete は送出をしない (D5)。(iv) **ある database の削除と upgrade は別の名前の transaction の終わりも待つ** (E-iii、main との差。無い database の delete は待たない): transaction をその `success` まで保つ page は進まない (§3.1)。C-3 の後も

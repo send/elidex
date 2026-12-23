@@ -147,7 +147,7 @@ pub struct OpenStepDesc<'a> {
 /// step 3), so only the oldest per name can be a head, and only while still
 /// `Queued`.  `upgrading` holds the names with an unfinished upgrade
 /// transaction, whose open request is still being processed although it has
-/// left this list (§5.7 step 6).
+/// left this list (§5.7 step 11, within §5.1 step 10.6).
 #[must_use]
 pub fn open_step_heads<S: BuildHasher>(
     steps: &[OpenStepDesc<'_>],

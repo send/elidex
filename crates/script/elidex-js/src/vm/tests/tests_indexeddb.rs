@@ -11,7 +11,9 @@
 
 #![cfg(feature = "engine")]
 
-use super::tests_indexeddb_common::{eval_bool, eval_number, eval_string, with_vm};
+use super::tests_indexeddb_common::{
+    eval_bool, eval_number, eval_string, install_backend, with_vm,
+};
 
 // ---------------------------------------------------------------------------
 // Registration
@@ -619,15 +621,13 @@ fn backend_swap_aborts_pending_requests_in_place() {
         // R9 #3: swapping to a DIFFERENT backend while a request is pending
         // must abort it IN PLACE (Done + error) — not drop its state — so a
         // held wrapper resolves instead of hanging at 'pending' forever.
-        let backend_a = std::rc::Rc::new(elidex_indexeddb::IdbBackend::open_in_memory().unwrap());
-        vm.install_idb_backend(backend_a);
+        install_backend(vm);
         // A synthetic pending request standing in for an in-flight one.
         let rid = ObjectId(9999);
         vm.inner
             .idb_request_states
             .insert(rid, IdbRequestState::default());
-        let backend_b = std::rc::Rc::new(elidex_indexeddb::IdbBackend::open_in_memory().unwrap());
-        vm.install_idb_backend(backend_b);
+        install_backend(vm);
         let st = vm
             .inner
             .idb_request_states

@@ -16,7 +16,7 @@
 use std::rc::Rc;
 
 use elidex_ecs::{Attributes, EcsDom};
-use elidex_indexeddb::{database, IdbBackend, IdbOpenResult};
+use elidex_indexeddb::{database, IdbBackend, IdbOpenResult, IdbTransaction, IdbTransactionMode};
 use elidex_script_session::SessionCore;
 
 use super::super::host::indexeddb::IdbTransactionState;
@@ -204,6 +204,28 @@ pub(crate) fn install_backend(vm: &mut Vm) -> Rc<IdbBackend> {
     let backend = Rc::new(IdbBackend::open_in_memory().unwrap());
     vm.install_idb_backend(backend.clone());
     backend
+}
+
+/// The backend of `vm`, made now if it has none yet.
+pub(crate) fn backend(vm: &mut Vm) -> Rc<IdbBackend> {
+    vm.inner.ensure_idb_backend().unwrap()
+}
+
+/// Makes the next `BEGIN` fail until the result is aborted.
+pub(crate) fn hold_backend(backend: &IdbBackend) -> IdbTransaction {
+    let mode = IdbTransactionMode::ReadWrite;
+    IdbTransaction::begin(backend.conn(), "other", Vec::new(), mode).unwrap()
+}
+
+/// Calls `run` on a new VM for each `k` from 1 while it returns true, which is
+/// whether the collection it armed at allocation `k` has run.  Returns the
+/// first `k` past the last allocation.
+pub(crate) fn sweep_allocations(run: impl Fn(&mut Vm, usize) -> bool) -> usize {
+    let mut k = 1;
+    while with_vm(|vm| run(vm, k)) {
+        k += 1;
+    }
+    k
 }
 
 /// Brings `name` to `version` in the backend, with no connection left open.

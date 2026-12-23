@@ -720,13 +720,8 @@ impl Vm {
         // installs onto empty state, so this is a defensive no-op there; it
         // makes a mid-session swap safe rather than connection-stranding.
         if let Some(old) = self.inner.idb_backend.take() {
-            for state in self.inner.idb_transaction_states.values_mut() {
-                if let Some(mut txn) = state.backend_txn.take() {
-                    let _ = txn.abort(old.conn());
-                }
-            }
             // As in `unbind`: a deletion asked of the old backend happens there.
-            self.inner.idb_run_waiting_deletions(&old);
+            self.inner.idb_roll_back_and_delete(&old);
             // Abort still-pending requests IN PLACE (Done + AbortError) rather
             // than dropping their state: a held `IDBRequest` wrapper must not
             // hang at `readyState === 'pending'` forever once its backend is

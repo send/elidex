@@ -15,11 +15,11 @@ pub enum IdbOpenResult {
     /// Database opened successfully at the requested version.
     Success(IdbDatabaseHandle),
     /// An upgrade is needed: [`begin_upgrade`], then the `upgradeneeded`
-    /// callback, then [`finish_upgrade`].
+    /// callback, then the commit of that transaction.  The new version is the
+    /// handle's.
     UpgradeNeeded {
         handle: IdbDatabaseHandle,
         old_version: u64,
-        new_version: u64,
     },
 }
 
@@ -82,7 +82,6 @@ pub fn decide_open(
         std::cmp::Ordering::Less => Ok(IdbOpenResult::UpgradeNeeded {
             handle,
             old_version,
-            new_version: requested,
         }),
         std::cmp::Ordering::Equal => Ok(IdbOpenResult::Success(handle)),
     }
@@ -159,19 +158,6 @@ pub fn delete_step(backend: &IdbBackend, db_name: &str) -> Result<u64, BackendEr
     Ok(version)
 }
 
-/// Finish an upgrade. Called after its transaction has committed.  An aborted
-/// upgrade needs nothing here: the rollback restores the version.
-pub fn finish_upgrade(
-    backend: &IdbBackend,
-    handle: &IdbDatabaseHandle,
-) -> Result<(), BackendError> {
-    // The version was written by begin_upgrade. This is a confirmation point
-    // that the upgrade transaction committed successfully.
-    // In the full implementation, this is where we'd verify the transaction state.
-    let _ = backend.get_version(&handle.db_name)?;
-    Ok(())
-}
-
 /// The result of `databases()`: name and version of each database of this
 /// origin, leaving out those at version 0 (§4.3 databases() step 4.3.1).
 pub fn list_databases(backend: &IdbBackend) -> Result<Vec<(String, u64)>, BackendError> {
@@ -202,12 +188,10 @@ mod tests {
             IdbOpenResult::UpgradeNeeded {
                 handle,
                 old_version,
-                new_version,
             } => {
                 assert_eq!(handle.name(), "mydb");
                 assert_eq!(handle.version(), 1);
                 assert_eq!(old_version, 0);
-                assert_eq!(new_version, 1);
             }
             IdbOpenResult::Success(_) => panic!("expected UpgradeNeeded"),
         }
@@ -218,8 +202,8 @@ mod tests {
         let b = mem_backend();
         let result = decide_open(&b, "mydb", None).unwrap();
         match result {
-            IdbOpenResult::UpgradeNeeded { new_version, .. } => {
-                assert_eq!(new_version, 1);
+            IdbOpenResult::UpgradeNeeded { handle, .. } => {
+                assert_eq!(handle.version(), 1);
             }
             IdbOpenResult::Success(_) => panic!("expected UpgradeNeeded"),
         }
@@ -258,12 +242,11 @@ mod tests {
         let result = decide_open(&b, "mydb", Some(5)).unwrap();
         match result {
             IdbOpenResult::UpgradeNeeded {
+                handle,
                 old_version,
-                new_version,
-                ..
             } => {
                 assert_eq!(old_version, 2);
-                assert_eq!(new_version, 5);
+                assert_eq!(handle.version(), 5);
             }
             IdbOpenResult::Success(_) => panic!("expected UpgradeNeeded"),
         }
@@ -380,6 +363,7 @@ mod tests {
         assert!(delete_step(&b, "mydb").is_err());
     }
 
+    /// §5.7 step 8: the version change is part of the upgrade transaction.
     #[test]
     fn begin_upgrade_rollback_restores_the_version() {
         let b = mem_backend();
@@ -390,6 +374,7 @@ mod tests {
         assert_eq!(database_version(&b, "mydb").unwrap(), Some(2));
     }
 
+    /// §5.1 step 6, §5.8 step 3: an abort leaves a new database at version 0.
     #[test]
     fn begin_upgrade_creates_a_new_database_outside_the_transaction() {
         let b = mem_backend();

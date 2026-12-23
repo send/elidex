@@ -192,14 +192,8 @@ impl Vm {
             // and is RETAINED (network_handle parity — the embedder manages
             // re-install on rebind to a new origin).
             if let Some(backend) = self.inner.idb_backend.clone() {
-                for state in self.inner.idb_transaction_states.values_mut() {
-                    if let Some(mut txn) = state.backend_txn.take() {
-                        let _ = txn.abort(backend.conn());
-                    }
-                }
-                // After the rollback, which would undo them, and before the
-                // clear, which would drop them.
-                self.inner.idb_run_waiting_deletions(&backend);
+                // Before the clear, which would drop the waiting deletions.
+                self.inner.idb_roll_back_and_delete(&backend);
             }
             self.inner.idb_request_states.clear();
             self.inner.idb_transaction_states.clear();

@@ -10,11 +10,12 @@ use super::super::value::ObjectId;
 use super::super::Vm;
 use super::helpers::{arm_gc_at_alloc, armed_gc_fired};
 use super::tests_indexeddb_common::{
-    call_logged, call_only, create_version, eval_bool, eval_string, finish, install_backend,
-    logged, open_stores, run_logged, start_queued, txn_on, with_vm,
+    backend, call_logged, call_only, create_version, eval_bool, eval_string, finish, hold_backend,
+    install_backend, logged, open_stores, run_logged, start_queued, sweep_allocations, txn_on,
+    with_vm,
 };
 use elidex_indexeddb::scheduling::StartStage;
-use elidex_indexeddb::{IdbBackend, IdbKey, IdbTransaction, IdbTransactionMode};
+use elidex_indexeddb::{IdbBackend, IdbKey};
 
 /// X0: §2.7.1 step 2 "queue a database task to start the transaction".  A
 /// checkpoint without tasks therefore leaves nothing open in the backend, and
@@ -39,7 +40,7 @@ fn x0_a_checkpoint_alone_starts_no_transaction() {
             matches!(queued[..], [PendingTask::IdbStartTransaction { .. }]),
             "{queued:?}"
         );
-        let backend = vm.inner.ensure_idb_backend().unwrap();
+        let backend = backend(vm);
         let key = IdbKey::String("k".into());
         assert_eq!(
             elidex_indexeddb::ops::get(&backend, "x0", "s", &key).unwrap(),
@@ -86,7 +87,7 @@ fn x7_an_upgrade_of_another_database_waits() {
                 log,
                 format!("put:success,{ended},open:upgradeneeded 0,open:success")
             );
-            let backend = vm.inner.ensure_idb_backend().unwrap();
+            let backend = backend(vm);
             assert_eq!(backend.get_version("other").unwrap(), Some(1), "{end}");
         });
     }
@@ -116,28 +117,14 @@ fn x13_an_aborted_first_upgrade_leaves_the_database_at_version_0() {
     });
 }
 
-/// Open database `name` (version 1) with one store `s` created by
-/// `options_js` (a JS expression run as `db.createObjectStore('s', …)`'s
-/// options argument), and leave the connection in `globalThis.__db`.
-fn open_with_store(vm: &mut super::super::Vm, name: &str, options_js: &str) {
-    vm.eval(&format!(
-        "globalThis.__db = null;
-         const o = indexedDB.open('{name}', 1);
-         o.onupgradeneeded = (e) => {{ e.target.result.createObjectStore('s', {options_js}); }};
-         o.onsuccess = (e) => {{ globalThis.__db = e.target.result; }};"
-    ))
-    .unwrap();
-    assert!(eval_bool(vm, "globalThis.__db !== null"), "open succeeded");
-}
-
 /// Run `body` (a JS block using `store`, an `IDBObjectStore` on a readwrite
 /// transaction) and return what it logged.
 fn run_put_cases(vm: &mut super::super::Vm, db: &str, options_js: &str, body: &str) -> String {
-    open_with_store(vm, db, options_js);
+    open_stores(vm, db, &format!("['s', {options_js}]"));
     vm.eval(&format!(
         "globalThis.__log = [];
          globalThis.__ran = false;
-         const store = globalThis.__db.transaction('s', 'readwrite').objectStore('s');
+         const store = {db}.transaction('s', 'readwrite').objectStore('s');
          const attempt = (label, fn) => {{
              try {{ fn(); globalThis.__log.push(label + ':ok'); }}
              catch (e) {{ globalThis.__log.push(label + ':' + e.name); }}
@@ -150,7 +137,7 @@ fn run_put_cases(vm: &mut super::super::Vm, db: &str, options_js: &str, body: &s
 
 /// X15 (i) (C-1 pin): §4.5 add or put step 11.4.1 — key path `id`, no
 /// generator, a value without `id`: the call throws `DataError` synchronously
-/// (no request).  C-2 keeps this.
+/// (no request).
 #[test]
 fn x15_i_missing_inline_key_is_a_synchronous_data_error() {
     with_vm(|vm| {
@@ -171,7 +158,7 @@ fn x15_i_missing_inline_key_is_a_synchronous_data_error() {
 /// (no key, no key path, no generator) likewise.  The value also carries a
 /// function property, whose clone would fail with `DataCloneError`: an
 /// implementation that cloned before the check would report that instead (or
-/// run the getter).  C-2-queue adds the waiting-transaction version.
+/// run the getter).  X15 (iii) is the waiting-transaction version.
 #[test]
 fn x15_ii_step_6_and_7_throw_before_the_clone_runs_script() {
     with_vm(|vm| {
@@ -250,7 +237,7 @@ fn x15_v_step_11_precedes_the_storage_guard() {
 #[test]
 fn sequence_binding_store_names_use_iterator_and_deduplicate() {
     with_vm(|vm| {
-        open_with_store(vm, "sequence_scope", "{}");
+        open_stores(vm, "sequence_scope", "['s', {}]");
         assert!(eval_bool(
             vm,
             "let reads=0;
@@ -258,7 +245,7 @@ fn sequence_binding_store_names_use_iterator_and_deduplicate() {
              Object.defineProperty(names, Symbol.iterator, {get() {
                  reads++; return function(){return ['s','s'].values();};
              }});
-             const tx=__db.transaction(names);
+             const tx=sequence_scope.transaction(names);
              reads===1 && tx.objectStoreNames.length===1 && tx.objectStoreNames[0]==='s';"
         ));
     });
@@ -267,12 +254,12 @@ fn sequence_binding_store_names_use_iterator_and_deduplicate() {
 #[test]
 fn sequence_binding_transaction_rechecks_connection_after_conversion() {
     with_vm(|vm| {
-        open_with_store(vm, "sequence_reentry", "{}");
+        open_stores(vm, "sequence_reentry", "['s', {}]");
         assert!(eval_bool(
             vm,
-            "const names={[Symbol.iterator](){ __db.close(); return ['s'].values(); }};
+            "const names={[Symbol.iterator](){ sequence_reentry.close(); return ['s'].values(); }};
              let err;
-             try { __db.transaction(names); } catch(e) {err=e;}
+             try { sequence_reentry.transaction(names); } catch(e) {err=e;}
              err.name==='InvalidStateError';"
         ));
     });
@@ -281,16 +268,16 @@ fn sequence_binding_transaction_rechecks_connection_after_conversion() {
 #[test]
 fn sequence_binding_transaction_mode_error_order() {
     with_vm(|vm| {
-        open_with_store(vm, "mode_order", "{}");
+        open_stores(vm, "mode_order", "['s', {}]");
         let errors = eval_string(
             vm,
             "function error(names,mode){
-                 try { __db.transaction(names,mode); } catch(e) { return e.name; }
+                 try { mode_order.transaction(names,mode); } catch(e) { return e.name; }
              }
              const results = [error([], 'versionchange'),
                               error('missing', 'versionchange'),
                               error('s', 'versionchange')];
-             __db.close();
+             mode_order.close();
              results.push(error('s','versionchange'), error('s','bogus'));
              results.join();",
         );
@@ -319,7 +306,7 @@ fn x16_an_open_is_decided_after_the_upgrade_before_it() {
             run_logged(vm, &open_twice([3, 2])),
             "0:upgradeneeded 0,0:success,1:error VersionError"
         );
-        let backend = vm.inner.ensure_idb_backend().unwrap();
+        let backend = backend(vm);
         assert_eq!(backend.get_version("n").unwrap(), Some(3));
         assert_eq!(
             run_logged(vm, &open_twice([4, 4])),
@@ -426,6 +413,49 @@ fn x6_an_empty_transaction_completes_without_a_start() {
             assert_eq!(finish(vm), expected);
         });
     }
+}
+
+/// X6, with nothing holding the backend: the start of an empty transaction is
+/// queued before the checkpoint commits it (§2.7.1 steps 2 and 5), and then
+/// does nothing.
+#[test]
+fn x6_a_queued_start_of_a_committed_transaction_does_nothing() {
+    with_vm(|vm| {
+        open_stores(vm, "x6n", "'s1', 's2'");
+        call_only(
+            vm,
+            "watch('a', x6n.transaction('s1', 'readwrite'));
+             const b = watch('b', x6n.transaction('s2', 'readwrite'));
+             watch('b-put', b.objectStore('s2').put('v', 1));",
+        );
+        assert!(start_queued(vm));
+        assert_eq!(txn_on(vm, "s1").start, StartStage::StartQueued);
+        vm.inner.drain_microtasks();
+        assert_eq!(txn_on(vm, "s1").state, IdbTxnState::Committing);
+        assert!(vm.inner.run_next_task());
+        let a = txn_on(vm, "s1");
+        assert!(a.backend_txn.is_none() && !a.start.has_begun());
+        assert_eq!(finish(vm), "a:complete,b-put:success,b:complete");
+    });
+}
+
+/// The empty transactions of one task complete in the order they were made
+/// (VM-defined: §2.7.1 states no order for the cleanup).  Enough of them that
+/// hash order does not pass for it.
+#[test]
+fn empty_transactions_of_one_task_complete_in_creation_order() {
+    with_vm(|vm| {
+        open_stores(vm, "order", "'s'");
+        let log = run_logged(
+            vm,
+            "for (const tag of ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'])
+                 watch(tag, order.transaction('s', 'readwrite'));",
+        );
+        assert_eq!(
+            log,
+            "a:complete,b:complete,c:complete,d:complete,e:complete,f:complete,g:complete,h:complete"
+        );
+    });
 }
 
 /// X8: a waiting transaction that nothing else refers to is kept, with its
@@ -661,7 +691,7 @@ fn x10_a_a_queued_start_does_not_reach_a_new_backend() {
 fn x10_b_a_queued_deletion_does_not_reach_a_new_backend() {
     with_vm(|vm| {
         open_stores(vm, "x10", "'s'");
-        let old = vm.inner.ensure_idb_backend().unwrap();
+        let old = backend(vm);
         create_version(&old, "m", 1);
         call_only(
             vm,
@@ -689,7 +719,7 @@ fn x10_b_a_queued_deletion_does_not_reach_a_new_backend() {
 fn x10_d_a_waiting_deletion_happens_in_the_old_backend() {
     with_vm(|vm| {
         open_stores(vm, "x10", "'s'");
-        let old = vm.inner.ensure_idb_backend().unwrap();
+        let old = backend(vm);
         create_version(&old, "m", 1);
         call_only(
             vm,
@@ -719,7 +749,7 @@ fn x10_d_a_waiting_deletion_happens_in_the_old_backend() {
 fn x17_waiting_open_requests_survive_a_collection() {
     with_vm(|vm| {
         open_stores(vm, "x17", "'s'");
-        create_version(&vm.inner.ensure_idb_backend().unwrap(), "n", 1);
+        create_version(&backend(vm), "n", 1);
         call_only(
             vm,
             "watch('put', x17.transaction('s', 'readwrite').objectStore('s').put('v', 1));
@@ -741,7 +771,7 @@ fn x18_a_deletion_gives_the_backend_back() {
     for fails in [false, true] {
         with_vm(|vm| {
             open_stores(vm, "x18", "'s'");
-            let backend = vm.inner.ensure_idb_backend().unwrap();
+            let backend = backend(vm);
             create_version(&backend, "n", 1);
             call_only(
                 vm,
@@ -769,26 +799,19 @@ fn x18_a_deletion_gives_the_backend_back() {
     }
 }
 
-/// Makes the next `BEGIN` fail until the result is aborted.
-fn hold_backend(backend: &IdbBackend) -> IdbTransaction {
-    let mode = IdbTransactionMode::ReadWrite;
-    IdbTransaction::begin(backend.conn(), "other", Vec::new(), mode).unwrap()
-}
-
-/// X18 (iii): an upgrade that cannot begin fails the open (§5.1 step 10.8), and
-/// does not keep the name or the backend.
+/// X18 (iii): an upgrade that cannot begin fails the open, and does not keep the
+/// name or the backend.  §5.1 step 10.8 gives `AbortError` for an aborted
+/// upgrade; VM-defined: for one that could not begin, the VM reports the
+/// backend's error.
 #[test]
 fn x18_an_upgrade_that_cannot_begin_gives_the_backend_back() {
     with_vm(|vm| {
         open_stores(vm, "x18", "'s'");
-        let backend = vm.inner.ensure_idb_backend().unwrap();
+        let backend = backend(vm);
         call_only(vm, "watch('open', indexedDB.open('n', 1));");
         let mut held = hold_backend(&backend);
         let log = finish(vm);
-        assert!(
-            log.starts_with("open:error ") && !log.contains("upgradeneeded"),
-            "{log}"
-        );
+        assert_eq!(log, "open:error UnknownError");
         assert!(vm
             .inner
             .idb_transaction_states
@@ -805,13 +828,11 @@ fn x18_an_upgrade_that_cannot_begin_gives_the_backend_back() {
 #[test]
 fn x27_recorded_requests_survive_a_collection_during_the_start() {
     let waits = |t: &IdbTransactionState| t.start == StartStage::Waiting;
-    let mut k = 1;
-    loop {
-        let fired = with_vm(|vm| {
-            open_stores(vm, "x27", "'s1', 's2'");
-            call_only(
-                vm,
-                "x27.transaction('s1', 'readwrite').objectStore('s1').put('v', 1);
+    let k = sweep_allocations(|vm, k| {
+        open_stores(vm, "x27", "'s1', 's2'");
+        call_only(
+            vm,
+            "x27.transaction('s1', 'readwrite').objectStore('s1').put('v', 1);
                  const s = x27.transaction('s2', 'readwrite').objectStore('s2');
                  watch('put', s.put({ a: [1] }, [1, ['k']]));
                  const cursor = watch('cursor', s.openCursor());
@@ -819,26 +840,21 @@ fn x27_recorded_requests_survive_a_collection_during_the_start() {
                      [e.target.result.key, e.target.result.value])));
                  const all = watch('all', s.getAll());
                  all.addEventListener('success', (e) => log(JSON.stringify(e.target.result)));",
-            );
-            while waits(txn_on(vm, "s2")) {
-                assert!(vm.inner.run_next_task());
-            }
-            arm_gc_at_alloc(vm, k);
+        );
+        while waits(txn_on(vm, "s2")) {
             assert!(vm.inner.run_next_task());
-            assert!(txn_on(vm, "s2").start.has_begun(), "control");
-            let fired = armed_gc_fired(vm, k);
-            assert_eq!(
-                finish(vm),
-                r#"put:success,cursor:success,[[1,["k"]],{"a":[1]}],all:success,[{"a":[1]}]"#,
-                "k = {k}"
-            );
-            fired
-        });
-        if !fired {
-            break;
         }
-        k += 1;
-    }
+        arm_gc_at_alloc(vm, k);
+        assert!(vm.inner.run_next_task());
+        assert!(txn_on(vm, "s2").start.has_begun(), "control");
+        let fired = armed_gc_fired(vm, k);
+        assert_eq!(
+            finish(vm),
+            r#"put:success,cursor:success,[[1,["k"]],{"a":[1]}],all:success,[{"a":[1]}]"#,
+            "k = {k}"
+        );
+        fired
+    });
     assert!(k > 3, "control: the start allocates");
 }
 
@@ -863,7 +879,9 @@ fn x28_a_deletion_waits_for_an_earlier_transaction() {
 
 /// X28 (ii): also a deletion asked for by script that the clone of the value
 /// runs (§4.5 add or put step 10): the request being made is on a transaction
-/// that exists already.
+/// that exists already.  The put runs in a transaction that a task starts
+/// (§2.7.1 step 2), and the deletion is asked for with an open request
+/// (§2.8.1).
 #[test]
 fn x28_a_deletion_during_the_clone_waits_for_the_transaction() {
     for method in ["put", "add"] {
@@ -880,7 +898,7 @@ fn x28_a_deletion_during_the_clone_waits_for_the_transaction() {
                 ),
             );
             assert_eq!(log, format!("{method}:success,t:complete,delete:success"));
-            let backend = vm.inner.ensure_idb_backend().unwrap();
+            let backend = backend(vm);
             assert_eq!(backend.get_version("x28").unwrap(), None);
         });
     }

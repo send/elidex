@@ -11,15 +11,11 @@ use super::super::host::pending_tasks::PendingTask;
 use super::super::Vm;
 use super::helpers::{arm_gc_at_alloc, armed_gc_fired};
 use super::tests_indexeddb_common::{
-    call_logged, call_only, create_version, finish, install_backend, open_stores, run_logged,
-    with_bound, with_vm,
+    backend, call_logged, call_only, create_version, finish, hold_backend, install_backend,
+    open_stores, run_logged, sweep_allocations, with_bound, with_vm,
 };
 use elidex_indexeddb::scheduling::OpenStepStage;
-use elidex_indexeddb::{IdbBackend, IdbKey, IdbTransaction, IdbTransactionMode};
-
-fn backend(vm: &mut Vm) -> Rc<IdbBackend> {
-    vm.inner.ensure_idb_backend().unwrap()
-}
+use elidex_indexeddb::{IdbBackend, IdbKey};
 
 /// Keeps the transaction `tx` going, one `get` on `store` after another, until
 /// `until` (a function) is true.  Gives up after 50, so that an order that never
@@ -425,20 +421,13 @@ fn x33_a_deletion_is_announced_to_the_origin_of_the_call() {
 /// Runs what `prepare` leaves queued with a collection at each allocation in
 /// turn; the log is `expected` every time.
 fn sweep(expected: &str, prepare: impl Fn(&mut Vm)) {
-    let mut k = 1;
-    loop {
-        let fired = with_vm(|vm| {
-            open_stores(vm, "x34", "'s'");
-            prepare(vm);
-            arm_gc_at_alloc(vm, k);
-            assert_eq!(finish(vm), expected, "k = {k}");
-            armed_gc_fired(vm, k)
-        });
-        if !fired {
-            break;
-        }
-        k += 1;
-    }
+    let k = sweep_allocations(|vm, k| {
+        open_stores(vm, "x34", "'s'");
+        prepare(vm);
+        arm_gc_at_alloc(vm, k);
+        assert_eq!(finish(vm), expected, "k = {k}");
+        armed_gc_fired(vm, k)
+    });
     assert!(k > 5, "control: the tasks allocate");
 }
 
@@ -511,8 +500,7 @@ fn x34_a_failed_start_survives_a_collection() {
                  watch('2', t.objectStore('s').put('v', 2));",
         );
         // Left open: the backend is dropped with the VM.
-        let mode = IdbTransactionMode::ReadWrite;
-        IdbTransaction::begin(backend(vm).conn(), "other", Vec::new(), mode).unwrap();
+        hold_backend(&backend(vm));
     });
 }
 
