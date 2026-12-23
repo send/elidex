@@ -107,7 +107,7 @@ pub(crate) fn failed_request(
 ///
 /// Errors are thrown synchronously, before any request exists, only where
 /// [`RequestOperation::throws_synchronously`] says so (it separates the
-/// spec's throws from two VM-defined departures); every other backend error
+/// spec's throws from a VM-defined departure); every other backend error
 /// becomes the request's `error` outcome.
 pub(crate) fn async_execute(
     ctx: &mut NativeContext<'_>,

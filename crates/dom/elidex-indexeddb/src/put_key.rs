@@ -2,6 +2,8 @@
 //! put"): the `DataError` checks at the call site, and the resolution against
 //! the key generator when the operation runs.
 
+use std::borrow::Cow;
+
 use crate::backend::{BackendError, IdbBackend};
 use crate::key::IdbKey;
 use crate::key_path::KeyPathEval;
@@ -185,19 +187,20 @@ fn holds_date(key: &IdbKey) -> bool {
     }
 }
 
-/// Resolve the effective key for a put/add operation.
+/// Resolve the key and the stored value of a put/add operation.
 ///
 /// Priority: explicit key > key extracted from value via `key_path` > auto-increment.
 ///
 /// The store's metadata is read first (a deleted store is `NotFoundError`),
 /// and a `record` checked against different metadata is an `Internal` error.
-/// Then the counter bump / generation / injection run.
-pub(crate) fn resolve_key(
+/// Then the counter bump / generation / injection run.  The caller runs this in
+/// the operation's savepoint (§2.11: a failed operation reverts the generator).
+pub(crate) fn resolve_key<'a>(
     backend: &IdbBackend,
     db_name: &str,
     store_name: &str,
-    record: &PutRecord,
-) -> Result<(IdbKey, Option<String>), BackendError> {
+    record: &'a PutRecord,
+) -> Result<(IdbKey, Cow<'a, str>), BackendError> {
     let (key_path, auto_increment) = backend.get_store_meta(db_name, store_name)?;
     if key_path != record.key_path || auto_increment != record.auto_increment {
         return Err(BackendError::Internal(
@@ -210,7 +213,7 @@ pub(crate) fn resolve_key(
             if auto_increment {
                 backend.maybe_bump_auto_key(db_name, store_name, key)?;
             }
-            Ok((key.clone(), None))
+            Ok((key.clone(), Cow::Borrowed(&record.value)))
         }
         PutKey::Generate => {
             let key = backend.next_auto_key(db_name, store_name)?;
@@ -220,9 +223,9 @@ pub(crate) fn resolve_key(
                     inject_key_into_value(&record.value, kp, &key).ok_or_else(|| {
                         BackendError::Internal("Failed to inject auto key into value".into())
                     })?;
-                return Ok((key, Some(new_value)));
+                return Ok((key, Cow::Owned(new_value)));
             }
-            Ok((key, None))
+            Ok((key, Cow::Borrowed(&record.value)))
         }
     }
 }

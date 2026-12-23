@@ -220,29 +220,18 @@ impl RequestOperation {
     /// `continue()` / `advance()` / `continuePrimaryKey()`.  Everything else is
     /// delivered through the request (§5.6 step 5.6.3).
     ///
-    /// Two parts are NOT the spec; both are VM-defined departures kept
-    /// unchanged by this slice and received by plan C-2 §5.3:
-    ///
-    /// 1. `InvalidStateError` for `update()` / `delete()` on a record already
-    ///    deleted through the cursor is thrown.  The spec's `update()` creates a
-    ///    new record there, and a second `delete()` is not an error.
-    /// 2. A backend failure during `continue()` / `advance()` /
-    ///    `continuePrimaryKey()` is thrown.  The spec delivers an operation's
-    ///    failure as an `error` event, and a multi-step `advance()` may already
-    ///    have moved the cursor when a later read fails.
+    /// One part is NOT the spec, a VM-defined departure received by plan C-2
+    /// §5.3: a backend failure during `continue()` / `advance()` /
+    /// `continuePrimaryKey()` is thrown.  The spec delivers an operation's
+    /// failure as an `error` event, and a multi-step `advance()` may already
+    /// have moved the cursor when a later read fails.
     ///
     /// `add()` / `put()` never throw here, and `update()` never for a
     /// `DataError`: those checks ran at the call site.
     #[must_use]
     pub fn throws_synchronously(&self, err: &BackendError) -> bool {
         match self {
-            Self::CursorUpdate { .. } => {
-                matches!(
-                    err,
-                    BackendError::DataError(_) | BackendError::InvalidStateError(_)
-                )
-            }
-            Self::CursorDelete => matches!(err, BackendError::InvalidStateError(_)),
+            Self::CursorUpdate { .. } => matches!(err, BackendError::DataError(_)),
             Self::CursorContinue { .. }
             | Self::CursorAdvance { .. }
             | Self::CursorContinuePrimaryKey { .. } => true,
@@ -781,15 +770,22 @@ mod tests {
             RequestResult::Done
         );
         assert!(ops::get(&b, "db", "s", &k(1)).unwrap().is_none());
-        // double delete / update after delete: InvalidStateError
-        assert!(matches!(
-            RequestOperation::CursorDelete.execute(&b, Some(&mut cur)),
-            Err(BackendError::InvalidStateError(_))
-        ));
-        assert!(matches!(
-            upd.execute(&b, Some(&mut cur)),
-            Err(BackendError::InvalidStateError(_))
-        ));
+        // The record is gone: a second delete() succeeds (§6.4), and update()
+        // creates a record (§4.9 update's NOTE).
+        assert_eq!(
+            RequestOperation::CursorDelete
+                .execute(&b, Some(&mut cur))
+                .unwrap(),
+            RequestResult::Done
+        );
+        assert_eq!(
+            upd.execute(&b, Some(&mut cur)).unwrap(),
+            RequestResult::Updated
+        );
+        assert_eq!(
+            ops::get(&b, "db", "s", &k(1)).unwrap().as_deref(),
+            Some(r#"{"v":100}"#)
+        );
     }
 
     /// Several records share one index key; `continuePrimaryKey` jumps past a
@@ -887,9 +883,9 @@ mod tests {
             (&RequestOperation::CursorOpen, data(), false),
             (&RequestOperation::CursorOpen, internal(), false),
             (&update, data(), true),
-            (&update, state(), true),
+            (&update, state(), false),
             (&update, internal(), false),
-            (&RequestOperation::CursorDelete, state(), true),
+            (&RequestOperation::CursorDelete, state(), false),
             (&RequestOperation::CursorDelete, data(), false),
             (&RequestOperation::CursorDelete, internal(), false),
             (&cont, data(), true),

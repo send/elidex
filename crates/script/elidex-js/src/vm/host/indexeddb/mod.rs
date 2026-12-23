@@ -271,7 +271,7 @@ pub(crate) struct IdbCursorState {
     /// record, false initially / after `continue`-before-delivery / on
     /// exhaustion.  The §4.9 InvalidStateError gate for
     /// `continue`/`advance`/`update`/`delete` (and the double-`continue`
-    /// guard — plan §3 DR-2).  NOT the backend's `got_deleted`.
+    /// guard — plan §3 DR-2).
     pub(crate) got_value: bool,
     /// `cursor.key` — §4.9 attribute snapshot committed at delivery (DR-2).
     pub(crate) key: JsValue,

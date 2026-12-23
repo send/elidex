@@ -10,7 +10,7 @@
 //!
 //! The §4.9 "got value flag" + the per-iteration `key` / `primaryKey` /
 //! `value` attribute snapshots are VM-side state (the backend has only a live
-//! position + a separate `got_deleted` flag).  They are committed at DELIVERY
+//! position).  They are committed at DELIVERY
 //! ([`commit_iteration`]), never at the synchronous call site, so a
 //! same-handler double-`continue()` correctly throws (the second sees
 //! `got_value == false`) — plan §3 DR-2.
@@ -171,9 +171,8 @@ pub(super) fn commit_iteration(vm: &mut VmInner, request_id: ObjectId, cursor_id
             st.error = None;
         }
     } else {
-        // Exhausted (or the current record was deleted): result is null and the
-        // cursor's attributes clear; got-value stays false so a further
-        // `continue()` throws InvalidStateError.
+        // Exhausted: result is null and the cursor's attributes clear; got-value
+        // stays false so a further `continue()` throws InvalidStateError.
         if let Some(c) = vm.idb_cursor_states.get_mut(&cursor_id) {
             c.got_value = false;
             c.key = JsValue::Undefined;
@@ -629,10 +628,7 @@ pub(crate) fn native_cursor_update(
     let op = RequestOperation::CursorUpdate {
         value: value::clone_to_json(ctx, clone)?,
     };
-    // Thrown rather than delivered (`RequestOperation::throws_synchronously`):
-    // an `InvalidStateError` for a record already deleted through the cursor
-    // (a VM-defined departure: the spec's update() creates a new record).  The
-    // request's result is the record's primary key.
+    // The request's result is the record's primary key.
     Ok(JsValue::Object(request::async_execute(
         ctx,
         Some(cursor_id),
@@ -651,9 +647,6 @@ pub(crate) fn native_cursor_delete(
 ) -> Result<JsValue, VmError> {
     let cursor_id = require_cursor_this(ctx, this, "delete")?;
     let txn = require_writable_cursor(ctx, cursor_id, "delete")?;
-    // A second delete() throws InvalidStateError: a VM-defined departure (the
-    // spec's second delete() is not an error; see
-    // `RequestOperation::throws_synchronously`).
     Ok(JsValue::Object(request::async_execute(
         ctx,
         Some(cursor_id),

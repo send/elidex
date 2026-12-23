@@ -140,6 +140,7 @@ mod tests_indexeddb;
 mod tests_indexeddb_common;
 mod tests_indexeddb_cursor;
 mod tests_indexeddb_events;
+mod tests_indexeddb_failed_operations;
 mod tests_indexeddb_gc;
 mod tests_indexeddb_key_path;
 mod tests_indexeddb_microtasks;

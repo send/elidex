@@ -3,6 +3,8 @@
 //! All operations work on serialized `IdbKey` BLOBs in `SQLite`,
 //! preserving W3C key ordering via lexicographic byte comparison.
 
+use std::borrow::Cow;
+
 use rusqlite::params;
 
 use crate::backend::{BackendError, IdbBackend};
@@ -12,115 +14,99 @@ use crate::put_key::resolve_key;
 pub use crate::put_key::{check_put_key_post, check_put_key_pre, CheckedPutKey, PutRecord};
 use crate::source::KeyQuery;
 
-/// INSERT OR REPLACE a record. Returns the inserted key.
+/// Store a record, replacing one with the same key.  Returns its key.
 pub fn put(
     backend: &IdbBackend,
     db_name: &str,
     store_name: &str,
     record: &PutRecord,
 ) -> Result<IdbKey, BackendError> {
-    let (resolved_key, new_value) = resolve_key(backend, db_name, store_name, record)?;
-    let final_value = new_value.as_deref().unwrap_or(&record.value);
-    let key_bytes = resolved_key.serialize();
-    let table = backend.data_table(db_name, store_name);
-
-    write_and_index(
-        backend,
-        db_name,
-        store_name,
-        &resolved_key,
-        final_value,
-        || {
-            backend
-                .conn()
-                .execute(
-                    &format!("INSERT OR REPLACE INTO [{table}] (key_data, value) VALUES (?1, ?2)"),
-                    params![key_bytes, final_value],
-                )
-                .map(|_| ())
-                .map_err(BackendError::from)
-        },
-    )?;
-
-    Ok(resolved_key)
+    store_record(backend, db_name, store_name, false, || {
+        resolve_key(backend, db_name, store_name, record)
+    })
 }
 
-/// INSERT a record (fails on duplicate key with `ConstraintError`). Returns the inserted key.
+/// Store a record (`ConstraintError` when its key exists).  Returns its key.
 pub fn add(
     backend: &IdbBackend,
     db_name: &str,
     store_name: &str,
     record: &PutRecord,
 ) -> Result<IdbKey, BackendError> {
-    let (resolved_key, new_value) = resolve_key(backend, db_name, store_name, record)?;
-    let final_value = new_value.as_deref().unwrap_or(&record.value);
-    let key_bytes = resolved_key.serialize();
-    let table = backend.data_table(db_name, store_name);
-
-    write_and_index(
-        backend,
-        db_name,
-        store_name,
-        &resolved_key,
-        final_value,
-        || {
-            backend
-                .conn()
-                .execute(
-                    &format!("INSERT INTO [{table}] (key_data, value) VALUES (?1, ?2)"),
-                    params![key_bytes, final_value],
-                )
-                .map(|_| ())
-                .map_err(|e| match e {
-                    rusqlite::Error::SqliteFailure(err, _)
-                        if err.code == rusqlite::ErrorCode::ConstraintViolation =>
-                    {
-                        BackendError::ConstraintError("Key already exists".into())
-                    }
-                    other => BackendError::from(other),
-                })
-        },
-    )?;
-
-    Ok(resolved_key)
-}
-
-/// Run a single data-table write (`do_write`) then refresh the store's
-/// secondary indexes for `(pk, value)`, atomically: a unique-index violation
-/// (or the data write itself failing) rolls the whole thing back via a
-/// `SAVEPOINT`, so a caught / `preventDefault`'d `ConstraintError` never leaves
-/// an orphan record or a stale index entry.  The index refresh is a no-op (one
-/// metadata probe) when the store has no indexes.
-fn write_and_index(
-    backend: &IdbBackend,
-    db_name: &str,
-    store_name: &str,
-    pk: &IdbKey,
-    value: &str,
-    do_write: impl FnOnce() -> Result<(), BackendError>,
-) -> Result<(), BackendError> {
-    with_savepoint(backend, || {
-        do_write()?;
-        crate::index::update_indexes_for_put(backend, db_name, store_name, pk, value)
+    store_record(backend, db_name, store_name, true, || {
+        resolve_key(backend, db_name, store_name, record)
     })
 }
 
-/// Run `body` inside a `SAVEPOINT` so a data mutation and its secondary-index
-/// maintenance commit or roll back together: on `Err`, the savepoint is rolled
-/// back (no orphan record / stale index entry) and the error propagated; on
-/// `Ok`, released into the enclosing transaction.  Used by every write path
-/// (add / put / delete / clear) — index consistency must hold even when the
-/// resulting request's error event is `preventDefault`'d and the transaction
-/// continues.
-fn with_savepoint(
+/// Store `value` at the effective key of a cursor (`IDBCursor.update()`),
+/// replacing the record there if it still exists.
+///
+/// The key generator needs no update (§6.1 step 1.2): the key is one of a record
+/// that was stored, which has moved the generator past it.
+pub(crate) fn put_at_cursor(
     backend: &IdbBackend,
-    body: impl FnOnce() -> Result<(), BackendError>,
+    db_name: &str,
+    store_name: &str,
+    key: &IdbKey,
+    value: &str,
 ) -> Result<(), BackendError> {
+    store_record(backend, db_name, store_name, false, || {
+        Ok((key.clone(), Cow::Borrowed(value)))
+    })
+    .map(|_| ())
+}
+
+/// §6.1 "store a record into an object store", in one savepoint: `resolve`
+/// (which may move the key generator), the record, and the store's indexes.
+fn store_record<'a>(
+    backend: &IdbBackend,
+    db_name: &str,
+    store_name: &str,
+    no_overwrite: bool,
+    resolve: impl FnOnce() -> Result<(IdbKey, Cow<'a, str>), BackendError>,
+) -> Result<IdbKey, BackendError> {
+    let table = backend.data_table(db_name, store_name);
+    let insert = if no_overwrite {
+        "INSERT"
+    } else {
+        "INSERT OR REPLACE"
+    };
+    with_savepoint(backend, || {
+        let (key, value) = resolve()?;
+        backend
+            .conn()
+            .execute(
+                &format!("{insert} INTO [{table}] (key_data, value) VALUES (?1, ?2)"),
+                params![key.serialize(), value],
+            )
+            .map_err(|e| match e {
+                rusqlite::Error::SqliteFailure(err, _)
+                    if no_overwrite && err.code == rusqlite::ErrorCode::ConstraintViolation =>
+                {
+                    BackendError::ConstraintError("Key already exists".into())
+                }
+                other => BackendError::from(other),
+            })?;
+        crate::index::update_indexes_for_put(backend, db_name, store_name, &key, &value)?;
+        Ok(key)
+    })
+}
+
+/// Run `body` inside a `SAVEPOINT`, so that everything one operation writes (the
+/// key generator, records, index entries) is kept or reverted together: on
+/// `Err` the savepoint is rolled back (§5.6 step 5.4 "revert all changes made by
+/// operation"), on `Ok` it is released into the enclosing transaction.  Every
+/// write path uses it: the transaction continues when the request's `error`
+/// event is `preventDefault`'d.
+fn with_savepoint<T>(
+    backend: &IdbBackend,
+    body: impl FnOnce() -> Result<T, BackendError>,
+) -> Result<T, BackendError> {
     backend.conn().execute_batch("SAVEPOINT idb_op")?;
     match body() {
-        Ok(()) => {
+        Ok(result) => {
             backend.conn().execute_batch("RELEASE idb_op")?;
-            Ok(())
+            Ok(result)
         }
         Err(e) => {
             let _ = backend.conn().execute_batch("ROLLBACK TO idb_op");
@@ -440,6 +426,26 @@ mod tests {
             super::put(&b, "db", "gone", &rec),
             Err(BackendError::NotFoundError(_))
         ));
+    }
+
+    /// §2.11: "if the operation fails and the operation is reverted, the
+    /// current number is reverted".
+    #[test]
+    fn a_failed_write_restores_the_key_generator() {
+        type Write =
+            fn(&IdbBackend, &str, &str, Option<IdbKey>, &str) -> Result<IdbKey, BackendError>;
+        for write in [add as Write, put] {
+            for key in [None, Some(IdbKey::Number(50.0))] {
+                let b = setup();
+                b.create_object_store("db", "s", None, true).unwrap();
+                crate::index::create_index(&b, "db", "s", "u", "u", true, false).unwrap();
+                add(&b, "db", "s", None, r#"{"u":1}"#).unwrap();
+                let err = write(&b, "db", "s", key, r#"{"u":1}"#);
+                assert!(matches!(err, Err(BackendError::ConstraintError(_))));
+                let next = add(&b, "db", "s", None, r#"{"u":2}"#).unwrap();
+                assert_eq!(next, IdbKey::Number(2.0));
+            }
+        }
     }
 
     #[test]

@@ -6,7 +6,8 @@
 use crate::backend::{BackendError, IdbBackend};
 use crate::key::IdbKey;
 use crate::key_range::IdbKeyRange;
-use crate::source::RecordSource;
+use crate::ops;
+use crate::source::{KeyQuery, RecordSource};
 
 /// Cursor iteration direction (W3C `IndexedDB` 3.0 §2.10).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,16 +69,12 @@ pub struct IdbCursorState {
     range: Option<IdbKeyRange>,
     key_only: bool,
     current: Option<CursorEntry>,
-    /// Set to `true` after `delete_current()` — value is gone until next `continue`.
-    got_deleted: bool,
 }
 
 impl IdbCursorState {
-    /// Returns the current entry, or `None` if exhausted or deleted.
+    /// Returns the entry the cursor moved to, or `None` if it is unpositioned or
+    /// exhausted.  The entry stays when its record is changed or deleted.
     pub fn current(&self) -> Option<&CursorEntry> {
-        if self.got_deleted {
-            return None;
-        }
         self.current.as_ref()
     }
 
@@ -114,7 +111,6 @@ impl IdbCursorState {
             range,
             key_only,
             current: None,
-            got_deleted: false,
         }
     }
 
@@ -249,7 +245,9 @@ pub fn continue_primary_key(
     Ok(())
 }
 
-/// Update the value at the current cursor position.
+/// `IDBCursor.update()` (§4.9) step 10: store `new_value` at the cursor's
+/// effective key.  "If the record has been deleted since the cursor moved to it,
+/// a new record will be created" (its NOTE).
 ///
 /// Only valid for readwrite cursors on object stores (not key-only).  The
 /// caller has checked an in-line key with
@@ -259,76 +257,36 @@ pub fn update_current(
     state: &IdbCursorState,
     new_value: &str,
 ) -> Result<(), BackendError> {
-    if state.got_deleted {
-        return Err(BackendError::InvalidStateError(
-            "cursor record has been deleted".into(),
-        ));
-    }
-    let entry = state
-        .current
-        .as_ref()
-        .ok_or_else(|| BackendError::InvalidStateError("cursor has no current value".into()))?;
-
+    let key = effective_key(state)?;
     let (db_name, store_name) = state.source.db_and_store();
-
-    let table = backend.data_table(db_name, store_name);
-    let pk_bytes = entry.primary_key.serialize();
-    backend.conn().execute(
-        &format!("UPDATE [{table}] SET value = ?1 WHERE key_data = ?2"),
-        rusqlite::params![new_value, pk_bytes],
-    )?;
-
-    // Update indexes
-    crate::index::update_indexes_for_put(
-        backend,
-        db_name,
-        store_name,
-        &entry.primary_key,
-        new_value,
-    )?;
-
-    Ok(())
+    ops::put_at_cursor(backend, db_name, store_name, key, new_value)
 }
 
-/// Delete the record at the current cursor position.
-pub fn delete_current(
-    backend: &IdbBackend,
-    state: &mut IdbCursorState,
-) -> Result<(), BackendError> {
-    if state.got_deleted {
-        return Err(BackendError::InvalidStateError(
-            "cursor record has already been deleted".into(),
-        ));
-    }
-    let entry = state
-        .current
-        .as_ref()
-        .ok_or_else(|| BackendError::InvalidStateError("cursor has no current value".into()))?;
-
+/// `IDBCursor.delete()` (§4.9) step 7: §6.4 delete records at the cursor's
+/// effective key, which succeeds when the record is already gone.
+pub fn delete_current(backend: &IdbBackend, state: &IdbCursorState) -> Result<(), BackendError> {
+    let key = effective_key(state)?.clone();
     let (db_name, store_name) = state.source.db_and_store();
-
-    let table = backend.data_table(db_name, store_name);
-    let pk_bytes = entry.primary_key.serialize();
-    backend.conn().execute(
-        &format!("DELETE FROM [{table}] WHERE key_data = ?1"),
-        rusqlite::params![pk_bytes],
-    )?;
-
-    crate::index::remove_indexes_for_delete(backend, db_name, store_name, &entry.primary_key)?;
-
-    state.got_deleted = true;
-    Ok(())
+    ops::delete(backend, db_name, store_name, &KeyQuery::Key(key))
 }
 
 // -- Internal helpers --
+
+/// The cursor's effective key.  The host's got value flag keeps `update()` and
+/// `delete()` from a cursor without a position.
+fn effective_key(state: &IdbCursorState) -> Result<&IdbKey, BackendError> {
+    state
+        .current
+        .as_ref()
+        .map(|entry| &entry.primary_key)
+        .ok_or_else(|| BackendError::InvalidStateError("cursor has no current value".into()))
+}
 
 fn advance_one(
     backend: &IdbBackend,
     state: &mut IdbCursorState,
     target_key: Option<&IdbKey>,
 ) -> Result<(), BackendError> {
-    state.got_deleted = false;
-
     let (after, after_pk) = if let Some(target) = target_key {
         (Some(target.clone()), None)
     } else {
@@ -646,7 +604,6 @@ fn fetch_index_rows_from(
 mod tests {
     use super::*;
     use crate::index;
-    use crate::ops;
 
     fn open_store_cursor(
         b: &IdbBackend,
@@ -803,9 +760,9 @@ mod tests {
         // Position at key 1.0
         assert_eq!(cur.current().unwrap().key, IdbKey::Number(1.0));
 
-        delete_current(&b, &mut cur).unwrap();
-        // After delete, current() returns None until continue
-        assert!(cur.current().is_none());
+        delete_current(&b, &cur).unwrap();
+        // The position does not change (§4.9 delete steps 7-8).
+        assert_eq!(cur.current().unwrap().key, IdbKey::Number(1.0));
 
         // Continue should go to 2.0
         continue_cursor(&b, &mut cur, None).unwrap();
@@ -817,14 +774,15 @@ mod tests {
             .is_none());
     }
 
+    /// §4.9 delete steps 7-8 run §6.4 "delete records", which succeeds when
+    /// there is no record.
     #[test]
-    fn cursor_double_delete_is_error() {
+    fn cursor_double_delete_succeeds() {
         let b = setup();
-        let mut cur =
-            open_store_cursor(&b, "db", "items", None, CursorDirection::Next, false).unwrap();
-        delete_current(&b, &mut cur).unwrap();
-        let err = delete_current(&b, &mut cur);
-        assert!(matches!(err, Err(BackendError::InvalidStateError(_))));
+        let cur = open_store_cursor(&b, "db", "items", None, CursorDirection::Next, false).unwrap();
+        delete_current(&b, &cur).unwrap();
+        delete_current(&b, &cur).unwrap();
+        assert_eq!(ops::count(&b, "db", "items", None).unwrap(), 4);
     }
 
     #[test]
@@ -841,14 +799,60 @@ mod tests {
         assert_eq!(val, r#"{"val":999}"#);
     }
 
+    /// §4.9 update step 10 and its NOTE: "if the record has been deleted since
+    /// the cursor moved to it, a new record will be created".
     #[test]
-    fn cursor_update_after_delete_is_error() {
+    fn cursor_update_after_delete_creates_a_record() {
         let b = setup();
-        let mut cur =
-            open_store_cursor(&b, "db", "items", None, CursorDirection::Next, false).unwrap();
-        delete_current(&b, &mut cur).unwrap();
-        let err = update_current(&b, &cur, r#""new""#);
-        assert!(matches!(err, Err(BackendError::InvalidStateError(_))));
+        let cur = open_store_cursor(&b, "db", "items", None, CursorDirection::Next, false).unwrap();
+        delete_current(&b, &cur).unwrap();
+        update_current(&b, &cur, r#""new""#).unwrap();
+        assert_eq!(
+            ops::get(&b, "db", "items", &IdbKey::Number(1.0)).unwrap(),
+            Some(r#""new""#.to_owned())
+        );
+    }
+
+    /// A store with the indexes `a` and `z` on `n`, a record, and a cursor on
+    /// it.  `z`'s table is dropped, so index maintenance fails after `a`.
+    fn setup_failing_index() -> (IdbBackend, IdbCursorState) {
+        let b = setup();
+        for name in ["a", "z"] {
+            index::create_index(&b, "db", "items", name, "val", false, false).unwrap();
+        }
+        let cur = open_store_cursor(&b, "db", "items", None, CursorDirection::Next, false).unwrap();
+        let table = index::index_table_name_for("db", "items", "z");
+        b.conn()
+            .execute_batch(&format!("DROP TABLE [{table}]"))
+            .unwrap();
+        (b, cur)
+    }
+
+    fn assert_first_record_unchanged(b: &IdbBackend) {
+        let one = IdbKey::Number(1.0);
+        assert_eq!(
+            ops::get(b, "db", "items", &one).unwrap().as_deref(),
+            Some(r#"{"val":1}"#)
+        );
+        assert_eq!(
+            index::index_get_key(b, "db", "items", "a", &one).unwrap(),
+            Some(one)
+        );
+    }
+
+    /// §5.6 step 5.4: "revert all changes made by operation".
+    #[test]
+    fn a_failed_cursor_update_changes_nothing() {
+        let (b, cur) = setup_failing_index();
+        update_current(&b, &cur, r#"{"val":999}"#).unwrap_err();
+        assert_first_record_unchanged(&b);
+    }
+
+    #[test]
+    fn a_failed_cursor_delete_changes_nothing() {
+        let (b, cur) = setup_failing_index();
+        delete_current(&b, &cur).unwrap_err();
+        assert_first_record_unchanged(&b);
     }
 
     #[test]
