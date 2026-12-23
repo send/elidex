@@ -118,6 +118,223 @@ fn read(p: &mut PipelineResult, expression: &str) -> String {
 }
 
 #[test]
+fn cell_positioned_descendants_use_the_filled_slot() {
+    let mut p = build_pipeline_interactive(
+        "<table><tr><td id=c><div id=top></div><div id=bottom></div><div id=auto></div></td><td style='height:80px'></td></tr></table>",
+        "td{padding:0;vertical-align:middle}#c{position:relative;height:50px;width:50px}div{position:absolute;width:10px;height:10px}#top{top:0;left:0}#bottom{bottom:0;right:0;height:25%}");
+    for _ in 0..2 {
+        re_render(&mut p);
+        let c = rect(&p, "c").unwrap();
+        assert_eq!(rect(&p, "top").unwrap().origin, c.origin);
+        let bottom = rect(&p, "bottom").unwrap();
+        assert_eq!(bottom.size.height, 20.);
+        assert_eq!(bottom.origin.y - c.origin.y, 60.);
+        assert_eq!(bottom.origin.x - c.origin.x, c.size.width - 10.);
+        assert_eq!(rect(&p, "auto").unwrap().origin.y - c.origin.y, 40.);
+    }
+}
+
+#[test]
+fn cell_alignment_keeps_the_containing_block_owner() {
+    for owner in ["table", "tr", "section"] {
+        let mut p = build_pipeline_interactive(
+            "<section><table><tr><td id=c><div id=a></div><div id=b></div></td></tr></table></section>",
+            &format!("{owner}{{position:relative}}td{{height:50px;vertical-align:middle;padding:0}}#a{{position:absolute}}div{{width:10px;height:10px}}"));
+        re_render(&mut p);
+        let c = rect(&p, "c").unwrap();
+        assert_eq!(rect(&p, "a").unwrap().origin.y - c.origin.y, 20., "{owner}");
+    }
+}
+
+#[test]
+fn outer_alignment_moves_a_nested_cells_positioned_child_once() {
+    let mut p = build_pipeline_interactive(
+        "<table><tr><td id=o><table><tr><td id=i><div id=a></div></td></tr></table></td></tr></table>",
+        "table{border-spacing:0}td{vertical-align:middle;padding:0}#o{height:80px}#i{position:relative;width:50px;height:20px}#a{position:absolute;top:0;left:0;width:10px;height:10px}");
+    re_render(&mut p);
+    let inner = rect(&p, "i").unwrap();
+    assert_eq!(inner.origin.y - rect(&p, "o").unwrap().origin.y, 30.);
+    assert_eq!(rect(&p, "a").unwrap().origin, inner.origin);
+}
+
+#[test]
+fn cell_padding_edge_anchors_positioned_boxes_with_inline_or_column_content() {
+    for (content, css) in [
+        ("", ""),
+        ("text", ""),
+        ("<div style='height:10px'></div>", "column-count:2"),
+    ] {
+        let mut p = build_pipeline_interactive(
+            &format!("<table><tr><td id=c><div id=a></div>{content}</td></tr></table>"),
+            &format!("td{{position:relative;height:50px;width:50px;padding:0;vertical-align:middle;{css}}}#a{{position:absolute;top:0;left:0;width:10px;height:10px}}"));
+        re_render(&mut p);
+        assert_eq!(
+            rect(&p, "a").unwrap().origin,
+            rect(&p, "c").unwrap().origin,
+            "{content}"
+        );
+    }
+}
+
+#[test]
+fn cell_alignment_in_vertical_writing_modes() {
+    for (mode, align, offset) in [
+        ("vertical-rl", "bottom", 0.),
+        ("vertical-rl", "top", 40.),
+        ("vertical-lr", "bottom", 40.),
+        ("vertical-lr", "top", 0.),
+        ("vertical-rl", "middle", 20.),
+    ] {
+        let mut p = build_pipeline_interactive("<table><tr><td id=c><div id=a></div></td></tr></table>",
+            &format!("table{{writing-mode:{mode}}}td{{width:50px;padding:0;vertical-align:{align}}}div{{width:10px;height:10px}}"));
+        re_render(&mut p);
+        assert_eq!(
+            rect(&p, "a").unwrap().origin.x - rect(&p, "c").unwrap().origin.x,
+            offset,
+            "{mode} {align}"
+        );
+    }
+}
+
+#[test]
+fn spanning_cell_contributes_its_first_baseline() {
+    let mut p = build_pipeline_interactive(
+        "<section><table id=x><tr><td rowspan=2 style='vertical-align:baseline'><table><tr><td><div></div></table><div></div><td><div></div><tr><td><div></div></table><table id=y><tr><td><div></div></table></section>",
+        "section{display:flex;align-items:baseline}table{border-spacing:0}td{padding:0;vertical-align:top}div{height:20px;width:20px}");
+    re_render(&mut p);
+    assert_eq!(
+        rect(&p, "x").unwrap().origin.y,
+        rect(&p, "y").unwrap().origin.y
+    );
+}
+
+#[test]
+fn cell_height_is_a_minimum() {
+    let mut p = build_pipeline_interactive(
+        "<table><tr><td id=c><div></div></td></tr></table>",
+        "td{height:10px;padding:0}div{height:50px}",
+    );
+    re_render(&mut p);
+    assert_eq!(rect(&p, "c").unwrap().size.height, 50.);
+}
+
+#[test]
+fn table_border_colors_follow_groups_rules_and_frame() {
+    use elidex_plugin::{ComputedStyle, CssColor};
+    for (attrs, table_color, cell_color) in [
+        ("", CssColor::RED, CssColor::GREEN),
+        ("rules=RoWs", CssColor::BLACK, CssColor::BLACK),
+        ("frame=HsIdEs", CssColor::BLACK, CssColor::GREEN),
+        (
+            "rules=unknown frame=unknown",
+            CssColor::RED,
+            CssColor::GREEN,
+        ),
+    ] {
+        let p = page(
+            &format!(
+                "<table id=t {attrs}><tbody id=g><tr id=r><td id=a></td></tr></tbody></table>"
+            ),
+            "table{color:red}tbody,tr{color:blue}td{color:green}",
+        );
+        for (name, expected) in [
+            ("t", table_color),
+            ("g", table_color),
+            ("r", table_color),
+            ("a", cell_color),
+        ] {
+            let style = p.dom.world().get::<&ComputedStyle>(id(&p, name)).unwrap();
+            for border in [
+                style.border_top,
+                style.border_right,
+                style.border_bottom,
+                style.border_left,
+            ] {
+                assert_eq!(border.color, expected, "{attrs} #{name}");
+            }
+        }
+    }
+}
+
+/// Until #11-table-visibility-collapse-tracks, the ordinary `[hidden]` rule
+/// must keep winning over each track's default display.
+#[test]
+fn hidden_tracks_do_not_reappear() {
+    use elidex_plugin::{ComputedStyle, Display};
+    let p = page("<table><colgroup hidden></colgroup><colgroup><col hidden></colgroup><thead hidden></thead><tbody hidden></tbody><tbody><tr hidden><td></td></tr></tbody><tfoot hidden></tfoot></table>", "");
+    for tag in ["colgroup", "col", "thead", "tbody", "tr", "tfoot"] {
+        let node = p
+            .dom
+            .query_by_tag(tag)
+            .into_iter()
+            .find(|&e| p.dom.get_attribute(e, "hidden").is_some())
+            .unwrap();
+        assert_eq!(
+            p.dom.world().get::<&ComputedStyle>(node).unwrap().display,
+            Display::None,
+            "{tag}"
+        );
+    }
+}
+
+#[test]
+fn direct_table_form_cannot_generate_a_box() {
+    let mut p = page(
+        "<table id=t></table><form id=f></form>",
+        "form{display:block!important;height:20px}",
+    );
+    assert!(rect(&p, "f").is_some());
+    eval(
+        &mut p,
+        "document.getElementById('t').appendChild(document.getElementById('f'))",
+    );
+    re_render(&mut p);
+    assert!(rect(&p, "f").is_none());
+    let style = p
+        .dom
+        .world()
+        .get::<&elidex_plugin::ComputedStyle>(id(&p, "f"))
+        .unwrap();
+    assert_eq!(style.display, elidex_plugin::Display::None);
+}
+
+#[test]
+fn table_cells_inherit_the_rows_vertical_alignment() {
+    const HTML: &str = "<table id=t><thead><tr id=r><td id=a><div id=short></div></td><th id=b><div id=tall></div></th></tr></thead></table>";
+    let layout = |extra: &str, direct: bool| {
+        let mut p = page(
+            HTML,
+            &format!(
+                "th,td{{height:auto;padding:0}}#short{{height:10px}}#tall{{height:50px}}{extra}"
+            ),
+        );
+        if direct {
+            eval(
+                &mut p,
+                "document.getElementById('t').appendChild(document.getElementById('r'))",
+            );
+            assert_eq!(p.dom.get_parent(id(&p, "r")), Some(id(&p, "t")));
+            re_render(&mut p);
+        }
+        let cell = rect(&p, "a").unwrap();
+        let offset = rect(&p, "short").unwrap().origin.y - cell.origin.y;
+        (offset, cell.size, rect(&p, "t").unwrap().size)
+    };
+    for direct in [false, true] {
+        assert_eq!(layout("", direct).0, 20.0);
+        assert_eq!(layout("tr{vertical-align:bottom}", direct).0, 40.0);
+        assert_eq!(
+            layout("tr{vertical-align:bottom}td{vertical-align:top}", direct).0,
+            0.0
+        );
+        assert_eq!(
+            layout("#short{height:50px}", direct),
+            layout("#short{height:50px}tr{vertical-align:top}", direct)
+        );
+    }
+}
+
+#[test]
 fn text_is_painted_in_its_cell() {
     let div = "<div class='table'>\
         <div class='row'><div class='cell'>A</div><div class='cell'>BB</div></div>\
@@ -132,6 +349,18 @@ fn text_is_painted_in_its_cell() {
             re_render(&mut p);
         }
     }
+}
+
+#[test]
+fn table_cell_height_hint_aligns_its_content() {
+    let mut p = build_pipeline_interactive(
+        "<table><tr><td id=cell height=50><div id=child></div></td></tr></table>",
+        "td{vertical-align:middle;padding:0}div{height:10px}",
+    );
+    re_render(&mut p);
+    let cell = rect(&p, "cell").unwrap();
+    assert_eq!(cell.size.height, 50.0);
+    assert_eq!(rect(&p, "child").unwrap().origin.y - cell.origin.y, 20.0);
 }
 
 #[test]
@@ -495,21 +724,22 @@ fn a_cell_over_two_columns_fills_them_from_right_to_left() {
     assert_eq!(rect(&p, "c"), Some(Rect::new(60., 50., 40., 30.)));
 }
 
-/// Percentage padding refers to the width of the table, also where the row gets its height.
+/// CSS 2 §17.5.3. The 20px line exceeds the specified 10px height. Each side adds
+/// 10% of the 200px table width, giving a 60px row.
 #[test]
 fn rows_have_room_for_percentage_padding() {
     let p = page(
         GROUPED,
         "table { table-layout: fixed; width: 200px; border-spacing: 0 } \
-         td { width: auto; height: 10px; padding: 10% }",
+         td { width: auto; height: 10px; line-height: 20px; padding: 10% }",
     );
     for (name, x, y) in [
         ("a", 0., 0.),
         ("b", 100., 0.),
-        ("c", 0., 50.),
-        ("d", 100., 50.),
+        ("c", 0., 60.),
+        ("d", 100., 60.),
     ] {
-        assert_eq!(rect(&p, name), Some(Rect::new(x, y, 100., 50.)), "#{name}");
+        assert_eq!(rect(&p, name), Some(Rect::new(x, y, 100., 60.)), "#{name}");
     }
 }
 

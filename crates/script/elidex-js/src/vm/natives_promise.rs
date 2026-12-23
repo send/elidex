@@ -790,13 +790,14 @@ pub(super) fn native_promise_constructor(
 /// `Promise.reject` (ECMA-262 §27.5.4.6).
 pub(super) fn native_promise_reject(
     ctx: &mut NativeContext<'_>,
-    _this: JsValue,
+    this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
+    let JsValue::Object(ctor) = this else {
+        return Err(VmError::type_error("Expected a Promise constructor"));
+    };
     let reason = args.first().copied().unwrap_or(JsValue::Undefined);
-    let id = create_promise(ctx.vm);
-    let _ = settle_promise(ctx.vm, id, true, reason);
-    Ok(JsValue::Object(id))
+    super::natives_promise_capability::static_call(ctx.vm, ctor, true, reason).map(JsValue::Object)
 }
 
 /// `Promise.prototype.then(onFulfilled, onRejected)` — §27.5.5.4
@@ -828,18 +829,17 @@ pub(super) fn native_promise_prototype_catch(
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let JsValue::Object(src) = this else {
-        return Err(VmError::type_error(
-            "Promise.prototype.catch called on non-object",
-        ));
-    };
-    if !matches!(ctx.get_object(src).kind, ObjectKind::Promise(_)) {
-        return Err(VmError::type_error(
-            "Promise.prototype.catch called on non-Promise",
-        ));
-    }
-    let on_rejected = coerce_then_handler(ctx, args.first().copied())?;
-    then_impl(ctx.vm, src, None, on_rejected)
+    let then = ctx
+        .vm
+        .get_property_val(this, ctx.vm.well_known.window_then)?;
+    ctx.vm.call_value(
+        then,
+        this,
+        &[
+            JsValue::Undefined,
+            args.first().copied().unwrap_or(JsValue::Undefined),
+        ],
+    )
 }
 
 /// PerformPromiseThen (ECMA-262 §27.5.5.4.1 steps 3–6) selects each handler
@@ -886,22 +886,25 @@ pub(super) fn native_queue_microtask(
     Ok(JsValue::Undefined)
 }
 
-/// User-visible `.then` entry: always allocates a derived Promise and
-/// returns it as the result of the call.
+/// Allocate the species capability before touching the source reaction lists.
 pub(super) fn then_impl(
     vm: &mut VmInner,
     src: ObjectId,
     on_fulfilled: Option<ObjectId>,
     on_rejected: Option<ObjectId>,
 ) -> Result<JsValue, VmError> {
-    let capability = create_promise(vm);
-    then_impl_internal(
-        vm,
-        src,
-        on_fulfilled,
-        on_rejected,
-        ReactionTarget::Capability(capability),
-    )?;
+    let mut roots = vm.push_stack_scope();
+    roots.stack.push(JsValue::Object(src));
+    roots.stack.extend(
+        on_fulfilled
+            .into_iter()
+            .chain(on_rejected)
+            .map(JsValue::Object),
+    );
+    let ctor = super::natives_promise_capability::species(&mut roots, src)?;
+    let (capability, target) =
+        super::natives_promise_capability::capability(&mut roots, ctor, None)?;
+    then_impl_internal(&mut roots, src, on_fulfilled, on_rejected, target)?;
     Ok(JsValue::Object(capability))
 }
 
