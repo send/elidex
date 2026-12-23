@@ -12,7 +12,9 @@ use super::{CompileError, CompileErrorKind};
 use crate::scope::{ScopeAnalysis, ScopeKind};
 
 use super::expr::{compile_expr, compile_property_key};
-use super::expr_class_field::{define_static_field, evaluate_field_key, StaticField};
+use super::expr_class_field::{
+    define_static_field, evaluate_field_key, set_instance_elements, Field,
+};
 use super::expr_function::{compile_nested_function, compile_static_block, FunctionCreation};
 
 // ── Class compilation ──────────────────────────────────────────────
@@ -335,8 +337,7 @@ fn compile_class_in_scope(
 
     // 3. First walk, in source order (§15.7.14 step 26): define the methods
     // and accessors, and evaluate the fields' computed keys
-    // (ClassElementEvaluation, §15.7.13).  A static field's key waits in a
-    // hidden local for the second walk.
+    // (ClassElementEvaluation, §15.7.13), which wait in hidden locals.
     let mut key_slots: Vec<Option<u16>> = Vec::with_capacity(class.body.len());
     for member in &class.body {
         let key_slot = match &member.kind {
@@ -451,8 +452,8 @@ fn compile_class_in_scope(
                 }
                 None
             }
-            ClassMemberKind::Property { key, is_static, .. } => {
-                evaluate_field_key(fc, prog, analysis, func_scopes, key, *is_static)?
+            ClassMemberKind::Property { key, .. } => {
+                evaluate_field_key(fc, prog, analysis, func_scopes, key)?
             }
         };
         key_slots.push(key_slot);
@@ -476,6 +477,10 @@ fn compile_class_in_scope(
         }
     }
 
+    // §15.7.14 step 30: record the instance fields before any static element
+    // runs (one can construct an instance).
+    set_instance_elements(fc, prog, analysis, func_scopes, class, &key_slots)?;
+
     // 4. Second walk, in source order (§15.7.14 step 32): the static fields
     // and static blocks, each with the class as `this`.
     for (member, key_slot) in class.body.iter().zip(key_slots) {
@@ -486,16 +491,16 @@ fn compile_class_in_scope(
                 is_static: true,
                 ..
             } => {
-                let field = StaticField::Public { key, key_slot };
-                define_static_field(fc, prog, analysis, func_scopes, &field, *value, member.span)?;
+                let field = Field::Public { key, key_slot };
+                define_static_field(fc, prog, analysis, func_scopes, field, *value, member.span)?;
             }
             ClassMemberKind::PrivateField {
                 name,
                 value,
                 is_static: true,
             } => {
-                let field = StaticField::Private(*name);
-                define_static_field(fc, prog, analysis, func_scopes, &field, *value, member.span)?;
+                let field = Field::Private(*name);
+                define_static_field(fc, prog, analysis, func_scopes, field, *value, member.span)?;
             }
             ClassMemberKind::StaticBlock(stmts) => {
                 // Static blocks execute as strict, with `this` bound to the class.

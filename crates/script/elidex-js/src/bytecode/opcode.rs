@@ -338,6 +338,10 @@ pub enum Op {
     /// §7.3.6 CreateDataPropertyOrThrow (a field's definition, §7.3.32
     /// DefineField step 6.b). `[object key value -- object]`
     DefineField,
+    /// Operand: u16 (N, the number of computed keys). Record a class's public
+    /// instance fields on its constructor (ECMA-262 §15.7.14
+    /// ClassDefinitionEvaluation step 30). `[ctor key1..keyN init -- ctor]`
+    SetInstanceElements,
     /// Operand: u8 (argc). `[arg0..argN -- this]`
     ///
     /// `new.target` is NOT a stack operand — the dispatcher reads it
@@ -574,6 +578,7 @@ impl Op {
             | Self::CreateClass
             | Self::DefineMethod
             | Self::DefineField
+            | Self::SetInstanceElements
             | Self::SetPrototype
             | Self::AssertConstructor
             | Self::CreateArguments
@@ -702,6 +707,7 @@ impl Op {
             | Self::GetUpvalue
             | Self::SetUpvalue
             | Self::GetModuleVar
+            | Self::SetInstanceElements
             | Self::ObjectRest => 2,
             Self::IncLocal | Self::DecLocal => 3,
             Self::PushConst

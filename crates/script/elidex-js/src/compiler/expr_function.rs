@@ -222,7 +222,7 @@ impl FunctionCreation {
     }
 }
 
-fn parameter_count(len: usize) -> Result<u16, CompileError> {
+pub(super) fn parameter_count(len: usize) -> Result<u16, CompileError> {
     u16::try_from(len).map_err(|_| CompileError::limit("parameter count"))
 }
 

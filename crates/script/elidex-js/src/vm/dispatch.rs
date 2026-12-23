@@ -1003,6 +1003,10 @@ impl VmInner {
                     // stay rooted until the property is defined.
                     self.op_define_computed(super::shape::PropertyAttrs::DATA, entry_frame_depth)?;
                 }
+                Op::SetInstanceElements => {
+                    let key_count = usize::from(self.read_u16_op());
+                    self.op_set_instance_elements(key_count)?;
+                }
                 Op::SetPrototype => {
                     // `[child parent -- child]` — set child.[[Prototype]] = parent.
                     // parent must be Object or Null. Used by class-chain setup

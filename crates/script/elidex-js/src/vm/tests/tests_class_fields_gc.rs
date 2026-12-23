@@ -2,7 +2,8 @@
 //! dropped: what the constructor's instance-elements record keeps, and what
 //! the initializers' frame keeps.
 
-use super::super::value::JsValue;
+use super::super::instance_elements::InstanceElements;
+use super::super::value::{JsValue, ObjectId, ObjectKind, PropertyKey};
 use super::super::Vm;
 use super::helpers::{arm_gc_at_alloc, armed_gc_fired};
 use super::tests_eval_result_root_gc::install_arm_gc;
@@ -11,6 +12,79 @@ fn text(vm: &mut Vm, source: &str) -> String {
     match vm.eval(source) {
         Ok(JsValue::String(id)) => vm.get_string(id),
         other => panic!("{other:?}: {source}"),
+    }
+}
+
+fn constructor(vm: &mut Vm, source: &str) -> ObjectId {
+    match vm.eval(source) {
+        Ok(JsValue::Object(id)) => id,
+        other => panic!("{other:?}: {source}"),
+    }
+}
+
+fn record(vm: &Vm, ctor: ObjectId) -> &InstanceElements {
+    let ObjectKind::Function(function) = &vm.inner.get_object(ctor).kind else {
+        panic!("not a function");
+    };
+    function.instance_elements.as_ref().expect("a record")
+}
+
+/// The computed keys the record of `ctor` holds, as strings.
+fn recorded_keys(vm: &Vm, ctor: ObjectId) -> Vec<String> {
+    let key = |key: &PropertyKey| match key {
+        PropertyKey::String(id) => vm.get_string(*id),
+        PropertyKey::Symbol(_) => "symbol".to_string(),
+    };
+    record(vm, ctor).computed_keys.iter().map(key).collect()
+}
+
+/// The constructor alone keeps its record: the key, and an initializer that
+/// can be called.
+#[test]
+fn the_record_survives_a_collection() {
+    let mut vm = Vm::new();
+    let ctor = constructor(
+        &mut vm,
+        "globalThis.C = (function () { let n = 0; class C { [++n] = 7; } return C; })();",
+    );
+    vm.inner.collect_garbage();
+    assert_eq!(recorded_keys(&vm, ctor), ["1"]);
+    let initializer = record(&vm, ctor).initializer;
+    let receiver = constructor(&mut vm, "globalThis.o = {}; o;");
+    let key = JsValue::String(vm.inner.strings.intern("1"));
+    vm.inner
+        .call(initializer, JsValue::Object(receiver), &[key])
+        .unwrap();
+    assert_eq!(text(&mut vm, "JSON.stringify(o);"), "{\"1\":7}");
+}
+
+/// The key is evaluated with the class (ECMA-262 §15.7.10 step 1), before any
+/// instance is made.
+#[test]
+fn the_record_holds_the_key_before_the_first_construction() {
+    for class in ["class C { [++n] = 1; }", "class C { [++n]; }"] {
+        let mut vm = Vm::new();
+        let ctor = constructor(&mut vm, &format!("globalThis.n = 0; {class} C;"));
+        assert_eq!(text(&mut vm, "'' + n;"), "1");
+        assert_eq!(recorded_keys(&vm, ctor), ["1"]);
+    }
+}
+
+/// The constructor, its record and the initializer's captured class name form
+/// a cycle, which a collection frees.
+#[test]
+fn a_dropped_class_is_collected_with_its_initializer() {
+    let mut vm = Vm::new();
+    let ctor = constructor(
+        &mut vm,
+        "(function () { class D { ['k' + 1] = D; } return D; })();",
+    );
+    let initializer = record(&vm, ctor).initializer;
+    // The value of the script that made the class no longer holds it.
+    vm.eval("0;").unwrap();
+    vm.inner.collect_garbage();
+    for id in [ctor, initializer] {
+        assert!(vm.inner.objects[id.0 as usize].is_none(), "{id:?} is kept");
     }
 }
 
