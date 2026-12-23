@@ -744,7 +744,9 @@ define_well_known_strings! {
         // close() with an invalid code throws InvalidAccessError
         // (§9.3.4 step 1) — both are spec-mandated DOMException
         // names, not generic JS error types.
+        dom_exc_network_error => "NetworkError",
         dom_exc_security_error => "SecurityError",
+        dom_exc_type_mismatch_error => "TypeMismatchError",
         dom_exc_invalid_access_error => "InvalidAccessError",
         // Added with D-15 PR-B `#11-shadow-innerhtml-mixin`: the
         // `outerHTML` setter throws NoModificationAllowedError when the

@@ -2,15 +2,6 @@
 
 use url::Url;
 
-/// Allowed JavaScript MIME types for SW scripts.
-const ALLOWED_MIME_TYPES: &[&str] = &[
-    "text/javascript",
-    "application/javascript",
-    "application/x-javascript",
-    "application/ecmascript",
-    "text/ecmascript",
-];
-
 /// A typed Service Worker registration failure (WHATWG SW §3.4.3 register).
 ///
 /// The variant is the JS exception the failure surfaces as, so an
@@ -165,10 +156,8 @@ pub fn validate_service_worker_allowed(
 
 /// Validate a SW script's MIME type.
 pub fn validate_mime_type(content_type: &str) -> bool {
-    let mime = content_type.split(';').next().unwrap_or("").trim();
-    ALLOWED_MIME_TYPES
-        .iter()
-        .any(|&allowed| mime.eq_ignore_ascii_case(allowed))
+    elidex_api_fetch::script_mime_essence(content_type)
+        .is_some_and(elidex_api_fetch::is_javascript_mime_essence)
 }
 
 /// Check if a URL represents a secure context.
@@ -305,6 +294,8 @@ mod tests {
         assert!(validate_mime_type("application/javascript"));
         assert!(validate_mime_type("text/javascript; charset=utf-8"));
         assert!(validate_mime_type("TEXT/JAVASCRIPT"));
+        assert!(validate_mime_type("text/plain, text/javascript1.5"));
+        assert!(!validate_mime_type("text/javascript, text/plain"));
         assert!(!validate_mime_type("text/plain"));
         assert!(!validate_mime_type("text/html"));
     }

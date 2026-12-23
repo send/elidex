@@ -764,6 +764,7 @@ fn window_receiver_restricted_properties_and_identity_survive_gc() {
         "Object.getOwnPropertySymbols(parent).length === 3",
         "Object.getOwnPropertySymbols(parent)[0] === Symbol.toStringTag",
         "Object.getOwnPropertySymbols(parent)[1] === Symbol.hasInstance",
+        "try { ({}) instanceof parent; false } catch (e) { e.name === 'TypeError' }",
         "Object.getOwnPropertySymbols(parent)[2] === Symbol.isConcatSpreadable",
         "typeof Reflect === 'undefined' || Reflect.ownKeys(parent).length === 5",
         "Object.getOwnPropertyDescriptor(parent,'postMessage').configurable === true",

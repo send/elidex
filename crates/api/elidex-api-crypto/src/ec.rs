@@ -485,44 +485,42 @@ pub(crate) fn verify(
 // ECDH deriveBits (WebCrypto §24.4.2)
 // ---------------------------------------------------------------------------
 
-/// ECDH `deriveBits` (WebCrypto §24.4.2): validate the §24.4.2
-/// InvalidAccessError precedence against the base key (steps 6, 2, 7, 8, in that
-/// order; the step-5 length check runs last, at step 11's `truncate_to_length`),
-/// perform the ECDH primitive (RFC 6090 §4) yielding the shared secret (the
-/// field-element-to-octet-string X coordinate, `coordinate_len` bytes), then
-/// apply the step-11 length semantics.  `peer` is the VM-extracted
-/// [`EcdhKeyDeriveParams.public`][EcdhPeer]; the §14.3.8 name + `deriveBits`-
-/// usage gate ran in [`crate::ops::derive_bits`] / [`crate::ops::derive_key`].
-/// ⚠ This order contradicts WebCrypto §24.4.2 (peer checks first); tracked by
-/// `#11-webcrypto-ecdh-derive-bits-check-order`.
-///
-/// `length` semantics differ from the KDFs: `None` returns the **full**
-/// secret (not an OperationError); `Some(len)` returns the first `len` bits
-/// (sub-byte aligned, masking the final octet), or an OperationError if `len`
-/// exceeds the secret's bit length.
+/// WebCrypto §24.4.2, ECDH deriveBits. The caller checks the base key
+/// algorithm and usage before this algorithm-specific validation.
 pub(crate) fn derive_bits(
     base_key: &CryptoKeyData,
     peer: &EcdhPeer,
     length: Option<u32>,
 ) -> Result<Vec<u8>, AlgorithmError> {
-    // step 6: the base key must be private.
-    let scalar = ec_private_scalar(base_key)?;
-    let curve = base_key
-        .algorithm
-        .named_curve()
-        .expect("an ECDH base key has a curve");
-    // step 2: the peer must be public.
+    // Steps 2–3 validate the peer before using its curve.
     if peer.key_type != KeyType::Public {
         return Err(invalid_access("the ECDH public key is not a public key"));
     }
-    // step 7: the peer's algorithm name must equal the base key's (ECDH).
+    if peer.algorithm != crate::AlgorithmName::Ecdh {
+        return Err(invalid_access("the public key algorithm is not ECDH"));
+    }
+    // Steps 4–5 use the public key, even if the base key has a different curve.
+    let peer_curve = peer
+        .curve
+        .ok_or_else(|| invalid_access("the ECDH public key has no curve"))?;
+    if length.is_some_and(|bits| bits as usize > peer_curve.coordinate_len() * 8) {
+        return Err(operation(
+            "the requested length exceeds the ECDH shared secret",
+        ));
+    }
+    // Steps 6–7 check the base key.
+    let scalar = ec_private_scalar(base_key)?;
     if peer.algorithm != base_key.algorithm.name() {
         return Err(invalid_access(
             "the ECDH public key algorithm does not match the base key",
         ));
     }
+    let curve = base_key
+        .algorithm
+        .named_curve()
+        .expect("an ECDH base key has a curve");
     // step 8: the peer's curve must equal the base key's.
-    if peer.curve != Some(curve) {
+    if peer_curve != curve {
         return Err(invalid_access(
             "the ECDH public key curve does not match the base key",
         ));

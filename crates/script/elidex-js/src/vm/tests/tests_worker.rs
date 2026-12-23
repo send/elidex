@@ -383,6 +383,23 @@ fn import_scripts_parses_every_url_first() {
 }
 
 #[test]
+fn import_scripts_failed_fetch_throws_network_error_without_url() {
+    let helper = "https://other.example/helper.js";
+    with_worker_vm("", WORKER_URL, true, |vm| {
+        vm.install_network_handle(Rc::new(NetworkHandle::mock_with_responses(vec![(
+            Url::parse(helper).unwrap(),
+            Err(format!("unavailable: {helper}")),
+        )])));
+        assert!(eval_bool_on(
+            vm,
+            "try { importScripts('https://other.example/helper.js'); false } \
+             catch (e) { e instanceof DOMException && e.name === 'NetworkError' && e.code === 19 \
+                         && !e.message.includes('other.example') }"
+        ));
+    });
+}
+
+#[test]
 fn import_scripts_rejects_non_js_mime() {
     let helper = "https://example.com/app/helper.js";
     let response = js_response(helper, "text/html", b"globalThis.imported = 1;");
@@ -392,8 +409,8 @@ fn import_scripts_rejects_non_js_mime() {
             Ok(response),
         )])));
         assert!(
-            vm.eval("importScripts('helper.js');").is_err(),
-            "non-JavaScript MIME must reject (WHATWG HTML §10.2.4)"
+            matches!(vm.eval("try { importScripts('helper.js'); false } catch (e) { e.name === 'NetworkError' }"), Ok(JsValue::Boolean(true))),
+            "HTML imported script step 7 must throw NetworkError"
         );
     });
 }
@@ -652,11 +669,8 @@ fn worker_thread_accepts_sibling_network_handle() {
 }
 
 #[test]
-fn worker_data_url_non_js_mime_rejected() {
-    // `data:text/html,...` is not a JavaScript MIME essence — the fetch/decode
-    // step must reject it (WHATWG HTML §10.2.4) rather than evaluate the HTML
-    // as script (F-R9-1).
-    let url = Url::parse("data:text/html,<h1>hi</h1>").unwrap();
+fn worker_data_url_skips_mime_check() {
+    let url = Url::parse("data:text/plain,postMessage(42);close()").unwrap();
     let handle = spawn_worker(String::new(), move |ch| {
         run_worker(
             &url,
@@ -669,8 +683,8 @@ fn worker_data_url_non_js_mime_rejected() {
         );
     });
     match recv_next(&handle) {
-        Some(WorkerToParent::Error { .. } | WorkerToParent::Closed) => {}
-        other => panic!("expected error/close for non-JS data: MIME, got {other:?}"),
+        Some(WorkerToParent::PostMessage { data }) => assert_eq!(data, "42"),
+        other => panic!("expected data URL script message, got {other:?}"),
     }
 }
 

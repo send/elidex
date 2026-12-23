@@ -226,51 +226,39 @@ fn native_crypto_get_random_values(
     require_crypto_this(ctx, this, "getRandomValues")?;
     let view_val = args.first().copied().unwrap_or(JsValue::Undefined);
 
-    // §10.1.1 step 1 — type check.  Allow-list of integer TypedArrays
-    // (Int8/Uint8/Uint8Clamped/Int16/Uint16/Int32/Uint32/BigInt64/
-    // BigUint64); Float32/Float64/DataView/non-TypedArray reject
-    // with TypeError.
-    // ⚠ Contradicts WebCrypto §10.1.1 step 1 (TypeMismatchError); tracked by
-    // `#11-webcrypto-getrandomvalues-type-mismatch-error`.
+    // Web IDL converts ArrayBufferView before WebCrypto §10.1.1.
+    let not_view = || VmError::type_error("getRandomValues requires an ArrayBufferView");
     let JsValue::Object(view_id) = view_val else {
-        return Err(VmError::type_error(
-            "Failed to execute 'getRandomValues' on 'Crypto': \
-             parameter 1 is not of type '(Int8Array or Int16Array or \
-             Int32Array or BigInt64Array or Uint8Array or Uint16Array \
-             or Uint32Array or BigUint64Array or Uint8ClampedArray)'",
-        ));
+        return Err(not_view());
     };
-    let (buffer_id, byte_offset, byte_length) = match ctx.vm.get_object(view_id).kind {
+    let (buffer_id, byte_offset, byte_length, integer_view) = match ctx.vm.get_object(view_id).kind
+    {
         ObjectKind::TypedArray {
             element_kind,
             buffer_id,
             byte_offset,
             byte_length,
-        } => match element_kind {
-            ElementKind::Int8
-            | ElementKind::Uint8
-            | ElementKind::Uint8Clamped
-            | ElementKind::Int16
-            | ElementKind::Uint16
-            | ElementKind::Int32
-            | ElementKind::Uint32
-            | ElementKind::BigInt64
-            | ElementKind::BigUint64 => (buffer_id, byte_offset, byte_length),
-            ElementKind::Float32 | ElementKind::Float64 => {
-                return Err(VmError::type_error(
-                    "Failed to execute 'getRandomValues' on 'Crypto': \
-                     The provided ArrayBufferView is of type 'Float' which is not an integer array type.",
-                ));
-            }
-        },
-        _ => {
-            return Err(VmError::type_error(
-                "Failed to execute 'getRandomValues' on 'Crypto': \
-                 parameter 1 is not of type '(Int8Array or Int16Array or \
-                 Int32Array or BigInt64Array or Uint8Array or Uint16Array \
-                 or Uint32Array or BigUint64Array or Uint8ClampedArray)'",
-            ));
+        } => {
+            let integer = matches!(
+                element_kind,
+                ElementKind::Int8
+                    | ElementKind::Uint8
+                    | ElementKind::Uint8Clamped
+                    | ElementKind::Int16
+                    | ElementKind::Uint16
+                    | ElementKind::Int32
+                    | ElementKind::Uint32
+                    | ElementKind::BigInt64
+                    | ElementKind::BigUint64
+            );
+            (buffer_id, byte_offset, byte_length, integer)
         }
+        ObjectKind::DataView {
+            buffer_id,
+            byte_offset,
+            byte_length,
+        } => (buffer_id, byte_offset, byte_length, false),
+        _ => return Err(not_view()),
     };
 
     // WebIDL `BufferSource` boundary detach check per ECMA-262
@@ -288,6 +276,14 @@ fn native_crypto_get_random_values(
         return Err(VmError::type_error(
             "Failed to execute 'getRandomValues' on 'Crypto': \
              The provided ArrayBufferView is detached.",
+        ));
+    }
+
+    // WebCrypto §10.1.1 step 1 precedes the quota check.
+    if !integer_view {
+        return Err(VmError::dom_exception(
+            ctx.vm.well_known.dom_exc_type_mismatch_error,
+            "Failed to execute 'getRandomValues' on 'Crypto': expected an integer typed array",
         ));
     }
 
