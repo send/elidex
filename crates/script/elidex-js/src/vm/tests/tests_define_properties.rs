@@ -1,5 +1,5 @@
-//! ECMA-262 §§20.1.2.2–3.1.
-use super::{eval_bool, tests_eval_result_root_gc::install_arm_gc, Vm};
+//! ECMA-262 §§20.1.2.2–20.1.2.3.1.
+use super::{eval_bool, Vm};
 use crate::vm::value::JsValue;
 
 #[test]
@@ -72,20 +72,25 @@ fn abrupt_conversion_writes_nothing_but_failed_definition_keeps_prior_writes() {
 #[test]
 fn creation_roots_target_and_previously_converted_fields() {
     let mut vm = Vm::new();
-    install_arm_gc(&mut vm);
+    // Native calls suppress allocation-triggered GC. Collect synchronously
+    // inside the getter and check the hook's result on the created object.
+    let collect = vm.inner.create_native_function("collect", |ctx, _, _| {
+        ctx.vm.collect_garbage();
+        Ok(JsValue::Boolean(true))
+    });
+    vm.set_global("collect", JsValue::Object(collect));
     assert_eq!(
         vm.eval(
             "const o=Object.create(null,{
-         get x(){return {value:{n:7}}},
-         get y(){return {get(){return this.x.n},set(v){this.x.n=v}}},
-         get z(){__armGc();return {value:{}}}});
+         get x(){return {get value(){return {n:7}}}},
+         get y(){return {get get(){return function(){return this.x.n}},get set(){return function(v){this.x.n=v}}}},
+         get z(){return {value:collect()}}});
          const before=o.y; o.y=8;
-         Object.getPrototypeOf(o)===null && before===7 && o.y===8"
+         Object.getPrototypeOf(o)===null && o.z && before===7 && o.y===8"
         )
         .unwrap(),
         JsValue::Boolean(true)
     );
-    assert!(!vm.inner.force_gc_before_next_alloc);
 }
 
 #[test]
