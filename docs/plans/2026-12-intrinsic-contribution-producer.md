@@ -353,7 +353,7 @@ In the order of §1.
 | PR 1 | `min_content_inline_size` and `max_content_inline_size` (one function over collected items returns both, §7.1(c)); `explicit_intrinsic` (replaced by the box rule); `inner_intrinsic_sizes`; the pass in `compute_block_intrinsic` that hands every child to the inline measure after the child loop; the hand-written margin additions in `compute_block_intrinsic`, `collect_child_intrinsic_sizes` and `compute_grid_intrinsic`; the style write in `collect_grid_items` (moved to `layout_grid` until the writer-removal PR (PM 2755)); the inline derivation of `child_containing_block` in `layout_block_inner`, and the three other hand-built copies of the same "specified then constrained" composition: `resolved_height` in elidex-layout-flex's lib.rs, `definite_height` in elidex-layout-multicol's lib.rs (`limits` then `clamp_min_max`), and the float's width in `layout_float` (block/children/helpers.rs) (all moved into `AxisSizing::definite_content_size` (NEW), which layout and the measure call, §7.1(b); §10.1 D36) | `max_content_width` still walks for floats and absolutely positioned boxes, and passes "atomics count zero" to the inline measure, as today. The floor for an inline box's edges (§7.1(d)) stays until the line-box memo's PR-1b |
 | Entry PR | `GridIntrinsicFn` and its parameter; `ChildLayoutFn` as a separate parameter and field; the `match` on `display` in `compute_intrinsic_sizes` of elidex-layout-block (§5.2) | The table and flex measures are still in elidex-layout-block |
 | Text-item PR | The two places that skip a child without a style, in `collect_grid_items` and in `collect_flex_items`; the copy of the grouping rule in `collect_child_intrinsic_sizes`; the painter's own run collection and its fallback inside a flex or grid container (§6.4) | Element items are still probed |
-| PR 5 | The probe layouts in `collect_flex_items` and `compute_automatic_minimum`; `collect_child_intrinsic_sizes` (the flex measure reads flex layout's item list); `compute_flex_intrinsic` leaves elidex-layout-block for the flex crate | Nothing for flex |
+| PR 5 | The probe layouts in `collect_flex_items` and `compute_automatic_minimum` where the main axis is the item's inline axis; `collect_child_intrinsic_sizes` (the flex measure reads flex layout's item list); `compute_flex_intrinsic` leaves elidex-layout-block for the flex crate. In a column the probe in `collect_flex_items` stays, as the item's one probe, and the measuring call in `layout_items_cross` goes instead, except for an item whose inline size depends on its block size (docs/plans/2026-12-layout-reuse-within-pass.md §5.1) | Nothing for a row; one probe per item of a column |
 | PR 4 | The two probe layouts in `measure_item_content` and the style save and restore around them | Nothing for grid |
 | PR 2 | `compute_table_intrinsic` and its file; the two probe layouts per cell in `compute_column_widths` | Nothing for tables |
 | PR 3 | `max_content_width`; `shrink_to_fit_width` in positioned/constraints.rs (the second function of that name); the inline min(preferred, available) in `layout_float`; "a float is a block-level child" in the block measure | No second measure anywhere |
@@ -1137,6 +1137,10 @@ rule is that the specification and the principles decide what a problem is. Cons
   replaced (§7.1(a); `#11-button-layout`). That is PR 5's and PR 4's, not PR 1's.
 - *Columns.* The main axis of a column container is not the container's inline axis, so an item's main
   size is a block extent (the third question of §5.1, PR 4's; PR 5's plan says what it does before PR 4).
+  The layout umbrella (§5.1 there) fixes the direction: for a column the probe in `collect_flex_items` stays,
+  made at the item's cross size (stated; the container's inner cross size for a stretched item of a single-line
+  container with a definite cross size, CSS Flexbox 1 §9.8 item 3; else fit-content from the measure), and the
+  measuring call of `layout_items_cross` goes where the item's inline size does not depend on its block size.
   A multi-line column container's inline size is its cross size, §9.9.2, not the largest item:
   `compute_flex_intrinsic` gives 20 for two 20px columns.
 - *Tables and table parts inside an item*: §6.1.
@@ -1165,8 +1169,10 @@ rule is that the specification and the principles decide what a problem is. Cons
 - *Orthogonal boxes below an atomic, and the block-extent question* (§7.2). PR 4 lifts PR 1's zero. On
   main the alternating chain already lays its innermost box out 2ⁿ times, and feeding one level's size
   to the probe does not change that. The plan shows a design in which a probe never measures a box that
-  was measured before it: a kept value per box (§10.1 D5), or a block-extent question that needs no
-  fit inside. It carries a count test on the alternating chain with a bound that is not exponential,
+  was measured before it: a block-extent question that needs no fit inside. PR 4 builds no kept value;
+  a value kept per box is K0/K1 of the layout umbrella or the kept contribution of §10.1 D5, and the PM
+  opens it (§8 there). If the question cannot give the bound, PR 4 pins the count and the shape goes to
+  `#11-kept-layout-result-shapes-above-constant`. It carries a count test on the alternating chain with a bound that is not exponential,
   tests where the available space of CSS Writing Modes 4 §7.3.1 is definite and where it is not, and
   the comparison of case 31(c). The writer-removal PR before it (§6.3).
 
@@ -1229,7 +1235,7 @@ nesting depth; the numbers are for d = 12.
 | Auto-width floats nested as blocks | Quadratic in d | `layout_float` asks `max_content_width` at each level, which walks the rest of the chain. PR 3 |
 | The mixed chain of case 24 | 1 measure of the innermost box per measure of the outermost | Each child is measured once (§7.1(d)); measuring an `inline-block` as a child and as an atomic would double per level |
 | The alternating chain of §7.2 | 2^d layouts of the innermost box, on main and after PR 1 | PR 1 adds no probe (§7.2); PR 4 lowers it (§8) |
-| A table nested d deep | 3^d cell layouts today | Tables, flex and grid lay each cell or item out two more times to measure it; PR 2, PR 4 and PR 5 replace those layouts by one measure each |
+| A table nested d deep | 4^d cell layouts today (measured, PM records, handoff/layout/nest-measure-978424cb.md; 3^d for flex) | Tables and grid lay each cell or item out twice for its widths, once for its height and once to place it, flex once for its width; PR 2, PR 4 and PR 5 replace the width layouts by one measure each |
 
 What keeps it bounded:
 
@@ -1240,9 +1246,10 @@ What keeps it bounded:
 3. A count test per PR, in the crate that holds the counter (§7.7; cases 17, 24, 31 and 33 for PR 1;
    nested tables at depth 4 for PR 2, where the count must fall against main). A counter is a
    `#[cfg(test)]` thread-local, as `SOLVE_COUNT` in block/replaced.rs.
-4. Contributions are not kept between calls now. If a count test shows growth beyond the stated
-   bound, or when PR 4 needs it for the alternating chain, each box's two contributions are kept as a
-   component on the entity, under the conditions of §10.1 D5.
+4. Contributions are not kept between calls now, and no unit of this plan builds a kept value. If a
+   count test shows growth beyond the stated bound, the shape is recorded in
+   `#11-kept-layout-result-shapes-above-constant`; keeping each box's two contributions as a component
+   on the entity (§10.1 D5) is opened by the PM on the measurement of the layout umbrella (§8.2 there).
 5. After "a probe does not place" (docs/plans/2026-12-layout-reuse-within-pass.md, units K2; PM 2768) a
    container at formatter depth j has j + 1 content layouts, and each measures its items once, so a box at
    depth k is measured k(k+1)/2 times per pass: 36 at depth 8, 136 at depth 16 (derived there, §1). Each of
@@ -1295,7 +1302,7 @@ The D-numbers are this memo's own; none is reused.
 |---|---|---|---|---|
 | D9 | Rows 3 and 4: are the content heights right on main? | driver | Measure before PR 4's plan (needs a cargo slot), with the available height and the percentage reference told apart. A row that turns out to need a text item moves to the text-item PR | Measurement |
 | D12 | Replaced boxes without a natural size (CSS Sizing 3 §5.1: 300×150, or the aspect-ratio rules) | driver | Not in PR 0 or PR 1: `replaced_size` gives every replaced box a size today, and which boxes lack one is IBP-classify's | Scope; the IBP program owns replaced-ness |
-| D30 | Which unit lifts PR 1's zero for an orthogonal box below an atomic (§7.2). The PM named the entry PR for the case that the lift needs that PR's value | PM | PR 4. The entry PR changes no behaviour (D1), and the lift needs a value kept per box (D5, after BX-2b and BF-2) or the block-extent question, both PR 4's | D1, D5, D24 |
+| D30 | Which unit lifts PR 1's zero for an orthogonal box below an atomic (§7.2). The PM named the entry PR for the case that the lift needs that PR's value | PM | PR 4, by the block-extent question. The entry PR changes no behaviour (D1). A value kept per box is not PR 4's: it is K0/K1 of the layout umbrella or the kept contribution of D5, which the PM opens, under the waiting condition of that umbrella's §8.1 (not "after BX-2b and BF-2") | D1, D5, D24 |
 | D31 | On main the alternating chain of §7.2 already lays its innermost box out 2ⁿ times for n levels, and more where each level also has a block-level child, since main's loop then measures the atomic as well (derived, not run). PR 1 leaves both counts as they are | PM | Register a slot, owner Layout, with PR 4 as the unit that closes it, and run case 31(b) on main first to confirm the count | Found by reading for this revision |
 | D32 | For an atomic that is a direct child of a box with a block-level child, PR 1 keeps main's full measure with its probes (§7.1(d)). The other way is the "no probe" mark for every atomic: one rule and fewer probes than main, but the value of an orthogonal box in such an atomic falls to zero | PM | Keep main's measure, as for the inline-box edges (D28): no value falls, and PR 4 removes the distinction | No regression against one rule |
 

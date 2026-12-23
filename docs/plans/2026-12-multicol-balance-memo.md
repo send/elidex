@@ -2,7 +2,7 @@
 
 Layout · slot `#11-multicol-nested-balance-exponential`, narrowed by PM 2723 A3-1 to the case of §6 · PM 2690
 (proposal), PM 2711 (accepted as one per-PR unit; plan and `/elidex-plan-review` before code; Re-eval-date
-2027-01-31), PM 2720, PM 2723, PM 2729, PM 2730 · planning base main 9e06a7d52 ·
+2027-02-28 since PM 2775, was 2027-01-31), PM 2720, PM 2723, PM 2729, PM 2730 · planning base main 9e06a7d52 ·
 **on hold, and not built as a mechanism of its own** (PM 2744, PM 2768; §1) · one crate (elidex-layout-multicol)
 
 Revision 3, 2026-12-23. It applies the Codex plan review of a6d67ed72 (REVISE, IMP 3; PM records,
@@ -101,7 +101,7 @@ state (PM 2711). PM 2711 accepted it as one per-PR unit, with this plan and `/el
 
 | Pair | Required intersection |
 |---|---|
-| K × S | Inputs not in the key (computed style, font database) must not change inside a scope. Style is resolved before layout, and after BX-2b layout writes no `ComputedStyle` and no tree: BF-2 (landed) runs table fixup before layout, and BX-2b deletes the old fixup calls, the blockify write of `collect_grid_items` and the style save and restore around the grid item probe (§5.8). The version in the key catches a tree, text or attribute edit that reaches a scope anyway (a test that edits inside a scope it opened, M2 (b)). |
+| K × S | Inputs not in the key (computed style, font database) must not change inside a scope. Style is resolved before layout, and after BX-4 layout writes no `ComputedStyle` and no tree: BF-2 (landed) runs table fixup before layout; the writer-removal PR deletes the blockify write of `collect_grid_items` and the style save and restore around the grid item probe; BX-2b removes table layout's own fixup calls for a table the walk did not leave out; the call in `dispatch_inner` and the left-out exception go with BX-4 (PM 2767, PM 2775; §5.8). The version in the key catches a tree, text or attribute edit that reaches a scope anyway (a test that edits inside a scope it opened, M2 (b)). |
 | K × P | `is_probe` is not in the key, so an outer probe pass and the outer final pass share a nested container's entry. That is sound because no reader of `is_probe` changes a block extent: its readers gate the fragment-store push, the column shift, positioned layout and the `InlineFlow` write (read, §9). |
 | K × F | The fragmentainer context is not in the key. The outer probe pass gives a nested container none, and each trial pass gives it one whose size is that trial's height. Because `layout_multicol` reads neither field, the outcome is the same, and leaving them out is what lets the outer passes hit. |
 | K × W | The memo holds a height (or "empty"), not geometry. A hit recomputes the render state by running the final pass at the current position, so a wrong key could at worst give a wrong height. Geometry of an earlier position could survive only where that pass does not reach, and a search with such a place is not remembered (§5.4). |
@@ -246,7 +246,7 @@ stored key no longer matches the next layout: one extra search, never a wrong hi
 | Field | Source | Why it is in the key |
 |---|---|---|
 | `first_child: Entity` | `children[0]` of the segment | Identifies the segment. A container with spanners searches once per segment (§3; CSS Multicol 1 §6.1) |
-| `tree_version: u64` | `dom.inclusive_descendants_version(container)` | The rendering-input version, as D5 requires: the part that exists at 9e06a7d52 (§4, claim 2). After BX-2b no production write reaches it inside a scope (K × S). It is the invalidation for an edit that does (a test that edits inside a scope it opened, M2 (b)) and the mechanism that stays if the lifetime bound is ever lifted (PM 2729 O1) |
+| `tree_version: u64` | `dom.inclusive_descendants_version(container)` | The rendering-input version, as D5 requires: the part that exists at 9e06a7d52 (§4, claim 2). After BX-4 no production write reaches it inside a scope (K × S). It is the invalidation for an edit that does (a test that edits inside a scope it opened, M2 (b)) and the mechanism that stays if the lifetime bound is ever lifted (PM 2729 O1) |
 | `geometry: ColumnGeometry` | `env.geom`: count, width, gap | Column count and width decide every trial pass. They are a function of style and of the available inline size, which no version covers. The gap is not read by the search; it stays because it is part of the same value, constant for a given width, so it costs no hit. `ColumnGeometry` gains `PartialEq` |
 | `max_block: Option<f32>` | the `max_height` argument; `None` = unbounded | The search's upper bound: `min(definite, max-block-size)` or `max-block-size` alone (`layout_normal_segment`). It is a layout input (a percentage resolves against the enclosing trial height, §6), which no version covers |
 | `writing_mode: WritingModeContext` | `env.col_ctx.wm` | Selects the block axis of every pass. It is style, which no version covers at 9e06a7d52; inside a scope it is constant, so it adds no miss |
@@ -288,7 +288,7 @@ same layout inputs, so the outcome is the same (K). **The lifetime is the scope*
 only while the balanced search during which it was written is enclosed by a search that is still running. The
 scope is not part of the key; it bounds the time in which the parts the version lacks (style, viewport) cannot
 change. Inside that time layout is the only code that runs on the `EcsDom`: it holds `&mut EcsDom` and is
-single-threaded, and after BX-2b it writes neither style nor tree (K × S).
+single-threaded, and after BX-4 it writes neither style nor tree (K × S).
 
 `BalanceSearchGuard` (NEW) holds the `&mut EcsDom` for the search, derefs to it, and owns the marker:
 
