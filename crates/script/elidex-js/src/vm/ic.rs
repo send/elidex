@@ -1,13 +1,14 @@
-//! Inline caches for property access and call-site optimization.
+//! Inline caches for property access and call-site optimization (VM-defined).
 //!
-//! Each [`PropertyIC`] caches the result of a property lookup keyed on the
-//! receiver object's [`ShapeId`].  When the shape matches (IC hit), the VM
-//! reads/writes `slots[slot]` directly — O(1) with no hash lookup.
+//! Each [`PropertyIC`] caches where a property lookup ended, keyed on the
+//! layout of the receiver's storage ([`LayoutId`]).  When the layout matches
+//! (IC hit), the VM reads or writes that position directly, with no hash
+//! lookup.  The value is never cached.
 //!
 //! [`CallIC`] caches the resolved function metadata for a call site so that
 //! repeated calls to the same callee skip the callee-resolution step.
 //!
-//! All ICs are **self-invalidating**: a shape guard mismatch falls through to
+//! All ICs are **self-invalidating**: a layout guard mismatch falls through to
 //! the slow path which re-resolves and overwrites the IC slot.
 
 use std::sync::Arc;
@@ -16,12 +17,22 @@ use super::frame::ThisEnvId;
 use super::shape::ShapeId;
 use super::value::{FuncId, ObjectId, ThisMode, UpvalueId};
 
+/// Names the positions of the keys in a property storage.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LayoutId {
+    /// The shape, which objects share.
+    Shape(ShapeId),
+    /// One dictionary as its keys are placed now. The numbers come from one
+    /// counter of the VM, start at 1 and are never used again.
+    Dictionary(u64),
+}
+
 /// Inline cache for a property access site (GetProp / SetProp).
 #[derive(Clone, Debug)]
 pub struct PropertyIC {
-    /// Shape of the receiver at the time this IC was populated.
-    pub receiver_shape: ShapeId,
-    /// Slot index where the property value lives.
+    /// Layout of the receiver at the time this IC was populated.
+    pub receiver_layout: LayoutId,
+    /// Position of the property in the storage of its holder.
     pub slot: u16,
     /// Whether the property was found on the receiver itself or on a prototype.
     pub holder: ICHolder,
@@ -30,19 +41,18 @@ pub struct PropertyIC {
 /// Where the cached property was found.
 #[derive(Clone, Copy, Debug)]
 pub enum ICHolder {
-    /// Own property: `receiver.slots[slot]`.
+    /// Own property of the receiver.
     Own,
     /// Property found on the immediate prototype.
     ///
-    /// Guards: (1) receiver shape hasn't added a shadowing property,
+    /// Guards: (1) receiver layout hasn't added a shadowing property,
     /// (2) `receiver.prototype == Some(proto_id)` (prototype pointer unchanged),
-    /// (3) prototype's shape matches `proto_shape`.
+    /// (3) prototype's layout matches `proto_layout`.
     ///
     /// Covers the 95%+ case of `obj.method()` calls where the method lives on
     /// the immediate prototype.  Deeper chains fall through to the slow path.
     Proto {
-        proto_shape: ShapeId,
-        proto_slot: u16,
+        proto_layout: LayoutId,
         proto_id: ObjectId,
     },
 }

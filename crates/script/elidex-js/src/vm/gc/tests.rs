@@ -298,11 +298,10 @@ fn gc_invalidates_proto_ic() {
         .first_mut()
         .expect("compiled_functions must not be empty");
     cf.ic_slots.push(Some(super::super::ic::PropertyIC {
-        receiver_shape: shape::ROOT_SHAPE,
+        receiver_layout: super::super::ic::LayoutId::Shape(shape::ROOT_SHAPE),
         slot: 0,
         holder: super::super::ic::ICHolder::Proto {
-            proto_shape: shape::ROOT_SHAPE,
-            proto_slot: 0,
+            proto_layout: super::super::ic::LayoutId::Shape(shape::ROOT_SHAPE),
             proto_id: proto,
         },
     }));

@@ -10,6 +10,7 @@
 //! during the 1000-line cleanup tranche 2.
 
 use super::coerce::{find_inherited_property, InheritedProperty, PropertyResult};
+use super::ic::{ICHolder, LayoutId, PropertyIC};
 use super::value::{
     FuncId, JsValue, ObjectId, ObjectKind, PropertyKey, PropertyValue, StringId, VmError,
 };
@@ -215,75 +216,57 @@ impl VmInner {
         }
     }
 
-    /// GetProp slow path: full property lookup (via `get_property_val`) + IC update.
-    pub(crate) fn get_prop_slow(
+    /// Look for `key` on `obj_id` and its immediate prototype, record where it
+    /// is in the inline cache and return what is stored there. `None`, and an
+    /// unchanged cache, when it is on neither or its position does not fit.
+    pub(super) fn fill_get_prop_ic(
         &mut self,
-        obj_val: JsValue,
         obj_id: ObjectId,
-        name_id: StringId,
+        key: PropertyKey,
         func_id: FuncId,
         ic_idx: usize,
-    ) -> Result<JsValue, VmError> {
-        // Collect IC info BEFORE the full lookup (which may trigger getters).
-        let ic_info = self.collect_get_prop_ic(obj_id, PropertyKey::String(name_id));
-
-        // Full property lookup including the prototype chain.
-        let val = self.get_property_val(obj_val, name_id)?;
-
-        // Update IC
-        if let Some(ic) = ic_info {
-            if let Some(slot) = self.compiled_functions[func_id.0 as usize]
-                .ic_slots
-                .get_mut(ic_idx)
-            {
-                *slot = Some(ic);
-            }
-        }
-
-        Ok(val)
-    }
-
-    /// Collect IC info for a GetProp operation without modifying state.
-    fn collect_get_prop_ic(
-        &self,
-        obj_id: ObjectId,
-        pk: PropertyKey,
-    ) -> Option<super::ic::PropertyIC> {
-        if self.is_array_length(obj_id, pk) || self.array_index_key(obj_id, pk).is_some() {
+    ) -> Option<PropertyValue> {
+        if self.is_array_length(obj_id, key) || self.array_index_key(obj_id, key).is_some() {
             return None;
         }
         let obj = self.objects[obj_id.0 as usize].as_ref()?;
-        let receiver_shape = match &obj.storage {
-            super::value::PropertyStorage::Shaped { shape, .. } => *shape,
-            super::value::PropertyStorage::Dictionary(_) => return None,
+        let (proto_id, position) = match obj.storage.position(key, &self.shapes) {
+            Some(position) => (None, position),
+            None => {
+                let proto_id = obj.prototype?;
+                let proto = self.objects[proto_id.0 as usize].as_ref()?;
+                (Some(proto_id), proto.storage.position(key, &self.shapes)?)
+            }
         };
-
-        // Check own property
-        if let Some(slot) = self.shapes[receiver_shape as usize].property_map.get(&pk) {
-            return Some(super::ic::PropertyIC {
-                receiver_shape,
-                slot: *slot,
-                holder: super::ic::ICHolder::Own,
-            });
-        }
-
-        // Check immediate prototype
-        let proto_id = obj.prototype?;
-        let proto_obj = self.objects[proto_id.0 as usize].as_ref()?;
-        let proto_shape = match &proto_obj.storage {
-            super::value::PropertyStorage::Shaped { shape, .. } => *shape,
-            super::value::PropertyStorage::Dictionary(_) => return None,
-        };
-        let proto_slot = self.shapes[proto_shape as usize].property_map.get(&pk)?;
-        Some(super::ic::PropertyIC {
-            receiver_shape,
-            slot: *proto_slot,
-            holder: super::ic::ICHolder::Proto {
-                proto_shape,
-                proto_slot: *proto_slot,
+        let slot = u16::try_from(position).ok()?;
+        let holder = match proto_id {
+            None => ICHolder::Own,
+            Some(proto_id) => ICHolder::Proto {
+                proto_layout: self.layout_id(proto_id),
                 proto_id,
             },
-        })
+        };
+        let ic = PropertyIC {
+            receiver_layout: self.layout_id(obj_id),
+            slot,
+            holder,
+        };
+        if let Some(cache) = self.compiled_functions[func_id.0 as usize]
+            .ic_slots
+            .get_mut(ic_idx)
+        {
+            *cache = Some(ic);
+        }
+        let holder_id = proto_id.unwrap_or(obj_id);
+        Some(self.get_object(holder_id).storage.value_at(slot))
+    }
+
+    fn layout_id(&mut self, id: ObjectId) -> LayoutId {
+        self.objects[id.0 as usize]
+            .as_mut()
+            .expect("a live object")
+            .storage
+            .layout_id(&mut self.next_dictionary_layout)
     }
 
     /// SetProp slow path: full property set + IC update (own property only).
@@ -319,11 +302,7 @@ impl VmInner {
     /// Only caches own writable data properties — SetProp never uses the
     /// `Proto` IC holder (writes don't walk the prototype chain for
     /// caching purposes).  GetProp does use `Proto` for inherited reads.
-    fn collect_set_prop_ic(
-        &self,
-        obj_id: ObjectId,
-        pk: PropertyKey,
-    ) -> Option<super::ic::PropertyIC> {
+    fn collect_set_prop_ic(&self, obj_id: ObjectId, pk: PropertyKey) -> Option<PropertyIC> {
         if self.is_array_length(obj_id, pk) || self.array_index_key(obj_id, pk).is_some() {
             return None;
         }
@@ -336,10 +315,10 @@ impl VmInner {
         let attrs = self.shapes[receiver_shape as usize].ordered_entries[slot as usize].1;
         // Only cache writable data properties
         if attrs.writable && !attrs.is_accessor {
-            Some(super::ic::PropertyIC {
-                receiver_shape,
+            Some(PropertyIC {
+                receiver_layout: LayoutId::Shape(receiver_shape),
                 slot,
-                holder: super::ic::ICHolder::Own,
+                holder: ICHolder::Own,
             })
         } else {
             None

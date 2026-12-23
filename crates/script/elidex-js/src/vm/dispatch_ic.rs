@@ -4,7 +4,10 @@
 //! Each method encapsulates the IC hit/miss logic for a single opcode.
 
 use super::frame::{FrameThisEnv, ThisEnvId};
-use super::value::{FuncId, JsCalleeInfo, JsValue, ObjectKind, VmError};
+use super::ic::{ICHolder, LayoutId};
+use super::value::{
+    FuncId, JsCalleeInfo, JsValue, ObjectId, ObjectKind, PropertyKey, PropertyValue, VmError,
+};
 use super::VmInner;
 
 impl VmInner {
@@ -20,7 +23,7 @@ impl VmInner {
     ) -> Result<JsValue, VmError> {
         if let JsValue::Object(obj_id) = obj_val {
             // A data-* attribute can shadow a prototype slot without
-            // changing the shape of either the dataset or its prototype.
+            // changing the layout of either the dataset or its prototype.
             if self.get_object(obj_id).kind.has_virtual_names() {
                 let name = self.constant_to_string_id(func_id, name_idx)?;
                 return self.get_property_val(obj_val, name);
@@ -35,89 +38,74 @@ impl VmInner {
                     return self.get_property_val(obj_val, name);
                 }
             }
-            // IC fast path: object receiver + Shaped storage + shape guard
-            let ic_hit = {
-                let obj = self.objects[obj_id.0 as usize].as_ref().unwrap();
-                if let super::value::PropertyStorage::Shaped { shape, .. } = &obj.storage {
-                    self.compiled_functions[func_id.0 as usize]
-                        .ic_slots
-                        .get(ic_idx)
-                        .and_then(|s| s.as_ref())
-                        .filter(|ic| ic.receiver_shape == *shape)
-                        .map(|ic| (ic.slot, ic.holder))
-                } else {
-                    None
-                }
-            };
-
-            if let Some((slot, holder)) = ic_hit {
-                let val = match &holder {
-                    super::ic::ICHolder::Own => {
-                        let obj = self.objects[obj_id.0 as usize].as_ref().unwrap();
-                        if let super::value::PropertyStorage::Shaped { slots, .. } = &obj.storage {
-                            match slots[slot as usize] {
-                                super::value::PropertyValue::Data(v) => v,
-                                super::value::PropertyValue::Accessor {
-                                    getter: Some(g), ..
-                                } => self.call(g, obj_val, &[])?,
-                                super::value::PropertyValue::Accessor { .. } => JsValue::Undefined,
-                            }
-                        } else {
-                            unreachable!()
-                        }
-                    }
-                    super::ic::ICHolder::Proto {
-                        proto_shape,
-                        proto_slot,
-                        proto_id,
-                    } => {
-                        // Prototype pointer + shape double guard
-                        let obj = self.objects[obj_id.0 as usize].as_ref().unwrap();
-                        let proto_ok = obj.prototype == Some(*proto_id);
-                        if proto_ok {
-                            let proto_obj = self.objects[proto_id.0 as usize].as_ref().unwrap();
-                            if let super::value::PropertyStorage::Shaped {
-                                shape: ps, slots, ..
-                            } = &proto_obj.storage
-                            {
-                                if *ps == *proto_shape {
-                                    match slots[*proto_slot as usize] {
-                                        super::value::PropertyValue::Data(v) => v,
-                                        super::value::PropertyValue::Accessor {
-                                            getter: Some(g),
-                                            ..
-                                        } => self.call(g, obj_val, &[])?,
-                                        super::value::PropertyValue::Accessor { .. } => {
-                                            JsValue::Undefined
-                                        }
-                                    }
-                                } else {
-                                    // Proto shape mismatch -> slow path
-                                    let name_id = self.constant_to_string_id(func_id, name_idx)?;
-                                    self.get_prop_slow(obj_val, obj_id, name_id, func_id, ic_idx)?
-                                }
-                            } else {
-                                let name_id = self.constant_to_string_id(func_id, name_idx)?;
-                                self.get_prop_slow(obj_val, obj_id, name_id, func_id, ic_idx)?
-                            }
-                        } else {
-                            let name_id = self.constant_to_string_id(func_id, name_idx)?;
-                            self.get_prop_slow(obj_val, obj_id, name_id, func_id, ic_idx)?
-                        }
-                    }
-                };
+            if let Some(val) = self.ic_get_cached(func_id, name_idx, ic_idx, obj_id)? {
                 return Ok(val);
             }
-
-            // IC miss -> slow path + IC update
-            let name_id = self.constant_to_string_id(func_id, name_idx)?;
-            let val = self.get_prop_slow(obj_val, obj_id, name_id, func_id, ic_idx)?;
-            return Ok(val);
         }
 
-        // Non-object receiver -> existing slow path
+        // Non-object receiver, or a property the cache does not cover
         let name_id = self.constant_to_string_id(func_id, name_idx)?;
         self.get_property_val(obj_val, name_id)
+    }
+
+    /// Read a property of `obj_id` where the cache says it is, filling the
+    /// cache on a miss. `None` when the property is neither own nor on the
+    /// immediate prototype, or cannot be cached.
+    #[inline]
+    fn ic_get_cached(
+        &mut self,
+        func_id: FuncId,
+        name_idx: u32,
+        ic_idx: usize,
+        obj_id: ObjectId,
+    ) -> Result<Option<JsValue>, VmError> {
+        let slot = if let Some(slot) = self.ic_hit(func_id, ic_idx, obj_id) {
+            slot
+        } else {
+            let name_id = self.constant_to_string_id(func_id, name_idx)?;
+            let key = PropertyKey::String(name_id);
+            match self.fill_get_prop_ic(obj_id, key, func_id, ic_idx) {
+                Some(slot) => slot,
+                None => return Ok(None),
+            }
+        };
+        match slot {
+            PropertyValue::Data(v) => Ok(Some(v)),
+            PropertyValue::Accessor {
+                getter: Some(g), ..
+            } => self.call(g, JsValue::Object(obj_id), &[]).map(Some),
+            PropertyValue::Accessor { .. } => Ok(Some(JsValue::Undefined)),
+        }
+    }
+
+    /// What the holder stores at the cached position, if every guard holds.
+    #[inline]
+    fn ic_hit(&self, func_id: FuncId, ic_idx: usize, obj_id: ObjectId) -> Option<PropertyValue> {
+        let ic = self.compiled_functions[func_id.0 as usize]
+            .ic_slots
+            .get(ic_idx)?
+            .as_ref()?;
+        let obj = self.objects[obj_id.0 as usize].as_ref()?;
+        if !obj.storage.has_layout(ic.receiver_layout) {
+            return None;
+        }
+        let holder = match ic.holder {
+            ICHolder::Own => &obj.storage,
+            ICHolder::Proto {
+                proto_layout,
+                proto_id,
+            } => {
+                if obj.prototype != Some(proto_id) {
+                    return None;
+                }
+                let proto = &self.objects[proto_id.0 as usize].as_ref()?.storage;
+                if !proto.has_layout(proto_layout) {
+                    return None;
+                }
+                proto
+            }
+        };
+        Some(holder.value_at(ic.slot))
     }
 
     /// SetProp with IC. Returns the value that was set (to push on stack).
@@ -139,8 +127,8 @@ impl VmInner {
                         .get(ic_idx)
                         .and_then(|s| s.as_ref())
                         .filter(|ic| {
-                            ic.receiver_shape == *shape
-                                && matches!(ic.holder, super::ic::ICHolder::Own)
+                            ic.receiver_layout == LayoutId::Shape(*shape)
+                                && matches!(ic.holder, ICHolder::Own)
                         })
                         .map(|ic| ic.slot)
                 } else {

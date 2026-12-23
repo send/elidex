@@ -2,7 +2,8 @@
 //! shared shapes. Each read runs at least twice before the object changes, so
 //! what follows starts from a filled inline cache (VM-defined).
 
-use super::super::value::{JsValue, NativeContext, VmError};
+use super::super::ic::{ICHolder, LayoutId, PropertyIC};
+use super::super::value::{JsValue, NativeContext, ObjectId, PropertyStorage, VmError};
 use super::super::Vm;
 use super::assert_eval_string;
 
@@ -41,6 +42,115 @@ fn vm() -> Vm {
 
 fn check(source: &str, expected: &str) {
     assert_eval_string(&mut vm(), source, expected);
+}
+
+// ── What is cached ────────────────────────────────────────
+
+/// The caches of the function named `name`.
+fn caches(vm: &Vm, name: &str) -> Vec<Option<PropertyIC>> {
+    let functions = &vm.inner.compiled_functions;
+    let mut found = functions.iter().filter(|f| f.name.as_deref() == Some(name));
+    found
+        .next()
+        .expect("a function of this name")
+        .ic_slots
+        .clone()
+}
+
+fn object(vm: &mut Vm, source: &str) -> ObjectId {
+    match vm.eval(source).unwrap() {
+        JsValue::Object(id) => id,
+        other => panic!("{source} is {other:?}"),
+    }
+}
+
+/// The layout number of a dictionary, which must have one.
+fn layout_number(vm: &mut Vm, source: &str) -> u64 {
+    let id = object(vm, source);
+    let storage = &vm.inner.get_object(id).storage;
+    let number =
+        (1..vm.inner.next_dictionary_layout).find(|n| storage.has_layout(LayoutId::Dictionary(*n)));
+    number.unwrap_or_else(|| panic!("{source} has no layout number"))
+}
+
+#[test]
+fn reads_of_dictionaries_fill_the_cache() {
+    let mut vm = vm();
+    vm.eval(
+        "function own(o) { return o.x; }
+         function inherited(o) { return o.x; }
+         function deep(o) { return o.x; }
+         globalThis.a = dict({x: 1});
+         globalThis.b = dict({x: 1});
+         globalThis.p = dict({x: 1});
+         globalThis.c = dict({y: 1}, p);
+         globalThis.d = dict({y: 1}, c);
+         twice(own, a); twice(inherited, c); twice(deep, d);
+         own(b);",
+    )
+    .unwrap();
+
+    let b = layout_number(&mut vm, "b");
+    assert_ne!(layout_number(&mut vm, "a"), b);
+    let own = caches(&vm, "own")[0].clone().unwrap();
+    assert_eq!(own.receiver_layout, LayoutId::Dictionary(b));
+    assert!(matches!(own.holder, ICHolder::Own));
+
+    let c = layout_number(&mut vm, "c");
+    let p = layout_number(&mut vm, "p");
+    let p_id = object(&mut vm, "p");
+    let inherited = caches(&vm, "inherited")[0].clone().unwrap();
+    assert_eq!(inherited.receiver_layout, LayoutId::Dictionary(c));
+    assert!(
+        matches!(inherited.holder, ICHolder::Proto { proto_layout, proto_id }
+            if proto_layout == LayoutId::Dictionary(p) && proto_id == p_id)
+    );
+    assert!(caches(&vm, "deep")[0].is_none());
+}
+
+#[test]
+fn writes_to_dictionaries_leave_the_cache_empty() {
+    let mut vm = vm();
+    vm.eval(
+        "function write(o) { o.x = 2; }
+         function add(o) { o.x += 1; }
+         globalThis.a = dict({x: 1});
+         twice((o) => o.x, a); twice(write, a); twice(add, a);",
+    )
+    .unwrap();
+    assert!(caches(&vm, "write")[0].is_none());
+    let filled: Vec<bool> = caches(&vm, "add").iter().map(Option::is_some).collect();
+    assert_eq!(filled, [true, false], "the read and the write");
+}
+
+/// Numbers go up and are not used again, also when the dictionary is garbage.
+#[test]
+fn layout_numbers_are_not_used_again() {
+    let mut vm = vm();
+    let mut last = 0;
+    for change in [
+        "globalThis.o = dict({a: 1, b: 2, x: 3, y: 4, z: 5})",
+        "o.added = 1",
+        "delete o.x",
+        "delete o.a; delete o.b",
+        "globalThis.o = null; collect(); globalThis.o = dict({x: 1})",
+    ] {
+        vm.eval(&format!("{change}; twice((o) => o.y, dict({{y: 1}}));"))
+            .unwrap();
+        let id = object(&mut vm, "o");
+        assert!(matches!(
+            vm.inner.get_object(id).storage,
+            PropertyStorage::Dictionary(_)
+        ));
+        vm.eval("o.k = 1; o.k = 2; twice((o) => o.k, o);").unwrap();
+        let number = layout_number(&mut vm, "o");
+        assert!(number > last, "{change}: {number} after {last}");
+        last = number;
+        vm.eval("o.k = 3; Object.defineProperty(o, 'k', {enumerable: false}); o.k;")
+            .unwrap();
+        assert_eq!(layout_number(&mut vm, "o"), number, "{change}");
+        vm.eval("delete o.k").unwrap();
+    }
 }
 
 // ── The property changes in place ─────────────────────────
