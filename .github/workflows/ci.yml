@@ -338,7 +338,11 @@ jobs:
     # Re-check at each bump and when ubuntu-24.04 retires.
     runs-on: ubuntu-24.04
     steps:
+      # Depth 2: the change check of the gate files (`scripts/gate_changes.py`) compares with the
+      # first parent of HEAD, which a checkout of depth 1 does not have.
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
 
       - uses: actions/setup-python@v7
         with:
