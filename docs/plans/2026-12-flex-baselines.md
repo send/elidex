@@ -1,6 +1,6 @@
 # The flex baseline fix: which item's baseline a flex container uses, and where it reads it
 
-Layout · per-PR plan, draft 3, 2026-12-24 · PM 3007, PM 3014, PM 3020 · the flex half of
+Layout · per-PR plan, draft 4, 2026-12-24 · PM 3007, 3014, 3020, 3026, 3028, 3031, 3033 · the flex half of
 `#11-flex-grid-baseline-fallback-reads-stored-box`, and `#11-column-flex-item-height-always-definite`
 
 **Base**: crates/layout at main 5d001d138 (#1217, the row-height PR). **Above it**: the umbrella,
@@ -12,7 +12,8 @@ name that does not exist yet. F1 is the request for an item's main size, F2 the 
 one for its cross size, F4 the placing call. A **baseline row** is a row with `align-items: baseline`, a **centre row**
 one with `align-items: center`. **T** is a block with one line of text, 20px high, baseline 15px below its top; **T2**
 is the same at twice the size, 40 and 30. **I** is a centre row with `padding-bottom: 10px` that holds one empty block,
-30px by 30px.
+30px by 30px. **M** is an item with `flex: 1 0 auto`, 100px wide, in a column with `min-height: 300px`: its height, 300,
+is known and not definite. **P** is a box with `position: absolute; width: 100px; min-height: 300px`, the same.
 
 ## §1. What changes
 
@@ -24,7 +25,8 @@ four conditions whose baseline counts, one of them the sign of a number. After t
 - every baseline comes from the `LayoutOutcome` of a request this call sent, or is synthesized from sizes;
 - items of one line share a baseline only if they have the same block flow direction (CSS Align 3 §9.2);
 - one function works out a line, and three functions, which K2 (flex) calls too, answer the questions (§4.3);
-- the height of a column's item is definite only where Flexbox §9.8 says so (§4.2).
+- the height of a column's item is definite only where Flexbox §9.8 says so (§4.2);
+- a formatter that needs a height and not a percentage asks whether the height is known, not whether it is definite.
 
 **ECS check.** A `LayoutBox` is a component that the definitive layout writes for the systems after layout. A layout
 call that reads it back takes a fact of an earlier call for its own. This unit removes those reads and adds no component
@@ -44,8 +46,9 @@ and no table keyed by entity.
   are compatible. One function answers that. Each group stands by itself.
 - **V — Items, not signs.** A line has a group because it has an item of it; the group's shared baseline may be ≤ 0.
 - **C — No request twice.** Under a probe, an item that was sent its placing input is not sent it again.
-- **D — One place for definiteness.** F3 and the placing input take the definiteness of an item's main size from one
-  function.
+- **D — Two questions, one place each.** "May a percentage resolve against this height" and "is this height known" are
+  asked separately. Who assigns a size says which of the two holds; F3 and the placing input take the definiteness of an
+  item's main size from one function.
 
 | Pair | Required intersection |
 |---|---|
@@ -82,9 +85,18 @@ Section numbers and titles from `.claude/tools/webref coverage-map`, prose from 
 | CSS ALIGN 3 §9.2 Baseline Alignment Grouping | compatible: "the same block flow direction and same baseline alignment preference", or "opposite block flow direction and opposite baseline alignment preference" | the first. The second cannot occur while every preference is `first` | `baseline_compatible` (NEW), `line_baselines` | ✗ (the second: `#11-last-baseline-alignment-missing`) | yes |
 | CSS ALIGN 3 §9.3 Aligning Boxes by Baseline | step 3: "Position the aligned baseline-sharing group within the alignment container according to its fallback alignment" | each group from the edge of the line from which main measures | `cross_align_offset` | ✗ (§9) | yes |
 | CSS ALIGN 3 §9.1 Determining the Baselines of a Box | "Each box, for a given axis, has potentially a first baseline set"; "synthesize the alphabetic baseline from the line-under line" | an item's answer is its formatter's; synthesis is from the bottom border edge | `FlexItem::baseline_or_synthesized` | ✗ (the clamp of a scroll container: its slot, §8) | yes |
+| CSS GRID 2 §7.2.1 Track Sizes | a percentage row "must be treated as auto, for the purpose of calculating the intrinsic sizes of the grid container and then resolve against that resulting grid container size for the purpose of laying out the grid and its items" | the second half, where a height was assigned | `percentage_tracks_to_auto`, `resolve_tracks` | ✗ (an `auto` height that nobody assigned: as today) | yes |
+| CSS GRID 2 §7.2.3.2 Repeat-to-fill: auto-fill and auto-fit repetitions | the number of repetitions | all four forms, §7.1 | `compute_auto_repeat_count` | ✓ | yes |
+| CSS GRID 2 §11.5 Aligning the Grid: the justify-content and align-content properties | "the grid tracks are aligned within the content box" | rows | `distribute_tracks` | ✓ | yes |
+| CSS GRID 2 §12.2 Track Sizing Terminology | "If the grid container’s size is definite, then use the size of its content box." | silent on a height that is known and not definite: §4.2 | `resolve_tracks` | ✓ | yes |
+| CSS GAPS 1 §2.3 Percentages In gap Properties | grid: "resolve against the box’s content box when laying out the box’s contents"; flex: "Cyclic percentage sizes resolve against zero in all cases." | `row-gap` | `resolve_gap` in the grid's lib.rs; the flex crate's as it is | ✓ | yes |
+| CSS MULTICOL 1 §2 The Multi-Column Model | "the height of each column will be equivalent to the used height of the multi-column container’s content box" | `column-fill: auto` | `layout_multicol` | ✓ | yes |
+| CSS MULTICOL 1 §6.1 Spanning An Element Across Columns: the column-span property | content before a spanner "is automatically balanced across all columns in the immediately preceding multi-column line" | where the height is known and not definite | `layout_multicol` | ✗ (definite height: `#11-multicol-balance-before-spanner`) | yes |
+| CSS TABLES 3 §3.10.5 Distribution algorithm | "the final height assigned to each row will be the weighted mean of the base and the reference size that yields the correct total height" | where the table's height is known and not definite | `layout_table` | ✗ (definite height, and first pass: `#11-table-first-pass-percentage-height-basis`) | yes |
 
-**Breadth**: K=3 specs, M=9 entries (verified 2026-12-24 by `.claude/tools/webref coverage-map`). **Split decision**:
-the breadth asks for no split. §7 splits by decision: a move of code, definiteness, which baseline is used, signed sums.
+**Breadth**: K=7 specs, M=17 entries (verified 2026-12-24 by `.claude/tools/webref coverage-map`). **Split decision**:
+split, as §7 does, into seven PRs with one question each. None touches more than two of these specifications but FB-2,
+whose question is one and whose places are four formatters.
 
 ### §3.1 User-input touch audit
 
@@ -114,10 +126,11 @@ their outer size only, and may overflow it (row 31).
 the main-start side": the first line, and the first item in `order`, also in `row-reverse`, `column-reverse` and
 `wrap-reverse`, where they are drawn at the other end. The code does the same.
 
-### §4.2 Definiteness of the main size
+### §4.2 Two questions about a height
 
-`main_is_definite(item, ctx)` (NEW) is called by F3 and by `placing_input`. Today F4 says that the height of every
-column item is definite, and F3 says it by default (read). On a vertical main axis it holds if
+**1. May a percentage resolve against it?** `main_is_definite(item, ctx)` (NEW, FB-3) is called by F3 and by
+`placing_input`. Today F4 says that the height of every column item is definite, and F3 says it by default (read). On a
+vertical main axis it holds if
 
 1. the container's main size is definite (`ctx.main_reference` is `Some`): §9.8 item 1; or
 2. the item's flex basis is definite (`resolve_flex_basis` returned a size): §9.8 item 2; or
@@ -128,10 +141,77 @@ On a horizontal main axis it holds always, as today. A note in Sizing §5.2.1 sa
 axes do allow percentages to resolve"; it is not normative, and an `auto` column with a content basis is no case of
 §9.8.
 
+**2. Is the height known?** Formatters ask this too, to align rows or to fill columns. With question 1 alone, the places
+marked below would lose a height they have on main, and rows 34 to 42 of §5 would break. So the readers come first
+(FB-2, and FB-2t for the table). The assignment says where a size comes from; the enum replaces
+`definite_for_percentages: Size<bool>`:
+
+```rust
+/// Where an assigned size comes from.                                              // (NEW), elidex-layout-block, lib.rs
+pub enum SizeOrigin {
+    /// Percentages of the children resolve against it.
+    Definite,
+    /// The parent's algorithm set it: the main size of a column's item after flexing, or a height raised or cut by a
+    /// limit of an absolutely positioned box. Known, but no reference for percentages.
+    Set,
+    /// The content's own size, handed back: a row item that is not stretched, an absolutely positioned box.
+    Content,
+}
+```
+
+`AssignedAxis` gets `known` (NEW), the used size unless it is `Content`; `reference` stays what `Definite` gives.
+**Why three.** A `Content` size was worked out without a height. To lay the same content out with it can only change the
+result: the vertical box of row 44 would grow and no longer fit. That is the defect of
+`#11-orthogonal-flow-indefinite-available-space`, which the block formatter has for its block children today; this unit
+does not spread it. From FB-2 to FB-3 the main size of a column's item stays `Definite`, so no such page moves in FB-2.
+
+**The grid is simpler.** Percentage rows, `row-gap`, free space and `align-content` take the used height of either
+origin (§7.2.1, Gaps §2.3, §11.5, quoted in §3); a percentage row becomes `auto` only while no height is known. Only the
+number of repetitions keeps the definite height, until AR (§7.1). For the free space of `fr` and `auto` rows css-grid-2
+§12.2 has no line for this case, and elidex decides it: the height is set by flex and does not come from the grid's
+content, so the content-based case, treated like max-content, does not apply either. The code comment says the same.
+
+**The readers.** The search, over the production files of the six layout crates at 505c27e59: `git grep -n -P
+'definite_for_percentages|reference_or_else|available_height|basis\.size|\.basis\b|basis\.block\(|basis\.inline\(|
+containing\.height|containing\.block|resolved_height|block_available|\.reference\b|content\.height|used_block'`, one
+line, 132 hits with definitions and constructors. "%" asks question 1, "height" question 2. **Bold**: asks the wrong
+one.
+
+| # | Crate, function | Uses the value for | Question | PR |
+|---|---|---|---|---|
+| **1** | flex, `layout_items_cross` | the space of an item (F3) | **height, reads %**: pass `known` as `available_height_if_indefinite` | FB-2 |
+| **2** | flex, `placing_input` | the same (F4) | **the same** | FB-2 |
+| **3** | grid, `distribute_tracks` in `layout_grid` | `align-content` | **height, reads %** | FB-2 |
+| **4** | grid, `resolve_tracks`, `percentage_tracks_to_auto`, `resolve_gap` for rows | free space, percentage rows, `row-gap` | **height, reads %** | FB-2 |
+| **5** | grid, `measure_item_content` | the space of an item while columns are measured | **height, reads %** | FB-2 |
+| **6** | multicol, `layout_multicol`: `definite_height` | the height columns are filled to | **height, reads %**. A segment before a spanner is balanced; the last one gets what is left, if anything is | FB-2 |
+| **7** | multicol, the spanner's input | the space of the spanner | **height, reads %** | FB-2 |
+| **8** | block, `layout_block_inner` and children/helpers.rs → `layout_inline_context_fragmented` → inline/atomic.rs | the space of an atomic inline | **height, reads %**: one more argument beside `containing_block_size` | FB-2 |
+| **9** | table, `layout_table`: `table_explicit_height` | percentage heights of cells; the space of a vertical cell | **height, reads %** (below) | FB-2t |
+| 10 | grid, `expand_with_names`, `collapse_empty_auto_tracks` | the number of repetitions | %, both with the same value | AR |
+| 11 | block, `layout_block_inner`: `child_phys_height`, limits, relative offsets | percentages of children | % | — |
+| 12 | block, the input of `stack_block_children`; floats | the space of a child | height, `Content` too: the slot named above | — |
+| 13 | block, `available_height()`, `used_inline_size` | the space of the box itself | height | — |
+| 14 | block, positioned/layout.rs | assigns | says the origin | FB-2 |
+| 15 | flex, `relayout_item_at_position` | assigns | says the origin: main size by question 1, cross size `Definite` if stretched or stated, else `Content` | FB-2, FB-3 |
+| 16 | flex, `used_height`, `height_sizing`, `needs_content_height` | its own box, the main size | height | — |
+| 17 | flex, `main_reference`, `item_basis`, `resolve_flex_basis`, `preferred_cross`, both gaps | percentages | % (gaps: Gaps §2.3, zero) | — |
+| 18 | grid, `used_block`, `block_extent` | its own box | height | — |
+| 19 | multicol, `final_block`; column inputs | its own box; a column always has a height | height | — |
+| 20 | table, `used_height` | sharing out what is left; its own box | height | — |
+| 21 | elidex-layout, `shrink_to_fit_input` | the space of a fitted box | height | — |
+
+**Place 9, the table.** Cells with a percentage height on a `Set` height: each cell is measured once, without the
+height; the reference size of a row (§3.10.5) is worked out from the stated percentage and the used height, with no
+second layout. If the rows then exceed the table, each gets the weighted mean of the two; else what is left is shared
+out as today. The space of a vertical cell is the smaller of the set height and the cell's width, which is what it gets
+without a height: no such page grows. A definite height keeps today's way, whose defects have slots (§8).
+
 ### §4.3 The per-line function and the three functions
 
 In baseline.rs, but for `baseline_compatible`, which is in the block crate's helpers.rs, where grid can call it. Grid is
-its next user (§8); this unit does not apply it there. None sends a request or reads a component.
+its next user (§8); this unit does not apply it there. None sends a request or reads a component. K2's draft calls
+`read_at_measuring` `read_for_size`; it takes this name at its fit check.
 
 ```rust
 /// Whether two boxes with first-baseline preference can share a baseline (CSS Align 3 §9.2): the same block flow
@@ -158,6 +238,9 @@ pub(crate) fn shared_baseline(items: &[FlexItem], lines: &LineGeometry<'_>, ctx:
 pub(crate) fn sources(items: &[FlexItem], lines: &LineGeometry<'_>, ctx: &FlexContext) -> Sources;         // (NEW)
 pub(crate) struct Sources { pub order: Vec<usize>, pub synthesized: Option<f32> }                          // (NEW)
 ```
+
+It comes in two steps. FB-4 brings `line_baselines` with `shared: Option<f32>` in place of `groups`, over the items that
+main counts, and `shared_baseline`; FB-5 brings the groups and the other functions.
 
 `line_baselines` runs once per line, for every line. An item's distance is `baseline_or_synthesized`: its top margin,
 the returned top border and padding, and its answer; or its bottom border edge. The collected items are those with
@@ -220,7 +303,7 @@ places them.
 requests the item needs). With the rule the innermost box has p(k) = (m + 1)·(p(k−1) + 1) probes, p(0) = 0, and one
 definitive layout:
 
-| Items | Main, depth 1, 4, 8 | FB-3, without the rule | FB-3 |
+| Items | Main, depth 1, 4, 8 | FB-5, without the rule | FB-5 |
 |---|---|---|---|
 | height and flex basis stated: m = 0 | 1, 1, 1 | 2, 16, 256 | **2, 5, 9**: k + 1 |
 | height stated, `width: auto`: m = 1, until PR 5 removes F1 | 2, 16, 256 | 3, 81, 6561 | **3, 31, 511**: under twice main |
@@ -233,9 +316,11 @@ replaces it by leaving out every F4 under a probe.
 
 ## §5. The difference, page by page
 
-All numbers derived. Every page is a first layout. "Outer" is a baseline row 400px wide with `height: auto`; its items
-have `flex: 0 0 100px` and automatic minimums of zero (the initial value here, read), so F1 and F2 are not made. y is
-the top of a border box and h a content height, from the outer container's content box.
+All numbers are derived. Those of rows 34 to 58 and of §7.1 wait for the measurement: FB-2's first commit runs the pages
+on main and puts the measured values here. A row that differs goes to the PM in a list. Every page is a first layout.
+"Outer" is a baseline row 400px wide with `height: auto`; its items have `flex: 0 0 100px` and automatic minimums of
+zero (the initial value here, read), so F1 and F2 are not made. y is the top of a border box and h a content height,
+from the outer container's content box.
 
 **Right on main, and they stay so**
 
@@ -246,43 +331,78 @@ the top of a border box and h a content height, from the outer container's conte
 | 3 | `display: flex; writing-mode: vertical-rl; flex-direction: column; align-items: baseline; width: 400px` with T and T2, both `horizontal-tb` | §8.3 on a horizontal main axis | y 15 and 0, h 40 | FB-1 |
 | 4 | outer with `flex-wrap: wrap; width: 200px`: T, T2, T, T2 | §8.3 on each line | y 15, 0, 55, 40, h 80 | FB-1 |
 | 5 | outer: `flex-direction: column-reverse` holding T and T2; T | step 1, "startmost" | column's baseline 55, T y 40, h 60 | FB-1 |
-| 30 | outer: W (row 16); T | Align §9.2. On main W has a wrong number that happens to be T's; after FB-3 it has none | both y 0, h 60 | FB-1 |
+| 30 | outer: W (row 16); T | Align §9.2. On main W has a wrong number that happens to be T's; after FB-5 it has none | both y 0, h 60 | FB-1 |
+| 34 | M: `display: grid; grid-template-rows: 20px; align-content: center` | Grid §11.5 | row y 140 | FB-2 |
+| 35 | M: a grid, rows `20px 1fr 20px` | §4.2, elidex | middle row h 260 | FB-2 |
+| 36 | M: a grid, rows `50% 20px`, a T in each | Grid §7.2.1 | first row h 150 | FB-2 |
+| 37 | M: a grid, rows `20px 20px`, `row-gap: 10%` | Gaps §2.3, grid | gap 30, second row y 50 | FB-2 |
+| 38 | an `auto` column; its item `display: flex; align-items: flex-start` holds a `vertical-rl` item, one line 100px long and 20px wide, and a block 100px high | §4.2, the height is known | vertical item h 100 | FB-2 |
+| 39 | M: a row, `align-items: flex-start`, holding a grid with one `auto` column and the vertical item of row 38 | the same | column 20px wide | FB-2 |
+| 40 | M: `columns: 2; column-fill: auto`, 200px of content | Multicol §2 | all in column 1 | FB-2 |
+| 41 | M: `columns: 2` with an empty `vertical-rl` spanner | §4.2 | spanner h 300 | FB-2 |
+| 42 | M: a block with a `vertical-rl` inline-block, text 200px long | §4.2 | one line, h 200 | FB-2 |
+| 43 | a centre row with a grid, `grid-template-rows: repeat(auto-fill, 20px); grid-auto-rows: 50px`, two items below each other | Grid §7.2.3.2: "Otherwise, the specified track list repeats only once." | rows 20, 50 | FB-2 |
+| 44 | a centre row with a block, 100px wide, that holds the inline-block of row 42, then T | `Content` is no space | inline-block h 100 | FB-2 |
+| 45 | a centre row: `columns: 2; column-fill: auto`, 200px of content, a spanner 20px high, 200px | Multicol §6.1 | columns of 100 above and below, h 220 | FB-2 |
+| 46 | M and a centre row, each with a table, no spacing, two rows, cells `height: 75%` and `25%` with a T | Tables §3.10.5 | M: rows 225, 75. Centre row: 20, 20 | FB-2t |
 
 Row 2 holds for texts of one size only: for others the two items stood on one baseline on main, and are two groups by
-Align §9.2 (row 28; this corrects the second page of PM 3007). FB-3's PR text gives that reason for rows 21, 22, 28, 29,
+Align §9.2 (row 28; this corrects the second page of PM 3007). FB-5's PR text gives that reason for rows 21, 22, 28, 29,
 33.
 
 **Changed**
 
 | # | Page | Rule | Main | After | PR | Test (NEW) |
 |---|---|---|---|---|---|---|
-| 6 | an `auto` column with one `auto` item that holds T with `height: 50%` | §9.8 items 1, 2 | T h 10 | 20 | FB-2 | `percentage_in_a_content_sized_column_item` |
-| 7 | outer: an item with `height: 40px` that holds T; T | the item's baseline is its text's | T y 25, h 45: no box yet, so the bottom edge | T y 0, h 40 | FB-3 | `stated_cross_size_is_asked` |
-| 8 | outer: a centre row holding T with `position: relative; top: 10px`; T | the offset moves no baseline | T y 10, h 30 | T y 0, h 20 | FB-3 | `relative_offset_does_not_move_the_baseline` |
-| 9 | outer: a centre row holding an empty block 30px high, then T; T | main-axis step 3 | T y 15, h 35 | T y 5, h 30 | FB-3 | `first_item_with_a_baseline_set` |
-| 10 | outer: I; T. And I as a column | step 4; cross-axis step 1 | T y 25, h 45 | T y 15, h 40 | FB-3 | `synthesized_read_by_a_flex_row` |
-| 11 | outer: a block that holds I and T; T | Align §9.1: the first child that contributes a set | T y 40, h 60 | T y 15, h 60 | FB-3 | `synthesized_read_by_a_block` |
-| 12 | outer: a block with one line that holds I as `inline-flex`; T | the same, through the line | T y 25, h 45 | T y 15, h 40 | FB-3 | `synthesized_read_by_a_line` |
-| 13 | a table row, two cells with `vertical-align: baseline`: I; T | §8.5: a flex container gives a cell a baseline "just as a line box or table-row does" | T y 25, row 45 | T y 15, row 40 | FB-3 | `synthesized_read_by_a_cell` |
-| 14 | a grid, `align-items: baseline`, two 100px columns: I; T | the item's baseline | T y 25, h 40 | T y 15, h 40 | FB-3 | `synthesized_read_by_a_grid` |
-| 15 | outer: a baseline row, `padding-bottom: 10px`, one empty item 0 high; T | invariant V: a shared baseline of 0 | row y 5, h 20 | row y 15, h 25 | FB-3 | `zero_is_a_baseline` |
-| 16 | outer: a block that holds W and T; T. W is a `vertical-rl` flex row holding a `horizontal-tb` T and an empty block 40px high | §8.5: W's set is vertical, so the block's baseline is that of its T | T y 0, h 80 | T y 60, h 80 | FB-3 | `vertical_container_has_no_horizontal_baseline` |
+| 47 | P as row 34; as row 35 | Grid §11.5; §4.2 | row y 0; middle row h 0 | y 140; h 260 | FB-2 | `rows_in_a_set_height` |
+| 48 | P as row 36; as row 37 | Grid §7.2.1; Gaps §2.3 | first row h 20; second row y 24 | h 150; y 50 | FB-2 | `row_percentages_in_a_set_height` |
+| 49 | a centre row, and a box with `position: absolute` and no limit, each a grid with rows `25% 20px` and a T in each | Grid §7.2.1: "then resolve against that resulting grid container size for the purpose of laying out the grid and its items" | first row h 20: `auto` | h 10: 25% of 40 | FB-2 | `row_percentages_in_a_content_height` |
+| 50 | P: `display: flex; align-items: flex-start` with the vertical item of row 38; P as row 42 | the height is known | h 20; h 100, wrapped | h 100; h 200 | FB-2 | `space_of_a_vertical_box_in_a_set_height` |
+| 51 | P as row 40; and with the content of row 45 | Multicol §2, §6.1 | columns 100, 100; below the spanner 100, 100 | 200, 0; below the spanner 180, 20 | FB-2 | `columns_fill_a_set_height` |
+| 52 | P as the table of row 46; the same with `75%` and `50%` | Tables §3.10.5 | rows 150, 150; 150, 150 | 225, 75; 179, 121 | FB-2t | `cell_percentages_in_a_set_height` |
+| 53 | M: the second table of row 52 | the same | 225, 150, higher than the table | 179, 121 | FB-3 | `cell_percentages_do_not_exceed_the_table` |
+| 54 | M: a table with an empty `vertical-rl` cell 100px wide, and a row with a T | Tables §3.10.2: "cell heights are considered auto" | rows 300, 20 | 250, 50 | FB-3 | `vertical_cell_in_a_flexed_table` |
+| 55 | M: a column with `row-gap: 10%` and two T | Gaps §2.3, "In Flex Layout": "Cyclic percentage sizes resolve against zero in all cases." | gap 30, second T y 50 | gap 0, y 20 | FB-3 | `cyclic_row_gap_is_zero` |
+| 56 | M: the content of row 45 | Multicol §6.1 | spanner y 300 | spanner y 100; below it 180, 20 | FB-3 | `columns_before_a_spanner_are_balanced` |
+| 57 | M: a grid with `repeat(auto-fill, 20px)`, four forms | Grid §7.2.3.2 | table below | table below | FB-3 | `repetitions_in_a_flexed_grid` |
+| 58 | grids outside flex, §7.1 | Grid §7.2.3.2 | §7.1 | §7.1 | AR | `auto_repeat_forms` |
+| 6 | an `auto` column with one `auto` item that holds T with `height: 50%` | §9.8 items 1, 2 | T h 10 | 20 | FB-3 | `percentage_in_a_content_sized_column_item` |
+| 7 | outer: an item with `height: 40px` that holds T; T | the item's baseline is its text's | T y 25, h 45: no box yet, so the bottom edge | T y 0, h 40 | FB-5 | `stated_cross_size_is_asked` |
+| 8 | outer: a centre row holding T with `position: relative; top: 10px`; T | the offset moves no baseline | T y 10, h 30 | T y 0, h 20 | FB-5 | `relative_offset_does_not_move_the_baseline` |
+| 9 | outer: a centre row holding an empty block 30px high, then T; T | main-axis step 3 | T y 15, h 35 | T y 5, h 30 | FB-5 | `first_item_with_a_baseline_set` |
+| 10 | outer: I; T. And I as a column | step 4; cross-axis step 1 | T y 25, h 45 | T y 15, h 40 | FB-5 | `synthesized_read_by_a_flex_row` |
+| 11 | outer: a block that holds I and T; T | Align §9.1: the first child that contributes a set | T y 40, h 60 | T y 15, h 60 | FB-5 | `synthesized_read_by_a_block` |
+| 12 | outer: a block with one line that holds I as `inline-flex`; T | the same, through the line | T y 25, h 45 | T y 15, h 40 | FB-5 | `synthesized_read_by_a_line` |
+| 13 | a table row, two cells with `vertical-align: baseline`: I; T | §8.5: a flex container gives a cell a baseline "just as a line box or table-row does" | T y 25, row 45 | T y 15, row 40 | FB-5 | `synthesized_read_by_a_cell` |
+| 14 | a grid, `align-items: baseline`, two 100px columns: I; T | the item's baseline | T y 25, h 40 | T y 15, h 40 | FB-5 | `synthesized_read_by_a_grid` |
+| 15 | outer: a baseline row, `padding-bottom: 10px`, one empty item 0 high; T | invariant V: a shared baseline of 0 | row y 5, h 20 | row y 15, h 25 | FB-4 | `zero_is_a_baseline` |
+| 16 | outer: a block that holds W and T; T. W is a `vertical-rl` flex row holding a `horizontal-tb` T and an empty block 40px high | §8.5: W's set is vertical, so the block's baseline is that of its T | T y 0, h 80 | T y 60, h 80 | FB-5 | `vertical_container_has_no_horizontal_baseline` |
 | 17 | outer: T with `margin-top: -30px`; T with `margin-top: -20px` | §8.3: the largest distance, −5, is flush | both y −15, own baseline 0 | both y −20, own baseline −5 | FB-4 | `negative_shared_baseline` |
 | 18 | outer: a block with `max-height: 10px` that holds T, alone | step 2.1: 15 + (−5) | h 15 | 10 | FB-4 | `signed_sum_short_item` |
 | 19 | outer: T with `margin-bottom: -10px`, alone; and as the second line under T | the same | h 15; 35 | 10; 30 | FB-4 | `signed_sum_negative_margin` |
 | 20 | outer: T with `margin-bottom: -40px`; an empty block 10px high, `align-self: flex-start` | steps 2.1 to 2.3: −20, 10, 0 | h 15 | 10 | FB-4 | `signed_sum_beside_an_uncollected_item` |
-| 21 | outer: an empty `vertical-rl` item 100px high; T | Align §9.2: two groups; §9.4: the first is not collected | T y 85, h 105 | T y 0, h 100 | FB-3 | `orthogonal_item_is_its_own_group` |
-| 22 | row 2 with `padding-left: 10px` on the block in the vertical item | two groups | T y 10, h 40 | T y 0, h 40 | FB-3 | `edge_of_another_group_moves_nothing` |
-| 28 | outer: a `vertical-rl` item, `max-height: 40px`, holding T2; T | two groups | T y 15, h 40 | T y 0, h 40 | FB-3 | `horizontal_and_vertical_are_two_groups` |
-| 29 | outer: the item of row 28; a `vertical-lr` item, `max-height: 20px`, holding T | two groups | y 0, 15, h 40 | y 0, 0, h 40 | FB-3 | `opposite_block_flows_are_two_groups` |
-| 31 | outer: the item of row 28; a `vertical-rl` item, `max-height: 40px`, holding T | one group, still aligned; §9.4: neither is collected | y 0, 15, h 55 | y 0, 15, h 40 | FB-3 | `vertical_group_is_not_collected` |
-| 33 | outer: a baseline row holding the two items of row 28; T | §4.3: the row's own baseline is its horizontal group's | row y 0, T y 15, h 40 | both y 0, h 40 | FB-3 | `own_baseline_with_two_groups` |
+| 21 | outer: an empty `vertical-rl` item 100px high; T | Align §9.2: two groups; §9.4: the first is not collected | T y 85, h 105 | T y 0, h 100 | FB-5 | `orthogonal_item_is_its_own_group` |
+| 22 | row 2 with `padding-left: 10px` on the block in the vertical item | two groups | T y 10, h 40 | T y 0, h 40 | FB-5 | `edge_of_another_group_moves_nothing` |
+| 28 | outer: a `vertical-rl` item, `max-height: 40px`, holding T2; T | two groups | T y 15, h 40 | T y 0, h 40 | FB-5 | `horizontal_and_vertical_are_two_groups` |
+| 29 | outer: the item of row 28; a `vertical-lr` item, `max-height: 20px`, holding T | two groups | y 0, 15, h 40 | y 0, 0, h 40 | FB-5 | `opposite_block_flows_are_two_groups` |
+| 31 | outer: the item of row 28; a `vertical-rl` item, `max-height: 40px`, holding T | one group, still aligned; §9.4: neither is collected | y 0, 15, h 55 | y 0, 15, h 40 | FB-5 | `vertical_group_is_not_collected` |
+| 33 | outer: a baseline row holding the two items of row 28; T | §4.3: the row's own baseline is its horizontal group's | row y 0, T y 15, h 40 | both y 0, h 40 | FB-5 | `own_baseline_with_two_groups` |
 
 With row 6, three controls stay at 50%: the column has `height: 100px` (T 10 high), the item has `flex: 0 0 60px` (30),
-the item is in a vertical writing mode. Row 18 with `height: 10px` in place of `max-height` is 10 on main, 15 after
-FB-3 and 10 after FB-4: main has no box to read there.
+the item is in a vertical writing mode. Row 18 with `height: 10px` in place of `max-height` is 10 throughout: main has
+no box to read there and takes 10 above and 0 below, FB-5 takes 15 and −5. Rows 21 and 31 keep main's height until FB-5,
+since FB-4 sums over every participating item, as main does.
 
-**Left, pinned at main's value** (tests in FB-3, each named after its slot)
+Row 57, the repetitions of `repeat(auto-fill, 20px)` without a gap in M. AR has landed before FB-3:
+
+| The grid's own limits | Main | After AR | After FB-3 | Why |
+|---|---|---|---|---|
+| `min-height: 310px` | 15 | 16 | 16 | the smallest number that fulfils 310. From AR on the measured content is 16 rows, so the item is 320 high |
+| `min-height: 100px`, grown to 300 | 15 | 15 | 5 | the smallest number that fulfils 100 |
+| `max-height: 300px`, grown to 300 | 15 | 15 | 15 | the largest number that fits 300 |
+| none, grown to 300 | 15 | 15 | 1 | "Otherwise, the specified track list repeats only once." |
+
+**Left, pinned at main's value** (tests in FB-5, each named after its slot)
 
 | # | Page | Specification | Main | Receiver |
 |---|---|---|---|---|
@@ -298,42 +418,84 @@ FB-3 and 10 after FB-4: main has no box to read there.
 | Test | Shows | Where | PR |
 |---|---|---|---|
 | the existing suites | no value moves outside §5 | — | each |
+| rows 34 to 45, then 47 to 51 | the first commit has the pages and their controls at main's values, the second makes 47 to 51 right | elidex-layout, a new file | FB-2 |
+| rows 46 and 52 | the same; the weighted mean at both ends, where the rows equal the table and where they equal the reference sizes | the same file | FB-2t |
+| row 58 | the table of §7.1, one case per cell | elidex-plugin for the count, elidex-layout for the pages | AR |
 | rows 1 to 5, 30 | right before any change. Block and flex dispatch, as in tests/auto_main_size.rs | elidex-layout-flex, tests/baseline.rs | FB-1 |
 | P-split | `item_placements` gives the position F4 had on main: row, column, both reverses, wrap, `wrap-reverse`, auto margins on each axis, each `justify-content` with positive and negative free space, rtl | elidex-layout-flex | FB-1 |
-| row 6 and its controls | red first | elidex-layout | FB-2 |
-| rows 7 to 16, 21 to 29, 31 to 33 | one fixture per row, through `layout_tree`; the first commit has them at main's values | elidex-layout, a new file | FB-3 |
-| T-count | the first two rows of §4.4's count table at depths 1, 4 and 8, in layouts and not in time; the centre chain; a chain that alternates | elidex-layout, with `TRACK_CHILD` and `TRACK_TOTAL` | FB-3 |
-| T-functions | the second table of §4.3, per container kind: a participating item first, later, on the second line only, with an auto cross margin, none; two groups, with and without one of the container's direction, on the first line and on the second; `order` reversed; both reverses; `wrap-reverse` | elidex-layout-flex | FB-3, FB-4 |
-| T-groups | `baseline_compatible` over all pairs of the five writing modes: horizontal-tb; vertical-rl and sideways-rl; vertical-lr and sideways-lr | elidex-layout-block | FB-3 |
-| T-edges | a table with collapsed borders beside T: distance from the returned edges | elidex-layout | FB-3 |
-| T-no-stored | a baseline row laid out twice with an item's size changed between. And no production file of the crate names the component as a borrowed type: `&`, an optional `mut`, any path, `LayoutBox`; nor calls `layout_box_mut`. Control: the same matcher hits both forms main has, `get::<&LayoutBox>` and `get::<&elidex_plugin::LayoutBox>` | elidex-layout-flex | FB-3 |
-| rows 17 to 20 | as above, red first | the file of FB-3 | FB-4 |
+| rows 6, 53 to 57, and the controls of 6 | red first; rows 34 to 42 and 46 stay | elidex-layout | FB-3 |
+| rows 7 to 14, 16, 21 to 29, 31 to 33 | one fixture per row, through `layout_tree`; the first commit has them at main's values | elidex-layout, a new file | FB-5 |
+| T-count | the first two rows of §4.4's count table at depths 1, 4 and 8, in layouts and not in time; the centre chain; a chain that alternates | elidex-layout, with `TRACK_CHILD` and `TRACK_TOTAL` | FB-5 |
+| T-functions | the second table of §4.3, per container kind: a participating item first, later, on the second line only, with an auto cross margin, none; two groups, with and without one of the container's direction, on the first line and on the second; `order` reversed; both reverses; `wrap-reverse` | elidex-layout-flex | FB-4 for one shared baseline, FB-5 |
+| T-groups | `baseline_compatible` over all pairs of the five writing modes: horizontal-tb; vertical-rl and sideways-rl; vertical-lr and sideways-lr | elidex-layout-block | FB-5 |
+| T-edges | a table with collapsed borders beside T: distance from the returned edges | elidex-layout | FB-5 |
+| T-no-stored | a baseline row laid out twice with an item's size changed between. And no production file of the crate names the component as a borrowed type: `&`, an optional `mut`, any path, `LayoutBox`; nor calls `layout_box_mut`. Control: the same matcher hits both forms main has, `get::<&LayoutBox>` and `get::<&elidex_plugin::LayoutBox>` | elidex-layout-flex | FB-5 |
+| rows 15, 17 to 20 | red first; rows 21, 30 and 31 stay at main's values | the file that FB-5 extends | FB-4 |
 
 A test reads the baseline of its font from a T laid out alone and puts it in place of 15. Supported surface: Flexbox
-§8.3, §8.5, §9.4 and §9.8 on the axes built here; no WPT subset before the WPT gate exists.
+§8.3, §8.5, §9.4 and §9.8 on the axes built here, and the readers of §4.2 on a set height; no WPT subset before the WPT
+gate exists.
 
 ## §7. Pull requests, files and order
 
-| PR | Content | Changes | Production / tests, lines (estimate) |
-|---|---|---|---|
-| **FB-1** | `item_placements`, `place_items`, `placing_input`, all in algo.rs; `position_items` calls the first two and keeps its signature. It keeps no outcome that nobody reads | nothing | 90 / 200 |
-| **FB-2** | `main_is_definite`; two facts on `FlexItem`: the basis is definite, the item's writing mode. Closes `#11-column-flex-item-height-always-definite` | row 6 | 30 / 90 |
-| **FB-3** | the functions of §4.3; outcomes kept; the one request and the rule of §4.4; both stored reads go. `baseline_compatible`, the groups, and with them which items are collected. `line_baselines` still counts a distance below 0 as 0 | rows 7 to 16, 21, 22, 28, 29, 31, 33 | 200 / 560 |
-| **FB-4** | in `line_baselines` alone: signed distances | rows 17 to 20 | 15 / 90 |
+**No page is worse than main after any PR.** This is a condition for accepting each of them.
 
-Which items are collected is in FB-3 because it goes with the groups: a sum over items that no longer align with each
-other is the size of nothing. If it came with FB-4, row 30 would go from h 60 to 65 and back, and row 21 would keep 105
-in between.
+| PR | Its question | Content | Changes | Production / tests, lines (estimate) | Read by |
+|---|---|---|---|---|---|
+| **FB-1** | none: a move of code | `item_placements`, `place_items`, `placing_input`, all in algo.rs; `position_items` calls the first two and keeps its signature. It keeps no outcome that nobody reads | nothing | 90 / 200 | the PM |
+| **FB-2** | is the height known? | `SizeOrigin`, places 1 to 8 of §4.2, and the two that assign | rows 47 to 51 | 110 / 280 | code gate |
+| **FB-2t** | which height do cell percentages take? | place 9 | row 52 | 50 / 90 | the PM (proposed) |
+| **AR** | how often does a track list repeat? | §7.1: `compute_auto_repeat_count` in elidex-plugin and the grid's callers | row 58, and row 57 in part | 60 / 160 | the PM |
+| **FB-3** | may a percentage resolve? | `main_is_definite`; two facts on `FlexItem`: the basis is definite, the item's writing mode; else the origin is `Set`. Closes `#11-column-flex-item-height-always-definite` | rows 6, 53 to 57 | 30 / 170 | code gate |
+| **FB-4** | how is a line summed? | `line_baselines` with signed distances and one shared baseline as an `Option`; `shared_baseline` | rows 15, 17 to 20 | 60 / 130 | the PM |
+| **FB-5** | whose baseline, and from where? | the groups, and with them which items are collected; the other functions of §4.3; outcomes kept; the one request and the rule of §4.4; both stored reads go | rows 7 to 14, 16, 21, 22, 28, 29, 31, 33 | 170 / 520 | code gate |
 
-**Order**: geometry PR 2 and the flexible lengths of §9.7 → A2a → FB-1 to FB-4 → the PR of
+- **FB-2 changes a page only as a repair, and only for a box whose height is known and not definite.** Before it starts,
+  the driver or a reviewer reads the source of places 1, 2 and 8.
+- **FB-2t is by itself** because it adds a step of §3.10.5, where FB-2 only hands an existing value on. It is before
+  FB-3: without it row 46 would go to 150, 150.
+- **AR is before FB-3**: without it the first three grids of row 57 would go to one repetition.
+- **Which items are collected is in FB-5** because it goes with the groups: a sum over items that no longer align with
+  each other is the size of nothing.
+
+### §7.1 AR: the number of repetitions
+
+`#11-grid-auto-repeat-ignores-min-and-max-size` (§8). The rule is §7.2.3.2: "if the grid container has a definite
+preferred size or maximum size in the relevant axis, then the number of repetitions is the largest possible positive
+integer that does not cause the grid to overflow the content box of its grid container taking gap into account"; "if the
+grid container has a definite minimum size in the relevant axis, the number of repetitions is the smallest possible
+positive integer that fulfills that minimum requirement"; else one. `compute_auto_repeat_count` gets the limit and
+whether it is to be kept or to be fulfilled, and `expand_with_names` and `auto_repeat_range` get the same value. The
+width that a block-level grid takes from its containing block is definite by Sizing §2, whose definition includes
+"stretch-fit"; it is a stated size here.
+
+The page: `repeat(auto-fill, 20px)`, gap 10px, 100px as the size, so n tracks take 30n − 10. Columns: an `inline-grid`;
+rows: a block-level grid; each with the sizes of its form only. Main is derived for rows, not worked out for columns;
+both wait for the measurement.
+
+| Form | `auto-fill`, columns and rows | `auto-fit`, columns and rows | Main, columns | Main, rows |
+|---|---|---|---|---|
+| stated size 100 | 3 (80; four take 110) | 3 | waits | 3, waits |
+| only a maximum of 100 | 3 | 3 | waits | 1, waits |
+| only a minimum of 100 | 4 (110) | 4 | waits | 1, waits |
+| none of them | 1 | 1 | waits | 1, waits |
+| a minimum of 160, a maximum of 100 | 5 (140): the minimum wins (CSS 2 §10.7), so the content box is 160 | 5 | waits | 1, waits |
+
+`auto-fit` "behaves the same as auto-fill, except that after grid item placement any empty repeated tracks are
+collapsed". With two items and three or more repetitions the tracks take 50, not 80, 110 or 140.
+
+### §7.2 Order
+
+Geometry PR 2 and the flexible lengths of §9.7 → A2a → FB-1 → FB-2 → FB-2t → AR → FB-3 → FB-4 → FB-5 → the PR of
 `#11-row-flex-wrap-reverse-cross-start-alignment`, by itself (PM 3014) → K2 (flex). PR 5 stands where the umbrella's
 §10.1 has it, before this unit; the second row of §4.4's table is for the case that it lands later. The grid half of the
 slot is another unit, before K2 (grid). FB-1 may run beside a unit with which it shares no file:
 
 - **Geometry PR 2** (`layout-block-level-inline-geometry-pr2` at 2d9f778ea against its merge base 505c27e59): **none**.
   It changes helpers.rs, lib.rs and main_size.rs of the flex crate, and tests/mod.rs and block_level_inline.rs in
-  elidex-layout. FB-1 is algo.rs and the flex crate's tests. FB-2 and FB-3 share helpers.rs and lib.rs with it, FB-3
-  also the block crate's helpers.rs.
+  elidex-layout. FB-1 is algo.rs and the flex crate's tests. FB-2 comes after it: it changes block/mod.rs, lib.rs and
+  positioned/layout.rs of the block crate, and the grid's and multicol's lib.rs. FB-2t shares the table's lib.rs with
+  it, FB-3 to FB-5 the flex crate's helpers.rs and lib.rs.
 - **§9.7** (`#11-flex-flexible-lengths-not-by-spec-steps`, no code yet): **algo.rs**. Its function is
   `resolve_flexible_lengths` there; FB-1 changes others in the same file. So FB-1 comes after it.
 
@@ -341,7 +503,7 @@ The branch that lands second merges main. No file here is over 1000 lines (at th
 
 ## §8. Slots
 
-- `#11-flex-grid-baseline-fallback-reads-stored-box`: FB-3 closes the flex half. To append: "Flex half closed by
+- `#11-flex-grid-baseline-fallback-reads-stored-box`: FB-5 closes the flex half. To append: "Flex half closed by
   docs/plans/2026-12-flex-baselines.md, §4.3. The grid half also takes this: `item_baseline` uses an item's baseline as
   a distance on the x axis. Page: `display: grid; grid-template-columns: 100px; justify-items: baseline` with a 20px
   line (baseline 15) and a 40px line (30) below it: the first is at x 15 and should be at 0, since on that axis both are
@@ -349,7 +511,7 @@ The branch that lands second merges main. No file here is over 1000 lines (at th
   where CSS Align 3 §9.2 has one per block flow direction: it takes `baseline_compatible` as its condition. Page:
   `display: grid; grid-template-columns: 100px 100px; align-items: baseline` with a `vertical-rl` item, `max-height:
   40px`, holding the 40px line, and the 20px line: the second is at y 15 and should be at 0 (derived)."
-- `#11-column-flex-item-height-always-definite`: closed by FB-2, its first trigger; row 6 and its controls.
+- `#11-column-flex-item-height-always-definite`: closed by FB-3, its first trigger; rows 6 and 53 to 57.
 - `#11-flex-collapsed-item-strut-second-round`, to append: "A collapsed item is also aligned, and a source of the
   container's baseline: a centre row with a collapsed 40px line (baseline 30), then a 20px line (15), has its baseline
   at 30 and should have it at 25 (derived). The functions of docs/plans/2026-12-flex-baselines.md §4.3 need no change
@@ -357,8 +519,35 @@ The branch that lands second merges main. No file here is over 1000 lines (at th
 - `#11-row-flex-wrap-reverse-cross-start-alignment`, to append: "Baselines too: `height: 60px; flex-wrap: wrap-reverse;
   align-items: baseline` with a 20px line (15) and a 40px line (30) has them at y 15 and 0; measured from the
   cross-start edge, the bottom, they belong at 35 and 20 by Flexbox 1 §8.3 (derived); CSS Align 3 §9.3 can be read
-  otherwise, see docs/plans/2026-12-flex-baselines.md §9." Its trigger is "FB-4 has landed" (PM 3014).
+  otherwise, see docs/plans/2026-12-flex-baselines.md §9. If that reading is chosen, this slot also takes the items
+  whose start side is not the cross-start side of the line: a `vertical-rl` item, `direction: rtl; max-height: 20px`,
+  beside a 40px line belongs at y 20 (derived)." Its trigger is "FB-5 has landed".
+- `#11-multicol-balance-before-spanner`, to append: "Built for a container whose height is known and not definite, by
+  FB-2 of docs/plans/2026-12-flex-baselines.md; open for a definite height. `layout_normal_segment` is not changed
+  there."
+- `#11-table-first-pass-percentage-height-basis`, to append: "For a table whose height is known and not definite, FB-2t
+  of docs/plans/2026-12-flex-baselines.md measures the cells at `auto` and applies the weighted mean of CSS Tables 3
+  §3.10.5; a definite height keeps the way described here."
 - The five column slots of #1192 whose trigger is a change to a cross size stay with PR 5.
+
+> **New: `#11-grid-auto-repeat-ignores-min-and-max-size`** — Owner Layout, Re-eval-date 2027-02-28.
+> **Defect** (CSS Grid 2 §7.2.3.2). `compute_auto_repeat_count` in crates/core/elidex-plugin/src/computed_style/grid.rs
+> takes one size and rounds down, and `layout_grid` in crates/layout/elidex-layout-grid/src/lib.rs gives it 0 for rows
+> without a definite height: neither asks for `min-height` or `max-height`. Page: a block-level grid,
+> `grid-template-rows: repeat(auto-fill, 20px); row-gap: 10px`, `height: auto` unless stated: > | Form | Specification |
+> Main, measured | |---|---|---| | `height: 100px` | 3 | waits for the measurement | | `max-height: 100px` | 3 | waits
+> for the measurement | | `min-height: 100px` | 4 | waits for the measurement | | none of them | 1 | waits for the
+> measurement | > Why a PR of its own: the defect needs no flex container, and the fix is in elidex-plugin. Trigger:
+> FB-2 of docs/plans/2026-12-flex-baselines.md has landed, before FB-3. Plan: §7.1 there.
+
+> **New: `#11-table-vertical-cell-measured-at-table-height`** — Owner Layout, Re-eval-date 2027-02-28.
+> **Defect** (CSS Tables 3 §3.10.2: in the first pass "cell heights are considered auto"). `layout_table` in
+> crates/layout/elidex-layout-table/src/lib.rs gives each cell the stated height of the whole table as its space, and a
+> cell in a vertical writing mode fills it, in every row. Page: a table with `height: 300px; border-spacing: 0`, an
+> empty `vertical-rl` cell in the first row, a cell with a 20px line in the second: the table is 320 high and should be
+> 300 (derived, not run). Why later: the space of such a cell is that of an orthogonal flow without a definite size,
+> which `#11-orthogonal-flow-indefinite-available-space` builds. Trigger: that slot is closed, or a PR changes the first
+> cell loop of `layout_table`.
 
 > **New: `#11-baseline-answer-has-no-axis`** — Owner Layout, Re-eval-date 2027-02-28.
 > **Defect** (CSS Align 3 §9.1: "Each box, for a given axis, has potentially a first baseline set"). A baseline answer
@@ -394,26 +583,36 @@ The branch that lands second merges main. No file here is over 1000 lines (at th
 **At which edge of the line does a group stand?** Flexbox §8.3 says "flush against the cross-start edge of the line"; PM
 3020 says the same. Align §9.3 says by "its fallback alignment", which for a first baseline is "safe self-start" (§4.2):
 the start side of the item, not of the container. Main measures from the top of the line, and this unit leaves that as
-it is. The two readings differ in two cases, and **no changed row of §5 depends on them** (derived):
+it is. The two readings differ wherever an item's start side is not the line's cross-start side, and **no changed row of
+§5 depends on them** (derived):
 
-- An item in a vertical writing mode with `direction: rtl`, whose start side is the bottom. In outer, such an item 20px
-  high beside T2: y 0 by Flexbox and after FB-3, 20 by Align (15 on main, by one shared baseline).
+- An item in a vertical writing mode whose inline start is the bottom: `vertical-rl` or `vertical-lr` with `direction:
+  rtl`, its own or inherited from the container, and `sideways-lr` with `ltr`. Page: in outer, a `vertical-rl` item,
+  `direction: rtl; max-height: 20px`, holding T, beside T2: y 0 by Flexbox and after FB-5, 20 by Align, 15 on main by
+  one shared baseline.
+- A container in a vertical writing mode with `direction: rtl` and a horizontal main axis: cross-start is the bottom,
+  the start side of a horizontal item the top.
 - `wrap-reverse`, where cross-start is the bottom and the start side of a horizontal item the top. Row 25: 35 and 20 by
   Flexbox, 15 and 0 by Align and on main.
 
 Recommended: decide it before the PR of `#11-row-flex-wrap-reverse-cross-start-alignment`, which turns that edge. PM
 3020's basis, that Align supersedes, would give self-start; then row 25 is right on main, and that slot's addition falls
-away.
+away but for the first page above.
 
 ## §10. What was checked, and what was not
 
 - **Read at 56f062894** (crates/layout as at the base): the flex crate's production files and tests/baseline.rs. **At
   121ac325d** (the base differs only in the flex crate and tests): `layout_block_inner`, `stack_block_children`,
   `dispatch_layout_child`, the packer's baseline, the table's row baselines, grid's `item_baseline` and fallback.
+- **Read at 505c27e59**: the code around the places of §4.2, not each of the 132 hits. **At 2d9f778ea**: grid's, flex's
+  and the table's lib.rs, the block crate's block/mod.rs and inline_geometry.rs. `inline_geometry` there asks for the
+  height already.
 - **Specification**, by `.claude/tools/webref body`: css-flexbox-1 §1.2, §2, §8.3, §8.5, §9.4, §9.6, §9.8; css-align-3
-  §1.1, §4.2, §9.1 to §9.3; css-sizing-3 §2 and §5.2.1; css-writing-modes-4 §3.2 (block flow direction of each value).
+  §1.1, §4.2, §9.1 to §9.3; css-sizing-3 §2 and §5.2.1; css-writing-modes-4 §3.2 and §7.3.1; css-grid-2 §7.2.1,
+  §7.2.3.2, §11.5, §12.2, §12.7; css-gaps-1 §2.3; css-multicol-1 §2, §6.1, §7.1; css-tables-3 §3.10.1, §3.10.2, §3.10.5,
+  §3.10.6.
 - **After the base**: #1215 (505c27e59) changes no line of the flex crate, and in the block crate only lines whose sole
   content is an empty inline box, which no page here has. Geometry PR 2 changes inline sizes in vertical writing modes,
   so rows 2, 3, 16, 21 to 23, 26 and 28 to 33 are to be run again after it lands.
 - **Not read**: which existing tests pin a value of a changed row, beyond their names; A2a.
-- **Not run**: any build, test or measurement. Every number of §4.4, §5 and §8 is derived.
+- **Not run**: any build, test or measurement. Every number of §4.4, §5, §7.1 and §8 is derived.
