@@ -1012,7 +1012,7 @@ The case prefix identifies the owning slice. BX-1 repairs stale roots, BX-2 repa
 | C-hit-stale | `bx1::c_hit_stale_removed` | green | — | Passes after BX-1. |
 | C-roots | `bx1::c_roots_display` | green | — | Passes after BX-1. |
 | C-roots | `bx1::c_roots_pool` | green | — | Passes after BF-1. |
-| C-roots | `bx1::c_roots_removed_geometry` | red | #11-layout-box-retained-after-display-none | The removed element keeps its LayoutBox, one fragment and 3000 px extent vs 91.2 px in the control. |
+| C-roots | `bx1::c_roots_removed_geometry` | red | #11-layout-box-retained-after-display-none | The removed element keeps its LayoutBox. Its fragments (0) and the scroll extent (91.2 px) equal the control's. |
 | C-a11y-contents | `bx2::c_a11y_contents` | green | — | — |
 | C-a11y-labelledby-hidden | `bx2::c_a11y_labelledby_hidden` | green | — | — |
 | C-a11y-section | `bx2::c_a11y_section` | green | — | — |
