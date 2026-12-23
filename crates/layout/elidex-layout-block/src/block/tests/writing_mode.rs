@@ -712,8 +712,15 @@ fn vertical_rl_margin_collapse_between_siblings() {
 #[test]
 fn sideways_rl_treated_as_vertical() {
     // SidewaysRl should behave like a vertical mode for inline size computation.
-    let inline_size =
-        crate::PercentageBasis::new(Some(800.), Some(500.), WritingMode::SidewaysRl).inline();
+    let inline_size = crate::PercentageBasis::new(
+        Some(800.),
+        Some(500.),
+        elidex_plugin::WritingModeContext::new(
+            WritingMode::SidewaysRl,
+            elidex_plugin::Direction::Ltr,
+        ),
+    )
+    .inline();
     assert_eq!(inline_size, Some(500.0));
 }
 

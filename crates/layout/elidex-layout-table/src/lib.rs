@@ -218,6 +218,8 @@ pub fn layout_table(
     let is_rtl = style.direction == Direction::Rtl;
     let wm = WritingModeContext::new(style.writing_mode, style.direction);
     let is_horizontal_wm = wm.is_horizontal();
+    // The table's box is the containing block of its captions and of its cells.
+    let child_flow = input.flow_for_children(dom, entity, &style);
     let is_collapse = style.border_collapse == BorderCollapse::Collapse;
     // CSS 2.1 §17.6.2: in the collapsing border model, the table has no padding.
     let padding = if is_collapse {
@@ -311,7 +313,7 @@ pub fn layout_table(
                 available_height_if_indefinite: None,
                 basis: elidex_layout_block::PercentageBasis::from_size(
                     CssSize::width_only(content_width),
-                    style.writing_mode,
+                    child_flow,
                 ),
                 item_context: elidex_layout_block::ItemContext::NormalFlow,
                 assigned: elidex_layout_block::UsedAssignment::default(),
@@ -496,6 +498,7 @@ pub fn layout_table(
     // Determine column widths.
     let col_input = TableColumnInput {
         style: &style,
+        cell_flow: child_flow,
         cells: &cells,
         cell_styles: &cell_styles,
         collapsed_borders: &collapsed_borders,
@@ -525,17 +528,9 @@ pub fn layout_table(
     let wrapper_inline = content_width + if is_horizontal_wm { h_pb } else { v_pb };
     let cell_basis = |block| {
         if is_horizontal_wm {
-            elidex_layout_block::PercentageBasis::new(
-                Some(wrapper_inline),
-                block,
-                style.writing_mode,
-            )
+            elidex_layout_block::PercentageBasis::new(Some(wrapper_inline), block, child_flow)
         } else {
-            elidex_layout_block::PercentageBasis::new(
-                block,
-                Some(wrapper_inline),
-                style.writing_mode,
-            )
+            elidex_layout_block::PercentageBasis::new(block, Some(wrapper_inline), child_flow)
         }
     };
 
@@ -893,7 +888,7 @@ pub fn layout_table(
                 available_height_if_indefinite: None,
                 basis: elidex_layout_block::PercentageBasis::from_size(
                     CssSize::width_only(content_width),
-                    style.writing_mode,
+                    child_flow,
                 ),
                 item_context: elidex_layout_block::ItemContext::NormalFlow,
                 assigned: elidex_layout_block::UsedAssignment::default(),

@@ -11,6 +11,7 @@ use elidex_layout_block::positioned;
 use elidex_layout_block::LayoutInput;
 use elidex_plugin::{
     ComputedStyle, CssSize, Display, LayoutBox, PageSelector, Position, PreparedPages, Size,
+    WritingModeContext,
 };
 use elidex_text::FontDatabase;
 
@@ -19,32 +20,32 @@ mod fixup_walk;
 #[cfg(test)]
 thread_local! {static PRINCIPAL_SCANS:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};}
 
-/// CSS Writing Modes 4 §§8, 8.1: the viewport and initial containing block
-/// share the root's used mode. HTML can propagate it from the first body.
+/// The principal writing mode and direction (CSS Writing Modes 4 §§8, 8.1): the viewport and
+/// the initial containing block share the root element's used values. Those of an `html` root
+/// come from its first `body` child whose `display` is not `none`.
 /// CSS Containment 1 §2 suppresses propagation across containment.
-pub fn principal_writing_mode(dom: &EcsDom) -> elidex_plugin::WritingMode {
+pub fn principal_flow(dom: &EcsDom) -> WritingModeContext {
     #[cfg(test)]
     PRINCIPAL_SCANS.set(PRINCIPAL_SCANS.get() + 1);
     let Some(root) = dom
         .document_root()
         .and_then(|doc| dom.first_element_child(doc))
     else {
-        return elidex_plugin::WritingMode::HorizontalTb;
+        return WritingModeContext::default();
     };
     let style = elidex_layout_block::get_style(dom, root);
     if !style.contain_stacking && dom.is_html_namespace(root) && dom.has_tag(root, "html") {
-        if let Some(body) = std::iter::successors(dom.first_element_child(root), |&node| {
+        let body = std::iter::successors(dom.first_element_child(root), |&node| {
             dom.next_element_sibling(node)
         })
-        .find(|&node| dom.is_html_namespace(node) && dom.has_tag(node, "body"))
-        {
-            let body_style = elidex_layout_block::get_style(dom, body);
-            if body_style.display != Display::None && !body_style.contain_stacking {
-                return body_style.writing_mode;
-            }
+        .filter(|&node| dom.is_html_namespace(node) && dom.has_tag(node, "body"))
+        .map(|node| elidex_layout_block::get_style(dom, node))
+        .find(|body| body.display != Display::None);
+        if let Some(body) = body.filter(|body| !body.contain_stacking) {
+            return WritingModeContext::new(body.writing_mode, body.direction);
         }
     }
-    style.writing_mode
+    WritingModeContext::new(style.writing_mode, style.direction)
 }
 
 /// Dispatch child layout based on the element's display type.
@@ -209,6 +210,8 @@ fn dispatch_inner(
     }
 
     #[cfg(test)]
+    tests::record_given_flow(entity, input);
+    #[cfg(test)]
     if tests::TRACK_CHILD.get() == Some(entity) {
         tests::TRACK_TOTAL.set(tests::TRACK_TOTAL.get() + 1);
         if !input.is_probe {
@@ -337,8 +340,8 @@ pub fn layout_paged(
         return Vec::new();
     };
 
-    let mode = principal_writing_mode(dom);
-    let (fragments, _) = layout_pages_with_tokens(dom, document, page_ctx, font_db, mode);
+    let flow = principal_flow(dom);
+    let (fragments, _) = layout_pages_with_tokens(dom, document, page_ctx, font_db, flow);
 
     let mut pages = Vec::with_capacity(fragments.len());
     for (i, frag) in fragments.into_iter().enumerate() {
@@ -419,7 +422,7 @@ pub fn layout_pages_with_tokens(
     root: Entity,
     page_ctx: &PreparedPages,
     font_db: &FontDatabase,
-    mode: elidex_plugin::WritingMode,
+    flow: WritingModeContext,
 ) -> FragmentChain {
     // Fixup runs once per paged pass, if the first page lays out anything.
     if !page_area_is_empty(page_ctx.select(1, false).geometry.area()) {
@@ -434,7 +437,7 @@ pub fn layout_pages_with_tokens(
             font_db,
             token,
             0,
-            mode,
+            flow,
         )
     })
 }
@@ -448,7 +451,7 @@ pub fn layout_page_entry(
     font_db: &FontDatabase,
     token: Option<&elidex_layout_block::BreakToken>,
     generation: u32,
-    mode: elidex_plugin::WritingMode,
+    flow: WritingModeContext,
 ) -> Option<elidex_layout_block::LayoutOutcome> {
     let content_width = area.size.width;
     let content_height = area.size.height;
@@ -466,7 +469,7 @@ pub fn layout_page_entry(
         available_height_if_indefinite: None,
         basis: elidex_layout_block::PercentageBasis::from_size(
             CssSize::definite(content_width, content_height),
-            mode,
+            flow,
         ),
         item_context: elidex_layout_block::ItemContext::NormalFlow,
         assigned: elidex_layout_block::UsedAssignment::default(),
@@ -476,7 +479,7 @@ pub fn layout_page_entry(
         depth: 0,
         float_ctx: None,
         scroll_limits: elidex_layout_block::ScrollLimits::root(
-            mode,
+            flow,
             &elidex_layout_block::get_style(dom, root),
             area,
         ),
@@ -579,8 +582,8 @@ pub fn layout_tree(dom: &mut EcsDom, viewport: Size, font_db: &FontDatabase) {
         // size is measured.
         fixup_walk::fixup_before_layout(dom, document, fixup_walk::Entry::Screen);
         let _after_walk = elidex_layout_table::LayoutAfterWalk::begin();
-        let mode = principal_writing_mode(dom);
-        layout_document(dom, document, viewport, font_db, mode);
+        let flow = principal_flow(dom);
+        layout_document(dom, document, viewport, font_db, flow);
     });
 }
 
@@ -590,13 +593,13 @@ fn layout_document(
     document: Entity,
     viewport: Size,
     font_db: &FontDatabase,
-    mode: elidex_plugin::WritingMode,
+    flow: WritingModeContext,
 ) {
     let root_input = LayoutInput {
         available_height_if_indefinite: None,
         basis: elidex_layout_block::PercentageBasis::from_size(
             CssSize::definite(viewport.width, viewport.height),
-            mode,
+            flow,
         ),
         item_context: elidex_layout_block::ItemContext::NormalFlow,
         assigned: elidex_layout_block::UsedAssignment::default(),
@@ -606,7 +609,7 @@ fn layout_document(
         depth: 0,
         float_ctx: None,
         scroll_limits: elidex_layout_block::ScrollLimits::root(
-            mode,
+            flow,
             &elidex_layout_block::get_style(dom, document),
             elidex_plugin::Rect::from_origin_size(elidex_plugin::Point::ZERO, viewport),
         ),

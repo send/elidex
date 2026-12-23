@@ -141,9 +141,9 @@ pub fn build_paged_display_lists_interleaved(
         };
     };
 
-    let mode = elidex_layout::principal_writing_mode(dom);
+    let flow = elidex_layout::principal_flow(dom);
     let (phase1_fragments, tokens) =
-        elidex_layout::layout_pages_with_tokens(dom, document, page_ctx, font_db, mode);
+        elidex_layout::layout_pages_with_tokens(dom, document, page_ctx, font_db, flow);
     let total_pages = phase1_fragments.len();
 
     // Phase 2: interleaved layout + render per page.
@@ -159,7 +159,7 @@ pub fn build_paged_display_lists_interleaved(
         // Re-layout this fragment with the correct generation stamp.
         let area = page_ctx.select(page_num, false).geometry.area();
         let outcome = elidex_layout::layout_page_entry(
-            dom, document, area, font_db, prev_token, generation, mode,
+            dom, document, area, font_db, prev_token, generation, flow,
         )
         .expect("the count pass accepted this page area");
         let is_blank = outcome.layout_box.content.size.height < 0.5

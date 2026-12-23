@@ -240,8 +240,7 @@ pub(crate) fn layout_items_cross(
                 height: ctx.resolved_height,
             },
             viewport: env.viewport,
-            basis: ctx.item_basis(),
-            ..LayoutInput::probe(env, child_containing)
+            ..LayoutInput::probe(env, ctx.item_basis(), child_containing)
         };
         let child_lb = env
             .dispatch

@@ -129,8 +129,7 @@ pub(crate) fn main_contribution(
     let content = measured.unwrap_or_else(|| {
         let input = LayoutInput {
             item_context: ItemContext::Independent,
-            basis: ctx.item_basis(),
-            ..LayoutInput::probe(env, ctx.content_width)
+            ..LayoutInput::probe(env, ctx.item_basis(), ctx.content_width)
         };
         let outcome = env.dispatch.layout(dom, item.entity, &input);
         let height = outcome.layout_box.content.size.height;

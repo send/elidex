@@ -204,6 +204,8 @@ pub(super) fn constrain_empty_extent(
 /// Parameters for column width computation.
 pub(crate) struct TableColumnInput<'a> {
     pub(crate) style: &'a ComputedStyle,
+    /// The flow the table has as its cells' containing block.
+    pub(crate) cell_flow: elidex_plugin::WritingModeContext,
     pub(crate) cells: &'a [CellInfo],
     pub(crate) cell_styles: &'a [ComputedStyle],
     pub(crate) collapsed_borders: &'a [CollapsedBorders],
@@ -284,14 +286,9 @@ pub(crate) fn compute_column_widths(
                 // percentage padding contributes zero in both probes. Take
                 // the offsets from the box the child actually measured.
                 let mut measure = |available| {
-                    let input = LayoutInput {
-                        basis: elidex_layout_block::PercentageBasis::new(
-                            None,
-                            None,
-                            style.writing_mode,
-                        ),
-                        ..LayoutInput::probe(env, available)
-                    };
+                    let basis =
+                        elidex_layout_block::PercentageBasis::new(None, None, params.cell_flow);
+                    let input = LayoutInput::probe(env, basis, available);
                     let lb = env.dispatch.layout(dom, cell.entity, &input).layout_box;
                     lb.content.size.width + horizontal_pb(&lb.padding, &lb.border)
                 };
