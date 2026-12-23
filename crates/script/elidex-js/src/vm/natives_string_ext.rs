@@ -208,12 +208,7 @@ pub(super) fn native_string_replace_all(
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    // #11-vm-builtin-prototype-static-sweep item 1 owns step 3 (IsRegExp,
-    // flags and Symbol.replace). RegExp inputs still reach ToString here.
-    let sid = coerce_this_string(ctx, this)?;
-    let search_arg = args.first().copied().unwrap_or(JsValue::Undefined);
-    let replace_arg = args.get(1).copied().unwrap_or(JsValue::Undefined);
-    super::string_replace::replace_string(ctx, sid, search_arg, replace_arg, true)
+    super::string_replace::dispatch(ctx, this, args, true)
 }
 
 /// §21.1.3.4 String.prototype.concat(...args)

@@ -47,6 +47,10 @@ mod turn_completion_tests;
 #[path = "../app_redirect_commit_tests.rs"]
 mod redirect_commit_tests;
 
+#[cfg(test)]
+#[path = "../app_framing_header_tests.rs"]
+mod framing_header_tests;
+
 use std::sync::Arc;
 
 use winit::application::ApplicationHandler;

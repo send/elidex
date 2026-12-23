@@ -304,6 +304,7 @@ fn oop_activation_orders_first_eval_before_later_addressed_visibility() {
         crate::ipc::DeviceFacts::default(),
         std::sync::Arc::default(),
         activation,
+        elidex_plugin::SecurityOrigin::from_url(&base()),
     );
     let (mut state, _browser) = build_test_content_state_with_url("<iframe></iframe>", base());
     let entity = iframe_entity(&state);
@@ -541,6 +542,7 @@ fn synthetic_oop_navigation_observes_replacement_visibility_before_parser_script
         activation,
         &child,
         &super::test_support::capture_routes().0,
+        &elidex_plugin::SecurityOrigin::from_url(&base()),
         |url, viewport, grant, frame| {
             crate::document_activation::build_url_with_handle(
                 url,

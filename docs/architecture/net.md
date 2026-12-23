@@ -14,7 +14,7 @@
 - **MiddlewareChain**: Adapts plugin `NetworkMiddleware` trait to internal Request/Response types.
 - **data_url**: RFC 2397 parser (plain text + base64).
 - **ResourceLoader trait + SchemeDispatcher**: Routes http/https, data:, file:// with cookie injection and redirect following.
-- **FetchHandle**: Wraps tokio current-thread `Runtime` + `NetClient`. `send_blocking(&self, request)` blocks via `rt.block_on(client.send(request))`. Used by elidex-js (`JsRuntime::with_fetch`) and elidex-navigation (`load_document`).
+- **FetchHandle**: Wraps tokio current-thread `Runtime` + `NetClient`. `send_blocking(&self, request)` blocks via `rt.block_on(client.send(request))`. Used by elidex-js (`JsRuntime::with_fetch`) and elidex-navigation (`receive_document`, `publish_document`).
 - **SSRF shared module**: `elidex_plugin::url_security` — `validate_url()` + `is_private_ip()`, shared by elidex-net and elidex-crawler.
 
 ## elidex-storage-core (browser_db module, M4-8.5)

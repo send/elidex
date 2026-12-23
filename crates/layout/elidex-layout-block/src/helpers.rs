@@ -218,21 +218,6 @@ pub fn total_gap(count: usize, gap: f32) -> f32 {
     }
 }
 
-/// Resolve the content-box width for a container (flex, grid, table).
-///
-/// Handles `auto` (filling available space), percentage, and length values,
-/// with `box-sizing: border-box` adjustment.
-#[must_use]
-pub fn resolve_content_width(
-    style: &ComputedStyle,
-    input: &crate::LayoutInput<'_>,
-    h_pb: f32,
-    h_margin: f32,
-) -> f32 {
-    let auto = (input.containing.width - h_margin - h_pb).max(0.);
-    crate::block::AxisSizing::new(style, true).preferred(input.basis.size.width, auto, h_pb)
-}
-
 /// Adjust min/max constraint values for `box-sizing: border-box`.
 ///
 /// Subtracts `pb` (padding + border sum on the relevant axis) from both

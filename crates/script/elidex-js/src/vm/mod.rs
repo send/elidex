@@ -251,6 +251,9 @@ pub(crate) struct VmInner {
     pub(crate) function_has_instance: Option<ObjectId>,
     /// RegExp.prototype (prototype for RegExp instances).
     pub(crate) regexp_prototype: Option<ObjectId>,
+    /// Identity of the original exec even after RegExp.prototype.exec changes.
+    pub(crate) regexp_exec: Option<ObjectId>,
+    pub(crate) regexp_initial_shape: Option<shape::ShapeId>,
     pub(crate) map_iterator_prototype: Option<ObjectId>,
     pub(crate) set_iterator_prototype: Option<ObjectId>,
     pub(crate) map_prototype: Option<ObjectId>,
@@ -1770,25 +1773,9 @@ pub(crate) struct VmInner {
     /// recycled slot does not inherit stale bytes.
     #[cfg(feature = "engine")]
     pub(crate) body_data: HashMap<ObjectId, Vec<u8>>,
-    /// "Body stream is disturbed" flag (WHATWG Fetch §5 + Streams §4.2
-    /// — spec slot is named `[[disturbed]]`; the JS-visible `bodyUsed`
-    /// IDL getter reads membership of this set).  Inserted by the
-    /// Body mixin read methods (`text()` / `.json()` /
-    /// `.arrayBuffer()` / `.blob()`) the first time any one of them
-    /// runs on a given Request / Response, AND by the
-    /// `Response.body` / `Request.body` getter the first time it
-    /// materialises the lazy stream (Phase-2 simplification —
-    /// spec defers this until an actual chunk is read;
-    /// #11-vm-fetch-body-disturbed-on-body-getter moves the flag to the reader-read path).  A
-    /// second consumer then rejects with `TypeError`.
-    ///
-    /// `locked` is **not** a separate slot — it is derived from
-    /// "the body's stream has a reader attached", which the
-    /// `Response.body` / `Request.body` accessor exposes via
-    /// `readable_stream_states[stream_id].reader_id.is_some()`.
-    /// Keeping `disturbed` and `locked` distinct here matches
-    /// WHATWG Fetch §5 (clone() throws on `disturbed || locked`).
-    ///
+    /// Streams `[[disturbed]]` is keyed by stream, or by the receiver
+    /// until publication for a body read directly from stored bytes.
+    /// Publishing the stream migrates the flag. Reader locks are separate.
     /// GC contract: sweep tail prunes entries whose key was
     /// collected, same as the other side tables.
     #[cfg(feature = "engine")]
