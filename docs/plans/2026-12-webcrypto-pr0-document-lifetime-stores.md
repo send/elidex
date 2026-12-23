@@ -319,9 +319,10 @@ next bind cycle」)、Cache (`:197-202`「must not observe the prior bind's stor
     BEGIN は error で throw する」は C の前の事実で、PR-0b は C-3 の後の main から切る (§5.1)。(ii) U9 の答え: production の経路で
     起き得る (C plan §6 X0 の base の pin)。C-2 の後の X0 は start の task が pending の形を記録し、開いた `BEGIN` が bracket をまたぐ形は
     T-3 が固定する。(iii) X1 と Y2 の bracket 版 = T-4・T-5。(iv) C は 17 の clear の数を変えない (新しい表を作らない — C plan §4 D2)。
-    (v) C-3 の後、同じ bracket で blocked になった open / delete は bracket の終わりの `Vm::unbind` で event なしで消える (C plan §4 D6) —
+    (v) C-3 の後、同じ bracket で blocked になった open は bracket の終わりの `Vm::unbind` で event なしで消える (C plan §4 D6。待っている delete は、event は無いが
+    削除そのものは unbind が行う) —
     PR-0b が 7 つの表を文書の寿命に移して直す (PM 1741 で受領済み)。T-5 がこれを固定する。(vi) 保持者の transaction が開いている間の
-    `deleteDatabase` の経路 (C plan §2.2 — PR-0b が bracket をまたいで広げる経路) は C-3 が閉じる (C plan §4 D9、Y5)。PR-0b が足す
+    `deleteDatabase` の経路 (C plan §2.2 — PR-0b が bracket をまたいで広げる経路) は C-2-queue (削除が占有の順に入る) が閉じ、C-3 が接続の閉じるのを待つことを足す (C plan §4 D9、Y5)。PR-0b が足す
     処理は無い。
 
 **判定の規則 (PM 1714: 15 群すべてに同じ形で当てる)**。`Vm::unbind` が clear する群ごとに、上から順に問い、最初に当たった行で決める:
@@ -555,6 +556,8 @@ backend の呼び出し (`elidex-indexeddb`) をそのまま移すだけ。
 
 0. **前提**: §5.4 の prereq split B と `#11-worker-loop-pending-tasks-not-drained` (#938) が main に着地している (PR-0a の branch はその後の
    main から切る)。PR-0b は PR-0a・prereq C (C-1〜C-3)・VM-P4 の Slice F (`#11-vm-structured-clone-file-split`) の着地の後の main から切る。
+   **PR-0b の IndexedDB の部分** (IDB の 7 つの表を `Vm::unbind` で消すのをやめること) は、`#11-tab-notice-without-document-identity` (Owner VM P4) の修正の後か、
+   それと同じ PR で着地する (PM 2034 / 2042)。
 
 **PR-0a** (guard。commit 2 つ):
 
@@ -568,7 +571,9 @@ backend の呼び出し (`elidex-indexeddb`) をそのまま移すだけ。
 
 1. **再現の test を先に書いて落とす** (§6 の R、R-IDB、R-Cache)。base (PR-0a の後) の code で実行し、test ごとの落ち方 (panic の
    message / assert の左右) を PR の説明に写す。
-2. **寿命の移動**: `Vm::unbind` から 17 の clear と IDB の abort の loop を消し、`release_document_state` に D6 の順で足す。wasm の
+2. **寿命の移動**: `Vm::unbind` から 17 の clear と IDB の abort の loop を消し、`release_document_state` に D6 の順で足す。prereq C-2-queue が abort の loop と clear の間に
+   置いた「待っている `deleteDatabase` の実行」(`VmInner::idb_run_waiting_deletions` (NEW: prereq C-2-queue)) も一緒に動かす: unbind から外し (表が残るので、削除は後の bracket の task で走る)、
+   `release_document_state` では rollback → 待っている削除 → clear の順を保つ (prereq C の plan §4 D6・§8)。wasm の
    brand check 6 か所と IDB の 7 か所に entry の検査 (D4)。taxonomy の class 2 / class 3 の文と D1 の判定の段 (D2。見出し
    「Wrapper-lifetime taxonomy」を保つ — PM 1720)。R・R-IDB・R-Cache がすべて通る。
 3. **doc と残りの test**: 古い寿命を書いた comment / doc の一掃 (下の表の PR-0b の行)、B1 の plan §8 への 1 行 (D2)、§6 の D・L・S・T。

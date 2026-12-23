@@ -348,7 +348,6 @@ fn async_next_invalid_or_throwing_results_do_not_close() {
 
 /// §27.5.4.7.1 step 1, §27.1.5.4 steps 6–8, §7.4.15 step 5.
 #[test]
-#[ignore = "#11-vm-p4-9da-promise-resolution-surface: PromiseResolve skips the constructor getter"]
 fn close_constructor_getter_rejects_without_masking_the_body_throw() {
     check(
         r"

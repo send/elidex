@@ -111,7 +111,8 @@ impl IndexedRule {
                             )?)
                         }
                         CssValue::Calc(expr) => {
-                            computed_math(name, expr, reference).unwrap_or_else(|| value.clone())
+                            computed_math(name, expr, reference, target.line_height)
+                                .unwrap_or_else(|| value.clone())
                         }
                         _ => value.clone(),
                     })
@@ -159,9 +160,12 @@ fn computed_math(
     name: &str,
     expr: &elidex_plugin::CalcExpr,
     reference: &elidex_plugin::ResolveContext,
+    line_height: f32,
 ) -> Option<CssValue> {
     use elidex_plugin::css_resolve::{absolute_calc, resolve_calc_expr};
-    let px = if matches!(name, "font-size" | "line-height") {
+    let px = if name == "vertical-align" {
+        resolve_calc_expr(expr, line_height, reference)
+    } else if matches!(name, "font-size" | "line-height") {
         resolve_calc_expr(expr, reference.em_base, reference)
     } else {
         absolute_calc(expr, reference)?

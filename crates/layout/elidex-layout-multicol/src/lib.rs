@@ -177,11 +177,6 @@ pub fn layout_multicol(
             }
             Segment::Spanner(spanner_entity) => {
                 // Lay out spanner at full container width.
-                let (spanner_x, spanner_y) = if is_horizontal {
-                    (content_origin.x, content_origin.y + block_cursor)
-                } else {
-                    (content_origin.x + block_cursor, content_origin.y)
-                };
                 let spanner_input = LayoutInput {
                     available_height_if_indefinite: None,
                     basis: elidex_layout_block::PercentageBasis::new(
@@ -211,7 +206,7 @@ pub fn layout_multicol(
                             Some(content_inline)
                         },
                     },
-                    offset: Point::new(spanner_x, spanner_y),
+                    offset: content_origin + wm.block_vector(block_cursor),
                     font_db: input.font_db,
                     depth: input.depth + 1,
                     float_ctx: None,
@@ -271,7 +266,12 @@ pub fn layout_multicol(
 
     // --- Layout positioned descendants ---
     let is_root = dom.get_parent(entity).is_none();
+    let cell = matches!(
+        input.item_context,
+        elidex_layout_block::ItemContext::TableCell
+    );
     let is_cb = !input.is_probe
+        && !cell
         && (is_root || elidex_layout_block::positioned::owns_positioned_descendants(&style));
     if is_cb {
         let pb = lb.padding_box();
@@ -302,7 +302,12 @@ pub fn layout_multicol(
         .world_mut()
         .remove_one::<elidex_ecs::ColumnFlowSlice>(entity);
 
-    lb.into()
+    let mut outcome = LayoutOutcome::from(lb);
+    if cell {
+        outcome.static_positions = static_positions;
+        outcome.natural_block_size = Some(block_cursor);
+    }
+    outcome
 }
 
 /// Lay out a normal (non-spanner) segment across columns.
