@@ -60,6 +60,7 @@ impl VmInner {
                 self.date_prototype,
                 self.boolean_prototype,
                 self.function_prototype,
+                self.function_has_instance,
                 self.bigint_prototype,
                 self.regexp_prototype,
                 self.map_iterator_prototype,

@@ -79,6 +79,20 @@ impl VmInner {
         });
         self.function_prototype = Some(func_proto);
 
+        // ECMA-262 §20.2.3.6: non-writable, non-enumerable, non-configurable.
+        let has_instance = self.create_native_with_arity(
+            "[Symbol.hasInstance]",
+            super::dispatch_objects::native_function_has_instance,
+            1,
+        );
+        self.function_has_instance = Some(has_instance);
+        self.define_shaped_property(
+            func_proto,
+            PropertyKey::Symbol(self.well_known_symbols.has_instance),
+            PropertyValue::Data(JsValue::Object(has_instance)),
+            PropertyAttrs::BUILTIN,
+        );
+
         // Function.prototype methods (ECMA-262 §20.2.3)
         let fp_methods: &[(&str, NativeFn)] = &[
             ("call", native_function_call),

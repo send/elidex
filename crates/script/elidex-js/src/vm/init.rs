@@ -219,6 +219,7 @@ impl Vm {
                 boolean_prototype: None,
                 bigint_prototype: None,
                 function_prototype: None,
+                function_has_instance: None,
                 regexp_prototype: None,
                 map_iterator_prototype: None,
                 set_iterator_prototype: None,
