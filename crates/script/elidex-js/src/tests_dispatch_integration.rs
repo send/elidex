@@ -59,7 +59,8 @@ fn listener_fires_on_at_target_phase() {
             .unwrap();
 
         let mut event = DispatchEvent::new_composed("click", target);
-        script_dispatch_event(engine, &mut event, ctx);
+        let active = engine.active_document();
+        script_dispatch_event(engine, &mut event, ctx, active);
 
         assert!(get_bool(engine, "fired"));
     });
@@ -81,7 +82,8 @@ fn prevent_default_returns_true_from_dispatch() {
             .unwrap();
 
         let mut event = DispatchEvent::new_composed("click", target);
-        let prevented = script_dispatch_event(engine, &mut event, ctx);
+        let active = engine.active_document();
+        let prevented = script_dispatch_event(engine, &mut event, ctx, active);
 
         assert!(
             prevented,
@@ -115,7 +117,8 @@ fn event_bubbles_through_parent() {
             .unwrap();
 
         let mut event = DispatchEvent::new_composed("click", inner);
-        script_dispatch_event(engine, &mut event, ctx);
+        let active = engine.active_document();
+        script_dispatch_event(engine, &mut event, ctx, active);
 
         assert!(get_bool(engine, "innerFired"), "at-target listener");
         assert!(get_bool(engine, "outerFired"), "bubble-phase listener");
@@ -152,7 +155,8 @@ fn dispatch_drains_same_window_tasks_enqueued_by_listeners() {
         );
 
         let mut event = DispatchEvent::new_composed("click", target);
-        script_dispatch_event(engine, &mut event, ctx);
+        let active = engine.active_document();
+        script_dispatch_event(engine, &mut event, ctx, active);
 
         // The click listener enqueued a `postMessage` task (a same-window task, not
         // a microtask — the per-listener `run_microtasks` does not drain it); the
@@ -193,7 +197,8 @@ fn stop_propagation_blocks_bubble_phase() {
             .unwrap();
 
         let mut event = DispatchEvent::new_composed("click", inner);
-        script_dispatch_event(engine, &mut event, ctx);
+        let active = engine.active_document();
+        script_dispatch_event(engine, &mut event, ctx, active);
 
         assert!(get_bool(engine, "innerFired"));
         assert!(
@@ -229,7 +234,8 @@ fn capture_phase_listener_fires_before_target() {
             .unwrap();
 
         let mut event = DispatchEvent::new_composed("click", inner);
-        script_dispatch_event(engine, &mut event, ctx);
+        let active = engine.active_document();
+        script_dispatch_event(engine, &mut event, ctx, active);
 
         let JsValue::String(sid) = engine.vm().get_global("order").unwrap() else {
             panic!("order must be a string");
@@ -305,7 +311,8 @@ fn bound_dispatch_listener_dom_mutation_is_sound_and_visible() {
         .unwrap();
 
     let mut event = DispatchEvent::new_composed("click", target);
-    script_dispatch_event(&mut engine, &mut event, &mut ctx);
+    let active = engine.active_document();
+    script_dispatch_event(&mut engine, &mut event, &mut ctx, active);
 
     assert!(
         get_bool(&mut engine, "fired"),
@@ -340,7 +347,7 @@ fn bound_dispatch_listener_dom_mutation_is_sound_and_visible() {
 /// kept it clear of a Stacked-Borrows bug in `EcsDom::dispatch_event`'s
 /// take-and-restore guard, since fixed
 /// (`#11-ecs-dispatch-depth-raw-ptr-soundness`). This isolates the fix under test: the full bound 3-phase walk
-/// (`build_dispatch_plan` / `apply_retarget` / `call_listener`,
+/// (`build_dispatch_plan` / `call_listener`,
 /// plus the handler reconcile) runs entirely through the
 /// engine's bound `dom_ptr`, never a fresh `ctx.dom` reborrow. The raw
 /// `onclick` content attribute on `outer` is there to exercise the
@@ -387,7 +394,8 @@ fn bound_dispatch_routing_is_stacked_borrows_clean() {
         .unwrap();
 
     let mut event = DispatchEvent::new_composed("click", inner);
-    script_dispatch_event(&mut engine, &mut event, &mut ctx);
+    let active = engine.active_document();
+    script_dispatch_event(&mut engine, &mut event, &mut ctx, active);
 
     let JsValue::String(sid) = engine.vm().get_global("log").unwrap() else {
         panic!("log must be a string");
@@ -422,9 +430,11 @@ fn once_listener_auto_removed_after_first_invocation() {
             .unwrap();
 
         let mut e1 = DispatchEvent::new_composed("click", target);
-        script_dispatch_event(engine, &mut e1, ctx);
+        let active = engine.active_document();
+        script_dispatch_event(engine, &mut e1, ctx, active);
         let mut e2 = DispatchEvent::new_composed("click", target);
-        script_dispatch_event(engine, &mut e2, ctx);
+        let active = engine.active_document();
+        script_dispatch_event(engine, &mut e2, ctx, active);
 
         let count = engine.vm().get_global("count").unwrap();
         assert_eq!(
@@ -472,7 +482,8 @@ fn once_signal_listener_prunes_abort_back_ref() {
         // Fire the event — `{once}` auto-removal triggers
         // `Engine::remove_listener`, which must also scrub the back-ref.
         let mut event = DispatchEvent::new_composed("click", target);
-        script_dispatch_event(engine, &mut event, ctx);
+        let active = engine.active_document();
+        script_dispatch_event(engine, &mut event, ctx, active);
 
         assert_eq!(
             engine.vm().inner.abort_listener_back_refs.len(),
@@ -519,7 +530,8 @@ fn passive_listener_prevent_default_does_not_propagate_to_return() {
             .unwrap();
 
         let mut event = DispatchEvent::new_composed("touchstart", target);
-        let prevented = script_dispatch_event(engine, &mut event, ctx);
+        let active = engine.active_document();
+        let prevented = script_dispatch_event(engine, &mut event, ctx, active);
 
         assert!(
             !prevented,
@@ -556,7 +568,8 @@ fn mouse_event_payload_visible_to_listener() {
             client_y: 99.0,
             ..Default::default()
         });
-        script_dispatch_event(engine, &mut event, ctx);
+        let active = engine.active_document();
+        script_dispatch_event(engine, &mut event, ctx, active);
 
         assert_eq!(engine.vm().get_global("x").unwrap(), JsValue::Number(75.0));
         assert_eq!(engine.vm().get_global("y").unwrap(), JsValue::Number(99.0));
@@ -587,7 +600,8 @@ fn keyboard_event_key_property_visible() {
             code: "Escape".into(),
             ..Default::default()
         });
-        script_dispatch_event(engine, &mut event, ctx);
+        let active = engine.active_document();
+        script_dispatch_event(engine, &mut event, ctx, active);
 
         let JsValue::String(sid) = engine.vm().get_global("last_key").unwrap() else {
             panic!("last_key must be a string");

@@ -6,7 +6,7 @@ use elidex_layout_block::total_gap;
 use elidex_plugin::{FlexWrap, JustifyContent};
 
 use super::algo::{self, LayoutEnv, LineGeometry};
-use super::{align, baseline, main_size, FlexContext, FlexItem};
+use super::{align, baseline, flexible_lengths, main_size, FlexContext, FlexItem};
 
 /// What the second round has of a collapsed item.
 pub(crate) struct Strut {
@@ -42,7 +42,11 @@ pub(crate) fn layout_lines(
     let (line_ranges, strut_lines) =
         algo::build_line_ranges(items, struts, container_main, ctx.wrap, ctx.gap_main);
     for &(start, end) in &line_ranges {
-        algo::resolve_flexible_lengths(&mut items[start..end], container_main, ctx.gap_main);
+        flexible_lengths::resolve_flexible_lengths(
+            &mut items[start..end],
+            container_main,
+            ctx.gap_main,
+        );
     }
 
     algo::layout_items_cross(dom, items, ctx, env);

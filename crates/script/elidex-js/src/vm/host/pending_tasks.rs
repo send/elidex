@@ -540,6 +540,7 @@ fn dispatch_post_message(
             bubbles: false,
             composed: false,
             composed_path: None,
+            related_target_bits: None,
         },
         storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
         prototype: event_proto,
