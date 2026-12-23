@@ -55,11 +55,8 @@ fn run_throws(script: &str) -> String {
     format!("{err:?}")
 }
 
-/// Run `setup` then read back a JS expression. The microtask + CE
-/// reaction drains at the END of `eval`, so callbacks that write to
-/// globals are not visible inside the SAME eval call's return value.
-/// A two-step run lets the `read_expr` evaluate AFTER setup's tail
-/// drain has completed.
+/// Run `setup` then read back a JS expression in a second `eval`, after the
+/// microtask, task and backup-element-queue drains at the end of the first.
 fn run_then_read(setup: &str, read_expr: &str) -> String {
     let mut vm = Vm::new();
     let mut session = SessionCore::new();
@@ -771,6 +768,7 @@ fn replace_child_fires_disconnected_for_replaced_element() {
 
 mod html_element;
 mod mutation_delivery;
+mod native_exit;
 
 #[test]
 fn attribute_key_observed_names_are_exact_during_upgrade_and_mutation() {

@@ -75,6 +75,8 @@ impl VmInner {
             let Some(host) = self.host_data.as_deref().filter(|h| h.is_bound()) else {
                 return ran;
             };
+            #[cfg(test)]
+            RUNS.with(|n| n.set(n.get() + 1));
             let elements = host.ce_element_queues.take_above(mark);
             if elements.is_empty() {
                 return ran;
@@ -93,6 +95,19 @@ impl VmInner {
     fn take_next_ce_reaction(&self, entity: Entity) -> Option<CustomElementReaction> {
         let host = self.host_data.as_deref().filter(|h| h.is_bound())?;
         elidex_custom_elements::take_next_reaction(host.dom_shared(), entity)
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static RUNS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+impl VmInner {
+    /// How often this thread has taken elements off the element queues.
+    pub(crate) fn reaction_runs() -> u32 {
+        RUNS.with(std::cell::Cell::get)
     }
 }
 
