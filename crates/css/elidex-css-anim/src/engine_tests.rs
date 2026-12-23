@@ -577,6 +577,25 @@ impl AnimationEngine {
 }
 
 #[test]
+fn supports_keyframes_follow_the_environment_without_a_sheet_edit() {
+    let sheets = [Arc::new(elidex_css::parse_stylesheet(
+        "@supports (display:grid){@media (min-width:500px){@keyframes wide {to{opacity:1}}}}
+         @media screen{@supports (unknown:x){@keyframes hidden {to{opacity:0}}}}",
+        elidex_css::Origin::Author,
+    ))];
+    let mut engine = AnimationEngine::new();
+    for width in [400., 800., 400.] {
+        let env = elidex_css::media::MediaEnvironment {
+            viewport_width: width,
+            ..Default::default()
+        };
+        engine.sync_stylesheets(&sheets, &env);
+        assert_eq!(engine.get_keyframes("wide").is_some(), width >= 500.);
+        assert!(engine.get_keyframes("hidden").is_none());
+    }
+}
+
+#[test]
 fn stylesheet_order_selects_existing_captures() {
     let sheet = |v| {
         Arc::new(elidex_css::parse_stylesheet(
@@ -587,12 +606,21 @@ fn stylesheet_order_selects_existing_captures() {
     let first = sheet(1);
     let second = sheet(2);
     let mut engine = AnimationEngine::new();
-    engine.sync_stylesheets(std::slice::from_ref(&first));
+    engine.sync_stylesheets(
+        std::slice::from_ref(&first),
+        &elidex_css::media::MediaEnvironment::default(),
+    );
     let initial = std::ptr::from_ref(engine.get_keyframes("same").unwrap());
-    engine.sync_stylesheets(&[Arc::clone(&first), Arc::clone(&second)]);
+    engine.sync_stylesheets(
+        &[Arc::clone(&first), Arc::clone(&second)],
+        &elidex_css::media::MediaEnvironment::default(),
+    );
     let overriding = std::ptr::from_ref(engine.get_keyframes("same").unwrap());
     assert_ne!(initial, overriding);
-    engine.sync_stylesheets(&[second, first]);
+    engine.sync_stylesheets(
+        &[second, first],
+        &elidex_css::media::MediaEnvironment::default(),
+    );
     assert_eq!(
         initial,
         std::ptr::from_ref(engine.get_keyframes("same").unwrap())
@@ -602,7 +630,7 @@ fn stylesheet_order_selects_existing_captures() {
         initial,
         std::ptr::from_ref(engine.get_keyframes("same").unwrap())
     );
-    engine.sync_stylesheets(&[]);
+    engine.sync_stylesheets(&[], &elidex_css::media::MediaEnvironment::default());
     assert!(engine.get_keyframes("same").is_none());
 }
 
@@ -614,7 +642,7 @@ fn pruning_standalone_override_reveals_original_sheet_capture() {
     ));
     let sheets = std::slice::from_ref(&sheet);
     let mut engine = AnimationEngine::new();
-    engine.sync_stylesheets(sheets);
+    engine.sync_stylesheets(sheets, &elidex_css::media::MediaEnvironment::default());
     let captured = std::ptr::from_ref(engine.get_keyframes("same").unwrap());
     engine.register_keyframes(crate::parse::parse_keyframes("same", "to {order:2}"));
     assert_ne!(
@@ -622,7 +650,7 @@ fn pruning_standalone_override_reveals_original_sheet_capture() {
         std::ptr::from_ref(engine.get_keyframes("same").unwrap())
     );
     engine.prune_unused_keyframes(&std::collections::HashSet::new());
-    engine.sync_stylesheets(sheets);
+    engine.sync_stylesheets(sheets, &elidex_css::media::MediaEnvironment::default());
     assert_eq!(
         captured,
         std::ptr::from_ref(engine.get_keyframes("same").unwrap())

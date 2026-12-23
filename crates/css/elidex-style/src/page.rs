@@ -3,7 +3,7 @@ use crate::{
     cascade::{push_page_block, CascadeEntry},
     resolve::{resolve_font_size, resolve_in_context},
 };
-use elidex_css::{page::content_value_from_css_value, Stylesheet};
+use elidex_css::{media::MediaEnvironment, page::content_value_from_css_value, Stylesheet};
 use elidex_plugin::{
     ComputedStyle, CssValue, EdgeSizes, LengthUnit, MarginBoxContent, NamedPageSize, PageGeometry,
     PreparedPage, PreparedPages, PropertyDeclaration, ResolveContext, Size,
@@ -52,9 +52,22 @@ fn sheet_size(value: Option<&&CssValue>, device: Size, ctx: &ResolveContext) -> 
     }
 }
 
+/// Conditional page rules use the device sheet, even after @page changes the area.
+fn print_rules(
+    sheet: &Stylesheet,
+    media: MediaEnvironment,
+) -> impl Iterator<Item = &elidex_css::PageRule> {
+    sheet
+        .page_rules
+        .iter()
+        .filter(move |leaf| sheet.tree.active(leaf.parent, &media))
+        .map(|leaf| &leaf.value)
+}
+
 fn prepare_geometry(
     sheets: &[&Stylesheet],
     device: PageGeometry,
+    media: MediaEnvironment,
     root: &ComputedStyle,
     number: usize,
     blank: bool,
@@ -69,7 +82,7 @@ fn prepare_geometry(
     let mut candidates = Vec::new();
     let mut boxes: BTreeMap<&str, Vec<CascadeEntry>> = BTreeMap::new();
     for (sheet_index, sheet) in sheets.iter().enumerate() {
-        for (order, rule) in sheet.page_rules.iter().enumerate() {
+        for (order, rule) in print_rules(sheet, media).enumerate() {
             let mut specificity = None;
             for alternative in rule
                 .alternatives
@@ -304,16 +317,13 @@ pub fn prepare_print_style(
     device: PageGeometry,
 ) -> PreparedPages {
     let sheets = crate::style_sheets(dom, authors, extra);
-    let media = elidex_css::media::MediaEnvironment::for_viewport(
-        device.sheet,
-        elidex_css::media::Medium::Print,
-    );
+    let media = MediaEnvironment::for_viewport(device.sheet, elidex_css::media::Medium::Print);
     let ctx = ResolveContext {
         viewport: device.area().size,
         ..ResolveContext::default()
     };
     let root = crate::walk::preliminary_root(dom, &sheets, &ctx, &media, hints);
-    let (mut first, font) = prepare_geometry(&sheets, device, &root, 1, false, ctx.viewport);
+    let (mut first, font) = prepare_geometry(&sheets, device, media, &root, 1, false, ctx.viewport);
     let viewport = first.geometry.area().size;
     crate::apply_document_style(dom, &sheets, hints, viewport, media);
     let final_font = dom
@@ -329,8 +339,15 @@ pub fn prepare_print_style(
     prepare_boxes(&mut first, font, final_font, viewport);
     PreparedPages::from_first(first, |number, blank| {
         let geometry_viewport = if number == 1 { ctx.viewport } else { viewport };
-        let (mut page, font) =
-            prepare_geometry(&sheets, device, &root, number, blank, geometry_viewport);
+        let (mut page, font) = prepare_geometry(
+            &sheets,
+            device,
+            media,
+            &root,
+            number,
+            blank,
+            geometry_viewport,
+        );
         prepare_boxes(&mut page, font, final_font, viewport);
         page
     })

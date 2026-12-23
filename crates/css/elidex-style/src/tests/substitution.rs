@@ -599,6 +599,28 @@ fn external_shorthand_is_admitted_only_by_its_producer() {
 }
 
 #[test]
+fn supports_shadow_and_substitution_use_the_registered_grammar() {
+    let (mut dom, _, _, body) = build_simple_dom();
+    let host = dom.create_element_ownerless_fixture("div", Attributes::default());
+    dom.append_child(body, host);
+    let _ = setup_shadow_with_style(
+        &mut dom,
+        host,
+        "@supports (column-count:2) and (transform-style:var(--depth)) {
+             :host {color:red; --depth:preserve-3d; transform-style:var(--depth);
+                    --bidi:isolate; unicode-bidi:var(--bidi)}
+         }
+         @supports (transform-style:preserve-3d) {:host {color:blue}}
+         @supports (unicode-bidi:isolate) {:host {color:white}}",
+    );
+    resolve_styles(&mut dom, &[], Size::new(800., 600.));
+    let style = get_style(&dom, host);
+    assert_eq!(style.color, CssColor::RED);
+    assert_eq!(style.transform_style, elidex_plugin::TransformStyle::Flat);
+    assert_eq!(style.unicode_bidi, elidex_plugin::UnicodeBidi::Normal);
+}
+
+#[test]
 fn inline_and_shadow_share_registered_grammar_after_substitution() {
     let (mut dom, _, _, body) = build_simple_dom();
     let child = dom.create_element_ownerless_fixture("div", Attributes::default());
