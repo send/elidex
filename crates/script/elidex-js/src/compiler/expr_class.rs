@@ -6,7 +6,7 @@ use crate::ast::*;
 use crate::bytecode::compiled::Constant;
 use crate::bytecode::opcode::Op;
 
-use super::function::FunctionCompiler;
+use super::function::{in_scope, FunctionCompiler};
 use super::resolve::FunctionScope;
 use super::{CompileError, CompileErrorKind};
 use crate::scope::{ScopeAnalysis, ScopeKind};
@@ -118,8 +118,7 @@ pub(super) fn compile_class(
 ) -> Result<(), CompileError> {
     // ECMA-262 §15.7.14 steps 1-2 and 8.a: the heritage and the elements are
     // evaluated in classEnv, the scope the analysis made with the class's span
-    // (it holds the class's own name, uninitialized until step 28.a).  Leave it
-    // again whether or not compiling succeeds.
+    // (it holds the class's own name, uninitialized until step 28.a).
     let class_scope = *analysis
         .expression_scopes
         .get(&(ScopeKind::Block, class.span))
@@ -127,19 +126,17 @@ pub(super) fn compile_class(
             kind: CompileErrorKind::Syntax,
             message: format!("no class scope found for the class at {:?}", class.span),
         })?;
-    let saved_scope_idx = fc.current_scope_idx;
-    fc.current_scope_idx = class_scope;
-    let result = compile_class_in_scope(
-        fc,
-        prog,
-        analysis,
-        func_scopes,
-        class,
-        named_by_key_below,
-        class_scope,
-    );
-    fc.current_scope_idx = saved_scope_idx;
-    result
+    in_scope(fc, analysis, func_scopes, class_scope, |fc, func_scopes| {
+        compile_class_in_scope(
+            fc,
+            prog,
+            analysis,
+            func_scopes,
+            class,
+            named_by_key_below,
+            class_scope,
+        )
+    })
 }
 
 #[allow(clippy::too_many_lines)]

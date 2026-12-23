@@ -364,10 +364,13 @@ pub struct CallFrame {
     pub base: usize,
     /// Upvalue handles for this invocation (shared via `Arc`).
     pub upvalue_ids: Arc<[UpvalueId]>,
-    /// Upvalues that capture *this* frame's local slots (closed on frame pop).
+    /// Open cells over this frame's local slots that no later capture
+    /// shares (closed when the frame ends).  A shared cell is in
+    /// `shared_upvalues` instead: each open cell is in one of the two.
     pub local_upvalue_ids: Vec<UpvalueId>,
-    /// Those of `local_upvalue_ids` that later closures share, indexed by
-    /// local slot (shorter than the frame's slots when the rest has none).
+    /// Open cells over this frame's local slots that later closures share,
+    /// indexed by local slot (shorter than the frame's slots when the rest
+    /// has none).  Closed when the frame ends, or by `close_local`.
     pub shared_upvalues: Vec<Option<UpvalueId>>,
     /// The this-environment record GetThisEnvironment reaches from this
     /// frame: inline for a non-arrow frame until an arrow observes it, a
@@ -432,6 +435,12 @@ pub struct CallFrame {
 }
 
 impl CallFrame {
+    /// The ids of all the cells this frame tracks as open.
+    pub(crate) fn open_upvalue_ids(&self) -> impl Iterator<Item = UpvalueId> + '_ {
+        let shared = self.shared_upvalues.iter().flatten();
+        self.local_upvalue_ids.iter().chain(shared).copied()
+    }
+
     /// Initialize TDZ bits for `local_count` locals (all slots start in TDZ).
     pub fn tdz_init(local_count: usize) -> (u64, Box<[u64]>) {
         let bits = if local_count == 0 {
@@ -466,6 +475,19 @@ impl CallFrame {
             self.tdz_overflow
                 .get(adj / 64)
                 .is_some_and(|w| w & (1u64 << (adj % 64)) != 0)
+        }
+    }
+
+    /// Set the TDZ flag for `slot` (mark as uninitialized).
+    #[inline]
+    pub fn set_tdz(&mut self, slot: usize) {
+        if slot < 64 {
+            self.tdz_bits |= 1u64 << slot;
+        } else {
+            let adj = slot - 64;
+            if let Some(w) = self.tdz_overflow.get_mut(adj / 64) {
+                *w |= 1u64 << (adj % 64);
+            }
         }
     }
 

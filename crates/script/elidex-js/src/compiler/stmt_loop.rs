@@ -11,14 +11,14 @@ use crate::arena::NodeId;
 #[allow(clippy::wildcard_imports)]
 use crate::ast::*;
 use crate::bytecode::opcode::Op;
-use crate::scope::ScopeAnalysis;
+use crate::scope::{BindingKind, ScopeAnalysis};
 
 use super::exit::Iteration;
 use super::expr::compile_expr;
 use super::expr_assign::{
     compile_identifier_store, emit_unsupported, unsupported_member_target, Store,
 };
-use super::function::FunctionCompiler;
+use super::function::{emit_scope_entry, FunctionCompiler};
 use super::resolve::FunctionScope;
 use super::stmt::compile_stmt;
 use super::stmt_destructure::{compile_destructure_pattern, compile_pattern_store};
@@ -268,6 +268,10 @@ pub(super) fn compile_for(
         }
     }
 
+    // ECMA-262 §14.7.4.3 ForBodyEvaluation step 2: the first test and body
+    // get a binding apart from the one the init code saw.
+    emit_per_iteration_bindings(fc, analysis, func_scopes);
+
     let loop_start = fc.pc();
     // Continue at the update after the body.
     fc.enter_loop(Iteration::Plain);
@@ -285,6 +289,9 @@ pub(super) fn compile_for(
 
     // Patch continue jumps to here (before update expression).
     fc.patch_continues(fc.pc());
+    // §14.7.4.3 step 3.5: the update, the next test and body share the next
+    // binding.
+    emit_per_iteration_bindings(fc, analysis, func_scopes);
 
     // Update.
     if let Some(update_expr) = update {
@@ -300,6 +307,26 @@ pub(super) fn compile_for(
     Ok(())
 }
 
+/// CreatePerIterationEnvironment (ECMA-262 §14.7.4.4) for the `for` whose
+/// scope `fc` is in: each `let` of the head goes on under a new binding with
+/// the same value.  A `const` or `var` head has none to copy.
+fn emit_per_iteration_bindings(
+    fc: &mut FunctionCompiler,
+    analysis: &ScopeAnalysis,
+    func_scopes: &[FunctionScope],
+) {
+    let scope_idx = fc.current_scope_idx;
+    let locals = &func_scopes[fc.func_scope_idx].locals;
+    for binding in &analysis.scopes[scope_idx].bindings {
+        if binding.kind != BindingKind::Let {
+            continue;
+        }
+        if let Some(info) = locals.get(&(scope_idx, binding.name)) {
+            fc.emit_u16(Op::CloseLocal, info.slot);
+        }
+    }
+}
+
 /// Compile the left-hand-side binding for `for-in` / `for-of`.
 ///
 /// Expects the iteration value (key or element) on top of stack.
@@ -311,6 +338,9 @@ fn compile_forin_left_binding(
     func_scopes: &mut [FunctionScope],
     left: &ForInOfLeft,
 ) -> Result<(), CompileError> {
+    // Each value gets new head bindings (§14.7.5.7), apart from the ones the
+    // right-hand side and the previous iteration saw.
+    emit_scope_entry(fc, analysis, func_scopes);
     match left {
         ForInOfLeft::Declaration { kind, pattern } => {
             let pat = prog.patterns.get(*pattern);

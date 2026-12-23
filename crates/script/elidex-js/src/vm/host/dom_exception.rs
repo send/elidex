@@ -170,6 +170,8 @@ fn legacy_code_for_name(ctx: &NativeContext<'_>, name: StringId) -> u32 {
         // WebSocket.close.  `DataError` / `OperationError` are modern
         // names with no legacy code (→ 0), so they are not added here.
         15
+    } else if name == wk.dom_exc_type_mismatch_error {
+        17 // Web IDL, DOMException error names, TYPE_MISMATCH_ERR
     } else if name == wk.dom_exc_network_error {
         19 // Web IDL, DOMException error names, NETWORK_ERR
     } else if name == wk.abort_error {

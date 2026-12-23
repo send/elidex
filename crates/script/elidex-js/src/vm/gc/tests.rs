@@ -391,6 +391,7 @@ enum Handle {
     This,
     UpvalueIds,
     LocalUpvalueIds,
+    SharedUpvalues,
     ActualArgs,
     NewInstance,
     ModeConstruct,
@@ -451,6 +452,10 @@ fn frame_holding(vm: &mut Vm, handle: Handle, place: bool) -> (ObjectId, CallFra
                 let uv = closed_upvalue(vm, obj);
                 f.local_upvalue_ids = vec![uv];
             }
+            Handle::SharedUpvalues => {
+                let uv = closed_upvalue(vm, obj);
+                f.shared_upvalues = vec![None, Some(uv)];
+            }
             Handle::ActualArgs => f.actual_args = Some(vec![JsValue::Object(obj)]),
             Handle::NewInstance => f.new_instance = Some(obj),
             Handle::ModeConstruct => f.mode = CallMode::Construct { new_target: obj },
@@ -510,10 +515,11 @@ fn suspended_frame_keeps(handle: Handle, place: bool) -> bool {
     collect_and_alive(&mut vm, obj)
 }
 
-const LIVE_HANDLES: [Handle; 11] = [
+const LIVE_HANDLES: [Handle; 12] = [
     Handle::This,
     Handle::UpvalueIds,
     Handle::LocalUpvalueIds,
+    Handle::SharedUpvalues,
     Handle::ActualArgs,
     Handle::NewInstance,
     Handle::ModeConstruct,
@@ -528,10 +534,11 @@ const LIVE_HANDLES: [Handle; 11] = [
 /// The suspended column: `Handle::Generator` is not in this list because that
 /// row would build a *separate* generator; it is covered by its own test,
 /// `suspended_frame_foreign_generator_is_rooted`.
-const SUSPENDED_HANDLES: [Handle; 10] = [
+const SUSPENDED_HANDLES: [Handle; 11] = [
     Handle::This,
     Handle::UpvalueIds,
     Handle::LocalUpvalueIds,
+    Handle::SharedUpvalues,
     Handle::ActualArgs,
     Handle::NewInstance,
     Handle::ModeConstruct,
@@ -609,7 +616,7 @@ fn suspended_frame_foreign_generator_is_rooted() {
     );
 }
 
-/// D-2's rule for `upvalue_slots`: an id outside `local_upvalue_ids` (no
+/// D-2's rule for `upvalue_slots`: an id that the frame does not track (no
 /// writer produces this) is still marked; observable through the object its
 /// upvalue's `Closed` value holds.
 fn upvalue_slots_keep(place: bool) -> bool {

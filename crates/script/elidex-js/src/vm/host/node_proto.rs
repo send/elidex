@@ -436,20 +436,9 @@ fn native_node_get_is_connected(
     let Some(entity) = entity_from_this(ctx, this) else {
         return Ok(JsValue::Boolean(false));
     };
-    // WHATWG §4.4: connected iff the shadow-including root is the
-    // document.  We approximate that by walking the composed tree
-    // via `find_tree_root_composed` — if the resulting root matches
-    // the bound `document_entity`, the node is considered connected.
-    // Full shadow-aware semantics follow alongside Custom Elements.
-    let dom = ctx.host().dom();
-    let root = dom.find_tree_root_composed(entity);
-    let connected = ctx
-        .vm
-        .host_data
-        .as_deref()
-        .and_then(super::super::host_data::HostData::document_entity_opt)
-        .is_some_and(|doc| root == doc);
-    Ok(JsValue::Boolean(connected))
+    // DOM §4.4 isConnected and §4.2.2 connected use the shadow-including
+    // root, which can be a document other than the VM's bound document.
+    Ok(JsValue::Boolean(ctx.host().dom().is_connected(entity)))
 }
 
 // ---------------------------------------------------------------------------

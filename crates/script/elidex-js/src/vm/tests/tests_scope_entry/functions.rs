@@ -159,14 +159,13 @@ fn functions_in_a_chain_deeper_than_the_limit() {
         .unwrap();
 }
 
-/// Known defect (`#11-vm-per-iteration-loop-environment`): both closures read the function of
-/// the last iteration.  ECMA-262 makes one per iteration, so "false".
+/// Each iteration enters the block again and makes a new function for `g`.
 #[test]
 fn function_declared_in_a_loop() {
     check_bodies(&[(
         "const r = []; for (let i = 0; i < 2; i++) { function g() { return i; } r.push(() => g); } \
          return r[0]() === r[1]();",
-        "true",
+        "false",
     )]);
 }
 
