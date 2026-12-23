@@ -213,7 +213,7 @@ fn multicol_nested_in_paged_stamps_page_generation() {
     let key = run_start(&dom, parent);
     let env_page2 = crate::LayoutEnv {
         font_db: &font_db,
-        layout_child: crate::layout_block_only,
+        dispatch: crate::BLOCK_ONLY,
         depth: 0,
         scroll_limits: crate::ScrollLimits::default(),
         viewport: None,

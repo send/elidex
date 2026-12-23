@@ -119,7 +119,9 @@ pub(super) fn mark_reaction_target(
     work: &mut Vec<u32>,
 ) {
     match target {
-        ReactionTarget::Capability(cap) => mark_object(cap, obj_marks, work),
+        ReactionTarget::Capability(cap) | ReactionTarget::Custom(cap) => {
+            mark_object(cap, obj_marks, work);
+        }
         ReactionTarget::Internal(owner) => match owner {
             ReactionOwner::AsyncFunction { gen } => mark_object(gen, obj_marks, work),
             ReactionOwner::Promise(p) => mark_object(p, obj_marks, work),

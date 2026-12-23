@@ -16,7 +16,7 @@ fn empty_text_zero_height() {
 
     let env = crate::LayoutEnv {
         font_db: &font_db,
-        layout_child: crate::layout_block_only,
+        dispatch: crate::BLOCK_ONLY,
         depth: 0,
         scroll_limits: crate::ScrollLimits::default(),
         viewport: None,
@@ -36,7 +36,7 @@ fn no_children_zero_height() {
 
     let env = crate::LayoutEnv {
         font_db: &font_db,
-        layout_child: crate::layout_block_only,
+        dispatch: crate::BLOCK_ONLY,
         depth: 0,
         scroll_limits: crate::ScrollLimits::default(),
         viewport: None,
@@ -58,7 +58,7 @@ fn single_line_text() {
     let children = dom.composed_children(parent);
     let env = crate::LayoutEnv {
         font_db: &font_db,
-        layout_child: crate::layout_block_only,
+        dispatch: crate::BLOCK_ONLY,
         depth: 0,
         scroll_limits: crate::ScrollLimits::default(),
         viewport: None,
@@ -82,7 +82,7 @@ fn normal_collapses_newline_to_space() {
     let children = dom.composed_children(parent);
     let env = crate::LayoutEnv {
         font_db: &font_db,
-        layout_child: crate::layout_block_only,
+        dispatch: crate::BLOCK_ONLY,
         depth: 0,
         scroll_limits: crate::ScrollLimits::default(),
         viewport: None,
@@ -111,7 +111,7 @@ fn pre_preserves_newline_as_break() {
     let children = dom.composed_children(parent);
     let env = crate::LayoutEnv {
         font_db: &font_db,
-        layout_child: crate::layout_block_only,
+        dispatch: crate::BLOCK_ONLY,
         depth: 0,
         scroll_limits: crate::ScrollLimits::default(),
         viewport: None,
@@ -140,7 +140,7 @@ fn pre_blank_line_keeps_height() {
     let children = dom.composed_children(parent);
     let env = crate::LayoutEnv {
         font_db: &font_db,
-        layout_child: crate::layout_block_only,
+        dispatch: crate::BLOCK_ONLY,
         depth: 0,
         scroll_limits: crate::ScrollLimits::default(),
         viewport: None,
@@ -171,7 +171,7 @@ fn pre_newline_only_keeps_line_height() {
     let children = dom.composed_children(parent);
     let env = crate::LayoutEnv {
         font_db: &font_db,
-        layout_child: crate::layout_block_only,
+        dispatch: crate::BLOCK_ONLY,
         depth: 0,
         scroll_limits: crate::ScrollLimits::default(),
         viewport: None,
@@ -201,7 +201,7 @@ fn pre_spaces_only_keeps_line_height() {
     let children = dom.composed_children(parent);
     let env = crate::LayoutEnv {
         font_db: &font_db,
-        layout_child: crate::layout_block_only,
+        dispatch: crate::BLOCK_ONLY,
         depth: 0,
         scroll_limits: crate::ScrollLimits::default(),
         viewport: None,
@@ -226,7 +226,7 @@ fn collapsible_whitespace_only_generates_no_line_box() {
     let children = dom.composed_children(parent);
     let env = crate::LayoutEnv {
         font_db: &font_db,
-        layout_child: crate::layout_block_only,
+        dispatch: crate::BLOCK_ONLY,
         depth: 0,
         scroll_limits: crate::ScrollLimits::default(),
         viewport: None,
@@ -259,7 +259,7 @@ fn nbsp_only_line_generates_a_box() {
     let children = dom.composed_children(parent);
     let env = crate::LayoutEnv {
         font_db: &font_db,
-        layout_child: crate::layout_block_only,
+        dispatch: crate::BLOCK_ONLY,
         depth: 0,
         scroll_limits: crate::ScrollLimits::default(),
         viewport: None,

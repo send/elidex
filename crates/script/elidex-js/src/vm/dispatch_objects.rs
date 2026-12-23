@@ -45,7 +45,7 @@ impl VmInner {
             if id == self.global_object {
                 self.globals.insert(name_id, val);
             }
-            self.upsert_data_property(id, pk, val, super::shape::PropertyAttrs::DATA);
+            self.upsert_data_property(id, pk, val, super::shape::PropertyAttrs::DATA)?;
         }
         Ok(())
     }
@@ -164,7 +164,12 @@ impl VmInner {
                         scope.globals.insert(sid, value);
                     }
                 }
-                scope.upsert_data_property(dst_id, key, value, super::shape::PropertyAttrs::DATA);
+                scope.upsert_data_property(
+                    dst_id,
+                    key,
+                    value,
+                    super::shape::PropertyAttrs::DATA,
+                )?;
             }
         }
         Ok(())
@@ -179,7 +184,7 @@ impl VmInner {
         let obj_val = self.peek()?;
         if let JsValue::Object(id) = obj_val {
             let key = PropertyKey::String(name_id);
-            self.upsert_data_property(id, key, val, super::shape::PropertyAttrs::METHOD);
+            self.upsert_data_property(id, key, val, super::shape::PropertyAttrs::METHOD)?;
         }
         Ok(())
     }
@@ -204,7 +209,7 @@ impl VmInner {
             self.set_function_name(fn_id, key, Some(accessor_prefix(is_getter)));
             let property = self.with_accessor_half(obj_id, key, fn_id, is_getter, enumerable);
             if private {
-                self.write_own_property(obj_id, key, property);
+                self.write_own_property(obj_id, key, property)?;
             } else {
                 self.define_own_property_or_throw(obj_id, key, property)?;
             }
@@ -302,9 +307,16 @@ impl VmInner {
         is_getter: bool,
         enumerable: bool,
     ) -> super::value::Property {
-        let (mut getter, mut setter) = match self.get_object(object).storage.get(key, &self.shapes)
-        {
-            Some((PropertyValue::Accessor { getter, setter }, _)) => (*getter, *setter),
+        let (mut getter, mut setter) = match self
+            .array_property(object, key)
+            .map(|p| p.slot)
+            .or_else(|| {
+                self.get_object(object)
+                    .storage
+                    .get(key, &self.shapes)
+                    .map(|(slot, _)| *slot)
+            }) {
+            Some(PropertyValue::Accessor { getter, setter }) => (getter, setter),
             _ => (None, None),
         };
         if is_getter {

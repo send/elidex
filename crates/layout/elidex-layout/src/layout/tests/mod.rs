@@ -6,12 +6,15 @@ use elidex_plugin::{CssSize, Dimension, LayoutBox, Point, Size, TrackSection};
 
 mod basic;
 mod break_progress;
+mod column_flex_cross;
 mod fixup_walk;
 mod fixup_walk_sets;
 mod flex_assignment;
+mod formatting_contexts;
 mod fragmentation;
 mod grid_alignment;
 mod intrinsic_pr1;
+mod multicol_fit;
 mod multicol_zero_height;
 mod positioned_root;
 mod provenance;

@@ -33,26 +33,29 @@ fn format_usize(n: usize, buf: &mut [u8; 20]) -> &str {
 }
 
 impl VmInner {
-    /// Resolve the `@@iterator` for a value and call it to get an iterator object.
-    ///
-    /// Returns `Ok(Some(iterator))` on success, `Ok(None)` when the value has no
-    /// iterator protocol (e.g. numbers, booleans), or propagates call errors.
+    /// ECMA-262 §7.4.4 GetIterator, §7.3.10 GetMethod and §7.3.3 GetV.
+    /// Only a missing or nullish method allows array-like fallback. Callers
+    /// validate the returned iterator to preserve interface-specific errors.
     pub(crate) fn resolve_iterator(&mut self, val: JsValue) -> Result<Option<JsValue>, VmError> {
-        let lookup_id = match val {
+        super::coerce::require_object_coercible(val)?;
+        let lookup = match val {
             JsValue::Object(id) => Some(id),
+            JsValue::Number(_) => self.number_prototype,
             JsValue::String(_) => self.string_prototype,
-            _ => None,
+            JsValue::Boolean(_) => self.boolean_prototype,
+            JsValue::BigInt(_) => self.bigint_prototype,
+            JsValue::Symbol(_) => self.symbol_prototype,
+            JsValue::Undefined | JsValue::Null | JsValue::Empty => None,
         };
-        let Some(obj_id) = lookup_id else {
+        let key = PropertyKey::Symbol(self.well_known_symbols.iterator);
+        let mut roots = self.push_stack_scope();
+        roots.stack.push(val);
+        let method = roots.lookup_on_proto(lookup, key, val)?;
+        if method.is_nullish() {
             return Ok(None);
-        };
-        let iter_key = PropertyKey::Symbol(self.well_known_symbols.iterator);
-        let Some(iter_result) = self.lookup_property(obj_id, iter_key)? else {
-            return Ok(None);
-        };
-        let iter_fn = self.resolve_property(iter_result, val)?;
-        let result = self.call_value(iter_fn, val, &[])?;
-        Ok(Some(result))
+        }
+        roots.stack.push(method);
+        roots.call_value(method, val, &[]).map(Some)
     }
 
     /// `Op::ArraySpread` — spread an iterable into the array on the stack top.
@@ -79,9 +82,6 @@ impl VmInner {
     }
 
     /// `Op::GetIterator` — call `[Symbol.iterator]()` on the top-of-stack value.
-    ///
-    /// For objects, looks up `@@iterator` on the object itself (+ prototype chain).
-    /// For strings, looks up `@@iterator` on `String.prototype`.
     pub(super) fn op_get_iterator(&mut self) -> Result<(), VmError> {
         let val = self.pop()?;
         let Some(iterator) = self.resolve_iterator(val)? else {

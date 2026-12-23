@@ -75,7 +75,7 @@ fn table_colspan() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
 
     // The spanning cell should exist and have a LayoutBox.
@@ -157,7 +157,7 @@ fn table_rowspan() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
 
     assert!(dom.world().get::<&LayoutBox>(td1).is_ok());
@@ -237,7 +237,7 @@ fn table_colspan_and_rowspan() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
 
     assert!(dom.world().get::<&LayoutBox>(td_span).is_ok());
@@ -295,7 +295,7 @@ fn table_caption_top() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
 
     let caption_lb = get_layout(&dom, caption);
@@ -354,7 +354,7 @@ fn table_caption_bottom() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
 
     let caption_lb = get_layout(&dom, caption);
@@ -451,7 +451,7 @@ fn table_header_body_footer() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
 
     let head_lb = get_layout(&dom, cell_head);
@@ -541,7 +541,7 @@ fn table_tfoot_after_tbody() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
 
     let body_lb = get_layout(&dom, cell_body);
@@ -572,7 +572,7 @@ fn table_empty_cells() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
     // Should not panic.
     assert!(dom.world().get::<&LayoutBox>(table).is_ok());
@@ -590,7 +590,7 @@ fn table_single_cell() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
     let lb = get_layout(&dom, table);
     assert!(approx_eq(lb.content.size.width, 300.0));
@@ -637,7 +637,7 @@ fn table_direct_cells_anonymous_row() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
 
     // Both cells should have been laid out (not silently dropped).
@@ -725,7 +725,7 @@ fn table_rowspan_height_extension() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
 
     let td1_lb = get_layout(&dom, td1);
@@ -755,7 +755,7 @@ fn table_empty_zero_children() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
     let lb = get_layout(&dom, table);
     assert!(lb.content.size.width >= 0.0);
@@ -829,7 +829,7 @@ fn table_display_none_cell_skipped() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
 
     let lb1 = get_layout(&dom, td1);
@@ -876,7 +876,7 @@ fn table_rtl_reverses_column_order() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
 
     let lb0 = get_layout(&dom, cells[0]);

@@ -122,8 +122,7 @@ fn percentages_count_by_the_reference_of_this_layout() {
             basis: crate::PercentageBasis::new(None, None, WritingMode::HorizontalTb),
             ..base_input(&fonts)
         };
-        let layout =
-            layout_block_inner(&mut dom, owner, &input, crate::layout_block_only).layout_box;
+        let layout = layout_block_inner(&mut dom, owner, &input, crate::BLOCK_ONLY).layout_box;
         assert_eq!(layout.content.size.width, 400.0);
         assert_eq!(layout.content.size.height, 0.0, "indefinite");
     }
@@ -272,7 +271,7 @@ fn line_count_and_baseline_are_those_of_a_line_of_text() {
         let inline = span(&mut dom, owner, edit);
         text(&mut dom, inline, content);
         let fonts = fonts();
-        let env = crate::LayoutEnv::from_input(&base_input(&fonts), crate::layout_block_only);
+        let env = crate::LayoutEnv::from_input(&base_input(&fonts), crate::BLOCK_ONLY);
         let children = dom.composed_children(owner);
         let result = crate::inline::layout_inline_context(
             &mut dom,
@@ -299,7 +298,7 @@ fn content_sizes_do_not_change() {
         span(&mut dom, owner, edit);
         text(&mut dom, owner, "111");
         let fonts = fonts();
-        let env = crate::LayoutEnv::from_input(&base_input(&fonts), crate::layout_block_only);
+        let env = crate::LayoutEnv::from_input(&base_input(&fonts), crate::BLOCK_ONLY);
         let sizes =
             crate::intrinsic::compute_intrinsic_sizes(&mut dom, owner, &env, |_, _, _, _| {
                 crate::IntrinsicSizes::default()

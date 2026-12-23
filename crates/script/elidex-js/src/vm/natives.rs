@@ -6,7 +6,6 @@
 //!
 //! Object-related built-ins are in `natives_object.rs`.
 
-use super::natives_array::create_array;
 use super::value::{JsValue, NativeContext, ObjectKind, PropertyKey, VmError};
 use super::VmInner;
 
@@ -671,34 +670,23 @@ pub(super) fn native_aggregate_error_constructor(
 // -- Array constructor & static methods --------------------------------------
 
 /// `Array(n)` / `Array(a, b, c)` constructor (ECMA-262 §23.1.1).
-use super::ops::DENSE_ARRAY_LEN_LIMIT;
-
 pub(super) fn native_array_constructor(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
+    let mut length = None;
     let elements = if args.len() == 1 {
         if let JsValue::Number(n) = args[0] {
             // Single numeric arg → sparse array of that length.
             #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
             let len = n as u32;
             #[allow(clippy::cast_possible_truncation)]
-            if n < 0.0
-                || !n.is_finite()
-                || f64::from(len) != n
-                || (len as usize) >= DENSE_ARRAY_LEN_LIMIT
-            {
+            if n < 0.0 || !n.is_finite() || f64::from(len) != n {
                 return Err(VmError::range_error("Invalid array length"));
             }
-            #[allow(clippy::cast_possible_truncation)]
-            let len_usize = len as usize;
-            let mut elems = Vec::new();
-            elems
-                .try_reserve_exact(len_usize)
-                .map_err(|_| VmError::range_error("Array allocation failed"))?;
-            elems.resize(len_usize, JsValue::Empty);
-            elems
+            length = Some(len);
+            Vec::new()
         } else {
             // Single non-numeric arg → array with that element.
             vec![args[0]]
@@ -710,13 +698,18 @@ pub(super) fn native_array_constructor(
     // `new Array(...)`: reuse the Ordinary instance pre-allocated by do_new
     // (avoids a second allocation).  Plain `Array(...)` call mode allocates
     // fresh via create_array.
-    if ctx.is_construct() {
-        if let JsValue::Object(instance_id) = this {
-            ctx.vm.promote_to_array(instance_id, elements);
-            return Ok(JsValue::Object(instance_id));
+    let id = match (ctx.is_construct(), this) {
+        (true, JsValue::Object(id)) => {
+            ctx.vm.promote_to_array(id, elements)?;
+            id
         }
+        _ => ctx.vm.create_array_object(elements),
+    };
+    if let Some(n) = length {
+        ctx.vm
+            .array_set_length(id, super::array_length::LengthWrite::Resize(n as usize))?;
     }
-    Ok(create_array(ctx, elements))
+    Ok(JsValue::Object(id))
 }
 
 pub(super) fn native_array_is_array(

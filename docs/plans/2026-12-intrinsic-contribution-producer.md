@@ -192,9 +192,9 @@ now closed, and the measure half of the last is PR 1's (§10.1 D33):
   `#11-white-space-nowrap-ignored-by-line-breaking` (Layout, 2027-01-15; §7.3, §10.1 D6).
 - **A multi-column container is measured as a block container.** Layout sends a box with `column-count` or
   `column-width` to `layout_multicol` (the `is_multicol` arm of `dispatch_inner`); the measure's `match` in
-  `compute_intrinsic_sizes` has no such arm and takes the block measure (read). Whether the value is wrong
+  `content_sizes_of` has no such arm and takes the block measure (read). Whether the value is wrong
   was not checked against a specification for this memo. The entry PR makes the difference visible and
-  keeps it (§5.2). Slot `#11-multicol-intrinsic-size-as-block` (owner: PM, 2027-02-28; §10.1 D15).
+  keeps it (§5.2). Slot `#11-multicol-intrinsic-size-as-block` (owner: Layout, 2027-02-28; §10.1 D15).
 - **The measure gives a replaced box no percentage reference.** Layout resolves a percentage `height`
   on a replaced box against a definite containing-block height since #1131 (0e53d38cb; `used_height` in
   `used_replaced_size` reads `reference.height`), so an image of natural size 60×30 with `height: 50%` in
@@ -273,14 +273,20 @@ now closed, and the measure half of the last is PR 1's (§10.1 D33):
 
 ### §5.2 One classification and one value handed down (the entry PR; §10.1 D1)
 
-Today (read):
+The entry PR's own plan is docs/plans/2026-12-intrinsic-entry-pr.md; this section is corrected by it.
+
+Before the entry PR (read):
 
 - Layout chooses in `dispatch_inner` (crates/layout/elidex-layout/src/layout/mod.rs), a `match` on
   `style.display`: `contents` (no box), flex, grid, table, then a guard arm for a multi-column container
   (`is_multicol`), then block for everything else.
-- The measure chooses in `compute_intrinsic_sizes` (elidex-layout-block/src/intrinsic/mod.rs), a second
-  `match` on `style.display`: flex, grid, table, then block for everything else.
-- The two differ for a multi-column container and for `contents`, and nothing makes them agree.
+- The measure chooses in `content_sizes_of` (elidex-layout-block/src/intrinsic/mod.rs; in
+  `compute_intrinsic_sizes` before PR 1), a second `match` on `style.display`, after the replaced branch:
+  flex, grid, table, then block for everything else.
+- The fixup walk that BF-2 added (`dispatch_children`, elidex-layout/src/layout/fixup_walk.rs) repeats
+  layout's choice in a third `match`.
+- Layout and the measure differ for a multi-column container, for `contents`, and for a replaced box whose
+  `display` is flex, grid, table or, with columns, a block value; nothing makes them agree.
 - elidex-layout-block cannot call the grid or table crates. Grid comes in as a function pointer
   (`GridIntrinsicFn`) that every function of the measure passes along, and the table and flex measures were
   written inside elidex-layout-block, apart from their layout code. PR 2 needs the table crate's cell grid
@@ -290,35 +296,40 @@ Today (read):
 The entry PR changes four things and no value:
 
 1. **One classification.** One function in the orchestrator crate (crates/layout/elidex-layout) takes a
-   box's computed style and says which formatting context the box makes. It returns an enum with one variant
-   per kind: none (`contents`), block, multi-column, flex, grid, table. `dispatch_inner` and the measure both
-   `match` on that enum, with every variant written out and no wildcard arm, so a new kind does not compile
-   until layout and the measure each have an arm for it. No other code chooses a formatting context from
+   box's computed style and says which formatting context the box makes. It (`formatting_context`) returns an enum (`FormattingContext`) with one variant
+   per kind: none (`contents`), block, multi-column, flex, grid, table. `dispatch_inner`, the measure and the
+   fixup walk all `match` on that enum, with every variant written out and no wildcard arm, so a new kind does
+   not compile until each of the three has an arm for it. No other code chooses a formatting context from
    `display`. Other questions asked of `display` are not this one and stay where they are: whether a box is
-   inline-level and atomic (`is_atomic_inline`), and whether a container needs table wrappers
-   (`ensure_table_wrappers`).
-   The two differences of today become two arms of the measure that say so: the multi-column arm and the
+   inline-level and atomic (`is_atomic_inline`), and whether a container wraps misparented table parts
+   (`wraps_misparented_parts`).
+   Two of the three differences become two arms of the measure that say so: the multi-column arm and the
    `contents` arm both call the block measure, as today. The entry PR does not correct them; the multi-column arm names slot
-   `#11-multicol-intrinsic-size-as-block` (§10.1 D15).
+   `#11-multicol-intrinsic-size-as-block` (§10.1 D15). The third, the replaced box, stays at the replaced
+   branch of `content_sizes_of`, which names its receivers: `#11-replaced-element-with-table-display`, and
+   `#11-button-layout` for a `<button>` (the entry PR's plan §4.2).
 2. **One value handed down.** Today `ChildLayoutFn` (elidex-layout-block/src/lib.rs) travels two ways: as
    a parameter of every layout function and as the field `layout_child` of `LayoutEnv`. The entry PR replaces
-   the type by one `Copy` value that holds both entries, built in one place in the orchestrator:
+   the type by one `Copy` value (`FormattingDispatch`) that holds both entries, built in one place in the orchestrator
+   (`DISPATCH`):
    - the layout of a child, today's `dispatch_layout_child`:
      `fn(&mut EcsDom, Entity, &LayoutInput<'_>) -> LayoutOutcome`;
-   - the measure of a box: the two questions of §5.1, content sizes and contribution, as the orchestrator's
-     entry answers them (crates/layout/elidex-layout/src/intrinsic/mod.rs). Each is
-     `fn(&mut EcsDom, Entity, &LayoutEnv<'_>) -> IntrinsicSizes` plus the parameters PR 1 adds to
-     `content_sizes` and `intrinsic_contribution` (§7.1(b): the container's writing mode for the contribution, and the percentage reference of
-     §10.1 D33). `own_sizing` reads the style only and is called directly.
+   - the content sizes of a box (`content_sizes_by_context`, crates/layout/elidex-layout/src/intrinsic/mod.rs):
+     `fn(&mut EcsDom, &ContentQuestion<'_>, &LayoutEnv<'_>) -> IntrinsicSizes`. One pointer serves both
+     questions of §5.1 and the two border-box forms (PM 2772): since PR 1 all of them meet in
+     `content_sizes_of`, which calls it under the depth check, the box rule and the replaced branch. Only that
+     function can build a `ContentQuestion`. `own_sizing` reads the style only and is called directly.
 
    Everything that took `ChildLayoutFn` takes that value. The measure entry is never a second argument.
    `GridIntrinsicFn` and its parameter on every function of the measure go, also on `intrinsic_contribution`
-   and `content_sizes` (§7.1(b)). So do the two places that pass `compute_grid_intrinsic` by name:
-   `shrink_to_fit_input` in the orchestrator and the item sizing in elidex-layout-grid/src/position.rs. `layout_block_only`, which tests in elidex-layout-block pass as `layout_child`, gets a matching
-   value with a block-only measure. The names of the enum and of the value are the entry PR's plan's.
-3. **Seats.** The orchestrator holds the classification, both `match`es and the value. elidex-layout-block
-   keeps the box rule and the block and inline measures; the orchestrator's measure entry applies the box
-   rule around its `match`. The grid measure (`compute_grid_intrinsic`) is called from the `match` directly.
+   and `content_sizes` (§7.1(b)). So do the four places that pass `compute_grid_intrinsic` by name:
+   `shrink_to_fit_input` and the wrapper `compute_intrinsic_sizes` in the orchestrator (the wrapper goes too),
+   the item sizing in elidex-layout-grid/src/position.rs, and `compute_grid_intrinsic` itself.
+   `layout_block_only`, which tests pass as `layout_child`, gets a matching value with a block-only measure
+   (`BLOCK_ONLY`).
+3. **Seats.** The orchestrator holds the classification, all three `match`es and the value. elidex-layout-block
+   keeps the box rule and the block and inline measures; it calls the orchestrator's `match` under the box
+   rule. The grid measure (`compute_grid_intrinsic`) is called from the `match` directly.
    The table and flex measures stay in elidex-layout-block for now and are called from the `match`; PR 5 and
    PR 2 move them to their crates. After PR 2 each formatting-context crate owns its layout and its content
    measure. This is static dispatch for built-ins, the same seat as layout's.
@@ -351,7 +362,7 @@ In the order of §1.
 |---|---|---|
 | PR 0 (landed) | `resolve_replaced_width` and `resolve_replaced_height` as two functions (one solver returns both axes, §6.5); the `replaced` parameter of `AxisSizing`'s `constrained` | Nothing for layout's replaced sizing in normal flow. Since #1131 positioned layout calls the solver too (positioned/layout.rs), and `stack_block_children` resolves a block-level replaced child's two axes with it before dispatch (block/children/stack.rs) (read) |
 | PR 1 | `min_content_inline_size` and `max_content_inline_size` (one function over collected items returns both, §7.1(c)); `explicit_intrinsic` (replaced by the box rule); `inner_intrinsic_sizes`; the pass in `compute_block_intrinsic` that hands every child to the inline measure after the child loop; the hand-written margin additions in `compute_block_intrinsic`, `collect_child_intrinsic_sizes` and `compute_grid_intrinsic`; the style write in `collect_grid_items` (moved to `layout_grid` until BX-2b); the inline derivation of `child_containing_block` in `layout_block_inner`, and the three other hand-built copies of the same "specified then constrained" composition: `resolved_height` in elidex-layout-flex's lib.rs, `definite_height` in elidex-layout-multicol's lib.rs (`limits` then `clamp_min_max`), and the float's width in `layout_float` (block/children/helpers.rs) (all moved into `AxisSizing::definite_content_size` (NEW), which layout and the measure call, §7.1(b); §10.1 D36) | `max_content_width` still walks for floats and absolutely positioned boxes, and passes "atomics count zero" to the inline measure, as today. The floor for an inline box's edges (§7.1(d)) stays until the line-box memo's PR-1b |
-| Entry PR | `GridIntrinsicFn` and its parameter; `ChildLayoutFn` as a separate parameter and field; the `match` on `display` in `compute_intrinsic_sizes` of elidex-layout-block (§5.2) | The table and flex measures are still in elidex-layout-block |
+| Entry PR | `GridIntrinsicFn` and its parameter; `ChildLayoutFn` as a separate parameter and field; the `match` on `display` in `content_sizes_of` of elidex-layout-block, in `dispatch_inner` and in the fixup walk; the orchestrator's wrapper `compute_intrinsic_sizes` (§5.2) | The table and flex measures are still in elidex-layout-block |
 | Text-item PR | The two places that skip a child without a style, in `collect_grid_items` and in `collect_flex_items`; the copy of the grouping rule in `collect_child_intrinsic_sizes`; the painter's own run collection and its fallback inside a flex or grid container (§6.4) | Element items are still probed |
 | PR 5 | The probe layouts in `collect_flex_items` and `compute_automatic_minimum`; `collect_child_intrinsic_sizes` (the flex measure reads flex layout's item list); `compute_flex_intrinsic` leaves elidex-layout-block for the flex crate | Nothing for flex |
 | PR 4 | The two probe layouts in `measure_item_content` and the style save and restore around them | Nothing for grid |
@@ -1251,7 +1262,7 @@ The D-numbers are this memo's own; none is reused.
 
 | # | Decision | Decided | Source |
 |---|---|---|---|
-| D1 | Where the measure chooses a formatting context, and how elidex-layout-block reaches the table, flex and grid measures | In the orchestrator crate, beside layout's choice. One classification that layout and the measure both match in full; one value handed down that holds the layout entry and the measure entry; the plugin-trait receiver is `#11-layout-model-trait-has-no-measure` (Layout, 2027-02-28). It is a PR of its own after PR 1, with no change of behaviour (§5.2) | Architect's review of fe3f7164, conditions 1 and 2; PM 2107 |
+| D1 | Where the measure chooses a formatting context, and how elidex-layout-block reaches the table, flex and grid measures | In the orchestrator crate, beside layout's choice. One classification that layout and the measure both match in full; one value handed down that holds the layout entry and one measure entry, the content sizes, called under the box rule (PM 2772); the plugin-trait receiver is `#11-layout-model-trait-has-no-measure` (Layout, 2027-02-28). It is a PR of its own after PR 1, with no change of behaviour (§5.2) | Architect's review of fe3f7164, conditions 1 and 2; PM 2107 |
 | D2 | Whether PR 1 carries the box rule (row B) | Yes, one PR, the box rule as its first commit. Without it PR 1 counts a sized image at its natural size, more than layout places | PM 2104 |
 | D3 | Order of PR 1 and the line-box memo's min-content prerequisite PR; the fate of `#11-inline-atomic-intrinsic-contribution` | PR 1 first. PR 1 closes that slot as the same defect as row 10. The line-box memo's order text is corrected in that memo, on the same branch (§6.3) | PM 2104 |
 | D4 | Whether PR 1 fires the trigger of `#11-button-layout` ("the next change to replaced sizing"; asked of the earlier button slot, which PM 2712 closed into this one) | Not triggered, for PR 1 as it stood then: it read `replaced_size` and the two `resolve_replaced_*` functions and changed none of them. The change to how layout clamps a replaced box, PR 0's, was asked again as D23. `#11-button-layout` is the one slot for button layout; it also carries the old slot's defect in the Flex and Grid walk of positioned descendants | PM 2104; the slot, PM 2710, 2712 |
@@ -1262,7 +1273,7 @@ The D-numbers are this memo's own; none is reused.
 | D10 | PR 2's predecessors | `layout-table-track-boxes`, then BF-2, then BF-3, then PR 2; L1's positioning PR and the entry PR before PR 2 | PM 2104, 2107 |
 | D11 | Ledger: rows B and F1 had no slot; `#11-auto-width-table-fills-container` was not found in the ledger file by name | Done by the PM | PM 2104 |
 | D14 | When the text-item PR goes, and what PR 5 does about direct text until then | It does not wait for PR 5 or for BX-2c. It comes after inline images II-1 and L1's first font PR; where it stands to PR 5 and PR 4 is by cost, and this memo recommends before both (§6.4). Slot `#11-direct-text-in-flex-and-grid-not-an-item`, owner Layout, 2027-01-10. No unit stops the flex measure counting direct text. A `display: none` element between two text nodes splits them into two items; a comment does not (CSS Display 3 §1) | PM 2152, 2159 |
-| D15 | A multi-column container is measured as a block container, while layout sends it to `layout_multicol` (§4, §5.2) | Slot `#11-multicol-intrinsic-size-as-block`, owner: PM, 2027-02-28. The right value is checked against the specification when the slot is taken. The entry PR keeps today's value and names the slot at the arm | PM 2152 |
+| D15 | A multi-column container is measured as a block container, while layout sends it to `layout_multicol` (§4, §5.2) | Slot `#11-multicol-intrinsic-size-as-block`, owner: Layout (PM 2773), 2027-02-28. The right value is checked against the specification when the slot is taken. The entry PR keeps today's value and names the slot at the arm | PM 2152 |
 | D16 | When the entry PR lands | After L1's positioning PR and L1's first font PR, before II-2. The lane tells the PM a day ahead; it changes the `layout_child` parameter everywhere (§6.2) | PM 2152 |
 | D17 | From inline images until PR 3, a float or an absolutely positioned box that holds only an image has content width 0, and the image overflows it (§7.1(d)) | No second route in PR 1. PR 3 may come directly after the entry PR if the units before it in §1 cannot go yet | PM 2152, 2159 |
 | D18 | The split of inline images into II-0, II-1 and II-2, and where II-2 goes | As proposed: II-0 (`#11-inline-level-box-fills-the-line`), II-1, L1's first font PR, II-2, the nowrap fix, then PR 1. D21 replaces this order where the two differ | PM 2113 |

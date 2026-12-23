@@ -10,7 +10,7 @@ use elidex_plugin::{
 use elidex_text::{measure_text, FontDatabase, FontStyle, TextMeasureParams};
 
 use crate::layout_multicol;
-use elidex_layout_block::LayoutInput;
+use elidex_layout_block::{LayoutInput, BLOCK_ONLY};
 
 mod box_fragment;
 mod column_breaks;
@@ -18,6 +18,7 @@ mod fill;
 mod geometry;
 mod inline_flow;
 mod is_multicol;
+mod mid_break_atomics;
 mod mid_break_flow;
 mod prereqs;
 mod spanner;
@@ -63,14 +64,6 @@ fn add_block_child(dom: &mut EcsDom, parent: Entity, height: f32) -> Entity {
     };
     let _ = dom.world_mut().insert_one(child, style);
     child
-}
-
-fn layout_child_fn(
-    dom: &mut EcsDom,
-    entity: Entity,
-    input: &LayoutInput<'_>,
-) -> elidex_layout_block::LayoutOutcome {
-    elidex_layout_block::block::layout_block_inner(dom, entity, input, layout_child_fn)
 }
 
 // --- I-multicol (slice 4) helpers: whole-IFC-in-column InlineFlow persistence ---

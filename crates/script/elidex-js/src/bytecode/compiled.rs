@@ -76,6 +76,8 @@ pub struct CompiledFunction {
     /// class via `home_class.\[\[Prototype\]\]`. `false` for regular
     /// methods + non-class functions (CE-minimal scope, D-17b §3.1).
     pub is_class_ctor: bool,
+    /// ECMA-262 §10.2.2 `[[ConstructorKind]]` for JS frame completion.
+    pub is_derived_ctor: bool,
     /// Whether MakeConstructor (ECMA-262 §10.2.5) applies to the
     /// function object created from this code — step 1.c for an
     /// ECMAScript function, step 2.a for the synthesized default class
@@ -119,6 +121,7 @@ impl CompiledFunction {
             needs_arguments: false,
             has_rest_param: false,
             is_class_ctor: false,
+            is_derived_ctor: false,
             has_construct: false,
             observes_this_environment: false,
             ic_slots: Vec::new(),

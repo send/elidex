@@ -62,7 +62,7 @@ fn caption_side_block_start_treated_as_top() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
 
     let caption_lb = get_layout(&dom, caption);
@@ -132,7 +132,7 @@ fn caption_side_block_end_treated_as_bottom() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
 
     let caption_lb = get_layout(&dom, caption);
@@ -167,7 +167,7 @@ fn horizontal_tb_table_regression() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
 
     // Table should have non-zero dimensions.
@@ -205,7 +205,7 @@ fn vertical_rl_table_layout() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
 
     assert!(lb.content.size.width > 0.0, "table width should be > 0");
@@ -240,7 +240,7 @@ fn vertical_lr_table_layout() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
 
     assert!(lb.content.size.width > 0.0, "table width should be > 0");
@@ -315,7 +315,7 @@ fn vertical_rl_padding_percent_resolves_against_inline_size() {
         layout_generation: 0,
         is_probe: false,
     };
-    let outcome = crate::layout_table(&mut dom, table, &input, test_layout_child);
+    let outcome = crate::layout_table(&mut dom, table, &input, BLOCK_ONLY);
 
     // 10% of 500 = 50.
     assert!(
@@ -381,7 +381,7 @@ fn caption_side_top_in_vertical_rl() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
 
     let caption_lb = get_layout(&dom, caption);
@@ -455,7 +455,7 @@ fn caption_side_block_end_in_vertical_lr() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
 
     let caption_lb = get_layout(&dom, caption);
@@ -496,7 +496,7 @@ fn vertical_rl_cells_positioned_with_axis_swap() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
 
     let c0 = get_layout(&dom, cells[0]);
@@ -532,7 +532,7 @@ fn vertical_rl_table_dimensions_swapped() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
 
     // Table should have non-zero dimensions.
