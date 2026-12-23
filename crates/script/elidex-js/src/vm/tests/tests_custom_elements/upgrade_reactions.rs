@@ -7,6 +7,7 @@ use super::run_then_read;
 /// its changes queue nothing.
 #[test]
 fn the_first_reactions_are_those_from_before_the_constructor() {
+    let mut wrong = Vec::new();
     for (constructor, expected) in [
         ("", "new,a:null>1,in"),
         ("this.setAttribute('a', 2);", "new,a:null>1,in"),
@@ -34,6 +35,9 @@ fn the_first_reactions_are_those_from_before_the_constructor() {
             ),
             "log.join() + '|' + constructed",
         );
-        assert_eq!(out, format!("{expected}|1"), "{constructor}");
+        if out != format!("{expected}|1") {
+            wrong.push(format!("[{constructor}] {out}, expected {expected}|1"));
+        }
     }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
