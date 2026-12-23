@@ -194,14 +194,14 @@ impl VmInner {
             .objects
             .get_disjoint_mut([id.0 as usize, dest.0 as usize])
             .expect("distinct source and result");
-        let run = dense_run(&source.as_ref().expect("rooted source").kind, range, false);
-        if run.is_empty() {
-            return Ok(0);
-        }
         let ObjectKind::Array { store } = &mut result.as_mut().unwrap().kind else {
             unreachable!()
         };
         if store.occupied != store.length {
+            return Ok(0);
+        }
+        let run = dense_run(&source.as_ref().expect("rooted source").kind, range, false);
+        if run.is_empty() {
             return Ok(0);
         }
         let count = run.len();

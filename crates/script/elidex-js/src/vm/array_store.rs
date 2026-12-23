@@ -5,7 +5,46 @@ use allocator_api2::boxed::Box;
 use hashbrown::HashMap;
 use std::hash::RandomState;
 
-type Table = HashMap<u32, Property, RandomState>;
+use allocator_api2::alloc::{AllocError, Allocator, Global, Layout};
+use std::cell::Cell;
+use std::ptr::NonNull;
+
+const ARRAY_BYTES: usize = super::ops::DENSE_ARRAY_LEN_LIMIT * size_of::<JsValue>();
+fn byte_limit() -> usize {
+    #[cfg(test)]
+    {
+        LIMIT.get()
+    }
+    #[cfg(not(test))]
+    {
+        ARRAY_BYTES
+    }
+}
+
+// Check the actual layout requested by hashbrown, including spare buckets
+// and control bytes, without copying its private growth policy. The budget
+// applies to installed storage, not both sides of a transient reallocation.
+pub(super) struct TableBudget(Cell<usize>);
+
+// SAFETY: all successful allocations and all frees are delegated unchanged
+// to Global. Changing the ceiling cannot invalidate a live allocation.
+#[allow(unsafe_code)]
+unsafe impl Allocator for TableBudget {
+    fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
+        if layout.size() > self.0.get() {
+            return Err(AllocError);
+        }
+        Global.allocate(layout)
+    }
+    unsafe fn deallocate(&self, ptr: NonNull<u8>, layout: Layout) {
+        // SAFETY: the caller supplies the original Global block and layout.
+        unsafe {
+            Global.deallocate(ptr, layout);
+        }
+    }
+}
+
+type Table = HashMap<u32, Property, RandomState, TableBudget>;
 
 pub struct ArrayStore {
     pub(super) elements: Vec<JsValue>,
@@ -21,6 +60,8 @@ fn allocation_failed() -> VmError {
 
 #[cfg(test)]
 thread_local! {
+    static LIMIT:Cell<usize>=const {Cell::new(ARRAY_BYTES)};
+    static PROBES:Cell<usize>=const {Cell::new(0)};
     static FAIL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
@@ -89,18 +130,28 @@ impl ArrayStore {
         if count == 0 {
             return Ok(());
         }
+        let remaining = byte_limit()
+            .checked_sub(self.elements.capacity() * size_of::<JsValue>())
+            .and_then(|n| n.checked_sub(size_of::<Table>()))
+            .ok_or_else(allocation_failed)?;
         if let Some(table) = &mut self.sparse {
             if table.capacity() - table.len() >= count {
                 return Ok(());
             }
             before_reserve()?;
             let old = table.allocation_size();
-            table.try_reserve(count).map_err(|_| allocation_failed())?;
+            let previous = table.allocator().0.replace(remaining);
+            let reserved = table.try_reserve(count);
+            table.allocator().0.set(previous);
+            reserved.map_err(|_| allocation_failed())?;
             *bytes = bytes.saturating_add(table.allocation_size().saturating_sub(old));
         } else {
             before_reserve()?;
-            let mut table = Box::try_new(Table::with_hasher(RandomState::new()))
-                .map_err(|_| allocation_failed())?;
+            let mut table = Box::try_new(Table::with_hasher_in(
+                RandomState::new(),
+                TableBudget(Cell::new(remaining)),
+            ))
+            .map_err(|_| allocation_failed())?;
             table.try_reserve(count).map_err(|_| allocation_failed())?;
             *bytes = bytes.saturating_add(size_of::<Table>() + table.allocation_size());
             self.sparse = Some(table);
@@ -112,8 +163,21 @@ impl ArrayStore {
         let old = self.elements.capacity();
         if old - self.elements.len() < count {
             before_reserve()?;
+            let sparse = self
+                .sparse
+                .as_ref()
+                .map_or(0, |t| size_of::<Table>() + t.allocation_size());
+            let slots = byte_limit().saturating_sub(sparse) / size_of::<JsValue>();
+            let needed = self
+                .elements
+                .len()
+                .checked_add(count)
+                .filter(|&n| n <= slots)
+                .ok_or_else(allocation_failed)?;
+            // Clip geometric growth at the shared physical limit.
+            let target = needed.max(old.saturating_mul(2).max(4)).min(slots);
             self.elements
-                .try_reserve(count)
+                .try_reserve_exact(target - self.elements.len())
                 .map_err(|_| allocation_failed())?;
             *bytes = bytes.saturating_add((self.elements.capacity() - old) * size_of::<JsValue>());
         }
@@ -180,15 +244,33 @@ impl ArrayStore {
         true
     }
 
+    fn delete_tail(&mut self, indices: impl Iterator<Item = u32>, length: u32) -> u32 {
+        let table = self.sparse.as_mut().unwrap();
+        for index in indices {
+            #[cfg(test)]
+            PROBES.set(PROBES.get() + 1);
+            if let hashbrown::hash_map::Entry::Occupied(entry) = table.entry(index) {
+                if !entry.get().configurable {
+                    return index + 1;
+                }
+                entry.remove();
+            }
+        }
+        length
+    }
+
     // §10.4.2.4. Only sparse entries can block deletion. Dense removals
     // above the blocker are unobservable until the operation returns.
     pub(super) fn resize(&mut self, length: u32, lock: bool) -> Result<(), VmError> {
         let mut actual = length;
         if length < self.length {
-            for index in self.sparse_keys(length)?.into_iter().rev() {
-                if !self.delete(index) {
-                    actual = index + 1;
-                    break;
+            if let Some(table) = &self.sparse {
+                let short = ((self.length - length) as usize) < table.len();
+                if short {
+                    actual = self.delete_tail((length..self.length).rev(), length);
+                } else if !table.is_empty() {
+                    let keys = self.sparse_keys(length)?;
+                    actual = self.delete_tail(keys.into_iter().rev(), length);
                 }
             }
             if let Some(tail) = self.elements.get(actual as usize..) {
@@ -229,6 +311,70 @@ impl ArrayStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shared_byte_ceiling_rejects_growth_before_mutation() {
+        let mut s = ArrayStore::new(vec![JsValue::Undefined]);
+        let data = Property::data(JsValue::Null);
+        let mut bytes = 0;
+        let dense = s.elements.capacity() * size_of::<JsValue>();
+        LIMIT.set(dense + size_of::<Table>());
+        assert!(s.put(42, data, &mut bytes).is_err());
+        assert!(s.sparse.is_none());
+        assert_eq!(s.length, 1);
+        assert_eq!(bytes, 0);
+        LIMIT.set(4096);
+        s.put(42, data, &mut bytes).unwrap();
+        let cap = s.sparse.as_ref().unwrap().capacity();
+        for i in 1..cap {
+            s.put(42 + u32::try_from(i).unwrap(), data, &mut bytes)
+                .unwrap();
+        }
+        let old = bytes;
+        LIMIT.set(dense + bytes);
+        s.resize(u32::MAX, false).unwrap();
+        for i in [1, 1234] {
+            let err = s.put(i, data, &mut bytes).unwrap_err();
+            assert!(matches!(
+                err.kind,
+                super::super::value::VmErrorKind::RangeError
+            ));
+            assert_eq!(bytes, old);
+            assert_eq!(s.length, u32::MAX);
+            assert!(s.property(i as usize).is_none());
+            assert_eq!(s.sparse.as_ref().unwrap().len(), cap);
+            assert_eq!(s.dense(0), Some(JsValue::Undefined));
+        }
+        assert!(s.restrict(true, &mut bytes).is_err());
+        assert!(s.length_writable);
+        assert_eq!(bytes, old);
+        LIMIT.set(ARRAY_BYTES);
+        check(&s);
+    }
+
+    #[test]
+    fn short_shrink_probes_only_the_tail() {
+        let mut s = ArrayStore::new(Vec::new());
+        let mut bytes = 0;
+        for i in 1..1000 {
+            s.put(i, Property::data(JsValue::Undefined), &mut bytes)
+                .unwrap();
+        }
+        s.put(997, Property::builtin(JsValue::Null), &mut bytes)
+            .unwrap();
+        PROBES.set(0);
+        fail_next_reservation();
+        assert!(s.delete(999));
+        s.resize(999, false).unwrap();
+        assert_eq!(PROBES.get(), 1);
+        assert!(s.resize(995, true).is_err());
+        assert_eq!(PROBES.get(), 3);
+        assert!(FAIL.replace(false));
+        assert_eq!(s.length, 998);
+        assert!(!s.length_writable);
+        assert!(s.property(998).is_none());
+        check(&s);
+    }
 
     fn check(store: &ArrayStore) {
         let mut occupied = 0;
