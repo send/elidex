@@ -122,11 +122,21 @@ pub(super) fn native_regexp_exec(
     let sid = super::coerce::to_string(ctx.vm, arg)?;
     let subject = copy_subject(ctx, sid);
 
-    let Some(m) = run_regexp(ctx, obj_id, &subject)? else {
+    exec_on_subject(ctx, obj_id, &subject, sid)
+}
+
+/// The replacement loop already owns a stable copy of the input.
+pub(super) fn exec_on_subject(
+    ctx: &mut NativeContext<'_>,
+    obj_id: super::value::ObjectId,
+    subject: &[u16],
+    sid: super::value::StringId,
+) -> Result<JsValue, VmError> {
+    let Some(m) = run_regexp(ctx, obj_id, subject)? else {
         return Ok(JsValue::Null);
     };
 
-    build_match_result(ctx, &subject, &m, sid)
+    build_match_result(ctx, subject, &m, sid)
 }
 
 /// RegExpBuiltinExec (§22.2.7.2 steps 30–34).

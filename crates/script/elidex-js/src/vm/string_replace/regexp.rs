@@ -3,7 +3,7 @@
 use super::{
     append, replacement_for_match, resolve_replacer, stringify_result, MatchRecord, Replacer,
 };
-use crate::vm::natives_regexp::{named_groups, native_regexp_exec, run_regexp};
+use crate::vm::natives_regexp::{exec_on_subject, named_groups, run_regexp};
 use crate::vm::natives_string::{get_regexp_last_index, set_regexp_last_index};
 use crate::vm::value::{
     JsValue, NativeContext, ObjectId, ObjectKind, PropertyKey, PropertyValue, StringId, VmError,
@@ -100,32 +100,21 @@ fn advance(ctx: &mut NativeContext<'_>, search: Search, subject: &[u16]) -> Resu
     set_regexp_last_index(ctx, search.id, i.saturating_add(if pair { 2 } else { 1 }))
 }
 
-fn builtin(
+// §22.2.6.11 step 12 finishes lastIndex writes even if assembling the
+// output later fails. Literal replacements need only the match ranges.
+fn collect_matches<T>(
     ctx: &mut NativeContext<'_>,
     search: Search,
     subject: &[u16],
-    replacer: &Replacer,
-    out: &mut Vec<u16>,
-) -> Result<(), VmError> {
-    let literal = match replacer {
-        Replacer::Template(t) if !ctx.get_u16(*t).contains(&u16::from(b'$')) => Some(*t),
-        _ => None,
-    };
+    keep: impl Fn(regress::Match) -> T,
+) -> Result<Vec<T>, VmError> {
     let mut matches = Vec::new();
-    let mut end = 0;
     while let Some(m) = run_regexp(ctx, search.id, subject)? {
         let empty = m.range.is_empty();
-        if let Some(t) = literal {
-            // No captures, result objects or callbacks can be observed.
-            append(out, &subject[end..m.start()])?;
-            append(out, ctx.get_u16(t))?;
-            end = m.end();
-        } else {
-            matches
-                .try_reserve(1)
-                .map_err(|_| VmError::range_error("Too many matches"))?;
-            matches.push(m);
-        }
+        matches
+            .try_reserve(1)
+            .map_err(|_| VmError::range_error("Too many matches"))?;
+        matches.push(keep(m));
         if !search.global {
             break;
         }
@@ -133,8 +122,28 @@ fn builtin(
             advance(ctx, search, subject)?;
         }
     }
-    // All writes to lastIndex are complete before a callback can re-enter.
-    for m in matches {
+    Ok(matches)
+}
+
+fn builtin(
+    ctx: &mut NativeContext<'_>,
+    search: Search,
+    subject: &[u16],
+    replacer: &Replacer,
+    out: &mut Vec<u16>,
+) -> Result<(), VmError> {
+    let mut end = 0;
+    if let Replacer::Template(t) = replacer {
+        if !ctx.get_u16(*t).contains(&u16::from(b'$')) {
+            for range in collect_matches(ctx, search, subject, |m| m.range)? {
+                append(out, &subject[end..range.start])?;
+                append(out, ctx.get_u16(*t))?;
+                end = range.end;
+            }
+            return append(out, &subject[end..]);
+        }
+    }
+    for m in collect_matches(ctx, search, subject, std::convert::identity)? {
         append(out, &subject[end..m.start()])?;
         let record = MatchRecord {
             matched: ctx.intern_utf16(&subject[m.range.clone()]),
@@ -156,15 +165,21 @@ fn builtin(
 }
 
 /// §22.2.7.1 RegExpExec. Resolve exec anew for every match.
-fn exec(ctx: &mut NativeContext<'_>, search: Search) -> Result<Option<ObjectId>, VmError> {
+fn exec(
+    ctx: &mut NativeContext<'_>,
+    search: Search,
+    subject: &[u16],
+) -> Result<Option<ObjectId>, VmError> {
     let method = ctx.get_property_value(search.id, PropertyKey::String(ctx.vm.well_known.exec))?;
     let args = [JsValue::String(search.string)];
     let this = JsValue::Object(search.id);
     let value = match method {
-        JsValue::Object(f) if ctx.get_object(f).kind.is_callable() => {
+        JsValue::Object(f)
+            if Some(f) != ctx.vm.regexp_exec && ctx.get_object(f).kind.is_callable() =>
+        {
             ctx.call_function(f, this, &args)?
         }
-        _ => native_regexp_exec(ctx, this, &args)?,
+        _ => exec_on_subject(ctx, search.id, subject, search.string)?,
     };
     match value {
         JsValue::Null => Ok(None),
@@ -188,9 +203,6 @@ fn read_record(
     len: usize,
 ) -> Result<MatchRecord, VmError> {
     let count = array_like::length(ctx.vm, id)?.saturating_sub(1);
-    if count >= crate::vm::ops::DENSE_ARRAY_LEN_LIMIT as u64 {
-        return Err(VmError::range_error("Too many captures"));
-    }
     let matched = match_string(ctx, id)?;
     let index = ctx.get_property_value(id, PropertyKey::String(ctx.vm.well_known.index))?;
     let position = {
@@ -211,6 +223,9 @@ fn read_record(
         } else {
             Some(stringify_result(ctx, v)?)
         };
+        if captures.len() >= crate::vm::ops::DENSE_ARRAY_LEN_LIMIT {
+            return Err(VmError::range_error("Too many captures"));
+        }
         captures
             .try_reserve(1)
             .map_err(|_| VmError::range_error("Too many captures"))?;
@@ -235,7 +250,7 @@ fn observable(
 ) -> Result<(), VmError> {
     // The caller's stack scope owns the results until all callbacks finish.
     let start = ctx.vm.stack.len();
-    while let Some(result) = exec(ctx, search)? {
+    while let Some(result) = exec(ctx, search, subject)? {
         if ctx.vm.stack.len() - start >= crate::vm::ops::DENSE_ARRAY_LEN_LIMIT {
             return Err(VmError::range_error("Too many match results"));
         }

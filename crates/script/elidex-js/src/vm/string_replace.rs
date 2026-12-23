@@ -264,6 +264,8 @@ fn get_substitution(
     output: &mut Vec<u16>,
 ) -> Result<(), VmError> {
     let mut i = 0;
+    // A failed search rules out every later closing bracket in this template.
+    let mut no_more_closers = false;
     loop {
         let units = ctx.get_u16(template);
         let Some(offset) = units[i..].iter().position(|&u| u == u16::from(b'$')) else {
@@ -294,7 +296,7 @@ fn get_substitution(
                 }
                 continue;
             }
-            Some(b'<') => {
+            Some(b'<') if !no_more_closers => {
                 let Some(groups) = groups else {
                     append(output, &[u16::from(b'$')])?;
                     continue;
@@ -302,12 +304,13 @@ fn get_substitution(
                 #[cfg(test)]
                 NAME_SCANS.set(NAME_SCANS.get() + 1);
                 let Some(close) = token.iter().position(|&u| u == u16::from(b'>')) else {
+                    no_more_closers = true;
                     append(output, &[u16::from(b'$')])?;
                     continue;
                 };
                 let name = token[1..close].to_vec();
-                let key = PropertyKey::String(ctx.intern_utf16(&name));
-                let value = ctx.get_property_value(groups, key)?;
+                let key = JsValue::String(ctx.intern_utf16(&name));
+                let value = ctx.vm.get_element(JsValue::Object(groups), key)?;
                 if !matches!(value, JsValue::Undefined) {
                     let id = stringify_result(ctx, value)?;
                     append(output, ctx.get_u16(id))?;
