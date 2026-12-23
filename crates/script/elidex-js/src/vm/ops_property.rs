@@ -9,7 +9,7 @@
 //! fast paths) was further split out into [`super::ops_element`]
 //! during the 1000-line cleanup tranche 2.
 
-use super::coerce::{find_inherited_property, InheritedProperty, PropertyResult};
+use super::coerce::{find_inherited_property, FoundProperty, InheritedProperty, PropertyResult};
 use super::ic::{ICHolder, LayoutId, PropertyIC};
 use super::value::{
     FuncId, JsValue, ObjectId, ObjectKind, PropertyKey, PropertyValue, StringId, VmError,
@@ -61,9 +61,9 @@ pub(super) fn walk_property<V: std::ops::Deref<Target = VmInner>, E>(
     id: ObjectId,
     key: PropertyKey,
     mut host: impl FnMut(&mut V, ObjectId) -> Result<Option<JsValue>, E>,
-) -> Result<Option<PropertyResult>, E> {
+) -> Result<Option<FoundProperty>, E> {
     let mut current = Some(id);
-    for _ in 0..super::coerce::PROTO_CHAIN_LIMIT {
+    for hops in 0..super::coerce::PROTO_CHAIN_LIMIT {
         let Some(holder) = current else { break };
         let Some(obj) = vm.objects[holder.0 as usize].as_ref() else {
             break;
@@ -73,12 +73,15 @@ pub(super) fn walk_property<V: std::ops::Deref<Target = VmInner>, E>(
         } else {
             None
         };
-        if let Some(slot) = indexed
-            .as_ref()
-            .map(|p| &p.slot)
-            .or_else(|| obj.storage.get(key, &vm.shapes).map(|(slot, _)| slot))
-        {
-            return Ok(Some(match slot {
+        let stored = match &indexed {
+            Some(p) => Some((None, &p.slot)),
+            None => obj
+                .storage
+                .find(key, &vm.shapes)
+                .map(|(position, slot)| (Some(position), slot)),
+        };
+        if let Some((position, slot)) = stored {
+            let result = match slot {
                 PropertyValue::Data(v) => PropertyResult::Data(*v),
                 PropertyValue::Accessor {
                     getter: Some(g), ..
@@ -86,12 +89,23 @@ pub(super) fn walk_property<V: std::ops::Deref<Target = VmInner>, E>(
                 PropertyValue::Accessor { getter: None, .. } => {
                     PropertyResult::Data(JsValue::Undefined)
                 }
+            };
+            return Ok(Some(FoundProperty {
+                result,
+                holder,
+                hops,
+                position,
             }));
         }
         current = obj.prototype;
         if obj.kind.has_virtual_names() {
             if let Some(value) = host(&mut vm, holder)? {
-                return Ok(Some(PropertyResult::Data(value)));
+                return Ok(Some(FoundProperty {
+                    result: PropertyResult::Data(value),
+                    holder,
+                    hops,
+                    position: None,
+                }));
             }
         }
     }
@@ -104,12 +118,21 @@ impl VmInner {
         id: ObjectId,
         key: PropertyKey,
     ) -> Result<Option<PropertyResult>, VmError> {
+        Ok(self.locate_property(id, key)?.map(|found| found.result))
+    }
+
+    /// [`Self::lookup_property`] with the place of the property.
+    pub(super) fn locate_property(
+        &mut self,
+        id: ObjectId,
+        key: PropertyKey,
+    ) -> Result<Option<FoundProperty>, VmError> {
         #[cfg(feature = "engine")]
         {
             walk_property(self, id, key, |vm, holder| virtual_name(vm, holder, key))
         }
         #[cfg(not(feature = "engine"))]
-        Ok(super::coerce::get_property(self, id, key))
+        Ok(super::coerce::locate_property(self, id, key))
     }
 
     // §10.4.3 String exotic objects expose non-writable, non-configurable indices.
@@ -216,35 +239,26 @@ impl VmInner {
         }
     }
 
-    /// Look for `key` on `obj_id` and its immediate prototype, record where it
-    /// is in the inline cache and return what is stored there. `None`, and an
-    /// unchanged cache, when it is on neither or its position does not fit.
+    /// Record in the inline cache where a read of `obj_id` found a property. A
+    /// property further than the immediate prototype, outside the named storage
+    /// or at a position that does not fit leaves the cache as it is.
     pub(super) fn fill_get_prop_ic(
         &mut self,
         obj_id: ObjectId,
-        key: PropertyKey,
+        found: &FoundProperty,
         func_id: FuncId,
         ic_idx: usize,
-    ) -> Option<PropertyValue> {
-        if self.is_array_length(obj_id, key) || self.array_index_key(obj_id, key).is_some() {
-            return None;
-        }
-        let obj = self.objects[obj_id.0 as usize].as_ref()?;
-        let (proto_id, position) = match obj.storage.position(key, &self.shapes) {
-            Some(position) => (None, position),
-            None => {
-                let proto_id = obj.prototype?;
-                let proto = self.objects[proto_id.0 as usize].as_ref()?;
-                (Some(proto_id), proto.storage.position(key, &self.shapes)?)
-            }
+    ) {
+        let Some(Ok(slot)) = found.position.map(u16::try_from) else {
+            return;
         };
-        let slot = u16::try_from(position).ok()?;
-        let holder = match proto_id {
-            None => ICHolder::Own,
-            Some(proto_id) => ICHolder::Proto {
-                proto_layout: self.layout_id(proto_id),
-                proto_id,
+        let holder = match found.hops {
+            0 => ICHolder::Own,
+            1 => ICHolder::Proto {
+                proto_layout: self.layout_id(found.holder),
+                proto_id: found.holder,
             },
+            _ => return,
         };
         let ic = PropertyIC {
             receiver_layout: self.layout_id(obj_id),
@@ -257,8 +271,6 @@ impl VmInner {
         {
             *cache = Some(ic);
         }
-        let holder_id = proto_id.unwrap_or(obj_id);
-        Some(self.get_object(holder_id).storage.value_at(slot))
     }
 
     fn layout_id(&mut self, id: ObjectId) -> LayoutId {

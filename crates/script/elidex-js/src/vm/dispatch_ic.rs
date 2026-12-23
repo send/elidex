@@ -3,6 +3,7 @@
 //! Extracted from `dispatch.rs` to keep the main dispatch loop concise.
 //! Each method encapsulates the IC hit/miss logic for a single opcode.
 
+use super::coerce::FoundProperty;
 use super::frame::{FrameThisEnv, ThisEnvId};
 use super::ic::{ICHolder, LayoutId};
 use super::value::{
@@ -38,60 +39,51 @@ impl VmInner {
                     return self.get_property_val(obj_val, name);
                 }
             }
-            if let Some(val) = self.ic_get_cached(func_id, name_idx, ic_idx, obj_id)? {
-                return Ok(val);
+            if let Some(slot) = self.ic_hit(func_id, ic_idx, obj_id) {
+                return self.resolve_slot(slot, obj_val);
             }
+            // The kinds that `get_property_val` reads in their own way have
+            // virtual names, so the ordinary walk is all that is left.
+            let name_id = self.constant_to_string_id(func_id, name_idx)?;
+            return match self.locate_property(obj_id, PropertyKey::String(name_id))? {
+                Some(found) => self.ic_get_found(func_id, ic_idx, obj_id, &found),
+                None => Ok(JsValue::Undefined),
+            };
         }
 
-        // Non-object receiver, or a property the cache does not cover
+        // Non-object receiver
         let name_id = self.constant_to_string_id(func_id, name_idx)?;
         self.get_property_val(obj_val, name_id)
     }
 
     /// GetGlobal with IC: a read of the global object, which has no virtual
-    /// names and is not an array. A name that does not resolve is a
-    /// ReferenceError.
+    /// names and is not an array.
     pub(super) fn ic_get_global(
         &mut self,
         func_id: FuncId,
         name_idx: u32,
         ic_idx: usize,
     ) -> Result<JsValue, VmError> {
-        if let Some(val) = self.ic_get_cached(func_id, name_idx, ic_idx, self.global_object)? {
-            return Ok(val);
+        let global = self.global_object;
+        if let Some(slot) = self.ic_hit(func_id, ic_idx, global) {
+            return self.resolve_slot(slot, JsValue::Object(global));
         }
         let name_id = self.constant_to_string_id(func_id, name_idx)?;
-        self.get_global_binding(name_id)
+        let found = self.get_global_binding(name_id)?;
+        self.ic_get_found(func_id, ic_idx, global, &found)
     }
 
-    /// Read a property of `obj_id` where the cache says it is, filling the
-    /// cache on a miss. `None` when the property is neither own nor on the
-    /// immediate prototype, or cannot be cached.
-    #[inline]
-    fn ic_get_cached(
+    /// Finish a read that missed: fill the cache with the place the walk found,
+    /// then answer with what the walk copied out. A getter runs last.
+    fn ic_get_found(
         &mut self,
         func_id: FuncId,
-        name_idx: u32,
         ic_idx: usize,
         obj_id: ObjectId,
-    ) -> Result<Option<JsValue>, VmError> {
-        let slot = if let Some(slot) = self.ic_hit(func_id, ic_idx, obj_id) {
-            slot
-        } else {
-            let name_id = self.constant_to_string_id(func_id, name_idx)?;
-            let key = PropertyKey::String(name_id);
-            match self.fill_get_prop_ic(obj_id, key, func_id, ic_idx) {
-                Some(slot) => slot,
-                None => return Ok(None),
-            }
-        };
-        match slot {
-            PropertyValue::Data(v) => Ok(Some(v)),
-            PropertyValue::Accessor {
-                getter: Some(g), ..
-            } => self.call(g, JsValue::Object(obj_id), &[]).map(Some),
-            PropertyValue::Accessor { .. } => Ok(Some(JsValue::Undefined)),
-        }
+        found: &FoundProperty,
+    ) -> Result<JsValue, VmError> {
+        self.fill_get_prop_ic(obj_id, found, func_id, ic_idx);
+        self.resolve_property(found.result, JsValue::Object(obj_id))
     }
 
     /// What the holder stores at the cached position, if every guard holds.

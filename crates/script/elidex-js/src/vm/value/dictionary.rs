@@ -42,11 +42,13 @@ impl PropertyDictionary {
     }
 
     pub(super) fn get(&self, key: PropertyKey) -> Option<&Property> {
-        self.entries[self.position(key)?].as_ref().map(|(_, p)| p)
+        self.find(key).map(|(_, p)| p)
     }
 
-    pub(super) fn position(&self, key: PropertyKey) -> Option<usize> {
-        self.positions.get(&key).copied()
+    /// A property and its position.
+    pub(super) fn find(&self, key: PropertyKey) -> Option<(usize, &Property)> {
+        let pos = *self.positions.get(&key)?;
+        self.entries[pos].as_ref().map(|(_, p)| (pos, p))
     }
 
     /// The property at a position found while [`Self::layout`] was the same.
@@ -180,7 +182,7 @@ mod tests {
             assert_eq!((dict.layout(), dict.assign_layout(&mut next)), (0, number));
         }
         for i in 5..9 {
-            let position = dict.position(key(i)).unwrap();
+            let (position, _) = dict.find(key(i)).unwrap();
             assert!(
                 matches!(dict.at(position).data_value(), JsValue::Number(x) if x.to_bits() == f64::from(i).to_bits())
             );

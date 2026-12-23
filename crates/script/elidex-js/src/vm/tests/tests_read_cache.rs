@@ -412,8 +412,12 @@ fn an_array_keeps_its_length_and_elements_apart() {
          for (const o of [plain, a, plain, a]) out.push(twice(length, o), twice(x, o));
          a.push(7);
          out.push(length(a), x(a));
+         const heir = Object.create(a);
+         out.push(twice(length, heir), twice(x, heir));
+         a.push(8);
+         out.push(length(heir));
          out.join()",
-        "l,2,2,1,l,2,2,1,3,1",
+        "l,2,2,1,l,2,2,1,3,1,3,1,4",
     );
 }
 

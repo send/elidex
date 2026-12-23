@@ -332,18 +332,18 @@ impl PropertyStorage {
         }
     }
 
-    /// Where [`Self::value_at`] finds the value of `key`.
-    pub(super) fn position(
+    /// The value of `key` and the position where [`Self::value_at`] finds it.
+    pub(super) fn find(
         &self,
         key: PropertyKey,
         shapes: &[super::shape::Shape],
-    ) -> Option<usize> {
+    ) -> Option<(usize, &PropertyValue)> {
         match self {
-            Self::Shaped { shape, .. } => {
-                let slot = shapes[*shape as usize].property_map.get(&key)?;
-                Some(usize::from(*slot))
+            Self::Shaped { shape, slots, .. } => {
+                let position = usize::from(shapes[*shape as usize].lookup(key)?.0);
+                Some((position, &slots[position]))
             }
-            Self::Dictionary(dict) => dict.position(key),
+            Self::Dictionary(dict) => dict.find(key).map(|(position, p)| (position, &p.slot)),
         }
     }
 
