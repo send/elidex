@@ -10,7 +10,6 @@ use elidex_plugin::{
 use elidex_text::FontDatabase;
 
 use crate::display_list::{DisplayItem, DisplayList};
-use crate::font_cache::FontCache;
 
 use super::inline_flow::{emit_inline_flow, fragment_matches_page};
 use super::text::shape_segment;
@@ -170,7 +169,7 @@ pub(crate) fn emit_inline_run(
         lb: &lb,
         parent_style: &parent_style,
     };
-    emit_styled_segments(&run_ctx, ctx.font_db, ctx.font_cache, ctx.dl);
+    emit_styled_segments(&run_ctx, ctx.font_db, ctx.dl);
 }
 
 /// Recursively collect styled text segments from inline entities.
@@ -249,12 +248,7 @@ fn collect_styled_inline_text(
 /// modes, segments are placed left-to-right; for vertical modes, top-to-bottom.
 /// Text-align is applied to the total run width (horizontal) or height (vertical).
 // Vertical path already extracted; horizontal path is a single linear pass.
-fn emit_styled_segments(
-    ctx: &InlineRunContext<'_>,
-    font_db: &FontDatabase,
-    font_cache: &mut FontCache,
-    dl: &mut DisplayList,
-) {
+fn emit_styled_segments(ctx: &InlineRunContext<'_>, font_db: &FontDatabase, dl: &mut DisplayList) {
     let InlineRunContext {
         segments,
         collapsed,
@@ -265,7 +259,7 @@ fn emit_styled_segments(
     let is_vertical = !parent_style.writing_mode.is_horizontal();
 
     if is_vertical {
-        emit_styled_segments_vertical(ctx, font_db, font_cache, dl);
+        emit_styled_segments_vertical(ctx, font_db, dl);
         return;
     }
 
@@ -304,7 +298,6 @@ fn emit_styled_segments(
             // collected segment is visible.
             true,
             font_db,
-            font_cache,
             dl,
         );
     }
@@ -334,7 +327,6 @@ pub(super) fn emit_text_segment(
     justify_extra_word_spacing: f32,
     visible: bool,
     font_db: &FontDatabase,
-    font_cache: &mut FontCache,
     dl: &mut DisplayList,
 ) {
     let Some(shaped) = shape_segment(
@@ -363,11 +355,10 @@ pub(super) fn emit_text_segment(
         for glyph in &mut glyphs {
             glyph.position.x += seg_start_x;
         }
-        if let Some((font_blob, font_index)) = font_cache.get(font_db, run.font_id) {
+        if let Some(font) = font_db.font_data(run.font_id) {
             dl.push(DisplayItem::Text {
                 glyphs,
-                font_blob,
-                font_index,
+                font,
                 font_size: seg.font_size,
                 color: text_color,
             });
@@ -425,7 +416,6 @@ pub(super) fn emit_text_segment(
 fn emit_styled_segments_vertical(
     ctx: &InlineRunContext<'_>,
     font_db: &FontDatabase,
-    font_cache: &mut FontCache,
     dl: &mut DisplayList,
 ) {
     let InlineRunContext {
@@ -475,7 +465,6 @@ fn emit_styled_segments_vertical(
             // Legacy collection already drops hidden text — every segment is visible.
             true,
             font_db,
-            font_cache,
             dl,
         );
     }
@@ -517,7 +506,6 @@ pub(super) fn emit_vertical_text_segment(
     cursor_y: &mut f32,
     visible: bool,
     font_db: &FontDatabase,
-    font_cache: &mut FontCache,
     dl: &mut DisplayList,
 ) {
     let Some(shaped) = shape_segment(
@@ -541,11 +529,10 @@ pub(super) fn emit_vertical_text_segment(
         for glyph in &mut glyphs {
             glyph.position.y += seg_start_y;
         }
-        if let Some((font_blob, font_index)) = font_cache.get(font_db, run.font_id) {
+        if let Some(font) = font_db.font_data(run.font_id) {
             dl.push(DisplayItem::Text {
                 glyphs,
-                font_blob,
-                font_index,
+                font,
                 font_size: seg.font_size,
                 color: text_color,
             });

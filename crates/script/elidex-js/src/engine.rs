@@ -786,6 +786,14 @@ impl HostDriver for ElidexJsEngine {
             .and_then(HostData::window_entity)
     }
 
+    fn active_document(&self) -> Option<elidex_script_session::ActiveDocument> {
+        self.vm
+            .inner
+            .host_data
+            .as_deref()
+            .and_then(HostData::active_document)
+    }
+
     fn take_pending_scroll(&mut self) -> Option<(f64, f64)> {
         self.vm.take_pending_scroll()
     }

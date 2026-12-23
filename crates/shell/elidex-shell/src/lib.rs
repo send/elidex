@@ -435,7 +435,8 @@ impl PipelineResult {
         // bound (they use the bound pointers) — the `with_bound` contract.
         unsafe {
             self.runtime.with_bound(&mut ctx, |engine, ctx| {
-                elidex_script_session::script_dispatch_event(engine, event, ctx)
+                let active = engine.active_document();
+                elidex_script_session::script_dispatch_event(engine, event, ctx, active)
             })
         }
     }
