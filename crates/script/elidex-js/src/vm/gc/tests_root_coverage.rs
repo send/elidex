@@ -7,7 +7,7 @@
 //! or stored as a plain integer.
 
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// Why the mark phase does not read a field.
 #[derive(Clone, Copy)]
@@ -56,7 +56,9 @@ const UNTRACED: &[(&str, &str, Why)] = &[
 ];
 
 fn source_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("src")
+    let manifest = std::env::var_os("CARGO_MANIFEST_DIR")
+        .expect("the test runner sets CARGO_MANIFEST_DIR at run time");
+    PathBuf::from(manifest).join("src")
 }
 
 fn strip_line_comments(source: &str) -> String {
