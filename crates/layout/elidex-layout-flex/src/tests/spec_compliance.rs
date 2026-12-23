@@ -25,13 +25,16 @@ fn first_dispatch_consumes_the_published_display() {
             Point::ZERO,
             &FontDatabase::new(),
             0,
-            FormattingDispatch::new(|dom, item, input| {
-                let display = elidex_layout_block::get_style(dom, item).display;
-                if FIRST.get().is_none() {
-                    FIRST.set(Some(display));
-                }
-                layout_block_only(dom, item, input)
-            }),
+            FormattingDispatch::new(
+                |dom, item, input| {
+                    let display = elidex_layout_block::get_style(dom, item).display;
+                    if FIRST.get().is_none() {
+                        FIRST.set(Some(display));
+                    }
+                    layout_block_only(dom, item, input)
+                },
+                elidex_layout_block::intrinsic::compute_block_intrinsic,
+            ),
         );
         assert_eq!(FIRST.get(), Some(display));
         assert_eq!(

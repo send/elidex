@@ -4,6 +4,7 @@
 //! Layout (`dispatch_inner`), the measure and the fixup walk match on it, each with an arm for
 //! every kind. It is a pure function of the box's style, computed when it is asked for.
 
+use crate::intrinsic::content_sizes_by_context;
 use crate::layout::dispatch_layout_child;
 use elidex_layout_block::FormattingDispatch;
 use elidex_plugin::{ComputedStyle, Display};
@@ -52,9 +53,10 @@ pub(crate) fn formatting_context(style: &ComputedStyle) -> FormattingContext {
     }
 }
 
-/// The value every formatter gets: each box goes to the formatter that
-/// [`formatting_context`] names.
-pub(crate) const DISPATCH: FormattingDispatch = FormattingDispatch::new(dispatch_layout_child);
+/// The value every formatter gets: each box is laid out and measured by the formatting context
+/// that [`formatting_context`] names.
+pub(crate) const DISPATCH: FormattingDispatch =
+    FormattingDispatch::new(dispatch_layout_child, content_sizes_by_context);
 
 #[cfg(test)]
 mod tests {

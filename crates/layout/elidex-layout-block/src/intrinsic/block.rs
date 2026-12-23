@@ -1,11 +1,11 @@
 //! Block and flex intrinsic sizing.
 
-use crate::{get_style, inline, total_gap, IntrinsicSizes, LayoutEnv};
+use crate::{inline, total_gap, IntrinsicSizes, LayoutEnv};
 use elidex_ecs::{EcsDom, Entity};
 use elidex_plugin::{ComputedStyle, FlexDirection, FlexWrap, Size};
 use elidex_text::ShapeAxis;
 
-use super::intrinsic_contribution;
+use super::{intrinsic_contribution, ContentQuestion};
 use crate::block::FlowChild;
 
 #[cfg(test)]
@@ -70,18 +70,14 @@ pub(super) fn child_reference(
 /// skipped and does not end the run. Sizes add inside a run; between runs and blocks the
 /// largest wins.
 ///
-/// `reference` is the box's own percentage reference, the asked axis already `None`; the
-/// children get the reference the box gives them ([`child_reference`]).
-pub(super) fn compute_block_intrinsic(
+/// The children get the percentage reference the box gives them (`child_reference`).
+pub fn compute_block_intrinsic(
     dom: &mut EcsDom,
-    entity: Entity,
-    children: &[Entity],
-    reference: Size<Option<f32>>,
+    question: &ContentQuestion<'_>,
     env: &LayoutEnv<'_>,
-    grid: super::GridIntrinsicFn,
 ) -> IntrinsicSizes {
-    let style = get_style(dom, entity);
-    let child_reference = child_reference(&style, reference);
+    let (style, children) = (question.style(), question.children());
+    let child_reference = child_reference(style, question.reference());
     let kinds: Vec<FlowChild> = children
         .iter()
         .map(|&child| crate::block::flow_child(crate::try_get_style(dom, child).as_ref()))
@@ -90,11 +86,10 @@ pub(super) fn compute_block_intrinsic(
         .iter()
         .any(|kind| matches!(kind, FlowChild::InFlow | FlowChild::Float));
     let walk = BlockWalk {
-        parent: entity,
-        style: &style,
+        parent: question.entity(),
+        style,
         reference: child_reference,
         env,
-        grid,
         has_block_child,
     };
     let mut total = IntrinsicSizes::default();
@@ -114,7 +109,6 @@ pub(super) fn compute_block_intrinsic(
                     style.writing_mode,
                     child_reference,
                     &env.deeper(),
-                    grid,
                 );
                 total = largest(total, sizes);
             }
@@ -140,7 +134,6 @@ struct BlockWalk<'s, 'e> {
     style: &'s ComputedStyle,
     reference: Size<Option<f32>>,
     env: &'s LayoutEnv<'e>,
-    grid: super::GridIntrinsicFn,
     has_block_child: bool,
 }
 
@@ -167,7 +160,7 @@ impl BlockWalk<'_, '_> {
         };
         let marked = self.env.deeper_without_probes();
         let full = self.env.deeper();
-        let (reference, grid) = (self.reference, self.grid);
+        let reference = self.reference;
         let mut next_direct = 0;
         let mut sizes = run_content_sizes(
             dom,
@@ -187,7 +180,7 @@ impl BlockWalk<'_, '_> {
                 } else {
                     &marked
                 };
-                intrinsic_contribution(dom, atomic, mode, reference, env, grid)
+                intrinsic_contribution(dom, atomic, mode, reference, env)
             },
         );
         if self.has_block_child {
@@ -228,14 +221,12 @@ impl BlockWalk<'_, '_> {
 }
 
 /// Flex intrinsic sizing (CSS Sizing Level 3 §5.1).
-pub(super) fn compute_flex_intrinsic(
+pub fn compute_flex_intrinsic(
     dom: &mut EcsDom,
-    entity: Entity,
-    children: &[Entity],
+    question: &ContentQuestion<'_>,
     env: &LayoutEnv<'_>,
-    grid: super::GridIntrinsicFn,
 ) -> IntrinsicSizes {
-    let style = get_style(dom, entity);
+    let style = question.style();
     // CSS Flexbox 1 §5.1: row follows the inline axis in every writing mode.
     let row = matches!(
         style.flex_direction,
@@ -243,7 +234,7 @@ pub(super) fn compute_flex_intrinsic(
     );
     let nowrap = matches!(style.flex_wrap, FlexWrap::Nowrap);
 
-    let child_sizes_list = collect_child_intrinsic_sizes(dom, entity, children, env, grid, &style);
+    let child_sizes_list = collect_child_intrinsic_sizes(dom, question, env);
 
     if child_sizes_list.is_empty() {
         return IntrinsicSizes::default();
@@ -293,15 +284,13 @@ pub(super) fn compute_flex_intrinsic(
 /// group of adjacent text nodes.
 fn collect_child_intrinsic_sizes(
     dom: &mut EcsDom,
-    parent: Entity,
-    children: &[Entity],
+    question: &ContentQuestion<'_>,
     env: &LayoutEnv<'_>,
-    grid: super::GridIntrinsicFn,
-    parent_style: &elidex_plugin::ComputedStyle,
 ) -> Vec<IntrinsicSizes> {
+    let parent_style = question.style();
     let mut result = Vec::new();
     // Adjacent text nodes form one anonymous flex item (Flexbox 1 §4).
-    let mut remaining = children;
+    let mut remaining = question.children();
     while let Some((&child, rest)) = remaining.split_first() {
         if crate::try_get_style(dom, child).is_some() {
             // No percentage reference until PR 5 hands the flex container's (plan §7.1(b)).
@@ -315,7 +304,6 @@ fn collect_child_intrinsic_sizes(
                 parent_style.writing_mode,
                 indefinite,
                 &env.deeper(),
-                grid,
             ));
             remaining = rest;
         } else {
@@ -339,7 +327,7 @@ fn collect_child_intrinsic_sizes(
                     dom,
                     text,
                     parent_style,
-                    parent,
+                    question.entity(),
                     env,
                     &mut |_, _| IntrinsicSizes::default(),
                 ));

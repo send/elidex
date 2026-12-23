@@ -16,7 +16,7 @@
 //! cannot call the orchestrator, so the fit is repeated here; it is test code only.
 
 use super::*;
-use crate::intrinsic::{compute_intrinsic_sizes, content_sizes};
+use crate::intrinsic::{compute_block_intrinsic, compute_intrinsic_sizes, content_sizes};
 use crate::{FitTarget, FormattingDispatch, IntrinsicSizes, LayoutEnv, LayoutInput, LayoutOutcome};
 use elidex_ecs::InlineFlow;
 use elidex_plugin::{Position, Size, WhiteSpace, WritingMode};
@@ -87,11 +87,6 @@ fn solid(width: f32) -> BorderSide {
     }
 }
 
-/// A grid measure for the block crate's tests: no fixture here holds a grid container.
-fn no_grid(_: &mut EcsDom, _: Entity, _: &[Entity], _: &LayoutEnv<'_>) -> IntrinsicSizes {
-    IntrinsicSizes::default()
-}
-
 /// Block layout for every child, with an auto-width atomic inline fitted first (see the module
 /// doc). Counts dispatches, and the probes of a tracked entity.
 fn test_layout(dom: &mut EcsDom, entity: Entity, input: &LayoutInput<'_>) -> LayoutOutcome {
@@ -123,8 +118,11 @@ fn test_layout(dom: &mut EcsDom, entity: Entity, input: &LayoutInput<'_>) -> Lay
                 .available_height()
                 .unwrap_or(input.basis.inline().unwrap_or(0.0))
         };
-        let env = LayoutEnv::from_input(input, FormattingDispatch::new(test_layout));
-        let inner = content_sizes(dom, entity, input.basis.size, &env, no_grid);
+        let env = LayoutEnv::from_input(
+            input,
+            FormattingDispatch::new(test_layout, compute_block_intrinsic),
+        );
+        let inner = content_sizes(dom, entity, input.basis.size, &env);
         let extent = crate::block::fit_inline_content(&style, input, available, &inner);
         let mut fitted = *input;
         fitted.assigned.fit = FitTarget::ShrinkToFit(Size {
@@ -135,16 +133,21 @@ fn test_layout(dom: &mut EcsDom, entity: Entity, input: &LayoutInput<'_>) -> Lay
             dom,
             entity,
             &fitted,
-            FormattingDispatch::new(test_layout),
+            FormattingDispatch::new(test_layout, compute_block_intrinsic),
         );
     }
-    crate::block::layout_block_inner(dom, entity, input, FormattingDispatch::new(test_layout))
+    crate::block::layout_block_inner(
+        dom,
+        entity,
+        input,
+        FormattingDispatch::new(test_layout, compute_block_intrinsic),
+    )
 }
 
 fn env(fonts: &FontDatabase) -> LayoutEnv<'_> {
     LayoutEnv {
         font_db: fonts,
-        dispatch: FormattingDispatch::new(test_layout),
+        dispatch: FormattingDispatch::new(test_layout, compute_block_intrinsic),
         depth: 0,
         scroll_limits: crate::ScrollLimits::default(),
         viewport: None,
@@ -271,7 +274,7 @@ impl Fx {
 
     /// Min-content / max-content of `e` (border box), from `compute_intrinsic_sizes`.
     fn measure(&mut self, e: Entity) -> (f32, f32) {
-        let s = compute_intrinsic_sizes(&mut self.dom, e, &env(&self.fonts), no_grid);
+        let s = compute_intrinsic_sizes(&mut self.dom, e, &env(&self.fonts));
         (s.min_content, s.max_content)
     }
 

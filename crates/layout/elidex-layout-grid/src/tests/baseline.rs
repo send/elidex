@@ -1,4 +1,5 @@
 use super::*;
+use elidex_layout_block::intrinsic::compute_block_intrinsic;
 use elidex_plugin::JustifyItems;
 
 #[test]
@@ -51,7 +52,7 @@ fn row_baseline_alignment() {
         Point::ZERO,
         &font_db,
         0,
-        FormattingDispatch::new(counting_layout),
+        FormattingDispatch::new(counting_layout, compute_block_intrinsic),
     );
     assert_eq!(AREA_PROBES.load(Ordering::Relaxed), 2);
 

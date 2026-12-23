@@ -6,11 +6,10 @@
 
 mod formatting;
 pub mod hit_test;
+mod intrinsic;
 mod layout;
 
 // Re-export shared types and utilities from subcrates.
-pub mod intrinsic;
-
 pub use elidex_layout_block::helpers::geometry_applies;
 pub use elidex_layout_block::{
     block, inline, resolve_padding, sanitize, sanitize_border, sanitize_padding, BreakToken,

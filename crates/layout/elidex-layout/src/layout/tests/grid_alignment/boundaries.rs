@@ -1,4 +1,5 @@
 use super::*;
+use crate::intrinsic::content_sizes_by_context;
 use elidex_css::{parse_stylesheet, Origin};
 use elidex_layout_block::FormattingDispatch;
 use elidex_plugin::GridTrackList;
@@ -58,7 +59,7 @@ fn subgrid_area_probe_and_publication_agree() {
                         dom,
                         grid,
                         input,
-                        FormattingDispatch::new(record_area_probe),
+                        FormattingDispatch::new(record_area_probe, content_sizes_by_context),
                     );
                     let probe = dom
                         .world()

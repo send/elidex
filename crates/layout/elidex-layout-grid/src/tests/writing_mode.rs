@@ -404,22 +404,25 @@ fn vertical_grid_distinguishes_area_from_used_height_on_both_passes() {
         Point::ZERO,
         &FontDatabase::new(),
         0,
-        FormattingDispatch::new(|dom, entity, input| {
-            let outcome = layout_block_only(dom, entity, input);
-            if matches!(
-                input.item_context,
-                elidex_layout_block::ItemContext::GridArea(_)
-            ) || !input.is_probe
-            {
-                assert_eq!(input.basis.inline(), Some(200.));
-                assert_eq!(input.basis.writing_mode, WritingMode::VerticalRl);
-                assert_eq!(outcome.layout_box.padding.top, 20.);
-                assert_eq!(outcome.layout_box.content.size.height, 80.);
-                let (probe, final_pass) = SEEN.get();
-                SEEN.set((probe || input.is_probe, final_pass || !input.is_probe));
-            }
-            outcome
-        }),
+        FormattingDispatch::new(
+            |dom, entity, input| {
+                let outcome = layout_block_only(dom, entity, input);
+                if matches!(
+                    input.item_context,
+                    elidex_layout_block::ItemContext::GridArea(_)
+                ) || !input.is_probe
+                {
+                    assert_eq!(input.basis.inline(), Some(200.));
+                    assert_eq!(input.basis.writing_mode, WritingMode::VerticalRl);
+                    assert_eq!(outcome.layout_box.padding.top, 20.);
+                    assert_eq!(outcome.layout_box.content.size.height, 80.);
+                    let (probe, final_pass) = SEEN.get();
+                    SEEN.set((probe || input.is_probe, final_pass || !input.is_probe));
+                }
+                outcome
+            },
+            elidex_layout_block::intrinsic::compute_block_intrinsic,
+        ),
     );
     assert_eq!(SEEN.get(), (true, true));
 }

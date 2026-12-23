@@ -863,21 +863,24 @@ fn cell_padding_uses_the_wrapper_in_both_passes() {
             Point::ZERO,
             &FontDatabase::new(),
             0,
-            FormattingDispatch::new(|dom, cell, input| {
-                if input.basis.inline().is_none() {
-                    assert!(input.is_probe);
-                    return layout_block_only(dom, cell, input);
-                }
-                assert_eq!(input.basis.inline(), Some(200.));
-                assert_eq!(input.assigned.content.width, Some(76.));
-                let out = layout_block_only(dom, cell, input);
-                assert_eq!(out.layout_box.padding.left, 20.);
-                assert_eq!(out.layout_box.content.size.width, 76.);
-                let mut visits = VISITS.get();
-                visits[usize::from(input.is_probe)] += 1;
-                VISITS.set(visits);
-                out
-            }),
+            FormattingDispatch::new(
+                |dom, cell, input| {
+                    if input.basis.inline().is_none() {
+                        assert!(input.is_probe);
+                        return layout_block_only(dom, cell, input);
+                    }
+                    assert_eq!(input.basis.inline(), Some(200.));
+                    assert_eq!(input.assigned.content.width, Some(76.));
+                    let out = layout_block_only(dom, cell, input);
+                    assert_eq!(out.layout_box.padding.left, 20.);
+                    assert_eq!(out.layout_box.content.size.width, 76.);
+                    let mut visits = VISITS.get();
+                    visits[usize::from(input.is_probe)] += 1;
+                    VISITS.set(visits);
+                    out
+                },
+                elidex_layout_block::intrinsic::compute_block_intrinsic,
+            ),
         );
         assert_eq!(VISITS.get(), [2, 2]);
         assert_eq!(get_layout(&dom, cells[1]).content.origin.x, 120.);
@@ -926,18 +929,21 @@ fn real_cell_probes_exclude_cyclic_padding() {
         Point::ZERO,
         &FontDatabase::new(),
         0,
-        FormattingDispatch::new(|dom, cell, input| {
-            let outcome = layout_block_only(dom, cell, input);
-            if input.basis.inline().is_none() {
-                assert!(input.is_probe);
-                assert_eq!(outcome.layout_box.padding.left, 0.);
-                assert_eq!(outcome.layout_box.border.right, 4.);
-                let mut visits = PROBES.get();
-                visits[usize::from(input.containing.width > 1.)] += 1;
-                PROBES.set(visits);
-            }
-            outcome
-        }),
+        FormattingDispatch::new(
+            |dom, cell, input| {
+                let outcome = layout_block_only(dom, cell, input);
+                if input.basis.inline().is_none() {
+                    assert!(input.is_probe);
+                    assert_eq!(outcome.layout_box.padding.left, 0.);
+                    assert_eq!(outcome.layout_box.border.right, 4.);
+                    let mut visits = PROBES.get();
+                    visits[usize::from(input.containing.width > 1.)] += 1;
+                    PROBES.set(visits);
+                }
+                outcome
+            },
+            elidex_layout_block::intrinsic::compute_block_intrinsic,
+        ),
     );
     assert_eq!(PROBES.get(), [2, 2]);
 }

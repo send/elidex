@@ -15,7 +15,7 @@
 use super::box_fragment::add_spanning_block;
 use super::*;
 use elidex_ecs::FragmentContent;
-use elidex_layout_block::FormattingDispatch;
+use elidex_layout_block::{intrinsic::compute_block_intrinsic, FormattingDispatch};
 use elidex_plugin::{is_multicol, LayoutBox, Vector};
 
 /// A layout function that dispatches a multicol child to [`layout_multicol`]
@@ -35,14 +35,14 @@ fn layout_child_nested(
             dom,
             entity,
             input,
-            FormattingDispatch::new(layout_child_nested),
+            FormattingDispatch::new(layout_child_nested, compute_block_intrinsic),
         )
     } else {
         elidex_layout_block::block::layout_block_inner(
             dom,
             entity,
             input,
-            FormattingDispatch::new(layout_child_nested),
+            FormattingDispatch::new(layout_child_nested, compute_block_intrinsic),
         )
     }
 }
@@ -107,7 +107,7 @@ fn p1_nested_multicol_in_balanced_probe_leaves_no_store_garbage() {
         &mut dom,
         outer,
         &input,
-        FormattingDispatch::new(layout_child_nested),
+        FormattingDispatch::new(layout_child_nested, compute_block_intrinsic),
     );
 
     let frags = box_fragment_cols(&dom, span);
@@ -202,7 +202,7 @@ fn p1_abspos_multicol_under_ancestor_probe_leaves_no_store_garbage() {
         &mut dom,
         outer,
         &input,
-        FormattingDispatch::new(layout_child_nested),
+        FormattingDispatch::new(layout_child_nested, compute_block_intrinsic),
     );
 
     assert_eq!(
@@ -392,7 +392,7 @@ fn p2_whole_nested_multicol_fragments_shift_with_outer_column() {
         &mut dom,
         outer,
         &input,
-        FormattingDispatch::new(layout_child_nested),
+        FormattingDispatch::new(layout_child_nested, compute_block_intrinsic),
     );
 
     // Outer 600 wide / 2 columns → outer column width 300; the nested multicol sits

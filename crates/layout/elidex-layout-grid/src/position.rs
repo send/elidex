@@ -341,7 +341,6 @@ pub(super) fn area_input<'a>(
             item.entity,
             basis.size,
             &env.deeper(),
-            crate::compute_grid_intrinsic,
         );
     }
     let prelim_input = LayoutInput {

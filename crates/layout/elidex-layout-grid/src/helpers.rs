@@ -602,14 +602,12 @@ pub(crate) fn effective_justify(
 ///
 /// Runs the full placement pipeline (item collection → expand tracks → place →
 /// measure → track sizing) and returns per-column min/max content sizes.
-/// This replaces the round-robin approximation in `elidex-layout/intrinsic.rs`.
 pub fn compute_grid_intrinsic(
     dom: &mut EcsDom,
-    entity: Entity,
-    children: &[Entity],
+    question: &elidex_layout_block::intrinsic::ContentQuestion<'_>,
     env: &LayoutEnv<'_>,
 ) -> elidex_layout_block::IntrinsicSizes {
-    let style = elidex_layout_block::get_style(dom, entity);
+    let style = question.style();
 
     // Expand track lists (use 0.0 as available space for intrinsic sizing).
     let col_section = style.grid_template_columns.expand_with_names(0.0, 0.0);
@@ -625,7 +623,7 @@ pub fn compute_grid_intrinsic(
         placement::build_line_name_map(&row_section.line_names, &style.grid_template_areas, false);
 
     // Collect and place items
-    let mut items = collect_grid_items(dom, children, &style);
+    let mut items = collect_grid_items(dom, question.children(), style);
     // CSS Grid 2 §5.2: empty explicit tracks still contribute to intrinsic size.
     items.sort_by(|a, b| {
         a.order
@@ -669,7 +667,6 @@ pub fn compute_grid_intrinsic(
                 style.writing_mode,
                 indefinite,
                 &deeper,
-                compute_grid_intrinsic,
             );
             track::TrackContribution {
                 start: item.col_start,

@@ -825,20 +825,23 @@ fn image_is_solved_once_before_dispatch_on_both_paths() {
             &mut dom,
             root,
             &base_input(&fonts),
-            crate::FormattingDispatch::new(|dom, child, input| {
-                let basis = EXPECTED.get();
-                assert_eq!(input.basis.size.height, Some(basis));
-                assert_eq!(
-                    (input.assigned.content.width, input.assigned.content.height),
-                    (Some(basis), Some(basis / 2.))
-                );
-                let outcome = crate::layout_block_only(dom, child, input);
-                assert_eq!(
-                    outcome.layout_box.content.size,
-                    elidex_plugin::Size::new(basis, basis / 2.)
-                );
-                outcome
-            }),
+            crate::FormattingDispatch::new(
+                |dom, child, input| {
+                    let basis = EXPECTED.get();
+                    assert_eq!(input.basis.size.height, Some(basis));
+                    assert_eq!(
+                        (input.assigned.content.width, input.assigned.content.height),
+                        (Some(basis), Some(basis / 2.))
+                    );
+                    let outcome = crate::layout_block_only(dom, child, input);
+                    assert_eq!(
+                        outcome.layout_box.content.size,
+                        elidex_plugin::Size::new(basis, basis / 2.)
+                    );
+                    outcome
+                },
+                crate::intrinsic::compute_block_intrinsic,
+            ),
         );
         assert_eq!(replaced::SOLVE_COUNT.get(), 1, "{position:?}");
     }
@@ -874,11 +877,14 @@ fn vertical_owner_preserves_missing_and_zero_height_for_flex_and_columns() {
                 &mut dom,
                 parent,
                 &input,
-                crate::FormattingDispatch::new(|dom, child, input| {
-                    assert_eq!(input.basis.size.width, Some(90.));
-                    SEEN.set((true, input.basis.size.height));
-                    crate::layout_block_only(dom, child, input)
-                }),
+                crate::FormattingDispatch::new(
+                    |dom, child, input| {
+                        assert_eq!(input.basis.size.width, Some(90.));
+                        SEEN.set((true, input.basis.size.height));
+                        crate::layout_block_only(dom, child, input)
+                    },
+                    crate::intrinsic::compute_block_intrinsic,
+                ),
             );
             assert_eq!(SEEN.get(), (true, height), "{display:?}");
         }

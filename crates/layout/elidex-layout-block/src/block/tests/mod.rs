@@ -221,7 +221,6 @@ fn orthogonal_intrinsic_padding_uses_indefinite_parent_inline_axis() {
         child,
         elidex_plugin::WritingMode::HorizontalTb,
         &env,
-        |_, _, _, _| unreachable!(),
     );
     assert_eq!((size.min_content, size.max_content), (20., 20.));
 }

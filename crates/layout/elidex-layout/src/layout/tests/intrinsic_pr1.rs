@@ -6,8 +6,8 @@
 //! dispatches, so the dispatches of such a box are its fits.
 
 use super::*;
-use crate::intrinsic::compute_intrinsic_sizes;
 use elidex_ecs::{ImageData, InlineFlow};
+use elidex_layout_block::intrinsic::compute_intrinsic_sizes;
 use elidex_plugin::{BoxSizing, FlexDirection, FlexWrap, Float, JustifyItems, WritingMode};
 use elidex_text::FontDatabase;
 use std::sync::Arc;

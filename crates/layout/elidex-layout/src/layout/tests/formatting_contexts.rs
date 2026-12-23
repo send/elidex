@@ -7,8 +7,8 @@
 //! behaviour, not a repair of this file.
 
 use super::*;
-use crate::intrinsic::compute_intrinsic_sizes;
 use elidex_ecs::{AnonymousTableMarker, ImageData};
+use elidex_layout_block::intrinsic::compute_intrinsic_sizes;
 use elidex_layout_block::LayoutEnv;
 use elidex_plugin::{GridTrackList, MulticolInfo, TrackSize};
 
