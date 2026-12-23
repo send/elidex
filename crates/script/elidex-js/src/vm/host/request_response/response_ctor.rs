@@ -95,16 +95,10 @@ pub(super) fn build_response_instance(
             "Failed to construct 'Response': The status provided ({status}) is outside the range [200, 599]."
         )));
     }
-    // The VM rejects only NUL, CR and LF. Other forbidden reason-phrase bytes
-    // still pass (#11-response-status-text-reason-phrase-production).
+    // Fetch §5.5, initialize a response, step 2. Both Response and
+    // Response.json reach this point after ByteString conversion.
     let status_text_sid = init.status_text;
-    if ctx
-        .vm
-        .strings
-        .get(status_text_sid)
-        .iter()
-        .any(|unit| matches!(unit, 0 | 10 | 13))
-    {
+    if !elidex_api_fetch::is_valid_status_text(ctx.vm.strings.get(status_text_sid)) {
         return Err(VmError::type_error(
             "Failed to construct 'Response': Invalid statusText",
         ));

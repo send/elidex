@@ -85,7 +85,7 @@ pub(super) fn native_headers_set(
         value_sid,
         "Failed to execute 'set' on 'Headers'",
     )?;
-    if is_blocked_by_guard(ctx, id, name_sid) {
+    if is_blocked_by_guard(ctx, id, name_sid, Some(value_sid)) {
         return Ok(JsValue::Undefined);
     }
     if let Some(state) = ctx.vm.headers_states.get_mut(&id) {
@@ -108,7 +108,7 @@ pub(super) fn native_headers_delete(
     let name_sid = take_name_arg(ctx, args, "delete")?;
     let name_sid =
         validate_and_normalise_name(ctx.vm, name_sid, "Failed to execute 'delete' on 'Headers'")?;
-    if is_blocked_by_guard(ctx, id, name_sid) {
+    if is_blocked_by_guard(ctx, id, name_sid, None) {
         return Ok(JsValue::Undefined);
     }
     if let Some(state) = ctx.vm.headers_states.get_mut(&id) {

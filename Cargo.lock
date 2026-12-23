@@ -2066,6 +2066,7 @@ dependencies = [
  "crossbeam-channel",
  "elidex-api-canvas",
  "elidex-api-crypto",
+ "elidex-api-fetch",
  "elidex-api-observers",
  "elidex-api-sw",
  "elidex-api-workers",
