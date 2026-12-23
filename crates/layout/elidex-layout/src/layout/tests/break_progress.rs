@@ -169,3 +169,18 @@ fn last_block_that_overflows_a_page_makes_no_page_after_it() {
     assert_eq!(page_count(&mut dom), 1);
     assert_eq!(block_start(&dom, inner), PAGE_START);
 }
+
+/// CSS 2 §9.4.2: the inline box makes a line, so there is content after the overflow, only
+/// where one of its edges is not zero.
+#[test]
+fn overflow_before_an_empty_inline_box_makes_a_page_if_the_box_has_an_edge() {
+    for (edge, pages) in [(1.0, 2), (0.0, 1)] {
+        let mut dom = EcsDom::new();
+        let root = page_root(&mut dom);
+        add(&mut dom, root, block(Some(150.0), BreakValue::Auto));
+        let mut style = ComputedStyle::default();
+        style.border_top.width = edge;
+        add(&mut dom, root, style);
+        assert_eq!(page_count(&mut dom), pages);
+    }
+}

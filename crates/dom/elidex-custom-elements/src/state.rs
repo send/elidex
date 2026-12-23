@@ -2,9 +2,12 @@
 //! and the canonical creation-time state derivation (WHATWG DOM §4.9
 //! "create an element" step 6.3).
 
+use std::collections::VecDeque;
+
 use elidex_ecs::Namespace;
 use elidex_plugin::DomString;
 
+use crate::reaction::CustomElementReaction;
 use crate::validation::is_valid_custom_element_name;
 
 /// Custom element lifecycle state per WHATWG HTML §4.13.3.
@@ -49,6 +52,10 @@ pub struct CustomElementState {
     /// it (DOM §4.4 "clone a single node" passes the source's
     /// registry through *create an element*).
     pub registry: RegistryAssociation,
+    /// The element's *custom element reaction queue* (HTML §4.13.7), oldest
+    /// first. [`crate::enqueue_reaction`] adds to it and lists the element in
+    /// the [`crate::ElementQueues`].
+    pub reactions: VecDeque<CustomElementReaction>,
 }
 
 /// The element's *custom element registry* association (DOM §4.9
@@ -87,6 +94,7 @@ impl CustomElementState {
             definition_name: name.into(),
             is_value: None,
             registry: RegistryAssociation::Document,
+            reactions: VecDeque::new(),
         }
     }
 
@@ -98,6 +106,7 @@ impl CustomElementState {
             definition_name: name.into(),
             is_value: None,
             registry: RegistryAssociation::Document,
+            reactions: VecDeque::new(),
         }
     }
 
@@ -165,6 +174,7 @@ impl CustomElementState {
                 definition_name: local_name.into(),
                 is_value: is_value.cloned(),
                 registry: RegistryAssociation::Document,
+                reactions: VecDeque::new(),
             });
         }
         is_value.map(|is| Self {
@@ -172,6 +182,7 @@ impl CustomElementState {
             definition_name: is.clone(),
             is_value: Some(is.clone()),
             registry: RegistryAssociation::Document,
+            reactions: VecDeque::new(),
         })
     }
 }

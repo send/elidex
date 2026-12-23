@@ -650,7 +650,7 @@ pub enum ObjectKind {
     },
     /// `CSSStyleRule` instance (CSSOM §6.4.3) — opaque rule wrapper
     /// keyed by `(sheet entity, rule_id)` where `rule_id` is the stable
-    /// id issued by [`elidex_css::Stylesheet::next_rule_id`] at parse /
+    /// id issued by the session’s CSSOM counter at parse /
     /// `insertRule` time. The shared wrapper interner uses both parts of the key.
     ///
     /// GC contract: the rule key carries no object reference. Sweep removes
@@ -1510,8 +1510,8 @@ pub enum ObjectKind {
     /// `CustomElementRegistry` instance (WHATWG HTML §4.13.4) — the
     /// singleton exposed as `window.customElements`. Payload-free brand;
     /// the actual registry (definitions) plus
-    /// the reaction queue plus `whenDefined` pending resolvers live on
-    /// `HostData` (`ce_registry` / `ce_reaction_queue` /
+    /// the element queues plus `whenDefined` pending resolvers live on
+    /// `HostData` (`ce_registry` / `ce_element_queues` /
     /// `ce_when_defined`). Identity preserved via
     /// `VmInner::custom_element_registry_instance`.
     ///

@@ -14,7 +14,7 @@ fn collect_styled_runs(
     parent_style: &ComputedStyle,
     parent_entity: Entity,
 ) -> Vec<StyledRun> {
-    let (items, ..) = collect_inline_items(dom, children, parent_style, parent_entity, false);
+    let (items, ..) = collect_inline_items(dom, children, parent_style, parent_entity, None, false);
     items
         .into_iter()
         .filter_map(|item| match item {
@@ -73,4 +73,43 @@ fn setup_inline_test(text_content: &str) -> Option<(EcsDom, Entity, ComputedStyl
     measure_text(&font_db, &params, "x")?;
     let _ = dom.world_mut().insert_one(parent, style.clone());
     Some((dom, parent, style, font_db))
+}
+
+/// An edge on a generated box adds a run and leaves the source positions of its text alone.
+#[test]
+fn source_positions_of_generated_text_do_not_depend_on_an_edge() {
+    let text_runs = |content: &str, edge: f64| {
+        let mut dom = EcsDom::new();
+        let parent = dom.create_element_ownerless_fixture("p", Attributes::default());
+        let pseudo = dom.create_element_ownerless_fixture("span", Attributes::default());
+        dom.append_child(parent, pseudo);
+        let mut style = ComputedStyle::default();
+        style.padding.left = Dimension::Length(edge);
+        let text = elidex_ecs::TextContent(content.into());
+        dom.world_mut()
+            .insert(pseudo, (style, elidex_ecs::PseudoElementMarker, text))
+            .unwrap();
+        let style = ComputedStyle::default();
+        let (items, ..) = collect_inline_items(&dom, &[pseudo], &style, parent, Some(100.0), true);
+        let mut runs = Vec::new();
+        let mut empty_boxes = 0;
+        for item in items {
+            let InlineItem::Text(run) = item else {
+                panic!("only text runs");
+            };
+            assert_eq!(run.source_item, pseudo);
+            if run.empty_box.is_some() {
+                assert!(run.text.is_empty());
+                empty_boxes += 1;
+            } else {
+                runs.push((run.text, run.source_len, run.source_positions));
+            }
+        }
+        (runs, empty_boxes)
+    };
+    for (content, empty_boxes) in [("", 1), (" ", 1), (" 1  1 ", 0)] {
+        let (expected, none) = text_runs(content, 0.0);
+        assert_eq!((expected.len(), none), (1, 0));
+        assert_eq!(text_runs(content, 1.0), (expected, empty_boxes));
+    }
 }

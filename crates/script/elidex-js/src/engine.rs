@@ -160,7 +160,7 @@ impl ElidexJsEngine {
     /// timers via the call path, not `eval`, so without this the tasks an event
     /// handler or timer callback enqueues (`postMessage`, IndexedDB
     /// completions, coalesced `selectionchange`) and the custom-element
-    /// reactions its DOM mutations enqueue would sit pending until some later
+    /// reactions in the backup element queue would sit pending until some later
     /// `eval` instead of settling on this turn. Order mirrors `eval`:
     /// `drain_tasks` (which runs a microtask checkpoint between tasks) before
     /// the CE flush (a task body may enqueue reactions). Both are

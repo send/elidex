@@ -244,10 +244,12 @@ fn stylesheet(disabled: bool) -> &'static Stylesheet {
             "noscript { display: none !important; }"
         };
         // Keep a single UA sheet so shadow and slotted rules share one author index.
-        let mut sheet = parse_stylesheet_with_registry(
+        let mut next_rule_id = 0;
+        let mut sheet = Stylesheet::parse_with_ids(
             UA_CSS,
             Origin::UserAgent,
             crate::default_css_property_registry(),
+            &mut next_rule_id,
         );
         let html = parse_stylesheet_with_registry(
             &format!("{HIDDEN_ELEMENTS}{noscript}{TABLES}"),
@@ -267,7 +269,7 @@ fn stylesheet(disabled: bool) -> &'static Stylesheet {
                 }
                 parts.push(HtmlNamespace);
             }
-            sheet.insert_style(sheet.rules.len(), rule);
+            sheet.insert_style(sheet.rules.len(), rule, &mut next_rule_id);
         }
         sheet
     })

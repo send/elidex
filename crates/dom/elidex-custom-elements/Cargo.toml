@@ -1,6 +1,6 @@
 [package]
 name = "elidex-custom-elements"
-description = "Custom Elements v1 registry and reaction queue for elidex"
+description = "Custom Elements v1 registry and reactions for elidex"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

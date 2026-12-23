@@ -7,7 +7,7 @@ use crate::inline::{collect_inline_items, InlineItem};
 fn items(fx: &Fx, d: Entity) -> Vec<InlineItem> {
     let style = crate::get_style(&fx.dom, d);
     let children = fx.dom.composed_children(d);
-    collect_inline_items(&fx.dom, &children, &style, d, false).0
+    collect_inline_items(&fx.dom, &children, &style, d, None, false).0
 }
 
 /// §7.8 row 1: the inline measure and inline layout take text widths from the same measured

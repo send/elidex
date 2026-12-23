@@ -127,6 +127,8 @@ impl VmInner {
                     let saved_bound_key = self.active_bound_key;
                     self.active_bound_key = nf.bound_key;
                     self.gc_enabled = false;
+                    #[cfg(feature = "engine")]
+                    let mark = self.element_queue_length();
                     let call_args = owned_args.as_deref().unwrap_or(args);
                     // Primary native dispatch site: bake `mode` from
                     // the outer [`Self::with_call_mode`] boundary into
@@ -144,6 +146,11 @@ impl VmInner {
                     let result = func(&mut ctx, effective_this, call_args);
                     ctx.vm.gc_enabled = saved_gc;
                     ctx.vm.active_bound_key = saved_bound_key;
+                    #[cfg(feature = "engine")]
+                    ctx.vm.leave_element_queue(
+                        mark,
+                        &[result.as_ref().map_or_else(VmError::thrown_value, |v| *v)],
+                    );
                     return result;
                 }
                 ObjectKind::BoundFunction {
@@ -299,6 +306,7 @@ impl VmInner {
                 ObjectKind::WasmExportedFunction => {
                     let saved_gc = self.gc_enabled;
                     self.gc_enabled = false;
+                    let mark = self.element_queue_length();
                     let call_args = owned_args.as_deref().unwrap_or(args);
                     let mut ctx = match mode {
                         super::value::CallMode::Construct { new_target } => {
@@ -310,6 +318,12 @@ impl VmInner {
                         &mut ctx, current_id, call_args,
                     );
                     ctx.vm.gc_enabled = saved_gc;
+                    // The module's imports write to the DOM without a native.
+                    // Their reactions run here, once for the whole call.
+                    ctx.vm.leave_element_queue(
+                        mark,
+                        &[result.as_ref().map_or_else(VmError::thrown_value, |v| *v)],
+                    );
                     return result;
                 }
                 _ => return Err(VmError::type_error("not a function")),

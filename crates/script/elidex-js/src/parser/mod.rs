@@ -89,6 +89,9 @@ pub(crate) struct Parser<'a> {
     /// T2: Span of a `CoverInitializedName` (`{x = 1}`) in an object literal.
     /// Set during parse, cleared when consumed by destructuring assignment.
     cover_init_span: Option<Span>,
+    /// §13.2.5.1 Note 2: delay duplicate errors until cover patterns
+    /// have been identified. Only literals with duplicates occupy space.
+    duplicate_proto: std::collections::BTreeMap<u32, Span>,
     aborted: bool,
     /// Recursion depth counter for stack overflow prevention.
     depth: u32,
@@ -119,6 +122,7 @@ impl<'a> Parser<'a> {
             patterns: Arena::new(),
             labels: Vec::new(),
             cover_init_span: None,
+            duplicate_proto: std::collections::BTreeMap::new(),
             aborted: false,
             depth: 0,
         };
@@ -162,6 +166,17 @@ impl<'a> Parser<'a> {
             }
             let stmt_id = self.parse_statement_or_declaration();
             body.push(stmt_id);
+        }
+
+        while !self.aborted {
+            let Some((_, span)) = self.duplicate_proto.pop_first() else {
+                break;
+            };
+            self.error_at(
+                JsParseErrorKind::UnexpectedToken,
+                "Duplicate __proto__ fields are not allowed in object literals".into(),
+                span,
+            );
         }
 
         // Move lexer errors into parser errors

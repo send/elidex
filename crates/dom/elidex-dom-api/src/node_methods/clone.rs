@@ -376,6 +376,7 @@ fn propagate_ce_identity(src: Entity, dst: Entity, dom: &mut EcsDom) {
             // a null-registry source yields a null-registry clone
             // (still never upgraded).
             registry,
+            reactions: std::collections::VecDeque::new(),
         },
     );
 }
