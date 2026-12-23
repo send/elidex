@@ -8,6 +8,7 @@
 use std::sync::Arc;
 
 use elidex_plugin::{CssColor, Point, Rect, Size, Vector};
+use elidex_text::FontData;
 
 /// A positioned glyph in the display list.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -192,10 +193,8 @@ pub enum DisplayItem {
     Text {
         /// Positioned glyphs.
         glyphs: Vec<GlyphEntry>,
-        /// Raw font file data (shared via `Arc`).
-        font_blob: Arc<Vec<u8>>,
-        /// Face index within the font collection.
-        font_index: u32,
+        /// Font file and face index, shared with the font database.
+        font: FontData,
         /// Font size in pixels.
         font_size: f32,
         /// Text color.

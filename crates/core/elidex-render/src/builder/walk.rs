@@ -19,7 +19,6 @@ use elidex_style::counter::{apply_implicit_list_counters_from_dom, CounterState}
 use elidex_text::FontDatabase;
 
 use crate::display_list::{DisplayItem, DisplayList};
-use crate::font_cache::FontCache;
 
 use super::form::emit_form_control;
 use super::paint::emit_track_background;
@@ -36,7 +35,6 @@ use super::{emit_background, emit_borders, emit_inline_run, emit_list_marker_wit
 pub(crate) struct PaintContext<'a> {
     pub(crate) dom: &'a EcsDom,
     pub(crate) font_db: &'a FontDatabase,
-    pub(crate) font_cache: &'a mut FontCache,
     pub(crate) dl: &'a mut DisplayList,
     pub(crate) caret_visible: bool,
     /// Viewport scroll offset.
@@ -810,7 +808,6 @@ fn maybe_emit_list_marker(ctx: &mut PaintContext, child: Entity) {
                     &child_style,
                     &marker_text,
                     ctx.font_db,
-                    ctx.font_cache,
                     ctx.dl,
                 );
             }

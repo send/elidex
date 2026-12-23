@@ -40,14 +40,9 @@ fn block_text_uses_the_measured_faces_and_pen() {
         let drawn: Vec<_> = dl
             .iter()
             .filter_map(|item| match item {
-                DisplayItem::Text {
-                    glyphs,
-                    font_blob,
-                    font_index,
-                    ..
-                } => {
-                    assert_eq!(*font_index, 0);
-                    Some((glyphs, font_blob.as_slice()))
+                DisplayItem::Text { glyphs, font, .. } => {
+                    assert_eq!(font.index, 0);
+                    Some((glyphs, font.data.data()))
                 }
                 _ => None,
             })
