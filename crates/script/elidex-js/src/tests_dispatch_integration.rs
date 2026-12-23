@@ -347,7 +347,7 @@ fn bound_dispatch_listener_dom_mutation_is_sound_and_visible() {
 /// kept it clear of a Stacked-Borrows bug in `EcsDom::dispatch_event`'s
 /// take-and-restore guard, since fixed
 /// (`#11-ecs-dispatch-depth-raw-ptr-soundness`). This isolates the fix under test: the full bound 3-phase walk
-/// (`build_dispatch_plan` / `apply_retarget` / `call_listener`,
+/// (`build_dispatch_plan` / `call_listener`,
 /// plus the handler reconcile) runs entirely through the
 /// engine's bound `dom_ptr`, never a fresh `ctx.dom` reborrow. The raw
 /// `onclick` content attribute on `outer` is there to exercise the

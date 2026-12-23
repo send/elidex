@@ -79,6 +79,23 @@ impl VmInner {
         }
     }
 
+    /// Set the WebIDL mirror directly, without invoking a JS setter.
+    pub(super) fn set_event_related_target(
+        &mut self,
+        event: ObjectId,
+        entity: elidex_ecs::Entity,
+    ) -> Result<(), VmError> {
+        let value = JsValue::Object(self.create_element_wrapper(entity));
+        self.write_own_property(
+            event,
+            PropertyKey::String(self.well_known.related_target),
+            super::super::value::Property::from_attrs(
+                PropertyValue::Data(value),
+                PropertyAttrs::WEBIDL_RO,
+            ),
+        )
+    }
+
     /// Populate `event_prototype` with the four event methods +
     /// `defaultPrevented` accessor.  This is the spec `Event.prototype`
     /// (WebIDL §2.2) — JS-visible via the `Event` global constructor
@@ -174,6 +191,10 @@ impl VmInner {
                 bubbles: event.bubbles,
                 composed: event.composed,
                 composed_path: None,
+                related_target_bits: match &event.payload {
+                    elidex_plugin::EventPayload::Focus(focus) => focus.related_target,
+                    _ => None,
+                },
             },
             storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
             // Methods + `defaultPrevented` accessor inherited from the
@@ -306,6 +327,23 @@ impl VmInner {
         // `bubbles` / `composed` are seeded here too so dispatch
         // reads the authoritative ctor-supplied values rather than
         // the JS-exposed (user-mutable) data properties.
+        // Read the constructor's validated payload before user code can
+        // alter its mirror. Non-ECS EventTargets keep their original value.
+        let key = PropertyKey::String(self.well_known.related_target);
+        let related_target_bits =
+            self.shapes[shape_id as usize]
+                .lookup(key)
+                .and_then(|(index, _)| {
+                    let PropertyValue::Data(JsValue::Object(other)) =
+                        payload_slots.get(usize::from(index).checked_sub(CORE_KEY_COUNT)?)?
+                    else {
+                        return None;
+                    };
+                    match self.get_object(*other).kind {
+                        ObjectKind::HostObject { entity_bits } => Some(entity_bits),
+                        _ => None,
+                    }
+                });
         self.get_object_mut(id).kind = ObjectKind::Event {
             default_prevented: false,
             propagation_stopped: false,
@@ -316,6 +354,7 @@ impl VmInner {
             bubbles: init.bubbles,
             composed: init.composed,
             composed_path: None,
+            related_target_bits,
         };
         let timestamp_ms = self.start_instant.elapsed().as_secs_f64() * 1000.0;
         let mut slots: Vec<PropertyValue> =

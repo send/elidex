@@ -84,3 +84,67 @@ fn child_click_only_reaches_the_child_window() {
     );
     assert_eq!(probe_body_attr(&state.pipeline, "data-parent"), None);
 }
+
+fn focus_transition(kind: &str, from: &str, to: &str, mutation: &str) -> String {
+    let (mut p, _network) = build_main_document(&format!(
+        r"<body><div id=h></div><i id=c></i><script>
+        const h=document.getElementById('h'), c=document.getElementById('c');
+        const root=h.attachShadow({{mode:'closed'}});
+        const a=document.createElement('i'), b=document.createElement('i');
+        a.id='a'; b.id='b'; root.appendChild(a); root.appendChild(b);
+        const log=[];
+        function save(e) {{
+            log.push(e.target.id+'>'+e.relatedTarget.id);
+            document.body.setAttribute('data-log',log.join(','));
+        }}
+        root.addEventListener('{kind}',save);
+        window.addEventListener('{kind}',e=>{{save(e); {mutation}}},true);
+        document.addEventListener('{kind}',save);
+        </script></body>"
+    ));
+    let host = p.dom.find_by_id(p.document, "h").unwrap();
+    let root = p.dom.get_shadow_root(host).unwrap();
+    let get = |id: &str| {
+        p.dom
+            .find_by_id(root, id)
+            .or_else(|| p.dom.find_by_id(p.document, id))
+            .unwrap()
+    };
+    let mut event = DispatchEvent::new_composed(kind, get(from));
+    event.payload = elidex_plugin::EventPayload::Focus(elidex_plugin::FocusEventInit {
+        related_target: Some(get(to).to_bits().get()),
+    });
+    p.dispatch_event(&mut event);
+    probe_body_attr(&p, "data-log").unwrap()
+}
+
+#[test]
+fn internal_focus_transitions_end_at_the_shadow_root() {
+    for kind in ["focusout", "focusin"] {
+        assert_eq!(focus_transition(kind, "a", "b", ""), "a>b");
+    }
+}
+
+#[test]
+fn external_focus_transitions_adjust_both_sides() {
+    for kind in ["focusout", "focusin"] {
+        assert_eq!(focus_transition(kind, "c", "a", ""), "c>h,c>h");
+        assert_eq!(focus_transition(kind, "a", "c", ""), "h>c,a>c,h>c");
+    }
+}
+
+#[test]
+fn removing_the_target_does_not_change_later_focus_listeners() {
+    assert_eq!(
+        focus_transition("focusout", "a", "c", "root.removeChild(a);"),
+        "h>c,a>c,h>c"
+    );
+}
+
+#[test]
+fn moving_the_target_does_not_change_later_focus_listeners() {
+    assert_eq!(
+        focus_transition("focusin", "c", "a", "root.appendChild(c);"),
+        "c>h,c>h"
+    );
+}

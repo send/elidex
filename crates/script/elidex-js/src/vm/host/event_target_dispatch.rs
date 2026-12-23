@@ -17,7 +17,7 @@
 
 use elidex_plugin::EventPhase;
 use elidex_script_session::event_dispatch::{
-    apply_retarget, build_dispatch_plan, DispatchEvent, DispatchFlags, ListenerPlanEntry,
+    build_dispatch_plan, DispatchEvent, DispatchFlags, EventPathItem, ListenerPlanEntry,
 };
 
 use super::super::value::{JsValue, NativeContext, ObjectId, ObjectKind, VmError};
@@ -63,6 +63,7 @@ pub(super) fn dispatch_script_event(
         bubbles,
         cancelable,
         composed,
+        related_target_bits,
         ..
     } = ctx.vm.get_object(event_id).kind
     else {
@@ -71,8 +72,7 @@ pub(super) fn dispatch_script_event(
     let event_type_str = ctx.vm.strings.get_utf8(type_sid);
 
     // ---- B. Build the local DispatchEvent shim ----
-    // The session crate's `build_dispatch_plan` / `apply_retarget`
-    // walk over a `DispatchEvent` Rust struct.  We project the
+    // The session builds its plan from a DispatchEvent. Project the
     // user's JS event into one (shallow projection — no payload,
     // no composed_path yet) so the shared helpers are reused.
     // Flag bits are loaded from the internal slots so that a
@@ -99,9 +99,9 @@ pub(super) fn dispatch_script_event(
     // the session crate owns it), so direct struct literal is
     // rejected.  `new_untrusted` sets `is_trusted = false` plus
     // `EventPayload::None` + `EventPhase::None`; we override the
-    // user-facing invariants below.  `build_dispatch_plan` /
-    // `apply_retarget` only read target / composed / flags, so the
-    // default payload is correct.
+    // user-facing invariants below. The other endpoint is an input to
+    // path construction, independent of the JS-visible property.
+    let related = related_target_bits.and_then(elidex_ecs::Entity::from_bits);
     let mut local = DispatchEvent::new_untrusted(event_type_str, target_entity);
     local.bubbles = bubbles;
     local.cancelable = cancelable;
@@ -114,8 +114,13 @@ pub(super) fn dispatch_script_event(
     let active = ctx.host().active_document();
     let plan = {
         let dom = ctx.host().dom();
-        build_dispatch_plan(dom, &local, active)
+        build_dispatch_plan(dom, &local, active, related)
     };
+    // DOM §2.9 step 6 may leave the path empty. In that case no
+    // invocation assigns a target, but the flags still need cleanup.
+    if plan.at_target.is_none() {
+        return Ok(finish_dispatch(ctx.vm, event_id));
+    }
     local.composed_path = plan.path;
 
     // ---- D. Seed the user event's `composed_path` internal slot ----
@@ -201,19 +206,18 @@ pub(super) fn dispatch_script_event(
         EVENT_SLOT_TARGET,
         JsValue::Object(saved_target_wrapper_id),
     );
-    set_event_slot_raw(ctx.vm, event_id, EVENT_SLOT_CURRENT_TARGET, JsValue::Null);
-    set_event_slot_raw(
-        ctx.vm,
-        event_id,
-        EVENT_SLOT_EVENT_PHASE,
-        JsValue::Number(0.0),
-    );
+    Ok(finish_dispatch(ctx.vm, event_id))
+}
+
+fn finish_dispatch(vm: &mut super::super::VmInner, event_id: ObjectId) -> bool {
+    set_event_slot_raw(vm, event_id, EVENT_SLOT_CURRENT_TARGET, JsValue::Null);
+    set_event_slot_raw(vm, event_id, EVENT_SLOT_EVENT_PHASE, JsValue::Number(0.0));
     if let ObjectKind::Event {
         propagation_stopped,
         immediate_propagation_stopped,
         composed_path,
         ..
-    } = &mut ctx.vm.get_object_mut(event_id).kind
+    } = &mut vm.get_object_mut(event_id).kind
     {
         *propagation_stopped = false;
         *immediate_propagation_stopped = false;
@@ -222,13 +226,13 @@ pub(super) fn dispatch_script_event(
 
     // ---- H. Return `!default_prevented` ----
     let prevented = matches!(
-        ctx.vm.get_object(event_id).kind,
+        vm.get_object(event_id).kind,
         ObjectKind::Event {
             default_prevented: true,
             ..
         }
     );
-    Ok(!prevented)
+    !prevented
 }
 
 /// One-phase walk over `entries`, invoking each listener with the
@@ -236,8 +240,7 @@ pub(super) fn dispatch_script_event(
 /// currentTarget / eventPhase slots.
 ///
 /// `phase` drives the `eventPhase` slot write (see `EventPhase` repr);
-/// `saved_target` is the pre-retarget target used by
-/// `apply_retarget`; `local` carries the session-crate flag bits
+/// `local` carries the session-crate flag bits
 /// that gate the outer phase switches.
 ///
 /// Listener errors are caught and ignored; internal flags (default_prevented,
@@ -249,34 +252,31 @@ pub(super) fn dispatch_script_event(
 fn walk_phase(
     ctx: &mut NativeContext<'_>,
     event_id: ObjectId,
-    entries: &[(
-        elidex_ecs::Entity,
-        Vec<elidex_script_session::event_dispatch::ListenerPlanEntry>,
-    )],
+    entries: &[(EventPathItem, Vec<ListenerPlanEntry>)],
     phase: EventPhase,
     local: &mut DispatchEvent,
     saved_target: elidex_ecs::Entity,
     last_written_target: &mut elidex_ecs::Entity,
 ) -> Result<(), VmError> {
-    for (entity, listener_entries) in entries {
+    for (item, listener_entries) in entries {
         if local.flags.propagation_stopped || local.flags.immediate_propagation_stopped {
             break;
         }
 
-        // Mirror the session walker's target into the JS event. Its slotted
-        // path can preserve the original target across an outer shadow root
-        // (#11-event-retarget-slotted-nested-shadow).
-        {
-            let dom = ctx.host().dom();
-            apply_retarget(local, *entity, saved_target, dom);
+        if listener_entries.is_empty() {
+            continue;
         }
-        local.current_target = Some(*entity);
+        let entity = &item.invocation;
+        item.apply(local, saved_target);
+        if let Some(related) = item.related_target {
+            ctx.vm.set_event_related_target(event_id, related)?;
+        }
         local.phase = phase;
 
         // Update the JS event slots to match the current phase
         // state.  `currentTarget` always changes per entity and is
         // always rewritten.  `target` only needs a rewrite when
-        // `apply_retarget` moved it — the common case (no shadow
+        // the frozen target changed — the common case (no shadow
         // crossing) has `local.target == saved_target` across the
         // whole walk, so the tracker skips the wrapper_cache lookup
         // plus slot write for every listener after the first.  The
@@ -532,6 +532,7 @@ pub(super) fn dispatch_simple_event(
             bubbles,
             composed: false,
             composed_path: None,
+            related_target_bits: None,
         },
         storage: super::super::value::PropertyStorage::shaped(super::super::shape::ROOT_SHAPE),
         prototype: event_proto,
@@ -662,6 +663,7 @@ pub(super) fn dispatch_toggle_event(
             bubbles: false,
             composed: false,
             composed_path: None,
+            related_target_bits: None,
         },
         storage: super::super::value::PropertyStorage::shaped(super::super::shape::ROOT_SHAPE),
         prototype: toggle_proto,
@@ -757,6 +759,7 @@ pub(super) fn dispatch_submit_event(
             bubbles: true,
             composed: false,
             composed_path: None,
+            related_target_bits: None,
         },
         storage: super::super::value::PropertyStorage::shaped(super::super::shape::ROOT_SHAPE),
         prototype: submit_proto,
@@ -835,6 +838,7 @@ pub(super) fn dispatch_formdata_event(
             bubbles: true,
             composed: false,
             composed_path: None,
+            related_target_bits: None,
         },
         storage: super::super::value::PropertyStorage::shaped(super::super::shape::ROOT_SHAPE),
         prototype: formdata_proto,

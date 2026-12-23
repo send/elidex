@@ -49,19 +49,19 @@ fn only_the_active_document_has_a_window_parent_except_for_load() {
 fn path_and_plan_include_the_window_at_the_root() {
     let (dom, a, html, body, t) = tree();
     let e = DispatchEvent::new("click", t);
-    let path = build_propagation_path(&dom, &e, Some(a));
+    let path = invocation_targets(&dom, &e, Some(a));
     assert_eq!(path, [a.window, a.document, html, body, t]);
-    let plan = build_dispatch_plan(&dom, &e, Some(a));
+    let plan = build_dispatch_plan(&dom, &e, Some(a), None);
     assert_eq!(plan.path, path);
-    assert_eq!(plan.capture.first().unwrap().0, a.window);
-    assert_eq!(plan.bubble.last().unwrap().0, a.window);
+    assert_eq!(plan.capture.first().unwrap().0.invocation, a.window);
+    assert_eq!(plan.bubble.last().unwrap().0.invocation, a.window);
 }
 
 #[test]
 fn no_active_document_stops_at_document() {
     let (dom, a, html, body, t) = tree();
     assert_eq!(
-        build_propagation_path(&dom, &DispatchEvent::new("click", t), None),
+        invocation_targets(&dom, &DispatchEvent::new("click", t), None),
         [a.document, html, body, t]
     );
 }
@@ -83,10 +83,7 @@ fn shadow_parent_depends_on_composed() {
 fn shadow_target_retargets_for_window() {
     let (mut dom, _, host, _, t) = setup_shadow_dom(ShadowRootMode::Open);
     let w = dom.create_window_root();
-    let mut e = DispatchEvent::new_composed("click", t);
-    apply_retarget(&mut e, w, t, &dom);
-    assert_eq!(e.target, host);
-    assert_eq!(e.original_target, Some(t));
+    assert_eq!(adjusted_target(&dom, t, w), host);
 }
 
 #[test]
@@ -122,7 +119,7 @@ fn depth_cap_still_excludes_unreached_window() {
         chain = next;
     }
     assert!(dom.append_child(parent, chain));
-    let path = build_propagation_path(&dom, &DispatchEvent::new("click", t), Some(a));
+    let path = invocation_targets(&dom, &DispatchEvent::new("click", t), Some(a));
     assert_eq!(path.len(), MAX_ANCESTOR_DEPTH + 1);
     assert!(!path.contains(&a.window));
 }

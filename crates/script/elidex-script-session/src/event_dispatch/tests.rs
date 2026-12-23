@@ -7,7 +7,7 @@ use crate::session::SessionCore;
 fn propagation_path_single_node() {
     let mut dom = EcsDom::new();
     let e = elem(&mut dom, "div");
-    let path = build_propagation_path(&dom, &DispatchEvent::new_composed("click", e), None);
+    let path = invocation_targets(&dom, &DispatchEvent::new_composed("click", e), None);
     assert_eq!(path, vec![e]);
 }
 
@@ -20,7 +20,7 @@ fn propagation_path_deep() {
     let _ = dom.append_child(root, child);
     let _ = dom.append_child(child, grandchild);
 
-    let path = build_propagation_path(
+    let path = invocation_targets(
         &dom,
         &DispatchEvent::new_composed("click", grandchild),
         None,
@@ -33,7 +33,7 @@ fn propagation_path_detached() {
     let mut dom = EcsDom::new();
     let e = elem(&mut dom, "div");
     // Detached node — should just return itself.
-    let path = build_propagation_path(&dom, &DispatchEvent::new_composed("click", e), None);
+    let path = invocation_targets(&dom, &DispatchEvent::new_composed("click", e), None);
     assert_eq!(path, vec![e]);
 }
 
@@ -464,7 +464,5 @@ fn cleared_assignment_preserves_existing_event_history_input() {
     dom.slot_assign(slot, vec![x]).unwrap();
     dom.slot_assign(slot, vec![]).unwrap();
     assert_eq!(dom.current_assigned_slot(x, false), None);
-    let mut event = DispatchEvent::new_composed("click", x);
-    apply_retarget(&mut event, outer, x, &dom);
-    assert_eq!(event.target, x);
+    assert_eq!(adjusted_target(&dom, x, outer), x);
 }

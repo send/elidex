@@ -210,3 +210,103 @@ fn document_ready_and_form_submit_bubble_to_window() {
         "true,3,true,3"
     );
 }
+
+#[test]
+fn internal_mouse_transition_cannot_be_stopped_by_window() {
+    assert_eq!(
+        eval_tree_string(
+            r"
+const h = document.createElement('div');
+document.body.appendChild(h);
+const root = h.attachShadow({mode:'open'});
+const a = document.createElement('i'), b = document.createElement('i');
+root.appendChild(a); root.appendChild(b);
+let hits = 0;
+window.addEventListener('mouseover', e => e.stopPropagation(), true);
+a.addEventListener('mouseover', () => hits++);
+a.dispatchEvent(new MouseEvent('mouseover', {composed:true, bubbles:true, relatedTarget:b}));
+String(hits);
+"
+        ),
+        "1"
+    );
+}
+
+#[test]
+fn window_capture_cannot_change_document_target() {
+    assert_eq!(
+        eval_tree_string(
+            r"
+const h = document.createElement('div'), a = document.createElement('i');
+document.body.appendChild(h); document.body.appendChild(a);
+const root = h.attachShadow({mode:'open'});
+let seen;
+window.addEventListener('x', () => root.appendChild(a), true);
+document.addEventListener('x', e => { seen = e.target; }, true);
+a.dispatchEvent(new Event('x'));
+String(seen===a);
+"
+        ),
+        "true"
+    );
+}
+
+#[test]
+fn focus_related_target_is_adjusted_even_when_the_path_is_empty() {
+    assert_eq!(
+        eval_tree_string(
+            r"
+        const h=document.createElement('div'); body.appendChild(h);
+        const sr=h.attachShadow({mode:'closed'}), b=document.createElement('i');
+        sr.appendChild(b);
+        const log=[];
+        window.addEventListener('focusin',e=>log.push(e.relatedTarget===h),true);
+        h.addEventListener('focusin',()=>log.push('host'));
+        const suppressed=new FocusEvent('focusin',{relatedTarget:b,bubbles:true,composed:true});
+        h.dispatchEvent(suppressed);
+        if(suppressed.target!==null)log.push('target changed');
+        el.dispatchEvent(new FocusEvent('focusin',{relatedTarget:b,bubbles:true,composed:true}));
+        log.join(',');
+    "
+        ),
+        "true"
+    );
+}
+
+#[test]
+fn related_target_in_the_same_tree_does_not_cut_the_path() {
+    assert_eq!(
+        eval_tree_string(
+            r"
+        const log=[];
+        window.addEventListener('mouseover',e=>log.push(e.relatedTarget===body));
+        el.dispatchEvent(new MouseEvent('mouseover',{relatedTarget:body,bubbles:true}));
+        body.dispatchEvent(new MouseEvent('mouseover',{relatedTarget:body,bubbles:true}));
+        log.join(',');
+    "
+        ),
+        "true,true"
+    );
+}
+
+#[test]
+fn redispatch_uses_the_original_related_target() {
+    assert_eq!(
+        eval_tree_string(
+            r"
+        const h=document.createElement('div'); body.appendChild(h);
+        const root=h.attachShadow({mode:'closed'});
+        const a=document.createElement('i'), b=document.createElement('i');
+        root.appendChild(a); root.appendChild(b);
+        const log=[];
+        const e=new MouseEvent('mouseover',{relatedTarget:b,bubbles:true,composed:true});
+        window.addEventListener('mouseover',event=>log.push(event.relatedTarget===h));
+        a.addEventListener('mouseover',event=>log.push(event.relatedTarget===b));
+        el.dispatchEvent(e);
+        a.dispatchEvent(e);
+        log.join(',');
+    "
+        ),
+        "true,true"
+    );
+}

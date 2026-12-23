@@ -27,6 +27,14 @@ override flag*, closed-tree hiding in `composedPath()` (P2's, D11), `relatedTarg
 assignment on the path (P2), the at-target two-pass order — §7.
 
 **Changelog.**
+- *Rev 4.5* (PR-B at `293fbf59e`). Two regressions supersede D-4's lazy target adjustment and
+  §7's deferral of relatedTarget. Window capture could stop an internal shadow transition or
+  change a later listener's target by moving the node. DOM §2.9 steps 4–6.9 now run before
+  callbacks. The plan records the effective target and retargeted relatedTarget alongside each
+  invocation target. The two loops use these values for script and shell events. A relatedTarget
+  equal to the parent ends the walk only on the 6.9.7 branch, after the same-tree rule. Tests
+  cover both original failures, focus transitions and closed-tree retargeting. Slot traversal,
+  the slotted shortcut and touch targets remain as described below.
 - *Rev 4.4* (2026-12-24, PR-B, DOM). Changes since the PR-A recheck at `20bb10fc`, measured at
   `0ad2d4283` with the lifecycle extraction `ca4c44cf5`. The historical coordinates below stay pinned.
   - H-1 has five crate hits (definition at `event_dispatch/mod.rs:153`, plan at :221 and three tests).
