@@ -101,6 +101,8 @@ fn stylesheet_lengths_reach_printed_margin_box_geometry() {
 #[test]
 fn inch_padding_moves_the_glyph_by_the_same_distance_as_pixels() {
     let base = printed_box("text-align:left;padding-left:0px");
+    let comparison = printed_box("text-align:left;padding-left:min(50%,30px)");
+    assert_eq!(comparison.text[0].0.x - base.text[0].0.x, 30.);
     let inch = printed_box("text-align:left;padding-left:1in");
     assert_eq!(inch, printed_box("text-align:left;padding-left:96px"));
     assert_eq!(inch.text[0].0.x - base.text[0].0.x, 96.);

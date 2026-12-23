@@ -72,6 +72,8 @@ pub enum MatchesAnyKind {
 pub enum SelectorComponent {
     /// The universal selector (`*`).
     Universal,
+    /// An HTML default namespace constraint in a UA rule.
+    HtmlNamespace,
     /// A tag/type selector (e.g. `div`). Always lowercase.
     Tag(String),
     /// A class selector (e.g. `.foo`).
@@ -103,6 +105,8 @@ pub enum SelectorComponent {
     Attribute {
         name: String,
         matcher: Option<AttributeMatcher>,
+        /// Selectors 4 §6.3. The parser folds the operand for the i modifier.
+        ascii_insensitive: bool,
     },
     /// Retained alternatives of `:is()` or `:where()`, in source order.
     MatchesAny(MatchesAnyKind, Vec<super::Selector>),

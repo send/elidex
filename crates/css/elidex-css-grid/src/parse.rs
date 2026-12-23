@@ -1,8 +1,8 @@
 //! Parsing helpers for CSS grid property values.
 
 use elidex_plugin::{
-    css_resolve::strict::parse_non_negative_length_or_percentage, validate_area_rectangles,
-    CssValue, LengthUnit, ParseError,
+    css_resolve::strict::parse_scalar_box_length, validate_area_rectangles, CssValue, LengthUnit,
+    ParseError,
 };
 
 /// Maximum number of track entries in a grid-template-columns/rows list.
@@ -77,7 +77,7 @@ fn parse_track_value_token(input: &mut cssparser::Parser<'_, '_>) -> Result<CssV
     }) {
         return Ok(CssValue::Length(v, LengthUnit::Fr));
     }
-    parse_non_negative_length_or_percentage(input)
+    parse_scalar_box_length(input)
 }
 
 /// Inner helper that returns `Result<CssValue, ()>` for use with `try_parse`.

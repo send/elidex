@@ -78,13 +78,14 @@ fn deliver_registered(
         if waiters.is_empty() {
             return;
         }
+        let mut roots = ctx.vm.root_promise_batch(waiters.iter().copied());
         let exc = match error {
-            Some(e) => map_sw_register_error(ctx.vm, &e),
+            Some(e) => map_sw_register_error(&roots, &e),
             None => VmError::type_error("Service Worker registration failed"),
         };
-        let reason = ctx.vm.vm_error_to_thrown(&exc);
+        let reason = roots.vm_error_to_thrown(&exc);
         for promise in waiters {
-            super::settle_rooted(ctx.vm, promise, true, reason);
+            super::settle_rooted(&mut roots, promise, true, reason);
         }
         return;
     }
@@ -155,9 +156,12 @@ fn deliver_registered(
         .pending_registration_promises
         .remove(&canonical)
         .unwrap_or_default();
+    let mut roots = ctx.vm.root_promise_batch(waiters.iter().copied());
     for promise in waiters {
-        super::settle_rooted(ctx.vm, promise, false, JsValue::Object(reg));
+        super::settle_rooted(&mut roots, promise, false, JsValue::Object(reg));
     }
+
+    drop(roots);
 
     // A freshly-installing worker is an `updatefound` (SW §3.2.10).
     fire_updatefound_if_new_installing(ctx, &canonical, scope_sid, prev_state, cur_state);
@@ -325,8 +329,9 @@ fn deliver_unregistered(ctx: &mut NativeContext<'_>, scope: &Url, success: bool)
         .pending_unregister_promises
         .remove(&canonical)
         .unwrap_or_default();
+    let mut roots = ctx.vm.root_promise_batch(waiters.iter().copied());
     for promise in waiters {
-        super::settle_rooted(ctx.vm, promise, false, JsValue::Boolean(success));
+        super::settle_rooted(&mut roots, promise, false, JsValue::Boolean(success));
     }
 }
 

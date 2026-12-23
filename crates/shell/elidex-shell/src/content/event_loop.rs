@@ -525,6 +525,7 @@ pub(super) fn pump_turn(state: &mut ContentState, last_frame: &mut Instant) -> C
 #[cfg(test)]
 mod tests {
     mod child_positions;
+
     mod typed;
 
     use elidex_script_session::HostDriver;
@@ -533,6 +534,48 @@ mod tests {
 
     thread_local! {
         pub(super) static PRE_VERSION_RENDER: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    }
+
+    #[test]
+    fn hidden_attribute_cascade_and_script_removal() {
+        use super::super::test_support::{build_test_content_state, count_display_lists};
+        use elidex_plugin::{ComputedStyle, Dimension, Display};
+        let (mut state, browser) = build_test_content_state(
+            "<div id=a hidden></div><div id=b hidden=false></div><div id=c hidden=UNTIL-Found></div><embed hidden><noscript>fallback</noscript>",
+            "div{height:23px}#b{display:block}noscript{display:block!important}",
+        );
+        count_display_lists(&browser);
+        let dom = &state.pipeline.dom;
+        let divs = ["a", "b", "c"].map(|id| dom.find_by_id(state.pipeline.document, id).unwrap());
+        let geometry = dom.screen_geometry().unwrap();
+        assert!(geometry.principal_fragment(divs[0]).is_none());
+        for &e in &divs[1..] {
+            assert_eq!(
+                geometry.principal_fragment(e).unwrap().content.size.height,
+                23.
+            );
+        }
+        assert!(geometry
+            .principal_fragment(dom.query_by_tag("noscript")[0])
+            .is_none());
+        {
+            let embed = dom
+                .world()
+                .get::<&ComputedStyle>(dom.query_by_tag("embed")[0])
+                .unwrap();
+            assert_eq!(embed.display, Display::Inline);
+            assert_eq!(embed.width, Dimension::ZERO);
+            assert_eq!(embed.height, Dimension::ZERO);
+        }
+        let result = state
+            .pipeline
+            .eval_script("document.getElementById('a').removeAttribute('hidden')");
+        assert!(result.error.is_none(), "{:?}", result.error);
+        assert!(super::pump_turn(&mut state, &mut std::time::Instant::now()).is_continue());
+        assert_eq!(count_display_lists(&browser), 1);
+        let geometry = state.pipeline.dom.screen_geometry().unwrap();
+        let fragment = geometry.principal_fragment(divs[0]).unwrap();
+        assert_eq!(fragment.content.size.height, 23.);
     }
 
     #[test]

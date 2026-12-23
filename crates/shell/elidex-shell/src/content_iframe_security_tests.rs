@@ -76,6 +76,31 @@ use super::test_support::{
 };
 use elidex_script_session::HostDriver;
 
+#[test]
+fn noscript_box_depends_on_the_frame_scripting_setting() {
+    for (sandbox, hidden) in [
+        ("allow-same-origin", false),
+        ("allow-same-origin allow-scripts", true),
+    ] {
+        let (state, _browser) = build_test_content_state(
+            &format!(
+                r#"<iframe sandbox="{sandbox}" srcdoc='<body><noscript>fallback</noscript>'></iframe>"#
+            ),
+            "",
+        );
+        let dom = &in_process_entry(&state).pipeline.dom;
+        let element = dom.query_by_tag("noscript")[0];
+        assert_eq!(
+            dom.world()
+                .get::<&elidex_plugin::ComputedStyle>(element)
+                .unwrap()
+                .display
+                == elidex_plugin::Display::None,
+            hidden
+        );
+    }
+}
+
 /// Sandbox WITHOUT `allow-scripts`: the initial script must NOT run — the
 /// flags reach the bridge before the first eval, so the `allow-scripts` eval
 /// gate applies to the *initial* scripts (WHATWG HTML §7.1.5 sandboxed
