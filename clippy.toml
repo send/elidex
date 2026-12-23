@@ -1,0 +1,11 @@
+# Keep outbound connection establishment in elidex-net's connector.
+disallowed-methods = [
+    "std::net::TcpStream::connect",
+    "std::net::TcpStream::connect_timeout",
+    "std::net::ToSocketAddrs::to_socket_addrs",
+    "std::net::UdpSocket::connect",
+    "tokio::net::TcpStream::connect",
+    "tokio::net::TcpSocket::connect",
+    "tokio::net::lookup_host",
+    "tokio::net::UdpSocket::connect",
+]

@@ -141,6 +141,7 @@ pub(super) async fn ws_io_loop(
     mut cmd_rx: mpsc::UnboundedReceiver<WsCommand>,
     evt_tx: Sender<WsEvent>,
     cancel: CancelHandle,
+    dial: crate::connector::TcpDial,
 ) {
     use futures_util::{SinkExt, StreamExt};
     use tokio_tungstenite::tungstenite;
@@ -169,12 +170,19 @@ pub(super) async fn ws_io_loop(
     } else {
         None
     };
-    let connect_fut = tokio_tungstenite::connect_async_tls_with_config(
-        request,
-        Some(ws_config),
-        false, // disable_nagle
-        tls_connector,
-    );
+    let connect_fut = async {
+        let host = url.host_str()?;
+        let port = url.port_or_known_default()?;
+        let tcp = dial.connect(host, port).await.ok()?;
+        tokio_tungstenite::client_async_tls_with_config(
+            request,
+            tcp,
+            Some(ws_config),
+            tls_connector,
+        )
+        .await
+        .ok()
+    };
     let established = tokio::select! {
         biased;
         () = cancel.cancelled() => None,
@@ -182,7 +190,7 @@ pub(super) async fn ws_io_loop(
         // the upgrade. A queued close or a dropped sender abandons the attempt.
         _ = cmd_rx.recv() => None,
         () = tokio::time::sleep(WS_OP_TIMEOUT) => None,
-        result = connect_fut => result.ok(),
+        result = connect_fut => result,
     };
     let Some((ws_stream, response)) = established else {
         send_abnormal_close(&evt_tx);
