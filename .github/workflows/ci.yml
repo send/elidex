@@ -276,7 +276,7 @@ jobs:
   #     if it is a command-shaped self-test (the contract is in the script header).
   #
   # The leg: one, the pin. The driver's Step 1 admits only the interpreter
-  # `.tool-versions` names, so this job's one leg is the only CI measurement of it.
+  # `.tool-versions` names, so this job's one leg is the only CI run of the suites on it.
   #
   # Timeout: a PR that adds suite cost re-derives `timeout-minutes` in the same PR
   # from its own run of this job (the job's one leg), e.g.

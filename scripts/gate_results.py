@@ -1,4 +1,5 @@
-"""The last step of a gate job: every test the table requires of the job passed in this run's report.
+"""The comparison, the last step of a job of the gate table: every test the table requires of the job
+passed in this run's report.
 The table is read and checked by `scripts/gate_files.py`; the report is nextest's JUnit file.
 
 A test passed when it is in the report once and its `<testcase>` has no child but `HARMLESS`. Required

@@ -1,4 +1,5 @@
-"""The pins W1 to W6 of the gate jobs (`gate_job_problems` / `nextest_problems` in
+"""The pins W1 to W6 of the jobs that end with the comparison
+(`gate_job_problems` / `nextest_problems` in
 `python_suites_readers.py`): the workflow keeps running the comparison of the test results with the gate
 table. Plan of record: docs/plans/2026-12-gc1-gate-table-and-known-failures.md (§4.5)."""
 
@@ -16,6 +17,11 @@ legs = { Linux = "ubuntu-latest", macOS = "macos-latest" }
 TEST_STEP = (
     "      - name: Run tests\n"
     "        run: cargo nextest run --workspace --all-features --profile ci\n"
+)
+PYTHON_STEP = (
+    "      - uses: actions/setup-python@v7\n"
+    "        with:\n"
+    "          python-version-file: .tool-versions\n"
 )
 COMPARE_STEP = (
     "      - name: Compare\n"
@@ -36,6 +42,7 @@ CI = (
     "    steps:\n"
     "      - uses: actions/checkout@v6\n"
     + TEST_STEP
+    + PYTHON_STEP
     + COMPARE_STEP
 )
 # pin: [(what to replace in CI, with what)]
@@ -46,6 +53,7 @@ EDITS = {
         ("    if: x\n", "    if: x\n    env:\n      A: b\n"),
         ("    if: x\n", "    if: x\n    defaults:\n      run:\n        shell: sh\n"),
         ("    if: x\n", "    if: x\n    container: alpine\n"),
+        ("    steps:\n", "    steps:\n      - checkout\n"),
     ],
     "W2": [
         (TEST_STEP, ""),
@@ -62,7 +70,11 @@ EDITS = {
         ("${{ runner.os }}\n", "${{ runner.os }} || true\n"),
         ("--job check", "--job tools"),
         ("      - name: Compare\n        run:", "      - run:"),
-        ("        run: python", "        run: |\n          python"),
+        ("        run: python", "        run: |-\n          python"),
+        (PYTHON_STEP, ""),
+        (PYTHON_STEP, PYTHON_STEP + "        if: runner.os == 'Linux'\n"),
+        ("python-version-file: .tool-versions", "python-version: 3.15"),
+        (PYTHON_STEP, PYTHON_STEP + "      - name: Build\n        run: cargo build\n"),
     ],
     "W4": [
         ("fail-fast: false", "fail-fast: true"),
@@ -76,14 +88,27 @@ EDITS = {
         (COMPARE_STEP, COMPARE_STEP + "        continue-on-error: true\n"),
     ],
 }
-NEXTEST = '[profile.ci]\nfail-fast = false\n[profile.ci.junit]\npath = "junit.xml"\n'
+NEXTEST = (
+    "[profile.default]\n"
+    'slow-timeout = { period = "60s", terminate-after = 8 }\n'
+    "[profile.ci]\n"
+    "fail-fast = false\n"
+    "[profile.ci.junit]\n"
+    'path = "junit.xml"\n'
+)
+END = 'path = "junit.xml"\n'
+# (what to replace in NEXTEST, with what, what a problem names)
 NEXTEST_EDITS = [
-    ('path = "junit.xml"', 'path = "other.xml"'),
-    ('[profile.ci.junit]\npath = "junit.xml"\n', ""),
-    ("fail-fast = false\n", 'fail-fast = false\ndefault-filter = "all()"\n'),
-    ("fail-fast = false\n", 'slow-timeout = { period = "60s", on-timeout = "pass" }\n'),
-    ("[profile.ci.junit]", '[[profile.default.overrides]]\nfilter = "all()"\n'
-     'slow-timeout = { period = "1s", on-timeout = "pass" }\n[profile.ci.junit]'),
+    (END, 'path = "other.xml"\n', "junit.path"),
+    ("[profile.ci.junit]\n" + END, "", "junit.path"),
+    ("fail-fast = false\n", 'fail-fast = false\nrun-extra-args = ["--list"]\n', "profile.ci.run-extra-args"),
+    (END, END + '[[profile.ci.scripts]]\nfilter = "all()"\nrun-wrapper = "x"\n', "profile.ci.scripts.[].run-wrapper"),
+    (END, END + '[scripts.wrapper.x]\ncommand = "true"\n', "scripts.wrapper.x.command"),
+    ("fail-fast = false\n", "fail-fast = false\nretries = 2\n", "profile.ci.retries"),
+    (END, END + "[profile.other]\nfail-fast = false\n", "profile.other.fail-fast"),
+    ("terminate-after = 8 }", 'terminate-after = 8, on-timeout = "pass" }', "profile.default.slow-timeout.on-timeout"),
+    (END, END + '[[profile.default.overrides]]\nfilter = "all()"\n', "profile.default.overrides.[].filter"),
+    ("fail-fast = false\n", 'fail-fast = false\ndefault-filter = "all()"\n', "profile.ci.default-filter"),
 ]
 
 
@@ -104,10 +129,12 @@ class TestGateJobPins(unittest.TestCase):
 
     def test_W5(self):
         self.assertEqual(nextest_problems(NEXTEST), [])
-        for old, new in NEXTEST_EDITS:
+        for old, new, named in NEXTEST_EDITS:
             with self.subTest(old=old, new=new):
                 self.assertIn(old, NEXTEST)
-                self.assertPin("W5", nextest_problems(NEXTEST.replace(old, new, 1)))
+                problems = nextest_problems(NEXTEST.replace(old, new, 1))
+                self.assertPin("W5", problems)
+                self.assertTrue(any(named in p for p in problems), f"{named} not in {problems}")
 
     def test_W6(self):
         for table in ("", TABLE.replace('"check"', '"tools"')):

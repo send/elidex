@@ -32,7 +32,7 @@
 
 ## Exit gates (`gates/`)
 
-- **Files**: `gates/table.toml` (gate jobs and the tests each declared property requires), `gates/known-failures.toml`, `gates/declarations.toml`. Format and form rules: the docstring of `scripts/gate_files.py`.
+- **Files**: `gates/table.toml` (each `[[job]]` is a job that ends with the comparison; each `[[row]]`, the tests a declared property requires), `gates/known-failures.toml`, `gates/declarations.toml`. Format and form rules: the docstring of `scripts/gate_files.py`.
 - **Change check** (`scripts/gate_changes.py`, run by the `tools` job): a change that weakens the files is red unless it declares that.
 - **Result comparison** (`scripts/gate_results.py`, the last step of each leg of `check`): a test the table requires that did not run or did not pass cleanly in nextest's JUnit report turns the job red. The workflow shape that keeps it running is pinned by `scripts/test_python_suites_gates.py`. `mise run ci` does not run the comparison.
 - **Plan**: `docs/plans/2026-12-gc1-gate-table-and-known-failures.md`.
