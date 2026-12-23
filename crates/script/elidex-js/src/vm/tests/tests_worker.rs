@@ -383,6 +383,23 @@ fn import_scripts_parses_every_url_first() {
 }
 
 #[test]
+fn import_scripts_failed_fetch_throws_network_error_without_url() {
+    let helper = "https://other.example/helper.js";
+    with_worker_vm("", WORKER_URL, true, |vm| {
+        vm.install_network_handle(Rc::new(NetworkHandle::mock_with_responses(vec![(
+            Url::parse(helper).unwrap(),
+            Err(format!("unavailable: {helper}")),
+        )])));
+        assert!(eval_bool_on(
+            vm,
+            "try { importScripts('https://other.example/helper.js'); false } \
+             catch (e) { e instanceof DOMException && e.name === 'NetworkError' && e.code === 19 \
+                         && !e.message.includes('other.example') }"
+        ));
+    });
+}
+
+#[test]
 fn import_scripts_rejects_non_js_mime() {
     let helper = "https://example.com/app/helper.js";
     let response = js_response(helper, "text/html", b"globalThis.imported = 1;");

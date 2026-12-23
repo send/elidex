@@ -430,11 +430,11 @@ pub(in crate::vm) fn native_import_scripts(
     // Cross-origin classic `importScripts` (no-cors) is intentionally
     // restricted to this PR's same-origin scope.
     let worker_origin = elidex_plugin::SecurityOrigin::from_url(&base);
-    let Some(handle) = ctx.vm.network_handle.clone() else {
-        return Err(VmError::type_error(
-            "NetworkError: no network handle installed on this worker",
-        ));
-    };
+    // HTML, fetch a classic worker-imported script, step 7. Keep transport
+    // details and the final URL out of the exception visible to script.
+    let network_error = ctx.vm.well_known.dom_exc_network_error;
+    let failed = || VmError::dom_exception(network_error, "Failed to load imported script");
+    let handle = ctx.vm.network_handle.clone().ok_or_else(failed)?;
 
     // WebIDL converts every argument, then §10.3.1 step 5 parses every URL, before step 6
     // fetches the first one.
@@ -451,7 +451,6 @@ pub(in crate::vm) fn native_import_scripts(
     };
     let urls = urls.iter().map(parse).collect::<Result<Vec<_>, _>>()?;
 
-    let network_error = ctx.vm.strings.intern("NetworkError");
     for resolved in urls {
         let request = elidex_net::Request {
             method: "GET".to_string(),
@@ -461,10 +460,7 @@ pub(in crate::vm) fn native_import_scripts(
             mode: elidex_net::RequestMode::SameOrigin,
             ..Default::default()
         };
-        let response = handle.fetch_blocking(request).map_err(|e| {
-            VmError::type_error(format!("NetworkError: failed to fetch {resolved}: {e}"))
-        })?;
-
+        let response = handle.fetch_blocking(request).map_err(|_| failed())?;
         let source = elidex_api_workers::validate_fetched_script(
             elidex_api_workers::ScriptKind::Imported,
             &response.headers,
@@ -472,7 +468,7 @@ pub(in crate::vm) fn native_import_scripts(
             &response.body,
             &response.url,
         )
-        .map_err(|e| VmError::dom_exception(network_error, e.to_string()))?;
+        .map_err(|_| failed())?;
 
         let script = crate::compiler::compile_script(&source)?;
         ctx.vm.run_script(script)?;
