@@ -810,3 +810,16 @@ fn typed_endpoints_keep_parser_local_names_and_namespaces() {
         }
     }
 }
+
+#[test]
+fn interactive_and_static_message_turns() {
+    let mut result = build_pipeline_interactive("<body></body>", "");
+    assert!(result.eval_script("globalThis.calls=0; onmessage=()=>{if (++calls<36) postMessage(0,'*')}; postMessage(0,'*')").outcome.is_ok());
+    assert_eq!(result.runtime.eval_f64("calls"), 1.0);
+    assert!(result.run_queued_tasks());
+    finish_static_tasks(&mut result);
+    assert_eq!(result.runtime.eval_f64("calls"), 34.0);
+    assert!(result.run_queued_tasks());
+    assert!(result.run_queued_tasks());
+    assert!(!result.run_queued_tasks());
+}

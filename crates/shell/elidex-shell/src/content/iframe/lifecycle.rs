@@ -401,7 +401,7 @@ fn register_iframe_entry(
     entry.loaded_srcdoc.clone_from(&data.srcdoc);
     state
         .iframes
-        .insert(entity, entry, state.system_visible, &state.pipeline);
+        .insert(entity, entry, state.system_visible, &mut state.pipeline);
     let entry = state
         .iframes
         .get_mut(entity)

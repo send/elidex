@@ -40,7 +40,10 @@ such iterations and yields to its host between generations of self-posts.
   Check DocumentTarget, generation and target origin at delivery. Test
   both orders including an earlier timer self-post and a child send.
 - B × C · Keep only sendable records in the mailbox. Move them into a
-  distinct inbound posted-message variant using the same predicate.
+  PostMessage task with a string payload and no local source. The
+  receiver checks document identity at intake (one VM per generation),
+  then target origin at dispatch. This shares the local predicate and
+  GC path and needs no separate marker queue.
   Trace local clones in both VM queues. On teardown clear both queues
   and stop the old settle even if a replacement refills them. Test GC,
   disconnect, document replacement and nested dispatch.
@@ -62,12 +65,11 @@ such iterations and yields to its host between generations of self-posts.
   exhaustion. In inline App, about_to_wait pumps one pending turn,
   applies the existing navigation drain, requests redraw on change and
   selects Poll while runnable. Test the second hop in each host.
-- Worker postMessage sends to the parent. Keep channel delivery and
-  drain pre-close local work and outgoing messages before Closed.
-  Reject new local tasks after close. Forced shutdown still wins.
-  Preserve recv_timeout and pump_once in both worker loops. In service
-  worker lifetime and response pumps check deadlines each iteration and
-  skip the 2 ms sleep while runnable. Cache chains still drain together.
+- Worker postMessage sends only to the parent. HTML “close a worker”
+  step 1 discards already queued local tasks before setting the closing
+  flag. Preserve outgoing messages. Test FileReader on either side of
+  close. Neither worker loop receives Window posts. Leave their waits
+  and service worker deadlines to the remaining sources work.
 - MessageChannel and MessagePort are absent (`#11-messageport-transfer`).
   Their future deliveries need the same per-source rule. IDB, Cache,
   FileReader, hashchange, selection and CE stay in the current turn.
@@ -98,5 +100,5 @@ A two-for-one chain can grow without bound. No time budget here. Verify
 input, timer, paint and shutdown progress between turns under finite
 external supervision. Measure release empty-pump instructions and elapsed
 time over one million checked iterations, 15 alternating pairs plus A/A.
-Require no increase beyond noise. Run JS and shell all features, Clippy,
+Measure 10,000 self-posts on the same builds. Require no increase beyond noise. Run JS and shell all features, Clippy,
 docs, fmt, trip-wires and ratchet before the single code gate.

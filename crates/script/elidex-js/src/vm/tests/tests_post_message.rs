@@ -840,3 +840,36 @@ fn window_receiver_internal_operations_preserve_conversion_order() {
     }
     vm.unbind();
 }
+
+#[test]
+fn posted_message_yields_between_generations() {
+    setup_bound_vm!(vm, session, dom, doc);
+    vm.eval("globalThis.calls = 0; onmessage = () => { if (++calls < 4) postMessage(0, '*'); }; postMessage(0, '*')").unwrap();
+    for expected in 1..=4 {
+        assert_eq!(
+            vm.get_global("calls").unwrap().as_number(),
+            Some(f64::from(expected))
+        );
+        vm.inner.settle_tasks_and_reactions();
+    }
+    vm.unbind();
+}
+
+#[test]
+fn nested_dispatch_cannot_promote_a_post() {
+    setup_bound_vm!(vm, session, dom, doc);
+    vm.eval(
+        "globalThis.calls=0;
+        addEventListener('nested',()=>postMessage(1,'*'));
+        onmessage=e=>{
+            calls++;
+            if(e.data===0) dispatchEvent(new Event('nested'));
+        };
+        postMessage(0,'*')",
+    )
+    .unwrap();
+    assert_eq!(vm.get_global("calls").unwrap().as_number(), Some(1.0));
+    vm.inner.settle_tasks_and_reactions();
+    assert_eq!(vm.get_global("calls").unwrap().as_number(), Some(2.0));
+    vm.unbind();
+}

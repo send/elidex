@@ -1155,7 +1155,7 @@ impl VmInner {
             #[cfg(feature = "engine")]
             pending_tasks: &self.pending_tasks,
             #[cfg(feature = "engine")]
-            deferred_notifications: &self.deferred_notifications,
+            deferred_tasks: &self.deferred_tasks,
             #[cfg(feature = "engine")]
             active_cssom_rule_ids: &active_cssom_rule_ids,
             #[cfg(feature = "engine")]

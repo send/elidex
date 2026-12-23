@@ -205,7 +205,9 @@ fn pump_advances_deadline_for_successive_oop_only_frames() {
         display_list: elidex_render::DisplayList::default(),
         thread: None,
     });
-    state.iframes.insert(entity, entry, true, &state.pipeline);
+    state
+        .iframes
+        .insert(entity, entry, true, &mut state.pipeline);
     assert!(matches!(
         child.try_recv(),
         Ok(BrowserToIframe::Activate { .. })

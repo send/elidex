@@ -163,6 +163,30 @@ pub(crate) enum PendingTask {
 // Queue API on VmInner
 // ---------------------------------------------------------------------------
 
+/// The outer settle spans task checkpoints, selection and CE reactions.
+/// A replacement document must never be driven by the old document's loop.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TaskTurn {
+    Idle,
+    Draining,
+    Notifying,
+    Cancelled,
+}
+
+impl TaskTurn {
+    pub(crate) fn cancel(&mut self) {
+        if *self != Self::Idle {
+            *self = Self::Cancelled;
+        }
+    }
+
+    fn defers(self, task: &PendingTask) -> bool {
+        matches!(self, Self::Draining | Self::Notifying)
+            && (matches!(task, PendingTask::PostMessage { .. })
+                || (self == Self::Notifying && task.is_rejection_notification()))
+    }
+}
+
 impl PendingTask {
     fn is_rejection_notification(&self) -> bool {
         matches!(
@@ -187,33 +211,52 @@ impl VmInner {
         if self.worker_close_requested {
             return;
         }
-        if self.notification_started_this_turn && task.is_rejection_notification() {
-            self.deferred_notifications.push_back(task);
+        if self.task_turn.defers(&task) {
+            self.deferred_tasks.push_back(task);
             return;
         }
         self.pending_tasks.push_back(task);
     }
 
-    /// Drain every queued task in FIFO order, running a microtask
-    /// checkpoint after each one (WHATWG HTML §8.1.7.3).
-    ///
-    /// Reentrancy-guarded: a nested call (a drained task enqueued
-    /// another task that ran inline during its listener body) is
-    /// a no-op — the outer loop picks up the newly-enqueued task
-    /// on its next iteration.  Mirrors
-    /// [`Self::microtask_drain_depth`]'s guard for the microtask
-    /// queue.
-    pub(crate) fn drain_tasks(&mut self) {
-        if self.task_drain_depth > 0 {
+    /// Start one generation of posted messages. A rejection queued before
+    /// the first notification keeps its place relative to IDB requests.
+    pub(crate) fn settle_tasks_and_reactions(&mut self) {
+        if self.task_turn != TaskTurn::Idle {
             return;
         }
-        self.task_drain_depth = self.task_drain_depth.saturating_add(1);
+        // An embedder may read a global between bind brackets. A Window
+        // without its DOM cannot dispatch events. Workers have no Window.
+        if self
+            .host_data
+            .as_deref()
+            .is_some_and(|host| !host.is_bound() && host.window_entity().is_some())
+        {
+            return;
+        }
+        self.task_turn = TaskTurn::Draining;
+        if !self.deferred_tasks.is_empty() {
+            self.deferred_tasks.append(&mut self.pending_tasks);
+            std::mem::swap(&mut self.pending_tasks, &mut self.deferred_tasks);
+        }
+        self.drain_tasks();
+        self.task_turn = TaskTurn::Idle;
+    }
+
+    fn drain_tasks(&mut self) {
         loop {
             while let Some(task) = self.pending_tasks.pop_front() {
-                self.notification_started_this_turn |= task.is_rejection_notification();
+                if task.is_rejection_notification() {
+                    self.task_turn = TaskTurn::Notifying;
+                }
                 self.execute_task(task);
+                if self.task_turn == TaskTurn::Cancelled {
+                    return;
+                }
                 // Per §8.1.7.3: microtask checkpoint between tasks.
                 self.drain_microtasks();
+                if self.task_turn == TaskTurn::Cancelled {
+                    return;
+                }
             }
             // Dispatch a pending document selectionchange inside the drain-depth
             // bracket so listeners cannot re-enter the drain. See
@@ -235,39 +278,36 @@ impl VmInner {
             // event to a queued `IdbCommitDone` task; the inner `while`
             // (and the outer `loop` re-entry below) drains that task so
             // `complete` still fires in THIS drain rather than being stranded.
-            if self.pending_tasks.is_empty() {
-                break;
-            }
-        }
-        self.task_drain_depth = self.task_drain_depth.saturating_sub(1);
-    }
-
-    /// The end of an engine turn: run the queued tasks, then the custom-element
-    /// reactions, until neither leaves a task: a reaction can queue one
-    /// (`postMessage`, a rejected promise), and no loop is woken for it.
-    pub(crate) fn settle_tasks_and_reactions(&mut self) {
-        // A VM turn begins at the outermost settle. Once its first notification
-        // starts, even notifications from later message tasks or CE reactions
-        // must wait in FIFO order. Otherwise they can overtake earlier ones or
-        // keep the turn alive forever. Already queued tasks keep their places.
-        if self.task_drain_depth == 0 {
-            self.notification_started_this_turn = false;
-            if !self.deferred_notifications.is_empty() {
-                self.deferred_notifications.append(&mut self.pending_tasks);
-                std::mem::swap(&mut self.pending_tasks, &mut self.deferred_notifications);
-            }
-        }
-        loop {
-            self.drain_tasks();
-            self.flush_ce_reactions();
-            if self.task_drain_depth > 0 {
-                // Inside a running task: its own turn continues.
+            if self.task_turn == TaskTurn::Cancelled {
                 return;
             }
             if self.pending_tasks.is_empty() {
-                break;
+                self.flush_ce_reactions();
+                if self.task_turn == TaskTurn::Cancelled || self.pending_tasks.is_empty() {
+                    return;
+                }
             }
         }
+    }
+
+    /// Incoming frame data is already serialized. No sender VM value crosses
+    /// the thread boundary. Target origin is checked again at dispatch.
+    pub(crate) fn queue_window_message(
+        &mut self,
+        data: &str,
+        origin: &str,
+        target_origin: TargetOrigin,
+    ) {
+        let data = JsValue::String(self.strings.intern(data));
+        let origin_sid = self.strings.intern(origin);
+        self.queue_task(PendingTask::PostMessage {
+            target_origin,
+            target_window_id: self.global_object,
+            data,
+            origin_sid,
+            last_event_id_sid: self.well_known.empty,
+            source_window_id: None,
+        });
     }
 
     #[allow(clippy::needless_pass_by_value)] // task is destructured then dropped; ownership matches a one-shot run
@@ -607,6 +647,17 @@ pub(super) fn native_window_post_message(
     // 8. Queue the task.  Drain runs at the end of the current
     //    `eval` (after microtasks); until then `message` listeners
     //    observe nothing.
+    if let Some(take) = ctx
+        .vm
+        .host_data
+        .as_deref()
+        .and_then(|h| h.window_inbox.as_ref())
+    {
+        for msg in take(&origin) {
+            ctx.vm
+                .queue_window_message(&msg.data, &msg.origin.serialize(), msg.target_origin);
+        }
+    }
     ctx.vm.queue_task(PendingTask::PostMessage {
         target_origin,
         target_window_id,

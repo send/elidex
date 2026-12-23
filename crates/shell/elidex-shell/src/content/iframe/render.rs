@@ -125,17 +125,6 @@ pub(in crate::content) fn advance_document_animation_frames(
     parent_needs_render
 }
 
-/// Run the tasks that in-process iframes left queued, also in hidden ones.
-/// Like a timer, a task may change the child, so its layout and render follow
-/// in the next `re_render_all_iframes` call.
-pub(in crate::content) fn run_iframe_tasks(state: &mut crate::content::ContentState) {
-    for (_, entry) in state.iframes.iter_mut() {
-        if let IframeHandle::InProcess(ref mut ip) = entry.handle {
-            ip.needs_render |= ip.pipeline.run_queued_tasks();
-        }
-    }
-}
-
 /// Drain timers for in-process (same-origin) iframes.
 ///
 /// Timers always run (for correctness), but layout/render is deferred
@@ -154,6 +143,9 @@ pub(in crate::content) fn tick_iframe_timers(
             {
                 ip.pipeline.drain_timers();
                 ip.needs_render = true;
+            } else {
+                // A due timer already pumps deferred work before callbacks.
+                ip.needs_render |= ip.pipeline.run_queued_tasks();
             }
         }
     }

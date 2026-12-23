@@ -64,6 +64,12 @@ mod engine_feature {
         format!("{OPAQUE_ORIGIN_PREFIX}{n}")
     }
 
+    pub(crate) type WindowInboxReader = Box<
+        dyn Fn(&elidex_plugin::SecurityOrigin) -> Vec<elidex_script_session::WindowMessage>
+            + Send
+            + Sync,
+    >;
+
     pub struct HostData {
         session_ptr: *mut elidex_script_session::SessionCore,
         dom_ptr: *mut elidex_ecs::EcsDom,
@@ -195,6 +201,7 @@ mod engine_feature {
         /// nesting.  Per-context interim; its B1 ECS grain follows the
         /// decision's grain rule (PR #434 §5 req 5), not asserted here.
         iframe_depth: usize,
+        pub(crate) window_inbox: Option<WindowInboxReader>,
         pub(crate) window_routes: Option<elidex_script_session::WindowRoutes>,
         pub(crate) remote_windows: Vec<ObjectId>,
         /// The S5-6a cross-context effect queues ([`HostEffectQueues`] —
@@ -587,6 +594,7 @@ mod engine_feature {
                 document_origin_override: None,
                 fallback_opaque_origin: elidex_plugin::SecurityOrigin::opaque(),
                 iframe_depth: 0,
+                window_inbox: None,
                 window_routes: None,
                 remote_windows: Vec::new(),
                 effect_queues: HostEffectQueues::default(),

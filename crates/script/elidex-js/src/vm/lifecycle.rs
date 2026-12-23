@@ -634,8 +634,11 @@ impl Vm {
         self.inner.pending_tasks.clear();
         self.inner.pending_rejections.clear();
         self.inner.outstanding_rejections.clear();
-        self.inner.deferred_notifications.clear();
-        self.inner.notification_started_this_turn = false;
+        self.inner.deferred_tasks.clear();
+        self.inner.task_turn.cancel();
+        if let Some(host) = self.host_data() {
+            host.window_inbox = None;
+        }
 
         // Un-bind the pointers + drop the per-turn caches as the final step.
         self.unbind();

@@ -196,7 +196,30 @@ pub fn run(html: &str, css: &str) -> Result<(), Box<dyn std::error::Error>> {
 /// Delegates to [`build_pipeline_interactive`] and returns only the display list.
 #[must_use]
 pub fn build_pipeline(html: &str, css: &str) -> elidex_render::DisplayList {
-    build_pipeline_interactive(html, css).display_list
+    let mut result = build_pipeline_interactive(html, css);
+    finish_static_tasks(&mut result);
+    result.display_list
+}
+
+// A one-shot caller has no next frame. Bound self-post chains even if
+// every message creates a successor.
+const MAX_STATIC_MESSAGE_TURNS: usize = 32;
+
+fn finish_static_tasks(result: &mut PipelineResult) {
+    if !result.runtime.has_queued_tasks() {
+        return;
+    }
+    for _ in 0..MAX_STATIC_MESSAGE_TURNS {
+        if !result.run_queued_tasks() {
+            break;
+        }
+    }
+    re_render(result);
+    if result.runtime.has_queued_tasks() {
+        eprintln!(
+            "[build_pipeline] tasks remain after {MAX_STATIC_MESSAGE_TURNS} additional turns"
+        );
+    }
 }
 
 /// Result of the interactive rendering pipeline.
@@ -474,7 +497,10 @@ impl PipelineResult {
     /// turn: it has no network tick, and a rendering update only queues
     /// (HTML §8.1.7.3: the update is one task, and the tasks it queues are
     /// later ones).
-    pub(crate) fn run_queued_tasks(&mut self) -> bool {
+    ///
+    /// After [`Self::eval_script`] or [`Self::drain_timers`], call once per
+    /// host turn until this returns false. A listener can keep posting forever.
+    pub fn run_queued_tasks(&mut self) -> bool {
         if !self.runtime.has_queued_tasks() {
             return false;
         }

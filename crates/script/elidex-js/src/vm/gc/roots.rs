@@ -196,7 +196,7 @@ pub(super) struct GcRoots<'a> {
     /// dispatch step will read — tracing them here keeps the payload
     /// alive if GC triggers between `postMessage` and `drain_tasks`.
     #[cfg(feature = "engine")]
-    pub(super) deferred_notifications:
+    pub(super) deferred_tasks:
         &'a std::collections::VecDeque<super::super::host::pending_tasks::PendingTask>,
     #[cfg(feature = "engine")]
     pub(super) pending_tasks:
@@ -464,11 +464,7 @@ pub(super) fn mark_roots(
     // burst, say) would otherwise collect a message payload whose
     // only reference lives inside a `PendingTask::PostMessage`.
     #[cfg(feature = "engine")]
-    for task in roots
-        .pending_tasks
-        .iter()
-        .chain(roots.deferred_notifications)
-    {
+    for task in roots.pending_tasks.iter().chain(roots.deferred_tasks) {
         match task {
             super::super::host::pending_tasks::PendingTask::PostMessage {
                 target_window_id,

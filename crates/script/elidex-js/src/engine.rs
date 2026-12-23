@@ -45,6 +45,31 @@ impl ElidexJsEngine {
         Self { vm }
     }
 
+    /// Order this document's self-posts against its children's accepted messages.
+    pub fn install_window_inbox(
+        &mut self,
+        take: impl Fn(&elidex_plugin::SecurityOrigin) -> Vec<elidex_script_session::WindowMessage>
+            + Send
+            + Sync
+            + 'static,
+    ) {
+        if let Some(host) = self.vm.host_data() {
+            host.window_inbox = Some(Box::new(take));
+        }
+    }
+
+    /// Enqueue a child message for the next bound turn (HTML §9.3.3).
+    pub fn queue_window_message(
+        &mut self,
+        data: &str,
+        origin: &str,
+        target_origin: elidex_script_session::TargetOrigin,
+    ) {
+        self.vm
+            .inner
+            .queue_window_message(data, origin, target_origin);
+    }
+
     /// Evaluate `src` in the VM's global scope and marshal the completion value
     /// to a Rust `String` — an **embedder-test read-back oracle** (marshal-scale
     /// surface: read by shell/embedder tests, never by page script), mirroring
@@ -371,7 +396,7 @@ impl ScriptEngine for ElidexJsEngine {
         // DOM mutation an earlier callback made is settled before a later
         // expired timer observes it. The `scripts_allowed` gate is transitive
         // (a script-disabled context never ran the `setTimeout`).
-        if !self.vm.inner.deferred_notifications.is_empty() {
+        if self.has_queued_tasks() {
             self.settle_tasks_and_reactions();
         }
         self.vm
@@ -564,7 +589,7 @@ impl HostDriver for ElidexJsEngine {
     fn next_timer_deadline(&self) -> Option<Instant> {
         // Wake the content loop as for an expired timer, even without input.
         // Worker loops already call pump_once on recv_timeout.
-        if !self.vm.inner.deferred_notifications.is_empty() {
+        if !self.vm.inner.deferred_tasks.is_empty() {
             return Some(self.vm.inner.start_instant);
         }
         self.vm.inner.next_timer_deadline()
@@ -574,7 +599,7 @@ impl HostDriver for ElidexJsEngine {
         let vm = &self.vm.inner;
         !vm.pending_tasks.is_empty()
             || !vm.pending_rejections.is_empty()
-            || !vm.deferred_notifications.is_empty()
+            || !vm.deferred_tasks.is_empty()
     }
 
     fn sw_controller_scope(&self) -> Option<url::Url> {

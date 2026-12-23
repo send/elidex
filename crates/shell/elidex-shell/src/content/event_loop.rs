@@ -13,7 +13,7 @@ use elidex_script_session::HostDriver;
 use crate::ipc::{BrowserToContent, ContentToBrowser};
 
 use super::message_dispatch::handle_message;
-use super::{dispatch_message_event, iframe, ContentState, DEFAULT_POLL_INTERVAL, FRAME_INTERVAL};
+use super::{iframe, ContentState, DEFAULT_POLL_INTERVAL, FRAME_INTERVAL};
 
 pub(super) fn run_event_loop(state: &mut ContentState) {
     let mut last_frame = Instant::now();
@@ -259,7 +259,7 @@ pub(super) fn pump_turn(state: &mut ContentState, last_frame: &mut Instant) -> C
 
         // === Step 5: frame tick (animations / timers / iframe / network / render) ===
         // Every JS phase that may STAGE a nav intent (drained by the step-6 bottom
-        // drain): `drain_timers`, `dispatch_message_event`, `tick_network`,
+        // drain): `drain_timers`, `WindowInbox::deliver`, `tick_network`,
         // `drain_worker_messages`, plus the re-render.
         let now = Instant::now();
         let mut needs_render = iframe::advance_document_animation_frames(state, now);
@@ -280,11 +280,7 @@ pub(super) fn pump_turn(state: &mut ContentState, last_frame: &mut Instant) -> C
         {
             *last_frame = now;
         }
-        for (target, msg) in state.iframes.inbox.take() {
-            if state.iframes.inbox.permits(&state.pipeline, &target, &msg) {
-                dispatch_message_event(state, &msg.data, &msg.origin.serialize());
-            }
-        }
+        needs_render |= state.iframes.inbox.deliver(&mut state.pipeline);
 
         for change in state.pipeline.runtime.take_pending_storage_changes() {
             let _ = state.channel.send(ContentToBrowser::StorageChanged {
@@ -410,7 +406,6 @@ pub(super) fn pump_turn(state: &mut ContentState, last_frame: &mut Instant) -> C
         // §4.3.8: worker-drive needs_render now comes from the version-delta (stage 2d-2).
         state.pipeline.drain_worker_messages();
 
-        iframe::run_iframe_tasks(state);
         iframe::tick_iframe_timers(state, now);
 
         if state.update_caret_blink() {
@@ -459,7 +454,7 @@ pub(super) fn pump_turn(state: &mut ContentState, last_frame: &mut Instant) -> C
         // Phase 1 (§7.4.2 last-wins navigation / §7.4.4 synchronous history
         // updates) — the R9 BOTTOM drain, the FULL `drain_synchronous_phase` (1a
         // window-opens + 1b same-document sync + 1c CROSS-document nav), run AFTER
-        // every frame-tick JS phase above: `drain_timers`, `dispatch_message_event`
+        // every frame-tick JS phase above: `drain_timers`, `WindowInbox::deliver`
         // (postMessage), `tick_network` (fetch callbacks), `drain_worker_messages`,
         // and any non-input step-4 held message handler (e.g. a
         // `resize`/`visibilitychange` listener). Any of those callbacks may call

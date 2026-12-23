@@ -770,23 +770,6 @@ fn dispatch_storage_event(
     state.pipeline.dispatch_event(&mut event);
 }
 
-/// Dispatch a `MessageEvent` on the parent document (WHATWG HTML §9.3.3 step 8.7).
-fn dispatch_message_event(state: &mut ContentState, data: &str, origin: &str) {
-    // `message` fires on the Window (HTML §9.3.3) — after the VM flip
-    let Some(window_target) = state.pipeline.runtime.window_entity() else {
-        return;
-    };
-    let mut event = elidex_script_session::DispatchEvent::new_composed("message", window_target);
-    event.bubbles = false;
-    event.cancelable = false;
-    event.payload = elidex_plugin::EventPayload::Message {
-        data: data.to_string(),
-        origin: origin.to_string(),
-        last_event_id: String::new(),
-    };
-    state.pipeline.dispatch_event(&mut event);
-}
-
 #[cfg(test)]
 #[path = "../render_constructs_effects/content.rs"]
 pub(crate) mod render_constructs_content;
