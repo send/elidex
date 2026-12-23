@@ -10,8 +10,7 @@ handoff/codex-lanes/dom/gate-a6d67ed7.md) and PM 2729 / PM 2730. The search's pr
 origin (§5.9). A cut-off anywhere below a search is reported to it, and such a search is not remembered (§5.4). The
 linear cost has a second and a third condition (§6). The final pass needs a prerequisite PR,
 `#11-block-stack-cursor-absolute-coordinates` (§10.1, PM 2737 O7). The code cited here is the same at 0d1f69185: no
-file under crates/layout, crates/core or crates/css changed
-since 9e06a7d52 (`git diff --stat`). §11 maps the findings. Rev 1: 6bfff6643. Rev 2: a6d67ed72.
+file under crates/layout, crates/core or crates/css changed since 9e06a7d52 (`git diff --stat`). §11 maps the findings. Rev 1: 6bfff6643. Rev 2: a6d67ed72.
 
 "Read" marks a fact taken from the source at 9e06a7d52. "Derived" marks a number worked out from the code and
 not run in the engine; the numbers of §7 were also checked with a script that models the fill in f32.
@@ -19,6 +18,14 @@ No cargo command was run for this memo. The proposal is handoff/layout/multicol-
 records; §4 lists where it does not match 9e06a7d52.
 
 ## §1. Purpose
+
+**On hold: no code starts from this plan as it stands** (PM 2744). It is reviewed again after the umbrella for one shared
+mechanism, in which flex, grid, tables and multicol use the result of a first layout again when a second one has the same
+inputs. That umbrella decides whether the memo below becomes a user of the mechanism or is dropped. The premise that
+failed: this plan needs no general mechanism, because the intrinsic plan removes the repeated layouts of flex, grid and
+tables. Measured on main 978424cb5 (layouts of the innermost box, all sizes auto), one level of nesting multiplies them by
+3 for flex and by 4 for grid and tables. The intrinsic plan removes the measuring layouts only, which leaves 2 per level
+(derived), so nesting stays exponential.
 
 `fill_columns_balanced` (crates/layout/elidex-layout-multicol/src/fill.rs) lays its children out in up to 12
 passes: one unconstrained probe (`probe_total_height`), up to `MAX_BALANCE_ITERATIONS` = 10 trial passes
@@ -48,10 +55,11 @@ such values (One issue, one way).
 
 Not in scope:
 
-- A general layout-result cache. The intrinsic plan removes the probe layouts that flex, grid and table make to
-  measure (its §5.3), by measuring instead of probing (One issue, one way; PM 2711). Layouts that need a box stay
+- A general layout-result cache. PM 2711 excluded it because of the premise above; PM 2744 withdraws that, and the
+  umbrella owns the question. The intrinsic plan removes the probe layouts that flex, grid and table make to
+  measure (its §5.3), by measuring instead of probing. Layouts that need a box stay
   (flex cross size, grid item placement, positioned layout, table cell layout, and the scroll-frame probe of
-  `dispatch_layout_child`); E2 gives their bounded cost here.
+  `dispatch_layout_child`); see E2.
 - A cap on nesting depth or on trial passes. Either changes results.
 - Reuse across layout runs. `layout_tree` relays the whole tree every run and has no incremental model (read:
   its comment "no incremental / staleness model"). The rendering-input version has no style part at 9e06a7d52
@@ -609,7 +617,8 @@ the PM before the PR changes anything.
   (§6). Receiver: `#11-multicol-nested-balance-residual-cost`.
 - **E2, the outermost container laid out several times** by another formatting context: a flex cross-size
   layout, grid item placement, table cell layout, or the scroll-frame probe of `dispatch_layout_child`. Each is a
-  separate scope at the cost of §6, a bounded factor per layout. The intrinsic plan keeps all of these (its §5.3,
+  separate scope at the cost of §6. The factor is constant for one such container around the multicol, but it multiplies
+  for each flex, grid or table level (§1). The intrinsic plan keeps all of these (its §5.3,
   "layout passes that need a box"; its §9 for the scroll-frame probe); it removes only the probe layouts made to
   measure.
 - **E3, spanners.** Each segment has its own entry (first child). Spanners themselves are laid out once per
@@ -703,6 +712,7 @@ Where a search gives 0 hits and so decides a claim, a control is listed.
 | PM 2730, IMP 3 | "Each pass lays the next level out exactly once" is a condition of the linear cost (§6); M8 measures the shape that breaks it | PM 2730 |
 | PM 2730, slot | `#11-multicol-nested-balance-residual-cost` (Owner Layout, Re-eval 2027-03-31) replaces the name of PM 2723 A3-1 and collects three shapes: percentage heights, a search cut off at the column cap, re-placement at a column break | PM 2730 |
 | PM 2737 O7 | **The final pass needs a prerequisite PR.** The search finds a height that fits at (0, 0), but the final pass adds at the real position, because `stack_block_children` keeps an absolute cursor. Its sum can come out above the height, and it then breaks once more than the search did. Example (derived, checked in f32): one column, two 60.35px blocks, content at y = 1000.3: 120.69999695 in the frame, 120.70001221 at 1000.3, so the second block lands in an overflow column. On main both fit. Decision: `stack_block_children` keeps its cursor relative to its own start and adds the start only where it writes a position. That is `#11-block-stack-cursor-absolute-coordinates` (Owner Layout), one PR before this one. Rejected: running the final pass in the frame and shifting the result, which also moves boxes that this layout did not write (a hidden subtree keeps its old boxes, and `compute_content_extent` reads them), and accepting the regression. One corner stays: an in-flow grid item that overflows its area is placed by the edges of the real scrollport, which the frame does not have, so its extent in the final pass can differ from the trials; the nested height stays a function of the key | PM 2737 |
+| PM 2744 | On hold until the umbrella for one shared mechanism is decided (§1). It withdraws PM 2711's exclusion of a general mechanism; the rest of PM 2711 stands | PM 2744 |
 | PM 2737, accepted | A search with a cut-off costs more than today, (p + 2)^d against p^d, and the resolved height of a multicol at a fractional position can differ from main. A correct result comes first | PM 2737 |
 
 ### §10.2 Open
