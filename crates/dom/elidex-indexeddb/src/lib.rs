@@ -13,6 +13,7 @@ pub mod cursor;
 pub mod database;
 pub mod index;
 mod key;
+pub mod key_path;
 mod key_range;
 pub mod ops;
 mod request_op;

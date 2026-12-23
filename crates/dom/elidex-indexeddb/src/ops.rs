@@ -7,18 +7,10 @@ use rusqlite::params;
 
 use crate::backend::{BackendError, IdbBackend};
 use crate::key::IdbKey;
+use crate::key_path::{self, KeyPathEval};
 use crate::key_range::IdbKeyRange;
 use crate::source::KeyQuery;
 use crate::util;
-
-/// Extract a key from a JSON value using a dot-separated key path.
-///
-/// Returns `None` if the path doesn't resolve to a valid IDB key type.
-pub fn extract_key_from_value(value: &str, key_path: &str) -> Option<IdbKey> {
-    let parsed: serde_json::Value = serde_json::from_str(value).ok()?;
-    let resolved = util::resolve_path(&parsed, key_path)?;
-    util::json_to_idb_key(resolved)
-}
 
 /// Inject a key into a JSON value at the given key path.
 ///
@@ -58,11 +50,7 @@ fn set_path(val: &mut serde_json::Value, path: &str, new_val: serde_json::Value)
 ///
 /// The caller runs this BEFORE cloning the value, so a rejected `add()` /
 /// `put()` never runs the script that the clone step can run (an inherited
-/// `toJSON`).  Scope: without a generator, an invalid key is also a
-/// `DataError` here (it cannot be generated); with a generator, steps 11.2 and
-/// 11.4.2 (a key that fails to convert, a value the generated key cannot be
-/// injected into) are not checked yet, so a failed injection still arrives as
-/// a request error (plan C-2 fixes that).
+/// `toJSON`).
 ///
 /// # Errors
 ///
@@ -113,21 +101,18 @@ pub struct PutRecord {
 }
 
 /// Build a [`PutRecord`]: run [`check_put_key_pre`] on the given metadata
-/// (steps 6 / 7), then §4.5 "add or put" step 11.4.1: an in-line-key store
-/// without a generator whose key path yields no key from the value is a
-/// `DataError`.
+/// (steps 6 / 7), then §4.5 "add or put" step 11 for an in-line-key store.
 ///
 /// `value` is the JSON storage form of the cloned value; the key path is
-/// evaluated on it once, with [`extract_key_from_value`].  The caller runs this
-/// after the clone and the post-clone active re-check, on metadata read after
-/// the clone, before the request is created, so the error is thrown
-/// synchronously.  Backend-free; steps 11.2 / 11.4.2 are not covered here.
+/// evaluated on it.  The caller runs this after the clone and the post-clone
+/// active re-check, on metadata read after the clone, before the request is
+/// created, so the error is thrown synchronously.  Backend-free.
 ///
 /// # Errors
 ///
-/// `DataError` for steps 6 / 7 (see [`check_put_key_pre`]), or when `key_path`
-/// is set, there is no explicit key, the store has no generator, and the key
-/// path does not resolve to a valid key.
+/// `DataError` for steps 6 / 7 (see [`check_put_key_pre`]), when the key path
+/// yields an invalid key (11.2), or when it yields nothing and the store has no
+/// generator (11.4.1) or the generated key could not be injected (11.4.2).
 pub fn check_put_key_post(
     key_path: Option<&str>,
     auto_increment: bool,
@@ -137,15 +122,7 @@ pub fn check_put_key_post(
     check_put_key_pre(key_path, auto_increment, key.is_some())?;
     let decision = match (key, key_path) {
         (Some(k), _) => PutKey::Explicit(k),
-        (None, Some(kp)) => match extract_key_from_value(&value, kp) {
-            Some(k) => PutKey::Inline(k),
-            None if auto_increment => PutKey::Generate,
-            None => {
-                return Err(BackendError::DataError(
-                    "no key provided and store has no keyPath or autoIncrement".into(),
-                ))
-            }
-        },
+        (None, Some(kp)) => inline_key(&value, kp, auto_increment)?,
         (None, None) => PutKey::Generate,
     };
     Ok(PutRecord {
@@ -154,6 +131,24 @@ pub fn check_put_key_post(
         key_path: key_path.map(str::to_owned),
         auto_increment,
     })
+}
+
+/// §4.5 "add or put" step 11: the key of a value written to an in-line-key
+/// store.
+fn inline_key(value: &str, key_path: &str, auto_increment: bool) -> Result<PutKey, BackendError> {
+    let error = |message: &str| Err(BackendError::DataError(message.into()));
+    match key_path::extract_key_from_json(value, key_path, false) {
+        KeyPathEval::Key(k) => Ok(PutKey::Inline(k)),
+        KeyPathEval::Invalid => error("the key path yields an invalid key"),
+        KeyPathEval::Failure if !auto_increment => {
+            error("no key provided and store has no keyPath or autoIncrement")
+        }
+        KeyPathEval::Failure if !key_path::could_inject_into_json(value, key_path) => {
+            error("a generated key cannot be injected into the value")
+        }
+        KeyPathEval::Failure => Ok(PutKey::Generate),
+        KeyPathEval::Unsupported => unreachable!("JSON holds no buffer source"),
+    }
 }
 
 /// Resolve the effective key for a put/add operation.
@@ -602,10 +597,13 @@ mod tests {
             bool,
         );
         let k1 = || Some(IdbKey::Number(1.0));
-        let cases: [Case; 13] = [
+        let cases: [Case; 16] = [
             (Some("id"), false, None, r#"{"id":1}"#, false),
             (Some("id"), false, None, r#"{"x":1}"#, true), // 11.4.1
-            (Some("id"), false, None, r#"{"id":{}}"#, true), // base: invalid == failure
+            (Some("id"), false, None, r#"{"id":{}}"#, true), // 11.2
+            (Some("id"), true, None, r#"{"id":{}}"#, true), // 11.2, generator or not
+            (Some("a.b"), true, None, r#"{"a":1}"#, true), // 11.4.2
+            (Some("id"), true, None, r#""v""#, true),      // 11.4.2
             (Some("id"), false, None, r#"{"id":null}"#, true),
             (Some("id"), true, None, r#"{"x":1}"#, false), // generator injects
             (Some("a.b"), false, None, r#"{"a":{"b":"k"}}"#, false),
@@ -879,18 +877,6 @@ mod tests {
 
         let range = IdbKeyRange::lower_bound(IdbKey::Number(3.0), false);
         assert_eq!(count(&b, "db", "s", Some(&range)).unwrap(), 3);
-    }
-
-    #[test]
-    fn extract_key_nested_path() {
-        let key = extract_key_from_value(r#"{"user":{"id":7}}"#, "user.id");
-        assert_eq!(key, Some(IdbKey::Number(7.0)));
-    }
-
-    #[test]
-    fn extract_key_missing_path() {
-        let key = extract_key_from_value(r#"{"name":"bob"}"#, "id");
-        assert!(key.is_none());
     }
 
     #[test]

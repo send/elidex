@@ -19,6 +19,7 @@ use super::super::super::value::{
 use super::super::super::VmInner;
 use super::value::{self, Query};
 use super::{cursor, index, request, txn, IdbTxnState};
+use crate::lexer::{is_id_continue, is_id_start};
 use elidex_indexeddb::{RecordSource, RequestOperation};
 
 /// Allocate an `IDBObjectStore` wrapper bound to `txn` (§4.5).
@@ -281,10 +282,7 @@ fn add_or_put(
     require_active(ctx, txn, method)?;
     // §4.5 add or put steps 6-7: the deterministic key / key-path `DataError`s
     // that do NOT need the value are thrown BEFORE the clone, so a rejected
-    // add()/put() never runs getters or inherited `toJSON`. Without a
-    // generator an invalid key is also a DataError here; with a generator,
-    // steps 11.2 and 11.4.2 are not checked yet, so a failed injection still
-    // arrives as a request error (plan C-2 fixes that).
+    // add()/put() never runs getters or inherited `toJSON`.
     let backend = ctx.vm.require_idb_backend()?;
     let (key_path, auto_increment) = backend
         .get_store_meta(&db, &store)
@@ -316,11 +314,11 @@ fn add_or_put(
             )));
         }
     };
-    // §4.5 step 11 (11.4.1): the in-line key the value cannot supply is a
-    // DataError thrown SYNCHRONOUSLY, before the request exists, decided on
-    // that fresh metadata (which also re-runs steps 6-7).  Only operational
-    // failures (`ConstraintError` duplicate key, backend errors) are delivered
-    // through the request.
+    // §4.5 step 11: an invalid in-line key, or one the value can neither
+    // supply nor take from the generator, is a DataError thrown SYNCHRONOUSLY,
+    // before the request exists, decided on that fresh metadata (which also
+    // re-runs steps 6-7).  Only operational failures (`ConstraintError`
+    // duplicate key, backend errors) are delivered through the request.
     let record =
         elidex_indexeddb::ops::check_put_key_post(key_path.as_deref(), auto_increment, key, json)
             .map_err(|e| value::backend_error_as_throw(ctx, &e))?;
@@ -758,7 +756,7 @@ pub(crate) fn native_os_create_index(
             ));
         }
         IndexKeyPath::Str(s) => {
-            if !elidex_indexeddb::index::is_valid_key_path(&s) {
+            if !elidex_indexeddb::index::is_valid_key_path(&s, is_id_start, is_id_continue) {
                 return Err(value::dom_exc(
                     ctx,
                     "SyntaxError",

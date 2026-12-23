@@ -5,6 +5,7 @@
 
 use crate::backend::{BackendError, IdbBackend};
 use crate::key::IdbKey;
+use crate::key_path::{extract_key_from_json, KeyPathEval};
 use crate::key_range::IdbKeyRange;
 use crate::source::RecordSource;
 
@@ -271,7 +272,7 @@ pub fn update_current(
 
     // B15: If store has keyPath, validate the key in new_value matches the cursor key
     if let Ok((Some(kp), _)) = backend.get_store_meta(db_name, store_name) {
-        if let Some(new_key) = crate::ops::extract_key_from_value(new_value, &kp) {
+        if let KeyPathEval::Key(new_key) = extract_key_from_json(new_value, &kp, false) {
             if new_key != entry.primary_key {
                 return Err(BackendError::DataError(
                     "key extracted from value does not match cursor key".into(),
