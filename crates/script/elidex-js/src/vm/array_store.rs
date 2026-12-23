@@ -195,7 +195,7 @@ impl ArrayStore {
         let prior = self.sparse.take();
         for (i, p) in prior
             .into_iter()
-            .flat_map(|t| (*t).into_iter())
+            .flat_map(|t| Box::into_inner(t).into_iter())
             .chain([(index, property)])
         {
             if let Some(v) = plain(p) {
