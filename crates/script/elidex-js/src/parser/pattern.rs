@@ -10,6 +10,30 @@ use crate::token::TokenKind;
 use super::Parser;
 
 impl Parser<'_> {
+    /// §13.15.5. Assignment targets retain their expression nodes. Only
+    /// pattern positions are exempt, never computed keys or default values.
+    pub(super) fn accept_cover_pattern(&mut self, expr: NodeId<Expr>) {
+        if self.duplicate_proto.is_empty() {
+            return;
+        }
+        let mut pending = vec![expr];
+        while let Some(id) = pending.pop() {
+            match &self.exprs.get(id).kind {
+                ExprKind::Object(properties) => {
+                    self.duplicate_proto.remove(&id.index());
+                    pending.extend(properties.iter().filter_map(|p| p.value));
+                }
+                ExprKind::Array(elements) => {
+                    pending.extend(elements.iter().flatten().map(|e| match e {
+                        ArrayElement::Expression(id) | ArrayElement::Spread(id) => *id,
+                    }));
+                }
+                // An assignment's left side was handled at its own '='.
+                _ => {}
+            }
+        }
+    }
+
     /// Parse a binding pattern directly (for declarations, params).
     pub(crate) fn parse_binding_pattern_direct(&mut self) -> NodeId<Pattern> {
         if !self.enter_recursion() {
@@ -247,6 +271,7 @@ impl Parser<'_> {
                 })
             }
             ExprKind::Object(properties) => {
+                self.duplicate_proto.remove(&expr.index());
                 let mut pat_props = Vec::new();
                 let mut rest_pat = None;
                 for prop in properties {

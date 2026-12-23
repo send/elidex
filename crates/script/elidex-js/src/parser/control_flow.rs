@@ -145,6 +145,9 @@ impl Parser<'_> {
         let expr = self.parse_expression();
         self.context.no_in = saved_no_in;
 
+        if self.at_keyword(Keyword::In) || self.at_contextual_atom(self.atoms.of) {
+            self.accept_cover_pattern(expr);
+        }
         if self.at_keyword(Keyword::In) {
             // E10/§14.7.5: validate LHS is a valid assignment target
             if !self.is_valid_assign_target(expr, true) {
