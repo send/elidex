@@ -78,6 +78,41 @@ impl VmInner {
         self.globals.insert(name, JsValue::Object(ctor_id));
     }
 
+    /// ECMA-262 §27.1.4 and §27.1.5.2. Both prototypes are realm intrinsics.
+    pub(super) fn register_async_iterators(&mut self) {
+        use super::async_iter::{adapter_next, adapter_return, adapter_throw};
+        let parent = self.create_object_with_methods(&[]);
+        self.async_iterator_prototype = Some(parent);
+        let identity = self.create_native_with_arity(
+            "[Symbol.asyncIterator]",
+            super::natives_symbol::native_iterator_self,
+            0,
+        );
+        self.define_shaped_property(
+            parent,
+            PropertyKey::Symbol(self.well_known_symbols.async_iterator),
+            PropertyValue::Data(JsValue::Object(identity)),
+            PropertyAttrs::METHOD,
+        );
+        let adapter = self.create_object_with_methods(&[]);
+        self.async_from_sync_prototype = Some(adapter);
+        self.get_object_mut(adapter).prototype = Some(parent);
+        for (name, func) in [
+            ("next", adapter_next as NativeFn),
+            ("return", adapter_return),
+            ("throw", adapter_throw),
+        ] {
+            let id = self.create_native_with_arity(name, func, 1);
+            let key = PropertyKey::String(self.strings.intern(name));
+            self.define_shaped_property(
+                adapter,
+                key,
+                PropertyValue::Data(JsValue::Object(id)),
+                PropertyAttrs::METHOD,
+            );
+        }
+    }
+
     /// ECMA-262 §27.8.1. %GeneratorPrototype% inherits @@iterator.
     pub(super) fn register_generator_prototype(&mut self) {
         use super::natives_generator::{
