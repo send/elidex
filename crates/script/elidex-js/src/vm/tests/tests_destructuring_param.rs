@@ -182,7 +182,10 @@ fn arrow_param_shorthand_initializer() {
 fn arrow_params_with_trailing_comma() {
     assert_eq!(eval_number("((a,) => a)(3, 4);"), 3.0);
     assert_eq!(eval_number("((a, b,) => a * 10 + b)(1, 2);"), 12.0);
-    assert_eq!(eval_number("(async (a, b,) => a).length;"), 2.0);
+    assert_eq!(
+        eval_number("var r; (async (a, b,) => { r = a * 10 + b })(1, 2); r;"),
+        12.0
+    );
 }
 
 // ── Simple params remain unaffected by the new prologue ──

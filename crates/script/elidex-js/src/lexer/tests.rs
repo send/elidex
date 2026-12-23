@@ -814,6 +814,8 @@ fn numeric_and_truncated_escapes_are_errors() {
         r"`\8`",
         r"`\x`",
         r"`\u`",
+        r"`\1${x}`",
+        r"`${x}\1`",
     ] {
         let out = crate::parse_script(&format!("let x = {src};"));
         assert!(!out.errors.is_empty(), "{src}");
