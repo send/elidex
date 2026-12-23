@@ -46,6 +46,7 @@ pub(crate) use collect::collect_inline_items;
 pub use collect::{inline_child, InlineChild};
 pub(crate) use styled_run::InlineItem;
 pub use styled_run::StyledRun;
+pub(crate) use whitespace::collapses_away;
 pub(in crate::inline) use whitespace::is_collapsible_space;
 
 // ---------------------------------------------------------------------------
@@ -109,7 +110,7 @@ pub struct InlineFragConstraint {
 /// `content_origin` is the position of the parent's content area
 /// in layout coordinates, used to assign absolute positions to inline elements.
 ///
-/// `layout_child` dispatches layout for atomic inline-level boxes
+/// `env.dispatch` lays out atomic inline-level boxes
 /// (e.g. `display: inline-block`).
 ///
 /// Each line box's height is the maximum `line_height` of all runs on

@@ -38,7 +38,7 @@ fn grid_item_inline_blockified() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let style = dom
@@ -79,7 +79,7 @@ fn grid_item_inline_flex_to_flex() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let style = dom

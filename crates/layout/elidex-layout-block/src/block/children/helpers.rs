@@ -26,6 +26,8 @@ pub(super) fn used_inline_size(input: &LayoutInput<'_>, wm: WritingModeContext) 
 pub(super) struct InlineRunResult {
     /// Block-axis extent consumed by the inline run.
     pub block_extent: f32,
+    /// Whether the run has a line box. Collapsed white space between blocks has none.
+    pub has_lines: bool,
     pub first_baseline: Option<f32>,
     /// If fragmentation was applied, the line index after which to break.
     pub continuation: Option<crate::source_progress::SourceProgress>,
@@ -104,6 +106,7 @@ pub(super) fn flush_inline_run(
     // (block-axis extent) as `height`, which is the block extent we need.
     InlineRunResult {
         block_extent: result.height,
+        has_lines: result.line_count > 0,
         first_baseline: result.first_baseline,
         continuation: result.continuation,
     }
@@ -230,7 +233,7 @@ pub(super) fn layout_float(
     input: &LayoutInput<'_>,
     wm: WritingModeContext,
     cursor_block: f32,
-    layout_child: crate::ChildLayoutFn,
+    dispatch: crate::FormattingDispatch,
 ) {
     let child_style = crate::get_style(dom, child);
     let is_horizontal = wm.is_horizontal();
@@ -325,7 +328,7 @@ pub(super) fn layout_float(
         layout_generation: input.layout_generation,
         is_probe: input.is_probe,
     };
-    let child_box = layout_child(dom, child, &temp_input).layout_box;
+    let child_box = dispatch.layout(dom, child, &temp_input).layout_box;
     let content_width = child_box.content.size.width;
     let content_height = child_box.content.size.height;
 
@@ -367,7 +370,7 @@ pub(super) fn layout_float(
             elidex_plugin::Vector::new(final_block, final_inline)
         };
 
-    // Overwrite the LayoutBox that layout_child inserted at a temporary
+    // Overwrite the LayoutBox that `dispatch.layout` inserted at a temporary
     // position — hecs `insert_one` on an existing component is an upsert.
     let lb = LayoutBox {
         content: elidex_plugin::Rect::from_origin_size(final_origin, child_box.content.size),

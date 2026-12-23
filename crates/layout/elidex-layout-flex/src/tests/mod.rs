@@ -1,6 +1,6 @@
 use super::*;
 use elidex_ecs::Attributes;
-use elidex_layout_block::{layout_block_only, LayoutInput};
+use elidex_layout_block::{layout_block_only, LayoutInput, BLOCK_ONLY};
 use elidex_plugin::Point;
 use elidex_text::FontDatabase;
 
@@ -25,7 +25,7 @@ fn do_layout_flex(
     offset: Point,
     font_db: &FontDatabase,
     depth: u32,
-    layout_child: elidex_layout_block::ChildLayoutFn,
+    dispatch: elidex_layout_block::FormattingDispatch,
 ) -> LayoutBox {
     let input = LayoutInput {
         available_height_if_indefinite: None,
@@ -51,7 +51,7 @@ fn do_layout_flex(
         layout_generation: 0,
         is_probe: false,
     };
-    layout_flex(dom, entity, &input, layout_child).layout_box
+    layout_flex(dom, entity, &input, dispatch).layout_box
 }
 
 fn flex_container() -> ComputedStyle {
@@ -138,7 +138,7 @@ fn percentage_main_sizes_do_not_establish_the_automatic_minimum() {
             Point::ZERO,
             &FontDatabase::new(),
             0,
-            layout_block_only,
+            BLOCK_ONLY,
         );
         for child in children {
             let lb = get_lb(&dom, child);

@@ -270,6 +270,7 @@ impl Vm {
                 dom_registry: std::rc::Rc::new(
                     elidex_dom_api::registry::create_dom_registry_with_policy(spec_level_policy),
                 ),
+                promise_resolve: None,
                 promise_then: None,
                 promise_species_slot: None,
                 promise_species: None,
@@ -284,7 +285,10 @@ impl Vm {
                 #[cfg(feature = "engine")]
                 task_drain_depth: 0,
                 #[cfg(feature = "engine")]
-                rejections_reported_this_turn: false,
+                notification_started_this_turn: false,
+                #[cfg(feature = "engine")]
+                deferred_notifications: VecDeque::new(),
+                outstanding_rejections: HashSet::new(),
                 pending_rejections: Vec::new(),
                 error_prototype: None,
                 aggregate_error_prototype: None,

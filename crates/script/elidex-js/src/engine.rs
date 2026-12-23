@@ -371,6 +371,9 @@ impl ScriptEngine for ElidexJsEngine {
         // DOM mutation an earlier callback made is settled before a later
         // expired timer observes it. The `scripts_allowed` gate is transitive
         // (a script-disabled context never ran the `setTimeout`).
+        if !self.vm.inner.deferred_notifications.is_empty() {
+            self.settle_tasks_and_reactions();
+        }
         self.vm
             .inner
             .drain_timers(Instant::now())
@@ -559,12 +562,19 @@ impl HostDriver for ElidexJsEngine {
     }
 
     fn next_timer_deadline(&self) -> Option<Instant> {
+        // Wake the content loop as for an expired timer, even without input.
+        // Worker loops already call pump_once on recv_timeout.
+        if !self.vm.inner.deferred_notifications.is_empty() {
+            return Some(self.vm.inner.start_instant);
+        }
         self.vm.inner.next_timer_deadline()
     }
 
     fn has_queued_tasks(&self) -> bool {
         let vm = &self.vm.inner;
-        !vm.pending_tasks.is_empty() || !vm.pending_rejections.is_empty()
+        !vm.pending_tasks.is_empty()
+            || !vm.pending_rejections.is_empty()
+            || !vm.deferred_notifications.is_empty()
     }
 
     fn sw_controller_scope(&self) -> Option<url::Url> {

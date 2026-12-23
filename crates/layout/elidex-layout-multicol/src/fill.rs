@@ -37,6 +37,8 @@ pub struct ColumnFragment {
     /// Whether a run of inline content directly in the multicol goes over a break of
     /// this column.
     pub splits_run: bool,
+    /// Whether the content of this column is larger than the column.
+    pub overflows: bool,
 }
 
 /// One mid-break spanning child's per-column snapshot: its box-model geometry
@@ -122,7 +124,7 @@ fn ends_in_run(token: Option<&BreakToken>) -> bool {
 /// is a balance *target*, never a hard layout cap, so content that does not fit
 /// spills into overflow columns (CSS Multicol L1 §8.2) rather than being
 /// dropped. The balanced *search* probe instead passes `count + 1` — the
-/// minimal cap that still decides feasibility (`used_columns <= count`).
+/// minimal cap that still decides whether the content needs more columns.
 ///
 /// Uses `stack_block_children` with `FragmentainerContext` for proper
 /// fragmentation. Break tokens are passed between columns so that
@@ -176,7 +178,7 @@ pub fn fill_columns_sequential(
             dom,
             children,
             &col_input,
-            env.env.layout_child,
+            env.env.dispatch,
             true, // Each column establishes a BFC
             env.parent_entity,
         );
@@ -256,6 +258,7 @@ pub fn fill_columns_sequential(
             box_snapshots,
             splits_run: ends_in_run(result.break_token.as_ref())
                 || ends_in_run(carry_break_token.as_ref()),
+            overflows: result.overflows,
         });
 
         carry_break_token = result.break_token;
@@ -276,7 +279,7 @@ thread_local! {pub(crate) static BALANCE_LIMIT: std::cell::Cell<(bool, Option<f3
 ///
 /// Uses binary search to find the minimum column height at which the content
 /// fits into `geom.count` columns. `geom.count` is the balance *target* the
-/// feasibility test compares against (`used_columns <= count`), never a hard
+/// feasibility test compares the number of columns against, never a hard
 /// layout cap: when even `max_height` cannot fit the content in `geom.count`
 /// columns, the resolved height saturates at `max_height` and the surplus spills
 /// into overflow columns in the inline direction (CSS Multicol L1 §8.2) — the
@@ -312,11 +315,10 @@ pub fn fill_columns_balanced(
     }
 
     // Step 1: Unconstrained probe to get total content height.
-    let total_height = probe_total_height(dom, children, env);
-
-    if total_height <= 0.0 {
-        return (Vec::new(), 0.0);
-    }
+    // Content of no height still needs the definitive pass below: its text has lines and
+    // its descendants have boxes, which overflow. The search then has no range, and the
+    // columns are 0 high.
+    let total_height = probe_total_height(dom, children, env).max(0.0);
 
     let tallest_monolithic = find_tallest_monolithic(dom, children, env.col_ctx.wm);
 
@@ -338,9 +340,11 @@ pub fn fill_columns_balanced(
     // Step 3: Binary search — converge `high` toward the minimum fitting height.
     //
     // Feasibility of a height `mid` is "does the content fit in `<= count`
-    // columns?". The probe is capped at `count + 1` — the minimal cap that
-    // answers it: `used_columns <= count` ⇒ feasible (lower `high`); exactly
-    // `count + 1` ⇒ needs more than `count` columns, infeasible (raise `low`).
+    // columns, none of them with content larger than `mid`?". A column whose
+    // content overflows with nothing after it makes no further column, so the
+    // number of columns does not answer the second part. The probe is capped at
+    // `count + 1` — the minimal cap that answers the first: exactly `count + 1`
+    // ⇒ needs more than `count` columns, infeasible (raise `low`).
     // Capping at `count` instead would make `used_columns <= count` vacuously
     // true and collapse the search to `low`; capping higher (e.g. `u32::MAX`)
     // just lays out overflow columns the feasibility test ignores. (The
@@ -360,7 +364,9 @@ pub fn fill_columns_balanced(
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let used_columns = frags.len() as u32;
 
-        if used_columns <= env.geom.count {
+        // Content after the columns starts at their end, so it must not find any of
+        // their content there.
+        if used_columns <= env.geom.count && !frags.iter().any(|frag| frag.overflows) {
             high = mid;
         } else {
             low = mid;
@@ -414,7 +420,7 @@ fn probe_total_height(dom: &mut EcsDom, children: &[Entity], env: &ColumnFillEnv
         dom,
         children,
         &col_input,
-        env.env.layout_child,
+        env.env.dispatch,
         true,
         env.parent_entity,
     );

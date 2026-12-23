@@ -74,6 +74,7 @@ impl VmInner {
                 self.array_iterator_prototype,
                 self.string_iterator_prototype,
                 self.promise_species,
+                self.promise_resolve,
                 self.promise_then,
                 self.promise_constructor,
                 self.promise_prototype,
@@ -1154,6 +1155,8 @@ impl VmInner {
             #[cfg(feature = "engine")]
             pending_tasks: &self.pending_tasks,
             #[cfg(feature = "engine")]
+            deferred_notifications: &self.deferred_notifications,
+            #[cfg(feature = "engine")]
             active_cssom_rule_ids: &active_cssom_rule_ids,
             #[cfg(feature = "engine")]
             pending_fetches: &self.pending_fetches,
@@ -1411,6 +1414,9 @@ impl VmInner {
 
         // Remove dead weak keys at the fixed point before IDs can be reused.
         weak.prune(&mut self.objects, &self.gc_object_marks);
+
+        self.outstanding_rejections
+            .retain(|id| super::bit_get(&self.gc_object_marks, id.0));
 
         // 3. Sweep phase.
         let live_count = sweep_objects(

@@ -11,7 +11,7 @@ impl VmInner {
     /// Promise constructor + prototype (ECMA-262 §27.5).
     ///
     /// Registers `Promise` as a constructable native function with static
-    /// methods (`resolve`, `reject`, `all`, `allSettled`, `race`, `any`)
+    /// methods (`resolve`, `reject`, `all`, `allSettled`, `race`, `any`, `try`, `withResolvers`)
     /// and wires up `Promise.prototype.{then, catch, finally}`.  Promise
     /// instances are allocated with their prototype set by `do_new` via
     /// the `Promise.prototype` property lookup; the native constructor
@@ -20,20 +20,22 @@ impl VmInner {
     pub(super) fn register_promise_global(&mut self) {
         use super::natives_promise::{
             native_promise_constructor, native_promise_prototype_catch,
-            native_promise_prototype_then, native_promise_reject,
+            native_promise_prototype_then,
         };
-        use super::natives_promise_combinator::{
-            native_promise_all, native_promise_all_settled, native_promise_any,
-            native_promise_prototype_finally, native_promise_race,
-        };
-
-        use super::natives_promise_resolve::native_promise_resolve;
+        use super::natives_promise_finally::native_promise_prototype_finally;
         // Promise.prototype with `.then` / `.catch` / `.finally`.
         let proto_id = self.create_object_with_methods(&[
             ("then", native_promise_prototype_then as NativeFn),
             ("catch", native_promise_prototype_catch),
-            ("finally", native_promise_prototype_finally),
         ]);
+        let finally = self.create_native_with_arity("finally", native_promise_prototype_finally, 1);
+        let finally_key = PropertyKey::String(self.strings.intern("finally"));
+        self.define_shaped_property(
+            proto_id,
+            finally_key,
+            PropertyValue::Data(JsValue::Object(finally)),
+            PropertyAttrs::METHOD,
+        );
         self.promise_prototype = Some(proto_id);
 
         // Promise constructor (`new`-only per ECMA-262 §27.5.3.1 step 1
@@ -97,24 +99,7 @@ impl VmInner {
             PropertyAttrs::ES_BUILTIN_ACCESSOR,
         );
 
-        // Static methods: resolve / reject / all / allSettled / race / any.
-        for (name, func) in [
-            ("resolve", native_promise_resolve as NativeFn),
-            ("reject", native_promise_reject as NativeFn),
-            ("all", native_promise_all as NativeFn),
-            ("allSettled", native_promise_all_settled as NativeFn),
-            ("race", native_promise_race as NativeFn),
-            ("any", native_promise_any as NativeFn),
-        ] {
-            let fn_id = self.create_native_function(name, func);
-            let key = PropertyKey::String(self.strings.intern(name));
-            self.define_shaped_property(
-                ctor_id,
-                key,
-                PropertyValue::Data(JsValue::Object(fn_id)),
-                PropertyAttrs::METHOD,
-            );
-        }
+        self.install_promise_statics(ctor_id);
 
         let species_key = PropertyKey::Symbol(self.well_known_symbols.species);
         self.promise_species_slot = self
@@ -128,6 +113,45 @@ impl VmInner {
             });
         let name = self.strings.intern("Promise");
         self.globals.insert(name, JsValue::Object(ctor_id));
+    }
+
+    /// ECMA-262 §27.5.4. Install before recording the final species slot.
+    fn install_promise_statics(&mut self, ctor_id: super::value::ObjectId) {
+        use super::natives_promise::native_promise_reject;
+        use super::natives_promise_combinator::{
+            native_promise_all, native_promise_all_settled, native_promise_any, native_promise_race,
+        };
+        use super::natives_promise_resolve::native_promise_resolve;
+
+        use super::natives_promise_capability::{
+            native_promise_try, native_promise_with_resolvers,
+        };
+        for (name, func) in [
+            ("resolve", native_promise_resolve as NativeFn),
+            ("reject", native_promise_reject as NativeFn),
+            ("all", native_promise_all),
+            ("allSettled", native_promise_all_settled),
+            ("race", native_promise_race),
+            ("any", native_promise_any),
+            ("try", native_promise_try),
+            ("withResolvers", native_promise_with_resolvers),
+        ] {
+            let fn_id = match name {
+                "try" => self.create_native_with_arity(name, func, 1),
+                "withResolvers" => self.create_native_with_arity(name, func, 0),
+                _ => self.create_native_function(name, func),
+            };
+            if name == "resolve" {
+                self.promise_resolve = Some(fn_id);
+            }
+            let key = PropertyKey::String(self.strings.intern(name));
+            self.define_shaped_property(
+                ctor_id,
+                key,
+                PropertyValue::Data(JsValue::Object(fn_id)),
+                PropertyAttrs::METHOD,
+            );
+        }
     }
 
     /// ECMA-262 §27.1.4 and §27.1.5.2. Both prototypes are realm intrinsics.

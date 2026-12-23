@@ -756,12 +756,7 @@ fn mixed_image_height_transfers_through_the_natural_ratio() {
                 },
             )
             .unwrap();
-        layout_block_inner(
-            &mut dom,
-            root,
-            &base_input(&fonts),
-            crate::layout_block_only,
-        );
+        layout_block_inner(&mut dom, root, &base_input(&fonts), crate::BLOCK_ONLY);
         let lb = dom.world().get::<&LayoutBox>(img).unwrap();
         assert_eq!(lb.content.size, elidex_plugin::Size::new(100., 50.));
     }
@@ -826,20 +821,28 @@ fn image_is_solved_once_before_dispatch_on_both_paths() {
             100.
         });
         replaced::SOLVE_COUNT.set(0);
-        layout_block_inner(&mut dom, root, &base_input(&fonts), |dom, child, input| {
-            let basis = EXPECTED.get();
-            assert_eq!(input.basis.size.height, Some(basis));
-            assert_eq!(
-                (input.assigned.content.width, input.assigned.content.height),
-                (Some(basis), Some(basis / 2.))
-            );
-            let outcome = crate::layout_block_only(dom, child, input);
-            assert_eq!(
-                outcome.layout_box.content.size,
-                elidex_plugin::Size::new(basis, basis / 2.)
-            );
-            outcome
-        });
+        layout_block_inner(
+            &mut dom,
+            root,
+            &base_input(&fonts),
+            crate::FormattingDispatch::new(
+                |dom, child, input| {
+                    let basis = EXPECTED.get();
+                    assert_eq!(input.basis.size.height, Some(basis));
+                    assert_eq!(
+                        (input.assigned.content.width, input.assigned.content.height),
+                        (Some(basis), Some(basis / 2.))
+                    );
+                    let outcome = crate::layout_block_only(dom, child, input);
+                    assert_eq!(
+                        outcome.layout_box.content.size,
+                        elidex_plugin::Size::new(basis, basis / 2.)
+                    );
+                    outcome
+                },
+                crate::intrinsic::compute_block_intrinsic,
+            ),
+        );
         assert_eq!(replaced::SOLVE_COUNT.get(), 1, "{position:?}");
     }
 }
@@ -870,11 +873,19 @@ fn vertical_owner_preserves_missing_and_zero_height_for_flex_and_columns() {
             let mut input = base_input(&fonts);
             input.basis.size.height = None;
             SEEN.set((false, None));
-            layout_block_inner(&mut dom, parent, &input, |dom, child, input| {
-                assert_eq!(input.basis.size.width, Some(90.));
-                SEEN.set((true, input.basis.size.height));
-                crate::layout_block_only(dom, child, input)
-            });
+            layout_block_inner(
+                &mut dom,
+                parent,
+                &input,
+                crate::FormattingDispatch::new(
+                    |dom, child, input| {
+                        assert_eq!(input.basis.size.width, Some(90.));
+                        SEEN.set((true, input.basis.size.height));
+                        crate::layout_block_only(dom, child, input)
+                    },
+                    crate::intrinsic::compute_block_intrinsic,
+                ),
+            );
             assert_eq!(SEEN.get(), (true, height), "{display:?}");
         }
     }

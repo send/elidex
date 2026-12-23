@@ -36,6 +36,9 @@ pub struct StackResult {
     pub first_baseline: Option<f32>,
     /// Break token if layout was interrupted by a fragmentainer break.
     pub break_token: Option<BreakToken>,
+    /// Whether the content laid out here, up to `break_token` if there is one, is larger
+    /// than the space the fragmentainer has. No token says only that no content is left.
+    pub overflows: bool,
     /// Propagated forced break-before from first child (CSS Frag L3 §3.1.1).
     pub propagated_break_before: Option<BreakValue>,
     /// Propagated forced break-after from last child (CSS Frag L3 §3.1.1).

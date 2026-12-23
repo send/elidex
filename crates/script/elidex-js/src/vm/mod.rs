@@ -11,6 +11,7 @@ mod array_length;
 mod array_like;
 mod array_mutation;
 mod array_sort;
+mod array_store;
 mod async_iter;
 pub mod coerce;
 pub(crate) mod coerce_format;
@@ -63,6 +64,7 @@ mod natives_object;
 mod natives_promise;
 mod natives_promise_capability;
 mod natives_promise_combinator;
+mod natives_promise_finally;
 mod natives_promise_reaction;
 mod natives_promise_resolve;
 mod natives_regexp;
@@ -355,6 +357,8 @@ pub(crate) struct VmInner {
     /// independent side enforces the CLAUDE.md "Layering mandate".
     #[cfg(feature = "engine")]
     pub(crate) dom_registry: std::rc::Rc<elidex_dom_api::registry::DomHandlerRegistry>,
+    /// Original %Promise%.resolve, independent of later replacement or deletion.
+    pub(crate) promise_resolve: Option<ObjectId>,
     /// Intrinsic then identity for the internal combinator subscription.
     pub(crate) promise_then: Option<ObjectId>,
     pub(crate) promise_species_slot: Option<(shape::ShapeId, u16)>,
@@ -373,10 +377,11 @@ pub(crate) struct VmInner {
     /// Reentrancy guard — nonzero while a drain is in progress, so nested
     /// eval/listener calls don't reorder the rest of the queue.
     pub(crate) microtask_drain_depth: u32,
-    /// Rejected promises with no reject handler attached at settle time.
-    /// End-of-drain scan warns on entries still `Rejected && !handled`.
-    /// PromiseRejectionEvent dispatch ships with PR3.
+    /// HTML §8.1.4.7. Both lists contain only this VM's IDs. Document teardown
+    /// clears both, ordinary unbind preserves them for the same global.
     pub(crate) pending_rejections: Vec<ObjectId>,
+    /// Weak: GC removes dead IDs before their slots can be reused.
+    pub(crate) outstanding_rejections: HashSet<ObjectId>,
     /// Error.prototype (§20.5.3) — shared by Error and the built-in
     /// error subclasses (TypeError, RangeError, …, AggregateError).
     pub(crate) error_prototype: Option<ObjectId>,
@@ -2781,12 +2786,11 @@ pub(crate) struct VmInner {
     /// drain-depth invariant.
     #[cfg(feature = "engine")]
     pub(crate) task_drain_depth: u32,
-    /// Set from the task that reports rejected promises to the end of the
-    /// turn that runs it ([`Self::settle_tasks_and_reactions`]): promises
-    /// rejected meanwhile are reported in a later turn, so that a listener
-    /// that rejects a promise each time cannot keep the turn from ending.
+    /// Set by the first notification until the next VM-defined outer turn.
     #[cfg(feature = "engine")]
-    pub(crate) rejections_reported_this_turn: bool,
+    pub(crate) notification_started_this_turn: bool,
+    #[cfg(feature = "engine")]
+    pub(crate) deferred_notifications: VecDeque<host::pending_tasks::PendingTask>,
 }
 
 /// The elidex-js bytecode VM.

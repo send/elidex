@@ -15,9 +15,58 @@ use super::super::value::{
 };
 use super::{depth_exceeded, MAX_JSON_DEPTH};
 
+// Limit output incrementally in UTF-16 units. A logical array length
+// alone cannot decide failure before earlier getters run.
+#[derive(Default)]
+struct Output {
+    text: String,
+    units: usize,
+}
+
+impl Output {
+    fn push_str(&mut self, s: &str) -> Result<(), VmError> {
+        let count = if s.is_ascii() {
+            s.len()
+        } else {
+            s.encode_utf16().count()
+        };
+        if count > super::super::ops::STRING_LEN_LIMIT - self.units {
+            return Err(VmError::range_error("Invalid string length"));
+        }
+        self.text
+            .try_reserve(s.len())
+            .map_err(|_| VmError::range_error("JSON allocation failed"))?;
+        self.text.push_str(s);
+        self.units += count;
+        Ok(())
+    }
+
+    #[inline]
+    fn push(&mut self, c: char) -> Result<(), VmError> {
+        let count = c.len_utf16();
+        if count > super::super::ops::STRING_LEN_LIMIT - self.units {
+            return Err(VmError::range_error("Invalid string length"));
+        }
+        self.text
+            .try_reserve(c.len_utf8())
+            .map_err(|_| VmError::range_error("JSON allocation failed"))?;
+        self.text.push(c);
+        self.units += count;
+        Ok(())
+    }
+
+    fn escape(&mut self, unit: u16) -> Result<(), VmError> {
+        let mut buf = *b"\\u0000";
+        for (shift, digit) in buf[2..].iter_mut().rev().enumerate() {
+            *digit = b"0123456789abcdef"[usize::from((unit >> (4 * shift)) & 15)];
+        }
+        self.push_str(std::str::from_utf8(&buf).unwrap())
+    }
+}
+
 /// Serialization state for `JSON.stringify`.
 struct JsonSerializer {
-    output: String,
+    output: Output,
     /// Object stack for circular reference detection.  Also serves as the
     /// depth counter for recursion-limit enforcement.
     stack: Vec<ObjectId>,
@@ -48,7 +97,66 @@ impl JsonSerializer {
         value: JsValue,
         holder: ObjectId,
         key: JsValue,
+        member: Option<(StringId, bool)>,
     ) -> Result<bool, VmError> {
+        let Some(val) = self.prepare_property(ctx, value, holder, key, member)? else {
+            return Ok(false);
+        };
+        let JsValue::Object(obj_id) = val else {
+            return self.serialize_scalar(ctx, val);
+        };
+        // A conversion can return a new object with no other live owner.
+        let mut roots = ctx.vm.push_stack_scope();
+        roots.stack.push(val);
+        let ctx = &mut NativeContext::new_call(&mut roots);
+        if matches!(ctx.get_object(obj_id).kind, ObjectKind::Array { .. }) {
+            self.serialize_array(ctx, obj_id)
+        } else {
+            self.serialize_object(ctx, obj_id)
+        }
+    }
+
+    // §25.5.4.5 step 8. Omitted members consume no output space. Run
+    // observable conversions before charging even the separator or key.
+    #[inline(never)]
+    fn prepare_property(
+        &mut self,
+        ctx: &mut NativeContext<'_>,
+        value: JsValue,
+        holder: ObjectId,
+        key: JsValue,
+        member: Option<(StringId, bool)>,
+    ) -> Result<Option<JsValue>, VmError> {
+        let val = if self.replacer_fn.is_none() && !matches!(value, JsValue::Object(_)) {
+            value
+        } else {
+            let mut roots = ctx.vm.push_stack_scope();
+            roots.stack.push(value);
+            self.prepare_value(&mut NativeContext::new_call(&mut roots), value, holder, key)?
+        };
+        match val {
+            JsValue::Empty | JsValue::Undefined | JsValue::Symbol(_) => return Ok(None),
+            JsValue::Object(id) if ctx.get_object(id).kind.is_callable() => return Ok(None),
+            JsValue::BigInt(_) => {
+                return Err(VmError::type_error("Do not know how to serialize a BigInt"))
+            }
+            _ => {}
+        }
+        if let Some((name, first)) = member {
+            self.write_key(ctx, name, first)?;
+        }
+        Ok(Some(val))
+    }
+
+    // Keep callback and formatting temporaries off the recursive stack.
+    #[inline(never)]
+    fn prepare_value(
+        &self,
+        ctx: &mut NativeContext<'_>,
+        value: JsValue,
+        holder: ObjectId,
+        key: JsValue,
+    ) -> Result<JsValue, VmError> {
         // Normalize Empty (sparse hole) to Undefined so user code never sees it.
         let mut val = value.or_undefined();
 
@@ -81,11 +189,13 @@ impl JsonSerializer {
             }
         }
 
+        ctx.vm.stack.push(val);
         // Step 3: If replacer function, call it.
         if let Some(replacer) = self.replacer_fn {
             val = ctx.call_function(replacer, JsValue::Object(holder), &[key, val])?;
         }
 
+        ctx.vm.stack.push(val);
         // Step 4 (§25.5.4.2 SerializeJSONProperty): unwrap wrapper objects.
         // Only an Object can be a wrapper, so guard here — a primitive leaf (the
         // common case) skips the out-of-line call entirely. `unwrap_wrapper_value`
@@ -96,48 +206,48 @@ impl JsonSerializer {
             val = unwrap_wrapper_value(ctx, val, obj_id)?;
         }
 
+        Ok(val)
+    }
+
+    #[inline(never)]
+    fn serialize_scalar(&mut self, ctx: &NativeContext<'_>, val: JsValue) -> Result<bool, VmError> {
         // Step 5+: Type-specific serialization.
         match val {
             JsValue::Null => {
-                self.output.push_str("null");
+                self.output.push_str("null")?;
                 Ok(true)
             }
             JsValue::Boolean(true) => {
-                self.output.push_str("true");
+                self.output.push_str("true")?;
                 Ok(true)
             }
             JsValue::Boolean(false) => {
-                self.output.push_str("false");
+                self.output.push_str("false")?;
                 Ok(true)
             }
             JsValue::Number(n) => {
                 if n.is_finite() {
-                    write_number_es(n, &mut self.output);
+                    self.index_buf.clear();
+                    // Small nonnegative integers have the same decimal form
+                    // in ECMA-262 §7.1.12.1 and Rust, including numeric -0.
+                    if let Some(i) = super::super::ops::try_as_array_index(n) {
+                        let _ = write!(self.index_buf, "{i}");
+                    } else {
+                        write_number_es(n, &mut self.index_buf);
+                    }
+                    self.output.push_str(&self.index_buf)?;
                 } else {
                     // NaN, Infinity, -Infinity → "null"
-                    self.output.push_str("null");
+                    self.output.push_str("null")?;
                 }
                 Ok(true)
             }
             JsValue::String(id) => {
                 let units = ctx.get_u16(id);
-                quote(units, &mut self.output);
+                quote(units, &mut self.output)?;
                 Ok(true)
             }
-            JsValue::BigInt(_) => Err(VmError::type_error("Do not know how to serialize a BigInt")),
-            JsValue::Object(obj_id) => {
-                if ctx.get_object(obj_id).kind.is_callable() {
-                    return Ok(false); // skip
-                }
-                let is_array = matches!(ctx.get_object(obj_id).kind, ObjectKind::Array { .. });
-                if is_array {
-                    self.serialize_array(ctx, obj_id)
-                } else {
-                    self.serialize_object(ctx, obj_id)
-                }
-            }
-            // undefined, Symbol → skip (holes normalized to Undefined above)
-            JsValue::Empty | JsValue::Undefined | JsValue::Symbol(_) => Ok(false),
+            _ => unreachable!("prepare_property filters non-JSON values"),
         }
     }
 
@@ -158,9 +268,9 @@ impl JsonSerializer {
 
         let len = ctx.get_object(obj_id).kind.array_len().unwrap_or_default();
 
-        self.output.push('[');
+        self.output.push('[')?;
         if len == 0 {
-            self.output.push(']');
+            self.output.push(']')?;
             self.stack.pop();
             return Ok(true);
         }
@@ -176,11 +286,11 @@ impl JsonSerializer {
 
         for i in 0..len {
             if i > 0 {
-                self.output.push(',');
+                self.output.push(',')?;
             }
             if has_gap {
-                self.output.push('\n');
-                self.output.push_str(&self.indent);
+                self.output.push('\n')?;
+                self.output.push_str(&self.indent)?;
             }
 
             // Read element via Get semantics (includes prototype lookup for holes).
@@ -199,22 +309,48 @@ impl JsonSerializer {
             } else {
                 JsValue::Undefined
             };
-            let wrote = self.serialize_property(ctx, elem, obj_id, key)?;
+            let wrote = self.serialize_property(ctx, elem, obj_id, key, None)?;
             if !wrote {
                 // undefined/Symbol/Function in array → "null"
-                self.output.push_str("null");
+                self.output.push_str("null")?;
             }
         }
 
         if has_gap {
             self.indent = prev_indent;
-            self.output.push('\n');
-            self.output.push_str(&self.indent);
+            self.output.push('\n')?;
+            self.output.push_str(&self.indent)?;
         }
-        self.output.push(']');
+        self.output.push(']')?;
 
         self.stack.pop();
         Ok(true)
+    }
+
+    #[inline(never)]
+    fn write_key(
+        &mut self,
+        ctx: &NativeContext<'_>,
+        key_sid: StringId,
+        first: bool,
+    ) -> Result<(), VmError> {
+        let has_gap = !self.gap.is_empty();
+        if !first {
+            self.output.push(',')?;
+        }
+        if has_gap {
+            self.output.push('\n')?;
+            self.output.push_str(&self.indent)?;
+        }
+        // Write key.
+        let key_units = ctx.get_u16(key_sid);
+        quote(key_units, &mut self.output)?;
+        self.output.push(':')?;
+        if has_gap {
+            self.output.push(' ')?;
+        }
+
+        Ok(())
     }
 
     /// §25.5.4.5 SerializeJSONObject
@@ -245,7 +381,7 @@ impl JsonSerializer {
             collect_own_keys_es_order(ctx.vm, obj_id)?
         };
 
-        self.output.push('{');
+        self.output.push('{')?;
 
         let has_gap = !self.gap.is_empty();
         let prev_indent = if has_gap {
@@ -261,40 +397,25 @@ impl JsonSerializer {
             let key_pk = PropertyKey::String(key_sid);
             let val = ctx.get_property_value(obj_id, key_pk)?;
 
-            // Try to serialize. If skip, don't emit this key at all.
-            let before_len = self.output.len();
-            if !first {
-                self.output.push(',');
-            }
-            if has_gap {
-                self.output.push('\n');
-                self.output.push_str(&self.indent);
-            }
-            // Write key.
-            let key_units = ctx.get_u16(key_sid);
-            quote(key_units, &mut self.output);
-            self.output.push(':');
-            if has_gap {
-                self.output.push(' ');
-            }
-
-            let wrote = self.serialize_property(ctx, val, obj_id, JsValue::String(key_sid))?;
-            if wrote {
+            if self.serialize_property(
+                ctx,
+                val,
+                obj_id,
+                JsValue::String(key_sid),
+                Some((key_sid, first)),
+            )? {
                 first = false;
-            } else {
-                // Revert: this property produces undefined/Symbol/Function.
-                self.output.truncate(before_len);
             }
         }
 
         if !first && has_gap {
             self.indent = prev_indent;
-            self.output.push('\n');
-            self.output.push_str(&self.indent);
+            self.output.push('\n')?;
+            self.output.push_str(&self.indent)?;
         } else if first && has_gap {
             self.indent = prev_indent;
         }
-        self.output.push('}');
+        self.output.push('}')?;
 
         self.stack.pop();
         Ok(true)
@@ -303,23 +424,22 @@ impl JsonSerializer {
 
 /// JSON string escaping: surround with `"` and escape special characters.
 /// Operates on WTF-16 code units to correctly handle lone surrogates.
-fn quote(units: &[u16], output: &mut String) {
-    output.reserve(units.len() + 2);
-    output.push('"');
+fn quote(units: &[u16], output: &mut Output) -> Result<(), VmError> {
+    output.push('"')?;
     let mut i = 0;
     while i < units.len() {
         let c = units[i];
         match c {
-            0x08 => output.push_str("\\b"),
-            0x09 => output.push_str("\\t"),
-            0x0A => output.push_str("\\n"),
-            0x0C => output.push_str("\\f"),
-            0x0D => output.push_str("\\r"),
-            0x22 => output.push_str("\\\""),
-            0x5C => output.push_str("\\\\"),
+            0x08 => output.push_str("\\b")?,
+            0x09 => output.push_str("\\t")?,
+            0x0A => output.push_str("\\n")?,
+            0x0C => output.push_str("\\f")?,
+            0x0D => output.push_str("\\r")?,
+            0x22 => output.push_str("\\\"")?,
+            0x5C => output.push_str("\\\\")?,
             0x00..=0x1F => {
                 // Other control characters → \uXXXX
-                let _ = write!(output, "\\u{c:04x}");
+                output.escape(c)?;
             }
             // Surrogate pair handling
             0xD800..=0xDBFF => {
@@ -329,29 +449,30 @@ fn quote(units: &[u16], output: &mut String) {
                         let cp =
                             0x10000 + ((u32::from(c) - 0xD800) << 10) + (u32::from(lo) - 0xDC00);
                         if let Some(ch) = char::from_u32(cp) {
-                            output.push(ch);
+                            output.push(ch)?;
                         }
                         i += 2;
                         continue;
                     }
                 }
                 // Lone high surrogate → \uXXXX
-                let _ = write!(output, "\\u{c:04x}");
+                output.escape(c)?;
             }
             0xDC00..=0xDFFF => {
                 // Lone low surrogate → \uXXXX
-                let _ = write!(output, "\\u{c:04x}");
+                output.escape(c)?;
             }
             _ => {
                 // BMP character → emit as UTF-8.
                 if let Some(ch) = char::from_u32(u32::from(c)) {
-                    output.push(ch);
+                    output.push(ch)?;
                 }
             }
         }
         i += 1;
     }
-    output.push('"');
+    output.push('"')?;
+    Ok(())
 }
 
 /// Entry point for `JSON.stringify(value, replacer?, space?)`.
@@ -498,7 +619,7 @@ fn stringify_impl(
 
     let to_json_key = ctx.vm.well_known.to_json;
     let mut serializer = JsonSerializer {
-        output: String::with_capacity(128),
+        output: Output::default(),
         stack: Vec::new(),
         indent: String::new(),
         gap,
@@ -510,10 +631,10 @@ fn stringify_impl(
     };
 
     let wrote =
-        serializer.serialize_property(ctx, value, wrapper_id, JsValue::String(empty_key))?;
+        serializer.serialize_property(ctx, value, wrapper_id, JsValue::String(empty_key), None)?;
 
     if wrote {
-        Ok(Some(serializer.output))
+        Ok(Some(serializer.output.text))
     } else {
         Ok(None)
     }
@@ -578,4 +699,21 @@ fn compute_gap(ctx: &mut NativeContext<'_>, space: JsValue) -> Result<String, Vm
         }
         _ => String::new(),
     })
+}
+
+#[cfg(test)]
+mod output_tests {
+    use super::*;
+    #[test]
+    fn count_utf16_including_quotes_and_escapes() {
+        let limit = crate::vm::ops::STRING_LEN_LIMIT;
+        let mut out = Output {
+            text: String::new(),
+            units: limit - 10,
+        };
+        quote(&[0xd83d, 0xde00, 0xd800], &mut out).unwrap();
+        assert_eq!(out.units, limit);
+        assert!(out.push(' ').is_err());
+        assert_eq!(out.text, "\"😀\\ud800\"");
+    }
 }

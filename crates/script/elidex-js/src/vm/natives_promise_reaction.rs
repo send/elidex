@@ -160,7 +160,7 @@ pub(super) fn subscribe_then(
 /// derived Promise that settles on each reaction's result; a
 /// [`ReactionTarget::Internal`] elides that wasted allocation for internal
 /// subscribers (async driver continuations, stream steps, Promise
-/// combinator per-item reactions) that don't observe the derived promise,
+/// combinator reactions with intrinsic outer and child capabilities),
 /// and names the owner a failed handler call settles.
 ///
 /// The capability-bearing path is the user-visible `.then` / `.catch` /
@@ -186,6 +186,12 @@ pub(super) fn then_impl_internal(
     // Inspect the source promise's status; if still Pending, attach
     // reactions.  Otherwise queue the matching reaction immediately so that
     // `.then` on an already-settled promise still fires asynchronously.
+    // HTML §8.1.6.4: only the first subscription after notification
+    // removes the promise from the outstanding weak set.
+    if vm.outstanding_rejections.remove(&src) {
+        #[cfg(feature = "engine")]
+        vm.queue_task(super::host::pending_tasks::PendingTask::RejectionHandled { promise: src });
+    }
     let (status, resolution) = {
         let ObjectKind::Promise(state) = &mut vm.get_object_mut(src).kind else {
             unreachable!("then_impl_internal caller verified Promise kind");

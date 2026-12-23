@@ -40,7 +40,7 @@ fn idempotent_anonymous_row_relayout() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
 
     // Count anonymous rows.
@@ -59,7 +59,7 @@ fn idempotent_anonymous_row_relayout() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
 
     let count2 = dom
@@ -104,7 +104,7 @@ fn anonymous_row_marker_preserved() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
 
     // The anonymous row should have AnonymousTableMarker.
@@ -131,7 +131,7 @@ fn no_anonymous_row_without_direct_cells() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
 
     let anon_count = dom
@@ -199,7 +199,7 @@ fn non_cell_content_wrapped_in_anonymous_cell() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
 
     // The span should have been laid out (via anonymous cell wrapping).
@@ -266,7 +266,7 @@ fn mixed_cell_and_non_cell_in_row() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
 
     // All three elements should have layout boxes.
@@ -312,7 +312,7 @@ fn idempotent_non_cell_wrapping() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
     let count1 = dom
         .composed_children(tr)
@@ -328,7 +328,7 @@ fn idempotent_non_cell_wrapping() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
     let count2 = dom
         .composed_children(tr)
@@ -381,7 +381,7 @@ fn row_group_non_row_children_wrapped() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
 
     // The cell should have been laid out successfully.
@@ -468,7 +468,7 @@ fn row_group_mixed_row_and_non_row() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
 
     assert!(dom.world().get::<&LayoutBox>(td1).is_ok());
@@ -540,7 +540,7 @@ fn multiple_non_cell_runs_get_separate_anonymous_cells() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
 
     // Should have exactly 2 anonymous cells (one per non-cell run).
@@ -624,7 +624,7 @@ fn empty_row_group_does_not_break_layout() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
     assert!(dom.world().get::<&LayoutBox>(td).is_ok());
 }
@@ -670,7 +670,7 @@ fn anonymous_row_inherits_parent_style() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
 
     // Find the anonymous row.

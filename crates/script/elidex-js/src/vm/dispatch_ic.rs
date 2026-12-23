@@ -29,7 +29,9 @@ impl VmInner {
             // populated a prototype IC for this array's own length.
             if matches!(self.get_object(obj_id).kind, ObjectKind::Array { .. }) {
                 let name = self.constant_to_string_id(func_id, name_idx)?;
-                if name == self.well_known.length {
+                if name == self.well_known.length
+                    || super::coerce_format::parse_array_index_u32(self.strings.get(name)).is_some()
+                {
                     return self.get_property_val(obj_val, name);
                 }
             }

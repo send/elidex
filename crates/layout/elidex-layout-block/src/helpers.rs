@@ -323,7 +323,7 @@ pub fn composed_children_flat(dom: &EcsDom, entity: Entity) -> Vec<Entity> {
 
 /// Flatten `display: contents` entities in a child list.
 ///
-/// CSS Display Level 3 2.8: `display: contents` elements do not generate
+/// CSS Display Level 3 §2.5: `display: contents` elements do not generate
 /// a box -- their children participate in the parent's formatting context
 /// as if the element did not exist.
 ///

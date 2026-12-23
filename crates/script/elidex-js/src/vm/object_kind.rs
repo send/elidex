@@ -46,6 +46,17 @@ use super::value::{
     ObjectId, StringId, StringIterState, SymbolId,
 };
 
+/// ECMA-262 §27.5.5.3. The outer handler starts cleanup. The inner
+/// handler restores the original completion once cleanup fulfills.
+#[derive(Clone, Copy, Debug)]
+pub enum FinallyAction {
+    Cleanup {
+        callback: ObjectId,
+        constructor: ObjectId,
+    },
+    Restore(JsValue),
+}
+
 /// Discriminator for [`ObjectKind::DOMTokenList`] indicating which
 /// content attribute backs the wrapper.  Slot
 /// `#11-tags-T2a-url-bearing` (CRIT-2 Option A — separate per-attr
@@ -110,15 +121,6 @@ impl ObserverKind {
     }
 }
 
-/// Object.seal / Object.freeze apply uniformly to existing dense slots.
-/// Unlike preventExtensions, both forbid removing a present index.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum ElementIntegrity {
-    Ordinary,
-    Sealed,
-    Frozen,
-}
-
 /// The internal kind of an object.
 pub enum ObjectKind {
     /// Plain `{}` object.
@@ -133,13 +135,9 @@ pub enum ObjectKind {
         target: elidex_script_session::NavigableId,
         method: ObjectId,
     },
-    /// Array with dense element storage.
+    /// ECMA-262 §10.4.2 Array exotic object.
     Array {
-        elements: Vec<JsValue>,
-        length_writable: bool,
-        element_integrity: ElementIntegrity,
-        /// Numeric names in storage pending the single index store (4b).
-        indexed_descriptors: usize,
+        store: super::array_store::ArrayStore,
     },
     /// A compiled JS function (closure).
     Function(FunctionObject),
@@ -245,12 +243,8 @@ pub enum ObjectKind {
     /// state handle + the index the callback should write, so the native
     /// function pointer itself stays stateless.
     PromiseCombinatorStep(PromiseCombinatorStep),
-    /// `Promise.prototype.finally` wrapper step — calls `on_finally()` and
-    /// then passes through the original value (or re-throws the original
-    /// reason).  Thenable assimilation on the `on_finally` return value is
-    /// deferred (see PR2 plan "Test262 alignment").
     PromiseFinallyStep {
-        on_finally: ObjectId,
+        action: FinallyAction,
         is_reject: bool,
     },
     /// An ECMA-262 §27.8 Generator object.  Created by a generator function

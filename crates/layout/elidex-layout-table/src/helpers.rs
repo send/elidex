@@ -292,7 +292,7 @@ pub(crate) fn compute_column_widths(
                         ),
                         ..LayoutInput::probe(env, available)
                     };
-                    let lb = (env.layout_child)(dom, cell.entity, &input).layout_box;
+                    let lb = env.dispatch.layout(dom, cell.entity, &input).layout_box;
                     lb.content.size.width + horizontal_pb(&lb.padding, &lb.border)
                 };
                 let mut min_w = measure(1.);

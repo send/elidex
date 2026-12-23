@@ -62,7 +62,7 @@ fn multi_style_line_height_uses_max() {
     let children = dom.composed_children(parent);
     let env = crate::LayoutEnv {
         font_db: &font_db,
-        layout_child: crate::layout_block_only,
+        dispatch: crate::BLOCK_ONLY,
         depth: 0,
         scroll_limits: crate::ScrollLimits::default(),
         viewport: None,

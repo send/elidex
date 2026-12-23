@@ -119,7 +119,7 @@ pub(in crate::vm) fn object_group_by(
                     _ => unreachable!("GroupBy property mode applies ToPropertyKey"),
                 };
                 let array = vm.create_array_object(values);
-                vm.upsert_data_property(id, property, JsValue::Object(array), PropertyAttrs::DATA);
+                vm.upsert_data_property(id, property, JsValue::Object(array), PropertyAttrs::DATA)?;
             }
             Ok(JsValue::Object(id))
         })

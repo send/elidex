@@ -335,6 +335,7 @@ builtin_properties! {
             name,
             &[
                 "block",
+                "flow-root",
                 "inline",
                 "inline-block",
                 "none",

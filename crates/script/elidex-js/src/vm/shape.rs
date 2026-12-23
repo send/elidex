@@ -154,6 +154,7 @@ pub enum TransitionKey {
 ///
 /// All fields are `pub(crate)` — only VM internals access them directly.
 pub struct Shape {
+    pub(crate) has_index: bool,
     /// Cached child-shape transitions.
     pub(crate) transitions: HashMap<TransitionKey, ShapeId>,
     /// O(1) key → slot index lookup.
@@ -167,6 +168,7 @@ impl Shape {
     /// Create the root (empty) shape.
     pub fn root() -> Self {
         Self {
+            has_index: false,
             transitions: HashMap::new(),
             property_map: HashMap::new(),
             ordered_entries: Vec::new(),

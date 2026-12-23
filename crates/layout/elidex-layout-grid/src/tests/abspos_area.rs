@@ -50,7 +50,7 @@ fn area_size(start: f32, end: &GridLine) -> elidex_plugin::Size {
         Point::new(start, start),
         &FontDatabase::new(),
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
     get_layout(&dom, child).content.size
 }
