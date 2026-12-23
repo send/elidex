@@ -167,6 +167,15 @@ fn generator_destructuring_param() {
     );
 }
 
+// ── Shorthand initializers in arrow params ──
+
+#[test]
+fn arrow_param_shorthand_initializer() {
+    assert_eq!(eval_number("(({x = 1}) => x)({});"), 1.0);
+    assert_eq!(eval_number("(({a: {x = 1}}) => x)({a: {}});"), 1.0);
+    assert_eq!(eval_number("(({f = ({y = 2}) => y}) => f({}))({});"), 2.0);
+}
+
 // ── Simple params remain unaffected by the new prologue ──
 
 #[test]
