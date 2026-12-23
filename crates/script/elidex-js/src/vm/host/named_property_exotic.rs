@@ -67,7 +67,7 @@ pub(super) fn key_on_prototype_chain(
     while let Some(id) = current {
         let proto = vm.get_object(id);
         current = proto.prototype;
-        let legacy = proto.kind.has_virtual_names();
+        let legacy = super::legacy_own::supports(&proto.kind);
         if (sid == vm.well_known.length
             && matches!(
                 proto.kind,

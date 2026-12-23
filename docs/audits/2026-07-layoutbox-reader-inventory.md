@@ -479,6 +479,12 @@ transform wrapper from `border_box()` (`transform.rs:19`, perspective `walk.rs:3
 
 ---
 
+Grid's `GridItem::row_measurement` is a producer-local result holder. During
+each sizing pass it keeps the box returned by the row probe alongside its
+column span. Alignment uses the returned size, edges and baseline directly.
+It performs no component lookup and has no dependency on the fragment store
+or its clearing. Final placement still dispatches the item in its area.
+
 ## (d) Producer-crate reads that are in-layout or presence-checks whose meaning flips under a `clear()`ed store
 
 C-4 gate item 1 requires "producers" be defined **precisely**: some producer-crate `LayoutBox` reads

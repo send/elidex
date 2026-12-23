@@ -762,13 +762,8 @@ fn native_input_event_constructor(
         let data_raw = ctx
             .vm
             .get_property_value(opts_id, PropertyKey::String(k_data))?;
-        let data_val = match data_raw {
-            JsValue::Undefined | JsValue::Null => JsValue::Null,
-            _ => {
-                let sid = super::super::coerce::to_string(ctx.vm, data_raw)?;
-                JsValue::String(sid)
-            }
-        };
+        let data_val = super::dom_bridge::nullable_dom_string(ctx, data_raw)?
+            .map_or(JsValue::Null, JsValue::String);
         let is_composing = read_bool(ctx, opts_id, k_is_composing)?;
         let input_type_sid = read_string(ctx, opts_id, k_input_type)?;
         // dataTransfer: WebIDL `DataTransfer?` — D-9 brand upgrade.

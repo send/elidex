@@ -54,6 +54,7 @@ mod baseline;
 mod blockification;
 mod fragmentation;
 mod placement;
+mod references;
 mod subgrid;
 mod track_sizing;
 mod writing_mode;

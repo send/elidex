@@ -278,6 +278,7 @@ enum CloneKind {
 #[allow(clippy::too_many_lines)] // a flat exhaustive match over every ObjectKind variant
 fn classify(kind: &ObjectKind) -> CloneKind {
     match kind {
+        ObjectKind::RestrictedWindow { .. } => CloneKind::Unclonable("WindowProxy"),
         ObjectKind::Ordinary => CloneKind::Ordinary,
         ObjectKind::Collection(_) => CloneKind::Collection,
         ObjectKind::WeakCollection(_) => CloneKind::Unclonable("Weak collection"),

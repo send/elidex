@@ -500,7 +500,7 @@ pub(crate) fn spawn_content_thread(
     wake: crate::WakeHandle,
 ) -> JoinHandle<()> {
     let channel = BrowserChannel::new(channel, wake);
-    std::thread::spawn(move || {
+    elidex_plugin::spawn_script_thread(move || {
         content_thread_main(
             channel,
             network_handle,
@@ -526,7 +526,7 @@ pub(crate) fn spawn_content_thread_url(
     wake: crate::WakeHandle,
 ) -> JoinHandle<()> {
     let channel = BrowserChannel::new(channel, wake);
-    std::thread::spawn(move || {
+    elidex_plugin::spawn_script_thread(move || {
         content_thread_main_url(
             channel,
             network_handle,
@@ -550,7 +550,7 @@ pub(crate) fn spawn_content_thread_blank(
     wake: crate::WakeHandle,
 ) -> JoinHandle<()> {
     let channel = BrowserChannel::new(channel, wake);
-    std::thread::spawn(move || {
+    elidex_plugin::spawn_script_thread(move || {
         content_thread_main(
             channel,
             network_handle,
@@ -773,15 +773,9 @@ fn dispatch_storage_event(
 /// Dispatch a `MessageEvent` on the parent document (WHATWG HTML §9.3.3 step 8.7).
 fn dispatch_message_event(state: &mut ContentState, data: &str, origin: &str) {
     // `message` fires on the Window (HTML §9.3.3) — after the VM flip
-    // `window.addEventListener('message', …)` records against the dedicated
-    // Window entity, so target it (falling back to `document` pre-bind), the
-    // same window-vs-document routing as the `resize` dispatch. `dispatch_event`
-    // still binds the ScriptContext to the pipeline's document internally.
-    let window_target = state
-        .pipeline
-        .runtime
-        .window_entity()
-        .unwrap_or(state.pipeline.document);
+    let Some(window_target) = state.pipeline.runtime.window_entity() else {
+        return;
+    };
     let mut event = elidex_script_session::DispatchEvent::new_composed("message", window_target);
     event.bubbles = false;
     event.cancelable = false;
@@ -791,17 +785,6 @@ fn dispatch_message_event(state: &mut ContentState, data: &str, origin: &str) {
         last_event_id: String::new(),
     };
     state.pipeline.dispatch_event(&mut event);
-}
-
-/// WHATWG HTML §9.3.3 "Posting messages" step 8.1: an iframe→parent message is
-/// delivered iff the sender's resolved `targetOrigin` is `*` (any origin) or it
-/// equals the parent window's origin key. Both keys are identity-preserving
-/// `storage_origin_key`s (opaque → per-VM sentinel), so distinct opaque origins
-/// never alias — there is NO lossy `"null"` special case (the send side
-/// fail-closes on opaque URL targets and uses the sentinel for `/`). Fail-closed:
-/// any `target_origin` that is neither `"*"` nor an exact key match is dropped.
-fn parent_message_allowed(parent_key: &str, target_origin: &str) -> bool {
-    target_origin == "*" || parent_key == target_origin
 }
 
 #[cfg(test)]
@@ -819,6 +802,9 @@ mod button_tests;
 #[cfg(test)]
 #[path = "../content_iframe_security_tests.rs"]
 mod iframe_security_tests;
+
+#[cfg(test)]
+mod iframe_message_tests;
 
 #[cfg(test)]
 #[path = "../content_eh_attrs_bind_tests.rs"]
@@ -859,40 +845,3 @@ mod change_on_blur_tests;
 #[cfg(test)]
 #[path = "../content_focus_fixup_tests.rs"]
 mod focus_fixup_tests;
-
-#[cfg(test)]
-mod parent_message_gate_tests {
-    use super::parent_message_allowed;
-
-    #[test]
-    fn wildcard_target_allows_any_origin() {
-        assert!(parent_message_allowed("https://parent.example", "*"));
-        assert!(parent_message_allowed("opaque-origin:7", "*"));
-    }
-
-    #[test]
-    fn equal_keys_allow() {
-        assert!(parent_message_allowed(
-            "https://parent.example",
-            "https://parent.example"
-        ));
-    }
-
-    #[test]
-    fn distinct_keys_drop() {
-        assert!(!parent_message_allowed(
-            "https://parent.example",
-            "https://evil.example"
-        ));
-    }
-
-    #[test]
-    fn distinct_opaque_sentinels_drop() {
-        // Two DIFFERENT per-VM opaque sentinels must NOT alias — the whole point
-        // of keying on the sentinel rather than the lossy `"null"`.
-        assert!(!parent_message_allowed(
-            "opaque-origin:1",
-            "opaque-origin:2"
-        ));
-    }
-}

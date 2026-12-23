@@ -13,8 +13,8 @@ use elidex_css::media::{ColorScheme, ReducedMotion};
 use elidex_ecs::Entity;
 use elidex_script_session::{
     DispatchEvent, EvalResult, HistoryAction, HistoryStepEvents, HostDriver,
-    IdbVersionChangeRequest, ListenerId, MutationRecord, NavigationRequest, ParentMessage,
-    ScriptContext, ScriptEngine, ScriptFailure, StorageChange, WindowOpenIntent,
+    IdbVersionChangeRequest, ListenerId, MutationRecord, NavigationRequest, ScriptContext,
+    ScriptEngine, ScriptFailure, StorageChange, WindowOpenIntent,
 };
 
 use crate::vm::host_data::HostData;
@@ -552,10 +552,10 @@ impl HostDriver for ElidexJsEngine {
             .is_some_and(HostData::take_pending_focus)
     }
 
-    fn take_pending_parent_messages(&mut self) -> Vec<ParentMessage> {
-        self.vm
-            .host_data()
-            .map_or_else(Vec::new, HostData::take_pending_parent_messages)
+    fn install_window_routes(&mut self, routes: elidex_script_session::WindowRoutes) {
+        if let Some(host) = self.vm.host_data() {
+            host.window_routes = Some(routes);
+        }
     }
 
     fn next_timer_deadline(&self) -> Option<Instant> {
@@ -668,9 +668,6 @@ impl HostDriver for ElidexJsEngine {
     }
 
     fn storage_origin_key(&self) -> String {
-        // Delegate to the same VM serialization the send side uses
-        // (`pending_tasks.rs` resolves `targetOrigin == "/"` via this), so the
-        // receive-side gate key is byte-identical to `ParentMessage.target_origin`.
         self.vm.inner.storage_origin_key()
     }
 

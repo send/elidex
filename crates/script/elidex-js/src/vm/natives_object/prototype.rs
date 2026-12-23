@@ -122,6 +122,12 @@ pub(in super::super) fn native_object_has_own_property(
 ) -> Result<JsValue, VmError> {
     let obj_id = super::super::coerce::to_object(ctx.vm, this)?;
     let prop = args.first().copied().unwrap_or(JsValue::Undefined);
+    #[cfg(feature = "engine")]
+    if ctx.vm.remote_window(obj_id).is_some() {
+        let key = ctx.vm.make_property_key(prop)?;
+        let _ = ctx.vm.window_property(obj_id, key)?;
+        return Ok(JsValue::Boolean(true));
+    }
     let key = to_property_key(ctx, prop)?;
     if ctx.vm.is_array_length(obj_id, key) {
         return Ok(JsValue::Boolean(true));
@@ -191,6 +197,10 @@ pub(in super::super) fn native_object_property_is_enumerable(
     };
     let prop = args.first().copied().unwrap_or(JsValue::Undefined);
     let key = to_property_key(ctx, prop)?;
+    #[cfg(feature = "engine")]
+    if ctx.vm.window_property(obj_id, key)?.is_some() {
+        return Ok(JsValue::Boolean(false));
+    }
     let result = super::super::array_index::OwnKey::Named(key)
         .current(ctx.vm, obj_id)?
         .is_some_and(|prop| prop.enumerable);

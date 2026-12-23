@@ -268,3 +268,22 @@ pub(super) fn get_enumerated_reflect_nullable(
     let out_sid = ctx.vm.strings.intern(canonical);
     Ok(JsValue::String(out_sid))
 }
+
+/// HTML #reflect, nullable DOMString setter. Null removes the attribute.
+pub(super) fn set_cross_origin(
+    ctx: &mut NativeContext<'_>,
+    entity: Entity,
+    args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    let arg = args.first().copied().unwrap_or(JsValue::Undefined);
+    let value = super::dom_bridge::nullable_dom_string(ctx, arg)?;
+    if ctx.host_if_bound().is_none() {
+        return Ok(JsValue::Undefined);
+    }
+    let Some(id) = value else {
+        super::element_attrs::attr_remove(ctx, entity, "crossorigin");
+        return Ok(JsValue::Undefined);
+    };
+    let name = JsValue::String(ctx.vm.strings.intern("crossorigin"));
+    invoke_dom_api(ctx, "setAttribute", entity, &[name, JsValue::String(id)])
+}

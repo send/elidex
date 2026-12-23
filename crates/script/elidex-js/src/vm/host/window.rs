@@ -365,7 +365,7 @@ pub(super) fn native_window_get_device_pixel_ratio(
 // `#11-windowproxy-browsing-context`
 // ---------------------------------------------------------------------------
 //
-// Deferred stubs for `parent`/`top`/`frameElement`/`length`/`closed`
+// Deferred stubs for `frameElement`/`length`/`closed`
 // — all under `#11-windowproxy-browsing-context`.
 //
 // `self` and `frames` getter bodies return `ctx.vm.global_object` and are
@@ -387,53 +387,8 @@ pub(super) fn native_window_get_device_pixel_ratio(
 // C1+ may close `#11-windowproxy-browsing-context` (sub-frame accessors)
 // while leaving `opener` as a null stub under its own slot.
 //
-// Why: sub-frame browsing-context entity model and cross-VM
-// Document/Window proxy identity are not yet implemented.  The VM
-// currently models a single top-level browsing context — `self`,
-// `parent`, `top`, and `frames` resolve to `globalThis`; `frameElement`
-// and `opener` return `null`; `length` returns `0`; `closed` returns
-// `false`.
-//
-// These stubs are correct only for a genuine top-level window with no
-// opener.  For sub-frame or opened windows:
-//   • `parent` / `top`: sub-frames must receive an ancestor WindowProxy
-//     (§7.2.2.4), not globalThis — even cross-origin (restricted proxy).
-//   • `frameElement`: `null` is spec-correct for cross-origin callers
-//     (§7.2.2.4), but same-origin sub-frames must receive the element.
-//   • `opener`: a window opened via `window.open()` must expose the
-//     opener WindowProxy (possibly restricted cross-origin), NOT null.
-//   • `length` / `closed`: reflect actual child-frame count / window
-//     state, not 0 / false.
-//
-// Trigger: `world_id` / cross-DOM program + S5/boa removal.
-// Revisit date: when the `world_id` / S5 program begins.
-// ⚠ SUPERSEDED 2026-06-30: world_id retracted → agent-scoped EcsDom World
-// (PR #434 docs/plans/2026-06-agent-scoped-ecsdom-world.md §6); interim form
-// unchanged until B1.
-//
-// Stubs currently ignore `_this`: single-VM, so there is no other
-// browsing context to route to.  C1+ receiver requirements differ:
-//   • `self` / `frames`: return `this`'s own global object (§7.2.2).
-//     The getter body ignores `_this` and returns `ctx.vm.global_object`.
-//     This is only spec-correct when C1+'s WindowProxy [[Get]] forwarding
-//     executes the body inside the receiver's VM — making the executing
-//     VM's global equal to the receiver's global.  C1+ must NOT leave
-//     `_this` ignored without that forwarding; without it,
-//     `childWindowProxy.self` returns the calling VM's global, not the
-//     child's.
-//   • `length` / `closed`: return state intrinsic to `this`'s own
-//     context (child-frame count / browsing-context-null check per
-//     §7.2.2.2 / §7.2.2.1).  These are NOT truly receiver-independent
-//     in multi-VM — `childWindowProxy.length` must return the child's
-//     frame count, not the parent's.  C1+ must dispatch to the receiver's
-//     VM before reading these values (same dispatch mechanism as
-//     `self`/`frames`, but the returned state is not trivially `this`).
-//   • `parent` / `top` / `frameElement` / `opener`: return ancestor /
-//     container / opener state from a *different* browsing context.
-//     C1+ MUST make these receiver-relative (routing via the navigable
-//     tree, not VM-wide state); keeping VM-wide state in the real
-//     implementation would cause `childWindow.parent` to resolve
-//     relative to the wrong window.
+// HTML §7.2.2. self and frames name the current Window. The parent and
+// top accessors share a restricted wrapper when they name the same navigable.
 
 pub(super) fn native_window_get_self(
     ctx: &mut NativeContext<'_>,
@@ -448,6 +403,11 @@ pub(super) fn native_window_get_parent(
     _this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
+    #[cfg(feature = "engine")]
+    {
+        Ok(ctx.vm.ancestor_window(false))
+    }
+    #[cfg(not(feature = "engine"))]
     Ok(JsValue::Object(ctx.vm.global_object))
 }
 
@@ -456,6 +416,11 @@ pub(super) fn native_window_get_top(
     _this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
+    #[cfg(feature = "engine")]
+    {
+        Ok(ctx.vm.ancestor_window(true))
+    }
+    #[cfg(not(feature = "engine"))]
     Ok(JsValue::Object(ctx.vm.global_object))
 }
 

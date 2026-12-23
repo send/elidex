@@ -187,15 +187,15 @@ fn e5_oop_iframe_initial_html_handler_runs() {
     // HEAD control over `postMessage` (no `probe_body_attr` across processes).
     let loaded = synth_loaded(
         concat!(
-            "<button id=b onclick=\"postMessage('eh-hit','*')\"></button>",
-            "<script>postMessage('ran','*');",
+            "<button id=b onclick=\"parent.postMessage('eh-hit','*')\"></button>",
+            "<script>parent.postMessage('ran','*');",
             ctl_listen!(
                 "document.getElementById('b')",
                 "click",
-                "postMessage('ctl-hit','*')"
+                "parent.postMessage('ctl-hit','*')"
             ),
             "document.getElementById('b').dispatchEvent(new MouseEvent('click'))",
-            ";postMessage('ctl-end','*')</script>"
+            ";parent.postMessage('ctl-end','*')</script>"
         ),
         url,
     );

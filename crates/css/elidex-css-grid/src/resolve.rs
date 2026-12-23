@@ -45,12 +45,12 @@ pub(crate) fn resolve_track_list(value: &CssValue, ctx: &ResolveContext) -> Grid
             let after = items
                 .get(4)
                 .map_or_else(TrackSection::default, resolve_section);
-            GridTrackList::AutoRepeat {
+            GridTrackList::AutoRepeat(Box::new(elidex_plugin::AutoRepeatTracks {
                 before,
                 pattern,
                 mode,
                 after,
-            }
+            }))
         }
         // Single fit-content() or minmax() — these are CssValue::List but represent one track.
         CssValue::List(items)

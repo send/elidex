@@ -551,14 +551,8 @@ fn remove_named_item_impl(
 /// in Phase 2 — callers map to `null` / no-op depending on the
 /// operation.
 fn is_null_namespace(ctx: &mut NativeContext<'_>, ns: JsValue) -> Result<bool, VmError> {
-    match ns {
-        JsValue::Null | JsValue::Undefined => Ok(true),
-        JsValue::String(sid) => Ok(ctx.vm.strings.dom_string(sid).is_empty()),
-        other => {
-            let sid = super::super::coerce::to_string(ctx.vm, other)?;
-            Ok(ctx.vm.strings.dom_string(sid).is_empty())
-        }
-    }
+    Ok(super::dom_bridge::nullable_dom_string(ctx, ns)?
+        .is_none_or(|id| ctx.vm.strings.dom_string(id).is_empty()))
 }
 
 fn native_nnm_get_named_item_ns(

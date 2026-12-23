@@ -647,3 +647,23 @@ fn image_is_map_bool_reflect() {
          (before === false && hasAttr && after === true) ? 'ok' : 'fail';");
     assert_eq!(out, "ok");
 }
+
+#[test]
+fn nullable_dom_string_cross_origin_removes_attribute_and_detaches_attr() {
+    for tag in ["img", "script", "link"] {
+        let result = run(&format!(
+            "
+            var el = document.createElement('{tag}');
+            el.crossOrigin = 'anonymous';
+            var old = el.getAttributeNode('crossorigin');
+            el.crossOrigin = undefined;
+            var removed = el.crossOrigin === null && old.ownerElement === null;
+            el.crossOrigin = '';
+            var present = el.hasAttribute('crossorigin');
+            el.crossOrigin = null;
+            removed && present && !el.hasAttribute('crossorigin') ? 'ok' : 'failed';
+        "
+        ));
+        assert_eq!(result, "ok", "{tag}");
+    }
+}

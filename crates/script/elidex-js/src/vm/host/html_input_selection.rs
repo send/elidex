@@ -130,7 +130,9 @@ pub(super) fn native_input_set_selection_direction(
     let Some(entity) = input_check(ctx, this, "selectionDirection")? else {
         return Ok(JsValue::Undefined);
     };
-    super::selection_api::set_selection_direction(ctx, entity, args)?;
+    let arg = args.first().copied().unwrap_or(JsValue::Undefined);
+    let direction = super::dom_bridge::nullable_dom_string(ctx, arg)?;
+    super::selection_api::set_selection_direction(ctx, entity, direction);
     Ok(JsValue::Undefined)
 }
 

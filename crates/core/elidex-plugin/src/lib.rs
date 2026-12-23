@@ -30,6 +30,7 @@ pub mod origin;
 pub mod process_sandbox;
 mod registry;
 pub mod sandbox;
+mod script_thread;
 mod shorthand;
 mod spec_level;
 mod traits;
@@ -43,10 +44,10 @@ pub use channel::{channel_pair, LocalChannel};
 pub use color::{named_color, parse_color};
 pub use computed_style::{
     is_multicol, validate_area_rectangles, AlignContent, AlignItems, AlignSelf, AlignmentSafety,
-    AutoRepeatMode, BorderCollapse, BorderSide, BorderStyle, BoxDecorationBreak, BoxSizing,
-    BreakInsideValue, BreakValue, CaptionSide, Clear, ColumnFill, ColumnSpan, ComputedStyle,
-    ContentItem, ContentValue, CounterResetEntry, Dimension, Direction, Display, EmptyCells,
-    FlexBasis, FlexDirection, FlexWrap, Float, FontStyle, GridAutoFlow, GridLine,
+    AutoRepeatMode, AutoRepeatTracks, BorderCollapse, BorderSide, BorderStyle, BoxDecorationBreak,
+    BoxSizing, BreakInsideValue, BreakValue, CaptionSide, Clear, ColumnFill, ColumnSpan,
+    ComputedStyle, ContentItem, ContentValue, CounterResetEntry, Dimension, Direction, Display,
+    EmptyCells, FlexBasis, FlexDirection, FlexWrap, Float, FontStyle, GridAutoFlow, GridLine,
     GridTemplateAreas, GridTrackList, JustifyContent, JustifyItems, JustifySelf, LineHeight,
     ListStylePosition, ListStyleType, MarginBoxContent, MulticolInfo, NamedPageSize, Overflow,
     PageGeometry, PageSelector, Position, PreparedPage, PreparedPages, TableLayout, TextAlign,
@@ -77,6 +78,7 @@ pub use origin::{
 pub use process_sandbox::{PlatformSandbox, SandboxError, SandboxPolicy};
 pub use registry::PluginRegistry;
 pub use sandbox::{parse_sandboxing_directive, SandboxingFlagSet};
+pub use script_thread::{spawn_script_thread, SCRIPT_THREAD_STACK_SIZE};
 /// Shared CSS shorthand-collapse helpers for
 /// [`CssPropertyHandler::serialize_shorthand`] implementations. Homed in the base
 /// crate so every handler crate can reach them (`elidex-css-flex` depends only on

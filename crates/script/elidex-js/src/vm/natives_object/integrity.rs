@@ -5,6 +5,13 @@ use super::super::object_kind::ElementIntegrity;
 use super::super::value::{JsValue, NativeContext, ObjectId, PropertyKey, VmError};
 
 fn prevent_extensions(ctx: &mut NativeContext<'_>, id: ObjectId) -> Result<(), VmError> {
+    // HTML §7.2.3.4. A WindowProxy refuses [[PreventExtensions]].
+    #[cfg(feature = "engine")]
+    if ctx.vm.remote_window(id).is_some() {
+        return Err(VmError::type_error(
+            "Cannot prevent extensions on WindowProxy",
+        ));
+    }
     let obj = ctx.get_object_mut(id);
     // Web IDL §3.9.5: a legacy platform object's `[[PreventExtensions]]`
     // must return false, including declarations with no supported indices.
@@ -114,6 +121,10 @@ pub(in super::super) fn native_object_is_frozen(
     let JsValue::Object(obj_id) = obj_val else {
         return Ok(JsValue::Boolean(true));
     };
+    #[cfg(feature = "engine")]
+    if ctx.vm.remote_window(obj_id).is_some() {
+        return Ok(JsValue::Boolean(false));
+    }
     let obj = ctx.get_object(obj_id);
     if obj.extensible
         || ctx
@@ -145,6 +156,10 @@ pub(in super::super) fn native_object_is_sealed(
     let JsValue::Object(obj_id) = obj_val else {
         return Ok(JsValue::Boolean(true));
     };
+    #[cfg(feature = "engine")]
+    if ctx.vm.remote_window(obj_id).is_some() {
+        return Ok(JsValue::Boolean(false));
+    }
     let obj = ctx.get_object(obj_id);
     if obj.extensible {
         return Ok(JsValue::Boolean(false));
@@ -169,5 +184,9 @@ pub(in super::super) fn native_object_is_extensible(
     let JsValue::Object(obj_id) = obj_val else {
         return Ok(JsValue::Boolean(false));
     };
+    #[cfg(feature = "engine")]
+    if ctx.vm.remote_window(obj_id).is_some() {
+        return Ok(JsValue::Boolean(true));
+    }
     Ok(JsValue::Boolean(ctx.get_object(obj_id).extensible))
 }

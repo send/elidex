@@ -37,8 +37,8 @@ impl DomApiHandler for GetComputedStyle {
         dom: &mut EcsDom,
     ) -> Result<JsValue, DomApiError> {
         let property = require_string_arg(args, 0)?;
-        let replaced = if elidex_style::needs_screen_geometry(&property) {
-            session.refresh_layout(dom, this)
+        let applies = if elidex_style::needs_screen_geometry(&property) {
+            session.refresh_layout(dom, this, &property)
         } else {
             None
         };
@@ -67,7 +67,7 @@ impl DomApiHandler for GetComputedStyle {
         // resolved-value transform and reconstructs the background shorthand
         // from resolved longhands (CSSOM §6.7.2).
         Ok(JsValue::String(
-            elidex_style::resolved_value_for_element(&property, &style, dom, this, replaced).into(),
+            elidex_style::resolved_value_for_element(&property, &style, dom, this, applies).into(),
         ))
     }
 }

@@ -14,7 +14,7 @@ use super::engine_feature::HostData;
 
 /// The S5-6a cross-context effect queues held on [`HostData`].
 ///
-/// All four are drain-once FIFO intents:
+/// All three are drain-once FIFO intents:
 /// - `storage_changes` — `localStorage` mutation broadcasts (WHATWG HTML
 ///   §12.2.1 "Broadcast this…"), enqueued change-gated by the
 ///   `vm/host/storage.rs` mutation paths.  `compat-webapi`-gated with the
@@ -24,10 +24,6 @@ use super::engine_feature::HostData;
 ///   enqueued by the `indexedDB.open()` upgrade branch.
 /// - `window_focus` — `window.focus()` request flag (WHATWG HTML §6.6.6,
 ///   `#dom-window-focus`), set by the `window.focus()` native.
-/// - `parent_messages` — iframe→parent `postMessage` intents (WHATWG HTML
-///   §9.3.3), enqueued by the `postMessage` native when `iframe_depth > 0`
-///   (boa-parity context routing — see
-///   [`elidex_script_session::ParentMessage`]).
 #[derive(Default)]
 pub(super) struct HostEffectQueues {
     /// See [`HostEffectQueues`] — `localStorage` broadcasts.
@@ -37,8 +33,6 @@ pub(super) struct HostEffectQueues {
     idb_versionchange_requests: Vec<elidex_script_session::IdbVersionChangeRequest>,
     /// See [`HostEffectQueues`] — `window.focus()` request flag.
     window_focus: bool,
-    /// See [`HostEffectQueues`] — iframe→parent `postMessage` intents.
-    parent_messages: Vec<elidex_script_session::ParentMessage>,
 }
 
 // -------------------------------------------------------------------------
@@ -96,18 +90,5 @@ impl HostData {
     /// body).
     pub fn take_pending_focus(&mut self) -> bool {
         std::mem::take(&mut self.effect_queues.window_focus)
-    }
-
-    /// Enqueue an iframe→parent `postMessage` intent (WHATWG HTML
-    /// §9.3.3) — called by the `postMessage` native when
-    /// `iframe_depth > 0`.
-    pub(crate) fn enqueue_parent_message(&mut self, message: elidex_script_session::ParentMessage) {
-        self.effect_queues.parent_messages.push(message);
-    }
-
-    /// Drain the pending iframe→parent messages in call order (the
-    /// `HostDriver::take_pending_parent_messages` body).
-    pub fn take_pending_parent_messages(&mut self) -> Vec<elidex_script_session::ParentMessage> {
-        std::mem::take(&mut self.effect_queues.parent_messages)
     }
 }

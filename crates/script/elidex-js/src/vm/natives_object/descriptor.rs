@@ -95,7 +95,7 @@ pub(in super::super) fn native_object_define_property(
 
         // Test the original descriptor before filling defaults (Web IDL §3.9.3).
         #[cfg(feature = "engine")]
-        if ctx.get_object(obj_id).kind.has_virtual_names()
+        if super::super::host::legacy_own::supports(&ctx.get_object(obj_id).kind)
             && super::super::host::legacy_own::try_define(
                 ctx.vm,
                 obj_id,
@@ -179,6 +179,8 @@ pub(in super::super) fn native_object_define_property(
         ));
     };
 
+    #[cfg(feature = "engine")]
+    ctx.vm.check_window_write(obj_id)?;
     // §10.1.6.3: Validate attribute changes against existing non-configurable property.
     if let Some(existing) = existing {
         if !existing.configurable {
@@ -324,6 +326,19 @@ pub(in super::super) fn native_object_get_own_property_symbols(
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let obj_id = to_object_arg(ctx, args)?;
+    #[cfg(feature = "engine")]
+    if ctx.vm.remote_window(obj_id).is_some() {
+        let keys = ctx
+            .vm
+            .window_keys()
+            .into_iter()
+            .filter_map(|k| match k {
+                PropertyKey::Symbol(id) => Some(JsValue::Symbol(id)),
+                PropertyKey::String(_) => None,
+            })
+            .collect();
+        return Ok(create_array(ctx, keys));
+    }
     let syms: Vec<JsValue> = ctx
         .get_object(obj_id)
         .storage
@@ -397,6 +412,15 @@ pub(in super::super) fn native_object_get_own_property_descriptor(
 ) -> Result<JsValue, VmError> {
     let obj_id = to_object_arg(ctx, args)?;
     let prop = args.get(1).copied().unwrap_or(JsValue::Undefined);
+    #[cfg(feature = "engine")]
+    if ctx.vm.remote_window(obj_id).is_some() {
+        let key = ctx.vm.make_property_key(prop)?;
+        if let Some(value) = ctx.vm.window_property(obj_id, key)? {
+            return Ok(JsValue::Object(build_data_descriptor(
+                ctx, value, false, false, true,
+            )));
+        }
+    }
     let key = to_property_key(ctx, prop)?;
     if key == PropertyKey::String(ctx.vm.well_known.length) {
         if let Some((value, writable)) = ctx.vm.array_length_descriptor(obj_id) {

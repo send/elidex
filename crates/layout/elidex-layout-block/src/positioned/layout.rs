@@ -60,6 +60,9 @@ pub fn layout_positioned_children(
     // - Otherwise, this is a positioned/root element with no intervening transform,
     //   so the viewport is the CB per CSS Positioned Layout L3 §3.
     let has_transform = owner.as_ref().is_some_and(|s| s.has_transform);
+    if !lays_out_fixed_descendants(dom, entity, env.viewport.is_some()) {
+        return;
+    }
     for child in fixed_children {
         let (cb, sp_default, scroll_limits) = if has_transform {
             (*cb_padding_box, cb_padding_box.origin, env.scroll_limits)
@@ -93,6 +96,17 @@ pub fn layout_positioned_children(
             },
         );
     }
+}
+
+/// Whether a containing block lays out the fixed boxes that
+/// [`collect_positioned_descendants`](super::collect_positioned_descendants) gives it: it is
+/// transformed (CSS Transforms 1 §2), it is the Document, or its input carries the viewport.
+/// Inputs without one (a float, an atomic inline, a grid item, a table part) drop them.
+#[must_use]
+pub fn lays_out_fixed_descendants(dom: &EcsDom, entity: Entity, has_viewport: bool) -> bool {
+    has_viewport
+        || dom.document_root() == Some(entity)
+        || try_get_style(dom, entity).is_some_and(|style| style.has_transform)
 }
 
 /// CSS Writing Modes 4 §8.1: the initial containing block and viewport
@@ -168,6 +182,7 @@ pub fn layout_absolutely_positioned(
             basis.size,
             &padding,
             &border,
+            None,
         )
     });
 

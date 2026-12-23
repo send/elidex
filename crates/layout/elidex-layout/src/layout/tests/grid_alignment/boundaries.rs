@@ -82,6 +82,7 @@ pub(super) fn layout_authored(dom: &mut EcsDom, root: Entity, viewport: Size, pa
             scroll_limits: elidex_layout_block::ScrollLimits::default(),
             layout_generation: 0,
             is_probe: false,
+            no_probe: false,
         };
         let input = LayoutInput {
             depth: 0,
@@ -370,12 +371,14 @@ fn empty_auto_fit_tracks_collapse_their_gutters_beside_an_authored_track() {
                 ComputedStyle::default(),
                 ComputedStyle {
                     justify_self: JustifySelf::Start,
-                    grid_template_columns: GridTrackList::AutoRepeat {
-                        before: TrackSection::from_tracks(vec![TrackSize::Length(30.)]),
-                        pattern: TrackSection::from_tracks(vec![TrackSize::Length(20.)]),
-                        mode,
-                        after: TrackSection::from_tracks(vec![]),
-                    },
+                    grid_template_columns: GridTrackList::AutoRepeat(Box::new(
+                        elidex_plugin::AutoRepeatTracks {
+                            before: TrackSection::from_tracks(vec![TrackSize::Length(30.)]),
+                            pattern: TrackSection::from_tracks(vec![TrackSize::Length(20.)]),
+                            mode,
+                            after: TrackSection::from_tracks(vec![]),
+                        },
+                    )),
                     column_gap: Dimension::Length(7.),
                     ..Default::default()
                 },
@@ -461,6 +464,7 @@ fn vertical_grid_percentage_references_survive_inline_sizing() {
         scroll_limits: elidex_layout_block::ScrollLimits::default(),
         layout_generation: 0,
         is_probe: false,
+        no_probe: false,
     };
     let page = FragmentainerContext {
         available_block_size: 500.,

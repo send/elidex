@@ -699,3 +699,31 @@ fn element_contains_throws_for_non_node_arguments() {
 
 // Attribute tests → tests_element_attributes.rs
 // DOM mutation / matches / prototype separation → tests_element_mutation.rs
+
+#[test]
+fn nullable_dom_string_node_setters_clear_only_nullish_values() {
+    let mut vm = Vm::new();
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    let (doc, ..) = build_element_fixture(&mut dom);
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    let result = vm
+        .eval(
+            r"
+        var t = document.createTextNode('a');
+        t.nodeValue = undefined;
+        var cleared = t.data === '';
+        t.nodeValue = 'undefined';
+        var el = document.createElement('div');
+        el.textContent = 'old';
+        el.textContent = undefined;
+        cleared && t.data === 'undefined' && el.firstChild === null;
+    ",
+        )
+        .unwrap();
+    assert_eq!(result, JsValue::Boolean(true));
+    vm.unbind();
+}

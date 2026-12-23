@@ -46,6 +46,7 @@ pub(super) fn iframe_thread_main(
     mut pipeline: crate::PipelineResult,
     channel: &LocalChannel<IframeToBrowser, BrowserToIframe>,
     mut system_visible: bool,
+    routes: &elidex_script_session::WindowRoutes,
 ) {
     use std::time::{Duration, Instant};
 
@@ -104,7 +105,8 @@ pub(super) fn iframe_thread_main(
                 BrowserToIframe::SetViewport { width, height } => {
                     pipeline.viewport = Size::new(width, height);
                 }
-                BrowserToIframe::PostMessage { data, origin } => {
+                #[cfg(test)]
+                BrowserToIframe::TestWindowMessage { data, origin } => {
                     dispatch_message_in_pipeline(&mut pipeline, &data, &origin);
                 }
                 BrowserToIframe::Navigate { url, activation } => {
@@ -113,6 +115,7 @@ pub(super) fn iframe_thread_main(
                         &url,
                         activation,
                         channel,
+                        routes,
                         crate::pipeline::build_pipeline_from_url_for_activation,
                     );
                     if pipeline.generation == activation.generation {
@@ -151,23 +154,6 @@ pub(super) fn iframe_thread_main(
                 needs_animation_frame: pipeline.needs_animation_frame(),
             });
         }
-
-        // Forward iframe→parent postMessage intents to the parent, carrying the
-        // resolved §9.3.3 `targetOrigin` key so the parent gate can compare it.
-        forward_parent_messages(&mut pipeline, channel);
-    }
-}
-
-fn forward_parent_messages(
-    pipeline: &mut crate::PipelineResult,
-    channel: &LocalChannel<IframeToBrowser, BrowserToIframe>,
-) {
-    for msg in pipeline.runtime.take_pending_parent_messages() {
-        let _ = channel.send(IframeToBrowser::PostMessage {
-            data: msg.data,
-            origin: msg.origin,
-            target_origin: msg.target_origin,
-        });
     }
 }
 
@@ -231,9 +217,12 @@ fn dispatch_key_in_pipeline(
     pipeline.dispatch_event(&mut event);
 }
 
+#[cfg(test)]
 fn dispatch_message_in_pipeline(pipeline: &mut crate::PipelineResult, data: &str, origin: &str) {
-    let mut event =
-        elidex_script_session::DispatchEvent::new_composed("message", pipeline.document);
+    let Some(window) = pipeline.runtime.window_entity() else {
+        return;
+    };
+    let mut event = elidex_script_session::DispatchEvent::new_composed("message", window);
     event.bubbles = false;
     event.cancelable = false;
     event.payload = elidex_plugin::EventPayload::Message {
@@ -250,6 +239,7 @@ pub(in crate::content) fn handle_navigate(
     url: &url::Url,
     activation: crate::DocumentActivation,
     channel: &LocalChannel<IframeToBrowser, BrowserToIframe>,
+    routes: &elidex_script_session::WindowRoutes,
     build: impl FnOnce(
         &url::Url,
         Size,
@@ -305,6 +295,7 @@ pub(in crate::content) fn handle_navigate(
         Ok(mut new_pipeline) => {
             new_pipeline.transition_generation = pipeline.transition_generation.clone();
             *pipeline = new_pipeline;
+            pipeline.runtime.install_window_routes(routes.clone());
             pipeline.run_initial_scripts();
             let _ = channel.send(IframeToBrowser::DisplayListReady {
                 display_list: pipeline.display_list.clone(),

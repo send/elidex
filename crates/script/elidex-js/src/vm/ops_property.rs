@@ -34,7 +34,7 @@ impl ObjectKind {
     pub(super) fn has_virtual_names(&self) -> bool {
         #[cfg(feature = "engine")]
         {
-            super::host::legacy_own::supports(self)
+            super::host::legacy_own::supports(self) || matches!(self, Self::RestrictedWindow { .. })
         }
         #[cfg(not(feature = "engine"))]
         {
@@ -50,8 +50,14 @@ impl ObjectKind {
 fn virtual_name(
     vm: &mut VmInner,
     holder: ObjectId,
-    sid: StringId,
+    key: PropertyKey,
 ) -> Result<Option<JsValue>, VmError> {
+    if let Some(value) = vm.window_property(holder, key)? {
+        return Ok(Some(value));
+    }
+    let PropertyKey::String(sid) = key else {
+        return Ok(None);
+    };
     vm.try_host_property(holder, JsValue::String(sid))
         .transpose()
 }
@@ -103,9 +109,10 @@ impl VmInner {
         key: PropertyKey,
     ) -> Result<Option<PropertyResult>, VmError> {
         #[cfg(feature = "engine")]
-        if let PropertyKey::String(sid) = key {
-            return walk_property(self, id, key, |vm, holder| virtual_name(vm, holder, sid));
+        {
+            walk_property(self, id, key, |vm, holder| virtual_name(vm, holder, key))
         }
+        #[cfg(not(feature = "engine"))]
         Ok(super::coerce::get_property(self, id, key))
     }
 
@@ -383,6 +390,8 @@ impl VmInner {
         pk: PropertyKey,
     ) -> Result<bool, VmError> {
         #[cfg(feature = "engine")]
+        self.check_window_write(id)?;
+        #[cfg(feature = "engine")]
         if let Some(result) = self.invalid_typed_index(id, pk) {
             return Ok(result);
         }
@@ -489,7 +498,7 @@ impl VmInner {
         // Unsupported indices can reach an inherited setter before
         // [[DefineOwnProperty]] is attempted on the receiver.
         #[cfg(feature = "engine")]
-        if self.get_object(id).kind.has_virtual_names()
+        if super::host::legacy_own::supports(&self.get_object(id).kind)
             && super::host::legacy_own::try_set_index(
                 self,
                 id,
@@ -533,7 +542,7 @@ impl VmInner {
         }
 
         // Step 2: walk prototype chain.
-        match find_inherited_property(self, id, pk) {
+        match find_inherited_property(self, id, pk)? {
             // §10.4.5.6 step 1.b.ii: a different receiver gets no own property.
             #[cfg(feature = "engine")]
             InheritedProperty::InvalidTypedIndex => Ok(SetOutcome::NoDataWrite),
@@ -594,7 +603,7 @@ impl VmInner {
             ));
         }
         #[cfg(feature = "engine")]
-        if self.get_object(recv_id).kind.has_virtual_names()
+        if super::host::legacy_own::supports(&self.get_object(recv_id).kind)
             && super::host::legacy_own::try_define(self, recv_id, pk, Some(val))?
         {
             return Ok(SetOutcome::DataWritten);
@@ -624,6 +633,8 @@ impl VmInner {
             JsValue::Object(id) => id,
             _ => super::coerce::to_object(self, obj)?,
         };
+        #[cfg(feature = "engine")]
+        self.check_window_write(target_id)?;
         // DOMStringMap (HTMLElement.dataset) named-property exotic
         // [[Set]] — `dataset.fooBar = x` writes the
         // `data-foo-bar` attribute via the `dataset.set` handler.

@@ -13,6 +13,8 @@ use elidex_plugin::{
 };
 use elidex_text::FontDatabase;
 
+mod fixup_walk;
+
 #[cfg(test)]
 thread_local! {static PRINCIPAL_SCANS:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};}
 
@@ -119,7 +121,9 @@ fn shrink_to_fit_input<'a>(
     style: &ComputedStyle,
 ) -> Option<LayoutInput<'a>> {
     // CSS 2.1 §10.3.5: Inline-level containers (inline-flex, inline-grid,
-    // inline-table) shrink to fit on their own inline axis.
+    // inline-table) shrink to fit on their own inline axis. An atomic element with
+    // `display: inline` (`is_atomic_inline_element`) is laid out as `inline-block`
+    // (HTML §15.5.3: button layout behaves as `inline-block` for an inline outer display).
     let horizontal = style.writing_mode.is_horizontal();
     let (inline_size, assigned_inline, available_inline) = if horizontal {
         (
@@ -136,17 +140,21 @@ fn shrink_to_fit_input<'a>(
                 .unwrap_or(input.basis.inline().unwrap_or(0.0)),
         )
     };
-    if matches!(
+    let inline_level = matches!(
         style.display,
         Display::InlineBlock | Display::InlineFlex | Display::InlineGrid | Display::InlineTable
-    ) && matches!(input.assigned.fit, elidex_layout_block::FitTarget::None)
+    ) || (style.display == Display::Inline
+        && elidex_layout_block::helpers::is_atomic_inline_element(dom, entity));
+    if inline_level
+        && matches!(input.assigned.fit, elidex_layout_block::FitTarget::None)
         && assigned_inline.is_none()
         && inline_size == elidex_plugin::Dimension::Auto
     {
         let env = elidex_layout_block::LayoutEnv::from_input(input, dispatch_layout_child);
-        let inner = elidex_layout_block::intrinsic::inner_intrinsic_sizes(
+        let inner = elidex_layout_block::intrinsic::content_sizes(
             dom,
             entity,
+            input.basis.size,
             &env,
             elidex_layout_grid::compute_grid_intrinsic,
         );
@@ -163,6 +171,21 @@ fn shrink_to_fit_input<'a>(
     }
 }
 
+/// Whether a dispatched box with this `display` wraps its misparented table parts. Only
+/// block-level containers that are not table parts do; an inline-block or a cell does not,
+/// although CSS Tables 3 §2.2.1 asks it to (a defect kept until BX-4).
+fn wraps_misparented_parts(display: Display) -> bool {
+    matches!(
+        display,
+        Display::Block
+            | Display::ListItem
+            | Display::Flex
+            | Display::InlineFlex
+            | Display::Grid
+            | Display::InlineGrid
+    )
+}
+
 fn dispatch_inner(
     dom: &mut EcsDom,
     entity: Entity,
@@ -173,17 +196,8 @@ fn dispatch_inner(
     let effective_input = adjusted_input.as_ref().unwrap_or(input);
 
     // CSS 2.1 §17.2.1: wrap orphan table-internal children in anonymous table
-    // wrappers before block layout. Only needed for block-level containers that
-    // are not themselves table elements.
-    if matches!(
-        style.display,
-        Display::Block
-            | Display::ListItem
-            | Display::Flex
-            | Display::InlineFlex
-            | Display::Grid
-            | Display::InlineGrid
-    ) {
+    // wrappers. The fixup walk has done it before layout, so this finds nothing to do.
+    if wraps_misparented_parts(style.display) {
         elidex_layout_table::wrap_misparented_table_parts(dom, entity);
     }
 
@@ -404,6 +418,11 @@ pub fn layout_pages_with_tokens(
     font_db: &FontDatabase,
     mode: elidex_plugin::WritingMode,
 ) -> FragmentChain {
+    // Fixup runs once per paged pass, if the first page lays out anything.
+    if !page_area_is_empty(page_ctx.select(1, false).geometry.area()) {
+        fixup_walk::fixup_before_layout(dom, root, fixup_walk::Entry::Paged);
+    }
+    let _after_walk = elidex_layout_table::LayoutAfterWalk::begin();
     fragment_chain(|number, token| {
         layout_page_entry(
             dom,
@@ -431,7 +450,7 @@ pub fn layout_page_entry(
     let content_width = area.size.width;
     let content_height = area.size.height;
 
-    if content_height <= 0.0 || content_width <= 0.0 {
+    if page_area_is_empty(area) {
         return None;
     }
 
@@ -467,6 +486,11 @@ pub fn layout_page_entry(
     };
 
     Some(dispatch_layout_child(dom, root, &input))
+}
+
+/// Whether a page with this area lays out nothing.
+fn page_area_is_empty(area: elidex_plugin::Rect) -> bool {
+    area.size.height <= 0.0 || area.size.width <= 0.0
 }
 
 fn fragment_chain(
@@ -548,6 +572,12 @@ pub fn layout_tree(dom: &mut EcsDom, viewport: Size, font_db: &FontDatabase) {
                 .insert_one(document, ScreenViewport(viewport));
         }
         let roots = find_roots(dom);
+        // CSS Tables 3 §2.2.1: fixup is part of box generation, so it ends before any
+        // size is measured.
+        for &root in &roots {
+            fixup_walk::fixup_before_layout(dom, root, fixup_walk::Entry::Screen);
+        }
+        let _after_walk = elidex_layout_table::LayoutAfterWalk::begin();
         let mode = principal_writing_mode(dom);
         for root in roots {
             layout_root(dom, root, viewport, font_db, mode);

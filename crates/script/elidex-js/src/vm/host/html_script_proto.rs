@@ -247,7 +247,16 @@ fn script_get_cross_origin(
         CROSS_ORIGIN_INVALID_DEFAULT,
     )
 }
-reflect_setter!(script_set_cross_origin, "crossorigin", "crossOrigin");
+fn script_set_cross_origin(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    args: &[JsValue],
+) -> Result<JsValue, super::super::value::VmError> {
+    let Some(entity) = require_script_receiver(ctx, this, "crossOrigin")? else {
+        return Ok(JsValue::Undefined);
+    };
+    super::html_hyperlink_mixin::set_cross_origin(ctx, entity, args)
+}
 
 fn script_get_referrer_policy(
     ctx: &mut NativeContext<'_>,

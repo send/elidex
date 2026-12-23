@@ -1,7 +1,7 @@
 //! Iterator-protocol opcode handlers extracted from the main dispatch loop.
 
 use super::array_index::{OwnKey, OwnSnapshot};
-use super::coerce::{get_property, PROTO_CHAIN_LIMIT};
+use super::coerce::PROTO_CHAIN_LIMIT;
 use super::value::{
     ForInCursor, ForInState, JsValue, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage,
     StringId, VmError, VmErrorKind,
@@ -40,7 +40,7 @@ impl VmInner {
             return Ok(None);
         };
         let iter_key = PropertyKey::Symbol(self.well_known_symbols.iterator);
-        let Some(iter_result) = get_property(self, obj_id, iter_key) else {
+        let Some(iter_result) = self.lookup_property(obj_id, iter_key)? else {
             return Ok(None);
         };
         let iter_fn = self.resolve_property(iter_result, val)?;

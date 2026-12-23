@@ -464,6 +464,8 @@ pub(super) fn trace_work_list(
             ObjectKind::ServiceWorkerContainer
             | ObjectKind::ServiceWorkerRegistration
             | ObjectKind::ServiceWorker => {}
+            #[cfg(feature = "engine")]
+            ObjectKind::RestrictedWindow { method, .. } => mark_object(*method, obj_marks, work),
             // No ObjectId references — only StringId / scalar fields.
             ObjectKind::Ordinary
             | ObjectKind::NativeFunction(_)

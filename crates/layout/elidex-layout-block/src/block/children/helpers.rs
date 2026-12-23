@@ -165,13 +165,7 @@ pub(crate) fn max_content_width(
             }
             // Flush inline run before block child.
             if !inline_run.is_empty() {
-                let inline_w = crate::inline::max_content_inline_size(
-                    dom,
-                    &inline_run,
-                    &style,
-                    entity,
-                    font_db,
-                );
+                let inline_w = run_max_content(dom, &inline_run, &style, entity, font_db);
                 max_w = max_w.max(inline_w);
                 inline_run.clear();
             }
@@ -197,15 +191,37 @@ pub(crate) fn max_content_width(
         }
         // Flush trailing inline run.
         if !inline_run.is_empty() {
-            let inline_w =
-                crate::inline::max_content_inline_size(dom, &inline_run, &style, entity, font_db);
+            let inline_w = run_max_content(dom, &inline_run, &style, entity, font_db);
             max_w = max_w.max(inline_w);
         }
         max_w
     } else {
         // All inline children — sum of text widths without line breaking.
-        crate::inline::max_content_inline_size(dom, &children, &style, entity, font_db)
+        run_max_content(dom, &children, &style, entity, font_db)
     }
+}
+
+/// The max-content of `children` as one inline run of `entity`, with atomics counted zero:
+/// `max_content_width` holds no `&mut EcsDom` to measure them, so a float or an absolutely
+/// positioned box whose only content is an atomic is 0 wide
+/// (`#11-intrinsic-contribution-producer`, PR 3 deletes `max_content_width`).
+fn run_max_content(
+    dom: &EcsDom,
+    children: &[Entity],
+    style: &elidex_plugin::ComputedStyle,
+    entity: Entity,
+    font_db: &elidex_text::FontDatabase,
+) -> f32 {
+    let (items, ..) = crate::inline::collect_inline_items(dom, children, style, entity, false);
+    let axis = elidex_text::ShapeAxis::from_mode(style.writing_mode, style.text_orientation);
+    crate::inline::inline_content_sizes(
+        &items,
+        font_db,
+        axis,
+        crate::inline::Wanted::Max,
+        &mut |_| crate::IntrinsicSizes::default(),
+    )
+    .max_content
 }
 
 /// Layout a floated child and place it via the float context.
@@ -264,9 +280,7 @@ pub(super) fn layout_float(
     // CSS 2 §10.3.5: resolve specified floats once, shrink auto floats to fit.
     let axis = super::super::AxisSizing::new(&child_style, is_horizontal);
     let reference = input.basis.inline();
-    let specified = axis
-        .specified(reference, i_pb)
-        .map(|size| axis.constrained(size, reference, i_pb));
+    let specified = axis.definite_content_size(reference, i_pb);
     let shrink_inline = specified.unwrap_or_else(|| {
         let available =
             (used_inline_size(input, wm) - margin_inline_start - margin_inline_end - i_pb).max(0.);
