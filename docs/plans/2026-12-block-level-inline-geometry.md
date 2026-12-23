@@ -82,6 +82,9 @@ pub fn inline_geometry(style: &ComputedStyle, input: &LayoutInput<'_>, pb: f32, 
 2. `space` = `containing.width`; in a vertical mode `available_height()`, or `containing.width` if that is indefinite. This is
    the block formatter's rule; grid's and multicol's own fallbacks go.
 3. `size` = `solved`, or the assigned size, or `AxisSizing::constrained` of the preferred size, where `auto` is `space` less margins and `pb`, at least 0.
+   For a table this fill is main's behaviour, kept under `#11-auto-width-table-fills-container`: by the spec the `auto` inline
+   size of a table is that of its content, in every writing mode (CSS 2 §17.5.2). The one table it does not fill is an empty
+   one with `auto` height in a vertical mode: main answers 0 there already, the right value, and that stays.
 4. Return `margin` as it is if any of these holds: the box is not block-level; its context is not `NormalFlow`; its inline
    axis is not the CB's; both inline margins are assigned; the size came from `space` (not `solved`, not assigned, not stated) and neither the
    limits nor the floor of 0 changed it.
@@ -158,23 +161,23 @@ width would measure the content. "Red" and "guard" are for main: measured where 
 |---|---|---|---|---|
 | 1 | `max-width: 800px; margin: 0 auto`; and with `width: 1000px` (table: only this) | x 200, width 800 | §10.4 step 2 | see §1 |
 | 2 | `width: 800px; margin: 0 auto` | 200, 800 | §10.3.3 | see §1 |
-| 3 | `width: 100px; min-width: 300px`; with `max-width: 100px` and `margin: 0 auto` as well | 0, 300; 450, 300 | §10.4: step 3 comes last; Tables 3 §3.9.1 | see §1; red except block |
+| 3 | `width: 100px; min-width: 300px`; with `max-width: 100px` and `margin: 0 auto` as well | 0, 300; 450, 300 | §10.4: step 3 comes last; Tables 3 §3.9.1 | see §1; the first red: flex, grid, table; the second red except block |
 | 4 | an rtl `div` as CB, ltr box, `width: 800px`; and ltr CB, rtl box (neither is `body`, whose direction propagates) | x 400; x 0 | §10.3.3, CB's `direction` | red: all; block |
 | 5 | screen and print: `html` ltr, `body` rtl, no margins. (a) `body` 800px wide, holding a block 300px wide; (b) `html` 800px wide; (c) the first body `display: none`, the second rtl, as (a) | (a) body x 400, block x 900; (b) html x 400; (c) as (a) | Writing Modes 4 §8, §8.1 | (a) guard on main for the body, a step that hands down `html`'s own direction breaks it; (b), (c) red |
-| 6 | F < 0, both `auto`, `width: 1300px` | margins 0 and −100; rtl −100 and 0 | §10.3.3 | block guard, others red (margin) |
+| 6 | F < 0, both `auto`, `width: 1300px` | margins 0 and −100; rtl −100 and 0 | §10.3.3 | ltr: block guard, others red (margin); rtl red: all |
 | 7 | F < 0, `width: 1300px`, left `auto`, right 50 | left 0, right −100 (ltr: the 50 is ignored); rtl left −150, right 50 | the same: `auto` is 0, then over-constrained | see §1 |
-| 8 | F < 0, left 50, right `auto` | left 50, right −150; rtl left −100, right 0 | the same | rtl red |
-| 9 | F < 0, none `auto`, left 10, right 10 | 10 and −110; rtl −110 and 10 | over-constrained | others than block red (margin) |
+| 8 | F < 0, left 50, right `auto` | left 50, right −150; rtl left −100, right 0 | the same | ltr: block guard, others red (margin); rtl red: all |
+| 9 | F < 0, none `auto`, left 10, right 10 | 10 and −110; rtl −110 and 10 | over-constrained | ltr: block guard, others red (margin); rtl red: all |
 | 10 | F > 0, one `auto` (start), end 50, `max-width: 800px` | 350 and 50 | §10.3.3 | red |
 | 11 | `min-width: 1300px`, `margin: 0 auto` | 0, 1300; end margin −100 | §10.4 step 3 | red |
 | 12 | block image with a natural width of 800px and `width: auto`; block image or `<button>` with `width: 800px`, or capped at it by `max-width`; `margin: 0 auto` | 200, 800 | §10.3.4 | guard |
 | 13 | vertical-lr parent 1200 high, `max-height: 800px; margin: auto 0` (table: `height: 1000px` as well) | y 200, height 800 | Writing Modes 4 §7.1 | red |
-| 14 | the same parent, `auto` height (no table: its `auto` size is its content's) | 0, 1200 | §7.1 | red: flex, table |
-| 15 | vertical-lr box in a horizontal CB 900 high, `height: 300px; margin: auto 0` | y 0: `auto` margins are 0 on the CB's block axis (CSS 2 §10.6.3) | §7.3 | red: block (300) |
+| 14 | the same parent, `auto` height (no table: its `auto` size is its content's) | 0, 1200 | §7.1 | red: flex |
+| 15 | vertical-lr box in a horizontal CB 900 high, `height: 300px; margin: auto 0` | y 0: `auto` margins are 0 on the CB's block axis (CSS 2 §10.6.3) | §7.3 | red: block (y 300), table (height 1200) |
 | 16 | the same box, `width: 300px; margin: 0 auto` | x 450 | §7.3, positioning phase | red, stays: §7 |
 | 17 | float, inline-block, inline-flex, abspos with `max-width: 800px; margin: 0 auto` | `auto` margins 0 (abspos: its own equation) | §10.3.5 | guard |
 | 18 | flex item and grid item (a block; a flex container) with `margin: 0 auto` and `max-width` | as assigned; layout counts (`TRACK_TOTAL`) unchanged | not §10.3.3 | guard |
-| 18a | row flex container 600px wide: an item that is a grid with one 600px column, `max-width: 400px; min-width: 0`, beside an item `width: 300px; min-width: 0`; the same with a block item holding a 600px block | base sizes 600 and 300, so the items shrink 2 : 1 to 400 and 200 | Flexbox 1 §9.2 step 3, §9.7 | grid guard; block red (its base size is 400) |
+| 18a | row flex container 600px wide: an item that is a grid with one 600px column, `max-width: 400px; min-width: 0`, beside an item `width: 300px; min-width: 0`; the same with a block item holding a 600px block | base sizes 600 and 300, so the items shrink 2 : 1 to 400 and 200; the tests hold 333.33 and 266.67 (`#11-flex-flexible-lengths-not-by-spec-steps`) | Flexbox 1 §9.2 step 3, §9.7 | red: all; grid and flex 333.33 and 266.67, block and multicol 342.86 and 257.14 (their base size is 400) |
 | 19 | `margin: 0 10%; padding: 0 5%; max-width: 600px`; row 1 with `box-sizing: border-box` and padding 20 | x 120, border box 720, end margin 360; 200, 800 | §10.3.3; Sizing 3 §3.3 | red (block: end margin; x) |
 | 20 | multicol spanner with `max-width` and `auto` margins | centred in the container | §10.3.3 | red |
 | 20a | caption, above and below: `max-width: 600px; margin: 0 auto` in a table of content width 800, `padding-left: 100px`, separate borders of 0; the same in a vertical-lr table with `height: 800px`, `padding-top: 100px` and `max-height: 600px; margin: auto 0` | 150 from the table's border edge | CSS 2 §17.4, §10.3.3 | red |

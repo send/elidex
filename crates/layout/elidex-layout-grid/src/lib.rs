@@ -29,15 +29,14 @@ use elidex_layout_block::{
     block::fragmentation::{
         find_best_break, is_avoid_break_value, is_forced_break, BreakCandidate, BreakClass,
     },
-    resolve_explicit_height, BreakToken, BreakTokenData, EmptyContainerParams, FormattingDispatch,
-    LayoutInput, SubgridContext, MAX_LAYOUT_DEPTH,
+    block::{inline_geometry, AxisSizing, InlineGeometry},
+    block_pb, inline_pb, resolve_explicit_height, BreakToken, BreakTokenData, EmptyContainerParams,
+    FormattingDispatch, LayoutInput, SubgridContext, MAX_LAYOUT_DEPTH,
 };
 use elidex_plugin::{
     AlignItems, EdgeSizes, GridAutoFlow, GridLine, GridTrackList, JustifyItems, LayoutBox, Point,
-    Rect, Size,
+    Rect, Size, WritingModeContext,
 };
-
-use elidex_layout_block::horizontal_pb;
 
 use helpers::{
     blockify_item_styles, build_track_definitions, collect_grid_items, column_contributions,
@@ -121,50 +120,29 @@ pub fn layout_grid(
     let containing_inline = input.basis.inline().unwrap_or(0.0);
     let padding = elidex_layout_block::resolve_padding(&style, containing_inline);
     let border = elidex_layout_block::sanitize_border(&style);
-    let margin = input.assigned.resolved_margins(&style, containing_inline);
-    let margin_top = margin.top;
-    let margin_bottom = margin.bottom;
-    let margin_left = margin.left;
-    let margin_right = margin.right;
-
-    let h_pb = horizontal_pb(&padding, &border);
-    let content_width = input.assigned.axis(true).used.unwrap_or_else(|| {
-        elidex_layout_block::resolve_content_width(&style, input, h_pb, margin_left + margin_right)
-    });
-    let content_x = offset_x + margin_left + border.left + padding.left;
-    let content_y = offset_y + margin_top + border.top + padding.top;
-    let content_origin = Point::new(content_x, content_y);
 
     // CSS Grid §7.1: column tracks = inline axis, row tracks = block axis.
     // In vertical writing modes, the inline axis is physical Y (height) and
     // block axis is physical X (width).
-    let is_horizontal_wm = style.writing_mode.is_horizontal();
+    let wm = WritingModeContext::new(style.writing_mode, style.direction);
+    let is_horizontal_wm = wm.is_horizontal();
+    let InlineGeometry {
+        size: container_inline_size,
+        margin,
+    } = inline_geometry(&style, input, inline_pb(&wm, &padding, &border), None);
+    let content_x = offset_x + margin.left + border.left + padding.left;
+    let content_y = offset_y + margin.top + border.top + padding.top;
+    let content_origin = Point::new(content_x, content_y);
+
     let assigned_block = input.assigned.axis(!is_horizontal_wm);
-    let (container_inline_size, block_available) = if is_horizontal_wm {
-        // Horizontal: inline = width, block = height
-        let avail_h = assigned_block.reference_or_else(|| {
+    let block_available = assigned_block.reference_or_else(|| {
+        if is_horizontal_wm {
             resolve_explicit_height(&style, input.basis.size.height, &padding, &border)
-        });
-        (content_width, avail_h)
-    } else {
-        // Vertical: inline = height (physical Y), block = width (physical X)
-        let v_pb = elidex_layout_block::vertical_pb(&padding, &border);
-        let v_margin = margin_top + margin_bottom;
-        let inline_h = input.assigned.axis(false).used.unwrap_or_else(|| {
-            let available = input.available_height().unwrap_or(containing_inline);
-            let auto = (available - v_pb - v_margin).max(0.);
-            elidex_layout_block::block::AxisSizing::new(&style, false).preferred(
-                input.basis.size.height,
-                auto,
-                v_pb,
-            )
-        });
-        // Block available = content_width (physical width = block direction).
-        (
-            inline_h,
-            assigned_block.reference_or_else(|| (!style.width.is_auto()).then_some(content_width)),
-        )
-    };
+        } else {
+            AxisSizing::for_box(&style, input.assigned, true)
+                .definite_content_size(input.basis.size.width, block_pb(&wm, &padding, &border))
+        }
+    });
 
     let used_block = assigned_block.used.or(block_available);
     let mut gap_col =
@@ -174,15 +152,18 @@ pub fn layout_grid(
     // Explicit tracks can size a grid even when it has no children.
     let children = elidex_layout_block::composed_children_flat(dom, entity);
     if depth >= MAX_LAYOUT_DEPTH {
+        let (content_width, resolved_height) = if is_horizontal_wm {
+            (container_inline_size, used_block)
+        } else {
+            (used_block.unwrap_or(0.0), Some(container_inline_size))
+        };
         return elidex_layout_block::empty_container_box(
             dom,
             entity,
             &EmptyContainerParams {
                 content_origin,
                 content_width,
-                resolved_height: input.assigned.axis(false).used.or_else(|| {
-                    resolve_explicit_height(&style, input.basis.size.height, &padding, &border)
-                }),
+                resolved_height,
                 padding,
                 border,
                 margin,
@@ -533,7 +514,7 @@ pub fn layout_grid(
     // In horizontal: width = inline, height = block.
     // In vertical: width = block, height = inline.
     let (final_content_width, mut final_content_height) = if is_horizontal_wm {
-        (content_width, used_block.unwrap_or(total_row_size))
+        (container_inline_size, used_block.unwrap_or(total_row_size))
     } else {
         // Vertical: width = block-size (row tracks), height = inline-size
         // #11-intrinsic-contribution-producer: vertical used widths can escape min/max limits.

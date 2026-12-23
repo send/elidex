@@ -52,7 +52,7 @@ pub fn inline_geometry(
     let size = solved
         .or_else(|| assigned.axis(horizontal).used)
         .unwrap_or_else(|| {
-            let axis = AxisSizing::new(style, horizontal);
+            let axis = AxisSizing::for_box(style, assigned, horizontal);
             let reference = if horizontal {
                 input.basis.size.width
             } else {

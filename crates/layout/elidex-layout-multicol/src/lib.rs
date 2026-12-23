@@ -8,7 +8,7 @@ pub mod algo;
 mod fill;
 
 use elidex_ecs::{EcsDom, Entity, InlineFlow};
-use elidex_layout_block::block::{inline_geometry, InlineGeometry};
+use elidex_layout_block::block::{inline_geometry, AxisSizing, InlineGeometry};
 use elidex_layout_block::inline::reposition_atomic_box;
 use elidex_layout_block::{
     clamp_min_max, composed_children_flat, resolve_dimension_value, resolve_padding,
@@ -92,7 +92,7 @@ pub fn layout_multicol(
     } else {
         input.basis.size.width
     };
-    let axis = elidex_layout_block::block::AxisSizing::new(&style, !is_horizontal);
+    let axis = AxisSizing::for_box(&style, input.assigned, !is_horizontal);
     let pb = elidex_layout_block::block_pb(&wm, &padding, &border);
     let (min_block, max_block_size) = axis.limits(containing_block, pb);
     let definite_height =

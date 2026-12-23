@@ -265,7 +265,7 @@ pub fn layout_block_inner(
 
     // Compute definite block-size for children's percentage resolution.
     // In horizontal: explicit height. In vertical: explicit width.
-    let axis = AxisSizing::new(&style, !is_horizontal);
+    let axis = AxisSizing::for_box(&style, input.assigned, !is_horizontal);
     let pb = crate::block_pb(&wm, &padding, &border);
     let child_containing_block =
         block_assignment.reference_or_else(|| axis.definite_content_size(containing_block, pb));
