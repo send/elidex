@@ -3,7 +3,7 @@ use cssparser::{Parser, ParserInput};
 /// CSS Syntax 3 §5.5.9. EOF implicitly closes blocks. Materialize those
 /// closers before CSSOM appends another rule, including an unfinished token
 /// which would otherwise consume them. Only the leaf reaching EOF needs this.
-pub(super) fn complete_body(body: &str) -> String {
+pub(crate) fn complete_body(body: &str) -> String {
     use cssparser::Token;
     let mut out = body.to_owned();
     let mut input = ParserInput::new(body);

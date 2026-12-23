@@ -19,36 +19,84 @@
 use crate::{groups::Child, parser::Stylesheet};
 
 /// CSS Conditional 3 §2. Walk the original tree, including inactive and empty
-/// groups. Look up style text by ID because CSSOM can change its position.
+/// groups. Each leaf addresses its current source-order slot.
 #[must_use]
 pub fn serialize_stylesheet(sheet: &Stylesheet) -> String {
-    use std::collections::HashMap;
-    fn emit(sheet: &Stylesheet, styles: &HashMap<u64, &str>, children: &[Child], out: &mut String) {
+    fn emit(sheet: &Stylesheet, children: &[Child], out: &mut String) {
         for (i, child) in children.iter().enumerate() {
             if i != 0 {
                 out.push('\n');
             }
             match *child {
-                Child::Style(id) => out.push_str(styles[&id]),
+                Child::Style(i) => out.push_str(&sheet.rules[i].source_text),
                 Child::Page(i) => out.push_str(&sheet.page_rules[i].source),
                 Child::Keyframes(i) => out.push_str(&sheet.keyframes_raw[i].source),
                 Child::Group(id) => {
                     let group = sheet.tree.group(id);
                     out.push_str(&group.header);
-                    emit(sheet, styles, &group.children, out);
+                    emit(sheet, &group.children, out);
                     out.push('}');
                 }
             }
         }
     }
-    let styles = sheet
-        .rules
-        .iter()
-        .map(|rule| (rule.rule_id, rule.source_text.as_str()))
-        .collect();
     let mut out = String::new();
-    emit(sheet, &styles, &sheet.tree.roots, &mut out);
+    emit(sheet, &sheet.tree.roots, &mut out);
     out
+}
+
+impl Stylesheet {
+    /// CSSOM §6.4 public rule serialization. The CSSOM caller supplies its
+    /// declaration-block serializer. Owner write-back retains all original leaves.
+    pub fn rule_css_text(
+        &self,
+        rule_id: u64,
+        declarations: impl Fn(&crate::CssRule) -> String,
+    ) -> Option<String> {
+        let child = if let Some(group) = self.tree.group_id(rule_id) {
+            Child::Group(group)
+        } else {
+            Child::Style(self.rules.iter().position(|rule| rule.rule_id == rule_id)?)
+        };
+        self.public_text(child, &declarations)
+    }
+
+    fn public_text(
+        &self,
+        child: Child,
+        declarations: &impl Fn(&crate::CssRule) -> String,
+    ) -> Option<String> {
+        use crate::groups::Condition;
+        match child {
+            Child::Page(_) | Child::Keyframes(_) => None,
+            Child::Style(i) => {
+                let rule = &self.rules[i];
+                let mut out = format!("{} {{ ", rule.selector_text);
+                let body = declarations(rule);
+                if !body.is_empty() {
+                    out.push_str(&body);
+                    out.push(' ');
+                }
+                out.push('}');
+                Some(out)
+            }
+            Child::Group(id) => {
+                let group = self.tree.group(id);
+                let header = match &group.condition {
+                    Condition::Media(list) => format!("@media {list}"),
+                    Condition::Supports { text, .. } => format!("@supports {text}"),
+                };
+                let children = group
+                    .children
+                    .iter()
+                    .filter_map(|child| self.public_text(*child, declarations))
+                    .map(|s| format!("  {}", s.replace('\n', "\n  ")))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                Some(format!("{header} {{\n{children}\n}}"))
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -114,9 +162,10 @@ mod tests {
     fn supports_preserves_inactive_siblings_and_side_rules() {
         let css = "a{} @supports (unknown: x) {b{} @media print {@page {size:A4} @keyframes x {to{opacity:1}}} c{}}
                    @supports (display: grid) {} d{}";
-        let mut sheet = parse_stylesheet(css, Origin::Author);
+        let mut counter = 0;
+        let mut sheet = crate::parser::parse_sheet(css, Origin::Author, None, &mut counter);
         let rule = crate::parse_single_rule("e{}").unwrap();
-        sheet.insert_style(3, rule);
+        sheet.insert_style(3, rule, &mut counter);
         sheet.remove_style(0);
         let text = serialize_stylesheet(&sheet);
         assert_eq!(text.matches("@supports").count(), 2);
