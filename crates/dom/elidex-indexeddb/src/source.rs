@@ -21,7 +21,8 @@ pub enum RecordSource {
 }
 
 impl RecordSource {
-    pub(crate) fn db_and_store(&self) -> (&str, &str) {
+    #[must_use]
+    pub fn db_and_store(&self) -> (&str, &str) {
         match self {
             Self::ObjectStore {
                 db_name,
@@ -43,4 +44,14 @@ impl RecordSource {
 pub enum KeyQuery {
     Key(IdbKey),
     Range(IdbKeyRange),
+}
+
+impl KeyQuery {
+    /// The key range: for a single key, the range containing only it.
+    pub fn into_range(self) -> IdbKeyRange {
+        match self {
+            Self::Key(key) => IdbKeyRange::only(key),
+            Self::Range(range) => range,
+        }
+    }
 }

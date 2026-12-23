@@ -29,7 +29,8 @@ impl ContainerSizing {
 /// The max-content main size by the numbered steps of §9.9.1.1 (decision D8 of
 /// docs/plans/2026-12-intrinsic-contribution-producer.md: not §9.9.1.2). The inline axis,
 /// `compute_flex_intrinsic`, follows with PR 5 of that plan.
-/// Collapsed items count here, because they also flex.
+/// Collapsed items count in the first round only (§4.4).
+#[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
 pub(crate) fn max_content_size(items: &[FlexItem], gap_main: f32) -> f32 {
     let shrink_factor = |item: &FlexItem| f64::from(item.shrink) * f64::from(item.flex_base_size);
     // 1 and 2. The largest desired flex fraction; all the items are in one line.
@@ -80,32 +81,8 @@ pub(crate) fn max_content_size(items: &[FlexItem], gap_main: f32) -> f32 {
                 + f64::from(item.margin_main)
         })
         .sum();
-    with_gaps(outer, items.len(), gap_main)
-}
-
-/// The size of a line, in the finite range.
-#[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
-fn with_gaps(outer: f64, items: usize, gap_main: f32) -> f32 {
-    let gaps = f64::from(gap_main) * items.saturating_sub(1) as f64;
+    let gaps = f64::from(gap_main) * items.len().saturating_sub(1) as f64;
     (outer + gaps).min(f64::from(f32::MAX)) as f32
-}
-
-/// The outer final main sizes and the gaps of the longest line.
-pub(crate) fn longest_line(items: &[FlexItem], lines: &[(usize, usize)], gap_main: f32) -> f32 {
-    lines
-        .iter()
-        .map(|&(start, end)| {
-            let outer: f64 = items[start..end]
-                .iter()
-                .map(|item| {
-                    f64::from(item.final_main)
-                        + f64::from(item.pb_main)
-                        + f64::from(item.margin_main)
-                })
-                .sum();
-            with_gaps(outer, end - start, gap_main)
-        })
-        .fold(0.0, f32::max)
 }
 
 /// What one layout at the width of the container tells about the height of an item.

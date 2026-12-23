@@ -31,7 +31,7 @@ pub use registry::{
 };
 pub use state::{CEState, CustomElementState, RegistryAssociation};
 pub use upgrade::{
-    enter_constructor, finalize_failure, finalize_success, prepare_upgrade,
+    begin_upgrade, finalize_failure, finalize_success, prepare_upgrade,
     sync_autonomous_definition_matches, UpgradeResolution,
 };
 pub use validation::is_valid_custom_element_name;

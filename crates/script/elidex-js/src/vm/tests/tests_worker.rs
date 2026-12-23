@@ -526,17 +526,28 @@ fn worker_thread_drains_pending_tasks_without_timer() {
 }
 
 #[test]
+fn worker_thread_discards_task_queued_before_close() {
+    check_close("read(); close();");
+}
+
+#[test]
 fn worker_thread_discards_task_queued_after_close() {
+    check_close("close(); read();");
+}
+
+fn check_close(actions: &'static str) {
     let url = Url::parse(WORKER_URL).unwrap();
     let handle = spawn_worker(String::new(), move |ch| {
         run_worker_with_source(
-            "self.onmessage = () => {
+            &format!(
+                "self.onmessage = () => {{
                  postMessage('first');
-                 close();
                  const fr = new FileReader();
                  fr.onload = () => postMessage('leak');
-                 fr.readAsText(new Blob(['x']));
-             };",
+                 const read = () => fr.readAsText(new Blob(['x']));
+                 {actions}
+             }};"
+            ),
             &url,
             String::new(),
             true,
@@ -552,11 +563,9 @@ fn worker_thread_discards_task_queued_after_close() {
         Some(WorkerToParent::PostMessage { data }) => assert_eq!(data, "\"first\""),
         other => panic!("expected the pre-close message, got {other:?}"),
     }
-    // HTML §10.2.2 `dom-workerglobalscope-closing`: once the closing flag is set the
-    // event loop discards further tasks, so nothing may follow but `Closed`.
     assert!(
         matches!(recv_next(&handle), Some(WorkerToParent::Closed)),
-        "a task queued after close() must be discarded"
+        "local task survived {actions}"
     );
 }
 

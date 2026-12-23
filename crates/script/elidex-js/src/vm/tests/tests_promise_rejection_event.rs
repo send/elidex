@@ -208,6 +208,9 @@ fn a_rejection_chain_through_messages_yields_to_a_timer() {
             assert_eq!(vm.get_global("calls"), Some(JsValue::Number(1.0)));
             vm.inner
                 .drain_timers(std::time::Instant::now() + std::time::Duration::from_secs(1));
+            if hops == 2 {
+                assert_eq!(log(vm), "0,tick");
+            }
             assert_eq!(log(vm), "0,tick,1");
         });
     }

@@ -6,18 +6,19 @@ use elidex_plugin::{AlignItems, CssSize, EdgeSizes, FlexWrap, Point, Size};
 
 use super::align::{apply_justify_safety, compute_justify_offsets};
 
-use super::{FlexContext, FlexItem};
+use super::{rounds::Strut, FlexContext, FlexItem};
 
 /// Re-export shared layout environment from block crate.
 pub(crate) use elidex_layout_block::LayoutEnv;
 
 /// Line geometry for positioning items.
-pub(crate) struct LineGeometry<'a> {
-    pub(crate) line_ranges: &'a [(usize, usize)],
-    pub(crate) line_cross_sizes: &'a [f32],
-    pub(crate) line_offsets: &'a [f32],
+pub(crate) struct LineGeometry {
+    pub(crate) line_ranges: Vec<(usize, usize)>,
+    /// With the extra size of `align-content: stretch`.
+    pub(crate) line_cross_sizes: Vec<f32>,
+    pub(crate) line_offsets: Vec<f32>,
     /// Per-line maximum baseline for baseline alignment (CSS Flexbox §9.4).
-    pub(crate) line_baselines: &'a [f32],
+    pub(crate) line_baselines: Vec<f32>,
     pub(crate) container_main: f32,
     pub(crate) container_cross: f32,
 }
@@ -26,64 +27,66 @@ pub(crate) struct LineGeometry<'a> {
 // Line splitting (§9.3)
 // ---------------------------------------------------------------------------
 
-/// Build line ranges from items. Returns `Vec<(start, end)>`.
+/// Build the `(start, end)` range of each line, and the line of each strut.
+///
+/// §9.4 step 4: in the second round a collapsed item has "zero main size" here. elidex reads
+/// this as no margins, no padding and no gap either: the later steps ignore the item as if it
+/// were `display:none`, so the size that breaks a line is the size the line then has.
+/// It is still an item here: after items that are too long it starts a new line.
 pub(crate) fn build_line_ranges(
     items: &[FlexItem],
+    struts: &[Strut],
     container_main: f32,
     wrap: FlexWrap,
     gap_main: f32,
-) -> Vec<(usize, usize)> {
-    let line_lengths = split_into_lines(items, container_main, wrap, gap_main);
-    let mut ranges = Vec::with_capacity(line_lengths.len());
-    let mut start = 0;
-    for len in line_lengths {
-        ranges.push((start, start + len));
-        start += len;
-    }
-    ranges
-}
-
-fn split_into_lines(
-    items: &[FlexItem],
-    container_main: f32,
-    wrap: FlexWrap,
-    gap_main: f32,
-) -> Vec<usize> {
-    if items.is_empty() {
-        return Vec::new();
-    }
-    if wrap == FlexWrap::Nowrap {
-        return vec![items.len()];
-    }
-    // A container of the size of its items has that sum rounded once to `f32`, which is less
-    // than this tolerance.
-    let limit = f64::from(container_main) + f64::from(container_main.abs() * f32::EPSILON);
+) -> (Vec<(usize, usize)>, Vec<usize>) {
+    let limit = if wrap == FlexWrap::Nowrap {
+        f64::INFINITY
+    } else {
+        // A container of the size of its items has that sum rounded once to `f32`, which is
+        // less than this tolerance.
+        f64::from(container_main) + f64::from(container_main.abs() * f32::EPSILON)
+    };
 
     let mut lines = Vec::new();
+    let mut strut_lines = Vec::with_capacity(struts.len());
+    let mut struts = struts.iter().peekable();
     let mut line_start = 0;
     let mut line_main = 0.0_f64;
-    let mut line_count = 0_usize;
-    for (i, item) in items.iter().enumerate() {
+    // Whether the line has an item or a strut.
+    let mut occupied = false;
+    for i in 0..=items.len() {
+        while struts.next_if(|strut| strut.index == i).is_some() {
+            if occupied && line_main > limit {
+                lines.push((line_start, i));
+                line_start = i;
+                line_main = 0.0;
+            }
+            occupied = true;
+            strut_lines.push(lines.len());
+        }
+        let Some(item) = items.get(i) else { break };
         let item_main =
             f64::from(item.hypo_main) + f64::from(item.pb_main) + f64::from(item.margin_main);
         // Include gap between items when checking overflow.
-        let gap_before = if line_count > 0 {
+        let gap_before = if i > line_start {
             f64::from(gap_main)
         } else {
             0.0
         };
-        if i > line_start && line_main + gap_before + item_main > limit {
-            lines.push(i - line_start);
+        if occupied && line_main + gap_before + item_main > limit {
+            lines.push((line_start, i));
             line_start = i;
             line_main = item_main;
-            line_count = 1;
         } else {
             line_main += gap_before + item_main;
-            line_count += 1;
         }
+        occupied = true;
     }
-    lines.push(items.len() - line_start);
-    lines
+    if occupied {
+        lines.push((line_start, items.len()));
+    }
+    (lines, strut_lines)
 }
 
 // ---------------------------------------------------------------------------
@@ -92,7 +95,8 @@ fn split_into_lines(
 
 // Each flex item is laid out up to 3 times (collect_flex_items for content
 // sizing, layout_items_cross for cross-size, position_items for final
-// placement). Items with explicit cross sizes skip the layout call here,
+// placement), and once more for the cross size if the container has a collapsed item.
+// Items with explicit cross sizes skip the layout call here,
 // reducing redundant work for deep subtrees.
 pub(crate) fn layout_items_cross(
     dom: &mut EcsDom,
@@ -153,8 +157,8 @@ pub(crate) fn compute_line_cross_sizes(
     items: &[FlexItem],
     line_ranges: &[(usize, usize)],
     line_baselines: &[f32],
-) -> (Vec<f32>, f32) {
-    let sizes: Vec<f32> = line_ranges
+) -> Vec<f32> {
+    line_ranges
         .iter()
         .enumerate()
         .map(|(idx, &(s, e))| {
@@ -179,9 +183,7 @@ pub(crate) fn compute_line_cross_sizes(
                 .fold(0.0_f32, f32::max);
             normal_max.max(line_bl + baseline_below)
         })
-        .collect();
-    let total = sizes.iter().sum();
-    (sizes, total)
+        .collect()
 }
 
 pub(crate) fn stretch_items(
@@ -319,13 +321,13 @@ fn relayout_item_at_position(
 pub(crate) fn position_items(
     dom: &mut EcsDom,
     items: &[FlexItem],
-    lines: &LineGeometry<'_>,
+    lines: &LineGeometry,
     ctx: &FlexContext,
     env: &LayoutEnv<'_>,
 ) {
-    let line_ranges = lines.line_ranges;
-    let line_cross_sizes = lines.line_cross_sizes;
-    let line_offsets = lines.line_offsets;
+    let line_ranges = &lines.line_ranges;
+    let line_cross_sizes = &lines.line_cross_sizes;
+    let line_offsets = &lines.line_offsets;
     let container_cross = lines.container_cross;
     // CSS Flexbox §4.2: RTL flips the main-axis direction for row layouts.
     // Row + RTL → reversed, RowReverse + RTL → not reversed (double reversal).

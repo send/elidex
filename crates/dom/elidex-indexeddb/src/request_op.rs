@@ -5,13 +5,12 @@
 //! synchronous steps (brand check, active / writable, key conversion, value
 //! clone) and hands it to the request machinery, which runs
 //! [`RequestOperation::execute`] (§5.6 step 5.2) and converts the owned
-//! [`RequestResult`] into the request's outcome.  The `DataError` checks of
-//! `add()` / `put()` have already run at the call site (they are what builds a
-//! [`PutRecord`]); for `update()` and the iteration methods they run inside
-//! `execute`, and [`RequestOperation::throws_synchronously`] says which
-//! failures the method throws instead of delivering.  Keeping the operation as
-//! data (rather than a backend call at the call site) is what lets a later
-//! slice record it and run it when its transaction starts.
+//! [`RequestResult`], or the error, into the request's outcome (§5.6 steps 5.3
+//! to 5.6).  Everything a method throws for has been checked at the call site
+//! (`ops`, [`cursor_checks`](crate::cursor_checks)), so an error of `execute` is
+//! never thrown.  Keeping the operation as data (rather than a backend call at
+//! the call site) is what lets a later slice record it and run it when its
+//! transaction starts.
 //!
 //! `execute` is a thin dispatch onto the existing `ops::*` / `index::*` /
 //! `cursor::*` algorithms; it adds no behaviour of its own.
@@ -210,46 +209,6 @@ impl RequestOperation {
             }
         }
     }
-
-    /// Whether `err`, returned by [`Self::execute`] for this operation, is
-    /// thrown by the method that issued it (no request is created) instead of
-    /// being delivered as the request's `error` event.
-    ///
-    /// Per IndexedDB 3.0 §4.9 the method throws: the key / direction
-    /// `DataError` and the source / direction `InvalidAccessError` checks of
-    /// `continue()` / `advance()` / `continuePrimaryKey()`, and `update()`'s
-    /// step 9 key mismatch (`DataError`).  Everything else is delivered
-    /// through the request (§5.6 step 5.6.3).
-    ///
-    /// Two parts are NOT the spec; both are VM-defined departures kept
-    /// unchanged by this slice and received by plan C-2 §5.3:
-    ///
-    /// 1. `InvalidStateError` for `update()` / `delete()` on a record already
-    ///    deleted through the cursor is thrown.  The spec's `update()` creates a
-    ///    new record there, and a second `delete()` is not an error.
-    /// 2. A backend failure during `continue()` / `advance()` /
-    ///    `continuePrimaryKey()` is thrown.  The spec delivers an operation's
-    ///    failure as an `error` event, and a multi-step `advance()` may already
-    ///    have moved the cursor when a later read fails.
-    ///
-    /// `add()` / `put()` never throw here: their `DataError` checks ran when
-    /// the [`PutRecord`] was built.
-    #[must_use]
-    pub fn throws_synchronously(&self, err: &BackendError) -> bool {
-        match self {
-            Self::CursorUpdate { .. } => {
-                matches!(
-                    err,
-                    BackendError::DataError(_) | BackendError::InvalidStateError(_)
-                )
-            }
-            Self::CursorDelete => matches!(err, BackendError::InvalidStateError(_)),
-            Self::CursorContinue { .. }
-            | Self::CursorAdvance { .. }
-            | Self::CursorContinuePrimaryKey { .. } => true,
-            _ => false,
-        }
-    }
 }
 
 fn require_cursor(
@@ -401,7 +360,7 @@ fn count_records(
 mod tests {
     use super::*;
     use crate::cursor::CursorDirection;
-    use crate::ops::{check_put_key_post, test_support};
+    use crate::ops::test_support;
 
     fn setup() -> IdbBackend {
         let b = IdbBackend::open_in_memory().unwrap();
@@ -450,7 +409,7 @@ mod tests {
 
     /// A record for the out-of-line, no-generator store `s`.
     fn s_record(key: i32, value: &str) -> PutRecord {
-        check_put_key_post(None, false, Some(k(key)), value.to_owned()).unwrap()
+        test_support::record(None, false, Some(k(key)), value).unwrap()
     }
 
     #[test]
@@ -710,11 +669,12 @@ mod tests {
         adv.execute(&b, Some(&mut cur)).unwrap();
         assert!(cur.current().is_none(), "exhausted");
         // A failing iteration surfaces the cursor fn's error.
-        let zero = RequestOperation::CursorAdvance { count: 0 };
-        assert!(matches!(
-            zero.execute(&b, Some(&mut cur)),
-            Err(BackendError::DataError(_))
-        ));
+        let mut cur = store_cursor();
+        RequestOperation::CursorOpen
+            .execute(&b, Some(&mut cur))
+            .unwrap();
+        b.delete_object_store("db", "s").unwrap();
+        assert!(cont.execute(&b, Some(&mut cur)).is_err());
     }
 
     #[test]
@@ -782,15 +742,22 @@ mod tests {
             RequestResult::Done
         );
         assert!(ops::get(&b, "db", "s", &k(1)).unwrap().is_none());
-        // double delete / update after delete: InvalidStateError
-        assert!(matches!(
-            RequestOperation::CursorDelete.execute(&b, Some(&mut cur)),
-            Err(BackendError::InvalidStateError(_))
-        ));
-        assert!(matches!(
-            upd.execute(&b, Some(&mut cur)),
-            Err(BackendError::InvalidStateError(_))
-        ));
+        // The record is gone: a second delete() succeeds (§6.4), and update()
+        // creates a record (§4.9 update's NOTE).
+        assert_eq!(
+            RequestOperation::CursorDelete
+                .execute(&b, Some(&mut cur))
+                .unwrap(),
+            RequestResult::Done
+        );
+        assert_eq!(
+            upd.execute(&b, Some(&mut cur)).unwrap(),
+            RequestResult::Updated
+        );
+        assert_eq!(
+            ops::get(&b, "db", "s", &k(1)).unwrap().as_deref(),
+            Some(r#"{"v":100}"#)
+        );
     }
 
     /// Several records share one index key; `continuePrimaryKey` jumps past a
@@ -848,61 +815,5 @@ mod tests {
             .execute(&b, Some(&mut plain))
             .unwrap();
         assert_eq!(plain.current().unwrap().primary_key, k(2));
-    }
-
-    #[test]
-    fn throws_synchronously_table() {
-        use BackendError as E;
-        let data = || E::DataError("d".into());
-        let state = || E::InvalidStateError("s".into());
-        let access = || E::InvalidAccessError("a".into());
-        let internal = || E::Internal("i".into());
-        let record = || s_record(1, "1");
-        let put = RequestOperation::Put {
-            db_name: "db".into(),
-            store_name: "s".into(),
-            record: record(),
-        };
-        let add = RequestOperation::Add {
-            db_name: "db".into(),
-            store_name: "s".into(),
-            record: record(),
-        };
-        let get = RequestOperation::Get {
-            source: store(),
-            query: KeyQuery::Key(k(1)),
-        };
-        let update = RequestOperation::CursorUpdate { value: "1".into() };
-        let cont = RequestOperation::CursorContinue { key: None };
-        let adv = RequestOperation::CursorAdvance { count: 1 };
-        let cpk = RequestOperation::CursorContinuePrimaryKey {
-            key: k(1),
-            primary_key: k(1),
-        };
-        // (operation, error, thrown)
-        let rows: Vec<(&RequestOperation, BackendError, bool)> = vec![
-            (&put, data(), false),
-            (&add, data(), false),
-            (&get, internal(), false),
-            (&get, data(), false),
-            (&RequestOperation::CursorOpen, data(), false),
-            (&RequestOperation::CursorOpen, internal(), false),
-            (&update, data(), true),
-            (&update, state(), true),
-            (&update, internal(), false),
-            (&RequestOperation::CursorDelete, state(), true),
-            (&RequestOperation::CursorDelete, data(), false),
-            (&RequestOperation::CursorDelete, internal(), false),
-            (&cont, data(), true),
-            (&cont, access(), true),
-            (&cont, internal(), true),
-            (&adv, data(), true),
-            (&adv, internal(), true),
-            (&cpk, access(), true),
-            (&cpk, internal(), true),
-        ];
-        for (op, err, thrown) in rows {
-            assert_eq!(op.throws_synchronously(&err), thrown, "{op:?} / {err:?}");
-        }
     }
 }
