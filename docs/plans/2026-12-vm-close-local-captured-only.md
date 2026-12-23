@@ -1,6 +1,6 @@
 # 捕捉される束縛だけに CloseLocal を出す
-2026-12-24、cb6a84025 (Slice E、PR 1213、未着地) の code と照合。path は crates/script/elidex-js/src 相対。cargo と試験は実行していない。
-対象は `#11-vm-close-local-only-for-captured-slots`。1 PR。先行条件は PR 1213 の着地。親は 2026-12-vm-per-iteration-environments.md (以下 E) の §4「性能」。
+2026-12-24、cb6a84025 (Slice E、PR 1213、f618913e7 で着地) の code と照合。plan-review は 7d4aeeeb4 で REVISE (IMP 1、MIN 2)、この版で反映。path は crates/script/elidex-js/src 相対。cargo と試験は実行していない。
+対象は `#11-vm-close-local-only-for-captured-slots`。1 PR。先行条件の PR 1213 は main にある。親は 2026-12-vm-per-iteration-environments.md (以下 E) の §4「性能」。
 
 ## §0. 決まっていること
 E が形を決めた。捕捉の印は scope 解析が付ける。CloseLocal は印のある束縛にだけ出す。create_upvalue_chain は印の無い束縛の捕捉を CompileError にする。
@@ -49,6 +49,8 @@ parser の数え方は visitor と違い、例えば parse_suffix_loop (parser/p
 
 決定: enter_recursion が偽を返す時に、今の scope を `ScopeState::unseen` (NEW) に入れる。三つの呼び出し元 (文、式、pattern) が一か所で済む。visitor の歩き方、深さの数え方、上限は変えない。
 走査の後、unseen の各 scope について、親の鎖の上にある**別の関数の**束縛全部に印を付ける。見なかった部分は、見える名前を全部使うとみなす。
+その scope の関数の root (`function_roots`) の親から始めて外へたどり、処理済みの scope に出会ったら打ち切る。処理済みの scope から上は全部、別の関数の束縛として
+印が付いているので、結果は同じ。各 scope を回るのは一度だけで、unseen が多くても仕事は束縛の数に比例する。
 見なかった部分に関数、class、block があれば、compiler は scope を見つけられず、いまと同じ CompileError になる。だから出発点は記録した scope だけでよい。
 
 **これは一時的な形で、受け手は `#11-vm-frontend-left-spine-iterative`。走査が全部の node に届くようになった時に、unseen とそれが付ける印を消す。** slot の今の文面は鎖の左側だけなので、残りの形 (括弧と列の入れ子など) もそこで扱うまでは消せない。
@@ -118,11 +120,13 @@ A 印を見落とさない、B 反復ごとの cell (E の条件 A)、C 未初�
 ## §4. 試験
 **いま失敗し、後で通る** (tests_captured_bindings.rs (NEW)、vm/tests/)。命令の列から CloseLocal と FreshLocal の slot を読む。
 - `for (let i=0;i<2;i++) { let x=i; }`、`{ function g(){} }`、`try{}catch(e){}` に CloseLocal が無い。FreshLocal の slot は E と同じ。
-- i だけを捕捉する loop では、CloseLocal は i の slot が二つだけ。同名の兄弟の block は、捕捉された側だけに出る。
+- 頭部が `let i=0, j=0` で i だけを捕捉する loop では、CloseLocal は i の slot が二つだけで、j の slot には出ない。同名の兄弟の block は、捕捉された側だけに出る。
 - `((i) => i)(0)` のように内側の束縛が隠す名前では、外側の i に印が付かない。
 - 直す既存の試験: compiler/function.rs の functions_are_initialized_after_the_binding_of_the_caller。g は捕捉されないので、先頭の CloseLocal の 3 byte が消える。
 - 印の無い束縛を捕捉すると CompileError になる (解析の後で印を消してから compile する)。
 - 一致 (compiler/resolve.rs の試験): §2 の表の、印が余分にならない構文では、印の集合と、compile 後の upvalue_map にある (scope, 名前) の集合が等しい。
+  除く形がもう一つある: 同じ名前の関数宣言が複数ある時、compile されるのは最後だけなので、先の本体の参照は余分な印になる (`let x; function f(){return x} function f(){}`)。
+- 打ち切り: 同じ祖先を持つ unseen が多数ある時、unseen の処理が回る scope の数は unseen の数と祖先の数の和で抑えられる (積にならない)。
 
 **構文ごと**。§2 の「届く」の行ごとに一つ、loop の中の let y をその構文だけで捕捉し、二回の値が分かれることを見る。E の試験にある形は再利用する。
 - 読み、代入、`y += 1`、`y ??= 1`、`y++`、typeof、`delete y.p`、`{y}`、`{...y}`、`{[y]: 1}`、template、`y?.p`、`f(...y)`。
@@ -134,7 +138,8 @@ A 印を見落とさない、B 反復ごとの cell (E の条件 A)、C 未初�
 **mutation** (最終 head で一度。矢印の右が落ちるべき試験)
 - Identifier の記録を消す → 構文ごとの読み。`arguments` の記録を消す → arrow の `arguments`。unseen を消す → 深い鎖。
 - 走査中に解決する → 参照が宣言より前。印を無条件に付ける → 命令の列、一致。create_upvalue_chain の検査を消す → 印を消す単体試験。
-- emit_per_iteration_bindings の条件を逆にする → E の for_let_has_a_binding_per_iteration。FreshLocal も印で絞る → E の block_bindings_are_uninitialized_on_every_entry。
+- emit_scope_entry の Function の条件を外す → `{ function g(){} }` の命令の列。CatchParam の条件を外す → `try{}catch(e){}` の命令の列。unseen の打ち切りを外す → 打ち切りの試験。
+- emit_per_iteration_bindings の条件を外す → 頭部の j。条件を逆にする → E の for_let_has_a_binding_per_iteration。FreshLocal も印で絞る → E の block_bindings_are_uninitialized_on_every_entry。
 
 **測定**。E と同じ入力で、仕事をする loop 三つ (array-sum、object-let、matrix) と empty、body-let、capture。release、E の前の main と E の head とこの PR を交互に 11 回以上。
 命令数と時間の中央値とばらつきを PR に書く。capture は E の head から悪くならないことを見る。§1.3 の compile の測定も同じ条件で行う。
