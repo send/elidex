@@ -91,6 +91,29 @@ impl JsonSerializer {
         let mut roots = ctx.vm.push_stack_scope();
         roots.stack.push(value);
         let ctx = &mut NativeContext::new_call(&mut roots);
+        let val = self.prepare_value(ctx, value, holder, key)?;
+        let JsValue::Object(obj_id) = val else {
+            return self.serialize_scalar(ctx, val);
+        };
+        if ctx.get_object(obj_id).kind.is_callable() {
+            return Ok(false);
+        }
+        if matches!(ctx.get_object(obj_id).kind, ObjectKind::Array { .. }) {
+            self.serialize_array(ctx, obj_id)
+        } else {
+            self.serialize_object(ctx, obj_id)
+        }
+    }
+
+    // Keep callback and formatting temporaries off the recursive stack.
+    #[inline(never)]
+    fn prepare_value(
+        &self,
+        ctx: &mut NativeContext<'_>,
+        value: JsValue,
+        holder: ObjectId,
+        key: JsValue,
+    ) -> Result<JsValue, VmError> {
         // Normalize Empty (sparse hole) to Undefined so user code never sees it.
         let mut val = value.or_undefined();
 
@@ -140,6 +163,11 @@ impl JsonSerializer {
             val = unwrap_wrapper_value(ctx, val, obj_id)?;
         }
 
+        Ok(val)
+    }
+
+    #[inline(never)]
+    fn serialize_scalar(&mut self, ctx: &NativeContext<'_>, val: JsValue) -> Result<bool, VmError> {
         // Step 5+: Type-specific serialization.
         match val {
             JsValue::Null => {
@@ -171,17 +199,7 @@ impl JsonSerializer {
                 Ok(true)
             }
             JsValue::BigInt(_) => Err(VmError::type_error("Do not know how to serialize a BigInt")),
-            JsValue::Object(obj_id) => {
-                if ctx.get_object(obj_id).kind.is_callable() {
-                    return Ok(false); // skip
-                }
-                let is_array = matches!(ctx.get_object(obj_id).kind, ObjectKind::Array { .. });
-                if is_array {
-                    self.serialize_array(ctx, obj_id)
-                } else {
-                    self.serialize_object(ctx, obj_id)
-                }
-            }
+            JsValue::Object(_) => unreachable!(),
             // undefined, Symbol → skip (holes normalized to Undefined above)
             JsValue::Empty | JsValue::Undefined | JsValue::Symbol(_) => Ok(false),
         }
@@ -263,6 +281,32 @@ impl JsonSerializer {
         Ok(true)
     }
 
+    #[inline(never)]
+    fn write_key(
+        &mut self,
+        ctx: &NativeContext<'_>,
+        key_sid: StringId,
+        first: bool,
+    ) -> Result<(), VmError> {
+        let has_gap = !self.gap.is_empty();
+        if !first {
+            self.output.push(',')?;
+        }
+        if has_gap {
+            self.output.push('\n')?;
+            self.output.push_str(&self.indent)?;
+        }
+        // Write key.
+        let key_units = ctx.get_u16(key_sid);
+        quote(key_units, &mut self.output)?;
+        self.output.push(':')?;
+        if has_gap {
+            self.output.push(' ')?;
+        }
+
+        Ok(())
+    }
+
     /// §25.5.4.5 SerializeJSONObject
     fn serialize_object(
         &mut self,
@@ -309,21 +353,7 @@ impl JsonSerializer {
 
             // Try to serialize. If skip, don't emit this key at all.
             let before_len = (self.output.text.len(), self.output.units);
-            if !first {
-                self.output.push(',')?;
-            }
-            if has_gap {
-                self.output.push('\n')?;
-                self.output.push_str(&self.indent)?;
-            }
-            // Write key.
-            let key_units = ctx.get_u16(key_sid);
-            quote(key_units, &mut self.output)?;
-            self.output.push(':')?;
-            if has_gap {
-                self.output.push(' ')?;
-            }
-
+            self.write_key(ctx, key_sid, first)?;
             let wrote = self.serialize_property(ctx, val, obj_id, JsValue::String(key_sid))?;
             if wrote {
                 first = false;

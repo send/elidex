@@ -6,7 +6,6 @@
 //!
 //! Object-related built-ins are in `natives_object.rs`.
 
-use super::natives_array::create_array;
 use super::value::{JsValue, NativeContext, ObjectKind, PropertyKey, VmError};
 use super::VmInner;
 

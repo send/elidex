@@ -285,6 +285,20 @@ impl VmInner {
         // A cross-origin window refuses every definition.
         #[cfg(feature = "engine")]
         self.check_window_write(obj_id)?;
+        // §10.4.2.1 step 1: an array's `length` has its own definition.
+        if self.is_array_length(obj_id, key) {
+            let attrs = new.attrs();
+            let value = match new.slot {
+                value::PropertyValue::Data(value) => Some(value),
+                value::PropertyValue::Accessor { .. } => None,
+            };
+            let write = super::array_length::LengthWrite::Define {
+                value,
+                writable: Some(new.writable),
+                invalid_attrs: attrs.is_accessor || attrs.enumerable || attrs.configurable,
+            };
+            return self.array_set_length(obj_id, write);
+        }
         let existing = if matches!(
             self.get_object(obj_id).kind,
             ObjectKind::Arguments { .. } | ObjectKind::Array { .. }
@@ -325,17 +339,7 @@ impl VmInner {
             return self.put_array_property(obj_id, i, new);
         }
         if self.is_array_length(obj_id, key) {
-            let value::PropertyValue::Data(v) = new.slot else {
-                return Err(VmError::type_error("Invalid array length descriptor"));
-            };
-            return self.array_set_length(
-                obj_id,
-                super::array_length::LengthWrite::Define {
-                    value: Some(v),
-                    writable: Some(new.writable),
-                    invalid_attrs: new.enumerable || new.configurable,
-                },
-            );
+            return self.define_own_property_or_throw(obj_id, key, new);
         }
         // Shape transitions keep the inline caches.
         let new_attrs = new.attrs();
