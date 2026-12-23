@@ -442,7 +442,7 @@ fn rl_tree_walker_filter_throw_propagates_not_null() {
 
 // ── D-15: the `unhandledrejection` loop ─────────────────────────────────
 
-/// Listeners A (`once`), B (`once`), C on the document for
+/// Listeners A (`once`), B (`once`), C on the window for
 /// `unhandledrejection`; A's entry hits the limit at the checkpoint's
 /// dispatch.  First rejection: A not run (its `RangeError` reported: one
 /// `report_exception`), B and C run.  Second: C only (A and B consumed,
@@ -461,14 +461,22 @@ fn rl_unhandledrejection_once_listener_entry_failure_consumed() {
             .vm()
             .eval(
                 "globalThis.a = 0; globalThis.b = 0; globalThis.c = 0; \
-                 document.addEventListener('unhandledrejection', \
+                 window.addEventListener('unhandledrejection', \
                    function A() { a++ }, { once: true }); \
-                 document.addEventListener('unhandledrejection', \
+                 window.addEventListener('unhandledrejection', \
                    function B() { b++ }, { once: true }); \
-                 document.addEventListener('unhandledrejection', function C() { c++ });",
+                 window.addEventListener('unhandledrejection', function C() { c++ });",
             )
             .unwrap();
-        let ids = listener_ids(engine, doc);
+        let window = engine
+            .vm()
+            .inner
+            .host_data
+            .as_deref()
+            .unwrap()
+            .window_entity()
+            .unwrap();
+        let ids = listener_ids(engine, window);
         assert_eq!(ids.len(), 3);
 
         let ((), reports) = count_reports(|| {
@@ -481,7 +489,7 @@ fn rl_unhandledrejection_once_listener_entry_failure_consumed() {
         assert_eq!(global_number(engine, "b"), 1.0, "B ran after A failed");
         assert_eq!(global_number(engine, "c"), 1.0, "C ran after A failed");
         assert_eq!(
-            listener_present(engine, doc, ids[0]),
+            listener_present(engine, window, ids[0]),
             (false, false),
             "A is consumed"
         );
@@ -507,12 +515,20 @@ fn rl_unhandledrejection_once_listener_threw_is_removed() {
             .vm()
             .eval(
                 "globalThis.a = 0; globalThis.c = 0; \
-                 document.addEventListener('unhandledrejection', \
+                 window.addEventListener('unhandledrejection', \
                    function A() { a++; throw 1 }, { once: true }); \
-                 document.addEventListener('unhandledrejection', function C() { c++ });",
+                 window.addEventListener('unhandledrejection', function C() { c++ });",
             )
             .unwrap();
-        let ids = listener_ids(engine, doc);
+        let window = engine
+            .vm()
+            .inner
+            .host_data
+            .as_deref()
+            .unwrap()
+            .window_entity()
+            .unwrap();
+        let ids = listener_ids(engine, window);
         assert_eq!(ids.len(), 2);
 
         let ((), reports) = count_reports(|| {
@@ -522,7 +538,7 @@ fn rl_unhandledrejection_once_listener_threw_is_removed() {
         assert_eq!(global_number(engine, "a"), 1.0, "A ran once");
         assert_eq!(global_number(engine, "c"), 1.0, "C ran after A threw");
         assert_eq!(
-            listener_present(engine, doc, ids[0]),
+            listener_present(engine, window, ids[0]),
             (false, false),
             "A is gone and its callable dropped"
         );
@@ -560,7 +576,7 @@ fn rl_async_start_entry_failure_rejects_wrapper_once_consumed() {
                 "globalThis.c = 0; globalThis.r = undefined; globalThis.p = undefined; \
                  async function A() { c++ } \
                  el.addEventListener('x', A, { once: true }); \
-                 document.addEventListener('unhandledrejection', \
+                 window.addEventListener('unhandledrejection', \
                    e => { r = e.reason.name; p = e.promise });",
             )
             .unwrap();

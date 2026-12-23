@@ -305,7 +305,7 @@ const WRITE_FROM_A_REJECTION: &str = "
     const write = (who) => {
         try { s.put(99, 1); log.push(who + ':put'); } catch (err) { log.push(who + ':' + err.name); }
     };
-    document.addEventListener('unhandledrejection', (e) => {
+    window.addEventListener('unhandledrejection', (e) => {
         e.preventDefault();
         write('listener');
         Promise.resolve().then(() => write('micro'));

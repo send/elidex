@@ -16,7 +16,7 @@
   marked in §5.3, and §7.2 follows the exception reports that landed (#1089). It answers the architect's short check of four
   rows and a focused re-review, which changed how a crate row with several guards is written (§6) and what the memory total
   holds (§8.2, PM 2750). Since draft 6 the user decided Q11 (PM 2765) and the early start of G3-1 and G3-2 (PM 2766, §9).
-  Open (§10): the place of Q12, with the user. Q13 and the reading in Q9 were settled by the PM (PM 2038).
+  The user has decided the place of Q12 (§10). Q13 and the reading in Q9 were settled by the PM (PM 2038).
   Corrected with GC-1's plan (`docs/plans/2026-12-gc1-gate-table-and-known-failures.md`): where a row's check is shown to exist
   (§4.1), and which slice builds the exemption rules and the results of `tools` (§4.1, §9 rows GC-1, G1-4, G2-3 and G3-3).
 - **When this program is done**: for G1 and G2, a job with a fixed name runs on every PR that changes engine code, fails
@@ -187,7 +187,8 @@ live network and is not a gate job (§7).
 
 - One tracked file (NEW, owned by GC-1) holds every known failure of every gate, with one line of reason each. There is no
   per-gate skip list, no in-test `#[ignore]` for a gate test, and no outcome in a site record that sets a problem aside:
-  `problem` always points at a test or at a line of this file (§7.4).
+  `problem` always points at a test or at a line of this file, unless the finding
+  itself was wrong (§7.4).
 - The route to an exemption is the ledger slot (D-g). The file is an index of slots that a gate currently observes failing;
   it grants nothing. CI checks form, uniqueness and staleness.
 - **What the PM's slot-homing checker reads** (PM 1901; the ledger lives outside the repository, so CI is not assumed to read
@@ -383,9 +384,11 @@ opened:
 1. candidate order: within a stratum, CSV order;
 2. strata: language × category, in proportion to the survey's own distribution, with the rounding and what happens when a
    stratum runs short;
-3. exclusion: a fact about the site that prevents a look — it is gone, it needs an account, its content is for adults only
-   (PM 2830) — recorded in the list with its reason and date; the next candidate of the same stratum takes its place. That elidex fails on a site is never an
-   exclusion (B × K). `robots.txt` is a ground only for an unattended walk by an agent (Q13).
+3. exclusion: a fact about the site that prevents a look — it is gone, it needs an account, its content is for adults only,
+   an ordinary request that does not name elidex is refused too (the reason gives the status), or it shows nothing without an
+   agreement that cannot be refused (PM 2830, PM 2843) — recorded in the list with its reason and date; the next candidate of the
+   same stratum takes its place. That elidex fails on a site is never an exclusion (B × K). `robots.txt` is a ground only for
+   an unattended walk by an agent (Q13).
 
 So the list is a function of the two CSVs, the rule and the recorded exclusions. The rule reads the three columns
 (`url,category,language`) and the row order, nothing else; the two files give 20 strata and share no URL. Whether CSV
@@ -471,7 +474,8 @@ derive what the spec requires, the outcome is `undetermined`, and it is settled 
   checker sees (§4.3: the slot on such a line must be open).
 - **No second route** (§4.3, K × X): a record grants nothing. A `problem` outcome whose ID is neither a `live` row nor a
   known-failure line is red in the form check (§7.5); a line that no record points at, and an ID on both sides, are red
-  too. The slot stays counted under exit condition (c), which G3 does not touch (D-g).
+  too. An ID that turned out to be no problem is dismissed in its record, with the reason and the basis; that says the
+  finding was wrong, never that a problem is accepted (G3-2's plan, §5.2). The slot stays counted under exit condition (c), which G3 does not touch (D-g).
 
 ### §7.5 Against meeting the gate by not looking
 
@@ -629,7 +633,7 @@ script, and `27-testing-strategy.md` §27.4 lists more), visual regression (§27
 | Q9 | Is D2 met for the first slice that edits `ci.yml`, with PR-2 of the Python pin not landed? | **Yes** (user, 2026-12-20, PM 2000). PR-0, PR-1 and PR-2a meet D2 for G0; PR-2 stays in the ledger and is implemented after the three gates are built into CI. The `tools` job already runs on the pinned Python; until PR-2, a tool launched directly with another Python stays unguarded. **For G3** (PM 2038): G3 has no job since PM 2024, so "built into CI" means for G1 and G2 that their jobs are in `ci.yml`, and for G3 that the form check runs in the `tools` job (G3-3 landed); it does not wait for the walk-through to end. | PM 2000 | §1; GC-1's `ci.yml` edit no longer waits for the pin |
 | Q10 | Are the OS sandbox's conformance tests part of G1 "met"? | No | PM 1901 | §5.1 I7 |
 | Q11 | When does a site count as "gone through"? The approved text of PM 2024 says only that all 100 have been gone through and every problem found is a test or a ledger entry. | **Decided: strict.** A site counts only when every item of the checklist could be looked at, so none is `blocked` or `undetermined`. A site that breaks on the way does not count until its cause is fixed and it is opened again; a ledger entry does not release it. The accepted cost: "met" waits on fixes in other lanes. Not chosen: counting a site once it was opened and its problems are recorded, since 100 sites that fail to load would then meet the gate. | PM 2765 (user, 2026-12-23) | §7.2, §7.3, §7.6; G3-4's declaration of "met" |
-| Q12 | Where are live sites opened? elidex has no OS sandbox (I7), no parser fuzzing and open memory-safety rows (I1), so opening a page runs untrusted content on the machine; the shell also keeps `localStorage` in the account's data directory (`WebStorageManager::with_default_profile`). | **In a virtual machine** (user, PM 2043), for the first handful and for the full round; never on a person's own account. The guest runs Linux (PM 2079). It holds no account, credentials or shared folder while a site is open, and goes back to a clean copy afterwards. **First step**: a page of our own, with the network off, shows that the shell's window draws there. The user allowed this step in a container (PM 2105), and only this step. **Open**: where live sites are opened, which waits for the user's decision; until then the virtual machine stands. Before any site, a check from the guest shows what it can reach on the host and the local network. If the window does not draw, the question goes back to the user. If an agent does the looking, its own session is a credential: where it runs and what it holds must be stated. | PM 2043, PM 2105 (user, 2026-12-20); PM 2079 | §7; G3-2, G3-4 |
+| Q12 | Where are live sites opened? elidex has no OS sandbox (I7), no parser fuzzing and open memory-safety rows (I1), so opening a page runs untrusted content on the machine; the shell also keeps `localStorage` in the account's data directory (`WebStorageManager::with_default_profile`). | **In a virtual machine** (user, PM 2043), for the first handful and for the full round; never on a person's own account. The guest runs Linux (PM 2079). It holds no account, credentials or shared folder while a site is open, and goes back to a clean copy afterwards. **First step**: a page of our own, with the network off, shows that the shell's window draws there. The user allowed this step in a container (PM 2105), and only this step. **Decided** (user): live sites are opened in that virtual machine, which is used for nothing else (`docs/plans/2026-12-g3-2-checklist-and-records.md` §1). Before any site, a check from the guest shows what it can reach on the host and the local network. If the window does not draw, the question goes back to the user. If an agent does the looking, its own session is a credential: where it runs and what it holds must be stated. | PM 2043, PM 2105 (user, 2026-12-20); PM 2079 | §7; G3-2, G3-4 |
 | Q13 | Is `robots.txt` a ground to exclude a site, when one page of it is opened for a look and nothing is stored? | Not when a person opens the page. When an agent goes through the list unattended, it is honoured, reusing `robots.rs`, since that is automated access. | PM 2038 | §7.1; G3-1 |
 
 ## §11 Verification of this draft
