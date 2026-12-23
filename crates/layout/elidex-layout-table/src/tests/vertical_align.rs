@@ -62,6 +62,38 @@ fn stated_height_leaves_room_for_cell_alignment() {
 }
 
 #[test]
+fn unaligned_row_baseline_uses_lowest_content_edge() {
+    let (mut dom, table, cells) = create_simple_table(
+        1,
+        2,
+        ComputedStyle {
+            display: Display::InlineTable,
+            border_spacing_v: 3.0,
+            ..Default::default()
+        },
+    );
+    set_cell_style(&mut dom, cells[0], 20.0, VerticalAlign::Top);
+    set_cell_style(&mut dom, cells[1], 10.0, VerticalAlign::Middle);
+    dom.world()
+        .get::<&mut ComputedStyle>(cells[0])
+        .unwrap()
+        .padding
+        .bottom = Dimension::Length(20.0);
+    let result = do_layout_table(
+        &mut dom,
+        table,
+        400.0,
+        None,
+        Point::ZERO,
+        &FontDatabase::new(),
+        0,
+        test_layout_child,
+    );
+    // The first child ends at 20, the centered child at 15 + 10. Add top spacing.
+    assert_eq!(result.first_baseline, Some(28.0));
+}
+
+#[test]
 fn vertical_align_top() {
     let (mut dom, table, cells) = create_simple_table(1, 2, default_table_style());
     set_cell_style(&mut dom, cells[0], 20.0, VerticalAlign::Top);
@@ -552,7 +584,7 @@ fn baseline_rowspan_cell_does_not_contribute() {
 
 #[test]
 fn table_baseline_no_baseline_cells_in_row_0() {
-    // When row 0 has no baseline-aligned cells, table baseline = row_heights[0].
+    // Without bottom decoration the taller cell's content reaches the row end.
     let (mut dom, table, cells) = create_simple_table(1, 2, default_table_style());
     set_cell_style(&mut dom, cells[0], 20.0, VerticalAlign::Top);
     set_cell_style(&mut dom, cells[1], 40.0, VerticalAlign::Middle);
@@ -570,16 +602,5 @@ fn table_baseline_no_baseline_cells_in_row_0() {
     );
 
     let table_lb = get_layout(&dom, table);
-    // Table should still have a baseline (fallback to row height).
-    assert!(
-        table_lb.first_baseline.is_some(),
-        "table should have first_baseline even without baseline-aligned cells"
-    );
-    // The baseline should equal the row height (40) + spacing.
-    // Default table style has no spacing, so baseline ≈ row height.
-    let bl = table_lb.first_baseline.unwrap();
-    assert!(
-        bl >= 40.0,
-        "table baseline should be >= row height (40), got {bl}"
-    );
+    assert_eq!(table_lb.first_baseline, Some(40.0));
 }

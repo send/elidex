@@ -705,6 +705,7 @@ pub fn layout_table(
 
     let table_content_height_from_rows = y;
 
+    let mut lowest_content_edge = 0.0_f32;
     // Now position each cell with final coordinates.
     // CSS 2.1 §17.1: in horizontal-tb, columns = inline (X), rows = block (Y).
     // In vertical modes, columns = inline (Y), rows = block (X).
@@ -782,6 +783,11 @@ pub fn layout_table(
             // CSS 2 §17.5.3. Other alignment values act as baseline.
             _ => (row_baselines[cell.row] - cell_baselines[i]).max(0.0),
         };
+        // CSS Tables 3 §3.10.2. Before filling the slot, record the lowest
+        // aligned content edge of the first row for the table-root baseline.
+        if cell.row == 0 && !row_has_baseline[0] {
+            lowest_content_edge = lowest_content_edge.max(start + va_offset + natural);
+        }
         cell_box::fill_rows(
             dom,
             cell.entity,
@@ -897,16 +903,14 @@ pub fn layout_table(
         content_height = content_height.min(bt.consumed_block_size + caption_top_height);
     }
 
-    // Table container baseline = first row's baseline (CSS 2.1 §17.5.1).
-    let table_baseline = if !row_has_baseline.is_empty() && row_has_baseline[0] {
-        // Row 0 has baseline-aligned cells — use the shared row baseline.
-        Some(caption_top_height + spacing_v + row_baselines[0])
-    } else if !row_heights.is_empty() {
-        // No baseline-aligned cells in row 0 — use row height as fallback.
-        Some(caption_top_height + spacing_v + row_heights[0])
-    } else {
-        None
-    };
+    let table_baseline = row_baselines.first().map(|&baseline| {
+        let first = if row_has_baseline[0] {
+            baseline
+        } else {
+            lowest_content_edge
+        };
+        caption_top_height + spacing_v + first
+    });
 
     // In vertical modes, the table's physical dimensions are swapped:
     // content_width (column widths, inline axis) becomes the physical height,
