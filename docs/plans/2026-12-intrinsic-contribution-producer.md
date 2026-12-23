@@ -350,7 +350,7 @@ In the order of §1.
 | Unit | Deleted | Left after it |
 |---|---|---|
 | PR 0 (landed) | `resolve_replaced_width` and `resolve_replaced_height` as two functions (one solver returns both axes, §6.5); the `replaced` parameter of `AxisSizing`'s `constrained` | Nothing for layout's replaced sizing in normal flow. Since #1131 positioned layout calls the solver too (positioned/layout.rs), and `stack_block_children` resolves a block-level replaced child's two axes with it before dispatch (block/children/stack.rs) (read) |
-| PR 1 | `min_content_inline_size` and `max_content_inline_size` (one function over collected items returns both, §7.1(c)); `explicit_intrinsic` (replaced by the box rule); `inner_intrinsic_sizes`; the pass in `compute_block_intrinsic` that hands every child to the inline measure after the child loop; the hand-written margin additions in `compute_block_intrinsic`, `collect_child_intrinsic_sizes` and `compute_grid_intrinsic`; the style write in `collect_grid_items` (moved to `layout_grid` until BX-2b); the inline derivation of `child_containing_block` in `layout_block_inner`, and the three other hand-built copies of the same "specified then constrained" composition: `resolved_height` in elidex-layout-flex's lib.rs, `definite_height` in elidex-layout-multicol's lib.rs (`limits` then `clamp_min_max`), and the float's width in `layout_float` (block/children/helpers.rs) (all moved into `AxisSizing::definite_content_size` (NEW), which layout and the measure call, §7.1(b); §10.1 D36) | `max_content_width` still walks for floats and absolutely positioned boxes, and passes "atomics count zero" to the inline measure, as today. The floor for an inline box's edges (§7.1(d)) stays until the line-box memo's PR-1b |
+| PR 1 | `min_content_inline_size` and `max_content_inline_size` (one function over collected items returns both, §7.1(c)); `explicit_intrinsic` (replaced by the box rule); `inner_intrinsic_sizes`; the pass in `compute_block_intrinsic` that hands every child to the inline measure after the child loop; the hand-written margin additions in `compute_block_intrinsic`, `collect_child_intrinsic_sizes` and `compute_grid_intrinsic`; the style write in `collect_grid_items` (moved to `layout_grid` until the writer-removal PR (PM 2755)); the inline derivation of `child_containing_block` in `layout_block_inner`, and the three other hand-built copies of the same "specified then constrained" composition: `resolved_height` in elidex-layout-flex's lib.rs, `definite_height` in elidex-layout-multicol's lib.rs (`limits` then `clamp_min_max`), and the float's width in `layout_float` (block/children/helpers.rs) (all moved into `AxisSizing::definite_content_size` (NEW), which layout and the measure call, §7.1(b); §10.1 D36) | `max_content_width` still walks for floats and absolutely positioned boxes, and passes "atomics count zero" to the inline measure, as today. The floor for an inline box's edges (§7.1(d)) stays until the line-box memo's PR-1b |
 | Entry PR | `GridIntrinsicFn` and its parameter; `ChildLayoutFn` as a separate parameter and field; the `match` on `display` in `compute_intrinsic_sizes` of elidex-layout-block (§5.2) | The table and flex measures are still in elidex-layout-block |
 | Text-item PR | The two places that skip a child without a style, in `collect_grid_items` and in `collect_flex_items`; the copy of the grouping rule in `collect_child_intrinsic_sizes`; the painter's own run collection and its fallback inside a flex or grid container (§6.4) | Element items are still probed |
 | PR 5 | The probe layouts in `collect_flex_items` and `compute_automatic_minimum`; `collect_child_intrinsic_sizes` (the flex measure reads flex layout's item list); `compute_flex_intrinsic` leaves elidex-layout-block for the flex crate | Nothing for flex |
@@ -373,7 +373,7 @@ balancing. Each unit's plan lists the remaining call sites and says which of the
 | PR 1 | Box rule and the two questions; atomic inlines count in the inline measure; the percentage reference of a replaced box in the measure (rows 10, B; §10.1 D33) | Every later unit calls it: a cell, an item or a float that holds an image or a button. Without it an item that holds only a button or an image would measure 0 once PR 5 stops probing | Nothing left: PR 0 (#1077), L1's first font PR (#1100, f794c9bd3), II-0 (#1071, 411d1642f), II-1 (#1157, dabc0feb6) and the line feed and `br` PR (#1073, bdd7481c2) are on main (facts 1 to 4 below) |
 | Entry PR | The measure entry handed down beside the layout entry, over one classification (§5.2). No change of behaviour | PR 5, PR 2 and PR 3 reach the measure through it | PR 1; L1's positioning PR (#1062) and first font PR (#1100), both landed (same functions, §6.2; §10.1 D16) |
 | PR 5 | Flex: items measured, not probed; one item list for layout and the measure; gaps (rows 7, F) | The 502px links (§1). Flex is on more pages than auto-width tables or shrink-to-fit floats | PR 1; the entry PR; L1's positioning PR; BF-2 (below; §10.1 D22) |
-| PR 4 | Grid: items measured, not probed; area tracks; empty `fr`; vertical limits; the block-extent question and orthogonal boxes below an atomic (rows 1, 2, 5, G, 3/4) | The 1024px columns (§1) | PR 1; the entry PR (by order, not by need: the grid crate reaches the measure today); L1's positioning PR; BX-2b; the measurement of §10.2 D9; BF-2 as for PR 5 |
+| PR 4 | Grid: items measured, not probed; area tracks; empty `fr`; vertical limits; the block-extent question and orthogonal boxes below an atomic (rows 1, 2, 5, G, 3/4) | The 1024px columns (§1) | PR 1; the entry PR (by order, not by need: the grid crate reaches the measure today); L1's positioning PR; the writer-removal PR (PM 2755), in place of BX-2b (PM 2762); the measurement of §10.2 D9; BF-2 as for PR 5 |
 | PR 2 | One column measure; CSS Tables 3 §3.9.1 and §3.9.3; centring (rows 6, 11, T, T2) | After flex and grid by what pages show | the entry PR; `layout-table-track-boxes`, then BF-2, then BF-3 (§10.1 D10); L1's positioning PR |
 | PR 3 | Floats and absolutely positioned boxes fit with the one measure (row 9) | Last in the chain, but free to go earlier (§10.1 D17): it needs only the entry | the entry PR; L1's positioning PR, and the first of its follow-ups that touches the same function (§10.1 D13). Row 9's 57×43 for a grid whose tracks come from `grid-template-areas` also needs PR 4 (row 1) |
 | Text-item PR | A run of direct text in a flex or grid container is an item (rows 8, F1; §6.4) | Its own slot and plan (§10.1 D14). It adds no box and waits for no box work | II-1; L1's first font PR. Not BX-2c |
@@ -469,8 +469,9 @@ day ahead (§10.1 D16, D21).
   7ab7fc96f). At the planning base `shrink_to_fit_input` measured before `ensure_table_wrappers` ran in
   `dispatch_inner`. PR 2 makes every auto-width table depend on the measure, so BF-2 was put before PR 2,
   and before PR 5 and PR 4 for a table part inside an item (§6.1, §10.1 D22); that order now holds.
-- **BX-2b** removes the blockify write in `collect_grid_items` and the style save and restore. PR 4 deletes
-  the probes those protect. BX-2b first.
+- **The writer-removal PR** (PM 2755; docs/plans/2026-12-layout-reuse-within-pass.md §5.8), an early part of
+  BX-2b, removes grid's blockify write and the style save and restore. PR 4 deletes the probes those protect. That PR
+  first; PR 4 does not wait for the rest of BX-2b (PM 2762).
 - **BX-2c** (docs/plans/2026-12-render-constructs-out-of-dom-tree.md) is not needed by this program: the
   text item has no box of its own (§6.4, §10.1 D7).
 - **`layout-table-track-boxes`** (unlanded, ours) edits `compute_table_intrinsic`, `compute_column_widths`
@@ -843,7 +844,7 @@ branches, read by `resolve` and by the caller; the caller asks only when it hold
 `collect_grid_items` writes the blockified `display` back to each item's style, and the grid measure
 calls it (read). The atomic term brings the measure to an `inline-grid` in a run, so PR 1 moves that
 write into `layout_grid`: the collector classifies on its local copy, and the measure writes no style.
-BX-2b removes the write from layout too. No value changes: `compute_intrinsic_sizes` picks the same
+The writer-removal PR (PM 2755) removes the write from layout too. No value changes: `compute_intrinsic_sizes` picks the same
 content measure for an inline-level `display` and its block-level twin (read).
 
 **(c) The inline measure** — inline/measure.rs. L1's first font PR (#1100) edited this file: text is
@@ -1167,7 +1168,7 @@ rule is that the specification and the principles decide what a problem is. Cons
   was measured before it: a kept value per box (§10.1 D5), or a block-extent question that needs no
   fit inside. It carries a count test on the alternating chain with a bound that is not exponential,
   tests where the available space of CSS Writing Modes 4 §7.3.1 is definite and where it is not, and
-  the comparison of case 31(c). BX-2b before it (§6.3).
+  the comparison of case 31(c). The writer-removal PR before it (§6.3).
 
 **PR 2 (tables).** The measure entry is already handed down, so the table crate owns its measure and
 calls the entry for a cell. One column measure in the table crate, following CSS Tables 3 §3.8.2 and

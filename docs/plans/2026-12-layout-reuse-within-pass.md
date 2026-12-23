@@ -58,7 +58,7 @@ and the writer-removal PR land beside it; then the tracked input (unit K0) and t
 to a constant. Grid follows PR 4, tables follow BX-2b, and nested multicol becomes a user with no memo of its own.
 
 Not in scope: reuse across passes (§5.9); `LayoutBox` positions relative to the parent (§10.2, O2); keeping
-min-content and max-content contributions (§10.2, O5); a cap on depth or on the number of passes of a search,
+min-content and max-content contributions (PM 2762, §10.1); a cap on depth or on the number of passes of a search,
 which would change results (PM 2711, kept by the ruling).
 
 ## §2. Coupled invariants
@@ -173,8 +173,9 @@ one for a top and one for a bottom caption; not read to the end).
 `auto`, and in elidex the initial value of `min-width` and `min-height` is 0 (`Dimension::ZERO` in
 `ComputedStyle`'s default; the initial-value test in crates/css/elidex-style/src/inherit.rs expects
 `Length(0.0)`). CSS Sizing 3 gives `min-width` the initial value `auto` (`webref body css-sizing-3
-propdef-min-width`), so this is a defect against the specification, outside this plan (§10.2, O6). A page that
-states `min-width: auto` gets 4 per level today (derived). For grid the 4 are G1, G2, G3 and G5 through
+propdef-min-width`), so this is a defect against the specification, outside this plan (PM 2762, below). A page that
+states `min-width: auto` gets 4 per level today (derived). The receiver is `#11-min-size-initial-value-auto` (Owner L1),
+fixed after PR 5 of the intrinsic plan: before it, F2 would run for every item and nested flex would cost 4^d (PM 2762). For grid the 4 are G1, G2, G3 and G5 through
 `start_input` (auto sizes, normal alignment); for tables T1 to T4 (derived from the code, equal to the measured 4).
 
 ### §4.2 What differs between two calls, and whether the item's layout reads it
@@ -519,7 +520,7 @@ absolute positions.
 | **K0, the tracked input** | §5.2: flagged inputs behind accessors, `InputReads` returned in `LayoutOutcome`. No change of behaviour. It edits every `LayoutInput` literal in the five crates and their tests | the stack unit and the entry PR, which edit the same literals and signatures | Layout |
 | **K1, the kept result** | §5.3 to §5.6: `KeptLayouts`, the guard, the entry. Flex is its first user and needs no code of its own beyond lazy reads. Tests C1 to C4, S1, L1 | K0, the stack unit, the writer-removal PR, PR 5 | Layout |
 | **K2, a probe does not place: flex** | §5.7 for flex | K1; the baseline slot of §5.4; §10.2 O1 | Layout |
-| PR 4 (intrinsic plan) | Grid items measured: G1 and G2 go | as that plan says. Its wait for BX-2b was for the blockify write and the style save and restore, which the writer-removal PR deletes (§10.2, O3) | Layout |
+| PR 4 (intrinsic plan) | Grid items measured: G1 and G2 go | as that plan says. It waits for the writer-removal PR, not for BX-2b: its wait was for the blockify write and the style save and restore (PM 2762) | Layout |
 | **K3, grid** | `row_measurement` and its condition deleted (§5.3); the scroll edge flags; subgrid; §5.7 for grid; count tests | K1, PR 4 | Layout |
 | BX-2b | the remaining fixup calls go | BF-1, BF-2 (landed) | Layout |
 | **K4, tables** | the "wrote a render input" flag goes; §5.7 for tables; count tests | K1, BX-2b | Layout |
@@ -565,7 +566,7 @@ Conditions, and what happens outside them:
 - **Measures are not layouts.** After PR 5 every content layout of a flex container measures its items with the
   intrinsic measure, which recurses without laying out. With a constant number of content layouts per box, the
   innermost box is measured a constant number of times per ancestor: linear in depth (derived). Keeping the
-  contributions is D5's original subject and is not in this plan (§10.2, O5).
+  contributions is D5's original subject and is not in this plan now (PM 2762).
 
 ## §7. Tests
 
@@ -633,10 +634,10 @@ and are used here.
 
 | Shape | Cost | Receiver |
 |---|---|---|
-| A percentage block size at every level | linear in depth per box | §10.2, O4 |
-| A chain around a box whose layout read a scroll edge position, or around a table before BX-2b | today's, exponential | O4; K4 for tables |
+| A percentage block size at every level | linear in depth per box | The slot PM 2762 opens when K1 lands |
+| A chain around a box whose layout read a scroll edge position, or around a table before BX-2b | today's, exponential | The same slot; K4 for tables |
 | A block laid out again at the top of the next column in a definitive pass, at every level | 2^k definitive layouts | `#11-multicol-nested-balance-residual-cost` |
-| Subgrid chains | not kept at the subgridded item | O4 |
+| Subgrid chains | not kept at the subgridded item | The same slot |
 | Flex or grid before PR 5 or PR 4, with shrinking items | grows with depth | PR 5, PR 4 |
 
 ## §9. The boundaries, one by one
@@ -655,8 +656,8 @@ and are used here.
 | Crossing passes, piece 3: layout that writes inputs | §5.9, §5.8 |
 | Correction 1: the two writers go first; what enforces no style write | §5.8 |
 
-No boundary was found that cannot hold against the code. Two points where the code qualifies one are in §10.2:
-O1 (B7's constant needs §5.7 in the stretch shape) and O4 (shapes that stay above a constant).
+No boundary was found that cannot hold against the code. Two points where the code qualifies one:
+O1 (B7's constant needs §5.7 in the stretch shape). The other is the shapes of §8.3, which stay above a constant (PM 2762).
 
 ## §10. Decisions
 
@@ -670,6 +671,10 @@ O1 (B7's constant needs §5.7 in the stretch shape) and O4 (shapes that stay abo
 | The two layout writers are removed before the mechanism, in a PR that first shows by a check that they write nothing. Order: stack unit, writer-removal PR, then the flex unit. No census gate at the entry | PM 2755; the ruling, correction 1 |
 | The detector for `ComputedStyle` writes under crates/layout is an extension of BX-0's ratchet, added in the writer-removal PR, with only the fixup.rs rows allowed until BX-2b | PM (relayed 2026-12-23); confirmed in §5.8 |
 | The entry PR and PR 5 go ahead in parallel | PM 2744 |
+| PR 4 waits for the writer-removal PR instead of BX-2b; the intrinsic plan's §6 is edited on this branch (was O3) | PM 2762; the edge in dependency-order.md is the architect's |
+| The shapes of §8.3 without a slot (percentage block sizes at every level, a chain around a scroll-edge reader, subgrid chains) get one slot, Owner Layout, when K1 lands, with cases C6 and C7 as its measured shapes (was O4) | PM 2762 |
+| Min-content and max-content contributions are not kept now; PR 5's count test records the number of measures (was O5) | PM 2762 |
+| The initial value of `min-width` and `min-height` (0 in elidex, `auto` in CSS Sizing 3) goes to `#11-min-size-initial-value-auto`, Owner L1, after PR 5 (was O6) | PM 2762 |
 
 ### §10.2 Open
 
@@ -677,10 +682,6 @@ O1 (B7's constant needs §5.7 in the stretch shape) and O4 (shapes that stay abo
 |---|---|---|---|
 | O1 | Is "a probe does not place" (§5.7) part of this umbrella? Without it the constant is 3 and the stretch shape costs up to one content layout per ancestor, so B7 holds only where cross sizes repeat. It needs the flex and grid baseline fallback fixed first (`#11-flex-grid-baseline-fallback-reads-stored-box`) | PM, architect | Yes, as units K2 and parts of K3 and K4, after that slot. It deletes work with no reader and makes the bound hold for every tree outside §8.3 |
 | O2 | `LayoutBox` positions relative to the parent would let a placed subtree be reused without rewriting, within and across passes (§5.1 (e)). It reaches render, hit testing and CSSOM | architect, through the PM | Not in this umbrella. Register it as a question for the X32 / BX umbrella when crossing passes is taken up; the read record does not change with it |
-| O3 | The intrinsic plan makes PR 4 wait for BX-2b because of the blockify write and the style save and restore. The writer-removal PR deletes both | PM (and the edge in dependency-order.md, architect) | PR 4 waits for the writer-removal PR instead of BX-2b; the intrinsic plan's §6.1 and §6.3 are edited when the PM agrees |
-| O4 | The shapes of §8.3 with no slot: percentage block sizes at every level, a chain around a scroll-edge reader, subgrid chains | PM | One slot, Owner Layout, opened when K1 lands, with test cases C6 and C7 as its measured shapes. No fix is proposed now: in the first the questions really differ |
-| O5 | After PR 5 the innermost box is measured (not laid out) a number of times linear in depth (§6.2). D5's original subject, keeping the two contributions, would make it constant, and One issue, one way says it would use this component and this record | PM | Not now. PR 5's count test records the number of measures; if G3's site check shows it matters, it becomes a unit of this umbrella |
-| O6 | The initial value of `min-width` and `min-height` is 0 in elidex; CSS Sizing 3 says `auto` (§4.1). With `auto`, F2 runs for every flex item until PR 5 | PM | A slot of its own (owner by the PM's choice; the value is set in elidex-plugin and elidex-style). Not a prerequisite here |
 | O7 | K0 is cut off from the flex unit as a PR of its own, with no change of behaviour, because it edits every `LayoutInput` literal. The ruling names "the flex unit" as one | architect | Two PRs, K0 then K1; the ruling's prerequisites apply to K1 |
 
 ## §11. What was checked, and what was not
