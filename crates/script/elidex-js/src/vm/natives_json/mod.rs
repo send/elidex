@@ -15,7 +15,9 @@ pub(in crate::vm) use parse::native_json_parse;
 pub(in crate::vm) use parse::parse_json_str;
 pub(in crate::vm) use stringify::native_json_stringify;
 #[cfg(feature = "engine")]
-pub(in crate::vm) use stringify::{stringify_for_structured_shortcut, stringify_to_string};
+pub(in crate::vm) use stringify::{
+    stringify_data_graph, stringify_for_structured_shortcut, stringify_to_string,
+};
 
 /// Maximum nesting depth shared by the three recursive JSON walkers:
 /// `JSON.parse`'s parser (`parse_array` / `parse_object`), `JSON.stringify`'s

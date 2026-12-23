@@ -177,9 +177,6 @@ fn invoke_callback(
         let Ok(state) = host.dom_shared().world().get::<&CustomElementState>(entity) else {
             return;
         };
-        if !matches!(state.state, elidex_custom_elements::CEState::Custom) {
-            return;
-        }
         let registry = host
             .ce_registry
             .lock()

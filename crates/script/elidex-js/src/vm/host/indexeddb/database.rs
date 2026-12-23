@@ -10,6 +10,7 @@ use super::super::super::value::{
 };
 use super::super::super::VmInner;
 use super::{object_store, txn, value, IdbDatabaseState, IdbTxnState};
+use crate::lexer::{is_id_continue, is_id_start};
 
 /// Allocate an `IDBDatabase` connection wrapper + its side-store state.
 pub(crate) fn create_database_wrapper(vm: &mut VmInner, db_name: &str, version: u64) -> ObjectId {
@@ -121,14 +122,15 @@ fn parse_create_store_options(
     let ai_key = PropertyKey::String(ctx.vm.strings.intern("autoIncrement"));
     let ai_val = ctx.get_property_value(opts, ai_key)?;
     let auto_increment = ctx.to_boolean(ai_val);
-    // §4.4 createObjectStore: an empty in-line key path with a key generator
-    // is contradictory (nowhere to inject the generated key) → InvalidAccessError.
-    if auto_increment && key_path.as_deref() == Some("") {
-        return Err(value::dom_exc(
-            ctx,
-            "InvalidAccessError",
-            "IDBDatabase.createObjectStore: autoIncrement with an empty key path",
-        ));
+    // §4.4 createObjectStore step 5.  Steps 6 and 8 are the backend's.
+    if let Some(path) = &key_path {
+        if !elidex_indexeddb::index::is_valid_key_path(path, is_id_start, is_id_continue) {
+            return Err(value::dom_exc(
+                ctx,
+                "SyntaxError",
+                format!("IDBDatabase.createObjectStore: '{path}' is not a valid key path"),
+            ));
+        }
     }
     Ok((key_path, auto_increment))
 }
