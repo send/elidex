@@ -153,16 +153,22 @@ fn each_class_of_a_loop_keeps_its_own_key() {
     )]);
 }
 
-/// Defect against the specification: each iteration has its own `i` (ECMA-262
-/// §14.7.4.4 CreatePerIterationEnvironment), so the values are 0,1,2
-/// (`#11-vm-per-iteration-loop-environment`).
+/// Each iteration has its own `i` (ECMA-262 §14.7.4.4
+/// CreatePerIterationEnvironment), and an initializer sees the one of its
+/// class's iteration.
 #[test]
-fn a_loop_variable_in_an_initializer_is_shared_today() {
-    check_with_helpers(&[(
-        "const cs = []; for (let i = 0; i < 3; i++) cs.push(class { ['k' + i] = i; }); \
-         return cs.map(C => Object.values(new C).join('-')).join();",
-        "3,3,3",
-    )]);
+fn a_loop_variable_in_an_initializer_is_per_iteration() {
+    check_with_helpers(&[
+        (
+            "const cs = []; for (let i = 0; i < 3; i++) cs.push(class { ['k' + i] = i; }); \
+             return cs.map(C => Object.values(new C).join('-')).join();",
+            "0,1,2",
+        ),
+        (
+            "let C; for (let i = 0; i < 1; i++) C = class { x = i }; return new C().x;",
+            "0",
+        ),
+    ]);
 }
 
 #[test]

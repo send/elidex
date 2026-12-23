@@ -21,6 +21,7 @@ pub use handle::WorkerHandle;
 pub use registry::{spawn_worker, WorkerId, WorkerRegistry};
 pub use types::{ParentToWorker, WorkerToParent};
 pub use validate::{
-    resolve_worker_script_url, validate_credentials, validate_worker_script_response,
-    validate_worker_type, WorkerScriptError, JS_MIME_TYPES,
+    resolve_worker_script_url, validate_credentials, validate_fetched_script,
+    validate_worker_script_response, validate_worker_type, ScriptKind, WorkerScriptError,
+    JS_MIME_TYPES,
 };

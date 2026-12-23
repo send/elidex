@@ -13,7 +13,7 @@ pub(in super::super) fn native_object_create(
     _this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let proto = args.first().copied().unwrap_or(JsValue::Null);
+    let proto = args.first().copied().unwrap_or(JsValue::Undefined);
     let prototype = match proto {
         JsValue::Object(id) => Some(id),
         JsValue::Null => None,
@@ -29,7 +29,11 @@ pub(in super::super) fn native_object_create(
         prototype,
         extensible: true,
     });
-    Ok(JsValue::Object(obj_id))
+    // ECMA-262 §20.1.2.2 step 3.
+    match args.get(1) {
+        None | Some(JsValue::Undefined) => Ok(JsValue::Object(obj_id)),
+        Some(&properties) => super::descriptor::object_define_properties(ctx, obj_id, properties),
+    }
 }
 
 /// `Object.is(a, b)` — ECMA-262 §20.1.2.15

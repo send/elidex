@@ -110,6 +110,22 @@ fn ops_import_empty_material_empty_usages_is_data_error() {
 }
 
 #[test]
+fn ops_import_zero_length_precedes_invalid_usage() {
+    let import = |length| {
+        ops::import_key(
+            KeyFormat::Raw,
+            hmac_keygen_alg(HashAlgorithm::Sha256, Some(length)),
+            true,
+            vec![KeyUsage::Encrypt],
+            KeyData::Raw(vec![1]),
+            no_rng,
+        )
+    };
+    assert!(matches!(import(0), Err(AlgorithmError::Data(_))));
+    assert!(matches!(import(9), Err(AlgorithmError::Syntax(_))));
+}
+
+#[test]
 fn ops_import_invalid_usage_kind_beats_material() {
     // §31.6.4 step 3: a non-sign/verify usage is a SyntaxError raised
     // before key material is parsed (so it wins over an empty-material

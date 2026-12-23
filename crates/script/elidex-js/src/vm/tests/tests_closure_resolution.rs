@@ -12,12 +12,6 @@
 //! `upvalue_map` and sits at one fixed position, so the difference is
 //! unobservable today.
 //!
-//! Known deviation, pinned by `known_deviation_block_body_binding_per_entry`:
-//! a block-body `let` inside a loop is one binding per function entry, not
-//! per iteration, so every closure sees the last value. Owner:
-//! `#11-vm-per-iteration-loop-environment` (Slice E; the Block-entry
-//! `CloseLocal` facet moved from Slice B to Slice E, PM 421).
-//!
 //! The cells are observable JS only; they presume nothing about how
 //! captured bindings are represented.
 
@@ -149,22 +143,17 @@ fn control_ordinary_capture_and_var_hoisting() {
     );
 }
 
-/// KNOWN DEVIATION (pinned so Slice E landing is visible). Spec: Block
-/// Evaluation step 2 ("Let blockEnv be NewDeclarativeEnvironment(oldEnv)",
-/// ECMA-262 §14.2.2) with step 3 BlockDeclarationInstantiation, so every
-/// Block evaluation creates a fresh `x` and the closures see "5,6,7". Today
-/// the binding is per function entry, so every closure sees the last `x` (7).
-/// Owner: `#11-vm-per-iteration-loop-environment` (Slice E; the Block-entry
-/// `CloseLocal` facet moved from Slice B to Slice E, PM 421).
+/// Block Evaluation step 2 (ECMA-262 §14.2.2) makes a new environment on
+/// every evaluation, so each closure sees the `x` of its own iteration.
 #[test]
-fn known_deviation_block_body_binding_per_entry() {
+fn block_body_binding_is_per_entry() {
     assert_eq!(
         eval_string(
             "const out = [];
              for (let i = 0; i < 3; i++) { let x = i + 5; out.push(() => x); }
              out.map(f => f()).join(',');"
         ),
-        "7,7,7"
+        "5,6,7"
     );
 }
 

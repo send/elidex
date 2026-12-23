@@ -660,3 +660,8 @@ fn legacy_own_reentrant_prototype_and_symbol() {
         "new|x|4|x"
     );
 }
+
+#[test]
+fn define_properties_writes_named_dataset_entries() {
+    assert_eq!(run("const e=document.createElement('div'); Object.defineProperties(e.dataset,{testName:{value:42}}); e.getAttribute('data-test-name')"),"42");
+}

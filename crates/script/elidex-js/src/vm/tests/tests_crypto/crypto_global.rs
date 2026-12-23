@@ -109,28 +109,25 @@ fn get_random_values_accepts_bigint64_array() {
 }
 
 // ---------------------------------------------------------------------------
-// `getRandomValues` — type rejection (TypeError, NOT
-// TypeMismatchError DOMException per modern WebCrypto + WPT)
+// WebCrypto §10.1.1 step 1 follows Web IDL ArrayBufferView conversion.
 // ---------------------------------------------------------------------------
 
 #[test]
-fn get_random_values_rejects_float32_array() {
-    let err = eval_err("crypto.getRandomValues(new Float32Array(4));");
-    assert!(err.to_string().contains("Float"), "unexpected error: {err}");
-    assert_typeerror(&err);
-}
-
-#[test]
-fn get_random_values_rejects_float64_array() {
-    let err = eval_err("crypto.getRandomValues(new Float64Array(4));");
-    assert!(err.to_string().contains("Float"), "unexpected error: {err}");
-    assert_typeerror(&err);
-}
-
-#[test]
-fn get_random_values_rejects_data_view() {
-    let err = eval_err("crypto.getRandomValues(new DataView(new ArrayBuffer(8)));");
-    assert_typeerror(&err);
+fn get_random_values_non_integer_views_throw_type_mismatch() {
+    for view in [
+        "new Float32Array(4)",
+        "new Float64Array(8193)",
+        "new DataView(new ArrayBuffer(8))",
+    ] {
+        assert_eq!(
+            eval_string(&format!(
+                "try {{ crypto.getRandomValues({view}); 'accepted' }} \
+                 catch (e) {{ [e instanceof DOMException, e.name, e.code].join('|') }}"
+            )),
+            "true|TypeMismatchError|17",
+            "{view}"
+        );
+    }
 }
 
 #[test]

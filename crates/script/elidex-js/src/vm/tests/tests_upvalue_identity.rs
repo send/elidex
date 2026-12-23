@@ -1,9 +1,8 @@
 //! Upvalue identity: one binding = one cell (ECMA-262 §9.1 environment
 //! record identity, observed through closure capture).
 //!
-//! Closures over one binding share one cell, while the frame is live and after it exits, if no loop lies between the binding's
-//! scope and its function. In a loop each closure still has its own copy after the exit
-//! (`#11-vm-per-iteration-loop-environment`).
+//! Closures over one binding share one cell, while the frame is live and after it exits. A scope entered again (in a loop)
+//! holds a new binding, with a cell of its own.
 
 use super::eval_number;
 
@@ -153,8 +152,8 @@ fn share_every_binding_outside_a_loop() {
         ("const p = (() => { let g = f; function f() { return 1; } return [() => { f = () => 7; }, () => f()]; })(); p[0](); p[1]();", 7.0),
         // A `var` in a loop is the function's binding.
         ("const p = (() => { const r = []; for (var i = 0; i < 2; i++) r.push(() => ++i, () => i); return r; })(); p[0](); p[3]();", 3.0),
-        // A block, `if`, `switch`, `catch`, a `try` body that is left early, `finally`.  A labelled block does not
-        // compile yet (`#11-vm-labelled-statement-break-target`).
+        // A block, a labelled block, `if`, `switch`, `catch`, a `try` body that is left early, `finally`.
+        ("let p; a: { let x = 1; p = [() => ++x, () => x]; break a; } p[0](); p[1]();", 2.0),
         ("let p; { let x = 1; p = [() => ++x, () => x]; } p[0](); p[1]();", 2.0),
         ("const p = ((c) => { if (c) { let x = 1; return [() => ++x, () => x]; } })(true); p[0](); p[1]();", 2.0),
         ("const p = ((c) => { switch (c) { case 1: let x = 1; return [() => ++x, () => x]; } })(1); p[0](); p[1]();", 2.0),
@@ -281,6 +280,8 @@ fn counters_of_different_iterations_stay_apart() {
         "for (const i of [0, 1, 2]) { try {} finally { let y = 0; r.push(() => ++y); } }",
         // The binding of the loop's head.
         "for (let y of [0, 0, 0]) r.push(() => ++y);",
+        // A function declared in the body's block.
+        "let n = 0; while (n++ < 3) { function g(){} g = 0; r.push(() => ++g); }",
     ] {
         let source = format!(
             "const r = (() => {{ const r = []; {body} return r; }})(); r[0](); r[1](); r[2]();"
