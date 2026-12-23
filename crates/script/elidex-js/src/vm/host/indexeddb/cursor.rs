@@ -10,27 +10,36 @@
 //!
 //! The §4.9 "got value flag" + the per-iteration `key` / `primaryKey` /
 //! `value` attribute snapshots are VM-side state (the backend has only a live
-//! position + a separate `got_deleted` flag).  They are committed at DELIVERY
+//! position).  They are committed at DELIVERY
 //! ([`commit_iteration`]), never at the synchronous call site, so a
 //! same-handler double-`continue()` correctly throws (the second sees
 //! `got_value == false`) — plan §3 DR-2.
 //!
 //! Layering: all iteration ordering / SQL lives in the `elidex-indexeddb`
-//! backend (`cursor.rs`).  The only host "algorithm" here is the
+//! backend (`cursor.rs`), and so do the checks of the iteration methods that
+//! need only the cursor and the keys (`cursor_checks.rs`).  This file calls them
+//! in the order of the methods' steps, between the checks of VM state (active,
+//! deleted source, got-value) and the key conversions.  The only host "algorithm" here is the
 //! got-value/snapshot/re-fire orchestration, which is VM-event-loop-bound and
 //! correctly engine-side (plan §9).
 
 #![cfg(feature = "engine")]
 
 use elidex_indexeddb::cursor::CursorDirection;
-use elidex_indexeddb::RecordSource;
+use elidex_indexeddb::cursor_checks::{
+    advance_count_is_valid, check_continue_key, check_continue_primary_key,
+    check_continue_primary_key_source, check_cursor_update_key,
+};
+use elidex_indexeddb::key_path::{extract_key, KeyPath};
+use elidex_indexeddb::{BackendError, IdbKey, RecordSource};
 
 use super::super::super::shape;
 use super::super::super::value::{
     JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyStorage, VmError,
 };
 use super::super::super::VmInner;
-use super::{object_store, request, value, IdbCursorState, IdbReadyState};
+use super::value::{self, JsCloneValue};
+use super::{object_store, request, IdbCursorState, IdbReadyState};
 use elidex_indexeddb::RequestOperation;
 
 /// `CursorDirection` → its JS string form (§4.9 `direction`).
@@ -168,9 +177,8 @@ pub(super) fn commit_iteration(vm: &mut VmInner, request_id: ObjectId, cursor_id
             st.error = None;
         }
     } else {
-        // Exhausted (or the current record was deleted): result is null and the
-        // cursor's attributes clear; got-value stays false so a further
-        // `continue()` throws InvalidStateError.
+        // Exhausted: result is null and the cursor's attributes clear; got-value
+        // stays false so a further `continue()` throws InvalidStateError.
         if let Some(c) = vm.idb_cursor_states.get_mut(&cursor_id) {
             c.got_value = false;
             c.key = JsValue::Undefined;
@@ -358,67 +366,77 @@ pub(crate) fn native_cursor_get_value(
 // Iteration (re-fire) — continue / advance / continuePrimaryKey (§4.9 / §6.7)
 // ---------------------------------------------------------------------------
 
-/// Shared §4.9 pre-iteration guards for `continue` / `advance` /
-/// `continuePrimaryKey`: the transaction must be active, the source must not
-/// be deleted, and the got-value flag must be set (else the cursor is between
-/// iterations / exhausted — the double-`continue` guard, DR-2).  Returns the
-/// cursor's `(request, transaction)`.
+/// §4.9: `InvalidStateError` when the cursor's source or effective object store
+/// has been deleted.
+fn require_source(ctx: &mut NativeContext<'_>, cursor_id: ObjectId) -> Result<(), VmError> {
+    if cursor_source_live(ctx, cursor_id) {
+        return Ok(());
+    }
+    Err(invalid_state(
+        ctx,
+        "IDBCursor: the cursor's source or effective object store has been deleted",
+    ))
+}
+
+/// §4.9: `InvalidStateError` when the got-value flag is false (the cursor is
+/// between iterations or exhausted — the double-`continue` guard, DR-2).
+fn require_got_value(ctx: &mut NativeContext<'_>, cursor_id: ObjectId) -> Result<(), VmError> {
+    let state = ctx.vm.idb_cursor_states.get(&cursor_id);
+    if state.is_some_and(|c| c.got_value) {
+        return Ok(());
+    }
+    Err(invalid_state(
+        ctx,
+        "IDBCursor: the cursor is not iterable in its current state",
+    ))
+}
+
+/// The checks of VM state shared by the iteration methods, in step order:
+/// `continue()` steps 2-4, `advance()` steps 3-5.  Run again after a key has
+/// been converted, before the checks of the key: a getter in the key may have
+/// iterated the cursor or aborted its transaction.  Repeating them is
+/// VM-defined; the steps do not.
 fn require_iterable(
     ctx: &mut NativeContext<'_>,
     cursor_id: ObjectId,
     method: &str,
-) -> Result<(ObjectId, ObjectId), VmError> {
+) -> Result<(), VmError> {
     let txn = cursor_txn(ctx, cursor_id)?;
     object_store::require_active(ctx, txn, method)?;
-    if !cursor_source_live(ctx, cursor_id) {
-        return Err(invalid_state(
-            ctx,
-            "IDBCursor: the cursor's source or effective object store has been deleted",
-        ));
-    }
-    let got_value = ctx
-        .vm
-        .idb_cursor_states
-        .get(&cursor_id)
-        .is_some_and(|c| c.got_value);
-    if !got_value {
-        return Err(invalid_state(
-            ctx,
-            "IDBCursor: the cursor is not iterable in its current state",
-        ));
-    }
-    let request = ctx
-        .vm
-        .idb_cursor_states
-        .get(&cursor_id)
-        .map(|c| c.request)
-        .expect("cursor state present (checked above)");
-    Ok((request, txn))
+    require_source(ctx, cursor_id)?;
+    require_got_value(ctx, cursor_id)
 }
 
-/// Run an iteration operation against the cursor and, on success, re-fire the
-/// cursor's request: clear the got-value flag (committed true again only at
-/// the next delivery) and re-stage `CursorIteration` on the SAME request
-/// (§5.6 request-given variant, DR-1).  Which iteration errors are thrown
-/// (rather than delivered as the request's `error`) is
-/// `RequestOperation::throws_synchronously`: the spec's key / direction
-/// `DataError` and source / direction `InvalidAccessError` checks, plus a
-/// VM-defined throw for any backend failure during the iteration (the spec
-/// delivers it as an `error` event, and a multi-step `advance()` may already
-/// have moved the cursor).  A thrown error leaves the got-value flag intact,
-/// so the handler may retry.
+/// Run a check of `cursor_checks` on the cursor and throw its error.
+fn run_check(
+    ctx: &mut NativeContext<'_>,
+    cursor_id: ObjectId,
+    check: impl FnOnce(&elidex_indexeddb::cursor::IdbCursorState) -> Result<(), BackendError>,
+) -> Result<(), VmError> {
+    let checked = match ctx.vm.idb_cursor_states.get(&cursor_id) {
+        Some(state) => check(&state.backend),
+        None => Ok(()),
+    };
+    checked.map_err(|e| value::backend_error_as_throw(ctx, &e))
+}
+
+/// The last steps of the iteration methods (§4.9 `continue()` steps 6-11):
+/// clear the got-value flag, then run the operation and re-fire the cursor's
+/// request with its outcome (§5.6 request-given variant, DR-1).  A failure of
+/// the operation is an `error` event at that request; the flag stays false.
 fn refire(
     ctx: &mut NativeContext<'_>,
     cursor_id: ObjectId,
-    request: ObjectId,
     op: &RequestOperation,
 ) -> Result<JsValue, VmError> {
-    // A key getter may have advanced the cursor or aborted its transaction.
-    require_iterable(ctx, cursor_id, "cursor iteration")?;
+    let state = ctx
+        .vm
+        .idb_cursor_states
+        .get_mut(&cursor_id)
+        .ok_or_else(|| VmError::type_error("IDBCursor state missing"))?;
+    state.got_value = false;
+    let request = state.request;
     request::async_execute(ctx, None, None, op, Some(cursor_id), Some(request))?;
-    if let Some(c) = ctx.vm.idb_cursor_states.get_mut(&cursor_id) {
-        c.got_value = false;
-    }
     Ok(JsValue::Undefined)
 }
 
@@ -429,24 +447,23 @@ pub(crate) fn native_cursor_continue(
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let cursor_id = require_cursor_this(ctx, this, "continue")?;
-    let (request, _txn) = require_iterable(ctx, cursor_id, "continue")?;
-    // Optional target key.  An invalid key is a DataError from the conversion
-    // here; a wrong-direction key is a DataError from the backend (§4.9, thrown
-    // by the method — see `RequestOperation::throws_synchronously`).
-    let target = match args.first().copied() {
+    // Steps 2-4.
+    require_iterable(ctx, cursor_id, "continue")?;
+    let key = match args.first().copied() {
         None | Some(JsValue::Undefined) => None,
-        Some(k) => Some(value::js_to_idb_key(ctx, k)?),
+        Some(k) => {
+            // Steps 5.1-5.3, then 5.4-5.5.
+            let key = value::js_to_idb_key(ctx, k)?;
+            require_iterable(ctx, cursor_id, "continue")?;
+            run_check(ctx, cursor_id, |c| check_continue_key(c, &key))?;
+            Some(key)
+        }
     };
-    refire(
-        ctx,
-        cursor_id,
-        request,
-        &RequestOperation::CursorContinue { key: target },
-    )
+    refire(ctx, cursor_id, &RequestOperation::CursorContinue { key })
 }
 
-/// `cursor.advance(count)` (§4.9).  `count` is `[EnforceRange] unsigned long`;
-/// `count == 0` is a `TypeError` thrown FIRST (before the transaction checks).
+/// `cursor.advance(count)` (§4.9).  `count` is `[EnforceRange] unsigned long`,
+/// converted before the first step.
 pub(crate) fn native_cursor_advance(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
@@ -455,88 +472,44 @@ pub(crate) fn native_cursor_advance(
     let cursor_id = require_cursor_this(ctx, this, "advance")?;
     let count_arg = value::require_arg(args, 0, "IDBCursor", "advance", 1)?;
     let count = enforce_range_unsigned_long(ctx, count_arg)?;
-    if count == 0 {
+    // Step 1, before the state of the transaction.
+    if !advance_count_is_valid(count) {
         return Err(VmError::type_error(
             "IDBCursor.advance: count must not be 0",
         ));
     }
-    let (request, _txn) = require_iterable(ctx, cursor_id, "advance")?;
-    refire(
-        ctx,
-        cursor_id,
-        request,
-        &RequestOperation::CursorAdvance { count },
-    )
+    // Steps 3-5.
+    require_iterable(ctx, cursor_id, "advance")?;
+    refire(ctx, cursor_id, &RequestOperation::CursorAdvance { count })
 }
 
-/// `cursor.continuePrimaryKey(key, primaryKey)` (§4.9).  Index cursors only,
-/// not `*Unique` direction (both InvalidAccessError, checked before the
-/// got-value guard per spec order).
+/// `cursor.continuePrimaryKey(key, primaryKey)` (§4.9).
 pub(crate) fn native_cursor_continue_primary_key(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let cursor_id = require_cursor_this(ctx, this, "continuePrimaryKey")?;
-    let txn = cursor_txn(ctx, cursor_id)?;
-    object_store::require_active(ctx, txn, "continuePrimaryKey")?;
-    // §4.9 steps 2-3: InvalidAccessError precedes the source-deleted /
-    // got-value InvalidStateErrors.  Both are cheaply decidable host-side
-    // (source brand + backend direction), so check them here in spec order.
-    let (source, direction) = {
-        let st = ctx
-            .vm
-            .idb_cursor_states
-            .get(&cursor_id)
-            .ok_or_else(|| VmError::type_error("IDBCursor state missing"))?;
-        (st.source, st.backend.direction())
-    };
-    if !matches!(ctx.vm.get_object(source).kind, ObjectKind::IdbIndex) {
-        return Err(value::dom_exc(
-            ctx,
-            "InvalidAccessError",
-            "IDBCursor.continuePrimaryKey: only valid on index cursors",
-        ));
-    }
-    if matches!(
-        direction,
-        CursorDirection::NextUnique | CursorDirection::PrevUnique
-    ) {
-        return Err(value::dom_exc(
-            ctx,
-            "InvalidAccessError",
-            "IDBCursor.continuePrimaryKey: not valid with a unique direction",
-        ));
-    }
-    if !cursor_source_live(ctx, cursor_id) {
-        return Err(invalid_state(
-            ctx,
-            "IDBCursor: the cursor's source or effective object store has been deleted",
-        ));
-    }
-    let got_value = ctx
-        .vm
-        .idb_cursor_states
-        .get(&cursor_id)
-        .is_some_and(|c| c.got_value);
-    if !got_value {
-        return Err(invalid_state(
-            ctx,
-            "IDBCursor: the cursor is not iterable in its current state",
-        ));
-    }
-    let request = ctx
-        .vm
-        .idb_cursor_states
-        .get(&cursor_id)
-        .map(|c| c.request)
-        .expect("cursor state present");
     let key_arg = value::require_arg(args, 0, "IDBCursor", "continuePrimaryKey", 2)?;
     let pk_arg = value::require_arg(args, 1, "IDBCursor", "continuePrimaryKey", 2)?;
+    // Steps 2 and 3.
+    let txn = cursor_txn(ctx, cursor_id)?;
+    object_store::require_active(ctx, txn, "continuePrimaryKey")?;
+    require_source(ctx, cursor_id)?;
+    // Steps 4 and 5.
+    run_check(ctx, cursor_id, check_continue_primary_key_source)?;
+    // Step 6.
+    require_got_value(ctx, cursor_id)?;
+    // Steps 7-12.
     let key = value::js_to_idb_key(ctx, key_arg)?;
     let primary_key = value::js_to_idb_key(ctx, pk_arg)?;
+    require_iterable(ctx, cursor_id, "continuePrimaryKey")?;
+    // Steps 13-16.
+    run_check(ctx, cursor_id, |c| {
+        check_continue_primary_key(c, &key, &primary_key)
+    })?;
     let op = RequestOperation::CursorContinuePrimaryKey { key, primary_key };
-    refire(ctx, cursor_id, request, &op)
+    refire(ctx, cursor_id, &op)
 }
 
 // ---------------------------------------------------------------------------
@@ -553,12 +526,7 @@ fn require_writable_cursor(
     let txn = cursor_txn(ctx, cursor_id)?;
     object_store::require_active(ctx, txn, method)?;
     object_store::require_writable(ctx, txn, method)?;
-    if !cursor_source_live(ctx, cursor_id) {
-        return Err(invalid_state(
-            ctx,
-            "IDBCursor: the cursor's source or effective object store has been deleted",
-        ));
-    }
+    require_source(ctx, cursor_id)?;
     let (got_value, key_only) = ctx
         .vm
         .idb_cursor_states
@@ -579,6 +547,25 @@ fn require_writable_cursor(
     Ok(txn)
 }
 
+/// The key path of the cursor's effective object store and the cursor's
+/// effective key, when the store uses in-line keys.  The inner `Err` is the
+/// backend's, for metadata that cannot be read (the clone can run
+/// `deleteDatabase`).
+fn in_line_key(
+    ctx: &mut NativeContext<'_>,
+    cursor_id: ObjectId,
+) -> Result<Result<Option<(KeyPath, IdbKey)>, BackendError>, VmError> {
+    let backend = ctx.vm.require_idb_backend()?;
+    let Some(state) = ctx.vm.idb_cursor_states.get(&cursor_id) else {
+        return Ok(Ok(None));
+    };
+    let (db_name, store_name) = state.backend.source().db_and_store();
+    let effective_key = state.backend.current().map(|c| c.primary_key.clone());
+    Ok(backend
+        .get_store_meta(db_name, store_name)
+        .map(|(key_path, _)| key_path.map(KeyPath::String).zip(effective_key)))
+}
+
 /// `cursor.update(value)` (§4.9) → `IDBRequest` (a new request whose result is
 /// the updated record's primary key).
 pub(crate) fn native_cursor_update(
@@ -589,16 +576,35 @@ pub(crate) fn native_cursor_update(
     let cursor_id = require_cursor_this(ctx, this, "update")?;
     let value_arg = value::require_arg(args, 0, "IDBCursor", "update", 1)?;
     let txn = require_writable_cursor(ctx, cursor_id, "update")?;
-    // §4.9 step: clone the value (txn inactive during the clone, §5.11), then
-    // re-check active (an inherited `toJSON` that the clone ran could have aborted the txn).
-    let json = object_store::clone_value_guarded(ctx, txn, value_arg)?;
+    // §4.9 update step 8: clone the value (txn inactive during the clone,
+    // §5.11), then re-check active (a getter could have aborted the txn).  The
+    // scope keeps the clone alive until it is stored.
+    let mut roots = ctx.vm.push_stack_scope();
+    let ctx = &mut NativeContext::new_call(&mut roots);
+    let clone = object_store::clone_value_guarded(ctx, txn, value_arg)?;
     object_store::require_active(ctx, txn, "update")?;
-    let op = RequestOperation::CursorUpdate { value: json };
-    // Thrown rather than delivered (`RequestOperation::throws_synchronously`):
-    // an in-line-key mismatch (DataError, §4.9 update() step 9 — the spec) and
-    // an `InvalidStateError` for a record already deleted through the cursor
-    // (a VM-defined departure: the spec's update() creates a new record).  The
-    // request's result is the record's primary key.
+    // Step 9, on the clone and before the storage form's own limits.
+    let in_line = match in_line_key(ctx, cursor_id)? {
+        Ok(in_line) => in_line,
+        // As in add or put: a failed read is the request's error.
+        Err(e) => {
+            return Ok(JsValue::Object(request::failed_request(
+                ctx,
+                Some(cursor_id),
+                Some(txn),
+                &e,
+            )));
+        }
+    };
+    if let Some((key_path, effective_key)) = in_line {
+        let key = extract_key(&mut JsCloneValue(ctx.vm), clone, &key_path, false);
+        check_cursor_update_key(&key, &effective_key)
+            .map_err(|e| value::backend_error_as_throw(ctx, &e))?;
+    }
+    let op = RequestOperation::CursorUpdate {
+        value: value::clone_to_json(ctx, clone)?,
+    };
+    // The request's result is the record's primary key.
     Ok(JsValue::Object(request::async_execute(
         ctx,
         Some(cursor_id),
@@ -617,9 +623,6 @@ pub(crate) fn native_cursor_delete(
 ) -> Result<JsValue, VmError> {
     let cursor_id = require_cursor_this(ctx, this, "delete")?;
     let txn = require_writable_cursor(ctx, cursor_id, "delete")?;
-    // A second delete() throws InvalidStateError: a VM-defined departure (the
-    // spec's second delete() is not an error; see
-    // `RequestOperation::throws_synchronously`).
     Ok(JsValue::Object(request::async_execute(
         ctx,
         Some(cursor_id),

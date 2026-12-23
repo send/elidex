@@ -4,50 +4,32 @@
 //! Marshalling only (CLAUDE.md Layering mandate): `JsValue` ↔ `IdbKey` /
 //! value conversion + `BackendError` → `DOMException` mapping.  All key
 //! encoding / ordering / key-path evaluation lives in the
-//! `elidex-indexeddb` backend (`key.rs` / `ops.rs`).
+//! `elidex-indexeddb` backend (`key.rs` / `key_path.rs`), which reads a clone
+//! through [`JsCloneValue`].
 //!
 //! Note: keys are Number / String / Array (§7.4).  `Date` keys (backend
 //! `IdbKey::Date`) stay unsupported even though the VM now has a `Date`
-//! builtin: the backend's own key routes (inline key-path extraction, index
-//! keys, cursor `update()` re-validation, auto-increment injection) all pass
-//! keys through `util::json_to_idb_key` / `idb_key_to_json`, which cannot carry
-//! an `IdbKey::Date` — enabling one here would work on the explicit-key route
-//! alone.  `Date` keys and buffer-source keys (backend `IdbKey::Binary`) both
-//! wait on the backend → `#11-idb-binary-key`; a `Date` *value* likewise waits
+//! builtin: index keys are read from the stored JSON, which holds no Date, and
+//! [`idb_key_to_js`] has no Date form.  An in-line `Date` key is valid in
+//! §4.5 "add or put" step 11, which reads the clone, and the value is then
+//! refused as not storable; an explicit one is refused by [`js_to_idb_key`].
+//! `Date` keys and buffer-source keys (no backend variant) both wait on
+//! `#11-idb-binary-key`; a `Date` *value* likewise waits
 //! on `#11-idb-structured-clone-storage` (see `reject_non_json_storable`).
 
 #![cfg(feature = "engine")]
 
+use super::super::super::array_index::{OwnKey, OwnSnapshot};
 use super::super::super::value::{
-    JsValue, NativeContext, ObjectId, ObjectKind, PropertyValue, VmError,
+    JsValue, NativeContext, ObjectId, ObjectKind, PropertyKey, PropertyValue, StringId, VmError,
 };
 use super::super::super::VmInner;
+use super::super::blob::BlobData;
+use super::super::file::FileSideData;
+use elidex_indexeddb::key_path::{KeyPathValue, ValueKind};
 
 /// Maximum nested-array key depth (matches the backend `key.rs` bound).
 const MAX_KEY_DEPTH: usize = 64;
-
-/// Whether a WTF-16 code-unit sequence contains an unpaired (lone) surrogate.
-/// Such strings have no UTF-8 representation, so they cannot be a backend
-/// string key without aliasing (see [`js_to_idb_key`]'s String arm).
-fn has_unpaired_surrogate(units: &[u16]) -> bool {
-    let mut i = 0;
-    while i < units.len() {
-        let u = units[i];
-        if (0xD800..=0xDBFF).contains(&u) {
-            // High surrogate: must be immediately followed by a low surrogate.
-            if i + 1 >= units.len() || !(0xDC00..=0xDFFF).contains(&units[i + 1]) {
-                return true;
-            }
-            i += 2;
-        } else if (0xDC00..=0xDFFF).contains(&u) {
-            // Low surrogate with no preceding high surrogate.
-            return true;
-        } else {
-            i += 1;
-        }
-    }
-    false
-}
 
 /// A query argument that is either a single key or an `IDBKeyRange`
 /// (W3C IDB §4.5 `get` / `getAll` / `count` / `delete` accept both) — the
@@ -62,8 +44,12 @@ pub(super) fn backend_error_to_dom_exception(
     err: &elidex_indexeddb::BackendError,
 ) -> ObjectId {
     let name_sid = vm.strings.intern(err.dom_exception_name());
-    let message = err.to_string();
-    match vm.build_dom_exception(name_sid, &message) {
+    dom_exception_object(vm, name_sid, &err.to_string())
+}
+
+/// A new `DOMException` wrapper.
+pub(super) fn dom_exception_object(vm: &mut VmInner, name: StringId, message: &str) -> ObjectId {
+    match vm.build_dom_exception(name, message) {
         JsValue::Object(id) => id,
         _ => unreachable!("build_dom_exception returned a non-object"),
     }
@@ -138,14 +124,14 @@ fn js_to_idb_key_depth(
             // silently aliasing — same defensive stance as the `MAX_KEY_DEPTH`
             // array-depth rejection below (a faithful WTF-16 key store is
             // deferred to `#11-idb-binary-key`).
-            if has_unpaired_surrogate(ctx.get_u16(sid)) {
-                return Err(dom_exc(
+            match String::from_utf16(ctx.get_u16(sid)) {
+                Ok(key) => Ok(elidex_indexeddb::IdbKey::String(key)),
+                Err(_) => Err(dom_exc(
                     ctx,
                     "DataError",
                     "string key contains an unpaired surrogate (not representable)",
-                ));
+                )),
             }
-            Ok(elidex_indexeddb::IdbKey::String(ctx.get_utf8(sid)))
         }
         JsValue::Object(id) => {
             let length = ctx.get_object(id).kind.array_len();
@@ -194,10 +180,141 @@ fn js_to_idb_key_depth(
     }
 }
 
+/// The [`KeyPathValue`] reader over a structured clone, which holds own data
+/// properties only: no read runs script.
+pub(crate) struct JsCloneValue<'a>(pub(crate) &'a mut VmInner);
+
+impl KeyPathValue for JsCloneValue<'_> {
+    type Value = JsValue;
+    type Identity = ObjectId;
+
+    fn kind(&mut self, v: JsValue) -> ValueKind {
+        let id = match v {
+            JsValue::Undefined | JsValue::Empty => return ValueKind::Undefined,
+            JsValue::Number(n) => return ValueKind::Number(n),
+            JsValue::String(_) => return ValueKind::String,
+            JsValue::Object(id) => id,
+            JsValue::Null | JsValue::Boolean(_) | JsValue::BigInt(_) | JsValue::Symbol(_) => {
+                return ValueKind::Other
+            }
+        };
+        match self.0.get_object(id).kind {
+            ObjectKind::Array { .. } => ValueKind::Array,
+            ObjectKind::Date(ms) => ValueKind::Date(ms),
+            ObjectKind::ArrayBuffer
+            | ObjectKind::TypedArray { .. }
+            | ObjectKind::DataView { .. } => ValueKind::Binary,
+            ObjectKind::Blob => ValueKind::Blob,
+            ObjectKind::File => ValueKind::File,
+            _ => ValueKind::Object,
+        }
+    }
+
+    #[allow(clippy::cast_precision_loss)] // lengths are far below 2^53
+    fn own_property(&mut self, v: JsValue, name: &str) -> Option<JsValue> {
+        let JsValue::Object(id) = v else { return None };
+        // ECMA-262 §10.4.3.4 StringCreate step 8: the own `length` of a String
+        // wrapper, which the VM does not store.
+        if name == "length" {
+            if let ObjectKind::StringWrapper(s) = self.0.get_object(id).kind {
+                return Some(JsValue::Number(self.0.strings.get(s).len() as f64));
+            }
+        }
+        // A key path identifier is never an array index (§2.5); elements are
+        // read by `element`.  A name never interned names no property.
+        let key = OwnKey::Named(PropertyKey::String(self.0.strings.lookup(name)?));
+        match key.ordinary(self.0, id)?.slot {
+            PropertyValue::Data(value) => Some(value),
+            PropertyValue::Accessor { .. } => None,
+        }
+    }
+
+    fn element(&mut self, v: JsValue, index: usize) -> Option<JsValue> {
+        let JsValue::Object(id) = v else { return None };
+        match OwnKey::Dense(index).ordinary(self.0, id)?.slot {
+            PropertyValue::Data(value) => Some(value),
+            PropertyValue::Accessor { .. } => None,
+        }
+    }
+
+    fn identity(&mut self, v: JsValue) -> Option<ObjectId> {
+        match v {
+            JsValue::Object(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    fn stored_as_object(&mut self, v: JsValue) -> bool {
+        let JsValue::Object(id) = v else { return false };
+        !matches!(
+            self.0.get_object(id).kind,
+            ObjectKind::Array { .. }
+                | ObjectKind::NumberWrapper(_)
+                | ObjectKind::StringWrapper(_)
+                | ObjectKind::BooleanWrapper(_)
+                | ObjectKind::BigIntWrapper(_)
+        )
+    }
+
+    fn string_utf16_len(&mut self, v: JsValue) -> usize {
+        match v {
+            JsValue::String(s) => self.0.strings.get(s).len(),
+            _ => 0,
+        }
+    }
+
+    fn array_length(&mut self, v: JsValue) -> usize {
+        match v {
+            JsValue::Object(id) => self.0.get_object(id).kind.array_len().unwrap_or(0),
+            _ => 0,
+        }
+    }
+
+    fn string_key(&mut self, v: JsValue) -> Option<String> {
+        match v {
+            JsValue::String(s) => String::from_utf16(self.0.strings.get(s)).ok(),
+            _ => None,
+        }
+    }
+
+    #[allow(clippy::cast_precision_loss)] // sizes are far below 2^53
+    fn blob_size(&mut self, v: JsValue) -> f64 {
+        self.blob(v).map_or(0.0, |blob| blob.bytes.len() as f64)
+    }
+
+    fn blob_type(&mut self, v: JsValue) -> String {
+        self.blob(v)
+            .map_or_else(String::new, |blob| self.0.strings.get_utf8(blob.type_sid))
+    }
+
+    fn file_name(&mut self, v: JsValue) -> String {
+        self.file(v)
+            .map_or_else(String::new, |file| self.0.strings.get_utf8(file.name))
+    }
+
+    fn file_last_modified(&mut self, v: JsValue) -> f64 {
+        self.file(v).map_or(0.0, |file| file.last_modified_ms)
+    }
+}
+
+impl JsCloneValue<'_> {
+    /// The bytes and type of a Blob or File.
+    fn blob(&self, v: JsValue) -> Option<&BlobData> {
+        let JsValue::Object(id) = v else { return None };
+        self.0.blob_data.get(&id)
+    }
+
+    fn file(&self, v: JsValue) -> Option<&FileSideData> {
+        let JsValue::Object(id) = v else { return None };
+        self.0.file_data.get(&id)
+    }
+}
+
 /// W3C IDB §7.3 "convert a key to a value": `IdbKey` → `JsValue`.  An
-/// `IdbKey::Date` is unreachable — no route produces one (see the module note)
-/// — so the arm degrades it to its numeric ms value defensively rather than
-/// materializing a `Date` object.
+/// `IdbKey::Date` is unreachable — no route stores one (`convert_to_key` can
+/// produce one, and `holds_date` stops it from being stored) — so the arm
+/// degrades it to its numeric ms value defensively rather than materializing a
+/// `Date` object.
 pub(crate) fn idb_key_to_js(vm: &mut VmInner, key: &elidex_indexeddb::IdbKey) -> JsValue {
     match key {
         elidex_indexeddb::IdbKey::Number(n) | elidex_indexeddb::IdbKey::Date(n) => {
@@ -241,22 +358,13 @@ pub(crate) fn js_to_query(ctx: &mut NativeContext<'_>, val: JsValue) -> Result<Q
     Ok(Query::Key(js_to_idb_key(ctx, val)?))
 }
 
-/// W3C IDB §5.11 "clone a value" + value-storage serialization.  v1
-/// persists JSON-representable values only (the backend stores
-/// `serde_json` TEXT); non-representable structured types (Function /
-/// Symbol / etc.) → `DataCloneError`.  Full structured-clone fidelity is
-/// deferred to `#11-idb-structured-clone-storage`.
-///
-/// The §5.11 transaction-inactive-during-clone guard (so a getter side
-/// effect can't re-enter the transaction) is applied by the caller around
-/// this call (it owns the transaction id).
 /// Walk the structured-cloned graph and reject any object kind that is
 /// cloneable but NOT faithfully JSON-representable (the v1 IDB storage format
 /// is `serde_json` TEXT).  Such kinds would be silently corrupted by
-/// `JSON.stringify` (→ `{}` / index-keyed object), so they must throw
+/// the JSON copy (→ `{}` / index-keyed object), so they must throw
 /// `DataCloneError` until `#11-idb-structured-clone-storage` lands.  Operates
 /// on the CLONE (plain data — no accessors), so traversal runs no user hooks.
-/// `seen` breaks reference cycles: a back-edge is left for `JSON.stringify` to
+/// `seen` breaks reference cycles: a back-edge is left for the JSON copy to
 /// reject as a circular structure (also surfaced as `DataCloneError`).
 fn reject_non_json_storable(
     ctx: &mut NativeContext<'_>,
@@ -278,7 +386,7 @@ fn reject_non_json_storable(
         // corrupt them — a nested `undefined` property is dropped, `NaN` /
         // `±Infinity` become `null`, and a `BigInt` throws.  Reject to match
         // both the no-silent-corruption stance and the existing top-level
-        // `undefined` rejection (the `None` arm of `value_to_json`).  `-0` is
+        // `undefined` rejection (the `None` arm of `clone_to_json`).  `-0` is
         // intentionally NOT rejected: JSON stores it as `0` and `-0 === 0`, a
         // negligible loss (faithful preservation is part of
         // `#11-idb-structured-clone-storage`).
@@ -305,8 +413,8 @@ fn reject_non_json_storable(
     let proto = obj.prototype;
     let kind = match &obj.kind {
         // JSON-representable containers: recurse their stored data values.
-        // (An Array serializes only its indexed elements, matching
-        // `JSON.stringify`; extra string-keyed props on an array are ignored.)
+        // The JSON copy holds an Array's elements only, so an Array with
+        // another own enumerable string-keyed property is refused below.
         kind @ ObjectKind::Array { .. } => Kind::Array(kind.array_len().expect("Array")),
         // An ordinary object is JSON-representable UNLESS it is error-like (its
         // meaningful state — `message` / `name` — lives in non-enumerable
@@ -315,12 +423,15 @@ fn reject_non_json_storable(
         // Cloneable but not JSON-representable → silent corruption under
         // `JSON.stringify`.  Reject upfront with the spec-correct type name.
         ObjectKind::Error { .. } => Kind::Reject("an Error"),
-        // A Date is structured-cloneable but not JSON-representable:
-        // `JSON.stringify` maps it through `toJSON` to an ISO string, so a
-        // stored-then-read value would come back a String, not a Date.  Reject
-        // upfront — same stance as the other cloneable-but-not-JSON kinds here —
-        // until `#11-idb-structured-clone-storage` lands.
+        // A Date is structured-cloneable but not JSON-representable: the JSON
+        // copy would store `{}`.  Reject upfront — same stance as the other
+        // cloneable-but-not-JSON kinds here — until
+        // `#11-idb-structured-clone-storage` lands.
         ObjectKind::Date(_) => Kind::Reject("a Date"),
+        // Stored as its primitive, which JSON writes as `null`.
+        ObjectKind::NumberWrapper(n) if !n.is_finite() => {
+            Kind::Reject("a Number object holding NaN or an infinity")
+        }
         ObjectKind::RegExp { .. } => Kind::Reject("a RegExp"),
         ObjectKind::ArrayBuffer => Kind::Reject("an ArrayBuffer"),
         ObjectKind::Blob => Kind::Reject("a Blob"),
@@ -334,16 +445,26 @@ fn reject_non_json_storable(
     let children: Vec<JsValue> = match kind {
         Kind::Reject(label) => return Err(reject_unstorable(ctx, label)),
         Kind::Array(len) => {
-            // Only present indices can contribute children to this cloned data graph.
-            for key in crate::vm::array_index::OwnSnapshot::new(ctx.vm, id)?.into_keys() {
-                let crate::vm::array_index::OwnKey::Dense(i) = key else {
-                    continue;
-                };
-                if i < len {
-                    if let Some(prop) = key.ordinary(ctx.vm, id) {
-                        let child = key.get(ctx.vm, id, prop)?;
-                        reject_non_json_storable(ctx, child, seen)?;
+            for key in OwnSnapshot::new(ctx.vm, id)?.into_keys() {
+                match key {
+                    // Only present indices can contribute children to this
+                    // cloned data graph.
+                    OwnKey::Dense(i) if i < len => {
+                        if let Some(prop) = key.ordinary(ctx.vm, id) {
+                            let child = key.get(ctx.vm, id, prop)?;
+                            reject_non_json_storable(ctx, child, seen)?;
+                        }
                     }
+                    OwnKey::Named(PropertyKey::String(name))
+                        if key.ordinary(ctx.vm, id).is_some_and(|p| p.enumerable) =>
+                    {
+                        let name = ctx.vm.strings.get_utf8(name);
+                        return Err(reject_unstorable(
+                            ctx,
+                            &format!("an Array with a property named '{name}'"),
+                        ));
+                    }
+                    _ => {}
                 }
             }
             return Ok(());
@@ -379,7 +500,7 @@ fn reject_non_json_storable(
 }
 
 /// Build the `DataCloneError` for a cloneable-but-not-JSON-storable value.
-fn reject_unstorable(ctx: &mut NativeContext<'_>, label: &str) -> VmError {
+pub(super) fn reject_unstorable(ctx: &mut NativeContext<'_>, label: &str) -> VmError {
     dom_exc(
         ctx,
         "DataCloneError",
@@ -403,63 +524,38 @@ fn is_error_like(vm: &VmInner, mut proto: Option<ObjectId>) -> bool {
     false
 }
 
-pub(crate) fn value_to_json(ctx: &mut NativeContext<'_>, val: JsValue) -> Result<String, VmError> {
-    // §5.11: IDB clones via the structured clone algorithm, NOT JSON's
-    // `toJSON` / silently-drop-functions semantics.  Structured-clone the value
-    // first — this rejects a function or symbol ANYWHERE in the graph as a
-    // `DataCloneError` (`JSON.stringify` would otherwise drop it silently,
-    // `{ f() {} }` → `{}`, corrupting the stored value) and produces a plain
-    // data graph.  Faithful binary storage of cloneable-but-not-JSON types
-    // (Date / Map / ArrayBuffer) remains deferred to
-    // `#11-idb-structured-clone-storage`.
-    let cloned = super::super::structured_clone::clone_value(ctx.vm, val)?;
-    // §5.11 v1 JSON storage gap: `clone_value` accepts cloneable-but-NOT-
-    // JSON-representable types (RegExp / Error / ArrayBuffer / typed array /
-    // DataView / Blob).  `JSON.stringify` silently coerces these to `{}` (no
-    // enumerable own props) or an index-keyed object (typed arrays), so
-    // `{ buf: new Uint8Array([1]) }` would be stored as `{ "buf": {"0":1} }`
-    // and read back as a plain object — silent data corruption.  Reject the
-    // whole value with `DataCloneError` until faithful binary / structured
-    // storage lands (`#11-idb-structured-clone-storage`).  Primitive wrappers
-    // (`Number`/`String`/`Boolean`) are fine — `JSON.stringify` unwraps them to
-    // their primitive — and a `BigInt` wrapper loudly throws (→ `DataCloneError`
-    // via the serialize-failure arm below), so neither needs rejection here.
-    {
-        let mut seen = std::collections::HashSet::new();
-        reject_non_json_storable(ctx, cloned, &mut seen)?;
-    }
-    // Serialize THE CLONE, not the original: IDB stores the structured-cloned
-    // value and must not invoke JSON serialization hooks — running
-    // `JSON.stringify` on the original would re-run user `toJSON` methods /
-    // accessors and could change what is persisted.  Root the clone on the VM
-    // stack across the (allocating) serialization, then drop the scope.
-    let serialized = {
-        let mut frame = ctx.vm.push_stack_scope();
-        frame.stack.push(cloned);
-        let mut sub_ctx = NativeContext::new_call(&mut frame);
-        super::super::super::natives_json::stringify_to_string(
-            &mut sub_ctx,
-            cloned,
-            JsValue::Undefined,
-            JsValue::Undefined,
-        )
-    };
-    // §5.11 clone: ANY remaining serialization failure surfaces as
-    // `DataCloneError`, never the raw `JSON.stringify` exception — a cyclic
-    // structure throws `TypeError`, but for IDB the value simply cannot be
-    // stored by this v1 JSON clone path, which is a clone failure.
-    let Ok(serialized) = serialized else {
-        return Err(dom_exc(
-            ctx,
-            "DataCloneError",
-            "value could not be cloned for IndexedDB storage",
-        ));
-    };
-    match serialized {
-        Some(s) => Ok(s),
-        // JSON.stringify → undefined (e.g. a bare function / undefined):
-        // not storable.  §5.11 surfaces non-clonable input as DataCloneError.
-        None => Err(dom_exc(
+/// W3C IDB §5.11 "clone a value" steps 3-4 (the caller does steps 2 and 5,
+/// which make the transaction inactive around them).  The clone is left on the
+/// VM stack: the caller's stack scope keeps it alive until [`clone_to_json`] is
+/// done.
+///
+/// # Errors
+///
+/// What the clone throws: a getter's exception, or `DataCloneError` for an
+/// unsupported type anywhere in the graph.
+pub(crate) fn clone_for_storage(vm: &mut VmInner, val: JsValue) -> Result<JsValue, VmError> {
+    let clone = super::super::structured_clone::clone_value(vm, val)?;
+    vm.stack.push(clone);
+    Ok(clone)
+}
+
+/// The JSON storage form of a clone made by [`clone_for_storage`]; runs no
+/// script.  Storing the clone itself is `#11-idb-structured-clone-storage`.
+///
+/// # Errors
+///
+/// `DataCloneError` (VM-defined) for a clone the JSON form cannot hold: see
+/// [`reject_non_json_storable`], a cycle, or nesting beyond the JSON depth cap.
+/// Primitive wrappers are stored as their primitive (a non-finite Number
+/// wrapper is refused).
+pub(crate) fn clone_to_json(
+    ctx: &mut NativeContext<'_>,
+    clone: JsValue,
+) -> Result<String, VmError> {
+    reject_non_json_storable(ctx, clone, &mut std::collections::HashSet::new())?;
+    match super::super::super::natives_json::stringify_data_graph(ctx, clone) {
+        Ok(Some(json)) => Ok(json),
+        Ok(None) | Err(_) => Err(dom_exc(
             ctx,
             "DataCloneError",
             "value could not be cloned for IndexedDB storage (not JSON-representable)",

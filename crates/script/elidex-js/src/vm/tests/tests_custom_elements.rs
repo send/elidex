@@ -876,6 +876,7 @@ fn replace_child_fires_disconnected_for_replaced_element() {
 mod html_element;
 mod mutation_delivery;
 mod native_exit;
+mod upgrade_reactions;
 
 #[test]
 fn attribute_key_observed_names_are_exact_during_upgrade_and_mutation() {
