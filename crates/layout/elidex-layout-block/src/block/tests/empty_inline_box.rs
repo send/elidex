@@ -3,7 +3,7 @@
 
 use super::*;
 use elidex_ecs::{InlineFlow, PseudoElementMarker, TextContent};
-use elidex_plugin::{LineHeight, TextAlign, WhiteSpace, WritingMode};
+use elidex_plugin::{LineHeight, TextAlign, WhiteSpace, WritingMode, WritingModeContext};
 
 const LINE: f32 = 20.0;
 
@@ -119,7 +119,7 @@ fn percentages_count_by_the_reference_of_this_layout() {
             assert_eq!(layout.content.size.height, expected, "width {width}");
         }
         let input = crate::LayoutInput {
-            basis: crate::PercentageBasis::new(None, None, WritingMode::HorizontalTb),
+            basis: crate::PercentageBasis::new(None, None, WritingModeContext::default()),
             ..base_input(&fonts)
         };
         let layout = layout_block_inner(&mut dom, owner, &input, crate::BLOCK_ONLY).layout_box;
