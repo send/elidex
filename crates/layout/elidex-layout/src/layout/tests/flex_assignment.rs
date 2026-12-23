@@ -861,3 +861,30 @@ fn vertical_auto_height_uses_available_space_with_indefinite_percentage_referenc
         assert_eq!(get_layout(&dom, child).content.size.height, 20.0);
     }
 }
+
+/// CSS Flexbox 1 §9.4 step 7: the auto height of a vertical item is its fit-content size.
+#[test]
+fn an_empty_vertical_item_that_does_not_stretch_has_no_height() {
+    use elidex_plugin::{AlignItems, WritingMode};
+    let mut dom = EcsDom::new();
+    let parent = node(
+        &mut dom,
+        None,
+        ComputedStyle {
+            align_items: AlignItems::FlexStart,
+            ..style(Display::Flex)
+        },
+    );
+    let item = node(
+        &mut dom,
+        Some(parent),
+        ComputedStyle {
+            writing_mode: WritingMode::VerticalRl,
+            width: Dimension::Length(100.0),
+            max_height: Dimension::Length(20.0),
+            ..style(Display::Block)
+        },
+    );
+    run(&mut dom, parent, 100.0);
+    assert_eq!(get_layout(&dom, item).content.size.height, 0.0);
+}
