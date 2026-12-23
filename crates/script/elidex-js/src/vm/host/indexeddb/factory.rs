@@ -19,6 +19,7 @@ use super::super::super::VmInner;
 use super::super::pending_tasks::PendingTask;
 use super::{
     database, fire_version_change_event, request, value, DeferredOutcome, IdbTransactionState,
+    IdbTxnState,
 };
 
 /// Brand-check that `this` is the `IDBFactory` singleton.
@@ -166,6 +167,8 @@ pub(crate) fn native_idb_open(
                     // the Err arm), and a broadcast for an upgrade that
                     // never happened must not stay queued.
                     enqueue_versionchange(ctx.vm, req, &name, old_version, Some(new_version));
+                    // The request shows neither the connection nor the
+                    // transaction until the queued task (§5.7 step 10).
                     let txn_id = create_upgrade_transaction(
                         ctx.vm,
                         db,
@@ -175,12 +178,8 @@ pub(crate) fn native_idb_open(
                         handle,
                         old_version,
                     );
-                    if let Some(rs) = ctx.vm.idb_request_states.get_mut(&req) {
-                        rs.result = JsValue::Object(db);
-                        rs.transaction = Some(txn_id);
-                    }
                     ctx.vm.queue_task(PendingTask::IdbUpgrade {
-                        request_id: req,
+                        txn_id,
                         old_version,
                         new_version,
                     });
@@ -334,8 +333,8 @@ fn build_db_info(vm: &mut VmInner, name: &str, version: u64) -> JsValue {
 }
 
 /// Allocate the upgrade `IDBTransaction` (mode `versionchange`, §5.7).
-/// Active from creation; auto-commits when the `upgradeneeded` handler
-/// turn ends + its request list is empty.
+/// Inactive from creation (§5.7 step 5); [`dispatch_idb_upgrade`] makes it
+/// active for the `upgradeneeded` dispatch.
 fn create_upgrade_transaction(
     vm: &mut VmInner,
     db: ObjectId,
@@ -354,6 +353,7 @@ fn create_upgrade_transaction(
     vm.idb_transaction_states.insert(
         id,
         IdbTransactionState {
+            state: IdbTxnState::Inactive,
             upgrade_request: Some(open_req),
             upgrade_handle: Some(handle),
             upgrade_old_version: old_version,
@@ -374,26 +374,36 @@ fn create_upgrade_transaction(
     id
 }
 
-/// Drain step for [`PendingTask::IdbUpgrade`] (§5.7): fire `upgradeneeded`
-/// at the open request, then run the upgrade transaction's post-dispatch
-/// lifecycle (set inactive → commit if its request list is empty).  The
-/// commit's deferred task finalizes the version bump + fires the open
-/// request's `success`.
+/// Drain step for [`PendingTask::IdbUpgrade`] (§5.7 step 10): give the open
+/// request its connection and upgrade transaction, fire `upgradeneeded` at
+/// it, then run the transaction's post-dispatch lifecycle (set inactive →
+/// commit if its request list is empty).  The commit's deferred task
+/// finalizes the version bump + fires the open request's `success`.
+///
+/// Does nothing if the transaction is gone (unbind, backend swap) or
+/// finished.
 pub(crate) fn dispatch_idb_upgrade(
     vm: &mut VmInner,
-    request_id: ObjectId,
+    txn_id: ObjectId,
     old_version: u64,
     new_version: u64,
 ) {
-    let txn_id = vm
-        .idb_request_states
-        .get(&request_id)
-        .and_then(|s| s.transaction);
-    // §5.7 step 10.3: set the open request's done flag before firing
-    // `upgradeneeded`, so `event.target.result` (the connection) is readable
-    // inside the handler (else the §4.1 `result` getter throws
-    // InvalidStateError while the request is still pending).
+    let Some(st) = vm.idb_transaction_states.get_mut(&txn_id) else {
+        return;
+    };
+    if st.state == IdbTxnState::Finished {
+        return;
+    }
+    let (Some(request_id), Some(db)) = (st.upgrade_request, st.db) else {
+        return;
+    };
+    // §5.7 step 10.4: set the transaction active.
+    st.state = IdbTxnState::Active;
+    // §5.7 steps 10.1 to 10.3: the request's result, transaction and done
+    // flag, so that all three are readable inside the handler.
     if let Some(rs) = vm.idb_request_states.get_mut(&request_id) {
+        rs.result = JsValue::Object(db);
+        rs.transaction = Some(txn_id);
         rs.ready_state = super::IdbReadyState::Done;
     }
     let upgradeneeded_sid = vm.well_known.upgradeneeded;
@@ -405,7 +415,6 @@ pub(crate) fn dispatch_idb_upgrade(
         old_version,
         Some(new_version),
     );
-    if let Some(tid) = txn_id {
-        request::run_post_dispatch(&mut ctx, tid, &res, None);
-    }
+    // §5.7 step 10.6: only if the transaction is still active.
+    request::run_post_dispatch(&mut ctx, txn_id, &res, None);
 }

@@ -223,7 +223,7 @@ fn compute_element_style(
     let extra_decls = hint_generator(entity, dom);
 
     // Cascade: collect matching declarations and determine winners.
-    let winners = collect_and_cascade(
+    let mut winners = collect_and_cascade(
         entity,
         dom,
         stylesheets,
@@ -231,6 +231,14 @@ fn compute_element_style(
         &extra_decls,
         shadow_cascade,
         media_env,
+    );
+
+    crate::cascade::collect_th_alignment(
+        &mut winners,
+        dom,
+        entity,
+        parent_style,
+        stylesheets.depth,
     );
 
     // Build resolve context with parent's font-size.
