@@ -128,31 +128,14 @@ pub(in super::super) fn native_object_has_own_property(
         let _ = ctx.vm.window_property(obj_id, key)?;
         return Ok(JsValue::Boolean(true));
     }
-    // DOMStringMap (HTMLElement.dataset) named-property exotic
-    // [[GetOwnProperty]] — supported names ARE own properties at
-    // the WebIDL level, so `el.dataset.hasOwnProperty('fooBar')`
-    // must reflect `data-foo-bar` presence.  Pre-coercion (we
-    // pass the raw `prop` JsValue so Symbol keys fall through to
-    // the ordinary `to_property_key` path below).
-    #[cfg(feature = "engine")]
-    if matches!(ctx.get_object(obj_id).kind, ObjectKind::DOMStringMap { .. }) {
-        if let Some(result) = super::super::host::dataset::try_has(ctx.vm, obj_id, prop) {
-            return result.map(JsValue::Boolean);
-        }
-    }
-    // Storage `hasOwnProperty` — stored keys are own properties at
-    // the WebIDL level.
-    #[cfg(all(feature = "engine", feature = "compat-webapi"))]
-    if matches!(ctx.get_object(obj_id).kind, ObjectKind::Storage { .. }) {
-        if let Some(result) = super::super::host::storage::try_has(ctx.vm, obj_id, prop) {
-            return result.map(JsValue::Boolean);
-        }
-    }
     let key = to_property_key(ctx, prop)?;
     if ctx.vm.is_array_length(obj_id, key) {
         return Ok(JsValue::Boolean(true));
     }
-    if super::super::array_index::own_property(ctx.vm, obj_id, key).is_some() {
+    if super::super::array_index::OwnKey::Named(key)
+        .current(ctx.vm, obj_id)?
+        .is_some()
+    {
         return Ok(JsValue::Boolean(true));
     }
     if matches!(ctx.get_object(obj_id).kind, ObjectKind::StringWrapper(_))
@@ -218,10 +201,8 @@ pub(in super::super) fn native_object_property_is_enumerable(
     if ctx.vm.window_property(obj_id, key)?.is_some() {
         return Ok(JsValue::Boolean(false));
     }
-    let result = ctx
-        .get_object(obj_id)
-        .storage
-        .get(key, &ctx.vm.shapes)
-        .is_some_and(|(_, attrs)| attrs.enumerable);
+    let result = super::super::array_index::OwnKey::Named(key)
+        .current(ctx.vm, obj_id)?
+        .is_some_and(|prop| prop.enumerable);
     Ok(JsValue::Boolean(result))
 }

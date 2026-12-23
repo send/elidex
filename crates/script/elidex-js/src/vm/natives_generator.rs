@@ -5,7 +5,7 @@
 //! `{value, done}` iterator-result objects, and delegates the actual
 //! resume/suspend work to [`VmInner::resume_generator`] (defined here).
 
-use super::frame::{CallFrame, UpvalueState};
+use super::frame::{CallFrame, HandlerEntry, UpvalueState};
 use super::natives_promise::Settle;
 use super::shape::{self, PropertyAttrs};
 use super::value::{
@@ -65,7 +65,9 @@ pub(crate) fn op_yield_suspend(
     // Make handler stack_depths frame-relative; `resume_generator` adds
     // the new base back on restore.
     for h in &mut frame.exception_handlers {
-        h.stack_depth = h.stack_depth.saturating_sub(frame.base);
+        if let HandlerEntry::Protected { stack_depth, .. } = h {
+            *stack_depth = stack_depth.saturating_sub(frame.base);
+        }
     }
 
     let suspended = SuspendedFrame {
@@ -300,7 +302,9 @@ impl VmInner {
         frame.cleanup_base = new_base;
         for h in &mut frame.exception_handlers {
             // stack_depth was made frame-relative in Op::Yield; restore.
-            h.stack_depth += new_base;
+            if let HandlerEntry::Protected { stack_depth, .. } = h {
+                *stack_depth += new_base;
+            }
         }
 
         let mark_completed = |vm: &mut Self| {
@@ -324,37 +328,13 @@ impl VmInner {
                 self.frames.push(frame);
             }
             FrameCompletion::Return(v) => {
-                // `.return(v)` injection: if the suspended frame has no
-                // finally in scope, abandon it entirely — no user code
-                // runs, the generator is simply completed with `v`.  Spec
-                // §25.4.1.3 step 3 plus §13.15: `.return(v)` bypasses
-                // `catch` blocks, only finally observes it.
-                let has_finally = frame
-                    .exception_handlers
-                    .iter()
-                    .any(|h| h.finally_ip.is_some());
-                if !has_finally {
-                    // Pop closed upvalues we already reopened (they'd
-                    // otherwise dangle), drop the frame and stack slice.
-                    for (uv_id, _) in &upvalue_slots {
-                        let val = match self.upvalues[uv_id.0 as usize].state {
-                            UpvalueState::Open { frame_base, slot } => {
-                                self.stack[frame_base + slot as usize]
-                            }
-                            UpvalueState::Closed(v) => v,
-                        };
-                        self.upvalues[uv_id.0 as usize].state = UpvalueState::Closed(val);
-                    }
-                    self.stack.truncate(new_base);
+                // §27.8.3.4: skip catches, but run every enclosing cleanup.
+                self.frames.push(frame);
+                if !self.route_abrupt(FrameCompletion::Return(v)) {
+                    self.pop_frame();
                     mark_completed(self);
                     return Ok((v, true));
                 }
-                self.frames.push(frame);
-                // Route to innermost finally on the now-top frame.
-                let target_ip = self
-                    .route_to_next_finally(FrameCompletion::Return(v))
-                    .expect("has_finally checked above");
-                self.frames.last_mut().unwrap().ip = target_ip;
             }
             FrameCompletion::Throw(reason) => {
                 self.frames.push(frame);

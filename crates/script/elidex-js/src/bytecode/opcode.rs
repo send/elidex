@@ -252,9 +252,11 @@ pub enum Op {
     DefineComputedProperty,
     /// Like DefineComputedProperty but non-enumerable (for class methods). `[object key value -- object]`
     DefineComputedMethod,
-    /// Operand: u32 (constant index for name), u8 (flags: bit 0 = enumerable). `[object closure -- object]`
+    /// Operand: u32 (constant index for name), u8 (flags: bit 0 = enumerable,
+    /// bit 1 = private name). `[object closure -- object]`
     DefineGetter,
-    /// Operand: u32 (constant index for name), u8 (flags: bit 0 = enumerable). `[object closure -- object]`
+    /// Operand: u32 (constant index for name), u8 (flags: bit 0 = enumerable,
+    /// bit 1 = private name). `[object closure -- object]`
     DefineSetter,
     /// Computed-key getter: `[object key closure -- object]`. Operand: u8 (bit 0 = enumerable).
     DefineComputedGetter,
@@ -262,6 +264,10 @@ pub enum Op {
     DefineComputedSetter,
     /// §7.1.21 ToPropertyKey. `[value -- string_or_symbol]`.
     ToPropertyKey,
+    /// §10.2.9 SetFunctionName with no prefix, for NamedEvaluation (§8.4.5)
+    /// of an anonymous function or class: names `fn` after the property key
+    /// `key` beneath it. `[key fn -- key fn]`.
+    SetFunctionName,
     /// Operand: u16 excluded key count. `[object source keys... -- object]`
     SpreadObject,
     /// `[ -- array]`
@@ -315,13 +321,9 @@ pub enum Op {
     ThrowTypeError,
     /// `[ -- exception]`
     PushException,
-    /// End-of-finally-body marker.  Consults `frame.pending_completion`
-    /// (set when the finally was entered via an externally injected abrupt
-    /// completion — e.g. `Generator.prototype.return`) and resumes that
-    /// completion if present.  `None`/`Normal` → no-op, fall through to
-    /// normal code after the try statement.  `Return(v)` → perform return
-    /// (walking further outer finallies).  `Throw(e)` → re-raise.
-    /// `[ -- ]`
+    /// Normal entry to a finally body. Abrupt entry supplies its own completion.
+    BeginFinally,
+    /// Resume the completion held by the innermost active finally.
     EndFinally,
 
     // ── Class operations ────────────────────────────────────────────
@@ -329,7 +331,8 @@ pub enum Op {
     CreateClass,
     /// Operand: u32 (name constant), u8 (flags: static|kind). `[class closure -- class]`
     DefineMethod,
-    /// Operand: u32 (name constant), u8 (flags). `[class value -- class]`
+    /// §7.3.6 CreateDataPropertyOrThrow (a field's definition, §7.3.32
+    /// DefineField step 6.b). `[object key value -- object]`
     DefineField,
     /// Operand: u8 (argc). `[arg0..argN -- this]`
     ///
@@ -540,6 +543,7 @@ impl Op {
             | Self::DefineComputedGetter
             | Self::DefineComputedSetter
             | Self::ToPropertyKey
+            | Self::SetFunctionName
             | Self::SpreadObject
             | Self::CreateArray
             | Self::ArrayPush
@@ -562,6 +566,7 @@ impl Op {
             | Self::Throw
             | Self::ThrowTypeError
             | Self::PushException
+            | Self::BeginFinally
             | Self::EndFinally
             | Self::CreateClass
             | Self::DefineMethod
@@ -638,6 +643,8 @@ impl Op {
             | Self::DefineComputedProperty
             | Self::DefineComputedMethod
             | Self::ToPropertyKey
+            | Self::SetFunctionName
+            | Self::DefineField
             | Self::CreateArray
             | Self::ArrayPush
             | Self::ArraySpread
@@ -652,6 +659,7 @@ impl Op {
             | Self::PopExceptionHandler
             | Self::Throw
             | Self::PushException
+            | Self::BeginFinally
             | Self::EndFinally
             | Self::Yield
             | Self::Await
@@ -722,7 +730,6 @@ impl Op {
             | Self::IncProp
             | Self::DecProp
             | Self::DefineMethod
-            | Self::DefineField
             | Self::DefineGetter
             | Self::DefineSetter => 5,
             Self::GetProp | Self::SetProp | Self::PushExceptionHandler => 8,

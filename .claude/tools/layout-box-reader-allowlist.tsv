@@ -146,4 +146,10 @@ pending-migration:C-3d	crates/shell/elidex-shell/src/content/scroll.rs	let borde
 test	crates/shell/elidex-shell/src/content/scroll.rs	let lb = LayoutBox {
 import	crates/shell/elidex-shell/src/content/scroll.rs	use elidex_plugin::{ComputedStyle, Display, LayoutBox, Point, Rect, Vector};
 import	crates/shell/elidex-shell/src/content/scroll.rs	use elidex_plugin::{ComputedStyle, LayoutBox, Point, Rect, Size};
+test	crates/shell/elidex-shell/src/render_constructs_cells/bx1.rs	let has_box = p.dom.world().get::<&LayoutBox>(e).is_ok();
+import	crates/shell/elidex-shell/src/render_constructs_cells/mod.rs	use elidex_plugin::{LayoutBox, Point, Rect};
+test	crates/shell/elidex-shell/src/render_constructs_effects/hypotheses.rs	.get::<&LayoutBox>(id(&p, "inner"))
+test	crates/shell/elidex-shell/src/render_constructs_effects/hypotheses.rs	let cell = p.dom.world().get::<&LayoutBox>(child).unwrap();
+test	crates/shell/elidex-shell/src/render_constructs_effects/hypotheses.rs	p.dom.world().get::<&LayoutBox>(child).is_ok(),
+import	crates/shell/elidex-shell/src/render_constructs_effects/hypotheses.rs	use elidex_plugin::{LayoutBox, Point};
 test	crates/tools/elidex-wpt/src/harness.rs	use elidex_plugin::BoxModel;

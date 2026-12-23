@@ -43,6 +43,10 @@ mod inline_replaced_tests;
 #[cfg(test)]
 mod net_test_support;
 #[cfg(test)]
+mod render_constructs_cells;
+#[cfg(test)]
+mod render_constructs_effects;
+#[cfg(test)]
 mod slot_projection_tests;
 #[cfg(test)]
 mod table_fixup_tests;

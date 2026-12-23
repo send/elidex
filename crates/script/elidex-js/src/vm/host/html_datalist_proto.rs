@@ -4,8 +4,7 @@
 //!
 //! IDL surface (HTML §4.10.8):
 //! - `options` — `[SameObject]` HTMLCollection of descendant `<option>`
-//!   elements.  Reuses the existing `CollectionFilter::Options` filter
-//!   (same shape as `<select>.options`).  Identity is preserved per
+//!   elements. Identity is preserved per
 //!   `[SameObject]` by interning under `WrapperKind::DatalistOptions`.
 //!
 //! The input's `list` getter (HTML §4.10.5.4) wraps the datalist returned
@@ -51,7 +50,7 @@ impl VmInner {
             |vm| {
                 let coll = LiveCollection::new(
                     owner,
-                    CollectionFilter::Options,
+                    CollectionFilter::DatalistOptions,
                     CollectionKind::HtmlCollection,
                 );
                 vm.alloc_collection(coll)

@@ -662,3 +662,45 @@ fn for_in_live_storage_rechecks_presence() {
         "alength"
     );
 }
+
+#[test]
+fn legacy_own_storage_hidden_by_dense_prototype() {
+    assert_eq!(
+        run(r"
+        const s=localStorage;
+        s.setItem('0','x');s.setItem('length','hidden');s.setItem('a','ok');
+        const sym=Symbol(); s[sym]=3;
+        Object.setPrototypeOf(s,[7]);
+        [s[0],Object.keys(s).join(),Object.getOwnPropertyNames(s).join(),
+         Object.assign({},s)[sym], JSON.stringify(s),Object.isExtensible(s)].join('|')
+    "),
+        r#"7|a|a|3|{"a":"ok"}|true"#
+    );
+}
+
+#[test]
+fn legacy_own_virtual_prototype_shadows_storage() {
+    assert_eq!(
+        run(r"
+        const s=localStorage,d=document.createElement('div').dataset;
+        s.setItem('a','stored');d.a='inherited';Object.setPrototypeOf(s,d);
+        const before=[s.a,Object.keys(s).length,Object.prototype.hasOwnProperty.call(s,'a')];
+        delete d.a;
+        before.concat([s.a,Object.keys(s).join()]).join('|')
+    "),
+        "inherited|0|false|stored|a"
+    );
+}
+
+#[test]
+fn legacy_own_storage_named_setter() {
+    let out = run(r"
+        const s=localStorage;
+        s.getItem='v';
+        Object.defineProperty(s,'x',{value:7});
+        let rejected=false;
+        try {Object.defineProperty(s,'y',{});}catch(e){rejected=e instanceof TypeError;}
+        [s.key(0),s.getItem('getItem'),s.getItem('x'),Object.keys(s).join(),rejected].join()
+    ");
+    assert_eq!(out, "getItem,v,7,x,true");
+}

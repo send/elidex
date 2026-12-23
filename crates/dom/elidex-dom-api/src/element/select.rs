@@ -36,8 +36,9 @@
 use elidex_ecs::{Attributes, EcsDom, Entity, TagType};
 use elidex_plugin::JsValue;
 use elidex_script_session::{
-    apply_append_child, apply_insert_before, apply_remove_child, apply_remove_children_reversed,
-    DomApiError, DomApiErrorKind, DomApiHandler, JsObjectRef, SessionCore,
+    apply_append_child, apply_insert_before, apply_insertion, apply_remove_child,
+    apply_remove_children_reversed, apply_replace_child_checked, DomApiError, DomApiErrorKind,
+    DomApiHandler, JsObjectRef, SessionCore,
 };
 
 use super::tree::hierarchy_error;
@@ -225,28 +226,124 @@ impl DomApiHandler for OptionsRemove {
         };
         let index = *index;
 
-        // "remove an option from collection given index":
+        if let Some(idx) = long_to_index(index) {
+            remove_option(select, idx, session, dom);
+        }
+        Ok(JsValue::Undefined)
+    }
+}
+
+// HTML §2.6.4.3 "remove an option". Indexed setters take unsigned indices.
+fn remove_option(select: Entity, idx: usize, session: &mut SessionCore, dom: &mut EcsDom) {
+    let mut opts = options_collection(select);
+    // step 3-4: remove the indexth element from its parent.
+    let Some(target) = opts.item(idx, dom) else {
+        return;
+    };
+    if let Some(parent) = dom.get_parent(target) {
+        if let Some(record) = apply_remove_child(dom, parent, target) {
+            session.push_notify_record(record);
+        }
+    }
+}
+
+fn append_blank_options(select: Entity, n: usize, session: &mut SessionCore, dom: &mut EcsDom) {
+    // §2.6.4.3 "append new option elements to a select element select given
+    // count": fragment whose node document is select's, append count options
+    // to it, append the fragment to select. The fragment-append is ONE
+    // §4.2.3 childList insertion → ONE coalesced record on select (addedNodes
+    // = all the new options), matching the spec algorithm — NOT one record
+    // per option.
+
+    let owner = dom.node_document_for_new_nodes(select);
+    let fragment = dom.create_document_fragment_with_owner(owner);
+    let options: Vec<_> = (0..n)
+        .map(|_| dom.create_element_with_owner("option", Attributes::default(), owner))
+        .collect();
+    let _ = dom.insert_children_before(fragment, &options, None);
+    let records = apply_append_child(dom, select, fragment);
+    for record in records {
+        session.push_notify_record(record);
+    }
+    // Free the now-empty transient fragment (B1.2b leak discipline — the
+    // fragment-expand leaves it childless; never destroy one still holding
+    // nodes, e.g. if the append failed).
+    if dom.children_iter(fragment).next().is_none() {
+        let _ = dom.destroy_entity(fragment);
+    }
+}
+
+/// HTML §2.6.4.3 setting new and existing indexed properties.
+pub struct OptionsSetIndex;
+
+impl DomApiHandler for OptionsSetIndex {
+    fn method_name(&self) -> &str {
+        "options.index.set"
+    }
+    fn invoke(
+        &self,
+        select: Entity,
+        args: &[JsValue],
+        session: &mut SessionCore,
+        dom: &mut EcsDom,
+    ) -> Result<JsValue, DomApiError> {
+        let Some(JsValue::Number(raw)) = args.first() else {
+            return Err(DomApiError::type_error("Expected an option index"));
+        };
+        let index = crate::util::webidl_unsigned_long(*raw);
+        if matches!(args.get(1), Some(JsValue::Null | JsValue::Undefined)) {
+            remove_option(select, index, session, dom);
+            return Ok(JsValue::Undefined);
+        }
+        let handle = require_object_ref_arg(args, 1)?;
+        let (element, _) = session
+            .identity_map()
+            .get(JsObjectRef::from_raw(handle))
+            .ok_or_else(|| not_found_error("option not found"))?;
+        if !dom.is_html_namespace(element)
+            || !dom
+                .world()
+                .get::<&TagType>(element)
+                .is_ok_and(|t| t.0.eq_ignore_ascii_case("option"))
+        {
+            return Err(DomApiError::type_error("Expected an HTMLOptionElement"));
+        }
         let mut opts = options_collection(select);
-        let count = opts.length(dom);
-        // step 1: empty collection → return.
-        if count == 0 {
-            return Ok(JsValue::Undefined);
-        }
-        // step 2: index not in [0, count) → return.
-        let Some(idx) = long_to_index(index) else {
-            return Ok(JsValue::Undefined);
-        };
-        if idx >= count {
-            return Ok(JsValue::Undefined);
-        }
-        // step 3-4: remove the indexth element from its parent.
-        let Some(target) = opts.item(idx, dom) else {
-            return Ok(JsValue::Undefined);
-        };
-        if let Some(parent) = dom.get_parent(target) {
-            if let Some(record) = apply_remove_child(dom, parent, target) {
-                session.push_notify_record(record);
+        let length = opts.length(dom);
+        let (complete, records) = if let Some(old) = opts.item(index, dom) {
+            let parent = dom
+                .get_parent(old)
+                .ok_or_else(|| not_found_error("missing option parent"))?;
+            if element == old {
+                // DOM §4.2.3 replace steps 6–10 and §4.5 adopt step 2.
+                // Adoption removes old before the suppressed removal step.
+                // Insert at the saved position with old already detached.
+                let next = dom.next_exposed_sibling(old);
+                let removal = apply_remove_child(dom, parent, old)
+                    .ok_or_else(|| hierarchy_error("options.index.set"))?;
+                session.push_notify_record(removal);
+                apply_insertion(dom, parent, element, next)
+            } else {
+                apply_replace_child_checked(dom, parent, element, old)
             }
+        } else {
+            let gap = index - length;
+            // VM-defined allocation guard. HTML §2.6.4.3 steps 3–5
+            // would fill any gap. Reject more than 100,000 new blanks
+            // before mutation, independent of the final length.
+            if gap > MAX_OPTIONS {
+                return Err(DomApiError::type_error("Option allocation limit exceeded"));
+            }
+            if gap > 0 {
+                append_blank_options(select, gap, session, dom);
+            }
+            apply_insertion(dom, select, element, None)
+        };
+        for record in records {
+            session.push_notify_record(record);
+        }
+        if !complete {
+            return Err(hierarchy_error("options.index.set"));
         }
         Ok(JsValue::Undefined)
     }
@@ -295,29 +392,7 @@ impl DomApiHandler for OptionsSetLength {
                 return Ok(JsValue::Undefined);
             }
             // step 2.2: append (target − current) new option elements to select.
-            // §2.6.4.3 "append new option elements to a select element select given
-            // count": fragment whose node document is select's, append count options
-            // to it, append the fragment to select. The fragment-append is ONE
-            // §4.2.3 childList insertion → ONE coalesced record on select (addedNodes
-            // = all the new options), matching the spec algorithm — NOT one record
-            // per option.
-            let n = target - current;
-            let owner = dom.node_document_for_new_nodes(select);
-            let fragment = dom.create_document_fragment_with_owner(owner);
-            let options: Vec<_> = (0..n)
-                .map(|_| dom.create_element_with_owner("option", Attributes::default(), owner))
-                .collect();
-            let _ = dom.insert_children_before(fragment, &options, None);
-            let records = apply_append_child(dom, select, fragment);
-            for record in records {
-                session.push_notify_record(record);
-            }
-            // Free the now-empty transient fragment (B1.2b leak discipline — the
-            // fragment-expand leaves it childless; never destroy one still holding
-            // nodes, e.g. if the append failed).
-            if dom.children_iter(fragment).next().is_none() {
-                let _ = dom.destroy_entity(fragment);
-            }
+            append_blank_options(select, target - current, session, dom);
         } else if target < current {
             // step 3: remove the last (current − target) nodes from their parents —
             // per-node removal (the spec loops), so each is a distinct record.

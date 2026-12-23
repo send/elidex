@@ -1027,3 +1027,22 @@ fn borrowed_array_reads_inherited_sheet_rule_and_style_indices() {
     );
     assert_eq!(out, "true:true:color:display");
 }
+
+#[test]
+fn legacy_own_css_lists_and_declarations() {
+    let out = run_with_css(
+        "div { color:red; }",
+        r"
+        const sheets=document.styleSheets,rules=sheets[0].cssRules;
+        const style=rules[0].style,inline=document.createElement('div').style;
+        inline.setProperty('color','red');
+        [sheets,rules,style,inline].map(x=>{
+          const d=Object.getOwnPropertyDescriptor(x,'0');
+          let rejected=false;try{Object.freeze(x)}catch(e){rejected=e instanceof TypeError}
+          return [Object.keys(x).join(),d.value===x[0],d.enumerable,d.writable,
+             Object.isExtensible(x),rejected].join();
+        }).join('|')
+    ",
+    );
+    assert_eq!(out, ["0,true,true,false,true,true"; 4].join("|"));
+}

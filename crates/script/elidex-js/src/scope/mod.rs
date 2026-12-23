@@ -97,15 +97,26 @@ pub enum ScopeKind {
     Module,
     /// ES2022 static initialization block — acts as var hoisting boundary.
     StaticBlock,
+    /// A class field's initializer, the body of its own method (ECMA-262
+    /// §15.7.10 ClassFieldDefinitionEvaluation steps 2.e-2.f) — a function and
+    /// `var` boundary.  A static field has one per member (keyed by the
+    /// member's span), the instance fields one per class (keyed by the class's
+    /// span).  A computed key is the function's one parameter.
+    FieldInitializer,
 }
 
 impl ScopeKind {
-    /// Whether this scope kind is a var hoisting boundary (function, global, module, static block).
+    /// Whether this scope kind is a var hoisting boundary (function, global,
+    /// module, static block, field initializer).
     #[must_use]
     pub fn is_var_boundary(self) -> bool {
         matches!(
             self,
-            Self::Function | Self::Global | Self::Module | Self::StaticBlock
+            Self::Function
+                | Self::Global
+                | Self::Module
+                | Self::StaticBlock
+                | Self::FieldInitializer
         )
     }
 }
