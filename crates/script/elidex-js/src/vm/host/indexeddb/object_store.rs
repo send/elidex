@@ -17,12 +17,12 @@ use super::super::super::value::{
     JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage, VmError,
 };
 use super::super::super::VmInner;
-use super::value::{self, JsCloneValue, Query};
+use super::value::{self, JsCloneValue};
 use super::{cursor, index, request, txn, IdbTxnState};
 use crate::lexer::{is_id_continue, is_id_start};
 use elidex_indexeddb::key_path::{could_inject, extract_key, storage_can_inject, KeyPath};
 use elidex_indexeddb::ops::KeyPathReading;
-use elidex_indexeddb::{RecordSource, RequestOperation};
+use elidex_indexeddb::{KeyQuery, RecordSource, RequestOperation};
 
 /// Allocate an `IDBObjectStore` wrapper bound to `txn` (§4.5).
 pub(crate) fn create_object_store_wrapper(
@@ -389,7 +389,7 @@ pub(crate) fn native_os_get(
     let (db, store, txn) = store_ctx(ctx, store_id)?;
     require_active(ctx, txn, "get")?;
     let arg = value::require_arg(args, 0, "IDBObjectStore", "get", 1)?;
-    let query = value::js_to_query(ctx, arg)?;
+    let query = value::value_to_bounded_key_range(ctx, arg)?;
     let op = RequestOperation::Get {
         source: RecordSource::ObjectStore {
             db_name: db,
@@ -410,7 +410,7 @@ pub(crate) fn native_os_get_key(
     let (db, store, txn) = store_ctx(ctx, store_id)?;
     require_active(ctx, txn, "getKey")?;
     let arg = value::require_arg(args, 0, "IDBObjectStore", "getKey", 1)?;
-    let query = value::js_to_query(ctx, arg)?;
+    let query = value::value_to_bounded_key_range(ctx, arg)?;
     let op = RequestOperation::GetKey {
         source: RecordSource::ObjectStore {
             db_name: db,
@@ -419,24 +419,6 @@ pub(crate) fn native_os_get_key(
         query,
     };
     request::issue(ctx, store_id, txn, &op)
-}
-
-/// Optional range argument for `getAll` / `getAllKeys` / `count`.
-pub(super) fn optional_range(
-    ctx: &mut NativeContext<'_>,
-    arg: Option<JsValue>,
-) -> Result<Option<elidex_indexeddb::IdbKeyRange>, VmError> {
-    match arg {
-        // §4.5: the `query` arg is optional — OMITTED or an explicit `undefined`
-        // means "no query" (all records).  A supplied `null` is a value, not an
-        // omission: it goes through key conversion and fails with `DataError`
-        // (so `store.getAll(null)` throws, not returns everything).
-        None | Some(JsValue::Undefined) => Ok(None),
-        Some(v) => match value::js_to_query(ctx, v)? {
-            Query::Range(r) => Ok(Some(r)),
-            Query::Key(k) => Ok(Some(elidex_indexeddb::IdbKeyRange::only(k))),
-        },
-    }
 }
 
 /// Optional `count` argument for `getAll` / `getAllKeys` (§4.5).  The WebIDL
@@ -464,7 +446,8 @@ pub(crate) fn native_os_get_all(
     let store_id = require_store_this(ctx, this, "getAll")?;
     let (db, store, txn) = store_ctx(ctx, store_id)?;
     require_active(ctx, txn, "getAll")?;
-    let range = optional_range(ctx, args.first().copied())?;
+    let query = args.first().copied().unwrap_or(JsValue::Undefined);
+    let range = value::value_to_key_range(ctx, query, false)?.map(KeyQuery::into_range);
     let count = optional_count(ctx, args.get(1).copied())?;
     let op = RequestOperation::GetAll {
         source: RecordSource::ObjectStore {
@@ -485,7 +468,8 @@ pub(crate) fn native_os_get_all_keys(
     let store_id = require_store_this(ctx, this, "getAllKeys")?;
     let (db, store, txn) = store_ctx(ctx, store_id)?;
     require_active(ctx, txn, "getAllKeys")?;
-    let range = optional_range(ctx, args.first().copied())?;
+    let query = args.first().copied().unwrap_or(JsValue::Undefined);
+    let range = value::value_to_key_range(ctx, query, false)?.map(KeyQuery::into_range);
     let count = optional_count(ctx, args.get(1).copied())?;
     let op = RequestOperation::GetAllKeys {
         source: RecordSource::ObjectStore {
@@ -509,7 +493,7 @@ pub(crate) fn native_os_delete(
     require_active(ctx, txn, "delete")?;
     require_writable(ctx, txn, "delete")?;
     let arg = value::require_arg(args, 0, "IDBObjectStore", "delete", 1)?;
-    let query = value::js_to_query(ctx, arg)?;
+    let query = value::value_to_bounded_key_range(ctx, arg)?;
     let op = RequestOperation::Delete {
         db_name: db,
         store_name: store,
@@ -544,7 +528,8 @@ pub(crate) fn native_os_count(
     let store_id = require_store_this(ctx, this, "count")?;
     let (db, store, txn) = store_ctx(ctx, store_id)?;
     require_active(ctx, txn, "count")?;
-    let range = optional_range(ctx, args.first().copied())?;
+    let query = args.first().copied().unwrap_or(JsValue::Undefined);
+    let range = value::value_to_key_range(ctx, query, false)?.map(KeyQuery::into_range);
     let op = RequestOperation::Count {
         source: RecordSource::ObjectStore {
             db_name: db,
@@ -597,7 +582,8 @@ fn open_cursor(
     let (db, store, txn) = store_ctx(ctx, store_id)?;
     require_active(ctx, txn, method)?;
     require_store_live(ctx, &db, &store, method)?;
-    let range = optional_range(ctx, args.first().copied())?;
+    let query = args.first().copied().unwrap_or(JsValue::Undefined);
+    let range = value::value_to_key_range(ctx, query, false)?.map(KeyQuery::into_range);
     let direction = cursor::parse_direction(ctx, args.get(1).copied())?;
     let state = elidex_indexeddb::cursor::IdbCursorState::new(
         RecordSource::ObjectStore {

@@ -27,15 +27,10 @@ use super::super::super::VmInner;
 use super::super::blob::BlobData;
 use super::super::file::FileSideData;
 use elidex_indexeddb::key_path::{KeyPathValue, ValueKind};
+use elidex_indexeddb::KeyQuery;
 
 /// Maximum nested-array key depth (matches the backend `key.rs` bound).
 const MAX_KEY_DEPTH: usize = 64;
-
-/// A query argument that is either a single key or an `IDBKeyRange`
-/// (W3C IDB §4.5 `get` / `getAll` / `count` / `delete` accept both) — the
-/// crate's operation-side type, so a query goes into a `RequestOperation`
-/// unchanged.
-pub(crate) use elidex_indexeddb::KeyQuery as Query;
 
 /// Map a backend [`elidex_indexeddb::BackendError`] to a `DOMException`
 /// wrapper `ObjectId` with the spec-mandated `name` (W3C IDB §3).
@@ -342,8 +337,14 @@ pub(super) fn converted_array<T>(
     JsValue::Object(roots.create_array_object(elems))
 }
 
-/// Resolve a query argument to a single key or an `IDBKeyRange` (§4.5).
-pub(crate) fn js_to_query(ctx: &mut NativeContext<'_>, val: JsValue) -> Result<Query, VmError> {
+/// W3C IDB "convert a value to a key range" with `val` (a missing argument is
+/// undefined) and the null disallowed flag; `None` is the unbounded key range.
+pub(crate) fn value_to_key_range(
+    ctx: &mut NativeContext<'_>,
+    val: JsValue,
+    null_disallowed: bool,
+) -> Result<Option<KeyQuery>, VmError> {
+    // Step 1: a key range is returned as it is.
     if let JsValue::Object(id) = val {
         if matches!(ctx.get_object(id).kind, ObjectKind::IdbKeyRange) {
             let range = ctx
@@ -352,10 +353,31 @@ pub(crate) fn js_to_query(ctx: &mut NativeContext<'_>, val: JsValue) -> Result<Q
                 .get(&id)
                 .cloned()
                 .ok_or_else(|| VmError::type_error("IDBKeyRange state missing"))?;
-            return Ok(Query::Range(range));
+            return Ok(Some(KeyQuery::Range(range)));
         }
     }
-    Ok(Query::Key(js_to_idb_key(ctx, val)?))
+    // Step 2: undefined or null.
+    if matches!(val, JsValue::Undefined | JsValue::Null) {
+        return if null_disallowed {
+            Err(dom_exc(ctx, "DataError", "a key or key range is required"))
+        } else {
+            Ok(None)
+        };
+    }
+    // Steps 3-5: the range containing only the key.
+    Ok(Some(KeyQuery::Key(js_to_idb_key(ctx, val)?)))
+}
+
+/// [`value_to_key_range`] with the null disallowed flag set, which leaves no
+/// unbounded result.
+pub(crate) fn value_to_bounded_key_range(
+    ctx: &mut NativeContext<'_>,
+    val: JsValue,
+) -> Result<KeyQuery, VmError> {
+    let Some(query) = value_to_key_range(ctx, val, true)? else {
+        unreachable!("step 2 throws for every value that would give an unbounded range")
+    };
+    Ok(query)
 }
 
 /// Walk the structured-cloned graph and reject any object kind that is
