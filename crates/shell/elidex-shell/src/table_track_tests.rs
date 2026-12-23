@@ -118,6 +118,122 @@ fn read(p: &mut PipelineResult, expression: &str) -> String {
 }
 
 #[test]
+fn table_border_colors_follow_groups_rules_and_frame() {
+    use elidex_plugin::{ComputedStyle, CssColor};
+    for (attrs, table_color, cell_color) in [
+        ("", CssColor::RED, CssColor::GREEN),
+        ("rules=RoWs", CssColor::BLACK, CssColor::BLACK),
+        ("frame=HsIdEs", CssColor::BLACK, CssColor::GREEN),
+        (
+            "rules=unknown frame=unknown",
+            CssColor::RED,
+            CssColor::GREEN,
+        ),
+    ] {
+        let p = page(
+            &format!(
+                "<table id=t {attrs}><tbody id=g><tr id=r><td id=a></td></tr></tbody></table>"
+            ),
+            "table{color:red}tbody,tr{color:blue}td{color:green}",
+        );
+        for (name, expected) in [
+            ("t", table_color),
+            ("g", table_color),
+            ("r", table_color),
+            ("a", cell_color),
+        ] {
+            let style = p.dom.world().get::<&ComputedStyle>(id(&p, name)).unwrap();
+            for border in [
+                style.border_top,
+                style.border_right,
+                style.border_bottom,
+                style.border_left,
+            ] {
+                assert_eq!(border.color, expected, "{attrs} #{name}");
+            }
+        }
+    }
+}
+
+/// Until #11-table-visibility-collapse-tracks, the ordinary `[hidden]` rule
+/// must keep winning over each track's default display.
+#[test]
+fn hidden_tracks_do_not_reappear() {
+    use elidex_plugin::{ComputedStyle, Display};
+    let p = page("<table><colgroup hidden></colgroup><colgroup><col hidden></colgroup><thead hidden></thead><tbody hidden></tbody><tbody><tr hidden><td></td></tr></tbody><tfoot hidden></tfoot></table>", "");
+    for tag in ["colgroup", "col", "thead", "tbody", "tr", "tfoot"] {
+        let node = p
+            .dom
+            .query_by_tag(tag)
+            .into_iter()
+            .find(|&e| p.dom.get_attribute(e, "hidden").is_some())
+            .unwrap();
+        assert_eq!(
+            p.dom.world().get::<&ComputedStyle>(node).unwrap().display,
+            Display::None,
+            "{tag}"
+        );
+    }
+}
+
+#[test]
+fn direct_table_form_cannot_generate_a_box() {
+    let mut p = page(
+        "<table id=t></table><form id=f></form>",
+        "form{display:block!important;height:20px}",
+    );
+    assert!(rect(&p, "f").is_some());
+    eval(
+        &mut p,
+        "document.getElementById('t').appendChild(document.getElementById('f'))",
+    );
+    re_render(&mut p);
+    assert!(rect(&p, "f").is_none());
+    let style = p
+        .dom
+        .world()
+        .get::<&elidex_plugin::ComputedStyle>(id(&p, "f"))
+        .unwrap();
+    assert_eq!(style.display, elidex_plugin::Display::None);
+}
+
+#[test]
+fn table_cells_inherit_the_rows_vertical_alignment() {
+    const HTML: &str = "<table id=t><thead><tr id=r><td id=a><div id=short></div></td><th id=b><div id=tall></div></th></tr></thead></table>";
+    let layout = |extra: &str, direct: bool| {
+        let mut p = page(
+            HTML,
+            &format!(
+                "th,td{{height:auto;padding:0}}#short{{height:10px}}#tall{{height:50px}}{extra}"
+            ),
+        );
+        if direct {
+            eval(
+                &mut p,
+                "document.getElementById('t').appendChild(document.getElementById('r'))",
+            );
+            assert_eq!(p.dom.get_parent(id(&p, "r")), Some(id(&p, "t")));
+            re_render(&mut p);
+        }
+        let cell = rect(&p, "a").unwrap();
+        let offset = rect(&p, "short").unwrap().origin.y - cell.origin.y;
+        (offset, cell.size, rect(&p, "t").unwrap().size)
+    };
+    for direct in [false, true] {
+        assert_eq!(layout("", direct).0, 20.0);
+        assert_eq!(layout("tr{vertical-align:bottom}", direct).0, 40.0);
+        assert_eq!(
+            layout("tr{vertical-align:bottom}td{vertical-align:top}", direct).0,
+            0.0
+        );
+        assert_eq!(
+            layout("#short{height:50px}", direct),
+            layout("#short{height:50px}tr{vertical-align:top}", direct)
+        );
+    }
+}
+
+#[test]
 fn text_is_painted_in_its_cell() {
     let div = "<div class='table'>\
         <div class='row'><div class='cell'>A</div><div class='cell'>BB</div></div>\
