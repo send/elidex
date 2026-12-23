@@ -35,7 +35,7 @@ struct RequestInputParts {
     url_sid: StringId,
     method_sid: StringId,
     source_headers: Option<ObjectId>,
-    source_body: Option<Vec<u8>>,
+    source_body: Option<ObjectId>,
     base_mode: RequestMode,
     base_credentials: RequestCredentials,
     base_redirect: RedirectMode,
@@ -47,15 +47,8 @@ struct RequestInputParts {
 /// constructor preserves the base Request's value (or the
 /// per-input default for the URL-string path) in that case.
 ///
-/// The `body` slot is **tri-state**: `None` means the caller
-/// didn't set `body` at all (preserve the Request clone's base
-/// body); `Some(None)` means the caller explicitly set
-/// `body: null` and expects the base body to be cleared;
-/// `Some(Some(b))` is an explicit replacement with `b`.  The
-/// distinction matters because WHATWG Fetch §5.3 step 40 forbids
-/// `GET`/`HEAD` requests from carrying a body — a cleared body
-/// must not trigger that check, while an explicit empty-string
-/// body must (R25.1 / R25.3).
+/// Fetch #dom-request steps 34–41. Only a non-null initializer
+/// supplies a replacement body. Empty bytes still count as a body.
 ///
 /// `body_ct_default` is the optional default `Content-Type`
 /// derived from the body type (WHATWG Fetch §5.3 step 38 /
@@ -65,12 +58,11 @@ struct RequestInputParts {
 /// [`content_type_for_body`] mapping for String /
 /// URLSearchParams / Blob bodies share one channel.  `None`
 /// when no default applies (e.g. ArrayBuffer body, or `body:
-/// null` cleared path).
-#[allow(clippy::option_option)] // `Option<Option<Vec<u8>>>` distinguishes "absent override" / "explicit null body" / "explicit body"
+/// null`).
 struct RequestInitParts {
     method: Option<StringId>,
     headers: Option<JsValue>,
-    body: Option<Option<Vec<u8>>>,
+    body: Option<Vec<u8>>,
     body_ct_default: Option<StringId>,
     mode: Option<RequestMode>,
     credentials: Option<RequestCredentials>,
@@ -100,7 +92,7 @@ pub(super) fn native_request_constructor(
         url_sid,
         method_sid: base_method_sid,
         source_headers,
-        source_body: body_bytes,
+        source_body,
         base_mode,
         base_credentials,
         base_redirect,
@@ -161,23 +153,9 @@ pub(super) fn native_request_constructor(
         ensure_content_type(ctx, headers_id, ct_sid);
     }
 
-    // Body: resolve the tri-state `init.body` against the source
-    // Request's base body.  `None` preserves the base; `Some(None)`
-    // clears it; `Some(Some(b))` replaces.  See `RequestInitParts`
-    // doc for the spec rationale (R25.3).
-    let final_body: Option<Vec<u8>> = match body_init_arg {
-        None => body_bytes,
-        Some(None) => None,
-        Some(Some(b)) => Some(b),
-    };
-
-    // WHATWG Fetch §5.3 step 40: a Request whose method is `GET`
-    // or `HEAD` cannot carry a body.  Applies to the *final*
-    // state, so a clone path that keeps the source's body but
-    // overrides the method to `GET` also fails; an explicit
-    // `body: null` that clears the body lets `GET`/`HEAD` pass
-    // (R25.1).
-    if final_body.is_some() {
+    // Fetch #dom-request steps 34–35. Validate before taking the input.
+    let input = source_body.filter(|&id| super::super::body_mixin::has_body(ctx.vm, id));
+    if body_init_arg.is_some() || input.is_some() {
         let method = ctx.vm.strings.get_utf8(method_sid);
         if method == "GET" || method == "HEAD" {
             return Err(VmError::type_error(format!(
@@ -186,6 +164,13 @@ pub(super) fn native_request_constructor(
         }
     }
 
+    // Step 41. An initializer can replace even a locked input body.
+    let final_body = match body_init_arg {
+        Some(bytes) => Some(bytes),
+        None => input
+            .map(|id| super::super::body_mixin::take_bytes(ctx.vm, id))
+            .transpose()?,
+    };
     if let Some(bytes) = final_body {
         ctx.vm.body_data.insert(inst_id, bytes);
     }
@@ -214,11 +199,7 @@ pub(super) fn native_request_constructor(
 /// - String → parse URL (relative → resolve against
 ///   `navigation.current_url`), method defaults to `"GET"`, no
 ///   source Headers, no source body.
-/// - Request object → copy its state (URL / method / headers id
-///   / body Vec).  Body is "taken" from the source per spec §5.3
-///   step 37 — but Phase 2 clones the bytes without marking the
-///   source as consumed, because the body-used tracking only
-///   applies once the Body mixin read methods land.
+/// - Request object → snapshot metadata and defer body transfer until step 41.
 /// - Anything else → `TypeError`.
 fn resolve_request_input(
     ctx: &mut NativeContext<'_>,
@@ -258,12 +239,11 @@ fn resolve_request_input(
             let base_credentials = state.credentials;
             let base_redirect = state.redirect;
             let base_cache = state.cache;
-            let body = super::super::body_mixin::bytes(ctx.vm, obj_id).map(<[u8]>::to_vec);
             Ok(RequestInputParts {
                 url_sid,
                 method_sid,
                 source_headers: Some(headers_id),
-                source_body: body,
+                source_body: Some(obj_id),
                 base_mode,
                 base_credentials,
                 base_redirect,
@@ -329,36 +309,19 @@ fn parse_request_init(
                 parse_request_redirect(ctx, redirect_val, "Failed to construct 'Request'")?;
             let cache_override =
                 parse_request_cache(ctx, cache_val, "Failed to construct 'Request'")?;
-            // WebIDL nullable body, tri-state (R25.3):
-            // - `undefined` → `None` — field absent, preserve the
-            //   Request clone's base body.
-            // - `null` → `Some(None)` — explicit clear; the final
-            //   Request has no body, distinct from an empty body.
-            // - anything else → `Some(Some(bytes))` — explicit
-            //   replacement, including `''` (empty string) which
-            //   is still "a body" for the GET/HEAD check below.
-            //
-            // Prior to R25.3 `null` collapsed to `Some(empty)`
-            // (R15.2 carry-over), which correctly cleared the
-            // base body only because we never re-read "was the
-            // body present" afterward.  The GET/HEAD check
-            // (`native_request_constructor`) now needs the
-            // distinction.
-            //
             // The default Content-Type (§5.3 step 38 "If r's
             // header list does not contain `Content-Type`, set
             // it") is computed alongside the body extraction so
             // FormData's encoder-derived boundary string isn't
             // re-derived on the caller side.
             let (body_override, body_ct_default) = match body_val {
-                JsValue::Undefined => (None, None),
-                JsValue::Null => (Some(None), None),
+                JsValue::Undefined | JsValue::Null => (None, None),
                 _ => match extract_body_bytes(ctx, body_val)? {
-                    None => (Some(None), None),
-                    Some((bytes, Some(ct_override))) => (Some(Some(bytes)), Some(ct_override)),
+                    None => (None, None),
+                    Some((bytes, Some(ct_override))) => (Some(bytes), Some(ct_override)),
                     Some((bytes, None)) => {
                         let ct_default = content_type_for_body(ctx, body_val);
-                        (Some(Some(bytes)), ct_default)
+                        (Some(bytes), ct_default)
                     }
                 },
             };

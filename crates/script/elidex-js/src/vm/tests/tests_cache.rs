@@ -664,3 +664,30 @@ fn handover_cache_put_consumes_response_once() {
         });
     }
 }
+
+#[test]
+fn handover_cache_validation_leaves_source_readable() {
+    for (url, init) in [
+        ("data:,x", "{}"),
+        ("https://example.com/", "{status:206}"),
+        ("https://example.com/", "{headers:{vary:'*'}}"),
+    ] {
+        with_vm(|vm| {
+            let out = drive_string(
+                vm,
+                &format!(
+                    r"
+                caches.open('v1').then(c=>{{
+                    const r=new Response('x',{init});
+                    const s=r.body;
+                    return c.put('{url}',r).catch(e=>{{
+                        globalThis.__out=r.bodyUsed+':'+s.locked+':'+e.name;
+                    }});
+                }});
+            "
+                ),
+            );
+            assert_eq!(out, "false:false:TypeError", "{url} {init}");
+        });
+    }
+}

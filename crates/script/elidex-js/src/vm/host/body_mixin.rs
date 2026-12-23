@@ -23,17 +23,8 @@
 //!   memory — the spec models reads as async, but a resolved
 //!   promise with in-memory data matches observable behaviour
 //!   once `await` has run a microtask cycle.
-//! - Empty / missing body: a Request or Response without a
-//!   `body_data` entry decodes to the empty string (`text()`),
-//!   parses to `SyntaxError` (`json()`), or produces an empty
-//!   ArrayBuffer / Blob.  Matches browsers.
-//!
-//! ## Dispatch
-//!
-//! Each native first resolves the receiver to either a `Request`
-//! or `Response` ObjectId via a small brand check.  The two
-//! variants share identical body handling, so we dispatch once and
-//! forward to the shared `do_*` helpers below.
+//! - A null body supplies empty bytes repeatedly. A present empty body
+//!   is still consumed by its first read.
 
 #![cfg(feature = "engine")]
 
@@ -130,8 +121,8 @@ impl Body {
     }
 }
 
-pub(super) fn bytes(vm: &VmInner, id: ObjectId) -> Option<&[u8]> {
-    Body::of(vm, id).bytes(vm)
+pub(super) fn has_body(vm: &VmInner, id: ObjectId) -> bool {
+    !matches!(Body::of(vm, id), Body::Null)
 }
 
 pub(super) fn used(vm: &VmInner, id: ObjectId) -> bool {
@@ -240,7 +231,7 @@ fn content_type_of(ctx: &mut NativeContext<'_>, id: ObjectId) -> super::super::v
 // Native methods
 // ---------------------------------------------------------------------------
 
-enum BodyReadCheck {
+pub(super) enum BodyReadCheck {
     AlreadyUsed,
     Errored(JsValue),
     Ready { owner_id: ObjectId, bytes: Vec<u8> },
@@ -254,19 +245,25 @@ fn check_body(
     method: &str,
 ) -> Result<BodyReadCheck, VmError> {
     let id = require_body_this(ctx, this, method)?;
-    let body = Body::of(ctx.vm, id);
-    if body.unusable(ctx.vm) {
+    hand_over(ctx.vm, id)
+}
+
+/// Move the buffered bytes once. A stored body retains its empty slot so
+/// publishing the stream later materializes the same disturbed, locked state.
+pub(super) fn hand_over(vm: &mut VmInner, id: ObjectId) -> Result<BodyReadCheck, VmError> {
+    let body = Body::of(vm, id);
+    if body.unusable(vm) {
         return Ok(BodyReadCheck::AlreadyUsed);
     }
     let bytes = match body {
         Body::Null => Vec::new(),
         Body::Stored(owner) => {
-            ctx.vm.disturbed.insert(owner);
-            std::mem::take(ctx.vm.body_data.get_mut(&owner).expect("stored body"))
+            vm.disturbed.insert(owner);
+            std::mem::take(vm.body_data.get_mut(&owner).expect("stored body"))
         }
         Body::Stream(s) => {
-            let bytes = streams::drain_body(ctx.vm, s)?;
-            let state = streams::stream_state(ctx.vm, s);
+            let bytes = streams::drain_body(vm, s)?;
+            let state = streams::stream_state(vm, s);
             if state.state == streams::ReadableStreamStateKind::Errored {
                 return Ok(BodyReadCheck::Errored(state.stored_error));
             }
@@ -277,6 +274,15 @@ fn check_body(
         owner_id: id,
         bytes,
     })
+}
+
+/// Fetch #dom-request step 41 and Service Workers §5.4.5 steps 8–11.
+pub(super) fn take_bytes(vm: &mut VmInner, id: ObjectId) -> Result<Vec<u8>, VmError> {
+    match hand_over(vm, id)? {
+        BodyReadCheck::Ready { bytes, .. } => Ok(bytes),
+        BodyReadCheck::AlreadyUsed => Err(VmError::type_error("Body stream is already used")),
+        BodyReadCheck::Errored(_) => Err(VmError::type_error("Body stream failed")),
+    }
 }
 
 /// Immediately reject `promise` with the "Body stream is

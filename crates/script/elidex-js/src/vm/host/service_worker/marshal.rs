@@ -114,10 +114,11 @@ pub(crate) fn build_request_from_sw_request(vm: &mut VmInner, request: &SwReques
 /// value is an `Err` (the SW loop maps it to a network passthrough, SW
 /// §4.6.7).
 pub(crate) fn response_to_sw_response(
-    vm: &VmInner,
+    vm: &mut VmInner,
     value: JsValue,
     request_url: url::Url,
 ) -> Result<SwResponse, VmError> {
+    use super::super::body_mixin::{hand_over, BodyReadCheck};
     let JsValue::Object(response_id) = value else {
         return Err(VmError::type_error(
             "FetchEvent.respondWith: fulfilled value is not a Response",
@@ -147,9 +148,12 @@ pub(crate) fn response_to_sw_response(
     let status = state.status;
     let status_text = vm.strings.get_utf8(state.status_text_sid);
     let headers = headers_to_owned(vm, state.headers_id);
-    let body = super::super::body_mixin::bytes(vm, response_id)
-        .unwrap_or_default()
-        .to_vec();
+    // Service Workers §4.6.7 step 10.2.5. Preserve the channel's empty
+    // payload for a body that can no longer be read.
+    let body = match hand_over(vm, response_id)? {
+        BodyReadCheck::Ready { bytes, .. } => bytes,
+        BodyReadCheck::AlreadyUsed | BodyReadCheck::Errored(_) => Vec::new(),
+    };
     Ok(SwResponse {
         status,
         status_text,

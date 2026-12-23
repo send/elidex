@@ -374,7 +374,9 @@ fn run_fetch(
         (true, Some(promise)) => {
             let deadline = pump_timeout.map(|t| Instant::now() + t);
             match pump_response(&mut scope, promise, deadline) {
-                Some(value) => marshal::response_to_sw_response(&scope, value, request_url).ok(),
+                Some(value) => {
+                    marshal::response_to_sw_response(&mut scope, value, request_url).ok()
+                }
                 None => None,
             }
         }
