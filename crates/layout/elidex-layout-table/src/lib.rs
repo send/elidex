@@ -605,37 +605,24 @@ pub fn layout_table(
         .map(|cell| cell_baseline(cell, wm))
         .collect();
 
-    // Per-row baseline for baseline-aligned cells (CSS 2.1 §17.5.1).
-    // Table cells have zero margins (CSS 2.1 §17.5.4), so padding+border only.
+    // CSS Tables 3 §3.10.2: a spanning cell contributes its baseline to
+    // its first row, but no height below it until span distribution.
     let mut row_baselines = vec![0.0_f32; num_rows];
-    let mut row_has_baseline = vec![false; num_rows];
+    let mut below = vec![0.0_f32; num_rows];
+    let mut first_has_baseline = false;
     for (i, cell) in cells.iter().enumerate() {
-        if cell.rowspan == 1 {
-            let cell_style = &cell_styles[i];
-            if cell_style.vertical_align == VerticalAlign::Baseline {
-                row_baselines[cell.row] = row_baselines[cell.row].max(cell_baselines[i]);
-                row_has_baseline[cell.row] = true;
+        if cell_styles[i].vertical_align == VerticalAlign::Baseline {
+            let row = cell.row;
+            first_has_baseline |= row == 0;
+            row_baselines[row] = row_baselines[row].max(cell_baselines[i]);
+            if cell.rowspan == 1 {
+                let height = cell_box::block_extent(&cell_layout_boxes[i], is_horizontal_wm);
+                below[row] = below[row].max(height - cell_baselines[i]);
             }
         }
     }
-
-    // Ensure rows are tall enough for baseline alignment.
-    // Row height >= max(baseline_above) + max(baseline_below).
     for r in 0..num_rows {
-        if row_has_baseline[r] {
-            let baseline_below: f32 = cells
-                .iter()
-                .enumerate()
-                .filter(|(_, c)| c.row == r && c.rowspan == 1)
-                .filter(|(i, _)| cell_styles[*i].vertical_align == VerticalAlign::Baseline)
-                .map(|(i, _)| {
-                    cell_box::block_extent(&cell_layout_boxes[i], is_horizontal_wm)
-                        - cell_baselines[i]
-                })
-                .fold(0.0_f32, f32::max);
-            let min_row_h = row_baselines[r] + baseline_below;
-            row_heights[r] = row_heights[r].max(min_row_h);
-        }
+        row_heights[r] = row_heights[r].max(row_baselines[r] + below[r]);
     }
 
     // Handle rowspan: if spanning rows don't have enough combined height,
@@ -799,7 +786,7 @@ pub fn layout_table(
         };
         // CSS Tables 3 §3.10.2. Before filling the slot, record the lowest
         // aligned content edge of the first row for the table-root baseline.
-        if cell.row == 0 && !row_has_baseline[0] {
+        if cell.row == 0 && !first_has_baseline {
             lowest_content_edge = lowest_content_edge.max(start + va_offset + natural);
         }
         let delta = cell_box::fill_rows(
@@ -939,7 +926,7 @@ pub fn layout_table(
     }
 
     let table_baseline = row_baselines.first().map(|&baseline| {
-        let first = if row_has_baseline[0] {
+        let first = if first_has_baseline {
             baseline
         } else {
             lowest_content_edge

@@ -197,6 +197,18 @@ fn cell_alignment_in_vertical_writing_modes() {
 }
 
 #[test]
+fn spanning_cell_contributes_its_first_baseline() {
+    let mut p = build_pipeline_interactive(
+        "<section><table id=x><tr><td rowspan=2 style='vertical-align:baseline'><table><tr><td><div></div></table><div></div><td><div></div><tr><td><div></div></table><table id=y><tr><td><div></div></table></section>",
+        "section{display:flex;align-items:baseline}table{border-spacing:0}td{padding:0;vertical-align:top}div{height:20px;width:20px}");
+    re_render(&mut p);
+    assert_eq!(
+        rect(&p, "x").unwrap().origin.y,
+        rect(&p, "y").unwrap().origin.y
+    );
+}
+
+#[test]
 fn table_border_colors_follow_groups_rules_and_frame() {
     use elidex_plugin::{ComputedStyle, CssColor};
     for (attrs, table_color, cell_color) in [

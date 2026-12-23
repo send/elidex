@@ -488,8 +488,8 @@ fn sub_super_treated_as_baseline_in_table() {
 }
 
 #[test]
-fn baseline_rowspan_cell_does_not_contribute() {
-    // CSS 2.1 §17.5.1: rowspan > 1 cells do not contribute to per-row baseline.
+fn baseline_rowspan_cell_contributes_to_its_first_row() {
+    // CSS Tables 3 §3.10.2: even a spanning cell contributes its baseline.
     let mut dom = EcsDom::new();
     let table = dom.create_element_ownerless_fixture("table", Attributes::default());
     dom.world_mut().insert_one(table, default_table_style());
@@ -567,9 +567,8 @@ fn baseline_rowspan_cell_does_not_contribute() {
 
     let lb00 = get_layout(&dom, td00);
     let lb01 = get_layout(&dom, td01);
-    // The rowspan cell should NOT set the row baseline (only single-row cells do).
-    // td01 (single-row, baseline) sets the row baseline.
-    // Both should have valid positions.
+    // The spanning cell's fallback baseline is its 50px content edge.
+    assert_eq!(get_layout(&dom, table).first_baseline, Some(50.0));
     assert!(
         lb01.content.origin.y >= 0.0,
         "single-row baseline cell should have valid y={}",
