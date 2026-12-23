@@ -269,9 +269,9 @@ pub fn resolve_identifier(
     analysis: &ScopeAnalysis,
 ) -> Result<VarLocation, CompileError> {
     // 1. Check current function's locals, walking from current scope upward.
-    //    `with_scope` updates `current_scope_idx` on entry to and exit from the
-    //    scope of a statement, so `get_local_from_scope` correctly limits
-    //    resolution to the current scope chain.
+    //    `in_scope` updates `current_scope_idx` on entry to and exit from a
+    //    scope, so `get_local_from_scope` correctly limits resolution to the
+    //    current scope chain.
     if let Some(info) =
         func_scopes[current_func_idx].get_local_from_scope(name, current_scope_idx, analysis)
     {

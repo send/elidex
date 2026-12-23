@@ -10,7 +10,7 @@ use crate::bytecode::compiled::{CompiledFunction, Constant, ExceptionHandler, Up
 use crate::bytecode::control::{displacement, NO_HANDLER};
 use crate::bytecode::opcode::{Op, ThisEnvRead};
 use crate::bytecode::source_map::SourceMap;
-use crate::scope::{ScopeAnalysis, ScopePart};
+use crate::scope::{BindingKind, ScopeAnalysis, ScopePart};
 use crate::span::Span;
 
 use super::expr_function::instantiate_functions;
@@ -70,7 +70,7 @@ pub struct FunctionCompiler {
     /// Reference to the function scope (local slot assignments).
     pub func_scope_idx: usize,
     /// Current lexical scope index for block-scope-aware resolution.
-    /// Starts at the function's root scope; only `with_scope` changes it.
+    /// Starts at the function's root scope; only `in_scope` changes it.
     pub current_scope_idx: usize,
     /// Number of property IC slots allocated so far.
     pub ic_slot_count: u32,
@@ -360,6 +360,60 @@ impl FunctionCompiler {
     }
 }
 
+/// Compile in `scope_idx`, a scope inside the function's root scope, and
+/// leave it again whether or not that succeeds.  Each time the code gets
+/// here, the scope's bindings are new ones.
+pub(super) fn in_scope(
+    fc: &mut FunctionCompiler,
+    analysis: &ScopeAnalysis,
+    func_scopes: &mut [FunctionScope],
+    scope_idx: usize,
+    compile: impl FnOnce(&mut FunctionCompiler, &mut [FunctionScope]) -> Result<(), CompileError>,
+) -> Result<(), CompileError> {
+    if analysis.scope_to_func.get(scope_idx) != Some(&fc.func_scope_idx) {
+        return Err(CompileError {
+            kind: CompileErrorKind::Syntax,
+            message: format!(
+                "scope of another function found at {:?}",
+                analysis.scopes.get(scope_idx).map(|scope| scope.span)
+            ),
+        });
+    }
+    debug_assert_ne!(analysis.function_roots[fc.func_scope_idx], scope_idx);
+
+    let saved_scope_idx = fc.current_scope_idx;
+    fc.current_scope_idx = scope_idx;
+    emit_scope_entry(fc, analysis, func_scopes);
+    let result = compile(fc, func_scopes);
+    fc.current_scope_idx = saved_scope_idx;
+    result
+}
+
+/// A new entry of the current scope: detach the cells of the scope's own
+/// bindings, and make those that start uninitialized uninitialized again.
+/// Temporaries and the slots of other scopes are never named.
+pub(super) fn emit_scope_entry(
+    fc: &mut FunctionCompiler,
+    analysis: &ScopeAnalysis,
+    func_scopes: &[FunctionScope],
+) {
+    let scope_idx = fc.current_scope_idx;
+    let locals = &func_scopes[fc.func_scope_idx].locals;
+    for binding in &analysis.scopes[scope_idx].bindings {
+        let op = match binding.kind {
+            BindingKind::Let | BindingKind::Const | BindingKind::Class => Op::FreshLocal,
+            BindingKind::Function | BindingKind::CatchParam => Op::CloseLocal,
+            BindingKind::Var | BindingKind::Param | BindingKind::Implicit | BindingKind::Import => {
+                debug_assert!(false, "{:?} binding below a root scope", binding.kind);
+                continue;
+            }
+        };
+        if let Some(info) = locals.get(&(scope_idx, binding.name)) {
+            fc.emit_u16(op, info.slot);
+        }
+    }
+}
+
 /// Compile in the scope that the analysis made for a part of a statement, and
 /// leave it again whether or not that succeeds.
 ///
@@ -388,17 +442,12 @@ pub(super) fn with_scope(
         .stmt_scopes
         .get(&(stmt, part))
         .ok_or_else(|| fail("no scope found"))?;
-    if analysis.scope_to_func.get(scope_idx) != Some(&fc.func_scope_idx) {
-        return Err(fail("scope of another function found"));
-    }
 
-    let saved_scope_idx = fc.current_scope_idx;
-    fc.current_scope_idx = scope_idx;
-    bind(fc, func_scopes);
-    let result = instantiate_functions(fc, prog, analysis, func_scopes, functions)
-        .and_then(|()| compile(fc, func_scopes));
-    fc.current_scope_idx = saved_scope_idx;
-    result
+    in_scope(fc, analysis, func_scopes, scope_idx, |fc, func_scopes| {
+        bind(fc, func_scopes);
+        instantiate_functions(fc, prog, analysis, func_scopes, functions)
+            .and_then(|()| compile(fc, func_scopes))
+    })
 }
 
 #[cfg(test)]
@@ -487,13 +536,13 @@ mod tests {
         }
     }
 
-    /// The slots that the `InitLocal` instructions of `code` name.
-    fn initialized_slots(code: &[u8]) -> Vec<u16> {
+    /// The slots that the `wanted` instructions of `code` name.
+    fn slots_of(code: &[u8], wanted: Op) -> Vec<u16> {
         let mut slots = Vec::new();
         let mut pc = 0;
         while pc < code.len() {
             let op = Op::from_byte(code[pc]).expect("an opcode");
-            if op == Op::InitLocal {
+            if op == wanted {
                 slots.push(u16::from_le_bytes([code[pc + 1], code[pc + 2]]));
             }
             pc += 1 + op.operand_size();
@@ -540,11 +589,13 @@ mod tests {
                 program.body[0],
             )
             .unwrap();
-            assert_eq!(
-                initialized_slots(&fc.bytecode),
-                vec![slot; copies],
-                "{source}"
-            );
+            for op in [Op::FreshLocal, Op::InitLocal] {
+                assert_eq!(
+                    slots_of(&fc.bytecode, op),
+                    vec![slot; copies],
+                    "{op:?}: {source}"
+                );
+            }
         }
     }
 
@@ -574,6 +625,9 @@ mod tests {
         assert_eq!(
             fc.bytecode,
             [
+                Op::CloseLocal as u8,
+                0,
+                0,
                 Op::PushTrue as u8,
                 Op::Closure as u8,
                 0,
@@ -587,6 +641,24 @@ mod tests {
                 Op::PushFalse as u8,
             ]
         );
+    }
+
+    #[test]
+    fn scope_entry_names_neither_temporaries_nor_outer_slots() {
+        let (program, analysis) = analyze("let outer; { outer; } { let inner; }");
+        let mut func_scopes = build_function_scopes(&analysis).unwrap();
+        func_scopes[0].reserve_slot().unwrap();
+        let inner = program.interner.lookup("inner");
+        let scope_of =
+            |statement: usize| analysis.stmt_scopes[&(program.body[statement], ScopePart::Body)];
+        let slot = func_scopes[0].locals[&(scope_of(2), inner)].slot;
+        let [low, high] = slot.to_le_bytes();
+        for (statement, expected) in [(1, vec![]), (2, vec![Op::FreshLocal as u8, low, high])] {
+            let mut fc = FunctionCompiler::new(0, 0, true);
+            fc.current_scope_idx = scope_of(statement);
+            emit_scope_entry(&mut fc, &analysis, &func_scopes);
+            assert_eq!(fc.bytecode, expected, "statement {statement}");
+        }
     }
 
     /// Statements that have a scope to enter.

@@ -431,6 +431,19 @@ impl CallFrame {
         }
     }
 
+    /// Set the TDZ flag for `slot` (mark as uninitialized).
+    #[inline]
+    pub fn set_tdz(&mut self, slot: usize) {
+        if slot < 64 {
+            self.tdz_bits |= 1u64 << slot;
+        } else {
+            let adj = slot - 64;
+            if let Some(w) = self.tdz_overflow.get_mut(adj / 64) {
+                *w |= 1u64 << (adj % 64);
+            }
+        }
+    }
+
     /// Clear the TDZ flag for `slot` (mark as initialized).
     #[inline]
     pub fn clear_tdz(&mut self, slot: usize) {

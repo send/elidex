@@ -408,6 +408,13 @@ pub enum Op {
     IncrementNumeric,
     /// `[value -- numeric]` ToNumeric followed by subtraction of a same-type unit.
     DecrementNumeric,
+    /// Operand: u16 (local slot). `[ -- ]` Closes the frame's cell for the
+    /// slot, if closures share one, and stops tracking it: a later capture
+    /// gets a new cell.  The value and the TDZ state stay.
+    CloseLocal,
+    /// Operand: u16 (local slot). `[ -- ]` `CloseLocal`, then the slot is
+    /// uninitialized again.  The value stays.
+    FreshLocal,
     /// Next opcode uses 32-bit operands instead of 16-bit.
     Wide,
 }
@@ -609,6 +616,8 @@ impl Op {
             | Self::ForInNext
             | Self::IncrementNumeric
             | Self::DecrementNumeric
+            | Self::CloseLocal
+            | Self::FreshLocal
             | Self::Wide => ThisEnvRead::No,
         }
     }
@@ -731,7 +740,9 @@ impl Op {
             | Self::SetUpvalue
             | Self::GetModuleVar
             | Self::SetInstanceElements
-            | Self::ObjectRest => 2,
+            | Self::ObjectRest
+            | Self::CloseLocal
+            | Self::FreshLocal => 2,
             Self::IncLocal | Self::DecLocal => 3,
             Self::PushConst
             | Self::GetGlobal

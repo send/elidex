@@ -5,6 +5,8 @@
 //! A captured binding read before its initialization is not tested here
 //! (`#11-vm-upvalue-tdz-check`).
 
+use std::fmt::Write as _;
+
 use super::super::value::{JsValue, ObjectKind, UpvalueId};
 use super::super::Vm;
 use super::tests_scope_entry::{check_bodies, check_scripts};
@@ -23,11 +25,13 @@ fn check_steps(cases: &[(&str, &str, &str)]) {
                 vm.inner.collect_garbage();
                 vm.eval("'' + out")
             })
-            .map(|value| match value {
-                JsValue::String(id) => vm.get_string(id),
-                other => format!("{other:?}"),
-            })
-            .unwrap_or_else(|e| format!("{:?}: {}", e.kind, e.message));
+            .map_or_else(
+                |e| format!("{:?}: {}", e.kind, e.message),
+                |value| match value {
+                    JsValue::String(id) => vm.get_string(id),
+                    other => format!("{other:?}"),
+                },
+            );
         if got != *expected {
             wrong.push(format!(
                 "got {got:?}, expected {expected:?}: {setup} {later}"
@@ -291,7 +295,10 @@ fn block_bindings_are_new_on_each_entry() {
 
 /// `count` declarations, to move later slots past the inline TDZ word.
 fn fillers(count: usize) -> String {
-    (0..count).map(|i| format!("let a{i}; ")).collect()
+    (0..count).fold(String::new(), |mut out, i| {
+        write!(out, "let a{i}; ").expect("writing to a String");
+        out
+    })
 }
 
 #[test]
@@ -653,7 +660,8 @@ fn cells(vm: &mut Vm, list: &str) -> Vec<UpvalueId> {
     let JsValue::Number(length) = vm.eval(&format!("{list}.length")).unwrap() else {
         panic!("`{list}` has no length")
     };
-    (0..length as usize)
+    (0..u32::MAX)
+        .take_while(|&i| f64::from(i) < length)
         .map(|i| {
             let JsValue::Object(id) = vm.eval(&format!("{list}[{i}]")).unwrap() else {
                 panic!("`{list}[{i}]` is not an object")

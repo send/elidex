@@ -552,6 +552,21 @@ impl VmInner {
             }
         }
     }
+
+    /// Detach the cell that the closures over local `slot` of frame
+    /// `frame_idx` share, if there is one.  It is closed with the current
+    /// value and leaves both of the frame's lists, so only those closures
+    /// hold it, and the next capture of the slot makes a new one.
+    pub(crate) fn close_local(&mut self, frame_idx: usize, slot: usize) {
+        let frame = &mut self.frames[frame_idx];
+        let Some(id) = frame.shared_upvalues.get_mut(slot).and_then(Option::take) else {
+            return;
+        };
+        if let Some(position) = frame.local_upvalue_ids.iter().position(|&uv| uv == id) {
+            frame.local_upvalue_ids.swap_remove(position);
+        }
+        self.close_upvalues(&[id]);
+    }
 }
 
 // ---------------------------------------------------------------------------

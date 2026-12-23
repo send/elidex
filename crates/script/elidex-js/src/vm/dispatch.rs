@@ -170,6 +170,15 @@ impl VmInner {
                     let slot = self.read_u16_op() as usize;
                     self.frames[frame_idx].clear_tdz(slot);
                 }
+                Op::CloseLocal => {
+                    let slot = self.read_u16_op() as usize;
+                    self.close_local(frame_idx, slot);
+                }
+                Op::FreshLocal => {
+                    let slot = self.read_u16_op() as usize;
+                    self.close_local(frame_idx, slot);
+                    self.frames[frame_idx].set_tdz(slot);
+                }
 
                 // ── Upvalue access ──────────────────────────────────
                 Op::GetUpvalue => {
