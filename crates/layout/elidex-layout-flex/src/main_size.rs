@@ -26,14 +26,6 @@ impl MainSizing {
             Self::MaxContent { min, max } => clamp_min_max(max_content(), min, max),
         }
     }
-
-    /// The main size at which a line ends (§9.3 step 1). `None`: no size ends a line.
-    pub(crate) fn line_limit(self) -> Option<f32> {
-        match self {
-            Self::Known(size) => Some(size),
-            Self::MaxContent { min, max } => max.is_finite().then_some(max.max(min)),
-        }
-    }
 }
 
 /// The max-content main size by the numbered steps of §9.9.1.1 (decision D8 of

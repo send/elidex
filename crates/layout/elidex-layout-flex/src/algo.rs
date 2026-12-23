@@ -37,11 +37,11 @@ const FLEX_FREEZE_EPSILON: f32 = 0.001;
 /// Build line ranges from items. Returns `Vec<(start, end)>`.
 pub(crate) fn build_line_ranges(
     items: &[FlexItem],
-    limit: Option<f32>,
+    container_main: f32,
     wrap: FlexWrap,
     gap_main: f32,
 ) -> Vec<(usize, usize)> {
-    let line_lengths = split_into_lines(items, limit, wrap, gap_main);
+    let line_lengths = split_into_lines(items, container_main, wrap, gap_main);
     let mut ranges = Vec::with_capacity(line_lengths.len());
     let mut start = 0;
     for len in line_lengths {
@@ -53,25 +53,33 @@ pub(crate) fn build_line_ranges(
 
 fn split_into_lines(
     items: &[FlexItem],
-    limit: Option<f32>,
+    container_main: f32,
     wrap: FlexWrap,
     gap_main: f32,
 ) -> Vec<usize> {
     if items.is_empty() {
         return Vec::new();
     }
-    let Some(limit) = limit.filter(|_| wrap != FlexWrap::Nowrap) else {
+    if wrap == FlexWrap::Nowrap {
         return vec![items.len()];
-    };
+    }
+    // A container of the size of its items has that sum rounded once to `f32`, which is less
+    // than this tolerance.
+    let limit = f64::from(container_main) + f64::from(container_main.abs() * f32::EPSILON);
 
     let mut lines = Vec::new();
     let mut line_start = 0;
-    let mut line_main = 0.0_f32;
+    let mut line_main = 0.0_f64;
     let mut line_count = 0_usize;
     for (i, item) in items.iter().enumerate() {
-        let item_main = item.hypo_main + item.pb_main + item.margin_main;
+        let item_main =
+            f64::from(item.hypo_main) + f64::from(item.pb_main) + f64::from(item.margin_main);
         // Include gap between items when checking overflow.
-        let gap_before = if line_count > 0 { gap_main } else { 0.0 };
+        let gap_before = if line_count > 0 {
+            f64::from(gap_main)
+        } else {
+            0.0
+        };
         if i > line_start && line_main + gap_before + item_main > limit {
             lines.push(i - line_start);
             line_start = i;

@@ -391,8 +391,7 @@ pub fn layout_flex(
     });
 
     let mut container_main = main_sizing.used(|| main_size::max_content_size(&items, ctx.gap_main));
-    let line_ranges =
-        algo::build_line_ranges(&items, main_sizing.line_limit(), ctx.wrap, ctx.gap_main);
+    let line_ranges = algo::build_line_ranges(&items, container_main, ctx.wrap, ctx.gap_main);
     for &(start, end) in &line_ranges {
         algo::resolve_flexible_lengths(&mut items[start..end], container_main, ctx.gap_main);
     }
