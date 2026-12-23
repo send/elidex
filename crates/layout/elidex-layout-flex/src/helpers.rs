@@ -26,6 +26,15 @@ pub(crate) fn compute_pb(
     }
 }
 
+/// 2^26 px. A line of 2^20 such items is 2^46 px long, where a step of `f64` is 1/64 px.
+const MAX_BASE_SIZE: f32 = 67_108_864.0;
+
+/// Limit a flex base size, or a size that is compared with it, to a range where the sums of
+/// §9.7 keep a difference of less than a pixel (CSS Values 4 §5.1 allows a finite range).
+pub(crate) fn limit_base_size(size: f32) -> f32 {
+    size.min(MAX_BASE_SIZE)
+}
+
 /// Collect flex items from children, resolving styles and computing metrics.
 #[allow(clippy::too_many_lines)]
 pub(crate) fn collect_flex_items(
@@ -138,6 +147,7 @@ pub(crate) fn collect_flex_items(
             let child_lb = env.dispatch.layout(dom, child, &child_input).layout_box;
             child_lb.content.size.width
         };
+        let flex_base_size = limit_base_size(flex_base_size);
 
         let main = AxisSizing::new(&child_style, ctx.horizontal);
         let (mut min_main, max_main) = main.limits(ctx.main_reference, pb_main);
@@ -156,14 +166,22 @@ pub(crate) fn collect_flex_items(
                 .content
                 .unwrap_or(f32::INFINITY);
             let preferred = main.specified(ctx.main_reference, pb_main);
-            min_main = content
+            // With the limit of the base size: the same content or preferred size gives both.
+            min_main = limit_base_size(content)
                 .min(preferred.unwrap_or(f32::INFINITY))
                 .min(max_main);
         } else {
             // On a vertical main axis only an item in a vertical writing mode comes here. That
             // axis is its inline axis, so the minimum is a min-content size, which a layout at
             // the real width does not give (`#11-flex-automatic-minimum-measured-at-1px`).
-            min_main = compute_automatic_minimum(dom, child, &child_style, ctx, env, pb_main);
+            min_main = limit_base_size(compute_automatic_minimum(
+                dom,
+                child,
+                &child_style,
+                ctx,
+                env,
+                pb_main,
+            ));
             // #11-flex-automatic-minimum-uses-specified-size: retain the existing border-box adjustment until the probe ignores the preferred main size.
             if child_style.box_sizing == BoxSizing::BorderBox {
                 min_main = (min_main - pb_main).max(0.);

@@ -5,7 +5,7 @@ use elidex_ecs::{EcsDom, Entity};
 use elidex_layout_block::{block::AxisSizing, clamp_min_max, ItemContext, LayoutInput};
 use elidex_plugin::ComputedStyle;
 
-use super::{algo::LayoutEnv, FlexContext, FlexItem};
+use super::{algo::LayoutEnv, helpers::limit_base_size, FlexContext, FlexItem};
 
 /// How the container gets its inner size on one axis.
 #[derive(Clone, Copy)]
@@ -176,7 +176,7 @@ pub(crate) fn main_contribution(
     let content = measured(cell, dom, item.entity, style, ctx, env)
         .content
         .unwrap_or(item.flex_base_size);
-    let mut size = content.max(preferred.unwrap_or(0.0));
+    let mut size = limit_base_size(content.max(preferred.unwrap_or(0.0)));
     if !grows {
         size = size.min(item.flex_base_size);
     }
