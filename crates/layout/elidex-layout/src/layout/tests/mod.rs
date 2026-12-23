@@ -5,6 +5,7 @@ use elidex_ecs::Attributes;
 use elidex_plugin::{CssSize, Dimension, LayoutBox, Point, Size, TrackSection};
 
 mod basic;
+mod containing_flow;
 mod fixup_walk;
 mod fixup_walk_sets;
 mod flex_assignment;
@@ -16,6 +17,8 @@ mod positioned_root;
 mod provenance;
 mod references;
 mod table_fixup;
+
+pub(super) use containing_flow::record as record_given_flow;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct DispatchObservation {

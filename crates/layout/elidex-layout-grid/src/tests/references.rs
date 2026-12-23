@@ -195,7 +195,7 @@ fn nested_grids_do_not_add_a_fifth_layout_per_level() {
                 depth: 0,
                 viewport: None,
                 scroll_limits: elidex_layout_block::ScrollLimits::root(
-                    style.writing_mode,
+                    elidex_plugin::WritingModeContext::new(style.writing_mode, style.direction),
                     &style,
                     elidex_plugin::Rect::new(0., 0., 300., 200.),
                 ),
@@ -206,7 +206,11 @@ fn nested_grids_do_not_add_a_fifth_layout_per_level() {
             let input = LayoutInput {
                 depth: 0,
                 is_probe: false,
-                ..LayoutInput::probe(&env, 300.)
+                ..LayoutInput::probe(
+                    &env,
+                    elidex_layout_block::PercentageBasis::horizontal(CssSize::width_only(300.)),
+                    300.,
+                )
             };
             let lb = layout_grid(
                 &mut dom,

@@ -127,8 +127,7 @@ pub(crate) fn collect_flex_items(
             let child_input = LayoutInput {
                 item_context: elidex_layout_block::ItemContext::Independent,
                 viewport: env.viewport,
-                basis: ctx.item_basis(),
-                ..LayoutInput::probe(env, probe_width)
+                ..LayoutInput::probe(env, ctx.item_basis(), probe_width)
             };
             let child_lb = env.dispatch.layout(dom, child, &child_input).layout_box;
             if ctx.horizontal {
@@ -246,8 +245,7 @@ fn compute_automatic_minimum(
     let probe_input = LayoutInput {
         item_context: elidex_layout_block::ItemContext::Independent,
         viewport: env.viewport,
-        basis,
-        ..LayoutInput::probe(env, 1.0)
+        ..LayoutInput::probe(env, basis, 1.0)
     };
     let probe_lb = env.dispatch.layout(dom, child, &probe_input).layout_box;
     let content_min = if ctx.horizontal {

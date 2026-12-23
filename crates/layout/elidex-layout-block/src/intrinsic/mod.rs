@@ -15,7 +15,7 @@ pub(crate) use block::DIRECT_ATOMIC_CHECKS;
 use crate::{composed_children_flat, get_style, IntrinsicSizes, LayoutEnv, MAX_LAYOUT_DEPTH};
 use elidex_ecs::{EcsDom, Entity};
 
-use elidex_plugin::{ComputedStyle, Display, Size, WritingMode};
+use elidex_plugin::{ComputedStyle, Display, Size, WritingModeContext};
 
 pub use block::{compute_block_intrinsic, compute_flex_intrinsic};
 pub use own::{own_sizing, OwnSizing, Stated};
@@ -129,7 +129,7 @@ pub fn content_sizes(
 pub fn intrinsic_contribution(
     dom: &mut EcsDom,
     child: Entity,
-    container_mode: WritingMode,
+    container_flow: WritingModeContext,
     reference: Size<Option<f32>>,
     env: &LayoutEnv<'_>,
 ) -> IntrinsicSizes {
@@ -139,12 +139,12 @@ pub fn intrinsic_contribution(
     #[cfg(test)]
     count_measure(child);
     let style = get_style(dom, child);
-    let horizontal = container_mode.is_horizontal();
+    let horizontal = container_flow.is_horizontal();
     let own = own::own_sizing_of(dom, child, &style, horizontal);
     if style.writing_mode.is_horizontal() == horizontal {
         return own.contribution(|| content_sizes_of(dom, child, &style, reference, env));
     }
-    let extent = orthogonal_extent(dom, child, container_mode, env) + own.margins;
+    let extent = orthogonal_extent(dom, child, container_flow, env) + own.margins;
     IntrinsicSizes {
         min_content: extent,
         max_content: extent,
@@ -224,30 +224,30 @@ fn participating_children(dom: &EcsDom, entity: Entity) -> Vec<Entity> {
 pub fn intrinsic_on_parent_axis(
     dom: &mut EcsDom,
     entity: Entity,
-    parent_mode: WritingMode,
+    parent_flow: WritingModeContext,
     env: &LayoutEnv<'_>,
 ) -> IntrinsicSizes {
     if env.depth >= MAX_LAYOUT_DEPTH {
         return IntrinsicSizes::default();
     }
     let style = get_style(dom, entity);
-    if style.writing_mode.is_horizontal() == parent_mode.is_horizontal() {
+    if style.writing_mode.is_horizontal() == parent_flow.is_horizontal() {
         return compute_intrinsic_sizes(dom, entity, env);
     }
-    let extent = orthogonal_extent(dom, entity, parent_mode, env);
+    let extent = orthogonal_extent(dom, entity, parent_flow, env);
     IntrinsicSizes {
         min_content: extent,
         max_content: extent,
     }
 }
 
-/// The border-box block extent of a box in the flow orthogonal to `parent_mode`: a probe
+/// The border-box block extent of a box in the flow orthogonal to `parent_flow`: a probe
 /// layout at its max-content inline size. The one place the measure calls layout; zero
 /// under the "no probe" mark ([`LayoutEnv::no_probe`]).
 fn orthogonal_extent(
     dom: &mut EcsDom,
     entity: Entity,
-    parent_mode: WritingMode,
+    parent_flow: WritingModeContext,
     env: &LayoutEnv<'_>,
 ) -> f32 {
     // Under the "no probe" mark the atomic term of a run reached this box: it counts zero,
@@ -256,15 +256,15 @@ fn orthogonal_extent(
     if env.no_probe {
         return 0.0;
     }
-    let horizontal = parent_mode.is_horizontal();
+    let horizontal = parent_flow.is_horizontal();
     let inline = compute_intrinsic_sizes(dom, entity, env).max_content;
-    let mut input = crate::LayoutInput::probe(env, inline);
-    input.item_context = crate::ItemContext::Independent;
-    input.basis = crate::PercentageBasis::new(
+    let basis = crate::PercentageBasis::new(
         (!horizontal).then_some(inline),
         horizontal.then_some(inline),
-        parent_mode,
+        parent_flow,
     );
+    let mut input = crate::LayoutInput::probe(env, basis, inline);
+    input.item_context = crate::ItemContext::Independent;
     if horizontal {
         input.containing = elidex_plugin::CssSize::definite(0., inline);
     }

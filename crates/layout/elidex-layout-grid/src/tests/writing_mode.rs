@@ -114,7 +114,10 @@ fn vertical_rl_padding_percent_resolves_against_inline_size() {
         available_height_if_indefinite: None,
         basis: elidex_layout_block::PercentageBasis::from_size(
             CssSize::definite(800.0, 400.0),
-            elidex_plugin::WritingMode::VerticalRl,
+            elidex_plugin::WritingModeContext::new(
+                elidex_plugin::WritingMode::VerticalRl,
+                elidex_plugin::Direction::Ltr,
+            ),
         ),
         item_context: elidex_layout_block::ItemContext::NormalFlow,
         assigned: elidex_layout_block::UsedAssignment::default(),
@@ -282,7 +285,10 @@ fn vertical_rl_margin_pct_resolves_against_inline_size() {
         available_height_if_indefinite: None,
         basis: elidex_layout_block::PercentageBasis::from_size(
             CssSize::definite(800.0, 600.0),
-            elidex_plugin::WritingMode::VerticalRl,
+            elidex_plugin::WritingModeContext::new(
+                elidex_plugin::WritingMode::VerticalRl,
+                elidex_plugin::Direction::Ltr,
+            ),
         ),
         item_context: elidex_layout_block::ItemContext::NormalFlow,
         assigned: elidex_layout_block::UsedAssignment::default(),
@@ -342,7 +348,10 @@ fn vertical_lr_padding_percent_resolves_against_inline_size() {
         available_height_if_indefinite: None,
         basis: elidex_layout_block::PercentageBasis::from_size(
             CssSize::definite(800.0, 600.0),
-            elidex_plugin::WritingMode::VerticalRl,
+            elidex_plugin::WritingModeContext::new(
+                elidex_plugin::WritingMode::VerticalRl,
+                elidex_plugin::Direction::Ltr,
+            ),
         ),
         item_context: elidex_layout_block::ItemContext::NormalFlow,
         assigned: elidex_layout_block::UsedAssignment::default(),
@@ -413,7 +422,7 @@ fn vertical_grid_distinguishes_area_from_used_height_on_both_passes() {
                 ) || !input.is_probe
                 {
                     assert_eq!(input.basis.inline(), Some(200.));
-                    assert_eq!(input.basis.writing_mode, WritingMode::VerticalRl);
+                    assert_eq!(input.basis.flow.writing_mode, WritingMode::VerticalRl);
                     assert_eq!(outcome.layout_box.padding.top, 20.);
                     assert_eq!(outcome.layout_box.content.size.height, 80.);
                     let (probe, final_pass) = SEEN.get();

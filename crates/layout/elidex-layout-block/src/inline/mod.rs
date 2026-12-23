@@ -190,6 +190,9 @@ pub fn layout_inline_context_fragmented(
     // un-offset margin-box origin (the reposition delta basis — see the
     // `reposition_atomic_box` calls in `reconcile`; preserves a relpos atomic's
     // offset).
+    let flow = env
+        .scroll_limits
+        .flow_for_children(dom, parent_entity, &parent_style);
     let unoffset_origins = atomic::layout_atomic_items(
         dom,
         &mut items,
@@ -197,7 +200,7 @@ pub fn layout_inline_context_fragmented(
         containing_block_size,
         content_origin,
         env,
-        parent_style.writing_mode,
+        flow,
     );
 
     // Verify at least one text run has a usable font (atomics don't need fonts).

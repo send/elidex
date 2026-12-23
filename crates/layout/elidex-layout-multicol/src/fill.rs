@@ -167,7 +167,7 @@ pub fn fill_columns_sequential(
             env.geom,
             &frag_ctx,
             col_pos,
-            env.col_ctx.wm,
+            env.col_ctx.child_flow,
             carry_break_token.as_ref(),
             probe,
         );
@@ -402,12 +402,15 @@ fn probe_total_height(dom: &mut EcsDom, children: &[Entity], env: &ColumnFillEnv
         },
         offset: col_pos,
         viewport: env.input.viewport,
-        basis: elidex_layout_block::PercentageBasis::new(
-            is_horizontal.then_some(env.geom.width),
-            (!is_horizontal).then_some(env.geom.width),
-            env.col_ctx.wm.writing_mode,
-        ),
-        ..LayoutInput::probe(env.env, env.geom.width)
+        ..LayoutInput::probe(
+            env.env,
+            elidex_layout_block::PercentageBasis::new(
+                is_horizontal.then_some(env.geom.width),
+                (!is_horizontal).then_some(env.geom.width),
+                env.col_ctx.child_flow,
+            ),
+            env.geom.width,
+        )
     };
 
     let result = stack_block_children(
@@ -469,11 +472,11 @@ fn build_column_input<'a>(
     geom: &ColumnGeometry,
     frag_ctx: &'a FragmentainerContext,
     col_pos: Point,
-    wm: WritingModeContext,
+    child_flow: WritingModeContext,
     break_token: Option<&'a BreakToken>,
     probe: bool,
 ) -> LayoutInput<'a> {
-    let is_horizontal = wm.is_horizontal();
+    let is_horizontal = child_flow.is_horizontal();
     LayoutInput {
         available_height_if_indefinite: None,
         basis: elidex_layout_block::PercentageBasis::new(
@@ -487,7 +490,7 @@ fn build_column_input<'a>(
             } else {
                 geom.width
             }),
-            wm.writing_mode,
+            child_flow,
         ),
         item_context: elidex_layout_block::ItemContext::NormalFlow,
         assigned: elidex_layout_block::UsedAssignment::default(),

@@ -20,7 +20,7 @@ pub mod table_parts;
 mod ordered_map;
 
 use elidex_ecs::{EcsDom, Entity};
-use elidex_plugin::{CssSize, EdgeSizes, LayoutBox, Point, Size};
+use elidex_plugin::{CssSize, EdgeSizes, LayoutBox, Point, Size, WritingModeContext};
 use elidex_text::FontDatabase;
 
 use crate::block::float::FloatFrame;
@@ -306,9 +306,10 @@ pub enum ScrollEdge {
 pub struct ScrollLimits {
     pub x: Option<ScrollEdge>,
     pub y: Option<ScrollEdge>,
-    /// Writing mode of the initial containing block. Like viewport_edges,
-    /// this survives nested scrollports and is used by viewport-fixed children.
-    pub viewport_mode: elidex_plugin::WritingMode,
+    /// Principal writing mode and direction (CSS Writing Modes 4 §8), those of the initial
+    /// containing block. Like viewport_edges, this survives nested scrollports; it is used by
+    /// viewport-fixed children and by [`Self::flow_for_children`].
+    pub viewport_flow: WritingModeContext,
     /// Root scroll edges before any descendant scroll container replaced them.
     viewport_edges: (Option<ScrollEdge>, Option<ScrollEdge>),
     /// Sizing pass used to establish a scrollport's own padding-box frame.
@@ -319,15 +320,42 @@ impl ScrollLimits {
     /// Capture the viewport context once at the root of a screen or page layout.
     #[must_use]
     pub fn root(
-        mode: elidex_plugin::WritingMode,
+        flow: WritingModeContext,
         style: &elidex_plugin::ComputedStyle,
         rect: elidex_plugin::Rect,
     ) -> Self {
         Self {
-            viewport_mode: mode,
+            viewport_flow: flow,
             ..Self::default()
         }
         .for_scrollport(style, rect, true)
+    }
+
+    /// The writing mode and direction that `entity`, with `style` its style, has as the
+    /// containing block of its children: its own, except that the direction of the Document
+    /// and of its root element is the principal one (CSS Writing Modes 4 §§8, 8.1).
+    ///
+    /// The mode of the root element stays its own computed one, although its used value is
+    /// the principal one too (`#11-root-used-writing-mode`).
+    #[must_use]
+    pub fn flow_for_children(
+        &self,
+        dom: &EcsDom,
+        entity: Entity,
+        style: &elidex_plugin::ComputedStyle,
+    ) -> WritingModeContext {
+        let principal = self.viewport_flow.direction;
+        // This runs for every box in every layout. Where the two directions agree, which box
+        // it is does not matter, so the tree is read only where they differ.
+        let direction = if style.direction != principal
+            && dom.document_root().is_some_and(|document| {
+                document == entity || dom.first_element_child(document) == Some(entity)
+            }) {
+            principal
+        } else {
+            style.direction
+        };
+        WritingModeContext::new(style.writing_mode, direction)
     }
 
     #[must_use]
@@ -403,40 +431,38 @@ pub enum ItemContext {
 pub struct PercentageBasis {
     /// Physical width and height, including definite zeroes.
     pub size: elidex_plugin::Size<Option<f32>>,
-    /// The containing block establishes the axis for percentage edges.
-    pub writing_mode: elidex_plugin::WritingMode,
+    /// The containing block's writing mode and direction. The mode establishes the axis for
+    /// percentage edges.
+    pub flow: WritingModeContext,
 }
 
 impl PercentageBasis {
     /// Select an independently definite reference on each physical axis.
     #[must_use]
-    pub fn new(
-        width: Option<f32>,
-        height: Option<f32>,
-        writing_mode: elidex_plugin::WritingMode,
-    ) -> Self {
+    pub fn new(width: Option<f32>, height: Option<f32>, flow: WritingModeContext) -> Self {
         Self {
             size: elidex_plugin::Size { width, height },
-            writing_mode,
+            flow,
         }
     }
 
     /// A definite width and optional height from the owning formatting context.
     #[must_use]
-    pub fn from_size(size: CssSize, writing_mode: elidex_plugin::WritingMode) -> Self {
-        Self::new(Some(size.width), size.height, writing_mode)
+    pub fn from_size(size: CssSize, flow: WritingModeContext) -> Self {
+        Self::new(Some(size.width), size.height, flow)
     }
 
-    /// Horizontal initial containing block.
+    /// Horizontal, left-to-right initial containing block, for a layout with no document
+    /// around it.
     #[must_use]
     pub fn horizontal(size: CssSize) -> Self {
-        Self::from_size(size, elidex_plugin::WritingMode::HorizontalTb)
+        Self::from_size(size, WritingModeContext::default())
     }
 
     /// CSS Box 4 §4.1: percentage padding uses the containing inline size.
     #[must_use]
     pub fn inline(self) -> Option<f32> {
-        if self.writing_mode.is_horizontal() {
+        if self.flow.is_horizontal() {
             self.size.width
         } else {
             self.size.height
@@ -510,6 +536,18 @@ impl<'a> LayoutInput<'a> {
         }
     }
 
+    /// The flow of the basis that this box, `entity` with `style` its style, gives its
+    /// children: [`ScrollLimits::flow_for_children`].
+    #[must_use]
+    pub fn flow_for_children(
+        &self,
+        dom: &EcsDom,
+        entity: Entity,
+        style: &elidex_plugin::ComputedStyle,
+    ) -> WritingModeContext {
+        self.scroll_limits.flow_for_children(dom, entity, style)
+    }
+
     /// Physical space for auto layout, including a measured but percentage-indefinite height.
     #[must_use]
     pub fn available_height(&self) -> Option<f32> {
@@ -522,16 +560,17 @@ impl<'a> LayoutInput<'a> {
     ///
     /// Sets `offset` to zero, all optional context fields to `None`, and
     /// `is_probe` to `true` (intrinsic sizing is a throwaway pass — its multicol
-    /// descendants must not write the fragment-tree store).
+    /// descendants must not write the fragment-tree store). `basis` is the containing
+    /// block's, which the available width does not tell.
     /// Use struct update syntax to override individual fields if needed:
     /// ```ignore
-    /// let input = LayoutInput { containing_height: Some(h), ..LayoutInput::probe(&env, w) };
+    /// let input = LayoutInput { containing_height: Some(h), ..LayoutInput::probe(&env, basis, w) };
     /// ```
     #[must_use]
-    pub fn probe(env: &LayoutEnv<'a>, containing_width: f32) -> Self {
+    pub fn probe(env: &LayoutEnv<'a>, basis: PercentageBasis, containing_width: f32) -> Self {
         Self {
             available_height_if_indefinite: None,
-            basis: crate::PercentageBasis::horizontal(CssSize::width_only(containing_width)),
+            basis,
             item_context: crate::ItemContext::NormalFlow,
             assigned: UsedAssignment::default(),
             containing: CssSize::width_only(containing_width),
@@ -674,12 +713,15 @@ pub fn empty_container_box(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use elidex_plugin::{Direction, LayoutBox, WritingMode, WritingModeContext};
+    use elidex_plugin::{Direction, WritingMode};
 
     #[test]
     fn percentage_edges_follow_the_owner_axis_even_when_indefinite() {
         for height in [None, Some(0.), Some(600.)] {
-            let horizontal = PercentageBasis::new(Some(800.), height, WritingMode::HorizontalTb);
+            let horizontal = PercentageBasis::horizontal(CssSize {
+                width: 800.,
+                height,
+            });
             assert_eq!(horizontal.inline(), Some(800.));
             for mode in [
                 WritingMode::VerticalRl,
@@ -687,7 +729,12 @@ mod tests {
                 WritingMode::SidewaysRl,
             ] {
                 assert_eq!(
-                    PercentageBasis::new(Some(800.), height, mode).inline(),
+                    PercentageBasis::new(
+                        Some(800.),
+                        height,
+                        WritingModeContext::new(mode, Direction::Ltr)
+                    )
+                    .inline(),
                     height
                 );
             }

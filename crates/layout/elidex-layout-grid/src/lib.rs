@@ -282,6 +282,7 @@ pub fn layout_grid(
     let mut row_positions: Vec<f32> = Vec::new();
 
     let grid_env = elidex_layout_block::LayoutEnv::from_input(input, dispatch);
+    let item_flow = input.flow_for_children(dom, entity, &style);
     for pass in 0..max_passes {
         // --- 8. Measure content sizes (initial layout) ---
         // Measure at inline-available width (column = inline axis).
@@ -289,7 +290,7 @@ pub fn layout_grid(
             dom,
             &mut items,
             container_inline_size,
-            style.writing_mode,
+            item_flow,
             input,
             dispatch,
         );
@@ -369,7 +370,7 @@ pub fn layout_grid(
         let mut row_contribs = row_contributions(
             dom,
             &mut items,
-            style.writing_mode,
+            item_flow,
             &grid_env,
             input.subgrid,
             &col_tracks,
@@ -515,6 +516,7 @@ pub fn layout_grid(
         direction: style.direction,
         subgrid_ctx: subgrid_ctx.as_ref(),
         writing_mode: style.writing_mode,
+        item_flow,
     };
     let grid_baseline = position::position_items(dom, &items, &placement, &grid_env);
 
@@ -596,7 +598,7 @@ pub fn layout_grid(
                 dom,
                 child,
                 &cb,
-                Some(&style),
+                Some((entity, &style)),
                 sp,
                 &pos_env,
             );
@@ -617,7 +619,7 @@ pub fn layout_grid(
                 dom,
                 child,
                 &cb,
-                Some(&style),
+                Some((entity, &style)),
                 sp,
                 &pos_env,
             );
