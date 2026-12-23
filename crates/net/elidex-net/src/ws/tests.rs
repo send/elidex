@@ -549,6 +549,7 @@ async fn broker_attempts_connection(protocols: &[&str]) -> bool {
         cmd_rx,
         evt_tx,
         CancelHandle::new(),
+        crate::connector::TcpDial::LOOPBACK,
     );
     tokio::select! {
         accepted = listener.accept() => {
