@@ -1007,6 +1007,9 @@ impl VmInner {
                     let key_count = usize::from(self.read_u16_op());
                     self.op_set_instance_elements(key_count)?;
                 }
+                // It only starts the call: an error here is a VM invariant
+                // violation, propagated and not made catchable.
+                Op::InitializeFields => self.op_initialize_fields()?,
                 Op::SetPrototype => {
                     // `[child parent -- child]` — set child.[[Prototype]] = parent.
                     // parent must be Object or Null. Used by class-chain setup

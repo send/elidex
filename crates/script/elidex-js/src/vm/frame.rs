@@ -365,7 +365,8 @@ pub struct CallFrame {
     pub mode: CallMode,
     /// Enclosing class for `super()` resolution (\[C13\] §13.3.7.2
     /// GetSuperConstructor — `super.[[Prototype]]` is the super
-    /// class). Set on class-ctor frames only; `None` for ordinary
+    /// class) and for its instance fields (`Op::InitializeFields`).
+    /// Set on class-ctor frames only; `None` for ordinary
     /// function frames and non-ctor methods (CE-minimal scope per
     /// D-17b §3.4 — `Op::GetSuperProp` support is Step-9-deferred,
     /// defer slot `#11-step9-class-extras`). The CE-minimal contract is

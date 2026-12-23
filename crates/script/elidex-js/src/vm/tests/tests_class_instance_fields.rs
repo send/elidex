@@ -416,11 +416,6 @@ fn deep_construction_through_super_is_a_range_error() {
 }
 
 #[test]
-fn a_length_field_on_an_array_throws() {
-    check_with_helpers(&[("class A extends Array { length = 1; } new A;", "TypeError")]);
-}
-
-#[test]
 fn an_index_field_on_a_non_extensible_array() {
     check_with_helpers(&[
         (

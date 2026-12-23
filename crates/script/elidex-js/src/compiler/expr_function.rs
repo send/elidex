@@ -208,7 +208,11 @@ pub(super) enum FunctionCreation {
     /// The written class constructor: ClassDefinitionEvaluation
     /// (§15.7.14) creates it by DefineMethod at step 15.a and applies
     /// MakeConstructor at step 17.
-    ClassConstructor,
+    ClassConstructor {
+        /// The class has no ClassHeritage and has a public instance field, so
+        /// the constructor starts by defining the fields.
+        initializes_fields: bool,
+    },
 }
 
 impl FunctionCreation {
@@ -217,7 +221,7 @@ impl FunctionCreation {
         match self {
             Self::Ordinary => !func.is_async && !func.is_generator,
             Self::Method => false,
-            Self::ClassConstructor => true,
+            Self::ClassConstructor { .. } => true,
         }
     }
 }
@@ -253,6 +257,18 @@ pub(super) fn compile_nested_function(
     child_fc.name = func.name.map(|a| prog.interner.get_utf8(a));
     child_fc.is_async = func.is_async;
     child_fc.is_generator = func.is_generator;
+
+    if matches!(
+        creation,
+        FunctionCreation::ClassConstructor {
+            initializes_fields: true
+        }
+    ) {
+        // §10.2.2 [[Construct]] step 6.b, for a base constructor: before the
+        // parameters are evaluated (step 8).
+        child_fc.emit(Op::InitializeFields);
+        child_fc.emit(Op::Pop);
+    }
 
     initialize_var_slots(&mut child_fc, func_scopes, func.params.len());
 
@@ -295,7 +311,7 @@ pub(super) fn compile_nested_function(
     // ([C16] ClassDefinitionEvaluation — class ctor frames get
     // `CallFrame::home_class = closure_obj_id`).  Set here with its
     // sibling `has_construct`, one site for the creation path.
-    compiled.is_class_ctor = matches!(creation, FunctionCreation::ClassConstructor);
+    compiled.is_class_ctor = matches!(creation, FunctionCreation::ClassConstructor { .. });
     Ok(compiled)
 }
 

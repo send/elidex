@@ -163,6 +163,19 @@ fn compile_class_in_scope(
     });
 
     let heritage = classify_heritage(prog, class.super_class);
+    // §10.2.2 [[Construct]] step 6.b, for a base constructor.  A derived one
+    // (`extends null` included, §15.7.14 step 18) defines the fields after
+    // `super()`.
+    let initializes_fields = matches!(heritage, ClassHeritage::None)
+        && class.body.iter().any(|member| {
+            matches!(
+                member.kind,
+                ClassMemberKind::Property {
+                    is_static: false,
+                    ..
+                }
+            )
+        });
     if let Some(ctor_member) = constructor {
         if let ClassMemberKind::Method { function, .. } = &ctor_member.kind {
             let child = compile_nested_function(
@@ -171,7 +184,7 @@ fn compile_class_in_scope(
                 analysis,
                 func_scopes,
                 function,
-                FunctionCreation::ClassConstructor,
+                FunctionCreation::ClassConstructor { initializes_fields },
             )?;
             let idx = fc.add_constant(Constant::Function(Box::new(child)))?;
             fc.emit_u32(Op::Closure, idx);
@@ -196,6 +209,8 @@ fn compile_class_in_scope(
             0,
             0, // u16 LE slot 0
             Op::SuperCallSpread as u8,
+            Op::InitializeFields as u8, // §15.7.14 step 14.a.6
+            Op::Pop as u8,
             Op::Pop as u8,
             Op::ReturnUndefined as u8,
         ];
@@ -215,8 +230,14 @@ fn compile_class_in_scope(
         // `extends null` here is a conformance defect (R-JS C-3).
         // Step 18 requires derived, so with the original parent the
         // default constructor must throw TypeError (14.a.4.iii).
+        let mut bytecode = Vec::new();
+        if initializes_fields {
+            // Step 14.a.6.
+            bytecode.extend([Op::InitializeFields as u8, Op::Pop as u8]);
+        }
+        bytecode.push(Op::ReturnUndefined as u8);
         let default_ctor = synthesize_default_class_ctor(
-            vec![Op::ReturnUndefined as u8],
+            bytecode,
             class.name.map(|a| prog.interner.get_utf8(a)),
             /* param_count */ 0,
             /* local_count */ 0,
