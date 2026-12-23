@@ -6,6 +6,11 @@ use elidex_form::FormControlState;
 use elidex_plugin::{DomString, Size};
 use elidex_script_session::HostDriver;
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static SNAPSHOTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 #[derive(PartialEq)]
 pub(super) struct RenderInputs {
     version: u64,
@@ -29,6 +34,8 @@ struct Control {
 
 impl PipelineResult {
     pub(super) fn render_inputs(&self) -> RenderInputs {
+        #[cfg(test)]
+        SNAPSHOTS.with(|count| count.set(count.get() + 1));
         let controls = self
             .dom
             .world()
@@ -97,8 +104,13 @@ impl PipelineResult {
         if !self.runnable() {
             return None;
         }
-        let before = self.render_inputs();
-        self.drain_timers();
-        Some(self.render_changed(&before))
+        // Compare only message turns. The snapshot cannot see independent
+        // font, media or animation state. CSSOM edits and class changes
+        // invalidate the document version. Real timers always request paint.
+        let before = (self.runtime.has_only_window_messages()
+            && !self.runtime.has_due_timer(std::time::Instant::now()))
+        .then(|| self.render_inputs());
+        let (timer, _) = self.drain_timers_with_activity();
+        Some(timer || before.is_none_or(|inputs| self.render_changed(&inputs)))
     }
 }

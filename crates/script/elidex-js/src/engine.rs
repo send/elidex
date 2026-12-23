@@ -45,6 +45,50 @@ impl ElidexJsEngine {
         Self { vm }
     }
 
+    /// Exclude the synthetic wake used to resume deferred tasks.
+    pub fn has_due_timer(&self, now: Instant) -> bool {
+        self.vm
+            .inner
+            .next_timer_deadline()
+            .is_some_and(|d| d <= now)
+    }
+
+    /// Whether a queued turn contains window messages alone.
+    pub fn has_only_window_messages(&self) -> bool {
+        self.has_queued_tasks() && self.vm.inner.only_window_messages()
+    }
+
+    /// Like ScriptEngine::drain_timers, inside the same bound bracket.
+    /// Report real timers at the actual cutoff, including AbortSignal.timeout
+    /// and timers scheduled by the preceding message handlers.
+    pub fn drain_timers_with_activity(
+        &mut self,
+        _ctx: &mut ScriptContext<'_>,
+    ) -> (bool, Vec<EvalResult>) {
+        // WHATWG HTML §8.7 — fire every expired setTimeout/setInterval callback
+        // through the bound VM, one `EvalResult` per callback. Assume-bound:
+        // runs within the shell's batch bracket. `inner.drain_timers` runs the
+        // full post-callback checkpoint (microtask + same-window task + CE
+        // reaction drain) **per fired timer** — matching boa, which runs each
+        // ready timer through `eval` — so a `postMessage` / `checkValidity` /
+        // DOM mutation an earlier callback made is settled before a later
+        // expired timer observes it. The `scripts_allowed` gate is transitive
+        // (a script-disabled context never ran the `setTimeout`).
+        if self.has_queued_tasks() {
+            self.settle_tasks_and_reactions();
+        }
+        let now = Instant::now();
+        let due = self.has_due_timer(now);
+        let results = self
+            .vm
+            .inner
+            .drain_timers(now)
+            .into_iter()
+            .map(eval_result)
+            .collect();
+        (due, results)
+    }
+
     /// Order this document's self-posts against its children's accepted messages.
     pub fn install_window_inbox(
         &mut self,
@@ -386,25 +430,8 @@ impl ScriptEngine for ElidexJsEngine {
         self.settle_tasks_and_reactions();
     }
 
-    fn drain_timers(&mut self, _ctx: &mut ScriptContext<'_>) -> Vec<EvalResult> {
-        // WHATWG HTML §8.7 — fire every expired setTimeout/setInterval callback
-        // through the bound VM, one `EvalResult` per callback. Assume-bound:
-        // runs within the shell's batch bracket. `inner.drain_timers` runs the
-        // full post-callback checkpoint (microtask + same-window task + CE
-        // reaction drain) **per fired timer** — matching boa, which runs each
-        // ready timer through `eval` — so a `postMessage` / `checkValidity` /
-        // DOM mutation an earlier callback made is settled before a later
-        // expired timer observes it. The `scripts_allowed` gate is transitive
-        // (a script-disabled context never ran the `setTimeout`).
-        if self.has_queued_tasks() {
-            self.settle_tasks_and_reactions();
-        }
-        self.vm
-            .inner
-            .drain_timers(Instant::now())
-            .into_iter()
-            .map(eval_result)
-            .collect()
+    fn drain_timers(&mut self, ctx: &mut ScriptContext<'_>) -> Vec<EvalResult> {
+        self.drain_timers_with_activity(ctx).1
     }
 
     fn bound_dom_mut(&mut self) -> Option<&mut elidex_ecs::EcsDom> {

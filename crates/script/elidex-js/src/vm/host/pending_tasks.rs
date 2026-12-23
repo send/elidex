@@ -197,6 +197,16 @@ impl PendingTask {
 }
 
 impl VmInner {
+    #[cfg(feature = "engine")]
+    pub(crate) fn only_window_messages(&self) -> bool {
+        self.pending_rejections.is_empty()
+            && self
+                .pending_tasks
+                .iter()
+                .chain(&self.deferred_tasks)
+                .all(|task| matches!(task, PendingTask::PostMessage { .. }))
+    }
+
     /// Enqueue `task` for the next drain.  Producer-visible wrapper
     /// around `pending_tasks.push_back` so the field can stay
     /// `pub(crate)` without letting every module mutate it.

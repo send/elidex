@@ -765,3 +765,42 @@ fn posted_turns_only_render_changes() {
         }
     }
 }
+
+#[test]
+fn idle_and_timer_turns_skip_control_snapshots() {
+    for child in [false, true] {
+        let (mut state, _browser) = build_test_content_state_with_url(
+            "<body><textarea></textarea><iframe></iframe></body>",
+            base(),
+        );
+        let frame = iframe_entity(&state);
+        state
+            .pipeline
+            .dom
+            .set_attribute(frame, "srcdoc", "<body><textarea></textarea></body>");
+        iframe::rescan_iframes_by_diff(&mut state);
+        state.re_render();
+        let mut last = Instant::now();
+        crate::task_turn::SNAPSHOTS.with(|n| n.set(0));
+        assert!(super::event_loop::pump_turn(&mut state, &mut last).is_continue());
+        assert_eq!(crate::task_turn::SNAPSHOTS.with(std::cell::Cell::get), 0);
+        let p = if child {
+            let iframe::IframeHandle::InProcess(ip) =
+                &mut state.iframes.get_mut(frame).unwrap().handle
+            else {
+                panic!()
+            };
+            &mut ip.pipeline
+        } else {
+            &mut state.pipeline
+        };
+        assert!(p.eval_script("setTimeout(()=>{},0)").outcome.is_ok());
+        crate::RENDER_PASSES.with(|n| n.set(0));
+        assert!(super::event_loop::pump_turn(&mut state, &mut last).is_continue());
+        assert_eq!(
+            crate::RENDER_PASSES.with(std::cell::Cell::get),
+            1 + u32::from(child)
+        );
+        assert_eq!(crate::task_turn::SNAPSHOTS.with(std::cell::Cell::get), 0);
+    }
+}

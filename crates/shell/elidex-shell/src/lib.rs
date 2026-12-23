@@ -467,14 +467,19 @@ impl PipelineResult {
     }
 
     /// Drain and execute all ready timers (bracketed, §4.1).
-    #[allow(unsafe_code)]
     pub fn drain_timers(&mut self) -> Vec<elidex_script_session::EvalResult> {
+        self.drain_timers_with_activity().1
+    }
+
+    #[allow(unsafe_code)]
+    fn drain_timers_with_activity(&mut self) -> (bool, Vec<elidex_script_session::EvalResult>) {
         self.bind_layout_reader();
         let mut ctx = ScriptContext::new(&mut self.session, &mut self.dom, self.document);
         // SAFETY: see `dispatch_event` — the `with_bound` unaliased contract.
         unsafe {
-            self.runtime
-                .with_bound(&mut ctx, elidex_script_session::ScriptEngine::drain_timers)
+            self.runtime.with_bound(&mut ctx, |engine, ctx| {
+                engine.drain_timers_with_activity(ctx)
+            })
         }
     }
 

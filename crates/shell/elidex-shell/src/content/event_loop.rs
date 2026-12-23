@@ -263,7 +263,6 @@ pub(super) fn pump_turn(state: &mut ContentState, last_frame: &mut Instant) -> C
         // `drain_worker_messages`, plus the re-render.
         let now = Instant::now();
         let mut needs_render = iframe::advance_document_animation_frames(state, now);
-        let before = state.pipeline.render_inputs();
 
         if state
             .pipeline
@@ -271,7 +270,7 @@ pub(super) fn pump_turn(state: &mut ContentState, last_frame: &mut Instant) -> C
             .next_timer_deadline()
             .is_some_and(|d| d <= now)
         {
-            state.pipeline.drain_timers();
+            needs_render |= state.pipeline.pump_host_turn().unwrap_or(false);
         }
 
         if state
@@ -280,7 +279,7 @@ pub(super) fn pump_turn(state: &mut ContentState, last_frame: &mut Instant) -> C
         {
             *last_frame = now;
         }
-        state.iframes.inbox.deliver(&mut state.pipeline);
+        needs_render |= state.iframes.inbox.deliver(&mut state.pipeline);
 
         for change in state.pipeline.runtime.take_pending_storage_changes() {
             let _ = state.channel.send(ContentToBrowser::StorageChanged {
@@ -425,7 +424,8 @@ pub(super) fn pump_turn(state: &mut ContentState, last_frame: &mut Instant) -> C
             needs_render = true;
         }
 
-        needs_render |= state.pipeline.render_changed(&before);
+        needs_render |=
+            state.pipeline.runtime.has_pending_scroll() || state.pipeline.has_dirty_canvas();
 
         // §4.3.8: an in-process child's rendering update runs only inside the parent's
         // (`re_render_all_iframes`), so a child `needs_render` (child timer, late

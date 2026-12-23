@@ -839,6 +839,7 @@ fn message_effects_without_tree_edits_request_render() {
     for action in [
         "document.getElementById('x').value='new'",
         "document.getElementById('x').focus()",
+        "setTimeout(()=>{},0)",
         "window.scrollTo(0, 100)",
         "document.getElementById('c').getContext('2d').fillRect(0,0,10,10)",
     ] {
@@ -872,4 +873,28 @@ fn unbinding_after_panic_releases_the_task_turn() {
         .outcome
         .is_ok());
     assert_eq!(p.runtime.eval_f64("done"), 1.);
+}
+
+#[test]
+fn posted_stylesheet_and_animation_changes_paint() {
+    for (action, animated) in [
+        (
+            "document.styleSheets[0].insertRule('div { background: blue }',0)",
+            false,
+        ),
+        (
+            "document.getElementById('x').setAttribute('class','go')",
+            true,
+        ),
+    ] {
+        let mut p = build_pipeline_interactive("<style>@keyframes fade { from { opacity: 0 } to { opacity: 1 } } .go { animation-name: fade; animation-duration: 10s }</style><body><div id=x>text</div></body>", "");
+        let before = format!("{:?}", p.display_list);
+        assert!(p.eval_script(&format!("onmessage=e=>{{if(e.data===0)postMessage(1,'*');else {{{action}}}}};postMessage(0,'*')")).outcome.is_ok());
+        assert_eq!(p.pump_host_turn(), Some(true), "{action}");
+        p.render_after_tasks();
+        assert_eq!(p.has_running_animations(), animated, "{action}");
+        if !animated {
+            assert_ne!(format!("{:?}", p.display_list), before);
+        }
+    }
 }

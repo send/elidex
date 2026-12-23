@@ -81,6 +81,7 @@ impl WindowInbox {
         std::mem::take(&mut *self.mailbox.lock().unwrap())
     }
 
+    /// Return whether running the accepted messages requires a paint.
     pub(in crate::content) fn deliver(&self, pipeline: &mut PipelineResult) -> bool {
         let mut accepted = false;
         for (target, msg) in self.take() {
@@ -93,7 +94,15 @@ impl WindowInbox {
                 accepted = true;
             }
         }
-        accepted && pipeline.run_queued_tasks()
+        if !accepted {
+            return false;
+        }
+        let before = pipeline
+            .runtime
+            .has_only_window_messages()
+            .then(|| pipeline.render_inputs());
+        pipeline.run_queued_tasks();
+        before.is_none_or(|inputs| pipeline.render_changed(&inputs))
     }
 
     pub(in crate::content) fn permits(
@@ -153,7 +162,7 @@ mod tests {
             .is_ok());
         assert_eq!(p.runtime.eval_string("order"), "ab");
         send("d");
-        assert!(inbox.deliver(p));
+        assert!(!inbox.deliver(p));
         assert_eq!(p.runtime.eval_string("order"), "abcd");
     }
 
@@ -181,7 +190,7 @@ mod tests {
             origin: p.runtime.origin(),
             data: "c".into(),
         });
-        assert!(inbox.deliver(p));
+        assert!(!inbox.deliver(p));
         assert_eq!(p.runtime.eval_string("order"), "abc");
     }
 
