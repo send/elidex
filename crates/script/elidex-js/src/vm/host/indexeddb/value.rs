@@ -334,13 +334,16 @@ fn reject_non_json_storable(
     let children: Vec<JsValue> = match kind {
         Kind::Reject(label) => return Err(reject_unstorable(ctx, label)),
         Kind::Array(len) => {
-            // The clone is a data graph. Validate the same live indices
-            // JSON.stringify reads, ignoring any shadowed dense slots.
-            for i in 0..len {
-                let key = crate::vm::array_index::OwnKey::Dense(i);
-                if let Some(prop) = key.ordinary(ctx.vm, id) {
-                    let child = key.get(ctx.vm, id, prop)?;
-                    reject_non_json_storable(ctx, child, seen)?;
+            // Only present indices can contribute children to this cloned data graph.
+            for key in crate::vm::array_index::OwnSnapshot::new(ctx.vm, id)?.into_keys() {
+                let crate::vm::array_index::OwnKey::Dense(i) = key else {
+                    continue;
+                };
+                if i < len {
+                    if let Some(prop) = key.ordinary(ctx.vm, id) {
+                        let child = key.get(ctx.vm, id, prop)?;
+                        reject_non_json_storable(ctx, child, seen)?;
+                    }
                 }
             }
             return Ok(());

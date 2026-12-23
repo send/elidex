@@ -116,7 +116,7 @@ pub(in super::super) fn native_object_from_entries(
     roots.stack.extend([iterable, JsValue::Object(obj_id)]);
     roots.add_entries_from_iterable(iterable, |vm, key, value| {
         let pk = to_property_key(&mut NativeContext::new_call(vm), key)?;
-        vm.upsert_data_property(obj_id, pk, value, super::super::shape::PropertyAttrs::DATA);
+        vm.upsert_data_property(obj_id, pk, value, super::super::shape::PropertyAttrs::DATA)?;
         Ok(())
     })?;
     Ok(JsValue::Object(obj_id))

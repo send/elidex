@@ -367,9 +367,9 @@ impl VmInner {
                 if let Some(idx) = try_as_array_index(n) {
                     let obj_ref = self.get_object(id);
                     match &obj_ref.kind {
-                        ObjectKind::Array { .. } => {
-                            if let Some(v) = self.dense_index(id, idx) {
-                                return Ok(v);
+                        ObjectKind::Array { store } => {
+                            if let Some(p) = store.property(idx) {
+                                return self.resolve_slot(p.slot, obj);
                             }
                         }
                         ObjectKind::Arguments { values } => {
@@ -585,35 +585,61 @@ impl VmInner {
         }
     }
 
-    // A hole can reach a prototype setter even on a non-extensible
-    // receiver. An uninterned index cannot have a named descriptor.
+    // A hole can reach a setter even when the receiver is non-extensible.
+    pub(super) fn plain_array_chain(&self, id: super::value::ObjectId) -> bool {
+        let (Some(array), Some(object)) = (self.array_prototype, self.object_prototype) else {
+            return false;
+        };
+        let receiver = self.get_object(id);
+        let a = self.get_object(array);
+        let o = self.get_object(object);
+        receiver.prototype==Some(array) && a.prototype==Some(object) && o.prototype.is_none()
+            && matches!(receiver.storage,super::value::PropertyStorage::Shaped{..})
+            && matches!(&a.kind,ObjectKind::Array{store} if store.occupied==0 && store.sparse.as_ref().is_none_or(|t|t.is_empty()))
+            && matches!(o.kind,ObjectKind::Ordinary)
+            && [a,o].iter().all(|obj|matches!(obj.storage,super::value::PropertyStorage::Shaped{shape,..} if !self.shapes[shape as usize].has_index))
+    }
+
     fn set_array_index(
         &mut self,
         id: super::value::ObjectId,
         idx: usize,
         val: JsValue,
     ) -> Result<(), VmError> {
-        if self.dense_index(id, idx).is_none() {
-            if let Some(sid) = self.strings.lookup(&idx.to_string()) {
-                self.ordinary_set(id, PropertyKey::String(sid), val, JsValue::Object(id))?;
-                return Ok(());
-            }
-            let proto = self.get_object(id).prototype;
-            match super::array_index::lookup(self, proto, idx, None)? {
+        use super::value::PropertyValue;
+        let obj = self.get_object(id);
+        let ObjectKind::Array { store } = &obj.kind else {
+            unreachable!()
+        };
+        if store.dense(idx).is_some() {
+            return self.write_array_index(id, idx, val);
+        }
+        let descriptor = if let Some(own) = store.property(idx) {
+            Some(own)
+        } else if self.plain_array_chain(id) {
+            None
+        } else {
+            let proto = obj.prototype;
+            let key = self.strings.lookup_index(idx).map(PropertyKey::String);
+            match super::array_index::lookup(self, proto, idx, key)? {
                 #[cfg(feature = "engine")]
                 super::array_index::Lookup::InvalidTypedIndex => return Ok(()),
-                super::array_index::Lookup::Found(prop) if !prop.writable => {
-                    return Err(VmError::type_error("Cannot assign to read only property"))
-                }
-                _ => {}
+                other => other.property(),
             }
-            if !self.get_object(id).extensible {
-                return Err(VmError::type_error("Cannot extend array"));
+        };
+        if let Some(p) = descriptor {
+            if let PropertyValue::Accessor {
+                setter: Some(s), ..
+            } = p.slot
+            {
+                self.call(s, JsValue::Object(id), &[val])?;
+                return Ok(());
             }
-        } else if self.get_object(id).kind.frozen_elements() {
-            return Err(VmError::type_error("Cannot assign to read only property"));
+            if !p.writable || matches!(p.slot, PropertyValue::Accessor { .. }) {
+                return Err(VmError::type_error("Cannot assign to read only property"));
+            }
         }
-        self.write_array_index(id, idx, val)
+        self.set_receiver_index(id, idx, val)
     }
 
     /// TypedArray integer-indexed-write fast path (ECMA-262 §10.4.5.18

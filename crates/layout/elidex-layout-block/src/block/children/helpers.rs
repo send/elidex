@@ -26,6 +26,8 @@ pub(super) fn used_inline_size(input: &LayoutInput<'_>, wm: WritingModeContext) 
 pub(super) struct InlineRunResult {
     /// Block-axis extent consumed by the inline run.
     pub block_extent: f32,
+    /// Whether the run has a line box. Collapsed white space between blocks has none.
+    pub has_lines: bool,
     pub first_baseline: Option<f32>,
     /// If fragmentation was applied, the line index after which to break.
     pub continuation: Option<crate::source_progress::SourceProgress>,
@@ -104,6 +106,7 @@ pub(super) fn flush_inline_run(
     // (block-axis extent) as `height`, which is the block extent we need.
     InlineRunResult {
         block_extent: result.height,
+        has_lines: result.line_count > 0,
         first_baseline: result.first_baseline,
         continuation: result.continuation,
     }

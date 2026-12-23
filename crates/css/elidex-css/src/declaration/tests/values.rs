@@ -12,6 +12,7 @@ fn parse_keyword_properties() {
     for (prop, input, expected_prop, expected_kw) in [
         // display
         ("display", "block", "display", "block"),
+        ("display", "flow-root", "display", "flow-root"),
         ("display", "inline-block", "display", "inline-block"),
         ("display", "none", "display", "none"),
         ("display", "flex", "display", "flex"),

@@ -530,7 +530,9 @@ fn clone_properties(
 ) -> Result<JsValue, VmError> {
     use crate::vm::array_index::{OwnKey, OwnSnapshot};
     let dest = if let Some(len) = vm.get_object(src).kind.array_len() {
-        vm.create_array_object(vec![JsValue::Empty; len])
+        let id = vm.create_array_object(Vec::new());
+        vm.array_set_length(id, crate::vm::array_length::LengthWrite::Resize(len))?;
+        id
     } else {
         vm.alloc_object(Object {
             kind: ObjectKind::Ordinary,
@@ -540,7 +542,7 @@ fn clone_properties(
         })
     };
     remember(vm, memo, src, dest);
-    let keys: Vec<_> = OwnSnapshot::new(vm, src)
+    let keys: Vec<_> = OwnSnapshot::new(vm, src)?
         .into_keys()
         .filter(|key| !matches!(key, OwnKey::Named(PropertyKey::Symbol(_))))
         .filter(|key| key.ordinary(vm, src).is_some_and(|p| p.enumerable))

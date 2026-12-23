@@ -132,13 +132,7 @@ fn composed_path_lazy_caches_empty_array_on_first_call() {
     let JsValue::Object(arr_id) = first else {
         panic!("composedPath should return an Object (Array), got {first:?}");
     };
-    match &vm.inner.get_object(arr_id).kind {
-        ObjectKind::Array { elements, .. } => {
-            assert!(elements.is_empty(), "empty path → empty array");
-        }
-        _ => panic!("composedPath should return an Array"),
-    }
-
+    assert_eq!(vm.inner.get_object(arr_id).kind.array_len(), Some(0));
     // Second call: must return the SAME ObjectId (cached in slot).
     let second = {
         let mut ctx = NativeContext::new_call(&mut vm.inner);

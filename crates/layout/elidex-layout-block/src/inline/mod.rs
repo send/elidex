@@ -46,6 +46,7 @@ pub(crate) use collect::collect_inline_items;
 pub use collect::{inline_child, InlineChild};
 pub(crate) use styled_run::InlineItem;
 pub use styled_run::StyledRun;
+pub(crate) use whitespace::collapses_away;
 pub(in crate::inline) use whitespace::is_collapsible_space;
 
 // ---------------------------------------------------------------------------

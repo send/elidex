@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Track direct Array field bindings outside array_index and array_length.
 # The key is file, enclosing function and normalized binding. This lexical
-# check does not infer Rust types. Named writes are handled at the storage
-# boundary in stage 4 of the array storage plan.
+# check does not infer Rust types. Include the ArrayStore binding as well
+# as the fields that can expose physical array storage.
 set -euo pipefail
 export LC_ALL=C
 cd "$(dirname "$0")/../.."
@@ -31,7 +31,7 @@ scan() {
             binding=substr(line,RSTART,RLENGTH)
             line=substr(line,RSTART+RLENGTH)
             sub(/^(if)?let/,"",binding)
-            if (binding ~ /[{,](ref)?(mut)?(elements|length_writable|element_integrity|indexed_descriptors)[:,}]/)
+            if (binding ~ /[{,](ref)?(mut)?(store|elements|length_writable|occupied|sparse)[:,}]/)
                 print FILENAME, fn, binding
         }
         # Keep only the trailing incomplete pattern, including a variant
@@ -51,17 +51,17 @@ scan() {
 compare() {
     diff -u "$1" "$2"
 }
-printf '%s\n' 'fn read() {' 'let Alias' '{' 'elements: slots, ..' '} = src;' '}' > "$tmp/site"
+printf '%s\n' 'fn read() {' 'let Alias' '{' 'store: slots, ..' '} = src;' '}' > "$tmp/site"
 (
     cd "$tmp"
     scan site > expected
-    grep -Fxq 'site read Alias{elements:slots,..}' expected
+    grep -Fxq 'site read Alias{store:slots,..}' expected
     test "$(wc -l < expected | tr -d ' ')" = 1
     cp site clean
     for change in clean added replaced removed; do
         case "$change" in
             clean) ;;
-            added) echo 'let Self::Array { length_writable, .. } = dst;' >> site ;;
+            added) echo 'let Self::Array { store, .. } = dst;' >> site ;;
             replaced) sed 's/slots/other/' clean > site ;;
             removed) : > site ;;
         esac
@@ -71,7 +71,7 @@ printf '%s\n' 'fn read() {' 'let Alias' '{' 'elements: slots, ..' '} = src;' '}'
         if [ "$change" = clean ]; then test "$rc" = 0; else test "$rc" = 1; fi
     done
 )
-files=$(git grep -l -E 'elements|length_writable|element_integrity|indexed_descriptors' -- '*.rs' ':!tests/*' ':!gc/tests.rs' ':!array_index.rs' ':!array_length.rs')
+files=$(git grep -l -E 'store|elements|length_writable|occupied|sparse' -- '*.rs' ':!tests/*' ':!gc/tests.rs' ':!array_index.rs' ':!array_length.rs')
 test -n "$files"
 # VM source paths are tracked Rust module names.
 scan $files > "$tmp/live"
