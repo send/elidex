@@ -15,6 +15,26 @@ use crate::construction_stack::ConstructionStackEntry;
 use crate::state::{CEState, CustomElementState};
 use crate::validation::is_valid_custom_element_name;
 
+/// A *lifecycle callback* of a definition (HTML §4.13.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LifecycleCallback {
+    Connected,
+    Disconnected,
+    Adopted,
+    AttributeChanged,
+}
+
+impl LifecycleCallback {
+    /// Every callback, in the order in which HTML §4.13.4 `define` step 14.4
+    /// reads them. `callback as usize` is its index here.
+    pub const ALL: [Self; 4] = [
+        Self::Connected,
+        Self::Disconnected,
+        Self::Adopted,
+        Self::AttributeChanged,
+    ];
+}
+
 /// A registered custom element definition.
 ///
 /// The observed-attribute Vec and its parallel `HashSet` are BOTH
@@ -44,6 +64,9 @@ pub struct CustomElementDefinition {
     /// Parallel `HashSet` over `observed_attributes` for O(1) hot-path
     /// membership tests. Private — read via [`Self::observes`].
     observed_set: HashSet<DomString>,
+    /// Which entries of the definition's *lifecycle callbacks* are not null,
+    /// indexed by [`LifecycleCallback`]. The functions are the binding's.
+    callbacks: [bool; LifecycleCallback::ALL.len()],
     /// Per-definition construction stack (\[C2\] WHATWG HTML §4.13.3).
     /// HTML §4.13.5 step 6 pushes the element. HTML §3.2.3 step 15
     /// replaces it with a marker. The unconditional cleanup in §4.13.5
@@ -92,8 +115,28 @@ impl CustomElementDefinition {
             extends,
             observed_attributes,
             observed_set,
+            callbacks: [false; LifecycleCallback::ALL.len()],
             construction_stack: Vec::new(),
         }
+    }
+
+    /// The definition with `callbacks` as its non-null lifecycle callbacks;
+    /// [`Self::new`] gives it none.
+    #[must_use]
+    pub fn with_callbacks(
+        mut self,
+        callbacks: impl IntoIterator<Item = LifecycleCallback>,
+    ) -> Self {
+        for callback in callbacks {
+            self.callbacks[callback as usize] = true;
+        }
+        self
+    }
+
+    /// Whether the definition's `callback` is not null.
+    #[must_use]
+    pub fn has_callback(&self, callback: LifecycleCallback) -> bool {
+        self.callbacks[callback as usize]
     }
 
     /// Whether an element with local name `local_name` matches this

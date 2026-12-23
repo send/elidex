@@ -275,6 +275,15 @@ impl VmError {
         }
     }
 
+    /// The thrown JS value, or `undefined` for an error that holds none. For
+    /// rooting an error across a call that may collect.
+    pub(crate) fn thrown_value(&self) -> JsValue {
+        match self.kind {
+            VmErrorKind::ThrowValue(value) => value,
+            _ => JsValue::Undefined,
+        }
+    }
+
     pub fn type_error(message: impl Into<String>) -> Self {
         Self {
             kind: VmErrorKind::TypeError,

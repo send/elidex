@@ -11,7 +11,7 @@
 //! ## Layering
 //!
 //! Per CLAUDE.md "Layering mandate", this file is **marshalling only**:
-//! it reads the bound `EcsDom` + per-realm `ce_registry` + `ce_reaction_queue`
+//! it reads the bound `EcsDom` + per-realm `ce_registry` + `ce_element_queues`
 //! and derives each record's post-mutation connectivity, then calls the
 //! ONE engine-independent classification in
 //! [`elidex_custom_elements`] (`classify_connected_subtree` /
@@ -37,7 +37,7 @@ use super::super::super::VmInner;
 
 impl VmInner {
     /// Convert externally-delivered `MutationRecord`s into custom-element
-    /// reactions and enqueue them on `ce_reaction_queue`, using the
+    /// reactions and enqueue them on their elements, using the
     /// single [`elidex_custom_elements`] classification (H1). Enqueue
     /// only — the caller (`deliver_mutation_records`) leaves draining to
     /// the shell's post-deliver `drain_reactions`.
@@ -57,11 +57,11 @@ impl VmInner {
             .host_data
             .as_deref_mut()
             .expect("enqueue_ce_reactions_from_records: HostData required when bound");
-        // Clone the shared `Arc<Mutex<>>` handles up front so the bound
+        // Clone the shared `Arc` handles up front so the bound
         // `&EcsDom` borrow (below) is the sole outstanding borrow of
         // `host` through the classification loop.
         let registry_arc = std::sync::Arc::clone(&host.ce_registry);
-        let queue_arc = std::sync::Arc::clone(&host.ce_reaction_queue);
+        let queues = std::sync::Arc::clone(&host.ce_element_queues);
         let dom: &elidex_ecs::EcsDom = host.dom();
 
         let registry = registry_arc.lock().unwrap_or_else(PoisonError::into_inner);
@@ -134,13 +134,8 @@ impl VmInner {
                 _ => {}
             }
         }
-        drop(registry);
-
-        if !reactions.is_empty() {
-            queue_arc
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .extend(reactions);
+        for reaction in reactions {
+            elidex_custom_elements::enqueue_reaction(dom, &queues, &registry, reaction);
         }
     }
 }

@@ -17,12 +17,10 @@
 //!    [`finalize_success`] / [`finalize_failure`] for the state
 //!    transitions and the post-upgrade reaction enqueue.
 
-use std::collections::VecDeque;
-
 use elidex_ecs::{Attributes, CloneScope, EcsDom, Entity, TagType};
 use elidex_plugin::DomString;
 
-use crate::reaction::{scrub_entity_reactions, CustomElementReaction};
+use crate::reaction::{enqueue_reaction, CustomElementReaction, ElementQueues};
 use crate::registry::CustomElementRegistry;
 use crate::state::{CEState, CustomElementState};
 
@@ -111,7 +109,7 @@ pub fn prepare_upgrade(
 /// - step 5.2.2 / 4.4: enqueue a custom element upgrade reaction for
 ///   every copy whose definition lookup is non-null — returned to the
 ///   caller (the consumer's `CloneCreated` arm), which owns the
-///   reaction queue.
+///   element queues.
 ///
 /// Candidacy is resolved via [`prepare_upgrade`] (registry-association
 /// gate + `upgrade_matches_local_name` included), so null-registry
@@ -175,7 +173,8 @@ pub fn enter_constructor(dom: &mut EcsDom, entity: Entity) {
 /// (HTML §4.13.7 “enqueue a custom element callback reaction” step 5.2).
 pub fn finalize_success(
     dom: &mut EcsDom,
-    queue: &mut VecDeque<CustomElementReaction>,
+    queues: &ElementQueues,
+    registry: &CustomElementRegistry,
     entity: Entity,
     observed_attributes: &[DomString],
 ) {
@@ -196,16 +195,26 @@ pub fn finalize_success(
             Err(_) => Vec::new(),
         };
         for (name, value) in to_enqueue {
-            queue.push_back(CustomElementReaction::AttributeChanged {
-                entity,
-                name,
-                old_value: None,
-                new_value: Some(value),
-            });
+            enqueue_reaction(
+                dom,
+                queues,
+                registry,
+                CustomElementReaction::AttributeChanged {
+                    entity,
+                    name,
+                    old_value: None,
+                    new_value: Some(value),
+                },
+            );
         }
     }
     if dom.is_connected(entity) {
-        queue.push_back(CustomElementReaction::Connected(entity));
+        enqueue_reaction(
+            dom,
+            queues,
+            registry,
+            CustomElementReaction::Connected(entity),
+        );
     }
 }
 
@@ -214,15 +223,14 @@ pub fn finalize_success(
 /// precustomized (step 11.2), depending on when the exception arose.
 /// A constructor throw (11.3) or a SameValue mismatch (11.4) leaves
 /// the element precustomized. This helper always sets [`CEState::Failed`]
-/// (`#11-ce-upgrade-returned-object-typeerror`) and removes queued
-/// reactions for this entity.
-pub fn finalize_failure(
-    dom: &mut EcsDom,
-    queue: &mut VecDeque<CustomElementReaction>,
-    entity: Entity,
-) {
-    set_state(dom, entity, CEState::Failed);
-    scrub_entity_reactions(queue, entity);
+/// (`#11-ce-upgrade-returned-object-typeerror`) and empties the element's
+/// reaction queue. The element stays listed in the [`ElementQueues`]; the run
+/// finds nothing on it.
+pub fn finalize_failure(dom: &mut EcsDom, entity: Entity) {
+    if let Ok(mut state) = dom.world_mut().get::<&mut CustomElementState>(entity) {
+        state.state = CEState::Failed;
+        state.reactions.clear();
+    }
 }
 
 fn set_state(dom: &mut EcsDom, entity: Entity, new_state: CEState) {

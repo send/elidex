@@ -1,7 +1,7 @@
 //! `CustomElementRegistry` interface (WHATWG HTML §4.13.4) — VM thin
 //! binding to the engine-independent
-//! [`elidex_custom_elements::CustomElementRegistry`] + reaction queue
-//! drained at script-execution / event-dispatch checkpoints.
+//! [`elidex_custom_elements::CustomElementRegistry`], and the running of
+//! custom element reactions (`flush`).
 //!
 //! ## Layering
 //!
@@ -17,19 +17,19 @@
 //!
 //! ## State storage
 //!
-//! Per-realm registry + reaction queue + `whenDefined` resolvers all
+//! Per-realm registry + element queues + `whenDefined` resolvers all
 //! live on [`super::super::host_data::HostData`] (the binding-crate
 //! exception (a) — per-VM identity handles). The **registry +
 //! `whenDefined` resolvers + constructor maps are document-lifetime**:
 //! cleared at `Vm::teardown_document`, so they SURVIVE a per-turn
 //! (BATCH-BIND) `Vm::unbind` (`#11-per-batch-unbind-document-lifetime-state`).
-//! The **reaction queue stays a per-turn scrub** (`Vm::unbind`) — it is a
-//! transient checkpoint-drained queue holding `Entity` refs. See
+//! The **element queues are emptied at each `Vm::unbind`**, with the reactions
+//! of the elements in them (`CustomElementState::reactions`). See
 //! [`super::super::host_data::HostData::ce_registry`] and siblings for the
 //! field-level rationale.
 //!
 //! The `CustomElementReactionConsumer` reads the same `ce_registry` +
-//! `ce_reaction_queue` via cloned `Arc<Mutex<>>` handles plumbed in
+//! `ce_element_queues` via cloned `Arc` handles plumbed in
 //! `Vm::bind`.
 //!
 //! ## Lifecycle preconditions
@@ -52,12 +52,32 @@ pub(super) mod lookup;
 pub(super) mod records;
 pub(super) mod upgrade;
 
+use elidex_custom_elements::LifecycleCallback;
+
 use super::super::shape::{self, PropertyAttrs};
 use super::super::value::{
     JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage,
     PropertyValue, VmError,
 };
 use super::super::{NativeFn, VmInner};
+
+/// The *lifecycle callbacks* of a definition (HTML §4.13.3), indexed by
+/// [`LifecycleCallback`].
+pub(in crate::vm) type CeCallbacks = [Option<ObjectId>; LifecycleCallback::ALL.len()];
+
+/// The JS objects of one definition, as `define()` read them.
+#[derive(Clone, Copy)]
+pub(crate) struct CeConstructor {
+    pub(in crate::vm) constructor: ObjectId,
+    pub(in crate::vm) callbacks: CeCallbacks,
+}
+
+impl CeConstructor {
+    /// Every object it holds, for the collector's roots.
+    pub(in crate::vm) fn objects(&self) -> impl Iterator<Item = ObjectId> {
+        std::iter::once(self.constructor).chain(self.callbacks.into_iter().flatten())
+    }
+}
 
 impl VmInner {
     /// Allocate `CustomElementRegistry.prototype` chained to
