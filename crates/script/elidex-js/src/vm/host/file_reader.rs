@@ -144,7 +144,7 @@ impl VmInner {
         self.file_reader_prototype = Some(proto_id);
 
         let global_sid = self.well_known.file_reader_global;
-        install_ctor(
+        let ctor_id = install_ctor(
             self,
             proto_id,
             "FileReader",
@@ -154,11 +154,7 @@ impl VmInner {
         );
 
         // Install EMPTY / LOADING / DONE constants on BOTH the ctor
-        // and the prototype per FileAPI §6.  Use the ctor we just
-        // installed (now reachable via `self.globals[global_sid]`).
-        let Some(JsValue::Object(ctor_id)) = self.globals.get(&global_sid).copied() else {
-            return;
-        };
+        // and the prototype per FileAPI §6.
         let constants: [(StringId, u8); 3] = [
             (self.well_known.empty_const, 0),
             (self.well_known.loading_const, 1),

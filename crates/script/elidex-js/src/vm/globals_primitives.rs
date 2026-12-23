@@ -236,7 +236,11 @@ impl VmInner {
         // well-known symbol properties.
         let sym_fn_id = self.create_native_function("Symbol", native_symbol_constructor);
         let name_id = self.strings.intern("Symbol");
-        self.globals.insert(name_id, JsValue::Object(sym_fn_id));
+        self.define_global_property(
+            name_id,
+            PropertyValue::Data(JsValue::Object(sym_fn_id)),
+            PropertyAttrs::METHOD,
+        );
 
         // Symbol.for
         let for_fn = self.create_native_function("for", native_symbol_for);
@@ -350,7 +354,11 @@ impl VmInner {
         );
 
         let bigint_name = self.strings.intern("BigInt");
-        self.globals.insert(bigint_name, JsValue::Object(bigint_fn));
+        self.define_global_property(
+            bigint_name,
+            PropertyValue::Data(JsValue::Object(bigint_fn)),
+            PropertyAttrs::METHOD,
+        );
     }
 
     pub(super) fn register_console(&mut self) {
@@ -387,7 +395,10 @@ impl VmInner {
         }
 
         let console_name = self.strings.intern("console");
-        self.globals
-            .insert(console_name, JsValue::Object(console_id));
+        self.define_global_property(
+            console_name,
+            PropertyValue::Data(JsValue::Object(console_id)),
+            PropertyAttrs::METHOD,
+        );
     }
 }

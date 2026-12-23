@@ -157,7 +157,11 @@ impl VmInner {
         );
 
         let name_sid = self.well_known.url_global;
-        self.globals.insert(name_sid, JsValue::Object(ctor));
+        self.define_global_property(
+            name_sid,
+            PropertyValue::Data(JsValue::Object(ctor)),
+            PropertyAttrs::METHOD,
+        );
     }
 
     #[allow(clippy::similar_names)] // to_string_sid (StringId) vs to_string_id (ObjectId) distinction is intentional

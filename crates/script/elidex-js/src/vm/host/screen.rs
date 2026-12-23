@@ -117,7 +117,11 @@ impl VmInner {
             shape::PropertyAttrs::METHOD,
         );
         let ctor_name = self.strings.intern("Screen");
-        self.globals.insert(ctor_name, JsValue::Object(ctor));
+        self.define_global_property(
+            ctor_name,
+            PropertyValue::Data(JsValue::Object(ctor)),
+            shape::PropertyAttrs::METHOD,
+        );
     }
 
     /// Return the cached `Screen` singleton, allocating it on the first

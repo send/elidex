@@ -142,7 +142,11 @@ impl VmInner {
             PropertyAttrs::METHOD,
         );
         let ctor_name_sid = self.well_known.custom_element_registry_global;
-        self.globals.insert(ctor_name_sid, JsValue::Object(ctor));
+        self.define_global_property(
+            ctor_name_sid,
+            PropertyValue::Data(JsValue::Object(ctor)),
+            PropertyAttrs::METHOD,
+        );
 
         // The Window getter returns the associated Document's registry
         // (HTML §4.13.4). The VM installs the cached wrapper as a data

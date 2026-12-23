@@ -8,23 +8,60 @@
 
 use super::shape::{self, PropertyAttrs};
 use super::value::{
-    JsValue, NativeContext, Object, ObjectKind, PropertyKey, PropertyStorage, PropertyValue,
-    VmError,
+    JsValue, Object, ObjectKind, PropertyKey, PropertyStorage, PropertyValue, StringId,
 };
 use super::{NativeFn, VmInner};
 #[cfg(feature = "engine")]
 use elidex_plugin::{DomSpecLevel, WebApiSpecLevel};
 
 impl VmInner {
-    /// Helper: register a native function as a global.
+    /// Define a property of the global object itself. The attributes have no
+    /// default: they depend on the kind of name (ECMA-262 §18, Web IDL §3.8).
+    pub(super) fn define_global_property(
+        &mut self,
+        name: StringId,
+        value: PropertyValue,
+        _attrs: PropertyAttrs,
+    ) {
+        let PropertyValue::Data(value) = value else {
+            unreachable!("the global value map holds data only");
+        };
+        self.globals.insert(name, value);
+    }
+
+    /// Define a member of the scope interface every kind of global shares.
+    pub(super) fn define_scope_member(
+        &mut self,
+        name: StringId,
+        value: PropertyValue,
+        attrs: PropertyAttrs,
+    ) {
+        self.define_global_property(name, value, attrs);
+    }
+
+    /// Helper: register a native function as a property of the global object.
     pub(super) fn register_global_function(
         &mut self,
         name: &str,
-        func: fn(&mut NativeContext<'_>, JsValue, &[JsValue]) -> Result<JsValue, VmError>,
+        func: NativeFn,
+        attrs: PropertyAttrs,
     ) {
         let fn_id = self.create_native_function(name, func);
         let name_id = self.strings.intern(name);
-        self.globals.insert(name_id, JsValue::Object(fn_id));
+        self.define_global_property(name_id, PropertyValue::Data(JsValue::Object(fn_id)), attrs);
+    }
+
+    /// Helper: register a native function as an operation of the scope
+    /// interface ([`Self::define_scope_member`]).
+    pub(super) fn register_scope_function(
+        &mut self,
+        name: &str,
+        func: NativeFn,
+        attrs: PropertyAttrs,
+    ) {
+        let fn_id = self.create_native_function(name, func);
+        let name_id = self.strings.intern(name);
+        self.define_scope_member(name_id, PropertyValue::Data(JsValue::Object(fn_id)), attrs);
     }
 
     /// Helper: create a global object with named native methods.
@@ -56,7 +93,11 @@ impl VmInner {
     ) {
         self.link_constructor_prototype(ctor_id, proto_id);
         let name_id = self.strings.intern(name);
-        self.globals.insert(name_id, JsValue::Object(ctor_id));
+        self.define_global_property(
+            name_id,
+            PropertyValue::Data(JsValue::Object(ctor_id)),
+            PropertyAttrs::METHOD,
+        );
     }
 
     /// Link the intrinsic pair independently of its global binding.

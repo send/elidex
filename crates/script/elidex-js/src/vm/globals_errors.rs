@@ -83,7 +83,11 @@ impl VmInner {
                 PropertyAttrs::BUILTIN,
             );
             let name_id = self.strings.intern(name);
-            self.globals.insert(name_id, JsValue::Object(fn_id));
+            self.define_global_property(
+                name_id,
+                PropertyValue::Data(JsValue::Object(fn_id)),
+                PropertyAttrs::METHOD,
+            );
         }
 
         // AggregateError.prototype (§20.5.7.3) — its own prototype
@@ -126,7 +130,10 @@ impl VmInner {
             PropertyValue::Data(JsValue::Object(agg_ctor)),
             PropertyAttrs::BUILTIN,
         );
-        self.globals
-            .insert(self.well_known.aggregate_error, JsValue::Object(agg_ctor));
+        self.define_global_property(
+            self.well_known.aggregate_error,
+            PropertyValue::Data(JsValue::Object(agg_ctor)),
+            PropertyAttrs::METHOD,
+        );
     }
 }

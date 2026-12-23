@@ -357,7 +357,11 @@ impl VmInner {
             );
         }
         let name = self.strings.intern("Array");
-        self.globals.insert(name, JsValue::Object(ctor_id));
+        self.define_global_property(
+            name,
+            PropertyValue::Data(JsValue::Object(ctor_id)),
+            PropertyAttrs::METHOD,
+        );
     }
 
     pub(in crate::vm) fn install_builtin_tag(
@@ -429,7 +433,11 @@ impl VmInner {
         }
         self.install_builtin_tag(obj_id, "Math"); // ECMA-262 §21.3.1.9
         let name = self.strings.intern("Math");
-        self.globals.insert(name, JsValue::Object(obj_id));
+        self.define_global_property(
+            name,
+            PropertyValue::Data(JsValue::Object(obj_id)),
+            PropertyAttrs::METHOD,
+        );
     }
 
     pub(super) fn register_json_global(&mut self) {
@@ -439,6 +447,10 @@ impl VmInner {
         ]);
         self.install_builtin_tag(obj_id, "JSON"); // ECMA-262 §25.5.5
         let name = self.strings.intern("JSON");
-        self.globals.insert(name, JsValue::Object(obj_id));
+        self.define_global_property(
+            name,
+            PropertyValue::Data(JsValue::Object(obj_id)),
+            PropertyAttrs::METHOD,
+        );
     }
 }

@@ -382,7 +382,11 @@ impl VmInner {
 
         // Global ctor exposure (`Uint8Array`, `Int8Array`, …).
         let name_sid = (entry.global_name)(&self.well_known);
-        self.globals.insert(name_sid, JsValue::Object(ctor));
+        self.define_global_property(
+            name_sid,
+            PropertyValue::Data(JsValue::Object(ctor)),
+            PropertyAttrs::METHOD,
+        );
 
         // Reverse-lookup table for the static `%TypedArray%.of` /
         // `.from` natives — see `subclass_array_ctors` doc on `VmInner`.

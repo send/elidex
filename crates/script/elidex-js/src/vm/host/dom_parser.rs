@@ -113,7 +113,11 @@ impl VmInner {
             PropertyAttrs::METHOD,
         );
         let name_sid = self.strings.intern("DOMParser");
-        self.globals.insert(name_sid, JsValue::Object(ctor));
+        self.define_global_property(
+            name_sid,
+            PropertyValue::Data(JsValue::Object(ctor)),
+            PropertyAttrs::METHOD,
+        );
     }
 
     /// Allocate `XMLSerializer.prototype`, install `serializeToString`,
@@ -158,7 +162,11 @@ impl VmInner {
             PropertyAttrs::METHOD,
         );
         let name_sid = self.strings.intern("XMLSerializer");
-        self.globals.insert(name_sid, JsValue::Object(ctor));
+        self.define_global_property(
+            name_sid,
+            PropertyValue::Data(JsValue::Object(ctor)),
+            PropertyAttrs::METHOD,
+        );
     }
 }
 

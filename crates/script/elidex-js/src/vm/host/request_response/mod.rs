@@ -374,7 +374,11 @@ impl VmInner {
             PropertyAttrs::METHOD,
         );
         let name_sid = self.well_known.request;
-        self.globals.insert(name_sid, JsValue::Object(ctor));
+        self.define_global_property(
+            name_sid,
+            PropertyValue::Data(JsValue::Object(ctor)),
+            PropertyAttrs::METHOD,
+        );
     }
 
     fn install_request_members(&mut self, proto_id: ObjectId) {
@@ -468,7 +472,11 @@ impl VmInner {
             self.install_native_method(ctor, name_sid, func, PropertyAttrs::METHOD);
         }
         let name_sid = self.well_known.response;
-        self.globals.insert(name_sid, JsValue::Object(ctor));
+        self.define_global_property(
+            name_sid,
+            PropertyValue::Data(JsValue::Object(ctor)),
+            PropertyAttrs::METHOD,
+        );
     }
 
     fn install_response_members(&mut self, proto_id: ObjectId) {

@@ -179,7 +179,11 @@ impl VmInner {
             PropertyAttrs::METHOD,
         );
         let ctor_name = self.strings.intern("VisualViewport");
-        self.globals.insert(ctor_name, JsValue::Object(ctor));
+        self.define_global_property(
+            ctor_name,
+            PropertyValue::Data(JsValue::Object(ctor)),
+            PropertyAttrs::METHOD,
+        );
     }
 
     /// Return the cached `VisualViewport` singleton, allocating it on the first

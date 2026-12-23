@@ -756,9 +756,10 @@ impl VmInner {
             PropertyValue::Data(JsValue::Object(stream_ctor)),
             PropertyAttrs::METHOD,
         );
-        self.globals.insert(
+        self.define_global_property(
             self.well_known.readable_stream_global,
-            JsValue::Object(stream_ctor),
+            PropertyValue::Data(JsValue::Object(stream_ctor)),
+            PropertyAttrs::METHOD,
         );
 
         // Controller prototype.
@@ -787,9 +788,10 @@ impl VmInner {
             PropertyValue::Data(JsValue::Object(controller_ctor)),
             PropertyAttrs::METHOD,
         );
-        self.globals.insert(
+        self.define_global_property(
             self.well_known.readable_stream_default_controller_global,
-            JsValue::Object(controller_ctor),
+            PropertyValue::Data(JsValue::Object(controller_ctor)),
+            PropertyAttrs::METHOD,
         );
     }
 

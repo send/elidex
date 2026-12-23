@@ -40,7 +40,8 @@ use elidex_script_session::web_storage_spec_level;
 use super::super::coerce;
 use super::super::shape;
 use super::super::value::{
-    JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage, VmError,
+    JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage,
+    PropertyValue, VmError,
 };
 use super::super::VmInner;
 
@@ -578,8 +579,14 @@ impl VmInner {
     /// name).
     pub(in crate::vm) fn install_window_self_ref(&mut self) {
         let name = self.well_known.window;
-        self.globals
-            .insert(name, JsValue::Object(self.global_object));
+        // `[LegacyUnforgeable]` in HTML §7.2.2, so an accessor that cannot be
+        // redefined; a writable data property until the Window part of
+        // `#11-vm-script-global-declaration-instantiation`.
+        self.define_global_property(
+            name,
+            PropertyValue::Data(JsValue::Object(self.global_object)),
+            shape::PropertyAttrs::DATA,
+        );
     }
 }
 

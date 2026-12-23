@@ -14,8 +14,12 @@ use super::natives::{
     native_decode_uri, native_decode_uri_component, native_encode_uri, native_encode_uri_component,
     native_is_finite, native_is_nan, native_parse_float, native_parse_int,
 };
-use super::shape;
-use super::value::{JsValue, Object, ObjectKind, PropertyStorage};
+use super::natives_promise::native_queue_microtask;
+use super::natives_timer::{
+    native_clear_interval, native_clear_timeout, native_set_interval, native_set_timeout,
+};
+use super::shape::{self, PropertyAttrs};
+use super::value::{JsValue, Object, ObjectKind, PropertyStorage, PropertyValue};
 #[cfg(all(test, feature = "engine"))]
 use super::value::{NativeContext, VmError};
 #[cfg(feature = "engine")]
@@ -71,48 +75,63 @@ impl VmInner {
             extensible: true,
         });
         self.global_object = global_obj;
+        #[cfg(feature = "engine")]
+        self.alloc_scope_prototype();
 
         // undefined, NaN, Infinity
         let undef_name = self.well_known.undefined;
-        self.globals.insert(undef_name, JsValue::Undefined);
+        self.define_global_property(
+            undef_name,
+            PropertyValue::Data(JsValue::Undefined),
+            PropertyAttrs::BUILTIN,
+        );
 
         let nan_name = self.well_known.nan;
-        self.globals.insert(nan_name, JsValue::Number(f64::NAN));
+        self.define_global_property(
+            nan_name,
+            PropertyValue::Data(JsValue::Number(f64::NAN)),
+            PropertyAttrs::BUILTIN,
+        );
 
         let inf_name = self.well_known.infinity;
-        self.globals
-            .insert(inf_name, JsValue::Number(f64::INFINITY));
+        self.define_global_property(
+            inf_name,
+            PropertyValue::Data(JsValue::Number(f64::INFINITY)),
+            PropertyAttrs::BUILTIN,
+        );
 
         // console object
         self.register_console();
 
+        // Function properties (ECMA-262 §19.2) and Web IDL operations (§3.7.7).
+        let (method, operation) = (PropertyAttrs::METHOD, PropertyAttrs::DATA);
         // Global functions: parseInt, parseFloat, isNaN, isFinite, URI encoding
-        self.register_global_function("parseInt", native_parse_int);
-        self.register_global_function("parseFloat", native_parse_float);
-        self.register_global_function("isNaN", native_is_nan);
-        self.register_global_function("isFinite", native_is_finite);
-        self.register_global_function("encodeURI", native_encode_uri);
-        self.register_global_function("decodeURI", native_decode_uri);
-        self.register_global_function("encodeURIComponent", native_encode_uri_component);
-        self.register_global_function("decodeURIComponent", native_decode_uri_component);
+        self.register_global_function("parseInt", native_parse_int, method);
+        self.register_global_function("parseFloat", native_parse_float, method);
+        self.register_global_function("isNaN", native_is_nan, method);
+        self.register_global_function("isFinite", native_is_finite, method);
+        self.register_global_function("encodeURI", native_encode_uri, method);
+        self.register_global_function("decodeURI", native_decode_uri, method);
+        self.register_global_function("encodeURIComponent", native_encode_uri_component, method);
+        self.register_global_function("decodeURIComponent", native_decode_uri_component, method);
         // queueMicrotask (HTML §8.8).  Registered early so later built-in
         // setup that wants to defer work can rely on it if needed.
-        self.register_global_function(
-            "queueMicrotask",
-            super::natives_promise::native_queue_microtask,
-        );
+        self.register_scope_function("queueMicrotask", native_queue_microtask, operation);
         // Timers (WHATWG §8.7): setTimeout/setInterval schedule a callback
         // on the VM's timer heap; clearTimeout/clearInterval cancel by id.
         // Drain is driven by the shell via VmInner::drain_timers (PR6).
-        self.register_global_function("setTimeout", super::natives_timer::native_set_timeout);
-        self.register_global_function("setInterval", super::natives_timer::native_set_interval);
-        self.register_global_function("clearTimeout", super::natives_timer::native_clear_timeout);
-        self.register_global_function("clearInterval", super::natives_timer::native_clear_interval);
+        self.register_scope_function("setTimeout", native_set_timeout, operation);
+        self.register_scope_function("setInterval", native_set_interval, operation);
+        self.register_scope_function("clearTimeout", native_clear_timeout, operation);
+        self.register_scope_function("clearInterval", native_clear_interval, operation);
 
         // globalThis (§18.1) — points to the global object
         let global_this_name = self.strings.intern("globalThis");
-        self.globals
-            .insert(global_this_name, JsValue::Object(global_obj));
+        self.define_global_property(
+            global_this_name,
+            PropertyValue::Data(JsValue::Object(global_obj)),
+            PropertyAttrs::METHOD,
+        );
 
         // Object.prototype and Array.prototype
         self.register_prototypes();
@@ -571,7 +590,8 @@ impl VmInner {
                 // (WHATWG HTML §10.3.3).
                 self.register_worker_location_global(&script_url);
                 // `self` / `name` / `isSecureContext` (WHATWG HTML §10.2.1.1).
-                self.register_worker_globals(&name, is_secure_context);
+                self.register_worker_shared_members(is_secure_context);
+                self.register_dedicated_worker_name(&name);
             }
             GlobalScopeKind::ServiceWorker {
                 scope_url,
@@ -601,12 +621,7 @@ impl VmInner {
                 self.register_worker_location_global(&scope_url);
                 // `self === globalThis` + `isSecureContext` (SW §4.1; no
                 // `name` — `ServiceWorkerGlobalScope` has no `name` member).
-                let self_sid = self.strings.intern("self");
-                self.globals
-                    .insert(self_sid, JsValue::Object(self.global_object));
-                let secure_key = self.strings.intern("isSecureContext");
-                self.globals
-                    .insert(secure_key, JsValue::Boolean(is_secure_context));
+                self.register_worker_shared_members(is_secure_context);
             }
         }
 
@@ -780,7 +795,7 @@ impl VmInner {
         // `array_buffer_prototype`, so register ArrayBuffer first.
         #[cfg(feature = "engine")]
         {
-            self.register_array_buffer_global();
+            let array_buffer = self.register_array_buffer_global();
             self.register_blob_global();
             // D-14 `#11-file-api` Phase 0b scaffolding — `File` /
             // `FileList` / `FileReader` prototype install + constructor
@@ -805,7 +820,7 @@ impl VmInner {
             // isView function body's brand check observes real
             // instances rather than an always-false universe.
             // PR5-typed-array §C6.
-            self.install_array_buffer_is_view();
+            self.install_array_buffer_is_view(array_buffer);
             // `TextEncoder` / `TextDecoder` (WHATWG Encoding §8).
             // Must run after `register_typed_array_prototype_global`
             // because `TextEncoder.encode` allocates `Uint8Array`
@@ -956,7 +971,11 @@ impl VmInner {
         #[cfg(all(test, feature = "engine"))]
         if self.installs(WebApiSpecLevel::Legacy) {
             let probe = self.strings.intern("__a1LegacyProbe");
-            self.globals.insert(probe, JsValue::Boolean(true));
+            self.define_global_property(
+                probe,
+                PropertyValue::Data(JsValue::Boolean(true)),
+                PropertyAttrs::DATA,
+            );
             let global_obj = self.global_object;
             self.install_ro_accessors(
                 global_obj,

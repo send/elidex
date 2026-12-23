@@ -369,8 +369,11 @@ impl VmInner {
         // enumerable diff in v1 (deferred to a future polish pass —
         // matches boa parity at `register_wasm`).
         let webassembly_sid = self.strings.intern("WebAssembly");
-        self.globals
-            .insert(webassembly_sid, JsValue::Object(namespace_id));
+        self.define_global_property(
+            webassembly_sid,
+            PropertyValue::Data(JsValue::Object(namespace_id)),
+            PropertyAttrs::METHOD,
+        );
     }
 }
 
