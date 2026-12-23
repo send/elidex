@@ -843,6 +843,16 @@ fn vertical_auto_height_uses_available_space_with_indefinite_percentage_referenc
             Some(item),
             ComputedStyle {
                 height: child_height,
+                ..vertical.clone()
+            },
+        );
+        // The item is as high as its content (CSS Flexbox 1 §9.4 step 7), 40px, within its
+        // maximum.
+        node(
+            &mut dom,
+            Some(item),
+            ComputedStyle {
+                height: Dimension::Length(40.0),
                 ..vertical
             },
         );
