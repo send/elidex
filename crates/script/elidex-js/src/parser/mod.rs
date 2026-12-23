@@ -253,6 +253,11 @@ impl<'a> Parser<'a> {
         &self.peeked.as_ref().expect("peeked token set above").0.kind
     }
 
+    /// Whether a line terminator precedes the token `peek_kind` returned.
+    pub(crate) fn peek_had_newline(&self) -> bool {
+        self.peeked.as_ref().is_some_and(|(_, newline)| *newline)
+    }
+
     /// Consume a template continuation part (after `}`).
     pub(crate) fn lex_template_part(&mut self) -> Token {
         self.lexer.lex_template_part()

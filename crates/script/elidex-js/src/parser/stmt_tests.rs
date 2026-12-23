@@ -787,3 +787,29 @@ fn static_is_a_class_element_name() {
         assert!(!parse(src).errors.is_empty(), "{src}");
     }
 }
+
+#[test]
+fn async_as_an_ordinary_identifier() {
+    for src in [
+        r"async => 1;",
+        r"async(async => 1);",
+        r"x = async => async;",
+        r"async of => 1;",
+        r"async x => 1;",
+        r"async function f() { for await (async of c); }",
+        r"for ((async) of c);",
+        r"for (async.x of c);",
+        r"for (async of => {};;);",
+    ] {
+        let out = parse(src);
+        assert!(out.errors.is_empty(), "{src}: {:?}", out.errors);
+    }
+    for src in [
+        "async\n=> 1;",
+        "async x\n=> 1;",
+        r"async x;",
+        r"for (async of c);",
+    ] {
+        assert!(!parse(src).errors.is_empty(), "{src}");
+    }
+}

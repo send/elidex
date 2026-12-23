@@ -269,10 +269,16 @@ impl Parser<'_> {
                 return self.parse_async_arrow_or_call(start);
             }
 
+            // `async => x`: `async` is the parameter.
+            if matches!(self.at(), TokenKind::Arrow) {
+                return self.parse_arrow_from_single_param(self.atoms.r#async, start);
+            }
+
+            // `async x =>`. Otherwise `async` is an identifier.
             if let TokenKind::Identifier(name) = *self.at() {
-                let param_start = self.span();
-                self.advance();
-                if matches!(self.at(), TokenKind::Arrow) && !self.had_newline_before {
+                if matches!(self.peek_kind(), TokenKind::Arrow) && !self.peek_had_newline() {
+                    let param_start = self.span();
+                    self.advance();
                     // E4: §15.3 — arrow parameter cannot be eval/arguments/await
                     self.check_reserved_binding(name, "a parameter name");
                     let pat = self.patterns.alloc(Pattern {
@@ -282,14 +288,6 @@ impl Parser<'_> {
                     let params = vec![Param::simple(pat, param_start)];
                     return self.parse_arrow_body(params, true, start);
                 }
-                // H4: Not an arrow — `async` is an identifier, `name` consumed
-                // but no operator between them. Continue `name` as expression for
-                // error recovery (the caller will likely hit a syntax error).
-                let name_expr = self.exprs.alloc(Expr {
-                    kind: ExprKind::Identifier(name),
-                    span: param_start,
-                });
-                return self.continue_expression_from(name_expr);
             }
         }
 
