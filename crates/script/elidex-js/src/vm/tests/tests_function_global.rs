@@ -60,17 +60,21 @@ fn prototype_and_constructor_descriptors() {
     assert!(eval_bool("Function.prototype.constructor === Function"));
 }
 
-/// ECMA-262 §17: the global binding is writable, not enumerable and
-/// configurable. Built-in bindings are not own properties of the global object
-/// in this VM, so only writability and enumerability are observed here.
+/// ECMA-262 §17: the global binding is an own property of the global object,
+/// { writable: true, enumerable: false, configurable: true }.
 #[test]
 fn global_binding_is_writable_and_not_enumerable() {
+    assert_eq!(
+        eval_string(
+            "var d = Object.getOwnPropertyDescriptor(globalThis, 'Function');
+             [d.value === Function, d.writable, d.enumerable, d.configurable].join()"
+        ),
+        "true,true,false,true"
+    );
     assert!(eval_bool(
         "Object.keys(globalThis).indexOf('Function') === -1"
     ));
-    assert!(eval_bool(
-        "var F = Function; Function = 1; var ok = Function === 1; Function = F; ok"
-    ));
+    assert!(eval_bool("Function = 1; Function === 1"));
 }
 
 /// ECMA-262 §20.2.2 (`length` is 1), §17 (`name`, and the attributes of both).
@@ -168,16 +172,17 @@ fn script_goes_on_after_the_type_error() {
 }
 
 /// ECMA-262 §20.2.3.4: the intrinsic link does not go through the global
-/// binding. A built-in binding is not an own property of the global object in
-/// this VM, so `delete` leaves it in place (a defect against §17); the binding
-/// is overwritten too, to take the global away from the script.
+/// binding, which is configurable (§17) and can be deleted.
 #[test]
 fn losing_the_global_keeps_the_constructor() {
-    assert!(eval_bool(
-        "var F = Function;
-         delete globalThis.Function; Function = undefined;
-         (function () {}).constructor === F"
-    ));
+    assert_eq!(
+        eval_string(
+            "var F = Function;
+             [delete globalThis.Function, 'Function' in globalThis, typeof Function,
+              (function () {}).constructor === F].join()"
+        ),
+        "true,false,undefined,true"
+    );
 }
 
 /// The worker realms register the same global (ECMA-262 §20.2).
