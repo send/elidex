@@ -96,9 +96,18 @@ pub(crate) fn with_owner_source<R>(
 /// (`Origin::Author`) — the CSSOM session-cache path
 /// ([`sync_and_get_state`]). The cascade re-collection uses
 /// [`with_owner_source`] directly with an injected compat parser instead.
-pub(crate) fn parse_owner_source(owner: Entity, dom: &EcsDom, first_id: u64) -> Stylesheet {
+pub(crate) fn parse_owner_source(
+    owner: Entity,
+    dom: &EcsDom,
+    next_rule_id: &mut u64,
+) -> Stylesheet {
     with_owner_source(owner, dom, |css| {
-        Stylesheet::parse_for_cssom(css, elidex_style::default_css_property_registry(), first_id)
+        Stylesheet::parse_with_ids(
+            css,
+            elidex_css::Origin::Author,
+            elidex_style::default_css_property_registry(),
+            next_rule_id,
+        )
     })
 }
 
@@ -112,14 +121,21 @@ pub(crate) fn sync_and_get_state<'a>(
     session: &'a mut SessionCore,
     dom: &EcsDom,
 ) -> &'a mut CssomSheetState {
+    sync_with_ids(sheet_entity, session, dom).0
+}
+
+fn sync_with_ids<'a>(
+    sheet_entity: Entity,
+    session: &'a mut SessionCore,
+    dom: &EcsDom,
+) -> (&'a mut CssomSheetState, &'a mut u64) {
     let version = sheet_version(sheet_entity, dom);
     let needs_reparse = session
         .cssom_sheets
         .get(&sheet_entity)
         .is_none_or(|s| s.snapshot_version != version);
     if needs_reparse {
-        let parsed = parse_owner_source(sheet_entity, dom, session.cssom_next_rule_id);
-        session.cssom_next_rule_id = parsed.next_rule_id;
+        let parsed = parse_owner_source(sheet_entity, dom, &mut session.cssom_next_rule_id);
         session.cssom_sheets.insert(
             sheet_entity,
             CssomSheetState {
@@ -128,10 +144,13 @@ pub(crate) fn sync_and_get_state<'a>(
             },
         );
     }
-    session
-        .cssom_sheets
-        .get_mut(&sheet_entity)
-        .expect("cssom_sheets entry just inserted")
+    (
+        session
+            .cssom_sheets
+            .get_mut(&sheet_entity)
+            .expect("cssom_sheets entry just inserted"),
+        &mut session.cssom_next_rule_id,
+    )
 }
 
 /// Re-serialise the cached parsed stylesheet and write it back to the
@@ -389,7 +408,7 @@ impl DomApiHandler for InsertRule {
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let index = index_f as usize;
 
-        let state = sync_and_get_state(this, session, dom);
+        let (state, next_rule_id) = sync_with_ids(this, session, dom);
         // Bounds + insert position are in the CSSOM-visible index space
         // (excludes flattened `@media` rules — `#11-css-media-rule`).
         let visible = cssom_visible_count(&state.parsed.rules);
@@ -406,9 +425,7 @@ impl DomApiHandler for InsertRule {
             )
             })?;
         let actual = cssom_insert_position(&state.parsed.rules, index);
-        state.parsed.insert_style(actual, new_rule);
-        let next = state.parsed.next_rule_id;
-        session.cssom_next_rule_id = session.cssom_next_rule_id.max(next);
+        state.parsed.insert_style(actual, new_rule, next_rule_id);
         // No need to renumber `source_order` here: `flush_sheet_mutation`
         // re-serialises the sheet and writes back to the owner's source
         // (`<style>.textContent` or the `<link>` `LinkStylesheet` component),
