@@ -389,6 +389,7 @@ impl Parser<'_> {
             TokenKind::Eq => {
                 // A10/V9: validate assignment target (= allows destructuring cover grammar)
                 self.validate_assign_target(lhs, true, "Invalid left-hand side in assignment");
+                self.accept_cover_pattern(lhs);
                 // T2: object used as destructuring target — clear CoverInitializedName
                 if matches!(self.exprs.get(lhs).kind, ExprKind::Object(_)) {
                     self.cover_init_span = None;
