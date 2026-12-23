@@ -31,6 +31,11 @@ pub(in crate::inline) enum PackItem {
         /// Index into the items array.
         item_index: usize,
     },
+    /// An inline box with no content that makes a line (`StyledRun::empty_box`).
+    EmptyBox {
+        /// Index into the items array.
+        item_index: usize,
+    },
     /// Absolutely positioned placeholder — records static position, zero-width.
     Placeholder { entity: Entity, item_index: usize },
 }
@@ -41,7 +46,9 @@ impl PackItem {
             Self::Text {
                 item_index, start, ..
             } => (*item_index, *start),
-            Self::Atomic { item_index } | Self::Placeholder { item_index, .. } => (
+            Self::Atomic { item_index }
+            | Self::EmptyBox { item_index }
+            | Self::Placeholder { item_index, .. } => (
                 *item_index,
                 crate::source_progress::SourcePosition::default(),
             ),
@@ -86,7 +93,7 @@ pub(in crate::inline) fn build_pack_items(items: &[InlineItem]) -> Vec<PackItem>
     // The last item ends in a segment break, and nothing has followed it yet.
     let mut pending_break = false;
     for (idx, item) in items.iter().enumerate() {
-        if matches!(item, InlineItem::Text(run) if run.text.is_empty()) {
+        if matches!(item, InlineItem::Text(run) if run.text.is_empty() && run.empty_box.is_none()) {
             continue;
         }
         if std::mem::take(&mut pending_break) {
@@ -95,7 +102,11 @@ pub(in crate::inline) fn build_pack_items(items: &[InlineItem]) -> Vec<PackItem>
             }
         }
         match item {
+            InlineItem::Text(run) if run.text.is_empty() => {
+                pack_items.push(PackItem::EmptyBox { item_index: idx });
+            }
             InlineItem::Text(run) => {
+                debug_assert!(run.empty_box.is_none(), "an empty box is a run of its own");
                 let breaks = find_break_opportunities(&run.text);
                 let mut prev_pos = 0;
                 let mut scalar_index = 0;

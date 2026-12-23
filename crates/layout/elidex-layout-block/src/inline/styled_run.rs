@@ -39,6 +39,19 @@ pub(crate) enum InlineItem {
 }
 
 impl InlineItem {
+    /// Whether the item makes the line box it is on exist (CSS 2 §9.4.2): an atomic box, text
+    /// that does not collapse away (a forced break included), or an empty inline box that
+    /// `collect_inline_items` found an edge on.
+    pub(super) fn makes_line(&self) -> bool {
+        match self {
+            Self::Text(run) => {
+                run.empty_box.is_some() || !super::collapses_away(&run.text, run.white_space)
+            }
+            Self::Atomic { .. } => true,
+            Self::Placeholder(_) => false,
+        }
+    }
+
     pub(super) fn source(&self) -> (Entity, usize) {
         match self {
             Self::Text(run) => (run.source_item, run.source_len),
@@ -88,6 +101,10 @@ pub struct StyledRun {
     /// positioned subtree with a direct block child → anonymous-block-in-inline,
     /// left to render's legacy path; CSS 2 §9.2.1.1).
     pub group_key: Option<Entity>,
+    /// Set for an inline box with a non-zero margin, border or padding and nothing in it that
+    /// makes a line: the block size its line has at least. The run then has no text; the text
+    /// in the box, which collapses away, is in other runs.
+    pub(super) empty_box: Option<f32>,
 }
 
 impl StyledRun {
@@ -115,6 +132,7 @@ impl StyledRun {
             white_space: style.white_space,
             text_transform: style.text_transform,
             group_key,
+            empty_box: None,
         }
     }
 

@@ -26,7 +26,8 @@ pub(super) fn run_content_sizes(
     env: &LayoutEnv<'_>,
     atomic: &mut dyn FnMut(&mut EcsDom, Entity) -> IntrinsicSizes,
 ) -> IntrinsicSizes {
-    let (items, ..) = inline::collect_inline_items(dom, children, parent_style, parent, false);
+    let (items, ..) =
+        inline::collect_inline_items(dom, children, parent_style, parent, None, false);
     let axis = ShapeAxis::from_mode(parent_style.writing_mode, parent_style.text_orientation);
     inline::inline_content_sizes(
         &items,

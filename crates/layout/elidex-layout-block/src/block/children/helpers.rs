@@ -78,6 +78,7 @@ pub(super) fn flush_inline_run(
         dom,
         inline_children,
         inline_size,
+        input.basis.inline(),
         parent_entity,
         if is_horizontal {
             input.containing.height
@@ -203,7 +204,8 @@ fn run_max_content(
     entity: Entity,
     font_db: &elidex_text::FontDatabase,
 ) -> f32 {
-    let (items, ..) = crate::inline::collect_inline_items(dom, children, style, entity, false);
+    let (items, ..) =
+        crate::inline::collect_inline_items(dom, children, style, entity, None, false);
     let axis = elidex_text::ShapeAxis::from_mode(style.writing_mode, style.text_orientation);
     crate::inline::inline_content_sizes(
         &items,

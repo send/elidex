@@ -42,12 +42,11 @@ pub(crate) use measure::{inline_content_sizes, Wanted};
 // for the `tests` submodules' `use super::*`: `ComputedStyle` / `Display` /
 // `TextMeasureParams` left with the collection and styled-run code, so they are
 // re-exported for the reason `LayoutBox` and `FontDatabase` already were.
-pub(crate) use collect::collect_inline_items;
+pub(crate) use collect::{collect_inline_items, makes_line_box};
 pub use collect::{inline_child, InlineChild};
 pub(crate) use styled_run::InlineItem;
 pub use styled_run::StyledRun;
-pub(crate) use whitespace::collapses_away;
-pub(in crate::inline) use whitespace::is_collapsible_space;
+pub(in crate::inline) use whitespace::{collapses_away, is_collapsible_space};
 
 // ---------------------------------------------------------------------------
 // Inline layout entry point
@@ -131,6 +130,7 @@ pub fn layout_inline_context(
         dom,
         children,
         containing_inline_size,
+        Some(containing_inline_size),
         parent_entity,
         None,
         content_origin,
@@ -141,13 +141,15 @@ pub fn layout_inline_context(
 
 /// Layout inline content with optional fragmentation constraint.
 ///
-/// `containing_block_size` is the block size of the container if it is definite, for
-/// percentages of the atomic inline-level boxes.
+/// `inline_reference` is the inline size of the container if it is definite, for percentages
+/// of the margins and padding of inline boxes. `containing_block_size` is its block size if
+/// that is definite, for percentages of the atomic inline-level boxes.
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub fn layout_inline_context_fragmented(
     dom: &mut EcsDom,
     children: &[Entity],
     containing_inline_size: f32,
+    inline_reference: Option<f32>,
     parent_entity: Entity,
     containing_block_size: Option<f32>,
     content_origin: Point,
@@ -161,6 +163,7 @@ pub fn layout_inline_context_fragmented(
         children,
         &parent_style,
         parent_entity,
+        inline_reference,
         frag_constraint.is_some(),
     );
     let progress = frag_constraint.and_then(|c| c.progress.as_ref());

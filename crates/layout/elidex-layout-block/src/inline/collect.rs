@@ -2,10 +2,10 @@
 //! atomic boxes into the ordered [`InlineItem`] list an IFC is packed from.
 
 use elidex_ecs::{EcsDom, Entity, PseudoElementMarker, TextContent};
-use elidex_plugin::{ComputedStyle, Display, Position, TextTransform, WhiteSpace};
+use elidex_plugin::{ComputedStyle, Display, EdgeSizes, Position, TextTransform, WhiteSpace};
 use elidex_text::apply_text_transform;
 
-use super::whitespace::collapse_inline_whitespace;
+use super::whitespace::{collapse_inline_whitespace, collapses_away};
 use super::{InlineItem, StyledRun};
 use crate::MAX_LAYOUT_DEPTH;
 
@@ -115,6 +115,85 @@ fn positioned_subflow_key(
     first_eligible_child(dom, &flat)
 }
 
+/// What is around the children collected at one level.
+#[derive(Clone, Copy)]
+struct Around {
+    /// Whether the IFC root's writing mode is horizontal (the projection axis the
+    /// persist block uses for ALL groups). A positioned inline whose writing mode
+    /// differs gets no sub-flow (render would read it with the wrong axis).
+    root_horizontal: bool,
+    /// What percentages of margins and padding refer to; `None` if it is indefinite.
+    reference: Option<f32>,
+    /// The largest line advance of the block container and the inline boxes around.
+    strut: f32,
+}
+
+impl Around {
+    /// The same root, with the box of `style` around too. The advance is the one the packer
+    /// gives text: the font size in a vertical writing mode.
+    fn within(self, style: &ComputedStyle) -> Self {
+        if style.display == Display::Contents {
+            return self;
+        }
+        let advance = if self.root_horizontal {
+            style.line_height.resolve_px(style.font_size)
+        } else {
+            style.font_size
+        };
+        Self {
+            strut: self.strut.max(advance),
+            ..self
+        }
+    }
+
+    /// The least block size of the line that the inline box of `style` makes when it is empty:
+    /// `None` unless a margin, border or padding is non-zero on some side (CSS 2 §9.4.2).
+    /// A box that is not `display: inline` is no inline box. That leaves out a block-level box
+    /// in an inline element, which should break the element (CSS 2 §9.2.1.1) and does not yet.
+    fn empty_box(self, style: &ComputedStyle) -> Option<f32> {
+        if style.display != Display::Inline {
+            return None;
+        }
+        let (padding, border, margin) =
+            crate::resolve_box_model(style, self.reference.unwrap_or(0.0));
+        [padding, border, margin]
+            .iter()
+            .any(|edges| *edges != EdgeSizes::default())
+            .then(|| self.within(style).strut)
+    }
+}
+
+/// The run without text that stands for `element` itself, `empty_box` as in [`StyledRun`].
+fn empty_run(
+    element: Entity,
+    style: &ComputedStyle,
+    group_key: Option<Entity>,
+    empty_box: Option<f32>,
+) -> InlineItem {
+    let mut run = StyledRun::from_style(element, element, String::new(), style, group_key);
+    run.empty_box = empty_box;
+    InlineItem::Text(run)
+}
+
+/// Whether `run`, consecutive inline-level children of `parent`, makes a line box (CSS 2
+/// §9.4.2). `reference` is the inline size that percentages of margins and padding refer to in
+/// this layout, `None` if it is indefinite. Inline layout makes its lines from the same items,
+/// but none where no font is usable.
+///
+/// The answer is exactly what inline layout makes: an inline box without an edge around a
+/// block-level box makes nothing today, and one with an edge makes the line of the part of it
+/// that CSS 2 §9.2.1.1 leaves before the block.
+pub(crate) fn makes_line_box(
+    dom: &EcsDom,
+    parent: Entity,
+    run: &[Entity],
+    reference: Option<f32>,
+) -> bool {
+    let style = crate::get_style(dom, parent);
+    let (items, ..) = collect_inline_items(dom, run, &style, parent, reference, false);
+    items.iter().any(InlineItem::makes_line)
+}
+
 /// Recursively collect inline items (text runs + atomic boxes) from inline children.
 ///
 /// Text nodes produce a run inheriting the nearest ancestor element's style.
@@ -139,11 +218,15 @@ fn positioned_subflow_key(
 /// ([`first_eligible_child`] of `children` — render's Layer-5 `run[0]`, which is NOT
 /// `children.first()` when a leading child is positioned), threaded into the walk as
 /// the initial group key; the caller persists each group from the packer's buckets.
+///
+/// `reference` is the inline size that percentages of margins and padding refer to, `None` if
+/// it is indefinite.
 pub(crate) fn collect_inline_items(
     dom: &EcsDom,
     children: &[Entity],
     parent_style: &ComputedStyle,
     parent_entity: Entity,
+    reference: Option<f32>,
     track_source: bool,
 ) -> (Vec<InlineItem>, Vec<Entity>, Option<Entity>) {
     let mut items = Vec::new();
@@ -151,10 +234,11 @@ pub(crate) fn collect_inline_items(
     // every recursed inline element's raw direct children during the walk.
     let mut candidate_keys: Vec<Entity> = children.to_vec();
     let top_level_key = first_eligible_child(dom, children);
-    // The IFC root's writing-mode axis — the projection axis used for every group
-    // (gates sub-flows whose positioned root overrides writing-mode; see the relpos
-    // branch in `collect_inline_items_inner`).
-    let root_horizontal = parent_style.writing_mode.is_horizontal();
+    let around = Around {
+        root_horizontal: parent_style.writing_mode.is_horizontal(),
+        reference,
+        strut: 0.0,
+    };
     collect_inline_items_inner(
         dom,
         children,
@@ -164,7 +248,7 @@ pub(crate) fn collect_inline_items(
         &mut items,
         top_level_key,
         &mut candidate_keys,
-        root_horizontal,
+        around.within(parent_style),
         track_source,
     );
     collapse_inline_whitespace(&mut items, track_source);
@@ -285,10 +369,7 @@ fn collect_inline_items_inner(
     // Superset of every entity that could carry an `InlineFlow` for this IFC
     // (every run-parent's raw direct children) — the caller's staleness clear set.
     candidate_keys: &mut Vec<Entity>,
-    // Whether the IFC root's writing mode is horizontal (the projection axis the
-    // persist block uses for ALL groups). A positioned inline whose writing mode
-    // differs gets no sub-flow (render would read it with the wrong axis).
-    root_horizontal: bool,
+    around: Around,
     track_source: bool,
 ) {
     if depth >= MAX_LAYOUT_DEPTH {
@@ -341,13 +422,18 @@ fn collect_inline_items_inner(
             // after collapse (no gate).
             if kind == InlineChild::Generated {
                 if let Ok(tc) = dom.world().get::<&TextContent>(child) {
-                    if track_source || !tc.0.is_empty() {
+                    let text = tc.0.to_scalar().into_owned();
+                    let empty_box = around
+                        .empty_box(&style)
+                        .filter(|_| collapses_away(&text, style.white_space));
+                    // Both runs have one source: a break before the line of the first must
+                    // not finish it with the second, so the empty run comes first.
+                    if empty_box.is_some() {
+                        items.push(empty_run(child, &style, group_key, empty_box));
+                    }
+                    if track_source || !text.is_empty() {
                         items.push(InlineItem::Text(StyledRun::from_style(
-                            child,
-                            child,
-                            tc.0.to_scalar().into_owned(),
-                            &style,
-                            group_key,
+                            child, child, text, &style, group_key,
                         )));
                     }
                 }
@@ -378,19 +464,11 @@ fn collect_inline_items_inner(
             // case `positioned_subflow_key` returns `None` and it falls to render's
             // legacy path. A non-positioned inline stays in the enclosing group.
             let child_group = if matches!(style.position, Position::Relative | Position::Sticky) {
-                positioned_subflow_key(dom, &grandchildren, &style, root_horizontal)
+                positioned_subflow_key(dom, &grandchildren, &style, around.root_horizontal)
             } else {
                 group_key
             };
-            if track_source && grandchildren.is_empty() {
-                items.push(InlineItem::Text(StyledRun::from_style(
-                    child,
-                    child,
-                    String::new(),
-                    &style,
-                    child_group,
-                )));
-            }
+            let first = items.len();
             collect_inline_items_inner(
                 dom,
                 &grandchildren,
@@ -400,9 +478,17 @@ fn collect_inline_items_inner(
                 items,
                 child_group,
                 candidate_keys,
-                root_horizontal,
+                around.within(&style),
                 track_source,
             );
+            let empty_box = around
+                .empty_box(&style)
+                .filter(|_| !items[first..].iter().any(InlineItem::makes_line));
+            if empty_box.is_some() || (track_source && grandchildren.is_empty()) {
+                // In front of white space in the element, which may go to a line of its own
+                // after text that overflows.
+                items.insert(first, empty_run(child, &style, child_group, empty_box));
+            }
         } else if let Ok(tc) = dom.world().get::<&TextContent>(child) {
             // Text node: produce a run with the parent element's style. Neither bidi
             // nor text-transform gates persistence any more: the run persists in
