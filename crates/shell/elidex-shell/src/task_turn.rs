@@ -104,12 +104,7 @@ impl PipelineResult {
 
     fn controls_unchanged(&self, before: &[Control]) -> bool {
         let mut saved = before.iter();
-        for (entity, state) in self
-            .dom
-            .world()
-            .query::<(Entity, &FormControlState)>()
-            .iter()
-        {
+        for (entity, state) in &mut self.dom.world().query::<(Entity, &FormControlState)>() {
             let Some(old) = saved.next() else {
                 return false;
             };
