@@ -14,6 +14,7 @@ mod fragmentation_breaks;
 mod height_replaced;
 mod intrinsic_pr1;
 mod margin_collapse;
+mod position_independence;
 mod shift_probe_guard;
 mod whitespace;
 mod width;

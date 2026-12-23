@@ -3,12 +3,15 @@
 //! Tracks placed floats (left/right) and provides placement and clearance
 //! utilities for content flowing around floats.
 
-use elidex_plugin::{Clear, Float, Point, Rect};
+use std::cell::RefCell;
+
+use elidex_plugin::{Clear, Float, Point, Rect, Vector, WritingModeContext};
 
 /// A placed float stored as a `Rect` in **abstract** coordinates.
 ///
 /// `FloatContext` itself is axis-agnostic: it treats its `containing_width`
-/// as the inline-axis size and `y` positions as block-axis positions.
+/// as the inline-axis size and `y` positions as block-axis positions, measured
+/// from the content start of the box that owns the context.
 /// Callers (see `layout_float` in `children.rs`) are responsible for
 /// mapping between physical and logical coordinates based on writing mode.
 /// This means `float: left` = inline-start and `float: right` = inline-end
@@ -59,8 +62,8 @@ impl FloatContext {
     /// The float is placed at or below `cursor_y`, on the left or right edge
     /// of its containing block, avoiding overlap with existing floats.
     ///
-    /// The returned coordinates are in the same coordinate space as
-    /// `cursor_y` (an absolute layout Y coordinate provided by the caller).
+    /// The returned `y` is, like `cursor_y`, a distance from the content start
+    /// of the box that owns this context.
     /// The horizontal position (`x`) is relative to the containing block's
     /// content edge.
     pub fn place_float(
@@ -182,9 +185,85 @@ impl FloatContext {
         }
     }
 
-    /// Get the bottom edge of all floats (for containing block height).
+    /// Get the bottom edge of all floats (for containing block height), or 0
+    /// when every float ends above the content start.
     pub fn float_bottom(&self) -> f32 {
         self.clear_y(Clear::Both, 0.0)
+    }
+}
+
+/// The floats of the nearest block formatting context, seen from a box inside it.
+///
+/// The context measures from the content start of the box that owns it, and each box in it
+/// measures from its own. `start` is the distance between the two, so neither depends on
+/// where the formatting context is in the document.
+#[derive(Clone, Copy, Debug)]
+pub struct FloatFrame<'a> {
+    ctx: &'a RefCell<FloatContext>,
+    /// This box's start, measured from the content start of the box that owns `ctx`. A
+    /// point rather than a block distance, because the boxes in between may differ in
+    /// block axis.
+    start: Point,
+}
+
+impl<'a> FloatFrame<'a> {
+    /// The frame of the box that owns `ctx`.
+    pub(super) fn new(ctx: &'a RefCell<FloatContext>) -> Self {
+        Self {
+            ctx,
+            start: Point::ZERO,
+        }
+    }
+
+    /// The frame of a box that starts `by` after this one.
+    pub(super) fn moved_by(self, by: Vector) -> Self {
+        Self {
+            start: self.start + by,
+            ..self
+        }
+    }
+
+    fn block_start(self, wm: WritingModeContext) -> f32 {
+        if wm.is_horizontal() {
+            self.start.y
+        } else {
+            self.start.x
+        }
+    }
+
+    /// Where a box at `cursor` goes to clear the floats, or `None` if it is already past
+    /// them (CSS 2 §9.5.2). Without clearance there is no new cursor: one computed through
+    /// `start` would be rounded.
+    pub(super) fn clear(self, clear: Clear, wm: WritingModeContext, cursor: f32) -> Option<f32> {
+        let start = self.block_start(wm);
+        let hypothetical = start + cursor;
+        let cleared = self.ctx.borrow().clear_y(clear, hypothetical);
+        (cleared > hypothetical).then_some(cleared - start)
+    }
+
+    /// Place a float whose margin box has the size `inline` by `block`, at or below `cursor`
+    /// (CSS 2 §9.5.1). Returns the inline and block position of its margin box; the block
+    /// position is, like `cursor`, a distance from this box's start.
+    pub(super) fn place(
+        self,
+        side: Float,
+        inline: f32,
+        block: f32,
+        wm: WritingModeContext,
+        cursor: f32,
+    ) -> Point {
+        let start = self.block_start(wm);
+        let placed = self
+            .ctx
+            .borrow_mut()
+            .place_float(side, inline, block, start + cursor);
+        Point::new(placed.x, placed.y - start)
+    }
+
+    /// The end of the lowest float, from the content start of the box that owns the context.
+    /// Only that box grows to include it (CSS 2 §10.6.7), so only its frame is asked.
+    pub(super) fn bottom(self) -> f32 {
+        self.ctx.borrow().float_bottom()
     }
 }
 

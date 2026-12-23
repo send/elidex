@@ -450,7 +450,12 @@ pub fn layout_block_inner(
             offset: Point::new(content_x, content_y),
             font_db,
             depth: depth + 1,
-            float_ctx: input.float_ctx,
+            float_ctx: input.float_ctx.map(|floats| {
+                floats.moved_by(elidex_plugin::Vector::new(
+                    left + border.left + padding.left,
+                    top + border.top + padding.top,
+                ))
+            }),
             scroll_limits: input.scroll_limits,
             viewport: input.viewport,
             fragmentainer: child_fragmentainer.as_ref(),
