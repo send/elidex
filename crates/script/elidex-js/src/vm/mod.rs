@@ -2295,6 +2295,11 @@ pub(crate) struct VmInner {
     /// [`Vm::unbind`] (handler `ObjectId`s are cross-DOM-aliasing).
     #[cfg(feature = "engine")]
     pub(crate) idb_request_states: HashMap<ObjectId, host::indexeddb::IdbRequestState>,
+    /// False only if no entry of `idb_request_states` has an `open_step`, so
+    /// that a checkpoint need not look through all requests.  Set with every
+    /// new `open_step`; cleared by `idb_schedule`.
+    #[cfg(feature = "engine")]
+    pub(crate) idb_may_have_open_steps: bool,
     /// IDBDatabase per-`ObjectId` state (§4.4).  Side-store as above.
     #[cfg(feature = "engine")]
     pub(crate) idb_database_states: HashMap<ObjectId, host::indexeddb::IdbDatabaseState>,

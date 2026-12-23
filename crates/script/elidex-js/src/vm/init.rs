@@ -736,6 +736,8 @@ impl Vm {
                 #[cfg(feature = "engine")]
                 idb_request_states: HashMap::new(),
                 #[cfg(feature = "engine")]
+                idb_may_have_open_steps: false,
+                #[cfg(feature = "engine")]
                 idb_database_states: HashMap::new(),
                 #[cfg(feature = "engine")]
                 idb_object_store_states: HashMap::new(),

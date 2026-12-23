@@ -158,6 +158,7 @@ fn queue_open_request(ctx: &mut NativeContext<'_>, kind: OpenStepKind) -> Result
             kind,
             stage: OpenStepStage::Queued,
         });
+        ctx.vm.idb_may_have_open_steps = true;
     }
     ctx.vm.idb_schedule();
     Ok(JsValue::Object(request_id))

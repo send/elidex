@@ -38,11 +38,15 @@ impl VmInner {
         let Some(backend) = self.idb_backend.clone() else {
             return;
         };
-        let open_requests: Vec<ObjectId> = self
-            .idb_request_states
-            .iter()
-            .filter_map(|(id, st)| st.open_step.is_some().then_some(*id))
-            .collect();
+        let open_requests: Vec<ObjectId> = if self.idb_may_have_open_steps {
+            self.idb_request_states
+                .iter()
+                .filter_map(|(id, st)| st.open_step.is_some().then_some(*id))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        self.idb_may_have_open_steps = !open_requests.is_empty();
         if !open_requests.is_empty() {
             // Ids first: a decision adds entries, and its allocations can
             // collect others.  A request not decided yet stays rooted.

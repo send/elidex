@@ -616,7 +616,9 @@ verified 2026-12-23 via `python3 .claude/skills/elidex-plan-review/preflight.py`
   関係の不変条件: `backend_txn.is_some()` ⇒ `start == Started`。`state == Finished` ⇒ `backend_txn.is_none()`。逆は成り立たない — `Started` で
   `backend_txn` が `None` は「COMMIT を書いた後、`IdbCommitDone` の前」。`finalize_commit` はこれと「始まっていない」を `start` で見分ける (K2×K3)。
 - `seq` は backend が出す: `IdbBackend::next_occupant_seq` (NEW) (`Cell<u64>`)。`open_step` / `conn_queue` の `queue_seq` も同じ counter から取る (比べるのは同じ種類どうしだけ)。作成順は直列化の単位 (backend) のもので、backend の
-  差し替えで新しい列が始まる (K4×K7)。`VmInner` に field を足さない (`vm/mod.rs` は触らない)。
+  差し替えで新しい列が始まる (K4×K7)。`VmInner` に待ちの表は足さない。足すのは目印 1 つだけ: `idb_may_have_open_steps: bool`
+  (偽なら `open_step` を持つ entry は無い。正は entry のまま)。無いと checkpoint ごとに request の表を全部見るので、n 件の配送が n² になる
+  (測定、release: put 1 万件の配送が 14 ms → 125 ms)。
 - connection queue の状態は `IdbRequestState` (`mod.rs:113-131`。`IDBOpenDBRequest` もこの entry) の `conn_queue: Option<IdbConnQueueEntry>`
   (NEW、C-3) に置く (§4 D8)。C-2-queue は同じ場所に、その一部 (名前ごとの順と delete の占有) だけを持つ `open_step: Option<OpenStepEntry>` (NEW、D5) を置く。
   delete の占有の順 `seq` は別の field にせず、段 `AwaitingBackend { seq }` の中身にする (その段の間だけ意味を持つ)。

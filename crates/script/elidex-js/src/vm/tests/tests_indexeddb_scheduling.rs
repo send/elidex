@@ -903,3 +903,22 @@ fn x28_a_deletion_during_the_clone_waits_for_the_transaction() {
         });
     }
 }
+
+/// A checkpoint looks through the requests only while an open request waits:
+/// otherwise each of n deliveries would look at n requests.
+#[test]
+fn requests_are_not_searched_when_no_open_request_waits() {
+    with_vm(|vm| {
+        open_stores(vm, "many", "'s'");
+        call_only(
+            vm,
+            "watch('put', many.transaction('s', 'readwrite').objectStore('s').put('v', 1));
+             watch('b', many.transaction('s', 'readwrite').objectStore('s').put('v', 2));
+             indexedDB.deleteDatabase('absent');",
+        );
+        assert!(vm.inner.idb_may_have_open_steps, "control");
+        vm.inner.drain_microtasks();
+        assert!(!vm.inner.idb_may_have_open_steps);
+        assert_eq!(finish(vm), "put:success,b:success");
+    });
+}
