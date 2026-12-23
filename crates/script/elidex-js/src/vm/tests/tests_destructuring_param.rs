@@ -167,6 +167,27 @@ fn generator_destructuring_param() {
     );
 }
 
+// ── Shorthand initializers in arrow params ──
+
+#[test]
+fn arrow_param_shorthand_initializer() {
+    assert_eq!(eval_number("(({x = 1}) => x)({});"), 1.0);
+    assert_eq!(eval_number("(({a: {x = 1}}) => x)({a: {}});"), 1.0);
+    assert_eq!(eval_number("(({f = ({y = 2}) => y}) => f({}))({});"), 2.0);
+}
+
+// ── Trailing comma in arrow params ──
+
+#[test]
+fn arrow_params_with_trailing_comma() {
+    assert_eq!(eval_number("((a,) => a)(3, 4);"), 3.0);
+    assert_eq!(eval_number("((a, b,) => a * 10 + b)(1, 2);"), 12.0);
+    assert_eq!(
+        eval_number("var r; (async (a, b,) => { r = a * 10 + b })(1, 2); r;"),
+        12.0
+    );
+}
+
 // ── Simple params remain unaffected by the new prologue ──
 
 #[test]

@@ -120,7 +120,7 @@ struct ContentState {
     focused_iframe: Option<Entity>,
     /// Latest browser-published content-area viewport (a *pull* source) — read at
     /// every build site, including the navigation rebuild in `handle_navigate`, so a
-    /// resize landing during a blocking `load_document` is observed by construction
+    /// resize landing during a blocking load is observed by construction
     /// rather than reconciled after the fact. Shared `Arc` (one per window; all tabs
     /// share the content area). See [`crate::ipc::ViewportCell`].
     viewport_cell: std::sync::Arc<crate::ipc::ViewportCell>,
@@ -573,7 +573,7 @@ fn content_thread_main(
     }
 
     // Read the latest published viewport + device facts by construction (no
-    // `load_document` blocks this HTML path, so the read is immediate). `build_seq`
+    // fetch blocks this HTML path, so the read is immediate). `build_seq`
     // becomes the document's high-water mark so the resume-time
     // `broadcast_viewport(seq)` re-delivery — and any queued resize at
     // `seq ≤ build_seq` — is dropped instead of double-painting. The device facts
@@ -652,13 +652,14 @@ fn load_initial_document(
     url: &url::Url,
     viewport_cell: std::sync::Arc<crate::ipc::ViewportCell>,
 ) -> Option<ContentState> {
-    let loaded = match elidex_navigation::load_document(
-        url,
-        &nh,
-        None,
-        elidex_plugin::SandboxingFlagSet::unsandboxed(),
-    ) {
-        Ok(l) => l,
+    let accepted = elidex_navigation::receive_document(url, None, &nh)
+        .and_then(|response| response.accept(elidex_navigation::Embedding::TopLevel));
+    let loaded = match accepted {
+        Ok(accepted) => elidex_navigation::publish_document(
+            accepted,
+            &nh,
+            elidex_plugin::SandboxingFlagSet::unsandboxed(),
+        ),
         Err(e) => {
             eprintln!(
                 "Content thread: failed to load {}: {e}",
@@ -781,6 +782,15 @@ mod button_tests;
 #[cfg(test)]
 #[path = "../content_iframe_security_tests.rs"]
 mod iframe_security_tests;
+
+#[cfg(test)]
+mod iframe_error_document_tests;
+
+#[cfg(test)]
+mod iframe_framing_tests;
+
+#[cfg(test)]
+mod top_level_framing_header_tests;
 
 #[cfg(test)]
 mod iframe_message_tests;

@@ -1,3 +1,4 @@
+use crate::ast::{ExprKind, StmtKind};
 use crate::{parse_module, parse_script};
 
 // ── A5: for-in/of multiple declarators ──
@@ -313,6 +314,164 @@ fn shorthand_without_init_ok() {
     // `{x}` without initializer is a valid object literal
     let out = parse_script("({x});");
     assert!(out.errors.is_empty(), "{:?}", out.errors);
+}
+
+// ── Object literals reinterpreted as patterns (§13.2.5.1, §13.15.1, §15.3.1) ──
+
+const INIT: &str = "Shorthand property initializer";
+const TARGET: &str = "Invalid destructuring assignment target";
+const REST: &str = "Object rest element must be an identifier";
+
+#[test]
+fn literal_covering_a_pattern_is_accepted() {
+    for src in [
+        // §15.3.1 ArrowFormalParameters
+        "({x = 1}) => x;",
+        "({x = 1}, z) => x;",
+        "({a: {x = 1}}) => x;",
+        "([{x = 1}]) => x;",
+        "(...[{x = 1}]) => x;",
+        "({f = ({y = 2}) => y}) => f;",
+        "(x) => x;",
+        "(x, y) => x;",
+        // §15.9.1 AsyncArrowHead
+        "async ({x = 1}) => x;",
+        "async (x) => x;",
+        // §13.15.1 AssignmentPattern
+        "({x = 1} = o);",
+        "[{x = 1}] = a;",
+        "[...[{x = 1}]] = a;",
+        // §13.15.5.1 nested targets
+        "({a: {x = 1}} = o);",
+        "[{x = 1} = {}] = a;",
+        // §14.7.5.1 for-in/of heads
+        "for ({x = 1} of a);",
+        "for ({x = 1} in a);",
+        "for ([{x = 1}] of a);",
+        // Both errors of one literal
+        "({x = 1, __proto__: a, __proto__: b} = o);",
+    ] {
+        let out = parse_script(src);
+        assert!(out.errors.is_empty(), "{src}: {:?}", out.errors);
+    }
+}
+
+#[test]
+fn form_that_cannot_cover_a_pattern_is_an_error() {
+    for (src, message) in [
+        // §15.3.1
+        ("([({x = 1})]) => x;", TARGET),
+        ("({...{x = 1}}) => x;", REST),
+        ("({a: ({x = 1}).y}) => 1;", TARGET),
+        ("([({x})]) => x;", TARGET),
+        ("([(x)]) => x;", TARGET),
+        ("((x)) => x;", "Parenthesized"),
+        ("({a: b.c}) => 1;", TARGET),
+        ("([a.b]) => 1;", TARGET),
+        ("({...{x}}) => x;", REST),
+        // §15.9.1
+        ("async({x = 1});", INIT),
+        // §13.15.1
+        ("({x = 1}) = o;", INIT),
+        ("({x = 1} += 1);", INIT),
+        // §13.15.5.1
+        ("({a: ({x = 1}).y} = o);", INIT),
+        ("({a: ({x = 1})} = o);", INIT),
+        ("({...{x = 1}} = o);", INIT),
+        ("({a: b = {x = 1}} = o);", INIT),
+        ("({[{x = 1}]: b} = o);", INIT),
+        // §14.7.5.1
+        ("for ({x = 1};;);", INIT),
+        ("for (({x = 1}) of a);", INIT),
+        ("for (b of {x = 1});", INIT),
+    ] {
+        let out = parse_script(src);
+        assert!(
+            out.errors.iter().any(|e| e.message.contains(message)),
+            "{src}: expected {message:?}, got {:?}",
+            out.errors
+        );
+    }
+}
+
+#[test]
+fn leftover_literal_errors_are_reported_once_each() {
+    let cases: [(&str, &[&str]); 9] = [
+        ("({x = 1});", &[INIT]),
+        ("({x = 1, y = 2});", &[INIT]),
+        ("f({x = 1});", &[INIT]),
+        ("({x = 1}).y;", &[INIT]),
+        ("({x = 1}) + 1;", &[INIT]),
+        ("let {a = {x = 1}} = o;", &[INIT]),
+        ("(a = {x = 1}) => a;", &[INIT]),
+        ("[{x = 1}, {y = 2}];", &[INIT, INIT]),
+        (
+            "({x = 1, __proto__: a, __proto__: b});",
+            &["__proto__", INIT],
+        ),
+    ];
+    for (src, messages) in cases {
+        let out = parse_script(src);
+        assert_eq!(out.errors.len(), messages.len(), "{src}: {:?}", out.errors);
+        for (error, message) in out.errors.iter().zip(messages) {
+            assert!(error.message.contains(message), "{src}: {:?}", out.errors);
+        }
+    }
+}
+
+// ── Trailing comma in arrow parameters (§13.2) ──
+
+#[test]
+fn trailing_comma_is_accepted() {
+    for src in [
+        "(a,) => a;",
+        "(a, b,) => a;",
+        "({a}, [b],) => a;",
+        "async (a,) => a;",
+        "async (a, b,) => a;",
+        "f(a,);",
+        "async(a, b,);",
+        "[a, b,];",
+    ] {
+        let out = parse_script(src);
+        assert!(out.errors.is_empty(), "{src}: {:?}", out.errors);
+    }
+}
+
+#[test]
+fn trailing_comma_is_an_error() {
+    for src in [
+        "(a,);",
+        "(a, b,);",
+        "((a,)) => a;",
+        "(a,)\n=> a;",
+        "(,) => a;",
+        "(a,,) => a;",
+        "(...a,) => a;",
+        "(a, ...b,) => a;",
+        "async (a, ...b,) => a;",
+        "async (...a,) => a;",
+        "f(,);",
+        "async(,);",
+        "for (a, b,;;);",
+        "x[a,];",
+    ] {
+        let out = parse_script(src);
+        assert!(!out.errors.is_empty(), "{src}");
+    }
+}
+
+#[test]
+fn async_call_with_trailing_comma_has_one_argument() {
+    let out = parse_script("async(a,);");
+    assert!(out.errors.is_empty(), "{:?}", out.errors);
+    let StmtKind::Expression(e) = out.program.stmts.get(out.program.body[0]).kind else {
+        panic!("Expected expression statement");
+    };
+    let ExprKind::Call { arguments, .. } = &out.program.exprs.get(e).kind else {
+        panic!("Expected call");
+    };
+    assert_eq!(arguments.len(), 1);
 }
 
 // ── V1: Update expression target validation ──
