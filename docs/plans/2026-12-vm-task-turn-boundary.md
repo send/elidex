@@ -1,5 +1,24 @@
 # Yield between posted messages
 
+## Program boundaries
+
+1. Global rejection notification and checkpoint ordering landed in #1194
+   (31edee783). This includes handlers attached after notification and the
+   ordering of callbacks within an IndexedDB transaction.
+2. This per-PR plan covers `#11-vm-task-drain-turn-boundary`. Its single
+   delivery guarantee is that a Window message accepted during dispatch
+   runs after control returns to the host, in acceptance order, with its
+   payload intact. The invariant pairs in §2 test that guarantee.
+3. Other task sources belong to `#11-vm-task-turn-remaining-sources`.
+   Extending the boundary requires a separate plan and review of IndexedDB
+   transaction scheduling and handle lifetime across unbind.
+
+The delivery change needs all three parts together. Deferral without a
+host wake can strand a posted message. A nested checkpoint that reenters
+the same drain can deliver it too early. Deferral without ordering at the
+destination can reverse a local post and a child message, and collection
+can reclaim a deferred payload unless the queue is traced.
+
 ## §1. Failure and boundary
 
 On f9659d4a, `onmessage = () => postMessage(0, '*'); postMessage(0, '*')`
