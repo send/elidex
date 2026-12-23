@@ -455,7 +455,7 @@ pub(crate) fn position_items(
             .sum();
         // Total gap between items on the main axis.
         let total_gap = total_gap(line_items.len(), ctx.gap_main);
-        let free_space = (lines.container_main - total_main_used - total_gap).max(0.0);
+        let free_space = lines.container_main - total_main_used - total_gap;
 
         // Flex §8.1: count auto main margins. When present, they absorb free space
         // and override justify-content.
