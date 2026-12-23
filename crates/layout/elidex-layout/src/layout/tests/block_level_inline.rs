@@ -1001,7 +1001,7 @@ fn a_flex_container_gives_a_vertical_grid_the_size_of_its_content() {
         let grid = ComputedStyle {
             writing_mode: WritingMode::VerticalLr,
             height: Length(600.),
-            justify_content: JustifyContent::Start,
+            justify_content: JustifyContent::FlexStart,
             grid_template_columns: GridTrackList::Explicit(TrackSection::from_tracks(vec![
                 TrackSize::Auto,
                 TrackSize::Auto,
