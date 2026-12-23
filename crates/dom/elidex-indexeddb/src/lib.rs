@@ -16,6 +16,7 @@ mod key;
 pub mod key_path;
 mod key_range;
 pub mod ops;
+mod put_key;
 mod request_op;
 mod source;
 mod transaction;
