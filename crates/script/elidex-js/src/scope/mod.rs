@@ -9,7 +9,7 @@
 
 mod visitor;
 
-use std::collections::{HashMap, HashSet};
+use hashbrown::{HashMap, HashSet};
 
 use crate::arena::NodeId;
 #[allow(clippy::wildcard_imports)]

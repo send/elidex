@@ -3,7 +3,7 @@
 //! Uses the scope analysis output to determine whether each identifier
 //! is a local, upvalue (closure capture), global, or module variable.
 
-use std::collections::HashMap;
+use hashbrown::HashMap;
 
 use super::{CompileError, CompileErrorKind};
 use crate::atom::Atom;
