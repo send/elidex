@@ -270,6 +270,8 @@ impl Vm {
                 dom_registry: std::rc::Rc::new(
                     elidex_dom_api::registry::create_dom_registry_with_policy(spec_level_policy),
                 ),
+                promise_constructor: None,
+                promise_constructor_slot: None,
                 promise_prototype: None,
                 microtask_queue: VecDeque::new(),
                 microtask_drain_depth: 0,

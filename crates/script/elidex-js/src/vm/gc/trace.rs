@@ -326,7 +326,9 @@ pub(super) fn trace_work_list(
                 }
             }
             ObjectKind::PromiseResolver { promise, .. } => {
-                mark_object(*promise, obj_marks, work);
+                if let Some(id) = promise.get() {
+                    mark_object(id, obj_marks, work);
+                }
             }
             ObjectKind::PromiseCombinatorState(state) => {
                 mark_object(state.result, obj_marks, work);

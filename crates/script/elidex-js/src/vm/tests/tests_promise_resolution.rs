@@ -135,7 +135,11 @@ fn queued_job_traces_receiver_callback_and_destination() {
     vm.run_script(script).unwrap();
     assert!(vm.get_global("out").is_none());
     vm.inner.collect_garbage();
+    // The second allocation creates reject while resolve is held by the job.
+    vm.inner.gc_enabled = true;
+    super::arm_gc_at_alloc(&mut vm, 2);
     vm.inner.drain_microtasks();
+    assert!(super::armed_gc_fired(&vm, 2));
     assert_eq!(vm.get_global("out").unwrap(), JsValue::Number(7.0));
 }
 
@@ -147,7 +151,8 @@ fn static_resolve_checks_receiver_before_get_and_uses_it_for_identity() {
         const p=Promise.resolve(1);
         Object.defineProperty(p,'constructor',{get(){log+='G'; return P}});
         try { Promise.resolve.call(42,p) } catch(e) { log+=String(e instanceof TypeError) }
-        log+=String(P.resolve(p)===p);
+        const same=P.resolve(p)===p;
+        log+=String(same);
         ",
         "trueGtrue",
     );
@@ -261,4 +266,96 @@ fn job_can_collect_before_using_its_receiver_and_resolvers() {
     )
     .unwrap();
     assert_eq!(vm.get_global("out").unwrap(), JsValue::Number(7.0));
+}
+
+#[test]
+fn then_throw_rejects_once_even_if_the_pair_escapes() {
+    trace(
+        r"
+        let resolve;
+        Promise.resolve({then(r){resolve=r;throw 4}}).catch(e=>log+=e);
+        queueMicrotask(()=>resolve(9));
+        ",
+        "4",
+    );
+}
+
+#[test]
+fn realm_constructor_survives_global_replacement() {
+    trace(
+        r"
+        const p=Promise.resolve(1);
+        Object.defineProperty(p,'then',{get(){log+='X';throw 9}});
+        globalThis.Promise=function Fake(){};
+        (async()=>{const v=await p;log+=v})();
+        queueMicrotask(()=>log+='Q');
+        ",
+        "1Q",
+    );
+}
+
+#[cfg(feature = "engine")]
+#[test]
+fn released_reader_closed_is_handled_and_only_replaced_when_final() {
+    let mut vm = Vm::new();
+    vm.eval(
+        "globalThis.a=new ReadableStream().getReader();
+         globalThis.b=new ReadableStream({start(c){c.close()}}).getReader();
+         globalThis.oldA=a.closed;globalThis.oldB=b.closed;
+         a.releaseLock();b.releaseLock()",
+    )
+    .unwrap();
+    assert_eq!(
+        vm.eval("oldA===a.closed && oldB!==b.closed").unwrap(),
+        JsValue::Boolean(true)
+    );
+    for expr in ["a.closed", "b.closed"] {
+        let JsValue::Object(id) = vm.eval(expr).unwrap() else {
+            panic!("missing reader promise")
+        };
+        let crate::vm::value::ObjectKind::Promise(state) = &vm.inner.get_object(id).kind else {
+            panic!("not a promise")
+        };
+        assert!(state.handled);
+    }
+}
+
+#[test]
+fn await_reads_the_live_prototype_constructor_slot() {
+    trace(
+        r"
+        const p=Promise.resolve(1);
+        Promise.prototype.constructor=function Other(){};
+        Promise.prototype.then=function(r){log+='T';r(7)};
+        (async()=>{const x=await p;log+=x})();
+        log+='S';
+        ",
+        "ST7",
+    );
+}
+
+#[test]
+fn await_uses_the_promise_as_receiver_for_inherited_accessors() {
+    trace(
+        r"
+        const p=Promise.resolve(2);
+        Object.defineProperty(Promise.prototype,'constructor',{get(){
+            log+=this===p?'G':'X'; return Promise
+        }});
+        (async()=>{const x=await p;log+=x})();
+        log+='S';
+        ",
+        "GS2",
+    );
+}
+
+#[test]
+fn executor_throw_cannot_override_a_claimed_pending_thenable() {
+    trace(
+        r"
+        new Promise(r=>{r({then(resolve){resolve(8)}});throw 3})
+            .then(v=>log+=v,e=>log+=e);
+        ",
+        "8",
+    );
 }

@@ -385,62 +385,49 @@ pub(super) fn deliver_pending_reads(vm: &mut VmInner, stream_id: ObjectId) {
     }
 }
 
-/// Reject every pending read on the stream's locked reader (and
-/// the reader's `closed` Promise) with the same reason.  Spec
-/// §4.5.5 ReadableStreamDefaultControllerError.
+/// Streams §4.9.2 ReadableStreamError steps 6–8.
 fn reject_pending_reads(vm: &mut VmInner, stream_id: ObjectId, reason: JsValue) {
     let Some(reader_id) = stream_state(vm, stream_id).reader_id else {
         return;
     };
-    let pending: Vec<ObjectId> =
-        if let Some(reader_state) = vm.readable_stream_reader_states.get_mut(&reader_id) {
-            std::mem::take(&mut reader_state.pending_read_promises)
-                .into_iter()
-                .collect()
-        } else {
-            return;
-        };
+    let Some(reader) = vm.readable_stream_reader_states.get(&reader_id) else {
+        return;
+    };
+    super::reader::reject_closed(vm, reader.closed_promise, reason);
+    let pending = std::mem::take(
+        &mut vm
+            .readable_stream_reader_states
+            .get_mut(&reader_id)
+            .expect("attached reader")
+            .pending_read_promises,
+    );
     let mut roots = vm.root_promise_batch(pending.iter().copied());
-    let vm = &mut *roots;
     for p in pending {
-        let _ = settle_promise(vm, p, true, reason);
-    }
-    let closed_promise = vm
-        .readable_stream_reader_states
-        .get(&reader_id)
-        .map(|s| s.closed_promise);
-    if let Some(p) = closed_promise {
-        let _ = settle_promise(vm, p, true, reason);
+        let _ = settle_promise(&mut roots, p, true, reason);
     }
 }
 
-/// Resolve every pending read with `{value: undefined, done: true}`
-/// and resolve the reader's `closed` Promise.  Called when the
-/// stream finalises Closed.
+/// Streams §4.9.2 ReadableStreamClose steps 5–6. Resolving a read result
+/// can run a then getter that releases the lock and replaces reader.closed.
 fn deliver_close_to_reader(vm: &mut VmInner, stream_id: ObjectId) {
     let Some(reader_id) = stream_state(vm, stream_id).reader_id else {
         return;
     };
-    let pending: Vec<ObjectId> =
-        if let Some(reader_state) = vm.readable_stream_reader_states.get_mut(&reader_id) {
-            std::mem::take(&mut reader_state.pending_read_promises)
-                .into_iter()
-                .collect()
-        } else {
-            return;
-        };
+    let Some(reader) = vm.readable_stream_reader_states.get(&reader_id) else {
+        return;
+    };
+    let _ = settle_promise(vm, reader.closed_promise, false, JsValue::Undefined);
+    let pending = std::mem::take(
+        &mut vm
+            .readable_stream_reader_states
+            .get_mut(&reader_id)
+            .expect("attached reader")
+            .pending_read_promises,
+    );
     let mut roots = vm.root_promise_batch(pending.iter().copied());
-    let vm = &mut *roots;
     for p in pending {
-        let result = vm.create_iter_result(JsValue::Undefined, true);
-        let _ = settle_promise(vm, p, false, JsValue::Object(result));
-    }
-    let closed_promise = vm
-        .readable_stream_reader_states
-        .get(&reader_id)
-        .map(|s| s.closed_promise);
-    if let Some(p) = closed_promise {
-        let _ = settle_promise(vm, p, false, JsValue::Undefined);
+        let result = roots.create_iter_result(JsValue::Undefined, true);
+        let _ = settle_promise(&mut roots, p, false, JsValue::Object(result));
     }
 }
 

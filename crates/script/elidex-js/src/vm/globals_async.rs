@@ -20,13 +20,14 @@ impl VmInner {
     pub(super) fn register_promise_global(&mut self) {
         use super::natives_promise::{
             native_promise_constructor, native_promise_prototype_catch,
-            native_promise_prototype_then, native_promise_reject, native_promise_resolve,
+            native_promise_prototype_then, native_promise_reject,
         };
         use super::natives_promise_combinator::{
             native_promise_all, native_promise_all_settled, native_promise_any,
             native_promise_prototype_finally, native_promise_race,
         };
 
+        use super::natives_promise_resolve::native_promise_resolve;
         // Promise.prototype with `.then` / `.catch` / `.finally`.
         let proto_id = self.create_object_with_methods(&[
             ("then", native_promise_prototype_then as NativeFn),
@@ -39,6 +40,7 @@ impl VmInner {
         // — NewTarget undefined throws TypeError, enforced at dispatch
         // via `CallShape::ConstructorOnly`).
         let ctor_id = self.create_constructor_only_function("Promise", native_promise_constructor);
+        self.promise_constructor = Some(ctor_id);
         let proto_key = PropertyKey::String(self.well_known.prototype);
         self.define_shaped_property(
             ctor_id,
@@ -54,6 +56,16 @@ impl VmInner {
             PropertyValue::Data(JsValue::Object(ctor_id)),
             PropertyAttrs::METHOD,
         );
+
+        self.promise_constructor_slot =
+            self.get_object(proto_id)
+                .storage
+                .shape_id()
+                .and_then(|shape| {
+                    self.shapes[shape as usize]
+                        .lookup(ctor_key)
+                        .map(|(slot, _)| (shape, slot))
+                });
 
         // Static methods: resolve / reject / all / allSettled / race / any.
         for (name, func) in [
