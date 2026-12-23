@@ -1025,18 +1025,10 @@ impl VmInner {
                 // It only starts the call: an error here is a VM invariant
                 // violation, propagated and not made catchable.
                 Op::InitializeFields => self.op_initialize_fields()?,
-                Op::SetPrototype => {
-                    // `[child parent -- child]` — set child.[[Prototype]] = parent.
-                    // parent must be Object or Null. Used by class-chain setup
-                    // (\[C16\] constructorParent / protoParent wiring). Narrow
-                    // fast path: `child` is always a freshly-allocated, extensible
-                    // ctor or prototype object emitted within compile_class, so
-                    // the OrdinarySetPrototypeOf non-extensible + cycle checks
-                    // can't fire here by construction. User-facing
-                    // `Object.setPrototypeOf` takes the full spec path via
-                    // `native_object_set_prototype_of` (which performs both
-                    // checks) — do NOT reuse this opcode for user-controlled
-                    // receivers.
+                Op::SetPrototype | Op::SetLiteralPrototype => {
+                    // Class setup and object initializers both have a fresh,
+                    // extensible receiver that cannot yet be in the parent
+                    // chain. Object.setPrototypeOf needs the full checks.
                     let parent = self.pop()?;
                     let child = self.peek()?;
                     let JsValue::Object(child_id) = child else {
@@ -1047,6 +1039,8 @@ impl VmInner {
                     let new_proto: Option<ObjectId> = match parent {
                         JsValue::Object(id) => Some(id),
                         JsValue::Null => None,
+                        // §13.2.5.6 step 7.b leaves the literal unchanged.
+                        _ if op == Op::SetLiteralPrototype => continue,
                         _ => {
                             // Spec-aligned class-heritage wording (ECMA-262
                             // §15.7.14 ClassDefinitionEvaluation step 8.h.ii
