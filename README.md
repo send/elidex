@@ -13,7 +13,6 @@ An experimental browser engine written in Rust.
 crates/
   core/
     elidex-plugin/          Plugin traits, registry, CSS property handler system
-    elidex-plugin-macros/   Procedural macros for plugin system
     elidex-ecs/             ECS-based DOM storage
     elidex-render/          Rendering backend (Vello + wgpu)
   css/
