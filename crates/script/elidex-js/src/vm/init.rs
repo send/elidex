@@ -227,6 +227,8 @@ impl Vm {
                 weak_map_prototype: None,
                 weak_set_prototype: None,
                 iterator_prototype: None,
+                async_iterator_prototype: None,
+                async_from_sync_prototype: None,
                 array_iterator_prototype: None,
                 string_iterator_prototype: None,
                 // Placeholder — immediately replaced by register_globals().

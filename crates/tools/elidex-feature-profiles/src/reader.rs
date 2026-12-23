@@ -155,15 +155,13 @@ mod tests {
         );
         // Workspace proc-macro member: both parentheses.
         assert_eq!(
-            parse_line(
-                "elidex-plugin-macros v0.1.0 (proc-macro) (/w/crates/core/elidex-plugin-macros)||"
-            )
-            .unwrap(),
+            parse_line("example-macros v0.1.0 (proc-macro) (/w/crates/core/example-macros)||")
+                .unwrap(),
             (
                 key(
-                    "elidex-plugin-macros",
+                    "example-macros",
                     "0.1.0",
-                    Some("/w/crates/core/elidex-plugin-macros")
+                    Some("/w/crates/core/example-macros")
                 ),
                 set(&[])
             )
