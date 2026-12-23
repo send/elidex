@@ -6,6 +6,7 @@
 
 #![cfg(feature = "engine")]
 
+use elidex_custom_elements::{CEState, CustomElementState};
 use elidex_ecs::EcsDom;
 use elidex_script_session::SessionCore;
 
@@ -796,4 +797,94 @@ fn attribute_key_observed_names_are_exact_during_upgrade_and_mutation() {
         "log.join(',')",
     );
     assert_eq!(out, "true:null:before,true:before:null,true:null:after");
+}
+
+// --- Instance fields (ECMA-262 §13.3.7.1 SuperCall evaluation step 12) ---
+
+#[test]
+fn instance_fields_of_a_constructed_and_a_created_element() {
+    let out = run("class X extends HTMLElement { n = 1 } \
+         customElements.define('x-a', X); \
+         var made = new X(); var created = document.createElement('x-a'); \
+         [made.n, created.n, created instanceof X, Object.keys(created).join()].join(':');");
+    assert_eq!(out, "1:1:true:n");
+}
+
+/// Upgrading constructs with the element's existing wrapper as the object
+/// `super()` returns (HTML §3.2.3 step 16), so the fields go on it, before
+/// the callback reaction queued by the upgrade runs.
+#[test]
+fn instance_fields_of_an_upgraded_element() {
+    let out = run_then_read(
+        "document.body.innerHTML = '<x-a></x-a>'; \
+         globalThis.el = document.querySelector('x-a'); \
+         globalThis.before = el.n; globalThis.seen = 'not connected'; \
+         class X extends HTMLElement { n = 1; connectedCallback() { seen = this.n; } } \
+         customElements.define('x-a', X);",
+        "[before === undefined, el.n, el === document.querySelector('x-a'), el instanceof customElements.get('x-a'), seen].join(':');",
+    );
+    assert_eq!(out, "true:1:true:true:1");
+}
+
+/// HTML §4.13.5 step 11: an exception from constructing leaves the element
+/// not customized, and the reactions of the next elements still run.
+#[test]
+fn a_throwing_instance_field_fails_only_its_own_upgrade() {
+    let mut vm = Vm::new();
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    let doc = build_doc(&mut dom);
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    vm.eval(
+        "globalThis.tries = 0; globalThis.connected = 0; \
+         document.body.innerHTML = '<x-a></x-a><x-b></x-b><x-b></x-b>'; \
+         customElements.define('x-a', class extends HTMLElement { \
+             a = ++tries; x = (() => { throw 1 })(); \
+             connectedCallback() { connected++; } }); \
+         globalThis.first = true; \
+         customElements.define('x-b', class extends HTMLElement { \
+             x = (() => { if (first) { first = false; throw 1 } return 2 })(); });",
+    )
+    .unwrap();
+    let out = vm
+        .eval(
+            "var bs = document.querySelectorAll('x-b'); \
+             [tries, connected, 'x' in document.querySelector('x-a'), bs[0].x, bs[1].x].join(':');",
+        )
+        .unwrap();
+    let JsValue::String(sid) = out else {
+        panic!("expected string, got {out:?}")
+    };
+    assert_eq!(vm.inner.strings.get_utf8(sid), "1:0:false::2");
+    vm.unbind();
+
+    let state = |entity| {
+        dom.world()
+            .get::<&CustomElementState>(entity)
+            .expect("a custom element state")
+            .state
+    };
+    let [a] = dom.query_by_tag("x-a")[..] else {
+        panic!("expected one x-a")
+    };
+    // The specification leaves "precustomized" (step 11.2); the state machine
+    // records "failed".
+    assert_eq!(state(a), CEState::Failed);
+    let mut b: Vec<_> = dom.query_by_tag("x-b").into_iter().map(state).collect();
+    b.sort_by_key(|state| *state == CEState::Custom);
+    assert_eq!(b, [CEState::Failed, CEState::Custom]);
+}
+
+/// A field is defined, not assigned (ECMA-262 §7.3.32 DefineField step 6.b),
+/// so one named as a reflecting attribute does not reach the setter.
+#[test]
+fn an_instance_field_does_not_reach_a_reflecting_setter() {
+    let out = run("class X extends HTMLElement { title = 'x' } \
+         customElements.define('x-a', X); var el = document.createElement('x-a'); \
+         [Object.prototype.hasOwnProperty.call(el, 'title'), el.title, \
+          el.getAttribute('title') === null].join(':');");
+    assert_eq!(out, "true:x:true");
 }
