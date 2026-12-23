@@ -26,7 +26,8 @@ pub(crate) fn drop_unplaced(
 
 /// Where the rows of a laid out table are, in the table's own axes.
 pub(crate) struct RowTracks<'a> {
-    /// Start of the first column and end of the last one, along the inline axis.
+    /// Start of the first column, and the extent from there to the end of the last one,
+    /// along the inline axis.
     pub(crate) inline: (f32, f32),
     /// Where the row offsets count from, along the block axis.
     pub(crate) block_origin: f32,
@@ -56,12 +57,12 @@ impl RowTracks<'_> {
 
     fn set_box(&self, dom: &mut EcsDom, entity: Entity, first: usize, last: usize) {
         let block = self.block_origin + self.offsets[first];
-        let extent = self.offsets[last] + self.heights[last] - self.offsets[first];
-        let (start, end) = self.inline;
+        let block_extent = self.offsets[last] + self.heights[last] - self.offsets[first];
+        let (inline, inline_extent) = self.inline;
         let content = if self.horizontal {
-            Rect::new(start, block, end - start, extent)
+            Rect::new(inline, block, inline_extent, block_extent)
         } else {
-            Rect::new(block, start, extent, end - start)
+            Rect::new(block, inline, block_extent, inline_extent)
         };
         dom.set_layout_box(
             entity,

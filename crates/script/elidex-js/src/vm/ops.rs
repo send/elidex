@@ -854,6 +854,7 @@ impl VmInner {
                 this_mode,
                 name: name_id,
                 this_env,
+                instance_elements: None,
             }),
             storage: super::value::PropertyStorage::shaped(super::shape::ROOT_SHAPE),
             prototype: self.function_prototype,

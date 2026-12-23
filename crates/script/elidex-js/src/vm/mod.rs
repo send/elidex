@@ -40,6 +40,7 @@ pub mod host_data;
 pub(crate) mod ic;
 mod init;
 mod inner;
+mod instance_elements;
 pub mod interpreter;
 mod interpreter_call;
 mod lifecycle;

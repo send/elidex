@@ -152,7 +152,7 @@ at `3cbd5b88`, behind #653's wrapper `call_dispatch` `:29`): no arm changes but 
 | SuperCall's argument evaluation (step 4) and `op_super_call_spread`'s layout and inline cache | umbrellas 1a / 1b ([C13]; §4.2, family homes) |
 | The 11 stale upgrade-step cites in `elidex-custom-elements` (P-11) | `#11-ce-upgrade-returned-object-typeerror` (L3; two facets per PM 805 / PM 808: these cites and the state after a failed upgrade) |
 | Per-NativeError prototypes | `#11-vm-native-error-prototypes` (E1 / E2) |
-| Instance fields (SuperCall step 12, §10.2.2 step 6.b) | Slice 2ab of `#11-step9-class-extras` (R-JS leaves the seam, E-10) |
+| Instance fields (SuperCall step 12, §10.2.2 step 6.b) | Public fields: `2026-12-vm-class-instance-fields.md`. The private half: Slice 2ab of `#11-step9-class-extras` (E-10) |
 | Lexical `super` / `new.target` through arrows | `#11-vm-arrow-lexical-super` (S), `#11-vm-arrow-lexical-new-target` (N); R-JS decides the representation with them (E-4) |
 
 ### §1.4 Premise corrections
@@ -276,8 +276,10 @@ not omitted). The edges E-n are the cells' subjects (§2.2).
   (before argument conversion), a stated pre-existing deviation that R-NAT removes.
 - **E-9 CP-1.** P0a-1's `rl_cp1_entry_failure_no_callee_effect` enters through `call_construct_native` and
   `construct_synchronous` (R-JS-3 re-points it to `construct`, §8.1); it stays green, with the stronger reading "no allocation either".
-- **E-10 instance-field seam.** SuperCall step 12 / §10.2.2 step 6.b InitializeInstanceElements: R-JS puts
-  one call point after BindThisValue (derived) and after OrdinaryCallBindThis (base), empty until Slice 2ab.
+- **E-10 instance-field seam.** SuperCall step 12 / §10.2.2 step 6.b InitializeInstanceElements is
+  `Op::InitializeFields` (`2026-12-vm-class-instance-fields.md` §4.3), one per point: at offset 0 of a base constructor
+  that has instance fields, so after OrdinaryCallBindThis, and right after `super()` in a derived one, so after
+  BindThisValue. R-JS adds no Rust call for it and keeps that order. E-10's wording was amended by PM 2172.
 - **E-11 Call mode (NewTarget undefined).** The specification has four behaviours, per constructor (table
   in §4.3): `Array(3)`, `Error('m')` and the rest of the Error family substitute the active function and
   create; `Date()`, `String(x)`, `Number(x)`, `Boolean(x)` return a primitive and create nothing;
@@ -302,7 +304,7 @@ not omitted). The edges E-n are the cells' subjects (§2.2).
 | ECMA-262 §9.1.1.3.1 BindThisValue ( envRecord, value ) | 2-4 | already initialized → ReferenceError | `dispatch_super_inner` | ✓ | yes |
 | ECMA-262 §9.1.1.3.3 GetThisBinding ( ) | 2-3 | uninitialized → ReferenceError | `Op::PushThis`; the entry's derived return | ✓ | yes |
 | ECMA-262 §9.4.3 GetThisEnvironment ( ) | 1-2 (2.1-2.5) | arrows skip to the enclosing function environment | arrow `captured_this` readers (E-4) | ✓ | yes |
-| ECMA-262 §7.3.33 InitializeInstanceElements ( obj, ctor ) | — | seam only (Slice 2ab) | the entry; `dispatch_super_inner` | ✗ | yes |
+| ECMA-262 §7.3.33 InitializeInstanceElements ( obj, ctor ) | — | unchanged by R-JS and R-NAT (E-10) | `Op::InitializeFields` | ✗ | yes |
 | ECMA-262 §10.5.13 [[Construct]] ( argList, newTarget ) | 7-11 | trap undefined → `Construct(target, argList, newTarget)` (7.1); otherwise the trap is called (9); no receiver in either | future `#11-vm-proxy-reflect` caller of the entry | ✗ | yes |
 | ECMA-262 §28.1.2 Reflect.construct ( target, args [ , newTarget ] ) | 1-5 | newTarget ≠ target | future caller of the entry | ✗ | yes |
 | ECMA-262 §20.5.1.1 Error ( message [ , options ] ) | 1-2 | NewTarget undefined → the active function; creation before ToString | `error_entry` | ✓ | yes |
@@ -327,13 +329,13 @@ exists. `✗` rows are seams for future callers, not this program's behaviour. B
 split-default range: the program is split (§4), and each per-PR plan carries its own map over its rows. **Row
 → PR** (one owner per row, or per step where a row has two). R-JS: EvaluateNew, Construct, §10.2.2,
 OrdinaryCallBindThis, §10.4.1.2, GetPrototypeFromConstructor, SuperCall, BindThisValue, GetThisBinding,
-GetThisEnvironment, the InitializeInstanceElements seam, Web IDL §3.12 and HTML §4.13.5 / §4.13.4
+GetThisEnvironment, Web IDL §3.12 and HTML §4.13.5 / §4.13.4
 (`invoke_upgrade`; step 11.4's TypeError included, PM 805). R-NAT core: OrdinaryCreateFromConstructor, OrdinaryObjectCreate, MakeBasicObject and the
 nine ECMA-262 constructor rows. R-NAT host: Web IDL §3.7.1, WASM JS API §5.10 and HTML §3.2.3. Split by step:
 §10.3.2 / §10.3.3 (R-JS centralises the native arm; R-NAT core's flip makes `thisArg` *uninitialized*, §10.3.2
 step 1 / §10.3.3 step 11) and Web IDL §3.8 (steps 2-3 = phase 1, R-JS; steps 4-9 = phase 2, R-NAT core; each
-member's call, R-NAT host). The ✗ rows' behaviour is no PR's: of them, R-JS owns only the §7.3.33
-row's call point (E-10), and its steps are Slice 2ab's. Why R-NAT is one PR over two groups, and how it is
+member's call, R-NAT host). The ✗ rows' behaviour is no PR's of this umbrella: the §7.3.33 row is
+`Op::InitializeFields` (E-10), and its private steps are Slice 2ab's. Why R-NAT is one PR over two groups, and how it is
 assembled and reviewed: §4.5 (PM 675). The `WASM JS API 2` label is the one `webref coverage-map` prints;
 `preflight.py` does not map it (a soft warning), so that row's number was checked by `webref heading
 wasm-js-api-2 5` and its step by `webref body wasm-js-api-2 error-objects`.
@@ -392,7 +394,7 @@ derivation; it yields three children, R-JS-1 / R-JS-2 / R-JS-3 (that plan's §1.
 - **JS base.** OrdinaryCreateFromConstructor on the callee side through the helper's phase 1 (§10.2.2
   step 3.a), then OrdinaryCallBindThis.
 - **JS derived.** `this` uninitialized. `Op::PushThis` = GetThisBinding. SuperCall = Construct, then
-  BindThisValue (ReferenceError on the second), then the InitializeInstanceElements seam (E-10).
+  BindThisValue (ReferenceError on the second), then `Op::InitializeFields`, the next instruction (E-10).
 - **Return.** §10.2.2 steps 12-17, one implementation for the inline frame and the nested `run()`.
 - **The this-binding representation** must be readable by an arrow created before `super()` (E-4) and
   must not be a by-value snapshot. The candidate the derivation weighs first is the existing upvalue
@@ -452,8 +454,8 @@ derivation; it yields three children, R-JS-1 / R-JS-2 / R-JS-3 (that plan's §1.
   the frame field `home_class`, its move to the closure, and its threading through both call entry points.
   The split:
   - **R-JS takes** the this-binding axis of both clauses, the carve repo `:293` records ("carved rather
-    than folded into Slice 2ab"): [C11] steps 2-6.a, 6.c and 9-17; [C13] steps 6-9; the call point after each bind (Rev 1.7 (4)).
-  - **Stays with 2ab:** InitializeInstanceElements' body ([C11] step 6.b, [C13] step 12); R-JS places the call points (E-10).
+    than folded into Slice 2ab"): [C11] steps 2-6.a, 6.c and 9-17; [C13] steps 6-9 (Rev 1.7 (4); the call points it adds there are now E-10's instruction).
+  - **Not R-JS's:** InitializeInstanceElements ([C11] step 6.b, [C13] step 12): `Op::InitializeFields` for public fields, Slice 2ab for the private half (E-10).
   - **Stays with 1a / 1b:** [C13] step 4 (ArgumentListEvaluation) and `op_super_call_spread`'s argument
     layout and inline cache. R-JS changes what `dispatch_super_inner` does once the arguments are
     evaluated, not how they are laid out.
@@ -684,7 +686,7 @@ Slot ids are exact matches in the repo ledger (`docs/plans/2026-07-vm-p4-slot-le
 |---|---|---|
 | `#11-ce-upgrade-returned-object-typeerror` | PM `:1049` | narrowed to two facets (PM 805, PM 808). R-JS takes its error-type fix, step 11.4's TypeError in `invoke_upgrade` (`upgrade.rs:321-328`) with the slot's test (§4.2): R-JS's deletion of S-2's pre-read opens the window (`F.prototype = 1` after `define`: a TypeError at the pre-read today, a NotSupportedError at step 11.4 without the fix), in the function R-JS rewrites, and every re-prototyped upgrade reaches step 11.4. The slot keeps two facets in `elidex-custom-elements` (L3; PM 808), which R does not touch (§8.4): P-11's 11 cites (8 by PM 749, 3 by PM 784 (5)) and the state after a failed upgrade (`finalize_failure`); R-JS fires its old trigger ("the next PR touching `upgrade.rs`"), so the narrowed text names the next occasion by an explicit file set that R-JS does not fire (§5.4). Its text's "step 10.4" is 11.4 today |
 | `#11-vm-arrow-lexical-super` (S), `#11-vm-arrow-lexical-new-target` (N) | repo `:287`, `:286` | S already waits on the derived-this derivation's `[[ThisBindingStatus]]` mint; R-JS mints it, decided with S and N (§4.2) |
-| `#11-step9-class-extras` (Slice 2ab; umbrella 3 adopts the same slot) | repo `:321` | R-JS creates the InitializeInstanceElements seam (E-10); 2ab fills it. Umbrella 3 is untouched, with two edges (§4.2, family homes) |
+| `#11-step9-class-extras` (Slice 2ab; umbrella 3 adopts the same slot) | repo `:321` | public fields use `Op::InitializeFields` (E-10); 2ab's private half extends it. Umbrella 3 is untouched, with two edges (§4.2, family homes) |
 | `#11-vm-proxy-reflect` (slice-plan row 10a) | PM `:330` | unblocked by R-NAT, and not before it (§4.2, the R-JS-stage fallback): a caller of the single entry, no receiver. It adds script-level cells for the three behaviours §4.3's Rust-driven cells accept (the non-Object and throwing `prototype`, S-1, the `HTMLElement` sync path); R-NAT's acceptance does not wait for them |
 | `#11-vm-typed-array-create-construct` | PM `:249` | unblocked: TypedArrayCreateFromConstructor calls the entry |
 | Array.from / Array.of (row 9a), PromiseResolve(C) (row 9da) | PM `:248` | unblocked the same way |

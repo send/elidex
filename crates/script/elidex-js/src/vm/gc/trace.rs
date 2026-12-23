@@ -255,6 +255,9 @@ pub(super) fn trace_work_list(
                 if let Some(env) = fo.this_env {
                     mark_object(env.object_id(), obj_marks, work);
                 }
+                if let Some(elements) = &fo.instance_elements {
+                    mark_object(elements.initializer, obj_marks, work);
+                }
             }
             ObjectKind::ThisEnvironment(record, constructor) => {
                 if let Some((home, target)) = constructor {
