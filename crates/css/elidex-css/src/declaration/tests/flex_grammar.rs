@@ -3,6 +3,7 @@ use super::*;
 #[test]
 fn factor_group_and_basis_expand_like_explicit_longhands() {
     for (input, grow, shrink, basis) in [
+        ("max(1,2) min(50%,40px)", "max(1,2)", "1", "min(50%, 40px)"),
         ("0", "0", "1", "0px"),
         ("2", "2", "1", "0px"),
         ("2 0", "2", "0", "0px"),
