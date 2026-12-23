@@ -453,6 +453,51 @@ mod tests {
         assert_eq!(hit_test(&dom, Point::new(50.0, 50.0)), None);
     }
 
+    /// A collapsed flex item and its child have boxes of width 0 (CSS Flexbox 1 §4.4).
+    #[test]
+    fn collapsed_flex_item_no_hit() {
+        use elidex_plugin::{Dimension::Length, Visibility::Collapse};
+        let mut dom = EcsDom::new();
+        let mut parent = dom.create_document_root();
+        let mut add = |parent, style: ComputedStyle| {
+            let e = elem(&mut dom, "div");
+            let _ = dom.append_child(parent, e);
+            let _ = dom.world_mut().insert_one(e, style);
+            e
+        };
+        let block = |width, height| ComputedStyle {
+            display: Display::Block,
+            width,
+            height: Length(height),
+            ..Default::default()
+        };
+        let auto = elidex_plugin::Dimension::Auto;
+        parent = add(
+            parent,
+            ComputedStyle {
+                display: Display::Flex,
+                ..Default::default()
+            },
+        );
+        let visible = add(parent, block(Length(50.0), 20.0));
+        let mut style = block(Length(100.0), 60.0);
+        style.visibility = Collapse;
+        let collapsed = add(parent, style);
+        let mut style = block(auto, 60.0);
+        style.visibility = Collapse;
+        let child = add(collapsed, style);
+        let viewport = elidex_plugin::Size::new(300.0, 200.0);
+        crate::layout_tree(&mut dom, viewport, &elidex_text::FontDatabase::new());
+
+        for e in [collapsed, child] {
+            let bb = dom.world().get::<&LayoutBox>(e).unwrap().border_box();
+            assert_eq!(bb, Rect::new(0.0, 0.0, 0.0, 60.0));
+        }
+        let hit = |x, y| hit_test(&dom, Point::new(x, y)).map(|hit| hit.entity);
+        assert_eq!(hit(0.0, 0.0), Some(visible));
+        assert_eq!(hit(0.0, 40.0), Some(parent));
+    }
+
     #[test]
     fn deep_nesting() {
         let mut dom = EcsDom::new();
