@@ -903,7 +903,10 @@ mod tests {
         let table = |initial, maximum| {
             runtime.new_table(
                 WasmTableDescriptor {
-                    element: RefType::nullable(HeapType::Func),
+                    element: RefType {
+                        nullable: true,
+                        heap: HeapType::Func,
+                    },
                     initial,
                     maximum,
                 },
