@@ -1,5 +1,4 @@
-//! Flexbox algorithm phases: line splitting, flexible length resolution,
-//! cross-size resolution, and positioning.
+//! Flexbox algorithm phases: line splitting, cross-size resolution, and positioning.
 
 use elidex_ecs::EcsDom;
 use elidex_layout_block::{clamp_min_max, total_gap, LayoutInput};
