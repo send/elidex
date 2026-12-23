@@ -561,3 +561,10 @@ fn lone_units() {
         "true"
     );
 }
+
+#[test]
+fn single_unit_literal_replacement() {
+    assert_eq!(eval_string("'aaa'.replace('a','$')"), "$aa");
+    assert_eq!(eval_string("'aaa'.replaceAll('a','$')"), "$$$");
+    assert_eq!(eval_string("'aba'.replaceAll('a','a')"), "aba");
+}

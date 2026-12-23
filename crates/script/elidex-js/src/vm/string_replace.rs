@@ -44,6 +44,23 @@ pub(super) fn replace_string(
     let Some(first) = string_index_of(s, needle, 0) else {
         return Ok(JsValue::String(string));
     };
+    // A one-unit template is literal even for a lone '$'. With one-unit
+    // matches, positions cannot overlap or move. No user code can observe
+    // enumeration, so write directly into a copy without a position list.
+    if let (Replacer::Template(id), [unit]) = (&replacer, needle) {
+        if let [replacement] = ctx.get_u16(*id) {
+            let mut result = s.to_vec();
+            result[first] = *replacement;
+            if all {
+                for item in &mut result[first + 1..] {
+                    if item == unit {
+                        *item = *replacement;
+                    }
+                }
+            }
+            return Ok(JsValue::String(ctx.intern_utf16(&result)));
+        }
+    }
     let length = needle.len();
     // §22.1.3.20 steps 9–12. Collect before calling user code. Keep the
     // first match separately so replace needs no list allocation.
@@ -88,6 +105,17 @@ fn append(output: &mut Vec<u16>, units: &[u16]) -> Result<(), VmError> {
     Ok(())
 }
 
+// A callback or groups getter can return an otherwise unreachable object.
+// Keep it live through ToString, which can call back into script.
+fn stringify_result(ctx: &mut NativeContext<'_>, value: JsValue) -> Result<StringId, VmError> {
+    if matches!(value, JsValue::Object(_)) {
+        let mut roots = ctx.vm.push_stack_scope();
+        roots.stack.push(value);
+        return NativeContext::new_call(&mut roots).to_string_val(value);
+    }
+    ctx.to_string_val(value)
+}
+
 fn replacement_for_match(
     ctx: &mut NativeContext<'_>,
     replacer: &Replacer,
@@ -113,15 +141,26 @@ fn replacement_for_match(
                 args.push(record.named_captures);
             }
             let value = ctx.call_function(f, JsValue::Undefined, &args)?;
-            let id = ctx.to_string_val(value)?;
+            let id = stringify_result(ctx, value)?;
             append(output, ctx.get_u16(id))
         }
         Replacer::Template(template) => {
-            let groups = match record.named_captures {
-                JsValue::Undefined => None,
-                value => Some(to_object(ctx.vm, value)?),
-            };
-            get_substitution(ctx, record, string, groups, template, output)
+            if matches!(record.named_captures, JsValue::Undefined) {
+                return get_substitution(ctx, record, string, None, template, output);
+            }
+            // ToObject may create a fresh wrapper. Root it across every Get
+            // and conversion in the template, including abrupt completions.
+            let groups = to_object(ctx.vm, record.named_captures)?;
+            let mut roots = ctx.vm.push_stack_scope();
+            roots.stack.push(JsValue::Object(groups));
+            get_substitution(
+                &mut NativeContext::new_call(&mut roots),
+                record,
+                string,
+                Some(groups),
+                template,
+                output,
+            )
         }
     }
 }
@@ -197,7 +236,7 @@ fn get_substitution(
                 let key = PropertyKey::String(ctx.intern_utf16(&name));
                 let value = ctx.get_property_value(groups, key)?;
                 if !matches!(value, JsValue::Undefined) {
-                    let id = ctx.to_string_val(value)?;
+                    let id = stringify_result(ctx, value)?;
                     append(output, ctx.get_u16(id))?;
                 }
                 i += close;
