@@ -118,6 +118,72 @@ fn supports_groups_survive_top_level_edits_without_exposing_children() {
 }
 
 #[test]
+fn supports_eof_inserted_rule_survives_reparse() {
+    for css in [
+        "a{color:red",
+        "@supports (unknown:x){@page{@top-left{content:'foo\\",
+        "@media screen{a{--x:foo([url(a\\)",
+        "@supports (unknown:x){a{content:'escaped\\'",
+        "@media print{a{content:'closed'",
+        "@supports (unknown:x){a{color:red/*/",
+        "@keyframes k{to{opacity:0",
+        "@supports (unknown:x){@keyframes k{to{opacity:0",
+        "@supports (unknown:x){a{content:'} ",
+        "@supports (unknown:x){a{color:red/* }",
+        "@supports (unknown:x){a{background:url(x",
+        "@supports (unknown:x){@keyframes k{to{--x:a\\",
+    ] {
+        let out = run_with_css(
+            css,
+            r"
+            var s=document.getElementsByTagName('style')[0], sheet=s.sheet;
+            sheet.insertRule('p{color:red}',sheet.cssRules.length);
+            var n=sheet.cssRules.length, written=s.textContent;
+            s.textContent=written+' ';
+            var p=sheet.cssRules[n-1];
+            if(p) {
+                sheet.deleteRule(n-1);
+                sheet.insertRule('p{color:red}',n-1);
+            }
+            [sheet.cssRules.length===n,sheet.cssRules[n-1]?.selectorText,
+             written===s.textContent].join(',');",
+        );
+        assert_eq!(out, "true,p,true", "{css}");
+    }
+}
+
+#[test]
+fn supports_stale_rule_cannot_alias_a_reparsed_child() {
+    for group in ["@supports (unknown:x)", "@media print"] {
+        let out = run_with_css(
+            "a{}",
+            &format!(
+                "
+            var s=document.getElementsByTagName('style')[0], r=s.sheet.cssRules[0];
+            s.textContent='{group}{{b{{color:red}}}}';
+            r.cssText;"
+            ),
+        );
+        assert_eq!(out, "", "{group}");
+    }
+}
+
+#[test]
+fn supports_inserted_rule_stays_removed_across_empty_generations() {
+    let out = run_with_css(
+        "a{}",
+        "var s=document.getElementsByTagName('style')[0], sheet=s.sheet;
+         sheet.insertRule('p{color:red}',1);
+         var r=sheet.cssRules[1], style=r.style;
+         sheet.deleteRule(1);
+         s.textContent=''; var n=sheet.cssRules.length;
+         s.textContent='b{} c{color:blue}';
+         [n,r.cssText,style.getPropertyValue('color'),sheet.cssRules[1].selectorText].join(',');",
+    );
+    assert_eq!(out, "0,,,c");
+}
+
+#[test]
 fn css_rules_length_matches_input() {
     let out = run_with_css(
         "div { color: red; } p { color: blue; } span { display: none; }",

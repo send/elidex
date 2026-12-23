@@ -3,6 +3,8 @@
 //! Uses the `cssparser` crate for tokenization and rule-level parsing,
 //! delegating property value parsing to [`crate::declaration`].
 
+mod eof;
+
 use cssparser::{
     AtRuleParser, CowRcStr, DeclarationParser, ParseError, Parser, ParserInput, ParserState,
     QualifiedRuleParser, RuleBodyItemParser, RuleBodyParser, StyleSheetParser,
@@ -92,7 +94,7 @@ pub struct CssRule {
 /// `@keyframes` rules are extracted into [`Stylesheet::keyframes_raw`].
 #[must_use]
 pub fn parse_stylesheet(css: &str, origin: Origin) -> Stylesheet {
-    parse_sheet(css, origin, None)
+    parse_sheet(css, origin, None, 0)
 }
 
 /// Parse one qualified rule for `CSSStyleSheet.insertRule`. CSSOM §6.1.2
@@ -121,6 +123,7 @@ pub fn parse_single_rule_with_registry(
     let mut input = Parser::new(&mut pi);
     let mut sheet = Stylesheet::default();
     let mut parser = RuleListParser {
+        source_len: trimmed.len(),
         sheet: &mut sheet,
         registry,
         stack: Vec::new(),
@@ -142,18 +145,34 @@ pub fn parse_stylesheet_with_registry(
     origin: Origin,
     registry: &CssPropertyRegistry,
 ) -> Stylesheet {
-    parse_sheet(css, origin, Some(registry))
+    parse_sheet(css, origin, Some(registry), 0)
 }
 
-fn parse_sheet(css: &str, origin: Origin, registry: Option<&CssPropertyRegistry>) -> Stylesheet {
+impl Stylesheet {
+    /// Parse a new CSSOM generation, assigning identities before recording
+    /// references to the rules in the conditional tree.
+    #[must_use]
+    pub fn parse_for_cssom(css: &str, registry: &CssPropertyRegistry, first_id: u64) -> Self {
+        parse_sheet(css, Origin::Author, Some(registry), first_id)
+    }
+}
+
+fn parse_sheet(
+    css: &str,
+    origin: Origin,
+    registry: Option<&CssPropertyRegistry>,
+    next_rule_id: u64,
+) -> Stylesheet {
     let mut pi = ParserInput::new(css);
     let mut input = Parser::new(&mut pi);
     let mut sheet = Stylesheet {
         grammar_registry: registry.map(|r| std::sync::Arc::new(r.snapshot())),
         origin,
+        next_rule_id,
         ..Stylesheet::default()
     };
     let mut parser = RuleListParser {
+        source_len: css.len(),
         sheet: &mut sheet,
         registry,
         stack: Vec::new(),
@@ -163,9 +182,21 @@ fn parse_sheet(css: &str, origin: Origin, registry: Option<&CssPropertyRegistry>
 }
 
 struct RuleListParser<'a> {
+    source_len: usize,
     sheet: &'a mut Stylesheet,
     stack: Vec<GroupId>,
     registry: Option<&'a CssPropertyRegistry>,
+}
+
+impl RuleListParser<'_> {
+    fn at_rule_source(&self, input: &Parser<'_, '_>, start: cssparser::SourcePosition) -> String {
+        let source = input.slice_from(start);
+        if input.position().byte_index() == self.source_len {
+            eof::complete_body(source)
+        } else {
+            format!("{source}}}")
+        }
+    }
 }
 
 /// At-rule kind tag used as the prelude type.
@@ -266,7 +297,7 @@ impl<'i> AtRuleParser<'i> for RuleListParser<'_> {
                 self.sheet.keyframes_raw.push(AtRule {
                     parent,
                     value: (name, body),
-                    source: format!("{}}}", input.slice_from(start)),
+                    source: self.at_rule_source(input, start),
                 });
             }
             AtRuleKind::Page(alternatives) => {
@@ -277,7 +308,7 @@ impl<'i> AtRuleParser<'i> for RuleListParser<'_> {
                 self.sheet.page_rules.push(AtRule {
                     parent,
                     value,
-                    source: format!("{}}}", input.slice_from(start)),
+                    source: self.at_rule_source(input, start),
                 });
             }
         }
@@ -324,7 +355,12 @@ impl<'i> QualifiedRuleParser<'i> for RuleListParser<'_> {
             declarations.extend(decls);
         }
 
-        let body_text = input.slice_from(body_start).trim().to_string();
+        let body = input.slice_from(body_start);
+        let body_text = if input.position().byte_index() == self.source_len {
+            eof::complete_body(body.trim_start())
+        } else {
+            body.trim().to_owned()
+        };
 
         let order = u32::try_from(self.sheet.rules.len()).unwrap_or(u32::MAX);
         let rule_id = self.sheet.next_rule_id;

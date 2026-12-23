@@ -40,10 +40,7 @@
 //! Conditional groups remain in the sheet for edits. Until grouping wrappers
 //! land (#11-css-media-rule), expose only top-level style rules.
 
-use elidex_css::{
-    parse_single_rule_with_registry, parse_stylesheet_with_registry, serialize_stylesheet, Origin,
-    Stylesheet,
-};
+use elidex_css::{parse_single_rule_with_registry, serialize_stylesheet, Stylesheet};
 use elidex_ecs::{EcsDom, Entity, LinkStylesheet};
 use elidex_plugin::JsValue;
 use elidex_script_session::{
@@ -99,13 +96,9 @@ pub(crate) fn with_owner_source<R>(
 /// (`Origin::Author`) — the CSSOM session-cache path
 /// ([`sync_and_get_state`]). The cascade re-collection uses
 /// [`with_owner_source`] directly with an injected compat parser instead.
-pub(crate) fn parse_owner_source(owner: Entity, dom: &EcsDom) -> Stylesheet {
+pub(crate) fn parse_owner_source(owner: Entity, dom: &EcsDom, first_id: u64) -> Stylesheet {
     with_owner_source(owner, dom, |css| {
-        parse_stylesheet_with_registry(
-            css,
-            Origin::Author,
-            elidex_style::default_css_property_registry(),
-        )
+        Stylesheet::parse_for_cssom(css, elidex_style::default_css_property_registry(), first_id)
     })
 }
 
@@ -125,7 +118,8 @@ pub(crate) fn sync_and_get_state<'a>(
         .get(&sheet_entity)
         .is_none_or(|s| s.snapshot_version != version);
     if needs_reparse {
-        let parsed = parse_owner_source(sheet_entity, dom);
+        let parsed = parse_owner_source(sheet_entity, dom, session.cssom_next_rule_id);
+        session.cssom_next_rule_id = parsed.next_rule_id;
         session.cssom_sheets.insert(
             sheet_entity,
             CssomSheetState {
@@ -413,6 +407,8 @@ impl DomApiHandler for InsertRule {
             })?;
         let actual = cssom_insert_position(&state.parsed.rules, index);
         state.parsed.insert_style(actual, new_rule);
+        let next = state.parsed.next_rule_id;
+        session.cssom_next_rule_id = session.cssom_next_rule_id.max(next);
         // No need to renumber `source_order` here: `flush_sheet_mutation`
         // re-serialises the sheet and writes back to the owner's source
         // (`<style>.textContent` or the `<link>` `LinkStylesheet` component),
