@@ -710,3 +710,98 @@ fn a_huge_factor_gives_a_finite_size() {
         assert!(height.is_finite(), "{height}");
     }
 }
+
+/// The automatic minimum (§4.5) is the height of the content at the width of the item, where
+/// the three inline-blocks are in one line of 20, limited by a stated and a maximum height.
+/// The other item takes the whole container, so each item shrinks to its minimum.
+#[test]
+fn the_automatic_minimum_is_measured_at_the_width_of_the_item() {
+    let mut differences = String::new();
+    for (css, want) in [
+        ("", 20.),
+        ("flex:1", 20.),
+        ("flex-basis:100px", 20.),
+        // The content below and above the stated height.
+        ("height:50px", 20.),
+        ("height:15px", 15.),
+        ("max-height:12px", 12.),
+        // A percentage height does not count as content: 60 here.
+        ("height:200%", 20.),
+        ("height:50%", 15.),
+        ("height:200%;max-height:12px", 12.),
+        // Border boxes: padding 10 and the content.
+        ("padding:5px 0", 30.),
+        ("box-sizing:border-box;padding:5px 0", 30.),
+        ("box-sizing:border-box;padding:5px 0;height:50px", 30.),
+        ("box-sizing:border-box;padding:5px 0;height:25px", 25.),
+        ("box-sizing:border-box;padding:5px 0;max-height:22px", 22.),
+        ("overflow:auto", 0.),
+        ("overflow:hidden;height:50px", 0.),
+        // A nested container has its content as well.
+        ("display:flex;height:50px", 20.),
+        ("display:flex;height:15px", 15.),
+    ] {
+        let mut page = Page::new();
+        let container = page.column(page.body, "width:120px;height:30px");
+        page.add(container, "flex:none;height:30px");
+        let item = page.add(container, &format!("min-height:auto;{css}"));
+        for _ in 0..3 {
+            page.add(item, "display:inline-block;width:40px;height:20px");
+        }
+        page.layout();
+        let got = get_layout(&page.dom, item).border_box().size.height;
+        if !close(got, want) {
+            write!(differences, "\n{css}: {got}, not {want}").unwrap();
+        }
+    }
+    assert!(differences.is_empty(), "{differences}");
+}
+
+/// The size from the ratio is the content size of an image: 30 * 40 / 60.
+#[test]
+fn the_automatic_minimum_of_an_image_follows_its_ratio() {
+    for (css, want) in [("width:30px", 20.), ("width:30px;max-height:12px", 12.)] {
+        let mut page = Page::new();
+        let container = page.column(page.body, "height:30px");
+        page.add(container, "flex:none;height:30px");
+        let item = page.add(container, &format!("min-height:auto;{css}"));
+        let image = elidex_ecs::ImageData {
+            width: 60,
+            height: 40,
+            pixels: std::sync::Arc::new(vec![0; 9600]),
+        };
+        page.dom.world_mut().insert_one(item, image).unwrap();
+        page.layout();
+        let got = get_layout(&page.dom, item).content.size.height;
+        assert_eq!(got, want, "{css}");
+    }
+}
+
+/// The cell around the flex container reports the height of the container, not of what is in
+/// it. An anonymous cell has `vertical-align: baseline`, and nothing else in its row has one.
+#[test]
+fn a_flex_container_in_a_table_keeps_its_height() {
+    let mut page = Page::new();
+    let table = page.add(page.body, "display:table");
+    let flex = page.add(table, "display:flex;height:100px;vertical-align:middle");
+    page.add(flex, "width:10px;height:20px");
+    page.layout();
+    let height = |page: &Page, node| get_layout(&page.dom, node).content.size.height;
+    assert_eq!([table, flex].map(|node| height(&page, node)), [100., 100.]);
+
+    let cell = page.add(table, "display:table-cell;vertical-align:top;height:200px");
+    page.layout();
+    let got = [table, flex, cell].map(|node| height(&page, node));
+    assert_eq!(got, [200., 100., 200.]);
+    assert_eq!(y_and_height(&page, flex, table), [0., 100.]);
+
+    // A cell of its own: half of the 200 - 100.
+    let mut page = Page::new();
+    let table = page.add(page.body, "display:table");
+    let middle = page.add(table, "display:table-cell;vertical-align:middle");
+    let flex = page.add(middle, "display:flex;height:100px");
+    page.add(flex, "width:10px;height:20px");
+    page.add(table, "display:table-cell;height:200px");
+    page.layout();
+    assert_eq!(y_and_height(&page, flex, table), [50., 100.]);
+}

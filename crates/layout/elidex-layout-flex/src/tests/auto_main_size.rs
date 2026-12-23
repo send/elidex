@@ -105,8 +105,8 @@ thread_local! {
     static MEASURED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// An item is measured for the size of the container only where its size depends on the
-/// content and the flex base size did not measure it, and then once.
+/// An item is measured only where its base size, its automatic minimum or its contribution
+/// depends on the content, and then once for all of them.
 #[test]
 fn an_item_is_measured_once_for_the_main_size() {
     let dispatch = elidex_layout_block::FormattingDispatch::new(
@@ -122,19 +122,27 @@ fn an_item_is_measured_once_for_the_main_size() {
     let auto = Dimension::Auto;
     let fixed = Dimension::Length(50.);
     let zero = FlexBasis::Length(0.);
-    for (container, basis, height, grow, shrink, want) in [
+    let none = Dimension::ZERO;
+    for (container, basis, height, min, grow, shrink, want) in [
         // The flex base size is measured.
-        (&auto, &FlexBasis::Auto, &auto, 0., 1., 1),
-        (&auto, &FlexBasis::Auto, &auto, 1., 1., 1),
+        (&auto, &FlexBasis::Auto, &auto, &none, 0., 1., 1),
+        (&auto, &FlexBasis::Auto, &auto, &none, 1., 1., 1),
         // `height` is the base size and the contribution.
-        (&auto, &FlexBasis::Auto, &fixed, 0., 1., 0),
-        (&auto, &zero, &auto, 0., 0., 0),
-        (&auto, &zero, &auto, 1., 1., 1),
+        (&auto, &FlexBasis::Auto, &fixed, &none, 0., 1., 0),
+        (&auto, &zero, &auto, &none, 0., 0., 0),
+        (&auto, &zero, &auto, &none, 1., 1., 1),
         // The container's height does not depend on the content.
-        (&fixed, &zero, &auto, 1., 1., 0),
+        (&fixed, &zero, &auto, &none, 1., 1., 0),
+        // The automatic minimum.
+        (&fixed, &zero, &auto, &auto, 1., 1., 1),
+        (&fixed, &FlexBasis::Auto, &auto, &auto, 1., 1., 1),
+        (&fixed, &FlexBasis::Auto, &fixed, &auto, 0., 1., 1),
+        (&auto, &zero, &auto, &auto, 1., 1., 1),
+        (&auto, &FlexBasis::Auto, &auto, &auto, 1., 1., 1),
     ] {
         let item = ComputedStyle {
             height: height.clone(),
+            min_height: min.clone(),
             flex_basis: basis.clone(),
             flex_grow: grow,
             flex_shrink: shrink,
@@ -159,7 +167,110 @@ fn an_item_is_measured_once_for_the_main_size() {
         assert_eq!(
             MEASURED.get(),
             want,
-            "{container:?} {basis:?} {height:?} {grow} {shrink}"
+            "{container:?} {basis:?} {height:?} {min:?} {grow} {shrink}"
         );
+    }
+}
+
+thread_local! {
+    static INNERMOST: std::cell::Cell<Option<Entity>> = const { std::cell::Cell::new(None) };
+    static INNERMOST_LAYOUTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How often the innermost of `depth` nested items is laid out. All but the innermost are
+/// column containers; with `blocks` each of them has a block of a fixed width around it.
+fn innermost_layouts(depth: usize, item: &ComputedStyle, blocks: bool) -> usize {
+    fn dispatch(
+        dom: &mut EcsDom,
+        entity: Entity,
+        input: &LayoutInput<'_>,
+    ) -> elidex_layout_block::LayoutOutcome {
+        if INNERMOST.get() == Some(entity) {
+            INNERMOST_LAYOUTS.set(INNERMOST_LAYOUTS.get() + 1);
+        }
+        if elidex_layout_block::get_style(dom, entity).display == Display::Flex {
+            layout_flex(dom, entity, input, NESTED)
+        } else {
+            elidex_layout_block::block::layout_block_inner(dom, entity, input, NESTED)
+        }
+    }
+    const NESTED: elidex_layout_block::FormattingDispatch =
+        elidex_layout_block::FormattingDispatch::new(
+            dispatch,
+            elidex_layout_block::intrinsic::compute_block_intrinsic,
+        );
+
+    fn add(dom: &mut EcsDom, parent: Entity, style: &ComputedStyle) -> Entity {
+        let node = dom.create_element_ownerless_fixture("div", Attributes::default());
+        assert!(dom.append_child(parent, node));
+        dom.world_mut().insert_one(node, style.clone()).unwrap();
+        node
+    }
+
+    let mut dom = EcsDom::new();
+    let root = dom.create_element_ownerless_fixture("div", Attributes::default());
+    dom.world_mut().insert_one(root, column()).unwrap();
+    let mut parent = root;
+    for level in 1..=depth {
+        let mut style = ComputedStyle {
+            flex_direction: FlexDirection::Column,
+            ..item.clone()
+        };
+        if blocks {
+            style.display = Display::Block;
+            style.width = Dimension::Length(50.);
+        } else if level < depth {
+            style.display = Display::Flex;
+        }
+        parent = add(&mut dom, parent, &style);
+        if blocks && level < depth {
+            parent = add(&mut dom, parent, &column());
+        }
+    }
+    INNERMOST.set(Some(parent));
+    INNERMOST_LAYOUTS.set(0);
+    do_layout_flex(
+        &mut dom,
+        root,
+        100.,
+        None,
+        Point::ZERO,
+        &FontDatabase::new(),
+        0,
+        NESTED,
+    );
+    INNERMOST_LAYOUTS.get()
+}
+
+/// The number of layouts in nested columns (`#11-nested-flex-grid-items-laid-out-twice`).
+#[test]
+fn nested_columns_are_laid_out_this_often() {
+    let powers = |base: usize| (1..=8).map(|n| base.pow(n)).collect::<Vec<_>>();
+    let zero = FlexBasis::Length(0.);
+    for (basis, grow, min, nested, blocks) in [
+        (
+            &zero,
+            1.,
+            Dimension::ZERO,
+            (1..=8).map(|n| 2_usize.pow(n + 1) - 1).collect(),
+            powers(2),
+        ),
+        (&zero, 1., Dimension::Auto, powers(3), powers(2)),
+        (&FlexBasis::Auto, 0., Dimension::ZERO, powers(3), powers(2)),
+    ] {
+        let item = ComputedStyle {
+            display: Display::Block,
+            flex_basis: basis.clone(),
+            flex_grow: grow,
+            flex_shrink: 1.,
+            min_height: min.clone(),
+            ..Default::default()
+        };
+        for (between, want) in [(false, nested), (true, blocks)] {
+            let got: Vec<_> = (1..=8)
+                .map(|depth| innermost_layouts(depth, &item, between))
+                .collect();
+            assert_eq!(got, want, "{basis:?} {grow} {min:?} {between}");
+        }
     }
 }
