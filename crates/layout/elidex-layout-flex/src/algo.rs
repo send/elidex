@@ -123,9 +123,10 @@ pub(crate) fn layout_items_cross(
                     width: ctx.horizontal.then_some(item.final_main),
                     height: (!ctx.horizontal).then_some(item.final_main),
                 },
-                // CSS Flexbox 1 §9.4 (#cross-sizing) step 1 treats an `auto` cross size as
-                // `fit-content`. A stretched item gets the size of its line instead.
-                fit: if ctx.cross_is_inline_width() && !item.stretches() {
+                // CSS Flexbox 1 §9.4 step 7 (#algo-cross-item) treats an `auto` cross size as
+                // `fit-content`. On the item's block axis that is the same as `auto`, so no fit
+                // is asked for there. A stretched item gets the size of its line instead.
+                fit: if item.cross_is_own_inline && !item.stretches() {
                     elidex_layout_block::FitTarget::FitContent
                 } else {
                     elidex_layout_block::FitTarget::None
