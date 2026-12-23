@@ -456,3 +456,27 @@ fn column_with_a_broken_flex_container_keeps_the_height_of_the_search() {
         assert_eq!(first_segment(&dom, owner), (2, 60.15625), "{wrapped}");
     }
 }
+
+/// The search ends at 75, where the first block fits because of the slack.
+#[test]
+fn columns_hold_content_that_the_search_fitted_with_the_slack() {
+    let (mut dom, owner) = page(columns_of(2));
+    add(&mut dom, owner, block(Some(75.01)));
+    add(&mut dom, owner, block(Some(24.99)));
+    lay_out(&mut dom);
+    assert_eq!(first_segment(&dom, owner), (2, 75.01));
+    assert_eq!(get_layout(&dom, owner).content.size.height, 75.01);
+}
+
+#[test]
+fn content_that_fits_with_the_slack_does_not_go_beyond_the_maximum_height() {
+    let (mut dom, owner) = page(ComputedStyle {
+        max_height: Dimension::Length(100.0),
+        ..columns_of(1)
+    });
+    add(&mut dom, owner, block(Some(50.0)));
+    add(&mut dom, owner, block(Some(50.01)));
+    lay_out(&mut dom);
+    assert_eq!(first_segment(&dom, owner), (1, 100.0));
+    assert_eq!(get_layout(&dom, owner).content.size.height, 100.0);
+}

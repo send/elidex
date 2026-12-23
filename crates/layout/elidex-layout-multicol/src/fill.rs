@@ -321,8 +321,9 @@ thread_local! {pub(crate) static BALANCE_LIMIT: std::cell::Cell<(bool, Option<f3
 /// Returns `(fragments, resolved_column_height)`. The height is that of the tallest content
 /// where all of it fits in `geom.count` columns: the columns before a spanner are "shortened
 /// to fit their content" (CSS Multicol L1 §2), and elidex does the same without a spanner.
-/// Otherwise, or if a column does not know where its content ends, it is the height at which
-/// the search ended.
+/// The search also has [`FIT_SLACK`], so that height can be a little above the one it ended
+/// at, but never above `max_height`. A broken child that stands out of its column by more
+/// than the slack, or that does not say where it ends, keeps the height of the search.
 pub fn fill_columns_balanced(
     dom: &mut EcsDom,
     children: &[Entity],
@@ -412,7 +413,11 @@ pub fn fill_columns_balanced(
     let tallest = best_frags
         .iter()
         .try_fold(0.0_f32, |tallest, frag| Some(tallest.max(frag.extent?)));
-    let height = tallest.filter(|&t| fits && t < high).unwrap_or(high);
+    let height = tallest
+        .filter(|&tallest| fits && tallest <= high + FIT_SLACK)
+        .map_or(high, |tallest| {
+            max_height.map_or(tallest, |max| tallest.min(max))
+        });
 
     (best_frags, height)
 }
