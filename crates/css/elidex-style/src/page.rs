@@ -52,6 +52,16 @@ fn sheet_size(value: Option<&&CssValue>, device: Size, ctx: &ResolveContext) -> 
     }
 }
 
+/// Conditional page rules use the device sheet, even after @page changes the area.
+fn print_rules(sheet: &Stylesheet, device: Size) -> impl Iterator<Item = &elidex_css::PageRule> {
+    let media = crate::media_environment(device, elidex_css::media::Medium::Print);
+    sheet
+        .page_rules
+        .iter()
+        .filter(move |leaf| sheet.tree.active(leaf.parent, &media))
+        .map(|leaf| &leaf.value)
+}
+
 fn prepare_geometry(
     sheets: &[&Stylesheet],
     device: PageGeometry,
@@ -69,7 +79,7 @@ fn prepare_geometry(
     let mut candidates = Vec::new();
     let mut boxes: BTreeMap<&str, Vec<CascadeEntry>> = BTreeMap::new();
     for (sheet_index, sheet) in sheets.iter().enumerate() {
-        for (order, rule) in sheet.page_rules.iter().enumerate() {
+        for (order, rule) in print_rules(sheet, device.sheet).enumerate() {
             let mut specificity = None;
             for alternative in rule
                 .alternatives

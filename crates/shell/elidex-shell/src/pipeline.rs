@@ -624,7 +624,13 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
         None,
     );
 
-    let animation_engine = elidex_css_anim::engine::AnimationEngine::from_stylesheets(&stylesheets);
+    let animation_engine = elidex_css_anim::engine::AnimationEngine::from_stylesheets(
+        &stylesheets,
+        &elidex_style::media_environment(
+            Size::new(DEFAULT_VIEWPORT_WIDTH, DEFAULT_VIEWPORT_HEIGHT),
+            elidex_css::media::Medium::Screen,
+        ),
+    );
 
     let mut result = PipelineResult {
         pending_initial_scripts: Some(scripts),
@@ -715,7 +721,10 @@ pub(crate) fn build_pipeline_interactive_with_network(
         None,
     );
 
-    let animation_engine = elidex_css_anim::engine::AnimationEngine::from_stylesheets(&stylesheets);
+    let animation_engine = elidex_css_anim::engine::AnimationEngine::from_stylesheets(
+        &stylesheets,
+        &elidex_style::media_environment(viewport, elidex_css::media::Medium::Screen),
+    );
 
     let mut result = PipelineResult {
         pending_initial_scripts: Some(scripts),
@@ -821,7 +830,10 @@ pub(crate) fn build_pipeline_interactive_shared(
         None,
     );
 
-    let animation_engine = elidex_css_anim::engine::AnimationEngine::from_stylesheets(&stylesheets);
+    let animation_engine = elidex_css_anim::engine::AnimationEngine::from_stylesheets(
+        &stylesheets,
+        &elidex_style::media_environment(viewport, elidex_css::media::Medium::Screen),
+    );
 
     let mut result = PipelineResult {
         pending_initial_scripts: Some(scripts),
@@ -923,7 +935,10 @@ pub(crate) fn build_pipeline_from_loaded_for_activation(
         history_state,
     );
 
-    let animation_engine = elidex_css_anim::engine::AnimationEngine::from_stylesheets(&stylesheets);
+    let animation_engine = elidex_css_anim::engine::AnimationEngine::from_stylesheets(
+        &stylesheets,
+        &elidex_style::media_environment(viewport, elidex_css::media::Medium::Screen),
+    );
 
     let mut result = PipelineResult {
         pending_initial_scripts: Some(scripts),

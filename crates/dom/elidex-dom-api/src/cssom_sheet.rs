@@ -37,18 +37,8 @@
 //!
 //! ## CSSMediaRule deferral
 //!
-//! `@media` blocks are now **retained** by [`elidex_css::parse_stylesheet_with_registry`] —
-//! their inner rules are flattened into `Stylesheet::rules`, each tagged with a
-//! non-empty `media_conditions` chain, so the cascade can gate them (CSS
-//! Conditional §2). The CSSOM grouping tree (`CSSMediaRule` + its nested
-//! `CSSRuleList`) is still **deferred** (`#11-css-media-rule`): until it lands,
-//! `cssRules` exposes only **unconditional** `CSSStyleRule`s and filters out the
-//! flattened `@media` rules (`cssom_visible_count` / `cssom_actual_index`).
-//! This keeps `cssRules` exactly as it was before `@media` retention (no
-//! web-observable regression — the flattened rules must NOT leak in as bogus
-//! top-level rules without their `@media` wrapper). The serialize round-trip
-//! ([`elidex_css::serialize_stylesheet`]) still **preserves** the `@media`
-//! wrappers, so an `insertRule`/`deleteRule` mutation does not drop them.
+//! Conditional groups remain in the sheet for edits. Until grouping wrappers
+//! land (#11-css-media-rule), expose only top-level style rules.
 
 use elidex_css::{
     parse_single_rule_with_registry, parse_stylesheet_with_registry, serialize_stylesheet, Origin,
@@ -277,19 +267,11 @@ fn index_size_error(message: impl Into<String>) -> DomApiError {
 // CSSOM-visible rule view (excludes flattened `@media` rules)
 // ---------------------------------------------------------------------------
 //
-// `Stylesheet::rules` now contains both top-level style rules and the rules
-// flattened out of `@media` blocks (the latter carry a non-empty
-// `media_conditions` chain). The CSSOM `cssRules` list must expose only the
-// former until `CSSMediaRule` lands (`#11-css-media-rule`) — see the module
-// doc. These helpers map between the CSSOM index space (visible rules only)
-// and the actual `Stylesheet::rules` index space.
+// Map visible CSSOM indices to the flattened cascade list.
 
 /// Number of CSSOM-visible (unconditional) rules.
 fn cssom_visible_count(rules: &[elidex_css::CssRule]) -> usize {
-    rules
-        .iter()
-        .filter(|r| r.media_conditions.is_empty())
-        .count()
+    rules.iter().filter(|r| r.parent.is_none()).count()
 }
 
 /// The actual `Stylesheet::rules` index of the `cssom_index`-th visible rule.
@@ -299,7 +281,7 @@ fn cssom_actual_index(rules: &[elidex_css::CssRule], cssom_index: usize) -> Opti
     rules
         .iter()
         .enumerate()
-        .filter(|(_, r)| r.media_conditions.is_empty())
+        .filter(|(_, r)| r.parent.is_none())
         .nth(cssom_index)
         .map(|(actual, _)| actual)
 }
@@ -422,17 +404,15 @@ impl DomApiHandler for InsertRule {
                 "Failed to execute 'insertRule' on 'CSSStyleSheet': index {index} is larger than rule count {visible}"
             )));
         }
-        let mut new_rule =
+        let new_rule =
             parse_single_rule_with_registry(&rule_text, state.parsed.grammar_registry.as_deref())
                 .ok_or_else(|| {
                 syntax_error(
                 "Failed to execute 'insertRule' on 'CSSStyleSheet': the rule could not be parsed",
             )
             })?;
-        new_rule.rule_id = state.parsed.next_rule_id;
-        state.parsed.next_rule_id = state.parsed.next_rule_id.saturating_add(1);
         let actual = cssom_insert_position(&state.parsed.rules, index);
-        state.parsed.rules.insert(actual, new_rule);
+        state.parsed.insert_style(actual, new_rule);
         // No need to renumber `source_order` here: `flush_sheet_mutation`
         // re-serialises the sheet and writes back to the owner's source
         // (`<style>.textContent` or the `<link>` `LinkStylesheet` component),
@@ -483,7 +463,7 @@ impl DomApiHandler for DeleteRule {
                 "Failed to execute 'deleteRule' on 'CSSStyleSheet': index {index} is out of range",
             )));
         };
-        state.parsed.rules.remove(actual);
+        state.parsed.remove_style(actual);
         // No `source_order` renumbering here — the next `sync_and_get_state`
         // re-parses from the post-flush source and assigns fresh sequential
         // values (mirrors `InsertRule` above).

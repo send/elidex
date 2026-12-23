@@ -154,7 +154,7 @@ fn is_valid_custom_property_name(name: &str) -> bool {
     parser
         .expect_ident()
         .is_ok_and(|ident| super::is_custom_property_ident(ident))
-        && parser.is_exhausted()
+        && parser.position().byte_index() == name.len()
 }
 
 /// Serialize a parsed declaration `value` for storage in [`InlineStyle`]

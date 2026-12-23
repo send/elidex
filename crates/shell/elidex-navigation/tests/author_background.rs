@@ -44,7 +44,10 @@ fn loaded_author_backgrounds() {
     assert_eq!(page.stylesheets.len(), 2);
     let sheets: Vec<_> = page.stylesheets.iter().collect();
     elidex_style::resolve_styles(&mut page.dom, &sheets, Size::new(800., 600.));
-    let engine = elidex_css_anim::engine::AnimationEngine::from_stylesheets(&page.stylesheets);
+    let engine = elidex_css_anim::engine::AnimationEngine::from_stylesheets(
+        &page.stylesheets,
+        &elidex_css::media::MediaEnvironment::default(),
+    );
     let frames = &engine.get_keyframes("pulse").unwrap().keyframes;
     assert_eq!(frames.len(), 2);
     assert!(frames.iter().all(|frame| frame

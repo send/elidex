@@ -420,7 +420,9 @@ fn style_sheets<'a>(
         .collect()
 }
 
-fn media_environment(sheet: Size, medium: Medium) -> MediaEnvironment {
+/// Media facts shared by the style cascade and keyframe selection.
+#[must_use]
+pub fn media_environment(sheet: Size, medium: Medium) -> MediaEnvironment {
     MediaEnvironment {
         medium,
         viewport_width: f64::from(sheet.width),

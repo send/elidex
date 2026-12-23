@@ -106,6 +106,18 @@ fn style_sheet_identity_preserved() {
 // --- cssRules -----------------------------------------------------------
 
 #[test]
+fn supports_groups_survive_top_level_edits_without_exposing_children() {
+    let out = run_with_css(
+        "a{} @supports (unknown:x){@media print{p{} @page{size:A4}}} @supports (display:grid){} b{}",
+        "var s=document.getElementsByTagName('style')[0], sheet=s.sheet;
+         sheet.insertRule('div{}',1); sheet.deleteRule(0);
+         [sheet.cssRules.length,sheet.cssRules[0].selectorText,sheet.cssRules[1].selectorText,
+          s.textContent.includes('@supports (unknown:x)'),s.textContent.includes('@page'),
+          s.textContent.includes('@supports (display:grid)')].join(',');");
+    assert_eq!(out, "2,div,b,true,true,true");
+}
+
+#[test]
 fn css_rules_length_matches_input() {
     let out = run_with_css(
         "div { color: red; } p { color: blue; } span { display: none; }",

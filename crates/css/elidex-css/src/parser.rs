@@ -11,11 +11,12 @@ use cssparser::{
 use elidex_plugin::CssPropertyRegistry;
 
 use crate::declaration::{parse_property_value, Declaration, Origin};
-use crate::media::{parse_media_query_list, MediaQueryList};
+use crate::groups::{AtRule, Child, Condition, GroupId, RuleTree};
+use crate::media::parse_media_query_list;
 use crate::page::{self, PageAlternative, PageRule};
 use crate::selector::{parse_selector_list, Selector};
 
-/// Maximum `@media` (conditional group rule) block-nesting depth before a
+/// Maximum combined `@media` and `@supports` nesting depth before a
 /// deeper block is dropped via CSS error recovery. This bounds the recursion
 /// in [`RuleListParser`]'s at-rule handling — a DoS guard for untrusted CSS
 /// (`@media{@media{@media …}}`). It is a **distinct** concern from
@@ -33,14 +34,16 @@ pub struct Stylesheet {
     pub origin: Origin,
     /// Rules in source order.
     pub rules: Vec<CssRule>,
+    /// Ordered roots and conditional groups for CSSOM and leaf activation.
+    pub tree: RuleTree,
     /// Raw `@keyframes` blocks: `(name, body_text)`.
     ///
     /// Extracted during parsing. The body text is the content between
     /// the outer `{ }` braces and must be parsed by the animation handler
     /// (e.g. `elidex_css_anim::parse::parse_keyframes`).
-    pub keyframes_raw: Vec<(String, String)>,
+    pub keyframes_raw: Vec<AtRule<(String, String)>>,
     /// Parsed `@page` rules (CSS Paged Media Level 3).
-    pub page_rules: Vec<PageRule>,
+    pub page_rules: Vec<AtRule<PageRule>>,
     /// Next [`CssRule::rule_id`] to issue when CSSOM `insertRule` extends
     /// this stylesheet at run time (CSSOM §6.1.2). Set to one past
     /// the highest `rule_id` issued during parse so that `insertRule`-
@@ -78,19 +81,8 @@ pub struct CssRule {
     /// heuristic — the heuristic mis-slices selectors that contain
     /// `{` inside an attribute value (e.g. `[data-x="{"]`).
     pub selector_text: String,
-    /// The chain of ancestor `@media` conditions gating this rule, outermost
-    /// first — CSS Conditional Rules §2: a rule inside nested conditional group
-    /// rules "applies only when all of the rules' conditions are true". Empty
-    /// for an unconditional rule (the common case; no allocation). The cascade
-    /// includes this rule's declarations iff every `MediaQueryList` here
-    /// `evaluate`s true against the current `MediaEnvironment`.
-    ///
-    /// `@media`-nested rules are flattened into [`Stylesheet::rules`] in source
-    /// order (CSS Conditional §2 "as though they were at the group rule's
-    /// location") with this chain attached — the spec keeps the grouping tree in
-    /// the CSS object model (`CSSMediaRule`, deferred), separate from cascade
-    /// application, so the cascade stores only the activation predicate.
-    pub media_conditions: Vec<MediaQueryList>,
+    /// Innermost conditional group in the owning stylesheet.
+    pub parent: Option<GroupId>,
 }
 
 #[cfg(any(test, feature = "fixtures"))]
@@ -108,12 +100,8 @@ pub fn parse_stylesheet(css: &str, origin: Origin) -> Stylesheet {
 /// This helper also returns `None` for at-rules it does not support.
 ///
 /// The returned rule has `rule_id = 0` and `source_order = 0`. The
-/// caller (`CSSStyleSheet.insertRule`) overwrites `rule_id` with the
-/// next id from [`Stylesheet::next_rule_id`]; `source_order` is left
-/// alone because `CSSStyleSheet`'s mutator round-trip writes the
-/// updated stylesheet back to `<style>.textContent` and the next
-/// cascade walk re-parses it, assigning fresh sequential
-/// `source_order` values across all rules.
+/// caller assigns the stable ID through [`Stylesheet::insert_style`]. The
+/// edited sheet is serialized and reparsed before the next cascade.
 #[must_use]
 pub fn parse_single_rule(css: &str) -> Option<CssRule> {
     parse_single_rule_with_registry(css, None)
@@ -131,42 +119,14 @@ pub fn parse_single_rule_with_registry(
     }
     let mut pi = ParserInput::new(trimmed);
     let mut input = Parser::new(&mut pi);
-    let mut rules = Vec::new();
-    let mut source_order: u32 = 0;
-    let mut next_rule_id: u64 = 0;
-    let mut keyframes_raw = Vec::new();
-    let mut page_rules = Vec::new();
-    // Strict: the input must be exactly one qualified rule, then end-of-stream.
-    // - A parse error or unsupported at-rule makes this helper reject the input.
-    // - `@keyframes` / `@page` populate the side-channel vecs; `@media` makes
-    //   the at-rule yield `Err` (its `parse_block` returns Err after flattening)
-    //   AND pushes inner rules with non-empty `media_conditions` — both reject:
-    //   a `CSSMediaRule` via `insertRule` is deferred (`#11-css-media-rule`).
-    let (first_ok, has_second) = {
-        let mut rule_parser = RuleListParser {
-            rules: &mut rules,
-            media_stack: Vec::new(),
-            source_order: &mut source_order,
-            next_rule_id: &mut next_rule_id,
-            keyframes_raw: &mut keyframes_raw,
-            page_rules: &mut page_rules,
-            registry,
-        };
-        let mut iter = StyleSheetParser::new(&mut input, &mut rule_parser);
-        let first = iter.next();
-        let second = iter.next();
-        (matches!(first, Some(Ok(()))), second.is_some())
+    let mut sheet = Stylesheet::default();
+    let mut parser = RuleListParser {
+        sheet: &mut sheet,
+        registry,
+        stack: Vec::new(),
     };
-    if !keyframes_raw.is_empty() || !page_rules.is_empty() || has_second || !first_ok {
-        return None;
-    }
-    // Exactly one successful qualified rule; accept only if unconditional
-    // (an `@media`-wrapped rule has `first_ok == false` above, but guard the
-    // condition chain too for defence-in-depth).
-    match rules.len() {
-        1 if rules[0].media_conditions.is_empty() => Some(rules.swap_remove(0)),
-        _ => None,
-    }
+    cssparser::parse_one_rule(&mut input, &mut parser).ok()?;
+    sheet.rules.pop()
 }
 
 /// Parse a CSS string into a [`Stylesheet`], with an explicit handler registry.
@@ -188,55 +148,23 @@ pub fn parse_stylesheet_with_registry(
 fn parse_sheet(css: &str, origin: Origin, registry: Option<&CssPropertyRegistry>) -> Stylesheet {
     let mut pi = ParserInput::new(css);
     let mut input = Parser::new(&mut pi);
-    let mut rules = Vec::new();
-    let mut source_order: u32 = 0;
-    let mut next_rule_id: u64 = 0;
-    let mut keyframes_raw = Vec::new();
-    let mut page_rules = Vec::new();
-
-    {
-        let mut rule_parser = RuleListParser {
-            rules: &mut rules,
-            media_stack: Vec::new(),
-            source_order: &mut source_order,
-            next_rule_id: &mut next_rule_id,
-            keyframes_raw: &mut keyframes_raw,
-            page_rules: &mut page_rules,
-            registry,
-        };
-        // Drive to exhaustion; every produced rule is pushed into `rules` via
-        // `self` (the yielded items are `()`/`Err` sentinels). The block scopes
-        // the `&mut rules` borrow so the `Stylesheet` can take ownership below.
-        for _ in StyleSheetParser::new(&mut input, &mut rule_parser) {}
-    }
-
-    Stylesheet {
+    let mut sheet = Stylesheet {
         grammar_registry: registry.map(|r| std::sync::Arc::new(r.snapshot())),
         origin,
-        rules,
-        keyframes_raw,
-        page_rules,
-        next_rule_id,
-    }
+        ..Stylesheet::default()
+    };
+    let mut parser = RuleListParser {
+        sheet: &mut sheet,
+        registry,
+        stack: Vec::new(),
+    };
+    for _ in StyleSheetParser::new(&mut input, &mut parser) {}
+    sheet
 }
 
-// --- cssparser trait implementations ---
-
 struct RuleListParser<'a> {
-    /// The output sink — ALL produced rules (top-level and `@media`-nested)
-    /// are pushed here in source order, so `source_order` interleaves
-    /// correctly across `@media` boundaries (One-issue-one-way: one collection
-    /// path, like `@keyframes`/`@page` already push via `self`). The
-    /// `StyleSheetParser` driver's yielded items are sentinels (`()`).
-    rules: &'a mut Vec<CssRule>,
-    /// The current chain of enclosing `@media` conditions (outermost first),
-    /// pushed/popped as the parser descends into / ascends out of `@media`
-    /// blocks. Each rule produced is tagged with a clone of this chain.
-    media_stack: Vec<MediaQueryList>,
-    source_order: &'a mut u32,
-    next_rule_id: &'a mut u64,
-    keyframes_raw: &'a mut Vec<(String, String)>,
-    page_rules: &'a mut Vec<PageRule>,
+    sheet: &'a mut Stylesheet,
+    stack: Vec<GroupId>,
     registry: Option<&'a CssPropertyRegistry>,
 }
 
@@ -246,19 +174,11 @@ enum AtRuleKind {
     Keyframes(String),
     /// `@page <selectors>` — prelude text for page pseudo-classes.
     Page(Vec<PageAlternative>),
-    /// `@media <media-query-list>` — the parsed condition (CSS Conditional
-    /// Rules §5). The block's inner rules are flattened into [`Stylesheet::rules`]
-    /// each tagged with this condition appended to the ancestor chain.
-    Media(MediaQueryList),
+    Group(Condition),
 }
 
-/// `@keyframes` and `@page` rules are parsed and stored in their respective
-/// fields; `@media` blocks are flattened into `rules` (each inner rule tagged
-/// with its condition chain). All other at-rules are silently dropped.
-///
-/// `AtRule = ()` (a sentinel): produced rules are pushed into `self.rules`, not
-/// returned via the `StyleSheetParser` item, so a single `@media` block can
-/// yield many rules with continuous `source_order`.
+/// All leaves are stored once, in source order. Only qualified rules yield
+/// success to the CSSOM single-style-rule parser.
 impl<'i> AtRuleParser<'i> for RuleListParser<'_> {
     type Prelude = AtRuleKind;
     type AtRule = ();
@@ -305,7 +225,13 @@ impl<'i> AtRuleParser<'i> for RuleListParser<'_> {
             let start_pos = input.position();
             while input.next_including_whitespace_and_comments().is_ok() {}
             let prelude_text = input.slice_from(start_pos).trim();
-            Ok(AtRuleKind::Media(parse_media_query_list(prelude_text)))
+            Ok(AtRuleKind::Group(Condition::Media(parse_media_query_list(
+                prelude_text,
+            ))))
+        } else if name.eq_ignore_ascii_case("supports") {
+            let matches = crate::supports::prelude(input, self.registry)
+                .map_err(|()| input.new_custom_error(()))?;
+            Ok(AtRuleKind::Group(Condition::Supports(matches)))
         } else {
             Err(input.new_custom_error(()))
         }
@@ -314,55 +240,47 @@ impl<'i> AtRuleParser<'i> for RuleListParser<'_> {
     fn parse_block<'t>(
         &mut self,
         prelude: Self::Prelude,
-        _start: &ParserState,
+        start: &ParserState,
         input: &mut Parser<'i, 't>,
     ) -> Result<Self::AtRule, ParseError<'i, ()>> {
+        let parent = self.stack.last().copied();
+        let start = start.position();
         match prelude {
-            AtRuleKind::Media(query) => {
-                // CSS Conditional Rules §2: the block's rules apply "as though
-                // they were at the group rule's location" → flatten them into
-                // `self.rules` (in source order, continuous `source_order`) with
-                // the condition pushed onto the ancestor chain, so the cascade
-                // gates each on the full chain. Recurse with the SAME parser so
-                // nested `@media` deepens the chain and reuses the qualified-rule
-                // / declaration machinery (no raw-text re-parse).
-                if self.media_stack.len() >= MAX_AT_RULE_NESTING_DEPTH {
-                    // DoS guard: drop the over-deep block (CSS error recovery).
-                    while input.next_including_whitespace_and_comments().is_ok() {}
-                } else {
-                    self.media_stack.push(query);
-                    for _ in StyleSheetParser::new(input, &mut *self) {}
-                    self.media_stack.pop();
+            AtRuleKind::Group(condition) => {
+                if self.stack.len() >= MAX_AT_RULE_NESTING_DEPTH {
+                    return Err(input.new_custom_error(()));
                 }
+                let header = input.slice_from(start).to_owned();
+                let id = self.sheet.tree.create(parent, condition, header);
+                self.stack.push(id);
+                for _ in StyleSheetParser::new(input, &mut *self) {}
+                self.stack.pop();
             }
             AtRuleKind::Keyframes(name) => {
-                // Collect the raw block text for the animation handler.
-                let start_pos = input.position();
+                let body_start = input.position();
                 while input.next_including_whitespace_and_comments().is_ok() {}
-                let body = input.slice_from(start_pos).to_string();
-                // The keyframes side-channel carries no media condition, and its
-                // consumer registers every entry unconditionally — so a
-                // `@keyframes` nested inside a (possibly non-matching) `@media`
-                // must NOT be side-channeled (it would animate regardless of the
-                // condition, CSS Conditional Rules §2 violation). Drop it inside
-                // any `@media` (matches pre-`@media`-retention behavior, where the
-                // whole `@media` block was skipped). Conditional `@keyframes`/
-                // `@page` support is a follow-up (`#11-css-media-conditional-side-rules`).
-                if self.media_stack.is_empty() {
-                    self.keyframes_raw.push((name, body));
-                }
+                let body = input.slice_from(body_start).to_owned();
+                self.sheet
+                    .tree
+                    .append(parent, Child::Keyframes(self.sheet.keyframes_raw.len()));
+                self.sheet.keyframes_raw.push(AtRule {
+                    parent,
+                    value: (name, body),
+                    source: format!("{}}}", input.slice_from(start)),
+                });
             }
             AtRuleKind::Page(alternatives) => {
-                // Conditional side rules remain scoped to #11-css-media-conditional-side-rules.
-                if self.media_stack.is_empty() {
-                    self.page_rules
-                        .push(page::parse_body(input, alternatives, self.registry));
-                }
+                let value = page::parse_body(input, alternatives, self.registry);
+                self.sheet
+                    .tree
+                    .append(parent, Child::Page(self.sheet.page_rules.len()));
+                self.sheet.page_rules.push(AtRule {
+                    parent,
+                    value,
+                    source: format!("{}}}", input.slice_from(start)),
+                });
             }
         }
-
-        // Return Err so the `StyleSheetParser` item is empty — every produced
-        // rule was pushed into `self.rules` (or a side-channel field).
         Err(input.new_custom_error(()))
     }
 }
@@ -372,8 +290,8 @@ impl<'i> QualifiedRuleParser<'i> for RuleListParser<'_> {
     /// CSSOM `CSSStyleRule.cssText` / `selectorText` can return the source
     /// text without re-implementing selector serialisation.
     type Prelude = (Vec<Selector>, String);
-    /// Sentinel (`()`): the produced [`CssRule`] is pushed into `self.rules`
-    /// (tagged with the current `media_stack` chain), not returned — see the
+    /// Sentinel (`()`): the produced [`CssRule`] is pushed into `self.sheet.rules`
+    /// (tagged with the enclosing conditional group), not returned — see the
     /// `AtRuleParser` impl doc.
     type QualifiedRule = ();
     type Error = ();
@@ -408,29 +326,25 @@ impl<'i> QualifiedRuleParser<'i> for RuleListParser<'_> {
 
         let body_text = input.slice_from(body_start).trim().to_string();
 
-        let order = *self.source_order;
-        *self.source_order = self.source_order.saturating_add(1);
-        let rule_id = *self.next_rule_id;
-        *self.next_rule_id = self.next_rule_id.saturating_add(1);
-
+        let order = u32::try_from(self.sheet.rules.len()).unwrap_or(u32::MAX);
+        let rule_id = self.sheet.next_rule_id;
+        self.sheet.next_rule_id = rule_id.saturating_add(1);
         let source_text = if body_text.is_empty() {
             format!("{selector_text} {{ }}")
         } else {
             format!("{selector_text} {{ {body_text} }}")
         };
 
-        // Push into the shared sink, tagged with the enclosing `@media` chain
-        // (empty for an unconditional rule). The chain is cloned per rule so
-        // sibling rules in the same block carry an independent condition list.
-        let media_conditions = self.media_stack.clone();
-        self.rules.push(CssRule {
+        let parent = self.stack.last().copied();
+        self.sheet.tree.append(parent, Child::Style(rule_id));
+        self.sheet.rules.push(CssRule {
             selectors,
             declarations,
             source_order: order,
             rule_id,
             source_text,
             selector_text,
-            media_conditions,
+            parent,
         });
         Ok(())
     }
@@ -541,11 +455,11 @@ mod tests {
         // The `div` rule from inside @media, tagged with the `screen` condition.
         assert_eq!(ss.rules[0].selector_text, "div");
         assert_eq!(ss.rules[0].declarations[0].property, "color");
-        assert_eq!(ss.rules[0].media_conditions.len(), 1);
+        assert_eq!(ss.tree.depth(ss.rules[0].parent), 1);
         // The sibling `p` rule, unconditional, keeps its later source order.
         assert_eq!(ss.rules[1].selector_text, "p");
         assert_eq!(ss.rules[1].declarations[0].property, "display");
-        assert!(ss.rules[1].media_conditions.is_empty());
+        assert!(ss.rules[1].parent.is_none());
         assert!(ss.rules[0].source_order < ss.rules[1].source_order);
     }
 
@@ -557,8 +471,8 @@ mod tests {
         let css = "div { color: red } @media screen { div { color: blue } }";
         let ss = parse_stylesheet(css, Origin::Author);
         assert_eq!(ss.rules.len(), 2);
-        assert!(ss.rules[0].media_conditions.is_empty()); // bare `div{red}`
-        assert_eq!(ss.rules[1].media_conditions.len(), 1); // `@media` `div{blue}`
+        assert!(ss.rules[0].parent.is_none()); // bare `div{red}`
+        assert_eq!(ss.tree.depth(ss.rules[1].parent), 1); // `@media` `div{blue}`
         assert!(ss.rules[0].source_order < ss.rules[1].source_order); // blue wins
     }
 
@@ -569,7 +483,7 @@ mod tests {
         assert_eq!(ss.rules.len(), 1);
         assert_eq!(ss.rules[0].selector_text, "x");
         // Both ancestor conditions are retained, outermost first.
-        assert_eq!(ss.rules[0].media_conditions.len(), 2);
+        assert_eq!(ss.tree.depth(ss.rules[0].parent), 2);
     }
 
     #[test]
@@ -592,7 +506,7 @@ mod tests {
         // Either the rule is dropped (over cap) or retained with a bounded
         // chain; the contract is "no panic" + bounded depth.
         for rule in &ss.rules {
-            assert!(rule.media_conditions.len() <= MAX_AT_RULE_NESTING_DEPTH);
+            assert!(ss.tree.depth(rule.parent) <= MAX_AT_RULE_NESTING_DEPTH);
         }
         // A sane nesting depth still parses + retains the chain.
         let ok = parse_stylesheet(
@@ -600,30 +514,55 @@ mod tests {
             Origin::Author,
         );
         assert_eq!(ok.rules.len(), 1);
-        assert_eq!(ok.rules[0].media_conditions.len(), 2);
+        assert_eq!(ok.tree.depth(ok.rules[0].parent), 2);
     }
 
     #[test]
-    fn conditional_keyframes_and_page_are_not_side_channeled() {
-        // CSS Conditional §2: a `@keyframes`/`@page` nested inside `@media` must
-        // not be registered unconditionally (the side-channels carry no media
-        // condition). They are dropped (matching pre-retention behavior); only
-        // top-level `@keyframes`/`@page` reach the side-channels.
-        let ss = parse_stylesheet(
-            "@media print { @keyframes spin { from { opacity: 0 } to { opacity: 1 } } } \
-             @keyframes fade { from { opacity: 0 } to { opacity: 1 } }",
+    fn conditional_side_rules_keep_their_parent() {
+        let sheet = parse_stylesheet(
+            "@supports (display:grid) { @media print { @keyframes spin {} @page { size:A4 } } }",
             Origin::Author,
         );
-        // Only the top-level `fade` is registered; the print-gated `spin` is not.
-        assert_eq!(ss.keyframes_raw.len(), 1);
-        assert_eq!(ss.keyframes_raw[0].0, "fade");
+        let parent = sheet.keyframes_raw[0].parent;
+        assert_eq!(parent, sheet.page_rules[0].parent);
+        assert_eq!(sheet.tree.depth(parent), 2);
+        let mut env = crate::media::MediaEnvironment::default();
+        assert!(!sheet.tree.active(parent, &env));
+        env.medium = crate::media::Medium::Print;
+        assert!(sheet.tree.active(parent, &env));
+    }
 
-        let pg = parse_stylesheet(
-            "@media screen { @page { size: A4 } } @page { size: letter }",
-            Origin::Author,
+    #[test]
+    fn supports_rejects_invalid_preludes_but_retains_false_conditions() {
+        let css = "@supports display:block {a{}}
+           @supports (display:block) or (color:red) and (color:blue) {b{}}
+           @supports (display:block) or garbage {c{}}
+           @supports (column-count:2) {d{}}
+           @supports not future(a) {e{}}";
+        let sheet = parse_stylesheet(css, Origin::Author);
+        assert_eq!(sheet.rules.len(), 2);
+        let env = crate::media::MediaEnvironment::default();
+        // Built-in-only fixtures do not implicitly acquire registered handlers.
+        assert!(!sheet.tree.active(sheet.rules[0].parent, &env));
+        assert!(sheet.tree.active(sheet.rules[1].parent, &env));
+        assert!(crate::parse_single_rule("@supports (display:block){div{}}").is_none());
+    }
+
+    #[test]
+    fn supports_and_media_share_one_depth_limit() {
+        let pairs = MAX_AT_RULE_NESTING_DEPTH / 2;
+        let css = format!(
+            "{}a{{}}@supports (display:block){{b{{}}}}{}c{{}}",
+            "@supports (display:block){@media screen{".repeat(pairs),
+            "}}".repeat(pairs)
         );
-        // Only the top-level `@page` is retained; the screen-gated one is not.
-        assert_eq!(pg.page_rules.len(), 1);
+        let sheet = parse_stylesheet(&css, Origin::Author);
+        assert_eq!(sheet.rules.len(), 2);
+        assert_eq!(
+            sheet.tree.depth(sheet.rules[0].parent),
+            MAX_AT_RULE_NESTING_DEPTH
+        );
+        assert!(sheet.rules[1].parent.is_none());
     }
 
     #[test]
@@ -634,7 +573,7 @@ mod tests {
         assert!(super::parse_single_rule("@media screen { div { color: red } }").is_none());
         // A plain qualified rule still parses, with an empty condition chain.
         let rule = super::parse_single_rule("div { color: red }").expect("plain rule parses");
-        assert!(rule.media_conditions.is_empty());
+        assert!(rule.parent.is_none());
     }
 
     #[test]
@@ -649,8 +588,8 @@ mod tests {
         let ss = parse_stylesheet(css, Origin::Author);
         assert_eq!(ss.rules.len(), 1, "only the p rule should be in rules");
         assert_eq!(ss.keyframes_raw.len(), 1);
-        assert_eq!(ss.keyframes_raw[0].0, "fadeIn");
-        assert!(ss.keyframes_raw[0].1.contains("opacity"));
+        assert_eq!(ss.keyframes_raw[0].value.0, "fadeIn");
+        assert!(ss.keyframes_raw[0].value.1.contains("opacity"));
     }
 
     #[test]
@@ -658,7 +597,7 @@ mod tests {
         let css = "@-webkit-keyframes slide { from { left: 0; } to { left: 100px; } }";
         let ss = parse_stylesheet(css, Origin::Author);
         assert_eq!(ss.keyframes_raw.len(), 1);
-        assert_eq!(ss.keyframes_raw[0].0, "slide");
+        assert_eq!(ss.keyframes_raw[0].value.0, "slide");
     }
 
     #[test]
@@ -671,8 +610,8 @@ mod tests {
         let ss = parse_stylesheet(css, Origin::Author);
         assert_eq!(ss.rules.len(), 1);
         assert_eq!(ss.keyframes_raw.len(), 2);
-        assert_eq!(ss.keyframes_raw[0].0, "a");
-        assert_eq!(ss.keyframes_raw[1].0, "b");
+        assert_eq!(ss.keyframes_raw[0].value.0, "a");
+        assert_eq!(ss.keyframes_raw[1].value.0, "b");
     }
 
     #[test]
@@ -719,7 +658,7 @@ mod tests {
         let css = r#"@keyframes "quoted-name" { from { opacity: 0; } to { opacity: 1; } }"#;
         let ss = parse_stylesheet(css, Origin::Author);
         assert_eq!(ss.keyframes_raw.len(), 1);
-        assert_eq!(ss.keyframes_raw[0].0, "quoted-name");
+        assert_eq!(ss.keyframes_raw[0].value.0, "quoted-name");
     }
 
     #[test]
