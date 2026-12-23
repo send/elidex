@@ -3,7 +3,7 @@
 
 use elidex_ecs::EcsDom;
 use elidex_layout_block::{
-    block::AxisSizing, clamp_min_max, total_gap, ItemContext, LayoutInput, LayoutOutcome,
+    block::AxisSizing, clamp_min_max, ItemContext, LayoutInput, LayoutOutcome,
 };
 use elidex_plugin::ComputedStyle;
 
@@ -32,7 +32,6 @@ impl MainSizing {
 /// docs/plans/2026-12-intrinsic-contribution-producer.md: not §9.9.1.2). The inline axis,
 /// `compute_flex_intrinsic`, follows with PR 5 of that plan.
 /// Collapsed items count here, because they also flex.
-#[allow(clippy::cast_possible_truncation)]
 pub(crate) fn max_content_size(items: &[FlexItem], gap_main: f32) -> f32 {
     let shrink_factor = |item: &FlexItem| f64::from(item.shrink) * f64::from(item.flex_base_size);
     // 1 and 2. The largest desired flex fraction; all the items are in one line.
@@ -63,8 +62,8 @@ pub(crate) fn max_content_size(items: &[FlexItem], gap_main: f32) -> f32 {
             fraction * factors
         };
     }
-    // 4 and 5.
-    let outer: f32 = items
+    // 4 and 5. The sum can be larger than any `f32`.
+    let outer: f64 = items
         .iter()
         .map(|item| {
             let factor = if grows {
@@ -74,11 +73,21 @@ pub(crate) fn max_content_size(items: &[FlexItem], gap_main: f32) -> f32 {
             };
             // A zero factor does not flex, also when the fraction is infinite.
             let flexed = if factor > 0.0 { factor * fraction } else { 0.0 };
-            let size = (f64::from(item.flex_base_size) + flexed) as f32;
-            clamp_min_max(size, item.min_main, item.max_main) + item.pb_main + item.margin_main
+            (f64::from(item.flex_base_size) + flexed)
+                .min(f64::from(item.max_main))
+                .max(f64::from(item.min_main))
+                + f64::from(item.pb_main)
+                + f64::from(item.margin_main)
         })
         .sum();
-    outer + total_gap(items.len(), gap_main)
+    with_gaps(outer, items.len(), gap_main)
+}
+
+/// The size of a line, in the finite range.
+#[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+fn with_gaps(outer: f64, items: usize, gap_main: f32) -> f32 {
+    let gaps = f64::from(gap_main) * items.saturating_sub(1) as f64;
+    (outer + gaps).min(f64::from(f32::MAX)) as f32
 }
 
 /// The outer final main sizes and the gaps of the longest line.
@@ -86,11 +95,15 @@ pub(crate) fn longest_line(items: &[FlexItem], lines: &[(usize, usize)], gap_mai
     lines
         .iter()
         .map(|&(start, end)| {
-            let outer: f32 = items[start..end]
+            let outer: f64 = items[start..end]
                 .iter()
-                .map(|item| item.final_main + item.pb_main + item.margin_main)
+                .map(|item| {
+                    f64::from(item.final_main)
+                        + f64::from(item.pb_main)
+                        + f64::from(item.margin_main)
+                })
                 .sum();
-            outer + total_gap(end - start, gap_main)
+            with_gaps(outer, end - start, gap_main)
         })
         .fold(0.0, f32::max)
 }
