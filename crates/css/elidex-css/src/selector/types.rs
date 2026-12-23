@@ -105,8 +105,8 @@ pub enum SelectorComponent {
     Attribute {
         name: String,
         matcher: Option<AttributeMatcher>,
-        /// Selectors 4 §6.3. The parser folds the operand for the i modifier.
-        ascii_insensitive: bool,
+        /// Value comparison modifier (Selectors 4 §6.3).
+        case: AttributeCase,
     },
     /// Retained alternatives of `:is()` or `:where()`, in source order.
     MatchesAny(MatchesAnyKind, Vec<super::Selector>),
@@ -128,6 +128,17 @@ pub enum SelectorComponent {
     ///
     /// Specificity: (0, 0, 1) + inner selector specificity.
     Slotted(Vec<SelectorComponent>),
+}
+
+/// Attribute value comparison (Selectors 4 §6.3).
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum AttributeCase {
+    /// Follow the document language.
+    Default,
+    /// Explicit `i` modifier.
+    Insensitive,
+    /// Explicit `s` modifier.
+    Sensitive,
 }
 
 /// Attribute value matching operator.

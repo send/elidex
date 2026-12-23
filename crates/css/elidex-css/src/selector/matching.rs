@@ -11,7 +11,7 @@ use super::traverse::{
     is_root_element, is_type_endpoint, matches_position, matches_type_position,
     prev_element_sibling,
 };
-use super::types::{AttributeMatcher, NthDirection, PseudoClass, SelectorComponent};
+use super::types::{AttributeCase, AttributeMatcher, NthDirection, PseudoClass, SelectorComponent};
 use super::{AnPlusB, Selector};
 
 // CSS Shadow 1 §3.2.2, §3.2.4: only the shadow tree sees its host as
@@ -272,8 +272,8 @@ fn match_simple<'s>(
         SelectorComponent::Attribute {
             name,
             matcher,
-            ascii_insensitive,
-        } => match_attr(name, matcher.as_ref(), *ascii_insensitive, entity, dom),
+            case,
+        } => match_attr(name, matcher.as_ref(), *case, entity, dom),
         SelectorComponent::Host | SelectorComponent::HostFunction(_) => {
             matches!(host, Some(Host::Shadow(id) | Host::Slotted(id)) if id == entity)
                 && match component {
@@ -479,6 +479,61 @@ fn matches_validity(entity: Entity, dom: &EcsDom, flag: u16) -> bool {
     }
 }
 
+/// HTML §4.16.2. These names apply even where the attribute has no effect.
+/// As in EcsDom::resolve_attribute_qname, the DOM currently represents HTML
+/// documents with HTML, SVG and MathML elements.
+fn html_insensitive_value(name: &str) -> bool {
+    matches!(
+        name,
+        "accept"
+            | "accept-charset"
+            | "align"
+            | "alink"
+            | "axis"
+            | "bgcolor"
+            | "charset"
+            | "checked"
+            | "clear"
+            | "codetype"
+            | "color"
+            | "compact"
+            | "declare"
+            | "defer"
+            | "dir"
+            | "direction"
+            | "disabled"
+            | "enctype"
+            | "face"
+            | "frame"
+            | "hreflang"
+            | "http-equiv"
+            | "lang"
+            | "language"
+            | "link"
+            | "media"
+            | "method"
+            | "multiple"
+            | "nohref"
+            | "noresize"
+            | "noshade"
+            | "nowrap"
+            | "readonly"
+            | "rel"
+            | "rev"
+            | "rules"
+            | "scope"
+            | "scrolling"
+            | "selected"
+            | "shape"
+            | "target"
+            | "text"
+            | "type"
+            | "valign"
+            | "valuetype"
+            | "vlink"
+    )
+}
+
 /// Match an attribute selector against an entity.
 ///
 /// Attribute names are compared case-sensitively. Both the selector name
@@ -488,7 +543,7 @@ fn matches_validity(entity: Entity, dom: &EcsDom, flag: u16) -> bool {
 fn match_attr(
     name: &str,
     matcher: Option<&AttributeMatcher>,
-    insensitive: bool,
+    case: AttributeCase,
     entity: Entity,
     dom: &EcsDom,
 ) -> bool {
@@ -496,12 +551,31 @@ fn match_attr(
         .get::<&Attributes>(entity)
         .is_ok_and(|attrs| match matcher {
             None => attrs.get(name).is_some(),
-            Some(m) => attrs.get(name).is_some_and(|v| match (insensitive, m) {
-                (true, AttributeMatcher::Exact(expected)) => v
-                    .as_scalar()
-                    .is_some_and(|s| s.eq_ignore_ascii_case(expected)),
-                (true, _) => match_attribute(m, &v.to_ascii_lowercase()),
-                _ => match_attribute(m, v),
+            Some(m) => attrs.get(name).is_some_and(|v| {
+                let insensitive = match case {
+                    AttributeCase::Default => {
+                        html_insensitive_value(name) && dom.is_html_namespace(entity)
+                    }
+                    AttributeCase::Insensitive => true,
+                    AttributeCase::Sensitive => false,
+                };
+                if !insensitive {
+                    return match_attribute(m, v);
+                }
+                if let AttributeMatcher::Exact(expected) = m {
+                    return v
+                        .as_scalar()
+                        .is_some_and(|s| s.eq_ignore_ascii_case(expected));
+                }
+                let mut folded = m.clone();
+                let (AttributeMatcher::Exact(s)
+                | AttributeMatcher::Includes(s)
+                | AttributeMatcher::DashMatch(s)
+                | AttributeMatcher::Prefix(s)
+                | AttributeMatcher::Suffix(s)
+                | AttributeMatcher::Substring(s)) = &mut folded;
+                s.make_ascii_lowercase();
+                match_attribute(&folded, &v.to_ascii_lowercase())
             }),
         })
 }
