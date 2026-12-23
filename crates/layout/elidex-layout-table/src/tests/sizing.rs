@@ -93,6 +93,43 @@ fn mixed_internal_dimensions_have_auto_geometry_without_changing_style() {
 }
 
 #[test]
+fn comparison_of_percentages_sizes_the_first_fixed_column() {
+    use elidex_plugin::{
+        css_resolve::resolve_non_negative_dimension, CalcExpr, Comparison, CssValue, ResolveContext,
+    };
+    let (mut dom, table, cells) = create_simple_table(
+        1,
+        2,
+        ComputedStyle {
+            table_layout: TableLayout::Fixed,
+            width: Dimension::Length(200.),
+            ..default_table_style()
+        },
+    );
+    let expr = CalcExpr::Compare(
+        Comparison::Min,
+        vec![CalcExpr::Percentage(25.), CalcExpr::Percentage(75.)],
+    );
+    dom.world_mut()
+        .get::<&mut ComputedStyle>(cells[0])
+        .unwrap()
+        .width =
+        resolve_non_negative_dimension(&CssValue::Calc(Box::new(expr)), &ResolveContext::default());
+    do_layout_table(
+        &mut dom,
+        table,
+        200.,
+        None,
+        Point::ZERO,
+        &FontDatabase::new(),
+        0,
+        test_layout_child,
+    );
+    assert_eq!(get_layout(&dom, cells[0]).content.size.width, 50.);
+    assert_eq!(get_layout(&dom, cells[1]).content.size.width, 150.);
+}
+
+#[test]
 fn table_basic_two_columns() {
     let (mut dom, table, cells) = create_simple_table(1, 2, default_table_style());
     let font_db = FontDatabase::new();

@@ -344,6 +344,16 @@ fn parse_calc_value(input: &mut Parser, depth: u32, nodes: &mut u32) -> Result<C
     let start = input.position();
     let token = input.next().map_err(|_| ())?;
     match *token {
+        // CSS Values 4 §10.7.2: constants are numbers inside math only.
+        Token::Ident(ref name) if name.eq_ignore_ascii_case("infinity") => {
+            Ok(CalcExpr::Number(f32::INFINITY))
+        }
+        Token::Ident(ref name) if name.eq_ignore_ascii_case("-infinity") => {
+            Ok(CalcExpr::Number(f32::NEG_INFINITY))
+        }
+        Token::Ident(ref name) if name.eq_ignore_ascii_case("NaN") => {
+            Ok(CalcExpr::Number(f32::NAN))
+        }
         Token::Number { value, .. } if value.is_finite() => Ok(CalcExpr::Number(literal(value))),
         Token::Dimension {
             value, ref unit, ..
@@ -511,7 +521,7 @@ mod tests {
         for (input, text) in [
             ("calc(MIN(50%,40px))", "min(50%, 40px)"),
             ("MaX(1px,2px,1px)", "calc(2px)"),
-            ("clamp(none,20%,none)", "clamp(none, 20%, none)"),
+            ("clamp(none,20%,none)", "calc(20%)"),
             ("calc(clamp(8px,4px,6px))", "calc(8px)"),
             ("clamp(none,5px,4px)", "calc(4px)"),
             ("clamp(4px,1px,none)", "calc(4px)"),
@@ -521,6 +531,46 @@ mod tests {
             assert_eq!(value.to_css_string(), text);
             assert_eq!(length_or_pct(text).unwrap().to_css_string(), text);
         }
+    }
+
+    #[test]
+    fn comparison_serialization_preserves_computed_tree_and_used_value() {
+        let computed = |source: &str| {
+            let value = length_or_pct(source).unwrap();
+            crate::css_resolve::resolve_dimension(&value, &crate::ResolveContext::default())
+        };
+        let negative = "clamp(10px,min(50%,20px) / (0 * -1),30px)";
+        let positive = "clamp(10px,min(50%,20px) / 0,30px)";
+        assert_ne!(computed(negative), computed(positive));
+        let sum = format!("calc(min(50%, 10px){})", " + 1px".repeat(34));
+        let product = format!("calc(min(50%, 10px){})", " * 1".repeat(80));
+        for (source, expected) in [
+            (negative, 10.),
+            (positive, 30.),
+            (&sum, 44.),
+            (&product, 10.),
+            ("min(50%, 40px, 20px)", 20.),
+            ("min(50%)", 100.),
+            ("max(1px / 0, 2px)", f32::MAX),
+            ("min(-InFiNiTy * 1px, 2px)", f32::MIN),
+            ("max(NaN * 1px, 2px)", 0.),
+            ("calc(min(50%,40px) - (min(20%,10px) + 3px))", 27.),
+        ] {
+            let first = computed(source);
+            let text = length_or_pct(source).unwrap().to_css_string();
+            let second = computed(&text);
+            assert_eq!(first, second, "{source} -> {text}");
+            assert_eq!(second.used_value(Some(200.)), Some(expected), "{text}");
+            if let crate::Dimension::Calc(_) = first {
+                assert_eq!(first, computed(&first.css_text()));
+            }
+        }
+        assert_eq!(computed("min(50%)").css_text(), "50%");
+        assert_eq!(computed("min(50%,40px,20px)").css_text(), "min(50%, 20px)");
+        assert_eq!(
+            length_or_pct(&sum).unwrap().to_css_string(),
+            "calc(min(50%, 10px) + 34px)"
+        );
     }
 
     #[test]

@@ -57,7 +57,7 @@ impl Op {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub(super) enum CalcResolved {
     Length(Option<f64>, Option<f64>),
     Scalar(f64),
@@ -69,7 +69,33 @@ pub(super) enum CalcResolved {
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Deferred(Op, Vec<CalcResolved>);
 
+// CSS Values 4 §10.9.2: opposite zeros in an operand can yield opposite
+// infinities. Compare the stored operands before outer zero censorship.
+impl PartialEq for CalcResolved {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Length(a, b), Self::Length(x, y)) => {
+                a.map(f64::to_bits) == x.map(f64::to_bits)
+                    && b.map(f64::to_bits) == y.map(f64::to_bits)
+            }
+            (Self::Scalar(a), Self::Scalar(b)) => a.to_bits() == b.to_bits(),
+            (Self::Unit(a, u), Self::Unit(b, v)) => u == v && a.to_bits() == b.to_bits(),
+            (Self::Pending(a), Self::Pending(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+
 impl CalcResolved {
+    pub(super) fn has_nonzero_length(&self) -> bool {
+        match self {
+            Self::Length(px, _) => px.is_some_and(|n| n != 0.),
+            Self::Pending(expr) => expr.1.iter().any(Self::has_nonzero_length),
+            Self::Unit(n, _) => *n != 0.,
+            Self::Scalar(_) => false,
+        }
+    }
+
     fn binary(op: Op, left: Self, right: Self) -> Self {
         use CalcResolved::{Length, Scalar};
         let combine = |a: Option<f64>, b: Option<f64>| match (a, b) {
@@ -84,12 +110,55 @@ impl CalcResolved {
                 Length(x.map(|v| op.binary(v, s)), p.map(|v| op.binary(v, s)))
             }
             (Op::Mul, Scalar(s), Length(x, p)) => Length(x.map(|v| v * s), p.map(|v| v * s)),
+            // CSS Values 4 §10.10.1 steps 8–9. Combine a sequence of
+            // like terms without rebuilding or distributing the prefix.
+            (Op::Add | Op::Sub, Self::Pending(mut expr), rhs @ Length(..))
+                if matches!(expr.0, Op::Add | Op::Sub) && matches!(expr.1[1], Length(..)) =>
+            {
+                let tail = expr.1.pop().unwrap();
+                let join = if op == expr.0 { Op::Add } else { Op::Sub };
+                expr.1.push(Self::binary(join, tail, rhs));
+                Self::Pending(expr)
+            }
+            (Op::Mul, Self::Pending(mut expr), Scalar(n))
+                if expr.0 == Op::Mul && matches!(expr.1[1], Scalar(_)) =>
+            {
+                if let Scalar(factor) = &mut expr.1[1] {
+                    *factor *= n;
+                }
+                Self::Pending(expr)
+            }
             (_, a, b) => Self::Pending(Box::new(Deferred(op, vec![a, b]))),
         }
     }
 
-    fn compare(c: Comparison, args: Vec<Self>) -> Self {
+    fn compare(c: Comparison, mut args: Vec<Self>) -> Self {
         let op = Op::Compare(c);
+        // §10.10.1 step 5. Reduce comparable arguments at their first
+        // position. A percentage basis can be negative, so leave % intact.
+        if matches!(c, Comparison::Min | Comparison::Max) {
+            let mut best = args
+                .iter()
+                .filter_map(|v| match v {
+                    Self::Length(Some(n), None) => Some(*n),
+                    _ => None,
+                })
+                .reduce(|a, b| op.binary(a, b));
+            args.retain_mut(|v| match v {
+                Self::Length(Some(n), None) => {
+                    let Some(value) = best.take() else {
+                        return false;
+                    };
+                    *n = value;
+                    true
+                }
+                _ => true,
+            });
+        }
+        if args.len() == 1 {
+            return args.remove(0);
+        }
+
         if args
             .iter()
             .all(|v| matches!(v, Self::Length(Some(_), None) | Self::Scalar(_)))
@@ -118,6 +187,9 @@ impl CalcResolved {
         // CSS Values 4 §10.13: non-finite dimensions are products, never
         // identifiers such as NaNpx.
         let term = |n: f64, unit: &str| {
+            if n == 0. && n.is_sign_negative() {
+                return format!("-1 * 0{unit}");
+            }
             if n.is_finite() {
                 return format!("{}{unit}", css_decimal(n));
             }
@@ -154,23 +226,34 @@ impl CalcResolved {
                     Op::Mul => "*",
                     Op::Div => "/",
                 };
-                let operand = |a: &Self| {
+                let operand = |a: &Self, right: bool| {
                     let s = a.text();
-                    if a.needs_group() {
+                    let group = match a {
+                        Self::Length(Some(_), Some(_)) => {
+                            right || matches!(expr.0, Op::Mul | Op::Div)
+                        }
+                        Self::Pending(inner) => match inner.0 {
+                            Op::Compare(_) => false,
+                            Op::Add | Op::Sub => right || matches!(expr.0, Op::Mul | Op::Div),
+                            Op::Mul | Op::Div => right && matches!(expr.0, Op::Mul | Op::Div),
+                        },
+                        Self::Scalar(n) => {
+                            right && expr.0 == Op::Div && *n == 0. && n.is_sign_negative()
+                        }
+                        _ => false,
+                    };
+                    if group {
                         format!("({s})")
                     } else {
                         s
                     }
                 };
-                format!("{} {sign} {}", operand(&expr.1[0]), operand(&expr.1[1]))
+                format!(
+                    "{} {sign} {}",
+                    operand(&expr.1[0], false),
+                    operand(&expr.1[1], true)
+                )
             }
-        }
-    }
-    fn needs_group(&self) -> bool {
-        match self {
-            Self::Length(Some(_), Some(_)) => true,
-            Self::Pending(expr) => !matches!(expr.0, Op::Compare(_)),
-            _ => false,
         }
     }
     pub(super) fn root_text(&self) -> String {

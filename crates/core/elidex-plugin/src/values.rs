@@ -534,6 +534,14 @@ impl CalcExpr {
     /// `a - b + c`); the `calc()` parser accepts nested parentheses.
     #[must_use]
     pub fn to_css_string(&self) -> String {
+        // Left-associated chains already reparse in source order. Extra
+        // parentheses here would consume a depth level per operation.
+        fn product_left(e: &CalcExpr) -> String {
+            match e {
+                CalcExpr::Add(..) | CalcExpr::Sub(..) => operand(e),
+                _ => e.to_css_string(),
+            }
+        }
         fn operand(e: &CalcExpr) -> String {
             match e {
                 CalcExpr::Length(..)
@@ -547,11 +555,13 @@ impl CalcExpr {
             Self::Compare(op, args) => op.text(args.iter().map(Self::to_css_string)),
             Self::Length(v, unit) => format!("{v}{}", unit.as_str()),
             Self::Percentage(p) => format!("{p}%"),
+            Self::Number(n) if *n == f32::INFINITY => "infinity".into(),
+            Self::Number(n) if *n == f32::NEG_INFINITY => "-infinity".into(),
             Self::Number(n) => format!("{n}"),
-            Self::Add(a, b) => format!("{} + {}", operand(a), operand(b)),
-            Self::Sub(a, b) => format!("{} - {}", operand(a), operand(b)),
-            Self::Mul(a, b) => format!("{} * {}", operand(a), operand(b)),
-            Self::Div(a, b) => format!("{} / {}", operand(a), operand(b)),
+            Self::Add(a, b) => format!("{} + {}", a.to_css_string(), operand(b)),
+            Self::Sub(a, b) => format!("{} - {}", a.to_css_string(), operand(b)),
+            Self::Mul(a, b) => format!("{} * {}", product_left(a), operand(b)),
+            Self::Div(a, b) => format!("{} / {}", product_left(a), operand(b)),
         }
     }
 }

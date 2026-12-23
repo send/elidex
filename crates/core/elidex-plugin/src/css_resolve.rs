@@ -644,7 +644,13 @@ impl Dimension {
     /// CSS Values 4 §10.11: mixed table-internal sizes behave as auto.
     #[must_use]
     pub fn is_mixed(&self) -> bool {
-        matches!(self, Self::Calc(_))
+        match self {
+            Self::Calc(v) => match &*v.0 {
+                MixedValue::Linear(t) => t.pixels().is_some_and(|n| n != 0.),
+                MixedValue::Deferred(expr, _) => expr.has_nonzero_length(),
+            },
+            _ => false,
+        }
     }
 
     /// Computed value for inheritance, animation and CSSOM.
