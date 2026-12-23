@@ -384,6 +384,8 @@ pub fn layout_block_inner(
     let mut block_first_baseline: Option<f32> = None;
     let mut child_break_token: Option<crate::BreakToken> = None;
     let mut overflows = false;
+    // Where the content laid out here ends, from the content start.
+    let mut content_end: Option<f32> = None;
     let mut propagated_break_before: Option<elidex_plugin::BreakValue> = None;
     let mut propagated_break_after: Option<elidex_plugin::BreakValue> = None;
     // Direct inline layout can interrupt inside its single local run.
@@ -474,6 +476,7 @@ pub fn layout_block_inner(
         // Capture fragmentation results from stack_block_children.
         child_break_token = result.break_token.take();
         overflows = result.overflows;
+        content_end = result.extent;
         propagated_break_before = result.propagated_break_before;
         propagated_break_after = result.propagated_break_after;
 
@@ -502,6 +505,8 @@ pub fn layout_block_inner(
                 let delta = (new_mbs - collapsed_margin_block_start) - first_mbs;
                 shift_block_children(dom, &children, delta, wm, input.is_probe);
                 collapsed_margin_block_start = new_mbs;
+                // That margin is now outside the content.
+                content_end = content_end.map(|end| end - first_mbs);
             }
         }
         // Last child's block-end margin collapses with parent's block-end margin.
@@ -592,6 +597,7 @@ pub fn layout_block_inner(
             .continuation
             .map(|progress| (children[0], progress));
         inline_content_block = inline_result.height;
+        content_end = Some(inline_content_block);
         overflows = child_fragmentainer
             .is_some_and(|frag| inline_content_block > frag.available_block_size);
         // inline_result.height is always the block-axis extent:
@@ -695,6 +701,14 @@ pub fn layout_block_inner(
         static_positions_stash = std::collections::HashMap::new();
     }
 
+    // If there is a break: where this box ends before it. A cloned edge is repeated there.
+    let block_end_at_break = match style.box_decoration_break {
+        elidex_plugin::BoxDecorationBreak::Slice => 0.0,
+        elidex_plugin::BoxDecorationBreak::Cloned => block_end_pb,
+    };
+    let extent = content_end
+        .map(|end| collapsed_margin_block_start + block_start_pb + end + block_end_at_break);
+
     // Inline-only fragmentation break: return directly without wrapping
     // (no child_break_token nesting — mode_data goes on the top-level token).
     if let Some((first, progress)) = inline_progress {
@@ -711,6 +725,7 @@ pub fn layout_block_inner(
                 }),
             }),
             overflows,
+            extent,
             propagated_break_before,
             propagated_break_after,
         };
@@ -725,6 +740,7 @@ pub fn layout_block_inner(
             static_positions: static_positions_stash,
             break_token: Some(child_bt),
             overflows,
+            extent,
             propagated_break_before,
             propagated_break_after,
         };
@@ -736,6 +752,7 @@ pub fn layout_block_inner(
         static_positions: static_positions_stash,
         break_token: None,
         overflows,
+        extent: None,
         propagated_break_before,
         propagated_break_after,
     }
