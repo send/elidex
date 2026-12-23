@@ -111,10 +111,8 @@ fn collections_strong_edges_until_removal() {
         assert!(!inner.force_gc_before_next_alloc);
         for (id, sentinel) in [(Some(key), true), (value, false)] {
             if let Some(id) = id {
-                let ObjectKind::Array { elements, .. } = &inner.get_object(id).kind else {
-                    panic!()
-                };
-                assert_eq!(elements.as_slice(), [JsValue::Boolean(sentinel)]);
+                assert_eq!(inner.get_object(id).kind.array_len(), Some(1));
+                assert_eq!(inner.dense_index(id, 0), Some(JsValue::Boolean(sentinel)));
             }
         }
         let ObjectKind::Collection(store) = &mut inner.get_object_mut(owner).kind else {

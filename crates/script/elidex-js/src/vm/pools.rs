@@ -68,6 +68,20 @@ impl StringPool {
 
     /// Check if a string is already interned (without inserting), returning
     /// its `StringId` if found. O(1) hash lookup.
+    pub(super) fn lookup_index(&self, mut i: usize) -> Option<StringId> {
+        let mut digits = [0u16; 20];
+        let mut start = digits.len();
+        loop {
+            start -= 1;
+            digits[start] = u16::from(b'0') + u16::try_from(i % 10).unwrap();
+            i /= 10;
+            if i == 0 {
+                break;
+            }
+        }
+        self.0.lookup_wtf16(&digits[start..]).map(StringId)
+    }
+
     pub fn lookup(&self, s: &str) -> Option<StringId> {
         let units: Vec<u16> = s.encode_utf16().collect();
         self.0.lookup_wtf16(&units).map(StringId)

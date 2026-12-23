@@ -243,9 +243,12 @@ pub(super) fn trace_work_list(
 
         // ObjectKind — exhaustive, no wildcard
         match &obj.kind {
-            ObjectKind::Array { elements, .. } => {
-                for &v in elements {
-                    mark_value(v, obj_marks, work);
+            ObjectKind::Array { store } => {
+                for &v in &store.elements {
+                    if !v.is_empty() {mark_value(v, obj_marks, work);}
+                }
+                if let Some(table) = &store.sparse {
+                    for p in table.values() {trace_property_value(&p.slot, obj_marks, work);}
                 }
             }
             ObjectKind::Function(fo) => {

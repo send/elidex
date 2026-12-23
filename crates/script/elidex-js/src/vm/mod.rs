@@ -11,6 +11,7 @@ mod array_length;
 mod array_like;
 mod array_mutation;
 mod array_sort;
+mod array_store;
 mod async_iter;
 pub mod coerce;
 pub(crate) mod coerce_format;

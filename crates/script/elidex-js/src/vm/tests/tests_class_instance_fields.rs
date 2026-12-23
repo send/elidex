@@ -427,6 +427,22 @@ fn deep_construction_through_super_is_a_range_error() {
 fn a_length_field_on_an_array_throws() {
     check_with_helpers(&[
         ("class A extends Array { length = 1; } new A;", "TypeError"),
+        // Dense constructor arguments and a distant logical end both use
+        // ArraySetLength before any elements can be removed.
+        (
+            "class A extends Array { length = 1; } new A(2, 3);",
+            "TypeError",
+        ),
+        (
+            "class A extends Array { length = 1; } new A(4000000001);",
+            "TypeError",
+        ),
+        (
+            "let a; class A extends Array { 4000000000 = (a = this, 7); length = 1; } \
+             let e; try { new A; } catch (x) { e = x.name; } \
+             return e + ':' + a.length + ':' + a[4000000000];",
+            "TypeError:4000000001:7",
+        ),
         (
             "class A extends Array { length = -1; } new A;",
             "RangeError",
