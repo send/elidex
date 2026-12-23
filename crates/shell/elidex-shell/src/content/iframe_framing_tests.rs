@@ -8,7 +8,8 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 use elidex_net::broker::{spawn_network_process, NetworkHandle};
-use elidex_plugin::SandboxingFlagSet;
+use elidex_plugin::{SandboxingFlagSet, SecurityOrigin};
+use elidex_script_session::HostDriver;
 
 use super::iframe::IframeHandle;
 use super::iframe_error_document_tests::{
@@ -30,7 +31,18 @@ fn framed(
     headers: &[(&str, &str)],
     sandbox: Option<&str>,
 ) -> (ContentState, Rc<NetworkHandle>) {
+    framed_by(SecurityOrigin::from_url(&base()), page, headers, sandbox)
+}
+
+/// [`framed`] in a document at [`base`] whose origin is `parent_origin`.
+fn framed_by(
+    parent_origin: SecurityOrigin,
+    page: &url::Url,
+    headers: &[(&str, &str)],
+    sandbox: Option<&str>,
+) -> (ContentState, Rc<NetworkHandle>) {
     let (mut state, _browser) = build_test_content_state_with_url("<body></body>", base());
+    state.pipeline.runtime.set_origin(parent_origin);
     let network = page_with_headers(page, headers, RESOURCE_PAGE);
     state.pipeline.network_handle = Rc::clone(&network);
     let setup = sandbox.map_or(String::new(), |value| {
@@ -109,6 +121,35 @@ fn sameorigin_allows_a_sandboxed_frame_that_keeps_its_origin() {
         &page,
         &[("X-Frame-Options", "SAMEORIGIN")],
         Some("allow-scripts allow-same-origin"),
+    );
+    let frame = &in_process_entry(&state).pipeline;
+    assert!(frame.dom.find_by_id(frame.document, "x").is_some());
+    assert_eq!(sent_requests(&network), requests_of_resource_page(&page));
+}
+
+/// The origin of a sandboxed document is opaque, whatever its URL is.
+#[test]
+fn sameorigin_refuses_a_frame_in_a_document_with_an_opaque_origin() {
+    let page = same_origin_page();
+    let (state, network) = framed_by(
+        SecurityOrigin::opaque(),
+        &page,
+        &[("X-Frame-Options", "SAMEORIGIN")],
+        None,
+    );
+    assert_eq!(sent_requests(&network), [format!("GET {page}")]);
+    assert_eq!(observed(&state), error_document());
+}
+
+/// The origin of a document can be another one than its URL's, as in a `srcdoc` frame.
+#[test]
+fn sameorigin_allows_a_frame_with_the_origin_of_the_document_it_is_in() {
+    let page = cross_origin_page();
+    let (state, network) = framed_by(
+        SecurityOrigin::from_url(&page),
+        &page,
+        &[("X-Frame-Options", "SAMEORIGIN")],
+        None,
     );
     let frame = &in_process_entry(&state).pipeline;
     assert!(frame.dom.find_by_id(frame.document, "x").is_some());
