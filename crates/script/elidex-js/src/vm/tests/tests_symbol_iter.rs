@@ -1,4 +1,5 @@
 mod drain;
+mod instanceof;
 
 use super::{eval, eval_bool, eval_number, eval_string};
 
