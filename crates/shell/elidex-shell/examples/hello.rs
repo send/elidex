@@ -5,7 +5,8 @@
 //!   cargo run --example hello -p elidex-shell -- <https://send.sh> # load URL
 //!   cargo run --example hello -p elidex-shell -- page.html         # load a file
 //!
-//! A page from a file has no address, so it loads nothing else: its styles and scripts are those written in it.
+//! A page from a file has no address. Its external scripts, style sheets and images are not loaded, and relative and
+//! `#` links do nothing; frames, `fetch` and links with an absolute URL still use the network.
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // An argument that names a file is a page to read; any other one is a URL.
