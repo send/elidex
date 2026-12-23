@@ -33,6 +33,7 @@ pub(crate) fn formatting_context(style: &ComputedStyle) -> FormattingContext {
         Display::Table | Display::InlineTable => FormattingContext::Table,
         Display::Inline
         | Display::Block
+        | Display::FlowRoot
         | Display::InlineBlock
         | Display::None
         | Display::ListItem
@@ -70,6 +71,7 @@ mod tests {
         for (display, plain, with_columns) in [
             (Display::Inline, Block, Block),
             (Display::Block, Block, Multicol),
+            (Display::FlowRoot, Block, Multicol),
             (Display::InlineBlock, Block, Multicol),
             (Display::None, Block, Block),
             (Display::Flex, Flex, Flex),
