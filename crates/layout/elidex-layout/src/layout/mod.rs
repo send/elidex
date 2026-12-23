@@ -4,6 +4,7 @@
 //! The public API is [`layout_tree`], which takes a styled DOM and produces
 //! layout boxes for the entire document.
 
+use crate::formatting::{formatting_context, FormattingContext, DISPATCH};
 use elidex_ecs::{EcsDom, Entity};
 use elidex_layout_block::block::stack_block_children;
 use elidex_layout_block::positioned;
@@ -48,8 +49,8 @@ pub fn principal_writing_mode(dom: &EcsDom) -> elidex_plugin::WritingMode {
 
 /// Dispatch child layout based on the element's display type.
 ///
-/// This is the [`ChildLayoutFn`](elidex_layout_block::ChildLayoutFn) provided
-/// to all layout algorithms, routing flex/grid containers to their respective
+/// This is the layout half of the [`FormattingDispatch`](elidex_layout_block::FormattingDispatch)
+/// provided to all layout algorithms, routing flex/grid containers to their respective
 /// crates and everything else to block layout.
 ///
 /// **Provenance (terminal-Z C-3a §2): this fn does NOT touch the phase.** An earlier
@@ -85,6 +86,15 @@ pub fn dispatch_layout_child(
                 elidex_plugin::Rect::from_origin_size(elidex_plugin::Point::ZERO, size),
                 true,
             );
+        }
+    }
+    if matches!(
+        input.assigned.fit,
+        elidex_layout_block::FitTarget::FitContent
+    ) {
+        // Measured once, before the scrollport pass lays the box out a first time.
+        if let Some(fitted) = shrink_to_fit_input(dom, entity, &input, &style) {
+            input = fitted;
         }
     }
     if !input.scroll_limits.measuring
@@ -145,19 +155,15 @@ fn shrink_to_fit_input<'a>(
         Display::InlineBlock | Display::InlineFlex | Display::InlineGrid | Display::InlineTable
     ) || (style.display == Display::Inline
         && elidex_layout_block::helpers::is_atomic_inline_element(dom, entity));
-    if inline_level
-        && matches!(input.assigned.fit, elidex_layout_block::FitTarget::None)
-        && assigned_inline.is_none()
-        && inline_size.is_auto()
-    {
-        let env = elidex_layout_block::LayoutEnv::from_input(input, dispatch_layout_child);
-        let inner = elidex_layout_block::intrinsic::content_sizes(
-            dom,
-            entity,
-            input.basis.size,
-            &env,
-            elidex_layout_grid::compute_grid_intrinsic,
-        );
+    let fits = match input.assigned.fit {
+        elidex_layout_block::FitTarget::None => inline_level,
+        elidex_layout_block::FitTarget::FitContent => true,
+        _ => false,
+    };
+    if fits && assigned_inline.is_none() && inline_size.is_auto() {
+        let env = elidex_layout_block::LayoutEnv::from_input(input, DISPATCH);
+        let inner =
+            elidex_layout_block::intrinsic::content_sizes(dom, entity, input.basis.size, &env);
         let mut fitted = *input;
         let extent =
             elidex_layout_block::block::fit_inline_content(style, input, available_inline, &inner);
@@ -209,11 +215,11 @@ fn dispatch_inner(
             tests::TRACK_WIDTH.set(Some(input.containing.width));
         }
     }
-    let mut outcome = match style.display {
-        // display: contents — element generates no box (CSS Display Level 3 §2.8).
+    let mut outcome = match formatting_context(style) {
+        // display: contents — element generates no box (CSS Display Level 3 §2.5).
         // Children are promoted to the parent's formatting context via
         // flatten_contents(). Return a zero-size box at the given position.
-        Display::Contents => LayoutBox {
+        FormattingContext::Contents => LayoutBox {
             content: elidex_plugin::Rect::from_origin_size(input.offset, elidex_plugin::Size::ZERO),
             padding: elidex_plugin::EdgeSizes::default(),
             border: elidex_plugin::EdgeSizes::default(),
@@ -222,7 +228,7 @@ fn dispatch_inner(
             layout_generation: 0,
         }
         .into(),
-        Display::Flex | Display::InlineFlex => {
+        FormattingContext::Flex => {
             let formatter = elidex_layout_flex::layout_flex;
             #[cfg(test)]
             tests::record_flex_dispatch(
@@ -231,28 +237,20 @@ fn dispatch_inner(
                 effective_input,
                 std::any::type_name_of_val(&formatter),
             );
-            formatter(dom, entity, effective_input, dispatch_layout_child)
+            formatter(dom, entity, effective_input, DISPATCH)
         }
-        Display::Grid | Display::InlineGrid => {
-            elidex_layout_grid::layout_grid(dom, entity, effective_input, dispatch_layout_child)
+        FormattingContext::Grid => {
+            elidex_layout_grid::layout_grid(dom, entity, effective_input, DISPATCH)
         }
-        Display::Table | Display::InlineTable => {
-            elidex_layout_table::layout_table(dom, entity, effective_input, dispatch_layout_child)
+        FormattingContext::Table => {
+            elidex_layout_table::layout_table(dom, entity, effective_input, DISPATCH)
         }
-        // CSS Multi-column L1: multicol containers have block display +
-        // column-count/column-width. Check before falling through to block.
-        _ if elidex_plugin::is_multicol(style) => elidex_layout_multicol::layout_multicol(
-            dom,
-            entity,
-            effective_input,
-            dispatch_layout_child,
-        ),
-        _ => elidex_layout_block::block::layout_block_inner(
-            dom,
-            entity,
-            effective_input,
-            dispatch_layout_child,
-        ),
+        FormattingContext::Multicol => {
+            elidex_layout_multicol::layout_multicol(dom, entity, effective_input, DISPATCH)
+        }
+        FormattingContext::Block => {
+            elidex_layout_block::block::layout_block_inner(dom, entity, effective_input, DISPATCH)
+        }
     };
 
     // Stamp layout_generation on the entity's LayoutBox for per-fragment
@@ -650,14 +648,7 @@ fn layout_root(
 
     // Both a document and a boxless root stack their children in the initial BFC.
     let children = elidex_layout_block::composed_children_flat(dom, root);
-    let stack = stack_block_children(
-        dom,
-        &children,
-        &root_input,
-        dispatch_layout_child,
-        true,
-        root,
-    );
+    let stack = stack_block_children(dom, &children, &root_input, DISPATCH, true, root);
     finish_initial_positions(dom, root, &root_input, &stack.static_positions);
 }
 
@@ -672,7 +663,7 @@ fn finish_initial_positions(
 ) {
     let Some(size) = input.viewport else { return };
     let area = elidex_plugin::Rect::from_origin_size(input.offset, size);
-    let env = elidex_layout_block::LayoutEnv::from_input(input, dispatch_layout_child);
+    let env = elidex_layout_block::LayoutEnv::from_input(input, DISPATCH);
     positioned::layout_positioned_children(dom, root, &area, positions, &env);
 }
 

@@ -11,7 +11,7 @@ use super::InlineItem;
 ///
 /// Returns a per-atomic map `entity → un-offset margin-box origin`: the origin the
 /// box has BEFORE any relative offset, taken from the un-offset `LayoutBox`
-/// `layout_child` returns (`dispatch_layout_child` bakes `apply_relative_offset`
+/// `dispatch.layout` returns (`dispatch_layout_child` bakes `apply_relative_offset`
 /// into the *ECS* box for `position:relative` but returns the un-offset box). The
 /// persist block uses this as the reposition delta basis (`reposition_atomic_box`):
 /// `delta = on-line target − un-offset origin` repositions a relpos atomic to its
@@ -80,7 +80,7 @@ pub(super) fn layout_atomic_items(
                 layout_generation: env.layout_generation,
                 is_probe: env.is_probe,
             };
-            let lb = (env.layout_child)(dom, *entity, &input).layout_box;
+            let lb = env.dispatch.layout(dom, *entity, &input).layout_box;
             let margin_box = lb.margin_box();
             // The returned box is un-offset (dispatch returns the original box;
             // the relative offset is inserted into ECS separately). Record its

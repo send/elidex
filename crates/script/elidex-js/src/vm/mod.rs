@@ -11,6 +11,7 @@ mod array_length;
 mod array_like;
 mod array_mutation;
 mod array_sort;
+mod array_store;
 mod async_iter;
 pub mod coerce;
 pub(crate) mod coerce_format;
@@ -61,7 +62,9 @@ mod natives_math;
 mod natives_number;
 mod natives_object;
 mod natives_promise;
+mod natives_promise_capability;
 mod natives_promise_combinator;
+mod natives_promise_finally;
 mod natives_promise_reaction;
 mod natives_promise_resolve;
 mod natives_regexp;
@@ -354,8 +357,12 @@ pub(crate) struct VmInner {
     /// independent side enforces the CLAUDE.md "Layering mandate".
     #[cfg(feature = "engine")]
     pub(crate) dom_registry: std::rc::Rc<elidex_dom_api::registry::DomHandlerRegistry>,
+    /// Original %Promise%.resolve, independent of later replacement or deletion.
+    pub(crate) promise_resolve: Option<ObjectId>,
     /// Intrinsic then identity for the internal combinator subscription.
     pub(crate) promise_then: Option<ObjectId>,
+    pub(crate) promise_species_slot: Option<(shape::ShapeId, u16)>,
+    pub(crate) promise_species: Option<ObjectId>,
     pub(crate) promise_then_slot: Option<u16>,
     /// Realm %Promise%, independent of the writable global and prototype.
     pub(crate) promise_constructor: Option<ObjectId>,

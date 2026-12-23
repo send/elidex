@@ -11,6 +11,16 @@ pub struct PropertyDictionary {
 }
 
 impl PropertyDictionary {
+    pub(crate) fn reserved(len: usize) -> Result<allocator_api2::boxed::Box<Self>, super::VmError> {
+        crate::vm::array_store::before_reserve()?;
+        let failed = || super::VmError::range_error("Property allocation failed");
+        let mut dict =
+            allocator_api2::boxed::Box::try_new(Self::default()).map_err(|_| failed())?;
+        dict.entries.try_reserve_exact(len).map_err(|_| failed())?;
+        dict.positions.try_reserve(len).map_err(|_| failed())?;
+        Ok(dict)
+    }
+
     fn with_capacity(len: usize) -> Self {
         Self {
             positions: HashMap::with_capacity(len),

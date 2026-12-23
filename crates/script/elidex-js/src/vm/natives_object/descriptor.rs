@@ -1,7 +1,6 @@
 //! Object descriptor methods — defineProperty, getOwnPropertyDescriptor,
 //! getOwnPropertyNames, getOwnPropertySymbols.
 
-use super::super::coerce_format::parse_array_index_u32;
 use super::super::natives_array::create_array;
 use super::super::value::{
     JsValue, NativeContext, Object, ObjectKind, Property, PropertyKey, PropertyStorage, VmError,
@@ -361,53 +360,13 @@ pub(in super::super) fn native_object_get_own_property_names(
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let obj_id = to_object_arg(ctx, args)?;
-    if ctx.get_object(obj_id).kind.has_virtual_names() {
-        let keys = super::super::array_index::OwnSnapshot::capture(ctx.vm, obj_id)?;
-        let names = keys
-            .into_keys()
-            .filter_map(|k| match k.materialize(ctx.vm) {
-                PropertyKey::String(s) => Some(JsValue::String(s)),
-                PropertyKey::Symbol(_) => None,
-            })
-            .collect();
-        return Ok(create_array(ctx, names));
-    }
-    // §10.1.11.1 OrdinaryOwnPropertyKeys: array element indices (ascending),
-    // then named property indices (ascending), then other string keys
-    // (insertion order). Non-string keys (symbols) are excluded.
-    let elem_indices: Vec<usize> = ctx.get_object(obj_id).kind.dense_indices().collect();
-    // Collect named properties, partitioning numeric-index keys from others.
-    let obj = ctx.get_object(obj_id);
-    let mut index_keys: Vec<(u32, super::super::value::StringId)> = Vec::new();
-    let mut other_keys: Vec<super::super::value::StringId> = Vec::new();
-    if matches!(obj.kind, ObjectKind::Array { .. }) {
-        other_keys.push(ctx.vm.well_known.length);
-    }
-    for (k, _) in obj.storage.iter_keys(&ctx.vm.shapes) {
-        if let PropertyKey::String(sid) = k {
-            let units = ctx.vm.strings.get(sid);
-            if let Some(idx) = parse_array_index_u32(units) {
-                index_keys.push((idx, sid));
-            } else {
-                other_keys.push(sid);
-            }
-        }
-    }
-    index_keys.sort_by_key(|(idx, _)| *idx);
-
-    let mut names = Vec::new();
-    // 1. Array element indices (ascending).
-    for i in elem_indices {
-        let sid = ctx.vm.strings.intern(&i.to_string());
-        names.push(JsValue::String(sid));
-    }
-    // 2. Named numeric-index keys (ascending).
-    for (_, sid) in index_keys {
-        names.push(JsValue::String(sid));
-    }
-    // 3. Other string keys (insertion order).
-    for sid in other_keys {
-        names.push(JsValue::String(sid));
-    }
+    let keys = super::super::array_index::OwnSnapshot::capture(ctx.vm, obj_id)?;
+    let names = keys
+        .into_keys()
+        .filter_map(|k| match k.materialize(ctx.vm) {
+            PropertyKey::String(s) => Some(JsValue::String(s)),
+            PropertyKey::Symbol(_) => None,
+        })
+        .collect();
     Ok(create_array(ctx, names))
 }

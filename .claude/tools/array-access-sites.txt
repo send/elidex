@@ -1,2 +1,7 @@
-gc/trace.rs trace_work_list ObjectKind::Array{elements,..}
-object_kind.rs module Array{elements:Vec<JsValue>,length_writable:bool,element_integrity:ElementIntegrity,indexed_descriptors:usize,}
+array_store.rs new Self{elements,length,occupied,length_writable:true,sparse:None,}
+gc/trace.rs trace_work_list ObjectKind::Array{store}
+natives_object/integrity.rs collect_keys ObjectKind::Array{store}
+object_kind.rs module Array{store:super::array_store::ArrayStore,}
+ops_element.rs lookup_element ObjectKind::Array{store}
+ops_element.rs plain_array_chain ObjectKind::Array{store}
+ops_element.rs set_array_index ObjectKind::Array{store}

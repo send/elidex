@@ -1,7 +1,9 @@
 //! Percentage references across intrinsic sizing, row measurement and placement.
 use super::*;
 use elidex_ecs::Entity;
-use elidex_layout_block::{get_style, LayoutEnv, LayoutOutcome};
+use elidex_layout_block::{
+    get_style, intrinsic::compute_block_intrinsic, LayoutEnv, LayoutOutcome,
+};
 
 fn dispatch(dom: &mut EcsDom, item: Entity, input: &LayoutInput<'_>) -> LayoutOutcome {
     let before = get_style(dom, item);
@@ -38,7 +40,7 @@ fn run(dom: &mut EcsDom, root: Entity) -> LayoutBox {
         Point::ZERO,
         &FontDatabase::new(),
         0,
-        dispatch,
+        FormattingDispatch::new(dispatch, compute_block_intrinsic),
     )
 }
 
@@ -130,7 +132,12 @@ fn nested_grids_do_not_add_a_fifth_layout_per_level() {
     thread_local! {static LEAVES: std::cell::Cell<usize> = const {std::cell::Cell::new(0)};}
     fn visit(dom: &mut EcsDom, item: Entity, input: &LayoutInput<'_>) -> LayoutOutcome {
         if get_style(dom, item).display == Display::Grid {
-            layout_grid(dom, item, input, visit)
+            layout_grid(
+                dom,
+                item,
+                input,
+                FormattingDispatch::new(visit, compute_block_intrinsic),
+            )
         } else {
             LEAVES.set(LEAVES.get() + 1);
             layout_block_only(dom, item, input)
@@ -184,7 +191,7 @@ fn nested_grids_do_not_add_a_fifth_layout_per_level() {
             let style = get_style(&dom, root);
             let env = LayoutEnv {
                 font_db: &fonts,
-                layout_child: visit,
+                dispatch: FormattingDispatch::new(visit, compute_block_intrinsic),
                 depth: 0,
                 viewport: None,
                 scroll_limits: elidex_layout_block::ScrollLimits::root(
@@ -201,7 +208,13 @@ fn nested_grids_do_not_add_a_fifth_layout_per_level() {
                 is_probe: false,
                 ..LayoutInput::probe(&env, 300.)
             };
-            let lb = layout_grid(&mut dom, root, &input, visit).layout_box;
+            let lb = layout_grid(
+                &mut dom,
+                root,
+                &input,
+                FormattingDispatch::new(visit, compute_block_intrinsic),
+            )
+            .layout_box;
             assert_eq!(LEAVES.get(), 4usize.pow(depth), "{case} depth {depth}");
             assert_eq!(
                 if vertical {

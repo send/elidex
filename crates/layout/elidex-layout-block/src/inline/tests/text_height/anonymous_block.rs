@@ -55,7 +55,7 @@ fn mixed_block_inline_anonymous_box() {
         &mut dom,
         &children_list,
         &input,
-        crate::layout_block_only,
+        crate::BLOCK_ONLY,
         false,
         parent,
     );
@@ -121,7 +121,7 @@ fn block_only_children_no_anonymous_boxes() {
         &mut dom,
         &children_list,
         &input,
-        crate::layout_block_only,
+        crate::BLOCK_ONLY,
         false,
         parent,
     );
@@ -186,7 +186,7 @@ fn display_none_skipped_in_block_context() {
         &mut dom,
         &children_list,
         &input,
-        crate::layout_block_only,
+        crate::BLOCK_ONLY,
         false,
         parent,
     );

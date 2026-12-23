@@ -1,6 +1,6 @@
 //! PromiseResolve and the static Promise.resolve entry (§27.5.4.7).
 
-use super::natives_promise::{create_promise, settle_promise_gated};
+use super::natives_promise_capability::static_call;
 use super::value::{
     JsValue, NativeContext, ObjectId, ObjectKind, PropertyKey, PropertyStorage, PropertyValue,
     VmError,
@@ -36,11 +36,13 @@ pub(super) fn promise_resolve(vm: &mut VmInner, value: JsValue) -> Result<Object
 pub(super) fn resolve_for_combinator(
     vm: &mut VmInner,
     value: JsValue,
-) -> Result<(ObjectId, JsValue), VmError> {
+) -> Result<(ObjectId, Option<JsValue>), VmError> {
     if let Some((id, slots)) = plain_promise(vm, value) {
         if let Some(slot) = vm.promise_then_slot {
             if let PropertyValue::Data(then) = slots[usize::from(slot)] {
-                return Ok((id, then));
+                // No script between these reads and registration. None
+                // means the intrinsic subscription was proved directly.
+                return Ok((id, original_species(vm, then).is_none().then_some(then)));
             }
         }
     }
@@ -49,7 +51,7 @@ pub(super) fn resolve_for_combinator(
     let mut scope = vm.push_stack_scope();
     scope.stack.push(JsValue::Object(promise));
     let then = scope.get_property_value(promise, key)?;
-    Ok((promise, then))
+    Ok((promise, Some(then)))
 }
 
 // Read the live slots even under an unchanged shape. Assignment can
@@ -80,7 +82,7 @@ fn plain_promise(vm: &VmInner, value: JsValue) -> Option<(ObjectId, &[PropertyVa
     }
 }
 
-fn resolve_with(
+pub(super) fn resolve_with(
     vm: &mut VmInner,
     constructor: ObjectId,
     value: JsValue,
@@ -96,8 +98,36 @@ fn resolve_with(
             }
         }
     }
-    // Generic NewPromiseCapability(C) follows in #11-vm-p4-9da-promise-resolution-surface.
-    let id = create_promise(vm);
-    let _ = settle_promise_gated(vm, id, false, value);
-    Ok(id)
+    static_call(vm, constructor, false, value)
+}
+
+/// Recheck all live slots after any observable then lookup.
+#[inline]
+pub(super) fn intrinsic_species(vm: &VmInner, src: ObjectId) -> Option<ObjectId> {
+    let (_, slots) = plain_promise(vm, JsValue::Object(src))?;
+    let PropertyValue::Data(then) = slots[usize::from(vm.promise_then_slot?)] else {
+        return None;
+    };
+    original_species(vm, then)
+}
+
+#[inline]
+fn original_species(vm: &VmInner, then: JsValue) -> Option<ObjectId> {
+    if Some(then) != vm.promise_then.map(JsValue::Object) {
+        return None;
+    }
+    let ctor = vm.promise_constructor?;
+    let (expected, slot) = vm.promise_species_slot?;
+    let PropertyStorage::Shaped { shape, slots, .. } = &vm.get_object(ctor).storage else {
+        return None;
+    };
+    if *shape != expected {
+        return None;
+    }
+    match slots[usize::from(slot)] {
+        PropertyValue::Accessor {
+            getter: Some(id), ..
+        } if Some(id) == vm.promise_species => Some(ctor),
+        _ => None,
+    }
 }

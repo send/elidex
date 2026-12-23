@@ -255,15 +255,22 @@ fn super_evaluates_to_this() {
     )]);
 }
 
-/// Defect against the specification: `super()` in an arrow reaches the
-/// constructor (ECMA-262 §13.3.7.2 GetSuperConstructor) and the field is
-/// defined; today it throws (`#11-vm-arrow-lexical-super`).
+/// ECMA-262 §13.3.7.1 step 12 uses the enclosing constructor even
+/// when the arrow runs after the constructor frame has returned.
 #[test]
-fn super_in_an_arrow_throws_today() {
-    check_with_helpers(&[(
-        "class A {} class B extends A { x = 1; constructor() { (() => super())(); } } return new B().x;",
-        "SyntaxError",
-    )]);
+fn super_in_an_arrow_initializes_the_enclosing_class_fields() {
+    check_with_helpers(&[
+        ("class A {} class B extends A { x = 1; constructor() { const f = () => super(); f(); } }
+          return new B().x;", "1"),
+        ("class A {} class B extends A { x = 1; constructor() { return () => super(); } }
+          const init = new B(); return init().x;", "1"),
+        ("class A { x = 2; y = this.x + 1 }
+          class B extends A { z = this.y + 1; self = this; constructor() { (() => super())(); } }
+          const b = new B(); return b.z + ':' + (b.self === b);", "4:true"),
+        ("class A { constructor(){ return { n: 6 } } }
+          class B extends A { value = this.n + 1; constructor(){ return (...args) => super(...args) } }
+          const init = new B(); return init().value;", "7"),
+    ]);
 }
 
 #[test]
@@ -283,19 +290,16 @@ fn the_fields_go_on_the_object_the_parent_returned() {
     ]);
 }
 
-/// Defect against the specification: `new C` is `o`, which gets `b` and `c`
-/// (ECMA-262 §10.2.2 [[Construct]] steps 14-17 return the middle
-/// constructor's `this`).  Today the middle constructor's own `super()`
-/// result is lost (`docs/plans/2026-11-vm-native-construct-r-js.md`, R-JS-2,
-/// C-4).
+/// ECMA-262 §10.2.2 [[Construct]] steps 14-17 return the middle
+/// constructor's bound `this`, so both classes initialize the same object.
 #[test]
-fn a_three_level_chain_loses_the_returned_object_today() {
+fn a_three_level_chain_initializes_the_returned_object() {
     check_with_helpers(&[(
         "const o = {}; class A { constructor() { return o; } } \
          class B extends A { b = 2; } class C extends B { c = 3; } \
          const it = new C; \
          return [it === o, Object.keys(it).join('-'), Object.keys(o).join('-')].join();",
-        "false,c,b",
+        "true,b-c,b-c",
     )]);
 }
 
@@ -429,6 +433,22 @@ fn deep_construction_through_super_is_a_range_error() {
 fn a_length_field_on_an_array_throws() {
     check_with_helpers(&[
         ("class A extends Array { length = 1; } new A;", "TypeError"),
+        // Dense constructor arguments and a distant logical end both use
+        // ArraySetLength before any elements can be removed.
+        (
+            "class A extends Array { length = 1; } new A(2, 3);",
+            "TypeError",
+        ),
+        (
+            "class A extends Array { length = 1; } new A(4000000001);",
+            "TypeError",
+        ),
+        (
+            "let a; class A extends Array { 4000000000 = (a = this, 7); length = 1; } \
+             let e; try { new A; } catch (x) { e = x.name; } \
+             return e + ':' + a.length + ':' + a[4000000000];",
+            "TypeError:4000000001:7",
+        ),
         (
             "class A extends Array { length = -1; } new A;",
             "RangeError",

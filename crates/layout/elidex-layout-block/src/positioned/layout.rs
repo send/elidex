@@ -394,7 +394,7 @@ pub fn layout_absolutely_positioned(
             basis,
             ..LayoutInput::probe(env, content_inline)
         };
-        let lb = (env.layout_child)(dom, entity, &child_input).layout_box;
+        let lb = env.dispatch.layout(dom, entity, &child_input).layout_box;
         // Content block from layout: in horizontal = height, in vertical = width.
         Some(if wm.is_horizontal() {
             lb.content.size.height
@@ -566,7 +566,7 @@ pub fn layout_absolutely_positioned(
         // in real (definitive) layout, where `env.is_probe` is already false.
         is_probe: env.is_probe,
     };
-    let child_lb = (env.layout_child)(dom, entity, &child_input).layout_box;
+    let child_lb = env.dispatch.layout(dom, entity, &child_input).layout_box;
 
     // Overwrite the LayoutBox with correct position and margins.
     let lb = elidex_plugin::LayoutBox {
