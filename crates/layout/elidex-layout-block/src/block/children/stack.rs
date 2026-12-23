@@ -165,9 +165,13 @@ pub fn stack_block_children(
 
     // Break candidates for overflow-based break selection.
     let mut break_candidates: Vec<fragmentation::BreakCandidate> = Vec::new();
+    // The floats placed before each candidate.
+    let mut floats_before: Vec<(usize, usize)> = Vec::new();
     let mut propagated_break_before: Option<BreakValue> = None;
     let mut propagated_break_after: Option<BreakValue> = None;
     let mut result_break_token: Option<BreakToken> = None;
+    // Whether the child that the break is in is larger than its space, up to the break.
+    let mut child_overflows = false;
 
     // Track previous block child's break-after for avoid penalty (CSS Frag §4.5).
     let mut prev_break_after: Option<BreakValue> = None;
@@ -346,6 +350,7 @@ pub fn stack_block_children(
                     violates_avoid,
                     orphan_widow_penalty: false,
                 });
+                floats_before.push(floats.counts());
             }
         }
 
@@ -421,6 +426,7 @@ pub fn stack_block_children(
                     propagated_break_before = Some(bp);
                 }
             }
+            child_overflows = child_outcome.overflows;
             // Note: propagated_break_after from a fragmented child is NOT propagated
             // here — the child hasn't finished, so its last-child break info is premature.
             result_break_token = Some(make_block_break_token(
@@ -471,6 +477,7 @@ pub fn stack_block_children(
                     fragmentation::find_best_break(&break_candidates, frag.available_block_size)
                 {
                     let best = &break_candidates[best_idx];
+                    floats.forget_after(floats_before[best_idx]);
                     result_break_token = Some(make_block_break_token(
                         parent_entity,
                         best.cursor_block,
@@ -582,6 +589,18 @@ pub fn stack_block_children(
         cursor_block
     };
 
+    // `height` stops before the child that a break is in: that child reports its own part.
+    // It is not added here, because the child was given all the space of the fragmentainer
+    // and not what is left after the children before it.
+    let overflows = frag_ctx.is_some_and(|frag| {
+        let extent = if is_bfc {
+            height.max(floats.bottom())
+        } else {
+            height
+        };
+        child_overflows || extent > frag.available_block_size
+    });
+
     if !column_runs.flow_groups.is_empty() || !column_runs.atomic_repositions.is_empty() {
         let _ = dom.world_mut().insert_one(parent_entity, column_runs);
     }
@@ -593,6 +612,7 @@ pub fn stack_block_children(
         static_positions,
         first_baseline,
         break_token: result_break_token,
+        overflows,
         propagated_break_before,
         propagated_break_after,
     }

@@ -630,6 +630,7 @@ pub fn layout_grid(
         natural_block_size: None,
         static_positions,
         break_token: result_break_token,
+        overflows: false,
         propagated_break_before,
         propagated_break_after,
     }

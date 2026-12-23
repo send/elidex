@@ -68,6 +68,9 @@ pub struct LayoutOutcome {
     pub static_positions: std::collections::HashMap<Entity, Point>,
     /// If layout was interrupted by a fragmentainer break, the token to resume.
     pub break_token: Option<BreakToken>,
+    /// Whether the content before `break_token` is larger than the space it had. Without a
+    /// token the caller compares the size of `layout_box`. Only block layout reports it.
+    pub overflows: bool,
     /// CSS Fragmentation L3 §3.1.1: propagated forced break-before from first child.
     pub propagated_break_before: Option<elidex_plugin::BreakValue>,
     /// CSS Fragmentation L3 §3.1.1: propagated forced break-after from last child.
@@ -81,6 +84,7 @@ impl From<LayoutBox> for LayoutOutcome {
             natural_block_size: None,
             static_positions: std::collections::HashMap::new(),
             break_token: None,
+            overflows: false,
             propagated_break_before: None,
             propagated_break_after: None,
         }
