@@ -821,6 +821,14 @@ fn numeric_and_truncated_escapes_are_errors() {
 }
 
 #[test]
+fn tagged_template_takes_a_numeric_escape() {
+    for src in [r"tag`\1`;", r"tag`\u${x}\8`;"] {
+        let out = crate::parse_script(src);
+        assert!(out.errors.is_empty(), "{src}: {:?}", out.errors);
+    }
+}
+
+#[test]
 fn string_valid_escapes_ok() {
     let out = crate::parse_script(r#"let x = "\n\r\t\\\"\'\0";"#);
     assert!(out.errors.is_empty(), "{:?}", out.errors);
