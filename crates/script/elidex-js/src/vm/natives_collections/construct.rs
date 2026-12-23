@@ -65,22 +65,6 @@ fn drain(
 }
 
 pub(super) fn get_iterator(vm: &mut VmInner, input: JsValue) -> Result<JsValue, VmError> {
-    // §7.3.3 GetV keeps the original primitive as the getter and method receiver.
-    let lookup = match input {
-        JsValue::Object(id) => Some(id),
-        JsValue::Number(_) => vm.number_prototype,
-        JsValue::String(_) => vm.string_prototype,
-        JsValue::Boolean(_) => vm.boolean_prototype,
-        JsValue::BigInt(_) => vm.bigint_prototype,
-        JsValue::Symbol(_) => vm.symbol_prototype,
-        JsValue::Undefined | JsValue::Null | JsValue::Empty => None,
-    };
-    let method = vm.lookup_on_proto(
-        lookup,
-        PropertyKey::Symbol(vm.well_known_symbols.iterator),
-        input,
-    )?;
-    let mut scope = vm.push_stack_scope();
-    scope.stack.push(method);
-    scope.call_value(method, input, &[])
+    vm.resolve_iterator(input)?
+        .ok_or_else(|| VmError::type_error("value is not iterable"))
 }

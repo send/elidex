@@ -40,21 +40,7 @@ pub(super) fn capability(
         extensible: true,
     });
     vm.stack.push(JsValue::Object(exec));
-    let empty = vm.strings.intern("");
-    for (name, value) in [
-        (vm.well_known.name, JsValue::String(empty)),
-        (vm.well_known.length, JsValue::Number(2.0)),
-    ] {
-        vm.define_shaped_property(
-            exec,
-            PropertyKey::String(name),
-            PropertyValue::Data(value),
-            PropertyAttrs {
-                writable: false,
-                ..PropertyAttrs::METHOD
-            },
-        );
-    }
+    define_callback(vm, exec, 2.0);
     let obj = vm.construct_synchronous(
         JsValue::Object(ctor),
         ConstructEntry::New,
@@ -121,4 +107,23 @@ pub(super) fn static_call(
         ReactionTarget::Internal(_) => unreachable!(),
     }
     Ok(result)
+}
+
+/// Built-in Promise functions have an empty name and a configurable length.
+pub(super) fn define_callback(vm: &mut VmInner, id: ObjectId, length: f64) {
+    let empty = vm.well_known.empty;
+    for (name, value) in [
+        (vm.well_known.name, JsValue::String(empty)),
+        (vm.well_known.length, JsValue::Number(length)),
+    ] {
+        vm.define_shaped_property(
+            id,
+            PropertyKey::String(name),
+            PropertyValue::Data(value),
+            PropertyAttrs {
+                writable: false,
+                ..PropertyAttrs::METHOD
+            },
+        );
+    }
 }

@@ -102,8 +102,9 @@ fn rl_async_step_call_entry_failure_rejects_wrapper() {
     );
 }
 
-/// D-16, owner `Promise(result)`: `p1`'s element step fails at its CP-1;
-/// `p2`'s step is the body's last call, so `p1`'s is the one before it.
+/// D-16, owner `Promise(result)`: fail an element step at CP-1.
+/// The penultimate call is race's first element or all's second element
+/// (all calls its final resolver after that second step).
 #[test]
 fn rl_combinator_step_entry_failure_rejects_result() {
     for combinator in ["all", "race"] {

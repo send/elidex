@@ -381,7 +381,7 @@ fn fixed_uses_viewport() {
         layout_generation: 0,
         is_probe: false,
     };
-    crate::block::layout_block_inner(&mut dom, root, &input, crate::layout_block_only);
+    crate::block::layout_block_inner(&mut dom, root, &input, crate::BLOCK_ONLY);
 
     let lb = dom.world().get::<&LayoutBox>(fixed_child).unwrap();
     // Fixed to viewport bottom-right: (800-100, 600-50) = (700, 550)
@@ -444,7 +444,7 @@ fn fixed_removed_from_flow() {
         layout_generation: 0,
         is_probe: false,
     };
-    crate::block::layout_block_inner(&mut dom, root, &input, crate::layout_block_only);
+    crate::block::layout_block_inner(&mut dom, root, &input, crate::BLOCK_ONLY);
 
     // Sibling should be at y=0, not y=200
     let sib_lb = dom.world().get::<&LayoutBox>(sibling).unwrap();
@@ -498,7 +498,7 @@ fn fixed_top_left_zero() {
         layout_generation: 0,
         is_probe: false,
     };
-    crate::block::layout_block_inner(&mut dom, root, &input, crate::layout_block_only);
+    crate::block::layout_block_inner(&mut dom, root, &input, crate::BLOCK_ONLY);
 
     let lb = dom.world().get::<&LayoutBox>(fixed_child).unwrap();
     assert!(approx_eq(lb.content.origin.x, 0.0));
@@ -552,7 +552,7 @@ fn fixed_percentage_against_viewport() {
         layout_generation: 0,
         is_probe: false,
     };
-    crate::block::layout_block_inner(&mut dom, root, &input, crate::layout_block_only);
+    crate::block::layout_block_inner(&mut dom, root, &input, crate::BLOCK_ONLY);
 
     let lb = dom.world().get::<&LayoutBox>(fixed_child).unwrap();
     assert!(approx_eq(lb.content.origin.x, 200.0));
@@ -620,7 +620,7 @@ fn fixed_inside_relative() {
         layout_generation: 0,
         is_probe: false,
     };
-    crate::block::layout_block_inner(&mut dom, root, &input, crate::layout_block_only);
+    crate::block::layout_block_inner(&mut dom, root, &input, crate::BLOCK_ONLY);
 
     let lb = dom.world().get::<&LayoutBox>(fixed_child).unwrap();
     // Should be at viewport (0,0), not relative to rel parent
@@ -694,7 +694,7 @@ fn fixed_inside_static_transform_ancestor_uses_transform_cb() {
         layout_generation: 0,
         is_probe: false,
     };
-    crate::block::layout_block_inner(&mut dom, root, &input, crate::layout_block_only);
+    crate::block::layout_block_inner(&mut dom, root, &input, crate::BLOCK_ONLY);
 
     let lb = dom.world().get::<&LayoutBox>(fixed_child).unwrap();
     // Fixed child should be positioned relative to root's padding box (transform CB),
@@ -768,7 +768,7 @@ fn fixed_no_transform_uses_viewport() {
         layout_generation: 0,
         is_probe: false,
     };
-    crate::block::layout_block_inner(&mut dom, root, &input, crate::layout_block_only);
+    crate::block::layout_block_inner(&mut dom, root, &input, crate::BLOCK_ONLY);
 
     let lb = dom.world().get::<&LayoutBox>(fixed_child).unwrap();
     // No transform → viewport is CB

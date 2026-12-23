@@ -356,6 +356,8 @@ pub(crate) struct VmInner {
     /// independent side enforces the CLAUDE.md "Layering mandate".
     #[cfg(feature = "engine")]
     pub(crate) dom_registry: std::rc::Rc<elidex_dom_api::registry::DomHandlerRegistry>,
+    /// Original %Promise%.resolve, independent of later replacement or deletion.
+    pub(crate) promise_resolve: Option<ObjectId>,
     /// Intrinsic then identity for the internal combinator subscription.
     pub(crate) promise_then: Option<ObjectId>,
     pub(crate) promise_species_slot: Option<(shape::ShapeId, u16)>,

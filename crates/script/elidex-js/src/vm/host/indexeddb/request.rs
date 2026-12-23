@@ -141,7 +141,7 @@ pub(crate) fn async_execute(
 
 /// Marshal an operation's owned [`RequestResult`] into the request's staged
 /// outcome (the JS-value conversion that used to sit at each call site).
-fn outcome_of(
+pub(crate) fn outcome_of(
     vm: &mut VmInner,
     result: RequestResult,
     cursor: Option<ObjectId>,
@@ -155,15 +155,12 @@ fn outcome_of(
             DeferredOutcome::Success(JsValue::Undefined)
         }
         RequestResult::Values(rows) => {
-            let vals: Vec<JsValue> = rows
-                .iter()
-                .map(|json| value::json_to_js(vm, json))
-                .collect();
-            DeferredOutcome::Success(JsValue::Object(vm.create_array_object(vals)))
+            DeferredOutcome::Success(value::converted_array(vm, &rows, |vm, json| {
+                value::json_to_js(vm, json)
+            }))
         }
         RequestResult::Keys(keys) => {
-            let vals: Vec<JsValue> = keys.iter().map(|k| value::idb_key_to_js(vm, k)).collect();
-            DeferredOutcome::Success(JsValue::Object(vm.create_array_object(vals)))
+            DeferredOutcome::Success(value::converted_array(vm, &keys, value::idb_key_to_js))
         }
         #[allow(clippy::cast_precision_loss)]
         RequestResult::Count(n) => DeferredOutcome::Success(JsValue::Number(n as f64)),
@@ -210,21 +207,28 @@ pub(crate) fn stage_outcome(
     outcome: DeferredOutcome,
     request: Option<ObjectId>,
 ) -> ObjectId {
-    let req = match request {
+    let req = if let Some(r) = request {
         // Reuse an existing request: reset it to a clean Pending state — clear
         // the previous `result` / `error` so the §4.1 "result is undefined
         // while pending" invariant holds and a stale prior result object is not
         // kept artificially GC-rooted across the re-fire window (a re-fired
         // cursor request, or a harmless reset of a just-created factory request).
-        Some(r) => {
-            if let Some(st) = vm.idb_request_states.get_mut(&r) {
-                st.ready_state = IdbReadyState::Pending;
-                st.result = JsValue::Undefined;
-                st.error = None;
-            }
-            r
+        if let Some(st) = vm.idb_request_states.get_mut(&r) {
+            st.ready_state = IdbReadyState::Pending;
+            st.result = JsValue::Undefined;
+            st.error = None;
         }
-        None => create_request(vm, source, transaction, false),
+        r
+    } else {
+        // Keep the outcome rooted while its request is allocated.
+        let held = match &outcome {
+            DeferredOutcome::Success(v) => *v,
+            DeferredOutcome::Error(e) => JsValue::Object(*e),
+            DeferredOutcome::CursorIteration { cursor_id } => JsValue::Object(*cursor_id),
+        };
+        let mut roots = vm.push_stack_scope();
+        roots.stack.push(held);
+        create_request(&mut roots, source, transaction, false)
     };
     if let Some(st) = vm.idb_request_states.get_mut(&req) {
         st.deferred = Some(outcome);

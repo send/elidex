@@ -1,7 +1,7 @@
 //! Tests for the CSS table layout algorithm.
 
 use elidex_ecs::{Attributes, EcsDom};
-use elidex_layout_block::LayoutInput;
+use elidex_layout_block::{layout_block_only, FormattingDispatch, LayoutInput, BLOCK_ONLY};
 use elidex_plugin::{
     BorderCollapse, BorderStyle, ComputedStyle, CssSize, Dimension, Display, LayoutBox, Point,
     TableLayout, TextAlign,
@@ -36,15 +36,6 @@ fn get_layout(dom: &EcsDom, entity: elidex_ecs::Entity) -> LayoutBox {
         .expect("LayoutBox not found")
 }
 
-/// A standalone child layout function for tests (block-only, no flex/grid dispatch).
-fn test_layout_child(
-    dom: &mut EcsDom,
-    entity: elidex_ecs::Entity,
-    input: &LayoutInput<'_>,
-) -> elidex_layout_block::LayoutOutcome {
-    elidex_layout_block::block::layout_block_inner(dom, entity, input, test_layout_child)
-}
-
 /// Helper to call `layout_table` with the old positional-argument pattern used by tests.
 #[allow(clippy::too_many_arguments)]
 fn do_layout_table(
@@ -55,7 +46,7 @@ fn do_layout_table(
     offset: Point,
     font_db: &FontDatabase,
     depth: u32,
-    layout_child: elidex_layout_block::ChildLayoutFn,
+    dispatch: elidex_layout_block::FormattingDispatch,
 ) -> LayoutBox {
     let input = LayoutInput {
         available_height_if_indefinite: None,
@@ -81,7 +72,7 @@ fn do_layout_table(
         layout_generation: 0,
         is_probe: false,
     };
-    layout_table(dom, entity, &input, layout_child).layout_box
+    layout_table(dom, entity, &input, dispatch).layout_box
 }
 
 /// Helper: create a simple table with N rows and M cols.

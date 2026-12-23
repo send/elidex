@@ -14,7 +14,7 @@ fn do_layout_flex_fragmented(
     offset: Point,
     font_db: &FontDatabase,
     depth: u32,
-    layout_child: elidex_layout_block::ChildLayoutFn,
+    dispatch: elidex_layout_block::FormattingDispatch,
     fragmentainer: Option<FragmentainerContext>,
     break_token: Option<elidex_layout_block::BreakToken>,
 ) -> LayoutOutcome {
@@ -42,7 +42,7 @@ fn do_layout_flex_fragmented(
         layout_generation: 0,
         is_probe: false,
     };
-    layout_flex(dom, entity, &input, layout_child)
+    layout_flex(dom, entity, &input, dispatch)
 }
 
 fn wrap_container() -> ComputedStyle {
@@ -72,7 +72,7 @@ fn no_fragmentation_returns_none_break_token() {
         Point::ZERO,
         &fdb,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
         None, // no fragmentainer
         None,
     );
@@ -101,7 +101,7 @@ fn lines_fit_no_break() {
         Point::ZERO,
         &fdb,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
         Some(FragmentainerContext {
             available_block_size: 200.0,
             fragmentation_type: FragmentationType::Column,
@@ -137,7 +137,7 @@ fn overflow_at_line_boundary() {
         Point::ZERO,
         &fdb,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
         Some(FragmentainerContext {
             available_block_size: 130.0,
             fragmentation_type: FragmentationType::Column,
@@ -185,7 +185,7 @@ fn resume_from_break_token() {
         Point::ZERO,
         &fdb,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
         frag,
         None,
     );
@@ -200,7 +200,7 @@ fn resume_from_break_token() {
         Point::ZERO,
         &fdb,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
         frag,
         Some(bt1),
     );
@@ -234,7 +234,7 @@ fn forced_break_before_item() {
         Point::ZERO,
         &fdb,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
         Some(FragmentainerContext {
             available_block_size: 500.0,
             fragmentation_type: FragmentationType::Column,
@@ -275,7 +275,7 @@ fn forced_break_after_item() {
         Point::ZERO,
         &fdb,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
         Some(FragmentainerContext {
             available_block_size: 500.0,
             fragmentation_type: FragmentationType::Column,
@@ -327,7 +327,7 @@ fn break_inside_avoid() {
         Point::ZERO,
         &fdb,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
         Some(FragmentainerContext {
             available_block_size: 130.0,
             fragmentation_type: FragmentationType::Column,
@@ -377,7 +377,7 @@ fn single_line_no_break() {
         Point::ZERO,
         &fdb,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
         Some(FragmentainerContext {
             available_block_size: 100.0,
             fragmentation_type: FragmentationType::Column,
@@ -418,7 +418,7 @@ fn multi_line_wrap_break() {
         Point::ZERO,
         &fdb,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
         Some(FragmentainerContext {
             available_block_size: 120.0,
             fragmentation_type: FragmentationType::Column,
@@ -459,7 +459,7 @@ fn propagated_break_before() {
         Point::ZERO,
         &fdb,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
         Some(FragmentainerContext {
             available_block_size: 500.0,
             fragmentation_type: FragmentationType::Column,
@@ -496,7 +496,7 @@ fn propagated_break_after() {
         Point::ZERO,
         &fdb,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
         Some(FragmentainerContext {
             available_block_size: 500.0,
             fragmentation_type: FragmentationType::Column,
@@ -537,7 +537,7 @@ fn item_with_fragmentable_content() {
         Point::ZERO,
         &fdb,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
         Some(FragmentainerContext {
             available_block_size: 100.0,
             fragmentation_type: FragmentationType::Column,
@@ -588,7 +588,7 @@ fn column_flex_breaks_between_items() {
         Point::ZERO,
         &fdb,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
         Some(FragmentainerContext {
             available_block_size: 130.0,
             fragmentation_type: FragmentationType::Column,
@@ -641,7 +641,7 @@ fn column_flex_resume_from_break_token() {
         Point::ZERO,
         &fdb,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
         frag,
         None,
     );
@@ -656,7 +656,7 @@ fn column_flex_resume_from_break_token() {
         Point::ZERO,
         &fdb,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
         frag,
         Some(bt1),
     );
@@ -688,7 +688,7 @@ fn column_flex_forced_break() {
         Point::ZERO,
         &fdb,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
         Some(FragmentainerContext {
             available_block_size: 500.0,
             fragmentation_type: FragmentationType::Column,
@@ -741,7 +741,7 @@ fn column_no_wrap_breaks_within_single_line() {
         Point::ZERO,
         &fdb,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
         Some(FragmentainerContext {
             available_block_size: 170.0,
             fragmentation_type: FragmentationType::Column,

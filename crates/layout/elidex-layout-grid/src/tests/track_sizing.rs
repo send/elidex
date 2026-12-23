@@ -28,7 +28,7 @@ fn grid_empty_container() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     assert!(approx_eq(lb.content.size.width, 800.0));
@@ -119,7 +119,7 @@ fn column_track_sizing() {
             Point::ZERO,
             &font_db,
             0,
-            layout_block_only,
+            BLOCK_ONLY,
         );
 
         for (i, &(expected_x, expected_w)) in expected.iter().enumerate() {
@@ -171,7 +171,7 @@ fn grid_auto_rows() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb1 = get_layout(&dom, c1);
@@ -217,7 +217,7 @@ fn grid_explicit_rows() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb1 = get_layout(&dom, c1);
@@ -260,7 +260,7 @@ fn grid_auto_track_size() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb2 = get_layout(&dom, c2);
@@ -301,7 +301,7 @@ fn grid_container_auto_height() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     // Auto height = sum of row heights = 100 + 200 = 300.
@@ -341,7 +341,7 @@ fn grid_minmax_track() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb1 = get_layout(&dom, c1);
@@ -387,7 +387,7 @@ fn grid_percentage_row_indefinite_height() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb = get_layout(&dom, child);
@@ -448,7 +448,7 @@ fn grid_minmax_min_content_uses_narrow_size() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let _lb1 = get_layout(&dom, c1);
@@ -515,7 +515,7 @@ fn grid_minmax_max_content_in_max() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb1 = get_layout(&dom, c1);
@@ -570,7 +570,7 @@ fn auto_fill_200px_in_900px() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb1 = get_layout(&dom, c1);
@@ -625,7 +625,7 @@ fn auto_fill_multi_pattern_in_900px() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     // 3 repetitions: 100 200 100 200 100 200
@@ -686,7 +686,7 @@ fn auto_fit_collapses_empty_tracks() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb1 = get_layout(&dom, c1);
@@ -733,7 +733,7 @@ fn auto_fill_minimum_one_repetition() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb1 = get_layout(&dom, c1);
@@ -782,7 +782,7 @@ fn auto_fill_with_fixed_before_after() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb0 = get_layout(&dom, children[0]);

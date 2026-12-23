@@ -364,3 +364,192 @@ fn acquisition_getter_can_collect_before_returning_the_method() {
         "1,1,1",
     );
 }
+
+#[test]
+fn primitive_iterator_across_consumers() {
+    for (body, expected) in [
+        ("for (const x of 7) return x", "5"),
+        ("return [...7][0]", "5"),
+        ("return (x => x)(...7)", "5"),
+        ("const [x] = 7; return x", "5"),
+        ("return new Set(7).has(5)", "true"),
+        ("return new Map(8).get('key')", "5"),
+        ("return (function*(){yield* 7})().next().value", "5"),
+        ("return Array.from(7)[0]", "5"),
+    ] {
+        let src = r"
+            Number.prototype[Symbol.iterator] = function(){
+                'use strict';
+                return (this === 8 ? [['key',5]] : [5])[Symbol.iterator]();
+            };
+            String((function(){BODY})());
+        "
+        .replace("BODY", body);
+        assert_eq!(eval_string(&src), expected, "{body}");
+    }
+}
+
+#[test]
+fn primitive_iterator_preserves_getter_and_method_receivers() {
+    check_stack(
+        r"
+        const log = [];
+        for (const [C, value] of [[Number,7],[Boolean,false],[String,'s'],[BigInt,2n],[Symbol,Symbol()]]) {
+            Object.defineProperty(C.prototype, Symbol.iterator, {
+                configurable:true,
+                get:function(){
+                    'use strict';
+                    __armGc(); const garbage = {};
+                    log.push(this === value ? 'G' : 'g');
+                    return function(){
+                        'use strict';
+                        log.push(this === value ? 'M' : 'm');
+                        return [5][Symbol.iterator]();
+                    }
+                }
+            });
+            log.push([...value][0]);
+        }
+        log.join('');
+    ",
+        "GM5GM5GM5GM5GM5",
+    );
+}
+
+#[test]
+fn primitive_iterator_in_all_promise_combinators() {
+    assert_eq!(
+        eval_string(
+            r"
+        let calls = 0;
+        Number.prototype[Symbol.iterator] = function(){
+            'use strict';
+            if (this === 7) calls++;
+            return [5][Symbol.iterator]();
+        };
+        for (const f of [Promise.all,Promise.allSettled,Promise.any,Promise.race])
+            f.call(Promise,7).catch(() => {});
+        String(calls);
+    "
+        ),
+        "4"
+    );
+}
+
+#[test]
+fn primitive_iterator_errors_and_absent_method() {
+    assert_eq!(
+        eval_string(
+            r"
+        const log = [];
+        for (const m of [null,undefined,42,()=>1]) {
+            Number.prototype[Symbol.iterator] = m;
+            try { [...7] } catch(e){ log.push(e.name) }
+            if (m == null) log.push(Array.from(7).length);
+        }
+        Object.defineProperty(Number.prototype,Symbol.iterator,{get(){throw 'abrupt'}});
+        try { [...7] } catch(e){ log.push(e) }
+        log.join(',');
+    "
+        ),
+        "TypeError,0,TypeError,0,TypeError,TypeError,abrupt"
+    );
+}
+
+#[test]
+fn array_from_reads_iterator_once_before_array_like_fallback() {
+    assert_eq!(
+        eval_string(
+            r"
+        let reads = 0;
+        const input = {
+            get [Symbol.iterator]() {
+                if (++reads > 1) throw 'second lookup';
+                return () => [7][Symbol.iterator]();
+            }
+        };
+        const result = Array.from(input);
+        result.push(Array.from({[Symbol.iterator]: null, length:1, 0:8})[0]);
+        for (const x of [undefined,null,{[Symbol.iterator]:0,length:1}]) {
+            try { Array.from(x) } catch (e) { result.push(e.name) }
+        }
+        result.join(',');
+    "
+        ),
+        "7,8,TypeError,TypeError,TypeError"
+    );
+}
+
+#[test]
+fn array_from_rejects_mapper_before_number_iterator_getter() {
+    assert_eq!(
+        eval_string(
+            r"
+        let n = 0, error;
+        Object.defineProperty(Number.prototype, Symbol.iterator, {get(){ n++; throw 7 }});
+        try { Array.from(1, {}) } catch (e) { n += e === 7 ? 10 : 0; error = e.name }
+        n + ':' + error;
+    "
+        ),
+        "0:TypeError"
+    );
+}
+
+#[test]
+fn array_from_rejects_mapper_even_without_string_iterator() {
+    assert_eq!(
+        eval_string(
+            r"
+        String.prototype[Symbol.iterator] = null;
+        let error;
+        try { Array.from('x', {}) } catch(e) { error = e.name }
+        String(error);
+    "
+        ),
+        "TypeError"
+    );
+}
+
+#[test]
+fn array_from_boxes_string_when_iterator_is_null() {
+    assert_eq!(
+        eval_string(
+            r#"
+        String.prototype[Symbol.iterator] = null;
+        JSON.stringify(Array.from("x"));
+    "#
+        ),
+        r#"["x"]"#
+    );
+}
+
+#[test]
+fn array_from_roots_wrapper_and_mapped_values() {
+    let mut vm = Vm::new();
+    let gc = vm.inner.create_native_function("gc", |ctx, _, _| {
+        ctx.vm.collect_garbage();
+        Ok(JsValue::Undefined)
+    });
+    vm.set_global("gc", JsValue::Object(gc));
+    let JsValue::String(id) = vm
+        .eval(
+            r"
+        Object.defineProperty(Number.prototype, 'length', {get(){
+            'use strict'; this.flag = 42; return 2;
+        }});
+        Object.defineProperty(Number.prototype, 0, {get(){
+            'use strict'; gc(); return typeof this + ':' + this.flag;
+        }});
+        Object.defineProperty(Number.prototype, 1, {get(){
+            gc(); return this.valueOf();
+        }});
+        const a = Array.from(7, (v, i) => ({ v, i }));
+        a[0].v + ':' + a[1].v + ':' + a[1].i;
+    ",
+        )
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(vm.get_string(id), "object:42:7:1");
+}
