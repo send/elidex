@@ -205,6 +205,62 @@ fn clearance_does_not_compare_x_with_y() {
     );
 }
 
+/// 10.3 + 19.2 is rounded down in `f32`. A float beside a block of 19.2px must still end
+/// where the block does, so what follows is past it.
+fn float_beside_a_block(dom: &mut EcsDom, wrapped: bool) -> Entity {
+    let root = root(dom, bfc_style());
+    make_block_child(dom, root, 10.3);
+    let parent = if wrapped {
+        append(dom, root, block_style())
+    } else {
+        root
+    };
+    make_float_child(dom, parent, Float::Left, 50.0, 19.2);
+    make_block_child(dom, parent, 19.2);
+    root
+}
+
+#[test]
+fn float_after_a_float_that_ends_with_the_block_beside_it() {
+    let fonts = FontDatabase::new();
+    for wrapped in [false, true] {
+        let mut dom = EcsDom::new();
+        let root = float_beside_a_block(&mut dom, wrapped);
+        let float = make_float_child(&mut dom, root, Float::Left, 50.0, 1.0);
+        crate::layout_block_only(&mut dom, root, &base_input(&fonts));
+        let x = dom
+            .world()
+            .get::<&LayoutBox>(float)
+            .unwrap()
+            .content
+            .origin
+            .x;
+        assert_eq!(x, 0.0, "wrapped: {wrapped}");
+    }
+}
+
+/// The first child's margin collapses with its parent's unless the child has clearance.
+#[test]
+fn no_clearance_past_a_float_that_ends_with_the_block_beside_it() {
+    let fonts = FontDatabase::new();
+    for wrapped in [false, true] {
+        let mut dom = EcsDom::new();
+        let root = float_beside_a_block(&mut dom, wrapped);
+        let outer = append(&mut dom, root, block_style());
+        append(
+            &mut dom,
+            outer,
+            ComputedStyle {
+                margin_top: Dimension::Length(5.0),
+                ..cleared_block(1.0)
+            },
+        );
+        crate::layout_block_only(&mut dom, root, &base_input(&fonts));
+        let margin = dom.world().get::<&LayoutBox>(outer).unwrap().margin.top;
+        assert_eq!(margin, 5.0, "wrapped: {wrapped}");
+    }
+}
+
 /// CSS 2 §10.6.7: the height grows to include a float that ends below the content edge, also
 /// where that end is above the document's start.
 #[test]
