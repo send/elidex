@@ -55,7 +55,7 @@ pub(crate) fn fill_rows(
     offset: f32,
     horizontal: bool,
     is_probe: bool,
-) {
+) -> Vector {
     let free = (block_slot - block_extent(cell_box, horizontal)).max(0.0);
     let delta = if horizontal {
         cell_box.content.size.height += free;
@@ -71,4 +71,5 @@ pub(crate) fn fill_rows(
         let children = dom.composed_children(cell);
         elidex_layout_block::block::shift_descendants(dom, &children, delta, is_probe);
     }
+    delta
 }

@@ -118,6 +118,65 @@ fn read(p: &mut PipelineResult, expression: &str) -> String {
 }
 
 #[test]
+fn cell_positioned_descendants_use_the_filled_slot() {
+    let mut p = build_pipeline_interactive(
+        "<table><tr><td id=c><div id=top></div><div id=bottom></div><div id=auto></div></td><td style='height:80px'></td></tr></table>",
+        "td{padding:0;vertical-align:middle}#c{position:relative;height:50px;width:50px}div{position:absolute;width:10px;height:10px}#top{top:0;left:0}#bottom{bottom:0;right:0;height:25%}");
+    for _ in 0..2 {
+        re_render(&mut p);
+        let c = rect(&p, "c").unwrap();
+        assert_eq!(rect(&p, "top").unwrap().origin, c.origin);
+        let bottom = rect(&p, "bottom").unwrap();
+        assert_eq!(bottom.size.height, 20.);
+        assert_eq!(bottom.origin.y - c.origin.y, 60.);
+        assert_eq!(bottom.origin.x - c.origin.x, c.size.width - 10.);
+        assert_eq!(rect(&p, "auto").unwrap().origin.y - c.origin.y, 40.);
+    }
+}
+
+#[test]
+fn cell_alignment_keeps_the_containing_block_owner() {
+    for owner in ["table", "tr", "section"] {
+        let mut p = build_pipeline_interactive(
+            "<section><table><tr><td id=c><div id=a></div><div id=b></div></td></tr></table></section>",
+            &format!("{owner}{{position:relative}}td{{height:50px;vertical-align:middle;padding:0}}#a{{position:absolute}}div{{width:10px;height:10px}}"));
+        re_render(&mut p);
+        let c = rect(&p, "c").unwrap();
+        assert_eq!(rect(&p, "a").unwrap().origin.y - c.origin.y, 20., "{owner}");
+    }
+}
+
+#[test]
+fn outer_alignment_moves_a_nested_cells_positioned_child_once() {
+    let mut p = build_pipeline_interactive(
+        "<table><tr><td id=o><table><tr><td id=i><div id=a></div></td></tr></table></td></tr></table>",
+        "table{border-spacing:0}td{vertical-align:middle;padding:0}#o{height:80px}#i{position:relative;width:50px;height:20px}#a{position:absolute;top:0;left:0;width:10px;height:10px}");
+    re_render(&mut p);
+    let inner = rect(&p, "i").unwrap();
+    assert_eq!(inner.origin.y - rect(&p, "o").unwrap().origin.y, 30.);
+    assert_eq!(rect(&p, "a").unwrap().origin, inner.origin);
+}
+
+#[test]
+fn cell_padding_edge_anchors_positioned_boxes_with_inline_or_column_content() {
+    for (content, css) in [
+        ("", ""),
+        ("text", ""),
+        ("<div style='height:10px'></div>", "column-count:2"),
+    ] {
+        let mut p = build_pipeline_interactive(
+            &format!("<table><tr><td id=c><div id=a></div>{content}</td></tr></table>"),
+            &format!("td{{position:relative;height:50px;width:50px;padding:0;vertical-align:middle;{css}}}#a{{position:absolute;top:0;left:0;width:10px;height:10px}}"));
+        re_render(&mut p);
+        assert_eq!(
+            rect(&p, "a").unwrap().origin,
+            rect(&p, "c").unwrap().origin,
+            "{content}"
+        );
+    }
+}
+
+#[test]
 fn table_border_colors_follow_groups_rules_and_frame() {
     use elidex_plugin::{ComputedStyle, CssColor};
     for (attrs, table_color, cell_color) in [

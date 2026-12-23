@@ -655,6 +655,7 @@ pub fn layout_block_inner(
     let document = root && dom.document_root() == Some(entity);
     let standalone = root && (!document || input.viewport.is_none());
     if !input.is_probe
+        && !matches!(input.item_context, crate::ItemContext::TableCell)
         && (standalone || (!document && crate::positioned::owns_positioned_descendants(&style)))
     {
         let pb = if document {

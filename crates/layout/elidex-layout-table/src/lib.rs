@@ -360,31 +360,37 @@ pub fn layout_table(
 
     // A caption may contain positioned descendants even when the grid has
     // no cells. Finish both paths against the final table padding box.
-    let finish_table = |dom: &mut EcsDom, lb: LayoutBox, y: f32| {
-        dom.set_layout_box(entity, lb.clone());
-        let positions = elidex_layout_block::positioned::collect_abspos_static_positions(
-            dom,
-            &children,
-            Point::new(content_x, y),
-        );
-        let mut outcome = elidex_layout_block::LayoutOutcome::from(lb);
-        if !input.is_probe
-            && (dom.get_parent(entity).is_none()
-                || elidex_layout_block::positioned::owns_positioned_descendants(&style))
-        {
-            let env = elidex_layout_block::LayoutEnv::from_input(input, layout_child);
-            elidex_layout_block::positioned::layout_positioned_children(
-                dom,
-                entity,
-                &outcome.layout_box.padding_box(),
-                &positions,
-                &env,
+    let finish_table =
+        |dom: &mut EcsDom,
+         lb: LayoutBox,
+         y: f32,
+         mut positions: std::collections::HashMap<Entity, Point>| {
+            dom.set_layout_box(entity, lb.clone());
+            positions.extend(
+                elidex_layout_block::positioned::collect_abspos_static_positions(
+                    dom,
+                    &children,
+                    Point::new(content_x, y),
+                ),
             );
-        } else {
-            outcome.static_positions = positions;
-        }
-        outcome
-    };
+            let mut outcome = elidex_layout_block::LayoutOutcome::from(lb);
+            if !input.is_probe
+                && (dom.get_parent(entity).is_none()
+                    || elidex_layout_block::positioned::owns_positioned_descendants(&style))
+            {
+                let env = elidex_layout_block::LayoutEnv::from_input(input, layout_child);
+                elidex_layout_block::positioned::layout_positioned_children(
+                    dom,
+                    entity,
+                    &outcome.layout_box.padding_box(),
+                    &positions,
+                    &env,
+                );
+            } else {
+                outcome.static_positions = positions;
+            }
+            outcome
+        };
 
     if num_cols == 0 || num_rows == 0 {
         // Empty table.
@@ -427,7 +433,7 @@ pub fn layout_table(
             height,
             None,
         );
-        return finish_table(dom, lb, cursor_y);
+        return finish_table(dom, lb, cursor_y, std::collections::HashMap::new());
     }
 
     let spacing_h = if is_collapse {
@@ -705,6 +711,7 @@ pub fn layout_table(
 
     let table_content_height_from_rows = y;
 
+    let mut pending = std::collections::HashMap::new();
     let mut lowest_content_edge = 0.0_f32;
     // Now position each cell with final coordinates.
     // CSS 2.1 §17.1: in horizontal-tb, columns = inline (X), rows = block (Y).
@@ -745,7 +752,7 @@ pub fn layout_table(
         let cell_relayout_input = LayoutInput {
             available_height_if_indefinite: None,
             basis: cell_basis(Some(cell_height)),
-            item_context: elidex_layout_block::ItemContext::NormalFlow,
+            item_context: elidex_layout_block::ItemContext::TableCell,
             assigned: cell_box::assignment(
                 &cell_styles[i],
                 cell_width,
@@ -788,7 +795,7 @@ pub fn layout_table(
         if cell.row == 0 && !row_has_baseline[0] {
             lowest_content_edge = lowest_content_edge.max(start + va_offset + natural);
         }
-        cell_box::fill_rows(
+        let delta = cell_box::fill_rows(
             dom,
             cell.entity,
             &mut cell_lb,
@@ -797,7 +804,29 @@ pub fn layout_table(
             is_horizontal_wm,
             input.is_probe,
         );
+        let padding_box = cell_lb.padding_box();
         dom.set_layout_box(cell.entity, cell_lb);
+        if !input.is_probe {
+            // CSS Position 3 §2.1. The padding box is final now. Only the
+            // hypothetical in-flow positions move with vertical alignment.
+            let mut positions = outcome.static_positions;
+            for point in positions.values_mut() {
+                *point += delta;
+            }
+            if elidex_layout_block::positioned::owns_positioned_descendants(&cell_styles[i]) {
+                let env =
+                    elidex_layout_block::LayoutEnv::from_input(&cell_relayout_input, layout_child);
+                elidex_layout_block::positioned::layout_positioned_children(
+                    dom,
+                    cell.entity,
+                    &padding_box,
+                    &positions,
+                    &env,
+                );
+            } else {
+                pending.extend(positions);
+            }
+        }
     }
 
     tracks::RowTracks {
@@ -842,11 +871,7 @@ pub fn layout_table(
                 )
             };
             elidex_layout_block::positioned::layout_positioned_children(
-                dom,
-                owner,
-                &area,
-                &std::collections::HashMap::new(),
-                &env,
+                dom, owner, &area, &pending, &env,
             );
         }
     }
@@ -929,7 +954,7 @@ pub fn layout_table(
         final_content_h,
         table_baseline,
     );
-    let mut outcome = finish_table(dom, lb, cursor_y);
+    let mut outcome = finish_table(dom, lb, cursor_y, pending);
     outcome.break_token = result_break_token;
     outcome.propagated_break_before = propagated_break_before;
     outcome.propagated_break_after = propagated_break_after;

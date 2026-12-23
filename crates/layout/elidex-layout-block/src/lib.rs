@@ -388,6 +388,8 @@ impl ScrollLimits {
 pub enum ItemContext {
     #[default]
     NormalFlow,
+    /// The table finishes positioned descendants after aligning the cell contents.
+    TableCell,
     /// Flex items and intrinsic Grid probes establish an independent context.
     Independent,
     /// CSS Grid 2 §§6.1–6.2: fit the item in its definite grid area.
