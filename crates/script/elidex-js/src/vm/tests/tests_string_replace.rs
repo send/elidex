@@ -54,7 +54,6 @@ fn f08() {
 }
 
 #[test]
-#[ignore = "known deviation: #11-vm-regexp-symbol-replace"]
 fn f09() {
     assert_eq!(
         eval_string("'abc'.replace(/b/,(m,p,s)=>'['+m+':'+p+':'+s+']')"),
@@ -63,7 +62,6 @@ fn f09() {
 }
 
 #[test]
-#[ignore = "known deviation: #11-vm-regexp-symbol-replace"]
 fn f10() {
     assert_eq!(
         eval_string("let t='',s='abab'.replace(/b/g,(m,p)=>{t+=p;return 'X'});t+':'+s"),
@@ -72,7 +70,6 @@ fn f10() {
 }
 
 #[test]
-#[ignore = "known deviation: #11-vm-regexp-symbol-replace"]
 fn f11() {
     assert_eq!(
         eval_string("'x12y'.replace(/(1)(2)/,(m,a,b,p,s)=>m+':'+a+':'+b+':'+p+':'+s)"),
@@ -81,7 +78,6 @@ fn f11() {
 }
 
 #[test]
-#[ignore = "known deviation: #11-vm-regexp-symbol-replace"]
 fn f12() {
     assert_eq!(
         eval_string("'ab'.replace(/a(x)?/,(m,c,p,s)=>m+c+p+s)"),
@@ -90,13 +86,11 @@ fn f12() {
 }
 
 #[test]
-#[ignore = "known deviation: #11-vm-regexp-symbol-replace"]
 fn f13() {
     assert_eq!(eval_string("'x12y'.replace(/(?<a>1)(?<b>2)/,function(m,a,b,p,s,g){return typeof g+','+g.a+','+g.b+','+arguments.length})"), "xobject,1,2,6y");
 }
 
 #[test]
-#[ignore = "known deviation: #11-vm-regexp-symbol-replace"]
 fn f14() {
     assert_eq!(
         eval_string(
@@ -115,7 +109,6 @@ fn f15() {
 }
 
 #[test]
-#[ignore = "known deviation: #11-vm-regexp-symbol-replace"]
 fn f16() {
     assert_eq!(
         eval_string("'a'.replace(/a/,function(){return typeof this})"),
@@ -129,13 +122,11 @@ fn f17() {
 }
 
 #[test]
-#[ignore = "known deviation: #11-vm-regexp-symbol-replace"]
 fn f18() {
     assert_eq!(eval_string("let n=0,v='';try{'aaa'.replace(/a/g,()=>{if(++n===2)throw new RangeError('boom')})}catch(e){v=e.name+':'+e.message} n+':'+v"), "2:RangeError:boom");
 }
 
 #[test]
-#[ignore = "known deviation: #11-vm-regexp-symbol-replace"]
 fn f19() {
     assert_eq!(
         eval_string("'abc'.replace(/b/,()=> 'xby'.replace('b','B'))"),
@@ -144,7 +135,6 @@ fn f19() {
 }
 
 #[test]
-#[ignore = "known deviation: #11-vm-regexp-symbol-replace"]
 fn f20() {
     assert_eq!(
         eval_string(
@@ -155,7 +145,6 @@ fn f20() {
 }
 
 #[test]
-#[ignore = "known deviation: #11-vm-regexp-symbol-replace"]
 fn f21() {
     assert_eq!(
         eval_string("let r=/b/g,s='abab'.replace(r,()=> 'bb'.replace(r,'c'));s+':'+r.lastIndex"),
@@ -164,7 +153,6 @@ fn f21() {
 }
 
 #[test]
-#[ignore = "known deviation: #11-vm-regexp-symbol-replace"]
 fn f22() {
     assert_eq!(
         eval_string(
@@ -199,13 +187,11 @@ fn r03() {
 }
 
 #[test]
-#[ignore = "known deviation: #11-vm-builtin-prototype-static-sweep item 1"]
 fn r04() {
     assert_eq!(eval_string("'abab'.replaceAll(/b/g,'X')"), "aXaX");
 }
 
 #[test]
-#[ignore = "known deviation: #11-vm-builtin-prototype-static-sweep item 1"]
 fn r05() {
     assert_eq!(
         eval_string("'abab'.replaceAll(/b/g,(m,p)=>'['+p+']')"),
@@ -214,7 +200,6 @@ fn r05() {
 }
 
 #[test]
-#[ignore = "known deviation: #11-vm-builtin-prototype-static-sweep item 1"]
 fn r06() {
     assert_eq!(
         eval_string("let v='';try{'abab'.replaceAll(/b/,'X')}catch(e){v=e.name} v"),
@@ -231,7 +216,6 @@ fn r07() {
 }
 
 #[test]
-#[ignore = "known deviation: #11-vm-regexp-symbol-replace"]
 fn r08() {
     assert_eq!(
         eval_string("'x1y2'.replaceAll(/(?<d>[12])/g,(m,d,p,s,g)=>'<'+g.d+'>')"),
@@ -278,13 +262,11 @@ fn g04() {
 }
 
 #[test]
-#[ignore = "known deviation: #11-vm-regexp-symbol-replace"]
 fn g05() {
     assert_eq!(eval_string("'x12y'.replace(/(1)(2)/,'$2$1')"), "x21y");
 }
 
 #[test]
-#[ignore = "known deviation: #11-vm-regexp-symbol-replace"]
 fn g06() {
     assert_eq!(
         eval_string("'x12y'.replace(/(?<a>1)(?<b>2)/,'$<b>$<a>')"),
@@ -298,7 +280,6 @@ fn g07() {
 }
 
 #[test]
-#[ignore = "known deviation: #11-vm-regexp-symbol-replace"]
 fn g08() {
     assert_eq!(eval_string("'ab'.replace(/(a)/,'$10')"), "a0b");
 }
@@ -309,13 +290,11 @@ fn g09() {
 }
 
 #[test]
-#[ignore = "known deviation: #11-vm-regexp-symbol-replace"]
 fn g10() {
     assert_eq!(eval_string("'abab'.replace(/b/g,'[$&]')"), "a[b]a[b]");
 }
 
 #[test]
-#[ignore = "known deviation: #11-vm-regexp-symbol-replace"]
 fn g11() {
     assert_eq!(eval_string("'abc'.replace(/(b)/,'$0:$01:$9')"), "a$0:b:$9c");
 }
@@ -460,7 +439,6 @@ fn s20() {
 }
 
 #[test]
-#[ignore = "known deviation: #11-vm-regexp-constructor-and-flags (8d)"]
 fn o01() {
     assert_eq!(eval_string("typeof Symbol.replace"), "symbol");
 }
@@ -471,7 +449,6 @@ fn o02() {
 }
 
 #[test]
-#[ignore = "known deviation: #11-vm-regexp-symbol-replace"]
 fn o07() {
     assert_eq!(
         eval_string("String('😀'.replace(/(?:)/gu,'-').length)"),
@@ -480,7 +457,6 @@ fn o07() {
 }
 
 #[test]
-#[ignore = "known deviation: #11-vm-regexp-constructor-and-flags (8b String-side GetMethod child)"]
 fn o08() {
     assert_eq!(
         eval_string("'abc'.replace({[Symbol.replace](s,r){return 'custom:'+s+':'+r}},'z')"),
@@ -489,7 +465,6 @@ fn o08() {
 }
 
 #[test]
-#[ignore = "known deviation: #11-vm-regexp-symbol-replace"]
 fn o10() {
     assert_eq!(
         eval_string("'ab'.replace(/(?:)/g,(m,p)=>'['+p+']')"),
@@ -516,7 +491,6 @@ fn h01() {
 }
 
 #[test]
-#[ignore = "known deviation: #11-vm-regexp-symbol-replace"]
 fn h02() {
     assert_eq!(
         eval_string("String('😀'.replace(/(?:)/gu,'-').length)"),
@@ -567,4 +541,137 @@ fn single_unit_literal_replacement() {
     assert_eq!(eval_string("'aaa'.replace('a','$')"), "$aa");
     assert_eq!(eval_string("'aaa'.replaceAll('a','$')"), "$$$");
     assert_eq!(eval_string("'aba'.replaceAll('a','a')"), "aba");
+}
+
+#[test]
+fn common_regexp_replacements() {
+    for (src, expected) in [
+        (
+            "'menu-item-name'.replace(/-(.)/g, (_, c) => c.toUpperCase())",
+            "menuItemName",
+        ),
+        (
+            "'menuItemName'.replace(/([A-Z])/g, '-$1')",
+            "menu-Item-Name",
+        ),
+        (r"'  hello  '.replace(/^\s+|\s+$/g, '')", "hello"),
+        (
+            r#"let map={'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'};'<"&>'.replace(/[&<>"]/g,c=>map[c])"#,
+            "&lt;&quot;&amp;&gt;",
+        ),
+        (
+            r"let o={id:5};'{id}:{unknown}'.replace(/\{(\w+)\}/g,(m,k)=>k in o ? o[k]:m)",
+            "5:{unknown}",
+        ),
+    ] {
+        assert_eq!(eval_string(src), expected, "{src}");
+    }
+}
+
+#[test]
+fn dispatch_before_receiver_conversion() {
+    assert_eq!(
+        eval_string(
+            r"
+        let t='', receiver={toString(){throw 1}};
+        let o={get [Symbol.match](){t+='m';return true},
+               get flags(){t+='f';return 'g'},
+               get [Symbol.replace](){t+='r';return function(s,v){return t+':'+(this===o)+':'+(s===receiver)+v}}};
+        String.prototype.replaceAll.call(receiver,o,'!')
+    "
+        ),
+        "mfr:true:true!"
+    );
+    assert_eq!(
+        eval_string(
+            r"
+        let t='', o={[Symbol.match]:true, flags:'i',get [Symbol.replace](){t+='r'}};
+        try{'abc'.replaceAll(o,'z')}catch(e){t+=e.name} t
+    "
+        ),
+        "TypeError"
+    );
+}
+
+#[test]
+fn overridden_exec_is_looked_up_on_every_iteration() {
+    assert_eq!(
+        eval_string(
+            r"
+        let t='',r=/a/g;
+        r.exec=function(){
+            t+='a';this.exec=()=>{t+='b';return null};
+            return {0:'x',index:1,length:1,groups:null}
+        };
+        'abc'.replace(r,(m,p,s,g)=>t+':'+g)
+    "
+        ),
+        "aab:nullc"
+    );
+    assert_eq!(
+        eval_string(
+            r"
+        let r=/a/,t='';r.exec=()=>1;
+        try{'abc'.replace(r,'x')}catch(e){t=e.name} t
+    "
+        ),
+        "TypeError"
+    );
+}
+
+#[test]
+fn prototype_exec_and_shared_result_are_live() {
+    assert_eq!(
+        eval_string(
+            r"
+        let r=/a/g,p=Object.getPrototypeOf(r),n=0,m={0:'x',length:1,index:0};
+        p.exec=function(){if(n++===2)return null;m[0]=String(n);return m};
+        let t='',s='ab'.replace(r,v=>{t+=v;return 'X'});t+':'+s
+    "
+        ),
+        "22:Xb"
+    );
+}
+
+#[test]
+fn builtin_and_forwarding_exec_agree_on_reentry() {
+    for setup in [
+        "",
+        "const exec=r.exec;r.exec=function(s){return exec.call(this,s)};",
+    ] {
+        let src = format!(
+            "let r=/a/g,t='';{setup}
+            let s='aba'.replace(r,()=>{{t+=r.lastIndex;return 'a'.replace(r,'X')}});
+            t+':'+s+':'+r.lastIndex"
+        );
+        assert_eq!(eval_string(&src), "00:XbX:0");
+    }
+}
+
+#[test]
+fn groups_preserve_unmatched_names() {
+    assert_eq!(
+        eval_string(
+            r"
+        let g=/(?<a>a)?(?<b>b)/.exec('b').groups;
+        String(Object.getPrototypeOf(g)===null)+':'+('a' in g)+':'+g.a+':'+g.b
+    "
+        ),
+        "true:true:undefined:b"
+    );
+    assert_eq!(
+        eval_string("'b'.replace(/(?<a>a)?(?<b>b)/,'$<a>[$<b>]')"),
+        "[b]"
+    );
+}
+
+#[test]
+fn match_override_applies_to_plain_searches() {
+    for method in ["includes", "startsWith", "endsWith"] {
+        let src = format!(
+            "let r=/b/,t='';try{{'b'.{method}(r)}}catch(e){{t=e.name}}
+          r[Symbol.match]=false;t+':'+('/b/'.{method}(r))"
+        );
+        assert_eq!(eval_string(&src), "TypeError:true");
+    }
 }

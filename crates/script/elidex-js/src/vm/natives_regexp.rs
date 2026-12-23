@@ -117,6 +117,47 @@ pub(super) fn native_regexp_exec(
         return Ok(JsValue::Null);
     };
 
+    build_match_result(ctx, &subject, &m, sid)
+}
+
+/// RegExpBuiltinExec (§22.2.7.2 steps 30–34).
+pub(super) fn named_groups(
+    ctx: &mut NativeContext<'_>,
+    subject: &[u16],
+    m: &regress::Match,
+) -> JsValue {
+    use super::value::{Object, PropertyStorage, PropertyValue};
+    let mut groups = m.named_groups().peekable();
+    if groups.peek().is_none() {
+        return JsValue::Undefined;
+    }
+    let id = ctx.alloc_object(Object {
+        kind: ObjectKind::Ordinary,
+        storage: PropertyStorage::shaped(super::shape::ROOT_SHAPE),
+        prototype: None,
+        extensible: true,
+    });
+    for (name, range) in groups {
+        let key = PropertyKey::String(ctx.intern(name));
+        let value = range.map_or(JsValue::Undefined, |r| {
+            JsValue::String(ctx.intern_utf16(&subject[r]))
+        });
+        ctx.vm.define_shaped_property(
+            id,
+            key,
+            PropertyValue::Data(value),
+            super::shape::PropertyAttrs::DATA,
+        );
+    }
+    JsValue::Object(id)
+}
+
+pub(super) fn build_match_result(
+    ctx: &mut NativeContext<'_>,
+    subject: &[u16],
+    m: &regress::Match,
+    sid: super::value::StringId,
+) -> Result<JsValue, VmError> {
     // Build result array: [full_match, ...groups]
     let mut elements = vec![JsValue::String(intern_u16_range(ctx, &subject, &m.range))];
     for group in &m.captures {
@@ -145,6 +186,16 @@ pub(super) fn native_regexp_exec(
         super::shape::PropertyAttrs::DATA,
     );
 
+    let mut roots = ctx.vm.push_stack_scope();
+    roots.stack.push(JsValue::Object(arr_id));
+    let groups = named_groups(&mut NativeContext::new_call(&mut roots), subject, m);
+    let key = PropertyKey::String(roots.well_known.groups);
+    roots.define_shaped_property(
+        arr_id,
+        key,
+        super::value::PropertyValue::Data(groups),
+        super::shape::PropertyAttrs::DATA,
+    );
     Ok(JsValue::Object(arr_id))
 }
 
