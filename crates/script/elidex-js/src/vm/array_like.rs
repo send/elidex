@@ -86,6 +86,13 @@ pub(super) fn dispatch(
     args: &[JsValue],
     method: Method,
 ) -> Output {
+    if method == Method::Push {
+        if let JsValue::Object(id) = this {
+            if let Some(length) = ctx.vm.push_packed(id, args)? {
+                return Ok(number(u64::from(length)));
+            }
+        }
+    }
     boxed(ctx, this, |ctx, id| {
         ctx.vm.stack.extend_from_slice(args);
         match method {

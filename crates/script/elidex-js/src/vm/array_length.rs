@@ -141,6 +141,47 @@ impl VmInner {
         self.put_array_property(id, i, Property::data(val))
     }
 
+    // §23.1.3.23. With a pristine prototype chain, each Set appends
+    // default data. No callback or GC can intervene before the final
+    // length Set. Overflow uses the scalar path for its partial effects.
+    pub(super) fn push_packed(
+        &mut self,
+        id: ObjectId,
+        values: &[JsValue],
+    ) -> Result<Option<u32>, VmError> {
+        let obj = self.get_object(id);
+        let ObjectKind::Array { store } = &obj.kind else {
+            return Ok(None);
+        };
+        let Some(end) = u32::try_from(values.len())
+            .ok()
+            .and_then(|n| store.length.checked_add(n))
+        else {
+            return Ok(None);
+        };
+        if store.occupied != store.length
+            || !obj.extensible
+            || !store.length_writable
+            || end as usize >= super::ops::DENSE_ARRAY_LEN_LIMIT
+            || !self.plain_array_chain(id)
+        {
+            return Ok(None);
+        }
+        let ObjectKind::Array { store } = &mut self.objects[id.0 as usize].as_mut().unwrap().kind
+        else {
+            unreachable!()
+        };
+        for &value in values {
+            store.put(
+                store.length,
+                Property::data(value),
+                &mut self.gc_bytes_since_last,
+            )?;
+        }
+        self.array_set_length(id, LengthWrite::Resize(end as usize))?;
+        Ok(Some(end))
+    }
+
     /// Copy into a fresh result. Split borrows prevent script or collection
     /// between selecting the source run and installing the copied values.
     pub(super) fn append_dense_run(

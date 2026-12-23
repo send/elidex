@@ -586,7 +586,7 @@ impl VmInner {
     }
 
     // A hole can reach a setter even when the receiver is non-extensible.
-    fn plain_array_chain(&self, id: super::value::ObjectId) -> bool {
+    pub(super) fn plain_array_chain(&self, id: super::value::ObjectId) -> bool {
         let (Some(array), Some(object)) = (self.array_prototype, self.object_prototype) else {
             return false;
         };

@@ -234,7 +234,7 @@ impl VmInner {
                 value::Property::from_attrs(slot, attrs),
             );
         }
-        self.define_shaped_property(obj_id, key, slot, attrs);
+        self.insert_named_property(obj_id, key, slot, attrs);
         Ok(())
     }
 
@@ -254,6 +254,16 @@ impl VmInner {
                     && !self.is_array_length(obj_id, key)),
             "array descriptors require the fallible property entry"
         );
+        self.insert_named_property(obj_id, key, value, attrs);
+    }
+
+    fn insert_named_property(
+        &mut self,
+        obj_id: ObjectId,
+        key: value::PropertyKey,
+        value: value::PropertyValue,
+        attrs: shape::PropertyAttrs,
+    ) {
         // Descriptor validation and partial-field merging have completed.
         // Both dictionary and shaped storage now take sole ownership.
         if let Some(slot) = self.argument_slot_mut(obj_id, key) {

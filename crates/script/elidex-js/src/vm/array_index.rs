@@ -487,7 +487,9 @@ impl OwnSnapshot {
                             .map(|(_, a)| *a)
                             .or_else(|| shape.lookup(k).map(|(_, a)| a))
                     }
-                    _ => obj.storage.get(k, &vm.shapes).map(|(_, a)| a),
+                    super::value::PropertyStorage::Dictionary(_) => {
+                        obj.storage.get(k, &vm.shapes).map(|(_, a)| a)
+                    }
                 };
                 if attrs.is_some_and(|a| a.enumerable) {
                     result.push(s);
