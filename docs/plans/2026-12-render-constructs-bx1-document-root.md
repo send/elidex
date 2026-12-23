@@ -245,12 +245,17 @@ For Layout's next revision:
 - A new line for named change 3.
 - BX-2's population: the seven parentless checks of §4, which BX-2 already lists.
 
-## §9. Not verified
+## §9. Results
 
-Run, on 2026-12-20 with tests added to `d1692a60f` plus this memo: R1, R2, R3 (9 tests in `elidex-shell`, 6 passed, the 3 for a removed element failed) and the
-count of 80 tests. Everything else here was read:
+Run on 2026-12-23 on the code of this PR with `main` at `78bb8351f`:
 
-- R1a, the sibling part of R1b, R2b, R4, R5, R7, R7b, R8b and R10. The PR runs those marked "fails" red before the change.
-- How many of the 80 tests belong to the third kind of §5. The first run of the changed tests shows it.
-- That no pass runs while `begin_detached_fragment` is open, and that Window, Worker and OffscreenCanvas entities carry nothing a pass would draw.
-- That every production caller of the style entry has a Document. `elidex-shell`'s other tests all passed in the panic run, which agrees with it but does not prove it.
+- The tests of the 16 crates named in the push check pass, among them the cells of §6 and BX-0's `bx1::c_hit_stale_removed` and `bx1::c_roots_display`.
+- Every pass made to panic without a Document, over style, layout and render: the three tests of the first kind in §5 and the six new tests that have no Document on purpose. No other test runs a pass without one.
+- Each mutant fails at least one test: the marker copied by the deep and by the shallow clone; the old marker left on a second root; the parentless scan put back in layout, in the hit test, in paint and in paged paint; style's
+  fallback put back in the walk, in generated content and in the overflow lookup; the empty rule of the print entries dropped. The scan mutants are the old behaviour, so they stand for the red run before the change.
+
+Not run, only read:
+
+- R9. It comes with the first function that creates a box-only entity.
+- That no pass runs while `begin_detached_fragment` is open.
+- That every production caller of the style entry has a Document. `elidex-shell`'s tests agree with it but do not prove it.
