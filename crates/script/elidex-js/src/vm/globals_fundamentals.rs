@@ -10,8 +10,8 @@ use super::array_sort::native_array_sort;
 use super::natives::{
     native_array_constructor, native_array_is_array, native_array_iterator_next,
     native_iterator_self, native_object_assign, native_object_constructor, native_object_create,
-    native_object_define_property, native_object_entries, native_object_freeze,
-    native_object_from_entries, native_object_get_own_property_descriptor,
+    native_object_define_properties, native_object_define_property, native_object_entries,
+    native_object_freeze, native_object_from_entries, native_object_get_own_property_descriptor,
     native_object_get_own_property_names, native_object_get_own_property_symbols,
     native_object_get_prototype_of, native_object_has_own_property, native_object_is,
     native_object_is_extensible, native_object_is_frozen, native_object_is_prototype_of,
@@ -291,6 +291,15 @@ impl VmInner {
                 ("isExtensible", native_object_is_extensible),
                 ("fromEntries", native_object_from_entries),
             ],
+        );
+        let method =
+            self.create_native_with_arity("defineProperties", native_object_define_properties, 2);
+        let key = PropertyKey::String(self.strings.intern("defineProperties"));
+        self.define_shaped_property(
+            ctor_id,
+            key,
+            PropertyValue::Data(JsValue::Object(method)),
+            PropertyAttrs::METHOD,
         );
         self.install_group_by(ctor_id, super::natives_collections::object_group_by);
         // §20.1.2.21 `Object.prototype` (BUILTIN) + §20.1.3.1
