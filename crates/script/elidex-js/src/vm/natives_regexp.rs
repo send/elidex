@@ -7,6 +7,15 @@
 
 use super::value::{JsValue, NativeContext, ObjectKind, PropertyKey, VmError};
 
+#[cfg(test)]
+thread_local! { pub(super) static SUBJECT_COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
+pub(super) fn copy_subject(ctx: &NativeContext<'_>, id: super::value::StringId) -> Vec<u16> {
+    #[cfg(test)]
+    SUBJECT_COPIES.set(SUBJECT_COPIES.get() + 1);
+    ctx.get_u16(id).to_vec()
+}
+
 /// Helper: intern a WTF-16 sub-slice.
 fn intern_u16_range(
     ctx: &mut NativeContext<'_>,
@@ -93,7 +102,7 @@ pub(super) fn native_regexp_test(
     };
     let arg = args.first().copied().unwrap_or(JsValue::Undefined);
     let sid = super::coerce::to_string(ctx.vm, arg)?;
-    let subject = ctx.vm.strings.get(sid).to_vec();
+    let subject = copy_subject(ctx, sid);
 
     let found = run_regexp(ctx, obj_id, &subject)?;
     Ok(JsValue::Boolean(found.is_some()))
@@ -111,7 +120,7 @@ pub(super) fn native_regexp_exec(
     };
     let arg = args.first().copied().unwrap_or(JsValue::Undefined);
     let sid = super::coerce::to_string(ctx.vm, arg)?;
-    let subject = ctx.vm.strings.get(sid).to_vec();
+    let subject = copy_subject(ctx, sid);
 
     let Some(m) = run_regexp(ctx, obj_id, &subject)? else {
         return Ok(JsValue::Null);

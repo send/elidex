@@ -675,3 +675,63 @@ fn match_override_applies_to_plain_searches() {
         assert_eq!(eval_string(&src), "TypeError:true");
     }
 }
+
+#[test]
+fn gate_output_limit_follows_global_reset() {
+    assert_eq!(
+        eval_string(
+            r"
+        let r=/x/g,t='';
+        try{'x'.repeat(4097).replace(r,'a'.repeat(4096))}catch(e){t=e.name}
+        t+':'+r.lastIndex
+    "
+        ),
+        "RangeError:0"
+    );
+}
+
+#[test]
+fn gate_primitive_groups_expose_indexed_characters() {
+    assert_eq!(
+        eval_string(
+            r"
+        let r=/x/;r.exec=()=>({0:'x',length:1,index:0,groups:'ab'});
+        'x'.replace(r,'$<0>')
+    "
+        ),
+        "a"
+    );
+}
+
+#[test]
+fn gate_match_get_precedes_capture_allocation() {
+    assert_eq!(
+        eval_string(
+            r"
+        let r=/x/,t='';r.exec=()=>({length:134217729,get 0(){throw 42}});
+        try{'x'.replace(r,'')}catch(e){t=String(e)} t
+    "
+        ),
+        "42"
+    );
+}
+
+#[test]
+fn gate_builtin_exec_reuses_subject() {
+    super::super::natives_regexp::SUBJECT_COPIES.set(0);
+    assert_eq!(
+        eval_string("let r=/x/g;r.tag=1;'x'.repeat(64).replace(r,'y')"),
+        "y".repeat(64)
+    );
+    assert_eq!(super::super::natives_regexp::SUBJECT_COPIES.get(), 1);
+}
+
+#[test]
+fn gate_unterminated_names_scan_suffix_once() {
+    super::super::string_replace::NAME_SCANS.set(0);
+    assert_eq!(
+        eval_string("'x'.replace(/(?<a>x)/,'$<'.repeat(64)+'$&')"),
+        "$<".repeat(64) + "x"
+    );
+    assert_eq!(super::super::string_replace::NAME_SCANS.get(), 1);
+}

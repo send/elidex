@@ -69,6 +69,9 @@ pub(super) fn dispatch(
     replace_string(ctx, string, search, replacement, all)
 }
 
+#[cfg(test)]
+thread_local! { pub(super) static NAME_SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
 enum Replacer {
     Function(ObjectId),
     Template(StringId),
@@ -296,6 +299,8 @@ fn get_substitution(
                     append(output, &[u16::from(b'$')])?;
                     continue;
                 };
+                #[cfg(test)]
+                NAME_SCANS.set(NAME_SCANS.get() + 1);
                 let Some(close) = token.iter().position(|&u| u == u16::from(b'>')) else {
                     append(output, &[u16::from(b'$')])?;
                     continue;

@@ -40,7 +40,7 @@ pub(crate) fn replace(
     if search.global {
         set_regexp_last_index(ctx, id, 0)?;
     }
-    let subject = ctx.get_u16(string).to_vec();
+    let subject = crate::vm::natives_regexp::copy_subject(ctx, string);
     let mut roots = ctx.vm.push_stack_scope();
     roots.stack.push(this);
     if let Replacer::Function(f) = &replacer {
