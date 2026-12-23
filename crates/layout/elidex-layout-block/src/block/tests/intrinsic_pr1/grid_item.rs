@@ -32,8 +32,16 @@ fn sizing(stretch: bool, replaced: bool) -> GridItemSizing {
 /// with `height: 50px`.
 #[test]
 fn case33_grid_item_sizing_reads_content_sizes() {
-    let definite = PercentageBasis::new(Some(200.0), Some(100.0), WritingMode::HorizontalTb);
-    let rows_indefinite = PercentageBasis::new(Some(200.0), None, WritingMode::HorizontalTb);
+    let definite = PercentageBasis::new(
+        Some(200.0),
+        Some(100.0),
+        elidex_plugin::WritingModeContext::default(),
+    );
+    let rows_indefinite = PercentageBasis::new(
+        Some(200.0),
+        None,
+        elidex_plugin::WritingModeContext::default(),
+    );
     let horizontal = |width: Dimension| ComputedStyle {
         width,
         ..st(Display::Block)

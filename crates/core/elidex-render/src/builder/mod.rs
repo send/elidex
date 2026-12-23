@@ -162,11 +162,10 @@ pub fn build_display_list_with_scroll(
         expected_generation: None,
         continuation_entities: None,
     };
-    let roots = find_roots(dom);
-    for root in roots {
+    if let Some(document) = dom.document_root() {
         walk(
             &mut ctx,
-            root,
+            document,
             0,
             &elidex_plugin::transform_math::Perspective::default(),
             false,
@@ -178,15 +177,4 @@ pub fn build_display_list_with_scroll(
     }
 
     dl
-}
-
-/// Find root entities for rendering: parentless entities with layout or children.
-fn find_roots(dom: &EcsDom) -> Vec<elidex_ecs::Entity> {
-    dom.root_entities()
-        .into_iter()
-        .filter(|&e| {
-            dom.world().get::<&elidex_plugin::LayoutBox>(e).is_ok()
-                || dom.get_first_child(e).is_some()
-        })
-        .collect()
 }

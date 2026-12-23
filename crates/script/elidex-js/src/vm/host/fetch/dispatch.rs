@@ -318,7 +318,7 @@ fn apply_default_content_type(headers: &mut Vec<(String, String)>, ct: Option<&s
 /// reserved for cross-origin disclosure per browser convention.
 /// In practice the early-return on a pre-existing `Origin` entry
 /// is unreachable for script-initiated fetches because
-/// [`super::super::headers::is_forbidden_request_header`] silently drops
+/// [`elidex_api_fetch::is_forbidden_request_header`] silently drops
 /// user-set `Origin` at both the Request-guard `Headers` and the
 /// URL-input init.headers snapshot step (WHATWG Fetch §4.6); the
 /// guard remains as a defensive belt-and-braces in case a future
@@ -670,10 +670,11 @@ fn parse_init_overrides(
                     .into_iter()
                     .filter_map(|(n, v)| {
                         let name = ctx.vm.strings.get_utf8(n);
-                        if super::super::headers::is_forbidden_request_header(&name) {
+                        let value = ctx.vm.strings.get_utf8(v);
+                        if elidex_api_fetch::is_forbidden_request_header(&name, || &value) {
                             None
                         } else {
-                            Some((name, ctx.vm.strings.get_utf8(v)))
+                            Some((name, value))
                         }
                     })
                     .collect();

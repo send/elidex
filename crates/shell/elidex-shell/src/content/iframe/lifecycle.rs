@@ -375,8 +375,8 @@ fn build_load_context<'a>(
         // Inherit the parent's live device facts — window/display facts the sub-frame
         // shares (C3). Read from the shell-owned `ContentState` SoT (B20 — the parent's
         // `SetDeviceFacts`/`SetViewport` arms fold every dppx/color-scheme change into
-        // `state.device_facts`, so it is current by construction at build time).
-        device_facts: state.device_facts,
+        // `state.pipeline.device_facts`, so it is current by construction at build time).
+        device_facts: state.pipeline.device_facts,
     }
 }
 

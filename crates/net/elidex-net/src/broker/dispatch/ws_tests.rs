@@ -15,8 +15,13 @@ fn script_close_precedes_upgrade_even_while_broker_is_paused() {
     broker.clients.insert(cid, feedback);
     // Install the loopback worker directly. The production broker disallows private URLs.
     let (commands, port) = crate::ws::ws_command_channel();
-    let worker =
-        crate::ws::spawn_ws_thread_with_port(url, vec![], "http://example.com".into(), port);
+    let worker = crate::ws::spawn_with_dial(
+        url,
+        vec![],
+        "http://example.com".into(),
+        port,
+        crate::connector::TcpDial::LOOPBACK,
+    );
     broker.ws_handles.insert((cid, 0), worker);
     let (stream, _) = listener.accept().unwrap();
     stream

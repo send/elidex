@@ -96,27 +96,7 @@ impl Connector {
         port: u16,
         use_tls: bool,
     ) -> Result<ConnectedStream, NetError> {
-        // Resolve DNS
-        let addrs = self.resolve_and_validate(host, port).await?;
-
-        // Connect with timeout
-        let stream = tokio::time::timeout(self.config.connect_timeout, TcpStream::connect(&*addrs))
-            .await
-            .map_err(|_| {
-                NetError::new(
-                    NetErrorKind::Timeout,
-                    format!("connection to {host}:{port} timed out"),
-                )
-            })?
-            .map_err(|e| {
-                let kind = if e.kind() == std::io::ErrorKind::ConnectionRefused {
-                    NetErrorKind::ConnectionRefused
-                } else {
-                    NetErrorKind::Other
-                };
-                NetError::with_source(kind, format!("failed to connect to {host}:{port}"), e)
-            })?;
-
+        let stream = TcpDial::http(&self.config).connect(host, port).await?;
         stream.set_nodelay(true).ok();
 
         if use_tls {
@@ -124,54 +104,6 @@ impl Connector {
         } else {
             Ok(ConnectedStream::Plain(stream))
         }
-    }
-
-    /// Resolve DNS and validate all addresses against SSRF rules.
-    async fn resolve_and_validate(
-        &self,
-        host: &str,
-        port: u16,
-    ) -> Result<Vec<SocketAddr>, NetError> {
-        let lookup = format!("{host}:{port}");
-        let addrs: Vec<SocketAddr> = tokio::time::timeout(
-            self.config.connect_timeout,
-            tokio::net::lookup_host(&lookup),
-        )
-        .await
-        .map_err(|_| {
-            NetError::new(
-                NetErrorKind::Timeout,
-                format!("DNS resolution for {host} timed out"),
-            )
-        })?
-        .map_err(|e| {
-            NetError::with_source(
-                NetErrorKind::DnsFailure,
-                format!("DNS resolution failed for {host}"),
-                e,
-            )
-        })?
-        .collect();
-
-        if addrs.is_empty() {
-            return Err(NetError::new(
-                NetErrorKind::DnsFailure,
-                format!("no addresses found for {host}"),
-            ));
-        }
-
-        if !self.config.allow_private_ips {
-            for addr in &addrs {
-                if elidex_plugin::url_security::is_private_ip(addr.ip()) {
-                    return Err(NetError::ssrf_blocked(format!(
-                        "{host} resolved to private IP {}",
-                        addr.ip()
-                    )));
-                }
-            }
-        }
-
-        Ok(addrs)
     }
 
     /// Perform TLS handshake over an established TCP connection.
@@ -212,6 +144,138 @@ impl Connector {
             .is_some_and(|p| p == b"h2");
 
         Ok(ConnectedStream::Tls(Box::new(tls_stream), is_h2))
+    }
+}
+
+/// HTTP sets a budget per phase. Streaming clients already wrap the whole
+/// operation in their cancellation and timeout handling.
+#[derive(Clone, Copy)]
+pub(crate) struct TcpDial {
+    timeout: Option<Duration>,
+    allow_private: bool,
+    #[cfg(test)]
+    loopback: bool,
+}
+
+struct CheckedAddrs(Vec<SocketAddr>);
+
+impl TcpDial {
+    pub(crate) const STREAM: Self = Self {
+        timeout: None,
+        allow_private: false,
+        #[cfg(test)]
+        loopback: false,
+    };
+
+    #[cfg(test)]
+    pub(crate) const LOOPBACK: Self = Self {
+        loopback: true,
+        ..Self::STREAM
+    };
+
+    fn http(config: &ConnectorConfig) -> Self {
+        Self {
+            timeout: Some(config.connect_timeout),
+            allow_private: config.allow_private_ips,
+            #[cfg(test)]
+            loopback: false,
+        }
+    }
+
+    fn check(self, host: &str, addresses: Vec<SocketAddr>) -> Result<CheckedAddrs, NetError> {
+        if addresses.is_empty() {
+            return Err(NetError::new(
+                NetErrorKind::DnsFailure,
+                format!("no addresses found for {host}"),
+            ));
+        }
+        if !self.allow_private {
+            for addr in &addresses {
+                #[cfg(test)]
+                if self.loopback && addr.ip().is_loopback() {
+                    continue;
+                }
+                if elidex_plugin::url_security::is_private_ip(addr.ip()) {
+                    return Err(NetError::ssrf_blocked(format!(
+                        "{host} resolved to a private address"
+                    )));
+                }
+            }
+        }
+        Ok(CheckedAddrs(addresses))
+    }
+
+    async fn phase<T>(
+        self,
+        operation: impl std::future::Future<Output = std::io::Result<T>>,
+        message: impl FnOnce() -> String,
+    ) -> Result<std::io::Result<T>, NetError> {
+        if let Some(limit) = self.timeout {
+            tokio::time::timeout(limit, operation)
+                .await
+                .map_err(|_| NetError::new(NetErrorKind::Timeout, message()))
+        } else {
+            Ok(operation.await)
+        }
+    }
+
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "Only this connector resolves names and dials the checked socket address list"
+    )]
+    pub(crate) async fn connect(self, host: &str, port: u16) -> Result<TcpStream, NetError> {
+        self.connect_with(
+            host,
+            port,
+            async {
+                tokio::net::lookup_host((host, port))
+                    .await
+                    .map(Iterator::collect)
+            },
+            |CheckedAddrs(addrs)| async move { TcpStream::connect(addrs.as_slice()).await },
+        )
+        .await
+    }
+
+    async fn connect_with<T, F: std::future::Future<Output = std::io::Result<T>>>(
+        self,
+        host: &str,
+        port: u16,
+        resolve: impl std::future::Future<Output = std::io::Result<Vec<SocketAddr>>>,
+        dial: impl FnOnce(CheckedAddrs) -> F,
+    ) -> Result<T, NetError> {
+        // URL serialization brackets IPv6 literals. Keep the original
+        // authority for the application protocol and TLS.
+        let literal = host
+            .strip_prefix('[')
+            .and_then(|v| v.strip_suffix(']'))
+            .unwrap_or(host);
+        let addresses = if let Ok(ip) = literal.parse() {
+            vec![SocketAddr::new(ip, port)]
+        } else {
+            self.phase(resolve, || format!("DNS resolution for {host} timed out"))
+                .await?
+                .map_err(|e| {
+                    NetError::with_source(
+                        NetErrorKind::DnsFailure,
+                        format!("DNS resolution failed for {host}"),
+                        e,
+                    )
+                })?
+        };
+        let checked = self.check(host, addresses)?;
+        self.phase(dial(checked), || {
+            format!("connection to {host}:{port} timed out")
+        })
+        .await?
+        .map_err(|e| {
+            let kind = if e.kind() == std::io::ErrorKind::ConnectionRefused {
+                NetErrorKind::ConnectionRefused
+            } else {
+                NetErrorKind::Other
+            };
+            NetError::with_source(kind, format!("failed to connect to {host}:{port}"), e)
+        })
     }
 }
 
@@ -269,6 +333,112 @@ impl AsyncWrite for StreamWrapper {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn addr(s: &str) -> SocketAddr {
+        s.parse().unwrap()
+    }
+
+    #[tokio::test]
+    async fn selection_finishes_before_any_dial() {
+        let public = addr("93.184.216.34:81");
+        for blocked in [
+            addr("127.0.0.1:81"),
+            addr("[::ffff:192.168.1.4]:81"),
+            addr("[::1]:81"),
+        ] {
+            for list in [vec![public, blocked], vec![blocked, public]] {
+                let err = TcpDial::STREAM
+                    .connect_with(
+                        "example.org",
+                        81,
+                        async { Ok(list) },
+                        |_| -> std::future::Ready<std::io::Result<()>> {
+                            panic!("unexpected dial")
+                        },
+                    )
+                    .await
+                    .unwrap_err();
+                assert_eq!(err.kind, NetErrorKind::SsrfBlocked);
+                assert_eq!(err.message, "example.org resolved to a private address");
+            }
+        }
+        let err = TcpDial::STREAM.check("example.org", vec![]).err().unwrap();
+        assert_eq!(err.kind, NetErrorKind::DnsFailure);
+        assert_eq!(err.message, "no addresses found for example.org");
+        let other = addr("[2606:4700:4700::1111]:81");
+        let selected = TcpDial::STREAM
+            .connect_with(
+                "example.org",
+                81,
+                async { Ok(vec![public, other]) },
+                |CheckedAddrs(addrs)| async move { Ok(addrs) },
+            )
+            .await
+            .unwrap();
+        assert_eq!(selected, [public, other]);
+    }
+
+    #[tokio::test]
+    async fn literals_skip_resolution_and_keep_the_port() {
+        for ip in [
+            "93.184.216.34",
+            "[2606:4700:4700::1111]",
+            "[::ffff:93.184.216.34]",
+            "[::1]",
+            "127.0.0.1",
+        ] {
+            let expected = addr(&format!("{ip}:9876"));
+            let result = TcpDial::STREAM
+                .connect_with(
+                    ip,
+                    9876,
+                    async { panic!("unexpected resolution") },
+                    |CheckedAddrs(addrs)| async move { Ok(addrs) },
+                )
+                .await;
+            if elidex_plugin::url_security::is_private_ip(expected.ip()) {
+                assert_eq!(result.unwrap_err().kind, NetErrorKind::SsrfBlocked);
+            } else {
+                assert_eq!(result.unwrap(), [expected]);
+            }
+        }
+        assert!(TcpDial::LOOPBACK
+            .check("example.org", vec![addr("10.0.0.1:80")])
+            .is_err());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn http_limits_each_phase_once_for_all_candidates() {
+        let config = ConnectorConfig::default();
+        let dial = TcpDial::http(&config);
+        let dns = dial
+            .connect_with("example.org", 80, std::future::pending(), |_| {
+                std::future::ready(Ok(()))
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(dns.kind, NetErrorKind::Timeout);
+        assert_eq!(dns.message, "DNS resolution for example.org timed out");
+        let start = tokio::time::Instant::now();
+        let err = dial
+            .connect_with(
+                "example.org",
+                80,
+                async {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    Ok(vec![addr("93.184.216.34:80"), addr("93.184.216.35:80")])
+                },
+                |_| std::future::pending::<std::io::Result<()>>(),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind, NetErrorKind::Timeout);
+        assert_eq!(err.message, "connection to example.org:80 timed out");
+        assert_eq!(
+            start.elapsed(),
+            config.connect_timeout + Duration::from_secs(1)
+        );
+    }
 
     #[tokio::test]
     async fn ssrf_blocks_private_resolved_ip() {

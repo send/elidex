@@ -8,7 +8,7 @@ use elidex_layout_block::{
 };
 use elidex_plugin::{
     AlignContent, AlignmentSafety, ComputedStyle, CssSize, Display, EdgeSizes, GridAutoFlow,
-    GridLine, JustifyContent, JustifyItems, JustifySelf, Rect, Size, TrackSize, WritingMode,
+    GridLine, JustifyContent, JustifyItems, JustifySelf, Rect, Size, TrackSize, WritingModeContext,
 };
 
 use elidex_layout_block::block::resolve_margin;
@@ -147,12 +147,12 @@ pub(crate) fn measure_item_content(
     dom: &mut EcsDom,
     items: &mut [GridItem],
     container_inline: f32,
-    owner_mode: elidex_plugin::WritingMode,
+    owner_flow: WritingModeContext,
     input: &LayoutInput<'_>,
     dispatch: FormattingDispatch,
 ) {
     let probe_area = |inline| {
-        if owner_mode.is_horizontal() {
+        if owner_flow.is_horizontal() {
             CssSize {
                 width: inline,
                 height: input.containing.height,
@@ -195,10 +195,13 @@ pub(crate) fn measure_item_content(
         let saved_styles = elidex_layout_block::save_descendant_styles(dom, item.entity);
         let min_input = LayoutInput {
             item_context: elidex_layout_block::ItemContext::Independent,
-            basis: elidex_layout_block::PercentageBasis::from_size(probe_area(1.), owner_mode),
             containing: probe_area(1.),
             subgrid: probe_subgrid,
-            ..LayoutInput::probe(&probe_env, 1.0)
+            ..LayoutInput::probe(
+                &probe_env,
+                elidex_layout_block::PercentageBasis::from_size(probe_area(1.), owner_flow),
+                1.0,
+            )
         };
         let min_lb = dispatch.layout(dom, item.entity, &min_input).layout_box;
         item.min_content_size = Size::new(
@@ -211,13 +214,16 @@ pub(crate) fn measure_item_content(
         // Max-content probe: layout at container width.
         let max_input = LayoutInput {
             item_context: elidex_layout_block::ItemContext::Independent,
-            basis: elidex_layout_block::PercentageBasis::from_size(
-                probe_area(container_inline),
-                owner_mode,
-            ),
             containing: probe_area(container_inline),
             subgrid: probe_subgrid,
-            ..LayoutInput::probe(&probe_env, container_inline)
+            ..LayoutInput::probe(
+                &probe_env,
+                elidex_layout_block::PercentageBasis::from_size(
+                    probe_area(container_inline),
+                    owner_flow,
+                ),
+                container_inline,
+            )
         };
         let max_lb = dispatch.layout(dom, item.entity, &max_input).layout_box;
         item.content_size = Size::new(
@@ -263,13 +269,13 @@ pub(crate) fn column_contributions(
 pub(super) fn row_contributions(
     dom: &mut EcsDom,
     items: &mut [GridItem],
-    mode: WritingMode,
+    owner_flow: WritingModeContext,
     env: &LayoutEnv<'_>,
     parent: Option<&elidex_layout_block::SubgridContext>,
     columns: &[track::ResolvedTrack],
     positions: &[f32],
 ) -> Vec<track::TrackContribution> {
-    let horizontal = mode.is_horizontal();
+    let horizontal = owner_flow.is_horizontal();
     items
         .iter_mut()
         .map(|item| {
@@ -279,7 +285,7 @@ pub(super) fn row_contributions(
                 dom,
                 item,
                 env,
-                mode,
+                owner_flow,
                 elidex_plugin::Point::ZERO,
                 inline,
                 None,
@@ -652,6 +658,9 @@ pub fn compute_grid_intrinsic(
     // Intrinsic track contributions use the child's content and outer edges
     // even when the grid has no definite available size (Grid 2 §12.3).
     let deeper = env.deeper();
+    let owner_flow = env
+        .scroll_limits
+        .flow_for_children(dom, question.entity(), style);
     let col_contribs: Vec<_> = items
         .iter()
         .map(|item| {
@@ -664,7 +673,7 @@ pub fn compute_grid_intrinsic(
             let sizes = elidex_layout_block::intrinsic::intrinsic_contribution(
                 dom,
                 item.entity,
-                style.writing_mode,
+                owner_flow,
                 indefinite,
                 &deeper,
             );

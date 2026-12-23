@@ -61,12 +61,14 @@ fn apply_device_facts(
     }
     state.applied_facts_seq = facts_seq;
     // Value-guard against the shell-owned facts SoT (B20 — the getterless VM can no
-    // longer answer). On a real change, fold the new values into `state.device_facts`
+    // longer answer). On a real change, fold the new values into `state.pipeline.device_facts`
     // so the caller's `set_media_environment` push reads them; the actual VM push +
     // MQL re-eval happen in the arms, not here.
-    if dppx != state.device_facts.dppx || color_scheme != state.device_facts.color_scheme {
-        state.device_facts.dppx = dppx;
-        state.device_facts.color_scheme = color_scheme;
+    if dppx != state.pipeline.device_facts.dppx
+        || color_scheme != state.pipeline.device_facts.color_scheme
+    {
+        state.pipeline.device_facts.dppx = dppx;
+        state.pipeline.device_facts.color_scheme = color_scheme;
         true
     } else {
         false
@@ -237,7 +239,7 @@ pub(super) fn handle_message(msg: BrowserToContent, state: &mut ContentState) ->
             }
 
             // Push the new size + the facts `apply_device_facts` already folded into
-            // `state.device_facts` to the engine (B20 model inversion — the shell owns
+            // `state.pipeline.device_facts` to the engine (B20 model inversion — the shell owns
             // the facts SoT, the VM evaluates). Setter form: survives unbind, called
             // OUTSIDE any bracket. `matchMedia().matches` DERIVES live from this stored
             // environment on every get, so right after this push a `resize` listener
@@ -246,9 +248,9 @@ pub(super) fn handle_message(msg: BrowserToContent, state: &mut ContentState) ->
             state.pipeline.runtime.set_media_environment(
                 f64::from(state.pipeline.viewport.width),
                 f64::from(state.pipeline.viewport.height),
-                state.device_facts.dppx,
-                state.device_facts.color_scheme,
-                state.device_facts.reduced_motion,
+                state.pipeline.device_facts.dppx,
+                state.pipeline.device_facts.color_scheme,
+                state.pipeline.device_facts.reduced_motion,
             );
 
             // HTML "update the rendering" (§8.1.7.3 Processing model): step 8 "run the
@@ -300,9 +302,9 @@ pub(super) fn handle_message(msg: BrowserToContent, state: &mut ContentState) ->
                 state.pipeline.runtime.set_media_environment(
                     f64::from(state.pipeline.viewport.width),
                     f64::from(state.pipeline.viewport.height),
-                    state.device_facts.dppx,
-                    state.device_facts.color_scheme,
-                    state.device_facts.reduced_motion,
+                    state.pipeline.device_facts.dppx,
+                    state.pipeline.device_facts.color_scheme,
+                    state.pipeline.device_facts.reduced_motion,
                 );
                 state.pipeline.deliver_media_query_changes();
                 state.re_render();

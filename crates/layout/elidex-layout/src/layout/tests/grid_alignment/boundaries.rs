@@ -95,7 +95,11 @@ pub(super) fn layout_authored(dom: &mut EcsDom, root: Entity, viewport: Size, pa
             depth: 0,
             containing: CssSize::definite(500., 500.),
             is_probe: false,
-            ..LayoutInput::probe(&env, 500.)
+            ..LayoutInput::probe(
+                &env,
+                elidex_layout_block::PercentageBasis::horizontal(CssSize::width_only(500.)),
+                500.,
+            )
         };
         let page = elidex_layout_block::FragmentainerContext {
             available_block_size: 500.,
@@ -480,11 +484,14 @@ fn vertical_grid_percentage_references_survive_inline_sizing() {
     for paged in [false, true] {
         let input = LayoutInput {
             containing: CssSize::definite(300., 500.),
-            basis: elidex_layout_block::PercentageBasis::horizontal(CssSize::definite(300., 500.)),
             fragmentainer: paged.then_some(&page),
             depth: 0,
             is_probe: false,
-            ..LayoutInput::probe(&env, 300.)
+            ..LayoutInput::probe(
+                &env,
+                elidex_layout_block::PercentageBasis::horizontal(CssSize::definite(300., 500.)),
+                300.,
+            )
         };
         let mut dom = EcsDom::new();
         let mut style = ComputedStyle {
@@ -518,7 +525,7 @@ fn vertical_grid_percentage_references_survive_inline_sizing() {
                     basis: elidex_layout_block::PercentageBasis::new(
                         Some(300.),
                         reference,
-                        WritingMode::HorizontalTb,
+                        elidex_plugin::WritingModeContext::default(),
                     ),
                     containing: CssSize::width_only(300.),
                     available_height_if_indefinite: Some(200.),
