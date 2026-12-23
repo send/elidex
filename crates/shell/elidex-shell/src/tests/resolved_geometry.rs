@@ -17,6 +17,25 @@ fn page() -> PipelineResult {
     )
 }
 
+#[test]
+fn comparison_tracks_the_current_box() {
+    let mut p = build_pipeline_interactive(
+        "<div id='parentBox'><p id='childBox'></p></div>",
+        "div{width:200px}p{margin:0;width:5px;width:calc(min(50%, 40px) + 2px)}",
+    );
+    eval(
+        &mut p,
+        "check(cs.width,'42px');box.style.width='40px';check(cs.width,'22px')",
+    );
+    eval(
+        &mut p,
+        "child.style.width='var(--missing,max(10%,15px))';check(cs.width,'15px')",
+    );
+    eval(&mut p,"box.style.width='calc(min(50%,40px) + 2px)';child.style.width='inherit';check(cs.width,'23px')");
+    eval(&mut p,"child.style.display='none';child.style.width='max(1px,2px)';check(child.style.width,'calc(2px)');check(cs.width,'2px')");
+    eval(&mut p,"child.style.width='calc(min(50%,40px))';check(child.style.width,'min(50%, 40px)');check(cs.width,'min(50%, 40px)')");
+}
+
 fn gap_geometry(p: &PipelineResult) -> (f32, f32) {
     let geometry = p.dom.screen_geometry().unwrap();
     let parent = geometry
@@ -44,6 +63,8 @@ fn column_flex_gap_uses_height_even_when_indefinite() {
     for (height, gap, offset) in [
         ("auto", "calc(10% + 10px)", 30_u16),
         ("100px", "calc(10% + 10px)", 40),
+        ("auto", "max(10%,5px)", 25),
+        ("100px", "max(10%,5px)", 30),
         ("auto", "10%", 20),
         ("100px", "10%", 30),
     ] {
@@ -196,11 +217,12 @@ fn mixed_origins_use_the_border_box_for_both_the_getter_and_the_matrix() {
     let child = p.dom.query_by_tag("p")[0];
     for (width, height, x, y) in [
         (100., 40., 12., 17.),
+        (500., 100., 42., 47.),
         (200., 80., 22., 37.),
         (0., 40., 2., 17.),
     ] {
         eval(&mut p, &format!(
-            "child.setAttribute('style','position:absolute;left:0;top:0;width:{width}px;height:{height}px;transform:scale(2);transform-origin:calc(10% + 2px) calc(50% - 3px);perspective-origin:calc(10% + 2px) calc(50% - 3px)');check(cs.transformOrigin,'{x}px, {y}px')"
+            "child.setAttribute('style','position:absolute;left:0;top:0;width:{width}px;height:{height}px;transform:scale(2);transform-origin:calc(min(10%,40px) + 2px) calc(50% - 3px);perspective-origin:calc(min(10%,40px) + 2px) calc(50% - 3px)');check(cs.transformOrigin,'{x}px, {y}px')"
         ));
         let rect = p
             .dom

@@ -12,7 +12,7 @@ use elidex_plugin::{CssValue, LengthUnit};
 
 use elidex_plugin::parse_color;
 
-use elidex_plugin::css_resolve::strict::parse_length_or_percentage;
+use elidex_plugin::css_resolve::strict::parse_scalar_box_length;
 
 use super::{try_parse_keyword, Declaration};
 
@@ -88,7 +88,7 @@ pub(super) fn parse_border_width_property(input: &mut Parser, name: &str) -> Vec
             // Try keyword first (thin/medium/thick), then fall back to length.
             let val = i
                 .try_parse(parse_border_width_keyword)
-                .or_else(|()| parse_length_or_percentage(i))?;
+                .or_else(|()| parse_scalar_box_length(i))?;
             Ok(super::single_decl(name, val))
         })
         .unwrap_or_default()
@@ -129,7 +129,7 @@ fn parse_border_components(input: &mut Parser) -> Option<(CssValue, CssValue, Cs
         if width.is_none() {
             if let Ok(w) = input.try_parse(|i| {
                 i.try_parse(parse_border_width_keyword)
-                    .or_else(|()| parse_length_or_percentage(i))
+                    .or_else(|()| parse_scalar_box_length(i))
             }) {
                 width = Some(w);
                 continue;

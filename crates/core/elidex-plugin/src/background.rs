@@ -97,6 +97,8 @@ pub enum BgPositionAxis {
     Percentage(f32),
     /// Percentage of the used basis plus an absolute offset in CSS pixels.
     Mixed { percent: f32, px: f32 },
+    /// Comparison pending the signed image offset or size basis.
+    Deferred(crate::css_resolve::MixedLength),
 }
 
 /// Background size for a single layer.
