@@ -1,6 +1,6 @@
 # Nested formatting contexts: a measuring layout is answered from the one before it
 
-Layout · umbrella plan, draft 1, 2026-12-23 · PM 2744 (one mechanism for flex, grid, tables and multicol; it
+Layout · umbrella plan, draft 2, 2026-12-23 · PM 2744 (one mechanism for flex, grid, tables and multicol; it
 withdraws PM 2711's "no general mechanism"), PM 2752 (the architect's boundaries B1 to B7 bind this plan), PM 2755
 (the two layout writers are removed first) · the boundaries are in the PM records,
 handoff/architect/rulings/2026-12-23-kept-layout-result-boundaries.md ("the ruling") · receives slots
@@ -8,7 +8,9 @@ handoff/architect/rulings/2026-12-23-kept-layout-result-boundaries.md ("the ruli
 2026-12-31) · code read at main 978424cb5; no file under crates/layout differs at 229b7bf65
 (`git diff --stat 978424cb5 origin/main -- crates/layout` is empty)
 
-Next steps: the architect's structure review, `/elidex-plan-review`, then one plan per unit (§6). This memo decides
+The architect's structure review of draft 1 is PASS with five conditions (PM records,
+handoff/architect/reviews/2026-12-layout-reuse-within-pass.md-198b30d2.md; adopted by PM 2763). Draft 2 applies them;
+§9 says where. Next steps: `/elidex-plan-review`, then one plan per unit (§6). This memo decides
 the direction, the mechanism, the units and their order. It does not design a unit's code.
 
 "Read" marks a fact taken from the source at 978424cb5. "Measured" marks a number someone ran; its source is named.
@@ -57,7 +59,7 @@ the maximum over all boxes of a tree, for flex rows, flex columns, grid, tables,
 and the writer-removal PR land beside it; then the tracked input (unit K0) and the kept result (unit K1) take flex
 to a constant. Grid follows PR 4, tables follow BX-2b, and nested multicol becomes a user with no memo of its own.
 
-Not in scope: reuse across passes (§5.9); `LayoutBox` positions relative to the parent (§10.2, O2); keeping
+Not in scope: reuse across passes (§5.9); `LayoutBox` positions relative to the parent (PM 2763); keeping
 min-content and max-content contributions (PM 2762, §10.1); a cap on depth or on the number of passes of a search,
 which would change results (PM 2711, kept by the ruling).
 
@@ -83,7 +85,7 @@ reads. Six invariants hold at once.
 | Pair | Required intersection |
 |---|---|
 | R × I | The record names layout inputs only. What a layout reads from the World (styles, children, text) is not recorded, and is constant by I. A layout that writes a render input makes R false without any record showing it, so I is enforced by structure and not by a check at the entry (§5.8). |
-| R × D | A hit returns the kept box and writes only the entity's own `LayoutBox`. That is sound because a probe's caller reads nothing else of what the probe wrote (§5.4, obligation K1-a). The record has to be complete for sizes only; no kept value feeds a component render reads. |
+| R × D | A hit returns the kept box and publishes only the entity's own `LayoutBox`. That is sound because a probe's caller reads nothing else of what the probe wrote (§5.4, obligation K1-a). The record has to be complete for sizes only; no kept value feeds a component render reads. |
 | R × P | The offset is not a recorded input, so a read of an absolute position must be a recorded read of its own: the scrollport edge position (§5.6). The other position readers are removed by the stack unit or named (§5.4). |
 | R × L | Fonts, the viewport and natural sizes are not in the record. They cannot change inside a pass, and the guard removes every kept result before they can (§5.9, piece 2). |
 | R × C | A read recorded where the value was not needed costs hits, never correctness. The count tests fail when a formatter reads an input eagerly (§7), so over-recording is caught by C's tests and under-recording by D's. |
@@ -92,7 +94,7 @@ reads. Six invariants hold at once.
 | I × L | Between passes anything may change. The guard ends the lifetime at the pass's end, so I is needed only for the duration of one pass (§5.5). |
 | I × C | A subtree whose layout still writes (a table, until BX-2b) reports that as an unkeepable read, which reaches every box around it through the record. Such chains keep today's cost until BX-2b (§5.6, §6). |
 | D × P | A definitive layout computes its positions itself. No kept value holds an absolute coordinate (B3): the kept box is stored relative to the request's offset. |
-| D × L | Dropping the guard removes only the kept component and the pass marker, never a `LayoutBox`, an `InlineFlow` or a fragment. |
+| D × L | Dropping the guard removes only the kept component, never a `LayoutBox`, an `InlineFlow` or a fragment. |
 | D × C | Because a definitive layout always runs, a box that a formatter places twice definitively (a block laid out again at the top of the next column) is laid out twice. That shape stays exponential and is named (§8.3). |
 | P × L | None. |
 | P × C | If the offset were an input, every measuring call (at the zero point) and every repeat at a new position would miss. P is what lets the offset stay out. |
@@ -233,7 +235,7 @@ depth (derived; §6.2). The count test of §7 (case C1) is the one an equality k
 | (b) No kept value: the formatter lays the item out once and moves the laid-out subtree to its place (`shift_descendants`, the shifter relative positioning uses) | the pair F3/F4 where the placing call asks the same question | the pair where it does not, which is the default: a stretched item has a definite block size and the measuring call has none. To know that the difference was not read it needs the same read record. Every move walks the subtree, so a box is moved once per ancestor: n·d writes for n boxes nested d deep. The moved positions differ from freshly computed ones by f32 rounding, so state would no longer equal the state without the mechanism. It is per formatter, four times. It does nothing for multicol's trial passes | Rejected (B3, B4, B5) |
 | (c) No kept value: a probe does not place its items (§5.7) | every placing call under a probe | a box is still measured once per layout of each ancestor: the count per box is its depth, not a constant. Nested multicol is untouched | Not enough alone; adopted beside the mechanism as §5.7 |
 | (d) Keep the result of a probe with the record of the inputs it read; answer a later probe that agrees on them; always run the definitive layout | every repeated measuring call whose read inputs agree, in every formatter and in multicol's search, at one place | the definitive layout (one per box), and repeats whose read inputs really differ (§8.3) | **Chosen** |
-| (e) Positions relative to the parent, so that a placed subtree never needs rewriting and (b) costs O(1) | with a read record, also the placing call | — | Out of this umbrella: it changes what render, hit testing and CSSOM read (the ruling, B3). §10.2, O2 |
+| (e) Positions relative to the parent, so that a placed subtree never needs rewriting and (b) costs O(1) | with a read record, also the placing call | — | Out of this umbrella: it changes what render, hit testing and CSSOM read (the ruling, B3). PM 2763 |
 
 What decides it:
 
@@ -291,8 +293,13 @@ Three rules make the record complete without a list kept by hand:
    these, the entry adds a child's flags to its caller's record when the child returns. A scroll container that
    replaces an edge with its own stops that edge's flag there.
 
-The record is carried by a cell the entry owns for the duration of one call, referenced from the `LayoutInput` it
-hands to the formatter. Formatters do not build or merge records.
+**How the record travels (the review, condition 1).** The entry owns a record cell for the duration of one call and
+hands the formatter a copy of the request whose *scope* field, `LayoutScope` (NEW), refers to that cell and to the
+open pass. A formatter builds a child's input only through a constructor that takes its own input (or the `LayoutEnv`
+made from it), so the child's request still refers to the caller's cell when it reaches the entry. The entry then has
+both ends: the caller's cell, which it reads from the request, and a fresh cell, which it puts in the copy it hands
+down. When the child returns, the entry adds the child's lifted flags (rule 3) to the caller's cell. `reads` in
+`LayoutOutcome` is the finished record, for the entry and for tests. Formatters do not build, merge or see cells.
 
 ### §5.3 The kept result and the one entry (B3, B5)
 
@@ -314,12 +321,14 @@ a component, as D5 of the intrinsic plan asks. It is an output of layout, not a 
 elidex-layout reads it. It gets a row in BX-0's reader allowlist only if a reader outside layout appears, which
 this plan forbids; if it is ever put on a box-only entity it joins BX-1's closed set.
 
-**The entry.** `dispatch_layout_child` does, for a request whose `is_probe` is set while a pass is open (§5.5):
+**The entry.** `dispatch_layout_child` does, for a request whose `is_probe` is set and whose scope has an open pass (§5.5):
 
 1. Look at the entity's entries. An entry answers the request when, for the always-compared group and for every
    flag in the entry's `InputReads`, the request's value equals the entry's (f32 by bits).
-2. On a hit: write the entity's own `LayoutBox`, translated to the request's offset; add the entry's lifted flags
-   to the caller's record; return the outcome. No formatter runs.
+2. On a hit: translate the kept box to the request's offset, publish it as the entity's own `LayoutBox` through the
+   step a miss uses, add the entry's lifted flags to the caller's record, and return the outcome. No formatter runs.
+   The published box is not always the returned one: for `position: relative` the entry stores the box with its
+   relative offset and returns it without (read, `publish_relative_offset`). A hit does the same, for the entity alone.
 3. On a miss: run as today with a fresh record. If the record has no unkeepable flag, store the entry; when the
    four places are taken, the oldest goes.
 
@@ -351,14 +360,21 @@ crates/layout/elidex-layout-block/src/block/children/shift.rs skips persisted st
 A hit writes the entity's own `LayoutBox` and nothing below it. Two facts make that enough:
 
 - **During the pass**, the caller of a probe uses the returned box, and reads back at most the entity's own
-  stored box (flex reads its items' baselines from the stored boxes after F3). **Obligation K1-a:** the first
-  unit lists every reader of a stored `LayoutBox` in crates/layout (the rows of
-  `.claude/tools/layout-box-reader-allowlist.tsv` under crates/layout, 59 at 229b7bf65 by `grep -c`) and shows
-  that none reads a descendant of a probed entity's box into a size. A reader that does becomes a recorded read
-  or is rewritten to use the returned box.
+  stored box (flex reads its items' baselines from the stored boxes after F3). **Obligation K1-a** asks whether any
+  code reads a *descendant's* stored box into a size, a baseline or a break decision after a probe. A read of every
+  reader at 978424cb5 (a scout, 2026-12-23) found none: flex, grid, the inline packer and multicol's fill read the
+  box of a direct child or item laid out earlier in the same call, which a hit has published. Bodies the scout did
+  not read to the end are listed in §11; K1's plan closes them.
+- **Descendants' positions under a probe are not kept right, and nothing reads them.** The shifters (margin
+  collapse, floats, atomics, relative offsets, cell alignment) add a difference to every stored descendant box, also
+  under a probe. After a hit the descendants are where an earlier probe left them, so a shift moves them to a place
+  that means nothing. The shifters read a position only to write a position. The definitive layout then writes every
+  one of these boxes from its own input before its own shifts run.
 - **At the end of the pass**, every box the definitive pass lays out has been written by a definitive layout,
   which ran in full, exactly as without the mechanism. So for those entities every component is equal, bit for
-  bit, provided each hit returned the size a miss would have (R and P).
+  bit, provided each hit returned the size a miss would have (R and P). This needs the last layout of a placed
+  entity in a pass to be the definitive one. If a probe came after it, main would end the pass with probe positions,
+  and a hit would leave the box and its descendants at different ones. No such site is in §4.1; test S1 checks it.
 
 Entities the definitive pass does not reach (content past multicol's overflow-column cap, for example) hold what
 the last probe wrote, with or without the mechanism, and the two leftovers can differ in position. Main has this
@@ -399,23 +415,25 @@ attribute and slot changes. There is no style version
 The intrinsic plan's D5 is corrected in the same commit as this memo.
 
 **The pass.** `LayoutPass` (NEW) is a guard the layout entries create: `layout_tree`, the paged entry and the
-fragmented entries of crates/layout/elidex-layout/src/layout/mod.rs. It holds the `&mut EcsDom`, derefs to it, and
-puts a marker component, `LayoutPassOpen` (NEW), on the root it lays out. The entry keeps and answers only while a
-marker exists (one query). The guard's `Drop` removes the marker and, with one query, every `KeptLayouts`; it
-ignores the results, so it cannot panic while unwinding. So:
+fragmented entries of crates/layout/elidex-layout/src/layout/mod.rs. It holds the `&mut EcsDom` and derefs to it. The
+root's input gets a scope that says "a pass is open", and every child's scope comes from its parent's (§5.2). The
+entry keeps and answers only when the request's scope says so, which is one field test per call. The guard's `Drop`
+removes, with one query, every `KeptLayouts`; it ignores the results, so it cannot panic while unwinding. So:
 
 - a probe made outside a pass (a test that calls a formatter directly) keeps nothing and is never answered;
-- after a pass, or an unwind out of one, no entity holds either component (§7, case L1);
+- after a pass, or an unwind out of one, no entity holds a kept result (§7, case L1);
 - a change between two passes can never meet a kept result.
 
-Why a marker and not a field of `LayoutInput`: "a pass is open on this tree" is a fact about the root entity, and a
-field would have to survive every constructor of a child input in five crates, where a lost field loses reuse
-without a sign (the reasoning of the multicol plan's §5.1, which this takes over).
+Why the scope is in the input and not a marker component on the root (the review, condition 1): the record needs a way
+from parent to child through the input anyway, and one way is enough. The usual objection to a field is that one of
+the constructors in five crates drops it and reuse is lost without a sign. K0 closes that: a child's input can only be
+built from its parent's, so there is no constructor that can drop it. The scope is not a fact about an entity; it is
+the state of one call chain, so it is not a component.
 
 **A debug check, not a rule.** In debug builds the entry may assert, when it answers from an entry, that the
 entity's `inclusive_descendants_version` is the one seen when the entry was stored. It is O(1) and sees tree
-writes only; it cannot see a style write (the ruling, correction 1). Whether table fixup's writes move that
-counter was not checked for this memo (§11).
+writes only; it cannot see a style write (the ruling, correction 1). Table fixup's tree writes move that
+counter for every ancestor; its style writes do not (read by a scout, §11).
 
 ### §5.6 Inputs that cannot be compared: read means not kept (B6)
 
@@ -441,7 +459,7 @@ Which of these reach an enclosing box:
 A normal-flow block child that does not establish a block formatting context reads its parent's floats and is
 never kept. It is laid out once per layout of its parent, so nothing is lost.
 
-### §5.7 A probe does not place (proposed; §10.2, O1)
+### §5.7 A probe does not place (PM 2763)
 
 Under a probe the placing calls F4, G5 and T4 produce positions no one reads. With the mechanism alone they are
 kept and answered, which costs each box a third content layout, and more where an ancestor is stretched: each
@@ -454,7 +472,8 @@ measuring layout and a definitive layout.
 
 It needs the container's baseline without the placed boxes: flex and grid take their fallback baseline from the
 first item's stored box after placement. That is `#11-flex-grid-baseline-fallback-reads-stored-box` (§5.4). So this rule lands per formatter,
-after that slot's fix.
+after that slot's fix. The plan of each such unit shows by a test that the size and the baseline a probe returns are
+equal to those of a layout that places (the review, on O1).
 
 It is not a second mechanism of reuse: it keeps nothing and answers nothing. It deletes work whose output is
 discarded.
@@ -473,7 +492,7 @@ Production code under crates/layout that writes a `ComputedStyle` or the tree at
 
 **The writer-removal PR** is an early part of BX-2b (docs/plans/2026-12-render-constructs-bx2-box-relation.md,
 §9), decided by PM 2755. Before deleting, it adds a check that fails if either writer changes a value, runs the
-whole test suite with it, and then deletes the writers and the check. Its plan amends the BX-2b row of that memo.
+whole test suite with it, and then deletes the writers and the check. The same PR amends the BX-2b row of that memo.
 
 **The standing enforcement.** BX-0's ratchet (`.claude/tools/render_constructs_ratchet.py`, on main since #1080)
 counts tree writes in the five rendering paths and does not count style writes. The writer-removal PR extends it
@@ -481,7 +500,7 @@ with one more kind in its `produce` section: a production `insert` or `insert_on
 a `ComputedStyle`, and any `&mut ComputedStyle` borrow there. Its allowlist gets exactly the two fixup.rs rows,
 with a frozen id that BX-2b deletes. I confirm the PM's choice of the ratchet over a new trip-wire: the ratchet
 already parses production code apart from tests, already holds the frozen-row rule, and already has fixup.rs as
-its subject, so one tool keeps one list. Limits, stated in the tool's header: it cannot tell the component of an
+its subject, so one tool keeps one list. L1, which landed the tool, has been told by the PM (PM 2763). Limits, stated in the tool's header: it cannot tell the component of an
 `insert_one` from the call's text alone, so the unit's plan chooses between classifying every World insert under
 crates/layout by hand (17 lines at 978424cb5 by the grep above, tests and benches excluded) and a narrower
 lexical rule; and a write through a function outside crates/layout is not seen, as for tree writes today
@@ -516,10 +535,10 @@ absolute positions.
 |---|---|---|---|
 | Stack unit | `#11-block-stack-cursor-absolute-coordinates`: sizes from distances (invariant P) | in code (PM 2745) | Layout |
 | Entry PR, PR 5 (intrinsic plan) | Flex items measured, not probed: F1 and F2 go | as that plan says; the PM lets both go ahead now (PM 2744) | Layout |
-| **Writer-removal PR** | §5.8: the two writers go, after the check; the ratchet counts style writes | nothing | Layout |
-| **K0, the tracked input** | §5.2: flagged inputs behind accessors, `InputReads` returned in `LayoutOutcome`. No change of behaviour. It edits every `LayoutInput` literal in the five crates and their tests | the stack unit and the entry PR, which edit the same literals and signatures | Layout |
-| **K1, the kept result** | §5.3 to §5.6: `KeptLayouts`, the guard, the entry. Flex is its first user and needs no code of its own beyond lazy reads. Tests C1 to C4, S1, L1 | K0, the stack unit, the writer-removal PR, PR 5 | Layout |
-| **K2, a probe does not place: flex** | §5.7 for flex | K1; the baseline slot of §5.4; §10.2 O1 | Layout |
+| **Writer-removal PR** | §5.8: the two writers go, after the check; the ratchet of BX-0 counts style writes (a tool L1 landed; PM 2763); the BX-2b row of the BX-2 memo is amended | nothing; it goes after the stack unit (PM 2755) | Layout |
+| **K0, the tracked input** | §5.2: flagged inputs behind accessors, `InputReads` returned in `LayoutOutcome`. The scope field and the child constructors. No change of behaviour. It carries the record half of test S2, so the record has a reader from the start. It edits every `LayoutInput` literal in the five crates and their tests | the stack unit and the entry PR, which edit the same literals and signatures | Layout |
+| **K1, the kept result** | §5.3 to §5.6: `KeptLayouts`, the guard, the entry. Flex is its first user and needs no code of its own beyond lazy reads. Tests C1 to C4, S1, L1 | K0, directly after it with no other unit between (the review, condition 4); the stack unit, the writer-removal PR, PR 5. Not `#11-layout-box-retained-after-display-none` (§5.4) | Layout |
+| **K2, a probe does not place: flex** | §5.7 for flex | K1; `#11-flex-grid-baseline-fallback-reads-stored-box` | Layout |
 | PR 4 (intrinsic plan) | Grid items measured: G1 and G2 go | as that plan says. It waits for the writer-removal PR, not for BX-2b: its wait was for the blockify write and the style save and restore (PM 2762) | Layout |
 | **K3, grid** | `row_measurement` and its condition deleted (§5.3); the scroll edge flags; subgrid; §5.7 for grid; count tests | K1, PR 4 | Layout |
 | BX-2b | the remaining fixup calls go | BF-1, BF-2 (landed) | Layout |
@@ -586,8 +605,10 @@ off.
 | C7 | A grid item that overflows its area inside 4 nested flex rows inside a scroll container | the chain is not kept: the off count. Pins §5.6's lifting |
 | C8 | Balanced multicol nested 4 deep, the multicol plan's fixture N(4) (K5) | innermost block 24 (12 in the probe-mode search of its container, 12 in the definitive one), at every depth from 2; off: 12^4 |
 | S1 | State: for each of C1 to C5, C7 and C8, two fresh DOMs, mechanism on and off | equal for every entity a definitive layout placed: children, `ComputedStyle`, `LayoutBox`, `InlineFlow`, `InlineClientRects`, `MulticolInfo`, the fragment store. Whole-pixel sizes |
-| S2 | Reads: one fixture per flag of §5.2, laid out twice as a probe with only that input changed | a hit when the flag is not read; a content layout when it is; never kept for an unkeepable flag |
-| L1 | Lifetime: a layout pass, then a query; a pass that panics in a test formatter under `catch_unwind`, then a query; a style change between two passes | no entity holds `KeptLayouts` or `LayoutPassOpen`; the second pass's state equals a fresh DOM's |
+| S2, record half (K0) | One fixture per flag of §5.2 that reads the input and one that does not; the returned `reads` is asserted | the flag is set, or not set. No hit is involved |
+| S2, reuse half (K1) | The same fixtures, laid out twice as a probe with only that input changed | a hit when the flag is not read; a content layout when it is; never kept for an unkeepable flag |
+| S3 (K1) | A relatively positioned flex item with a baseline, in two nested flex rows, answered from a kept result | its stored box has the relative offset, the returned box does not; both equal the mechanism-off run |
+| L1 | Lifetime: a layout pass, then a query; a pass that panics in a test formatter under `catch_unwind`, then a query; a style change between two passes | no entity holds `KeptLayouts`; the second pass's state equals a fresh DOM's |
 | L2 | A formatter called directly by a test, twice, with a style change between | no hit |
 
 Every existing layout test is a regression test and must not move: a hit returns the box a miss returns.
@@ -627,6 +648,7 @@ and are used here.
 | `#11-nested-table-cells-laid-out-twice` | Received. Closed by K4. To append: measured 4^d |
 | `#11-multicol-nested-balance-exponential` | Closed by K5, with no memo |
 | `#11-multicol-nested-balance-residual-cost` | Stays, narrower. Percentage heights remain (a new question per trial height). Re-placement at a column break remains: the last pass lays a child out definitively twice, and definitive layouts are not answered. The cut-off shape leaves the slot: nothing is remembered, so it has no extra cost |
+| `#11-multicol-fragmentation` | Works against K5. K5 holds because `layout_multicol` reads no fragmentainer and no break token (§4.2), and that is the defect this slot records. When it is fixed, a nested multicol in a trial pass reads the fragmentainer, is not kept (§5.6), and the count of C8 grows with depth again. The plan that fixes it reads the fragmentainer in a form that keeps C8, or names the receiver of the cost. The slot gets the same sentence (PM 2763) |
 | `#11-orthogonal-atomic-chain-doubles-layout` | Expected to close with K1: O1 is a probe through the entry, so the second probe of a box with the same read inputs is answered. Not derived level by level here; the count test of the intrinsic plan's case 31(b) decides, and the slot stays with PR 4 until it has run |
 | `#11-intrinsic-contribution-producer` | Unchanged. Its D5 is corrected (§5.5) |
 
@@ -634,10 +656,10 @@ and are used here.
 
 | Shape | Cost | Receiver |
 |---|---|---|
-| A percentage block size at every level | linear in depth per box | The slot PM 2762 opens when K1 lands |
-| A chain around a box whose layout read a scroll edge position, or around a table before BX-2b | today's, exponential | The same slot; K4 for tables |
+| A percentage block size at every level | linear in depth per box | `#11-kept-layout-result-shapes-above-constant` |
+| A chain around a box whose layout read a scroll edge position, or around a table before BX-2b | today's, exponential | `#11-kept-layout-result-shapes-above-constant`; K4 for tables |
 | A block laid out again at the top of the next column in a definitive pass, at every level | 2^k definitive layouts | `#11-multicol-nested-balance-residual-cost` |
-| Subgrid chains | not kept at the subgridded item | The same slot |
+| Subgrid chains | not kept at the subgridded item | `#11-kept-layout-result-shapes-above-constant` |
 | Flex or grid before PR 5 or PR 4, with shrinking items | grows with depth | PR 5, PR 4 |
 
 ## §9. The boundaries, one by one
@@ -655,9 +677,14 @@ and are used here.
 | Crossing passes, piece 2: inputs no ECS version shows | §5.9 |
 | Crossing passes, piece 3: layout that writes inputs | §5.9, §5.8 |
 | Correction 1: the two writers go first; what enforces no style write | §5.8 |
+| The review, condition 1: one way for the record and the pass; O(1) per call | §5.2, §5.5 |
+| Condition 2: the face with `#11-multicol-fragmentation` | §8.2 |
+| Condition 3: a slot ID as receiver | §8.3 |
+| Condition 4: K0 carries the record tests; nothing between K0 and K1 | §6.1, §7 (S2) |
+| Condition 5: faces with other lanes and memos | §6.1, §5.8 |
 
-No boundary was found that cannot hold against the code. Two points where the code qualifies one:
-O1 (B7's constant needs §5.7 in the stretch shape). The other is the shapes of §8.3, which stay above a constant (PM 2762).
+No boundary was found that cannot hold against the code. Two points qualify B7: its constant needs §5.7 in the
+stretch shape, and the shapes of §8.3 stay above a constant.
 
 ## §10. Decisions
 
@@ -672,17 +699,16 @@ O1 (B7's constant needs §5.7 in the stretch shape). The other is the shapes of 
 | The detector for `ComputedStyle` writes under crates/layout is an extension of BX-0's ratchet, added in the writer-removal PR, with only the fixup.rs rows allowed until BX-2b | PM (relayed 2026-12-23); confirmed in §5.8 |
 | The entry PR and PR 5 go ahead in parallel | PM 2744 |
 | PR 4 waits for the writer-removal PR instead of BX-2b; the intrinsic plan's §6 is edited on this branch (was O3) | PM 2762; the edge in dependency-order.md is the architect's |
-| The shapes of §8.3 without a slot (percentage block sizes at every level, a chain around a scroll-edge reader, subgrid chains) get one slot, Owner Layout, when K1 lands, with cases C6 and C7 as its measured shapes (was O4) | PM 2762 |
+| The shapes of §8.3 without a slot (percentage block sizes at every level, a chain around a scroll-edge reader, subgrid chains) have one slot, `#11-kept-layout-result-shapes-above-constant` (Owner Layout), registered now, with cases C6 and C7 as its measured shapes (was O4) | PM 2762, amended by PM 2763 |
 | Min-content and max-content contributions are not kept now; PR 5's count test records the number of measures (was O5) | PM 2762 |
 | The initial value of `min-width` and `min-height` (0 in elidex, `auto` in CSS Sizing 3) goes to `#11-min-size-initial-value-auto`, Owner L1, after PR 5 (was O6) | PM 2762 |
+| "A probe does not place" (§5.7) is part of this umbrella: K2, and parts of K3 and K4 (was O1) | PM 2763; the architect agrees |
+| `LayoutBox` positions relative to the parent are not in this umbrella. The question comes back when crossing passes is taken up; the read record does not change with it (was O2) | PM 2763; the architect agrees |
+| K0 and K1 are two PRs; the ruling's prerequisites of "the flex unit" apply to K1 (was O7) | PM 2763; the architect agrees |
 
 ### §10.2 Open
 
-| # | Decision | For | Recommendation |
-|---|---|---|---|
-| O1 | Is "a probe does not place" (§5.7) part of this umbrella? Without it the constant is 3 and the stretch shape costs up to one content layout per ancestor, so B7 holds only where cross sizes repeat. It needs the flex and grid baseline fallback fixed first (`#11-flex-grid-baseline-fallback-reads-stored-box`) | PM, architect | Yes, as units K2 and parts of K3 and K4, after that slot. It deletes work with no reader and makes the bound hold for every tree outside §8.3 |
-| O2 | `LayoutBox` positions relative to the parent would let a placed subtree be reused without rewriting, within and across passes (§5.1 (e)). It reaches render, hit testing and CSSOM | architect, through the PM | Not in this umbrella. Register it as a question for the X32 / BX umbrella when crossing passes is taken up; the read record does not change with it |
-| O7 | K0 is cut off from the flex unit as a PR of its own, with no change of behaviour, because it edits every `LayoutInput` literal. The ruling names "the flex unit" as one | architect | Two PRs, K0 then K1; the ruling's prerequisites apply to K1 |
+None.
 
 ## §11. What was checked, and what was not
 
@@ -706,14 +732,18 @@ Checked at 978424cb5 by reading, on 2026-12-23:
   "most ordinary pages do not read the definite block size" is not a count and stays unverified. It is tested by
   C1 to C5 for the fixtures and by G3's site check for pages.
 
-Not checked; questions for a scout before the unit plans:
+Read by a scout on 2026-12-23 at the same code (the driver checked the relative-offset step and the caption paths):
 
-1. Does any code under crates/layout read a stored `LayoutBox` of a descendant of a probed entity into a size
-   (obligation K1-a)? The reader allowlist gives the lines.
-2. Do table fixup's writes move `inclusive_descendants_version` (for the debug check of §5.5)?
-3. Are the two caption call sites of `layout_table` one layout per caption, and does any formatter lay a caption
-   out twice?
-4. In `build_column_input` and `probe_total_height`, is `depth` the same for a column child in the probe pass and
-   in a trial pass? If not, the depth must become a flagged input for K5's count (C8).
-5. Is `InlineClientRects` written under a probe? It does not change §5.4, since a definitive layout overwrites
-   it, but S1's snapshot should say which.
+1. **K1-a:** no reader of a descendant's stored `LayoutBox` into a size, a baseline or a break decision was found
+   (§5.4). Not read to the end: `stack_block_children`, `layout_atomic_items`, the inline formatting context's entry
+   (inline/mod.rs) and reconcile.rs, the measure of O1, and the flex, grid and table item helpers. K1's plan reads
+   them against the allowlist's rows. If one is found, it goes back to the PM and the architect first (PM 2763).
+2. Table fixup's `insert_children_before` moves `inclusive_descendants_version` of the parent and every ancestor;
+   its style and marker inserts do not.
+3. Each caption is laid out at most once per table layout. In a table without cells, a bottom caption is not laid out
+   at all: `layout_table` returns before the second caption loop. That is a defect outside this plan (reported to the
+   PM).
+4. A column child gets the same `depth` in the probe pass, a trial pass and the last pass (`input.depth + 1`).
+   `layout_generation` differs in paged media only: `LayoutInput::probe` sets 0, the trial pass passes the input's.
+   It is an always-compared input, so there a trial does not hit the probe pass's result: one more content layout.
+5. `InlineClientRects` is written and shifted under a probe. The definitive layout rewrites it, as §5.4 needs.
