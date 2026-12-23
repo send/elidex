@@ -51,17 +51,31 @@ pub fn parse_length_or_percentage(input: &mut Parser) -> Result<CssValue, ()> {
     parse_literal_length_or_percentage(input)
 }
 
+// cssparser stores the fraction in binary32. Multiplying that rounded
+// number by 100 changes e.g. 60% to 60.000004%. Read the percentage
+// points from the already validated token, rounding only once.
+fn percentage_points(token: &str) -> Result<f32, ()> {
+    let points = token
+        .strip_suffix('%')
+        .ok_or(())?
+        .parse::<f32>()
+        .map_err(|_| ())?;
+    points.is_finite().then_some(points).ok_or(())
+}
+
 /// Parse a single length or percentage token in a grammar without math functions.
 #[allow(clippy::result_unit_err)]
 pub fn parse_literal_length_or_percentage(input: &mut Parser) -> Result<CssValue, ()> {
+    input.skip_whitespace();
+    let start = input.position();
     let token = input.next().map_err(|_| ())?;
     if let Some(val) = try_dimension_or_zero(token) {
         return Ok(val);
     }
     match *token {
-        cssparser::Token::Percentage { unit_value, .. } if unit_value.is_finite() => {
-            Ok(CssValue::Percentage(unit_value * 100.0))
-        }
+        cssparser::Token::Percentage { unit_value, .. } if unit_value.is_finite() => Ok(
+            CssValue::Percentage(percentage_points(input.slice_from(start))?),
+        ),
         _ => Err(()),
     }
 }
@@ -274,6 +288,8 @@ fn parse_calc_value(input: &mut Parser, depth: u32, nodes: &mut u32) -> Result<C
     // CSS Values 4 §10.9.2: tokens have only one zero. Arithmetic
     // inside a calculation may subsequently produce a signed zero.
     let literal = |n: f32| if n == 0. { 0. } else { n };
+    input.skip_whitespace();
+    let start = input.position();
     let token = input.next().map_err(|_| ())?;
     match *token {
         Token::Number { value, .. } if value.is_finite() => Ok(CalcExpr::Number(literal(value))),
@@ -283,9 +299,9 @@ fn parse_calc_value(input: &mut Parser, depth: u32, nodes: &mut u32) -> Result<C
             let u = parse_length_unit(unit)?;
             Ok(CalcExpr::Length(literal(value), u))
         }
-        Token::Percentage { unit_value, .. } if unit_value.is_finite() => {
-            Ok(CalcExpr::Percentage(literal(unit_value) * 100.0))
-        }
+        Token::Percentage { unit_value, .. } if unit_value.is_finite() => Ok(CalcExpr::Percentage(
+            literal(percentage_points(input.slice_from(start))?),
+        )),
         _ => Err(()),
     }
 }
@@ -434,6 +450,13 @@ mod tests {
     #[test]
     fn parse_percentage() {
         assert_eq!(length_or_pct("50%"), Ok(CssValue::Percentage(50.0)));
+        for token in ["60%", "  /* comment */ 60.0%", "6e1%"] {
+            assert_eq!(length_or_pct(token), Ok(CssValue::Percentage(60.)));
+            assert_eq!(
+                length_or_pct(&format!("calc({token})")),
+                Ok(CssValue::Calc(Box::new(CalcExpr::Percentage(60.))))
+            );
+        }
     }
 
     #[test]
