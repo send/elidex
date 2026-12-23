@@ -1,61 +1,63 @@
 # The flex baseline fix: which item's baseline a flex container uses, and where it reads it
 
-Layout · per-PR plan, draft 1, 2026-12-24 · PM 3007 · the flex half of
-`#11-flex-grid-baseline-fallback-reads-stored-box`
+Layout · per-PR plan, draft 2, 2026-12-24 · PM 3007, PM 3014 · the flex half of
+`#11-flex-grid-baseline-fallback-reads-stored-box`, and `#11-column-flex-item-height-always-definite`
 
-**Base.** Main 121ac325d. The flex crate there is the one of #1210 (39f971d25; no difference in
-crates/layout/elidex-layout-flex). **Above it**: the umbrella, docs/plans/2026-12-layout-reuse-within-pass.md at
-9bc8d2f0a on branch `layout-k2-flex-plan` (§5.2 "The fix", the row of this unit in §6, the widened slot text in §9.2);
-main has an older copy. **After it**: K2 (flex), docs/plans/2026-12-k2-flex-plan.md at 8cbc053ef on the same branch,
-which takes three functions from this unit (§4.3).
+**Base**: crates/layout at main 5d001d138 (#1217, the row-height PR). **Above it**: the umbrella,
+docs/plans/2026-12-layout-reuse-within-pass.md at 9bc8d2f0a on branch `layout-k2-flex-plan`. **After it**: K2 (flex),
+docs/plans/2026-12-k2-flex-plan.md at 8cbc053ef on that branch, which calls three functions of this unit (§4.3).
 
-**Words.** "Read" is a fact taken from the source at the base. "Derived" is worked out and not run. No cargo command
-was run for this plan. `(NEW)` marks a name that does not exist yet.
+**Words.** "Read" is a fact taken from the source at the base. "Derived" is worked out and not run. `(NEW)` marks a
+name that does not exist yet. F1 is the request for an item's main size, F2 the one for its automatic minimum, F3 the
+one for its cross size, F4 the placing call. A **baseline row** is a row with `align-items: baseline`, a **centre row**
+one with `align-items: center`. **T** is a block with one line of text, 20px high, baseline 15px below its top; **T2**
+is the same at twice the size, 40 and 30. **I** is a centre row with `padding-bottom: 10px` that holds one empty block,
+30px by 30px.
 
 ## §1. What changes
 
-A flex container reads its items' baselines from their stored `LayoutBox`. Two of those boxes are not this call's:
-an item with a stated cross size is not laid out before the read, and the container's own baseline is the first
-item's stored position minus the container's origin. And the questions "whose baseline sizes the line", "does the
-first line have a shared baseline" and "which item gives the container's baseline" are answered in four places by four
-conditions, one of them the sign of a number.
-
-After this unit:
+A flex container takes its items' baselines from their stored `LayoutBox`. Two of these boxes are not this call's
+answer: an item with a stated cross size is not laid out before its box is read, and the container's own baseline is
+the first item's stored position, a relative offset included, minus the container's origin. And four places decide by
+four conditions whose baseline counts, one of them the sign of a number. After this unit:
 
 - every baseline comes from the `LayoutOutcome` of a request this call sent, or is synthesized from sizes;
-- `position_items` is a step that computes every item's position and size, and the placing calls;
-- three functions answer the three questions, from Flexbox §8.3, §8.5 and §9.4, and nothing else in the crate does.
+- one function works out a line, and three functions, which K2 (flex) calls too, answer the questions (§4.3);
+- the height of a column's item is definite only where Flexbox §9.8 says so (§4.2).
 
-Results change on the pages of §5, rows 3 to 10. Rows 1 and 2 are right on main and stay so, each with a test.
-
-**ECS check.** A stored `LayoutBox` is a component that the definitive layout writes for the systems after layout. A
-layout call that reads it back takes a fact of an earlier call for a fact of its own; this unit removes those reads and
-adds no component, no table and no field of an entity.
+**ECS check.** A `LayoutBox` is a component that the definitive layout writes for the systems after layout. A layout
+call that reads it back takes a fact of an earlier call for its own. This unit removes those reads and adds no component
+and no table keyed by entity.
 
 ## §2. Coupled invariants
 
-- **R — Returned, not stored.** A baseline the container uses is in the outcome of a request this call sent, or is
-  synthesized from sizes this call computed.
-- **P — Positions are arithmetic.** The position and size of every item are computed without a request. The container's
-  baseline is an item's baseline plus that item's computed offset.
-- **A — One axis.** A baseline answer is the offset of a horizontal baseline from the top of the content box (read).
-  It is used only where the baseline needed is horizontal. Where a vertical one is needed, the item is treated as
-  having none; a number is never taken for the other axis.
-- **F — One function per question.** Line sizes, alignment and the container's baseline ask the same three functions
-  (§4.3). No call site has a condition of its own.
-- **V — Items, not signs.** Whether a line has a shared baseline is a fact about its items. The value may be zero or
-  negative.
+- **R — Returned, not stored.** A baseline is in the outcome of a request this call sent, with the padding and border it
+  is measured across (collapsed table borders differ from the style's), or is synthesized from computed sizes.
+- **P — Positions are arithmetic.** Every item's position and size are computed without a request.
+- **A — One axis.** Flex uses an answer as the distance of a horizontal baseline from the top of the content box, and
+  only where the baseline needed is horizontal; elsewhere there is none. (A block, grid or table in a vertical writing
+  mode can itself answer a number of the other axis. Flex cannot tell; that is the axis slot, §8.)
+- **F — One function.** Line sizes, alignment and the container's baseline rest on one function per line. No call site
+  has a condition of its own.
+- **V — Items, not signs.** Whether a line has a shared baseline is a fact about its items; its value may be ≤ 0.
+- **C — No request twice.** Under a probe, an item that was sent its placing input is not sent it again.
+- **D — One place for definiteness.** F3 and the placing input take the definiteness of an item's main size from one function.
 
 | Pair | Required intersection |
 |---|---|
-| R × P | The container's baseline needs the item's offset before or without a placing call. P gives it, so no stored position is read. |
-| R × A | An item that this call asked and that has no horizontal baseline answers `None`, and is synthesized; a stored number cannot fill in. |
-| R × F | The functions take the baselines read so far as an argument. None reads a component or sends a request. |
-| P × F | `sources` returns a synthesized value, which is an edge of an item at its computed position. |
-| A × F | Each function is given the two facts that decide the axis: whether the main axis is horizontal, and the container's writing mode. |
-| A × V | With the axis missing there is no shared baseline at all, which differs from a shared baseline of 0. |
-| F × V | `shared_baseline` returns an `Option`; its callers never compare the number with 0. |
-| R × V, P × A, P × V | None. |
+| R × P | The container's baseline needs the item's offset and the edges its answer came with. P gives the offset, so no stored position is read. |
+| R × A | An item that was asked and has no baseline answers `None` and is synthesized; a stored number cannot fill in. |
+| R × F | The functions take the answers read so far as arguments. None reads a component or sends a request. |
+| R × C | A definitive container reads its own source from what F4 returned. Under a probe the item whose F4 is left out is never a source (§4.4). |
+| R × D | The baseline read at measuring equals F4's only if both have the same definiteness: one function builds both inputs. |
+| P × F | A synthesized value is an edge of an item at its computed position. |
+| P × C | Leaving F4 out loses no position, since none is read from it. |
+| A × F | The per-line function is given the container's context, which holds the physical main axis and the writing mode. |
+| A × V | Without the axis there is no shared baseline at all, which differs from one of 0. |
+| F × V | The shared baseline is an `Option`; no caller compares it with 0. |
+| F × C | Which items get the request is `read_at_measuring` with a stated cross size. The request is recorded on the item, and F4 is left out by that record, not by a second condition. |
+| C × D | The request is the placing input, definiteness included, so there is nothing F4 would add. |
+| R × V, P × A, P × V, P × D, A × C, A × D, F × D, V × C, V × D | None. |
 
 ## §3. Spec coverage map
 
@@ -63,220 +65,298 @@ Section numbers and titles from `.claude/tools/webref coverage-map`, prose from 
 
 | Spec section | Step | Branch | Touch (compile/dispatch site) | Full enum? | User-input flow |
 |---|---|---|---|---|---|
-| CSS FLEXBOX 1 §8.3 Cross-axis Alignment: the align-items and align-self properties | `baseline`: "The flex item participates in baseline alignment: all participating flex items on the line are aligned such that their baselines align, and the item with the largest distance between its baseline and its cross-start margin edge is placed flush against the cross-start edge of the line. If the item does not have a baseline in the necessary axis, then one is synthesized from the flex item’s border box" | horizontal main axis: built. Vertical main axis: no answer has that axis (A) | `read_at_measuring` (NEW), `cross_align_offset` | ✗ (vertical main axis: the axis slot, §8; `wrap-reverse`: `#11-row-flex-wrap-reverse-cross-start-alignment`) | yes |
+| CSS FLEXBOX 1 §8.3 Cross-axis Alignment: the align-items and align-self properties | `baseline`: "the item with the largest distance between its baseline and its cross-start margin edge is placed flush against the cross-start edge of the line. If the item does not have a baseline in the necessary axis, then one is synthesized from the flex item’s border box" | horizontal main axis: built. Vertical: no answer has that axis (A) | `read_at_measuring` (NEW), `line_baselines` (NEW), `cross_align_offset` | ✗ (vertical main axis: the axis slot; `wrap-reverse`: `#11-row-flex-wrap-reverse-cross-start-alignment`) | yes |
 | CSS FLEXBOX 1 §9.6 Cross-Axis Alignment | step 2: "Align all flex items along the cross-axis per align-self, if neither of the item’s cross-axis margins are auto" | an item with an auto cross margin does not participate | `read_at_measuring` | ✓ | yes |
-| CSS FLEXBOX 1 §9.4 Cross Size Determination | step 2.1: "Collect all the flex items whose inline-axis is parallel to the main-axis, whose align-self is baseline, and whose cross-axis margins are both non-auto"; step 2.3: "the largest of the numbers found in the previous two steps and zero" | collected: a participating item in a horizontal writing mode, on a horizontal main axis | `collected` (NEW), `line_cross_sizes` | ✗ (vertical main axis: the axis slot; collapsed items, step 4: `#11-flex-collapsed-item-strut-second-round`) | yes |
-| CSS FLEXBOX 1 §8.5 Flex Container Baselines | main-axis set, steps 1, 3, 4 and 5; cross-axis set, steps 1 and 2 | a container in a horizontal writing mode: a row has the main-axis set, a column the cross-axis set. A container in a vertical writing mode: its set is vertical (A) | `shared_baseline` (NEW), `sources` (NEW) | ✗ (main-axis step 2, last baselines: `AlignItems` has no such value, read; a vertical container: the axis slot) | yes |
-| CSS ALIGN 3 §9.1 Determining the Baselines of a Box | "Each box, for a given axis, has potentially a first baseline set"; "If a box that participates in baseline alignment has no baseline set, then its alignment baseline is synthesized"; "synthesize the alphabetic baseline from the line-under line" | an item's answer is its formatter's; synthesis here is the bottom border edge, the line-under edge on a horizontal axis | `FlexItem::baseline_or_synthesized` | ✓ for the horizontal axis | yes |
+| CSS FLEXBOX 1 §9.4 Cross Size Determination | step 2.1: "Collect all the flex items whose inline-axis is parallel to the main-axis, whose align-self is baseline, and whose cross-axis margins are both non-auto", then "sum these two values"; step 2.3: "the largest of the numbers found in the previous two steps and zero" | the two distances are signed; zero enters at step 2.3 only | `line_baselines` | ✗ (vertical main axis: the axis slot; step 4: `#11-flex-collapsed-item-strut-second-round`) | yes |
+| CSS FLEXBOX 1 §8.5 Flex Container Baselines | main-axis set, steps 1, 3, 4, 5; cross-axis set, steps 1, 2 | horizontal writing mode: a row has the main-axis set, a column the cross-axis set. Vertical writing mode: the set is vertical (A) | `shared_baseline` (NEW), `sources` (NEW) | ✗ (main-axis step 2: the slot for last baselines, §8; vertical container: the axis slot) | yes |
+| CSS FLEXBOX 1 §9.8 Definite and Indefinite Sizes | item 1: "If the flex container has a definite main size, then the post-flexing main sizes of its flex items are treated as definite"; item 2: "If a flex item’s flex basis is definite, then its post-flexing main size is also definite" | vertical main axis: built here. Horizontal: definite, as today | `main_is_definite` (NEW), `placing_input` (NEW), `layout_items_cross` | ✗ (cross sizes: `#11-flex-item-percentage-after-cross-size`) | yes |
+| CSS SIZING 3 §5.2.1 Intrinsic Contributions of Percentage-Sized Boxes | "a flex-basis in flex layout) that causes it to depend on the size of its contents, the box’s percentage is not resolved and instead behaves as auto" | for a height that is the item's block size. Else "the percentage is resolved against the containing block’s size" | `main_is_definite` | ✓ | yes |
+| CSS ALIGN 3 §9.1 Determining the Baselines of a Box | "Each box, for a given axis, has potentially a first baseline set"; "synthesize the alphabetic baseline from the line-under line" | an item's answer is its formatter's; synthesis is from the bottom border edge | `FlexItem::baseline_or_synthesized` | ✗ (the clamp of a scroll container: its slot, §8) | yes |
 
-**Breadth**: K=2 specs, M=5 entries (verified 2026-12-24 by `.claude/tools/webref coverage-map`). **Split decision**:
-the breadth asks for no split; §7 splits the move of code from the change of results.
+**Breadth**: K=3 specs, M=7 entries (verified 2026-12-24 by `.claude/tools/webref coverage-map`). **Split decision**:
+the breadth asks for no split. §7 splits by decision: a move of code, definiteness, where a baseline comes from, sums.
 
 ### §3.1 User-input touch audit
 
-Page CSS reaches every branch: `align-items`, `align-self`, margins, `order`, `flex-wrap`, `writing-mode`. No new input
-reaches the engine. One request is added for a baseline-aligned item with a stated cross size, a layout that an item
-with an auto cross size has today; nesting such items costs what nesting auto items costs. `MAX_LAYOUT_DEPTH` is
-unchanged.
+Page CSS reaches every branch; no new input does. The cost of nesting: §4.4. `MAX_LAYOUT_DEPTH` is unchanged.
 
 ## §4. Design
 
 ### §4.1 The specification: two axes, three sets of items
 
-Baseline **alignment** runs along the main axis (Box Alignment 3 §9.2: flex items share an alignment context "along the
-flex container’s main axis"), so the baselines it compares are parallel to the main axis. The container's **own**
-baseline set is parallel to its inline axis: Flexbox §8.5 gives the main-axis set "When the inline axis of the flex
-container matches its main axis" and the cross-axis set "When the inline axis of the flex container matches its cross
-axis". For a column the two axes differ.
+Alignment compares baselines parallel to the **main axis**. The container's own set is parallel to its **inline axis**
+(§8.5): the main-axis set where that is the main axis, the cross-axis set where it is the cross axis, as in a column.
 
 | An item | Where | Condition | Used for |
 |---|---|---|---|
-| **participates** | §8.3 `baseline`; §9.6 step 2 | `align-self: baseline`, no auto cross margin | its position on the line; the line's shared baseline, which is the largest distance of §8.3 |
+| **participates** | §8.3; §9.6 step 2 | `align-self: baseline`, no auto cross margin | its position on the line; the line's shared baseline, the largest distance of §8.3 |
 | is **collected** | §9.4 step 2.1 | it participates, and its inline axis is parallel to the main axis | the cross size of its line |
-| is a **source** | §8.5 | main-axis set: only if no item of the startmost line participates (step 1 comes first); then "the first such flex item in order-modified document order" that has a baseline set (step 3), else the startmost item, synthesized (step 4). Cross-axis set: always "the startmost/endmost flex item", synthesized if it has none (step 1) | the container's own baseline |
+| is a **source** | §8.5 | main-axis set: only if no item of the startmost line participates; then "the first such flex item in order-modified document order" that has a baseline set, else the startmost item, synthesized. Cross-axis set: "the startmost/endmost flex item", whatever its alignment | the container's own baseline |
 
-Two consequences that the pages of §5 show:
+"Startmost" is read by Flexbox §2, where lines and items are placed "starting on the cross-start side" and "starting on
+the main-start side": the first line, and the first item in `order`, also in `row-reverse`, `column-reverse` and
+`wrap-reverse`, where they are drawn at the other end. The code does the same.
 
-- Participation decides the shared baseline only with the main-axis set. With the cross-axis set the source is the
-  startmost item whatever its alignment (row 1).
-- An item that participates and is not collected can still have a baseline along the main axis, through an in-flow
-  child that contributes one (Box Alignment 3 §9.1, block containers). It is asked, and synthesized only if it answers
-  "none" (row 2).
+### §4.2 Definiteness of the main size
 
-### §4.2 The code at the base (read)
+`main_is_definite(item, ctx)` (NEW) is called by F3 and by `placing_input`. Today F4 says that the height of every column
+item is definite, and F3 says it by default (read). On a vertical main axis it holds if
 
-- `layout_items_cross` sends F3 to every item without a stated cross size and drops the outcome.
-- `read_item_baselines` then reads the **stored** box of every item with `align == Baseline`, also in a column and with
-  an auto cross margin. For an item with a stated cross size that box is not this call's.
-- `compute_line_baselines` folds the participating items' distances from 0.0 if `ctx.horizontal`, else returns 0.
-  `compute_line_cross_sizes` uses the result only if it is larger than 0, and repeats the filter.
-- `cross_align_offset` aligns by baseline if `ctx.horizontal`, else at flex-start.
-- `position_items` computes each position and sends F4 in one loop; F4's outcome is dropped.
-- `layout_flex` takes its own baseline from `line_baselines[0]` if that is larger than 0, else from the first item's
-  stored box, as its stored `content.origin.y` minus the container's.
+1. the container's main size is definite (`ctx.main_reference` is `Some`): §9.8 item 1; or
+2. the item's flex basis is definite (`resolve_flex_basis` returned a size): §9.8 item 2; or
+3. the item is in a vertical writing mode: its height is its inline size, and Sizing §5.2.1 excludes only "a block-axis
+   size" from resolving. Without this a page that is right on main would break.
 
-`ctx.horizontal` is the physical main axis. By A it is exactly the condition under which alignment has answers to
-compare, so it stays the condition of alignment. It is not the condition of §8.5, which asks for the container's
-inline axis; in a horizontal writing mode the two agree.
+On a horizontal main axis it holds always, as today. A note in Sizing §5.2.1 says that "children of flex items in both
+axes do allow percentages to resolve"; it is not normative, and an `auto` column with a content basis is no case of §9.8.
 
-### §4.3 The three functions
+### §4.3 The per-line function and the three functions
 
-In baseline.rs. None sends a request or reads a component. K2 (flex) calls the same three.
+All in baseline.rs. None sends a request or reads a component.
 
 ```rust
-/// Whether the container reads this item's baseline when it measures the item: the item participates
-/// (Flexbox §8.3, §9.6 step 2) and the main axis is horizontal.
-pub(crate) fn read_at_measuring(item: &FlexItem, ctx: &FlexContext) -> bool;                      // (NEW)
+/// Whether the container reads this item's baseline at measuring: it participates, and the main axis is horizontal.
+pub(crate) fn read_at_measuring(item: &FlexItem, ctx: &FlexContext) -> bool;                               // (NEW)
 
-/// The startmost line's shared baseline as an offset in the content box: `Some` when the container has the
-/// main-axis set (§8.5) and an item of that line participates. Zero and negative values are values.
+/// One line, from its items' answers and cross sizes.
+pub(crate) fn line_baselines(line: &[FlexItem], ctx: &FlexContext) -> LineBaselines;                       // (NEW)
+pub(crate) struct LineBaselines {                                                                          // (NEW)
+    /// The largest distance of a participating item's baseline below its top margin edge. `None`: no such item.
+    pub shared: Option<f32>,
+    /// The size of the line by §9.4 steps 2.1 to 2.3.
+    pub cross_size: f32,
+}
+
+/// The shared baseline of the startmost line, from the top of the container's content box.
 pub(crate) fn shared_baseline(items: &[FlexItem], lines: &LineGeometry<'_>, ctx: &FlexContext) -> Option<f32>;  // (NEW)
 
-/// The items the container's baseline can come from, in the order to ask, and the value to use if none has one.
-pub(crate) fn sources(items: &[FlexItem], lines: &LineGeometry<'_>, ctx: &FlexContext) -> Sources;  // (NEW)
-pub(crate) struct Sources { pub order: Vec<usize>, pub synthesized: Option<f32> }                  // (NEW)
+/// The items the container's baseline can come from, in the order to ask, and the value if none has one.
+pub(crate) fn sources(items: &[FlexItem], lines: &LineGeometry<'_>, ctx: &FlexContext) -> Sources;         // (NEW)
+pub(crate) struct Sources { pub order: Vec<usize>, pub synthesized: Option<f32> }                          // (NEW)
 ```
+
+`line_baselines` runs once per line, for every line. An item's distance is `baseline_or_synthesized`: its top margin,
+the returned top border and padding, and its answer; or its bottom border edge. The collected items are those with
+`read_at_measuring` in a horizontal writing mode; `cross_size` is the largest distance above plus the largest below,
+both signed, or the largest outer cross size of the others, or zero, whichever is largest. Its result is kept in
+`LineGeometry`, and the three uses are:
+
+| Use | What it takes | Its own condition |
+|---|---|---|
+| line sizes, `compute_line_cross_sizes` | `cross_size` of each line | none |
+| alignment, `cross_align_offset` | `shared` of the item's line minus the item's distance, for an item with `read_at_measuring`. Never negative, since `shared` is the largest. Any other item takes the arms of today | none besides `read_at_measuring` |
+| `shared_baseline` | `shared` of the first line plus that line's placed offset, where the container has the main-axis set | the container's axis only (below) |
+
+The placed offset of a line is the one `item_placements` uses: with `wrap-reverse` measured from the other edge. So a
+second line, and a line on a horizontal main axis in a vertical writing mode, follow the rule of the first. A container
+without items has neither a shared baseline nor sources (§8.5, main-axis step 5, cross-axis step 2).
 
 | Container | `shared_baseline` | `sources` |
 |---|---|---|
-| horizontal writing mode, row (main-axis set) | the line's offset plus the largest distance among the participating items of the startmost line, each from its answer or synthesized | the items of the startmost line in order (the items are sorted by `order` already, read); synthesized: the bottom border edge of the first |
-| horizontal writing mode, column (cross-axis set) | `None` | the startmost item alone; synthesized: its bottom border edge |
-| vertical writing mode | `None` | none, and no synthesized value: the container answers "none" (A; §9, question 1) |
-| no items | `None` | none (§8.5, main-axis step 5 and cross-axis step 2) |
+| horizontal writing mode, row | the first line's, if an item participates | the items of the first line in order; synthesized: the bottom border edge of the first |
+| horizontal writing mode, column | `None` | the first item alone; synthesized: its bottom border edge |
+| vertical writing mode | `None` | none, and no synthesized value: the container answers "none" (§8.5 and A) |
 
-Inside the crate a fourth, private function `collected` (NEW) is `read_at_measuring` and the item's writing mode being
-horizontal. `FlexItem` gains that one fact from the item's style. `line_cross_sizes` sums the largest distance above
-and below over the collected items of a line whenever there is one, and takes the largest outer cross size of the
-others, and zero (§9.4 steps 2.1 to 2.3). `cross_align_offset` aligns every item for which `read_at_measuring` holds to
-its line's shared baseline; the item with the largest distance is flush, also when that distance is negative.
+`sources` gets the edge from `item_placements`. A collapsed item is an item like any other, until its slot builds the
+second round, which takes it off the list (row 24).
 
-**Where the baselines come from.** `layout_items_cross` keeps the baseline of F3's outcome for an item with
-`read_at_measuring`. Such an item with a stated cross size gets one request there, a probe at offset 0, built by
-`placing_input` (NEW), the function that builds F4's input: the same sizes and the same definiteness. The definitive
-container reads a source's baseline from the outcome F4 returns. Until K2 (flex) a probe places too and reads the same
-way.
+### §4.4 The requests, and the rule for a chain
 
-### §4.4 The split of `position_items`
+`position_items` becomes two steps. `item_placements` (NEW) returns position, used margins and size of every item: the
+arithmetic of today's loop, with #1217's negative free space. `place_items` (NEW) sends F4 for each and returns the
+outcomes. Both take the input from `placing_input` (NEW).
 
-`item_placements` (NEW) returns, for every item of every line, its margin-box position, its used margins and its size:
-the arithmetic of today's loop, unchanged. `place_items` (NEW) sends F4 with `placing_input` for each and returns the
-outcomes. `layout_flex` calls the first, then the second. The container's baseline is a source's baseline plus its
-placement's block offset, with the margin, border and padding before its content box: the cross position in a row, the
-main position in a column. A relative offset is not in a placement, so it no longer moves the baseline (row 4).
+- **Read at measuring.** `layout_items_cross` keeps the answer of F3 for an item with `read_at_measuring`. If such an
+  item has a stated cross size there is no F3, and it gets one request instead: its `placing_input` with `is_probe`
+  set, at offset 0, before auto margins are distributed. This is recorded on the item. Its cross size does not change
+  after that, since such an item does not stretch; a debug assertion after `stretch_items` says so.
+- **The container's own baseline.** `shared_baseline` if it is `Some`; else the first of `sources` whose F4 returned a
+  baseline, plus its placement; else the synthesized value. Probe and definitive layout do the same until K2 (flex).
+- **The rule.** `place_items` leaves an item's F4 out exactly when the container's own layout is a probe **and** the item
+  has that record. A definitive layout sends every F4.
 
-### §4.5 What an answer without an axis allows
+**Nothing reads what it would have placed** (read, `layout_flex` after the placing step). The fragmentation functions
+read styles, final sizes and line sizes; `collect_abspos_static_positions` reads the container's origin and styles;
+positioned boxes are laid out only in a definitive layout; the content size comes from the lines. The container's own
+baseline does not read it either: an item with the record participates on a horizontal main axis, so on the first line of
+a container with the main-axis set `shared_baseline` is `Some` and `sources` is not asked; on a later line it is no
+source; a container in a vertical writing mode has no sources; and in a column of a horizontal writing mode no item has
+the record. The boxes below the item stay at offset 0 until the definitive layout that follows places them.
 
-It allows everything in which the baseline needed is horizontal: alignment and line sizes on a horizontal main axis,
-for items of any writing mode, and the own baseline of a container in a horizontal writing mode, row or column. It does
-not allow alignment on a vertical main axis (items in a vertical writing mode in a column, which the specification
-collects; every item of a row in a vertical writing mode), nor the own baseline of a container in a vertical writing
-mode. There this unit synthesizes or answers "none" and never passes a number across axes. The receiver is the axis
-slot (§8).
+**The count** of layouts of the innermost of k nested items, each a baseline row (derived; m is the number of F1 and F2
+requests the item needs). With the rule the innermost box has p(k) = (m + 1)·(p(k−1) + 1) probes, p(0) = 0, and one
+definitive layout:
+
+| Items | Main, depth 1, 4, 8 | FB-3, without the rule | FB-3 |
+|---|---|---|---|
+| height and flex basis stated: m = 0 | 1, 1, 1 | 2, 16, 256 | **2, 5, 9**: k + 1 |
+| height stated, `width: auto`: m = 1, until PR 5 removes F1 | 2, 16, 256 | 3, 81, 6561 | **3, 31, 511**: under twice main |
+| height `auto`, `width: auto`: F3 and F4 differ | 3, 81, 6561 | the same | the same; K2 (flex) |
+| centre rows with height and flex basis stated: no item is read at measuring | 1, 1, 1 | the same | the same |
+
+A chain that mixes the first and the last row has 1 plus the number of baseline rows above the box. The rule agrees
+with K2's §5.4 rule 1 (the same request from the same function, once) and with its §7.2 (the same list of reads). K2-3
+replaces it by leaving out every F4 under a probe.
 
 ## §5. The difference, page by page
 
-All numbers derived, not run. "Baseline row" is a row with `align-items: baseline` in a horizontal writing mode; text
-has its baseline 15px below its top.
+All numbers derived. Every page is a first layout. "Outer" is a baseline row 400px wide with `height: auto`; its items
+have `flex: 0 0 100px` and automatic minimums of zero (the initial value here, read), so F1 and F2 are not made. y is
+the top of a border box and h a content height, from the outer container's content box.
 
-| # | Page | Specification | Main | This unit |
+**Right on main, and they stay so**
+
+| # | Page | Rule | Main and after | PR of the test |
 |---|---|---|---|---|
-| 1 | a column with `align-items: baseline` and two text blocks 300px wide, as an item of a baseline row | cross-axis set: the first block's text baseline, 15 | right | unchanged; test |
-| 2 | a `vertical-rl` item that holds a horizontal block of text, beside text, in a baseline row | the item participates with the baseline of its child (Box Alignment 3 §9.1); the texts align | right | unchanged; test |
-| 3 | a baseline row with an item of `height: 40px` holding text, and a text item | the item's baseline of this layout, 15 | the box a layout of another size left, or none: then its bottom edge, 40, and the text item sits 25px lower | 15, from one request |
-| 4 | a row with `align-items: center` whose first item has `position: relative; top: 10px`, as an item of a baseline row | the first item's baseline at its static position | 10px lower (the stored position; the umbrella's reading, not read again here) | the static position |
-| 5 | a row with `align-items: center`, an empty block 30px high and then text, as an item of a baseline row | §8.5 step 3: the text's baseline | none; the outer row synthesizes the row's bottom edge, 30 | the text's baseline, 15 plus its offset |
-| 6 | the same row, or a column, with the empty block alone | steps 4 and cross-axis 1: synthesized from the first item, its bottom edge, 30 | none (the same 30 here; with padding below the item the two differ by it) | 30 |
-| 7 | a baseline row with two text items of `height: 20px`, `margin-top: -30px` and `-20px` | distances −15 and −5; the shared baseline is −5: the first item moves 10px down | both baselines at 0, 5px lower; the row's own baseline 0 | −5; the row's own baseline −5 |
-| 8 | a baseline row with one empty item of `height: 0` | the shared baseline is 0, synthesized | none | 0 |
-| 9 | a baseline row with an empty `vertical-rl` item 100px high and a 20px text item | the first is not collected: the line is 100 high, and the text, aligned to the first's bottom edge, overflows by 5 | the line is 105 high | 100 |
-| 10 | a flex container in a vertical writing mode, as an item of a baseline row | its baseline set is vertical; it has no horizontal one | a number: the first item's, or one folded along the physical main axis | "none"; the outer row synthesizes its bottom edge (§9, question 1) |
-| 11 | a row with `align-items: center` whose first item is a `vertical-rl` table | the table has no horizontal baseline | the table answers a number for the other axis, and the row takes it | left: the answer is the table's. The axis slot (§8) |
-| 12 | a baseline item with `visibility: collapse` | §9.4 step 4: in the second round collapsed items are ignored "entirely", except for the strut | it is read and aligned as any item | left: `#11-flex-collapsed-item-strut-second-round`. The one round the code makes takes the strut from the same line sizes, so leaving the item out here would change the strut |
-| 13 | a baseline row with `flex-wrap: wrap-reverse` | distances are measured from the cross-start edge, the bottom there | from the top | left: `#11-row-flex-wrap-reverse-cross-start-alignment`, which turns every cross-start alignment of such a row; the baseline is one of them |
-| 14 | a column with `align-items: baseline` and items in a vertical writing mode | they are collected and aligned by their vertical baselines | at flex-start | left: the axis slot. No formatter answers that baseline |
+| 1 | outer: a column with `align-items: baseline` holding T2 and T; T | cross-axis set, step 1 | column y 0, T y 15, h 60 | FB-1 |
+| 2 | outer: a `vertical-rl` item with `max-height: 40px` that holds T, no edges between; T | Align §9.1, block containers: the child's baseline | both y 0, h 40 | FB-1 |
+| 3 | `display: flex; writing-mode: vertical-rl; flex-direction: column; align-items: baseline; width: 400px` with T and T2, both `horizontal-tb` | §8.3 on a horizontal main axis | y 15 and 0, h 40 | FB-1 |
+| 4 | outer with `flex-wrap: wrap; width: 200px`: T, T2, T, T2 | §8.3 on each line | y 15, 0, 55, 40, h 80 | FB-1 |
+| 5 | outer: `flex-direction: column-reverse` holding T and T2; T | step 1, "startmost" | column's baseline 55, T y 40, h 60 | FB-1 |
 
-Rows 3, 7 and 8 are defects main has (the first is the slot's own). Row 9 is the condition on the inline axis that
-§9.4 step 2.1 has and the code lacks. Rows 11 to 14 stay as on main.
+**Changed**
+
+| # | Page | Rule | Main | After | PR | Test (NEW) |
+|---|---|---|---|---|---|---|
+| 6 | an `auto` column with one `auto` item that holds T with `height: 50%` | §9.8 items 1, 2 | T h 10 | 20 | FB-2 | `percentage_in_a_content_sized_column_item` |
+| 7 | outer: an item with `height: 40px` that holds T; T | the item's baseline is its text's | T y 25, h 45: no box yet, so the bottom edge | T y 0, h 40 | FB-3 | `stated_cross_size_is_asked` |
+| 8 | outer: a centre row holding T with `position: relative; top: 10px`; T | the offset moves no baseline | T y 10, h 30 | T y 0, h 20 | FB-3 | `relative_offset_does_not_move_the_baseline` |
+| 9 | outer: a centre row holding an empty block 30px high, then T; T | main-axis step 3 | T y 15, h 35 | T y 5, h 30 | FB-3 | `first_item_with_a_baseline_set` |
+| 10 | outer: I; T. And I as a column | step 4; cross-axis step 1 | T y 25, h 45 | T y 15, h 40 | FB-3 | `synthesized_read_by_a_flex_row` |
+| 11 | outer: a block that holds I and T; T | Align §9.1: the first child that contributes a set | T y 40, h 60 | T y 15, h 60 | FB-3 | `synthesized_read_by_a_block` |
+| 12 | outer: a block with one line that holds I as `inline-flex`; T | the same, through the line | T y 25, h 45 | T y 15, h 40 | FB-3 | `synthesized_read_by_a_line` |
+| 13 | a table row, two cells with `vertical-align: baseline`: I; T | §8.5: a flex container gives a cell a baseline "just as a line box or table-row does" | T y 25, row 45 | T y 15, row 40 | FB-3 | `synthesized_read_by_a_cell` |
+| 14 | a grid, `align-items: baseline`, two 100px columns: I; T | the item's baseline | T y 25, h 40 | T y 15, h 40 | FB-3 | `synthesized_read_by_a_grid` |
+| 15 | outer: a baseline row, `padding-bottom: 10px`, one empty item 0 high; T | invariant V: a shared baseline of 0 | row y 5, h 20 | row y 15, h 25 | FB-3 | `zero_is_a_baseline` |
+| 16 | outer: a block that holds W and T; T. W is a `vertical-rl` flex row holding a `horizontal-tb` T and an empty block 40px high | §8.5: W's set is vertical, so the block's baseline is that of its T | T y 0, h 80 | T y 60, h 80 | FB-3 | `vertical_container_has_no_horizontal_baseline` |
+| 17 | outer: T with `margin-top: -30px`; T with `margin-top: -20px` | §8.3: the largest distance, −5, is flush | both y −15, own baseline 0 | both y −20, own baseline −5 | FB-4 | `negative_shared_baseline` |
+| 18 | outer: a block with `max-height: 10px` that holds T, alone | step 2.1: 15 + (−5) | h 15 | 10 | FB-4 | `signed_sum_short_item` |
+| 19 | outer: T with `margin-bottom: -10px`, alone; and as the second line under T | the same | h 15; 35 | 10; 30 | FB-4 | `signed_sum_negative_margin` |
+| 20 | outer: T with `margin-bottom: -40px`; an empty block 10px high, `align-self: flex-start` | steps 2.1 to 2.3: −20, 10, 0 | h 15 | 10 | FB-4 | `signed_sum_beside_an_uncollected_item` |
+| 21 | outer: an empty `vertical-rl` item 100px high; T | the first is not collected | h 105 | 100 | FB-4 | `orthogonal_item_is_not_collected` |
+
+With row 6, three controls stay at 50%: the column has `height: 100px` (T 10 high), the item has `flex: 0 0 60px` (30),
+the item is in a vertical writing mode. Row 18 with `height: 10px` in place of `max-height` is 10 on main, 15 after
+FB-3 and 10 after FB-4: main has no box to read there.
+
+**Left, pinned at main's value** (tests in FB-3, each named after its slot)
+
+| # | Page | Specification | Main | Receiver |
+|---|---|---|---|---|
+| 22 | row 2 with `padding-left: 10px` on the child | T y 0 | T y 10 | axis slot |
+| 23 | outer: a centre row holding a `vertical-rl` table with one empty cell, 40px wide, 10px high; T | row y 5, T y 0 | row y 0, T y 25 | axis slot |
+| 24 | a centre row with T2, `visibility: collapse`, then T: its own baseline | 25 | 30 | `#11-flex-collapsed-item-strut-second-round` |
+| 25 | `height: 60px; flex-wrap: wrap-reverse; align-items: baseline`: T, T2 | y 35, 20 | y 15, 0 | `#11-row-flex-wrap-reverse-cross-start-alignment` |
+| 26 | a column, `align-items: baseline`, two `vertical-rl` items with one line, 20px and 40px wide | x 10, 0 | x 0, 0 | axis slot |
+| 27 | outer: a block with `overflow: hidden; max-height: 10px` that holds T; T | block y 5 | y 0 | the clamp slot |
 
 ## §6. Tests
 
 | Test | Shows | Where | PR |
 |---|---|---|---|
-| every existing test of the flex crate and of elidex-layout | unchanged values outside §5, rows 3 to 10 | — | FB-1: none moves. FB-2: only tests of those rows |
-| P-split | `item_placements` gives, for every item, the position F4 was sent to on main: a table of row, column, both reverses, wrap, `wrap-reverse`, auto margins on each axis, each `justify-content`, rtl | elidex-layout-flex | FB-1 |
-| rows 1 and 2 | the pages, with the positions and the outer row's line size of main | elidex-layout (real dispatch) | FB-1, before any change |
-| rows 3 to 10 | each page with the number of its last column; row 3 after an earlier pass at another size | elidex-layout | FB-2 |
-| rows 11 to 14 | each page pinned at main's value, with its slot in the test's name or comment | elidex-layout | FB-2 |
-| T-functions | the table of §4.3, per container kind, with a participating item first, later, on a second line only, with an auto cross margin, and none; `order` reversed | elidex-layout-flex | FB-2 |
-| T-no-stored | a baseline row laid out twice with an item's size changed between: every baseline is the second layout's. And the crate's production code has no `get::<&LayoutBox>`: a source test over its files | elidex-layout-flex | FB-2 |
-| T-requests | the functions send nothing: the count of requests of a baseline row equals its items' measuring and placing calls plus one per participating item with a stated cross size | elidex-layout, with the existing `TRACK_*` counters | FB-2 |
+| the existing suites | no value moves outside §5 | — | each |
+| rows 1 to 5 | right before any change. Block and flex dispatch, as in tests/auto_main_size.rs | elidex-layout-flex, tests/baseline.rs | FB-1 |
+| P-split | `item_placements` gives the position F4 had on main: row, column, both reverses, wrap, `wrap-reverse`, auto margins on each axis, each `justify-content` with positive and negative free space, rtl | elidex-layout-flex | FB-1 |
+| row 6 and its controls | red first | elidex-layout | FB-2 |
+| rows 7 to 16, 22 to 27 | one fixture per row, through `layout_tree`; the first commit has them at main's values | elidex-layout, a new file | FB-3 |
+| T-count | the first two rows of §4.4's count table at depths 1, 4 and 8, in layouts and not in time; the centre chain; a chain that alternates | elidex-layout, with `TRACK_CHILD` and `TRACK_TOTAL` | FB-3 |
+| T-functions | the second table of §4.3, per container kind: a participating item first, later, on the second line only, with an auto cross margin, none; `order` reversed; both reverses; `wrap-reverse` | elidex-layout-flex | FB-3, FB-4 |
+| T-edges | a table with collapsed borders beside T: distance from the returned edges | elidex-layout | FB-3 |
+| T-no-stored | a baseline row laid out twice with an item's size changed between. And no production file of the crate names the component as a borrowed type: `&`, an optional `mut`, any path, `LayoutBox`; nor calls `layout_box_mut`. Control: the same matcher hits both forms main has, `get::<&LayoutBox>` and `get::<&elidex_plugin::LayoutBox>` | elidex-layout-flex | FB-3 |
+| rows 17 to 21 | as above, red first | the file of FB-3 | FB-4 |
 
-Supported surface: Flexbox §8.3 and §8.5 on a horizontal axis. No WPT subset is added; the flex baseline directories
-are run by the WPT gate when that gate exists.
+A test reads the baseline of its font from a T laid out alone and puts it in place of 15. Supported surface: Flexbox
+§8.3, §8.5, §9.4 and §9.8 on the axes built here; no WPT subset before the WPT gate exists.
 
-## §7. Pull requests, files and size
+## §7. Pull requests, files and order
 
-| PR | Content | Changes a result | Production / tests, lines (estimate) |
+| PR | Content | Changes | Production / tests, lines (estimate) |
 |---|---|---|---|
-| **FB-1: positions apart from placing** | §4.4: `item_placements`, `place_items`, `placing_input`; F3's and F4's outcomes kept instead of dropped. The baselines are still read as today. Tests of rows 1 and 2, P-split | no | 120 / 200 |
-| **FB-2: the three functions** | §4.3: the functions, `collected`, the one request for a stated cross size; `read_item_baselines` and both stored reads go; the tests of §5 | rows 3 to 10 | 150 / 350 |
+| **FB-1** | `item_placements`, `place_items`, `placing_input`, all in algo.rs; `position_items` calls the first two and keeps its signature. It keeps no outcome that nobody reads | nothing | 90 / 200 |
+| **FB-2** | `main_is_definite`; two facts on `FlexItem`: the basis is definite, the item's writing mode. Closes `#11-column-flex-item-height-always-definite` | row 6 | 30 / 90 |
+| **FB-3** | the functions of §4.3; outcomes kept; the one request and the rule of §4.4; both stored reads go. `line_baselines` still counts a distance below 0 as 0 and collects every participating item | rows 7 to 16 | 170 / 420 |
+| **FB-4** | in `line_baselines` alone: signed distances, and the condition on the item's writing mode | rows 17 to 21 | 25 / 120 |
 
-Files: elidex-layout-flex algo.rs (587 lines), baseline.rs (62), lib.rs (606), helpers.rs (284, the item's writing mode
-into `FlexItem`), tests/baseline.rs (600); elidex-layout tests. None is over 1000 lines (`wc -l` at the base). The
-row-height PR (branch `layout-row-flex-auto-height-limits`) changes lib.rs and algo.rs near the container's cross size;
-whichever lands second rebases.
+**Order**: geometry PR 2 and the flexible lengths of §9.7 → A2a → FB-1 to FB-4 → the PR of
+`#11-row-flex-wrap-reverse-cross-start-alignment`, by itself (PM 3014) → K2 (flex). PR 5 stands where the umbrella's
+§10.1 has it, before this unit; the second row of §4.4's table is for the case that it lands later. The grid half of the
+slot is another unit, before K2 (grid). FB-1 may run beside a unit with which it shares no file:
 
-Order: FB-1, FB-2, then K2 (flex). The grid half of the slot is another unit, before K2 (grid).
+- **Geometry PR 2** (`layout-block-level-inline-geometry-pr2` at 2d9f778ea against its merge base 505c27e59): **none**.
+  It changes helpers.rs, lib.rs and main_size.rs of the flex crate, and tests/mod.rs and block_level_inline.rs in
+  elidex-layout. FB-1 is algo.rs and the flex crate's tests. FB-2 and FB-3 share helpers.rs and lib.rs with it.
+- **§9.7** (`#11-flex-flexible-lengths-not-by-spec-steps`, no code yet): **algo.rs**. Its function is
+  `resolve_flexible_lengths` there; FB-1 changes others in the same file. So FB-1 comes after it.
+
+The branch that lands second merges main. No file here is over 1000 lines (at the base: lib.rs 606, algo.rs 587).
 
 ## §8. Slots
 
-- `#11-flex-grid-baseline-fallback-reads-stored-box`: FB-2 closes the flex half. To append: "Flex half closed by
-  docs/plans/2026-12-flex-baselines.md: the three functions of its §4.3; results changed on the pages of its §5, rows
-  3 to 10."
-- `#11-flex-collapsed-item-strut-second-round`, to append: "A collapsed item with `align-self: baseline` is read and
-  aligned in the one round (docs/plans/2026-12-flex-baselines.md §5, row 12); the second round leaves it out."
-- `#11-row-flex-wrap-reverse-cross-start-alignment`, to append: "Baseline distances are measured from the top in a
-  `wrap-reverse` row (the same plan, row 13)."
+- `#11-flex-grid-baseline-fallback-reads-stored-box`: FB-3 closes the flex half. To append: "Flex half closed by
+  docs/plans/2026-12-flex-baselines.md, §4.3. The grid half also takes this: `item_baseline` uses an item's baseline as a
+  distance on the x axis. Page: `display: grid; grid-template-columns: 100px; justify-items: baseline` with a 20px line
+  (baseline 15) and a 40px line (30) below it: the first is at x 15 and should be at 0, since on that axis both are
+  synthesized from the same edge (CSS Align 3 §9.1; derived)."
+- `#11-column-flex-item-height-always-definite`: closed by FB-2, its first trigger; row 6 and its controls.
+- `#11-flex-collapsed-item-strut-second-round`, to append: "A collapsed item is also aligned, and a source of the
+  container's baseline: a centre row with a collapsed 40px line (baseline 30), then a 20px line (15), has its baseline at
+  30 and should have it at 25 (derived). The functions of docs/plans/2026-12-flex-baselines.md §4.3 need no change for it."
+- `#11-row-flex-wrap-reverse-cross-start-alignment`, to append: "Baselines too: `height: 60px; flex-wrap: wrap-reverse;
+  align-items: baseline` with a 20px line (15) and a 40px line (30) has them at y 15 and 0; measured from the cross-start
+  edge, the bottom, they belong at 35 and 20 (derived)." Its trigger is "FB-4 has landed" (PM 3014).
+- The five column slots of #1192 whose trigger is a change to a cross size stay with PR 5.
 
-**New, a draft: `#11-baseline-answer-has-no-axis`** — Owner Layout, Re-eval-date 2027-02-28 (proposed).
+> **New: `#11-baseline-answer-has-no-axis`** — Owner Layout, Re-eval-date 2027-02-28.
+> **Defect** (CSS Align 3 §9.1: "Each box, for a given axis, has potentially a first baseline set"). A baseline answer is
+> one number without an axis. (1) Blocks: `stack_block_children` in a vertical writing mode adds x edges to a child's y.
+> Page: a baseline row with a `vertical-rl` item whose `horizontal-tb` child has `padding-left: 10px` and a 20px line
+> (baseline 15), beside the same line: the second is 10px too low. (2) Tables and grids in a vertical writing mode answer
+> a distance on x. Page: a centre row with a `vertical-rl` table, one empty cell 40px wide and 10px high, beside a 20px
+> line in a baseline row: the line is at y 25 and should be at 0. (3) Flex aligns no item on a vertical main axis and
+> answers "none" in a vertical writing mode. Page: a column with `align-items: baseline` and two `vertical-rl` items, one
+> line of 20px and one of 40px: x 0 and 0, should be 10 and 0. All derived, not run. Why later: a second axis has to be
+> answered by every formatter and asked for by every reader, and all pages known have a box in a vertical writing mode.
+> Trigger: K2-1 of docs/plans/2026-12-k2-flex-plan.md has landed, which makes the answer one type at one place.
 
-> **Defect** (CSS Box Alignment 3 §9.1: "Each box, for a given axis, has potentially a first baseline set"). A baseline
-> answer is one number, the offset of a horizontal baseline from the top of the content box. A baseline along a
-> vertical axis has no carrier. So: (1) on a vertical main axis flex items are not aligned by baseline and none is
-> collected (Flexbox §8.3, §9.4 step 2.1): a column with items in a vertical writing mode, and every row in a vertical
-> writing mode; (2) a flex container in a vertical writing mode has no own baseline to give (§8.5), and since
-> docs/plans/2026-12-flex-baselines.md answers "none" where main gave a number of the other axis; (3) a table in a
-> vertical writing mode answers a number as if its rows were horizontal, and a flex row takes it for its own baseline.
-> Page: `writing-mode: vertical-rl` on a row with `align-items: baseline` and two items of different font sizes; their
-> baselines are not aligned (derived, not run). Why later: every formatter's answer needs the axis, a feature of its
-> own, and no page in a horizontal writing mode without orthogonal items is affected. Trigger: the first PR that gives
-> a baseline answer an axis, or a PR on flex or tables in a vertical writing mode.
+> **New: `#11-scroll-container-baseline-not-clamped`** — Owner Layout, Re-eval-date 2027-02-28.
+> **Defect** (CSS Align 3 §9.1: "if the position of a scroll container’s first/last baseline is outside its border edge,
+> that baseline’s position is clamped to the border edge"). No formatter clamps. Page: a baseline row with a block,
+> `overflow: hidden; max-height: 10px`, that holds a 20px line (baseline 15), beside the same line: the block is at y 0 and
+> should be at 5 (derived, not run). Why later: it is one rule for all formatters, and a baseline has no single place of
+> return until K2-1. Trigger: K2-1 of docs/plans/2026-12-k2-flex-plan.md has landed.
 
-## §9. Open questions
+> **New: `#11-last-baseline-alignment-missing`** — Owner Layout, Re-eval-date 2027-02-28.
+> **Gap** (CSS Align 3 §4.2, `[ first | last ]? && baseline`; Flexbox 1 §8.5, main-axis step 2). `AlignItems` and
+> `AlignSelf` have `baseline` only, and no formatter answers a last baseline. Page: a row with `align-items: last baseline`,
+> a block with one 20px line and a block with two: the first is at y 0 and should be at 20 (derived, not run). Why later: a
+> new value and a second answer from every formatter; the declaration is dropped today, so no page is aligned by a wrong
+> baseline. Trigger: a PR that adds the value to the properties, or one that gives the answer an axis.
 
-1. **A flex container in a vertical writing mode answers "none"** (row 10). Recommended. Basis: the specification (§8.5
-   defines its set along its inline axis only) and invariant A. The other choice keeps main's number, which belongs to
-   no axis the asker can mean. It changes a result on pages with a vertical flex container inside a baseline context.
-2. **The names K2 (flex) uses.** Its plan at 8cbc053ef calls the first function `read_for_size`. Here it is
-   `read_at_measuring`, since row 2's item is read for a position and not for a size (the umbrella's §5.2, point 2,
-   names both reasons). Recommended: the one check of that plan takes this name. Its invariant B holds for these items
-   too: `stretches()` is false for every item aligned by its baseline (read).
-3. **`placing_input` is made here**, in FB-1, where that plan marks it as its own new function. Recommended: here,
-   since the request for a stated cross size needs it first.
-4. **The axis slot** is a draft: the coordinator registers it or names the slot that has the defect. No registered slot
-   was found to hold it (the K2 plan's check, PM records).
-5. **Row 9 changes a line size** that main has by the rule it applies. It is in this unit because `collected` would
-   otherwise differ from §9.4 step 2.1 on purpose. If the coordinator wants no change of size here, `collected` equals
-   `read_at_measuring` in FB-2 and row 9 joins the axis slot.
+## §9. Open question
+
+**Do a horizontal and a vertical item of one line share a baseline?** Flexbox §8.3 says "all participating flex items on
+the line are aligned such that their baselines align". But Align §1.1 says of the alignment properties "The property
+definitions here supersede those in [CSS-FLEXBOX-1]" (Flexbox §1.2 agrees), and Align §9.2 lets two boxes share only
+with "the same block flow direction and same baseline alignment preference", or with both opposite. By that, a
+`horizontal-tb` and a `vertical-rl` item are two groups, each at its own start. Main has one group per line, and so has
+this draft. **No row of §5 depends on the answer.** Two pages beside them do. In row 21, T is at y 85 with one group and
+at 0 with two. And with W of row 16 directly in outer, beside T, T is at y 0 on main; with one group FB-3 moves it to 45,
+since W answers "none" and is synthesized at its bottom edge; with two groups it stays at 0, where Align has it.
+
+Recommended: groups, in FB-3, inside `line_baselines`: `shared` is kept per block flow direction, alignment takes that of
+the item, and `shared_baseline` that of the container's own direction, else that of the first participating item. The
+three functions keep their shape, and §9.4's sum does not change, since it collects parallel items only. Basis: the
+specification that supersedes. §8.5 does not say whose baseline the container then takes; the last clause is this plan's.
 
 ## §10. What was checked, and what was not
 
-- **Read at 39f971d25** (equal to the base in this crate): lib.rs, baseline.rs, algo.rs from `layout_items_cross` to
-  the end, of the flex crate. `Dimension` and the absence of a last-baseline value in `AlignItems`.
-- **Specification**, by `.claude/tools/webref body`: css-flexbox-1 `align-items-property`, `flex-baselines`,
-  `cross-sizing`, `layout-algorithm`, `definite-sizes`; css-align-3 `baseline-export`, `baseline-rules`.
-- **Taken from a review and not read here**: that rows 1 and 2 are right on main (the check of the K2 plan, PM 3007);
-  that a vertical table answers a number (row 11); that a stored position includes a relative offset (row 4).
-- **Not read**: helpers.rs (`collect_flex_items`), where the item's writing mode is to be taken; the existing tests in
-  tests/baseline.rs beyond their names; which of them pin a value of rows 3 to 10.
-- **Not run**: any build, test or measurement. Every number of §5 is derived.
+- **Read at 56f062894** (crates/layout as at the base): the flex crate's production files and tests/baseline.rs. **At
+  121ac325d** (the base differs only in the flex crate and tests): `layout_block_inner`, `stack_block_children`,
+  `dispatch_layout_child`, the packer's baseline, the table's row baselines, grid's `item_baseline` and fallback.
+- **Specification**, by `.claude/tools/webref body`: css-flexbox-1 §1.2, §2, §8.3, §8.5, §9.4, §9.6, §9.8; css-align-3
+  §1.1, §4.2, §9.1 to §9.3; css-sizing-3 §2 and §5.2.1.
+- **After the base**: #1215 (505c27e59) changes no line of the flex crate, and in the block crate only lines whose sole
+  content is an empty inline box, which no page here has. Geometry PR 2 changes inline sizes in vertical writing modes,
+  so rows 2, 3, 16, 21 to 23 and 26 are to be run again after it lands.
+- **Not read**: which existing tests pin a value of rows 6 to 21, beyond their names; A2a.
+- **Not run**: any build, test or measurement. Every number of §4.4, §5 and §8 is derived.
