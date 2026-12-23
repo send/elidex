@@ -86,6 +86,7 @@ fn synthesize_default_class_ctor(
         local_count,
         has_rest_param,
         is_class_ctor: true,
+        is_derived_ctor: false,
         // ClassDefinitionEvaluation step 14.b creates the default
         // constructor by CreateBuiltinFunction and step 17 applies
         // MakeConstructor (§10.2.5 branch 2.a).
@@ -178,7 +179,7 @@ fn compile_class_in_scope(
         });
     if let Some(ctor_member) = constructor {
         if let ClassMemberKind::Method { function, .. } = &ctor_member.kind {
-            let child = compile_nested_function(
+            let mut child = compile_nested_function(
                 fc,
                 prog,
                 analysis,
@@ -186,6 +187,7 @@ fn compile_class_in_scope(
                 function,
                 FunctionCreation::ClassConstructor { initializes_fields },
             )?;
+            child.is_derived_ctor = class.super_class.is_some();
             let idx = fc.add_constant(Constant::Function(Box::new(child)))?;
             fc.emit_u32(Op::Closure, idx);
         }
@@ -201,9 +203,7 @@ fn compile_class_in_scope(
         // `Pop; ReturnUndefined`: discard the super-call return value
         // and yield literal Undefined. §15.7.14 steps 14.a.4.iv and
         // 14.a.6–7 initialize and return the object from Construct.
-        // VM-defined inline return uses new_instance updated by super().
-        // Conformance defect (R-JS-2, C-4): synchronous fallback to the
-        // original receiver can discard the object returned by super().
+        // Both dispatch paths read the receiver installed by super().
         let bytecode = vec![
             Op::GetLocal as u8,
             0,
@@ -214,13 +214,14 @@ fn compile_class_in_scope(
             Op::Pop as u8,
             Op::ReturnUndefined as u8,
         ];
-        let default_derived_ctor = synthesize_default_class_ctor(
+        let mut default_derived_ctor = synthesize_default_class_ctor(
             bytecode,
             class.name.map(|a| prog.interner.get_utf8(a)),
             /* param_count */ 1, // (...args)
             /* local_count */ 1, // slot 0 for args
             /* has_rest_param */ true,
         );
+        default_derived_ctor.is_derived_ctor = true;
         let idx = fc.add_constant(Constant::Function(Box::new(default_derived_ctor)))?;
         fc.emit_u32(Op::Closure, idx);
     } else {

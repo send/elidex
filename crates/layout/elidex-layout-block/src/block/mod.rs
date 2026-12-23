@@ -99,7 +99,7 @@ pub fn layout_block(
         layout_generation: 0,
         is_probe: false,
     };
-    layout_block_inner(dom, entity, &input, crate::layout_block_only).layout_box
+    layout_block_inner(dom, entity, &input, crate::BLOCK_ONLY).layout_box
 }
 
 /// Layout a block-level element with an explicit containing height.
@@ -138,7 +138,7 @@ pub fn layout_block_with_height(
         layout_generation: 0,
         is_probe: false,
     };
-    layout_block_inner(dom, entity, &input, crate::layout_block_only).layout_box
+    layout_block_inner(dom, entity, &input, crate::BLOCK_ONLY).layout_box
 }
 
 /// Inner recursive implementation with depth tracking.
@@ -147,16 +147,15 @@ pub fn layout_block_with_height(
 /// element's `writing-mode`, stacks children along the block axis, and
 /// produces a physical `LayoutBox` at the end.
 ///
-/// Uses the provided `layout_child` callback to dispatch child layout,
-/// which allows the orchestrator to route flex/grid containers to
-/// their respective layout algorithms.
+/// Children are laid out through `dispatch`, which allows the orchestrator to
+/// route flex/grid containers to their respective layout algorithms.
 #[allow(clippy::too_many_lines)]
 // Sequential algorithm phases sharing extensive local state; splitting would add indirection without improving clarity.
 pub fn layout_block_inner(
     dom: &mut EcsDom,
     entity: Entity,
     input: &LayoutInput<'_>,
-    layout_child: crate::ChildLayoutFn,
+    dispatch: crate::FormattingDispatch,
 ) -> crate::LayoutOutcome {
     let containing_width = input.containing.width;
     let width_reference = input.basis.size.width;
@@ -469,7 +468,7 @@ pub fn layout_block_inner(
             || establishes_bfc(&style, input.basis.writing_mode)
             || lays_out_children;
         let mut result =
-            stack_block_children(dom, &children, &child_input, layout_child, is_bfc, entity);
+            stack_block_children(dom, &children, &child_input, dispatch, is_bfc, entity);
 
         // Capture fragmentation results from stack_block_children.
         child_break_token = result.break_token.take();
@@ -572,7 +571,7 @@ pub fn layout_block_inner(
                     progress,
                     fragmentation_type: frag.fragmentation_type,
                 });
-        let env = crate::LayoutEnv::from_input(input, layout_child);
+        let env = crate::LayoutEnv::from_input(input, dispatch);
         let inline_result = crate::inline::layout_inline_context_fragmented(
             dom,
             &children,
@@ -683,7 +682,7 @@ pub fn layout_block_inner(
         } else {
             lb.padding_box()
         };
-        let pos_env = crate::LayoutEnv::from_input(input, layout_child);
+        let pos_env = crate::LayoutEnv::from_input(input, dispatch);
         crate::positioned::layout_positioned_children(
             dom,
             entity,

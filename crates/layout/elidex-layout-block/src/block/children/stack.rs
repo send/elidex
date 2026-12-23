@@ -83,11 +83,11 @@ pub fn stack_block_children(
     dom: &mut EcsDom,
     children: &[Entity],
     input: &LayoutInput<'_>,
-    layout_child: crate::ChildLayoutFn,
+    dispatch: crate::FormattingDispatch,
     is_bfc: bool,
     parent_entity: Entity,
 ) -> StackResult {
-    let env = crate::LayoutEnv::from_input(input, layout_child);
+    let env = crate::LayoutEnv::from_input(input, dispatch);
     let parent_style = crate::get_style(dom, parent_entity);
     let wm = WritingModeContext::new(parent_style.writing_mode, parent_style.direction);
     let is_horizontal = wm.is_horizontal();
@@ -308,7 +308,7 @@ pub fn stack_block_children(
                 input,
                 wm,
                 cursor_block,
-                layout_child,
+                dispatch,
             );
             prev_break_after = Some(child_style.break_after);
             continue;
@@ -406,7 +406,7 @@ pub fn stack_block_children(
                 height: Some(used.height),
             };
         }
-        let child_outcome = layout_child(dom, child, &child_input);
+        let child_outcome = dispatch.layout(dom, child, &child_input);
         let mut pending = child_outcome.static_positions;
         if pending.len() > static_positions.len() {
             std::mem::swap(&mut static_positions, &mut pending);

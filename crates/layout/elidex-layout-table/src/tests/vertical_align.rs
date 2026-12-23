@@ -50,7 +50,7 @@ fn stated_height_leaves_room_for_cell_alignment() {
             Point::ZERO,
             &FontDatabase::new(),
             0,
-            test_layout_child,
+            BLOCK_ONLY,
         );
         let cell = get_layout(&dom, cells[0]);
         assert_eq!(cell.content.size.height, 50.0);
@@ -87,7 +87,7 @@ fn unaligned_row_baseline_uses_lowest_content_edge() {
         Point::ZERO,
         &FontDatabase::new(),
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
     // The first child ends at 20, the centered child at 15 + 10. Add top spacing.
     assert_eq!(result.first_baseline, Some(28.0));
@@ -108,7 +108,7 @@ fn vertical_align_top() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
 
     let lb0 = content(&dom, cells[0]);
@@ -137,7 +137,7 @@ fn vertical_align_middle() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
 
     let lb0 = content(&dom, cells[0]);
@@ -169,7 +169,7 @@ fn vertical_align_bottom() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
 
     let lb0 = content(&dom, cells[0]);
@@ -199,7 +199,7 @@ fn vertical_align_baseline() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
 
     let lb0 = content(&dom, cells[0]);
@@ -230,7 +230,7 @@ fn baseline_alignment_within_row() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
 
     let lb0 = content(&dom, cells[0]);
@@ -324,7 +324,7 @@ fn rowspan_interaction() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
 
     let lb00 = get_layout(&dom, td00);
@@ -364,7 +364,7 @@ fn empty_cell() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
 
     let lb0 = content(&dom, cells[0]);
@@ -394,7 +394,7 @@ fn table_container_baseline_propagation() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
 
     let table_lb = get_layout(&dom, table);
@@ -429,7 +429,7 @@ fn mixed_baseline_and_non_baseline_cells() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
 
     let lb0 = content(&dom, cells[0]);
@@ -472,7 +472,7 @@ fn sub_super_treated_as_baseline_in_table() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
 
     let lb0 = content(&dom, cells[0]);
@@ -562,7 +562,7 @@ fn baseline_rowspan_cell_contributes_to_its_first_row() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
 
     let lb00 = get_layout(&dom, td00);
@@ -597,7 +597,7 @@ fn table_baseline_no_baseline_cells_in_row_0() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
 
     let table_lb = get_layout(&dom, table);

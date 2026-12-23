@@ -14,7 +14,7 @@ fn vertical_mode_uses_font_size_line_advance() {
     let children = dom.composed_children(parent);
     let env = crate::LayoutEnv {
         font_db: &font_db,
-        layout_child: crate::layout_block_only,
+        dispatch: crate::BLOCK_ONLY,
         depth: 0,
         scroll_limits: crate::ScrollLimits::default(),
         viewport: None,
@@ -43,7 +43,7 @@ fn vertical_lr_same_as_vertical_rl_for_height() {
     let children = dom.composed_children(parent);
     let env = crate::LayoutEnv {
         font_db: &font_db,
-        layout_child: crate::layout_block_only,
+        dispatch: crate::BLOCK_ONLY,
         depth: 0,
         scroll_limits: crate::ScrollLimits::default(),
         viewport: None,
@@ -71,7 +71,7 @@ fn horizontal_tb_uses_line_height() {
     let children = dom.composed_children(parent);
     let env = crate::LayoutEnv {
         font_db: &font_db,
-        layout_child: crate::layout_block_only,
+        dispatch: crate::BLOCK_ONLY,
         depth: 0,
         scroll_limits: crate::ScrollLimits::default(),
         viewport: None,

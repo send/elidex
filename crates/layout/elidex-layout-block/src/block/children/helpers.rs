@@ -233,7 +233,7 @@ pub(super) fn layout_float(
     input: &LayoutInput<'_>,
     wm: WritingModeContext,
     cursor_block: f32,
-    layout_child: crate::ChildLayoutFn,
+    dispatch: crate::FormattingDispatch,
 ) {
     let child_style = crate::get_style(dom, child);
     let is_horizontal = wm.is_horizontal();
@@ -328,7 +328,7 @@ pub(super) fn layout_float(
         layout_generation: input.layout_generation,
         is_probe: input.is_probe,
     };
-    let child_box = layout_child(dom, child, &temp_input).layout_box;
+    let child_box = dispatch.layout(dom, child, &temp_input).layout_box;
     let content_width = child_box.content.size.width;
     let content_height = child_box.content.size.height;
 
@@ -370,7 +370,7 @@ pub(super) fn layout_float(
             elidex_plugin::Vector::new(final_block, final_inline)
         };
 
-    // Overwrite the LayoutBox that layout_child inserted at a temporary
+    // Overwrite the LayoutBox that `dispatch.layout` inserted at a temporary
     // position — hecs `insert_one` on an existing component is an upsert.
     let lb = LayoutBox {
         content: elidex_plugin::Rect::from_origin_size(final_origin, child_box.content.size),

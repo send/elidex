@@ -76,7 +76,7 @@ fn rowspan_zero_spans_remaining_rows_in_group() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
 
     // tds = [td_span(r0c0), td_r0_c1, td_r1_c1, td_r2_c1]
@@ -167,7 +167,7 @@ fn rowspan_zero_with_other_cells() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
 
     // Should layout without panic.
@@ -224,7 +224,7 @@ fn cell_pct_height_resolved_against_explicit_table_height() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
 
     // Cell height should be influenced by table's explicit height.
@@ -282,7 +282,7 @@ fn cell_pct_height_ignored_without_explicit_table_height() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
 
     // Should not crash; cell height will be 0 or small (auto).

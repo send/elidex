@@ -1,6 +1,6 @@
 [package]
 name = "elidex-layout-block"
-description = "Block and inline layout algorithms, shared helpers, and ChildLayoutFn type for elidex"
+description = "Block and inline layout algorithms, shared helpers, and FormattingDispatch type for elidex"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
