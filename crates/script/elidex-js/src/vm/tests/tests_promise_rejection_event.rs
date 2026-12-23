@@ -2,7 +2,7 @@
 //!
 //! Verifies that an unhandled Promise rejection drained via the
 //! microtask checkpoint surfaces as an `unhandledrejection` event on
-//! the `document` global, with `.promise` and `.reason` populated, and
+//! the `window` global, with `.promise` and `.reason` populated, and
 //! that calling `preventDefault()` suppresses the stderr fallback.
 
 #![cfg(feature = "engine")]
@@ -50,7 +50,7 @@ fn unhandled_rejection_fires_event_with_promise_and_reason() {
     vm.eval(
         "globalThis.captured = null;
          globalThis.captured_reason = null;
-         document.addEventListener('unhandledrejection', function (e) {
+         window.addEventListener('unhandledrejection', function (e) {
              globalThis.captured = e;
              globalThis.captured_reason = e.reason;
          });
@@ -99,7 +99,7 @@ fn prevent_default_suppresses_stderr_fallback() {
     vm.eval(
         "globalThis.was_cancelable = false;
          globalThis.was_called = false;
-         document.addEventListener('unhandledrejection', function (e) {
+         window.addEventListener('unhandledrejection', function (e) {
              globalThis.was_called = true;
              globalThis.was_cancelable = e.cancelable;
              e.preventDefault();
@@ -123,7 +123,7 @@ fn prevent_default_suppresses_stderr_fallback() {
 }
 
 #[test]
-fn rejection_event_target_is_document() {
+fn rejection_event_target_is_window() {
     let mut vm = Vm::new();
     let mut session = SessionCore::new();
     let mut dom = EcsDom::new();
@@ -133,68 +133,62 @@ fn rejection_event_target_is_document() {
     }
 
     vm.eval(
-        "globalThis.target_is_document = false;
-         document.addEventListener('unhandledrejection', function (e) {
-             globalThis.target_is_document = (e.target === document);
+        "globalThis.target_is_window = false;
+         window.addEventListener('unhandledrejection', function (e) {
+             globalThis.target_is_window = (e.target === window);
          });
          Promise.reject(0);",
     )
     .unwrap();
 
     assert_eq!(
-        vm.get_global("target_is_document").unwrap(),
+        vm.get_global("target_is_window").unwrap(),
         JsValue::Boolean(true),
-        "PromiseRejectionEvent.target must equal document"
+        "PromiseRejectionEvent.target must equal window"
     );
 
     vm.unbind();
 }
 
 #[test]
-fn each_listener_gets_a_fresh_event_object() {
-    // Regression: dispatch_unhandled_rejection_event used to create
-    // ONE event object and reuse it for every listener.  Listener A
-    // mutating `e.foo = 1` would then leak into listener B's view,
-    // diverging from the per-listener-rebuild semantics of regular
-    // dispatch (engine.rs::call_listener).
-    let mut vm = Vm::new();
-    let mut session = SessionCore::new();
-    let mut dom = EcsDom::new();
-    #[allow(unsafe_code)]
-    unsafe {
-        bound_vm(&mut vm, &mut session, &mut dom);
-    }
+fn listeners_share_the_dispatched_event() {
+    // DOM §2.9 passes the same event to every listener of one dispatch.
+    with_logging_vm(|vm| {
+        vm.eval(
+            "window.addEventListener('unhandledrejection', e => { globalThis.first = e; });
+                 window.addEventListener('unhandledrejection', e => log.push(first === e));
+                 Promise.reject(1);",
+        )
+        .unwrap();
+        assert_eq!(log(vm), "1,true");
+    });
+}
 
-    vm.eval(
-        "globalThis.b_saw_foo = null;
-         document.addEventListener('unhandledrejection', function (e) {
-             // First listener mutates the event obj.
-             e.foo = 'leaked';
-         });
-         document.addEventListener('unhandledrejection', function (e) {
-             // Second listener observes — must see undefined since
-             // each listener gets a fresh event object.
-             globalThis.b_saw_foo = e.foo;
-         });
-         Promise.reject(new Error('rebuild-test'));",
-    )
-    .unwrap();
-
-    assert_eq!(
-        vm.get_global("b_saw_foo").unwrap(),
-        JsValue::Undefined,
-        "second listener must see fresh event obj — `e.foo` set by \
-         listener A must NOT leak into listener B"
-    );
-
-    vm.unbind();
+#[test]
+fn unrelated_tasks_can_report_in_the_same_turn() {
+    with_logging_vm(|vm| {
+        vm.eval(
+            "window.addEventListener('message', () => { Promise.reject('other'); });
+                 window.addEventListener('unhandledrejection', () => {
+                     window.postMessage('x', '*');
+                     Promise.reject('deferred');
+                 }, { once: true });
+                 Promise.reject('first');",
+        )
+        .unwrap();
+        vm.inner.collect_garbage();
+        assert_eq!(log(vm), "first,other");
+        assert_eq!(log(vm), "first,other,deferred");
+        vm.inner.collect_garbage();
+        assert!(vm.inner.outstanding_rejections.is_empty());
+    });
 }
 
 #[test]
 fn prevent_default_propagates_across_listeners() {
     // After the per-listener-rebuild fix, prior listener's
     // preventDefault still has to be visible (via DispatchFlags)
-    // to subsequent listeners through the freshly-built event.
+    // to subsequent listeners on the same event.
     let mut vm = Vm::new();
     let mut session = SessionCore::new();
     let mut dom = EcsDom::new();
@@ -205,10 +199,10 @@ fn prevent_default_propagates_across_listeners() {
 
     vm.eval(
         "globalThis.b_saw_default_prevented = null;
-         document.addEventListener('unhandledrejection', function (e) {
+         window.addEventListener('unhandledrejection', function (e) {
              e.preventDefault();
          });
-         document.addEventListener('unhandledrejection', function (e) {
+         window.addEventListener('unhandledrejection', function (e) {
              globalThis.b_saw_default_prevented = e.defaultPrevented;
          });
          Promise.reject('cross-listener');",
@@ -237,10 +231,10 @@ fn stop_immediate_propagation_breaks_listener_loop() {
 
     vm.eval(
         "globalThis.b_fired = false;
-         document.addEventListener('unhandledrejection', function (e) {
+         window.addEventListener('unhandledrejection', function (e) {
              e.stopImmediatePropagation();
          });
-         document.addEventListener('unhandledrejection', function () {
+         window.addEventListener('unhandledrejection', function () {
              globalThis.b_fired = true;
          });
          Promise.reject('stop-immediate');",
@@ -273,7 +267,7 @@ fn once_listener_fires_only_for_first_rejection() {
 
     vm.eval(
         "globalThis.fire_count = 0;
-         document.addEventListener(
+         window.addEventListener(
              'unhandledrejection',
              function () { globalThis.fire_count += 1; },
              { once: true });
@@ -318,11 +312,11 @@ fn passive_listener_cannot_prevent_default() {
     // observes whether the canceled flag actually flipped.
     vm.eval(
         "globalThis.b_saw_default_prevented = null;
-         document.addEventListener(
+         window.addEventListener(
              'unhandledrejection',
              function (e) { e.preventDefault(); },
              { passive: true });
-         document.addEventListener('unhandledrejection', function (e) {
+         window.addEventListener('unhandledrejection', function (e) {
              globalThis.b_saw_default_prevented = e.defaultPrevented;
          });
          Promise.reject('passive-test');",
@@ -352,7 +346,7 @@ fn pending_rejections_drained_after_dispatch() {
 
     vm.eval(
         "globalThis.fired = false;
-         document.addEventListener('unhandledrejection', function () {
+         window.addEventListener('unhandledrejection', function () {
              globalThis.fired = true;
          });
          (function () { Promise.reject('drain-test'); })();",
@@ -373,11 +367,11 @@ fn pending_rejections_drained_after_dispatch() {
 }
 
 #[test]
-fn rejection_event_phase_is_at_target_and_current_target_is_document() {
+fn rejection_event_phase_is_at_target_and_current_target_is_window() {
     // Regression: `dispatch_unhandled_rejection_event` used to leave
     // the synthetic DispatchEvent's `phase` at `EventPhase::None` and
     // `current_target` at `None`.  JS observers saw `e.eventPhase ===
-    // 0` even though the event was being dispatched at the document
+    // 0` even though the event was being dispatched at the window
     // target — diverging from regular dispatch (which threads
     // AT_TARGET via `script_dispatch_event_core`).
     let mut vm = Vm::new();
@@ -390,15 +384,15 @@ fn rejection_event_phase_is_at_target_and_current_target_is_document() {
 
     vm.eval(
         "globalThis.observed_phase = -1;
-         globalThis.current_is_document = false;
+         globalThis.current_is_window = false;
          globalThis.path_length = -1;
-         globalThis.path_zero_is_document = false;
-         document.addEventListener('unhandledrejection', function (e) {
+         globalThis.path_zero_is_window = false;
+         window.addEventListener('unhandledrejection', function (e) {
              globalThis.observed_phase = e.eventPhase;
-             globalThis.current_is_document = (e.currentTarget === document);
+             globalThis.current_is_window = (e.currentTarget === window);
              var p = e.composedPath();
              globalThis.path_length = p.length;
-             globalThis.path_zero_is_document = (p[0] === document);
+             globalThis.path_zero_is_window = (p[0] === window);
          });
          (function () { Promise.reject('phase-test'); })();",
     )
@@ -411,19 +405,19 @@ fn rejection_event_phase_is_at_target_and_current_target_is_document() {
          not NONE (0) — synthetic event needs spec-consistent phase"
     );
     assert_eq!(
-        vm.get_global("current_is_document").unwrap(),
+        vm.get_global("current_is_window").unwrap(),
         JsValue::Boolean(true),
-        "PromiseRejectionEvent.currentTarget must equal document"
+        "PromiseRejectionEvent.currentTarget must equal window"
     );
     assert_eq!(
         vm.get_global("path_length").unwrap(),
         JsValue::Number(1.0),
-        "composedPath() must contain [document] (length 1)"
+        "composedPath() must contain [window] (length 1)"
     );
     assert_eq!(
-        vm.get_global("path_zero_is_document").unwrap(),
+        vm.get_global("path_zero_is_window").unwrap(),
         JsValue::Boolean(true),
-        "composedPath()[0] must be the document wrapper"
+        "composedPath()[0] must be the window wrapper"
     );
 
     vm.unbind();
@@ -447,7 +441,7 @@ fn no_listener_silently_falls_back_no_panic() {
     vm.unbind();
 }
 
-/// A `document` with a listener that logs the reasons, and a `log`.
+/// A `window` with a listener that logs the reasons, and a `log`.
 fn with_logging_vm(f: impl FnOnce(&mut Vm)) {
     let mut vm = Vm::new();
     let mut session = SessionCore::new();
@@ -458,7 +452,7 @@ fn with_logging_vm(f: impl FnOnce(&mut Vm)) {
     }
     vm.eval(
         "globalThis.log = [];
-         document.addEventListener('unhandledrejection', (e) => {
+         window.addEventListener('unhandledrejection', (e) => {
              e.preventDefault();
              log.push(String(e.reason));
          });",
@@ -481,11 +475,11 @@ fn log(vm: &mut Vm) -> String {
 fn the_report_is_a_task_with_its_own_checkpoints() {
     with_logging_vm(|vm| {
         vm.eval(
-            "document.addEventListener('unhandledrejection', (e) => {
+            "window.addEventListener('unhandledrejection', (e) => {
                  Promise.resolve().then(() => log.push('micro'));
                  Promise.reject('second');
              }, { once: true });
-             document.addEventListener('unhandledrejection', () => log.push('last'));
+             window.addEventListener('unhandledrejection', () => log.push('last'));
              window.addEventListener('message', (e) => log.push(e.data));
              Promise.reject('first');
              window.postMessage('message', '*');",
@@ -516,17 +510,18 @@ fn a_listener_that_always_rejects_does_not_hang_the_turn() {
                  globalThis.root = document.createElement('div');
                  document.appendChild(root);
                  globalThis.calls = 0;
-                 document.addEventListener('unhandledrejection', () => {{ calls++; {body} }});
+                 window.addEventListener('unhandledrejection', () => {{ if (++calls < 4) {{ {body} }} }});
                  Promise.reject('first');"
             ))
             .unwrap();
-            // Each `eval` reads the count before its own turn's report.
+            // The next turn needs no new script input.
             for expected in [1.0, 2.0, 3.0] {
                 assert_eq!(
-                    vm.eval("calls").unwrap(),
+                    vm.get_global("calls").unwrap(),
                     JsValue::Number(expected),
                     "{body}"
                 );
+                vm.inner.pump_once();
             }
         });
     }
@@ -560,7 +555,7 @@ fn a_rejection_passed_on_by_then_is_reported_once_for_the_derived_promise() {
         with_logging_vm(|vm| {
             vm.eval(&format!(
                 "globalThis.q = null;
-                 document.addEventListener('unhandledrejection', (e) => {{
+                 window.addEventListener('unhandledrejection', (e) => {{
                      log.push(e.promise === p ? 'source' : e.promise === q ? 'derived' : 'other');
                  }});
                  window.addEventListener('message', () => {{ {chain} }}, {{ once: true }});
@@ -604,7 +599,7 @@ fn a_queued_report_stays_with_its_document() {
             vm.unbind();
             unsafe { bind_vm(&mut vm, &mut session, &mut dom_a, root_a) };
         }
-        vm.eval("document.addEventListener('unhandledrejection', (e) => { e.preventDefault(); got.push(e.reason); });")
+        vm.eval("window.addEventListener('unhandledrejection', (e) => { e.preventDefault(); got.push(e.reason); });")
             .unwrap();
         assert_eq!(
             vm.eval("got.length").unwrap(),
@@ -621,7 +616,7 @@ fn the_rejected_promises_survive_collections_until_they_are_reported() {
     with_logging_vm(|vm| {
         vm.eval(
             "globalThis.ok = [];
-             document.addEventListener('unhandledrejection', (e) => {
+             window.addEventListener('unhandledrejection', (e) => {
                  for (let i = 0; i < 2000; i++) ({ i });
                  ok.push(e.promise instanceof Promise && e.reason.tag);
              });
@@ -686,7 +681,7 @@ fn a_custom_race_callback_throw_rejects_only_the_discarded_child() {
             input.constructor = { [Symbol.species]: Child };
             function C(e) { e(() => { throw 42 }, () => {}) }
             C.resolve = x => x;
-            document.addEventListener('unhandledrejection', e => {
+            window.addEventListener('unhandledrejection', e => {
                 log.push(e.promise === child ? 'child' : 'other');
             });
             Promise.race.call(C, [input]);
@@ -695,5 +690,70 @@ fn a_custom_race_callback_throw_rejects_only_the_discarded_child() {
         .unwrap();
         vm.eval("0").unwrap();
         assert_eq!(log(vm), "42,child");
+    });
+}
+
+#[test]
+fn late_catch_reports_once_on_window() {
+    with_logging_vm(|vm| {
+        vm.eval("document.addEventListener('unhandledrejection', () => log.push('document'));
+                 window.addEventListener('unhandledrejection', e => {
+                     log.push(e.isTrusted && !e.bubbles && e.cancelable && e instanceof PromiseRejectionEvent);
+                     if (e.reason === 'during') e.promise.catch(() => {});
+                 });
+                 window.addEventListener('rejectionhandled', e => {
+                     e.preventDefault();
+                     log.push(e.target === window && e.promise === p && e.reason === reason &&
+                              !e.cancelable && !e.defaultPrevented && e.isTrusted);
+                 });
+                 globalThis.reason = {};
+                 globalThis.p = Promise.reject(reason);
+                 Promise.reject('during');
+                 let early = Promise.reject('early');
+                 Promise.resolve().then(() => early.catch(() => {}));").unwrap();
+        vm.inner.collect_garbage();
+        vm.eval("p.catch(() => {}); p.catch(() => {}); log.push('sync');")
+            .unwrap();
+        assert_eq!(log(vm), "[object Object],true,during,true,sync,true");
+    });
+}
+
+#[test]
+fn late_notification_keeps_the_promise_alive_until_delivery() {
+    with_logging_vm(|vm| {
+        let JsValue::Object(handle) = vm
+            .eval(
+                "window.addEventListener('rejectionhandled', e => log.push(e.reason.tag));
+             globalThis.p = Promise.reject({tag: 'late'});
+             () => { p.catch(() => {}); p = null; }",
+            )
+            .unwrap()
+        else {
+            panic!("missing handler")
+        };
+        vm.inner.call(handle, JsValue::Undefined, &[]).unwrap();
+        vm.inner.drain_microtasks();
+        assert!(vm.inner.outstanding_rejections.is_empty());
+        vm.inner.collect_garbage();
+        vm.inner.pump_once();
+        assert_eq!(log(vm), "[object Object],late");
+    });
+}
+
+#[test]
+fn worker_reports_and_handles_on_its_global() {
+    use super::tests_worker::{with_worker_vm, WORKER_URL};
+    with_worker_vm("", WORKER_URL, true, |vm| {
+        vm.eval("globalThis.log = [];
+                 self.addEventListener('unhandledrejection', e => {
+                     e.preventDefault();
+                     log.push(e.target === self && e.cancelable && e.promise === p);
+                     if (e.reason === 1) Promise.reject(2);
+                 });
+                 self.addEventListener('rejectionhandled', e => log.push(e.target === self && e.reason === 1));
+                 globalThis.p = Promise.reject(1);").unwrap();
+        vm.inner.pump_once();
+        vm.eval("log.push('sync'); p.catch(() => {});").unwrap();
+        assert_eq!(log(vm), "true,false,sync,true");
     });
 }

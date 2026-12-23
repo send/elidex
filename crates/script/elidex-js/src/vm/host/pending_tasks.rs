@@ -155,11 +155,22 @@ pub(crate) enum PendingTask {
     /// (`natives_promise.rs`).  Being a task, it runs outside every other
     /// event's dispatch, and its listeners' microtasks end with it.
     NotifyRejectedPromises { promises: Vec<ObjectId> },
+    /// HTML §8.1.6.4 step 7. Keeps the promise alive until delivery.
+    RejectionHandled { promise: ObjectId },
 }
 
 // ---------------------------------------------------------------------------
 // Queue API on VmInner
 // ---------------------------------------------------------------------------
+
+impl PendingTask {
+    fn is_rejection_notification(&self) -> bool {
+        matches!(
+            self,
+            Self::NotifyRejectedPromises { .. } | Self::RejectionHandled { .. }
+        )
+    }
+}
 
 impl VmInner {
     /// Enqueue `task` for the next drain.  Producer-visible wrapper
@@ -174,6 +185,10 @@ impl VmInner {
     /// realm never sets the flag, so it is unaffected.
     pub(crate) fn queue_task(&mut self, task: PendingTask) {
         if self.worker_close_requested {
+            return;
+        }
+        if self.running_rejection_notification && task.is_rejection_notification() {
+            self.deferred_notifications.push_back(task);
             return;
         }
         self.pending_tasks.push_back(task);
@@ -195,9 +210,14 @@ impl VmInner {
         self.task_drain_depth = self.task_drain_depth.saturating_add(1);
         loop {
             while let Some(task) = self.pending_tasks.pop_front() {
+                self.running_rejection_notification = task.is_rejection_notification();
                 self.execute_task(task);
                 // Per §8.1.7.3: microtask checkpoint between tasks.
                 self.drain_microtasks();
+                if self.running_rejection_notification {
+                    self.flush_ce_reactions();
+                    self.running_rejection_notification = false;
+                }
             }
             // Dispatch a pending document selectionchange inside the drain-depth
             // bracket so listeners cannot re-enter the drain. See
@@ -230,6 +250,12 @@ impl VmInner {
     /// reactions, until neither leaves a task: a reaction can queue one
     /// (`postMessage`, a rejected promise), and no loop is woken for it.
     pub(crate) fn settle_tasks_and_reactions(&mut self) {
+        // The turn boundary is VM-defined. Notifications queued by a notification
+        // or its checkpoint wait for the next outer turn, in enqueue order.
+        if self.task_drain_depth == 0 && !self.deferred_notifications.is_empty() {
+            self.deferred_notifications.append(&mut self.pending_tasks);
+            std::mem::swap(&mut self.pending_tasks, &mut self.deferred_notifications);
+        }
         loop {
             self.drain_tasks();
             self.flush_ce_reactions();
@@ -241,7 +267,6 @@ impl VmInner {
                 break;
             }
         }
-        self.rejections_reported_this_turn = false;
     }
 
     #[allow(clippy::needless_pass_by_value)] // task is destructured then dropped; ownership matches a one-shot run
@@ -313,8 +338,10 @@ impl VmInner {
             } => {
                 super::history_events::dispatch_hashchange_task(self, old_url_sid, new_url_sid);
             }
+            PendingTask::RejectionHandled { promise } => {
+                self.fire_rejection_event(promise, false);
+            }
             PendingTask::NotifyRejectedPromises { promises } => {
-                self.rejections_reported_this_turn = true;
                 super::super::natives_promise::report_rejected_promises(self, &promises);
             }
         }

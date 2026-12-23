@@ -376,10 +376,11 @@ pub(crate) struct VmInner {
     /// Reentrancy guard — nonzero while a drain is in progress, so nested
     /// eval/listener calls don't reorder the rest of the queue.
     pub(crate) microtask_drain_depth: u32,
-    /// Rejected promises with no reject handler attached at settle time.
-    /// End-of-drain scan warns on entries still `Rejected && !handled`.
-    /// PromiseRejectionEvent dispatch ships with PR3.
+    /// HTML §8.1.4.7. Both lists contain only this VM's IDs. Document teardown
+    /// clears both, ordinary unbind preserves them for the same global.
     pub(crate) pending_rejections: Vec<ObjectId>,
+    /// Weak: GC removes dead IDs before their slots can be reused.
+    pub(crate) outstanding_rejections: HashSet<ObjectId>,
     /// Error.prototype (§20.5.3) — shared by Error and the built-in
     /// error subclasses (TypeError, RangeError, …, AggregateError).
     pub(crate) error_prototype: Option<ObjectId>,
@@ -2784,12 +2785,11 @@ pub(crate) struct VmInner {
     /// drain-depth invariant.
     #[cfg(feature = "engine")]
     pub(crate) task_drain_depth: u32,
-    /// Set from the task that reports rejected promises to the end of the
-    /// turn that runs it ([`Self::settle_tasks_and_reactions`]): promises
-    /// rejected meanwhile are reported in a later turn, so that a listener
-    /// that rejects a promise each time cannot keep the turn from ending.
+    /// Includes the checkpoint following the notification.
     #[cfg(feature = "engine")]
-    pub(crate) rejections_reported_this_turn: bool,
+    pub(crate) running_rejection_notification: bool,
+    #[cfg(feature = "engine")]
+    pub(crate) deferred_notifications: VecDeque<host::pending_tasks::PendingTask>,
 }
 
 /// The elidex-js bytecode VM.

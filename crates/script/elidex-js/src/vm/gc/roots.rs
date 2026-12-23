@@ -196,6 +196,9 @@ pub(super) struct GcRoots<'a> {
     /// dispatch step will read — tracing them here keeps the payload
     /// alive if GC triggers between `postMessage` and `drain_tasks`.
     #[cfg(feature = "engine")]
+    pub(super) deferred_notifications:
+        &'a std::collections::VecDeque<super::super::host::pending_tasks::PendingTask>,
+    #[cfg(feature = "engine")]
     pub(super) pending_tasks:
         &'a std::collections::VecDeque<super::super::host::pending_tasks::PendingTask>,
     /// Snapshot of currently-live CSSOM rule_ids per `<style>` entity,
@@ -461,7 +464,11 @@ pub(super) fn mark_roots(
     // burst, say) would otherwise collect a message payload whose
     // only reference lives inside a `PendingTask::PostMessage`.
     #[cfg(feature = "engine")]
-    for task in roots.pending_tasks {
+    for task in roots
+        .pending_tasks
+        .iter()
+        .chain(roots.deferred_notifications)
+    {
         match task {
             super::super::host::pending_tasks::PendingTask::PostMessage {
                 target_window_id,
@@ -522,6 +529,9 @@ pub(super) fn mark_roots(
             // `StringId`s (permanent StringPool entries), never a GC object —
             // nothing to trace between enqueue and drain.
             super::super::host::pending_tasks::PendingTask::HashChange { .. } => {}
+            super::super::host::pending_tasks::PendingTask::RejectionHandled { promise } => {
+                mark_object(*promise, obj_marks, work);
+            }
             super::super::host::pending_tasks::PendingTask::NotifyRejectedPromises { promises } => {
                 for &id in promises {
                     mark_object(id, obj_marks, work);

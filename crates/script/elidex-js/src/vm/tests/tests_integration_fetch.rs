@@ -440,7 +440,7 @@ fn body_mixin_unhandled_rejection_drained_by_vm() {
         "double-read r.text() must reject"
     );
     assert!(
-        state.handled,
+        !state.handled && vm.inner.outstanding_rejections.contains(&id),
         "unhandled double-read rejection must be drained — pre-R15 this stayed false because reject_promise_sync bypassed the queue"
     );
 }
@@ -484,10 +484,7 @@ fn fetch_unhandled_rejection_drained_by_vm() {
     // bypassed that queue entirely — so `fetch(url)` without a
     // trailing `.catch()` silently lost its error.  After R14
     // `fetch()` goes through `settle_promise` which enqueues on
-    // `pending_rejections`; the end-of-eval drain then marks
-    // `state.handled = true` after processing.  Observing
-    // `state.handled` post-eval proves the rejection made it
-    // through the queued path.
+    // `pending_rejections`, then the outstanding weak set.
     use super::super::value::{ObjectKind, PromiseStatus};
     let mut vm = Vm::new();
     vm.eval("globalThis.p = fetch('http://example.com/no-handle');")
@@ -510,8 +507,8 @@ fn fetch_unhandled_rejection_drained_by_vm() {
         "fetch() with no handle must reject"
     );
     assert!(
-        state.handled,
-        "unhandled fetch rejection must be drained (marked handled by the report) — pre-R14 this stayed false because `reject_promise_sync` bypassed the queue"
+        !state.handled && vm.inner.outstanding_rejections.contains(&id),
+        "unhandled fetch rejection must be drained — pre-R14 this stayed false because `reject_promise_sync` bypassed the queue"
     );
 }
 

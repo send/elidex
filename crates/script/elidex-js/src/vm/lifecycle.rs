@@ -633,6 +633,8 @@ impl Vm {
         // them.  The promises that wait for a report go with them.
         self.inner.pending_tasks.clear();
         self.inner.pending_rejections.clear();
+        self.inner.outstanding_rejections.clear();
+        self.inner.deferred_notifications.clear();
 
         // Un-bind the pointers + drop the per-turn caches as the final step.
         self.unbind();
