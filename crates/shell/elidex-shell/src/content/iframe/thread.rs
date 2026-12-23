@@ -52,18 +52,12 @@ pub(super) fn iframe_thread_main(
 
     let mut last_frame = Instant::now();
     let mut awaiting_frame = false;
+    let mut dirty = true;
     let frame_interval = Duration::from_millis(16);
 
     loop {
-        let timeout = pipeline
-            .runtime
-            .next_timer_deadline()
-            .map_or(Duration::from_millis(100), |d| {
-                d.saturating_duration_since(Instant::now())
-                    .max(Duration::from_millis(1))
-            })
-            .min(frame_interval);
-
+        let timeout = frame_timeout(&pipeline, frame_interval);
+        let before = pipeline.render_inputs();
         match channel.recv_timeout(timeout) {
             Ok(msg) => match msg {
                 BrowserToIframe::Shutdown => break,
@@ -86,7 +80,7 @@ pub(super) fn iframe_thread_main(
                     if generation == pipeline.generation {
                         awaiting_frame = false;
                         if admitted {
-                            pipeline.advance_animation_frame(Instant::now());
+                            dirty |= pipeline.advance_animation_frame(Instant::now());
                         }
                     }
                 }
@@ -134,7 +128,8 @@ pub(super) fn iframe_thread_main(
 
         // Frame tick: run queued tasks, drain timers.
         let now = Instant::now();
-        super::render::pump_child_tasks(&mut pipeline, now);
+        pipeline.pump_tasks_and_due_timers();
+        dirty |= pipeline.render_changed(&before);
 
         // Re-render and send updated display list.
         let dt = now.duration_since(last_frame);
@@ -145,13 +140,31 @@ pub(super) fn iframe_thread_main(
                     .send(IframeToBrowser::RequestFrame(pipeline.generation))
                     .is_ok();
             }
-            crate::re_render(&mut pipeline);
+            if !dirty {
+                continue;
+            }
+            dirty = false;
+            pipeline.render_after_tasks();
             let _ = channel.send(IframeToBrowser::DisplayListReady {
                 display_list: pipeline.display_list.clone(),
                 needs_animation_frame: pipeline.needs_animation_frame(),
             });
         }
     }
+}
+
+fn frame_timeout(
+    pipeline: &crate::PipelineResult,
+    interval: std::time::Duration,
+) -> std::time::Duration {
+    pipeline
+        .runtime
+        .next_timer_deadline()
+        .map_or(interval, |d| {
+            d.saturating_duration_since(std::time::Instant::now())
+                .max(std::time::Duration::from_millis(1))
+                .min(interval)
+        })
 }
 
 // ---------------------------------------------------------------------------

@@ -23,6 +23,7 @@ mod gpu;
 pub mod ipc;
 pub(crate) mod key_map;
 mod pipeline;
+mod task_turn;
 pub use pipeline::{build_pipeline_interactive, PreEvalFrameInputs, PreEvalFrameState};
 // `pub(crate)` builders keep their crate-only visibility across the move — the
 // re-export mirrors the original in-`lib.rs` `pub(crate) fn` reach so every
@@ -206,15 +207,19 @@ pub fn build_pipeline(html: &str, css: &str) -> elidex_render::DisplayList {
 const MAX_STATIC_MESSAGE_TURNS: usize = 32;
 
 fn finish_static_tasks(result: &mut PipelineResult) {
-    if !result.runtime.has_queued_tasks() {
-        return;
-    }
+    let mut changed = false;
     for _ in 0..MAX_STATIC_MESSAGE_TURNS {
-        if !result.run_queued_tasks() {
+        let Some(dirty) = result.pump_host_turn() else {
+            break;
+        };
+        changed |= dirty;
+        if !result.runtime.has_queued_tasks() {
             break;
         }
     }
-    re_render(result);
+    if changed {
+        result.render_after_tasks();
+    }
     if result.runtime.has_queued_tasks() {
         eprintln!(
             "[build_pipeline] tasks remain after {MAX_STATIC_MESSAGE_TURNS} additional turns"
@@ -738,6 +743,8 @@ impl PipelineResult {
 /// is usually EMPTY — VM-native mutations write the `EcsDom` directly and never
 /// enter `SessionCore::pending`, so a record stream would starve those consumers.
 pub(crate) fn re_render(result: &mut PipelineResult) {
+    #[cfg(test)]
+    RENDER_PASSES.with(|n| n.set(n.get() + 1));
     // Flush applies buffered mutations to the DOM. `flush` runs OUTSIDE any
     // batch bracket — it takes `&mut dom`, which the bound `*mut dom` aliasing
     // contract forbids overlapping (§4.1). It returns a flat record stream (a
@@ -872,3 +879,11 @@ pub fn run_url(url_str: &str) -> Result<(), Box<dyn std::error::Error>> {
 
     Ok(())
 }
+
+#[cfg(test)]
+thread_local! {
+    static RENDER_PASSES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+const TURN_TIMER_PAGE: &str = "<body>WAIT<script>onmessage=e=>{if(e.data<2)postMessage(e.data+1,'*');else setTimeout(()=>document.body.textContent='OK',0)};postMessage(0,'*')</script>";

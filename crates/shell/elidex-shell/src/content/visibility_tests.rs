@@ -704,3 +704,64 @@ fn child_tasks_run_every_turn_and_repaint_the_child() {
         assert!(painted || !visible, "visible: {visible}");
     }
 }
+
+#[test]
+fn posted_turns_only_render_changes() {
+    for child in [true, false] {
+        for mutate in [false, true] {
+            let (mut state, _browser) =
+                build_test_content_state_with_url("<body><iframe></iframe></body>", base());
+            let frame = iframe_entity(&state);
+            state
+                .pipeline
+                .dom
+                .set_attribute(frame, "srcdoc", "<body>child</body>");
+            iframe::rescan_iframes_by_diff(&mut state);
+            state.re_render();
+            let p = if child {
+                let iframe::IframeHandle::InProcess(ip) =
+                    &mut state.iframes.get_mut(frame).unwrap().handle
+                else {
+                    panic!()
+                };
+                &mut ip.pipeline
+            } else {
+                &mut state.pipeline
+            };
+            assert!(p
+                .eval_script(&format!(
+                    "onmessage=e=>{{
+                if ({mutate} && e.data===50) document.body.setAttribute('class','changed');
+                if(e.data<100) postMessage(e.data+1,'*')
+            }};postMessage(0,'*')"
+                ))
+                .outcome
+                .is_ok());
+            crate::RENDER_PASSES.with(|n| n.set(0));
+            let mut last = Instant::now();
+            for _ in 0..100 {
+                assert!(super::event_loop::pump_turn(&mut state, &mut last).is_continue());
+                let p = if child {
+                    &in_process_entry(&state).pipeline
+                } else {
+                    &state.pipeline
+                };
+                if !p.runtime.has_queued_tasks() {
+                    break;
+                }
+            }
+            let p = if child {
+                &in_process_entry(&state).pipeline
+            } else {
+                &state.pipeline
+            };
+            assert!(!p.runtime.has_queued_tasks());
+            let count = crate::RENDER_PASSES.with(std::cell::Cell::get);
+            assert_eq!(
+                count,
+                u32::from(mutate) * (1 + u32::from(child)),
+                "child={child} mutate={mutate}"
+            );
+        }
+    }
+}

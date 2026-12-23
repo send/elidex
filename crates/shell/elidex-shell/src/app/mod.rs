@@ -683,13 +683,17 @@ impl App {
         let Some(state) = &mut self.interactive else {
             return false;
         };
-        if !state.pipeline.run_queued_tasks() {
+        let Some(changed) = state.pipeline.pump_host_turn() else {
             return false;
+        };
+        if changed {
+            state.pipeline.render_after_tasks();
         }
-        crate::re_render(&mut state.pipeline);
         self.process_pending_navigation();
-        if let Some(render) = &self.render_state {
-            render.window.request_redraw();
+        if changed {
+            if let Some(render) = &self.render_state {
+                render.window.request_redraw();
+            }
         }
         elidex_script_session::HostDriver::has_queued_tasks(&self.inline_state().pipeline.runtime)
     }

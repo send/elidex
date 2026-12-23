@@ -679,3 +679,21 @@ fn inline_wait_pumps_one_generation_and_applies_navigation() {
     assert!(!app.pump_inline_tasks());
     assert!(current_url(&app).unwrap().ends_with("#done"));
 }
+
+#[test]
+fn inline_turn_runs_its_due_timer() {
+    let mut app = app_at(crate::TURN_TIMER_PAGE, base());
+    app.pump_inline_tasks();
+    let p = &mut app.inline_state_mut().pipeline;
+    let body = p.dom.query_by_tag("body")[0];
+    let text = p.dom.get_first_child(body).unwrap();
+    assert_eq!(
+        p.dom
+            .world()
+            .get::<&elidex_ecs::TextContent>(text)
+            .unwrap()
+            .0
+            .to_scalar(),
+        "OK"
+    );
+}

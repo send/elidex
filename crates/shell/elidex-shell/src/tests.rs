@@ -823,3 +823,53 @@ fn interactive_and_static_message_turns() {
     assert!(result.run_queued_tasks());
     assert!(!result.run_queued_tasks());
 }
+
+#[test]
+fn static_turn_runs_its_due_timer() {
+    let mut p = build_pipeline_interactive(TURN_TIMER_PAGE, "");
+    finish_static_tasks(&mut p);
+    assert_eq!(
+        get_text_content(&p.dom, p.dom.query_by_tag("body")[0]),
+        "OK"
+    );
+}
+
+#[test]
+fn message_effects_without_tree_edits_request_render() {
+    for action in [
+        "document.getElementById('x').value='new'",
+        "document.getElementById('x').focus()",
+        "window.scrollTo(0, 100)",
+        "document.getElementById('c').getContext('2d').fillRect(0,0,10,10)",
+    ] {
+        let mut p =
+            build_pipeline_interactive("<body><input id=x><canvas id=c></canvas></body>", "");
+        assert!(p.eval_script(&format!("onmessage=e=>{{if(e.data===0)postMessage(1,'*');else {{{action}}}}};postMessage(0,'*')")).outcome.is_ok());
+        assert_eq!(p.pump_host_turn(), Some(true), "{action}");
+        p.render_after_tasks();
+        assert!(!p.runtime.has_pending_scroll() && !p.has_dirty_canvas());
+    }
+    let mut p = build_pipeline_interactive("<body></body>", "");
+    let before = p.render_inputs();
+    p.viewport.width += 1.;
+    assert!(p.render_changed(&before));
+}
+
+#[test]
+fn unbinding_after_panic_releases_the_task_turn() {
+    let mut p = build_pipeline_interactive("<body></body>", "");
+    let calls = std::sync::atomic::AtomicUsize::new(0);
+    p.runtime.install_window_inbox(move |_| {
+        assert_ne!(calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed), 1);
+        Vec::new()
+    });
+    let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        p.eval_script("onmessage=()=>postMessage(1,'*');postMessage(0,'*')")
+    }));
+    assert!(panic.is_err());
+    assert!(p
+        .eval_script("globalThis.done=0; onmessage=()=>done++;postMessage(2,'*')")
+        .outcome
+        .is_ok());
+    assert_eq!(p.runtime.eval_f64("done"), 1.);
+}
