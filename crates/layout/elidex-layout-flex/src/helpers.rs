@@ -7,7 +7,7 @@ use elidex_layout_block::{
 };
 use elidex_plugin::{BoxSizing, ComputedStyle, Visibility};
 
-use super::{resolve_flex_basis, FlexContext, FlexItem};
+use super::{main_size, resolve_flex_basis, FlexContext, FlexItem};
 
 /// Compute padding+border on main and cross axes.
 pub(crate) fn compute_pb(
@@ -114,6 +114,7 @@ pub(crate) fn collect_flex_items(
         // CSS Flexbox §9.2 step 3(B): flex-basis: content → max-content size.
         // flex-basis: auto with width: auto → layout at container width.
         let is_content_basis = child_style.flex_basis.is_content();
+        let mut measured = None;
         let hypo_main = if let Some(px) = basis {
             sanitize(px).max(0.0)
         } else {
@@ -130,10 +131,12 @@ pub(crate) fn collect_flex_items(
                 basis: ctx.item_basis(),
                 ..LayoutInput::probe(env, probe_width)
             };
-            let child_lb = env.dispatch.layout(dom, child, &child_input).layout_box;
+            let outcome = env.dispatch.layout(dom, child, &child_input);
+            let child_lb = &outcome.layout_box;
             if ctx.horizontal {
                 child_lb.content.size.width
             } else {
+                measured = Some(main_size::content_height(&outcome, &child_style));
                 child_lb.content.size.height
             }
         };
@@ -168,7 +171,7 @@ pub(crate) fn collect_flex_items(
         let preferred_cross = cross
             .specified(reference, pb_cross)
             .map(|size| clamp_min_max(size, min_cross, max_cross));
-        items.push(FlexItem {
+        let mut item = FlexItem {
             min_cross,
             max_cross,
             entity: child,
@@ -176,6 +179,7 @@ pub(crate) fn collect_flex_items(
             order: child_style.order,
             flex_base_size,
             hypo_main,
+            main_contribution: hypo_main,
             grow: child_style.flex_grow,
             shrink: child_style.flex_shrink,
             margin,
@@ -197,7 +201,12 @@ pub(crate) fn collect_flex_items(
             collapsed,
             first_baseline: None,
             margin_cross_start,
-        });
+        };
+        if matches!(ctx.main_sizing, main_size::MainSizing::MaxContent { .. }) {
+            item.main_contribution =
+                main_size::main_contribution(dom, &item, &child_style, measured, ctx, env);
+        }
+        items.push(item);
     }
     items
 }
