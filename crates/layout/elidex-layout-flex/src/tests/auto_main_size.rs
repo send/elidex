@@ -106,7 +106,8 @@ thread_local! {
 }
 
 /// An item is measured only where its base size, its automatic minimum or its contribution
-/// depends on the content, and then once for all of them.
+/// depends on the content, and then once for all of them. In a vertical writing mode the
+/// automatic minimum has its own measurement: `[horizontal, vertical]`.
 #[test]
 fn an_item_is_measured_once_for_the_main_size() {
     let dispatch = elidex_layout_block::FormattingDispatch::new(
@@ -125,48 +126,51 @@ fn an_item_is_measured_once_for_the_main_size() {
     let none = Dimension::ZERO;
     for (container, basis, height, min, grow, shrink, want) in [
         // The flex base size is measured.
-        (&auto, &FlexBasis::Auto, &auto, &none, 0., 1., 1),
-        (&auto, &FlexBasis::Auto, &auto, &none, 1., 1., 1),
+        (&auto, &FlexBasis::Auto, &auto, &none, 0., 1., [1, 1]),
+        (&auto, &FlexBasis::Auto, &auto, &none, 1., 1., [1, 1]),
         // `height` is the base size and the contribution.
-        (&auto, &FlexBasis::Auto, &fixed, &none, 0., 1., 0),
-        (&auto, &zero, &auto, &none, 0., 0., 0),
-        (&auto, &zero, &auto, &none, 1., 1., 1),
+        (&auto, &FlexBasis::Auto, &fixed, &none, 0., 1., [0, 0]),
+        (&auto, &zero, &auto, &none, 0., 0., [0, 0]),
+        (&auto, &zero, &auto, &none, 1., 1., [1, 1]),
         // The container's height does not depend on the content.
-        (&fixed, &zero, &auto, &none, 1., 1., 0),
+        (&fixed, &zero, &auto, &none, 1., 1., [0, 0]),
         // The automatic minimum.
-        (&fixed, &zero, &auto, &auto, 1., 1., 1),
-        (&fixed, &FlexBasis::Auto, &auto, &auto, 1., 1., 1),
-        (&fixed, &FlexBasis::Auto, &fixed, &auto, 0., 1., 1),
-        (&auto, &zero, &auto, &auto, 1., 1., 1),
-        (&auto, &FlexBasis::Auto, &auto, &auto, 1., 1., 1),
+        (&fixed, &zero, &auto, &auto, 1., 1., [1, 1]),
+        (&fixed, &FlexBasis::Auto, &auto, &auto, 1., 1., [1, 2]),
+        (&fixed, &FlexBasis::Auto, &fixed, &auto, 0., 1., [1, 1]),
+        (&auto, &zero, &auto, &auto, 1., 1., [1, 2]),
+        (&auto, &FlexBasis::Auto, &auto, &auto, 1., 1., [1, 2]),
     ] {
-        let item = ComputedStyle {
-            height: height.clone(),
-            min_height: min.clone(),
-            flex_basis: basis.clone(),
-            flex_grow: grow,
-            flex_shrink: shrink,
-            ..flex_item(10., 0.)
-        };
-        let owner = ComputedStyle {
-            height: container.clone(),
-            ..column()
-        };
-        let (mut dom, root, _) = make_flex_dom(owner, &[item]);
-        MEASURED.set(0);
-        do_layout_flex(
-            &mut dom,
-            root,
-            100.,
-            None,
-            Point::ZERO,
-            &FontDatabase::new(),
-            0,
-            dispatch,
-        );
+        let got = [WritingMode::HorizontalTb, WritingMode::VerticalLr].map(|writing_mode| {
+            let item = ComputedStyle {
+                writing_mode,
+                height: height.clone(),
+                min_height: min.clone(),
+                flex_basis: basis.clone(),
+                flex_grow: grow,
+                flex_shrink: shrink,
+                ..flex_item(10., 0.)
+            };
+            let owner = ComputedStyle {
+                height: container.clone(),
+                ..column()
+            };
+            let (mut dom, root, _) = make_flex_dom(owner, &[item]);
+            MEASURED.set(0);
+            do_layout_flex(
+                &mut dom,
+                root,
+                100.,
+                None,
+                Point::ZERO,
+                &FontDatabase::new(),
+                0,
+                dispatch,
+            );
+            MEASURED.get()
+        });
         assert_eq!(
-            MEASURED.get(),
-            want,
+            got, want,
             "{container:?} {basis:?} {height:?} {min:?} {grow} {shrink}"
         );
     }

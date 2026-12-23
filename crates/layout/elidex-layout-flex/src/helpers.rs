@@ -159,6 +159,9 @@ pub(crate) fn collect_flex_items(
                 .min(preferred.unwrap_or(f32::INFINITY))
                 .min(max_main);
         } else {
+            // On a vertical main axis only an item in a vertical writing mode comes here. That
+            // axis is its inline axis, so the minimum is a min-content size, which a layout at
+            // the real width does not give (`#11-flex-automatic-minimum-measured-at-1px`).
             min_main = compute_automatic_minimum(dom, child, &child_style, ctx, env, pb_main);
             // #11-flex-automatic-minimum-uses-specified-size: retain the existing border-box adjustment until the probe ignores the preferred main size.
             if child_style.box_sizing == BoxSizing::BorderBox {
