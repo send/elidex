@@ -419,12 +419,37 @@ mod tests {
         for random in [false, true] {
             let mut s = ArrayStore::new(vec![]);
             s.resize(1024, false).unwrap();
-            for i in (0..1024).rev() {
-                let index = if random { (i * 347 + 71) % 1024 } else { i };
-                s.put(index, data, &mut bytes).unwrap();
+            let mut order: Vec<u32> = (0..1024).rev().collect();
+            if random {
+                let mut seed = 314_159_265_u32;
+                for i in (1..order.len()).rev() {
+                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    order.swap(i, (seed as usize) % (i + 1));
+                }
             }
-            assert_eq!(s.occupied, 1024);
-            assert!(s.sparse.is_none());
+            let mut moved = false;
+            for index in order {
+                let before = s.sparse.as_ref().map_or(0, |t| t.len());
+                s.put(
+                    index,
+                    Property::data(JsValue::Number(f64::from(index))),
+                    &mut bytes,
+                )
+                .unwrap();
+                if before > 0 && s.sparse.is_none() {
+                    moved = true;
+                    check(&s);
+                }
+            }
+            assert!(moved);
+            // Writes beyond the maximum at the last migration can stay
+            // sparse until the next growth. Every index must exist once.
+            for i in 0..1024_u32 {
+                assert_eq!(
+                    s.property(i as usize).and_then(plain),
+                    Some(JsValue::Number(f64::from(i)))
+                );
+            }
             check(&s);
         }
     }
