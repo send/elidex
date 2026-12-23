@@ -620,3 +620,29 @@ fn only_a_collapsed_item_makes_a_second_round() {
     assert_eq!(layouts(&[stated, collapsed], 0), 1);
     assert_eq!(layouts(&[auto, collapsed], 1), 2);
 }
+
+/// The collapsed item has a width of 0, and a child with a stated width lies over the visible
+/// item. Both are invisible and take no hit.
+#[test]
+fn a_collapsed_item_and_its_child_are_not_hit() {
+    for (child, width) in [("height:60px", 0.), ("width:100px;height:60px", 100.)] {
+        let mut page = Page::new();
+        let body = page.body;
+        let collapsed = format!("width:100px;height:60px;visibility:collapse>{child}");
+        let (row, items) = flex(
+            &mut page,
+            body,
+            "width:300px",
+            &["width:50px;height:20px", &collapsed],
+        );
+        page.layout();
+        let child = page.dom.composed_children(items[1])[0];
+        assert_eq!(rect(&page, items[1], row), [0., 0., 0., 60.]);
+        assert_eq!(rect(&page, child, row), [0., 0., width, 60.]);
+        let hit = |x, y| crate::hit_test(&page.dom, Point::new(x, y)).map(|hit| hit.entity);
+        assert_eq!(hit(0., 0.), Some(items[0]), "{width}");
+        assert_eq!(hit(10., 10.), Some(items[0]), "{width}");
+        assert_eq!(hit(60., 10.), Some(row), "{width}");
+        assert_eq!(hit(10., 40.), Some(row), "{width}");
+    }
+}

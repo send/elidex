@@ -312,7 +312,7 @@ fn is_block_or_float(dom: &EcsDom, entity: Entity) -> bool {
 mod tests {
     use super::*;
     use elidex_ecs::Attributes;
-    use elidex_plugin::{EdgeSizes, Point, Position, Rect, Vector};
+    use elidex_plugin::{EdgeSizes, Point, Position, Rect, Vector, Visibility};
 
     fn elem(dom: &mut EcsDom, tag: &str) -> Entity {
         dom.create_element_ownerless_fixture(tag, Attributes::default())
@@ -453,49 +453,117 @@ mod tests {
         assert_eq!(hit_test(&dom, Point::new(50.0, 50.0)), None);
     }
 
-    /// A collapsed flex item and its child have boxes of width 0 (CSS Flexbox 1 §4.4).
-    #[test]
-    fn collapsed_flex_item_no_hit() {
-        use elidex_plugin::{Dimension::Length, Visibility::Collapse};
-        let mut dom = EcsDom::new();
-        let mut parent = dom.create_document_root();
-        let mut add = |parent, style: ComputedStyle| {
-            let e = elem(&mut dom, "div");
-            let _ = dom.append_child(parent, e);
-            let _ = dom.world_mut().insert_one(e, style);
-            e
-        };
-        let block = |width, height| ComputedStyle {
+    /// An element with a box and a `visibility`.
+    fn boxed(dom: &mut EcsDom, parent: Entity, rect: Rect, visibility: Visibility) -> Entity {
+        let e = elem(dom, "div");
+        let _ = dom.append_child(parent, e);
+        let style = ComputedStyle {
             display: Display::Block,
-            width,
-            height: Length(height),
+            visibility,
             ..Default::default()
         };
-        let auto = elidex_plugin::Dimension::Auto;
-        parent = add(
-            parent,
-            ComputedStyle {
-                display: Display::Flex,
-                ..Default::default()
-            },
+        let _ = dom.world_mut().insert_one(e, style);
+        set_layout(
+            dom,
+            e,
+            rect.origin.x,
+            rect.origin.y,
+            rect.size.width,
+            rect.size.height,
         );
-        let visible = add(parent, block(Length(50.0), 20.0));
-        let mut style = block(Length(100.0), 60.0);
-        style.visibility = Collapse;
-        let collapsed = add(parent, style);
-        let mut style = block(auto, 60.0);
-        style.visibility = Collapse;
-        let child = add(collapsed, style);
-        let viewport = elidex_plugin::Size::new(300.0, 200.0);
-        crate::layout_tree(&mut dom, viewport, &elidex_text::FontDatabase::new());
+        e
+    }
 
-        for e in [collapsed, child] {
-            let bb = dom.world().get::<&LayoutBox>(e).unwrap().border_box();
-            assert_eq!(bb, Rect::new(0.0, 0.0, 0.0, 60.0));
+    #[test]
+    fn invisible_box_no_hit() {
+        for visibility in [Visibility::Hidden, Visibility::Collapse] {
+            let mut dom = EcsDom::new();
+            let doc = dom.create_document_root();
+            let rect = Rect::new(0.0, 0.0, 100.0, 100.0);
+            let behind = boxed(&mut dom, doc, rect, Visibility::Visible);
+            let _invisible = boxed(&mut dom, doc, rect, visibility);
+            let hit = hit_test(&dom, Point::new(50.0, 50.0));
+            assert_eq!(hit, Some(HitTestResult { entity: behind }));
         }
+    }
+
+    #[test]
+    fn visible_child_of_invisible_box_hit() {
+        let mut dom = EcsDom::new();
+        let doc = dom.create_document_root();
+        let outer = Rect::new(0.0, 0.0, 100.0, 100.0);
+        let inner = Rect::new(20.0, 20.0, 20.0, 20.0);
+        let behind = boxed(&mut dom, doc, outer, Visibility::Visible);
+        let hidden = boxed(&mut dom, doc, outer, Visibility::Hidden);
+        let child = boxed(&mut dom, hidden, inner, Visibility::Visible);
         let hit = |x, y| hit_test(&dom, Point::new(x, y)).map(|hit| hit.entity);
-        assert_eq!(hit(0.0, 0.0), Some(visible));
-        assert_eq!(hit(0.0, 40.0), Some(parent));
+        assert_eq!(hit(30.0, 30.0), Some(child));
+        assert_eq!(hit(60.0, 60.0), Some(behind));
+    }
+
+    /// Each box counts by its own value.
+    #[test]
+    fn invisible_child_of_visible_box_no_hit() {
+        let mut dom = EcsDom::new();
+        let doc = dom.create_document_root();
+        let rect = Rect::new(0.0, 0.0, 100.0, 100.0);
+        let parent = boxed(&mut dom, doc, rect, Visibility::Visible);
+        let _child = boxed(&mut dom, parent, rect, Visibility::Hidden);
+        let hit = hit_test(&dom, Point::new(50.0, 50.0));
+        assert_eq!(hit, Some(HitTestResult { entity: parent }));
+    }
+
+    /// An inline box with text, and a replaced box, in a line of a visible block.
+    #[test]
+    fn invisible_inline_and_replaced_box_no_hit() {
+        for (tag, visibility) in [
+            ("span", Visibility::Visible),
+            ("span", Visibility::Hidden),
+            ("iframe", Visibility::Visible),
+            ("iframe", Visibility::Hidden),
+        ] {
+            let mut dom = EcsDom::new();
+            let doc = dom.create_document_root();
+            let fonts = ["Arial", "Helvetica", "Liberation Sans", "DejaVu Sans"];
+            let style = |display, visibility| ComputedStyle {
+                display,
+                visibility,
+                font_family: fonts.iter().map(|&f| f.to_string()).collect(),
+                ..Default::default()
+            };
+            let block = elem(&mut dom, "div");
+            assert!(dom.append_child(doc, block));
+            let _ = dom
+                .world_mut()
+                .insert_one(block, style(Display::Block, Visibility::Visible));
+            let inline = elem(&mut dom, tag);
+            assert!(dom.append_child(block, inline));
+            let _ = dom
+                .world_mut()
+                .insert_one(inline, style(Display::Inline, visibility));
+            if tag == "iframe" {
+                let data = elidex_ecs::IframeData::default();
+                let _ = dom.world_mut().insert_one(inline, data);
+            } else {
+                let text = dom.create_text_ownerless_fixture("some text");
+                assert!(dom.append_child(inline, text));
+            }
+            let viewport = elidex_plugin::Size::new(800.0, 600.0);
+            crate::layout_tree(&mut dom, viewport, &elidex_text::FontDatabase::new());
+
+            let bb = dom.world().get::<&LayoutBox>(inline).unwrap().border_box();
+            assert!(
+                bb.size.width > 10.0 && bb.size.height > 5.0,
+                "{tag}: {bb:?}"
+            );
+            let entity = if visibility == Visibility::Visible {
+                inline
+            } else {
+                block
+            };
+            let hit = hit_test(&dom, bb.center());
+            assert_eq!(hit, Some(HitTestResult { entity }), "{tag} {visibility:?}");
+        }
     }
 
     #[test]
