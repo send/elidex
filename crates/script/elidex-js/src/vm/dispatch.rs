@@ -536,6 +536,16 @@ impl VmInner {
                     self.complete_inline_frame(val, entry_frame_depth)?;
                 }
                 Op::ReturnUndefined => {
+                    // The compiler emits this op only where a body ends, so
+                    // every statement has finished: the frame holds its
+                    // locals and nothing else. A value above them was left by
+                    // an expression or statement that is not balanced.
+                    debug_assert_eq!(
+                        self.stack.len() - self.frames[frame_idx].base,
+                        self.compiled_functions[func_id.0 as usize].local_count as usize,
+                        "operands left at the end of function {:?}",
+                        self.compiled_functions[func_id.0 as usize].name,
+                    );
                     if frame_idx == entry_frame_depth {
                         let return_val = match self.frames[frame_idx].kind {
                             // ECMA-262 §16.1.6 ScriptEvaluation step 13.a +

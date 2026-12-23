@@ -13,7 +13,7 @@ use elidex_script_session::HostDriver;
 use crate::ipc::{BrowserToContent, ContentToBrowser};
 
 use super::message_dispatch::handle_message;
-use super::{dispatch_message_event, iframe, ContentState, DEFAULT_POLL_INTERVAL, FRAME_INTERVAL};
+use super::{iframe, ContentState, DEFAULT_POLL_INTERVAL, FRAME_INTERVAL};
 
 pub(super) fn run_event_loop(state: &mut ContentState) {
     let mut last_frame = Instant::now();
@@ -259,9 +259,10 @@ pub(super) fn pump_turn(state: &mut ContentState, last_frame: &mut Instant) -> C
 
         // === Step 5: frame tick (animations / timers / iframe / network / render) ===
         // Every JS phase that may STAGE a nav intent (drained by the step-6 bottom
-        // drain): `drain_timers`, `dispatch_message_event`, `tick_network`,
+        // drain): `drain_timers`, `WindowInbox::deliver`, `tick_network`,
         // `drain_worker_messages`, plus the re-render.
         let now = Instant::now();
+        let mut render = crate::task_turn::TurnRender::default();
         let mut needs_render = iframe::advance_document_animation_frames(state, now);
 
         if state
@@ -270,8 +271,7 @@ pub(super) fn pump_turn(state: &mut ContentState, last_frame: &mut Instant) -> C
             .next_timer_deadline()
             .is_some_and(|d| d <= now)
         {
-            state.pipeline.drain_timers();
-            needs_render = true;
+            state.pipeline.pump_into(&mut render);
         }
 
         if state
@@ -280,11 +280,10 @@ pub(super) fn pump_turn(state: &mut ContentState, last_frame: &mut Instant) -> C
         {
             *last_frame = now;
         }
-        for (target, msg) in state.iframes.inbox.take() {
-            if state.iframes.inbox.permits(&state.pipeline, &target, &msg) {
-                dispatch_message_event(state, &msg.data, &msg.origin.serialize());
-            }
-        }
+        state
+            .iframes
+            .inbox
+            .deliver(&mut state.pipeline, &mut render);
 
         for change in state.pipeline.runtime.take_pending_storage_changes() {
             let _ = state.channel.send(ContentToBrowser::StorageChanged {
@@ -405,13 +404,16 @@ pub(super) fn pump_turn(state: &mut ContentState, last_frame: &mut Instant) -> C
         // driven DOM mutation is restored by the inclusive-descendants version-
         // delta below (stage 2d-2), which subsumed the boa per-drain `has_js_events`
         // bool this block used to carry.
+        render.before_tasks(&state.pipeline);
         state.pipeline.tick_network();
 
         // §4.3.8: worker-drive needs_render now comes from the version-delta (stage 2d-2).
+        render.before_tasks(&state.pipeline);
         state.pipeline.drain_worker_messages();
 
-        iframe::run_iframe_tasks(state);
-        iframe::tick_iframe_timers(state, now);
+        needs_render |= render.needs_render(&state.pipeline);
+
+        iframe::tick_iframe_timers(state);
 
         if state.update_caret_blink() {
             needs_render = true;
@@ -430,17 +432,8 @@ pub(super) fn pump_turn(state: &mut ContentState, last_frame: &mut Instant) -> C
             needs_render = true;
         }
 
-        // §4.3.8: two render effects bump NO DOM-tree version, so the delta above
-        // misses a turn whose ONLY visible effect is one of them — restore the
-        // explicit render-dirty signal the pre-flip loop carried. Both drain
-        // INSIDE `re_render` (scroll via `take_pending_scroll`, canvas via
-        // `sync_dirty_canvases`), so a pure-async handler (WS/SSE/worker/
-        // postMessage) that only `scrollTo`s or draws a canvas would otherwise
-        // leave `needs_render` false and stall until a later render/interaction.
-        // PEEK, don't consume — `re_render` stays the single drain point.
-        if state.pipeline.runtime.has_pending_scroll() || state.pipeline.has_dirty_canvas() {
-            needs_render = true;
-        }
+        needs_render |=
+            state.pipeline.runtime.has_pending_scroll() || state.pipeline.has_dirty_canvas();
 
         // §4.3.8: an in-process child's rendering update runs only inside the parent's
         // (`re_render_all_iframes`), so a child `needs_render` (child timer, late
@@ -459,7 +452,7 @@ pub(super) fn pump_turn(state: &mut ContentState, last_frame: &mut Instant) -> C
         // Phase 1 (§7.4.2 last-wins navigation / §7.4.4 synchronous history
         // updates) — the R9 BOTTOM drain, the FULL `drain_synchronous_phase` (1a
         // window-opens + 1b same-document sync + 1c CROSS-document nav), run AFTER
-        // every frame-tick JS phase above: `drain_timers`, `dispatch_message_event`
+        // every frame-tick JS phase above: `drain_timers`, `WindowInbox::deliver`
         // (postMessage), `tick_network` (fetch callbacks), `drain_worker_messages`,
         // and any non-input step-4 held message handler (e.g. a
         // `resize`/`visibilitychange` listener). Any of those callbacks may call

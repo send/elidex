@@ -2776,24 +2776,13 @@ pub(crate) struct VmInner {
     /// unbind.
     #[cfg(feature = "engine")]
     pub(crate) worker_entities: HashMap<elidex_api_workers::WorkerId, elidex_ecs::Entity>,
-    /// HTML §8.1.7.1 same-window task queue.  Currently populated only
-    /// by `window.postMessage`; drained at the end of every
-    /// `VmInner::eval` after the microtask flush.  See
-    /// [`host::pending_tasks`] for the full task shape and GC
-    /// contract.
+    /// HTML §8.1.7.1. Both queues are traced and survive an ordinary unbind.
     #[cfg(feature = "engine")]
     pub(crate) pending_tasks: VecDeque<host::pending_tasks::PendingTask>,
-    /// Reentrancy guard for [`Self::drain_tasks`] — nested drain
-    /// calls (triggered by a listener body that enqueued and
-    /// drained inline) are no-ops, matching the microtask queue's
-    /// drain-depth invariant.
     #[cfg(feature = "engine")]
-    pub(crate) task_drain_depth: u32,
-    /// Set by the first notification until the next VM-defined outer turn.
+    pub(crate) task_turn: host::pending_tasks::TaskTurn,
     #[cfg(feature = "engine")]
-    pub(crate) notification_started_this_turn: bool,
-    #[cfg(feature = "engine")]
-    pub(crate) deferred_notifications: VecDeque<host::pending_tasks::PendingTask>,
+    pub(crate) deferred_tasks: VecDeque<host::pending_tasks::PendingTask>,
 }
 
 /// The elidex-js bytecode VM.

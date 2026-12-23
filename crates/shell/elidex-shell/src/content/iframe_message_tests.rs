@@ -200,3 +200,21 @@ fn window_receiver_bind_and_target_origin_at_parent() {
         "bound-origin:https://example.com:true;marker:end;"
     );
 }
+
+#[test]
+fn second_message_reaches_embedded_documents_without_input() {
+    for threaded in [false, true] {
+        let log = child_report(
+            threaded,
+            false,
+            r"<script>
+            onmessage = e => {
+                if (e.data === 0) postMessage(1, '*');
+                else parent.postMessage('hop:end', '*');
+            };
+            postMessage(0, '*');
+        </script>",
+        );
+        assert_eq!(log, "hop:end;");
+    }
+}
