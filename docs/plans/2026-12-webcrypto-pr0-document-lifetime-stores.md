@@ -322,7 +322,7 @@ next bind cycle」)、Cache (`:197-202`「must not observe the prior bind's stor
     (v) C-3 の後、同じ bracket で blocked になった open は bracket の終わりの `Vm::unbind` で event なしで消える (C plan §4 D6。待っている delete は、event は無いが
     削除そのものは unbind が行う) —
     PR-0b が 7 つの表を文書の寿命に移して直す (PM 1741 で受領済み)。T-5 がこれを固定する。(vi) 保持者の transaction が開いている間の
-    `deleteDatabase` の経路 (C plan §2.2 — PR-0b が bracket をまたいで広げる経路) は C-3 が閉じる (C plan §4 D9、Y5)。PR-0b が足す
+    `deleteDatabase` の経路 (C plan §2.2 — PR-0b が bracket をまたいで広げる経路) は C-2-queue (削除が占有の順に入る) が閉じ、C-3 が接続の閉じるのを待つことを足す (C plan §4 D9、Y5)。PR-0b が足す
     処理は無い。
 
 **判定の規則 (PM 1714: 15 群すべてに同じ形で当てる)**。`Vm::unbind` が clear する群ごとに、上から順に問い、最初に当たった行で決める:
