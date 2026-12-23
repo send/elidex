@@ -79,3 +79,22 @@ fn instanceof_intrinsic_descriptor_and_direct_call() {
          !d.value.call({}, {}) && d.value.call(C, new C())"
     ));
 }
+
+#[test]
+fn instanceof_prototype_getter_observes_receiver_and_abrupt_completion() {
+    assert!(eval_bool(
+        "const ctor = () => {}; const marker = {}; let calls = 0;
+         Object.defineProperty(ctor, 'prototype', {get() {
+             calls++; if (this === ctor) throw marker;
+         }});
+         try { ({}) instanceof ctor; false } catch(e) { e === marker && calls === 1 }"
+    ));
+}
+
+#[test]
+fn instanceof_get_method_propagates_an_abrupt_getter() {
+    assert!(eval_bool(
+        "const marker = {}; const target = {get [Symbol.hasInstance]() { throw marker; }};
+         try { 1 instanceof target; false } catch (e) { e === marker }"
+    ));
+}
