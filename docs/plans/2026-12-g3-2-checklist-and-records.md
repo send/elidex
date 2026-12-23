@@ -6,8 +6,9 @@ could declare G3 met; G3-3 builds them. The tool of the looking agent (§10, uni
 
 ## §0 Status
 - **Lane**: CI/tools. **Program**: `docs/plans/2026-12-m4-12-exit-gates-umbrella.md` (below: the umbrella), slice G3-2 of its §9. Its §7 is fixed
-  here; this pull request changes the umbrella in two places: more grounds for an exclusion (§7.1, PM 2843), and the place, now decided (Q12).
-- **Status**: draft 3 (2026-12-23), after two reviews and the user's answers. Nothing was run, no site was opened.
+  here; this pull request changes the umbrella in three places: more grounds for an exclusion (§7.1,
+  PM 2843), the place, now decided (Q12), and an ID that turned out to be no problem (§4.3, §7.4).
+- **Status**: draft 3 (2026-12-23), after a full review, two focused ones and the user's answers. Nothing was run, no site was opened.
 - **Edge-dense**: yes (§2). It is a slice of an approved umbrella, so this plan with its own review is a terminal unit.
 
 ## §1 Decided: premises of this plan
@@ -163,13 +164,15 @@ basis = "the section that defines the order of the two rules"
 - **Problem ID**: the slot's name without `#11-`. Each problem gets a slot unless its fix lands at once. A cause that is only part of a wide slot gets
   its own name; the known-failure line joins the two.
 - **Dismissal**: for an ID that turned out to be no problem; it needs neither a slot nor a known-failure line. It covers the
-  looks that stand in the file when it is written (`looks`); a later look that names the ID makes it void, until a new one follows. "Not seen now, the site has changed" is no dismissal.
+  looks that stand in the file when it is written (`looks`); a later look that names the ID makes it void, until a new one follows. "Not seen now,
+  the site has changed" is no dismissal.
 - **Fields of other lanes** (PM 2776): any table `look.measured.<lane>` with numbers in it. No rule of G3 reads or requires them, so
   adding one touches no older record.
 
 ### §5.3 Form rules for G3-3, red at any time
 1. The files parse, and a record's name is the host of `url`, which is in the list. Every key of §5.1 is there unless §5.1 says when it is left
-   out; no text is empty, and there is no other key. `printed` has its six kinds, `look.measured.<lane>` only numbers under names of the lane's choice.
+   out; no text and no list is empty, and there is no other key. `printed` has its six kinds, `look.measured.<lane>` only numbers under names of the
+   lane's choice.
 2. `commit` has 40 hex digits; dates are dates, and `copies` may be `"none"`; `looker`, `batch` and `checklist` exist. A look has the `checklist` of
    its batch; a first look has its `looker`, a second look one with another `model`.
 3. Every item ID exists in the version the look names. The first look of a site has every item of that version, any other both `errors-…` items.
@@ -177,14 +180,17 @@ basis = "the section that defines the order of the two rules"
 5. Each ID in `ids` has a finding in that look; the `id` of a finding is in the `ids` of an item of that look. A finding has `item`, one of that look,
    `did`, `compared` and `basis`.
 6. **Each ID named anywhere in a record**, in a look that counts or not, first or second, in a batch of any `result`, **resolves to a `live` row, to a
-   known-failure line, or to a `dismissal`** of that record that is not void. A dismissal has the ID of a look it covers; it is void once a look after
-   those names the ID. A line needs a record
+   known-failure line, or to a `dismissal`** of that record that is not void. A dismissal has the ID of a look it covers, and `looks` is at least 1
+   and at
+   most the number of looks in the file; it is void once a look after those names the ID. A line needs a record
    that names its ID and does not dismiss it. No ID has both a line and a `live` row (umbrella §7.4).
 7. A batch has per site exactly one first look and at most one second look. One that is not `open` takes no further look: a later look belongs to a
    new batch. Breaking this is an error, and no declaration lifts it. A batch can be `passed` only if it has its `second-looks`; each second look
-   holds every item of the look it checks and says `undetermined` or `blocked` only where that one says one of the two; and both lookers have passed a control for its
+   holds every item of the look it checks and says `undetermined` or `blocked` only where that one says one of the two; and both lookers have passed
+   a control for its
    `checklist`.
-8. These need a declaration: a record removed; a landed look changed, other than by added `measured` fields; a dismissal removed or changed; an item
+8. These need a declaration: a record removed; a landed look changed, other than by added `measured` fields; a dismissal removed, changed, or added
+   for an ID that a landed look names; an item
    ended; a control, looker or batch removed; a batch that is not `open` moved to another `result`, or a batch
    changed in its `looker` or `checklist` or given fewer `second-looks`.
 
@@ -209,7 +215,7 @@ the review of the record can see. In the table, X is an ID; "older outcomes" are
 | A look is added after its batch was closed | unchanged: the check is red, so it cannot land | when it lands in a new batch | a new batch |
 | X was simply wrong | yes, the item was looked at; an item `blocked` by X still has to be | no longer: dismissed here; its line goes when no other record needs it | the dismissal |
 | X is real, the batch is sent back, and the site changes before the repeat | yes, once the new batch passed, though it does not show X | yes, the old look still names X | the fix with its `live` row |
-| Two batches with the site are sent back | only by older outcomes | yes, for the IDs of both | the looker or the checklist changes (§8), then a new batch |
+| Two batches with the site are sent back | only by older outcomes | yes, for the IDs of both | the looker or the checklist changes, or the blocking problem is fixed (§8); then a new batch |
 | A dismissed X is seen again | by its outcomes, like any look | yes: the dismissal is void, so the check is red until X has a line or a new dismissal | either of the two |
 | A later look holds fewer items | the last outcome of each item stands; both `errors-…` ones are new | yes | none needed |
 | A new version adds or changes an item | not until the new ID is looked at; ended items are not read | yes | a look at that item |
@@ -299,7 +305,7 @@ Measured: the time per look, the wait until the first picture, the `undetermined
 into differences on the same day, since a site changes. From these numbers, with the PM, follow: the **sample** of a later batch (its `second-looks`),
 larger the more often the second look found what the first had missed, and full while that is too few to say anything; the **batch**, no larger than
 what the PM accepts to repeat; the **starting values** of §4.2 and §6.3; and which unclear items change. After two batches with the same sites were
-sent back, there is no third before the looker or the checklist has changed.
+sent back, there is no third before the looker or the checklist has changed, or the problem that blocked it is fixed.
 
 ## §9 An owner that does not exist yet: proposal for the PM
 > `#11-subresource-load-report` — **Capability that does not exist yet**: whoever runs the shell can learn that a stylesheet, script or image of a

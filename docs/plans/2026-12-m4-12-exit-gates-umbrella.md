@@ -187,7 +187,8 @@ live network and is not a gate job (§7).
 
 - One tracked file (NEW, owned by GC-1) holds every known failure of every gate, with one line of reason each. There is no
   per-gate skip list, no in-test `#[ignore]` for a gate test, and no outcome in a site record that sets a problem aside:
-  `problem` always points at a test or at a line of this file (§7.4).
+  `problem` always points at a test or at a line of this file, unless the finding
+  itself was wrong (§7.4).
 - The route to an exemption is the ledger slot (D-g). The file is an index of slots that a gate currently observes failing;
   it grants nothing. CI checks form, uniqueness and staleness.
 - **What the PM's slot-homing checker reads** (PM 1901; the ledger lives outside the repository, so CI is not assumed to read
