@@ -321,7 +321,8 @@ pub struct CallFrame {
     pub base: usize,
     /// Upvalue handles for this invocation (shared via `Arc`).
     pub upvalue_ids: Arc<[UpvalueId]>,
-    /// Upvalues that capture *this* frame's local slots (closed on frame pop).
+    /// Upvalues that capture *this* frame's local slots and are still open
+    /// (closed on frame pop; a cell detached by `close_local` leaves).
     pub local_upvalue_ids: Vec<UpvalueId>,
     /// Those of `local_upvalue_ids` that later closures share, indexed by
     /// local slot (shorter than the frame's slots when the rest has none).

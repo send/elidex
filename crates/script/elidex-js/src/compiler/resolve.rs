@@ -64,8 +64,9 @@ pub struct UpvalueInfo {
     pub index: u16,
     /// The binding kind being captured.
     pub kind: BindingKind,
-    /// Whether the slot holds one binding for the whole call frame, so that
-    /// every closure made in that frame captures the same one.
+    /// Whether the slot holds one binding until the entry of its scope is
+    /// closed (`CloseLocal` / `FreshLocal`), so that every closure made until
+    /// then captures the same one.
     pub one_binding: bool,
 }
 
@@ -336,7 +337,7 @@ fn create_upvalue_chain(
     analysis: &ScopeAnalysis,
 ) -> Result<VarLocation, CompileError> {
     let source_scope = &analysis.scopes[source_scope_idx];
-    let one_binding = !source_scope.in_loop && !source_scope.body_redeclares(name);
+    let one_binding = !source_scope.body_redeclares(name);
 
     // First link: capture from source function's local.
     let mut prev_index = source_slot;

@@ -165,8 +165,9 @@ pub struct UpvalueDesc {
     pub is_local: bool,
     /// Index into either the parent's locals or parent's upvalues.
     pub index: u16,
-    /// Whether the slot holds one binding for the whole call frame, so that
-    /// every closure made in that frame captures the same one.
+    /// Whether the slot holds one binding until the entry of its scope is
+    /// closed (`CloseLocal` / `FreshLocal`), so that every closure made until
+    /// then captures the same one.
     pub one_binding: bool,
 }
 

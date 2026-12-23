@@ -797,11 +797,11 @@ impl VmInner {
             let uv_id = if desc.is_local {
                 // Capture from parent's locals.  Closures over one binding
                 // share its cell (ECMA-262 §9.1: a closure keeps the
-                // environment record, not a copy).  Where a slot holds more
-                // than one, every closure still gets its own cell: in a loop
-                // body (`#11-vm-per-iteration-loop-environment`), and for a
-                // parameter that the body declares again
-                // (`#11-vm-parameter-environment-instantiation`).
+                // environment record, not a copy), until the entry of its
+                // scope is closed.  Where a slot stands for two bindings at
+                // once, a parameter that the body declares again
+                // (`#11-vm-parameter-environment-instantiation`), every
+                // closure gets its own cell.
                 let slot = usize::from(desc.index);
                 let frame = self.frames.last().unwrap();
                 let shared = frame.shared_upvalues.get(slot).copied().flatten();
