@@ -67,6 +67,19 @@ impl VmInner {
                         .map(|(slot, _)| (shape, slot))
                 });
 
+        let then_key = PropertyKey::String(self.well_known.window_then);
+        let storage = &self.get_object(proto_id).storage;
+        if let Some((PropertyValue::Data(JsValue::Object(id)), _)) =
+            storage.get(then_key, &self.shapes)
+        {
+            self.promise_then = Some(*id);
+        }
+        self.promise_then_slot = self.promise_constructor_slot.and_then(|(shape, _)| {
+            self.shapes[shape as usize]
+                .lookup(then_key)
+                .map(|(slot, _)| slot)
+        });
+
         // Static methods: resolve / reject / all / allSettled / race / any.
         for (name, func) in [
             ("resolve", native_promise_resolve as NativeFn),

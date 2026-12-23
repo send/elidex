@@ -24,35 +24,60 @@ pub(super) fn native_promise_resolve(
 
 /// ECMA-262 §27.5.4.7.1 with the intrinsic %Promise% for Await and async iteration.
 pub(super) fn promise_resolve(vm: &mut VmInner, value: JsValue) -> Result<ObjectId, VmError> {
-    let ctor = vm.promise_constructor.expect("realm Promise");
-    if let JsValue::Object(id) = value {
-        if plain_promise_has_constructor(vm, id, ctor) {
-            return Ok(id);
-        }
+    if let Some((id, _)) = plain_promise(vm, value) {
+        return Ok(id);
     }
-    resolve_with(vm, ctor, value)
+    resolve_with(vm, vm.promise_constructor.expect("realm Promise"), value)
 }
 
-// Guard the empty instance and direct prototype shape, then read the live
-// slot: assignment can change the constructor without a shape transition.
-// Accessors, shadowing and dictionaries all go through the ordinary Get.
-fn plain_promise_has_constructor(vm: &VmInner, id: ObjectId, ctor: ObjectId) -> bool {
-    let object = vm.get_object(id);
-    let (Some(proto), Some((expected, slot))) = (vm.promise_prototype, vm.promise_constructor_slot)
-    else {
-        return false;
+/// Resolve and read then together only when both reads are data accesses.
+/// Otherwise perform each observable Get once with the promise rooted.
+#[inline]
+pub(super) fn resolve_for_combinator(
+    vm: &mut VmInner,
+    value: JsValue,
+) -> Result<(ObjectId, JsValue), VmError> {
+    if let Some((id, slots)) = plain_promise(vm, value) {
+        if let Some(slot) = vm.promise_then_slot {
+            if let PropertyValue::Data(then) = slots[usize::from(slot)] {
+                return Ok((id, then));
+            }
+        }
+    }
+    let promise = resolve_with(vm, vm.promise_constructor.expect("realm Promise"), value)?;
+    let key = PropertyKey::String(vm.well_known.window_then);
+    let mut scope = vm.push_stack_scope();
+    scope.stack.push(JsValue::Object(promise));
+    let then = scope.get_property_value(promise, key)?;
+    Ok((promise, then))
+}
+
+// Read the live slots even under an unchanged shape. Assignment can
+// replace either data value. Accessors and shadowing require ordinary Get.
+#[inline]
+fn plain_promise(vm: &VmInner, value: JsValue) -> Option<(ObjectId, &[PropertyValue])> {
+    let JsValue::Object(id) = value else {
+        return None;
     };
+    let object = vm.get_object(id);
+    let proto = vm.promise_prototype?;
+    let (expected, slot) = vm.promise_constructor_slot?;
     if !matches!(object.kind, ObjectKind::Promise(_))
         || object.storage.shape_id() != Some(shape::ROOT_SHAPE)
         || object.prototype != Some(proto)
     {
-        return false;
+        return None;
     }
     let PropertyStorage::Shaped { shape, slots, .. } = &vm.get_object(proto).storage else {
-        return false;
+        return None;
     };
-    *shape == expected
-        && matches!(slots[usize::from(slot)], PropertyValue::Data(JsValue::Object(actual)) if actual == ctor)
+    if *shape == expected
+        && matches!(slots[usize::from(slot)], PropertyValue::Data(JsValue::Object(actual)) if Some(actual)==vm.promise_constructor)
+    {
+        Some((id, slots))
+    } else {
+        None
+    }
 }
 
 fn resolve_with(

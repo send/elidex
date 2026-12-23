@@ -11,7 +11,7 @@ use super::super::super::value::{
     PropertyValue, StringId, VmError,
 };
 use super::super::super::{NativeFn, VmInner};
-use super::controller::{deliver_pending_reads, pull_if_needed};
+use super::controller::pull_steps;
 use super::{
     do_stream_cancel, require_stream_this, stream_state, ReadableStreamStateKind, ReaderState,
 };
@@ -249,18 +249,7 @@ fn native_reader_read(
         _ => {}
     }
 
-    // If a chunk is already queued, deliver synchronously (after
-    // queueing the promise on the reader so deliver_pending_reads
-    // pops it).  Otherwise the promise stays pending until a
-    // future `controller.enqueue` / `controller.close` /
-    // `controller.error`.
-    if let Some(reader_state) = vm.readable_stream_reader_states.get_mut(&id) {
-        reader_state.pending_read_promises.push_back(p);
-    }
-    deliver_pending_reads(vm, stream_id);
-    // Even if nothing was delivered, a queued read may now satisfy
-    // backpressure for `pull` — recompute pump.
-    pull_if_needed(vm, stream_id);
+    pull_steps(vm, stream_id, id, p);
     Ok(JsValue::Object(p))
 }
 

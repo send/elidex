@@ -340,10 +340,8 @@ pub(super) fn trace_work_list(
                 use super::super::value::PromiseCombinatorStep as Step;
                 let state_id = match step {
                     Step::AllFulfill { state, .. }
-                    | Step::AllReject { state }
                     | Step::AllSettledFulfill { state, .. }
                     | Step::AllSettledReject { state, .. }
-                    | Step::AnyFulfill { state }
                     | Step::AnyReject { state, .. } => *state,
                 };
                 mark_object(state_id, obj_marks, work);

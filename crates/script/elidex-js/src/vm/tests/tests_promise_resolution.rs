@@ -359,3 +359,144 @@ fn executor_throw_cannot_override_a_claimed_pending_thenable() {
         "8",
     );
 }
+
+#[cfg(feature = "engine")]
+#[test]
+fn queued_last_read_closes_before_result_getter_releases_reader() {
+    trace(
+        r"
+        const r=new ReadableStream({start(c){c.enqueue(1);c.close()}}).getReader();
+        r.closed.then(()=>log+='C',()=>log+='E');
+        Object.defineProperty(Object.prototype,'then',{configurable:true,get(){
+            delete Object.prototype.then; r.releaseLock();
+        }});
+        r.read().then(x=>log+=x.value);
+    ",
+        "C1",
+    );
+}
+
+#[test]
+fn combinators_resolve_before_next_can_add_then() {
+    for (method, expression, expected) in [
+        ("all", "a[0]===x", "Qtrue"),
+        ("allSettled", "a[0].value===x", "Qtrue"),
+        ("race", "a", "QT1"),
+        ("any", "a", "QT1"),
+    ] {
+        // race and any resolve the outer promise with x again, after the
+        // mutation. The first subscription wins even against a ready 2.
+        trace(
+            &format!(
+                r"
+            const x={{}};
+            function* items() {{
+                yield x;
+                x.then = resolve => {{log+='T';resolve(1)}};
+                queueMicrotask(()=>log+='Q');
+                yield 2;
+            }}
+            Promise.{method}(items()).then(a=>log+=String({expression}));
+        "
+            ),
+            expected,
+        );
+    }
+}
+
+#[test]
+fn combinators_reject_next_failure_after_two_subscriptions() {
+    for method in ["all", "allSettled", "race", "any"] {
+        trace(
+            &format!(
+                r"
+            function* items() {{
+                yield {{get then(){{log+='A'}}}};
+                yield {{get then(){{log+='B'}}}};
+                throw 9;
+            }}
+            Promise.{method}(items()).catch(e=>log+=e);
+        "
+            ),
+            "AB9",
+        );
+    }
+}
+
+#[test]
+fn combinators_root_state_and_item_across_observable_steps() {
+    let mut vm = Vm::new();
+    let gc = vm.inner.create_native_function("gc", |ctx, _, _| {
+        ctx.vm.collect_garbage();
+        Ok(JsValue::Undefined)
+    });
+    vm.set_global("gc", JsValue::Object(gc));
+    vm.eval(
+        r"
+        globalThis.log='';
+        function* items(){
+            gc();
+            const p=Promise.resolve(1);
+            Object.defineProperty(p,'constructor',{get(){gc();log+='C';return Promise}});
+            Object.defineProperty(p,'then',{get(){gc();log+='T';return r=>{r({n:4});r(0)}}});
+            yield p;
+            gc();log+='N';
+            yield {get then(){gc();log+='G';return r=>r(3)}};
+            gc();
+        }
+        Promise.all(items()).then(a=>log+=a[0].n+a[1]);
+    ",
+    )
+    .unwrap();
+    assert_eq!(vm.eval("log==='CTNG7'").unwrap(), JsValue::Boolean(true));
+}
+
+#[test]
+fn combinators_wait_for_exhaustion_even_with_synchronous_then() {
+    trace(
+        r"
+        const p=Promise.resolve(0);
+        p.then=(ok,no)=>{ok(undefined); no(8); ok(9)};
+        function* xs(){yield p; yield 2}
+        Promise.allSettled(xs()).then(a=>log+=a.length+','+a[0].status+','+a[0].value+','+a[1].value);
+    ",
+        "2,fulfilled,undefined,2",
+    );
+}
+
+#[test]
+fn combinators_reject_abrupt_get_before_the_next_item() {
+    for key in ["constructor", "then"] {
+        trace(
+            &format!(
+                r"
+            const p=Promise.resolve(0);
+            Object.defineProperty(p,'{key}',{{get(){{log+='G';throw 6}}}});
+            function* xs(){{yield p; log+='X'}}
+            Promise.all(xs()).catch(e=>log+=e);
+            log+='S';
+        "
+            ),
+            "GS6",
+        );
+    }
+}
+
+#[cfg(feature = "engine")]
+#[test]
+fn queued_read_pulls_before_observing_result_then() {
+    let mut vm = Vm::new();
+    vm.eval(
+        "globalThis.log='';globalThis.r=new ReadableStream({
+        start(c){c.enqueue(1)},pull(){log+='P'}
+    }).getReader()",
+    )
+    .unwrap();
+    vm.eval(
+        "Object.defineProperty(Object.prototype,'then',{configurable:true,get(){
+        delete Object.prototype.then; log+='G'
+    }});r.read()",
+    )
+    .unwrap();
+    assert_eq!(vm.eval("log==='PG'").unwrap(), JsValue::Boolean(true));
+}

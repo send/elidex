@@ -206,8 +206,22 @@ fn controller_enqueue(
         ));
     }
 
+    // Streams §4.9.4 ReadableStreamDefaultControllerEnqueue: an
+    // outstanding read consumes the chunk directly, without sizing it.
+    if let Some(promise) = state
+        .reader_id
+        .and_then(|id| vm.readable_stream_reader_states.get_mut(&id))
+        .and_then(|reader| reader.pending_read_promises.pop_front())
+    {
+        let mut roots = vm.root_promise_batch([promise]);
+        roots.stack.push(chunk);
+        fulfill_read(&mut roots, promise, chunk);
+        pull_if_needed(&mut roots, stream_id);
+        return Ok(());
+    }
+
     // Compute chunk size via size algorithm, defaulting to 1.
-    let size_alg = state.size_algorithm;
+    let size_alg = stream_state(vm, stream_id).size_algorithm;
     let chunk_size = if let Some(alg) = size_alg {
         let JsValue::Object(fn_id) = alg else {
             return Err(VmError::type_error("size algorithm is not callable"));
@@ -245,10 +259,6 @@ fn controller_enqueue(
         state.queue_total_size += chunk_size;
     }
 
-    // Wake any waiting reader by popping freshly-queued chunks
-    // into pending `read()` promises (spec §4.5.4 step 5).
-    deliver_pending_reads(vm, stream_id);
-
     pull_if_needed(vm, stream_id);
     Ok(())
 }
@@ -272,10 +282,7 @@ fn controller_close(vm: &mut VmInner, stream_id: ObjectId) -> Result<(), VmError
     // Drain remaining reads (Stage 1b) — if queue empty, immediate
     // close; else wait until reads drain the queue.
     if stream_state(vm, stream_id).queue.is_empty() {
-        finalize_close(vm, stream_id);
-    } else {
-        // Pending reads will pop chunks; once queue empties the
-        // close is finalised by deliver_pending_reads.
+        finish_controller_close(vm, stream_id);
     }
     Ok(())
 }
@@ -326,63 +333,47 @@ pub(super) fn finalize_close(vm: &mut VmInner, stream_id: ObjectId) {
 // Reader-side delivery (Stage 1b)
 // ---------------------------------------------------------------------------
 
-/// Pop chunks from the queue and resolve pending reader reads.
-/// Spec §4.5.4 ReadableStreamDefaultControllerEnqueue's reader
-/// dispatch path + §4.5.6 close finalisation.
-///
-/// Each dequeued chunk decrements `queue_total_size` by the size
-/// recorded at enqueue time (default 1.0; `ByteLengthQueuingStrategy`
-/// records the chunk's `byteLength`), keeping `desiredSize`
-/// arithmetic exact under arbitrary user-supplied size
-/// algorithms.  When the queue empties while
-/// `close_requested == true`, the stream finalises Closed here so
-/// `reader.closed` resolves and any subsequent `read()` returns
-/// `{value: undefined, done: true}` (spec §4.5.6 step 4 / R1
-/// finding: a `close()` before the queue drained would otherwise
-/// leave the reader's `closed` Promise pending forever).
-pub(super) fn deliver_pending_reads(vm: &mut VmInner, stream_id: ObjectId) {
-    while let Some(reader_id) = stream_state(vm, stream_id).reader_id {
-        let read_promise_id = {
-            let Some(reader_state) = vm.readable_stream_reader_states.get_mut(&reader_id) else {
-                break;
-            };
-            let Some(p) = reader_state.pending_read_promises.pop_front() else {
-                break;
-            };
-            p
-        };
-        let chunk_pair = {
-            let state = stream_state_mut(vm, stream_id);
-            match state.queue.pop_front() {
-                Some((chunk, size)) => {
-                    state.queue_total_size = (state.queue_total_size - size).max(0.0);
-                    Some(chunk)
-                }
-                None => None,
-            }
-        };
-        if let Some(chunk) = chunk_pair {
-            let mut roots = vm.root_promise_batch([read_promise_id]);
-            roots.stack.push(chunk);
-            let result = roots.create_iter_result(chunk, false);
-            let _ = settle_promise(&mut roots, read_promise_id, false, JsValue::Object(result));
-        } else {
-            if let Some(reader_state) = vm.readable_stream_reader_states.get_mut(&reader_id) {
-                reader_state
-                    .pending_read_promises
-                    .push_front(read_promise_id);
-            }
-            break;
-        }
-    }
+/// Streams §4.9.4 ReadableStreamDefaultControllerClearAlgorithms.
+fn finish_controller_close(vm: &mut VmInner, stream_id: ObjectId) {
+    let state = stream_state_mut(vm, stream_id);
+    state.source_pull = None;
+    state.source_cancel = None;
+    state.size_algorithm = None;
+    finalize_close(vm, stream_id);
+}
 
-    let needs_finalize = {
-        let s = stream_state(vm, stream_id);
-        s.close_requested && s.state == ReadableStreamStateKind::Readable && s.queue.is_empty()
+fn fulfill_read(vm: &mut VmInner, promise: ObjectId, chunk: JsValue) {
+    let result = vm.create_iter_result(chunk, false);
+    let _ = settle_promise(vm, promise, false, JsValue::Object(result));
+}
+
+/// Streams [[PullSteps]] steps 2–3. The caller roots the new read.
+/// A queued chunk belongs to this request even if pull releases the lock.
+pub(super) fn pull_steps(
+    vm: &mut VmInner,
+    stream_id: ObjectId,
+    reader: ObjectId,
+    promise: ObjectId,
+) {
+    let state = stream_state_mut(vm, stream_id);
+    let Some((chunk, size)) = state.queue.pop_front() else {
+        vm.readable_stream_reader_states
+            .get_mut(&reader)
+            .expect("attached reader")
+            .pending_read_promises
+            .push_back(promise);
+        pull_if_needed(vm, stream_id);
+        return;
     };
-    if needs_finalize {
-        finalize_close(vm, stream_id);
+    state.queue_total_size = (state.queue_total_size - size).max(0.0);
+    let close = state.close_requested && state.queue.is_empty();
+    let mut roots = vm.push_temp_root(chunk);
+    if close {
+        finish_controller_close(&mut roots, stream_id);
+    } else {
+        pull_if_needed(&mut roots, stream_id);
     }
+    fulfill_read(&mut roots, promise, chunk);
 }
 
 /// Streams §4.9.2 ReadableStreamError steps 6–8.
@@ -598,9 +589,21 @@ mod tests {
         let state = super::stream_state_mut(&mut vm.inner, stream);
         state.queue.push_back((chunk, 1.0));
         state.queue_total_size = 1.0;
+        let reader = state.reader_id.unwrap();
         vm.inner.gc_enabled = true;
         vm.inner.force_gc_before_next_alloc = true;
-        super::deliver_pending_reads(&mut vm.inner, stream);
+        let promise = vm
+            .inner
+            .readable_stream_reader_states
+            .get_mut(&reader)
+            .unwrap()
+            .pending_read_promises
+            .pop_front()
+            .unwrap();
+        {
+            let mut root = vm.inner.push_temp_root(JsValue::Object(promise));
+            super::pull_steps(&mut root, stream, reader, promise);
+        }
         assert!(!vm.inner.force_gc_before_next_alloc);
         vm.inner.drain_microtasks();
         assert_eq!(vm.eval("count").unwrap(), JsValue::Number(42.0));
