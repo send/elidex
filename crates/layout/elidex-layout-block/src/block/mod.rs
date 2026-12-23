@@ -702,6 +702,9 @@ pub fn layout_block_inner(
     }
 
     // If there is a break: where this box ends before it. A cloned edge is repeated there.
+    // A continued box counts its start edges again, because layout places them again. For
+    // `slice` that is a defect, `#11-continued-box-repeats-its-start-edge`: "no border and no
+    // padding are inserted at a break" (css-break-3 §5.4).
     let block_end_at_break = match style.box_decoration_break {
         elidex_plugin::BoxDecorationBreak::Slice => 0.0,
         elidex_plugin::BoxDecorationBreak::Cloned => block_end_pb,
