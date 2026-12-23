@@ -324,6 +324,13 @@ enum CalcType {
 /// - `/`: the right operand must be `<number>`
 fn infer_calc_type(expr: &CalcExpr) -> Option<CalcType> {
     match expr {
+        CalcExpr::Compare(_, args) => {
+            let (first, rest) = args.split_first()?;
+            let ty = infer_calc_type(first)?;
+            rest.iter()
+                .all(|a| infer_calc_type(a) == Some(ty))
+                .then_some(ty)
+        }
         CalcExpr::Number(_) => Some(CalcType::Number),
         CalcExpr::Length(..) | CalcExpr::Percentage(_) => Some(CalcType::LengthPercentage),
         CalcExpr::Add(a, b) | CalcExpr::Sub(a, b) => {

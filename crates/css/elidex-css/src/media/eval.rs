@@ -195,6 +195,7 @@ fn resolve_range_value(value: &RangeValue, env: &MediaEnvironment) -> (f64, bool
 
 fn uses_converted_length(expr: &CalcExpr) -> bool {
     match expr {
+        CalcExpr::Compare(_, args) => args.iter().any(uses_converted_length),
         CalcExpr::Length(_, unit) => unit.physical_px_ratio().is_some(),
         CalcExpr::Number(_) | CalcExpr::Percentage(_) => false,
         CalcExpr::Add(a, b) | CalcExpr::Sub(a, b) | CalcExpr::Mul(a, b) | CalcExpr::Div(a, b) => {
@@ -211,15 +212,7 @@ fn uses_converted_length(expr: &CalcExpr) -> bool {
 /// percentage-free `calc()` for `width`/`height` — but it maps to `NaN` (any
 /// comparison against which is false) rather than silently contributing 0.
 fn resolve_calc(expr: &CalcExpr, env: &MediaEnvironment) -> f64 {
-    match expr {
-        CalcExpr::Length(v, unit) => resolve_px(f64::from(*v), *unit, env),
-        CalcExpr::Number(n) => f64::from(*n),
-        CalcExpr::Percentage(_) => f64::NAN,
-        CalcExpr::Add(a, b) => resolve_calc(a, env) + resolve_calc(b, env),
-        CalcExpr::Sub(a, b) => resolve_calc(a, env) - resolve_calc(b, env),
-        CalcExpr::Mul(a, b) => resolve_calc(a, env) * resolve_calc(b, env),
-        CalcExpr::Div(a, b) => resolve_calc(a, env) / resolve_calc(b, env),
-    }
+    expr.evaluate_length(|v, u| resolve_px(v, u, env))
 }
 
 /// Resolve a `<length>` to CSS px. Media-query relative units use the initial

@@ -555,6 +555,7 @@ fn coerce_raw(raw: RawMfValue, rf: RangeFeature) -> Option<RangeValue> {
 /// `<length>`".
 fn calc_has_length(expr: &CalcExpr) -> bool {
     match expr {
+        CalcExpr::Compare(_, args) => args.iter().any(calc_has_length),
         CalcExpr::Length(..) => true,
         CalcExpr::Number(_) | CalcExpr::Percentage(_) => false,
         CalcExpr::Add(a, b) | CalcExpr::Sub(a, b) | CalcExpr::Mul(a, b) | CalcExpr::Div(a, b) => {

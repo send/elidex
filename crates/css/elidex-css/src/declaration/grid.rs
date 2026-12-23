@@ -370,8 +370,7 @@ fn parse_repeat(input: &mut Parser) -> Result<RepeatResult, ()> {
 ///   - `minmax(<inflexible-breadth>, <fixed-breadth>)` — any non-fr min OK if max is fixed
 fn is_fixed_track_value(v: &CssValue) -> bool {
     match v {
-        CssValue::Length(_, unit) => *unit != LengthUnit::Fr,
-        CssValue::Percentage(_) => true,
+        _ if is_fixed_breadth_value(v) => true,
         CssValue::List(items)
             if items.first() == Some(&CssValue::Keyword("minmax".into())) && items.len() == 3 =>
         {
@@ -393,6 +392,7 @@ fn is_fixed_track_value(v: &CssValue) -> bool {
 /// `fr` units are not fixed.
 fn is_fixed_breadth_value(v: &CssValue) -> bool {
     match v {
+        CssValue::Calc(expr) => !expr.contains_percentage(),
         CssValue::Length(_, unit) => *unit != LengthUnit::Fr,
         CssValue::Percentage(_) => true,
         _ => false,

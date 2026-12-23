@@ -240,6 +240,7 @@ fn calculated_keyframes_compute_before_interpolation_and_apply() {
     );
     let ctx = elidex_plugin::ResolveContext::default();
     let target = KeyframeTarget {
+        line_height: ctx.em_base * 1.2,
         underlying: None,
         lengths: &ctx,
         font_lengths: &ctx,
