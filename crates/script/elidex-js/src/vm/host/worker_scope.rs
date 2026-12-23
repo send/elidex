@@ -451,6 +451,7 @@ pub(in crate::vm) fn native_import_scripts(
     };
     let urls = urls.iter().map(parse).collect::<Result<Vec<_>, _>>()?;
 
+    let network_error = ctx.vm.strings.intern("NetworkError");
     for resolved in urls {
         let request = elidex_net::Request {
             method: "GET".to_string(),
@@ -464,18 +465,14 @@ pub(in crate::vm) fn native_import_scripts(
             VmError::type_error(format!("NetworkError: failed to fetch {resolved}: {e}"))
         })?;
 
-        let content_type = response
-            .headers
-            .iter()
-            .find(|(k, _)| k.eq_ignore_ascii_case("content-type"))
-            .map(|(_, v)| v.as_str());
-        let source = elidex_api_workers::validate_worker_script_response(
-            content_type,
+        let source = elidex_api_workers::validate_fetched_script(
+            elidex_api_workers::ScriptKind::Imported,
+            &response.headers,
             response.status,
             &response.body,
-            &resolved,
+            &response.url,
         )
-        .map_err(|e| VmError::type_error(format!("NetworkError: {e}")))?;
+        .map_err(|e| VmError::dom_exception(network_error, e.to_string()))?;
 
         let script = crate::compiler::compile_script(&source)?;
         ctx.vm.run_script(script)?;

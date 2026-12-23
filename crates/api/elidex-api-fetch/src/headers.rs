@@ -76,6 +76,55 @@ fn contains_forbidden_method(value: &str) -> bool {
     split_header_value(value).any(is_forbidden_method)
 }
 
+/// JavaScript MIME types accepted for worker scripts (WHATWG HTML §10.2.4 —
+/// "fetch a classic worker script", essence check against the JavaScript MIME
+/// type set defined in MIME Sniffing §4.6 — the full essence list, incl. the
+/// `ecmascript` / `x-` family and the legacy `text/javascript1.x` essences).
+pub const JS_MIME_TYPES: &[&str] = &[
+    "application/ecmascript",
+    "application/javascript",
+    "application/x-ecmascript",
+    "application/x-javascript",
+    "text/ecmascript",
+    "text/javascript",
+    "text/javascript1.0",
+    "text/javascript1.1",
+    "text/javascript1.2",
+    "text/javascript1.3",
+    "text/javascript1.4",
+    "text/javascript1.5",
+    "text/jscript",
+    "text/livescript",
+    "text/x-ecmascript",
+    "text/x-javascript",
+];
+
+/// Fetch §2.2.2, extract a MIME type, steps 4–6. Only the essence
+/// matters here. Parameters do not affect JavaScript classification.
+#[must_use]
+pub fn script_mime_essence(content_type: &str) -> Option<&str> {
+    split_header_value(content_type)
+        .filter_map(|item| {
+            // MIME Sniffing #parse-a-mime-type, steps 1–10.
+            let essence = item
+                .split(';')
+                .next()?
+                .trim_matches([' ', '\t', '\r', '\n']);
+            let (top, sub) = essence.split_once('/')?;
+            (essence != "*/*" && is_valid_header_name(top) && is_valid_header_name(sub))
+                .then_some(essence)
+        })
+        .last()
+}
+
+/// MIME Sniffing, JavaScript MIME type, compared by essence.
+#[must_use]
+pub fn is_javascript_mime_essence(essence: &str) -> bool {
+    JS_MIME_TYPES
+        .iter()
+        .any(|js| js.eq_ignore_ascii_case(essence))
+}
+
 /// Headers guard controlling mutation rules (WHATWG Fetch §5.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HeaderGuard {
