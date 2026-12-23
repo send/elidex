@@ -11,4 +11,4 @@ pub use headers::{
     is_forbidden_method, is_forbidden_request_header, is_valid_header_name, is_valid_header_value,
     split_header_value, HeaderGuard, FORBIDDEN_REQUEST_HEADERS,
 };
-pub use response::{status_text_for, ResponseParts, REDIRECT_STATUSES};
+pub use response::{is_valid_status_text, status_text_for, ResponseParts, REDIRECT_STATUSES};
