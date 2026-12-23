@@ -886,8 +886,10 @@ fn slot_row_group_that_becomes_contents_after_its_cell_moves_as_on_main() {
 /// outside the table and lays A out after it. In each of two layouts: whether A and C are
 /// in the flat tree, and C's offset from the table's top.
 #[test]
-fn positioned_fallback_of_a_slot_that_is_the_table_shown_during_layout_as_on_main() {
-    // Main's value; the right one comes with BX-4 (`#11-anonymous-table-fixup-source-preservation`).
+fn positioned_fallback_keeps_its_static_position_after_slot_table_fixup() {
+    // On the second layout the anonymous cell forwards A's static position
+    // to the outer block. The fallback's visibility is still a BX-4 issue
+    // (`#11-anonymous-table-fixup-source-preservation`).
     let mut p = Page::new();
     let host = p.add(p.body, Display::Block);
     let root = p.dom.attach_shadow(host, ShadowRootMode::Open).unwrap();
@@ -915,10 +917,7 @@ fn positioned_fallback_of_a_slot_that_is_the_table_shown_during_layout_as_on_mai
             (seen(&p, a), seen(&p, c), (cell.0 - top.0, cell.1 - top.1))
         })
         .collect();
-    assert_eq!(
-        got,
-        vec![(true, true, (0.0, 30.0)), (true, true, (0.0, 0.0))]
-    );
+    assert_eq!(got, vec![(true, true, (0.0, 30.0)); 2]);
 }
 
 /// A table in a shadow root holds a `contents` slot with a fallback cell F, and cell X is
