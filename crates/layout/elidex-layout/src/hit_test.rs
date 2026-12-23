@@ -84,8 +84,8 @@ pub fn hit_test_with_scroll(dom: &EcsDom, query: &HitTestQuery) -> Option<HitTes
         in_fixed: false,
         in_transform: false,
     };
-    for root in dom.root_entities() {
-        hit_test_subtree(dom, root, query, &mut pass, 0, ctx);
+    if let Some(document) = dom.document_root() {
+        hit_test_subtree(dom, document, query, &mut pass, 0, ctx);
     }
     pass.result
 }

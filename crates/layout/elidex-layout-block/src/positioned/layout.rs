@@ -36,7 +36,7 @@ pub fn layout_positioned_children(
     }
     let (abs_children, fixed_children) = super::collect_positioned_descendants(dom, entity);
 
-    let owner_style = if dom.document_root() == Some(entity) {
+    let owner_style = if dom.is_document_root(entity) {
         None
     } else {
         try_get_style(dom, entity)
@@ -67,7 +67,7 @@ pub fn layout_positioned_children(
     for child in fixed_children {
         let (cb, sp_default, scroll_limits) = if has_transform {
             (*cb_padding_box, cb_padding_box.origin, env.scroll_limits)
-        } else if dom.document_root() == Some(entity) {
+        } else if dom.is_document_root(entity) {
             // CSS Position 3 §2.1: the initial fixed containing block
             // starts at the page area's origin in paged media.
             (
@@ -106,7 +106,7 @@ pub fn layout_positioned_children(
 #[must_use]
 pub fn lays_out_fixed_descendants(dom: &EcsDom, entity: Entity, has_viewport: bool) -> bool {
     has_viewport
-        || dom.document_root() == Some(entity)
+        || dom.is_document_root(entity)
         || try_get_style(dom, entity).is_some_and(|style| style.has_transform)
 }
 

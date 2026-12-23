@@ -678,7 +678,7 @@ fn child_tasks_run_every_turn_and_repaint_the_child() {
     for visible in [true, false] {
         let (mut state, _browser) = build_test_content_state_with_url("<iframe></iframe>", base());
         let frame = iframe_entity(&state);
-        state.pipeline.dom.set_attribute(frame, "srcdoc", r#"<div id="x" style="width:50px;height:50px;background:red"></div><script>var x=document.getElementById('x'); document.addEventListener('unhandledrejection',e=>{e.preventDefault(); if(e.reason===1)Promise.reject(2); else{x.setAttribute('reported','2');x.setAttribute('style','width:50px;height:50px;background:blue')}}); setTimeout(()=>Promise.reject(1),20);</script>"#);
+        state.pipeline.dom.set_attribute(frame, "srcdoc", r#"<div id="x" style="width:50px;height:50px;background:red"></div><script>var x=document.getElementById('x'); window.addEventListener('unhandledrejection',e=>{e.preventDefault(); if(e.reason===1)Promise.reject(2); else{x.setAttribute('reported','2');x.setAttribute('style','width:50px;height:50px;background:blue')}}); setTimeout(()=>Promise.reject(1),20);</script>"#);
         assert!(iframe::rescan_iframes_by_diff(&mut state));
         visibility(&mut state, visible);
         let mut last_frame = Instant::now();

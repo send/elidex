@@ -8,6 +8,7 @@ mod basic;
 mod break_progress;
 mod column_flex_cross;
 mod containing_flow;
+mod document_root;
 mod fixup_walk;
 mod fixup_walk_sets;
 mod flex_assignment;

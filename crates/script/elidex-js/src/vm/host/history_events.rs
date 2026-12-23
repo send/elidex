@@ -30,10 +30,8 @@
 use elidex_ecs::Entity;
 
 use super::super::host_data::HostData;
-use super::super::shape::ShapeId;
-use super::super::value::{CallMode, JsValue, NativeContext, ObjectId, PropertyValue, StringId};
+use super::super::value::{JsValue, PropertyValue, StringId};
 use super::super::VmInner;
-use super::event_target_dispatch::dispatch_script_event;
 use super::events::EventInit;
 use super::pending_tasks::PendingTask;
 use super::structured_serialize::restore_history_state;
@@ -127,66 +125,14 @@ impl VmInner {
             .expect("precomputed_event_shapes built during VM init")
             .pop_state_event;
         let proto = self.pop_state_event_prototype;
-        self.fire_window_event(
+        self.fire_global_event(
             window_entity,
             type_sid,
+            HISTORY_EVENT_INIT,
             shape,
             proto,
             vec![PropertyValue::Data(state)],
         );
-    }
-
-    /// Build a trusted subclass `Event` (via the shared
-    /// [`VmInner::create_fresh_event_object`]) and dispatch it at the Window
-    /// entity through [`dispatch_script_event`] — the entity/Node analogue of
-    /// [`super::event_target_dispatch_vm::fire_vm_event`] (which targets
-    /// `VmObject`s). `proto_override` reparents to the subclass prototype
-    /// (`PopStateEvent` / `HashChangeEvent`); `None` keeps `Event.prototype`.
-    fn fire_window_event(
-        &mut self,
-        window_entity: Entity,
-        type_sid: StringId,
-        shape: ShapeId,
-        proto_override: Option<ObjectId>,
-        payload_slots: Vec<PropertyValue>,
-    ) {
-        // Build + GC-root the event inside a `push_stack_scope`: pin any
-        // Object-valued payload slot (a 5c `history.state` object; 5b's null +
-        // hashchange strings have none) across `create_fresh_event_object`'s
-        // internal alloc, then release once the event holds the slots AND is
-        // bracketed in `dispatched_events` (a real GC root). Mirrors
-        // `fire_vm_event_unchecked`.
-        let event_id = {
-            let mut frame = self.push_stack_scope();
-            for slot in &payload_slots {
-                if let PropertyValue::Data(v @ JsValue::Object(_)) = slot {
-                    frame.stack.push(*v);
-                }
-            }
-            // Call-mode + `Undefined` receiver allocates a fresh trusted `Event`
-            // (`is_trusted = true`) and appends `payload_slots` in `shape` order.
-            let id = frame.create_fresh_event_object(
-                JsValue::Undefined,
-                type_sid,
-                HISTORY_EVENT_INIT,
-                shape,
-                payload_slots,
-                true,
-                CallMode::Call,
-            );
-            if let Some(proto) = proto_override {
-                frame.get_object_mut(id).prototype = Some(proto);
-            }
-            // §2.9 step 1 dispatch flag + GC root for the dispatch window.
-            frame.dispatched_events.insert(id);
-            id
-        };
-
-        // `dispatch_script_event` seeds `target`/`currentTarget` to the Window
-        // wrapper and clears them at finalize, so the `Null` seed is correct.
-        let mut ctx = NativeContext::new_call(self);
-        let _ = dispatch_script_event(&mut ctx, event_id, window_entity);
-        self.dispatched_events.remove(&event_id);
     }
 }
 
@@ -222,5 +168,12 @@ pub(super) fn dispatch_hashchange_task(
         PropertyValue::Data(JsValue::String(old_url_sid)),
         PropertyValue::Data(JsValue::String(new_url_sid)),
     ];
-    vm.fire_window_event(window_entity, type_sid, shape, proto, payload);
+    vm.fire_global_event(
+        window_entity,
+        type_sid,
+        HISTORY_EVENT_INIT,
+        shape,
+        proto,
+        payload,
+    );
 }
