@@ -587,7 +587,18 @@ pub fn layout_table(
             // pass's. Same posture as flex's measure pass (`..LayoutInput::probe`).
             is_probe: true,
         };
-        let cell_lb = layout_child(dom, cell.entity, &cell_input).layout_box;
+        let measured = layout_child(dom, cell.entity, &cell_input);
+        let mut cell_lb = measured.layout_box;
+        // CSS 2 §17.5.3. A specified cell height is a minimum for the
+        // row, including when this extent is distributed across spans.
+        if let Some(natural) = measured.natural_block_size {
+            let extent = if cell_styles[i].writing_mode.is_horizontal() {
+                &mut cell_lb.content.size.height
+            } else {
+                &mut cell_lb.content.size.width
+            };
+            *extent = extent.max(natural);
+        }
 
         let cell_total_height = cell_box::block_extent(&cell_lb, is_horizontal_wm);
 

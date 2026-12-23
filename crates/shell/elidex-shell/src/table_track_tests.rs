@@ -209,6 +209,16 @@ fn spanning_cell_contributes_its_first_baseline() {
 }
 
 #[test]
+fn cell_height_is_a_minimum() {
+    let mut p = build_pipeline_interactive(
+        "<table><tr><td id=c><div></div></td></tr></table>",
+        "td{height:10px;padding:0}div{height:50px}",
+    );
+    re_render(&mut p);
+    assert_eq!(rect(&p, "c").unwrap().size.height, 50.);
+}
+
+#[test]
 fn table_border_colors_follow_groups_rules_and_frame() {
     use elidex_plugin::{ComputedStyle, CssColor};
     for (attrs, table_color, cell_color) in [
@@ -714,21 +724,22 @@ fn a_cell_over_two_columns_fills_them_from_right_to_left() {
     assert_eq!(rect(&p, "c"), Some(Rect::new(60., 50., 40., 30.)));
 }
 
-/// Percentage padding refers to the width of the table, also where the row gets its height.
+/// CSS 2 §17.5.3. The 20px line exceeds the specified 10px height. Each side adds
+/// 10% of the 200px table width, giving a 60px row.
 #[test]
 fn rows_have_room_for_percentage_padding() {
     let p = page(
         GROUPED,
         "table { table-layout: fixed; width: 200px; border-spacing: 0 } \
-         td { width: auto; height: 10px; padding: 10% }",
+         td { width: auto; height: 10px; line-height: 20px; padding: 10% }",
     );
     for (name, x, y) in [
         ("a", 0., 0.),
         ("b", 100., 0.),
-        ("c", 0., 50.),
-        ("d", 100., 50.),
+        ("c", 0., 60.),
+        ("d", 100., 60.),
     ] {
-        assert_eq!(rect(&p, name), Some(Rect::new(x, y, 100., 50.)), "#{name}");
+        assert_eq!(rect(&p, name), Some(Rect::new(x, y, 100., 60.)), "#{name}");
     }
 }
 
