@@ -596,6 +596,30 @@ fn worker_script_url_is_immutable_across_unregister() {
 // ---------------------------------------------------------------------------
 
 #[test]
+fn registration_failure_roots_all_waiters_during_error_allocation() {
+    with_vm(|vm| {
+        vm.eval(
+            "globalThis.count=0;
+             navigator.serviceWorker.register('sw.js').catch(()=>count++);
+             navigator.serviceWorker.register('sw.js').catch(()=>count++);",
+        )
+        .unwrap();
+        vm.drain_sw_client_requests();
+        vm.inner.gc_enabled = true;
+        vm.inner.force_gc_before_next_alloc = true;
+        vm.deliver_sw_client_update(SwClientUpdate::Registered {
+            scope: url(SCOPE),
+            success: false,
+            error: None,
+            worker: None,
+            update_via_cache: UpdateViaCache::default(),
+        });
+        assert!(!vm.inner.force_gc_before_next_alloc);
+        assert!(eval_bool(vm, "count === 2"));
+    });
+}
+
+#[test]
 fn pending_register_survives_gc() {
     with_vm(|vm| {
         vm.eval(
