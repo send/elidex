@@ -338,15 +338,12 @@ fn enqueue_upgrade_walk(ctx: &mut NativeContext<'_>, name: &str) {
         let dom = host.dom_shared();
         elidex_custom_elements::collect_upgrade_candidates(dom, document, &registry, name)
     };
-    if to_upgrade.is_empty() {
-        return;
-    }
-    let mut queue = host
-        .ce_reaction_queue
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
     for entity in to_upgrade {
-        queue.push_back(CustomElementReaction::Upgrade(entity));
+        elidex_custom_elements::enqueue_reaction(
+            host.dom_shared(),
+            &host.ce_element_queues,
+            CustomElementReaction::Upgrade(entity),
+        );
     }
 }
 

@@ -17,19 +17,19 @@
 //!
 //! ## State storage
 //!
-//! Per-realm registry + reaction queue + `whenDefined` resolvers all
+//! Per-realm registry + element queues + `whenDefined` resolvers all
 //! live on [`super::super::host_data::HostData`] (the binding-crate
 //! exception (a) — per-VM identity handles). The **registry +
 //! `whenDefined` resolvers + constructor maps are document-lifetime**:
 //! cleared at `Vm::teardown_document`, so they SURVIVE a per-turn
 //! (BATCH-BIND) `Vm::unbind` (`#11-per-batch-unbind-document-lifetime-state`).
-//! The **reaction queue stays a per-turn scrub** (`Vm::unbind`) — it is a
-//! transient checkpoint-drained queue holding `Entity` refs. See
+//! The **element queues are emptied at each `Vm::unbind`**, with the reactions
+//! of the elements in them (`CustomElementState::reactions`). See
 //! [`super::super::host_data::HostData::ce_registry`] and siblings for the
 //! field-level rationale.
 //!
 //! The `CustomElementReactionConsumer` reads the same `ce_registry` +
-//! `ce_reaction_queue` via cloned `Arc<Mutex<>>` handles plumbed in
+//! `ce_element_queues` via cloned `Arc` handles plumbed in
 //! `Vm::bind`.
 //!
 //! ## Lifecycle preconditions

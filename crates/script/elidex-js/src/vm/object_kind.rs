@@ -1511,7 +1511,7 @@ pub enum ObjectKind {
     /// singleton exposed as `window.customElements`. Payload-free brand;
     /// the actual registry (definitions) plus
     /// the reaction queue plus `whenDefined` pending resolvers live on
-    /// `HostData` (`ce_registry` / `ce_reaction_queue` /
+    /// `HostData` (`ce_registry` / `ce_element_queues` /
     /// `ce_when_defined`). Identity preserved via
     /// `VmInner::custom_element_registry_instance`.
     ///

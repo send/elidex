@@ -370,19 +370,77 @@ fn classify_connected_and_disconnected_subtree_one_reaction_each() {
     assert!(matches!(disconnected[0], CustomElementReaction::Disconnected(e) if e == el));
 }
 
+/// Empty `queues` and return the reactions of the elements in them, one for
+/// each time an element is listed.
+fn take_reactions(dom: &EcsDom, queues: &ElementQueues) -> Vec<CustomElementReaction> {
+    queues
+        .take_above(0)
+        .into_iter()
+        .filter_map(|e| take_next_reaction(dom, e))
+        .collect()
+}
+
+#[test]
+fn element_queues_take_only_what_is_above_the_mark() {
+    let mut dom = EcsDom::new();
+    let [a, b, c] = ["a", "b", "c"]
+        .map(|t| dom.create_element_ownerless_fixture(t, elidex_ecs::Attributes::default()));
+    let queues = ElementQueues::default();
+    queues.add(a);
+    let mark = queues.length();
+    queues.add(b);
+    queues.add(c);
+    queues.add(b);
+    assert_eq!(queues.take_above(mark), vec![b, c, b]);
+    assert_eq!(queues.length(), mark);
+    assert!(queues.take_above(mark).is_empty());
+    assert!(queues.take_above(mark + 5).is_empty());
+    assert_eq!(queues.take_above(0), vec![a]);
+    assert_eq!(queues.length(), 0);
+}
+
+#[test]
+fn reactions_are_queued_per_element_and_discarded_with_the_queues() {
+    let (mut dom, el, _registry) = setup_custom_el();
+    let plain = dom.create_element_ownerless_fixture("p", elidex_ecs::Attributes::default());
+    let queues = ElementQueues::default();
+    enqueue_reaction(&dom, &queues, CustomElementReaction::Connected(plain));
+    assert_eq!(queues.length(), 0, "no state, no reaction");
+
+    enqueue_reaction(&dom, &queues, CustomElementReaction::Connected(el));
+    enqueue_reaction(&dom, &queues, CustomElementReaction::Disconnected(el));
+    assert_eq!(queues.length(), 2);
+    assert!(matches!(
+        take_next_reaction(&dom, el),
+        Some(CustomElementReaction::Connected(e)) if e == el
+    ));
+    discard_reactions(&dom, &queues);
+    assert_eq!(queues.length(), 0);
+    assert!(take_next_reaction(&dom, el).is_none());
+}
+
+#[test]
+fn failed_upgrade_empties_the_reaction_queue_of_its_element() {
+    let (mut dom, el, _registry) = setup_custom_el();
+    let queues = ElementQueues::default();
+    enqueue_reaction(&dom, &queues, CustomElementReaction::Connected(el));
+    finalize_failure(&mut dom, el);
+    assert!(take_next_reaction(&dom, el).is_none());
+    assert_eq!(queues.take_above(0), vec![el]);
+}
+
 #[test]
 fn event_leg_and_record_leg_share_one_classification() {
     // Single-homing pin (H1): the mutation-event consumer and the
     // record-leg `classify_attribute_change` produce the SAME reaction
     // for the same attribute change — one classification, no divergence.
-    use std::collections::VecDeque;
     use std::sync::{Arc, Mutex};
 
     let (mut dom, el, registry) = setup_custom_el();
     let registry = Arc::new(Mutex::new(registry));
-    let queue: Arc<Mutex<VecDeque<CustomElementReaction>>> = Arc::new(Mutex::new(VecDeque::new()));
+    let queues = Arc::new(ElementQueues::default());
     let mut consumer =
-        CustomElementReactionConsumer::new(Arc::clone(&registry), Arc::clone(&queue));
+        CustomElementReactionConsumer::new(Arc::clone(&registry), Arc::clone(&queues));
 
     // Mutation-event leg: drive the consumer.
     consumer.handle(
@@ -394,7 +452,7 @@ fn event_leg_and_record_leg_share_one_classification() {
         },
         &mut dom,
     );
-    let event_leg: Vec<_> = queue.lock().unwrap().drain(..).collect();
+    let event_leg = take_reactions(&dom, &queues);
 
     // Record leg: the shared classification function directly.
     let record_leg = {
@@ -447,7 +505,6 @@ fn event_leg_and_record_leg_share_one_classification() {
 #[test]
 fn clone_created_arm_enqueues_one_upgrade_per_candidate_and_honours_scope() {
     use elidex_ecs::{CloneScope, MutationEvent, Namespace};
-    use std::collections::VecDeque;
     use std::sync::{Arc, Mutex};
 
     let mut dom = EcsDom::new();
@@ -472,22 +529,19 @@ fn clone_created_arm_enqueues_one_upgrade_per_candidate_and_honours_scope() {
         ))
         .unwrap();
     let registry = Arc::new(Mutex::new(registry));
-    let queue: Arc<Mutex<VecDeque<CustomElementReaction>>> = Arc::new(Mutex::new(VecDeque::new()));
+    let queues = Arc::new(ElementQueues::default());
     let mut consumer =
-        CustomElementReactionConsumer::new(Arc::clone(&registry), Arc::clone(&queue));
+        CustomElementReactionConsumer::new(Arc::clone(&registry), Arc::clone(&queues));
 
-    let upgrades =
-        |queue: &Arc<Mutex<VecDeque<CustomElementReaction>>>| -> Vec<elidex_ecs::Entity> {
-            queue
-                .lock()
-                .unwrap()
-                .drain(..)
-                .map(|r| match r {
-                    CustomElementReaction::Upgrade(e) => e,
-                    other => panic!("expected only Upgrade reactions, got {other:?}"),
-                })
-                .collect()
-        };
+    let upgrades = |dom: &EcsDom| -> Vec<elidex_ecs::Entity> {
+        take_reactions(dom, &queues)
+            .into_iter()
+            .map(|r| match r {
+                CustomElementReaction::Upgrade(e) => e,
+                other => panic!("expected only Upgrade reactions, got {other:?}"),
+            })
+            .collect()
+    };
 
     consumer.handle(
         &MutationEvent::CloneCreated {
@@ -497,7 +551,7 @@ fn clone_created_arm_enqueues_one_upgrade_per_candidate_and_honours_scope() {
         &mut dom,
     );
     assert_eq!(
-        upgrades(&queue),
+        upgrades(&dom),
         vec![root, child],
         "Subtree: root, then child, once each"
     );
@@ -510,7 +564,7 @@ fn clone_created_arm_enqueues_one_upgrade_per_candidate_and_honours_scope() {
         &mut dom,
     );
     assert_eq!(
-        upgrades(&queue),
+        upgrades(&dom),
         vec![root],
         "SelfOnly: the light child is not visited"
     );
@@ -556,7 +610,7 @@ impl elidex_ecs::MutationDispatcher for U13Dispatcher {
 
 struct U13 {
     dom: EcsDom,
-    queue: std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<CustomElementReaction>>>,
+    queues: std::sync::Arc<ElementQueues>,
     tpl: elidex_ecs::Entity,
     c: elidex_ecs::Entity,
     l: elidex_ecs::Entity,
@@ -567,7 +621,6 @@ struct U13 {
 
 fn u13_fixture() -> U13 {
     use elidex_ecs::Attributes;
-    use std::collections::VecDeque;
     use std::sync::{Arc, Mutex};
 
     let mut dom = EcsDom::new();
@@ -606,13 +659,13 @@ fn u13_fixture() -> U13 {
             None,
         ))
         .unwrap();
-    let queue: Arc<Mutex<VecDeque<CustomElementReaction>>> = Arc::new(Mutex::new(VecDeque::new()));
+    let queues = Arc::new(ElementQueues::default());
     let consumer =
-        CustomElementReactionConsumer::new(Arc::new(Mutex::new(registry)), Arc::clone(&queue));
+        CustomElementReactionConsumer::new(Arc::new(Mutex::new(registry)), Arc::clone(&queues));
     let _ = dom.set_mutation_dispatcher(Box::new(U13Dispatcher(consumer)));
     U13 {
         dom,
-        queue,
+        queues,
         tpl,
         c,
         l,
@@ -625,12 +678,11 @@ fn u13_fixture() -> U13 {
 /// Drain the queue, keeping the `Adopted` reactions as
 /// `(entity, old_document, new_document)`.
 fn take_adopted(
-    queue: &std::sync::Mutex<std::collections::VecDeque<CustomElementReaction>>,
+    dom: &EcsDom,
+    queues: &ElementQueues,
 ) -> Vec<(elidex_ecs::Entity, elidex_ecs::Entity, elidex_ecs::Entity)> {
-    queue
-        .lock()
-        .unwrap()
-        .drain(..)
+    take_reactions(dom, queues)
+        .into_iter()
         .filter_map(|r| match r {
             CustomElementReaction::Adopted {
                 entity,
@@ -650,7 +702,7 @@ fn u13_adopt_enqueues_contents_before_light_child_each_with_its_pair() {
     let f_y = f.dom.appropriate_template_contents_owner_document(f.y);
     f.dom.adopt(f.tpl, f.d);
     let f_d = f.dom.appropriate_template_contents_owner_document(f.d);
-    let adopted = take_adopted(&f.queue);
+    let adopted = take_adopted(&f.dom, &f.queues);
     assert_eq!(
         adopted,
         vec![(f.c, f_y, f_d), (f.l, f.x, f.d)],
@@ -721,7 +773,7 @@ fn u19_adopted(
         .insert_one(e, CustomElementState::custom("x-el"))
         .unwrap();
     f.dom.adopt(t0, target);
-    let adopted = take_adopted(&f.queue);
+    let adopted = take_adopted(&f.dom, &f.queues);
     (adopted, e, docs, f.dom)
 }
 

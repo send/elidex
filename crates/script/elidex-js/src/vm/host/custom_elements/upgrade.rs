@@ -104,8 +104,8 @@ enum Phase1Outcome {
 /// Returns:
 /// - `Ok(())` on a successful upgrade (state transitions to
 ///   `CEState::Custom`), with `attributeChangedCallback` /
-///   `connectedCallback` reactions appended to the queue for the
-///   element's existing observed attributes + connectedness.
+///   `connectedCallback` reactions queued on the element for its
+///   existing observed attributes + connectedness.
 /// - `Err(VmError)` on a constructor throw. The caller logs the error.
 ///
 /// The state machine itself (resolve definition → enter Precustomized
@@ -291,14 +291,13 @@ pub(crate) fn invoke_upgrade(ctx: &mut NativeContext<'_>, entity: Entity) -> Res
                 ));
             }
             let host = ctx.host();
-            // Clone the queue Arc BEFORE the `&mut EcsDom` re-borrow —
-            // the Arc is a disjoint owned field of HostData, so the
-            // MutexGuard projected from the clone shares no aliasing
-            // with the `dom()` re-borrow.
-            let queue_arc = std::sync::Arc::clone(&host.ce_reaction_queue);
-            let dom = host.dom();
-            let mut queue = queue_arc.lock().unwrap_or_else(PoisonError::into_inner);
-            elidex_custom_elements::finalize_success(dom, &mut queue, entity, &observed_attributes);
+            let queues = Arc::clone(&host.ce_element_queues);
+            elidex_custom_elements::finalize_success(
+                host.dom(),
+                &queues,
+                entity,
+                &observed_attributes,
+            );
         }
         Err(err) => {
             finalize_failure_shim(ctx, entity);
@@ -309,15 +308,10 @@ pub(crate) fn invoke_upgrade(ctx: &mut NativeContext<'_>, entity: Entity) -> Res
     Ok(())
 }
 
-/// Thin shim that locks the per-VM reaction queue + calls into the
-/// engine-indep [`elidex_custom_elements::finalize_failure`] helper
-/// (mark Failed + scrub pending reactions).
+/// Calls the engine-indep [`elidex_custom_elements::finalize_failure`]
+/// (mark Failed + empty the element's reaction queue) on the bound DOM.
 fn finalize_failure_shim(ctx: &mut NativeContext<'_>, entity: Entity) {
-    let host = ctx.host();
-    let queue_arc = std::sync::Arc::clone(&host.ce_reaction_queue);
-    let dom = host.dom();
-    let mut queue = queue_arc.lock().unwrap_or_else(PoisonError::into_inner);
-    elidex_custom_elements::finalize_failure(dom, &mut queue, entity);
+    elidex_custom_elements::finalize_failure(ctx.host().dom(), entity);
 }
 
 #[cfg(test)]

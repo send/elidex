@@ -43,29 +43,17 @@ impl VmInner {
         }
 
         for _iteration in 0..MAX_CE_DRAIN_ITERATIONS {
-            let reactions: Vec<CustomElementReaction> = {
-                // Re-check host_data per iteration: a callback fired by
-                // a prior iteration could (via future shell-exposed
-                // hooks) unbind the VM mid-drain. Graceful early-return
-                // instead of panicking via `.expect`.
-                let Some(host) = self.host_data.as_deref() else {
-                    return;
-                };
-                if !host.is_bound() {
-                    return;
-                }
-                let mut queue = host
-                    .ce_reaction_queue
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner);
-                if queue.is_empty() {
-                    return;
-                }
-                queue.drain(..).collect()
+            let Some(host) = self.host_data.as_deref().filter(|h| h.is_bound()) else {
+                return;
             };
-
-            for reaction in reactions {
-                let _ = invoke_one(self, reaction);
+            let elements = host.ce_element_queues.take_above(0);
+            if elements.is_empty() {
+                return;
+            }
+            for entity in elements {
+                while let Some(reaction) = self.take_next_ce_reaction(entity) {
+                    let _ = invoke_one(self, reaction);
+                }
             }
             // HTML "Cleanup after handling a reaction" — perform a
             // microtask checkpoint after each batch so Promise
@@ -85,13 +73,20 @@ impl VmInner {
             .host_data
             .as_deref()
             .and_then(|h| h.is_bound().then_some(h))
-            .is_some_and(|h| h.ce_reaction_queue.lock().is_ok_and(|q| !q.is_empty()));
+            .is_some_and(|h| h.ce_element_queues.length() > 0);
         if still_pending {
             eprintln!(
                 "[CE] reaction drain hit max iterations ({MAX_CE_DRAIN_ITERATIONS}); \
                  some lifecycle callbacks deferred to the next checkpoint"
             );
         }
+    }
+
+    /// Remove the oldest reaction of `entity`; `None` when there is none, or
+    /// when a callback has unbound the VM.
+    fn take_next_ce_reaction(&self, entity: Entity) -> Option<CustomElementReaction> {
+        let host = self.host_data.as_deref().filter(|h| h.is_bound())?;
+        elidex_custom_elements::take_next_reaction(host.dom_shared(), entity)
     }
 }
 

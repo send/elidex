@@ -283,12 +283,12 @@ impl Vm {
             hd.live_range_registry = registry;
             let node_iter = elidex_dom_api::NodeIteratorAdjuster::new(iter_shared);
             // D-17 `#11-custom-elements-vm`: clone the HostData-owned
-            // `Arc<Mutex<>>` handles for the CE registry + reaction
-            // queue so the consumer's `handle` writes land in the same
+            // handles for the CE registry + element queues so the
+            // consumer's `handle` writes land in the same
             // state that the `customElements.*` natives read.
             let custom_elements = elidex_custom_elements::CustomElementReactionConsumer::new(
                 std::sync::Arc::clone(&hd.ce_registry),
-                std::sync::Arc::clone(&hd.ce_reaction_queue),
+                std::sync::Arc::clone(&hd.ce_element_queues),
             );
             // D-31: typed `ConsumerDispatcher` replaces the v4-era
             // `MutationBridge` 2-consumer composer (the

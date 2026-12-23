@@ -54,7 +54,6 @@
 //! including subtree internally to enqueue per-custom-element
 //! reactions for every descendant.
 
-use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 use elidex_ecs::{
@@ -62,12 +61,12 @@ use elidex_ecs::{
 };
 use elidex_plugin::DomString;
 
-use crate::reaction::CustomElementReaction;
+use crate::reaction::{enqueue_reaction, CustomElementReaction, ElementQueues};
 use crate::registry::CustomElementRegistry;
 use crate::state::{CEState, CustomElementState};
 use crate::upgrade::apply_clone_creation_ce_semantics;
 
-/// Mutation consumer maintaining the custom element reaction queue.
+/// Mutation consumer that queues custom element reactions.
 ///
 /// Plain `pub fn handle(&mut self, event, dom)` entry, per the
 /// sibling-consumer convention (`FormControlReconciler`,
@@ -75,18 +74,15 @@ use crate::upgrade::apply_clone_creation_ce_semantics;
 /// `ConsumerDispatcher` (`elidex_js::vm::consumer_dispatcher`).
 pub struct CustomElementReactionConsumer {
     registry: Arc<Mutex<CustomElementRegistry>>,
-    queue: Arc<Mutex<VecDeque<CustomElementReaction>>>,
+    queues: Arc<ElementQueues>,
 }
 
 impl CustomElementReactionConsumer {
-    /// Construct a consumer sharing `registry` and `queue` handles with
+    /// Construct a consumer sharing `registry` and `queues` handles with
     /// the VM-side reaction-flush + `customElements.define` paths.
     #[must_use]
-    pub fn new(
-        registry: Arc<Mutex<CustomElementRegistry>>,
-        queue: Arc<Mutex<VecDeque<CustomElementReaction>>>,
-    ) -> Self {
-        Self { registry, queue }
+    pub fn new(registry: Arc<Mutex<CustomElementRegistry>>, queues: Arc<ElementQueues>) -> Self {
+        Self { registry, queues }
     }
 
     /// Single-method dispatch entry invoked by the binding-crate
@@ -143,10 +139,7 @@ impl CustomElementReactionConsumer {
             let registry = self.registry.lock().expect("CE registry mutex poisoned");
             classify_connected_subtree(node, dom, &registry)
         };
-        if !enqueued.is_empty() {
-            let mut queue = self.queue.lock().expect("CE reaction queue mutex poisoned");
-            queue.extend(enqueued);
-        }
+        self.enqueue(enqueued, dom);
     }
 
     /// DOM §4.4 "clone a node": the copy now exists. Apply the registry-
@@ -155,11 +148,8 @@ impl CustomElementReactionConsumer {
     /// reaction per upgrade candidate, in creation order
     /// (`for_each_clone_created`'s order).
     fn handle_clone_created(&mut self, root: Entity, scope: CloneScope, dom: &mut EcsDom) {
-        // Unlike the other arms, both locks recover from poison: this arm
-        // keeps the deleted VM seam's behaviour (`enqueue_subtree_upgrade_reactions`
-        // in `vm/host/custom_elements/upgrade.rs` recovered poisoned guards),
-        // so `cloneNode` of a detached tree does not panic, as in the base.
-        // The other arms' `.expect` policy is unchanged.
+        // Unlike the other arms, the registry lock recovers from poison, so
+        // `cloneNode` of a detached tree does not panic.
         let candidates = {
             let registry = self
                 .registry
@@ -167,13 +157,10 @@ impl CustomElementReactionConsumer {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             apply_clone_creation_ce_semantics(dom, &registry, root, scope)
         };
-        if !candidates.is_empty() {
-            let mut queue = self
-                .queue
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            queue.extend(candidates.into_iter().map(CustomElementReaction::Upgrade));
-        }
+        self.enqueue(
+            candidates.into_iter().map(CustomElementReaction::Upgrade),
+            dom,
+        );
     }
 
     /// DOM §4.5 *adopt* step 3.3.3: for each shadow-including inclusive
@@ -242,10 +229,7 @@ impl CustomElementReactionConsumer {
                 });
             }
         });
-        if !enqueued.is_empty() {
-            let mut queue = self.queue.lock().expect("CE reaction queue mutex poisoned");
-            queue.extend(enqueued);
-        }
+        self.enqueue(enqueued, dom);
     }
 
     fn handle_remove(&mut self, node: Entity, was_connected: bool, dom: &EcsDom) {
@@ -255,10 +239,7 @@ impl CustomElementReactionConsumer {
         }
         // Single-homed classification (H1): shared with the record leg.
         let enqueued = classify_disconnected_subtree(node, dom);
-        if !enqueued.is_empty() {
-            let mut queue = self.queue.lock().expect("CE reaction queue mutex poisoned");
-            queue.extend(enqueued);
-        }
+        self.enqueue(enqueued, dom);
     }
 
     fn handle_attribute_change(
@@ -270,17 +251,16 @@ impl CustomElementReactionConsumer {
         dom: &EcsDom,
     ) {
         // Single-homed classification (H1): shared with the record leg.
-        // Scope the registry guard so it drops before the queue guard is
-        // acquired (lock-disjoint, sibling-consumer convention).
         let reaction = {
             let registry = self.registry.lock().expect("CE registry mutex poisoned");
             classify_attribute_change(node, name, old_value, new_value, dom, &registry)
         };
-        if let Some(reaction) = reaction {
-            self.queue
-                .lock()
-                .expect("CE reaction queue mutex poisoned")
-                .push_back(reaction);
+        self.enqueue(reaction, dom);
+    }
+
+    fn enqueue(&self, reactions: impl IntoIterator<Item = CustomElementReaction>, dom: &EcsDom) {
+        for reaction in reactions {
+            enqueue_reaction(dom, &self.queues, reaction);
         }
     }
 }

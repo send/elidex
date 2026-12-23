@@ -493,16 +493,10 @@ mod engine_feature {
         /// EcsDom, docs/plans/2026-06-agent-scoped-ecsdom-world.md §5).
         pub(crate) ce_registry:
             std::sync::Arc<std::sync::Mutex<elidex_custom_elements::CustomElementRegistry>>,
-        /// Per-VM reaction queue (HTML §4.13.7) — pushed to by the
-        /// `CustomElementReactionConsumer` on Insert / Remove /
-        /// AttributeChange, drained at script-execution / event-
-        /// dispatch / microtask checkpoints by `flush_ce_reactions`.
-        /// Shared via `Arc<Mutex<>>` with the consumer.
-        pub(crate) ce_reaction_queue: std::sync::Arc<
-            std::sync::Mutex<
-                std::collections::VecDeque<elidex_custom_elements::CustomElementReaction>,
-            >,
-        >,
+        /// The elements with custom element reactions to run (HTML §4.13.7),
+        /// shared with the `CustomElementReactionConsumer`. The reactions
+        /// themselves are in each element's `CustomElementState`.
+        pub(crate) ce_element_queues: std::sync::Arc<elidex_custom_elements::ElementQueues>,
         /// VM-monotonic constructor ID counter — assigned in `define()`
         /// and stored on the `CustomElementDefinition::constructor_id`.
         /// **Document-lifetime**: reset to 0 ONLY at `Vm::teardown_document`,
@@ -627,9 +621,7 @@ mod engine_feature {
                 ce_registry: std::sync::Arc::new(std::sync::Mutex::new(
                     elidex_custom_elements::CustomElementRegistry::new(),
                 )),
-                ce_reaction_queue: std::sync::Arc::new(std::sync::Mutex::new(
-                    std::collections::VecDeque::new(),
-                )),
+                ce_element_queues: std::sync::Arc::default(),
                 ce_next_constructor_id: 0,
                 ce_constructors: HashMap::new(),
                 ce_constructor_to_id: HashMap::new(),
