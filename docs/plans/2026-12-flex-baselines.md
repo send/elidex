@@ -95,9 +95,10 @@ Section numbers and titles from `.claude/tools/webref coverage-map`, prose from 
 | CSS MULTICOL 1 §7.1 Column Balancing: the column-fill property | the property is for "content in a multi-column line that does not immediately precede a spanner" | the last segment | `layout_normal_segment` | ✓ | yes |
 | CSS MULTICOL 1 §8.2 Pagination and Overflow Outside Multicol Containers | with a constrained height "additional column boxes are created in the inline direction" | the height left after a spanner | `fill_columns_sequential`, as it is | ✓ | yes |
 | CSS TABLES 3 §3.10.2 Row layout (first pass) | "cell heights are considered auto"; percentage children of a cell are `auto`, "and a 0px height if they have not" one of the named `overflow` values | cells with a percentage height in a table of known height | `layout_table`, the block formatter's input for a child | ✗ (other cells: `#11-table-first-pass-percentage-height-basis`) | yes |
+| CSS TABLES 3 §3.10.1 Computing the table height | the minimum height of a row is the maximum of, among others, "the computed height (if definite, percentages being considered 0px) of its corresponding table-row (if any)" | tables with and without a known height | `layout_table` | ✗ (a table without a cell: `#11-table-without-cells-ignores-row-height`) | yes |
 | CSS TABLES 3 §3.10.5 Distribution algorithm | "the final height assigned to each row will be the weighted mean of the base and the reference size that yields the correct total height"; else the rest goes to the "auto-height" rows, or to all | every known height | `layout_table`, `redistribute_surplus` goes | ✓ | yes |
 
-**Breadth**: K=7 specs, M=20 entries (verified 2026-12-24 by `.claude/tools/webref coverage-map`). **Split decision**:
+**Breadth**: K=7 specs, M=21 entries (verified 2026-12-24 by `.claude/tools/webref coverage-map`). **Split decision**:
 split, as §7 does, into eight PRs with one question each. None touches more than two of these specifications but FB-2,
 whose question is one and whose places are four formatters.
 
@@ -215,12 +216,22 @@ whole height, and `column-fill: auto` fills a segment before a spanner one colum
 - If nothing is left, the segment is balanced without a limit, as in a container without a height. The specification is
   silent on a line of columns without room; basis: design, no content in columns of no height.
 
-**FB-2t, the table.** One rule for every table whose height is known, stated or `Set`: §3.10.5 as a whole.
+**FB-2t, the table.** How high are the rows? One rule for every table: §3.10.1 for the base sizes, and where the height
+is known, stated or `Set`, §3.10.5 for the rest.
 
-- **Base size**: a row from its cells as measured, a cell with a percentage height measured at `auto`.
-- **Reference size**: the same rows with each such cell raised to its percentage of the table's height, in arithmetic.
-- **An "auto-height" row** is one in which no cell that spans only this row has a stated height; the height of the row
-  itself is not read today and gets a slot (§8).
+- **Base size**: a row from its cells as measured, a cell with a percentage height measured at `auto`, and not less than
+  the length stated on the row itself, in tables with and without a known height. A percentage on the row counts as 0.
+- **Reference size**: the same rows with each such cell, and each row with a percentage, raised to its percentage of the
+  table's height, in arithmetic. In a table without a known height such a percentage has no effect, as today.
+- **Row spans** come after this, for both sizes: §3.10.2 starts them from "the height specified on the corresponding
+  table-row (if any)", among others. What a spanning cell lacks is shared as today.
+- **The height of a row is that of its track.** Padding does not apply to a row (CSS 2 §8.4), so `box-sizing` makes no
+  difference; `border-spacing` lies outside. In a table in a vertical writing mode it is the `width` of the row.
+- **A row group**: a length is ignored (§3.10.2). A percentage enters the reference sizes by §3.10.5; no section says
+  how it is divided among the rows of the group. elidex decides it: the group counts like a cell that spans its rows and
+  is as high as the percentage, so the step for row spans does it, and what is lacking goes to its rows in equal parts.
+- **An "auto-height" row** is one without a stated length or percentage, on itself and on every cell that spans only it,
+  and without a percentage on its row group.
 - **Final size**: the base sizes if they alone exceed the table; the weighted mean if the reference sizes do; else the
   rest goes in equal parts to the rows that no stated height sizes, or to all if there is none. `redistribute_surplus`,
   which shares by size, goes. It cannot stay: with it row 63 would go from 150, 150 to 265, 35 in P.
@@ -349,7 +360,7 @@ replaces it by leaving out every F4 under a probe.
 
 **Measured** on main 505c27e59, as given here: the numbers of main in rows 1, 4 to 15, 17 to 20, 24, 27, 34 to 37, 40,
 43 and 57. All other numbers are derived. Rows 2, 3, 16, 21 to 23, 26, 28 to 33 and 38 were measured there too, and are
-measured again after geometry PR 2 (§10). The rest of rows 25 to 74 and §7.1 wait for the measurement: the first commit
+measured again after geometry PR 2 (§10). The rest of rows 25 to 78 and §7.1 wait for the measurement: the first commit
 of each PR runs its pages on main and puts the measured values here. A row that differs goes to the PM in a list. Every
 page is a first layout. "Outer" is a baseline row 400px wide with `height: auto`; its items have `flex: 0 0 100px` and
 automatic minimums of zero (the initial value here, read), so F1 and F2 are not made. A vertical item has its height
@@ -382,6 +393,8 @@ content box.
 | 45 | a centre row: `columns: 2; column-fill: auto`, 200px of content, a spanner 20px high, 200px | Multicol §6.1 | columns of 100 above and below, h 220 | FB-2 |
 | 46 | M, a table with `height: 300px`, and a centre row, each with a table, no spacing, two rows, cells `height: 75%` and `25%` with a T | Tables §3.10.5 | M and stated: rows 225, 75. Centre row: 20, 20 | FB-2t |
 | 62 | M and `height: 300px`: a table with one cell, `height: 100%`, that holds a block with `height: 100%; overflow: auto` and 500px of content | Tables §3.10.2 | row 300 | FB-2t |
+| 74 | 300: a row with `height: 100px` that holds a T; a row with a T2 | Tables §3.10.1, §3.10.5 | rows 100, 200; on main by chance, since sharing by size gives the same here | FB-2t |
+| 75 | 300: a row with `height: 50%` that holds a T; a row with a T | §3.10.5: 150 by the percentage, the rest to the other row | rows 150, 150; on main by chance | FB-2t |
 
 Row 2 holds for texts of one size only: for others the two items stood on one baseline on main, and are two groups by
 Align §9.2 (row 28; this corrects the second page of PM 3007). FB-5's PR text gives that reason for rows 21, 22, 28, 29,
@@ -409,6 +422,10 @@ Align §9.2 (row 28; this corrects the second page of PM 3007). FB-5's PR text g
 | 70 | 300 with `border-spacing: 10px`: a T and a T2; the same with cells `75%` and `25%` and a T in each | the spacing, 30, is no part of the rest; a percentage is of the table's height, as today | rows 90, 180; 225, 75, the table 330 high | 125, 145; 201, 69, the table 300 high | FB-2t | `spacing_is_not_shared` |
 | 71 | 300: a `tbody` with `height: 200px` around a T and a T2 | §3.10.2: "heights being defined on row groups are being ignored by this algorithm" | rows 100, 200 | 140, 160, as row 65 | FB-2t | `row_group_height_is_ignored` |
 | 72 | a table with `writing-mode: vertical-rl; width: 300px`, two rows whose cells hold a block 20px and 40px wide | the same on its block axis | rows 100, 200 wide | 140, 160 wide | FB-2t | `rest_in_a_vertical_table` |
+| 73 | a table with `height: auto` and a row with `height: 100px` that holds a T | §3.10.1 | row 20: the height of a row is not read | 100 | FB-2t | `stated_row_height` |
+| 76 | 300: a row with `height: 100px` that holds a T; a row with a T | §3.10.1, §3.10.5 | rows 150, 150 | 100, 200 | FB-2t | `stated_row_height_keeps_its_row` |
+| 77 | a table with `height: auto`: a cell with `rowspan="2"` and 100px of content; beside it a T in a row with `height: 60px`, then a T | §3.10.2: the span starts from 60 and 20 and lacks 20 | rows 50, 50 | 70, 30 | FB-2t | `row_span_over_a_stated_row` |
+| 78 | 300: a `tbody` with `height: 75%` around a T, then a `tbody` with a T; the same with a T and a T2 in the first | §3.10.5; §4.2, elidex: the group is raised to 225 | rows 150, 150; 75, 150, 75 | 225, 75; 102.5, 122.5, 75 | FB-2t | `row_group_percentage` |
 | 55 | M: a column with `row-gap: 10%` and two T | Gaps §2.3, "In Flex Layout": "Cyclic percentage sizes resolve against zero in all cases." | gap 30, second T y 50 | gap 0, y 20 | FB-3 | `cyclic_row_gap_is_zero` |
 | 56 | the content of row 45 in M; and with `height: 300px` | Multicol §6.1; what is left | all in column 1 above and below, spanner y 300 | columns 100, 100, spanner y 100; below it 180, 20 | FB-M | `columns_before_a_spanner_are_balanced` |
 | 59 | the content of row 45 with `height: 200px` | the same; §8.2 | column 1 200 above and below, spanner y 200, end y 420 | columns 100, 100, spanner y 100; below it 80, 80, 40, the third beside the container | FB-M | `columns_below_a_spanner_get_what_is_left` |
@@ -438,10 +455,7 @@ Align §9.2 (row 28; this corrects the second page of PM 3007). FB-5's PR text g
 | 31 | outer: the item of row 28; a `vertical-rl` item, `min-height: 40px; max-height: 40px`, holding T | one group, still aligned; §9.4: neither is collected | y 0, 15, h 55 | y 0, 15, h 40 | FB-5 | `vertical_group_is_not_collected` |
 | 33 | outer: a baseline row holding the two items of row 28; T | §4.3: the row's own baseline is its horizontal group's | row y 0, T y 15, h 40 | both y 0, h 40 | FB-5 | `own_baseline_with_two_groups` |
 
-In rows 66 to 72 and 74, "300" is a table with `height: 300px`, without spacing unless stated. **Row 74 is the one page
-known that is right on main and not after a PR**: `layout_table` does not read the height of a row, and sharing by size
-hits the right numbers only because T2 is twice as high as T. With a T in both rows main gives 150, 150, where 100, 200
-is right. The slot for it follows FB-2t directly.
+In rows 66 to 72 and 74 to 78, "300" is a table with `height: 300px`, without spacing unless stated.
 
 With row 6, three controls stay at 50%: the column has `height: 100px` (T 10 high), the item has `flex: 0 0 60px` (30),
 the item is in a vertical writing mode, with `min-height: 20px; max-height: 20px` (10). Without these limits the last
@@ -469,8 +483,6 @@ Row 57, the repetitions of `repeat(auto-fill, 20px)` without a gap in M. AR has 
 | 25 | `height: 60px; flex-wrap: wrap-reverse; align-items: baseline`: T, T2, each `flex: 0 0 100px` | y 35, 20 by Flexbox §8.3 (§9) | y 15, 0 | `#11-row-flex-wrap-reverse-cross-start-alignment` |
 | 26 | a column, `align-items: baseline`, two `vertical-rl` items with one line, `width: 20px` and `width: 40px` | x 10, 0 | x 0, 0 | axis slot |
 | 27 | outer: a block with `overflow: hidden; max-height: 10px` that holds T; T | block y 5 | y 0 | the clamp slot |
-| 73 | a table with `height: auto` and a row with `height: 100px` that holds a T | row 100 (Tables §3.10.1) | row 20 | `#11-table-row-height-not-read` (new) |
-| 74 | 300: a row with `height: 100px` that holds a T; a row with a T2 | rows 100, 200 | rows 100, 200 by chance; 140, 160 after FB-2t | the same |
 
 ## §6. Tests
 
@@ -479,7 +491,7 @@ Row 57, the repetitions of `repeat(auto-fill, 20px)` without a gap in M. AR has 
 | the existing suites | no value moves outside §5 | — | each |
 | rows 34 to 45, then 47 to 51 | the first commit has the pages and their controls at main's values, the second makes 47 to 51 right | elidex-layout, a new file | FB-2 |
 | rows 56, 59 to 61 | the first commit has the pages at main's values; row 45 and a container with one segment stay | elidex-layout-multicol, tests/spanner.rs | FB-M |
-| rows 46, 52 to 54, 62 to 72 | the first commit has the pages at main's values; the weighted mean at both ends, where the table is as high as the base sizes and as the reference sizes; the three branches of §3.10.5 are rows 53, 66 and 67; rows 73 and 74 are pinned | elidex-layout; the distribution alone in elidex-layout-table | FB-2t |
+| rows 46, 52 to 54, 62 to 78 | the first commit has the pages at main's values; the weighted mean at both ends, where the table is as high as the base sizes and as the reference sizes; the three branches of §3.10.5 are rows 53, 66 and 67 | elidex-layout; the distribution alone in elidex-layout-table | FB-2t |
 | row 58 | the table of §7.1, one case per cell | elidex-plugin for the count, elidex-layout for the pages | AR |
 | rows 1 to 5, 30 | right before any change. Block and flex dispatch, as in tests/auto_main_size.rs | elidex-layout-flex, tests/baseline.rs | FB-1 |
 | P-split | `item_placements` gives the position F4 had on main: row, column, both reverses, wrap, `wrap-reverse`, auto margins on each axis, each `justify-content` with positive and negative free space, rtl | elidex-layout-flex | FB-1 |
@@ -498,15 +510,14 @@ gate exists.
 
 ## §7. Pull requests, files and order
 
-**No page is worse than main after any PR.** This is a condition for accepting each of them; the one known exception is
-row 74.
+**No page is worse than main after any PR.** This is a condition for accepting each of them.
 
 | PR | Its question | Content | Changes | Production / tests, lines (estimate) | Read by |
 |---|---|---|---|---|---|
 | **FB-1** | none: a move of code | `item_placements`, `place_items`, `placing_input`, all in algo.rs; `position_items` calls the first two and keeps its signature. It keeps no outcome that nobody reads | nothing | 90 / 200 | the PM |
 | **FB-M** | what does a segment of columns get around a spanner? | the rule of §4.2 in `layout_multicol` and `layout_normal_segment`. Closes `#11-multicol-balance-before-spanner` | rows 56, 59 to 61 | 30 / 120 | the PM |
 | **FB-2** | is the height known? | `SizeOrigin`, places 1 to 8 of §4.2, and the two that assign | rows 47 to 51 | 105 / 260 | code gate |
-| **FB-2t** | how is a known height shared among the rows of a table? | place 9: §3.10.5, and §3.10.2 for cells with a percentage height | rows 52 to 54, 63 to 72, and 74 | 120 / 330 | code gate |
+| **FB-2t** | how high are the rows of a table? | place 9: §3.10.5; the stated height of a row (§3.10.1) and the percentage of a row group; §3.10.2 for cells with a percentage height | rows 52 to 54, 63 to 73, 76 to 78 | 145 / 390 | code gate |
 | **AR** | how often does a track list repeat? | §7.1: `compute_auto_repeat_count` in elidex-plugin and the grid's callers | row 58, and row 57 in part | 60 / 160 | the PM |
 | **FB-3** | may a percentage resolve? | `main_is_definite`; two facts on `FlexItem`: the basis is definite, the item's writing mode; else the origin is `Set`. Closes `#11-column-flex-item-height-always-definite` | rows 6, 55, 57 | 30 / 150 | code gate |
 | **FB-4** | how is a line summed? | `line_baselines` with signed distances and one shared baseline as an `Option`; `shared_baseline` | rows 15, 17 to 20 | 60 / 130 | the PM |
@@ -519,8 +530,8 @@ row 74.
   run out of the bottom of the box.
 - FB-2: in an absolutely positioned box with a minimum height, grid rows, columns and vertical text use that height; a
   percentage row works in a grid that is as high as its content.
-- FB-2t: the rows of a table with a height share it as CSS says, and percentage heights of cells no longer make the
-  table higher than it was told to be.
+- FB-2t: a height on a table row works; the rows of a table with a height share it as CSS says; percentage heights of
+  cells no longer make the table higher than it was told to be.
 - AR: `repeat(auto-fill, …)` makes as many tracks as `min-height` or `max-height` asks for.
 - FB-3: a percentage height in a column's item that is as high as its content no longer squeezes the content; it counts
   as `auto`.
@@ -534,7 +545,8 @@ row 74.
   its balanced columns before the spanner. It changes a container with a stated height, which FB-2 may not.
 - **FB-2t is by itself** because it builds an algorithm, where FB-2 only hands a value on. It is before FB-3: without it
   row 46 would go to 150, 150 in M. It changes tables with a stated height, among them every one with rows of different
-  heights (row 65). Its PR text says that the rest of the height is shared in equal parts, and names row 74.
+  heights (row 65). Its PR text says that the rest of the height is shared in equal parts. The stated height of a row is
+  part of it: without it row 74 would go to 140, 160, and as a PR before it, it would give 214, 86.
 - **AR is before FB-3**: without it the first three grids of row 57 would go to one repetition.
 - **Which items are collected is in FB-5** because it goes with the groups: a sum over items that no longer align with
   each other is the size of nothing.
@@ -567,8 +579,7 @@ collapsed". With two items and three or more repetitions the tracks take 50, not
 
 ### §7.2 Order
 
-Geometry PR 2 and the flexible lengths of §9.7 → A2a → FB-1 → FB-M → FB-2 → FB-2t (then the PR of
-`#11-table-row-height-not-read`) → AR → FB-3 → FB-4 → FB-5 → the PR of
+Geometry PR 2 and the flexible lengths of §9.7 → A2a → FB-1 → FB-M → FB-2 → FB-2t → AR → FB-3 → FB-4 → FB-5 → the PR of
 `#11-row-flex-wrap-reverse-cross-start-alignment`, by itself (PM 3014) → K2 (flex). PR 5 stands where the umbrella's
 §10.1 has it, before this unit; the second row of §4.4's table is for the case that it lands later. The grid half of the
 slot is another unit, before K2 (grid). FB-1 may run beside a unit with which it shares no file:
@@ -631,16 +642,12 @@ The branch that lands second merges main. No file here is over 1000 lines (at th
 > Why a PR of its own: the defect needs no flex container, and the fix is in elidex-plugin. Trigger: FB-2 of
 > docs/plans/2026-12-flex-baselines.md has landed, before FB-3. Plan: §7.1 there.
 
-> **New: `#11-table-row-height-not-read`** — Owner Layout, Re-eval-date 2027-02-28.
-> **Defect** (CSS Tables 3 §3.10.1: the minimum height of a row is the maximum of, among others, "the computed height
-> (if definite, percentages being considered 0px) of its corresponding table-row"; §3.10.5 takes its percentage into the
-> reference size). `layout_table` in crates/layout/elidex-layout-table/src/lib.rs reads the style of a row only for
-> collapsed borders. Pages, a 20px line in each row unless stated: a table with `height: auto` and a row with `height:
-> 100px`: the row is 20 high and should be 100; a table with `height: 300px; border-spacing: 0`, a row with `height:
-> 100px` and a row with a 40px line: 140 and 160 after FB-2t of docs/plans/2026-12-flex-baselines.md and should be 100
-> and 200 (derived, not run). A length on a row group is ignored by CSS Tables 3 §3.10.2 and is no defect; a percentage
-> on one belongs here (§3.10.5). Why a PR of its own: it sizes rows in tables without a known height too. Trigger: FB-2t
-> has landed; directly after it.
+> **New: `#11-table-without-cells-ignores-row-height`** — Owner Layout, Re-eval-date 2027-02-28.
+> **Defect** (CSS Tables 3 §3.10.1). `layout_table` in crates/layout/elidex-layout-table/src/lib.rs returns for a table
+> without any cell before it sizes the rows. Page: a table with `height: auto` and one row, `height: 100px`, without a
+> cell: the table is 0 high and should be 100 (derived, not run). Why later: such a table has no columns either, and the
+> early return also decides its width and drops its bottom caption (`#11-table-bottom-caption-dropped-without-cells`).
+> Trigger: a PR that changes that return, or that slot.
 
 > **New: `#11-table-vertical-cell-measured-at-table-height`** — Owner Layout, Re-eval-date 2027-02-28.
 > **Defect** (CSS Tables 3 §3.10.2: in the first pass "cell heights are considered auto"). `layout_table` in
