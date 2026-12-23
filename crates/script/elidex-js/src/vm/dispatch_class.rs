@@ -251,6 +251,25 @@ impl VmInner {
         // `args`) and before any frame push or callee body.  The
         // admission owns every refusal and unwraps a bound chain.
         let (ctor_id, prepended) = self.admit_construct(callee, entry, args.len())?;
+        // A fresh Construct with no supplied receiver (NewPromiseCapability).
+        // Bound [[Construct]] forwards the unwrapped target as newTarget.
+        let mut allocation = self.push_stack_scope();
+        let (receiver, mode, pre_alloc_instance) = if matches!(entry, ConstructEntry::New)
+            && pre_alloc_instance.is_none()
+            && matches!(receiver, JsValue::Undefined)
+        {
+            let id = allocation.new_receiver(ctor_id)?;
+            allocation.stack.push(JsValue::Object(id));
+            (
+                JsValue::Object(id),
+                CallMode::Construct {
+                    new_target: ctor_id,
+                },
+                Some(id),
+            )
+        } else {
+            (receiver, mode, pre_alloc_instance)
+        };
         let combined_args: Vec<JsValue> = if prepended.is_empty() {
             args.to_vec()
         } else {
@@ -263,7 +282,10 @@ impl VmInner {
 
         // Admitted: a JS function with `[[Construct]]`, or a
         // constructable native.
-        let is_js = matches!(&self.get_object(ctor_id).kind, ObjectKind::Function(_));
+        let is_js = matches!(
+            &allocation.get_object(ctor_id).kind,
+            ObjectKind::Function(_)
+        );
 
         // Thread `mode` through both the JS and native dispatch
         // branches via the outer `with_call_mode` boundary
@@ -273,7 +295,7 @@ impl VmInner {
         // so the body's `ctx.is_construct()` / `ctx.new_target()` see
         // the right context. Single SoT for per-invocation construct
         // mode (replaces D-17b §7 `native_construct_stack`).
-        let raw_result = self.with_call_mode(mode, |vm, mode| {
+        let raw_result = allocation.with_call_mode(mode, |vm, mode| {
             if is_js {
                 // JS construct: push frame + re-entrant `run()` until the
                 // pushed frame returns. push_js_call_frame consumes

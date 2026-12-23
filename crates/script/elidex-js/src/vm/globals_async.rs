@@ -80,6 +80,20 @@ impl VmInner {
                 .map(|(slot, _)| slot)
         });
 
+        // ECMA-262 §27.5.4.10. The inherited getter returns its receiver.
+        let getter = self
+            .create_native_function("get [Symbol.species]", super::natives_collections::species);
+        self.promise_species = Some(getter);
+        self.define_shaped_property(
+            ctor_id,
+            PropertyKey::Symbol(self.well_known_symbols.species),
+            PropertyValue::Accessor {
+                getter: Some(getter),
+                setter: None,
+            },
+            PropertyAttrs::ES_BUILTIN_ACCESSOR,
+        );
+
         // Static methods: resolve / reject / all / allSettled / race / any.
         for (name, func) in [
             ("resolve", native_promise_resolve as NativeFn),

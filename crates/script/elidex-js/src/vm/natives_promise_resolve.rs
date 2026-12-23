@@ -1,6 +1,6 @@
 //! PromiseResolve and the static Promise.resolve entry (§27.5.4.7).
 
-use super::natives_promise::{create_promise, settle_promise_gated};
+use super::natives_promise_capability::static_call;
 use super::value::{
     JsValue, NativeContext, ObjectId, ObjectKind, PropertyKey, PropertyStorage, PropertyValue,
     VmError,
@@ -96,8 +96,25 @@ fn resolve_with(
             }
         }
     }
-    // Generic NewPromiseCapability(C) follows in #11-vm-p4-9da-promise-resolution-surface.
-    let id = create_promise(vm);
-    let _ = settle_promise_gated(vm, id, false, value);
-    Ok(id)
+    static_call(vm, constructor, false, value)
+}
+
+/// Recheck all live slots after any observable then lookup.
+pub(super) fn intrinsic_species(vm: &VmInner, src: ObjectId) -> Option<ObjectId> {
+    let (_, slots) = plain_promise(vm, JsValue::Object(src))?;
+    if !matches!(slots[usize::from(vm.promise_then_slot?)],PropertyValue::Data(JsValue::Object(id)) if Some(id)==vm.promise_then)
+    {
+        return None;
+    }
+    let id = vm.promise_constructor?;
+    let key = PropertyKey::Symbol(vm.well_known_symbols.species);
+    match vm.get_object(id).storage.get(key, &vm.shapes)? {
+        (
+            PropertyValue::Accessor {
+                getter: Some(g), ..
+            },
+            _,
+        ) if Some(*g) == vm.promise_species => Some(id),
+        _ => None,
+    }
 }

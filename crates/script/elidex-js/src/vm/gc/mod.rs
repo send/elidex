@@ -120,6 +120,16 @@ pub(super) fn mark_reaction_target(
 ) {
     match target {
         ReactionTarget::Capability(cap) => mark_object(cap, obj_marks, work),
+        ReactionTarget::Custom {
+            result,
+            resolve,
+            reject,
+            combinator,
+        } => {
+            for id in [result, resolve, reject].into_iter().chain(combinator) {
+                mark_object(id, obj_marks, work);
+            }
+        }
         ReactionTarget::Internal(owner) => match owner {
             ReactionOwner::AsyncFunction { gen } => mark_object(gen, obj_marks, work),
             ReactionOwner::Promise(p) => mark_object(p, obj_marks, work),

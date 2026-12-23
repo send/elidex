@@ -190,6 +190,21 @@ impl VmInner {
                         .unwrap_or(JsValue::Undefined);
                     return Err(self.close_on_throw(iterator, VmError::throw(reason)));
                 }
+                ObjectKind::PromiseExecutor(_) => {
+                    let args = owned_args.as_deref().unwrap_or(args);
+                    let ObjectKind::PromiseExecutor(pair) =
+                        &mut self.get_object_mut(current_id).kind
+                    else {
+                        unreachable!()
+                    };
+                    if pair.iter().any(|v| !matches!(v, JsValue::Undefined)) {
+                        return Err(VmError::type_error("Promise executor already initialized"));
+                    }
+                    for (slot, arg) in pair.iter_mut().zip(args) {
+                        *slot = *arg;
+                    }
+                    return Ok(JsValue::Undefined);
+                }
                 ObjectKind::PromiseResolver {
                     promise,
                     continuation,

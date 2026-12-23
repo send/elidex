@@ -325,6 +325,9 @@ pub(super) fn trace_work_list(
                     mark_reaction_target(reaction.target, obj_marks, work);
                 }
             }
+            ObjectKind::PromiseExecutor(pair) => {
+                for &v in pair { mark_value(v,obj_marks,work); }
+            }
             ObjectKind::PromiseResolver { promise, .. } => {
                 if let Some(id) = promise.get() {
                     mark_object(id, obj_marks, work);

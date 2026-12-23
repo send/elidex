@@ -1,7 +1,7 @@
 //! VM operation helpers: function calls, exception handling, upvalue management,
 //! and operator helpers. Property access methods live in `ops_property.rs`.
 
-use super::coerce::{get_property, to_boolean, to_number, to_string, PropertyResult};
+use super::coerce::{to_boolean, to_number, to_string, PropertyResult};
 use super::coerce_ops::{
     abstract_relational, op_bitwise, op_numeric_binary, BitwiseOp, NumericBinaryOp,
 };
@@ -643,6 +643,34 @@ impl VmInner {
         }
     }
 
+    /// Receiver allocation shared by new expressions and synchronous Construct.
+    pub(super) fn new_receiver(
+        &mut self,
+        ctor_id: super::value::ObjectId,
+    ) -> Result<super::value::ObjectId, VmError> {
+        // Look up constructor.prototype for the new instance's [[Prototype]].
+        let proto_key = PropertyKey::String(self.well_known.prototype);
+        let proto_id = match self.get_property_value(ctor_id, proto_key)? {
+            JsValue::Object(id) => Some(id),
+            _ => self.object_prototype,
+        };
+
+        // GC safety: suppress GC during alloc_object. The instance is rooted
+        // via CallFrame.new_instance (JS) or this_env (JS) / Rust local (native)
+        // immediately after allocation.
+        let saved_gc = self.gc_enabled;
+        self.gc_enabled = false;
+        let instance = self.alloc_object(super::value::Object {
+            kind: ObjectKind::Ordinary,
+            storage: super::value::PropertyStorage::shaped(super::shape::ROOT_SHAPE),
+            prototype: proto_id,
+            extensible: true,
+        });
+        self.gc_enabled = saved_gc;
+
+        Ok(instance)
+    }
+
     /// `new` constructor call. For JS constructors, pushes a frame inline
     /// and completes the constructor before dropping the frame.
     /// For native constructors, calls synchronously.
@@ -680,25 +708,7 @@ impl VmInner {
         // constructable native (`None` here).
         let js_callee = self.extract_js_callee(ctor_id);
 
-        // Look up constructor.prototype for the new instance's [[Prototype]].
-        let proto_key = PropertyKey::String(self.well_known.prototype);
-        let proto_id = match get_property(self, ctor_id, proto_key) {
-            Some(PropertyResult::Data(JsValue::Object(id))) => Some(id),
-            _ => None,
-        };
-
-        // GC safety: suppress GC during alloc_object. The instance is rooted
-        // via CallFrame.new_instance (JS) or this_env (JS) / Rust local (native)
-        // immediately after allocation.
-        let saved_gc = self.gc_enabled;
-        self.gc_enabled = false;
-        let instance = self.alloc_object(super::value::Object {
-            kind: ObjectKind::Ordinary,
-            storage: super::value::PropertyStorage::shaped(super::shape::ROOT_SHAPE),
-            prototype: proto_id,
-            extensible: true,
-        });
-        self.gc_enabled = saved_gc;
+        let instance = self.new_receiver(ctor_id)?;
 
         if let Some(callee) = js_callee {
             // JS-ctor entry: `new.target` is the constructor reaching

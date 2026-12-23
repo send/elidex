@@ -35,6 +35,32 @@ pub(super) fn run_reaction(
     target: ReactionTarget,
     resolution: JsValue,
 ) {
+    if let ReactionTarget::Custom {
+        resolve,
+        reject,
+        combinator,
+        ..
+    } = target
+    {
+        let (callback, value) = match handler {
+            Some(id) => match vm.call(id, JsValue::Undefined, &[resolution]) {
+                Ok(v) => (resolve, v),
+                Err(e) => {
+                    if let Some(owner) = combinator.filter(|_| e.is_resource_limit()) {
+                        fail_reaction_owner(vm, ReactionOwner::Promise(owner), &e);
+                        return;
+                    }
+                    (reject, vm.vm_error_to_thrown(&e))
+                }
+            },
+            None if kind == ReactionKind::Reject => (reject, resolution),
+            None => (resolve, resolution),
+        };
+        if let Err(e) = vm.call(callback, JsValue::Undefined, &[value]) {
+            vm.report_exception("JS Promise Reaction Error", &e);
+        }
+        return;
+    }
     let Some(handler) = handler else {
         // §27.5.2.1 steps 1.d/h/i. Even the identity result can now be a thenable.
         if let ReactionTarget::Capability(cap) = target {
@@ -53,6 +79,7 @@ pub(super) fn run_reaction(
                 let thrown = vm.vm_error_to_thrown(&e);
                 let _ = settle_promise(vm, cap, true, thrown);
             }
+            ReactionTarget::Custom { .. } => unreachable!(),
             ReactionTarget::Internal(owner) => fail_reaction_owner(vm, owner, &e),
         },
     }

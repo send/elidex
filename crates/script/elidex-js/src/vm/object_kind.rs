@@ -211,6 +211,8 @@ pub enum ObjectKind {
     /// A Promise (ECMA-262 §27.5).  Holds the state machine (status + result)
     /// and reaction lists; reactions are drained via the microtask queue.
     Promise(PromiseState),
+    /// ECMA-262 §27.5.1.5. Captured slots can escape Construct.
+    PromiseExecutor([JsValue; 2]),
     /// ECMA-262 §27.5.1.3. Both functions share one promiseOrEmpty.
     PromiseResolver {
         promise: std::rc::Rc<std::cell::Cell<Option<ObjectId>>>,
@@ -1644,6 +1646,7 @@ impl ObjectKind {
                     | Self::BoundFunction { .. }
                     | Self::AsyncUnwrap { .. }
                     | Self::AsyncRejectClose { .. }
+                    | Self::PromiseExecutor(_)
                     | Self::PromiseResolver { .. }
                     | Self::PromiseCombinatorStep(_)
                     | Self::PromiseFinallyStep { .. }

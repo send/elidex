@@ -160,33 +160,10 @@ pub(super) fn species_constructor_for_typed_array(
     default_ek: ElementKind,
     method: &str,
 ) -> Result<(ElementKind, Option<ObjectId>), VmError> {
-    let constructor_key = PropertyKey::String(ctx.vm.well_known.constructor);
-    let ctor_val = ctx.get_property_value(receiver, constructor_key)?;
-    let c_id = match ctor_val {
-        JsValue::Undefined => return default_typed_array_pair(ctx, default_ek),
-        JsValue::Object(id) => id,
-        _ => {
-            return Err(VmError::type_error(format!(
-                "Failed to execute '{method}' on 'TypedArray': constructor must be an object"
-            )));
-        }
+    let Some(s_id) = super::super::construct_admission::species_constructor(ctx.vm, receiver)?
+    else {
+        return default_typed_array_pair(ctx, default_ek);
     };
-    let species_key = PropertyKey::Symbol(ctx.vm.well_known_symbols.species);
-    let s_val = ctx.get_property_value(c_id, species_key)?;
-    let s_id = match s_val {
-        JsValue::Undefined | JsValue::Null => return default_typed_array_pair(ctx, default_ek),
-        JsValue::Object(id) => id,
-        _ => {
-            return Err(VmError::type_error(format!(
-                "Failed to execute '{method}' on 'TypedArray': @@species is not a constructor"
-            )));
-        }
-    };
-    if !super::super::construct_admission::is_constructor(ctx.vm, s_id) {
-        return Err(VmError::type_error(format!(
-            "Failed to execute '{method}' on 'TypedArray': @@species is not a constructor"
-        )));
-    }
     resolve_typed_array_constructor_in_chain(ctx, s_id)?.ok_or_else(|| {
         VmError::type_error(format!(
             "Failed to execute '{method}' on 'TypedArray': @@species is not a TypedArray constructor"
