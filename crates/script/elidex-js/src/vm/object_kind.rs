@@ -1510,8 +1510,8 @@ pub enum ObjectKind {
     /// `CustomElementRegistry` instance (WHATWG HTML §4.13.4) — the
     /// singleton exposed as `window.customElements`. Payload-free brand;
     /// the actual registry (definitions) plus
-    /// the reaction queue plus `whenDefined` pending resolvers live on
-    /// `HostData` (`ce_registry` / `ce_reaction_queue` /
+    /// the element queues plus `whenDefined` pending resolvers live on
+    /// `HostData` (`ce_registry` / `ce_element_queues` /
     /// `ce_when_defined`). Identity preserved via
     /// `VmInner::custom_element_registry_instance`.
     ///

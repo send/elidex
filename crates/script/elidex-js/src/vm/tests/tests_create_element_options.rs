@@ -225,7 +225,7 @@ fn clone_of_defined_custom_element_upgrades_via_clone_reaction() {
     // definition lookup is non-null gets an upgrade reaction enqueued
     // at clone time — it must not stay Undefined until insertion or
     // customElements.upgrade(). The clone here is never inserted; the
-    // reaction drains at the eval checkpoint.
+    // reaction runs when cloneNode returns.
     let out = run_then_read(
         "globalThis.__count = 0; \
          customElements.define('x-clup', class extends HTMLElement { \

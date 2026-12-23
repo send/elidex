@@ -35,6 +35,11 @@ impl Vm {
                 // (currently `()`); we don't read the result — Drop
                 // on the boxed bridge handles cleanup.
                 hd.dom().clear_mutation_dispatcher();
+                // Custom element reactions that have not run are dropped: the
+                // elements listed in the queues, and the reactions on each of
+                // them. An element with a reaction is always listed, so none
+                // keeps one into the next bind.
+                elidex_custom_elements::discard_reactions(hd.dom_shared(), &hd.ce_element_queues);
                 // Scrub transient MutationObserver registrations (DOM §4.2.3
                 // step-15 entries) from the still-bound world. They are
                 // delivery-cycle-ephemeral (the notify microtask, §4.3 step 6.3,
@@ -297,14 +302,6 @@ impl Vm {
             if let Some(hd) = self.inner.host_data.as_deref_mut() {
                 hd.mutation_observers.clear_pending_records();
                 hd.intersection_observers.clear_root_entities();
-                // Custom-Elements REACTION QUEUE stays a per-turn scrub:
-                // it is a transient queue drained at every script /
-                // event / microtask checkpoint by `flush_ce_reactions`
-                // (empty at bracket-end in the well-behaved case) and
-                // every variant holds an `Entity`, so it rides the
-                // per-DOM Entity-scrub class alongside
-                // `clear_pending_records` above (`#11-custom-elements-vm`).
-                //
                 // The authoritative CE REGISTRY (`ce_registry` /
                 // `ce_constructors` / `ce_constructor_to_id` /
                 // `ce_when_defined_promises` / the id counter) is
@@ -322,10 +319,6 @@ impl Vm {
                 // grain migration to per-realm components rides
                 // agent-scoped EcsDom,
                 // docs/plans/2026-06-agent-scoped-ecsdom-world.md §5.)
-                hd.ce_reaction_queue
-                    .lock()
-                    .expect("CE reaction queue mutex poisoned")
-                    .clear();
             }
             // (The Attr identity cache — keyed by `(Entity, StringId)`,
             // same cross-DOM aliasing risk — is cleared by the unified
@@ -428,7 +421,7 @@ impl Vm {
             //     + brand rows.
             //  3. PER-TURN / Entity-keyed transient — cleared every unbind
             //     (Node getter wrappers, validity/touch/IDB caches, the CE
-            //     reaction queue).
+            //     element queues).
             //
             // D-17 `#11-custom-elements-vm` — keep the class 1 (realm-structural)
             // `custom_element_registry_instance` GC root across unbind and
@@ -565,7 +558,7 @@ impl Vm {
         // with no emit side-effect, so a double-fire (explicit call then the
         // engine-Drop backstop) is a trivial no-op.  NOT cleared here (they
         // stay on the per-turn scrub in `unbind`, called last below):
-        // `ce_reaction_queue` + the SW worker-side per-dispatch state.  The SW
+        // `ce_element_queues` + the SW worker-side per-dispatch state.  The SW
         // wrapper-brand maps (`sw_registration_states` / `service_worker_states`)
         // ARE released here (they are document-lifetime + GC-sweep-pruned, so a
         // retained wrapper stays a valid receiver across batches).  The

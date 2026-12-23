@@ -73,29 +73,37 @@ fn separators(text: &str) -> usize {
 /// hung space and under-fill the visible content). A no-break space (U+00A0) never
 /// hangs, so a trailing nbsp stays an opportunity. `AtomicBox` members contribute 0.
 ///
-/// The trailing hang is trimmed only when BOTH (a) `group_is_line_last` — nothing (a
-/// sub-flow run or positioned atomic) sits inline-after this group on the line — AND
-/// (b) the group's own last member is a text run. If the line ends with an `AtomicBox`,
-/// or a sub-flow follows the top-level group (`text ␠ <span rel>…</span>`), the
-/// preceding text run's trailing space sits BETWEEN inline-level content — a genuine
-/// opportunity, not a line-end hang — so it is kept (trimming it would under-count,
-/// under-shift the following content via `cum_at`, and re-introduce overlap).
-pub(super) fn justify_opportunity_counts(
-    runs: &[InlineFlowRun],
-    group_is_line_last: bool,
-) -> Vec<usize> {
-    let last_idx = runs.len().checked_sub(1);
-    let trim_last = group_is_line_last && matches!(runs.last(), Some(InlineFlowRun::Text { .. }));
-    runs.iter()
-        .enumerate()
-        .map(|(i, r)| match r {
-            InlineFlowRun::Text { text, .. } if trim_last && Some(i) == last_idx => {
-                separators(text.trim_end_matches(super::super::is_collapsible_space))
+/// `others_start` is the inline position where the last content of another group (a sub-flow
+/// run or a positioned atomic) starts, `NEG_INFINITY` without one. From the end of the line
+/// the hang goes back through the runs that start at or after it, as long as they are white
+/// space alone. A space before an `AtomicBox` or before content of another group
+/// (`text ␠ <span rel>…</span>`) sits BETWEEN inline-level content — a genuine opportunity,
+/// not a line-end hang — so it is kept (trimming it would under-count, under-shift the
+/// following content via `cum_at`, and re-introduce overlap).
+pub(super) fn justify_opportunity_counts(runs: &[InlineFlowRun], others_start: f32) -> Vec<usize> {
+    // Whether nothing but white space has followed, seen from the end of the line.
+    let mut at_end = true;
+    let mut counts: Vec<usize> = runs
+        .iter()
+        .rev()
+        .map(|run| {
+            at_end &= run.inline_start() >= others_start;
+            match run {
+                InlineFlowRun::Text { text, .. } if at_end => {
+                    let kept = text.trim_end_matches(super::super::is_collapsible_space);
+                    at_end = kept.is_empty();
+                    separators(kept)
+                }
+                InlineFlowRun::Text { text, .. } => separators(text),
+                InlineFlowRun::AtomicBox { .. } => {
+                    at_end = false;
+                    0
+                }
             }
-            InlineFlowRun::Text { text, .. } => separators(text),
-            InlineFlowRun::AtomicBox { .. } => 0,
         })
-        .collect()
+        .collect();
+    counts.reverse();
+    counts
 }
 
 /// Bake the *between-run* `text-align: justify` expansion into the top-level group's
@@ -149,7 +157,7 @@ mod justify_opportunity_tests {
         // Last member is a text run ending in a collapsible space → that space hangs
         // (§4.1.2) and is NOT an opportunity; the interior "aa␠bb" gap is.
         assert_eq!(
-            justify_opportunity_counts(&[text("aa "), text("bb ")], true),
+            justify_opportunity_counts(&[text("aa "), text("bb ")], f32::NEG_INFINITY),
             vec![1, 0]
         );
     }
@@ -161,20 +169,32 @@ mod justify_opportunity_tests {
         // (The bug being guarded: trimming the last *text* run unconditionally would
         // yield `[0, 0]` here and mis-classify the line as unexpandable.)
         assert_eq!(
-            justify_opportunity_counts(&[text("aa "), atomic()], true),
+            justify_opportunity_counts(&[text("aa "), atomic()], f32::NEG_INFINITY),
             vec![1, 0]
         );
     }
 
     #[test]
     fn trailing_space_kept_when_subflow_follows() {
-        // group_is_line_last == false (a sub-flow / atomic sits inline-after this group)
+        // Content of another group starts after this group (a sub-flow / atomic)
         // → the top-level group's last text run's trailing space is interior, NOT a hang,
         // so it stays an opportunity (else the following sub-flow is under-shifted by
         // cum_at and the justified text overlaps it).
         assert_eq!(
-            justify_opportunity_counts(&[text("aa "), text("bb ")], false),
+            justify_opportunity_counts(&[text("aa "), text("bb ")], 20.0),
             vec![1, 1]
+        );
+    }
+
+    #[test]
+    fn hang_stops_at_content_of_another_group() {
+        // "1 " at 0, a sub-flow at 20, " " at 30: the last space hangs, the first is
+        // before the sub-flow.
+        let mut last = text(" ");
+        *last.inline_start_mut() = 30.0;
+        assert_eq!(
+            justify_opportunity_counts(&[text("1 "), last], 20.0),
+            vec![1, 0]
         );
     }
 
@@ -182,7 +202,7 @@ mod justify_opportunity_tests {
     fn trailing_nbsp_is_not_trimmed() {
         // A no-break space (U+00A0) never hangs, so a trailing nbsp stays an opportunity.
         assert_eq!(
-            justify_opportunity_counts(&[text("aa\u{00A0}")], true),
+            justify_opportunity_counts(&[text("aa\u{00A0}")], f32::NEG_INFINITY),
             vec![1]
         );
     }
@@ -191,7 +211,7 @@ mod justify_opportunity_tests {
     fn interior_atomic_keeps_both_text_gaps() {
         // text "a ", atomic, text "b " (last) → "a " gap kept, "b " trailing hang trimmed.
         assert_eq!(
-            justify_opportunity_counts(&[text("a "), atomic(), text("b ")], true),
+            justify_opportunity_counts(&[text("a "), atomic(), text("b ")], f32::NEG_INFINITY),
             vec![1, 0, 0]
         );
     }
