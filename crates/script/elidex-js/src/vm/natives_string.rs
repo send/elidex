@@ -457,6 +457,7 @@ pub(super) fn native_string_ends_with(
     Ok(JsValue::Boolean(ends_with_u16(s, search, end_pos)))
 }
 
+/// ECMA-262 §22.1.3.19 String.prototype.replace.
 pub(super) fn native_string_replace(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
@@ -477,6 +478,8 @@ pub(super) fn native_string_replace(
             }
         };
         if let Some((is_global, _is_sticky)) = regexp_flags {
+            // #11-vm-regexp-symbol-replace owns §22.2.6.11. This branch still
+            // coerces functions to strings and inserts templates literally.
             let replacement_id =
                 ctx.to_string_val(args.get(1).copied().unwrap_or(JsValue::Undefined))?;
             let replacement = ctx.vm.strings.get(replacement_id).to_vec();
@@ -519,22 +522,13 @@ pub(super) fn native_string_replace(
         }
     }
 
-    // String pattern: replace first occurrence.
-    let search_id = ctx.to_string_val(search_val)?;
-    let replacement_id = ctx.to_string_val(args.get(1).copied().unwrap_or(JsValue::Undefined))?;
-    let search = ctx.get_u16(search_id).to_vec();
-    let replacement = ctx.get_u16(replacement_id).to_vec();
-    let s = ctx.get_u16(sid).to_vec();
-    let id = if let Some(pos) = find_u16(&s, &search) {
-        let mut r: Vec<u16> = Vec::with_capacity(s.len() - search.len() + replacement.len());
-        r.extend_from_slice(&s[..pos]);
-        r.extend_from_slice(&replacement);
-        r.extend_from_slice(&s[pos + search.len()..]);
-        ctx.intern_utf16(&r)
-    } else {
-        sid
-    };
-    Ok(JsValue::String(id))
+    super::string_replace::replace_string(
+        ctx,
+        sid,
+        search_val,
+        args.get(1).copied().unwrap_or(JsValue::Undefined),
+        false,
+    )
 }
 
 #[allow(clippy::too_many_lines)]
