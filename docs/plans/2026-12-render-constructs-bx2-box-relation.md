@@ -108,6 +108,11 @@ Three facts make "once, before layout" equal to "at each dispatch":
   `apply_unknown_property_ignored` asserts, so a `display` in an `@keyframes` rule does not reach the style.
 - **Within a pass, a second run does nothing.** After the first run no orphan is left, so each function returns at
   its "nothing to wrap" test. Probes and repeated dispatches therefore add no tree change today.
+- **Correction (PM 2767, 2026-12-23): the first run is not always the walk's.** A table one of whose parts (the
+  table, a row group or a row) is a slot is left out by the walk, with everything below it (`walk_leaves_out`,
+  `in_left_out_table`, PM 2705). There the calls inside layout are the first and only fixup, and they write the tree
+  during layout. Every sentence of this memo that says the old calls write nothing holds for the parents the walk
+  visits, and not below a left-out table.
 
 **These three are about what fixup writes. Two things around it are not neutral** (the review of draft 2): what layout
 measures *before* it reaches a parent's fixup, and what table layout keeps in its list of rows *across* fixup. §4.3's
@@ -150,7 +155,8 @@ keeps both, with a cell at the limit and one on each side (F1).
 
 **How this is checked.** §4.3's BF-2 adds the walk while the old calls are still in place, so one binary holds both: a
 test hook records the parents on which the old calls run, and the set must equal the walk's, on every fixture of the
-layout crates and on the cells of §8. The old calls must also write nothing.
+layout crates and on the cells of §8. The old calls must also write nothing, except below a left-out table (§4.1,
+the correction), which the debug assertion in `fixup` allows by name.
 
 The block-in-inline exclusion is a missing feature and not a rule; its receiver is
 `#11-block-in-inline-anonymous-block-split` (registered). When that lands, the collectors change and the walk follows.
@@ -187,7 +193,9 @@ own PR, with a red test and the rule that decides it.
   still the table, so it stays red as a whole until BX-4.
 - **BF-2 is the walk of §4.2, called at the start of layout and of the paged entry, with the old calls left in place.**
   Nothing measured can then run before fixup. This needs no second rule for measuring, which BX-2b would have to delete
-  again, and it makes BX-2b a pure removal: the calls it deletes have been shown to write nothing.
+  again. For the parents the walk visits, the old calls have then been shown to write nothing. BX-2b is still not a
+  pure removal (PM 2767): below a left-out table the old calls are the only fixup, so the call in `dispatch_inner`
+  stays until BX-4 (§9).
 - **BF-3 to BF-5 do not depend on each other**, nor on BF-1 and BF-2. Each edits readers that BX-2c then moves; their
   cells stay.
 - **K1c moves from F3's PR to BF-5**: the same function, and one definition of "empty" (§10).
@@ -508,8 +516,9 @@ matching lines at `375aeb19d`, verified 2026-12-19 via `grep -rnE` for the nine 
 upper bound). Many build a tree with no Document. They need a relation before the call. The crate offers one fixture
 function, under a `fixtures` feature as `elidex-ecs` has, which builds the relation from a given element.
 
-**Fixup needs the same, one PR earlier.** BX-2b removes the calls inside dispatch and table layout, and a test that calls
-`layout_table` directly has no other. So BX-2b brings a fixture function that runs the fixup walk from a given element,
+**Fixup needs the same, one PR earlier.** BX-2b removes table layout's own calls for a table the walk did not leave
+out (§9; the call in `dispatch_inner` stays until BX-4, PM 2767), and a test that calls `layout_table` directly then
+has no other. So BX-2b brings a fixture function that runs the fixup walk from a given element,
 and BX-2c's function calls it first. The two paged stages of `pipeline/page_unit_tests.rs` (layout, then the display
 lists) both need the view, so that test goes through the paged entry.
 
@@ -549,7 +558,7 @@ change in this memo's PR.
 | F2c | a parsed page, after L1's fix: an orphan cell in an absolutely positioned and in a fixed box whose ancestors are all static | wrapped, on screen and in print; the walk visits both boxes | BF-2 |
 | K4p | a relatively positioned block with a `contents` element that is `absolute`, and the same with `fixed`; inside it an absolutely positioned and a fixed box, each with an orphan cell | the inner boxes are collected, laid out and painted as if the `contents` element had no `position`; the walk visits the same set | K4's PR; the walk's half in whichever of it and BF-2 is second |
 | F4 | an orphan row in a positioned box, a float, a grid item, a caption, a nested cell | tree and wrappers equal to the base | BF-2 |
-| F5 | a page laid out twice; with probes (scroll container, shrink-to-fit) | the second run writes nothing; the old calls write nothing (BF-2); no tree write from the start of construction to the end of layout (**run again in BX-2c**, where there is a stamp) | BF-2, BX-2b, BX-2c |
+| F5 | a page laid out twice; with probes (scroll container, shrink-to-fit) | the second run writes nothing; the old calls write nothing outside a left-out table (BF-2; PM 2767); no tree write from the start of construction to the end of layout (**run again in BX-2c**, where there is a stamp) | BF-2, BX-2b, BX-2c |
 | R1 | the umbrella's C-neutral, per reader family of §5 | same sequence and same output as the base. **And** the family calls no accessor of the tree: a source check per crate, with an allowlist of classes B and F. Equal output alone would pass a reader that still reads the DOM | BX-2c |
 | R2 | `none`, `contents`, `contents` in `contents`, a slot with and without assigned nodes, a comment between two Texts | the member lists of §7.4 | BX-2c |
 | R3 | `<tbody><div style="display: contents"><tr>`, with one and with two rows | geometry equal to the base (K3) | BX-2c |
@@ -594,7 +603,7 @@ Three PRs, each with its own gate:
 | | PR | Why it can land alone | Waits for |
 |---|---|---|---|
 | BX-2a | the publishing entry (§7.5): `re_render` and the initial build call one function. No hit change | it has two callers at once | nothing. If X01 has created the entry, BX-2a adds these callers only |
-| BX-2b | the rest of the hoist: the old fixup calls go, with the re-prepares inside table layout if W3 passes, the blockify write and the style save and restore (K8) | the seam the umbrella admits; after BF-2 it removes calls that write nothing | BF-1, BF-2 (which waits for L1's fix of the initial containing block, §4.2) |
+| BX-2b | the rest of the hoist, for the parents the walk visits: table layout's own fixup calls stop running for a table the walk did not leave out, in a form BX-2b's plan states, with the re-prepares inside table layout if W3 passes. **Not in it (PM 2767, PM 2755):** the call in `dispatch_inner` stays and goes with BX-4, together with the left-out exception, and it is not narrowed; the blockify write and the style save and restore (K8) go earlier, in the writer-removal PR (docs/plans/2026-12-layout-reuse-within-pass.md §9.4) | the seam the umbrella admits. For the parents the walk visits, the calls write nothing after BF-2 (the debug assertion in `fixup`). Below a table one of whose parts is a slot they are the first and only fixup and do write (`in_left_out_table`), so "it removes calls that write nothing" was false as a whole | BF-1, BF-2 (which waits for L1's fix of the initial containing block, §4.2) |
 | BX-2c | crate, predicate, relation, stamp, all readers of class A, the hit boundary, the paged entry | readers must not be split over two relations | BX-2a **landed, with the frame and the initial build calling the entry**; BX-2b; BF-3, BF-4, BF-5; PG-1 of the predicate memo, because construction asks about a pair; §10 |
 
 **It is not enough for BX-2c that the entry exists.** If X01 makes it first, the frame and the initial build still lay

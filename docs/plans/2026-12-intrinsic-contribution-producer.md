@@ -469,7 +469,7 @@ day ahead (§10.1 D16, D21).
   7ab7fc96f). At the planning base `shrink_to_fit_input` measured before `ensure_table_wrappers` ran in
   `dispatch_inner`. PR 2 makes every auto-width table depend on the measure, so BF-2 was put before PR 2,
   and before PR 5 and PR 4 for a table part inside an item (§6.1, §10.1 D22); that order now holds.
-- **The writer-removal PR** (PM 2755; docs/plans/2026-12-layout-reuse-within-pass.md §5.8), an early part of
+- **The writer-removal PR** (PM 2755; docs/plans/2026-12-layout-reuse-within-pass.md §9.4), an early part of
   BX-2b, removes grid's blockify write and the style save and restore. PR 4 deletes the probes those protect. That PR
   first; PR 4 does not wait for the rest of BX-2b (PM 2762).
 - **BX-2c** (docs/plans/2026-12-render-constructs-out-of-dom-tree.md) is not needed by this program: the
@@ -1243,6 +1243,11 @@ What keeps it bounded:
 4. Contributions are not kept between calls now. If a count test shows growth beyond the stated
    bound, or when PR 4 needs it for the alternating chain, each box's two contributions are kept as a
    component on the entity, under the conditions of §10.1 D5.
+5. After "a probe does not place" (docs/plans/2026-12-layout-reuse-within-pass.md, units K2; PM 2768) a
+   container at formatter depth j has j + 1 content layouts, and each measures its items once, so a box at
+   depth k is measured k(k+1)/2 times per pass: 36 at depth 8, 136 at depth 16 (derived there, §1). Each of
+   PR 5, PR 4 and PR 2 states how many measures its container's layout makes per item, and its count test
+   records them.
 
 ## §10. Decisions
 
