@@ -203,14 +203,11 @@ fn nested_grids_do_not_add_a_fifth_layout_per_level() {
                 is_probe: false,
                 no_probe: false,
             };
+            let basis = elidex_layout_block::PercentageBasis::horizontal(CssSize::width_only(300.));
             let input = LayoutInput {
                 depth: 0,
                 is_probe: false,
-                ..LayoutInput::probe(
-                    &env,
-                    elidex_layout_block::PercentageBasis::horizontal(CssSize::width_only(300.)),
-                    300.,
-                )
+                ..LayoutInput::probe(&env, basis, 300.)
             };
             let lb = layout_grid(
                 &mut dom,

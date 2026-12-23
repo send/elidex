@@ -167,25 +167,37 @@ type Case = (
     ComputedStyle,
 );
 
-/// One case for each formatter and each way a box gets its basis. The boxes other than the
-/// container have the opposite direction.
-fn formatter_cases(direction: Direction) -> Vec<Case> {
-    let other = if direction == LTR { RTL } else { LTR };
-    let own = |display| ComputedStyle {
+/// The direction of a case's boxes other than the container.
+fn opposite(direction: Direction) -> Direction {
+    if direction == LTR {
+        RTL
+    } else {
+        LTR
+    }
+}
+
+fn styled(display: Display, direction: Direction) -> ComputedStyle {
+    ComputedStyle {
         display,
         ..block(direction)
-    };
-    let inner = |display| ComputedStyle {
-        display,
-        ..block(other)
-    };
+    }
+}
+
+/// Every way a box gets its basis: one case for each.
+fn formatter_cases(direction: Direction) -> Vec<Case> {
+    let mut cases = in_flow_cases(direction);
+    cases.extend(positioned_cases(direction));
+    cases.extend(measured_cases(direction));
+    cases
+}
+
+/// Formatters, floats and atomic inlines.
+fn in_flow_cases(direction: Direction) -> Vec<Case> {
+    let own = |display| styled(display, direction);
+    let inner = |display| styled(display, opposite(direction));
     let columns = ComputedStyle {
         column_count: Some(2),
         ..own(Display::Block)
-    };
-    let vertical = ComputedStyle {
-        writing_mode: WritingMode::VerticalLr,
-        ..inner(Display::Block)
     };
     vec![
         ("block", own(Display::Block), vec![], inner(Display::Block)),
@@ -243,6 +255,14 @@ fn formatter_cases(direction: Direction) -> Vec<Case> {
             vec![inner(Display::Inline)],
             inner(Display::InlineBlock),
         ),
+    ]
+}
+
+/// Positioned boxes, whose containing block is not their parent.
+fn positioned_cases(direction: Direction) -> Vec<Case> {
+    let own = |display| styled(display, direction);
+    let inner = |display| styled(display, opposite(direction));
+    vec![
         (
             "absolute",
             ComputedStyle {
@@ -279,6 +299,18 @@ fn formatter_cases(direction: Direction) -> Vec<Case> {
                 ..inner(Display::Block)
             },
         ),
+    ]
+}
+
+/// The probe layout of an orthogonal child, which the measure of its container runs.
+fn measured_cases(direction: Direction) -> Vec<Case> {
+    let own = |display| styled(display, direction);
+    let inner = |display| styled(display, opposite(direction));
+    let vertical = ComputedStyle {
+        writing_mode: WritingMode::VerticalLr,
+        ..inner(Display::Block)
+    };
+    vec![
         // The width of an auto float is a measure, which lays out an orthogonal child.
         (
             "orthogonal child of a measured block",
@@ -370,7 +402,7 @@ fn every_formatter_hands_down_the_principal_direction_for_the_root_element() {
 #[test]
 fn a_fixed_box_gets_the_principal_direction() {
     for principal in [LTR, RTL] {
-        let other = if principal == LTR { RTL } else { LTR };
+        let other = opposite(principal);
         for display in [Display::Block, Display::Grid] {
             let (mut dom, _, body, _) = document(block(other), vec![block(principal)]);
             let container = ComputedStyle {
