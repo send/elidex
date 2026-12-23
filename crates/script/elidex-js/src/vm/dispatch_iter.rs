@@ -3,10 +3,17 @@
 use super::array_index::{OwnKey, OwnSnapshot};
 use super::coerce::PROTO_CHAIN_LIMIT;
 use super::value::{
-    ForInCursor, ForInState, JsValue, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage,
-    StringId, VmError, VmErrorKind,
+    ForInCursor, ForInState, FrameCompletion, JsValue, Object, ObjectId, ObjectKind, PropertyKey,
+    PropertyStorage, StringId, VmError, VmErrorKind,
 };
 use super::VmInner;
+
+/// ECMA-262 §15.5.5 step 8, synchronous generator.
+pub(super) enum DelegateStep {
+    Yield(ObjectId),
+    Complete(JsValue),
+    Return(JsValue),
+}
 
 /// ECMA-262 §7.4.11 distinguishes incoming throws from every other completion.
 #[derive(Clone, Copy)]
@@ -121,13 +128,56 @@ impl VmInner {
         Err(VmError::internal("expected iterator record"))
     }
 
-    /// ECMA-262 §15.5.5 yield* calls the saved method with the resume value.
-    pub(super) fn op_unpack_iterator(&mut self) -> Result<(), VmError> {
+    /// ECMA-262 §15.5.5 step 8. The iterator record remains rooted on
+    /// the operand stack across user getters, calls and repeated yields.
+    pub(super) fn delegate_step(
+        &mut self,
+        received: FrameCompletion,
+    ) -> Result<DelegateStep, VmError> {
         let (iterator, next, _) = self.iterator_parts()?;
-        self.pop()?;
-        self.stack.push(iterator);
-        self.stack.push(next);
-        Ok(())
+        let mut scope = self.push_stack_scope();
+        let (FrameCompletion::Normal(arg)
+        | FrameCompletion::Throw(arg)
+        | FrameCompletion::Return(arg)) = received;
+        scope.stack.push(arg);
+        let result = match received {
+            FrameCompletion::Normal(_) => scope.call_value(next, iterator, &[arg])?,
+            FrameCompletion::Throw(_) => {
+                let name = scope.well_known.throw_str;
+                let Some(result) = scope.call_iterator_method(iterator, name, &[arg])? else {
+                    // 8.b.iii: a normal close, so any close failure wins.
+                    scope.iter_close(iterator, CloseCompletion::NonThrow)?;
+                    return Err(VmError::type_error("yield* iterator has no throw method"));
+                };
+                result
+            }
+            FrameCompletion::Return(_) => {
+                let name = scope.well_known.return_str;
+                let Some(result) = scope.call_iterator_method(iterator, name, &[arg])? else {
+                    return Ok(DelegateStep::Return(arg));
+                };
+                result
+            }
+        };
+        let JsValue::Object(id) = result else {
+            return Err(VmError::type_error(
+                "yield* iterator result must be an object",
+            ));
+        };
+        scope.stack.push(result);
+        let key = PropertyKey::String(scope.well_known.done);
+        let done = scope.get_property_value(id, key)?;
+        if !super::coerce::to_boolean(&scope, done) {
+            // GeneratorYield takes the result itself, without Get(value).
+            return Ok(DelegateStep::Yield(id));
+        }
+        let key = PropertyKey::String(scope.well_known.value);
+        let value = scope.get_property_value(id, key)?;
+        Ok(if matches!(received, FrameCompletion::Return(_)) {
+            DelegateStep::Return(value)
+        } else {
+            DelegateStep::Complete(value)
+        })
     }
 
     /// ECMA-262 §§14.7.5.6 and 14.7.5.10.1. Keep the source on the
@@ -321,7 +371,8 @@ impl VmInner {
     ) -> Result<(), VmError> {
         let mut frame = self.push_stack_scope();
         frame.stack.push(iterator);
-        let inner = frame.call_iterator_return(iterator);
+        let name = frame.well_known.return_str;
+        let inner = frame.call_iterator_method(iterator, name, &[]);
         if matches!(completion, CloseCompletion::Throw) {
             return Ok(());
         }
@@ -335,15 +386,23 @@ impl VmInner {
 
     /// GetMethod (§7.3.10) treats null and undefined as absent. Keep a
     /// present method's result distinct even when it returns undefined.
-    fn call_iterator_return(&mut self, iterator: JsValue) -> Result<Option<JsValue>, VmError> {
+    fn call_iterator_method(
+        &mut self,
+        iterator: JsValue,
+        name: StringId,
+        args: &[JsValue],
+    ) -> Result<Option<JsValue>, VmError> {
         let JsValue::Object(id) = iterator else {
             return Err(VmError::type_error("iterator must be an object"));
         };
-        let key = PropertyKey::String(self.well_known.return_str);
+        let key = PropertyKey::String(name);
         let method = self.get_property_value(id, key)?;
         if method.is_nullish() {
             return Ok(None);
         }
-        self.call_value(method, iterator, &[]).map(Some)
+        // A getter may return a fresh function with no other owner.
+        let mut scope = self.push_stack_scope();
+        scope.stack.push(method);
+        scope.call_value(method, iterator, args).map(Some)
     }
 }

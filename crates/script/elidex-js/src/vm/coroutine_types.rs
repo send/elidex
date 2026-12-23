@@ -19,6 +19,9 @@ pub enum GeneratorStatus {
     /// Paused at a `yield` expression.  Next `.next(arg)` pushes `arg` as
     /// the value of that `yield`.
     SuspendedYield,
+    /// Paused at yield*. Forward the next completion to the delegate
+    /// and expose its original iterator result to the caller.
+    SuspendedDelegate,
     /// Currently executing body.  Re-entering via `.next()` throws TypeError.
     Running,
     /// Body returned or threw.  Subsequent `.next()` returns

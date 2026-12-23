@@ -4,9 +4,6 @@
 //! just exposes it through the `Generator.prototype.next` native, builds
 //! `{value, done}` iterator-result objects, and delegates the actual
 //! resume/suspend work to [`VmInner::resume_generator`] (defined here).
-//!
-//! `.return()` / `.throw()` and full `yield*` support land with PR2.5
-//! (generator spec completion).
 
 use super::frame::{CallFrame, UpvalueState};
 use super::natives_promise::Settle;
@@ -24,7 +21,7 @@ use super::VmInner;
 /// Capture the current frame into its enclosing generator as a
 /// [`SuspendedFrame`] and record the yielded value on
 /// [`VmInner::generator_yielded`].  The dispatcher calls this from the
-/// `Op::Yield | Op::Await` arm; resumption is handled separately by
+/// `Yield`, `YieldStar` and `Await` arms; resumption is handled separately by
 /// [`VmInner::resume_generator`].
 ///
 /// Semantics captured here:
@@ -32,7 +29,7 @@ use super::VmInner;
 /// - Close every open upvalue pointing at this frame's locals (save the
 ///   `(uv_id, slot)` pairs so `resume_generator` can reopen).
 /// - Rebase frame-relative handler depths.
-/// - Mark the generator `SuspendedYield` with the built [`SuspendedFrame`].
+/// - Store the suspension kind with the built [`SuspendedFrame`].
 ///
 /// Generator frames are [`super::frame::FrameKind::Function`], so the
 /// body's `Op::PopCompletion` / `Op::ReturnUndefined` arms never touch
@@ -42,6 +39,7 @@ pub(crate) fn op_yield_suspend(
     vm: &mut VmInner,
     frame_idx: usize,
     value: JsValue,
+    status: GeneratorStatus,
 ) -> Result<(), VmError> {
     let gen_id = vm.frames[frame_idx]
         .generator
@@ -77,7 +75,7 @@ pub(crate) fn op_yield_suspend(
     };
     if let ObjectKind::Generator(state) = &mut vm.get_object_mut(gen_id).kind {
         state.suspended = Some(suspended);
-        state.status = GeneratorStatus::SuspendedYield;
+        state.status = status;
     }
     vm.generator_yielded = Some(value);
     Ok(())
@@ -198,9 +196,9 @@ impl VmInner {
 
 impl VmInner {
     /// Resume `gen_id` with the given completion injected at the yield
-    /// point.  Returns the yielded (or returned) value plus a `done` flag;
-    /// `Generator.prototype.next` then wraps the pair in a `{value, done}`
-    /// iterator-result object.
+    /// point. Returns the yielded (or returned) value plus a `done` flag.
+    /// During delegation the yielded value is already an iterator result.
+    /// All three synchronous callers share the wrapping rule in `resume_sync`.
     ///
     /// `completion`:
     /// - [`FrameCompletion::Normal`]`(v)` — resume `.next(v)`.  `v` is used
@@ -235,7 +233,7 @@ impl VmInner {
         // Hot path (Normal + SuspendedYield → take the frame, transition
         // to Running) takes a single `get_object_mut`; the cold error /
         // already-completed branches short-circuit out before the take.
-        let (suspended, initial) = {
+        let (suspended, status) = {
             let ObjectKind::Generator(state) = &mut self.get_object_mut(gen_id).kind else {
                 return Err(VmError::type_error("resume on non-Generator"));
             };
@@ -257,9 +255,8 @@ impl VmInner {
                     ));
                 }
                 (status, _) => {
-                    let initial = matches!(status, GeneratorStatus::SuspendedStart);
                     state.status = GeneratorStatus::Running;
-                    (state.suspended.take().expect("suspended frame"), initial)
+                    (state.suspended.take().expect("suspended frame"), status)
                 }
             }
         };
@@ -313,13 +310,15 @@ impl VmInner {
             }
         };
 
+        let delegated = status == GeneratorStatus::SuspendedDelegate;
         match completion {
+            _ if delegated => self.frames.push(frame),
             FrameCompletion::Normal(arg) => {
                 // On resume from yield, the arg becomes the value of the
                 // `yield` expression.  On the initial `.next()` call the
                 // generator hasn't hit a yield yet, so we don't push
                 // anything (arg is discarded).
-                if !initial {
+                if status != GeneratorStatus::SuspendedStart {
                     self.stack.push(arg);
                 }
                 self.frames.push(frame);
@@ -387,7 +386,7 @@ impl VmInner {
         }
 
         // ── Run until Yield / Return / Throw ───────────────────────────
-        let run_result = self.run();
+        let run_result = self.run_with_delegate(delegated.then_some(completion));
 
         // An uncaught throw inside the body leaves the frame in place —
         // the dispatcher's Throw handler only unwinds above
@@ -427,6 +426,24 @@ impl VmInner {
                 Err(e)
             }
         }
+    }
+
+    /// §27.8.3.6 GeneratorYield forwards a delegate's result unchanged.
+    fn resume_sync(
+        &mut self,
+        id: ObjectId,
+        completion: FrameCompletion,
+    ) -> Result<JsValue, VmError> {
+        let (value, done) = self.resume_generator(id, completion)?;
+        if !done
+            && matches!(&self.get_object(id).kind, ObjectKind::Generator(state)
+            if state.status == GeneratorStatus::SuspendedDelegate)
+        {
+            return Ok(value);
+        }
+        let mut scope = self.push_stack_scope();
+        scope.stack.push(value);
+        Ok(JsValue::Object(scope.create_iter_result(value, done)))
     }
 
     /// Build a `{ value, done }` iterator-result object (§7.4.16
@@ -483,11 +500,7 @@ pub(super) fn native_generator_next(
         ));
     }
     let arg = args.first().copied().unwrap_or(JsValue::Undefined);
-    let (value, done) = ctx
-        .vm
-        .resume_generator(gen_id, FrameCompletion::Normal(arg))?;
-    let obj = ctx.vm.create_iter_result(value, done);
-    Ok(JsValue::Object(obj))
+    ctx.vm.resume_sync(gen_id, FrameCompletion::Normal(arg))
 }
 
 /// `Generator.prototype.return(value)` — §25.4.1.3.
@@ -513,11 +526,7 @@ pub(super) fn native_generator_return(
         ));
     }
     let value = args.first().copied().unwrap_or(JsValue::Undefined);
-    let (v, done) = ctx
-        .vm
-        .resume_generator(gen_id, FrameCompletion::Return(value))?;
-    let obj = ctx.vm.create_iter_result(v, done);
-    Ok(JsValue::Object(obj))
+    ctx.vm.resume_sync(gen_id, FrameCompletion::Return(value))
 }
 
 /// `Generator.prototype.throw(err)` — §25.4.1.4.
@@ -541,11 +550,7 @@ pub(super) fn native_generator_throw(
         ));
     }
     let reason = args.first().copied().unwrap_or(JsValue::Undefined);
-    let (v, done) = ctx
-        .vm
-        .resume_generator(gen_id, FrameCompletion::Throw(reason))?;
-    let obj = ctx.vm.create_iter_result(v, done);
-    Ok(JsValue::Object(obj))
+    ctx.vm.resume_sync(gen_id, FrameCompletion::Throw(reason))
 }
 
 // ---------------------------------------------------------------------------
