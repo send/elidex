@@ -16,14 +16,6 @@ impl ObjectKind {
         matches!(self,Self::Array{store} if store.property(index).is_some())
     }
 
-    pub(super) fn dense_indices(&self) -> impl Iterator<Item = usize> + '_ {
-        self.dense_slots()
-            .unwrap_or_default()
-            .iter()
-            .enumerate()
-            .filter_map(|(i, v)| (!v.is_empty()).then_some(i))
-    }
-
     // Only internal argument arrays take this path. Transfer holes as undefined.
     pub(super) fn packed_arguments(&self) -> Option<impl ExactSizeIterator<Item = JsValue> + '_> {
         Some(
@@ -336,8 +328,38 @@ impl OwnSnapshot {
     /// Array length is permanently non-enumerable and cannot become visible.
     /// Walk the dictionary once. Sort only stored index names, then merge
     /// with the already ordered vector, including non-enumerable shadows.
-    pub(super) fn new(vm: &VmInner, source: ObjectId) -> Self {
-        Self::ordered(vm, source, dense(vm, source), 0)
+    pub(super) fn new(vm: &VmInner, source: ObjectId) -> Result<Self, VmError> {
+        if let ObjectKind::Array { store } = &vm.get_object(source).kind {
+            let mut items = Vec::new();
+            let mut sparse = store.sparse_keys(0)?.into_iter().peekable();
+            let names = &vm.get_object(source).storage;
+            let n = names.iter_keys(&vm.shapes).count();
+            items
+                .try_reserve_exact(store.occupied as usize + sparse.len() + 1 + n)
+                .map_err(|_| VmError::range_error("Array key allocation failed"))?;
+            for (i, v) in store.elements.iter().enumerate() {
+                if !v.is_empty() {
+                    while let Some(k) = sparse.next_if(|&k| (k as usize) < i) {
+                        items.push(OwnKey::Dense(k as usize));
+                    }
+                    items.push(OwnKey::Dense(i));
+                }
+            }
+            items.extend(sparse.map(|k| OwnKey::Dense(k as usize)));
+            items.push(OwnKey::Named(PropertyKey::String(vm.well_known.length)));
+            for symbols in [false, true] {
+                items.extend(names.iter_keys(&vm.shapes).filter_map(|(k, _)| {
+                    (matches!(k, PropertyKey::Symbol(_)) == symbols).then_some(OwnKey::Named(k))
+                }));
+            }
+            return Ok(Self {
+                source,
+                strategy: KeySource::Ordinary,
+                position: 0,
+                remaining: items.into_iter(),
+            });
+        }
+        Ok(Self::ordered(vm, source, dense(vm, source), 0))
     }
 
     /// Web IDL §3.9.6 and ECMA-262 §10.1.11.1. Retain keys across
@@ -365,7 +387,7 @@ impl OwnSnapshot {
                 &[][..],
                 (*byte_length / u32::from(element_kind.bytes_per_element())) as usize,
             ),
-            _ => return Ok(Self::new(vm, source)),
+            _ => return Self::new(vm, source),
         };
         Ok(Self::ordered(vm, source, slots, virtual_len))
     }

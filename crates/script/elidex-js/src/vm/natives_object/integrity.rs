@@ -1,8 +1,8 @@
 //! Object integrity methods — freeze, seal, preventExtensions and the
 //! corresponding query predicates (isFrozen, isSealed, isExtensible).
 
-use super::super::object_kind::ElementIntegrity;
 use super::super::value::{JsValue, NativeContext, ObjectId, PropertyKey, VmError};
+use super::super::value::{ObjectKind, Property, PropertyDictionary, PropertyStorage};
 
 fn prevent_extensions(ctx: &mut NativeContext<'_>, id: ObjectId) -> Result<(), VmError> {
     // HTML §7.2.3.4. A WindowProxy refuses [[PreventExtensions]].
@@ -24,20 +24,46 @@ fn prevent_extensions(ctx: &mut NativeContext<'_>, id: ObjectId) -> Result<(), V
     Ok(())
 }
 
-/// Collect keys and attributes after preventing extensions.
-/// Shared by `freeze` and `seal`.
+// ECMA-262 §7.3.15. Stage the named descriptors before the last
+// fallible reservation. No script runs during the subsequent commit.
 fn collect_keys(
     ctx: &mut NativeContext<'_>,
-    obj_id: ObjectId,
-    integrity: ElementIntegrity,
-) -> Vec<(PropertyKey, super::super::shape::PropertyAttrs)> {
-    ctx.get_object_mut(obj_id)
-        .kind
-        .restrict_array_elements(integrity);
-    ctx.get_object(obj_id)
-        .storage
-        .iter_keys(&ctx.vm.shapes)
-        .collect()
+    id: ObjectId,
+    frozen: bool,
+) -> Result<Vec<(PropertyKey, super::super::shape::PropertyAttrs)>, VmError> {
+    if !matches!(ctx.get_object(id).kind, ObjectKind::Array { .. }) {
+        prevent_extensions(ctx, id)?;
+        return Ok(ctx
+            .get_object(id)
+            .storage
+            .iter_keys(&ctx.vm.shapes)
+            .collect());
+    }
+    let vm = &mut *ctx.vm;
+    let obj = vm.objects[id.0 as usize].as_mut().unwrap();
+    let count = obj.storage.iter_keys(&vm.shapes).count();
+    let staged = if count == 0 {
+        None
+    } else {
+        let mut dict = PropertyDictionary::reserved(count)?;
+        for (key, slot, mut attrs) in obj.storage.iter_properties(&vm.shapes) {
+            attrs.configurable = false;
+            if frozen && !attrs.is_accessor {
+                attrs.writable = false;
+            }
+            dict.insert(key, Property::from_attrs(*slot, attrs));
+        }
+        Some(dict)
+    };
+    let ObjectKind::Array { store } = &mut obj.kind else {
+        unreachable!()
+    };
+    store.restrict(frozen, &mut vm.gc_bytes_since_last)?;
+    if let Some(dict) = staged {
+        obj.storage = PropertyStorage::Dictionary(dict);
+    }
+    obj.extensible = false;
+    Ok(Vec::new())
 }
 
 /// `Object.freeze(obj)` — ECMA-262 §20.1.2.6
@@ -50,18 +76,7 @@ pub(in super::super) fn native_object_freeze(
     let JsValue::Object(obj_id) = obj_val else {
         return Ok(obj_val);
     };
-    prevent_extensions(ctx, obj_id)?;
-    if ctx.vm.array_length_descriptor(obj_id).is_some() {
-        ctx.vm.array_set_length(
-            obj_id,
-            super::super::array_length::LengthWrite::Define {
-                value: None,
-                writable: Some(false),
-                invalid_attrs: false,
-            },
-        )?;
-    }
-    for (key, attrs) in collect_keys(ctx, obj_id, ElementIntegrity::Frozen) {
+    for (key, attrs) in collect_keys(ctx, obj_id, true)? {
         let new_attrs = super::super::shape::PropertyAttrs {
             writable: false,
             configurable: false,
@@ -85,8 +100,7 @@ pub(in super::super) fn native_object_seal(
     let JsValue::Object(obj_id) = obj_val else {
         return Ok(obj_val);
     };
-    prevent_extensions(ctx, obj_id)?;
-    for (key, attrs) in collect_keys(ctx, obj_id, ElementIntegrity::Sealed) {
+    for (key, attrs) in collect_keys(ctx, obj_id, false)? {
         if attrs.configurable {
             let new_attrs = super::super::shape::PropertyAttrs {
                 configurable: false,
@@ -134,7 +148,7 @@ pub(in super::super) fn native_object_is_frozen(
     {
         return Ok(JsValue::Boolean(false));
     }
-    if !obj.kind.frozen_elements() && obj.kind.dense_indices().next().is_some() {
+    if obj.kind.unrestricted_indices(true) {
         return Ok(JsValue::Boolean(false));
     }
     // All named properties must be non-writable + non-configurable.
@@ -164,7 +178,7 @@ pub(in super::super) fn native_object_is_sealed(
     if obj.extensible {
         return Ok(JsValue::Boolean(false));
     }
-    if obj.kind.has_configurable_elements() {
+    if obj.kind.unrestricted_indices(false) {
         return Ok(JsValue::Boolean(false));
     }
     let sealed = obj
