@@ -11,7 +11,7 @@ use elidex_plugin::transform_math::{
     apply_affine, compute_element_transform, invert_affine, is_affine_identity, mul_affine,
     resolve_child_perspective, Perspective, IDENTITY,
 };
-use elidex_plugin::{ComputedStyle, Display, LayoutBox, Point, Vector};
+use elidex_plugin::{ComputedStyle, Display, LayoutBox, Point, Vector, Visibility};
 
 /// Result of a hit test.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -168,7 +168,9 @@ fn hit_test_subtree(
         } else {
             hit
         };
-        if bb.contains(test_pt) && !(is_table_row_track(display) && cell_is_hit(dom, entity, pass))
+        if can_be_hit(style_opt.as_deref())
+            && bb.contains(test_pt)
+            && !(is_table_row_track(display) && cell_is_hit(dom, entity, pass))
         {
             pass.result = Some(HitTestResult { entity });
         }
@@ -198,6 +200,12 @@ fn hit_test_subtree(
     } else {
         hit_test_non_sc(dom, entity, query, pass, depth, child_ctx);
     }
+}
+
+/// Whether a box with this style takes hits. An invisible one does not (CSS Display 4 §6),
+/// but its descendants have their own `visibility`. A box without a style is visible.
+fn can_be_hit(style: Option<&ComputedStyle>) -> bool {
+    style.is_none_or(|style| style.visibility == Visibility::Visible)
 }
 
 /// Whether the hit so far is in a cell of the table that `track`, a row or a row group,
@@ -312,7 +320,7 @@ fn is_block_or_float(dom: &EcsDom, entity: Entity) -> bool {
 mod tests {
     use super::*;
     use elidex_ecs::Attributes;
-    use elidex_plugin::{EdgeSizes, Point, Position, Rect, Vector, Visibility};
+    use elidex_plugin::{EdgeSizes, Point, Position, Rect, Vector};
 
     fn elem(dom: &mut EcsDom, tag: &str) -> Entity {
         dom.create_element_ownerless_fixture(tag, Attributes::default())
