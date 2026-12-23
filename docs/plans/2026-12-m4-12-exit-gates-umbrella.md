@@ -383,8 +383,8 @@ opened:
 1. candidate order: within a stratum, CSV order;
 2. strata: language × category, in proportion to the survey's own distribution, with the rounding and what happens when a
    stratum runs short;
-3. exclusion: a fact about the site that prevents a look — it is gone, it needs an account — recorded in the list with its
-   reason and date; the next candidate of the same stratum takes its place. That elidex fails on a site is never an
+3. exclusion: a fact about the site that prevents a look — it is gone, it needs an account, its content is for adults only
+   (PM 2830) — recorded in the list with its reason and date; the next candidate of the same stratum takes its place. That elidex fails on a site is never an
    exclusion (B × K). `robots.txt` is a ground only for an unattended walk by an agent (Q13).
 
 So the list is a function of the two CSVs, the rule and the recorded exclusions. The rule reads the three columns
