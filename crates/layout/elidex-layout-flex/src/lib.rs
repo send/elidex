@@ -11,6 +11,7 @@ use elidex_layout_block::{
 use elidex_plugin::{
     AlignContent, AlignItems, AlignmentSafety, BoxSizing, ComputedStyle, Direction, EdgeSizes,
     FlexDirection, FlexWrap, JustifyContent, LayoutBox, Point, Rect, WritingMode,
+    WritingModeContext,
 };
 // Re-export for test modules that use `use super::*`.
 #[cfg(test)]
@@ -62,7 +63,7 @@ impl FlexContext {
         elidex_layout_block::PercentageBasis::new(
             self.resolved_width,
             self.resolved_height,
-            self.writing_mode,
+            self.item_flow,
         )
     }
 
@@ -232,6 +233,9 @@ pub(crate) struct FlexContext {
     pub(crate) align_content_safety: AlignmentSafety,
     /// Container's writing mode (CSS Writing Modes §6.3).
     pub(crate) writing_mode: WritingMode,
+    /// The flow the container has as its items' containing block. `css_direction` orders the
+    /// lines and is the container's own.
+    pub(crate) item_flow: WritingModeContext,
 }
 
 // ---------------------------------------------------------------------------
@@ -348,6 +352,7 @@ pub fn layout_flex(
         justify_content_safety: style.justify_content_safety,
         align_content_safety: style.align_content_safety,
         writing_mode: style.writing_mode,
+        item_flow: input.flow_for_children(dom, entity, &style),
     };
 
     let env = algo::LayoutEnv::from_input(input, dispatch);

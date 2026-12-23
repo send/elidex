@@ -1,0 +1,16 @@
+# Keep outbound connection establishment in elidex-net's connector.
+disallowed-methods = [
+    "std::net::TcpStream::connect",
+    "std::net::TcpStream::connect_timeout",
+    "std::net::ToSocketAddrs::to_socket_addrs",
+    "std::net::UdpSocket::connect",
+    { path = "tokio::net::TcpStream::connect", allow-invalid = true },
+    { path = "tokio::net::TcpSocket::connect", allow-invalid = true },
+    { path = "tokio::net::lookup_host", allow-invalid = true },
+    { path = "tokio::net::UdpSocket::connect", allow-invalid = true },
+    { path = "tungstenite::client::connect", allow-invalid = true },
+    { path = "tungstenite::client::connect_with_config", allow-invalid = true },
+    { path = "hyper_util::client::legacy::connect::HttpConnector::new", allow-invalid = true },
+    { path = "hyper_util::client::legacy::connect::HttpConnector::new_with_resolver", allow-invalid = true },
+    { path = "hyper_util::client::legacy::Builder::build_http", allow-invalid = true },
+]

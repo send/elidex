@@ -117,9 +117,8 @@ pub(super) fn native_oc_convert_to_blob(
 }
 
 /// Parse the optional `{ type, quality }` options dictionary. `type` is
-/// passed raw to [`BlobImageFormat::from_mime`], which does WHATWG MIME
-/// essence extraction + ASCII case-insensitive compare itself (unknown →
-/// PNG fallback per spec). `quality` is `unrestricted double`; per WHATWG
+/// passed raw to [`BlobImageFormat::from_mime`] for format selection
+/// and the HTML §4.12.5.5 PNG fallback. `quality` is `unrestricted double`; per WHATWG
 /// HTML §4.12.5.1 wording "if quality is not in the closed interval
 /// `[0.0, 1.0]`, let it be 1.0", any out-of-range value (including
 /// negative, non-finite, NaN, > 1.0) is substituted with 1.0 — note this
@@ -148,10 +147,6 @@ fn parse_convert_options(
         other => {
             let sid = coerce::to_string(ctx.vm, other)?;
             let raw = ctx.vm.strings.get_utf8(sid);
-            // `from_mime` does WHATWG MIME-parser essence extraction +
-            // ASCII case-insensitive compare internally (handles
-            // `"image/jpeg; charset=utf-8"`, leading/trailing whitespace,
-            // mixed case), so callers pass raw user input verbatim.
             BlobImageFormat::from_mime(&raw)
         }
     };

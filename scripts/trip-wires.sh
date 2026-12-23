@@ -86,6 +86,7 @@ REQUIRED_WIRES="
 array-access-trip-wire.sh
 layout-box-reader-trip-wire.sh
 manifest-dir-runtime-trip-wire.sh
+network-client-trip-wire.sh
 native-ctor-guard-trip-wire.sh
 wasm-runtime-trip-wire.sh
 wasm-vm-trip-wire.sh

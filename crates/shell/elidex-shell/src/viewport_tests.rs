@@ -349,9 +349,9 @@ fn content_thread_same_size_setviewport_is_idempotent() {
 
 /// The build reads the **latest published** cell value, not the seed (the
 /// pull-source invariant, plan-memo §2.1). Construct a cell seeded at 1024 px
-/// (`@media (max-width: 900px)` does *not* match → blue), then `publish_device_state` 640 px
+/// (`@media (max-width: 900px)` does *not* match → blue), then publish 640 px, dark and 1.2 dppx
 /// (matches → red) **before** spawning. The first frame is red ⇒ the build read the
-/// published 640 px from the cell; a stale-snapshot build at the 1024 px seed would
+/// published size and device facts from the cell; a stale-snapshot build at the 1024 px seed would
 /// be blue. This is the deterministic stand-in for "a resize landed during the
 /// blocking load" — the publish-before-read ordering is forced on the test thread.
 #[test]
@@ -365,7 +365,11 @@ fn content_thread_builds_at_latest_published_cell_size() {
     assert!(
         cell.publish_device_state(
             elidex_plugin::Size::new(640.0, 480.0),
-            crate::ipc::DeviceFacts::default(),
+            crate::ipc::DeviceFacts {
+                dppx: 1.2,
+                color_scheme: elidex_css::media::ColorScheme::Dark,
+                ..Default::default()
+            },
         )
         .size_changed
     );
@@ -377,7 +381,7 @@ fn content_thread_builds_at_latest_published_cell_size() {
         super::test_support::test_web_storage(),
         "<div id=\"box\">Box</div>".to_string(),
         "div { display: block; width: 100px; height: 100px; background-color: blue; }\
-         @media (max-width: 900px) { div { background-color: red; } }"
+         @media (max-width: 900px) and (prefers-color-scheme: dark) and (resolution: 1.2dppx) { div { background-color: red; } }"
             .to_string(),
         cell,
         Box::new(|| {}),
@@ -400,7 +404,7 @@ fn content_thread_builds_at_latest_published_cell_size() {
     };
     assert!(
         has_red(&initial),
-        "build must read the LATEST published cell size (640px → red), not the 1024px seed (blue)"
+        "first paint must use the published 640px, dark, 1.2dppx snapshot"
     );
 
     browser.send(BrowserToContent::Shutdown).unwrap();
@@ -887,6 +891,49 @@ fn set_device_facts_activates_device_pixel_ratio_and_color_scheme() {
             .eval_string("matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'"),
         "dark"
     );
+}
+
+#[test]
+fn device_facts_restyle_open_pages_without_resizing() {
+    use elidex_css::media::ColorScheme::{Dark, Light};
+    use elidex_plugin::{ComputedStyle, CssColor, Dimension};
+    let (mut state, _browser) = build_test_content_state(
+        "<!doctype html><div id='probe'></div>",
+        "@media (prefers-color-scheme:light){div{color:red}}
+         @media (prefers-color-scheme:dark){div{color:blue}}
+         div{width:10px} @media (min-resolution:2dppx){div{width:20px}}",
+    );
+    let id = state
+        .pipeline
+        .dom
+        .find_by_id(state.pipeline.document, "probe")
+        .unwrap();
+    for (facts_seq, color_scheme, dppx, color, width) in [
+        (0, Light, 1., CssColor::RED, 10.),
+        (1, Dark, 1., CssColor::BLUE, 10.),
+        (2, Dark, 2., CssColor::BLUE, 20.),
+        (3, Light, 2., CssColor::RED, 20.),
+        (4, Light, 1., CssColor::RED, 10.),
+    ] {
+        if facts_seq != 0 {
+            super::message_dispatch::handle_message_public(
+                BrowserToContent::SetDeviceFacts {
+                    color_scheme,
+                    dppx,
+                    facts_seq,
+                },
+                &mut state,
+            );
+        }
+        let style = state
+            .pipeline
+            .dom
+            .world()
+            .get::<&ComputedStyle>(id)
+            .unwrap();
+        assert_eq!(style.color, color, "{facts_seq}");
+        assert_eq!(style.width, Dimension::Length(width), "{facts_seq}");
+    }
 }
 
 /// C3: a `SetDeviceFacts` delivery flips a live `MediaQueryList` and fires its

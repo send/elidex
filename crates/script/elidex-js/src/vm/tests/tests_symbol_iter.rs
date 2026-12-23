@@ -778,3 +778,72 @@ fn string_iterator_preserves_errors_and_instance_override() {
          [...s].join() === 'override';"
     ));
 }
+
+#[test]
+fn builtin_tag_descriptors() {
+    for (target, name) in [
+        ("Promise.prototype", "Promise"),
+        ("Symbol.prototype", "Symbol"),
+        ("BigInt.prototype", "BigInt"),
+        ("Math", "Math"),
+        ("JSON", "JSON"),
+        (
+            "Object.getPrototypeOf([][Symbol.iterator]())",
+            "Array Iterator",
+        ),
+        (
+            "Object.getPrototypeOf(''[Symbol.iterator]())",
+            "String Iterator",
+        ),
+        (
+            "Object.getPrototypeOf((function*() {}).prototype)",
+            "Generator",
+        ),
+        #[cfg(feature = "engine")]
+        ("ArrayBuffer.prototype", "ArrayBuffer"),
+        #[cfg(feature = "engine")]
+        ("DataView.prototype", "DataView"),
+    ] {
+        assert!(
+            eval_bool(&format!(
+                "let target = {target};
+             let d = Object.getOwnPropertyDescriptor(target, Symbol.toStringTag);
+             !!d && d.value === '{name}' && !d.writable && !d.enumerable && d.configurable &&
+             Object.prototype.toString.call(target) === '[object {name}]';"
+            )),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn builtin_tag_is_observable_but_does_not_determine_brand() {
+    assert_eq!(
+        eval_string(
+            "const k = Symbol.toStringTag, p = Promise.resolve(1);
+         const tag = x => Object.prototype.toString.call(x);
+         const result = [tag(p)];
+         delete Promise.prototype[k];
+         result.push(tag(p));
+         Object.defineProperty(p, k, {value: 'Other'});
+         const fake = {[k]: 'Promise'};
+         result.push(tag(p), tag(fake), Promise.resolve(p) === p, Promise.resolve(fake) === fake);
+         result.join(',');"
+        ),
+        "[object Promise],[object Object],[object Other],[object Promise],true,false"
+    );
+}
+
+#[cfg(feature = "engine")]
+#[test]
+fn builtin_tag_getter_cannot_influence_type_or_clone() {
+    assert!(eval_bool(
+        "let reads = 0;
+         const fake = {get [Symbol.toStringTag]() { reads++; return 'Promise'; }, n: 1};
+         const p = Promise.resolve(1);
+         Object.defineProperty(p, Symbol.toStringTag, {get() { reads++; return 'Object'; }});
+         let rejected = false;
+         try { structuredClone(p); } catch (e) { rejected = e.name === 'DataCloneError'; }
+         typeof p === 'object' && rejected && structuredClone(fake).n === 1 && reads === 0;"
+    ));
+}

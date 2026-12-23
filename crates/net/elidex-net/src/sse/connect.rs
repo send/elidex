@@ -136,24 +136,18 @@ async fn open_stream(
     let default_port: u16 = if scheme == "https" { 443 } else { 80 };
     let port = url.port().unwrap_or(default_port);
 
-    // Connect TCP using (host, port) tuple — avoids IPv6 bracket issues with
-    // format!("{host}:{port}") since ToSocketAddrs handles bare IPv6 addresses.
-    let tcp = tokio::net::TcpStream::connect((host, port))
+    let tcp = crate::connector::TcpDial::STREAM
+        .connect(host, port)
         .await
         .map_err(|e| {
-            SseConnectError::Recoverable(format!("SSE: TCP connect to {host}:{port} failed: {e}"))
+            if e.kind == crate::error::NetErrorKind::SsrfBlocked {
+                SseConnectError::Fatal(format!("SSE: {e}"))
+            } else {
+                SseConnectError::Recoverable(format!(
+                    "SSE: TCP connect to {host}:{port} failed: {e}"
+                ))
+            }
         })?;
-
-    // SSRF re-validation: check the resolved IP address is not private.
-    // This prevents DNS rebinding attacks where a hostname resolves to a
-    // private IP after the initial URL validation at the JS layer.
-    if let Ok(peer) = tcp.peer_addr() {
-        if elidex_plugin::url_security::is_private_ip(peer.ip()) {
-            return Err(SseConnectError::Fatal(format!(
-                "SSE: resolved IP {peer} is a private address (SSRF blocked)"
-            )));
-        }
-    }
 
     // Build the stream: TLS for https, plain TCP otherwise.
     let stream: Box<dyn AsyncReadWrite> = if scheme == "https" {
@@ -378,6 +372,21 @@ async fn validate_sse_response<R: AsyncRead + Unpin>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn address_policy_is_fatal_on_initial_and_redirected_streams() {
+        let start = url::Url::parse("https://policy.sse-wire.test/stream").unwrap();
+        let mut peer = crate::sse::test_io::register(&start);
+        peer.write_all(b"HTTP/1.1 302 Found\r\nLocation: https://[::1]/events\r\n\r\n")
+            .await
+            .unwrap();
+        for url in [start, url::Url::parse("http://127.0.0.1/events").unwrap()] {
+            assert!(matches!(
+                connect_sse_stream(&url, "", None, None, false).await,
+                Err(SseConnectError::Fatal(_))
+            ));
+        }
+    }
 
     async fn check_cors_headers(
         fields: &str,
