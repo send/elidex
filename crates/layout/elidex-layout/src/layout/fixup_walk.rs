@@ -29,7 +29,7 @@ use elidex_layout_block::block::{children_are_block, flow_child, FlowChild};
 use elidex_layout_block::inline::{inline_child, InlineChild};
 use elidex_layout_block::positioned;
 use elidex_layout_block::MAX_LAYOUT_DEPTH;
-use elidex_plugin::{ComputedStyle, Display};
+use elidex_plugin::ComputedStyle;
 
 /// Where layout starts on the Document.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
