@@ -101,7 +101,8 @@ pub(super) fn dispatch_script_event(
     // `EventPayload::None` + `EventPhase::None`; we override the
     // user-facing invariants below. The other endpoint is an input to
     // path construction, independent of the JS-visible property.
-    let related = related_target_bits.and_then(elidex_ecs::Entity::from_bits);
+    let related =
+        related_target_bits.and_then(|(original, _)| elidex_ecs::Entity::from_bits(original));
     let mut local = DispatchEvent::new_untrusted(event_type_str, target_entity);
     local.bubbles = bubbles;
     local.cancelable = cancelable;
@@ -269,7 +270,7 @@ fn walk_phase(
         let entity = &item.invocation;
         item.apply(local, saved_target);
         if let Some(related) = item.related_target {
-            ctx.vm.set_event_related_target(event_id, related)?;
+            ctx.vm.set_event_related_target(event_id, related);
         }
         local.phase = phase;
 

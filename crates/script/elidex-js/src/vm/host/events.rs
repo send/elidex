@@ -79,21 +79,48 @@ impl VmInner {
         }
     }
 
-    /// Set the WebIDL mirror directly, without invoking a JS setter.
-    pub(super) fn set_event_related_target(
-        &mut self,
-        event: ObjectId,
-        entity: elidex_ecs::Entity,
-    ) -> Result<(), VmError> {
+    /// DOM §2.9 invoke step 4 updates the internal endpoint. Only refresh
+    /// its JS mirror if the constructor's own data property is still intact.
+    pub(super) fn set_event_related_target(&mut self, event: ObjectId, entity: elidex_ecs::Entity) {
+        let obj = self.get_object(event);
+        let ObjectKind::Event {
+            related_target_bits: Some((_, last)),
+            ..
+        } = obj.kind
+        else {
+            return;
+        };
+        let next = entity.to_bits().get();
+        if last == next {
+            return;
+        }
+        let key = PropertyKey::String(self.well_known.related_target);
+        let Some((PropertyValue::Data(JsValue::Object(current)), PropertyAttrs::WEBIDL_RO)) =
+            obj.storage.get(key, &self.shapes)
+        else {
+            return;
+        };
+        // defineProperty can replace just the value, preserving every flag.
+        if !matches!(self.get_object(*current).kind, ObjectKind::HostObject { entity_bits } if entity_bits == last)
+        {
+            return;
+        }
         let value = JsValue::Object(self.create_element_wrapper(entity));
-        self.write_own_property(
-            event,
-            PropertyKey::String(self.well_known.related_target),
-            super::super::value::Property::from_attrs(
-                PropertyValue::Data(value),
-                PropertyAttrs::WEBIDL_RO,
-            ),
-        )
+        // No DefineOwnProperty or setter. A missing slot cannot abort dispatch.
+        let Some(obj) = self.objects[event.0 as usize].as_mut() else {
+            return;
+        };
+        if let (
+            Some((slot, _)),
+            ObjectKind::Event {
+                related_target_bits: Some((_, written)),
+                ..
+            },
+        ) = (obj.storage.get_mut(key, &self.shapes), &mut obj.kind)
+        {
+            *slot = PropertyValue::Data(value);
+            *written = next;
+        }
     }
 
     /// Populate `event_prototype` with the four event methods +
@@ -192,7 +219,9 @@ impl VmInner {
                 composed: event.composed,
                 composed_path: None,
                 related_target_bits: match &event.payload {
-                    elidex_plugin::EventPayload::Focus(focus) => focus.related_target,
+                    elidex_plugin::EventPayload::Focus(focus) => {
+                        focus.related_target.map(|bits| (bits, bits))
+                    }
                     _ => None,
                 },
             },
@@ -340,7 +369,7 @@ impl VmInner {
                         return None;
                     };
                     match self.get_object(*other).kind {
-                        ObjectKind::HostObject { entity_bits } => Some(entity_bits),
+                        ObjectKind::HostObject { entity_bits } => Some((entity_bits, entity_bits)),
                         _ => None,
                     }
                 });

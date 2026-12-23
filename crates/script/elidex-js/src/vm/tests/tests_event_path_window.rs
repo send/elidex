@@ -289,8 +289,11 @@ fn related_target_in_the_same_tree_does_not_cut_the_path() {
     );
 }
 
+// DOM §2.9 invoke step 4 leaves relatedTarget set to h. On redispatch
+// a should still see h (or null after dispatch step 11 clearTargets).
+// The plan currently starts again from b (#11-event-dispatch-post-dispatch-target).
 #[test]
-fn redispatch_uses_the_original_related_target() {
+fn known_deviation_redispatch_uses_the_original_related_target() {
     assert_eq!(
         eval_tree_string(
             r"
@@ -309,4 +312,46 @@ fn redispatch_uses_the_original_related_target() {
         ),
         "true,true"
     );
+}
+
+fn check_related_property(change: &str, expected: &str) {
+    assert_eq!(
+        eval_tree_string(&format!(
+            r"
+        const host=document.createElement('div'); body.appendChild(host);
+        const root=host.attachShadow({{mode:'closed'}});
+        const b=document.createElement('i'); root.appendChild(b);
+        const e=new MouseEvent('mouseover',{{relatedTarget:b,bubbles:true,composed:true}});
+        {change}
+        const seen=[];
+        function record(event) {{ seen.push(event.relatedTarget==={expected}); }}
+        window.addEventListener('mouseover',record,true);
+        el.addEventListener('mouseover',record);
+        document.addEventListener('mouseover',record);
+        el.dispatchEvent(e);
+        seen.push(e.relatedTarget==={expected});
+        seen.join(',');
+    "
+        )),
+        "true,true,true,true",
+        "{change}"
+    );
+}
+
+#[test]
+fn dispatch_preserves_redefined_related_target() {
+    check_related_property(
+        "Object.defineProperty(e,'relatedTarget',{value:body});",
+        "body",
+    );
+}
+
+#[test]
+fn dispatch_preserves_deleted_related_target() {
+    check_related_property("delete e.relatedTarget;", "undefined");
+}
+
+#[test]
+fn dispatch_preserves_frozen_related_target() {
+    check_related_property("Object.freeze(e);", "b");
 }

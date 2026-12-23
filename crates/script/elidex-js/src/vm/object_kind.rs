@@ -306,9 +306,9 @@ pub enum ObjectKind {
         /// Lazily-allocated `[target, ...ancestors]` Array returned by
         /// `composedPath()`.  `None` until the first call.
         composed_path: Option<ObjectId>,
-        /// Original ECS endpoint for DOM §2.9. JS data properties can
-        /// be replaced and the visible relatedTarget varies by invocation.
-        related_target_bits: Option<u64>,
+        /// ECS bits for (constructor endpoint, last value written to the
+        /// relatedTarget mirror). Both start at the original endpoint.
+        related_target_bits: Option<(u64, u64)>,
     },
     /// Host (DOM) object — the VM-side wrapper for an ECS `Entity`.
     ///
