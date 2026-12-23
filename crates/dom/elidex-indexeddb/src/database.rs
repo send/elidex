@@ -7,8 +7,9 @@
 //! - version == current → success
 
 use crate::backend::{BackendError, IdbBackend};
+use crate::transaction::{IdbTransaction, IdbTransactionMode};
 
-/// Result of an `open_database` call.
+/// Result of [`decide_open`] and `open_database`.
 #[derive(Debug)]
 pub enum IdbOpenResult {
     /// Database opened successfully at the requested version.
@@ -46,12 +47,16 @@ impl IdbDatabaseHandle {
     }
 }
 
-/// Open a database with the W3C `IndexedDB` open algorithm.
+/// Decide what an open request comes to, writing nothing (§5.1 steps 4, 5, 7
+/// and the condition of step 10).
 ///
 /// - If `version` is `None`, opens at the current version (or 1 if new).
 /// - If `version` is `Some(0)`, returns `DataError`.
 /// - If `version` is `Some(v)` where `v < current`, returns `VersionError`.
-pub fn open_database(
+///
+/// On `UpgradeNeeded` the database is neither created nor re-versioned yet:
+/// that is [`begin_upgrade`].
+pub fn decide_open(
     backend: &IdbBackend,
     db_name: &str,
     version: Option<u64>,
@@ -61,56 +66,115 @@ pub fn open_database(
         return Err(BackendError::DataError("version must not be 0".into()));
     }
 
-    let current_version = backend.get_version(db_name)?;
+    let current = database_version(backend, db_name)?;
+    let requested = version.unwrap_or_else(|| current.unwrap_or(1));
+    // A database that does not exist has version 0 (step 6).
+    let old_version = current.unwrap_or(0);
+    let handle = IdbDatabaseHandle {
+        db_name: db_name.to_owned(),
+        version: requested,
+    };
 
-    match current_version {
-        None => {
-            // Database doesn't exist — create it
-            let new_version = version.unwrap_or(1);
-            backend.set_version(db_name, new_version)?;
-            Ok(IdbOpenResult::UpgradeNeeded {
-                handle: IdbDatabaseHandle {
-                    db_name: db_name.to_owned(),
-                    version: new_version,
-                },
-                old_version: 0,
-                new_version,
-            })
-        }
-        Some(current) => {
-            let requested = version.unwrap_or(current);
+    match old_version.cmp(&requested) {
+        std::cmp::Ordering::Greater => Err(BackendError::VersionError(format!(
+            "requested version {requested} < current version {old_version}"
+        ))),
+        std::cmp::Ordering::Less => Ok(IdbOpenResult::UpgradeNeeded {
+            handle,
+            old_version,
+            new_version: requested,
+        }),
+        std::cmp::Ordering::Equal => Ok(IdbOpenResult::Success(handle)),
+    }
+}
 
-            match requested.cmp(&current) {
-                std::cmp::Ordering::Less => Err(BackendError::VersionError(format!(
-                    "requested version {requested} < current version {current}"
-                ))),
-                std::cmp::Ordering::Greater => {
-                    backend.set_version(db_name, requested)?;
-                    Ok(IdbOpenResult::UpgradeNeeded {
-                        handle: IdbDatabaseHandle {
-                            db_name: db_name.to_owned(),
-                            version: requested,
-                        },
-                        old_version: current,
-                        new_version: requested,
-                    })
-                }
-                std::cmp::Ordering::Equal => Ok(IdbOpenResult::Success(IdbDatabaseHandle {
-                    db_name: db_name.to_owned(),
-                    version: current,
-                })),
-            }
+/// [`decide_open`] that also writes the new version, outside any transaction.
+pub fn open_database(
+    backend: &IdbBackend,
+    db_name: &str,
+    version: Option<u64>,
+) -> Result<IdbOpenResult, BackendError> {
+    let result = decide_open(backend, db_name, version)?;
+    if let IdbOpenResult::UpgradeNeeded { new_version, .. } = result {
+        backend.set_version(db_name, new_version)?;
+    }
+    Ok(result)
+}
+
+/// The stage at which [`begin_upgrade`] failed.  No transaction is left open.
+#[derive(Debug)]
+pub enum BeginUpgradeError {
+    /// Creating the database failed: nothing was written.
+    Create(BackendError),
+    /// `BEGIN` failed: a database created for this upgrade stays, at version 0.
+    Begin(BackendError),
+    /// Writing the version failed: the transaction was rolled back.
+    WriteVersion(BackendError),
+}
+
+impl From<BeginUpgradeError> for BackendError {
+    fn from(e: BeginUpgradeError) -> Self {
+        match e {
+            BeginUpgradeError::Create(e)
+            | BeginUpgradeError::Begin(e)
+            | BeginUpgradeError::WriteVersion(e) => e,
         }
     }
 }
 
-/// Delete a database entirely.
+/// Start the upgrade that [`decide_open`] asked for: create the database if it
+/// does not exist, begin the upgrade transaction and write the new version in
+/// it.
 ///
-/// Returns the old version (0 if the database didn't exist).
-pub fn delete_database(backend: &IdbBackend, db_name: &str) -> Result<u64, BackendError> {
-    let old_version = backend.get_version(db_name)?.unwrap_or(0);
+/// Creation precedes `BEGIN` because it is not part of the upgrade transaction
+/// (§5.1 step 6), while the version change is (§5.7 step 8): an abort restores
+/// the old version and leaves a new database at version 0.  The caller must
+/// hold the backend, since creation writes before the transaction exists.
+pub fn begin_upgrade(
+    backend: &IdbBackend,
+    handle: &IdbDatabaseHandle,
+) -> Result<IdbTransaction, BeginUpgradeError> {
+    let name = handle.name();
+    if database_version(backend, name)
+        .map_err(BeginUpgradeError::Create)?
+        .is_none()
+    {
+        backend
+            .set_version(name, 0)
+            .map_err(BeginUpgradeError::Create)?;
+    }
+    let mut txn = IdbTransaction::begin(
+        backend.conn(),
+        name,
+        Vec::new(),
+        IdbTransactionMode::VersionChange,
+    )
+    .map_err(BeginUpgradeError::Begin)?;
+    if let Err(e) = backend.set_version(name, handle.version()) {
+        // The write error is the one to report, whatever the rollback says.
+        let _ = txn.abort(backend.conn());
+        return Err(BeginUpgradeError::WriteVersion(e));
+    }
+    Ok(txn)
+}
+
+/// The version of a database, or `None` if it does not exist.  A database
+/// whose first upgrade was aborted exists at version 0.
+pub fn database_version(backend: &IdbBackend, db_name: &str) -> Result<Option<u64>, BackendError> {
+    backend.get_version(db_name)
+}
+
+/// Delete a database (§5.3 steps 10–12): returns the version it had, 0 if it
+/// did not exist.  The caller must hold the backend.
+pub fn delete_step(backend: &IdbBackend, db_name: &str) -> Result<u64, BackendError> {
+    let version = database_version(backend, db_name)?.unwrap_or(0);
     backend.delete_database(db_name)?;
-    Ok(old_version)
+    Ok(version)
+}
+
+/// Delete a database entirely: [`delete_step`] under the name the host calls.
+pub fn delete_database(backend: &IdbBackend, db_name: &str) -> Result<u64, BackendError> {
+    delete_step(backend, db_name)
 }
 
 /// Finish an upgrade by committing the version. Called after the `upgradeneeded`
@@ -142,13 +206,16 @@ pub fn abort_upgrade(
     Ok(())
 }
 
-/// List all databases for this origin.
+/// The result of `databases()`: name and version of each database of this
+/// origin, leaving out those at version 0 (§4.3 databases() step 4.3.1).
 pub fn list_databases(backend: &IdbBackend) -> Result<Vec<(String, u64)>, BackendError> {
     let names = backend.list_database_names()?;
     let mut result = Vec::with_capacity(names.len());
     for name in names {
         let version = backend.get_version(&name)?.unwrap_or(0);
-        result.push((name, version));
+        if version != 0 {
+            result.push((name, version));
+        }
     }
     Ok(result)
 }
@@ -306,6 +373,134 @@ mod tests {
         let mut dbs = list_databases(&b).unwrap();
         dbs.sort_by(|a, b| a.0.cmp(&b.0));
         assert_eq!(dbs, vec![("alpha".into(), 1), ("beta".into(), 3)]);
+    }
+
+    #[test]
+    fn list_databases_skips_version_zero() {
+        let b = mem_backend();
+        b.set_version("aborted", 0).unwrap();
+        b.set_version("kept", 1).unwrap();
+        assert_eq!(list_databases(&b).unwrap(), vec![("kept".into(), 1)]);
+    }
+
+    fn upgrade_handle(b: &IdbBackend, name: &str, version: u64) -> IdbDatabaseHandle {
+        match decide_open(b, name, Some(version)).unwrap() {
+            IdbOpenResult::UpgradeNeeded { handle, .. } => handle,
+            IdbOpenResult::Success(_) => panic!("expected UpgradeNeeded"),
+        }
+    }
+
+    #[test]
+    fn decide_open_writes_nothing() {
+        let b = mem_backend();
+        upgrade_handle(&b, "new", 3);
+        assert_eq!(database_version(&b, "new").unwrap(), None);
+
+        b.set_version("old", 2).unwrap();
+        upgrade_handle(&b, "old", 3);
+        assert_eq!(database_version(&b, "old").unwrap(), Some(2));
+    }
+
+    #[test]
+    fn decide_open_version_zero_database_needs_no_upgrade_without_version() {
+        let b = mem_backend();
+        b.set_version("mydb", 0).unwrap();
+        match decide_open(&b, "mydb", None).unwrap() {
+            IdbOpenResult::Success(handle) => assert_eq!(handle.version(), 0),
+            IdbOpenResult::UpgradeNeeded { .. } => panic!("expected Success"),
+        }
+    }
+
+    #[test]
+    fn database_version_tells_absent_from_zero() {
+        let b = mem_backend();
+        assert_eq!(database_version(&b, "mydb").unwrap(), None);
+        b.set_version("mydb", 0).unwrap();
+        assert_eq!(database_version(&b, "mydb").unwrap(), Some(0));
+    }
+
+    #[test]
+    fn delete_step_returns_the_version_it_removed() {
+        let b = mem_backend();
+        b.set_version("mydb", 4).unwrap();
+        assert_eq!(delete_step(&b, "mydb").unwrap(), 4);
+        assert_eq!(database_version(&b, "mydb").unwrap(), None);
+        assert_eq!(delete_step(&b, "mydb").unwrap(), 0);
+    }
+
+    #[test]
+    fn delete_step_reports_a_failed_delete() {
+        let b = mem_backend();
+        b.set_version("mydb", 4).unwrap();
+        b.conn()
+            .execute_batch(
+                "CREATE TEMP TRIGGER deny BEFORE DELETE ON _idb_meta
+                 BEGIN SELECT RAISE(ABORT, 'denied'); END",
+            )
+            .unwrap();
+        assert!(delete_step(&b, "mydb").is_err());
+    }
+
+    #[test]
+    fn begin_upgrade_rollback_restores_the_version() {
+        let b = mem_backend();
+        b.set_version("mydb", 2).unwrap();
+        let mut txn = begin_upgrade(&b, &upgrade_handle(&b, "mydb", 5)).unwrap();
+        assert_eq!(database_version(&b, "mydb").unwrap(), Some(5));
+        txn.abort(b.conn()).unwrap();
+        assert_eq!(database_version(&b, "mydb").unwrap(), Some(2));
+    }
+
+    #[test]
+    fn begin_upgrade_creates_a_new_database_outside_the_transaction() {
+        let b = mem_backend();
+        let mut txn = begin_upgrade(&b, &upgrade_handle(&b, "mydb", 1)).unwrap();
+        txn.abort(b.conn()).unwrap();
+        assert_eq!(database_version(&b, "mydb").unwrap(), Some(0));
+    }
+
+    #[test]
+    fn begin_upgrade_create_failure_writes_nothing() {
+        let b = mem_backend();
+        b.conn()
+            .execute_batch(
+                "CREATE TEMP TRIGGER deny BEFORE INSERT ON _idb_meta
+                 BEGIN SELECT RAISE(ABORT, 'denied'); END",
+            )
+            .unwrap();
+        let err = begin_upgrade(&b, &upgrade_handle(&b, "mydb", 1));
+        assert!(matches!(err, Err(BeginUpgradeError::Create(_))));
+        assert!(b.conn().is_autocommit());
+        assert_eq!(database_version(&b, "mydb").unwrap(), None);
+    }
+
+    #[test]
+    fn begin_upgrade_begin_failure_leaves_the_created_database() {
+        let b = mem_backend();
+        let handle = upgrade_handle(&b, "mydb", 1);
+        b.conn().execute_batch("BEGIN").unwrap();
+        let err = begin_upgrade(&b, &handle);
+        assert!(matches!(err, Err(BeginUpgradeError::Begin(_))));
+        b.conn().execute_batch("COMMIT").unwrap();
+        assert_eq!(database_version(&b, "mydb").unwrap(), Some(0));
+    }
+
+    #[test]
+    fn begin_upgrade_version_write_failure_rolls_back() {
+        let b = mem_backend();
+        b.conn()
+            .execute_batch(
+                "CREATE TEMP TRIGGER deny BEFORE UPDATE ON _idb_meta
+                 BEGIN SELECT RAISE(ABORT, 'denied'); END",
+            )
+            .unwrap();
+        let err = begin_upgrade(&b, &upgrade_handle(&b, "mydb", 1));
+        assert!(matches!(err, Err(BeginUpgradeError::WriteVersion(_))));
+        assert!(
+            b.conn().is_autocommit(),
+            "the transaction must not stay open"
+        );
+        assert_eq!(database_version(&b, "mydb").unwrap(), Some(0));
     }
 
     #[test]
