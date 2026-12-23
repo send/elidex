@@ -7,20 +7,10 @@
 //! `SessionCore::cssom_sheets`, keyed by the owner `Entity`.  The cache is
 //! populated lazily on first CSSOM access; on every entry the handler
 //! checks the owner's source version against the cached snapshot version,
-//! and compares style text on divergence. A source change creates fresh IDs.
-//! The source and version differ by owner kind
-//! (`sync_and_get_state` source branch / `sheet_version`):
-//!
-//! - `<style>` — source is the element's text content; version is the
-//!   subtree `EcsDom::inclusive_descendants_version` (a direct
-//!   `<style>.textContent` write diverges it).
-//! - `<link rel="stylesheet">` — source is the `LinkStylesheet` component
-//!   (CSSOM §6.3 associated CSS style sheet, fetched by the loader);
-//!   version is the component's own monotonic counter, since the void
-//!   `<link>` has no child-text mutation signal.
-//!
-//! Unchanged versions cost one lookup. Deletion moves a rule into the
-//! session’s detached trees until no wrapper can reach it.
+//! and reparses on a generation change. Style owners track HTML children
+//! changed steps, and link owners use their source version. The cascade
+//! still uses the broader document versions. Deletion moves a rule into
+//! the session’s detached trees until no wrapper can reach it.
 //!
 //! ## Mutator round-trip (CRIT-3 Option II)
 //!
@@ -57,7 +47,7 @@ use crate::util::require_string_arg;
 /// Divergence-version of a stylesheet owner's source. `<link>` (with a
 /// `LinkStylesheet` component) uses the component's monotonic counter;
 /// `<style>` uses its subtree `EcsDom::inclusive_descendants_version`.
-/// Cheap (no string materialisation), so it runs on every CSSOM access.
+/// Cascade invalidation includes attributes. CSSOM tracks child edits separately.
 pub(crate) fn sheet_version(sheet_entity: Entity, dom: &EcsDom) -> u64 {
     dom.world()
         .get::<&LinkStylesheet>(sheet_entity)
@@ -91,12 +81,12 @@ pub(crate) fn with_owner_source<R>(
 }
 
 /// Sync the cached `Stylesheet` against the current owner source and
-/// return a mutable reference. A style version change triggers a text
-/// comparison, so moving the owner or editing an attribute keeps its rules.
+/// return a mutable reference. HTML #the-style-element updates a style block on child
+/// changes even when the resulting text is identical.
 pub(crate) fn sync_and_get_state<'a>(
     sheet_entity: Entity,
     session: &'a mut SessionCore,
-    dom: &EcsDom,
+    dom: &mut EcsDom,
 ) -> &'a mut CssomSheetState {
     sync_with_ids(sheet_entity, session, dom).0
 }
@@ -104,24 +94,20 @@ pub(crate) fn sync_and_get_state<'a>(
 fn sync_with_ids<'a>(
     sheet_entity: Entity,
     session: &'a mut SessionCore,
-    dom: &EcsDom,
+    dom: &mut EcsDom,
 ) -> (&'a mut CssomSheetState, &'a mut u64) {
-    let version = sheet_version(sheet_entity, dom);
+    let link_version = dom
+        .world()
+        .get::<&LinkStylesheet>(sheet_entity)
+        .ok()
+        .map(|link| link.version);
+    let version = link_version.unwrap_or_else(|| dom.track_children_version(sheet_entity));
     let needs_reparse = session
         .cssom_sheets
         .get(&sheet_entity)
         .is_none_or(|s| s.snapshot_version != version);
     if needs_reparse {
-        let link = dom.world().get::<&LinkStylesheet>(sheet_entity).is_ok();
         with_owner_source(sheet_entity, dom, |css| {
-            if !link {
-                if let Some(state) = session.cssom_sheets.get_mut(&sheet_entity) {
-                    if state.style_text.as_deref() == Some(css) {
-                        state.snapshot_version = version;
-                        return;
-                    }
-                }
-            }
             let parsed = Stylesheet::parse_with_ids(
                 css,
                 elidex_css::Origin::Author,
@@ -133,7 +119,6 @@ fn sync_with_ids<'a>(
                 CssomSheetState {
                     parsed,
                     snapshot_version: version,
-                    style_text: (!link).then(|| css.to_owned()),
                 },
             );
         });
@@ -218,15 +203,11 @@ pub(crate) fn flush_sheet_mutation(
             None
         } else {
             let owner = dom.node_document_for_new_nodes(sheet_entity);
-            Some(dom.create_text_with_owner(serialized.as_str(), owner))
+            Some(dom.create_text_with_owner(serialized, owner))
         };
-        if !apply_replace_all_checked(dom, sheet_entity, node).0 {
-            return;
-        }
-        if let Some(state) = session.cssom_sheets.get_mut(&sheet_entity) {
-            state.snapshot_version = dom.inclusive_descendants_version(sheet_entity);
-            state.style_text = Some(serialized);
-        }
+        dom.preserving_children_version(sheet_entity, |dom| {
+            let _ = apply_replace_all_checked(dom, sheet_entity, node);
+        });
     }
 }
 
@@ -239,7 +220,7 @@ fn with_rule<R>(
     sheet: Entity,
     args: &[JsValue],
     session: &mut SessionCore,
-    dom: &EcsDom,
+    dom: &mut EcsDom,
     default: R,
     project: impl FnOnce(&elidex_css::CssRule, Option<&elidex_plugin::CssPropertyRegistry>) -> R,
 ) -> R {
@@ -470,7 +451,9 @@ impl DomApiHandler for DeleteRule {
         let detached = state.parsed.remove_style(actual);
         session.detached_rules.insert(this, root, detached);
         flush_sheet_mutation(this, session, dom);
-        Ok(JsValue::Undefined)
+        // Internal return for the binding to discard unobserved subtrees.
+        #[allow(clippy::cast_precision_loss)]
+        Ok(JsValue::Number(root as f64))
     }
 }
 
@@ -526,32 +509,6 @@ fn unique_properties_last_wins(decls: &[elidex_css::Declaration]) -> Vec<&elidex
         }
     }
     last_index.into_iter().map(|i| &decls[i]).collect()
-}
-
-/// CSSOM §6.4.2. A removed rule or a wrapper for a replaced generation
-/// no longer belongs to the owner's current sheet.
-pub struct RuleAttached;
-
-impl DomApiHandler for RuleAttached {
-    fn method_name(&self) -> &str {
-        "rule.attached"
-    }
-
-    fn invoke(
-        &self,
-        this: Entity,
-        args: &[JsValue],
-        session: &mut SessionCore,
-        dom: &mut EcsDom,
-    ) -> Result<JsValue, DomApiError> {
-        Ok(JsValue::Bool(rule_id_arg(args).is_some_and(|id| {
-            session.detached_rules.get(this, id).is_none()
-                && sync_and_get_state(this, session, dom)
-                    .parsed
-                    .rule_ids()
-                    .any(|current| current == id)
-        })))
-    }
 }
 
 /// `CSSStyleRule.cssText` (read) — full source text of the rule.

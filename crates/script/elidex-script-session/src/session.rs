@@ -10,13 +10,11 @@ use crate::identity_map::IdentityMap;
 use crate::mutation::{apply_mutation, Mutation, MutationRecord};
 use crate::types::{ComponentKind, JsObjectRef, ReadyState};
 
-/// CSSOM §6.1.2. Compare source text only on a version change.
+/// CSSOM §6.1.2. Parsed owner generation.
 #[derive(Debug)]
 pub struct CssomSheetState {
     pub parsed: Stylesheet,
     pub snapshot_version: u64,
-    /// Style text at the last parse or write-back. Links have their own version.
-    pub style_text: Option<String>,
 }
 
 /// CSSOM §6.4. A deleted rule keeps the subtree below it, independently
@@ -64,6 +62,14 @@ impl DetachedRules {
     #[must_use]
     pub fn roots(&self) -> &HashMap<(Entity, u64), u64> {
         &self.roots
+    }
+
+    pub fn discard(&mut self, owner: Entity, root: u64) {
+        if let Some(tree) = self.trees.remove(&root) {
+            for id in tree.rule_ids() {
+                self.roots.remove(&(owner, id));
+            }
+        }
     }
 
     pub fn retain(&mut self, live: &std::collections::HashSet<u64>) {

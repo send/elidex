@@ -44,7 +44,8 @@ impl VmInner {
         };
 
         #[cfg(feature = "engine")]
-        let mut detached = super::cssom::DetachedEdges::snapshot(self.host_data.as_deref_mut());
+        let mut detached =
+            super::cssom::DetachedEdges::snapshot(self.host_data.as_deref_mut(), &self.objects);
 
         // 2. Mark phase — split borrow: mark bits are &mut, everything else is &.
         let roots = GcRoots {

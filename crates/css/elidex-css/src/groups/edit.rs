@@ -90,13 +90,28 @@ impl RuleTree {
     }
 }
 
+#[cfg(feature = "fixtures")]
+thread_local! {
+    static ID_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl Stylesheet {
+    #[cfg(feature = "fixtures")]
+    #[must_use]
+    pub fn take_rule_id_visits() -> usize {
+        ID_VISITS.with(|counter| counter.replace(0))
+    }
+
     /// IDs with CSSOM wrappers, including inactive and empty groups.
     pub fn rule_ids(&self) -> impl Iterator<Item = u64> + '_ {
-        self.rules
+        let ids = self
+            .rules
             .iter()
             .map(|r| r.rule_id)
-            .chain(self.tree.groups.iter().map(|g| g.rule_id))
+            .chain(self.tree.groups.iter().map(|g| g.rule_id));
+        #[cfg(feature = "fixtures")]
+        let ids = ids.inspect(|_| ID_VISITS.with(|counter| counter.set(counter.get() + 1)));
+        ids
     }
 
     pub(crate) fn allocate_rule_id(next_rule_id: &mut u64) -> u64 {

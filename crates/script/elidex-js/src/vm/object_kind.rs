@@ -647,6 +647,7 @@ pub enum ObjectKind {
     #[cfg(feature = "engine")]
     CSSRuleList {
         sheet_entity_bits: u64,
+        parent: Option<u64>,
     },
     /// `CSSStyleRule` instance (CSSOM §6.4.3) — opaque rule wrapper
     /// keyed by `(sheet entity, rule_id)` where `rule_id` is the stable

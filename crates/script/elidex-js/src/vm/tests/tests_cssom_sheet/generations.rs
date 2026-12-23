@@ -15,7 +15,7 @@ fn source_generations_ignore_attributes_moves_and_cssom_writeback() {
          owner.setAttribute('title','other');
          var own=r===sheet.cssRules[0] && d===r.style;
          owner.textContent='a{color:blue}';
-         [attr,moved,own,r.parentStyleSheet===null,r!==sheet.cssRules[0],d.color,sheet.cssRules[0].style.color].join(',');");
+         [attr,moved,own,r.parentStyleSheet===sheet,r!==sheet.cssRules[0],d.color,sheet.cssRules[0].style.color].join(',');");
     assert_eq!(out, "true,true,true,true,true,,#0000ff");
 }
 
@@ -130,4 +130,127 @@ fn child_list_alone_traces_detached_descendants() {
     }
     vm.unbind();
     assert!(session.detached_rules.roots().is_empty());
+}
+
+#[test]
+fn identical_character_data_is_a_new_generation() {
+    let out = run_with_css(
+        "p{color:red}",
+        "const s=document.styleSheets[0], t=s.ownerNode.firstChild, r=s.cssRules[0];
+        t.data=t.data; r!==s.cssRules[0];",
+    );
+    assert_eq!(out, "true");
+}
+
+#[test]
+fn identical_text_replacement_is_a_new_generation() {
+    let out = run_with_css(
+        "p{color:red}",
+        "const s=document.styleSheets[0], e=s.ownerNode, r=s.cssRules[0];
+        r.style.extra=42; e.textContent=e.textContent;
+        [r===e.sheet.cssRules[0],typeof e.sheet.cssRules[0].style.extra].join(',');",
+    );
+    assert_eq!(out, "false,undefined");
+}
+
+#[test]
+fn replaced_rule_keeps_its_sheet() {
+    let out = run_with_css(
+        "p{color:red}",
+        "const s=document.styleSheets[0], e=s.ownerNode, r=s.cssRules[0];
+        e.textContent='b{}'; r.parentStyleSheet===s;",
+    );
+    assert_eq!(out, "true");
+}
+
+#[test]
+fn detached_declaration_survives_rebind_and_gc() {
+    let mut vm = Vm::new();
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    let doc = build_doc_with_style(&mut dom, "p{color:red}");
+    // SAFETY: both bindings end before the DOM and session are used again.
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    vm.eval("globalThis.d=document.styleSheets[0].cssRules[0].style;document.styleSheets[0].deleteRule(0);").unwrap();
+    vm.unbind();
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    // Exercise the object edge independently of the weak interner.
+    let key = *vm
+        .inner
+        .host_data
+        .as_deref()
+        .unwrap()
+        .wrapper_store
+        .keys()
+        .find(|key| key.kind == WrapperKind::RuleStyle)
+        .unwrap();
+    assert!(vm.inner.remove_wrapper_keyed(key).is_some());
+    vm.inner.collect_garbage();
+    assert!(matches!(
+        vm.eval("d.color==='#ff0000'").unwrap(),
+        JsValue::Boolean(true)
+    ));
+    vm.unbind();
+}
+
+#[test]
+fn retained_declaration_cannot_read_a_different_document() {
+    let mut vm = Vm::new();
+    for (css,script) in [
+        ("p{color:red}", "globalThis.d=document.styleSheets[0].cssRules[0].style;true"),
+        ("p{color:blue}", "globalThis.other=document.styleSheets[0].cssRules[0].style;document.styleSheets[0].deleteRule(0); d.color==='' && other.color==='#0000ff'")
+    ] {
+        let mut session=SessionCore::new();
+        let mut dom=EcsDom::new();
+        let doc=build_doc_with_style(&mut dom,css);
+        // SAFETY: exclusive access until unbind.
+        #[allow(unsafe_code)]
+        unsafe { bind_vm(&mut vm,&mut session,&mut dom,doc); }
+        let result=vm.eval(script);
+        vm.unbind();
+        assert!(matches!(result.unwrap(),JsValue::Boolean(true)));
+    }
+}
+
+#[test]
+fn untouched_link_rules_do_not_accumulate_between_collections() {
+    let mut vm = Vm::new();
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    let (doc, _) = super::build_doc_with_link(&mut dom, "p{}", "https://example.com/a.css");
+    // SAFETY: exclusive access until unbind.
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    vm.eval("const l=document.styleSheets[0]; for(let i=0;i<100;i++){l.insertRule('p{}',0);l.deleteRule(0)}").unwrap();
+    vm.unbind();
+    assert_eq!(session.detached_rules.roots().len(), 0);
+}
+
+#[test]
+fn parent_sheet_does_not_visit_rule_ids() {
+    let mut vm = Vm::new();
+    let mut session = SessionCore::new();
+    let mut dom = EcsDom::new();
+    let doc = build_doc_with_style(&mut dom, "p{color:red}");
+    // SAFETY: exclusive access until unbind.
+    #[allow(unsafe_code)]
+    unsafe {
+        bind_vm(&mut vm, &mut session, &mut dom, doc);
+    }
+    vm.eval("const s=document.styleSheets[0]; s.ownerNode.textContent='p{}'.repeat(50000); globalThis.t=s.cssRules[49999];").unwrap();
+    let _ = elidex_css::Stylesheet::take_rule_id_visits();
+    vm.eval("t.parentStyleSheet").unwrap();
+    let visits = elidex_css::Stylesheet::take_rule_id_visits();
+    assert_eq!(visits, 0);
+    vm.eval("for(let i=0;i<50000;i++) t.parentStyleSheet")
+        .unwrap();
+    vm.unbind();
 }

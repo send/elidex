@@ -5,8 +5,8 @@
 use std::collections::{HashMap, HashSet};
 
 use super::super::host_data::HostData;
-use super::super::value::ObjectId;
-use super::super::wrapper_intern::{WrapperOwner, WrapperSubkey};
+use super::super::value::{Object, ObjectId, ObjectKind};
+use elidex_ecs::Entity;
 
 #[derive(Default)]
 pub(super) struct DetachedEdges {
@@ -16,22 +16,41 @@ pub(super) struct DetachedEdges {
 }
 
 impl DetachedEdges {
-    pub(super) fn snapshot(host: Option<&mut HostData>) -> Self {
+    pub(super) fn snapshot(host: Option<&mut HostData>, objects: &[Option<Object>]) -> Self {
         let mut edges = Self::default();
         let Some(hd) = host.filter(|hd| hd.is_bound()) else {
             return edges;
         };
-        let members = hd.session().detached_rules.roots().clone();
-        if !members.is_empty() {
-            for (key, &id) in &hd.wrapper_store {
-                if let (WrapperOwner::Entity(owner), WrapperSubkey::RuleId(rule)) =
-                    (key.owner, key.subkey)
-                {
-                    if let Some(&root) = members.get(&(owner, rule)) {
-                        edges.roots.insert(id, root);
-                        edges.wrappers.entry(root).or_default().push(id);
-                    }
-                }
+        let members = hd.session().detached_rules.roots();
+        if members.is_empty() {
+            return edges;
+        }
+        // An uninterned object can still be reachable through JavaScript.
+        // Build both directions from the objects themselves.
+        for (index, slot) in objects.iter().enumerate() {
+            let Some(object) = slot else { continue };
+            let (ObjectKind::CSSStyleRule {
+                sheet_entity_bits,
+                rule_id,
+            }
+            | ObjectKind::CSSRuleStyleDeclaration {
+                sheet_entity_bits,
+                rule_id,
+            }
+            | ObjectKind::CSSRuleList {
+                sheet_entity_bits,
+                parent: Some(rule_id),
+            }) = object.kind
+            else {
+                continue;
+            };
+            let Some(owner) = Entity::from_bits(sheet_entity_bits) else {
+                continue;
+            };
+            if let Some(&root) = members.get(&(owner, rule_id)) {
+                let id = ObjectId(u32::try_from(index).expect("VM object index fits ObjectId"));
+                edges.roots.insert(id, root);
+                edges.wrappers.entry(root).or_default().push(id);
             }
         }
         edges
