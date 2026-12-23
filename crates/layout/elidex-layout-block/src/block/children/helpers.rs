@@ -345,7 +345,6 @@ pub(super) fn layout_float(
         float_side,
         margin_box_inline,
         margin_box_block,
-        wm,
         cursor_block,
     );
     let (float_inline, float_block) = (float_pos.x, float_pos.y);

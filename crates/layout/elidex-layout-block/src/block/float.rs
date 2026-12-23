@@ -5,7 +5,7 @@
 
 use std::cell::RefCell;
 
-use elidex_plugin::{Clear, Float, Point, Rect, Vector, WritingModeContext};
+use elidex_plugin::{Clear, Float, Point, Rect};
 
 /// A placed float stored as a `Rect` in **abstract** coordinates.
 ///
@@ -200,64 +200,44 @@ impl FloatContext {
 #[derive(Clone, Copy, Debug)]
 pub struct FloatFrame<'a> {
     ctx: &'a RefCell<FloatContext>,
-    /// This box's start, measured from the content start of the box that owns `ctx`. A
-    /// point rather than a block distance, because the boxes in between may differ in
-    /// block axis.
-    start: Point,
+    /// This box's start, as a block-axis distance from the content start of the box that
+    /// owns `ctx`. One number is enough: a box with another block axis than its parent has
+    /// its own context (`establishes_bfc`).
+    start: f32,
 }
 
 impl<'a> FloatFrame<'a> {
     /// The frame of the box that owns `ctx`.
     pub(super) fn new(ctx: &'a RefCell<FloatContext>) -> Self {
-        Self {
-            ctx,
-            start: Point::ZERO,
-        }
+        Self { ctx, start: 0.0 }
     }
 
-    /// The frame of a box that starts `by` after this one.
-    pub(super) fn moved_by(self, by: Vector) -> Self {
+    /// The frame of a box that starts `block` after this one on the block axis.
+    pub(super) fn moved_by(self, block: f32) -> Self {
         Self {
-            start: self.start + by,
+            start: self.start + block,
             ..self
-        }
-    }
-
-    fn block_start(self, wm: WritingModeContext) -> f32 {
-        if wm.is_horizontal() {
-            self.start.y
-        } else {
-            self.start.x
         }
     }
 
     /// Where a box at `cursor` goes to clear the floats, or `None` if it is already past
     /// them (CSS 2 §9.5.2). Without clearance there is no new cursor: one computed through
     /// `start` would be rounded.
-    pub(super) fn clear(self, clear: Clear, wm: WritingModeContext, cursor: f32) -> Option<f32> {
-        let start = self.block_start(wm);
-        let hypothetical = start + cursor;
+    pub(super) fn clear(self, clear: Clear, cursor: f32) -> Option<f32> {
+        let hypothetical = self.start + cursor;
         let cleared = self.ctx.borrow().clear_y(clear, hypothetical);
-        (cleared > hypothetical).then_some(cleared - start)
+        (cleared > hypothetical).then_some(cleared - self.start)
     }
 
     /// Place a float whose margin box has the size `inline` by `block`, at or below `cursor`
     /// (CSS 2 §9.5.1). Returns the inline and block position of its margin box; the block
     /// position is, like `cursor`, a distance from this box's start.
-    pub(super) fn place(
-        self,
-        side: Float,
-        inline: f32,
-        block: f32,
-        wm: WritingModeContext,
-        cursor: f32,
-    ) -> Point {
-        let start = self.block_start(wm);
+    pub(super) fn place(self, side: Float, inline: f32, block: f32, cursor: f32) -> Point {
         let placed = self
             .ctx
             .borrow_mut()
-            .place_float(side, inline, block, start + cursor);
-        Point::new(placed.x, placed.y - start)
+            .place_float(side, inline, block, self.start + cursor);
+        Point::new(placed.x, placed.y - self.start)
     }
 
     /// The end of the lowest float, from the content start of the box that owns the context.

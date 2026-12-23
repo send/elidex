@@ -256,7 +256,7 @@ pub fn stack_block_children(
         let cleared = if child_clear == Clear::None {
             None
         } else {
-            floats.clear(child_clear, wm, cursor_block)
+            floats.clear(child_clear, cursor_block)
         };
         let has_clearance = cleared.is_some();
         cursor_block = cleared.unwrap_or(cursor_block);
@@ -348,7 +348,7 @@ pub fn stack_block_children(
         let child_start = wm.block_vector(cursor_block);
         let mut child_input = LayoutInput {
             offset: input.offset + child_start,
-            float_ctx: Some(floats.moved_by(child_start)),
+            float_ctx: Some(floats.moved_by(cursor_block)),
             break_token: child_bt,
             ..*input
         };
