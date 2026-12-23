@@ -317,7 +317,7 @@ wrong. Count rows if you need one.)*
 | `expr_member.rs:140` | plain call | `Call` | `CallSpread` (exists, stub) |
 | `expr_member.rs:184` | optional method | `CallMethod` | `CallMethodSpread` |
 | `expr_member.rs:186` | optional call, **non-Reference callee** (`f?.(…)`) | `Call` | `CallSpread` |
-| `expr_member.rs:186` | optional call, **member-Reference callee** (`o.m?.(…)`, `o?.m?.(…)`) — the `else` branch is taken because the `Member` base is outside `chain`, so `prev_is_member` is false and `this` is already lost at `658cc302` (§3 ChainEvaluation step 3) | **`CallMethod`** (receiver-preserving; today wrongly `Call`) | **`CallMethodSpread`** |
+| `expr_member.rs:186` | optional call, **member-Reference callee** (`o.m?.(…)`, `o?.m?.(…)`) — the `else` branch is taken because the `Member` base is outside `chain`, so `prev_is_member` is false and `this` is already lost at `658cc302` (§3 ChainEvaluation step 3) | **`CallMethod`** (receiver-preserving; emitted since 3m) | **`CallMethodSpread`** |
 | `expr.rs:92` | `new` | `New` | `NewSpread` (exists, stub) |
 
 **`super.m(...)` cross-slice contract**: `compile_call_expr` matches `ExprKind::Member` **first**
@@ -470,7 +470,7 @@ mid-drain · 23. **`super.m(...a)` no-regression** (stays Slice-3-broken, not di
 27. **generator callee — resumed, both vectors object-valued and read**: `function* g(p){ return [p.v, arguments[1].v] }` called as `g(...arr)` with `globalThis.arr = [{v:1},{v:2}]` built in *setup* — **and `globalThis.arr = null` before the collection, so nothing but the suspended frame's own vectors reaches those two objects**; then the collection, then `it.next()` must give `[1,2]`. ⚠ **The first spelling of this replacement left `globalThis.arr` bound across the collection, which is the sole-root failure this same invariant states one section up: the global object keeps both values marked and the assertion passes with both tracing loops omitted.** Writing the rule and breaking it in the edit that adds it is the shape to check for, not a slip peculiar to this edge — `p` witnessing `stack_slice`, `arguments[1]` witnessing `actual_args`. ⚠ **Both halves are load-bearing and both were wrong as spelled**: `actual_args` is `Some` only when the body names `arguments` (`vm/interpreter.rs:812`, `if needs_arguments`), and a generator that is never resumed never reads `stack_slice` at all (`:914` drains it into the `SuspendedFrame`), so `function* g(a){arguments}; g(...arrOf1000)` passed with all four rooting fixes omitted — §6.3 diagnosed this and §6.4 was not updated with it · 28. **async callee — awaited, same shape**: `async function a(p){ return [p.v, arguments[1].v] }`, asserting `[1,2]` after the returned Promise settles (`:867` drains, `:893` allocates); `async function a(){}` declares no parameter and names no `arguments`, so it built neither vector · ⚠⚠ **Neither edge can be written as a JS program, and two revisions spent trying is the finding.** The window they guard — drain into the Rust-local vector, then allocate — closes *before* the suspended frame is reachable from JS: by resume time the frame sits inside an `ObjectKind::Generator` whose existing arm (`vm/gc/trace.rs:345-370`) marks both vectors, so a collection placed at resume passes with the temporary rooting omitted; and an async function with no `await` is driven through its reads before the call returns (`make_async_coroutine_and_drive`, `natives_generator.rs:569`), so the async spelling must suspend before it reads. Nor can the one-shot be armed from JS: `f(...arr)` allocates its args array before `push_js_call_frame`, consuming an armed `force_gc_before_next_alloc` there. **So these two are stated over the window and executed from Rust**, through a hook that places a collection between the drain and the insertion while the source values are sole-rooted by the Rust-local vectors — the same placement affordance `#11-vm-operand-rooting-by-construction` owns (`vm/tests/tests_member_compound_assign_gc.rs:38-41`), which they name as their prerequisite. Written as JS against a resumed generator they cannot fail, whatever values the arguments carry · 29. **stack-depth bound, asserted at the bound** — the input derived from the constant the slice adopts, never written as a literal: `f(...arrOf(N))` at `N = bound` must succeed and at `N = bound + 1` must raise the bound's error, with the expected value stated (§9 dec. 12). A fixed `arrOf100k` cannot fail for any bound above 100 000 — including the crate's current *absence* of one (`grep -rn 'MAX_STACK\|stack_limit\|call_depth\|MAX_FRAMES' crates/script/elidex-js/src/vm/` → **0**), which is the state this edge exists to detect ·
 30. **flat arity >255 without spread** `f(a1…a300)` — must compile and run, selecting the `Array`
 form (§6.3); the pre-Slice-1 behaviour is a process abort · 31. `(o.m)(...a)` — parenthesized callee
-must bind `this` to `o` (§9 dec. 14) · **32. [the child of umbrella 1a that owns the argument-layout and inline-cache contract] a synthesized default derived constructor must NOT
+must bind `this` to `o` (§9 dec. 14; receiver: 3m) · **32. [the child of umbrella 1a that owns the argument-layout and inline-cache contract] a synthesized default derived constructor must NOT
 observably call `%Array.prototype%[Symbol.iterator]`** (ECMA-262 §15.7.14 step 14.a.iv.1 NOTE — the
 I-3 carve-out's regression guard). ⚠ **Merely *defining* `class B extends A {}` never executes its
 synthesized constructor, so an edge that only evaluates that spelling passes even when construction
@@ -482,12 +482,12 @@ assert the override was **not** called *and* that the arguments still reached `A
 observably call it. Without the control the assertion is satisfiable by an implementation that never
 calls the iterator at all, which would not distinguish the carve-out from a broken spread path. ·
 **33. `o.m?.(...a)` — optional call on a member-Reference callee**: `this` must be `o`
-([C38] ChainEvaluation step 3 → [C20] EvaluateCall step 1.a.i). It is `undefined` at `658cc302`
+([C38] ChainEvaluation step 3 → [C20] EvaluateCall step 1.a.i; receiver: 3m, which binds `o`). It was `undefined` at `658cc302`
 because `compile_optional_chain_expr`'s `prev_is_member` test is false when the `Member` sits in the
 chain's *base* rather than inside `chain`, so `expr_member.rs:186` emits `Op::Call` (verified at
 `f7d9b5ce` and `658cc302` — the branch is byte-identical at both). Assert the receiver **and** the
 spread arity; a receiver-only assertion passes on the flat path. · **34. `o?.m?.(...a)`** — the same
-with the base itself optional: nullish `o` short-circuits without evaluating or draining the operand
+with the base itself optional (receiver: 3m): nullish `o` short-circuits without evaluating or draining the operand
 (edge 12's rule), non-nullish `o` binds `this === o`. · **35. `o.m?.()` — the no-spread spelling of
 edge 33**: assert `this === o`. Edges 33/34 both carry `...a`, so a fix that selects a spread call
 form for the optional-member callee satisfies them while the flat spelling keeps emitting `Op::Call`
@@ -500,8 +500,8 @@ and on which child**: edge **21** on the child of umbrella 1a that removes `op_a
 **27/28** on the child of umbrella 1a that roots the four call-entry argument windows (⚠ (c) is closed; see slice-plan row 1a's 2026-11-20 erratum (PM 845).), edge **32** on
 the child of umbrella 1a that owns the argument-layout and inline-cache contract. That mapping is not a
 convenience: it is the same independence its cell measures, one edge per mechanism.
-Edge **35** belongs to **0bb**, not inside 1a or to 1b: it has no
-spread and no call-shape change, and 0bb owns the optional-member receiver contract (§2.2, §5).
+Edge **35** belongs to **3m**, not inside 1a or to 1b: it has no
+spread and no call-shape change, and 3m owns the optional-member receiver contract (§2.2, §5).
 Everything else is for umbrella **1b**'s derivation to place on the children it mints. Round 5 flagged that calling the 1a half
 "behaviour-preserving" while its only acceptance test was "the existing suite passes unchanged" left
 both semantic fixes unverified: no in-tree test asserts `.return()` behaviour on array-literal spread
