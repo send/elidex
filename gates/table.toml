@@ -4,10 +4,3 @@
 [[job]]
 name = "check"
 legs = { Linux = "ubuntu-latest", macOS = "macos-latest", Windows = "windows-latest" }
-
-# Probe 2 of the GC-1 plan (§6); reverted before the merge.
-[[row]]
-gate = "G1"
-id = "probe"
-state = "pending"
-checks = [{ job = "check", test = "elidex-indexeddb cursor::tests::continue_with_target_kee" }]
