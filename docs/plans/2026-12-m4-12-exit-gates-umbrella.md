@@ -15,8 +15,8 @@
   (§7.2), and what the memory claim counts (§8.2). Draft 6 reads the text again on the later base: what `main` fixed since is
   marked in §5.3, and §7.2 follows the exception reports that landed (#1089). It answers the architect's short check of four
   rows and a focused re-review, which changed how a crate row with several guards is written (§6) and what the memory total
-  holds (§8.2, PM 2750). Open (§10): Q11 and the choice in Q12, both with the user, and the early start of G3-1 and G3-2
-  (§9). Q13 and the reading in Q9 were settled by the PM (PM 2038).
+  holds (§8.2, PM 2750). Since draft 6 the user decided Q11 (PM 2765) and the early start of G3-1 and G3-2 (PM 2766, §9).
+  Open (§10): the place of Q12, with the user. Q13 and the reading in Q9 were settled by the PM (PM 2038).
 - **When this program is done**: for G1 and G2, a job with a fixed name runs on every PR that changes engine code, fails
   when a declared property regresses or when a pinned input is missing, and reaches the required check through `CI result`;
   for G3, every one of the 100 sites has a record of having been gone through, and every problem found is a test under
@@ -428,8 +428,8 @@ commit. A missing report of an exception belongs to `#11-html-report-an-exceptio
 needs an owner of its own, which G3-2 asks of the PM. A kind of error leaves the "could not be observed" part when its report
 has landed.
 
-**Gone through.** The plan's reading, proposed and not yet confirmed (Q11): a site counts only when none of its items is
-`blocked` or `undetermined`, so a site whose page does not load is opened again after the fix.
+**Gone through** (the user's decision, Q11): a site counts only when none of its items is `blocked` or `undetermined`, so a
+site whose page does not load is opened again after the fix.
 
 **Local copies.** A page may be saved while a problem is investigated: outside the repository tree, and deleted when the
 test exists, or when the slot holds the reproduction in our own words. The record has one line per site for this: the date
@@ -575,16 +575,18 @@ says so, before a later step.
 | **G3-1** the selection rule and the list | candidate order, rounding and short strata, exclusion rules, the tracked list of 100 (§7.1) | — | — | none |
 | **G3-2** first sites, checklist and record format | a first handful of listed sites gone through with the shell as it is today; the checklist; the record's fields and format; the control defects and the sizes of §7.5; the problems it finds, as slots | G3-1 | before a live site is opened: Q12's trial has passed and the user has chosen the place (Q12). It waits for no GC or H slice, so its slots are registered directly; they enter the known-failure file when G3-3 lands. Its sites count later only if their records satisfy the final form | the lane that owns each cause |
 | **G3-3** the records and their check | the record directory, the form check in the `tools` job (§7.5 (d)), the list and the records joined to the change check, G3's rows and known-failure lines | GC-1, G3-2 | — | PM's slot-homing checker (§4.3) |
-| **G3-4** the walk-through | all 100 sites gone through, with the control and the second look of §7.5; the exclusions it meets | G3-1, G3-2, G3-3 | Q11 answered before "met" is declared | the lane that owns each cause; after G3 is met the K2 program may start (D4) |
+| **G3-4** the walk-through | all 100 sites gone through, with the control and the second look of §7.5; the exclusions it meets | G3-1, G3-2, G3-3 | — | the lane that owns each cause; after G3 is met the K2 program may start (D4) |
 | *(no slice)* G3 tests that land with a fix | each test lands in the owning lane's fix PR, with its `live` row and the removal of the known-failure line where those files exist; otherwise G3-3 fills them from the records (§7.4) | — | per problem | every lane that owns a cause |
 | **E-1** ECS record, first set | the bench set, control, predictions, recording workflow and data branch of §8.2 | — | — | Layout, L3 own the benches' workloads |
 | **E-2** ECS record, missing quantities | scaling series; parallel ratio when a parallel pass exists | E-1 | — | whichever lane adds parallel passes |
 
 **Start order** (the user's, D-a): G1's slices start first, then G2's, then G3's. It orders starts, not "met", which may come in
 any order (PM 1901): holding G2 and G3 behind fixes in other lanes would make no gate stricter. GC-2 and E-1 have no position
-in it; E-1 starts early, since the record's use grows with its length. G3-1 and G3-2 are proposed to start early as well: they
-depend on no other slice, and a real page shows defects that no other check here looks for. Opening a first handful of
-sites before the security gate is an exception to D-a, so it is the user's to allow; the question is with the user (PM 2038).
+in it; E-1 starts early, since the record's use grows with its length. G3-1 and G3-2 start early as well, an exception to D-a that the
+user allowed (PM 2766): they depend on no other slice, and a real page shows defects that no other check here looks for. The
+list of the 100 sites and the rule that picks them come first (G3-1, from the survey's data, with no site opened), then only a
+few of those sites are opened, in an isolated environment and never on the user's account. The rest wait for G3-4, in the order
+of D-a. No site is opened before the user has chosen the place (Q12).
 
 **Technical edges** (the only ones `dependency-order.md` takes; there is no data edge G1 → G2 → G3):
 
@@ -621,7 +623,7 @@ script, and `27-testing-strategy.md` §27.4 lists more), visual regression (§27
 | Q8 | Who checks that an entry's slot is open? | The PM's slot-homing checker, in both directions | PM 1901 | §4.3 |
 | Q9 | Is D2 met for the first slice that edits `ci.yml`, with PR-2 of the Python pin not landed? | **Yes** (user, 2026-12-20, PM 2000). PR-0, PR-1 and PR-2a meet D2 for G0; PR-2 stays in the ledger and is implemented after the three gates are built into CI. The `tools` job already runs on the pinned Python; until PR-2, a tool launched directly with another Python stays unguarded. **For G3** (PM 2038): G3 has no job since PM 2024, so "built into CI" means for G1 and G2 that their jobs are in `ci.yml`, and for G3 that the form check runs in the `tools` job (G3-3 landed); it does not wait for the walk-through to end. | PM 2000 | §1; GC-1's `ci.yml` edit no longer waits for the pin |
 | Q10 | Are the OS sandbox's conformance tests part of G1 "met"? | No | PM 1901 | §5.1 I7 |
-| Q11 | When does a site count as "gone through"? The approved text says only that all 100 have been gone through and every problem found is a test or a ledger entry. | **Open, with the user.** (A) Strict: a site counts only when no checklist item is `blocked` or `undetermined`. (B) Literal: a site counts once it has been opened and every problem found then is a test or a ledger entry, even if a problem kept the rest from being looked at. **Recommendation: (A).** Under (B), 100 sites that fail to load with 100 ledger entries meet the gate, and nothing behind the failure was looked at. Cost of (A): a site that fails blocks the gate until its cause is fixed and the site is opened again, so "met" waits on fixes in other lanes, and a ledger entry does not release it. | — | §7.2, §7.3, §7.6; G3-4's declaration of "met" |
+| Q11 | When does a site count as "gone through"? The approved text of PM 2024 says only that all 100 have been gone through and every problem found is a test or a ledger entry. | **Decided: strict.** A site counts only when every item of the checklist could be looked at, so none is `blocked` or `undetermined`. A site that breaks on the way does not count until its cause is fixed and it is opened again; a ledger entry does not release it. The accepted cost: "met" waits on fixes in other lanes. Not chosen: counting a site once it was opened and its problems are recorded, since 100 sites that fail to load would then meet the gate. | PM 2765 (user, 2026-12-23) | §7.2, §7.3, §7.6; G3-4's declaration of "met" |
 | Q12 | Where are live sites opened? elidex has no OS sandbox (I7), no parser fuzzing and open memory-safety rows (I1), so opening a page runs untrusted content on the machine; the shell also keeps `localStorage` in the account's data directory (`WebStorageManager::with_default_profile`). | **In a virtual machine** (user, PM 2043), for the first handful and for the full round; never on a person's own account. The guest runs Linux (PM 2079). It holds no account, credentials or shared folder while a site is open, and goes back to a clean copy afterwards. **First step**: a page of our own, with the network off, shows that the shell's window draws there. The user allowed this step in a container (PM 2105), and only this step. **Open**: where live sites are opened, which waits for the user's decision; until then the virtual machine stands. Before any site, a check from the guest shows what it can reach on the host and the local network. If the window does not draw, the question goes back to the user. If an agent does the looking, its own session is a credential: where it runs and what it holds must be stated. | PM 2043, PM 2105 (user, 2026-12-20); PM 2079 | §7; G3-2, G3-4 |
 | Q13 | Is `robots.txt` a ground to exclude a site, when one page of it is opened for a look and nothing is stored? | Not when a person opens the page. When an agent goes through the list unattended, it is honoured, reusing `robots.rs`, since that is automated access. | PM 2038 | §7.1; G3-1 |
 
