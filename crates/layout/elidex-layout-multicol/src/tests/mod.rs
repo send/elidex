@@ -13,6 +13,7 @@ use crate::layout_multicol;
 use elidex_layout_block::{LayoutInput, BLOCK_ONLY};
 
 mod box_fragment;
+mod column_breaks;
 mod fill;
 mod geometry;
 mod inline_flow;
@@ -21,6 +22,8 @@ mod mid_break_atomics;
 mod mid_break_flow;
 mod prereqs;
 mod spanner;
+mod support;
+mod zero_height;
 
 fn make_font_db() -> FontDatabase {
     FontDatabase::new()

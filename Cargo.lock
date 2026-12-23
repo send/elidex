@@ -2110,6 +2110,7 @@ dependencies = [
  "elidex-layout-multicol",
  "elidex-layout-table",
  "elidex-plugin",
+ "elidex-shaping",
  "elidex-style",
  "elidex-text",
 ]

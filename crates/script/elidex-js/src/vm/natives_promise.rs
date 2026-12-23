@@ -436,18 +436,20 @@ fn drain_queue_pass(vm: &mut VmInner) {
 }
 
 /// HTML §8.1.4.7 "notify about rejected promises": empty the list and queue
-/// one task for what was on it.  A promise rejected from that task on stays on
-/// the list until the turn has ended (VM-defined, see
-/// `rejections_reported_this_turn`).
+/// one task for what was on it.
 fn notify_about_rejected_promises(vm: &mut VmInner) {
     if vm.pending_rejections.is_empty() {
         return;
     }
-    #[cfg(feature = "engine")]
-    if vm.rejections_reported_this_turn {
+    // The handled bit logically removes a promise on first subscription.
+    // Compact once here instead of scanning the list for every catch.
+    let mut promises = std::mem::take(&mut vm.pending_rejections);
+    promises.retain(
+        |&id| matches!(&vm.get_object(id).kind, ObjectKind::Promise(state) if !state.handled),
+    );
+    if promises.is_empty() {
         return;
     }
-    let promises = std::mem::take(&mut vm.pending_rejections);
     #[cfg(feature = "engine")]
     vm.queue_task(super::host::pending_tasks::PendingTask::NotifyRejectedPromises { promises });
     // Without the engine there are no events and no task queue: only stderr.
@@ -458,7 +460,7 @@ fn notify_about_rejected_promises(vm: &mut VmInner) {
 /// The task of [`notify_about_rejected_promises`] (step 4): dispatch a
 /// `PromiseRejectionEvent` for each promise that still has no handler, and
 /// fall back to `eprintln!` when no listener has called `preventDefault`.
-/// Marks the reported promise `handled`.
+/// Reporting alone does not attach a handler.
 pub(super) fn report_rejected_promises(vm: &mut VmInner, promises: &[ObjectId]) {
     // The dispatch allocates, and the list has left the GC roots (the common
     // `Promise.reject('x')` has no other reference): keep them on the stack.
@@ -481,7 +483,10 @@ pub(super) fn report_rejected_promises(vm: &mut VmInner, promises: &[ObjectId]) 
 
         // Try host-side dispatch first; only fall back to stderr if
         // no listener prevented the default.
-        let suppressed = dispatch_unhandled_rejection_event(vm, id, reason);
+        #[cfg(feature = "engine")]
+        let suppressed = vm.fire_rejection_event(id, true);
+        #[cfg(not(feature = "engine"))]
+        let suppressed = false;
         if !suppressed {
             // Format the reason for display.  Intern via `to_display_string`
             // so Error instances render as "TypeError: msg" etc.
@@ -489,243 +494,11 @@ pub(super) fn report_rejected_promises(vm: &mut VmInner, promises: &[ObjectId]) 
             let reason_str = vm.strings.get_utf8(reason_id);
             eprintln!("Uncaught (in promise): {reason_str}");
         }
-        // Re-borrow mutably now that we're done reading.
-        if let Some(ObjectKind::Promise(state)) = vm
-            .objects
-            .get_mut(id.0 as usize)
-            .and_then(|o| o.as_mut())
-            .map(|o| &mut o.kind)
-        {
-            state.handled = true;
+        // HTML §8.1.4.7 step 4.1.4: a listener may have attached a handler.
+        if matches!(&vm.get_object(id).kind, ObjectKind::Promise(state) if !state.handled) {
+            vm.outstanding_rejections.insert(id);
         }
     }
-}
-
-/// Dispatch a `PromiseRejectionEvent` to the document's
-/// `unhandledrejection` listeners.  Returns `true` if dispatch
-/// happened AND a listener called `preventDefault()` — caller uses
-/// this to suppress the stderr fallback.
-///
-/// Bypasses the shared 3-phase dispatch core: per HTML §8.1.4.7 the
-/// event is non-bubbling and targeted at the global, so capture-phase
-/// listeners on ancestors are not in play.  Direct invocation also
-/// avoids the cross-crate `EventPayload::PromiseRejection { ... }`
-/// variant that would be required to thread VM-specific `ObjectId`
-/// and `JsValue` through `elidex-plugin`'s engine-agnostic payload
-/// enum.
-#[cfg(feature = "engine")]
-#[allow(clippy::too_many_lines)] // dispatch is a single algorithm; splitting would scatter the linear capture/bubble flow
-fn dispatch_unhandled_rejection_event(
-    vm: &mut VmInner,
-    promise_id: super::value::ObjectId,
-    reason: JsValue,
-) -> bool {
-    use super::shape::PropertyAttrs;
-    use super::value::{PropertyKey, PropertyValue};
-
-    struct PendingListener {
-        id: elidex_script_session::ListenerId,
-        once: bool,
-        passive: bool,
-        /// Event-handler-derived (`ListenerKind::EventHandler`) — only these
-        /// entries are reconciled (§8.1.8.1 *get the current value of the
-        /// event handler*, D-N4).
-        is_handler: bool,
-    }
-
-    // `HostData` must be bound and the document entity must have at
-    // least one `unhandledrejection` listener — otherwise nothing to
-    // dispatch.  Cheap pre-checks done first so the no-listener case
-    // bails before any allocation.
-    let document = match vm.host_data.as_deref() {
-        Some(host) if host.is_bound() => host.document(),
-        _ => return false,
-    };
-    // Collect the full (id, once, passive) tuple per matching
-    // listener — `once` gates ECS-component + listener_store
-    // removal after firing, `passive` threads through to the event
-    // object so `preventDefault` no-ops correctly.  Keeping the
-    // metadata captured at plan-build time mirrors
-    // `script_dispatch_event_core`'s behaviour and prevents the bug
-    // where `{once: true, passive: true}` listeners on
-    // unhandledrejection silently bypassed both options.
-    let pending: Vec<PendingListener> = {
-        let dom = vm.host_data.as_deref_mut().unwrap().dom();
-        let Ok(listeners) = dom
-            .world()
-            .get::<&elidex_script_session::EventListeners>(document)
-        else {
-            return false;
-        };
-        // `EventListeners::iter_matching` takes `&str` (the ECS
-        // component stores Rust `String`s, not `StringId`s) — the
-        // literal here matches the cached `well_known.unhandledrejection`
-        // by definition.  Replacing with `get_utf8(well_known.…)` would
-        // allocate a `String` per call, defeating the cache.
-        // `iter_matching` (vs `matching_all`) skips the
-        // `Vec<&ListenerEntry>` intermediate alloc.
-        listeners
-            .iter_matching("unhandledrejection")
-            .map(|e| PendingListener {
-                id: e.id,
-                once: e.once,
-                passive: e.passive,
-                is_handler: matches!(
-                    e.kind,
-                    elidex_script_session::ListenerKind::EventHandler { .. }
-                ),
-            })
-            .collect()
-    };
-    if pending.is_empty() {
-        return false;
-    }
-
-    // Build a synthetic DispatchEvent — flag state is updated across
-    // iterations so the next listener's freshly-built event object
-    // sees prior `preventDefault` / `stopPropagation` calls.  Never
-    // enters the session event queue or 3-phase dispatch; the loop
-    // honours `stopImmediatePropagation` directly.
-    //
-    // Initialise `phase` / `current_target` /
-    // `composed_path` to spec-consistent at-target state so JS
-    // observers see `e.eventPhase === 2` (AT_TARGET), `e.currentTarget
-    // === document`, and `e.composedPath() === [document]` — matching
-    // what a regular dispatch through `script_dispatch_event_core`
-    // would produce.  `create_event_object` resolves
-    // `composed_path`'s Entity list to `HostObject` wrappers and
-    // seeds the Event's internal slot.
-    let mut event = elidex_script_session::DispatchEvent::new("unhandledrejection", document);
-    event.bubbles = false;
-    event.cancelable = true;
-    event.composed = false;
-    event.phase = elidex_plugin::EventPhase::AtTarget;
-    event.current_target = Some(document);
-    event.composed_path = vec![document];
-
-    let doc_wrapper = vm.create_element_wrapper(document);
-    let promise_key = vm.well_known.promise;
-    let reason_key = vm.well_known.reason;
-
-    // Per-listener rebuild (matches design D4 + `engine.rs::call_listener`).
-    // Reusing one event object across listeners would leak listener-side
-    // mutations (e.g. `e.foo = 1`) into the next listener's view, which
-    // diverges from the regular dispatch path.
-    for entry in pending {
-        // HTML §8.1.8.1 *get the current value of the event handler*:
-        // reconcile a handler entry before resolving its callable (the same
-        // form as the other dispatch paths, D-N4). The target here is the
-        // Document entity, which no `onunhandledrejection` handler reaches
-        // today (`#11-unhandledrejection-dispatch-target`), so this is a
-        // no-op until that slot moves the target to the Window. No-op for
-        // `addEventListener` listeners.
-        if entry.is_handler {
-            if let Err(error) = vm.ensure_event_handler_current(document, entry.id) {
-                vm.report_exception("JS unhandledrejection Listener Error", &error);
-                continue;
-            }
-        }
-        let Some(func_id) = vm
-            .host_data
-            .as_deref()
-            .and_then(|h| h.get_listener(entry.id))
-        else {
-            continue;
-        };
-
-        // WHATWG DOM §2.9 inner invoke step 2.5: remove `once` listeners BEFORE
-        // invoking, so re-entrant dispatch in the callback doesn't
-        // re-fire them.  Mirrors `script_dispatch_event_core` line 452.
-        if entry.once {
-            if let Ok(mut listeners) = vm
-                .host_data
-                .as_deref_mut()
-                .unwrap()
-                .dom()
-                .world_mut()
-                .get::<&mut elidex_script_session::EventListeners>(document)
-            {
-                listeners.remove(entry.id);
-            }
-        }
-
-        // Build fresh event object for this listener.  `event.flags`
-        // carries forward accumulated state from previous iterations.
-        // `entry.passive` threads through so `preventDefault` no-ops
-        // for `{passive: true}` listeners.
-        let event_obj_id = vm.create_event_object(&event, doc_wrapper, doc_wrapper, entry.passive);
-        // Augment with the spec-required `promise` + `reason` props.
-        vm.define_shaped_property(
-            event_obj_id,
-            PropertyKey::String(promise_key),
-            PropertyValue::Data(JsValue::Object(promise_id)),
-            PropertyAttrs::WEBIDL_RO,
-        );
-        vm.define_shaped_property(
-            event_obj_id,
-            PropertyKey::String(reason_key),
-            PropertyValue::Data(reason),
-            PropertyAttrs::WEBIDL_RO,
-        );
-
-        // Root + invoke + sync flags back into DispatchEvent (the root
-        // outlives the call, whose own `args` rooting ends on return:
-        // the flag sync reads the event object after it).
-        let mut g = vm.push_temp_root(JsValue::Object(event_obj_id));
-        // WHATWG DOM §2.9 *inner invoke* step 2.13: a listener that throws
-        // (or whose entry fails) is reported and the loop continues with the
-        // next listener; the `once` removal above and the prune below stand
-        // on every outcome (reported through [`VmInner::report_exception`]).
-        if let Err(err) = g.invoke_callback(
-            func_id,
-            JsValue::Object(doc_wrapper),
-            &[JsValue::Object(event_obj_id)],
-        ) {
-            g.report_exception("JS unhandledrejection Listener Error", &err);
-        }
-        let mut should_break = false;
-        if let ObjectKind::Event {
-            default_prevented,
-            propagation_stopped,
-            immediate_propagation_stopped,
-            ..
-        } = g.get_object(event_obj_id).kind
-        {
-            event.flags.default_prevented = default_prevented;
-            event.flags.propagation_stopped = propagation_stopped;
-            event.flags.immediate_propagation_stopped = immediate_propagation_stopped;
-            should_break = immediate_propagation_stopped;
-        }
-        drop(g);
-
-        // Clean up the `listener_store` entry for once-listeners now
-        // that the call returned (paired with the ECS-side removal
-        // above).  Together they prevent the leak where a function
-        // ObjectId stays GC-rooted via listener_store after its ECS
-        // entry is gone.
-        if entry.once {
-            vm.host_data
-                .as_deref_mut()
-                .unwrap()
-                .remove_listener(entry.id);
-        }
-        if should_break {
-            break;
-        }
-    }
-
-    event.flags.default_prevented
-}
-
-/// Stub for builds without the `engine` feature — no host means no
-/// listeners, so `false` always; the caller falls back to stderr.
-#[cfg(not(feature = "engine"))]
-fn dispatch_unhandled_rejection_event(
-    _vm: &mut VmInner,
-    _promise_id: super::value::ObjectId,
-    _reason: JsValue,
-) -> bool {
-    false
 }
 
 /// Execute a bare `queueMicrotask` callback (HTML §8.8).  Exceptions are

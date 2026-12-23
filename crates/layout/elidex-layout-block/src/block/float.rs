@@ -185,6 +185,11 @@ impl FloatContext {
         }
     }
 
+    /// The number of floats on each side.
+    fn counts(&self) -> (usize, usize) {
+        (self.left_floats.len(), self.right_floats.len())
+    }
+
     /// Get the bottom edge of all floats (for containing block height), or 0
     /// when every float ends above the content start.
     pub fn float_bottom(&self) -> f32 {
@@ -238,6 +243,19 @@ impl<'a> FloatFrame<'a> {
             .borrow_mut()
             .place_float(side, inline, block, self.start + cursor);
         Point::new(placed.x, placed.y - self.start)
+    }
+
+    /// How many floats there are now, for [`FloatFrame::forget_after`].
+    pub(super) fn counts(self) -> (usize, usize) {
+        self.ctx.borrow().counts()
+    }
+
+    /// Remove the floats placed since `counts`: a break before them puts them in the next
+    /// fragment.
+    pub(super) fn forget_after(self, (left, right): (usize, usize)) {
+        let mut ctx = self.ctx.borrow_mut();
+        ctx.left_floats.truncate(left);
+        ctx.right_floats.truncate(right);
     }
 
     /// The end of the lowest float, from the content start of the box that owns the context.

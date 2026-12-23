@@ -438,3 +438,38 @@ fn drop_unbound_engine_runs_document_teardown() {
         "dropping an unbound engine must run `Vm::teardown_document`, clearing the registry"
     );
 }
+
+#[test]
+fn deferred_rejection_wakes_the_page_without_input() {
+    let (mut engine, mut session, mut dom, doc) = fresh_unbound();
+    let mut ctx = ScriptContext::new(&mut session, &mut dom, doc);
+    bind_engine(&mut engine, &mut ctx);
+    let result = ScriptEngine::eval(
+        &mut engine,
+        "globalThis.seen = [];
+         window.addEventListener('unhandledrejection', e => {
+             e.preventDefault();
+             seen.push(e.reason);
+             if (e.reason === 1) {
+                 Promise.reject(2);
+                 Promise.resolve().then(() => { Promise.reject(3); });
+             }
+             globalThis.done = seen.join(',') === '1,2,3';
+         });
+         Promise.reject(1);",
+        &mut ctx,
+    );
+    assert!(result.outcome.is_ok());
+    assert!(!global_true(&mut engine, "done"));
+    engine.unbind();
+    assert!(engine.has_queued_tasks());
+    assert!(engine
+        .next_timer_deadline()
+        .is_some_and(|deadline| deadline <= std::time::Instant::now()));
+    bind_engine(&mut engine, &mut ctx);
+    assert!(engine.drain_timers(&mut ctx).is_empty());
+    assert!(global_true(&mut engine, "done"));
+    engine.unbind();
+    assert!(engine.next_timer_deadline().is_none());
+    assert!(!engine.has_queued_tasks());
+}
