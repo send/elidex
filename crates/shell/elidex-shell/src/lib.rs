@@ -361,7 +361,7 @@ impl elidex_script_session::LayoutReader for ScreenRead {
         capture_before_change(dom, self.document);
         let sheets = screen_sheets(dom, self.document, &self.registry);
         // Use this read's rule definitions with the already sampled time.
-        self.animations.sync_stylesheets(&sheets);
+        self.animations.sync_stylesheets(&sheets, &self.media);
         screen_cascade(
             dom,
             &sheets,
@@ -840,8 +840,8 @@ pub(crate) fn re_render(result: &mut PipelineResult) {
     // `transition-*`/`animation-*` handler dispatch survive a script re-parse,
     // matching the build-time cascade's `parse_compat_stylesheet_with_registry`.
     let collected = screen_sheets(&mut result.dom, result.document, &result.registry);
-    result.animation_engine.sync_stylesheets(&collected);
     let media = result.device_facts.media_environment(result.viewport);
+    result.animation_engine.sync_stylesheets(&collected, &media);
     result.viewport_overflow = screen_cascade(
         &mut result.dom,
         &collected,

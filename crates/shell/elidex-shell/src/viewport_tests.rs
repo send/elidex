@@ -894,6 +894,49 @@ fn set_device_facts_activates_device_pixel_ratio_and_color_scheme() {
 }
 
 #[test]
+fn supports_keyframes_follow_live_device_facts() {
+    use elidex_css::media::ColorScheme::{Dark, Light};
+    let (mut state, _browser) = build_test_content_state(
+        "<p></p>",
+        "@keyframes k{to{opacity:1}}
+         @supports (display:grid){
+           @media (prefers-color-scheme:light){@keyframes k{to{opacity:0}}}
+           @media (resolution:2dppx){@keyframes high{to{opacity:0}}}
+         }
+         p{animation:k 1s forwards}",
+    );
+    for (facts_seq, color_scheme, dppx, opacity) in [
+        (1, Dark, 1., 1.),
+        (2, Dark, 2., 1.),
+        (3, Light, 2., 0.),
+        (4, Light, 1., 0.),
+    ] {
+        super::message_dispatch::handle_message_public(
+            BrowserToContent::SetDeviceFacts {
+                color_scheme,
+                dppx,
+                facts_seq,
+            },
+            &mut state,
+        );
+        let engine = &state.pipeline.animation_engine;
+        assert_eq!(
+            engine
+                .get_keyframes("k")
+                .unwrap()
+                .keyframes
+                .last()
+                .unwrap()
+                .declarations[0]
+                .value,
+            elidex_plugin::CssValue::Number(opacity),
+            "{facts_seq}"
+        );
+        assert_eq!(engine.get_keyframes("high").is_some(), dppx == 2.);
+    }
+}
+
+#[test]
 fn device_facts_restyle_open_pages_without_resizing() {
     use elidex_css::media::ColorScheme::{Dark, Light};
     use elidex_plugin::{ComputedStyle, CssColor, Dimension};

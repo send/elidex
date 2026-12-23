@@ -16,58 +16,38 @@
 //! around the braces. Author-visible CSS semantics are preserved; only
 //! exact byte-equivalence with the original textContent is not.
 
-use crate::parser::Stylesheet;
+use crate::{groups::Child, parser::Stylesheet};
 
-/// Serialise a [`Stylesheet`] to CSS text for writing back to
-/// `<style>.textContent`. Rules are emitted in source order, separated by
-/// newlines for readability.
-///
-/// **`@media` is preserved**: a rule flattened out of an `@media` block carries
-/// its condition chain in `CssRule::media_conditions`, so it is re-emitted
-/// wrapped in `@media <serialized-condition> { … }` (nested for a multi-level
-/// chain). This keeps a CSSOM `insertRule` / `deleteRule` round-trip from
-/// *unwrapping* `@media` blocks into unconditional rules — CSS Conditional
-/// Rules §2: a conditional group rule's contents "always remain within the
-/// group rule". The serialized condition is the engine-independent
-/// [`crate::media::MediaQueryList`] `Display` (canonical, #364). Per-rule
-/// wrapping is semantically exact (each rule re-gates identically on re-parse),
-/// not byte-identical to the author's grouping.
-///
-/// **Still destructive for other at-rules**: `@import`/`@supports`/
-/// `@font-face`/`@namespace` remain dropped at parse, and `@keyframes`/`@page`
-/// live in dedicated `Stylesheet` fields with no entry in `Stylesheet::rules`,
-/// so the first CSSOM mutation still erases them. Each has its own deferred slot
-/// (CSSOM `CSSMediaRule` surfacing = `#11-css-media-rule`). Callers that need
-/// full round-trip preservation should write `<style>.textContent` directly
-/// until those slots land.
+/// CSS Conditional 3 §2. Walk the original tree, including inactive and empty
+/// groups. Look up style text by ID because CSSOM can change its position.
 #[must_use]
-pub fn serialize_stylesheet(stylesheet: &Stylesheet) -> String {
-    let cap: usize = stylesheet
-        .rules
-        .iter()
-        .map(|r| r.source_text.len() + 1)
-        .sum::<usize>()
-        .saturating_sub(1);
-    let mut out = String::with_capacity(cap);
-    for (i, rule) in stylesheet.rules.iter().enumerate() {
-        if i > 0 {
-            out.push('\n');
-        }
-        if rule.media_conditions.is_empty() {
-            out.push_str(&rule.source_text);
-        } else {
-            // Reconstruct the `@media` wrapper(s), outermost first.
-            for cond in &rule.media_conditions {
-                out.push_str("@media ");
-                out.push_str(&cond.to_string());
-                out.push_str(" { ");
+pub fn serialize_stylesheet(sheet: &Stylesheet) -> String {
+    use std::collections::HashMap;
+    fn emit(sheet: &Stylesheet, styles: &HashMap<u64, &str>, children: &[Child], out: &mut String) {
+        for (i, child) in children.iter().enumerate() {
+            if i != 0 {
+                out.push('\n');
             }
-            out.push_str(&rule.source_text);
-            for _ in &rule.media_conditions {
-                out.push_str(" }");
+            match *child {
+                Child::Style(id) => out.push_str(styles[&id]),
+                Child::Page(i) => out.push_str(&sheet.page_rules[i].source),
+                Child::Keyframes(i) => out.push_str(&sheet.keyframes_raw[i].source),
+                Child::Group(id) => {
+                    let group = sheet.tree.group(id);
+                    out.push_str(&group.header);
+                    emit(sheet, styles, &group.children, out);
+                    out.push('}');
+                }
             }
         }
     }
+    let styles = sheet
+        .rules
+        .iter()
+        .map(|rule| (rule.rule_id, rule.source_text.as_str()))
+        .collect();
+    let mut out = String::new();
+    emit(sheet, &styles, &sheet.tree.roots, &mut out);
     out
 }
 
@@ -126,8 +106,38 @@ mod tests {
             .find(|r| r.selector_text == "div")
             .unwrap();
         let p = again.rules.iter().find(|r| r.selector_text == "p").unwrap();
-        assert_eq!(div.media_conditions.len(), 1);
-        assert!(p.media_conditions.is_empty());
+        assert_eq!(again.tree.depth(div.parent), 1);
+        assert!(p.parent.is_none());
+    }
+
+    #[test]
+    fn supports_preserves_inactive_siblings_and_side_rules() {
+        let css = "a{} @supports (unknown: x) {b{} @media print {@page {size:A4} @keyframes x {to{opacity:1}}} c{}}
+                   @supports (display: grid) {} d{}";
+        let mut sheet = parse_stylesheet(css, Origin::Author);
+        let rule = crate::parse_single_rule("e{}").unwrap();
+        sheet.insert_style(3, rule);
+        sheet.remove_style(0);
+        let text = serialize_stylesheet(&sheet);
+        assert_eq!(text.matches("@supports").count(), 2);
+        let again = parse_stylesheet(&text, Origin::Author);
+        assert_eq!(
+            again
+                .rules
+                .iter()
+                .map(|r| r.selector_text.as_str())
+                .collect::<Vec<_>>(),
+            ["b", "c", "e", "d"]
+        );
+        assert_eq!(again.rules[0].parent, again.rules[1].parent);
+        let env = crate::media::MediaEnvironment {
+            medium: crate::media::Medium::Print,
+            ..Default::default()
+        };
+        assert!(!again.tree.active(again.rules[0].parent, &env));
+        assert!(!again.tree.active(again.keyframes_raw[0].parent, &env));
+        assert!(!again.tree.active(again.page_rules[0].parent, &env));
+        assert!(again.rules[2].parent.is_none());
     }
 
     #[test]
@@ -138,6 +148,6 @@ mod tests {
         );
         let again = parse_stylesheet(&serialize_stylesheet(&ss), Origin::Author);
         assert_eq!(again.rules.len(), 1);
-        assert_eq!(again.rules[0].media_conditions.len(), 2);
+        assert_eq!(again.tree.depth(again.rules[0].parent), 2);
     }
 }

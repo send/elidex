@@ -1,19 +1,9 @@
-//! `CSS.escape` (CSSOM) and two-argument `CSS.supports` (CSS Conditional 3 §7.5).
+//! `CSS.escape` (CSSOM) and `CSS.supports` (CSS Conditional 3 §7.5).
 //!
 //! Both handlers ignore `this` (CSS namespace methods are pure functions on a
 //! namespace object).  The dispatch contract uses a sentinel root entity for
 //! `this` since [`elidex_script_session::DomApiHandler::invoke`] requires
 //! one; the body never reads it.
-//!
-//! ## `CSS.supports(condition)` — 1-arg form deferred
-//!
-//! The single-argument `supports(<supports-condition>)` form requires a
-//! recursive-descent parser over the CSS supports grammar
-//! (`<supports-condition>` → `not <s-cond>` / `<s-cond> and <s-cond>` /
-//! `<s-cond> or <s-cond>` / `<supports-feature>`).  Out of scope for PR-A
-//! (deferred to slot `#11-css-supports-condition`).  PR-A returns `false`
-//! for any 1-arg call so framework feature-detect calls fail closed rather
-//! than throwing.
 
 use elidex_ecs::{EcsDom, Entity};
 use elidex_plugin::JsValue;
@@ -50,12 +40,7 @@ impl DomApiHandler for CssEscape {
 // CSS.supports(property, value)
 // ---------------------------------------------------------------------------
 
-/// `CSS.supports(property, value)` — 2-argument feature query.  Returns
-/// `true` when the engine recognises the `(property, value)` pair (the
-/// declaration parser produces a non-empty result), `false` otherwise.
-///
-/// 1-argument `<supports-condition>` form is deferred (returns `false`
-/// pending the dedicated parser).  Detected via `args.len() < 2`.
+/// Both CSS.supports overloads (CSS Conditional 3 §7.5).
 pub struct CssSupports;
 
 impl DomApiHandler for CssSupports {
@@ -83,14 +68,19 @@ impl DomApiHandler for CssSupports {
                         .into(),
             });
         }
-        if args.len() < 2 {
-            // 1-arg <supports-condition> form deferred — see module docs.
-            return Ok(JsValue::Bool(false));
-        }
         let property = require_string_arg(args, 0)?;
+        if args.len() == 1 {
+            return Ok(JsValue::Bool(supports_condition(&property)));
+        }
         let value = require_string_arg(args, 1)?;
         Ok(JsValue::Bool(supports_property(&property, &value)))
     }
+}
+
+/// CSS Conditional 3 §7.5, single-argument overload.
+#[must_use]
+pub fn supports_condition(text: &str) -> bool {
+    elidex_css::supports_condition(text, Some(elidex_style::default_css_property_registry()))
 }
 
 /// CSS Conditional 3 §7.5 #dom-css-supports checks a property name and one value.
@@ -194,7 +184,7 @@ mod tests {
     }
 
     #[test]
-    fn supports_one_arg_returns_false() {
+    fn supports_one_arg_condition() {
         let (mut dom, this, mut session) = setup();
         let result = CssSupports
             .invoke(
@@ -204,7 +194,7 @@ mod tests {
                 &mut dom,
             )
             .unwrap();
-        assert_eq!(result, JsValue::Bool(false));
+        assert_eq!(result, JsValue::Bool(true));
     }
 
     #[test]
@@ -216,6 +206,11 @@ mod tests {
             ("BACKGROUND-IMAGE", "url(a.png)", true),
             ("background-image", "bogus", false),
             ("column-count", "3", true),
+            ("unicode-bidi", "normal", true),
+            ("unicode-bidi", "isolate", false),
+            ("transform-style", "flat", true),
+            ("transform-style", "preserve-3d", false),
+            ("position", "sticky", true),
             ("transform", "rotate(45deg)", true),
             ("transition-duration", "1s", true),
             ("animation-name", "pulse", true),
@@ -232,6 +227,21 @@ mod tests {
                 expected,
                 "{name}"
             );
+            let condition = format!("({name}: {value})");
+            assert_eq!(supports_condition(&condition), expected, "{condition}");
+            let grouped = elidex_css::parse_stylesheet_with_registry(
+                &format!("@supports {condition} {{div{{color:red}}}}"),
+                elidex_css::Origin::Author,
+                elidex_style::default_css_property_registry(),
+            );
+            assert_eq!(
+                grouped.tree.active(
+                    grouped.rules[0].parent,
+                    &elidex_css::media::MediaEnvironment::default()
+                ),
+                expected,
+                "{condition}"
+            );
             let args = [JsValue::String(name.into()), JsValue::String(value.into())];
             assert_eq!(
                 CssSupports
@@ -242,6 +252,8 @@ mod tests {
             );
         }
         assert!(!supports_property(" width", "5px"));
+        assert!(!supports_property("--x ", "5px"));
+        assert!(!supports_property("--x/**/", "5px"));
         assert!(!supports_property("color", "red !important"));
         assert!(!supports_property("color", "red; width: 2px"));
     }
