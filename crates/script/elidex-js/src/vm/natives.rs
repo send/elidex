@@ -670,7 +670,6 @@ pub(super) fn native_aggregate_error_constructor(
 // -- Array constructor & static methods --------------------------------------
 
 /// `Array(n)` / `Array(a, b, c)` constructor (ECMA-262 §23.1.1).
-
 pub(super) fn native_array_constructor(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
