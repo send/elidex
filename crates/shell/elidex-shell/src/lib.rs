@@ -23,6 +23,7 @@ mod gpu;
 pub mod ipc;
 pub(crate) mod key_map;
 mod pipeline;
+mod task_turn;
 pub use pipeline::{build_pipeline_interactive, PreEvalFrameInputs, PreEvalFrameState};
 // `pub(crate)` builders keep their crate-only visibility across the move — the
 // re-export mirrors the original in-`lib.rs` `pub(crate) fn` reach so every
@@ -197,7 +198,34 @@ pub fn run(html: &str, css: &str) -> Result<(), Box<dyn std::error::Error>> {
 /// Delegates to [`build_pipeline_interactive`] and returns only the display list.
 #[must_use]
 pub fn build_pipeline(html: &str, css: &str) -> elidex_render::DisplayList {
-    build_pipeline_interactive(html, css).display_list
+    let mut result = build_pipeline_interactive(html, css);
+    finish_static_tasks(&mut result);
+    result.display_list
+}
+
+// A one-shot caller has no next frame. Bound self-post chains even if
+// every message creates a successor.
+const MAX_STATIC_MESSAGE_TURNS: usize = 32;
+
+fn finish_static_tasks(result: &mut PipelineResult) {
+    let mut changed = false;
+    for _ in 0..MAX_STATIC_MESSAGE_TURNS {
+        let Some(dirty) = result.pump_host_turn() else {
+            break;
+        };
+        changed |= dirty;
+        if !result.runtime.has_queued_tasks() {
+            break;
+        }
+    }
+    if changed {
+        result.render_after_tasks();
+    }
+    if result.runtime.has_queued_tasks() {
+        eprintln!(
+            "[build_pipeline] tasks remain after {MAX_STATIC_MESSAGE_TURNS} additional turns"
+        );
+    }
 }
 
 /// Result of the interactive rendering pipeline.
@@ -406,7 +434,8 @@ impl PipelineResult {
         // bound (they use the bound pointers) — the `with_bound` contract.
         unsafe {
             self.runtime.with_bound(&mut ctx, |engine, ctx| {
-                elidex_script_session::script_dispatch_event(engine, event, ctx)
+                let active = engine.active_document();
+                elidex_script_session::script_dispatch_event(engine, event, ctx, active)
             })
         }
     }
@@ -439,14 +468,19 @@ impl PipelineResult {
     }
 
     /// Drain and execute all ready timers (bracketed, §4.1).
-    #[allow(unsafe_code)]
     pub fn drain_timers(&mut self) -> Vec<elidex_script_session::EvalResult> {
+        self.drain_timers_with_activity().1
+    }
+
+    #[allow(unsafe_code)]
+    fn drain_timers_with_activity(&mut self) -> (bool, Vec<elidex_script_session::EvalResult>) {
         self.bind_layout_reader();
         let mut ctx = ScriptContext::new(&mut self.session, &mut self.dom, self.document);
         // SAFETY: see `dispatch_event` — the `with_bound` unaliased contract.
         unsafe {
-            self.runtime
-                .with_bound(&mut ctx, elidex_script_session::ScriptEngine::drain_timers)
+            self.runtime.with_bound(&mut ctx, |engine, ctx| {
+                engine.drain_timers_with_activity(ctx)
+            })
         }
     }
 
@@ -480,7 +514,10 @@ impl PipelineResult {
     /// turn: it has no network tick, and a rendering update only queues
     /// (HTML §8.1.7.3: the update is one task, and the tasks it queues are
     /// later ones).
-    pub(crate) fn run_queued_tasks(&mut self) -> bool {
+    ///
+    /// After [`Self::eval_script`] or [`Self::drain_timers`], call once per
+    /// host turn until this returns false. A listener can keep posting forever.
+    pub fn run_queued_tasks(&mut self) -> bool {
         if !self.runtime.has_queued_tasks() {
             return false;
         }
@@ -718,6 +755,8 @@ impl PipelineResult {
 /// is usually EMPTY — VM-native mutations write the `EcsDom` directly and never
 /// enter `SessionCore::pending`, so a record stream would starve those consumers.
 pub(crate) fn re_render(result: &mut PipelineResult) {
+    #[cfg(test)]
+    RENDER_PASSES.with(|n| n.set(n.get() + 1));
     // Flush applies buffered mutations to the DOM. `flush` runs OUTSIDE any
     // batch bracket — it takes `&mut dom`, which the bound `*mut dom` aliasing
     // contract forbids overlapping (§4.1). It returns a flat record stream (a
@@ -854,3 +893,11 @@ pub fn run_url(url_str: &str) -> Result<(), Box<dyn std::error::Error>> {
 
     Ok(())
 }
+
+#[cfg(test)]
+thread_local! {
+    static RENDER_PASSES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+const TURN_TIMER_PAGE: &str = "<body>WAIT<script>onmessage=e=>{if(e.data<2)postMessage(e.data+1,'*');else setTimeout(()=>document.body.textContent='OK',0)};postMessage(0,'*')</script>";

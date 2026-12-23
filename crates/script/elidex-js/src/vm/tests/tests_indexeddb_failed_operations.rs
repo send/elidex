@@ -59,7 +59,7 @@ fn run_with(upgrade: &str, script: &str, before_tasks: impl FnOnce(&mut Vm)) -> 
         open_db(vm, upgrade);
         call(vm, script);
         before_tasks(vm);
-        vm.inner.drain_tasks();
+        vm.inner.settle_tasks_and_reactions();
         eval_string(vm, "__log.join('; ')")
     })
 }
@@ -400,7 +400,7 @@ fn x30_the_abort_of_a_failed_request_survives_a_collection() {
                 call(vm, &script);
                 arm_gc_at_alloc(vm, k);
                 assert!(!armed_gc_fired(vm, k), "control: no collection yet");
-                vm.inner.drain_tasks();
+                vm.inner.settle_tasks_and_reactions();
                 let fired = armed_gc_fired(vm, k);
                 (eval_string(vm, "__log.join('; ')"), fired)
             });

@@ -93,6 +93,12 @@ impl<T> Arena<T> {
         }
     }
 
+    /// All nodes, in the order they were allocated.
+    #[cfg(test)]
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &T> {
+        self.nodes.iter()
+    }
+
     /// Whether the arena has exceeded `MAX_NODES`.
     #[must_use]
     pub fn has_overflowed(&self) -> bool {

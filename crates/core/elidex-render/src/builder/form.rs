@@ -6,16 +6,9 @@ use elidex_plugin::{ComputedStyle, CssColor, LayoutBox, Rect};
 use elidex_text::{shape_text, to_fontdb_style, FontDatabase};
 
 use crate::display_list::{DisplayItem, DisplayList};
-use crate::font_cache::FontCache;
 
 use super::paint::apply_opacity;
 use super::{families_as_refs, place_glyphs};
-
-/// Shared font resources for form control rendering.
-pub(crate) struct FontEnv<'a> {
-    pub(crate) db: &'a FontDatabase,
-    pub(crate) cache: &'a mut FontCache,
-}
 
 /// Return scroll offset clamped to a finite, non-negative value.
 fn safe_scroll_offset(fcs: &FormControlState) -> f32 {
@@ -96,10 +89,7 @@ pub(crate) fn emit_form_control(
     style: &ComputedStyle,
     ctx: &mut super::PaintContext<'_>,
 ) {
-    let fonts = &mut FontEnv {
-        db: ctx.font_db,
-        cache: ctx.font_cache,
-    };
+    let font_db = ctx.font_db;
     let dl = &mut *ctx.dl;
     let is_focused = ctx
         .dom
@@ -115,10 +105,10 @@ pub(crate) fn emit_form_control(
         | FormControlKind::Tel
         | FormControlKind::Search
         | FormControlKind::Number => {
-            emit_text_input(lb, fcs, style, fonts, dl, is_focused, caret_visible);
+            emit_text_input(lb, fcs, style, font_db, dl, is_focused, caret_visible);
         }
         FormControlKind::Password => {
-            emit_password(lb, fcs, style, fonts, dl, is_focused, caret_visible);
+            emit_password(lb, fcs, style, font_db, dl, is_focused, caret_visible);
         }
         FormControlKind::Checkbox => {
             emit_check_indicator(lb, fcs, style, dl, CHECKBOX_INSET_FACTOR);
@@ -145,14 +135,14 @@ pub(crate) fn emit_form_control(
                         .kind
                         .input_button_label(display.as_deref())
                         .unwrap_or(&live);
-                    emit_button(lb, label, style, fonts, dl);
+                    emit_button(lb, label, style, font_db, dl);
                 });
             } else {
-                emit_button(lb, &fcs.value(), style, fonts, dl);
+                emit_button(lb, &fcs.value(), style, font_db, dl);
             }
         }
         FormControlKind::Select => {
-            emit_select(lb, fcs, style, fonts, dl);
+            emit_select(lb, fcs, style, font_db, dl);
         }
         // Hidden/Output/Meter/Progress: no visual representation yet.
         FormControlKind::Hidden
@@ -206,7 +196,7 @@ fn emit_placeholder(
     content: &Rect,
     fcs: &FormControlState,
     style: &ComputedStyle,
-    fonts: &mut FontEnv<'_>,
+    font_db: &FontDatabase,
     font_id: fontdb::ID,
     dl: &mut DisplayList,
     ascent: f32,
@@ -220,7 +210,7 @@ fn emit_placeholder(
     }
     let color = apply_opacity(PLACEHOLDER_COLOR, style.opacity);
     let origin = text_origin(content, fcs, ascent);
-    emit_shaped_text(&fcs.placeholder, origin, style, fonts, font_id, dl, color);
+    emit_shaped_text(&fcs.placeholder, origin, style, font_db, font_id, dl, color);
     true
 }
 
@@ -229,18 +219,18 @@ fn emit_text_input(
     lb: &LayoutBox,
     fcs: &FormControlState,
     style: &ComputedStyle,
-    fonts: &mut FontEnv<'_>,
+    font_db: &FontDatabase,
     dl: &mut DisplayList,
     is_focused: bool,
     caret_visible: bool,
 ) {
     let content = &lb.content;
-    let Some((font_id, ascent)) = query_font(style, fonts.db) else {
+    let Some((font_id, ascent)) = query_font(style, font_db) else {
         return;
     };
 
     // Placeholder takes priority when value is empty and no composition active.
-    if emit_placeholder(content, fcs, style, fonts, font_id, dl, ascent) {
+    if emit_placeholder(content, fcs, style, font_db, font_id, dl, ascent) {
         return;
     }
 
@@ -263,7 +253,7 @@ fn emit_text_input(
 
         // Emit selection highlight.
         if fcs.selection_start() != fcs.selection_end() {
-            emit_selection_highlight(lb, fcs, style, fonts.db, font_id, dl);
+            emit_selection_highlight(lb, fcs, style, font_db, font_id, dl);
         }
 
         // Textarea: split on newlines and render each line (M-11).
@@ -281,7 +271,7 @@ fn emit_text_input(
                         line,
                         elidex_plugin::Point::new(origin.x, baseline_y),
                         style,
-                        fonts,
+                        font_db,
                         font_id,
                         dl,
                         color,
@@ -292,7 +282,7 @@ fn emit_text_input(
             // Single-line text input.
             let origin = text_origin(content, fcs, ascent);
             if !display_text.is_empty() {
-                emit_shaped_text(&display_text, origin, style, fonts, font_id, dl, color);
+                emit_shaped_text(&display_text, origin, style, font_db, font_id, dl, color);
             }
         }
 
@@ -308,12 +298,12 @@ fn emit_text_input(
                     shaped_text_x_offset(
                         &display_text[..start],
                         comp_origin.x,
-                        fonts.db,
+                        font_db,
                         font_id,
                         style.font_size,
                     )
                 };
-                if let Some(shaped) = shape_text(fonts.db, font_id, style.font_size, comp_text) {
+                if let Some(shaped) = shape_text(font_db, font_id, style.font_size, comp_text) {
                     let w: f32 = text_width(&shaped.glyphs);
                     let underline_y = comp_origin.y + 2.0;
                     dl.push(DisplayItem::SolidRect {
@@ -326,7 +316,7 @@ fn emit_text_input(
     }
 
     if is_focused && caret_visible {
-        emit_caret(lb, fcs, style, fonts.db, font_id, dl);
+        emit_caret(lb, fcs, style, font_db, font_id, dl);
     }
 }
 
@@ -335,23 +325,23 @@ fn emit_password(
     lb: &LayoutBox,
     fcs: &FormControlState,
     style: &ComputedStyle,
-    fonts: &mut FontEnv<'_>,
+    font_db: &FontDatabase,
     dl: &mut DisplayList,
     is_focused: bool,
     caret_visible: bool,
 ) {
     let content = &lb.content;
-    let Some((font_id, ascent)) = query_font(style, fonts.db) else {
+    let Some((font_id, ascent)) = query_font(style, font_db) else {
         return;
     };
 
     // Placeholder rendering (shared with text input).
-    if emit_placeholder(content, fcs, style, fonts, font_id, dl, ascent) {
+    if emit_placeholder(content, fcs, style, font_db, font_id, dl, ascent) {
         return;
     }
 
     // Shape a single mask character to get its advance width.
-    let single_advance = shape_text(fonts.db, font_id, style.font_size, PASSWORD_MASK_STR)
+    let single_advance = shape_text(font_db, font_id, style.font_size, PASSWORD_MASK_STR)
         .map_or(style.font_size * 0.6, |s| text_width(&s.glyphs));
 
     if !fcs.value().is_empty() {
@@ -363,7 +353,7 @@ fn emit_password(
         // Draw a sequence of mask glyphs using repeated single-char shaping.
         let mask: String = PASSWORD_MASK_STR.repeat(total_chars);
         let origin = text_origin(content, fcs, ascent);
-        emit_shaped_text(&mask, origin, style, fonts, font_id, dl, color);
+        emit_shaped_text(&mask, origin, style, font_db, font_id, dl, color);
         let _ = mask_width; // width available for future clipping
     }
 
@@ -406,21 +396,21 @@ fn emit_button(
     lb: &LayoutBox,
     label: &str,
     style: &ComputedStyle,
-    fonts: &mut FontEnv<'_>,
+    font_db: &FontDatabase,
     dl: &mut DisplayList,
 ) {
     if label.is_empty() {
         return;
     }
 
-    let Some((font_id, ascent)) = query_font(style, fonts.db) else {
+    let Some((font_id, ascent)) = query_font(style, font_db) else {
         return;
     };
 
-    let Some(shaped) = shape_text(fonts.db, font_id, style.font_size, label) else {
+    let Some(shaped) = shape_text(font_db, font_id, style.font_size, label) else {
         return;
     };
-    let Some((font_blob, font_index)) = fonts.cache.get(fonts.db, font_id) else {
+    let Some(font) = font_db.font_data(font_id) else {
         return;
     };
 
@@ -433,8 +423,7 @@ fn emit_button(
     let glyphs = place_glyphs(&shaped.glyphs, &mut text_x, baseline_y, 0.0, 0.0, label);
     dl.push(DisplayItem::Text {
         glyphs,
-        font_blob,
-        font_index,
+        font,
         font_size: style.font_size,
         color,
     });
@@ -445,10 +434,10 @@ fn emit_select(
     lb: &LayoutBox,
     fcs: &FormControlState,
     style: &ComputedStyle,
-    fonts: &mut FontEnv<'_>,
+    font_db: &FontDatabase,
     dl: &mut DisplayList,
 ) {
-    let Some((font_id, ascent)) = query_font(style, fonts.db) else {
+    let Some((font_id, ascent)) = query_font(style, font_db) else {
         return;
     };
     let content = &lb.content;
@@ -474,7 +463,7 @@ fn emit_select(
             selected_text,
             elidex_plugin::Point::new(content.origin.x, baseline_y),
             style,
-            fonts,
+            font_db,
             font_id,
             dl,
             color,
@@ -487,7 +476,7 @@ fn emit_select(
         DROPDOWN_ARROW,
         elidex_plugin::Point::new(arrow_x, baseline_y),
         style,
-        fonts,
+        font_db,
         font_id,
         dl,
         color,
@@ -499,23 +488,22 @@ fn emit_shaped_text(
     text: &str,
     pos: elidex_plugin::Point,
     style: &ComputedStyle,
-    fonts: &mut FontEnv<'_>,
+    font_db: &FontDatabase,
     font_id: fontdb::ID,
     dl: &mut DisplayList,
     color: CssColor,
 ) {
-    let Some(shaped) = shape_text(fonts.db, font_id, style.font_size, text) else {
+    let Some(shaped) = shape_text(font_db, font_id, style.font_size, text) else {
         return;
     };
-    let Some((font_blob, font_index)) = fonts.cache.get(fonts.db, font_id) else {
+    let Some(font) = font_db.font_data(font_id) else {
         return;
     };
     let mut text_x = pos.x;
     let glyphs = place_glyphs(&shaped.glyphs, &mut text_x, pos.y, 0.0, 0.0, text);
     dl.push(DisplayItem::Text {
         glyphs,
-        font_blob,
-        font_index,
+        font,
         font_size: style.font_size,
         color,
     });

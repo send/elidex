@@ -679,6 +679,25 @@ impl App {
             })
     }
 
+    fn pump_inline_tasks(&mut self) -> bool {
+        let Some(state) = &mut self.interactive else {
+            return false;
+        };
+        let Some(changed) = state.pipeline.pump_host_turn() else {
+            return false;
+        };
+        if changed {
+            state.pipeline.render_after_tasks();
+        }
+        self.process_pending_navigation();
+        if changed {
+            if let Some(render) = &self.render_state {
+                render.window.request_redraw();
+            }
+        }
+        elidex_script_session::HostDriver::has_queued_tasks(&self.inline_state().pipeline.runtime)
+    }
+
     /// Build tab bar info for all tabs.
     fn tab_bar_infos(&self) -> Vec<TabBarInfo> {
         let Some(mgr) = &self.tab_manager else {
@@ -706,6 +725,7 @@ impl Drop for App {
 
 impl ApplicationHandler<crate::WakeEvent> for App {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        let runnable = self.pump_inline_tasks();
         let flow =
             self.render_state
                 .as_mut()
@@ -714,7 +734,11 @@ impl ApplicationHandler<crate::WakeEvent> for App {
                         .repaint
                         .before_wait(std::time::Instant::now(), || state.window.request_redraw())
                 });
-        event_loop.set_control_flow(flow);
+        event_loop.set_control_flow(if runnable {
+            winit::event_loop::ControlFlow::Poll
+        } else {
+            flow
+        });
     }
 
     fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: crate::WakeEvent) {

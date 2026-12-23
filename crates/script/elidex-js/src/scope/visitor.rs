@@ -424,7 +424,7 @@ pub(super) fn visit_expr(prog: &Program, state: &mut ScopeState, expr_id: NodeId
             }
         }
 
-        ExprKind::Function(f) => visit_function(prog, state, f, true),
+        ExprKind::Function(f) => visit_function_expression(prog, state, f),
         ExprKind::Class(c) => visit_class(prog, state, c),
         ExprKind::Arrow(arrow) => {
             state.push_expression_scope(ScopeKind::Function, state.is_strict(), arrow.span);
@@ -452,7 +452,7 @@ fn bind_and_visit_function(prog: &Program, state: &mut ScopeState, func: &Functi
         let scope = state.current_scope();
         state.add_binding(prog, scope, name, BindingKind::Function, span, false);
     }
-    visit_function(prog, state, func, false);
+    visit_function(prog, state, func);
 }
 
 /// Bind a class declaration name in the current scope and visit its body.
@@ -464,10 +464,29 @@ fn bind_and_visit_class(prog: &Program, state: &mut ScopeState, class: &Class, s
     visit_class(prog, state, class);
 }
 
-/// E13: `is_expression` controls inner name binding.
-/// Function declarations bind the name in the outer scope (done by `visit_stmt`).
-/// Function expressions bind the name in their own inner scope (for recursion).
-fn visit_function(prog: &Program, state: &mut ScopeState, func: &Function, is_expression: bool) {
+/// A function expression with a name has a scope around the function that
+/// holds the name (ECMA-262 §15.2.5 InstantiateOrdinaryFunctionExpression,
+/// steps 4 and 5; §15.5.4, §15.6.4 and §15.8.3 for generator, async generator
+/// and async expressions), keyed by the function's span.  The function's own
+/// bindings are inside it, so any of them can use the same name.
+fn visit_function_expression(prog: &Program, state: &mut ScopeState, func: &Function) {
+    let Some(name) = func.name else {
+        visit_function(prog, state, func);
+        return;
+    };
+    state.push_expression_scope(ScopeKind::Block, state.is_strict(), func.span);
+    // CreateImmutableBinding(name, false): a write from strict code throws a
+    // TypeError, as a write to a `const` does, and all code here is strict.
+    let scope = state.current_scope();
+    state.add_binding(prog, scope, name, BindingKind::Const, func.span, false);
+    visit_function(prog, state, func);
+    state.pop_scope();
+}
+
+/// Visit a function's parameters and body in its own scope.  It binds no name:
+/// a declaration's name belongs to the enclosing scope, an expression's to the
+/// scope `visit_function_expression` makes.
+fn visit_function(prog: &Program, state: &mut ScopeState, func: &Function) {
     let has_strict = has_use_strict(prog, &func.body);
     let is_strict = state.is_strict() || has_strict;
 
@@ -482,13 +501,6 @@ fn visit_function(prog: &Program, state: &mut ScopeState, func: &Function, is_ex
     }
 
     state.push_expression_scope(ScopeKind::Function, is_strict, func.span);
-
-    if is_expression {
-        if let Some(name) = func.name {
-            let scope = state.current_scope();
-            state.add_binding(prog, scope, name, BindingKind::Function, func.span, false);
-        }
-    }
 
     // ECMA-262 §10.2.11 FunctionDeclarationInstantiation: non-arrow functions have an implicit `arguments` binding.
     {
@@ -594,7 +606,7 @@ fn visit_class_body(prog: &Program, state: &mut ScopeState, class: &Class) {
         match &member.kind {
             ClassMemberKind::Method { function: f, .. }
             | ClassMemberKind::PrivateMethod { function: f, .. } => {
-                visit_function(prog, state, f, false);
+                visit_function(prog, state, f);
             }
             ClassMemberKind::Property {
                 value: Some(v),

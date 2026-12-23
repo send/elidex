@@ -41,7 +41,7 @@ fn drain_with_gc(vm: &mut Vm, k: usize, body: &str) {
     assert!(!vm.inner.pending_tasks.is_empty(), "control: task queued");
     arm_gc_at_alloc(vm, k);
     assert!(!armed_gc_fired(vm, k), "control: no collection yet");
-    vm.inner.drain_tasks();
+    vm.inner.settle_tasks_and_reactions();
     assert!(armed_gc_fired(vm, k), "no collection at allocation {k}");
 }
 

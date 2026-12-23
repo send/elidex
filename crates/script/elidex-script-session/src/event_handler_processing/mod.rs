@@ -16,6 +16,16 @@ use crate::event_handler_consumer::{
 };
 use crate::EventListeners;
 
+/// The active document and its relevant global object while the VM is
+/// bound (HTML §7.3.2 and §8.1.3.3.4). Both entities belong to one world.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ActiveDocument {
+    /// The document with the browsing context.
+    pub document: Entity,
+    /// The Window associated with this document.
+    pub window: Entity,
+}
+
 /// The origin element's creation-time event-handler content attributes have
 /// been processed (umbrella D-1). Unit, `Send + Sync`, sparse: inserted only
 /// on an element that carries at least one handler content attribute of its own

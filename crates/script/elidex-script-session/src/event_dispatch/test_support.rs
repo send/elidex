@@ -120,3 +120,14 @@ pub(super) fn add_listener(
     dom.world_mut().insert_one(entity, listeners).unwrap();
     id
 }
+
+pub(super) fn invocation_targets(
+    dom: &EcsDom,
+    event: &DispatchEvent,
+    active: Option<crate::ActiveDocument>,
+) -> Vec<Entity> {
+    super::build_propagation_path(dom, event, active, None)
+        .iter()
+        .map(|i| i.invocation)
+        .collect()
+}
