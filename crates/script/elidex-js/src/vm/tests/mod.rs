@@ -199,6 +199,7 @@ mod tests_promise_rejection_event;
 mod tests_promise_resolution;
 mod tests_range;
 mod tests_range_stubs_validation;
+mod tests_read_cache;
 mod tests_readable_stream;
 mod tests_realtime;
 mod tests_realtime_keepalive;
