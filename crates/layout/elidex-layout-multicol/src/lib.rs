@@ -70,6 +70,7 @@ pub fn layout_multicol(
     let InlineGeometry {
         size: content_inline,
         margin,
+        ..
     } = inline_geometry(&style, input, i_pb, None);
 
     let content_origin = Point::new(

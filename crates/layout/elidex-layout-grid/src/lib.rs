@@ -129,6 +129,7 @@ pub fn layout_grid(
     let InlineGeometry {
         size: container_inline_size,
         margin,
+        ..
     } = inline_geometry(&style, input, inline_pb(&wm, &padding, &border), None);
     let content_x = offset_x + margin.left + border.left + padding.left;
     let content_y = offset_y + margin.top + border.top + padding.top;

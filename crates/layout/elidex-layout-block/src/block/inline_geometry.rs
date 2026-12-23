@@ -13,6 +13,11 @@ pub struct InlineGeometry {
     pub size: f32,
     /// The used margins, all four physical sides.
     pub margin: EdgeSizes,
+    /// Whether the box is a block-level box in normal flow whose inline axis is that of its
+    /// containing block: the one kind of box whose `auto` size fills the space and whose
+    /// margins solve the equation of CSS 2 §10.3.3. For any other box an `auto` `size` is only
+    /// the space that was offered.
+    pub in_block_flow: bool,
 }
 
 /// The used inline size and margins of the box with `style`, laid out with `input`.
@@ -85,7 +90,11 @@ pub fn inline_geometry(
         && horizontal == input.basis.flow.is_horizontal()
         && !(low_assigned.is_some() && high_assigned.is_some());
     if !in_block_flow || fills {
-        return InlineGeometry { size, margin };
+        return InlineGeometry {
+            size,
+            margin,
+            in_block_flow,
+        };
     }
 
     // CSS 2 §10.3.3. An `auto` margin is 0 in `low` and `high`, and stays 0 if the rest does
@@ -109,5 +118,9 @@ pub fn inline_geometry(
     } else {
         (margin.top, margin.bottom) = (low, high);
     }
-    InlineGeometry { size, margin }
+    InlineGeometry {
+        size,
+        margin,
+        in_block_flow,
+    }
 }

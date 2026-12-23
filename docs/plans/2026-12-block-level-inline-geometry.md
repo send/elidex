@@ -71,7 +71,7 @@ PR 2 is the function (§6).
 ### §4.1 The function (crates/layout/elidex-layout-block, block/inline_geometry.rs, NEW)
 
 ```rust
-pub struct InlineGeometry { pub size: f32, pub margin: EdgeSizes }   // content size on the box's inline axis; all four used margins
+pub struct InlineGeometry { pub size: f32, pub margin: EdgeSizes, pub in_block_flow: bool }   // content size on the box's inline axis; all four used margins; step 4
 
 /// `pb`: the box's inline padding and border (none for a table with collapsed borders).
 /// `solved`: a size the formatter worked out by another rule; the limits are already in it.
@@ -90,6 +90,9 @@ pub fn inline_geometry(style: &ComputedStyle, input: &LayoutInput<'_>, pb: f32, 
    limits nor the floor of 0 changed it.
 5. Otherwise solve §10.3.3. If F < 0, `auto` margins become 0. One `auto` margin left: it is F. Two: F/2 each. None: the
    margin on the CB's end side becomes what closes the equation.
+
+`in_block_flow` is true when none of the first four conditions of step 4 holds: only then does an `auto` size fill the space
+(CSS 2 §10.3.3). This is the one place that decides it; a formatter whose `auto` size is otherwise that of its content reads the field.
 
 Step 4's last condition keeps the bits of an unclamped box: the equation holds already, and solving it could only add
 rounding. It asks where the size came from, not whether `width` is `auto`: a block image with `width: auto` has a solved
@@ -115,12 +118,20 @@ with `min-height: 300px`, make it 600 high (Flexbox 1 §9.9.1.1, decision D8 of 
 |---|---|---|
 | block | `solved` = the replaced size on the inline axis | `inline_extra`, `inline_auto`, `start_dim`/`end_dim`, the two `AxisSizing` calls, the margin branch |
 | multicol | nothing extra | its `content_inline` closure |
-| flex | nothing extra; the size is the height in a vertical mode | `resolve_content_width`. An `auto` height in an orthogonal flow stays content-sized (§7), or it would become as tall as the CB is wide |
+| flex | nothing extra; the size is the height in a vertical mode. There an `auto` height is `size` where `in_block_flow` holds and the available height is known, else that of the content | `resolve_content_width`. An `auto` height in an orthogonal flow stays content-sized (§7), or it would become as tall as the CB is wide |
 | grid | nothing extra | `resolve_content_width`; the vertical branch's own `AxisSizing` call |
 | table | `pb` after border collapsing | both `resolve_content_width` calls. In a vertical mode it read `width` for the inline size and `height` for the block size; both now read their own axis |
 | table caption | the caller passes the wrapper's inline extent, the table's border box on its inline axis, and its start edge (CSS 2 §17.4), for captions above and below, in the wrapper's axes | `width_only(content_width)` from the content box's start, in both writing modes. The block-axis place stays as today (§7) |
 | table cell (`ItemContext::TableCell`, and the measuring pass before it) | called through the cell's formatter. The rule does **not** apply: the table assigns the inline size and four zero margins (Tables 3 §3.6.1), so the function returns them, and step 4 ends there | nothing; `cell_box::assignment` stays the one place for a cell's box |
 | positioned | not a caller | its last layout assigns the margins it worked out, so that a positioned box is not taken for one in flow |
+
+**Who else reads `in_block_flow`** (read). Grid does not need it: `layout_grid` takes `size` for an `auto` inline size in every
+context, as on main, and has no content-sized branch to choose; who wants the content's size assigns it (a fit, a grid area).
+Table does not need it for the same reason: `layout_table` takes `size` in every context, and the one exception, an empty
+vertical table with `auto` height (§4.1 step 3), is 0 high in block flow as well.
+
+**The cross size of a flex item** (CSS Flexbox 1 §9.4 step 7). `layout_items_cross` asks for `FitContent` where an item is not
+stretched and its own inline axis is the cross axis of the container, in every writing mode of either.
 
 **Deleted**: `apply_margin_auto_centering`, `resolve_content_width`, `constrain_empty_extent` (its body is what
 the `constrained` method of `AxisSizing` does). After PR 2 `git grep -nE 'apply_margin_auto_centering|resolve_content_width|constrain_empty_extent' -- crates`
@@ -181,6 +192,10 @@ width would measure the content. "Red" and "guard" are for main: measured where 
 | 17 | float, inline-block, inline-flex, abspos with `max-width: 800px; margin: 0 auto` | `auto` margins 0 (abspos: its own equation) | §10.3.5 | guard |
 | 18 | flex item and grid item (a block; a flex container) with `margin: 0 auto` and `max-width` | as assigned; layout counts (`TRACK_TOTAL`) unchanged | not §10.3.3 | guard |
 | 18a | row flex container 600px wide: an item that is a grid with one 600px column, `max-width: 400px; min-width: 0`, beside an item `width: 300px; min-width: 0`; the same with a block item holding a 600px block | base sizes 600 and 300, so the items shrink 2 : 1 to 400 and 200; the tests hold 333.33 and 266.67 (`#11-flex-flexible-lengths-not-by-spec-steps`) | Flexbox 1 §9.2 step 3, §9.7 | red: all; grid and flex 333.33 and 266.67, block and multicol 342.86 and 257.14 (their base size is 400) |
+| 18b | vertical-lr and -rl column flex container 300 x 600, `align-items: flex-start`; an item with the same mode, `width: 80px`: empty with `min-height: 100px`; with content 50px high, with and without that minimum | height 100; 100, 50 | Flexbox 1 §9.4 step 7 | flex guard; red: block and grid (600), table (80) |
+| 18c | repair: a horizontal row flex container 600px high, `align-items: flex-start`, with a vertical-lr block item with content 50px high; the same with the axes exchanged, 300px wide | height 50 (the item filled the container); width 50 | Flexbox 1 §9.4 step 7 | red: 600; 300 |
+| 18d | vertical-lr grid 600px high with `auto` columns, whose item is a vertical-lr flex container with content 50px high, `justify-self: start` and `auto`; a float of that kind in a vertical-lr block 600px high | column and item 50; float 50 | Grid 2 §12.5; §10.3.5 | guard |
+| 18e | horizontal flex and grid containers: float; abspos with `left: 0`; grid item in a 400px column, `justify-self: auto` and `start`; content 10px wide | widths 10; 10; 400 and 10 | §10.3.5; §10.3.7; Grid 2 §6.2 | guard |
 | 19 | `margin: 0 10%; padding: 0 5%; max-width: 600px`; row 1 with `box-sizing: border-box` and padding 20 | x 120, border box 720, end margin 360; 200, 800 | §10.3.3; Sizing 3 §3.3 | red (block: end margin; x) |
 | 20 | multicol spanner with `max-width` and `auto` margins | centred in the container | §10.3.3 | red |
 | 20a | caption, above and below: `max-width: 600px; margin: 0 auto` in a table of content width 800, `padding-left: 100px`, separate borders of 0; the same in a vertical-lr table with `height: 800px`, `padding-top: 100px` and `max-height: 600px; margin: auto 0` | 150 from the table's border edge | CSS 2 §17.4, §10.3.3 | red |

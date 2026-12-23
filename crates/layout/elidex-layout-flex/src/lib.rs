@@ -157,6 +157,8 @@ pub(crate) struct FlexItem {
     pub(crate) final_main: f32,
     pub(crate) final_cross: f32,
     pub(crate) align: AlignItems,
+    /// Whether the item's own inline axis is the cross axis of the container.
+    pub(crate) cross_is_own_inline: bool,
     /// Whether the item's cross-size dimension is `auto` (stretch only applies when true).
     pub(crate) cross_size_auto: bool,
     /// A definite preferred content size lets the cross pass skip measurement.
@@ -264,6 +266,7 @@ pub fn layout_flex(
     let InlineGeometry {
         size: inline_size,
         margin,
+        in_block_flow,
     } = inline_geometry(&style, input, inline_pb, None);
 
     let width = input.assigned.axis(true);
@@ -289,9 +292,9 @@ pub fn layout_flex(
         height_axis.definite_content_size(height_reference, v_pb)
     } else {
         // The inline size of a vertical container. An `auto` one fills the containing block
-        // only along the inline axis of that block, and where its extent is known; else it is
-        // the size of the content (`#11-orthogonal-flow-auto-margins-and-size`).
-        let fills = !input.basis.flow.is_horizontal() && input.available_height().is_some();
+        // only in block flow, and where the extent of that block is known; else it is the size
+        // of the content (`#11-orthogonal-flow-auto-margins-and-size`).
+        let fills = in_block_flow && input.available_height().is_some();
         (fills || height_axis.specified(height_reference, v_pb).is_some()).then_some(inline_size)
     };
     let resolved_height = height.reference_or_else(|| {

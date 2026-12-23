@@ -242,6 +242,7 @@ pub fn layout_block_inner(
     let InlineGeometry {
         size: content_inline,
         margin,
+        ..
     } = inline_geometry(&style, input, i_pb, solved);
 
     // Block-axis margins (for collapse). Physical: top/bottom in horizontal,

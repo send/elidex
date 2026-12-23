@@ -211,6 +211,7 @@ pub(crate) fn collect_flex_items(
             final_main: hypo_main,
             final_cross: 0.0,
             align: effective_align(child_style.align_self, ctx.align_items),
+            cross_is_own_inline: child_style.writing_mode.is_horizontal() != ctx.horizontal,
             cross_size_auto,
             preferred_cross,
             min_main,

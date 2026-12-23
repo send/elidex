@@ -45,13 +45,13 @@ fn centred() -> ComputedStyle {
 
 /// `[size, left, right]`.
 fn horizontal(style: &ComputedStyle, input: &LayoutInput<'_>, solved: Option<f32>) -> [f32; 3] {
-    let InlineGeometry { size, margin } = inline_geometry(style, input, 0.0, solved);
+    let InlineGeometry { size, margin, .. } = inline_geometry(style, input, 0.0, solved);
     [size, margin.left, margin.right]
 }
 
 /// `[size, top, bottom]`.
 fn vertical(style: &ComputedStyle, input: &LayoutInput<'_>) -> [f32; 3] {
-    let InlineGeometry { size, margin } = inline_geometry(style, input, 0.0, None);
+    let InlineGeometry { size, margin, .. } = inline_geometry(style, input, 0.0, None);
     [size, margin.top, margin.bottom]
 }
 
@@ -73,6 +73,46 @@ fn only_a_block_level_box_in_normal_flow_takes_the_free_space() {
         };
         assert_eq!(horizontal(&centred(), &input, None), [800.0, 0.0, 0.0]);
     }
+}
+
+/// The one kind of box whose `auto` size fills the space: block-level, in normal flow, along the
+/// inline axis of its containing block, with a margin of its own.
+#[test]
+fn the_answer_says_whether_the_box_is_in_block_flow() {
+    let fonts = FontDatabase::new();
+    let in_block_flow = |style: &ComputedStyle, input: &LayoutInput<'_>| {
+        inline_geometry(style, input, 0.0, None).in_block_flow
+    };
+    let block = block_style();
+    let vertical_block = ComputedStyle {
+        writing_mode: WritingMode::VerticalRl,
+        ..block_style()
+    };
+    let inline_level = ComputedStyle {
+        display: Display::InlineFlex,
+        ..block_style()
+    };
+    let horizontal = in_block(&fonts, Some(900.0), LTR);
+    let vertical = in_block(&fonts, Some(900.0), VERTICAL);
+    assert!(in_block_flow(&block, &horizontal));
+    assert!(in_block_flow(&centred(), &horizontal));
+    assert!(in_block_flow(&vertical_block, &vertical));
+    assert!(!in_block_flow(&block, &vertical));
+    assert!(!in_block_flow(&vertical_block, &horizontal));
+    assert!(!in_block_flow(&inline_level, &horizontal));
+    for item_context in [ItemContext::Independent, ItemContext::TableCell] {
+        let input = LayoutInput {
+            item_context,
+            ..horizontal
+        };
+        assert!(!in_block_flow(&block, &input));
+    }
+    let mut assigned = horizontal;
+    assigned.assigned.content.width = Some(600.0);
+    assigned.assigned.margin.left = Some(0.0);
+    assert!(in_block_flow(&block, &assigned));
+    assigned.assigned.margin.right = Some(0.0);
+    assert!(!in_block_flow(&block, &assigned));
 }
 
 /// Assigned margins are values, `auto` or not. An assigned size alone does not end the rule.

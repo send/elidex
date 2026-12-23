@@ -242,6 +242,7 @@ pub fn layout_table(
     let InlineGeometry {
         size: content_inline,
         margin,
+        ..
     } = inline_geometry(&style, input, i_pb, None);
     let assigned_inline = input.assigned.axis(is_horizontal_wm).used;
     let assigned_block = input.assigned.axis(!is_horizontal_wm);
