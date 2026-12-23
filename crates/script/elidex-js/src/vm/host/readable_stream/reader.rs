@@ -49,7 +49,10 @@ fn require_reader_this(
 /// Allocate + initialise a default reader against `stream_id`.
 /// Used by the `getReader()` path on the stream prototype.
 /// Errors if the stream is already locked.
-fn acquire_default_reader(vm: &mut VmInner, stream_id: ObjectId) -> Result<ObjectId, VmError> {
+pub(super) fn acquire_default_reader(
+    vm: &mut VmInner,
+    stream_id: ObjectId,
+) -> Result<ObjectId, VmError> {
     if stream_state(vm, stream_id).reader_id.is_some() {
         return Err(VmError::type_error(
             "Failed to execute 'getReader' on 'ReadableStream': stream is already locked to a reader",
@@ -75,6 +78,8 @@ fn acquire_default_reader(vm: &mut VmInner, stream_id: ObjectId) -> Result<Objec
 /// latter promotes a pre-allocated `this` instead of allocating,
 /// so the wiring step alone needs to be reusable.
 fn initialise_default_reader(vm: &mut VmInner, reader_id: ObjectId, stream_id: ObjectId) {
+    let mut reader_root = vm.push_temp_root(JsValue::Object(reader_id));
+    let vm = &mut *reader_root;
     let closed_promise = create_promise(vm);
     let state_kind = stream_state(vm, stream_id).state;
     match state_kind {
@@ -235,6 +240,8 @@ fn native_reader_read(
         return Ok(JsValue::Object(p));
     };
 
+    // ReadableStreamDefaultReaderRead step 3, even for a closed stream.
+    vm.disturbed.insert(stream_id);
     match stream_state(vm, stream_id).state {
         ReadableStreamStateKind::Errored => {
             let stored = stream_state(vm, stream_id).stored_error;

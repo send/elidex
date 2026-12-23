@@ -148,6 +148,23 @@ fn put_then_match_returns_response_body() {
 }
 
 #[test]
+fn put_after_body_getter_preserves_bytes() {
+    with_vm(|vm| {
+        let out = drive_string(
+            vm,
+            r"
+            caches.open('v1')
+              .then(c => {const r=new Response('hello world');r.body;return c.put('https://example.com/',r)
+                .then(() => c.match('https://example.com/'))})
+              .then(resp => resp.text())
+              .then(t => { globalThis.__out = t; });
+            ",
+        );
+        assert_eq!(out, "hello world");
+    });
+}
+
+#[test]
 fn match_status_and_headers_preserved() {
     with_vm(|vm| {
         let out = drive_string(
@@ -624,3 +641,53 @@ fn add_and_add_all_are_absent_pending_fetch_integration() {
 // 32768)` per collect and raised further by the rooting fix's own live set,
 // compounds it but is not the decisive blocker.) Verified by review against
 // `alloc_object`'s rooting contract, like the rest of the VM's GC-safety.
+
+#[test]
+fn handover_cache_put_consumes_response_once() {
+    for expose in ["", "r.body;"] {
+        with_vm(|vm| {
+            let out = drive_string(
+                vm,
+                &format!(
+                    r"
+                caches.open('v1').then(c=>{{
+                    const r=new Response('x');
+                    {expose}
+                    return c.put('https://example.com/',r).then(()=>r.text().then(
+                        ()=>{{globalThis.__out='reused'}},
+                        e=>{{globalThis.__out=r.bodyUsed+':'+r.body.locked+':'+e.name}}));
+                }});
+            "
+                ),
+            );
+            assert_eq!(out, "true:true:TypeError", "{expose}");
+        });
+    }
+}
+
+#[test]
+fn handover_cache_validation_leaves_source_readable() {
+    for (url, init) in [
+        ("data:,x", "{}"),
+        ("https://example.com/", "{status:206}"),
+        ("https://example.com/", "{headers:{vary:'*'}}"),
+    ] {
+        with_vm(|vm| {
+            let out = drive_string(
+                vm,
+                &format!(
+                    r"
+                caches.open('v1').then(c=>{{
+                    const r=new Response('x',{init});
+                    const s=r.body;
+                    return c.put('{url}',r).catch(e=>{{
+                        globalThis.__out=r.bodyUsed+':'+s.locked+':'+e.name;
+                    }});
+                }});
+            "
+                ),
+            );
+            assert_eq!(out, "false:false:TypeError", "{url} {init}");
+        });
+    }
+}
