@@ -9,7 +9,7 @@
 
 mod visitor;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::arena::NodeId;
 #[allow(clippy::wildcard_imports)]
@@ -67,6 +67,16 @@ pub struct Scope {
 }
 
 impl Scope {
+    /// Whether a closure of another function may capture the binding of
+    /// `name` that this scope declares.  Only a slot with such a binding can
+    /// have a cell to close.
+    #[must_use]
+    pub fn is_captured(&self, name: Atom) -> bool {
+        self.binding_index
+            .get(&name)
+            .is_some_and(|&i| self.bindings[i].captured)
+    }
+
     /// Whether `name` stands for two bindings that share one local slot: one
     /// that a closure in the parameter list sees, and a `var` or a function
     /// of the body.  ECMA-262 §10.2.11 step 30 gives the body its own
@@ -124,6 +134,9 @@ pub struct Binding {
     pub kind: BindingKind,
     pub span: Span,
     pub is_hoisted: bool,
+    /// Set on the first binding of its name in the scope, the one
+    /// `binding_index` names.  Read through [`Scope::is_captured`].
+    pub(crate) captured: bool,
 }
 
 impl Binding {
@@ -164,6 +177,60 @@ impl From<VarKind> for BindingKind {
     }
 }
 
+impl ScopeAnalysis {
+    /// The scope holding the binding that `name` refers to from `scope`: the
+    /// nearest one, outward, that declares it (GetIdentifierReference,
+    /// ECMA-262 §9.1.2.1).  `None` if no scope does.
+    pub(crate) fn binding_scope(&self, name: Atom, scope: usize) -> Option<usize> {
+        std::iter::successors(Some(scope), |&idx| self.scopes[idx].parent)
+            .find(|&idx| self.scopes[idx].binding_index.contains_key(&name))
+    }
+
+    /// Mark the bindings that the references of functions nested in the one
+    /// that declares them name.
+    fn mark_captured(&mut self, references: HashSet<(usize, Atom)>) {
+        for (from, name) in references {
+            let Some(found) = self.binding_scope(name, from) else {
+                continue;
+            };
+            if self.scope_to_func[found] != self.scope_to_func[from] {
+                let scope = &mut self.scopes[found];
+                scope.bindings[scope.binding_index[&name]].captured = true;
+            }
+        }
+    }
+
+    /// For each scope with a part that the walk did not visit, mark every
+    /// binding that part can see in other functions, as if it named them all.
+    /// Returns how many scopes this looked at.
+    ///
+    /// This is temporary: the walk stops at `MAX_NESTING_DEPTH`, which a long
+    /// member or call chain of a valid program reaches.  It goes, with
+    /// `ScopeState::unseen`, when `#11-vm-frontend-left-spine-iterative` lets
+    /// the walk reach every node.
+    pub(crate) fn mark_unseen(&mut self, unseen: impl IntoIterator<Item = usize>) -> usize {
+        // A scope done once has all its ancestors done too.
+        let mut done = HashSet::new();
+        let mut looked_at = 0;
+        for scope in unseen {
+            let root = self.function_roots[self.scope_to_func[scope]];
+            let mut current = self.scopes[root].parent;
+            while let Some(idx) = current {
+                looked_at += 1;
+                if !done.insert(idx) {
+                    break;
+                }
+                let outer = &mut self.scopes[idx];
+                for &binding in outer.binding_index.values() {
+                    outer.bindings[binding].captured = true;
+                }
+                current = outer.parent;
+            }
+        }
+        looked_at
+    }
+}
+
 /// Analyze scopes of a parsed program.
 pub(crate) fn analyze(program: &Program) -> ScopeAnalysis {
     let mut state = ScopeState::new(program);
@@ -183,14 +250,18 @@ pub(crate) fn analyze(program: &Program) -> ScopeAnalysis {
 
     state.pop_scope();
 
-    ScopeAnalysis {
+    let mut analysis = ScopeAnalysis {
         scope_to_func: state.scope_to_func,
         function_roots: state.function_roots,
         expression_scopes: state.expression_scopes,
         scopes: state.scopes,
         errors: state.errors,
         stmt_scopes: state.stmt_scopes,
-    }
+    };
+    // Names are resolved only now, when every declaration is in place.
+    analysis.mark_captured(state.references);
+    analysis.mark_unseen(state.unseen);
+    analysis
 }
 
 /// Mutable state for scope analysis, separated from the read-only `Program`
@@ -203,9 +274,14 @@ pub(super) struct ScopeState {
     pub(super) scope_stack: Vec<usize>,
     pub(super) errors: Vec<JsParseError>,
     stmt_scopes: HashMap<(NodeId<Stmt>, ScopePart), usize>,
+    /// The identifier references made in nested functions, as (scope, name).
+    references: HashSet<(usize, Atom)>,
+    /// The scopes with a part below the recursion limit.  Temporary: see
+    /// [`ScopeAnalysis::mark_unseen`].
+    unseen: HashSet<usize>,
     pub(super) depth: u32,
     /// B8: track exported names for duplicate detection across export statements.
-    pub(super) exported_names: std::collections::HashSet<Atom>,
+    pub(super) exported_names: HashSet<Atom>,
     /// Pre-looked-up atom for the "default" export name.
     pub(super) default_atom: Atom,
 }
@@ -220,8 +296,10 @@ impl ScopeState {
             scope_stack: Vec::new(),
             errors: Vec::new(),
             stmt_scopes: HashMap::new(),
+            references: HashSet::new(),
+            unseen: HashSet::new(),
             depth: 0,
-            exported_names: std::collections::HashSet::new(),
+            exported_names: HashSet::new(),
             default_atom: program.atoms.default,
         }
     }
@@ -287,10 +365,22 @@ impl ScopeState {
         self.scope_stack.pop();
     }
 
+    /// Note that the current scope refers to `name`.  A reference made in the
+    /// outermost function cannot capture, so it is not kept.
+    pub(super) fn record_reference(&mut self, name: Atom) {
+        let scope = self.current_scope();
+        if self.scope_to_func[scope] != 0 {
+            self.references.insert((scope, name));
+        }
+    }
+
     /// Enter a recursive visit level.  Returns false at the maximum depth, in
-    /// which case nothing was entered and there is no level to leave.
+    /// which case nothing was entered and there is no level to leave, and the
+    /// current scope is noted as having an unvisited part.
     pub(super) fn enter_recursion(&mut self) -> bool {
         if self.depth >= MAX_NESTING_DEPTH {
+            let scope = self.current_scope();
+            self.unseen.insert(scope);
             return false;
         }
         self.depth += 1;
@@ -428,6 +518,7 @@ impl ScopeState {
             kind,
             span,
             is_hoisted: hoisted,
+            captured: false,
         });
     }
 
@@ -455,6 +546,7 @@ impl ScopeState {
             kind: BindingKind::Param,
             span,
             is_hoisted: false,
+            captured: false,
         });
     }
 

@@ -237,6 +237,9 @@ pub(super) fn visit_expr(prog: &Program, state: &mut ScopeState, expr_id: NodeId
     }
 
     let expr = prog.exprs.get(expr_id);
+    if let ExprKind::Identifier(name) = expr.kind {
+        state.record_reference(name);
+    }
     match &expr.kind {
         // ECMA-262 §15.7.1: ContainsArguments (§15.7.9) of a
         // ClassStaticBlockStatementList or of a field's Initializer is a
