@@ -38,6 +38,7 @@ fn proto_value_skips_named_evaluation() {
     let src = "Object.getPrototypeOf({__proto__:function(){}}).name===''";
     let script = compile_script(src).unwrap();
     let output = crate::bytecode::disasm::disassemble_script(&script);
+    assert!(output.contains("SetLiteralPrototype"));
     assert!(!output.contains("SetFunctionName"));
     assert!(eval_bool(src));
 }
@@ -74,9 +75,7 @@ fn computed_and_spread_keys_coexist_with_literal_prototype() {
 
 #[test]
 fn duplicate_static_setters_are_early_errors() {
-    let err = compile_script("({__proto__:1,'__proto__':2})")
-        .err()
-        .unwrap();
+    let err = compile_script("({__proto__:1,'__proto__':2})").unwrap_err();
     assert_eq!(err.kind, CompileErrorKind::Syntax);
     assert!(eval_bool("({__proto__:1,['__proto__']:2}).__proto__===2"));
 }
