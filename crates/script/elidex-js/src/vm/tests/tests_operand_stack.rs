@@ -19,9 +19,10 @@ struct Case {
     value: Option<&'static str>,
 }
 
-/// The kinds a source can reach the compiler with: every arm of [`kind_name`]
-/// but `Error`, which stops the compilation at the parser's error.
-const KINDS: usize = 29;
+/// The kinds that a valid program has: every arm of [`kind_name`] but `Error`
+/// and `Spread`. The spread of a list, a call or an object is part of the node
+/// around it, not an expression.
+const KINDS: usize = 28;
 
 const PRELUDE: &str = "globalThis.out = 'not reached'; \
     function show(l) { return [l[0], String(l[1]), l[2], l.length].join('|'); } \
@@ -141,10 +142,10 @@ const EVERY_KIND: &[Case] = &[
     case("/a/g", "/a/g"),
     case("[1, , ...arr]", "1,,4,5"),
     case("({ a: 1, ...o, get b() { return 2; }, ['c']: 3 }).c", "3"),
-    case("function () {}.length", "0"),
+    case("typeof function () {}", "function"),
     case("(() => 3)()", "3"),
     case("(class { static s = 3; static m() {} f = 1; })['s']", "3"),
-    case("(class extends Array {}).length", "0"),
+    case("typeof class extends Array {}", "function"),
     case("`a${one}b`", "a1b"),
     case("``", ""),
     case("-one", "-1"),
@@ -371,6 +372,6 @@ fn the_cases_use_every_kind_of_expression() {
         assert!(parsed.errors.is_empty(), "{:?} in: {source}", parsed.errors);
         seen.extend(parsed.program.exprs.iter().map(|e| kind_name(&e.kind)));
     }
-    assert!(!seen.contains("Error"));
+    assert!(!seen.contains("Error") && !seen.contains("Spread"));
     assert_eq!(seen.len(), KINDS, "kinds in the cases: {seen:?}");
 }
