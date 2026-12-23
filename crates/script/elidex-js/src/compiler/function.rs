@@ -601,6 +601,37 @@ mod tests {
     }
 
     #[test]
+    fn an_error_of_the_binding_is_returned_and_nothing_is_compiled_after_it() {
+        let (program, analysis) = analyze("{ let x; }");
+        let mut func_scopes = build_function_scopes(&analysis).unwrap();
+        let block = (program.body[0], ScopePart::Body);
+        let mut fc = FunctionCompiler::new(0, 0, true);
+        let outer = fc.current_scope_idx;
+        let mut compiled = false;
+        let result = with_scope(
+            &mut fc,
+            &program,
+            &analysis,
+            &mut func_scopes,
+            block,
+            |_, _| {
+                Err(CompileError {
+                    kind: CompileErrorKind::Syntax,
+                    message: "from bind".into(),
+                })
+            },
+            &[],
+            |_, _| {
+                compiled = true;
+                Ok(())
+            },
+        );
+        assert_eq!(result.unwrap_err().message, "from bind");
+        assert!(!compiled);
+        assert_eq!(fc.current_scope_idx, outer);
+    }
+
+    #[test]
     fn functions_are_initialized_after_the_binding_of_the_caller() {
         let (program, analysis) = analyze("{ function g() {} }");
         let mut func_scopes = build_function_scopes(&analysis).unwrap();
