@@ -656,10 +656,8 @@ fn items_keep_the_margins_their_container_assigns() {
 }
 
 /// The sizes of two items with the base sizes 600 and 300 in a 600px container, where the first
-/// is limited to 400. CSS Flexbox 1 §9.7 gives 400 and 200
-/// (`#11-flex-flexible-lengths-not-by-spec-steps`). These are 400 and 300, shrunk by shares of
-/// 2 : 1.
-const SHRUNK: [f32; 2] = [400. - 100. * 2. / 3., 300. - 100. / 3.];
+/// is limited to 400: 600 to share, and the first is frozen at its limit (CSS Flexbox 1 §9.7).
+const SHRUNK: [f32; 2] = [400., 200.];
 
 #[track_caller]
 fn check_shrunk(sizes: [f32; 2], what: &str) {
@@ -668,8 +666,7 @@ fn check_shrunk(sizes: [f32; 2], what: &str) {
 }
 
 /// CSS Flexbox 1 §9.2 step 3: the flex base size does not have the limits of the item in it. If
-/// it had, the shares would be 4 : 3. The spec's sizes are 400 and 200
-/// (`#11-flex-flexible-lengths-not-by-spec-steps`).
+/// it had, the bases would be 400 and 300, and the items would shrink by shares of 4 : 3.
 #[test]
 fn the_flex_base_size_ignores_the_limits_of_the_item() {
     for formatter in FILLING {
@@ -695,8 +692,7 @@ fn the_flex_base_size_ignores_the_limits_of_the_item() {
     }
 }
 
-/// The same on the block axis of the items: the base heights are 600 and 300, and the spec's
-/// sizes 400 and 200 (`#11-flex-flexible-lengths-not-by-spec-steps`).
+/// The same on the block axis of the items: the base heights are 600 and 300.
 #[test]
 fn the_flex_base_size_of_a_column_ignores_the_limits_of_the_item() {
     let (mut dom, body) = page();
@@ -729,7 +725,7 @@ fn the_flex_base_size_of_a_column_ignores_the_limits_of_the_item() {
 /// The `auto` height of a column is worked out from base sizes without the minimum of the item
 /// (CSS Flexbox 1 §9.9.1.1): the bases are 100 and 100 and the first contribution is 300, so the
 /// flex fraction is 200 and the column 300 + 300. With 300 as the first base it would be 400.
-/// The items should be 300 each (`#11-flex-flexible-lengths-not-by-spec-steps`).
+/// Each item grows to 300 (§9.7).
 #[test]
 fn an_auto_column_grows_by_the_base_size_without_the_minimum() {
     let (mut dom, body) = page();
@@ -738,7 +734,7 @@ fn an_auto_column_grows_by_the_base_size_without_the_minimum() {
         ..displayed(Display::Flex)
     };
     let column = child(&mut dom, body, "div", column);
-    for min_height in [Length(300.), Auto] {
+    let items = [Length(300.), Auto].map(|min_height| {
         let style = ComputedStyle {
             flex_grow: 1.,
             min_height,
@@ -746,10 +742,15 @@ fn an_auto_column_grows_by_the_base_size_without_the_minimum() {
         };
         let item = child(&mut dom, column, "div", style);
         child(&mut dom, item, "div", sized(10., 100.));
-    }
+        item
+    });
     run(&mut dom);
-    let height = get_layout(&dom, column).content.size.height;
-    assert!((height - 600.).abs() < 0.05, "{height}");
+    let heights = [column, items[0], items[1]].map(|b| get_layout(&dom, b).content.size.height);
+    let same = heights
+        .iter()
+        .zip([600., 300., 300.])
+        .all(|(a, b)| (a - b).abs() < 0.05);
+    assert!(same, "{heights:?}");
 }
 
 #[test]
