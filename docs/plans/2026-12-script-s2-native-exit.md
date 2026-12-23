@@ -1,9 +1,9 @@
 # S2: custom element reactions run before the method returns
 
-- Draft 3, 2026-12-23. Owner: L3. VM P4 reviewed the engine side of draft 1; its points are worked in. Draft 3 adds the second place of the exit (§2 item 4b), found when the code was read again. Part of `2026-12-script-element-umbrella.md` (§5, §6 row S2).
+- Draft 4, 2026-12-23. Owner: L3. VM P4 reviewed the engine side of draft 1; its points are worked in. Draft 3 adds the second place of the exit (§2 item 4b), and draft 4 the third (item 4c), both found when the code was read again. Part of `2026-12-script-element-umbrella.md` (§5, §6 row S2).
 - Closes `#11-ce-reactions-method-scope-drain` and `#11-ce-element-queue-grouping`.
 - Its prerequisites have landed: S1 (#1091) and the stack guard's PR-1a (#1079), which covers recursion through natives. It should land before VM P4's microtask PR 2 and before R-JS-3, which rewrites `invoke_upgrade`.
-- Base for code cites: `34937f76f`; §2 item 4b and the callers of R5 were read at `742501bef`. Everything here was read, not run.
+- Base for code cites: `34937f76f`; §2 item 4b was read at `742501bef`, item 4c and the callers of R5 at `2b436600b`. Everything here was read, not run.
 
 ## §1. The defect
 
@@ -30,12 +30,15 @@ The reactions of all elements also sit in one flat list. HTML gives each element
    `dataset::try_set`, `dataset::try_delete` and `legacy_own::set_option`. HTML gives these setters and the deleter `[CEReactions]` too. So the exit is one function, `leave_element_queue(mark, kept)`, and these three
    functions call it like the native arm does. It sits in them and not in the bytecode operations, because `Object.defineProperty(el.dataset, …)` reaches the same setter from a native. The other objects with named or indexed
    writes don't touch the DOM (`Storage`), or have no setter. A host object that gets such a setter later has to call the exit; the comment at the function says so.
+   **4c. An exported WebAssembly function** has its own arm in `call_dispatch_rooted`, not the native one. Its module can write to the DOM through elidex's own imports (`set_attribute`, `append_child` and others in
+   `elidex-wasm-runtime`, `host/funcs.rs`), which call the DOM handlers without a native. So this arm calls the same exit. The session and the DOM are lent to the module while it runs, so no page code can run between two imports:
+   the reactions of all of them run when the exported function returns. A module's start function runs inside a native or a task, which have their exit or checkpoint.
 5. **The checkpoint stays for the backup queue**: `flush_ce_reactions` becomes 3 with mark 0, then `drain_microtasks` if a reaction ran. Its callers don't change. `define()` loses its own call; it gets the exit like every other native.
 6. **`customElements.upgrade(root)` queues like everybody else.** Today it runs each constructor inside the method, and the callbacks that follow wait for the checkpoint. In HTML it queues an upgrade reaction for each candidate, and they run at the exit.
 
 ### Invariants, and where they cross
 
-- **R1** A reaction that a native, or a write of item 4b, queued has run when that native or write is over, whether it returns or throws.
+- **R1** A reaction that a native, a write of item 4b, or an exported WebAssembly function queued has run when that call or write is over, whether it returns or throws.
 - **R2** An inner native never runs a queue that only the outer one holds elements in.
 - **R3** An element with a pending reaction is on the stack, or in the share that an exit has taken and is running.
 - **R4** No microtask runs at an exit.
@@ -54,13 +57,14 @@ The reactions of all elements also sit in one flat list. HTML gives each element
 | R3 × cloning | A clone gets no reactions. `elidex-dom-api`'s clone builds a fresh `CustomElementState`, so the new field starts empty; a test pins it |
 | R4 × the checkpoint | Today's flush runs microtasks after every wave. Only the checkpoint keeps that |
 
-**R5, the Rust callers** (read at S1's head; read again before the code). A callback under a native runs with the collector off if it was off when the native was entered, and `gc_enabled` is set back on nowhere else. So only a caller that itself runs with the collector on can lose something. Those are the bytecode operations and the engine's own turns (listeners, timers, reactions, tasks). Nearly all of them call a function the page chose. It may be a script function, which can collect today, so they must root already. Four know that the callee is a native:
+**R5, the Rust callers** (read at S1's head, again at `2b436600b`; read once more if the call paths change before the code). A callback under a native runs with the collector off if it was off when the native was entered, and `gc_enabled` is set back on nowhere else. So only a caller that itself runs with the collector on can lose something. Those are the bytecode operations and the engine's own turns (listeners, timers, reactions, tasks). Nearly all of them call a function the page chose. It may be a script function, which can collect today, so they must root already. These know that the callee is a native, or may be handed one that queues:
 
 | Caller | What it holds across the call | Safe because |
 |---|---|---|
 | `ic_call`, `ic_call_method` | the callee, read again by `populate_call_ic` | `call_dispatch` keeps it on the stack until the exit is over; nothing allocates after that |
 | `do_new`, native path | the new instance | it is `this`, on the stack as above; the result is pushed at once |
-| `construct_synchronous`, native path | the instance allocated earlier | the caller's frame holds it as `new_instance` |
+| `construct_synchronous`, native path | the instance | the caller's frame holds it as `new_instance`, or the function's own stack scope holds the one it allocated |
+| `natives_promise_capability`, over `construct_synchronous` | the constructor and the executor | both are in its stack scope; it pushes the result at once |
 
 The writes of item 4b are entered with the collector on, from `SetElem`, `SetProp`, `DeleteProp` and `DeleteElem`. These have taken the object and the value off the stack, and push the value again afterwards. So these three
 exits keep the object and the value, besides what was thrown. The conversion of the value to a string runs page code before the exit and has the same gap today; that belongs to `#11-vm-operand-rooting-by-construction`.
@@ -86,13 +90,14 @@ Whoever adds such an operation has to add the distinction, and the comment at th
 | WHATWG HTML §4.13.7 Custom element reactions | `[CEReactions]` 1–6 | value; exception | the native arm of `call_dispatch_rooted` | ✓ | yes |
 | WHATWG HTML §3.2.6.6 Embedding custom non-visible data with the data-* attributes | `DOMStringMap` | setter; deleter | `dataset::try_set`, `dataset::try_delete` | ✓ | yes |
 | WHATWG HTML §2.6.4.3 The HTMLOptionsCollection interface | `HTMLOptionsCollection` | indexed setter | `legacy_own::set_option` | ✓ | yes |
+| WHATWG HTML §4.13.7 Custom element reactions | `[CEReactions]` 1–6 | value; exception | the WebAssembly arm of `call_dispatch_rooted`, once for the whole call (item 4c) | elidex's own imports; no HTML text covers them | yes |
 | WHATWG HTML §4.13.7 Custom element reactions | enqueue an element on the appropriate element queue 2, 3 | stack empty; not empty | `ElementQueues` | 2.4 (a microtask) is today's checkpoint | yes |
 | WHATWG HTML §4.13.7 Custom element reactions | invoke custom element reactions 1.1–1.3 | upgrade; callback | `invoke_reactions_above` | ✓ | yes |
 | WHATWG HTML §4.13.5 Upgrades | upgrade an element, step 11's clean-up | exception empties the element's queue | `finalize_failure` | the rest is unchanged | yes |
 | WHATWG HTML §4.13.4 The CustomElementRegistry interface | `upgrade(root)` | each candidate is queued | `lookup.rs` | ✓ | yes |
 | WHATWG HTML §4.13.4 The CustomElementRegistry interface | `define` 18 | candidates are upgraded at the exit | `define.rs` | ✓ | yes |
 
-**Breadth**: K=1, M=8. Single PR.
+**Breadth**: K=1, M=9. Single PR.
 
 ## §4. Cost
 
@@ -108,6 +113,7 @@ Every native call pays for two reads of one atomic number and one comparison. No
 | E1 | `x.setAttribute("a", 1)`, then a read in the next statement | `attributeChangedCallback` has run | red |
 | E2 | the same for `append`, `remove`, `replaceChildren`, `innerHTML`, `adoptNode`, `cloneNode` of a defined element, `classList.add`, `style.setProperty` | each has run at the next statement | red |
 | E2b | `x.dataset.a = 1`, `x.dataset["a"] = 1`, `delete x.dataset.a`, `Object.defineProperty(x.dataset, "a", …)`, and `select.options[0] = o` with a customized `option` | each has run at the next statement | red |
+| E2c | an exported WebAssembly function that calls the import `set_attribute` on `x`; one that then traps | the callback has run at the next statement; the caller of the second gets the trap's error | red |
 | E3 | E1 with a `MutationObserver` on `x` | the callback, then the observer | red |
 | E4 | `Promise.resolve().then(log)`, then `setAttribute`, then a log | callback, log, promise | red |
 | E5 | E4 with `define()` of a name that the page already uses | constructor, log, promise | red |
@@ -127,7 +133,7 @@ Every native call pays for two reads of one atomic number and one comparison. No
 | E16 | the shell toggles `open` on an observed element | the callback runs at the next checkpoint | guard |
 | E17 | a script batch ends with a reaction pending; unbind, bind | no callback, and the element has no old reaction | guard |
 
-Mutants: no exit on the error path → E9. A flat list → E6, E7, E8. The drain left in 3 → E4. `define()` keeps its flush with the drain → E5. No rooting → E13, E13b. No exit in one of the three writes of item 4b → E2b, one part each. Collector switched on → E14. Unbind clears only the stack → E17.
+Mutants: no exit on the error path → E9. A flat list → E6, E7, E8. The drain left in 3 → E4. `define()` keeps its flush with the drain → E5. No rooting → E13, E13b. No exit in one of the three writes of item 4b → E2b, one part each. No exit in the WebAssembly arm → E2c. Collector switched on → E14. Unbind clears only the stack → E17.
 
 ## §6. Existing tests
 
@@ -136,7 +142,7 @@ Tests that read a log in a second `eval` don't notice the change. Those that rea
 
 ## §7. VM P4's answers
 
-1. The native arm of `call_dispatch_rooted` stays the one place for calls (item 4b was found later). GDI-1a/1b don't touch it, and R-JS-3 still goes through it. All callers run inside `with_call_mode`, so the stack never looks empty at the exit (R4).
+1. The native arm of `call_dispatch_rooted` stays the one place for calls to natives (items 4b and 4c were found later). GDI-1a/1b don't touch it, and R-JS-3 still goes through it. All callers run inside `with_call_mode`, so the stack never looks empty at the exit (R4).
 2. There is no stack limit today. VM P4 does the guard's PR-1a first.
 3. One function that S3 extends is the right cut. The checkpoint program does not use this exit. Its PR 2 changes `flush_ce_reactions` to one clean-up per batch, which fits §2 item 5, and leaves `define()` to S2 if S2 lands first (E5).
 4. S2 can go when S1 and the guard have landed.
