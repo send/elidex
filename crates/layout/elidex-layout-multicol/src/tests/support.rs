@@ -74,7 +74,7 @@ pub(super) fn lay_out(dom: &mut EcsDom, owner: Entity) {
         ),
         ..make_input(&fonts)
     };
-    layout_multicol(dom, owner, &input, layout_child_fn);
+    layout_multicol(dom, owner, &input, BLOCK_ONLY);
 }
 
 /// `(text, inline start, block start)` of each line; empty without an `InlineFlow`.
