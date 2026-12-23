@@ -3,6 +3,7 @@
 use crate::arena::NodeId;
 #[allow(clippy::wildcard_imports)]
 use crate::ast::*;
+use crate::atom::Atom;
 use crate::bytecode::opcode::Op;
 use crate::scope::ScopeAnalysis;
 
@@ -11,40 +12,110 @@ use super::function::FunctionCompiler;
 use super::resolve::FunctionScope;
 use super::CompileError;
 
-/// Compile a member property access (after object is on stack).
-pub(super) fn compile_member_property(
+/// The expression inside any number of parentheses.
+pub(super) fn peel_paren(prog: &Program, mut expr: NodeId<Expr>) -> NodeId<Expr> {
+    while let ExprKind::Paren(inner) = prog.exprs.get(expr).kind {
+        expr = inner;
+    }
+    expr
+}
+
+/// The operands of a member Reference on the stack: `[object]` for a named or
+/// private member, `[object key]` for a computed one.
+#[derive(Clone, Copy)]
+pub(super) enum MemberRef {
+    Prop { name: Atom },
+    Elem,
+    Private { name: Atom },
+}
+
+impl MemberRef {
+    /// `[operand -- value]`
+    pub(super) fn emit_get(
+        self,
+        fc: &mut FunctionCompiler,
+        prog: &Program,
+    ) -> Result<(), CompileError> {
+        match self {
+            Self::Prop { name } => {
+                let idx = fc.add_name_u16(prog.interner.get(name))?;
+                let ic = fc.alloc_ic_slot()?;
+                fc.emit_u32_u32(Op::GetProp, idx, ic);
+            }
+            Self::Elem => fc.emit(Op::GetElem),
+            Self::Private { name } => {
+                let idx = fc.add_name_u16(prog.interner.get(name))?;
+                fc.emit_u32(Op::GetPrivate, idx);
+            }
+        }
+        Ok(())
+    }
+
+    /// `[operand -- value]`
+    pub(super) fn emit_delete(
+        self,
+        fc: &mut FunctionCompiler,
+        prog: &Program,
+    ) -> Result<(), CompileError> {
+        match self {
+            Self::Prop { name } => {
+                let idx = fc.add_name_u16(prog.interner.get(name))?;
+                fc.emit_u32(Op::DeleteProp, idx);
+            }
+            Self::Elem => fc.emit(Op::DeleteElem),
+            // Deleting a private member is not lowered: the result is `true`.
+            Self::Private { .. } => {
+                fc.emit(Op::Pop);
+                fc.emit(Op::PushTrue);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// `[object -- object key?]`
+pub(super) fn compile_member_key(
     fc: &mut FunctionCompiler,
     prog: &Program,
     analysis: &ScopeAnalysis,
     func_scopes: &mut [FunctionScope],
     property: &MemberProp,
     computed: bool,
-) -> Result<(), CompileError> {
-    match property {
-        MemberProp::Identifier(name) if !computed => {
-            let name_u16 = prog.interner.get(*name);
-            let idx = fc.add_name_u16(name_u16)?;
-            let ic = fc.alloc_ic_slot()?;
-            fc.emit_u32_u32(Op::GetProp, idx, ic);
+) -> Result<MemberRef, CompileError> {
+    Ok(match property {
+        MemberProp::Identifier(name) if !computed => MemberRef::Prop { name: *name },
+        MemberProp::Identifier(name) => {
+            // computed identifier — compile as string key
+            let idx = fc.add_name_u16(prog.interner.get(*name))?;
+            fc.emit_u32(Op::PushConst, idx);
+            MemberRef::Elem
         }
         MemberProp::Expression(e) => {
             compile_expr(fc, prog, analysis, func_scopes, *e)?;
-            fc.emit(Op::GetElem);
+            MemberRef::Elem
         }
-        MemberProp::Identifier(name) => {
-            // computed identifier — compile as string key
-            let name_u16 = prog.interner.get(*name);
-            let idx = fc.add_name_u16(name_u16)?;
-            fc.emit_u32(Op::PushConst, idx);
-            fc.emit(Op::GetElem);
-        }
-        MemberProp::PrivateIdentifier(name) => {
-            let name_u16 = prog.interner.get(*name);
-            let idx = fc.add_name_u16(name_u16)?;
-            fc.emit_u32(Op::GetPrivate, idx);
-        }
+        MemberProp::PrivateIdentifier(name) => MemberRef::Private { name: *name },
+    })
+}
+
+/// `[ -- object? object key?]`: with `keep_receiver`, a copy of the object
+/// stays below the Reference's operands.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn compile_member_ref(
+    fc: &mut FunctionCompiler,
+    prog: &Program,
+    analysis: &ScopeAnalysis,
+    func_scopes: &mut [FunctionScope],
+    object: NodeId<Expr>,
+    property: &MemberProp,
+    computed: bool,
+    keep_receiver: bool,
+) -> Result<MemberRef, CompileError> {
+    compile_expr(fc, prog, analysis, func_scopes, object)?;
+    if keep_receiver {
+        fc.emit(Op::Dup);
     }
-    Ok(())
+    compile_member_key(fc, prog, analysis, func_scopes, property, computed)
 }
 
 pub(super) enum CallSite {
@@ -113,6 +184,59 @@ pub(super) fn compile_arguments(
     Ok(())
 }
 
+/// `[ -- this callee]` for [`CallSite::Method`], `[ -- callee]` for
+/// [`CallSite::Plain`], nothing for [`CallSite::Super`].
+///
+/// ECMA-262 §13.3.6.2: a property Reference supplies `this`. Parentheses and
+/// optional chains hand that Reference on (§13.2.9.2, §13.3.9.1).
+pub(super) fn compile_callee(
+    fc: &mut FunctionCompiler,
+    prog: &Program,
+    analysis: &ScopeAnalysis,
+    func_scopes: &mut [FunctionScope],
+    callee: NodeId<Expr>,
+) -> Result<CallSite, CompileError> {
+    Ok(match &prog.exprs.get(peel_paren(prog, callee)).kind {
+        ExprKind::Member {
+            object,
+            property,
+            computed,
+        } => {
+            compile_member_ref(
+                fc,
+                prog,
+                analysis,
+                func_scopes,
+                *object,
+                property,
+                *computed,
+                true,
+            )?
+            .emit_get(fc, prog)?;
+            CallSite::Method
+        }
+        ExprKind::OptionalChain { base, chain }
+            if matches!(chain.last(), Some(OptionalChainPart::Member { .. })) =>
+        {
+            compile_optional_chain(
+                fc,
+                prog,
+                analysis,
+                func_scopes,
+                *base,
+                chain,
+                ChainUse::Callee,
+            )?;
+            CallSite::Method
+        }
+        ExprKind::Super => CallSite::Super,
+        _ => {
+            compile_expr(fc, prog, analysis, func_scopes, callee)?;
+            CallSite::Plain
+        }
+    })
+}
+
 /// Compile a call expression (`callee(args)`, method calls, and `super(...args)`).
 pub(super) fn compile_call_expr(
     fc: &mut FunctionCompiler,
@@ -122,77 +246,90 @@ pub(super) fn compile_call_expr(
     callee: NodeId<Expr>,
     arguments: &[Argument],
 ) -> Result<(), CompileError> {
-    // Check if it's a method call (obj.method()).
-    let callee_expr = prog.exprs.get(callee);
-    let site = if let ExprKind::Member {
-        object,
-        property,
-        computed,
-    } = &callee_expr.kind
-    {
-        // Method call: push receiver, then callee.
-        compile_expr(fc, prog, analysis, func_scopes, *object)?;
-        fc.emit(Op::Dup); // keep receiver for CallMethod
-        compile_member_property(fc, prog, analysis, func_scopes, property, *computed)?;
-        CallSite::Method
-    } else if matches!(callee_expr.kind, ExprKind::Super) {
-        CallSite::Super
-    } else {
-        compile_expr(fc, prog, analysis, func_scopes, callee)?;
-        CallSite::Plain
-    };
+    let site = compile_callee(fc, prog, analysis, func_scopes, callee)?;
     compile_arguments(fc, prog, analysis, func_scopes, arguments, site)
 }
 
-/// Compile an optional chain expression (`base?.chain`).
-pub(super) fn compile_optional_chain_expr(
+/// What consumes the result of an optional chain.
+#[derive(Clone, Copy)]
+pub(super) enum ChainUse {
+    /// `[ -- value]`
+    Value,
+    /// `[ -- this callee]`; the last part is a member access.
+    Callee,
+    /// `[ -- deleted]`; the last part is a member access.
+    Delete,
+}
+
+/// Compile an optional chain expression (`base?.chain`), §13.3.9.
+///
+/// The value `?.` tests is on top of the stack, above the receiver when the
+/// chain starts with a call of a property Reference.
+pub(super) fn compile_optional_chain(
     fc: &mut FunctionCompiler,
     prog: &Program,
     analysis: &ScopeAnalysis,
     func_scopes: &mut [FunctionScope],
     base: NodeId<Expr>,
     chain: &[OptionalChainPart],
+    chain_use: ChainUse,
 ) -> Result<(), CompileError> {
-    // Compile base. Result on stack: [base_value]
-    compile_expr(fc, prog, analysis, func_scopes, base)?;
-    // Dup for nullish check: [base_value base_value]
-    fc.emit(Op::Dup);
-    // JumpIfNullish peeks (does not pop). If nullish → jump to null_path.
-    let null_path_patch = fc.emit_jump(Op::JumpIfNullish);
-    // Not nullish — pop the dup, leaving original value: [base_value]
-    fc.emit(Op::Pop);
-    // Compile chain parts on the base value.
+    let mut has_receiver = if matches!(chain.first(), Some(OptionalChainPart::Call(_))) {
+        let site = compile_callee(fc, prog, analysis, func_scopes, base)?;
+        matches!(site, CallSite::Method)
+    } else {
+        compile_expr(fc, prog, analysis, func_scopes, base)?;
+        false
+    };
+    let receiver_under_test = has_receiver;
+    // JumpIfNullish peeks, so the tested value stays for the chain.
+    let short_patch = fc.emit_jump(Op::JumpIfNullish);
     for (i, part) in chain.iter().enumerate() {
         match part {
             OptionalChainPart::Member { property, computed } => {
-                // If the next part is a Call, keep the receiver for
-                // CallMethod so that `obj?.method()` binds `this`
-                // correctly to `obj`.
-                let next_is_call = matches!(chain.get(i + 1), Some(OptionalChainPart::Call(_)));
-                if next_is_call {
-                    fc.emit(Op::Dup); // keep receiver
+                let last = i + 1 == chain.len();
+                has_receiver = matches!(chain.get(i + 1), Some(OptionalChainPart::Call(_)))
+                    || (last && matches!(chain_use, ChainUse::Callee));
+                if has_receiver {
+                    fc.emit(Op::Dup);
                 }
-                compile_member_property(fc, prog, analysis, func_scopes, property, *computed)?;
+                let member =
+                    compile_member_key(fc, prog, analysis, func_scopes, property, *computed)?;
+                if last && matches!(chain_use, ChainUse::Delete) {
+                    member.emit_delete(fc, prog)?;
+                } else {
+                    member.emit_get(fc, prog)?;
+                }
             }
             OptionalChainPart::Call(arguments) => {
-                let site = if i > 0 && matches!(chain[i - 1], OptionalChainPart::Member { .. }) {
+                let site = if has_receiver {
                     CallSite::Method
                 } else {
                     CallSite::Plain
                 };
                 compile_arguments(fc, prog, analysis, func_scopes, arguments, site)?;
+                has_receiver = false;
             }
         }
     }
-    // Result is on stack: [chain_result]. Jump to end.
     let end_patch = fc.emit_jump(Op::Jump);
-    // Null path: stack is [base_value base_value] (dup still there).
-    fc.patch_jump(null_path_patch);
-    // Pop both copies, push undefined.
+    fc.patch_jump(short_patch);
     fc.emit(Op::Pop);
-    fc.emit(Op::Pop);
-    fc.emit(Op::PushUndefined);
-    // End: stack has exactly 1 value.
+    if receiver_under_test {
+        fc.emit(Op::Pop);
+    }
+    match chain_use {
+        // §13.3.9.1 step 3.a.
+        ChainUse::Value => fc.emit(Op::PushUndefined),
+        // Not a Reference, so `this` is undefined (§13.3.6.2 step 2.a); the
+        // arguments are evaluated before the call throws.
+        ChainUse::Callee => {
+            fc.emit(Op::PushUndefined);
+            fc.emit(Op::PushUndefined);
+        }
+        // `delete` of a value that is not a Reference (§13.5.1.2 step 2).
+        ChainUse::Delete => fc.emit(Op::PushTrue),
+    }
     fc.patch_jump(end_patch);
     Ok(())
 }
