@@ -8,8 +8,9 @@ Layout · slot `#11-multicol-nested-balance-exponential`, narrowed by PM 2723 A3
 Revision 3, 2026-12-23. It applies the Codex plan review of a6d67ed72 (REVISE, IMP 3; PM records,
 handoff/codex-lanes/dom/gate-a6d67ed7.md) and PM 2729 / PM 2730. The search's probe and trials now run at a fixed
 origin (§5.9). A cut-off anywhere below a search is reported to it, and such a search is not remembered (§5.4). The
-linear cost has a second and a third condition (§6). **One question is open and must be answered before code: §10.2
-O7.** The code cited here is the same at 0d1f69185: no file under crates/layout, crates/core or crates/css changed
+linear cost has a second and a third condition (§6). The final pass needs a prerequisite PR,
+`#11-block-stack-cursor-absolute-coordinates` (§10.1, PM 2737 O7). The code cited here is the same at 0d1f69185: no
+file under crates/layout, crates/core or crates/css changed
 since 9e06a7d52 (`git diff --stat`). §11 maps the findings. Rev 1: 6bfff6643. Rev 2: a6d67ed72.
 
 "Read" marks a fact taken from the source at 9e06a7d52. "Derived" marks a number worked out from the code and
@@ -413,7 +414,10 @@ engine is labelled as one and not attributed to a specification):
   empty branch of `fill_columns_balanced` (`total_height <= 0`) run a final non-probe pass. Whichever of the two
   PRs lands second makes that final non-probe pass the last pass of an `Empty` outcome, in place of the placing pass,
   for a miss and a hit alike (W).
-- **After the answer to §10.2 O7**, and after the PR it asks for, if it asks for one.
+- **After `#11-block-stack-cursor-absolute-coordinates`** (Owner Layout; PM 2737 O7): block stacking adds its cursor
+  relative to its own start, so a break compares the same sum at every position. **§5.9 is reviewed again once that PR
+  has landed**, before this plan's code: part of the frame may then be unnecessary, and the text here describes main
+  without it.
 
 ### §5.9 The frame of the probe and the trials
 
@@ -451,11 +455,11 @@ so inside one trial of the outer search everything is a function of the outer ke
 
 - The resolved height, where the f32 sum of the content at the real position differs from the sum at 0. That needs a
   position or sizes that are not exact at that magnitude; whole-pixel lengths and positions are exact and change
-  nothing. The difference is the rounding itself, or, where it decides whether a trial runs or fits, up to the
+  nothing. PM 2737 accepts this difference. The difference is the rounding itself, or, where it decides whether a trial runs or fits, up to the
   interval at which the search stops (1.5 against 1.9999 above, at y = 8192).
-- The number of columns of the final pass, which still sums at the real position. This is a defect the frame brings in,
-  and it is not worked round here: §10.2 O7.
-- Content whose extent depends on the scroll edges (§4): its trials no longer see them (§10.2 O7).
+- The number of columns of the final pass, as long as it sums at the real position. The prerequisite PR of §5.8 removes
+  this before the frame lands (§10.1, PM 2737 O7).
+- Content whose extent depends on the scroll edges (§4): its trials no longer see them (§10.1, PM 2737 O7).
 
 **Existing tests that could move:** those with a balanced container at a fractional position, or with fractional sizes
 at a position other than 0. None was found (read): this crate's tests lay the container out at (0, 0), and their
@@ -502,8 +506,18 @@ A container that is the first child of its parent's columns meets condition 2 (�
 may not: when it overflows the column, the fill breaks before it and lays it out again at the top of the next column.
 Where that happens in a trial pass only, f_k stays 1 and each such trial adds one replay (case M3 (a)).
 A formatter between two levels that lays its item out more than once (flex, grid, table cells, the frame probe of a
-scroll container) breaks condition 2 as well. That factor exists without any multicol and belongs to those formatters
-(E2), so the slot below does not take it.
+scroll container) breaks condition 2 as well. That factor exists without any multicol, so the slot below does not take
+it (E2). Its receivers (PM 2737):
+
+- The layouts that flex, grid and tables run to measure an item's or a cell's width:
+  `#11-intrinsic-contribution-producer` (PR 5, PR 4 and PR 2 of docs/plans/2026-12-intrinsic-contribution-producer.md).
+- The second layout of a table cell: `#11-nested-table-cells-laid-out-twice`.
+- The second layout of a flex item whose cross size is auto (the cross-size probe, then the placing layout, both in
+  flex algo.rs) and of a grid item (`row_contributions`, then the placing layout in grid position.rs):
+  `#11-nested-flex-grid-items-laid-out-twice` (Owner Layout).
+- A scroll container's frame probe needs none: a layout that already has `scroll_limits.measuring` does not run it
+  again (`dispatch_layout_child`), so its factor grows with the depth and does not double per level (§9 of the intrinsic
+  plan).
 
 **Outside the conditions the cost is exponential in depth.** All three shapes go to
 `#11-multicol-nested-balance-residual-cost` (Owner Layout, Re-eval 2027-03-31; PM 2730). The narrowed
@@ -570,7 +584,7 @@ derives it pass by pass.
 | M5 (b) (PM 2730, IMP 2: a descendant's fill is cut off; the review's example) | C₁ (`column-count: 2`, balanced, auto height) with children [100px block, C₂]; C₂ (`column-count: 2`, balanced, `height: 10px`) with one child D (`column-count: 2; column-fill: auto; height: 100%`), which has 1002 children with `height: 11px`. One layout of C₁ at offset (0, 500), memo on | C₁: total 110, low 55, high 110, so 6 trials; its last pass reports the cut-off, so 1 + 6 + 1 + 2 = 10 passes. In each the 100px block goes first and C₂ is laid out once: 10 layouts of C₂, `Probe` 10, `Replay` 0. Each search of C₂ has 4 passes (no trial, since low = high = 10). D balances in C₂'s `Probe` and `Place`, with one key: `Probe` 1, `Replay` 19. D's children 1001 and 1002 have content y = 500 + 499 · 11 = 5989 and 500 + 500 · 11 = 6000, their places in D's second balanced column below C₂'s final position (500), as on main. Red without the report: C₂ has `Probe` 1 and `Replay` 7, and the two stay at 5489 and 5500. (The review's offset 0 would not show it here, because C₂'s final position is then the frame's origin) |
 | M6 (unwind) | N(2) with a test `layout_child` that panics on the 13th dispatch of the innermost block (in C₁'s second pass, when C₂ holds a memo and C₁ holds the marker), run under `catch_unwind`; then the same DOM laid out again without the panic | After the unwind: entities holding `ColumnBalanceMemo` or `BalanceSearch`: 0. The second layout gives the counts of N(2): `Probe` 1 for C₁ and C₂, `Replay` 0 and 11, innermost 23 |
 | M7 (a) (PM 2730, IMP 1: the frame; the review's example) | C₁ with children [8192px block, C₂]; C₂ with one 1.9999px block; both `column-count: 2`, balanced, auto height, no gap; one layout of C₁ at (0, 0), memo on and with `MEMO_DISABLED` | C₂'s total in the frame is 1.9999 (f32) at every position, low = 1, no trial. C₂: content height 1.9999, one column, `Probe` 1, `Trial` 0, `Replay` 11 (12 layouts, p = 2); innermost block 13. C₁: total 8194, low = 4097, every trial fits, height 4097 + 4097/1024 = 4101.0009765625. Snapshots of the two DOMs are equal. Red with the search at the real position: the memo returns 1.5 with two columns |
-| M7 (b) (the height does not depend on the position) | C₂ of (a) alone, laid out at offset (0, 0) and at (0, 8192) | Content height 1.9999 at both. On main: 1.9999 and 1.5. The column count at 8192 is O7's (§10.2) and is asserted once that is decided |
+| M7 (b) (the height does not depend on the position) | C₂ of (a) alone, laid out at offset (0, 0) and at (0, 8192) | Content height 1.9999 at both. On main: 1.9999 and 1.5. One column at both, because the prerequisite PR of §5.8 makes the final pass's sum independent of the position |
 | M7 (c) (an empty outcome is placed) | A balanced container with one `height: 0` block, laid out at offset (30, 500) | `Probe` 1, `Place` 1, `Trial` 0, `Final` 0. The block's content origin is (30, 500). Red without the placing pass: (0, 0) |
 | M7 (d) (no scroll edges in the frame) | The container of M2 (b), laid out with `scroll_limits.y = Some(ScrollEdge::Low(0.0))`; the test's `layout_child` records `input.scroll_limits.y` | 11 dispatches of the block with `None` (probe and 10 trials), then 1 with `Some` (the final pass) |
 | M8 (PM 2730, IMP 3: re-placement; the review's shape) | C₁ … C₄, each `column-count: 2; column-gap: 0; column-fill: balance; height: 100px`, children [100px block, C_{k+1}]; C₄'s second child is a 100px block, the leaf. Memo on, and with `MEMO_DISABLED` | Layouts of C₁…C₄: 1, 3, 7, 15 (n(k+1) = 2n(k) + 1), leaf 31. Per container: `Probe` 1, `Trial` 0, `Final` 1, `Replay` 0, 2, 6, 14. Memo off: 1, 3, 9, 27, leaf 81. Snapshots are equal. The case measures the shape outside condition 2 of §6; it changes when `#11-multicol-nested-balance-residual-cost` lands |
@@ -629,7 +643,7 @@ Where a search gives 0 hits and so decides a claim, a control is listed.
   table (two) and multicol lib.rs, and `finish_initial_positions`; each is under a `!is_probe` gate (read), except the
   call of `finish_initial_positions` that runs after the root's layout.
 - `git grep -n 'compute_content_extent' -- crates/shell/elidex-shell/src/content/scroll.rs` finds the reader of raw
-  `LayoutBox`es named in §10.2 O7.
+  `LayoutBox`es named in §10.1, PM 2737 O7.
 - `git diff --stat 9e06a7d52 0d1f69185` lists only crates/script/elidex-js, crates/shell/elidex-shell/src/app and
   docs/architecture/shell.md.
 - `git grep -n 'layout_generation' -- crates/layout/elidex-layout-table/src/tracks.rs` finds the `RowTracks`
@@ -678,52 +692,22 @@ Where a search gives 0 hits and so decides a claim, a control is listed.
 | PM 2723 A3-1 | The linear cost has a condition (no nested block size depends on the enclosing trial height). `#11-multicol-nested-balance-exponential` is narrowed to that case. New slot (Owner Layout, Re-eval 2027-03-31) for percentage heights, where the result depends on the trial height, so no key can reuse it (§6); renamed and widened by PM 2730 | PM 2723 |
 | PM 2723 A3-2 | PM 2711 accepted one per-PR unit; the plan cites PM 2711 and not the coverage-map verdict (§3) | PM 2723 |
 | PM 2723, the rest | The M3 count correction (13 / 12 / 24) and the 19 MINs of the review, with no new scope (§11) | PM 2723 |
-
 | PM 2729 O1 | The memo reads the version's tree part now, and the scope carries what the version lacks: a style part, component writes (until `#11-ecs-component-write-capability`) and the viewport. The available size and depth are inputs of one layout call and stay key fields. **Whichever of BX-2c and this PR lands second adds BX-2c's style generation (BX-2 plan §7.3) to the key and switches from the per-entity copy to the World counter.** The copy does not move for flat-tree children reached through a `<slot>` in a shadow tree; inside a scope nothing writes the tree after BX-2b. No second version is created here | PM 2729 |
 | PM 2729 O2 | D5 asks for a BX-0 census row and a place in BX-1's closed set; neither exists in code at 9e06a7d52. Whichever lands second (this PR, or BX-0 / BX-1) adds `ColumnBalanceMemo` and `BalanceSearch`; this PR names them in its description | PM 2729 |
 | PM 2729 O3 | New slot `#11-multicol-balance-before-spanner` (Owner Layout, Re-eval 2027-03-31). CSS Multicol 1 §7.1 lets `column-fill` govern only content that "does not immediately precede a spanner"; `layout_normal_segment` sends `(Some(h), ColumnFill::Auto)` to the sequential path without that test (lib.rs:337–341). Pre-existing, in a branch this PR does not touch. Trigger: the next change to `layout_normal_segment` | PM 2729 |
 | PM 2729 O4 | `balance-all` goes into `#11-multicol-fragmentation`: it differs from `balance` only in fragmented contexts (CSS Multicol 1 §7.1) | PM 2729 |
 | PM 2729 O5 | A search with a cut-off is not remembered: accepted, because state equality (the #292 class) outweighs reuse. The remaining cost goes to `#11-multicol-nested-balance-residual-cost` | PM 2729 |
 | PM 2729 O6 | The "New fragment × available width" row of docs/plans/2026-11-multicol-definite-lengths.md (§2) resumes a column group on another page. The row names `#11-multicol-fragmentation` as its prerequisite (edited on this branch) | PM 2729 |
-| PM 2730, IMP 1 | The search's trial passes, the probe included, run at a fixed origin (0, 0), and only the last pass places at the real position (§5.9). The origin in the key is rejected. Where the fixed origin does not hold is not worked round: §10.2 O7 | PM 2730 |
+| PM 2730, IMP 1 | The search's trial passes, the probe included, run at a fixed origin (0, 0), and only the last pass places at the real position (§5.9). The origin in the key is rejected. Where it does not hold is not worked round: PM 2737 O7 below | PM 2730 |
 | PM 2730, IMP 2 | A cut-off is reported to the enclosing searches, and a search that contains one is not remembered (§5.4) | PM 2730 |
 | PM 2730, IMP 3 | "Each pass lays the next level out exactly once" is a condition of the linear cost (§6); M8 measures the shape that breaks it | PM 2730 |
 | PM 2730, slot | `#11-multicol-nested-balance-residual-cost` (Owner Layout, Re-eval 2027-03-31) replaces the name of PM 2723 A3-1 and collects three shapes: percentage heights, a search cut off at the column cap, re-placement at a column break | PM 2730 |
+| PM 2737 O7 | **The final pass needs a prerequisite PR.** The search finds a height that fits at (0, 0), but the final pass adds at the real position, because `stack_block_children` keeps an absolute cursor. Its sum can come out above the height, and it then breaks once more than the search did. Example (derived, checked in f32): one column, two 60.35px blocks, content at y = 1000.3: 120.69999695 in the frame, 120.70001221 at 1000.3, so the second block lands in an overflow column. On main both fit. Decision: `stack_block_children` keeps its cursor relative to its own start and adds the start only where it writes a position. That is `#11-block-stack-cursor-absolute-coordinates` (Owner Layout), one PR before this one. Rejected: running the final pass in the frame and shifting the result, which also moves boxes that this layout did not write (a hidden subtree keeps its old boxes, and `compute_content_extent` reads them), and accepting the regression. One corner stays: an in-flow grid item that overflows its area is placed by the edges of the real scrollport, which the frame does not have, so its extent in the final pass can differ from the trials; the nested height stays a function of the key | PM 2737 |
+| PM 2737, accepted | A search with a cut-off costs more than today, (p + 2)^d against p^d, and the resolved height of a multicol at a fractional position can differ from main. A correct result comes first | PM 2737 |
 
 ### §10.2 Open
 
-**O7. Where the fixed origin does not hold: the final pass. It must be answered before code.**
-
-The search finds a height that fits at (0, 0). The final pass still adds at the real position, so its sum can come
-out above that height, and it then breaks once more than the search did. On main the search and the final pass add at
-the same position, so this cannot happen there.
-
-- **Example (derived).** `column-count: 1`, auto height, two 60.35px blocks, content at y = 1000.3. In the frame the
-  total is 120.69999695, and low = high, so that is the height. At 1000.3 the two blocks consume 120.70001221. The final
-  pass breaks before the second block and puts it in an overflow column at x = 600, outside the container. On main the
-  height is 120.70001221 and both blocks are in one column.
-- **How often.** It needs a height with no slack: a used column count of 1 without a `max-height` that binds, a single
-  monolithic child that is the whole content, or an interval below 1. There it is common: in a script of 20 000 cases
-  (three heights with two decimals, a random position up to 3000) the sum came out higher in about one in three. A
-  search that ran trials usually has slack. The effect ranges from an empty extra column, for which render draws a
-  column rule, to a displaced last child. It hits multicols that are not nested.
-- **A second effect.** The number of columns of a final pass can then differ between two positions, so a hit could be
-  cut off at the cap where the remembered pass was not (§5.4 assumes that it is not).
-- **A second place: scroll edges.** An in-flow grid item that overflows its area is placed by the edges of the real
-  scrollport (§4). The final pass reads them, the frame has none, so in that corner the content of the final pass can
-  have another extent than in the trials. The nested height itself stays a function of the key.
-
-| Option | What it does | Against it |
-|---|---|---|
-| (a) `stack_block_children` keeps its cursor relative to its own start, and adds the start only where it writes a position | The consumed size that a break compares is then the same sum at every position, for every block container. It removes the cause, and M7's difference on main with it | One crate up (elidex-layout-block): a PR of its own before this one, and it changes f32 results of every block. Floats and clearance need the same treatment, because `FloatContext` holds absolute positions shared with ancestors. The scroll-edge corner stays |
-| (b) The final pass also runs in the frame, and the column shift that places columns 1 and later places column 0 too | The final pass repeats the last fitting sums exactly. Stays in this crate | The shift moves every box of the subtree, also those this layout did not write (a hidden subtree keeps its old boxes). They would drift by the container's position on each layout, and the shell's scroll extent reads them (`compute_content_extent`), so `#11-layout-box-retained-after-display-none` must land first. Positioned descendants of the final pass would need translated scroll edges |
-| (c) Accept | Nothing more to build | A visible regression on main for ordinary fractional positions |
-
-**Recommendation: (a), as a prerequisite PR.** The rounding comes from adding in absolute coordinates, and (a) stops
-that where it happens; the frame stays, for floats and scroll edges. With (a) the last two bullets above remain only for
-columns with floats and for the scroll-edge corner, and this plan's text does not change except M7 (b), which then
-asserts one column. **Why it is the PM's:** PM 2730 asks that such a place be brought back and not worked round; (a)
-adds a PR before this one, and (c) accepts a regression.
+None.
 
 ## §11. Where the findings of the Codex review landed
 
@@ -732,7 +716,7 @@ holds. The map of the first review (6bfff6643) is §11 of a6d67ed72; where the t
 
 | Finding | Where |
 |---|---|
-| IMP 1 (the start position changes the search's result) | §5.9; §1; §2 K; §4 (rounding, `scroll_limits`); §5.2 (left out: position and scroll edges); §5.4 (last pass and placing pass); M7; the remaining gap is §10.2 O7 |
+| IMP 1 (the start position changes the search's result) | §5.9; §1; §2 K; §4 (rounding, `scroll_limits`); §5.2 (left out: position and scroll edges); §5.4 (last pass and placing pass); M7; the remaining gap is §10.1, PM 2737 O7 |
 | IMP 2 (a descendant's cut-off leaves boxes on a hit) | §5.4 (report, read, placing); §5.1 (`cut_off`); §2 W, K × W, S × W, W × C; §6 condition 3; §8 E4; M5 (b) |
 | IMP 3 (re-placement doubles per level) | §6 (recurrence, condition 2); §2 C; §3.1; §8 E5; M8 |
 | PM 2729 O1 to O6 | §10.1 |
