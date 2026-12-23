@@ -57,9 +57,8 @@ rust:
   # which this file defines (fail-fast, test threads, the slow-test
   # liveness bound), so a change to it changes what that step does.
   - '.config/nextest.toml'
-  # No clippy config is tracked (ADR #36: no MSRV during development);
-  # one added at the root (either spelling clippy reads) changes what
-  # clippy checks, so it runs the jobs. Per-crate ones fall under crates/**.
+  # Root Clippy configuration affects every crate. Cover both spellings.
+  # Per-crate configuration falls under crates/**.
   - 'clippy.toml'
   - '.clippy.toml'
   # Likewise no cargo config is tracked; one added at the root (either

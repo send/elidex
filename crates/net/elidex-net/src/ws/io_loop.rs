@@ -172,6 +172,10 @@ pub(super) async fn ws_io_loop(
         None
     };
     let connect_fut = async {
+        use tungstenite::client::IntoClientRequest;
+        // Validate headers before starting the transport, as the combined
+        // handshake helper does.
+        let request = request.into_client_request().ok()?;
         if !matches!(url.scheme(), "ws" | "wss") {
             return None;
         }

@@ -9,7 +9,7 @@ check_clients() {
         /^\[\[package\]\]/ { owner = ""; deps = 0 }
         /^name = "(elidex-net|elidex-navigation|elidex-shell)"/ {
             owner = $3
-            seen[owner] = 1
+            if (!(owner in seen)) { seen[owner] = 1; count++ }
         }
         /^dependencies = \[/ { deps = 1 }
         /^\]/ { deps = 0 }
@@ -24,7 +24,7 @@ check_clients() {
             }
         }
         END {
-            if (length(seen) != 3) {
+            if (count != 3) {
                 print "Expected all three browser network and shell packages" > "/dev/stderr"
                 exit 2
             }
@@ -34,7 +34,12 @@ check_clients() {
 }
 check_clients Cargo.lock
 # Exercise the same parser on a version-qualified edge in an existing package.
-if sed '/^name = "elidex-shell"$/,/^\]$/s/^dependencies = \[$/dependencies = [\n "reqwest 0.13.0",/' Cargo.lock | check_clients 2>/dev/null; then
-    echo "network client check missed its positive control" >&2
+status=0
+awk '/^name = "elidex-shell"$/ { shell = 1 }
+    { print }
+    shell && /^dependencies = \[/ { print " \"reqwest 0.13.0\","; shell = 0 }' Cargo.lock |
+    check_clients 2>/dev/null || status=$?
+if [ "$status" -ne 1 ]; then
+    echo "network client check expected a rejected direct dependency, got $status" >&2
     exit 1
 fi
