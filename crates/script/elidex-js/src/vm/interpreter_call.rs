@@ -345,7 +345,8 @@ impl VmInner {
     /// Entry precondition: `this`, `args` and the callee whose
     /// `upvalue_ids` these are must be rooted by the caller — reached only
     /// from [`Self::call_dispatch`] (whose entry scope roots all three) and
-    /// `run_function` (no callee object, `undefined` `this`, no arguments).
+    /// `run_function` (no callee object, the global object — a GC root — as
+    /// `this`, no arguments).
     /// A new caller must go through `call_dispatch` instead.
     #[allow(clippy::too_many_lines)] // generator + async + regular frame paths
     pub(super) fn call_internal(

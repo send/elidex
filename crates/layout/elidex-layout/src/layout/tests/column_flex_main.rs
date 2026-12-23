@@ -463,17 +463,12 @@ fn a_row_in_a_vertical_writing_mode_has_the_same_rule() {
     }
 }
 
-/// An auto height has no space for a collapsed item (§4.4), and its siblings keep their size.
+/// An auto height has no space for a collapsed item (§4.4), which stands at the main-start edge.
 #[test]
 fn an_auto_height_leaves_out_a_collapsed_item() {
     let collapsed = "height:30px;visibility:collapse";
     check(&[
-        (
-            "",
-            &["height:50px", collapsed],
-            50.,
-            &[[0., 50.], [50., 0.]],
-        ),
+        ("", &["height:50px", collapsed], 50., &[[0., 50.], [0., 0.]]),
         (
             "",
             &[collapsed, "flex:1>height:50px"],
@@ -484,7 +479,7 @@ fn an_auto_height_leaves_out_a_collapsed_item() {
             "min-height:300px;justify-content:center",
             &["height:50px", collapsed],
             300.,
-            &[[125., 50.], [175., 0.]],
+            &[[125., 50.], [0., 0.]],
         ),
     ]);
 }

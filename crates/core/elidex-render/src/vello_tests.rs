@@ -1,23 +1,25 @@
+use std::sync::Arc;
+
 use super::*;
+use elidex_text::FontDatabase;
+use vello::peniko::FontData;
 
 #[test]
 fn empty_display_list_builds_empty_scene() {
     let mut scene = Scene::new();
-    let mut fc = HashMap::new();
     let dl = DisplayList::default();
-    build_scene(&mut scene, &dl, &mut fc);
+    build_scene(&mut scene, &dl);
     // Scene was constructed without panic — smoke test passes.
 }
 
 #[test]
 fn solid_rect_builds_scene() {
     let mut scene = Scene::new();
-    let mut fc = HashMap::new();
     let dl = DisplayList(vec![DisplayItem::SolidRect {
         rect: Rect::new(10.0, 20.0, 100.0, 50.0),
         color: CssColor::RED,
     }]);
-    build_scene(&mut scene, &dl, &mut fc);
+    build_scene(&mut scene, &dl);
     // Scene contains data (encoding is non-empty).
 }
 
@@ -25,7 +27,6 @@ fn solid_rect_builds_scene() {
 fn image_builds_scene() {
     use elidex_plugin::background::{BgRepeat, BgRepeatAxis};
     let mut scene = Scene::new();
-    let mut fc = HashMap::new();
     let dl = DisplayList(vec![DisplayItem::Image {
         painting_area: Rect::new(10.0, 20.0, 100.0, 50.0),
         pixels: Arc::new(vec![255u8; 4 * 2 * 2]), // 2×2 white
@@ -40,41 +41,38 @@ fn image_builds_scene() {
         gap: Size::ZERO,
         opacity: 1.0,
     }]);
-    build_scene(&mut scene, &dl, &mut fc);
+    build_scene(&mut scene, &dl);
     // Should not panic — smoke test.
 }
 
 #[test]
 fn rounded_rect_builds_scene() {
     let mut scene = Scene::new();
-    let mut fc = HashMap::new();
     let dl = DisplayList(vec![DisplayItem::RoundedRect {
         rect: Rect::new(10.0, 20.0, 100.0, 50.0),
         radii: [8.0, 8.0, 8.0, 8.0],
         color: CssColor::BLUE,
     }]);
-    build_scene(&mut scene, &dl, &mut fc);
+    build_scene(&mut scene, &dl);
     // Should not panic — smoke test.
 }
 
 #[test]
 fn stroked_rounded_rect_builds_scene() {
     let mut scene = Scene::new();
-    let mut fc = HashMap::new();
     let dl = DisplayList(vec![DisplayItem::StrokedRoundedRect {
         rect: Rect::new(10.0, 20.0, 8.0, 8.0),
         radii: [4.0, 4.0, 4.0, 4.0],
         stroke_width: 1.0,
         color: CssColor::BLACK,
     }]);
-    build_scene(&mut scene, &dl, &mut fc);
+    build_scene(&mut scene, &dl);
     // Should not panic — smoke test for stroked rounded rect.
 }
 
 #[test]
 fn rounded_border_ring_builds_scene() {
     let mut scene = Scene::new();
-    let mut fc = HashMap::new();
     let dl = DisplayList(vec![DisplayItem::RoundedBorderRing {
         outer_rect: Rect::new(0.0, 0.0, 104.0, 54.0),
         outer_radii: [10.0, 10.0, 10.0, 10.0],
@@ -82,14 +80,13 @@ fn rounded_border_ring_builds_scene() {
         inner_radii: [8.0, 8.0, 8.0, 8.0],
         color: CssColor::BLACK,
     }]);
-    build_scene(&mut scene, &dl, &mut fc);
+    build_scene(&mut scene, &dl);
     // Should not panic — smoke test for rounded border ring.
 }
 
 #[test]
 fn push_pop_clip_builds_scene() {
     let mut scene = Scene::new();
-    let mut fc = HashMap::new();
     let dl = DisplayList(vec![
         DisplayItem::PushClip {
             rect: Rect::new(0.0, 0.0, 200.0, 100.0),
@@ -101,7 +98,7 @@ fn push_pop_clip_builds_scene() {
         },
         DisplayItem::PopClip,
     ]);
-    build_scene(&mut scene, &dl, &mut fc);
+    build_scene(&mut scene, &dl);
     // Should not panic — smoke test for clip layer.
 }
 
@@ -109,7 +106,6 @@ fn push_pop_clip_builds_scene() {
 fn image_repeat_builds_scene() {
     use elidex_plugin::background::{BgRepeat, BgRepeatAxis};
     let mut scene = Scene::new();
-    let mut fc = HashMap::new();
     let dl = DisplayList(vec![DisplayItem::Image {
         painting_area: Rect::new(0.0, 0.0, 200.0, 200.0),
         pixels: Arc::new(vec![255u8; 4 * 2 * 2]),
@@ -124,7 +120,7 @@ fn image_repeat_builds_scene() {
         gap: Size::ZERO,
         opacity: 1.0,
     }]);
-    build_scene(&mut scene, &dl, &mut fc);
+    build_scene(&mut scene, &dl);
 }
 
 #[test]
@@ -355,7 +351,6 @@ fn tile_positions_round() {
 #[test]
 fn styled_border_segment_dashed_builds_scene() {
     let mut scene = Scene::new();
-    let mut fc = HashMap::new();
     let dl = DisplayList(vec![DisplayItem::StyledBorderSegment {
         start: Point::new(0.0, 1.0),
         end: Point::new(100.0, 1.0),
@@ -364,14 +359,13 @@ fn styled_border_segment_dashed_builds_scene() {
         round_caps: false,
         color: CssColor::RED,
     }]);
-    build_scene(&mut scene, &dl, &mut fc);
+    build_scene(&mut scene, &dl);
     // Should not panic — smoke test for dashed border segment.
 }
 
 #[test]
 fn styled_border_segment_dotted_builds_scene() {
     let mut scene = Scene::new();
-    let mut fc = HashMap::new();
     let dl = DisplayList(vec![DisplayItem::StyledBorderSegment {
         start: Point::new(1.5, 0.0),
         end: Point::new(1.5, 50.0),
@@ -380,14 +374,13 @@ fn styled_border_segment_dotted_builds_scene() {
         round_caps: true,
         color: CssColor::BLUE,
     }]);
-    build_scene(&mut scene, &dl, &mut fc);
+    build_scene(&mut scene, &dl);
     // Should not panic — smoke test for dotted border segment.
 }
 
 #[test]
 fn scroll_offset_translates() {
     let mut scene = Scene::new();
-    let mut fc = HashMap::new();
     let dl = DisplayList(vec![
         DisplayItem::PushScrollOffset {
             scroll_offset: Vector::new(50.0, 100.0),
@@ -398,14 +391,13 @@ fn scroll_offset_translates() {
         },
         DisplayItem::PopScrollOffset,
     ]);
-    build_scene(&mut scene, &dl, &mut fc);
+    build_scene(&mut scene, &dl);
     // Should not panic — scroll offset applied as translate(-50, -100).
 }
 
 #[test]
 fn scroll_offset_zero_identity() {
     let mut scene = Scene::new();
-    let mut fc = HashMap::new();
     let dl = DisplayList(vec![
         DisplayItem::PushScrollOffset {
             scroll_offset: Vector::<f32>::ZERO,
@@ -416,14 +408,13 @@ fn scroll_offset_zero_identity() {
         },
         DisplayItem::PopScrollOffset,
     ]);
-    build_scene(&mut scene, &dl, &mut fc);
+    build_scene(&mut scene, &dl);
     // (0,0) scroll is identity — should render normally.
 }
 
 #[test]
 fn nested_scroll_transform() {
     let mut scene = Scene::new();
-    let mut fc = HashMap::new();
     let dl = DisplayList(vec![
         DisplayItem::PushScrollOffset {
             scroll_offset: Vector::new(10.0, 20.0),
@@ -438,7 +429,7 @@ fn nested_scroll_transform() {
         DisplayItem::PopTransform,
         DisplayItem::PopScrollOffset,
     ]);
-    build_scene(&mut scene, &dl, &mut fc);
+    build_scene(&mut scene, &dl);
     // Nested scroll + CSS transform — should compose correctly.
 }
 
@@ -448,7 +439,6 @@ fn fixed_element_scroll_exclusion() {
     // PushScrollOffset → normal content → PopScrollOffset (cancel for fixed) →
     // fixed content → PushScrollOffset (re-apply) → more content → PopScrollOffset.
     let mut scene = Scene::new();
-    let mut fc = HashMap::new();
     let dl = DisplayList(vec![
         // Root scroll
         DisplayItem::PushScrollOffset {
@@ -477,7 +467,7 @@ fn fixed_element_scroll_exclusion() {
         },
         DisplayItem::PopScrollOffset,
     ]);
-    build_scene(&mut scene, &dl, &mut fc);
+    build_scene(&mut scene, &dl);
     // Balanced Push/Pop pairs with fixed-element exclusion — should not panic.
 }
 
@@ -636,5 +626,72 @@ fn infinite_calc_offsets_produce_bounded_tiles() {
         });
         assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(2)), Ok(49));
         worker.join().unwrap();
+    }
+}
+
+const LATIN: &[u8] = include_bytes!("../../../text/elidex-shaping/tests/fixtures/latin.ttf");
+const KANA: &[u8] = include_bytes!("../../../text/elidex-shaping/tests/fixtures/kana.ttf");
+
+/// Both fixtures, padded to one length so that a freed copy of one fits the other.
+fn same_length_fonts() -> [Vec<u8>; 2] {
+    let len = LATIN.len().max(KANA.len());
+    [LATIN, KANA].map(|font| {
+        let mut font = font.to_vec();
+        font.resize(len, 0);
+        font
+    })
+}
+
+/// Paint one glyph of `font` from a list that is dropped on return.
+fn painted_font(scene: &mut Scene, font: FontData) -> FontData {
+    let dl = DisplayList(vec![DisplayItem::Text {
+        glyphs: vec![crate::GlyphEntry {
+            glyph_id: 1,
+            position: Point::ZERO,
+        }],
+        font,
+        font_size: 16.0,
+        color: CssColor::RED,
+    }]);
+    scene.reset();
+    build_scene(scene, &dl);
+    scene.encoding().resources.glyph_runs[0].font.clone()
+}
+
+fn font_named(db: &FontDatabase, family: &str) -> FontData {
+    let id = db
+        .query(&[family], 400, elidex_text::FontStyle::Normal)
+        .unwrap();
+    db.font_data(id).unwrap()
+}
+
+#[test]
+fn every_repaint_uses_the_font_of_its_list() {
+    let db = FontDatabase::from_fixtures(&[LATIN, KANA], "");
+    let fonts = [
+        (font_named(&db, "Straße Å"), LATIN),
+        (font_named(&db, "Kana"), KANA),
+    ];
+    let mut scene = Scene::new();
+    for (font, bytes) in fonts.iter().cycle().take(100) {
+        let painted = painted_font(&mut scene, font.clone());
+        assert_eq!(painted, *font);
+        assert_eq!(painted.data.data(), *bytes);
+    }
+}
+
+#[test]
+fn a_font_loaded_after_another_was_dropped_is_not_mistaken_for_it() {
+    let fonts = same_length_fonts();
+    let mut scene = Scene::new();
+    for bytes in fonts.iter().cycle().take(100) {
+        let db = FontDatabase::from_fixture(bytes);
+        let family = if bytes.starts_with(LATIN) {
+            "Straße Å"
+        } else {
+            "Kana"
+        };
+        let painted = painted_font(&mut scene, font_named(&db, family));
+        assert_eq!(painted.data.data(), bytes.as_slice());
     }
 }

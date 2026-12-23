@@ -92,7 +92,6 @@ impl VmInner {
             extensible: true,
         });
         self.install_file_members(proto_id);
-        self.file_prototype = Some(proto_id);
 
         install_ctor(
             self,
