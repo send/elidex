@@ -102,18 +102,18 @@ enum Phase1Outcome {
 ///
 /// Returns:
 /// - `Ok(())` on a successful upgrade (state transitions to
-///   `CEState::Custom`), with `attributeChangedCallback` /
-///   `connectedCallback` reactions queued on the element for its
-///   existing observed attributes + connectedness.
+///   `CEState::Custom`). The `attributeChangedCallback` /
+///   `connectedCallback` reactions for the observed attributes and the
+///   connectedness it had before the constructor ran are queued on it.
 /// - `Err(VmError)` on a constructor throw. The caller logs the error.
 ///
-/// The state machine itself (resolve definition → enter Precustomized
-/// → mark Custom/Failed → enqueue Connected/AttributeChanged) lives in
+/// The state machine itself (resolve definition → enqueue
+/// AttributeChanged/Connected → mark Custom/Failed) lives in
 /// the engine-indep crate; this function only sequences the
 /// engine-bound steps (constructor.prototype Object validation,
 /// element-wrapper allocation, `ctx.vm.call`) between
 /// [`elidex_custom_elements::prepare_upgrade`] /
-/// [`enter_constructor`](elidex_custom_elements::enter_constructor) /
+/// [`begin_upgrade`](elidex_custom_elements::begin_upgrade) /
 /// [`finalize_success`](elidex_custom_elements::finalize_success) /
 /// [`finalize_failure`](elidex_custom_elements::finalize_failure).
 #[allow(clippy::too_many_lines)] // 5-phase orchestration (resolve / validate / pre-publish / construct / finalize)
@@ -197,6 +197,16 @@ pub(crate) fn invoke_upgrade(ctx: &mut NativeContext<'_>, entity: Entity) -> Res
         ));
     };
 
+    let queues = Arc::clone(&host.ce_element_queues);
+    let registry = Arc::clone(&host.ce_registry);
+    elidex_custom_elements::begin_upgrade(
+        host.dom(),
+        &queues,
+        &registry.lock().unwrap_or_else(PoisonError::into_inner),
+        entity,
+        &observed_attributes,
+    );
+
     // Phase 2: the VM checks `constructor.prototype` before construction
     // for the early wrapper update in Phase 3 (D-17b §6). HTML §4.13.5
     // has no such preliminary check. The HTML element constructor reads
@@ -236,13 +246,7 @@ pub(crate) fn invoke_upgrade(ctx: &mut NativeContext<'_>, entity: Entity) -> Res
         wrapper_id
     };
 
-    // Phase 4: the VM enters Precustomized before pushing. HTML §4.13.5
-    // pushes at step 6 and sets the state at step 11.2.
-    {
-        let dom = ctx.host().dom();
-        elidex_custom_elements::enter_constructor(dom, entity);
-    }
-    // Push the construction-stack entry (\[C2\] field + \[C4\] §4.13.5
+    // Phase 4: push the construction-stack entry (\[C2\] field + \[C4\] §4.13.5
     // step 6) inside an RAII guard so the matching pop fires on
     // Drop regardless of how this scope exits — `Ok(())`, early
     // `Err`, or a downstream panic. Without the guard, a panic
@@ -298,16 +302,7 @@ pub(crate) fn invoke_upgrade(ctx: &mut NativeContext<'_>, entity: Entity) -> Res
                      different object than the element being upgraded.",
                 ));
             }
-            let host = ctx.host();
-            let queues = Arc::clone(&host.ce_element_queues);
-            let registry = Arc::clone(&host.ce_registry);
-            elidex_custom_elements::finalize_success(
-                host.dom(),
-                &queues,
-                &registry.lock().unwrap_or_else(PoisonError::into_inner),
-                entity,
-                &observed_attributes,
-            );
+            elidex_custom_elements::finalize_success(ctx.host().dom(), entity);
         }
         Err(err) => {
             finalize_failure_shim(ctx, entity);

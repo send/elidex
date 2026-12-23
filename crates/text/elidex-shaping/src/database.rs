@@ -1,17 +1,21 @@
 //! Font database wrapping [`fontdb`] for font discovery and metric queries.
 
+mod font_data;
 mod matcher;
 
 #[cfg(test)]
 thread_local! {
     pub(crate) static READS:std::cell::RefCell<Vec<fontdb::ID>>=const{std::cell::RefCell::new(Vec::new())};
 }
+use font_data::FontFiles;
+use linebender_resource_handle::FontData;
 use matcher::Index;
 
 /// Wraps [`fontdb::Database`] for font lookup and metric extraction.
 pub struct FontDatabase {
     db: fontdb::Database,
     index: Index,
+    files: FontFiles,
 }
 
 impl std::fmt::Debug for FontDatabase {
@@ -56,8 +60,13 @@ impl FontDatabase {
     pub fn new() -> Self {
         let mut db = fontdb::Database::new();
         db.load_system_fonts();
+        Self::from_db(db)
+    }
+
+    fn from_db(db: fontdb::Database) -> Self {
         Self {
             index: Index::new(&db),
+            files: FontFiles::new(&db),
             db,
         }
     }
@@ -78,10 +87,7 @@ impl FontDatabase {
             db.load_font_data(bytes.to_vec());
         }
         db.set_serif_family(serif);
-        Self {
-            index: Index::new(&db),
-            db,
-        }
+        Self::from_db(db)
     }
 
     /// Returns `true` if the database contains at least one font face.
@@ -135,12 +141,20 @@ impl FontDatabase {
         })?
     }
 
+    /// The face's font file and its index in it, for painting.
+    ///
+    /// The file is read at most once per database. Faces of one file share one
+    /// [`Blob`](linebender_resource_handle::Blob), so its id identifies the contents.
+    /// Returns `None` if the ID is invalid or the file could not be read.
+    #[must_use]
+    pub fn font_data(&self, id: fontdb::ID) -> Option<FontData> {
+        self.files.get(&self.db, id)
+    }
+
     /// Provides raw font data access for a given font ID.
     ///
     /// The callback receives the font binary data and the face index within the
     /// font collection. Returns `None` if the font ID is invalid.
-    ///
-    /// Used by `elidex-render` to create Vello `FontData` instances.
     #[must_use]
     pub fn with_face_data<R>(&self, id: fontdb::ID, f: impl FnOnce(&[u8], u32) -> R) -> Option<R> {
         #[cfg(test)]

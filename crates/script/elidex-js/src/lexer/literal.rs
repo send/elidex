@@ -239,29 +239,12 @@ impl Lexer<'_> {
                 });
                 out.push(u16::from(b));
             }
-            Some(b) => {
-                if b < 0x80 {
-                    self.push_error(JsParseError {
-                        kind: JsParseErrorKind::InvalidEscape,
-                        span: Span::new(literal_start, self.pos as u32),
-                        message: format!(
-                            "Invalid escape sequence '\\{}' in strict mode",
-                            b as char
-                        ),
-                    });
-                    out.push(u16::from(b));
-                } else {
-                    self.pos -= 1;
-                    if let Some(c) = self.read_utf8_char() {
-                        self.push_error(JsParseError {
-                            kind: JsParseErrorKind::InvalidEscape,
-                            span: Span::new(literal_start, self.pos as u32),
-                            message: format!("Invalid escape sequence '\\{c}' in strict mode"),
-                        });
-                        let mut buf = [0u16; 2];
-                        let encoded = c.encode_utf16(&mut buf);
-                        out.extend_from_slice(encoded);
-                    }
+            // §12.9.4 NonEscapeCharacter: the character itself.
+            Some(b) if b < 0x80 => out.push(u16::from(b)),
+            Some(_) => {
+                self.pos -= 1;
+                if let Some(c) = self.read_utf8_char() {
+                    out.extend_from_slice(c.encode_utf16(&mut [0u16; 2]));
                 }
             }
         }

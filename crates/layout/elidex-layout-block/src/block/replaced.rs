@@ -41,8 +41,8 @@ pub(crate) fn used_replaced_size(
     SOLVE_COUNT.set(SOLVE_COUNT.get() + 1);
     let width_pb = horizontal_pb(padding, border);
     let height_pb = vertical_pb(padding, border);
-    let width = AxisSizing::new(style, true);
-    let height = AxisSizing::new(style, false);
+    let width = AxisSizing::for_box(style, assigned, true);
+    let height = AxisSizing::for_box(style, assigned, false);
     let width_open = content_axis == Some(ContentAxis::Width);
     let height_open = content_axis == Some(ContentAxis::Height);
     let no_limits = (0.0, f32::INFINITY);

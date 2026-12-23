@@ -12,6 +12,8 @@ pub struct AxisSizing<'a> {
     min: &'a Dimension,
     max: &'a Dimension,
     border_box: bool,
+    /// The parent applies the limits ([`UsedAssignment::limits_by_parent`]).
+    limits_by_parent: bool,
 }
 
 impl<'a> AxisSizing<'a> {
@@ -36,6 +38,22 @@ impl<'a> AxisSizing<'a> {
             min,
             max,
             border_box: style.box_sizing == BoxSizing::BorderBox,
+            limits_by_parent: false,
+        }
+    }
+
+    /// The axis as the box itself is sized with `assigned`: without limits where the parent
+    /// applies them.
+    #[must_use]
+    pub fn for_box(style: &'a ComputedStyle, assigned: UsedAssignment, width: bool) -> Self {
+        let by_parent = assigned.limits_by_parent;
+        Self {
+            limits_by_parent: if width {
+                by_parent.width
+            } else {
+                by_parent.height
+            },
+            ..Self::new(style, width)
         }
     }
 
@@ -46,17 +64,18 @@ impl<'a> AxisSizing<'a> {
     /// The preferred size as a content-box length. `None` is `auto`, or a percentage of an
     /// indefinite size, which behaves as `auto`.
     pub fn specified(&self, reference: Option<f32>, pb: f32) -> Option<f32> {
+        self.specified_without_floor(reference, pb)
+            .map(|size| size.max(0.0))
+    }
+
+    /// `specified`, but negative where `border-box` edges are larger than the size: a flex
+    /// base size is not floored at zero (CSS Flexbox 1 §9.2 step 3).
+    pub fn specified_without_floor(&self, reference: Option<f32>, pb: f32) -> Option<f32> {
         let specified = self
             .preferred
             .used_value(reference)
             .filter(|px| px.is_finite());
-        specified.map(|size| {
-            if self.border_box {
-                (size - pb).max(0.0)
-            } else {
-                crate::sanitize(size)
-            }
-        })
+        specified.map(|size| if self.border_box { size - pb } else { size })
     }
 
     /// The box's content-box size on this physical axis where its own style makes it definite:
@@ -76,6 +95,9 @@ impl<'a> AxisSizing<'a> {
     /// The minimum and maximum size as content-box lengths. A percentage of an indefinite
     /// size is no limit; a percentage of a definite zero is zero (CSS 2 §10.4, §10.7).
     pub fn limits(&self, reference: Option<f32>, pb: f32) -> (f32, f32) {
+        if self.limits_by_parent {
+            return (0., f32::INFINITY);
+        }
         let mut min = resolve_min_max(self.min, reference, 0.);
         let mut max = resolve_min_max(self.max, reference, f32::INFINITY);
         if self.border_box {
@@ -114,7 +136,7 @@ pub fn fit_inline_content(
     } else {
         input.basis.size.height
     };
-    AxisSizing::new(style, horizontal).constrained(fitted, reference, pb)
+    AxisSizing::for_box(style, input.assigned, horizontal).constrained(fitted, reference, pb)
 }
 
 /// CSS Grid 2 §6.2. The grid supplies stretch intent and intrinsic measurements.

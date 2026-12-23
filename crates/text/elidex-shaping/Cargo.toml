@@ -23,6 +23,7 @@ caseless.workspace = true
 icu_properties.workspace = true
 unicode-normalization.workspace = true
 fontdb.workspace = true
+linebender_resource_handle.workspace = true
 rustybuzz.workspace = true
 unicode-segmentation.workspace = true
 

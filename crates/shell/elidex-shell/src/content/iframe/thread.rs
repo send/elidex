@@ -1,10 +1,12 @@
 //! Cross-origin iframe thread event loop.
 
-use elidex_plugin::Size;
+use elidex_plugin::{SecurityOrigin, Size};
 use elidex_script_session::HostDriver;
 
+use super::load::error_document;
 use super::types::{BrowserToIframe, IframeToBrowser};
 
+use crate::document_activation::UrlLoadTarget;
 use crate::ipc::LocalChannel;
 
 /// Build a `MouseEventInit` from a `MouseClickEvent`, preserving modifier keys.
@@ -42,11 +44,16 @@ pub(in crate::content) fn click_event_types(button: u8) -> &'static [&'static st
 ///
 /// Processes `BrowserToIframe` messages and sends `IframeToBrowser` responses.
 /// The thread owns the full `PipelineResult` (DOM, JS, styles, layout).
+///
+/// `parent_origin` is the origin of the parent's document. It is a fact of the
+/// frame, not of the document in it, so it stays here while `pipeline` is replaced.
+/// A parent that navigates ends the thread.
 pub(super) fn iframe_thread_main(
     mut pipeline: crate::PipelineResult,
     channel: &LocalChannel<IframeToBrowser, BrowserToIframe>,
     mut system_visible: bool,
     routes: &elidex_script_session::WindowRoutes,
+    parent_origin: &SecurityOrigin,
 ) {
     use std::time::{Duration, Instant};
 
@@ -107,7 +114,11 @@ pub(super) fn iframe_thread_main(
                 }
                 #[cfg(test)]
                 BrowserToIframe::TestWindowMessage { data, origin } => {
-                    dispatch_message_in_pipeline(&mut pipeline, &data, &origin);
+                    pipeline.runtime.queue_window_message(
+                        &data,
+                        &origin,
+                        elidex_script_session::TargetOrigin::Any,
+                    );
                 }
                 BrowserToIframe::Navigate { url, activation } => {
                     handle_navigate(
@@ -116,12 +127,11 @@ pub(super) fn iframe_thread_main(
                         activation,
                         channel,
                         routes,
-                        crate::pipeline::build_pipeline_from_url_for_activation,
+                        parent_origin,
+                        crate::document_activation::build_pipeline_from_url_for_activation,
                     );
-                    if pipeline.generation == activation.generation {
-                        awaiting_frame = false;
-                        system_visible = activation.visible;
-                    }
+                    awaiting_frame = false;
+                    system_visible = activation.visible;
                 }
             },
             Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
@@ -129,15 +139,8 @@ pub(super) fn iframe_thread_main(
         }
 
         // Frame tick: run queued tasks, drain timers.
-        pipeline.run_queued_tasks();
         let now = Instant::now();
-        if pipeline
-            .runtime
-            .next_timer_deadline()
-            .is_some_and(|d| d <= now)
-        {
-            pipeline.drain_timers();
-        }
+        pipeline.pump_tasks_and_due_timers();
 
         // Re-render and send updated display list.
         let dt = now.duration_since(last_frame);
@@ -148,7 +151,7 @@ pub(super) fn iframe_thread_main(
                     .send(IframeToBrowser::RequestFrame(pipeline.generation))
                     .is_ok();
             }
-            crate::re_render(&mut pipeline);
+            pipeline.render_after_tasks();
             let _ = channel.send(IframeToBrowser::DisplayListReady {
                 display_list: pipeline.display_list.clone(),
                 needs_animation_frame: pipeline.needs_animation_frame(),
@@ -217,34 +220,23 @@ fn dispatch_key_in_pipeline(
     pipeline.dispatch_event(&mut event);
 }
 
-#[cfg(test)]
-fn dispatch_message_in_pipeline(pipeline: &mut crate::PipelineResult, data: &str, origin: &str) {
-    let Some(window) = pipeline.runtime.window_entity() else {
-        return;
-    };
-    let mut event = elidex_script_session::DispatchEvent::new_composed("message", window);
-    event.bubbles = false;
-    event.cancelable = false;
-    event.payload = elidex_plugin::EventPayload::Message {
-        data: data.to_string(),
-        origin: origin.to_string(),
-        last_event_id: String::new(),
-    };
-    pipeline.dispatch_event(&mut event);
-}
-
 /// Handle Navigate in OOP iframe: rebuild pipeline, applying sandbox origin (B1 fix).
+///
+/// If the build fails, or the response refuses framing by a document of
+/// `parent_origin`, the frame shows an [`error_document`] (HTML §7.4.5). Either
+/// way the new document replaces the old one and has `activation`'s generation.
 pub(in crate::content) fn handle_navigate(
     pipeline: &mut crate::PipelineResult,
     url: &url::Url,
     activation: crate::DocumentActivation,
     channel: &LocalChannel<IframeToBrowser, BrowserToIframe>,
     routes: &elidex_script_session::WindowRoutes,
+    parent_origin: &SecurityOrigin,
     build: impl FnOnce(
         &url::Url,
         Size,
         crate::DocumentActivation,
-        Option<crate::PreEvalFrameInputs>,
+        UrlLoadTarget,
     ) -> Result<crate::PipelineResult, elidex_navigation::LoadError>,
 ) {
     // Rebuild at the iframe's current box (tracked in `pipeline.viewport` via
@@ -262,7 +254,7 @@ pub(in crate::content) fn handle_navigate(
     //   - referrer: the parent document URL (§4.8.5), unchanged by a same-frame
     //     navigation (the OOP path never set it pre-S5-4b — F-b).
     // The origin itself is NOT precomputed here: it must derive from the
-    // POST-redirect `loaded.url`, which only `build_pipeline_from_url` knows
+    // POST-redirect `loaded.url`, which only `build_url_with_handle` knows
     // after resolving the fetch (F-a). Passing [`crate::PreEvalFrameInputs`]
     // defers that derivation to the builder, which then installs the resulting
     // [`crate::PreEvalFrameState`] at the pre-eval chokepoint so the navigated
@@ -274,6 +266,7 @@ pub(in crate::content) fn handle_navigate(
         credentialless: pipeline.credentialless,
         iframe_depth: pipeline.runtime.iframe_depth(),
         referrer: pipeline.referrer.clone(),
+        parent_origin: parent_origin.clone(),
     };
     // KNOWN-INCOMPLETE (slot #11-oop-iframe-navigate-completeness — a new carve;
     // ledger registration is a landing deliverable). This `Navigate` path has NO
@@ -285,28 +278,42 @@ pub(in crate::content) fn handle_navigate(
     //       frame's PREVIOUS document URL (per-navigation referrer chain,
     //       HTML §7.4.2 Navigation),
     //       not the embedder's original referrer.
-    //   (b) cookies: `build_pipeline_from_url` spawns a fresh standalone broker
+    //   (b) cookies: `build_pipeline_from_url_for_activation` spawns a fresh standalone broker
     //       with an EMPTY cookie jar (relocated verbatim, pre-existing) — a real
     //       navigation must hand off the frame's existing cookie jar / network
     //       handle instead of starting cookie-less.
     // Neither is fixed here: referrer-chain tracking + per-navigation cookie-jar
     // handoff are out of scope until a production Navigate sender exists.
-    match build(url, viewport, activation.after_publication(), Some(inputs)) {
-        Ok(mut new_pipeline) => {
-            new_pipeline.transition_generation = pipeline.transition_generation.clone();
-            *pipeline = new_pipeline;
-            pipeline.runtime.install_window_routes(routes.clone());
-            pipeline.run_initial_scripts();
-            let _ = channel.send(IframeToBrowser::DisplayListReady {
-                display_list: pipeline.display_list.clone(),
-                needs_animation_frame: pipeline.needs_animation_frame(),
-            });
-        }
+    let activation = activation.after_publication();
+    let target = UrlLoadTarget::Framed(inputs.clone());
+    let mut new_pipeline = match build(url, viewport, activation, target) {
+        Ok(new_pipeline) => new_pipeline,
         Err(e) => {
             eprintln!(
                 "OOP iframe navigate to {} failed: {e}",
                 elidex_net::display_url(url)
             );
+            let mut document = error_document(
+                inputs,
+                pipeline.font_db.clone(),
+                pipeline.network_handle.clone(),
+                pipeline.registry.clone(),
+                pipeline.cookie_jar.clone(),
+                viewport,
+                pipeline.device_facts,
+                activation,
+            );
+            // The broker behind the network handle it shares with the old document.
+            document.broker_keepalive = pipeline.broker_keepalive.take();
+            document
         }
-    }
+    };
+    new_pipeline.transition_generation = pipeline.transition_generation.clone();
+    *pipeline = new_pipeline;
+    pipeline.runtime.install_window_routes(routes.clone());
+    pipeline.run_initial_scripts();
+    let _ = channel.send(IframeToBrowser::DisplayListReady {
+        display_list: pipeline.display_list.clone(),
+        needs_animation_frame: pipeline.needs_animation_frame(),
+    });
 }

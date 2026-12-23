@@ -353,7 +353,6 @@ pub(super) fn synth_loaded(html: &str, url: &str) -> elidex_navigation::LoadedDo
         scripts,
         url: url::Url::parse(url).expect("test URL should parse"),
         redirected: false,
-        response_headers: std::collections::HashMap::new(),
         manifest_url: None,
     }
 }

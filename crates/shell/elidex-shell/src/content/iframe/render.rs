@@ -35,7 +35,7 @@ pub(in crate::content) fn re_render_all_iframes(state: &mut crate::content::Cont
     for (&entity, entry) in state.iframes.iter_mut() {
         if let IframeHandle::InProcess(ref mut ip) = entry.handle {
             if ip.needs_render {
-                crate::re_render(&mut ip.pipeline);
+                ip.pipeline.render_after_tasks();
                 ip.needs_render = false;
                 let arc_dl = std::sync::Arc::new(ip.pipeline.display_list.clone());
                 ip.cached_display_list = Some(std::sync::Arc::clone(&arc_dl));
@@ -125,36 +125,14 @@ pub(in crate::content) fn advance_document_animation_frames(
     parent_needs_render
 }
 
-/// Run the tasks that in-process iframes left queued, also in hidden ones.
-/// Like a timer, a task may change the child, so its layout and render follow
-/// in the next `re_render_all_iframes` call.
-pub(in crate::content) fn run_iframe_tasks(state: &mut crate::content::ContentState) {
-    for (_, entry) in state.iframes.iter_mut() {
-        if let IframeHandle::InProcess(ref mut ip) = entry.handle {
-            ip.needs_render |= ip.pipeline.run_queued_tasks();
-        }
-    }
-}
-
 /// Drain timers for in-process (same-origin) iframes.
 ///
 /// Timers always run (for correctness), but layout/render is deferred
 /// to the next `re_render_all_iframes` call via the `needs_render` flag.
-pub(in crate::content) fn tick_iframe_timers(
-    state: &mut crate::content::ContentState,
-    now: std::time::Instant,
-) {
+pub(in crate::content) fn tick_iframe_timers(state: &mut crate::content::ContentState) {
     for (_, entry) in state.iframes.iter_mut() {
         if let IframeHandle::InProcess(ref mut ip) = entry.handle {
-            if ip
-                .pipeline
-                .runtime
-                .next_timer_deadline()
-                .is_some_and(|d| d <= now)
-            {
-                ip.pipeline.drain_timers();
-                ip.needs_render = true;
-            }
+            ip.needs_render |= ip.pipeline.pump_host_turn().unwrap_or(false);
         }
     }
 }

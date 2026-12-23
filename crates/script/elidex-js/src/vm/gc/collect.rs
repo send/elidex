@@ -62,6 +62,7 @@ impl VmInner {
                 self.function_prototype,
                 self.bigint_prototype,
                 self.regexp_prototype,
+                self.regexp_exec,
                 self.map_iterator_prototype,
                 self.set_iterator_prototype,
                 self.map_prototype,
@@ -1106,6 +1107,61 @@ impl VmInner {
                 self.form_iterator_prototype,
                 #[cfg(not(feature = "engine"))]
                 None,
+                // Builtin prototypes and host objects the VM keeps using by
+                // id, whatever script has done to the global bindings.
+                self.function_has_instance,
+                #[cfg(feature = "engine")]
+                self.worker_scope_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.wasm_module_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.wasm_instance_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.wasm_memory_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.wasm_table_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.wasm_global_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.wasm_compile_error_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.wasm_link_error_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.wasm_runtime_error_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.file_list_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.sw_registration_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.sw_worker_prototype,
+                #[cfg(not(feature = "engine"))]
+                None,
+                #[cfg(feature = "engine")]
+                self.sw_container,
+                #[cfg(not(feature = "engine"))]
+                None,
             ],
             #[cfg(feature = "engine")]
             subclass_array_proto_roots: &self.subclass_array_prototypes,
@@ -1155,7 +1211,7 @@ impl VmInner {
             #[cfg(feature = "engine")]
             pending_tasks: &self.pending_tasks,
             #[cfg(feature = "engine")]
-            deferred_notifications: &self.deferred_notifications,
+            deferred_tasks: &self.deferred_tasks,
             #[cfg(feature = "engine")]
             active_cssom_rule_ids: &active_cssom_rule_ids,
             #[cfg(feature = "engine")]

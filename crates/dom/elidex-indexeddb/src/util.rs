@@ -1,48 +1,21 @@
 //! Shared utilities for `IndexedDB` backend modules.
 
+use crate::backend::BackendError;
 use crate::key::IdbKey;
 
-/// Resolve a dot-separated JSON path to a nested value.
-pub(crate) fn resolve_path<'a>(
-    val: &'a serde_json::Value,
-    path: &str,
-) -> Option<&'a serde_json::Value> {
-    let mut current = val;
-    for segment in path.split('.') {
-        current = current.get(segment)?;
-    }
-    Some(current)
-}
-
-/// Convert a `serde_json::Value` to an `IdbKey`.
-///
-/// Maximum nesting depth for JSON-to-key conversion.
-const MAX_JSON_KEY_DEPTH: usize = 64;
-
-/// Returns `None` for null, bool, object, or other non-key types.
-pub(crate) fn json_to_idb_key(val: &serde_json::Value) -> Option<IdbKey> {
-    json_to_idb_key_depth(val, 0)
-}
-
-fn json_to_idb_key_depth(val: &serde_json::Value, depth: usize) -> Option<IdbKey> {
-    match val {
-        serde_json::Value::Number(n) => {
-            let v = n.as_f64()?;
-            if !v.is_finite() {
-                return None;
-            }
-            Some(IdbKey::Number(v))
-        }
-        serde_json::Value::String(s) => Some(IdbKey::String(s.clone())),
-        serde_json::Value::Array(arr) if depth < MAX_JSON_KEY_DEPTH => {
-            let keys: Option<Vec<IdbKey>> = arr
-                .iter()
-                .map(|v| json_to_idb_key_depth(v, depth + 1))
-                .collect();
-            Some(IdbKey::Array(keys?))
-        }
-        _ => None,
-    }
+/// A stored value, read for `purpose`.  The JSON reader refuses some of what the
+/// storage form holds (an unpaired surrogate, deep nesting); such a value is an
+/// error here, never a record left out of an index or written without its key
+/// (`#11-idb-structured-clone-storage`).
+pub(crate) fn parse_stored_value(
+    value: &str,
+    purpose: &str,
+) -> Result<serde_json::Value, BackendError> {
+    serde_json::from_str(value).map_err(|e| {
+        BackendError::Internal(format!(
+            "the stored value cannot be read for {purpose}: {e}"
+        ))
+    })
 }
 
 /// Convert an `IdbKey` to a `serde_json::Value`.

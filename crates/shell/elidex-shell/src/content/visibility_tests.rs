@@ -153,7 +153,7 @@ fn frame_admission_requires_current_connection_generation_and_system_opportunity
     });
     state
         .iframes
-        .insert(entity, entry, state.system_visible, &state.pipeline);
+        .insert(entity, entry, state.system_visible, &mut state.pipeline);
     assert!(matches!(
         child.try_recv(),
         Ok(BrowserToIframe::Activate { visible: true, .. })
@@ -205,7 +205,9 @@ fn pump_advances_deadline_for_successive_oop_only_frames() {
         display_list: elidex_render::DisplayList::default(),
         thread: None,
     });
-    state.iframes.insert(entity, entry, true, &state.pipeline);
+    state
+        .iframes
+        .insert(entity, entry, true, &mut state.pipeline);
     assert!(matches!(
         child.try_recv(),
         Ok(BrowserToIframe::Activate { .. })
@@ -302,6 +304,7 @@ fn oop_activation_orders_first_eval_before_later_addressed_visibility() {
         crate::ipc::DeviceFacts::default(),
         std::sync::Arc::default(),
         activation,
+        elidex_plugin::SecurityOrigin::from_url(&base()),
     );
     let (mut state, _browser) = build_test_content_state_with_url("<iframe></iframe>", base());
     let entity = iframe_entity(&state);
@@ -310,7 +313,7 @@ fn oop_activation_orders_first_eval_before_later_addressed_visibility() {
     visibility(&mut state, false);
     state
         .iframes
-        .insert(entity, entry, state.system_visible, &state.pipeline);
+        .insert(entity, entry, state.system_visible, &mut state.pipeline);
     visibility(&mut state, true);
     let IframeHandle::OutOfProcess(oop) = &state.iframes.get(entity).unwrap().handle else {
         unreachable!()
@@ -539,6 +542,7 @@ fn synthetic_oop_navigation_observes_replacement_visibility_before_parser_script
         activation,
         &child,
         &super::test_support::capture_routes().0,
+        &elidex_plugin::SecurityOrigin::from_url(&base()),
         |url, viewport, grant, frame| {
             crate::document_activation::build_url_with_handle(
                 url,
@@ -700,5 +704,140 @@ fn child_tasks_run_every_turn_and_repaint_the_child() {
         let painted = format!("{:?}", child.cached_display_list) != before;
         assert!(painted || child.needs_render, "visible: {visible}");
         assert!(painted || !visible, "visible: {visible}");
+    }
+}
+
+#[test]
+fn posted_turns_only_render_changes() {
+    for child in [true, false] {
+        for mutate in [false, true] {
+            let (mut state, _browser) =
+                build_test_content_state_with_url("<body><iframe></iframe></body>", base());
+            let frame = iframe_entity(&state);
+            state
+                .pipeline
+                .dom
+                .set_attribute(frame, "srcdoc", "<body>child</body>");
+            iframe::rescan_iframes_by_diff(&mut state);
+            state.re_render();
+            let p = if child {
+                let iframe::IframeHandle::InProcess(ip) =
+                    &mut state.iframes.get_mut(frame).unwrap().handle
+                else {
+                    panic!()
+                };
+                &mut ip.pipeline
+            } else {
+                &mut state.pipeline
+            };
+            assert!(p
+                .eval_script(&format!(
+                    "onmessage=e=>{{
+                if ({mutate} && e.data===50) document.body.setAttribute('class','changed');
+                if(e.data<100) postMessage(e.data+1,'*')
+            }};postMessage(0,'*')"
+                ))
+                .outcome
+                .is_ok());
+            crate::RENDER_PASSES.with(|n| n.set(0));
+            let mut last = Instant::now();
+            for _ in 0..100 {
+                assert!(super::event_loop::pump_turn(&mut state, &mut last).is_continue());
+                let p = if child {
+                    &in_process_entry(&state).pipeline
+                } else {
+                    &state.pipeline
+                };
+                if !p.runtime.has_queued_tasks() {
+                    break;
+                }
+            }
+            let p = if child {
+                &in_process_entry(&state).pipeline
+            } else {
+                &state.pipeline
+            };
+            assert!(!p.runtime.has_queued_tasks());
+            let count = crate::RENDER_PASSES.with(std::cell::Cell::get);
+            assert_eq!(
+                count,
+                u32::from(mutate) * (1 + u32::from(child)),
+                "child={child} mutate={mutate}"
+            );
+        }
+    }
+}
+
+#[test]
+fn idle_and_timer_turns_skip_control_snapshots() {
+    for child in [false, true] {
+        let (mut state, _browser) = build_test_content_state_with_url(
+            "<body><textarea></textarea><iframe></iframe></body>",
+            base(),
+        );
+        let frame = iframe_entity(&state);
+        state
+            .pipeline
+            .dom
+            .set_attribute(frame, "srcdoc", "<body><textarea></textarea></body>");
+        iframe::rescan_iframes_by_diff(&mut state);
+        state.re_render();
+        let mut last = Instant::now();
+        crate::task_turn::SNAPSHOTS.with(|n| n.set(0));
+        assert!(super::event_loop::pump_turn(&mut state, &mut last).is_continue());
+        assert_eq!(crate::task_turn::SNAPSHOTS.with(std::cell::Cell::get), 0);
+        let p = if child {
+            let iframe::IframeHandle::InProcess(ip) =
+                &mut state.iframes.get_mut(frame).unwrap().handle
+            else {
+                panic!()
+            };
+            &mut ip.pipeline
+        } else {
+            &mut state.pipeline
+        };
+        assert!(p.eval_script("setTimeout(()=>{},0)").outcome.is_ok());
+        crate::RENDER_PASSES.with(|n| n.set(0));
+        assert!(super::event_loop::pump_turn(&mut state, &mut last).is_continue());
+        assert_eq!(
+            crate::RENDER_PASSES.with(std::cell::Cell::get),
+            1 + u32::from(child)
+        );
+        assert_eq!(crate::task_turn::SNAPSHOTS.with(std::cell::Cell::get), 0);
+    }
+}
+
+#[test]
+fn later_message_drains_paint_live_values() {
+    // 4 is never reached: the same three drains run without a visual change.
+    for generation in [2, 3, 4] {
+        let (mut state, _browser) =
+            build_test_content_state_with_url("<body><input id=x></body>", base());
+        state.re_render();
+        assert!(state.pipeline.eval_script(&format!(
+            "onmessage=e=>{{if(e.data<3)postMessage(e.data+1,'*');if(e.data==={generation})document.getElementById('x').value='painted'}};postMessage(0,'*')"
+        )).outcome.is_ok());
+        crate::RENDER_PASSES.with(|n| n.set(0));
+        crate::task_turn::SNAPSHOTS.with(|n| n.set(0));
+        assert!(super::event_loop::pump_turn(&mut state, &mut Instant::now()).is_continue());
+        assert!(!state.pipeline.runtime.has_queued_tasks());
+        let input = state.pipeline.dom.query_by_tag("input")[0];
+        assert_eq!(
+            state
+                .pipeline
+                .dom
+                .world()
+                .get::<&elidex_form::FormControlState>(input)
+                .unwrap()
+                .value
+                .to_scalar(),
+            if generation == 4 { "" } else { "painted" }
+        );
+        assert_eq!(crate::task_turn::SNAPSHOTS.with(std::cell::Cell::get), 1);
+        assert_eq!(
+            crate::RENDER_PASSES.with(std::cell::Cell::get),
+            u32::from(generation != 4),
+            "generation {generation}"
+        );
     }
 }
