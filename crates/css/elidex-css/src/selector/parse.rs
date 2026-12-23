@@ -3,8 +3,8 @@
 use cssparser::{Delimiter, Parser, Token};
 
 use super::types::{
-    AnPlusB, AttributeMatcher, MatchesAnyKind, NthDirection, PseudoClass, PseudoElement,
-    SelectorComponent, Specificity,
+    AnPlusB, AttributeCase, AttributeMatcher, MatchesAnyKind, NthDirection, PseudoClass,
+    PseudoElement, SelectorComponent, Specificity,
 };
 use super::Selector;
 
@@ -284,10 +284,15 @@ fn parse_compound_selector(
                     Token::SquareBracketBlock => {
                         i.parse_nested_block(|block| {
                             let name = block.expect_ident()?.as_ref().to_ascii_lowercase();
-                            let Ok(matcher) = parse_attribute_matcher(block) else {
+                            let Ok((matcher, case)) = parse_attribute_matcher(block) else {
                                 return Err(block.new_custom_error(()));
                             };
-                            components.push(SelectorComponent::Attribute { name, matcher });
+                            block.expect_exhausted()?;
+                            components.push(SelectorComponent::Attribute {
+                                name,
+                                matcher,
+                                case,
+                            });
                             specificity.class = specificity.class.saturating_add(1);
                             Ok(())
                         })
@@ -692,9 +697,11 @@ fn parse_functional_inner<'i>(
 ///
 /// Returns `None` for presence-only (`[attr]`), or `Some(matcher)` for
 /// value-matching operators.
-fn parse_attribute_matcher(input: &mut Parser) -> Result<Option<AttributeMatcher>, ()> {
+fn parse_attribute_matcher(
+    input: &mut Parser,
+) -> Result<(Option<AttributeMatcher>, AttributeCase), ()> {
     if input.is_exhausted() {
-        return Ok(None);
+        return Ok((None, AttributeCase::Default));
     }
 
     let tok = input.next().map_err(|_| ())?;
@@ -713,7 +720,14 @@ fn parse_attribute_matcher(input: &mut Parser) -> Result<Option<AttributeMatcher
         _ => return Err(()),
     };
 
-    Ok(Some(match op {
+    let case = if input.try_parse(|p| p.expect_ident_matching("i")).is_ok() {
+        AttributeCase::Insensitive
+    } else if input.try_parse(|p| p.expect_ident_matching("s")).is_ok() {
+        AttributeCase::Sensitive
+    } else {
+        AttributeCase::Default
+    };
+    let matcher = match op {
         "=" => AttributeMatcher::Exact(value),
         "~=" => AttributeMatcher::Includes(value),
         "|=" => AttributeMatcher::DashMatch(value),
@@ -721,7 +735,8 @@ fn parse_attribute_matcher(input: &mut Parser) -> Result<Option<AttributeMatcher
         "$=" => AttributeMatcher::Suffix(value),
         "*=" => AttributeMatcher::Substring(value),
         _ => return Err(()),
-    }))
+    };
+    Ok((Some(matcher), case))
 }
 
 /// Try to parse an explicit combinator delimiter (`>`, `+`, or `~`).

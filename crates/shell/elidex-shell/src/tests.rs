@@ -1,4 +1,5 @@
 mod animation;
+mod hidden_elements;
 mod resolved_geometry;
 
 use super::*;

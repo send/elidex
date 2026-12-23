@@ -243,9 +243,12 @@ pub(super) fn trace_work_list(
 
         // ObjectKind — exhaustive, no wildcard
         match &obj.kind {
-            ObjectKind::Array { elements, .. } => {
-                for &v in elements {
-                    mark_value(v, obj_marks, work);
+            ObjectKind::Array { store } => {
+                for &v in &store.elements {
+                    if !v.is_empty() {mark_value(v, obj_marks, work);}
+                }
+                if let Some(table) = &store.sparse {
+                    for p in table.values() {trace_property_value(&p.slot, obj_marks, work);}
                 }
             }
             ObjectKind::Function(fo) => {
@@ -255,8 +258,15 @@ pub(super) fn trace_work_list(
                 if let Some(env) = fo.this_env {
                     mark_object(env.object_id(), obj_marks, work);
                 }
+                if let Some(elements) = &fo.instance_elements {
+                    mark_object(elements.initializer, obj_marks, work);
+                }
             }
-            ObjectKind::ThisEnvironment(record) => {
+            ObjectKind::ThisEnvironment(record, constructor) => {
+                if let Some((home, target)) = constructor {
+                    mark_object(*home, obj_marks, work);
+                    mark_object(*target, obj_marks, work);
+                }
                 if let Some(v) = record.traced_value() {
                     mark_value(v, obj_marks, work);
                 }
@@ -325,11 +335,27 @@ pub(super) fn trace_work_list(
                     mark_reaction_target(reaction.target, obj_marks, work);
                 }
             }
+            ObjectKind::PromiseCapability {
+                result, resolve, reject, combinator,
+            } => {
+                for id in [*result, *resolve, *reject].into_iter().chain(*combinator) {
+                    mark_object(id, obj_marks, work);
+                }
+            }
+            ObjectKind::PromiseExecutor(pair) => {
+                for &v in pair {
+                    mark_value(v, obj_marks, work);
+                }
+            }
             ObjectKind::PromiseResolver { promise, .. } => {
-                mark_object(*promise, obj_marks, work);
+                if let Some(id) = promise.get() {
+                    mark_object(id, obj_marks, work);
+                }
             }
             ObjectKind::PromiseCombinatorState(state) => {
-                mark_object(state.result, obj_marks, work);
+                mark_object(state.capability, obj_marks, work);
+                mark_object(state.resolve, obj_marks, work);
+                mark_object(state.reject, obj_marks, work);
                 for &v in &state.values {
                     mark_value(v, obj_marks, work);
                 }
@@ -338,16 +364,21 @@ pub(super) fn trace_work_list(
                 use super::super::value::PromiseCombinatorStep as Step;
                 let state_id = match step {
                     Step::AllFulfill { state, .. }
-                    | Step::AllReject { state }
                     | Step::AllSettledFulfill { state, .. }
                     | Step::AllSettledReject { state, .. }
-                    | Step::AnyFulfill { state }
                     | Step::AnyReject { state, .. } => *state,
                 };
                 mark_object(state_id, obj_marks, work);
             }
-            ObjectKind::PromiseFinallyStep { on_finally, .. } => {
-                mark_object(*on_finally, obj_marks, work);
+            ObjectKind::PromiseFinallyStep { action, .. } => {
+                use super::super::object_kind::FinallyAction;
+                match action {
+                    FinallyAction::Cleanup {callback, constructor} => {
+                        mark_object(*callback, obj_marks, work);
+                        mark_object(*constructor, obj_marks, work);
+                    }
+                    FinallyAction::Restore(value) => mark_value(*value, obj_marks, work),
+                }
             }
             ObjectKind::AsyncDriverStep { gen, .. } => {
                 mark_object(*gen, obj_marks, work);

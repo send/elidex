@@ -5,6 +5,7 @@
 //! all layout algorithm crates.
 
 pub mod block;
+mod dispatch;
 pub mod helpers;
 pub mod inline;
 pub mod intrinsic;
@@ -18,15 +19,14 @@ pub mod table_parts;
 #[path = "source_progress/ordered_map.rs"]
 mod ordered_map;
 
-use std::cell::RefCell;
-
 use elidex_ecs::{EcsDom, Entity};
 use elidex_plugin::{CssSize, EdgeSizes, LayoutBox, Point, Size};
 use elidex_text::FontDatabase;
 
-use crate::block::float::FloatContext;
+use crate::block::float::FloatFrame;
 
 // Re-export all helpers for backward compatibility.
+pub use dispatch::{layout_block_only, FormattingDispatch, LayoutFn, BLOCK_ONLY};
 pub use helpers::{
     adjust_min_max_for_border_box, block_pb, clamp_min_max, composed_children_flat,
     effective_align, flatten_contents, get_intrinsic_size, get_style, horizontal_pb, inline_pb,
@@ -63,6 +63,9 @@ pub struct FragmentainerContext {
 pub struct LayoutOutcome {
     /// The layout box produced by this fragment.
     pub layout_box: LayoutBox,
+    /// In-flow content extent before applying the block's specified size.
+    /// Table cells use this to align contents within the final row slot.
+    pub natural_block_size: Option<f32>,
     /// Hypothetical positions in layout coordinates that still need an ancestor containing block.
     pub static_positions: std::collections::HashMap<Entity, Point>,
     /// If layout was interrupted by a fragmentainer break, the token to resume.
@@ -77,6 +80,7 @@ impl From<LayoutBox> for LayoutOutcome {
     fn from(lb: LayoutBox) -> Self {
         Self {
             layout_box: lb,
+            natural_block_size: None,
             static_positions: std::collections::HashMap::new(),
             break_token: None,
             propagated_break_before: None,
@@ -191,6 +195,10 @@ pub struct SubgridContext {
 pub enum FitTarget {
     #[default]
     None,
+    /// The parent asks for the fit-content size on the box's own inline axis, where that size
+    /// is `auto` and not assigned. The dispatcher measures the content and passes the result
+    /// on as [`Self::ShrinkToFit`]; without a dispatcher the box keeps its own sizing.
+    FitContent,
     /// Intrinsic fit on the inline axis. Replaced boxes resolve that axis from their ratio.
     ShrinkToFit(Size<Option<f32>>),
     /// Preferred dimensions resolved against the occupied grid area.
@@ -251,7 +259,7 @@ impl UsedAssignment {
     pub fn axis(self, width: bool) -> AssignedAxis {
         let select = |size: Size<Option<f32>>| if width { size.width } else { size.height };
         let used = select(self.content).or_else(|| match self.fit {
-            FitTarget::None => None,
+            FitTarget::None | FitTarget::FitContent => None,
             FitTarget::ShrinkToFit(fit) | FitTarget::GridArea(fit) => select(fit),
         });
         let definite = self.definite_for_percentages;
@@ -384,6 +392,8 @@ impl ScrollLimits {
 pub enum ItemContext {
     #[default]
     NormalFlow,
+    /// The table finishes positioned descendants after aligning the cell contents.
+    TableCell,
     /// Flex items and intrinsic Grid probes establish an independent context.
     Independent,
     /// CSS Grid 2 §§6.1–6.2: fit the item in its definite grid area.
@@ -457,12 +467,12 @@ pub struct LayoutInput<'a> {
     pub font_db: &'a FontDatabase,
     /// Recursion depth guard.
     pub depth: u32,
-    /// Float context from the nearest ancestor BFC.
+    /// Floats of the nearest ancestor BFC, seen from `offset`.
     ///
     /// Non-BFC blocks forward this to children for float propagation
-    /// (CSS 2.1 9.5). BFC-establishing elements create their own
-    /// `FloatContext` and ignore this field.
-    pub float_ctx: Option<&'a RefCell<FloatContext>>,
+    /// (CSS 2.1 9.5), moved to each child's own start. BFC-establishing
+    /// elements create their own `FloatContext` and ignore this field.
+    pub float_ctx: Option<FloatFrame<'a>>,
     /// Viewport dimensions for fixed positioning.
     ///
     /// Set at the root layout and propagated downward. Fixed-positioned
@@ -546,14 +556,14 @@ impl<'a> LayoutInput<'a> {
 
 /// Shared layout environment: immutable resources passed through layout call chains.
 ///
-/// Groups `font_db`, `layout_child`, `depth`, and `viewport` to reduce
+/// Groups `font_db`, `dispatch`, `depth`, and `viewport` to reduce
 /// parameter count in layout functions.
 #[derive(Clone, Copy)]
 pub struct LayoutEnv<'a> {
     /// Font database for text measurement.
     pub font_db: &'a FontDatabase,
-    /// Dispatch function for child layout by display type.
-    pub layout_child: ChildLayoutFn,
+    /// How to reach the formatter of a child.
+    pub dispatch: FormattingDispatch,
     /// Recursion depth guard.
     pub depth: u32,
     /// Viewport dimensions for fixed positioning.
@@ -577,10 +587,10 @@ pub struct LayoutEnv<'a> {
 impl<'a> LayoutEnv<'a> {
     /// Create from a [`LayoutInput`].
     #[must_use]
-    pub fn from_input(input: &LayoutInput<'a>, layout_child: ChildLayoutFn) -> Self {
+    pub fn from_input(input: &LayoutInput<'a>, dispatch: FormattingDispatch) -> Self {
         Self {
             font_db: input.font_db,
-            layout_child,
+            dispatch,
             depth: input.depth,
             scroll_limits: input.scroll_limits,
             viewport: input.viewport,
@@ -611,30 +621,11 @@ impl<'a> LayoutEnv<'a> {
     }
 }
 
-/// Callback type for dispatching child layout by display type.
-///
-/// The orchestrator (`elidex-layout`) provides a dispatch function that routes
-/// to block, flex, or grid layout based on the child's `display` value.
-/// Within standalone block-only scenarios, [`layout_block_only`] can be used.
-pub type ChildLayoutFn = fn(&mut EcsDom, Entity, &LayoutInput<'_>) -> LayoutOutcome;
-
 /// Maximum recursion depth for layout tree walking.
 ///
 /// Prevents stack overflow on deeply nested DOMs. Shared between
 /// block, inline, and flex layout modules.
 pub const MAX_LAYOUT_DEPTH: u32 = 1000;
-
-/// Block-only layout dispatch (no flex/grid routing).
-///
-/// A [`ChildLayoutFn`] implementation that always uses block layout.
-/// Used for standalone tests and scenarios where flex/grid dispatch is not needed.
-pub fn layout_block_only(
-    dom: &mut EcsDom,
-    entity: Entity,
-    input: &LayoutInput<'_>,
-) -> LayoutOutcome {
-    block::layout_block_inner(dom, entity, input, layout_block_only)
-}
 
 /// Parameters for [`empty_container_box`].
 pub struct EmptyContainerParams {

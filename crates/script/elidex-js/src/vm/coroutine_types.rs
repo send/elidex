@@ -69,30 +69,30 @@ pub struct SuspendedFrame {
     pub upvalue_slots: Vec<(UpvalueId, u16)>,
 }
 
-/// Shared VM state for Promise.all, Promise.allSettled and Promise.any
+/// Shared VM state for the Promise combinators
 /// (ECMA-262 §27.5.4). `values` doubles
 /// as the output array for `all`/`allSettled` and as the rejection-reasons
 /// array for `any`; a single field keeps the variant compact.
 pub struct PromiseCombinatorState {
     pub kind: CombinatorKind,
-    pub result: ObjectId,
+    /// Custom capability record or intrinsic result promise.
+    pub capability: ObjectId,
+    pub resolve: ObjectId,
+    pub reject: ObjectId,
     pub values: Vec<JsValue>,
+    /// The initial count belongs to the open iterator.
     pub remaining: u32,
-    pub total: u32,
-    /// Set to `true` on first short-circuit settle (e.g. `all` reject,
-    /// `any` fulfill) to make subsequent steps no-ops — mirrors the
-    /// spec's `alreadyCalled` record pattern.
+    /// The iterator and every contributing element completed.
     pub settled: bool,
 }
 
-/// Which combinator this state serves.  `Race` is absent because
-/// `Promise.race` reuses the existing `ObjectKind::PromiseResolver`
-/// machinery directly.
+/// Which combinator this state serves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CombinatorKind {
     All,
     AllSettled,
     Any,
+    Race,
 }
 
 /// A per-item combinator callback.  Inline `state: ObjectId` + `index` keep
@@ -101,15 +101,10 @@ pub enum CombinatorKind {
 pub enum PromiseCombinatorStep {
     /// `all`: fulfill → `values[index] = value`, dec counter, maybe resolve.
     AllFulfill { state: ObjectId, index: u32 },
-    /// `all`: reject → short-circuit reject the result promise with the
-    /// reason.  A single reject step is shared across all items.
-    AllReject { state: ObjectId },
     /// `allSettled`: fulfill → build `{status:'fulfilled', value}` at index.
     AllSettledFulfill { state: ObjectId, index: u32 },
     /// `allSettled`: reject → build `{status:'rejected', reason}` at index.
     AllSettledReject { state: ObjectId, index: u32 },
-    /// `any`: fulfill → short-circuit resolve the result promise.
-    AnyFulfill { state: ObjectId },
     /// `any`: reject → store reason at index; last reject constructs
     /// AggregateError.
     AnyReject { state: ObjectId, index: u32 },
@@ -179,7 +174,7 @@ pub struct Reaction {
 /// at step 1.h.i).  `Internal` has no spec counterpart: it stands where the
 /// spec has no capability (Await step 7, NewPromiseReactionJob step 1.f) or
 /// a derived one elidex omits (the stream start / pull steps, the
-/// combinators' element steps), so the derived-promise allocation is elided.
+/// combinator steps with intrinsic outer and child capabilities).
 /// The spec asserts an internal handler cannot fail (NewPromiseReactionJob
 /// step 1.f.i "Assert: handlerResult is not an abrupt completion"); a failed
 /// internal handler call here is a VM-defined resource limit.
@@ -187,6 +182,8 @@ pub struct Reaction {
 pub enum ReactionTarget {
     /// The derived promise the reaction settles with the handler's result.
     Capability(ObjectId),
+    /// Public NewPromiseCapability with arbitrary constructor callbacks.
+    Custom(ObjectId),
     /// An internal subscriber: the handler settles its owner itself; a
     /// failed handler call settles `owner` on its own channel
     /// (`natives_promise_reaction::fail_reaction_owner`).

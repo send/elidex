@@ -176,7 +176,7 @@ pub fn fill_columns_sequential(
             dom,
             children,
             &col_input,
-            env.env.layout_child,
+            env.env.dispatch,
             true, // Each column establishes a BFC
             env.parent_entity,
         );
@@ -414,7 +414,7 @@ fn probe_total_height(dom: &mut EcsDom, children: &[Entity], env: &ColumnFillEnv
         dom,
         children,
         &col_input,
-        env.env.layout_child,
+        env.env.dispatch,
         true,
         env.parent_entity,
     );
@@ -455,17 +455,7 @@ fn find_tallest_monolithic(dom: &EcsDom, children: &[Entity], wm: WritingModeCon
 /// All columns are laid out at this position; `position_column_fragments`
 /// in `lib.rs` shifts columns 1+ to their correct inline offset afterward.
 fn base_column_position(ctx: &ColumnLayoutCtx) -> Point {
-    if ctx.wm.is_horizontal() {
-        Point::new(
-            ctx.content_origin.x,
-            ctx.content_origin.y + ctx.block_offset,
-        )
-    } else {
-        Point::new(
-            ctx.content_origin.x + ctx.block_offset,
-            ctx.content_origin.y,
-        )
-    }
+    ctx.content_origin + ctx.wm.block_vector(ctx.block_offset)
 }
 
 /// Build a `LayoutInput` for a single column.

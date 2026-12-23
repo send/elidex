@@ -178,6 +178,74 @@ fn match_attr_presence() {
 }
 
 #[test]
+fn html_attribute_value_case() {
+    use elidex_ecs::{Namespace, NewNodeOwner};
+    let mut dom = EcsDom::new();
+    for ns in [Namespace::Html, Namespace::Svg, Namespace::MathMl] {
+        let e = dom.create_element_ns(
+            "a",
+            ns,
+            Attributes::default(),
+            NewNodeOwner::ownerless_fixture(),
+        );
+        dom.set_attribute(e, "type", "Grün-BLUE");
+        for css in [
+            "[TYPE=grün-blue]",
+            "[type^=GRüN]",
+            "[type$=Blue]",
+            "[type*=N-b]",
+            "[type|=grün]",
+            "[type~=grün-blue]",
+        ] {
+            assert_eq!(
+                parse_sel(css).unwrap().matches(e, &dom),
+                ns == Namespace::Html,
+                "{ns:?} {css}"
+            );
+        }
+        for css in ["[type=grün-blue i]", "[type=Grün-BLUE S]", "[type^=Grün]"] {
+            assert!(parse_sel(css).unwrap().matches(e, &dom), "{ns:?} {css}");
+        }
+        for css in ["[type=grün-blue s]", "[type=GRÜN-blue]", "[type^=grün S]"] {
+            assert!(!parse_sel(css).unwrap().matches(e, &dom), "{ns:?} {css}");
+        }
+    }
+    let div = elem_with_attr(&mut dom, "div", "bgcolor", "#FFFFFF");
+    assert!(parse_sel("[bgcolor='#ffffff']").unwrap().matches(div, &dom));
+    for name in ["class", "id", "data-x", "hidden", "aria-label"] {
+        dom.set_attribute(div, name, "Blue");
+        assert!(!parse_sel(&format!("[{name}=blue]"))
+            .unwrap()
+            .matches(div, &dom));
+    }
+    for css in ["[type s]", "[type=x s i]", "[type=x i s]"] {
+        assert!(parse_sel(css).is_err(), "{css}");
+    }
+}
+
+#[test]
+fn attribute_i_folds_ascii_only() {
+    let mut dom = EcsDom::new();
+    let e = elem_with_attr(&mut dom, "div", "data-k", "Grün-BLUE");
+    for selector in [
+        "[data-k=grün-BLUE i]",
+        "[data-k^=GRüN I]",
+        "[data-k$=blue i]",
+        "[data-k*=N-b i]",
+        "[data-k|=grün i]",
+        "[data-k~=grün-blue i]",
+    ] {
+        assert!(parse_sel(selector).unwrap().matches(e, &dom), "{selector}");
+    }
+    for selector in ["[data-k=GRÜN-BLUE i]", "[data-k=grün-blue]"] {
+        assert!(!parse_sel(selector).unwrap().matches(e, &dom));
+    }
+    for selector in ["[data-k i]", "[data-k=x i i]", "[data-k=x unknown]"] {
+        assert!(parse_sel(selector).is_err());
+    }
+}
+
+#[test]
 fn match_attr_exact() {
     let mut dom = EcsDom::new();
     let input = elem_with_attr(&mut dom, "input", "type", "text");

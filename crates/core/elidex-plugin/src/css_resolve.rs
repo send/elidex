@@ -124,8 +124,14 @@ pub fn dimension_with_range(
         },
         CssValue::Number(n) if *n == 0. => return Dimension::ZERO,
         CssValue::Calc(expr) => {
-            return ComputedLengthPercentage::from_calc(expr, ctx, range)
-                .map_or(Dimension::ZERO, Dimension::from_computed)
+            let result = resolve_calc_typed(expr, ctx, None);
+            if matches!(result, CalcResolved::Pending(_)) {
+                return Dimension::Calc(MixedLength(std::sync::Arc::new(MixedValue::Deferred(
+                    result, range,
+                ))));
+            }
+            return ComputedLengthPercentage::linear(&result, range)
+                .map_or(Dimension::ZERO, Dimension::from_computed);
         }
         CssValue::ComputedLength(value) => return value.clone(),
         _ => return Dimension::Auto,
@@ -212,7 +218,7 @@ fn percentage_wide(base: f32, percent: f32) -> f64 {
 pub fn resolve_calc_expr(expr: &CalcExpr, percentage_base: f32, ctx: &ResolveContext) -> f32 {
     let result = match resolve_calc_typed(expr, ctx, Some(percentage_base)) {
         CalcResolved::Length(px, _) => px.unwrap_or_default(),
-        CalcResolved::Scalar(_) => 0.0,
+        _ => 0.0,
     };
     calc_result(result)
 }
@@ -240,7 +246,7 @@ pub fn resolve_flex_factor(value: &CssValue, ctx: &ResolveContext) -> Option<f32
         CssValue::Number(n) => f64::from(*n),
         CssValue::Calc(expr) => match resolve_calc_typed(expr, ctx, None) {
             CalcResolved::Scalar(n) => n,
-            CalcResolved::Length(..) => return None,
+            _ => return None,
         },
         _ => return None,
     };
@@ -427,7 +433,11 @@ impl ComputedLengthPercentage {
     /// A unitless scalar has no length-percentage representation.
     #[must_use]
     pub fn from_calc(expr: &CalcExpr, ctx: &ResolveContext, range: LengthRange) -> Option<Self> {
-        let CalcResolved::Length(mut px, mut percent) = resolve_calc_typed(expr, ctx, None) else {
+        Self::linear(&resolve_calc_typed(expr, ctx, None), range)
+    }
+
+    fn linear(result: &CalcResolved, range: LengthRange) -> Option<Self> {
+        let CalcResolved::Length(mut px, mut percent) = *result else {
             return None;
         };
         // CSS Values 4 §10.7.2: censor NaN only at the outer boundary.
@@ -460,7 +470,12 @@ impl ComputedLengthPercentage {
 /// The allocation is shared by inherited values. Only a two-term sum
 /// needs storage outside the inline length and percentage variants.
 #[derive(Clone, Debug, PartialEq)]
-pub struct MixedLength(std::sync::Arc<ComputedLengthPercentage>);
+pub struct MixedLength(std::sync::Arc<MixedValue>);
+#[derive(Clone, Debug, PartialEq)]
+enum MixedValue {
+    Linear(ComputedLengthPercentage),
+    Deferred(CalcResolved, LengthRange),
+}
 
 impl crate::FlexBasis {
     /// Numeric flex bases need the inner main-axis reference.
@@ -500,20 +515,31 @@ impl crate::FlexBasis {
 }
 
 impl MixedLength {
-    fn used_value(&self, basis: Option<f32>) -> Option<f32> {
-        let terms = self.terms();
-        let result = terms.px.unwrap_or_default()
-            + f64::from(basis?) * terms.percent.unwrap_or_default() / 100.;
-        Some(calc_result(match terms.range {
-            LengthRange::All => result,
-            LengthRange::NonNegative => result.max(0.),
+    /// Substitute a definite basis, then apply the property range.
+    #[must_use]
+    pub fn used_value(&self, basis: Option<f32>) -> Option<f32> {
+        let basis = f64::from(basis?);
+        let (n, range) = match &*self.0 {
+            MixedValue::Linear(t) => (
+                t.px.unwrap_or_default() + basis * t.percent.unwrap_or_default() / 100.,
+                t.range,
+            ),
+            MixedValue::Deferred(expr, range) => (expr.used(basis), *range),
+        };
+        Some(calc_result(if range == LengthRange::NonNegative {
+            n.max(0.)
+        } else {
+            n
         }))
     }
 
-    /// Coefficients in CSS pixels and percentage points.
+    /// Linear terms, absent if ordering still depends on a reference.
     #[must_use]
-    pub fn terms(&self) -> ComputedLengthPercentage {
-        *self.0
+    pub fn terms(&self) -> Option<ComputedLengthPercentage> {
+        match &*self.0 {
+            MixedValue::Linear(t) => Some(*t),
+            MixedValue::Deferred(..) => None,
+        }
     }
 }
 
@@ -543,7 +569,9 @@ impl Dimension {
             n.clamp(lower, f64::from(f32::MAX))
         };
         match (value.px, value.percent) {
-            (Some(_), Some(_)) => Self::Calc(MixedLength(std::sync::Arc::new(value))),
+            (Some(_), Some(_)) => {
+                Self::Calc(MixedLength(std::sync::Arc::new(MixedValue::Linear(value))))
+            }
             (Some(px), None) => Self::Length(single(px)),
             (None, Some(p)) => Self::Percentage(single(p)),
             (None, None) => Self::ZERO,
@@ -558,7 +586,7 @@ impl Dimension {
             Self::Auto => None,
             Self::Length(px) => Some((Some(*px), None)),
             Self::Percentage(p) => Some((None, Some(*p))),
-            Self::Calc(v) => Some((v.terms().px, v.terms().percent)),
+            Self::Calc(v) => v.terms().map(|t| (t.px, t.percent)),
         };
         let (ax, ap) = components(self)?;
         let (bx, bp) = components(other)?;
@@ -604,24 +632,25 @@ impl Dimension {
             Self::Auto => "auto".into(),
             Self::Length(px) => format!("{px}px"),
             Self::Percentage(p) => format!("{p}%"),
-            Self::Calc(v) => {
-                let terms = v.terms();
-                let px = terms.pixels().unwrap_or_default();
-                let p = terms.percentage().unwrap_or_default();
-                let px = css_decimal(px);
-                let p = css_decimal(p);
-                let (sign, magnitude) = px
-                    .strip_prefix('-')
-                    .map_or(("+", px.as_str()), |n| ("-", n));
-                format!("calc({p}% {sign} {magnitude}px)")
-            }
+            Self::Calc(v) => match &*v.0 {
+                MixedValue::Linear(t) => {
+                    CalcResolved::Length(t.pixels(), t.percentage()).root_text()
+                }
+                MixedValue::Deferred(expr, _) => expr.root_text(),
+            },
         }
     }
 
     /// CSS Values 4 §10.11: mixed table-internal sizes behave as auto.
     #[must_use]
     pub fn is_mixed(&self) -> bool {
-        matches!(self, Self::Calc(_))
+        match self {
+            Self::Calc(v) => match &*v.0 {
+                MixedValue::Linear(t) => t.pixels().is_some_and(|n| n != 0.),
+                MixedValue::Deferred(expr, _) => expr.has_nonzero_length(),
+            },
+            _ => false,
+        }
     }
 
     /// Computed value for inheritance, animation and CSSOM.
@@ -646,7 +675,7 @@ impl Dimension {
 
 /// Preserve the two coefficients of a length-percentage until its basis is known.
 /// CSS Values 4 §§10.11, 10.13: absent terms differ from zero terms.
-/// Returns (CSS pixels, percentage points).
+/// Returns (CSS pixels, percentage points), or (None, None) for nonlinear math.
 #[must_use]
 pub fn calc_length_percentage(expr: &CalcExpr, ctx: &ResolveContext) -> (Option<f32>, Option<f32>) {
     ComputedLengthPercentage::from_calc(expr, ctx, LengthRange::All).map_or((None, None), |value| {
@@ -657,70 +686,8 @@ pub fn calc_length_percentage(expr: &CalcExpr, ctx: &ResolveContext) -> (Option<
     })
 }
 
-enum CalcResolved {
-    Length(Option<f64>, Option<f64>),
-    Scalar(f64),
-}
-
-fn resolve_calc_typed(expr: &CalcExpr, ctx: &ResolveContext, basis: Option<f32>) -> CalcResolved {
-    fn combine(a: Option<f64>, b: Option<f64>, op: fn(f64, f64) -> f64) -> Option<f64> {
-        (a.is_some() || b.is_some()).then(|| op(a.unwrap_or_default(), b.unwrap_or_default()))
-    }
-    match expr {
-        CalcExpr::Length(v, unit) => {
-            CalcResolved::Length(Some(resolve_length_wide(*v, *unit, ctx)), None)
-        }
-        CalcExpr::Percentage(p) => match basis {
-            // CSS Values 4 §10.10.1: substitute a known percentage at its leaf
-            // so cancellation happens before subsequent arithmetic.
-            Some(base) => CalcResolved::Length(Some(percentage_wide(base, *p)), None),
-            None => CalcResolved::Length(None, Some(f64::from(*p))),
-        },
-        CalcExpr::Number(n) => CalcResolved::Scalar(f64::from(*n)),
-        CalcExpr::Add(a, b) | CalcExpr::Sub(a, b) => {
-            let is_sub = matches!(expr, CalcExpr::Sub(..));
-            let left = resolve_calc_typed(a, ctx, basis);
-            let right = resolve_calc_typed(b, ctx, basis);
-            let op: fn(f64, f64) -> f64 = if is_sub { |a, b| a - b } else { |a, b| a + b };
-            match (left, right) {
-                (CalcResolved::Length(l1, p1), CalcResolved::Length(l2, p2)) => {
-                    CalcResolved::Length(combine(l1, l2, op), combine(p1, p2, op))
-                }
-                (CalcResolved::Scalar(s1), CalcResolved::Scalar(s2)) => {
-                    CalcResolved::Scalar(op(s1, s2))
-                }
-                _ => CalcResolved::Length(Some(0.), None),
-            }
-        }
-        CalcExpr::Mul(a, b) => {
-            let left = resolve_calc_typed(a, ctx, basis);
-            let right = resolve_calc_typed(b, ctx, basis);
-            match (left, right) {
-                (CalcResolved::Length(px, percent), CalcResolved::Scalar(s))
-                | (CalcResolved::Scalar(s), CalcResolved::Length(px, percent)) => {
-                    CalcResolved::Length(px.map(|v| v * s), percent.map(|v| v * s))
-                }
-                (CalcResolved::Scalar(s1), CalcResolved::Scalar(s2)) => {
-                    CalcResolved::Scalar(s1 * s2)
-                }
-                _ => CalcResolved::Length(Some(0.), None),
-            }
-        }
-        CalcExpr::Div(a, b) => {
-            let left = resolve_calc_typed(a, ctx, basis);
-            let right = resolve_calc_typed(b, ctx, basis);
-            match (left, right) {
-                (CalcResolved::Length(px, percent), CalcResolved::Scalar(s)) => {
-                    CalcResolved::Length(px.map(|v| v / s), percent.map(|v| v / s))
-                }
-                (CalcResolved::Scalar(s1), CalcResolved::Scalar(s2)) => {
-                    CalcResolved::Scalar(s1 / s2)
-                }
-                _ => CalcResolved::Length(Some(0.), None),
-            }
-        }
-    }
-}
+mod math;
+use math::{resolve_calc_typed, CalcResolved};
 
 /// Parse the Grid/Flex item alignment grammar (CSS Align 3 §§6–8).
 pub fn parse_item_alignment(
@@ -865,6 +832,42 @@ mod tests {
             Dimension::Percentage(50.0)
         );
         assert_eq!(resolve_dimension(&CssValue::Auto, &ctx), Dimension::Auto);
+    }
+
+    #[test]
+    fn comparison_freezes_units_but_resumes_with_each_basis() {
+        use crate::Comparison::{Max, Min};
+        let make = |last| {
+            let expr = CalcExpr::Compare(
+                Min,
+                vec![
+                    CalcExpr::Percentage(50.),
+                    CalcExpr::Compare(
+                        Max,
+                        vec![
+                            CalcExpr::Length(2., LengthUnit::Em),
+                            CalcExpr::Length(last, LengthUnit::Px),
+                        ],
+                    ),
+                ],
+            );
+            assert_eq!(expr.math_css(), format!("min(50%, max(2em, {last}px))"));
+            assert_eq!(absolute_calc(&expr, &default_ctx()), None);
+            let Dimension::Calc(v) =
+                resolve_dimension(&CssValue::Calc(Box::new(expr)), &default_ctx())
+            else {
+                panic!("expected deferred comparison")
+            };
+            v
+        };
+        let value = make(40.);
+        assert!(std::sync::Arc::ptr_eq(&value.0, &value.clone().0));
+        assert_eq!(value, make(40.));
+        assert_ne!(value, make(41.));
+        assert_eq!(value.used_value(None), None);
+        assert_eq!(value.used_value(Some(40.)), Some(20.));
+        assert_eq!(value.used_value(Some(200.)), Some(40.));
+        assert_eq!(make(1.).used_value(Some(200.)), Some(32.));
     }
 
     #[test]

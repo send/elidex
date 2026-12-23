@@ -46,6 +46,7 @@ pub fn is_block_level(display: Display) -> bool {
     matches!(
         display,
         Display::Block
+            | Display::FlowRoot
             | Display::Flex
             | Display::Grid
             | Display::ListItem
@@ -99,7 +100,7 @@ pub fn layout_block(
         layout_generation: 0,
         is_probe: false,
     };
-    layout_block_inner(dom, entity, &input, crate::layout_block_only).layout_box
+    layout_block_inner(dom, entity, &input, crate::BLOCK_ONLY).layout_box
 }
 
 /// Layout a block-level element with an explicit containing height.
@@ -138,7 +139,7 @@ pub fn layout_block_with_height(
         layout_generation: 0,
         is_probe: false,
     };
-    layout_block_inner(dom, entity, &input, crate::layout_block_only).layout_box
+    layout_block_inner(dom, entity, &input, crate::BLOCK_ONLY).layout_box
 }
 
 /// Inner recursive implementation with depth tracking.
@@ -147,16 +148,15 @@ pub fn layout_block_with_height(
 /// element's `writing-mode`, stacks children along the block axis, and
 /// produces a physical `LayoutBox` at the end.
 ///
-/// Uses the provided `layout_child` callback to dispatch child layout,
-/// which allows the orchestrator to route flex/grid containers to
-/// their respective layout algorithms.
+/// Children are laid out through `dispatch`, which allows the orchestrator to
+/// route flex/grid containers to their respective layout algorithms.
 #[allow(clippy::too_many_lines)]
 // Sequential algorithm phases sharing extensive local state; splitting would add indirection without improving clarity.
 pub fn layout_block_inner(
     dom: &mut EcsDom,
     entity: Entity,
     input: &LayoutInput<'_>,
-    layout_child: crate::ChildLayoutFn,
+    dispatch: crate::FormattingDispatch,
 ) -> crate::LayoutOutcome {
     let containing_width = input.containing.width;
     let width_reference = input.basis.size.width;
@@ -446,7 +446,15 @@ pub fn layout_block_inner(
             offset: Point::new(content_x, content_y),
             font_db,
             depth: depth + 1,
-            float_ctx: input.float_ctx,
+            float_ctx: input.float_ctx.map(|floats| {
+                // From the physical start, the side `content_x` and `content_y` are
+                // measured from, also in vertical-rl.
+                floats.moved_by(if is_horizontal {
+                    top + border.top + padding.top
+                } else {
+                    left + border.left + padding.left
+                })
+            }),
             scroll_limits: input.scroll_limits,
             viewport: input.viewport,
             fragmentainer: child_fragmentainer.as_ref(),
@@ -457,10 +465,10 @@ pub fn layout_block_inner(
         };
         // HTML §15.5.3: a button establishes a new formatting context for its contents.
         let is_bfc = matches!(input.item_context, crate::ItemContext::Independent)
-            || establishes_bfc(&style)
+            || establishes_bfc(&style, input.basis.writing_mode)
             || lays_out_children;
         let mut result =
-            stack_block_children(dom, &children, &child_input, layout_child, is_bfc, entity);
+            stack_block_children(dom, &children, &child_input, dispatch, is_bfc, entity);
 
         // Capture fragmentation results from stack_block_children.
         child_break_token = result.break_token.take();
@@ -562,7 +570,7 @@ pub fn layout_block_inner(
                     progress,
                     fragmentation_type: frag.fragmentation_type,
                 });
-        let env = crate::LayoutEnv::from_input(input, layout_child);
+        let env = crate::LayoutEnv::from_input(input, dispatch);
         let inline_result = crate::inline::layout_inline_context_fragmented(
             dom,
             &children,
@@ -655,6 +663,7 @@ pub fn layout_block_inner(
     let document = root && dom.document_root() == Some(entity);
     let standalone = root && (!document || input.viewport.is_none());
     if !input.is_probe
+        && !matches!(input.item_context, crate::ItemContext::TableCell)
         && (standalone || (!document && crate::positioned::owns_positioned_descendants(&style)))
     {
         let pb = if document {
@@ -670,7 +679,7 @@ pub fn layout_block_inner(
         } else {
             lb.padding_box()
         };
-        let pos_env = crate::LayoutEnv::from_input(input, layout_child);
+        let pos_env = crate::LayoutEnv::from_input(input, dispatch);
         crate::positioned::layout_positioned_children(
             dom,
             entity,
@@ -686,6 +695,7 @@ pub fn layout_block_inner(
     if let Some((first, progress)) = inline_progress {
         return crate::LayoutOutcome {
             layout_box: lb,
+            natural_block_size: Some(content_block),
             static_positions: static_positions_stash,
             break_token: Some(crate::BreakToken {
                 entity,
@@ -705,6 +715,7 @@ pub fn layout_block_inner(
         child_bt.consumed_block_size += block_start_pb;
         return crate::LayoutOutcome {
             layout_box: lb,
+            natural_block_size: Some(content_block),
             static_positions: static_positions_stash,
             break_token: Some(child_bt),
             propagated_break_before,
@@ -714,6 +725,7 @@ pub fn layout_block_inner(
 
     crate::LayoutOutcome {
         layout_box: lb,
+        natural_block_size: Some(content_block),
         static_positions: static_positions_stash,
         break_token: None,
         propagated_break_before,
@@ -725,14 +737,22 @@ pub fn layout_block_inner(
 ///
 /// Elements that establish a BFC prevent margin collapse with children.
 /// CSS Multi-column L1 §3.1: multicol containers also establish a BFC.
-fn establishes_bfc(style: &elidex_plugin::ComputedStyle) -> bool {
-    style.float != Float::None
+/// CSS Writing Modes 4 §3.2: so does a block container whose `writing-mode` value is not
+/// that of its parent box, `parent_mode`. So the boxes that share a BFC share a block axis.
+fn establishes_bfc(
+    style: &elidex_plugin::ComputedStyle,
+    parent_mode: elidex_plugin::WritingMode,
+) -> bool {
+    style.writing_mode != parent_mode
+        || style.float != Float::None
         || matches!(style.position, Position::Absolute | Position::Fixed)
         || style.overflow_x != Overflow::Visible
         || style.overflow_y != Overflow::Visible
         || matches!(
             style.display,
-            Display::InlineBlock
+            // CSS Display 3 §2.2. A flow-root always establishes a BFC.
+            Display::FlowRoot
+                | Display::InlineBlock
                 | Display::Flex
                 | Display::InlineFlex
                 | Display::Grid

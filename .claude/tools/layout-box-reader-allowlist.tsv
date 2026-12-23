@@ -112,14 +112,15 @@ import	crates/layout/elidex-layout-multicol/src/lib.rs	LayoutBox, MulticolInfo, 
 producer	crates/layout/elidex-layout-multicol/src/lib.rs	let lb = LayoutBox {
 producer	crates/layout/elidex-layout-table/src/cell_box.rs	cell_box: &mut LayoutBox,
 producer	crates/layout/elidex-layout-table/src/cell_box.rs	pub(crate) fn block_extent(cell: &LayoutBox, horizontal: bool) -> f32 {
-import	crates/layout/elidex-layout-table/src/cell_box.rs	use elidex_plugin::{ComputedStyle, EdgeSizes, LayoutBox, Vector};
+import	crates/layout/elidex-layout-table/src/cell_box.rs	use elidex_plugin::{ComputedStyle, EdgeSizes, LayoutBox, Vector, WritingModeContext};
 producer	crates/layout/elidex-layout-table/src/helpers.rs	) -> LayoutBox {
 import	crates/layout/elidex-layout-table/src/helpers.rs	BoxSizing, ComputedStyle, Dimension, Display, EdgeSizes, LayoutBox, Point, Rect, TableLayout,
 producer	crates/layout/elidex-layout-table/src/helpers.rs	LayoutBox {
 producer	crates/layout/elidex-layout-table/src/helpers.rs	pub(crate) fn box_total_height(lb: &LayoutBox) -> f32 {
 import	crates/layout/elidex-layout-table/src/lib.rs	BorderCollapse, CaptionSide, ComputedStyle, CssSize, Direction, Display, EdgeSizes, LayoutBox,
-producer	crates/layout/elidex-layout-table/src/lib.rs	fn cell_baseline(cell: &LayoutBox, horizontal: bool) -> f32 {
-producer	crates/layout/elidex-layout-table/src/lib.rs	let finish_table = |dom: &mut EcsDom, lb: LayoutBox, y: f32| {
+producer	crates/layout/elidex-layout-table/src/lib.rs	fn cell_baseline(cell: &LayoutBox, wm: WritingModeContext) -> f32 {
+producer	crates/layout/elidex-layout-table/src/lib.rs	fn cell_edges(cell: &LayoutBox, wm: WritingModeContext) -> (f32, f32, f32) {
+producer	crates/layout/elidex-layout-table/src/lib.rs	lb: LayoutBox,
 producer	crates/layout/elidex-layout-table/src/lib.rs	let mut cell_layout_boxes: Vec<LayoutBox> = Vec::with_capacity(cells.len());
 producer	crates/layout/elidex-layout-table/src/lib.rs	return LayoutBox::default().into();
 producer	crates/layout/elidex-layout-table/src/tracks.rs	LayoutBox {
@@ -128,7 +129,7 @@ pending-migration:C-3c	crates/layout/elidex-layout/src/hit_test.rs	let layout_bo
 test	crates/layout/elidex-layout/src/hit_test.rs	let lb = LayoutBox {
 import	crates/layout/elidex-layout/src/hit_test.rs	use elidex_plugin::{ComputedStyle, Display, LayoutBox, Point, Vector};
 import	crates/layout/elidex-layout/src/layout/mod.rs	ComputedStyle, CssSize, Display, LayoutBox, PageSelector, Position, PreparedPages, Size,
-producer	crates/layout/elidex-layout/src/layout/mod.rs	Display::Contents => LayoutBox {
+producer	crates/layout/elidex-layout/src/layout/mod.rs	FormattingContext::Contents => LayoutBox {
 producer	crates/layout/elidex-layout/src/layout/mod.rs	lb: &LayoutBox,
 producer	crates/layout/elidex-layout/src/layout/mod.rs	pub layout_box: LayoutBox,
 pending-migration:C-3d	crates/script/elidex-js/src/vm/host/intersection_observer.rs	let lb = d.world().get::<&elidex_plugin::LayoutBox>(entity).ok()?;

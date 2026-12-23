@@ -5,8 +5,8 @@
 
 use elidex_ecs::{EcsDom, Entity};
 use elidex_layout_block::{
-    block::AxisSizing, horizontal_pb, sanitize_border, vertical_pb, BreakTokenData, ChildLayoutFn,
-    EmptyContainerParams, LayoutInput, MAX_LAYOUT_DEPTH,
+    block::AxisSizing, horizontal_pb, sanitize_border, vertical_pb, BreakTokenData,
+    EmptyContainerParams, FormattingDispatch, LayoutInput, MAX_LAYOUT_DEPTH,
 };
 use elidex_plugin::{
     AlignContent, AlignItems, AlignmentSafety, BoxSizing, ComputedStyle, Direction, EdgeSizes,
@@ -64,6 +64,22 @@ impl FlexContext {
             self.resolved_height,
             self.writing_mode,
         )
+    }
+
+    /// Whether the cross axis is the inline axis of a horizontal writing mode (a column).
+    fn cross_is_inline_width(&self) -> bool {
+        !self.horizontal && self.writing_mode.is_horizontal()
+    }
+
+    /// Whether the inline-start edge is the right edge of a column's cross axis.
+    fn cross_is_rtl(&self) -> bool {
+        self.cross_is_inline_width() && self.css_direction == Direction::Rtl
+    }
+
+    /// Whether the lines are placed from the right or bottom edge: `wrap-reverse` swaps
+    /// cross-start and cross-end (CSS Flexbox 1 §5.2).
+    fn reversed_cross(&self) -> bool {
+        (self.wrap == FlexWrap::WrapReverse) ^ self.cross_is_rtl()
     }
 
     fn reversed_main(&self) -> bool {
@@ -229,7 +245,7 @@ pub fn layout_flex(
     dom: &mut EcsDom,
     entity: Entity,
     input: &LayoutInput<'_>,
-    layout_child: ChildLayoutFn,
+    dispatch: FormattingDispatch,
 ) -> elidex_layout_block::LayoutOutcome {
     let offset_x = input.offset.x;
     let offset_y = input.offset.y;
@@ -334,7 +350,7 @@ pub fn layout_flex(
         writing_mode: style.writing_mode,
     };
 
-    let env = algo::LayoutEnv::from_input(input, layout_child);
+    let env = algo::LayoutEnv::from_input(input, dispatch);
 
     // --- Parse break token for resumption ---
     let (resume_line, resume_item, resume_child_bt) = match input.break_token {
@@ -391,9 +407,13 @@ pub fn layout_flex(
     let (mut line_cross_sizes, total_line_cross) =
         algo::compute_line_cross_sizes(&items, &line_ranges, &line_baselines);
 
+    // CSS Flexbox 1 §9.6 (#cross-alignment) step 3: the formatting context of the container
+    // gives its used cross size. An inline-axis width is the width of the content box also when
+    // it is `auto`; an `auto` block size is the sum of the lines (for a vertical writing mode,
+    // `#11-vertical-flex-auto-block-size`).
     let container_cross = if horizontal {
         used_height.unwrap_or(total_line_cross)
-    } else if width.used.is_some() || !style.width.is_auto() {
+    } else if style.writing_mode.is_horizontal() || width.used.is_some() || !style.width.is_auto() {
         content_width
     } else {
         total_line_cross
@@ -520,7 +540,7 @@ pub fn layout_flex(
     );
     if is_cb {
         let pb = lb.padding_box();
-        let pos_env = elidex_layout_block::LayoutEnv::from_input(input, layout_child);
+        let pos_env = elidex_layout_block::LayoutEnv::from_input(input, dispatch);
         elidex_layout_block::positioned::layout_positioned_children(
             dom,
             entity,
@@ -533,6 +553,7 @@ pub fn layout_flex(
 
     elidex_layout_block::LayoutOutcome {
         layout_box: lb,
+        natural_block_size: None,
         static_positions,
         break_token: result_break_token,
         propagated_break_before,

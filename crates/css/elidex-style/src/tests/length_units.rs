@@ -240,6 +240,7 @@ fn calculated_keyframes_compute_before_interpolation_and_apply() {
     );
     let ctx = elidex_plugin::ResolveContext::default();
     let target = KeyframeTarget {
+        line_height: ctx.em_base * 1.2,
         underlying: None,
         lengths: &ctx,
         font_lengths: &ctx,
@@ -257,4 +258,33 @@ fn calculated_keyframes_compute_before_interpolation_and_apply() {
     assert_eq!(style.perspective, Some(200.));
     assert_eq!(style.margin_left, Dimension::Length(-10.));
     assert_eq!(style.flex_grow, 3.);
+}
+
+#[test]
+fn comparisons_reduce_only_at_the_property_boundary() {
+    let s=style_for("width:min(100%,1200px);max-width:min(100%,1200px);font-size:clamp(1rem,2vw,2rem);height:min(1px,0px / 0);padding-left:calc(1px / min(0,-1 * 0));padding-right:calc(1px / max(0,-1 * 0));flex-grow:max(2,3)");
+    assert_eq!(s.width.used_value(Some(1400.)), Some(1200.));
+    assert_eq!(s.max_width.used_value(Some(300.)), Some(300.));
+    assert_eq!(s.font_size, 16.);
+    assert_eq!(s.height, Dimension::ZERO);
+    assert_eq!(s.padding.left, Dimension::ZERO);
+    assert_eq!(s.padding.right, Dimension::Length(f64::from(f32::MAX)));
+    assert_eq!(s.flex_grow, 3.);
+}
+
+#[test]
+fn auto_repeat_resolves_fixed_comparisons() {
+    for mode in ["auto-fill", "auto-fit"] {
+        let tracks = |track: &str| {
+            style_for(&format!("grid-template-columns:repeat({mode},{track})"))
+                .grid_template_columns
+        };
+        for (expr, px) in [
+            ("max(10px,2em)", "32px"),
+            ("minmax(max(10px,2em),1fr)", "minmax(32px,1fr)"),
+        ] {
+            assert_ne!(tracks(px), elidex_plugin::GridTrackList::default());
+            assert_eq!(tracks(expr), tracks(px));
+        }
+    }
 }

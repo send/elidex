@@ -3,7 +3,7 @@
 
 use elidex_ecs::{EcsDom, Entity};
 use elidex_layout_block::{resolve_padding, sanitize_border, UsedAssignment};
-use elidex_plugin::{ComputedStyle, EdgeSizes, LayoutBox, Vector};
+use elidex_plugin::{ComputedStyle, EdgeSizes, LayoutBox, Vector, WritingModeContext};
 
 /// The size a cell takes from its columns, `inline_slot` wide. Margins do not apply to
 /// cells (CSS 2 §8.3).
@@ -44,6 +44,13 @@ pub(crate) fn block_extent(cell: &LayoutBox, horizontal: bool) -> f32 {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct Alignment {
+    pub wm: WritingModeContext,
+    pub free: f32,
+    pub offset: f32,
+}
+
 /// Extend a cell, laid out at the start of its rows, to their end, and move its content
 /// by `offset` (`vertical-align`, CSS 2 §17.5.3). The cell draws its background and takes
 /// hits over the whole of it.
@@ -52,23 +59,34 @@ pub(crate) fn fill_rows(
     cell: Entity,
     cell_box: &mut LayoutBox,
     block_slot: f32,
-    offset: f32,
-    horizontal: bool,
+    alignment: Alignment,
     is_probe: bool,
-) {
+) -> Vector {
+    let Alignment {
+        wm,
+        offset,
+        free: slack,
+    } = alignment;
+    let horizontal = wm.is_horizontal();
     let free = (block_slot - block_extent(cell_box, horizontal)).max(0.0);
     let delta = if horizontal {
         cell_box.content.size.height += free;
         Vector::y_only(offset)
     } else {
         cell_box.content.size.width += free;
-        Vector::x_only(offset)
+        // CSS Writing Modes 3 §6.4. Block layout starts at physical left.
+        Vector::x_only(if wm.is_block_reversed() {
+            slack - offset
+        } else {
+            offset
+        })
     };
-    if offset > 0.0 {
-        if let Some(baseline) = &mut cell_box.first_baseline {
-            *baseline += offset;
-        }
+    if let Some(baseline) = &mut cell_box.first_baseline {
+        *baseline += offset;
+    }
+    if delta != Vector::<f32>::ZERO {
         let children = dom.composed_children(cell);
         elidex_layout_block::block::shift_descendants(dom, &children, delta, is_probe);
     }
+    delta
 }

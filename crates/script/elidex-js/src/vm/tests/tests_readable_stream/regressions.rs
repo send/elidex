@@ -14,7 +14,7 @@ use super::{eval_bool, eval_global_bool, eval_global_string};
 /// R1.1 regression: `controller.close()` issued while the queue
 /// still carries chunks must finalise the stream once the queue
 /// drains via reads.  Without the post-drain `finalize_close`
-/// hook in `deliver_pending_reads`, `reader.closed` stayed
+/// hook in `pull_steps`, `reader.closed` stayed
 /// pending forever.  We exercise this by enqueuing+closing
 /// inside `start` (queue carries chunks at close time) and then
 /// reading them out — `r.closed` must resolve synchronously
@@ -27,9 +27,7 @@ fn close_with_pending_chunks_finalises_after_drain() {
         });
         const r = s.getReader();
         // Queue a closed-resolves marker first; reads come after.
-        // The read+close finalisation only happens once
-        // deliver_pending_reads drains both queued chunks AND the
-        // close_requested gate fires from inside the same drain.
+        // The second pull drains the last chunk and completes the requested close.
         r.closed.then(() => { globalThis.closed_resolved = true; });
         r.read();  // delivers "a"
         r.read();  // delivers "b" → queue empties → close finalises
@@ -192,9 +190,8 @@ fn body_returns_null_for_no_body_response() {
 // R4 regression: spec-edge bugs caught in Copilot review round 4
 // ---------------------------------------------------------------------------
 
-/// R4.1: a size() that returns a negative number must error the
-/// stream with RangeError per spec §4.5.4 step 4 (negatives would
-/// invert `desiredSize` arithmetic).
+/// Streams §4.9.4 ReadableStreamDefaultControllerEnqueue step 4.
+/// An invalid size errors the stream when the chunk needs queueing.
 #[test]
 fn negative_size_algorithm_errors_stream() {
     let source = r#"
@@ -204,11 +201,25 @@ fn negative_size_algorithm_errors_stream() {
             { highWaterMark: 1, size: () => -1 }
         );
         const r = s.getReader();
+        try { ctrl.enqueue("x"); } catch (_) {}
         r.read().then(_ => { globalThis.result = "ok"; },
                       _ => { globalThis.result = "rejected"; });
-        try { ctrl.enqueue("x"); } catch (_) {}
     "#;
     assert_eq!(eval_global_string(source, "result"), "rejected");
+}
+
+/// Step 3 fulfills a pending read directly and skips the size algorithm.
+#[test]
+fn pending_read_bypasses_size_algorithm() {
+    assert!(eval_global_bool(
+        r"
+        let ctrl, called=false;
+        const s=new ReadableStream({start(c){ctrl=c}}, {size(){called=true;return -1}});
+        s.getReader().read().then(x=>globalThis.result=!called && x.value===1);
+        ctrl.enqueue(1);
+    ",
+        "result"
+    ));
 }
 
 /// R4.3: empty fetch responses (or any non-opaque body-carrying

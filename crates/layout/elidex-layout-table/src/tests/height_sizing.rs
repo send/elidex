@@ -30,7 +30,7 @@ fn height_redistribution_proportional() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
 
     let table_lb = get_layout(&dom, table);
@@ -87,7 +87,7 @@ fn height_redistribution_zero_rows() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
 
     let table_lb = get_layout(&dom, table);
@@ -119,7 +119,7 @@ fn no_redistribution_when_explicit_less_than_content() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
 
     let table_lb = get_layout(&dom, table);
@@ -175,7 +175,7 @@ fn collapse_aware_sizing_shrinks_columns() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
 
     // Should not panic and should produce a valid layout.
@@ -201,7 +201,7 @@ fn separate_model_unchanged() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
 
     let lb = get_layout(&dom, table);

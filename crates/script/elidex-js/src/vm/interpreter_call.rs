@@ -190,46 +190,55 @@ impl VmInner {
                         .unwrap_or(JsValue::Undefined);
                     return Err(self.close_on_throw(iterator, VmError::throw(reason)));
                 }
-                ObjectKind::PromiseResolver { promise, is_reject } => {
-                    // ECMA-262 CreateResolvingFunctions: invoking a Promise
-                    // resolve/reject function empties its promiseOrEmpty record
-                    // (resolve step 2.c / reject step 4.c).  GC
-                    // must not run inside the native body since we're about
-                    // to mutate the target promise and enqueue reactions.
-                    let promise = *promise;
-                    let is_reject = *is_reject;
-                    let saved_gc = self.gc_enabled;
-                    self.gc_enabled = false;
-                    let call_args = owned_args.as_deref().unwrap_or(args);
-                    let value = call_args.first().copied().unwrap_or(JsValue::Undefined);
-                    let result =
-                        super::natives_promise::settle_promise(self, promise, is_reject, value);
-                    self.gc_enabled = saved_gc;
-                    return result;
+                ObjectKind::PromiseExecutor(_) => {
+                    let args = owned_args.as_deref().unwrap_or(args);
+                    let ObjectKind::PromiseExecutor(pair) =
+                        &mut self.get_object_mut(current_id).kind
+                    else {
+                        unreachable!()
+                    };
+                    if pair.iter().any(|v| !matches!(v, JsValue::Undefined)) {
+                        return Err(VmError::type_error("Promise executor already initialized"));
+                    }
+                    for (slot, arg) in pair.iter_mut().zip(args) {
+                        *slot = *arg;
+                    }
+                    return Ok(JsValue::Undefined);
+                }
+                ObjectKind::PromiseResolver {
+                    promise,
+                    continuation,
+                    is_reject,
+                } => {
+                    // §27.5.1.3. Claim the cell before a then getter can reenter.
+                    let Some(target) = promise.take() else {
+                        return Ok(JsValue::Undefined);
+                    };
+                    let value = owned_args
+                        .as_deref()
+                        .unwrap_or(args)
+                        .first()
+                        .copied()
+                        .unwrap_or(JsValue::Undefined);
+                    let (continuation, is_reject) = (*continuation, *is_reject);
+                    if continuation {
+                        super::natives_promise::finish_resolution(self, target, is_reject, value);
+                        return Ok(JsValue::Undefined);
+                    }
+                    return super::natives_promise::settle_promise(self, target, is_reject, value);
                 }
                 ObjectKind::PromiseCombinatorStep(step) => {
                     let step = *step;
-                    let saved_gc = self.gc_enabled;
-                    self.gc_enabled = false;
                     let call_args = owned_args.as_deref().unwrap_or(args);
                     let value = call_args.first().copied().unwrap_or(JsValue::Undefined);
-                    let result =
-                        super::natives_promise_combinator::step_combinator(self, step, value);
-                    self.gc_enabled = saved_gc;
-                    return result;
+                    // The last step can invoke a user-provided capability callback.
+                    return super::natives_promise_combinator::step_combinator(self, step, value);
                 }
-                ObjectKind::PromiseFinallyStep {
-                    on_finally,
-                    is_reject,
-                } => {
-                    // `on_finally` itself runs user JS, so leave GC alone —
-                    // the callee paths already save/restore `gc_enabled`.
-                    let on_finally = *on_finally;
-                    let is_reject = *is_reject;
+                ObjectKind::PromiseFinallyStep { action, is_reject } => {
                     let call_args = owned_args.as_deref().unwrap_or(args);
                     let value = call_args.first().copied().unwrap_or(JsValue::Undefined);
-                    return super::natives_promise_combinator::run_finally_step(
-                        self, on_finally, is_reject, value,
+                    return super::natives_promise_finally::run_finally_step(
+                        self, *action, *is_reject, value,
                     );
                 }
                 ObjectKind::AsyncDriverStep { gen, is_throw } => {
@@ -524,6 +533,11 @@ impl VmInner {
         let is_generator = compiled.is_generator;
         let is_async = compiled.is_async;
         let has_rest_param = compiled.has_rest_param;
+        let new_instance = if compiled.is_derived_ctor {
+            None
+        } else {
+            new_instance
+        };
         // Class-ctor frames carry `home_class = Some(closure_id)` so
         // `Op::SuperCall` ([C13] SuperCall) resolves the super class
         // via `home_class.[[Prototype]]`. Regular methods + non-class

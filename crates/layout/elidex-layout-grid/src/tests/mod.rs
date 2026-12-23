@@ -1,7 +1,7 @@
 //! Grid layout tests.
 
 use elidex_ecs::{Attributes, EcsDom};
-use elidex_layout_block::{layout_block_only, LayoutInput};
+use elidex_layout_block::{layout_block_only, FormattingDispatch, LayoutInput, BLOCK_ONLY};
 use elidex_plugin::{
     AlignItems, ComputedStyle, CssSize, Dimension, Display, GridAutoFlow, GridLine, GridTrackList,
     LayoutBox, Point, TrackBreadth, TrackSection, TrackSize,
@@ -20,7 +20,7 @@ fn do_layout_grid(
     offset: Point,
     font_db: &FontDatabase,
     depth: u32,
-    layout_child: elidex_layout_block::ChildLayoutFn,
+    dispatch: elidex_layout_block::FormattingDispatch,
 ) -> LayoutBox {
     let input = LayoutInput {
         available_height_if_indefinite: None,
@@ -46,9 +46,10 @@ fn do_layout_grid(
         layout_generation: 0,
         is_probe: false,
     };
-    layout_grid(dom, entity, &input, layout_child).layout_box
+    layout_grid(dom, entity, &input, dispatch).layout_box
 }
 
+mod abspos_area;
 mod alignment_box;
 mod baseline;
 mod blockification;

@@ -14,7 +14,7 @@ fn do_layout_table_fragmented(
     offset: Point,
     font_db: &FontDatabase,
     depth: u32,
-    layout_child: elidex_layout_block::ChildLayoutFn,
+    dispatch: elidex_layout_block::FormattingDispatch,
     fragmentainer: Option<FragmentainerContext>,
     break_token: Option<elidex_layout_block::BreakToken>,
 ) -> LayoutOutcome {
@@ -42,7 +42,7 @@ fn do_layout_table_fragmented(
         layout_generation: 0,
         is_probe: false,
     };
-    layout_table(dom, entity, &input, layout_child)
+    layout_table(dom, entity, &input, dispatch)
 }
 
 /// Create a table with N rows x M cols where each cell has the given height.
@@ -101,7 +101,7 @@ fn no_fragmentation_returns_none() {
         Point::ZERO,
         &fdb,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
         None, // no fragmentainer
         None,
     );
@@ -126,7 +126,7 @@ fn rows_fit_no_break() {
         Point::ZERO,
         &fdb,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
         Some(FragmentainerContext {
             available_block_size: 200.0,
             fragmentation_type: FragmentationType::Column,
@@ -155,7 +155,7 @@ fn overflow_at_row_boundary() {
         Point::ZERO,
         &fdb,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
         Some(FragmentainerContext {
             available_block_size: 80.0,
             fragmentation_type: FragmentationType::Column,
@@ -197,7 +197,7 @@ fn resume_from_break_token() {
         Point::ZERO,
         &fdb,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
         frag,
         None,
     );
@@ -212,7 +212,7 @@ fn resume_from_break_token() {
         Point::ZERO,
         &fdb,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
         Some(FragmentainerContext {
             available_block_size: 200.0, // generous space for remaining rows
             fragmentation_type: FragmentationType::Column,
@@ -299,7 +299,7 @@ fn thead_repeated_in_continuation() {
         Point::ZERO,
         &fdb,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
         Some(FragmentainerContext {
             available_block_size: 80.0,
             fragmentation_type: FragmentationType::Column,
@@ -389,7 +389,7 @@ fn tfoot_repeated_in_continuation() {
         Point::ZERO,
         &fdb,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
         Some(FragmentainerContext {
             available_block_size: 80.0,
             fragmentation_type: FragmentationType::Column,
@@ -428,7 +428,7 @@ fn caption_only_in_first_fragment() {
         Point::ZERO,
         &fdb,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
         Some(FragmentainerContext {
             available_block_size: 70.0,
             fragmentation_type: FragmentationType::Column,
@@ -446,7 +446,7 @@ fn caption_only_in_first_fragment() {
         Point::ZERO,
         &fdb,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
         Some(FragmentainerContext {
             available_block_size: 200.0,
             fragmentation_type: FragmentationType::Column,
@@ -518,7 +518,7 @@ fn forced_break_before_row() {
         Point::ZERO,
         &fdb,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
         Some(FragmentainerContext {
             available_block_size: 500.0,
             fragmentation_type: FragmentationType::Column,
@@ -597,7 +597,7 @@ fn forced_break_after_row() {
         Point::ZERO,
         &fdb,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
         Some(FragmentainerContext {
             available_block_size: 500.0,
             fragmentation_type: FragmentationType::Column,
@@ -659,7 +659,7 @@ fn break_inside_avoid() {
         Point::ZERO,
         &fdb,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
         Some(FragmentainerContext {
             available_block_size: 100.0,
             fragmentation_type: FragmentationType::Column,
@@ -785,7 +785,7 @@ fn thead_tfoot_reduce_available_space() {
         Point::ZERO,
         &fdb,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
         Some(FragmentainerContext {
             available_block_size: 100.0,
             fragmentation_type: FragmentationType::Column,
@@ -869,7 +869,7 @@ fn propagated_break_values() {
         Point::ZERO,
         &fdb,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
         Some(FragmentainerContext {
             available_block_size: 500.0,
             fragmentation_type: FragmentationType::Column,

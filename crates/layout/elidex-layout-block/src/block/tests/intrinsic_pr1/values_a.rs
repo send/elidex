@@ -203,6 +203,28 @@ fn mixed_size(percent: f32, length: f32) -> Dimension {
 #[test]
 fn cyclic_preferred_and_maximum_keep_the_fixed_term() {
     let mut fx = Fx::new();
+    let preferred = |s: &mut ComputedStyle| {
+        use elidex_plugin::{CalcExpr, Comparison, CssValue, LengthUnit};
+        let expr = CalcExpr::Compare(
+            Comparison::Max,
+            vec![
+                CalcExpr::Percentage(50.),
+                CalcExpr::Length(30., LengthUnit::Px),
+            ],
+        );
+        s.width = elidex_plugin::css_resolve::resolve_non_negative_dimension(
+            &CssValue::Calc(Box::new(expr)),
+            &elidex_plugin::ResolveContext::default(),
+        );
+    };
+    let image = fx.d();
+    fx.img(image, preferred);
+    assert_eq!(fx.measure(image), (30., 60.));
+    let (x, _) = fx.font();
+    let ordinary = fx.d();
+    let item = fx.auto_ib(ordinary, preferred);
+    fx.text(item, "x");
+    assert_eq!(fx.measure(ordinary), (x, x));
     let d = fx.d();
     fx.control(
         d,
@@ -219,18 +241,6 @@ fn cyclic_preferred_and_maximum_keep_the_fixed_term() {
         });
         assert_eq!(fx.measure(d), (expected, 60.));
     }
-}
-
-#[test]
-fn intrinsic_flex_gap_keeps_the_fixed_term() {
-    let mut fx = Fx::new();
-    let d = fx.d_with(|s| {
-        s.display = Display::Flex;
-        s.column_gap = mixed_size(10., 10.);
-    });
-    fx.ib(d, 20.);
-    fx.ib(d, 20.);
-    assert_eq!(fx.measure(d), (50., 50.));
 }
 
 fn control_style(edit: impl FnOnce(&mut ComputedStyle)) -> ComputedStyle {

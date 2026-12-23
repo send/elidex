@@ -1,5 +1,46 @@
 use super::*;
 
+/// HTML §15.3.8 tests the parent's computed value, including an explicit start.
+#[test]
+fn th_centers_only_under_initial_alignment() {
+    use elidex_plugin::{Direction, TextAlign};
+    for (css, expected) in [
+        ("", TextAlign::Center),
+        ("body{text-align:right}", TextAlign::Right),
+        ("table{text-align:left}", TextAlign::Left),
+        ("thead{text-align:justify}", TextAlign::Justify),
+        ("tr{text-align:end}", TextAlign::End),
+        (
+            "table{text-align:left}tr{text-align:start}",
+            TextAlign::Center,
+        ),
+        ("th{text-align:start}", TextAlign::Start),
+        ("tr{text-align:right}th{text-align:left}", TextAlign::Left),
+        ("th{text-align:inherit}", TextAlign::Start),
+    ] {
+        for shadow in [false, true] {
+            let (mut dom, _, _, body) = build_simple_dom();
+            let sheet = parse_stylesheet(css, Origin::Author);
+            let mut parent = if shadow {
+                setup_shadow_with_style(&mut dom, body, css)
+            } else {
+                body
+            };
+            for tag in ["table", "thead", "tr", "th"] {
+                let child = dom.create_element_ownerless_fixture(tag, Attributes::default());
+                assert!(dom.append_child(parent, child));
+                parent = child;
+            }
+            dom.set_attribute(body, "dir", "rtl");
+            let rtl = parse_stylesheet("[dir=rtl]{direction:rtl}", Origin::Author);
+            resolve_styles(&mut dom, &[&sheet, &rtl], Size::new(800., 600.));
+            let th = get_style(&dom, parent);
+            assert_eq!(th.direction, Direction::Rtl);
+            assert_eq!(th.text_align, expected, "{css} shadow={shadow}");
+        }
+    }
+}
+
 // --- resolve_styles_with_compat integration tests ---
 
 #[test]
