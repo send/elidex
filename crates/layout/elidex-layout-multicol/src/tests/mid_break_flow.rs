@@ -79,7 +79,7 @@ fn multicol_midbreak_ifc_persists_flow_with_per_column_lines() {
     let (_div, tnode) = add_wrapping_text_block(&mut dom, container, LONG_TEXT);
 
     let input = make_input(&font_db);
-    layout_multicol(&mut dom, container, &input, layout_child_fn);
+    layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
 
     let pos = flow_line_positions(&dom, tnode);
     assert!(
@@ -124,7 +124,7 @@ fn multicol_midbreak_ifc_column_one_lines_not_double_shifted() {
     let (_div, tnode) = add_wrapping_text_block(&mut dom, container, LONG_TEXT);
 
     let input = make_input(&font_db);
-    layout_multicol(&mut dom, container, &input, layout_child_fn);
+    layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
 
     let pos = flow_line_positions(&dom, tnode);
     let at_col1 = pos.iter().any(|(x, _)| (x - 300.0).abs() < 50.0);
@@ -161,7 +161,7 @@ fn multicol_midbreak_ifc_column_one_first_line_rebased_to_column_top() {
     let (_div, tnode) = add_wrapping_text_block(&mut dom, container, LONG_TEXT);
 
     let input = make_input(&font_db);
-    layout_multicol(&mut dom, container, &input, layout_child_fn);
+    layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
 
     let pos = flow_line_positions(&dom, tnode);
     let col1_top = pos
@@ -207,7 +207,7 @@ fn multicol_midbreak_ifc_spanning_three_columns_lines_in_each() {
     let (_div, tnode) = add_wrapping_text_block(&mut dom, container, LONG_TEXT);
 
     let input = make_input(&font_db);
-    layout_multicol(&mut dom, container, &input, layout_child_fn);
+    layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
 
     let pos = flow_line_positions(&dom, tnode);
     for (col, x) in [(0u32, 0.0_f32), (1, 200.0), (2, 400.0)] {
@@ -245,7 +245,7 @@ fn multicol_whole_in_column_ifc_still_single_fragment() {
     let (_b, text_b) = add_text_block(&mut dom, container, "Beta", 50.0);
 
     let input = make_input(&font_db);
-    layout_multicol(&mut dom, container, &input, layout_child_fn);
+    layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
 
     for t in [text_a, text_b] {
         let flow = dom
@@ -288,7 +288,7 @@ fn multicol_balanced_midbreak_ifc_one_fragment_no_probe_leftover() {
     let (_div, tnode) = add_wrapping_text_block(&mut dom, container, LONG_TEXT);
 
     let input = make_input(&font_db);
-    layout_multicol(&mut dom, container, &input, layout_child_fn);
+    layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
 
     let flow = dom
         .world()
@@ -381,7 +381,7 @@ fn multicol_midbreak_flow_survives_a_throwaway_probe() {
     };
 
     let input = make_input(&font_db);
-    layout_multicol(&mut dom, container, &input, layout_child_fn);
+    layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
     let before = flow_coords(&dom);
     assert!(
         !before.is_empty(),
@@ -394,7 +394,7 @@ fn multicol_midbreak_flow_survives_a_throwaway_probe() {
         is_probe: true,
         ..make_input(&font_db)
     };
-    layout_multicol(&mut dom, container, &probe_input, layout_child_fn);
+    layout_multicol(&mut dom, container, &probe_input, BLOCK_ONLY);
     let after = flow_coords(&dom);
     assert!(
         !after.is_empty(),
@@ -488,7 +488,7 @@ fn multicol_midbreak_multigroup_probe_preserves_all_subflows() {
     dom.append_child(div, span);
 
     let input = make_input(&font_db);
-    layout_multicol(&mut dom, container, &input, layout_child_fn);
+    layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
 
     // Every run-start carrying a flow after the definitive layout (presence is the
     // facet under test — the probe-clear erasure).
@@ -512,7 +512,7 @@ fn multicol_midbreak_multigroup_probe_preserves_all_subflows() {
         is_probe: true,
         ..make_input(&font_db)
     };
-    layout_multicol(&mut dom, container, &probe_input, layout_child_fn);
+    layout_multicol(&mut dom, container, &probe_input, BLOCK_ONLY);
 
     let after = with_flow(&dom);
     assert_eq!(
@@ -572,7 +572,7 @@ fn multicol_balanced_midbreak_flow_survives_probe_total_height() {
     };
 
     let input = make_input(&font_db);
-    layout_multicol(&mut dom, container, &input, layout_child_fn);
+    layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
     let before = coords(&dom);
     assert!(
         !before.is_empty(),
@@ -583,7 +583,7 @@ fn multicol_balanced_midbreak_flow_survives_probe_total_height() {
         is_probe: true,
         ..make_input(&font_db)
     };
-    layout_multicol(&mut dom, container, &probe_input, layout_child_fn);
+    layout_multicol(&mut dom, container, &probe_input, BLOCK_ONLY);
     let after = coords(&dom);
     assert_eq!(
         before, after,
@@ -635,7 +635,7 @@ fn multicol_midbreak_clipping_block_carriers_and_is_consumable() {
         let tnode = dom.create_text_ownerless_fixture(LONG_TEXT);
         dom.append_child(div, tnode);
         let input = make_input(&font_db);
-        layout_multicol(&mut dom, container, &input, layout_child_fn);
+        layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
         let has_flow = dom.world().get::<&InlineFlow>(tnode).is_ok();
         let n_box = dom.fragment_tree().fragments_for(div).count();
         let consumable = dom.fragment_tree().is_consumable(div);
@@ -702,7 +702,7 @@ fn multicol_relay_collapsing_a_span_to_whole_drops_stale_store_fragments() {
 
     // Lay 1: short columns ⇒ the div spans both columns (mid-break, consumable).
     set_height(&mut dom, 40.0);
-    layout_multicol(&mut dom, container, &make_input(&font_db), layout_child_fn);
+    layout_multicol(&mut dom, container, &make_input(&font_db), BLOCK_ONLY);
     assert!(
         dom.fragment_tree().fragments_for(div).count() >= 2
             && dom.fragment_tree().is_consumable(div),
@@ -712,7 +712,7 @@ fn multicol_relay_collapsing_a_span_to_whole_drops_stale_store_fragments() {
     // Lay 2 (same pass, no clear): a tall column fits all content in column 0 ⇒ the div
     // collapses to whole and no longer appears in any column's box snapshots.
     set_height(&mut dom, 4000.0);
-    layout_multicol(&mut dom, container, &make_input(&font_db), layout_child_fn);
+    layout_multicol(&mut dom, container, &make_input(&font_db), BLOCK_ONLY);
     assert_eq!(
         dom.fragment_tree().fragments_for(div).count(),
         0,
@@ -756,7 +756,7 @@ fn multicol_with_direct_inline_midbreak_leaves_no_stale_carrier() {
     dom.append_child(container, text);
 
     let input = make_input(&font_db);
-    layout_multicol(&mut dom, container, &input, layout_child_fn);
+    layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
 
     assert!(
         dom.world()
@@ -790,7 +790,7 @@ fn multicol_nested_block_midbreak_gets_no_inline_flow() {
 
     let font_db = make_font_db();
     let input = make_input(&font_db);
-    layout_multicol(&mut dom, container, &input, layout_child_fn);
+    layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
 
     assert!(
         dom.world().get::<&InlineFlow>(span).is_err(),

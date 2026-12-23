@@ -240,7 +240,9 @@ fn orthogonal_extent(
     if horizontal {
         input.containing = elidex_plugin::CssSize::definite(0., inline);
     }
-    let size = (env.layout_child)(dom, entity, &input)
+    let size = env
+        .dispatch
+        .layout(dom, entity, &input)
         .layout_box
         .border_box()
         .size;

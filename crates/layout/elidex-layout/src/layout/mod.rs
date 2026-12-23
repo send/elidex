@@ -4,7 +4,7 @@
 //! The public API is [`layout_tree`], which takes a styled DOM and produces
 //! layout boxes for the entire document.
 
-use crate::formatting::{formatting_context, FormattingContext};
+use crate::formatting::{formatting_context, FormattingContext, DISPATCH};
 use elidex_ecs::{EcsDom, Entity};
 use elidex_layout_block::block::stack_block_children;
 use elidex_layout_block::positioned;
@@ -49,8 +49,8 @@ pub fn principal_writing_mode(dom: &EcsDom) -> elidex_plugin::WritingMode {
 
 /// Dispatch child layout based on the element's display type.
 ///
-/// This is the [`ChildLayoutFn`](elidex_layout_block::ChildLayoutFn) provided
-/// to all layout algorithms, routing flex/grid containers to their respective
+/// This is the layout half of the [`FormattingDispatch`](elidex_layout_block::FormattingDispatch)
+/// provided to all layout algorithms, routing flex/grid containers to their respective
 /// crates and everything else to block layout.
 ///
 /// **Provenance (terminal-Z C-3a §2): this fn does NOT touch the phase.** An earlier
@@ -151,7 +151,7 @@ fn shrink_to_fit_input<'a>(
         && assigned_inline.is_none()
         && inline_size.is_auto()
     {
-        let env = elidex_layout_block::LayoutEnv::from_input(input, dispatch_layout_child);
+        let env = elidex_layout_block::LayoutEnv::from_input(input, DISPATCH);
         let inner = elidex_layout_block::intrinsic::content_sizes(
             dom,
             entity,
@@ -232,26 +232,20 @@ fn dispatch_inner(
                 effective_input,
                 std::any::type_name_of_val(&formatter),
             );
-            formatter(dom, entity, effective_input, dispatch_layout_child)
+            formatter(dom, entity, effective_input, DISPATCH)
         }
         FormattingContext::Grid => {
-            elidex_layout_grid::layout_grid(dom, entity, effective_input, dispatch_layout_child)
+            elidex_layout_grid::layout_grid(dom, entity, effective_input, DISPATCH)
         }
         FormattingContext::Table => {
-            elidex_layout_table::layout_table(dom, entity, effective_input, dispatch_layout_child)
+            elidex_layout_table::layout_table(dom, entity, effective_input, DISPATCH)
         }
-        FormattingContext::Multicol => elidex_layout_multicol::layout_multicol(
-            dom,
-            entity,
-            effective_input,
-            dispatch_layout_child,
-        ),
-        FormattingContext::Block => elidex_layout_block::block::layout_block_inner(
-            dom,
-            entity,
-            effective_input,
-            dispatch_layout_child,
-        ),
+        FormattingContext::Multicol => {
+            elidex_layout_multicol::layout_multicol(dom, entity, effective_input, DISPATCH)
+        }
+        FormattingContext::Block => {
+            elidex_layout_block::block::layout_block_inner(dom, entity, effective_input, DISPATCH)
+        }
     };
 
     // Stamp layout_generation on the entity's LayoutBox for per-fragment
@@ -649,14 +643,7 @@ fn layout_root(
 
     // Both a document and a boxless root stack their children in the initial BFC.
     let children = elidex_layout_block::composed_children_flat(dom, root);
-    let stack = stack_block_children(
-        dom,
-        &children,
-        &root_input,
-        dispatch_layout_child,
-        true,
-        root,
-    );
+    let stack = stack_block_children(dom, &children, &root_input, DISPATCH, true, root);
     finish_initial_positions(dom, root, &root_input, &stack.static_positions);
 }
 
@@ -671,7 +658,7 @@ fn finish_initial_positions(
 ) {
     let Some(size) = input.viewport else { return };
     let area = elidex_plugin::Rect::from_origin_size(input.offset, size);
-    let env = elidex_layout_block::LayoutEnv::from_input(input, dispatch_layout_child);
+    let env = elidex_layout_block::LayoutEnv::from_input(input, DISPATCH);
     positioned::layout_positioned_children(dom, root, &area, positions, &env);
 }
 

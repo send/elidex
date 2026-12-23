@@ -215,7 +215,7 @@ fn orthogonal_intrinsic_padding_uses_indefinite_parent_inline_axis() {
     style.padding.left = Dimension::Percentage(10.);
     let (mut dom, child) = make_dom_with_block_div(style);
     let fonts = FontDatabase::new();
-    let env = crate::LayoutEnv::from_input(&base_input(&fonts), crate::layout_block_only);
+    let env = crate::LayoutEnv::from_input(&base_input(&fonts), crate::BLOCK_ONLY);
     let size = crate::intrinsic::intrinsic_on_parent_axis(
         &mut dom,
         child,

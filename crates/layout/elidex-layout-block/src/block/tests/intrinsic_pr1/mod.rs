@@ -17,7 +17,7 @@
 
 use super::*;
 use crate::intrinsic::{compute_intrinsic_sizes, content_sizes};
-use crate::{FitTarget, IntrinsicSizes, LayoutEnv, LayoutInput, LayoutOutcome};
+use crate::{FitTarget, FormattingDispatch, IntrinsicSizes, LayoutEnv, LayoutInput, LayoutOutcome};
 use elidex_ecs::InlineFlow;
 use elidex_plugin::{Position, Size, WhiteSpace, WritingMode};
 use elidex_text::TextMeasureParams;
@@ -123,7 +123,7 @@ fn test_layout(dom: &mut EcsDom, entity: Entity, input: &LayoutInput<'_>) -> Lay
                 .available_height()
                 .unwrap_or(input.basis.inline().unwrap_or(0.0))
         };
-        let env = LayoutEnv::from_input(input, test_layout);
+        let env = LayoutEnv::from_input(input, FormattingDispatch::new(test_layout));
         let inner = content_sizes(dom, entity, input.basis.size, &env, no_grid);
         let extent = crate::block::fit_inline_content(&style, input, available, &inner);
         let mut fitted = *input;
@@ -131,15 +131,20 @@ fn test_layout(dom: &mut EcsDom, entity: Entity, input: &LayoutInput<'_>) -> Lay
             width: horizontal.then_some(extent),
             height: (!horizontal).then_some(extent),
         });
-        return crate::block::layout_block_inner(dom, entity, &fitted, test_layout);
+        return crate::block::layout_block_inner(
+            dom,
+            entity,
+            &fitted,
+            FormattingDispatch::new(test_layout),
+        );
     }
-    crate::block::layout_block_inner(dom, entity, input, test_layout)
+    crate::block::layout_block_inner(dom, entity, input, FormattingDispatch::new(test_layout))
 }
 
 fn env(fonts: &FontDatabase) -> LayoutEnv<'_> {
     LayoutEnv {
         font_db: fonts,
-        layout_child: test_layout,
+        dispatch: FormattingDispatch::new(test_layout),
         depth: 0,
         scroll_limits: crate::ScrollLimits::default(),
         viewport: None,

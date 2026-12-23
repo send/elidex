@@ -38,7 +38,7 @@ fn run(dom: &mut EcsDom, root: Entity) -> LayoutBox {
         Point::ZERO,
         &FontDatabase::new(),
         0,
-        dispatch,
+        FormattingDispatch::new(dispatch),
     )
 }
 
@@ -130,7 +130,7 @@ fn nested_grids_do_not_add_a_fifth_layout_per_level() {
     thread_local! {static LEAVES: std::cell::Cell<usize> = const {std::cell::Cell::new(0)};}
     fn visit(dom: &mut EcsDom, item: Entity, input: &LayoutInput<'_>) -> LayoutOutcome {
         if get_style(dom, item).display == Display::Grid {
-            layout_grid(dom, item, input, visit)
+            layout_grid(dom, item, input, FormattingDispatch::new(visit))
         } else {
             LEAVES.set(LEAVES.get() + 1);
             layout_block_only(dom, item, input)
@@ -184,7 +184,7 @@ fn nested_grids_do_not_add_a_fifth_layout_per_level() {
             let style = get_style(&dom, root);
             let env = LayoutEnv {
                 font_db: &fonts,
-                layout_child: visit,
+                dispatch: FormattingDispatch::new(visit),
                 depth: 0,
                 viewport: None,
                 scroll_limits: elidex_layout_block::ScrollLimits::root(
@@ -201,7 +201,7 @@ fn nested_grids_do_not_add_a_fifth_layout_per_level() {
                 is_probe: false,
                 ..LayoutInput::probe(&env, 300.)
             };
-            let lb = layout_grid(&mut dom, root, &input, visit).layout_box;
+            let lb = layout_grid(&mut dom, root, &input, FormattingDispatch::new(visit)).layout_box;
             assert_eq!(LEAVES.get(), 4usize.pow(depth), "{case} depth {depth}");
             assert_eq!(
                 if vertical {

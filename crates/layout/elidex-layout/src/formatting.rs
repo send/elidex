@@ -1,8 +1,11 @@
-//! The one classification of a box by the formatting context of its contents.
+//! The one classification of a box by the formatting context of its contents, and the value
+//! that hands it to the formatters.
 //!
 //! Layout (`dispatch_inner`), the measure and the fixup walk match on it, each with an arm for
 //! every kind. It is a pure function of the box's style, computed when it is asked for.
 
+use crate::layout::dispatch_layout_child;
+use elidex_layout_block::FormattingDispatch;
 use elidex_plugin::{ComputedStyle, Display};
 
 /// What lays out a box's contents: its formatting context (CSS Display 3 §2.2; Multicol 1 §2
@@ -48,6 +51,10 @@ pub(crate) fn formatting_context(style: &ComputedStyle) -> FormattingContext {
         }
     }
 }
+
+/// The value every formatter gets: each box goes to the formatter that
+/// [`formatting_context`] names.
+pub(crate) const DISPATCH: FormattingDispatch = FormattingDispatch::new(dispatch_layout_child);
 
 #[cfg(test)]
 mod tests {

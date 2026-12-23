@@ -11,7 +11,7 @@ use elidex_ecs::{EcsDom, Entity, InlineFlow};
 use elidex_layout_block::inline::reposition_atomic_box;
 use elidex_layout_block::{
     clamp_min_max, composed_children_flat, resolve_dimension_value, resolve_padding,
-    sanitize_border, ChildLayoutFn, LayoutInput, LayoutOutcome,
+    sanitize_border, FormattingDispatch, LayoutInput, LayoutOutcome,
 };
 use elidex_plugin::{
     ColumnFill, ColumnSpan, ComputedStyle, CssSize, Display, EdgeSizes, Float, InlineClientRects,
@@ -47,7 +47,7 @@ pub fn layout_multicol(
     dom: &mut EcsDom,
     entity: Entity,
     input: &LayoutInput<'_>,
-    layout_child: ChildLayoutFn,
+    dispatch: FormattingDispatch,
 ) -> LayoutOutcome {
     let style = elidex_layout_block::get_style(dom, entity);
     let input = &input.resolve_item(&style);
@@ -150,7 +150,7 @@ pub fn layout_multicol(
                 } else {
                     None
                 };
-                let layout_env = elidex_layout_block::LayoutEnv::from_input(input, layout_child);
+                let layout_env = elidex_layout_block::LayoutEnv::from_input(input, dispatch);
                 let env = ColumnFillEnv {
                     input,
                     geom: &geom,
@@ -218,7 +218,7 @@ pub fn layout_multicol(
                     layout_generation: input.layout_generation,
                     is_probe: input.is_probe,
                 };
-                let outcome = layout_child(dom, *spanner_entity, &spanner_input);
+                let outcome = dispatch.layout(dom, *spanner_entity, &spanner_input);
                 // Use margin_box() for spanner block extent.
                 let mb = outcome.layout_box.margin_box();
                 let spanner_block_extent = if is_horizontal {
@@ -270,7 +270,7 @@ pub fn layout_multicol(
         && (is_root || elidex_layout_block::positioned::owns_positioned_descendants(&style));
     if is_cb {
         let pb = lb.padding_box();
-        let pos_env = elidex_layout_block::LayoutEnv::from_input(input, layout_child);
+        let pos_env = elidex_layout_block::LayoutEnv::from_input(input, dispatch);
         elidex_layout_block::positioned::layout_positioned_children(
             dom,
             entity,

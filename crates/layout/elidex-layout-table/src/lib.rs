@@ -32,7 +32,7 @@ mod tests;
 
 use elidex_ecs::{EcsDom, Entity};
 use elidex_layout_block::{
-    horizontal_pb, sanitize_border, vertical_pb, BreakTokenData, ChildLayoutFn, LayoutInput,
+    horizontal_pb, sanitize_border, vertical_pb, BreakTokenData, FormattingDispatch, LayoutInput,
     MAX_LAYOUT_DEPTH,
 };
 use elidex_plugin::{
@@ -161,13 +161,13 @@ fn redistribute_surplus(row_heights: &mut [f32], surplus: f32) {
 /// * `dom` — ECS DOM to read styles from and write layout boxes to
 /// * `entity` — the table element entity
 /// * `input` — contextual layout parameters (containing block size, offsets, `font_db`, depth)
-/// * `layout_child` — callback for laying out child elements
+/// * `dispatch` — how to reach the formatters of child elements
 #[allow(clippy::too_many_lines, clippy::cast_precision_loss)]
 pub fn layout_table(
     dom: &mut EcsDom,
     entity: Entity,
     input: &LayoutInput<'_>,
-    layout_child: ChildLayoutFn,
+    dispatch: FormattingDispatch,
 ) -> elidex_layout_block::LayoutOutcome {
     let containing_height = input.basis.size.height;
     let offset_x = input.offset.x;
@@ -311,7 +311,7 @@ pub fn layout_table(
                 layout_generation: input.layout_generation,
                 is_probe: input.is_probe,
             };
-            let cap_lb = layout_child(dom, cap, &cap_input).layout_box;
+            let cap_lb = dispatch.layout(dom, cap, &cap_input).layout_box;
             caption_top_height += box_total_height(&cap_lb);
             dom.set_layout_box(cap, cap_lb);
         }
@@ -362,7 +362,7 @@ pub fn layout_table(
             && (dom.get_parent(entity).is_none()
                 || elidex_layout_block::positioned::owns_positioned_descendants(&style))
         {
-            let env = elidex_layout_block::LayoutEnv::from_input(input, layout_child);
+            let env = elidex_layout_block::LayoutEnv::from_input(input, dispatch);
             elidex_layout_block::positioned::layout_positioned_children(
                 dom,
                 entity,
@@ -481,7 +481,7 @@ pub fn layout_table(
         available_for_cols,
         is_collapse,
     };
-    let table_env = elidex_layout_block::LayoutEnv::from_input(input, layout_child);
+    let table_env = elidex_layout_block::LayoutEnv::from_input(input, dispatch);
     let col_widths = compute_column_widths(dom, &col_input, &table_env);
 
     let total_table_width = col_widths.iter().sum::<f32>() + spacing_overhead_h;
@@ -564,7 +564,7 @@ pub fn layout_table(
             // pass's. Same posture as flex's measure pass (`..LayoutInput::probe`).
             is_probe: true,
         };
-        let cell_lb = layout_child(dom, cell.entity, &cell_input).layout_box;
+        let cell_lb = dispatch.layout(dom, cell.entity, &cell_input).layout_box;
 
         let cell_total_height = cell_box::block_extent(&cell_lb, is_horizontal_wm);
 
@@ -766,7 +766,9 @@ pub fn layout_table(
             layout_generation: input.layout_generation,
             is_probe: input.is_probe,
         };
-        let mut cell_lb = layout_child(dom, cell.entity, &cell_relayout_input).layout_box;
+        let mut cell_lb = dispatch
+            .layout(dom, cell.entity, &cell_relayout_input)
+            .layout_box;
         cell_box::fill_rows(
             dom,
             cell.entity,
@@ -794,7 +796,7 @@ pub fn layout_table(
     // Rows and row groups are sized here, without child dispatch. Finish
     // their positioned descendants once the cell coordinates are final.
     if !input.is_probe {
-        let env = elidex_layout_block::LayoutEnv::from_input(input, layout_child);
+        let env = elidex_layout_block::LayoutEnv::from_input(input, dispatch);
         let owners = structure::positioned_row_owners(dom, &all_rows, num_rows);
         for structure::RowOwner {
             entity: owner,
@@ -856,7 +858,7 @@ pub fn layout_table(
                 layout_generation: input.layout_generation,
                 is_probe: input.is_probe,
             };
-            let cap_lb = layout_child(dom, cap, &cap_input).layout_box;
+            let cap_lb = dispatch.layout(dom, cap, &cap_input).layout_box;
             caption_bottom_height += box_total_height(&cap_lb);
             cursor_y += box_total_height(&cap_lb);
             dom.set_layout_box(cap, cap_lb);

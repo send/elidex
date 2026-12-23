@@ -5,8 +5,8 @@
 
 use elidex_ecs::{EcsDom, Entity};
 use elidex_layout_block::{
-    block::AxisSizing, horizontal_pb, sanitize_border, vertical_pb, BreakTokenData, ChildLayoutFn,
-    EmptyContainerParams, LayoutInput, MAX_LAYOUT_DEPTH,
+    block::AxisSizing, horizontal_pb, sanitize_border, vertical_pb, BreakTokenData,
+    EmptyContainerParams, FormattingDispatch, LayoutInput, MAX_LAYOUT_DEPTH,
 };
 use elidex_plugin::{
     AlignContent, AlignItems, AlignmentSafety, BoxSizing, ComputedStyle, Direction, EdgeSizes,
@@ -229,7 +229,7 @@ pub fn layout_flex(
     dom: &mut EcsDom,
     entity: Entity,
     input: &LayoutInput<'_>,
-    layout_child: ChildLayoutFn,
+    dispatch: FormattingDispatch,
 ) -> elidex_layout_block::LayoutOutcome {
     let offset_x = input.offset.x;
     let offset_y = input.offset.y;
@@ -334,7 +334,7 @@ pub fn layout_flex(
         writing_mode: style.writing_mode,
     };
 
-    let env = algo::LayoutEnv::from_input(input, layout_child);
+    let env = algo::LayoutEnv::from_input(input, dispatch);
 
     // --- Parse break token for resumption ---
     let (resume_line, resume_item, resume_child_bt) = match input.break_token {
@@ -520,7 +520,7 @@ pub fn layout_flex(
     );
     if is_cb {
         let pb = lb.padding_box();
-        let pos_env = elidex_layout_block::LayoutEnv::from_input(input, layout_child);
+        let pos_env = elidex_layout_block::LayoutEnv::from_input(input, dispatch);
         elidex_layout_block::positioned::layout_positioned_children(
             dom,
             entity,

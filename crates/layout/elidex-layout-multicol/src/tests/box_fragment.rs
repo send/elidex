@@ -66,7 +66,7 @@ fn multicol_midbreak_block_populates_one_box_fragment_per_column() {
 
     let font_db = make_font_db();
     let input = make_input(&font_db);
-    layout_multicol(&mut dom, container, &input, layout_child_fn);
+    layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
 
     // Container 600 wide, 2 columns, gap 0 → column width 300. The div's col-0
     // fragment sits at x≈0, its col-1 fragment shifted to x≈300 (i × (width+gap)).
@@ -122,7 +122,7 @@ fn multicol_midbreak_block_spanning_three_columns_populates_three_fragments() {
 
     let font_db = make_font_db();
     let input = make_input(&font_db);
-    layout_multicol(&mut dom, container, &input, layout_child_fn);
+    layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
 
     // Container 600 wide, 3 columns, gap 0 → column width 200. One fragment per
     // column at x = i × 200, the middle one snapshotted exactly once (no dedup dup).
@@ -171,7 +171,7 @@ fn multicol_spanning_child_after_whole_sibling_does_not_falsely_fragment() {
 
     let font_db = make_font_db();
     let input = make_input(&font_db);
-    layout_multicol(&mut dom, container, &input, layout_child_fn);
+    layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
 
     assert_eq!(
         box_fragments(&dom, b).len(),
@@ -200,7 +200,7 @@ fn multicol_whole_in_column_block_has_no_box_fragment() {
 
     let font_db = make_font_db();
     let input = make_input(&font_db);
-    layout_multicol(&mut dom, container, &input, layout_child_fn);
+    layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
 
     assert_eq!(
         box_fragments(&dom, a).len(),
@@ -240,7 +240,7 @@ fn multicol_balanced_midbreak_no_probe_leftover() {
 
     let font_db = make_font_db();
     let input = make_input(&font_db);
-    layout_multicol(&mut dom, container, &input, layout_child_fn);
+    layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
 
     let frags = box_fragments(&dom, span);
     assert_eq!(

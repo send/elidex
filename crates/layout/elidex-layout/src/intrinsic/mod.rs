@@ -20,7 +20,7 @@ pub fn compute_intrinsic_sizes(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layout::dispatch_layout_child;
+    use crate::formatting::DISPATCH;
     use elidex_ecs::Attributes;
     use elidex_plugin::{ComputedStyle, Dimension, FlexDirection, FlexWrap};
     use elidex_plugin::{Display, WritingMode};
@@ -29,7 +29,7 @@ mod tests {
     fn test_env(font_db: &FontDatabase) -> LayoutEnv<'_> {
         LayoutEnv {
             font_db,
-            layout_child: dispatch_layout_child,
+            dispatch: DISPATCH,
             depth: 0,
             scroll_limits: elidex_layout_block::ScrollLimits::default(),
             viewport: None,

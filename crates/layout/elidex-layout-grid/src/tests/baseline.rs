@@ -51,7 +51,7 @@ fn row_baseline_alignment() {
         Point::ZERO,
         &font_db,
         0,
-        counting_layout,
+        FormattingDispatch::new(counting_layout),
     );
     assert_eq!(AREA_PROBES.load(Ordering::Relaxed), 2);
 
@@ -110,7 +110,7 @@ fn column_baseline_alignment() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb1 = get_layout(&dom, c1);
@@ -187,7 +187,7 @@ fn mixed_baseline_and_stretch() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb1 = get_layout(&dom, c1);
@@ -260,7 +260,7 @@ fn spanning_item_fallback() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb1 = get_layout(&dom, c1);
@@ -309,7 +309,7 @@ fn no_baseline_item() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb1 = get_layout(&dom, c1);
@@ -368,7 +368,7 @@ fn container_baseline_propagation() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     // The grid container should propagate a first_baseline from row 0.

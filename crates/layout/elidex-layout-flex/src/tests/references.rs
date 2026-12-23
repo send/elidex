@@ -26,7 +26,7 @@ fn run(owner: ComputedStyle, item: &ComputedStyle) -> LayoutBox {
         Point::ZERO,
         &FontDatabase::new(),
         0,
-        |dom, e, input| {
+        FormattingDispatch::new(|dom, e, input| {
             let style = elidex_layout_block::get_style(dom, e);
             let out = layout_block_only(dom, e, input);
             assert_eq!(elidex_layout_block::get_style(dom, e), style);
@@ -54,7 +54,7 @@ fn run(owner: ComputedStyle, item: &ComputedStyle) -> LayoutBox {
                 );
             }
             out
-        },
+        }),
     );
     assert_eq!(elidex_layout_block::get_style(&dom, children[0]), *item);
     get_lb(&dom, children[0])
@@ -230,7 +230,7 @@ fn complementary_percentages_fit_one_line() {
         Point::ZERO,
         &FontDatabase::new(),
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
     assert_eq!(lb.content.size.height, 10.);
 }
@@ -258,7 +258,7 @@ fn empty_border_box_with_auto_minimum_shrinks_to_fit() {
         Point::ZERO,
         &FontDatabase::new(),
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
     let lb = get_lb(&dom, items[0]);
     assert_eq!(

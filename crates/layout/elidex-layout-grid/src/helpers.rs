@@ -4,7 +4,7 @@
 
 use elidex_ecs::{EcsDom, Entity};
 use elidex_layout_block::{
-    effective_align, sanitize_border, ChildLayoutFn, LayoutEnv, LayoutInput,
+    effective_align, sanitize_border, FormattingDispatch, LayoutEnv, LayoutInput,
 };
 use elidex_plugin::{
     AlignContent, AlignmentSafety, ComputedStyle, CssSize, Display, EdgeSizes, GridAutoFlow,
@@ -149,7 +149,7 @@ pub(crate) fn measure_item_content(
     container_inline: f32,
     owner_mode: elidex_plugin::WritingMode,
     input: &LayoutInput<'_>,
-    layout_child: ChildLayoutFn,
+    dispatch: FormattingDispatch,
 ) {
     let probe_area = |inline| {
         if owner_mode.is_horizontal() {
@@ -163,7 +163,7 @@ pub(crate) fn measure_item_content(
     };
     let containing_inline_size = input.basis.inline().unwrap_or(0.0);
     let parent_subgrid = input.subgrid;
-    let probe_env = LayoutEnv::from_input(input, layout_child);
+    let probe_env = LayoutEnv::from_input(input, dispatch);
     for item in items.iter_mut() {
         let child_style = elidex_layout_block::get_style(dom, item.entity);
         let padding = elidex_layout_block::resolve_padding(&child_style, containing_inline_size);
@@ -200,7 +200,7 @@ pub(crate) fn measure_item_content(
             subgrid: probe_subgrid,
             ..LayoutInput::probe(&probe_env, 1.0)
         };
-        let min_lb = layout_child(dom, item.entity, &min_input).layout_box;
+        let min_lb = dispatch.layout(dom, item.entity, &min_input).layout_box;
         item.min_content_size = Size::new(
             min_lb.content.size.width + item.pb.horizontal(),
             min_lb.content.size.height + item.pb.vertical(),
@@ -219,7 +219,7 @@ pub(crate) fn measure_item_content(
             subgrid: probe_subgrid,
             ..LayoutInput::probe(&probe_env, container_inline)
         };
-        let max_lb = layout_child(dom, item.entity, &max_input).layout_box;
+        let max_lb = dispatch.layout(dom, item.entity, &max_input).layout_box;
         item.content_size = Size::new(
             max_lb.content.size.width + item.pb.horizontal(),
             max_lb.content.size.height + item.pb.vertical(),
@@ -287,7 +287,7 @@ pub(super) fn row_contributions(
             if item.is_subgrid_cols || item.is_subgrid_rows {
                 input.subgrid = parent;
             }
-            let lb = (env.layout_child)(dom, item.entity, &input).layout_box;
+            let lb = env.dispatch.layout(dom, item.entity, &input).layout_box;
             let outer = lb.margin_box().size;
             item.row_measurement = Some((inline, lb));
             let extent = if horizontal {

@@ -25,13 +25,13 @@ fn first_dispatch_consumes_the_published_display() {
             Point::ZERO,
             &FontDatabase::new(),
             0,
-            |dom, item, input| {
+            FormattingDispatch::new(|dom, item, input| {
                 let display = elidex_layout_block::get_style(dom, item).display;
                 if FIRST.get().is_none() {
                     FIRST.set(Some(display));
                 }
                 layout_block_only(dom, item, input)
-            },
+            }),
         );
         assert_eq!(FIRST.get(), Some(display));
         assert_eq!(
@@ -55,7 +55,7 @@ fn flex_item_block_unchanged() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let style = dom
@@ -100,7 +100,7 @@ fn flex_auto_margin_main_both() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb = get_lb(&dom, items[0]);
@@ -137,7 +137,7 @@ fn flex_auto_margin_main_start() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb = get_lb(&dom, items[0]);
@@ -174,7 +174,7 @@ fn flex_auto_margin_main_end() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb = get_lb(&dom, items[0]);
@@ -215,7 +215,7 @@ fn flex_auto_margin_cross_both() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb = get_lb(&dom, items[0]);
@@ -254,7 +254,7 @@ fn flex_auto_margin_overrides_justify() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb = get_lb(&dom, items[0]);
@@ -293,7 +293,7 @@ fn flex_auto_margin_negative_space() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb = get_lb(&dom, items[0]);
@@ -333,7 +333,7 @@ fn flex_auto_margin_main_both_column() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb = get_lb(&dom, items[0]);
@@ -372,7 +372,7 @@ fn flex_auto_margin_main_start_column() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb = get_lb(&dom, items[0]);
@@ -406,7 +406,7 @@ fn flex_visibility_collapse_zero_main() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb = get_lb(&dom, items[1]);
@@ -435,7 +435,7 @@ fn flex_visibility_collapse_cross_contributes() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     // The container height should reflect the taller (collapsed) item's cross size.
@@ -480,7 +480,7 @@ fn flex_visibility_collapse_siblings_fill() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb = get_lb(&dom, items[0]);
@@ -512,7 +512,7 @@ fn flex_visibility_collapse_not_skipped() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     // All 3 items should have LayoutBoxes (display:none items don't get one).
@@ -546,7 +546,7 @@ fn definite_nowrap_line_size_precedes_cross_auto_margin_distribution() {
             Point::ZERO,
             &FontDatabase::new(),
             0,
-            layout_block_only,
+            BLOCK_ONLY,
         );
         LINE_SIZES.with_borrow(|sizes| assert_eq!(sizes.as_slice(), &[70.0]));
     }

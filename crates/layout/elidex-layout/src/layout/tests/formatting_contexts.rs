@@ -241,7 +241,7 @@ fn outcome(display: Display, columns: bool, replaced: bool) -> Outcome {
     };
     // Layout runs table fixup, which changes the answer for a table: measure another DOM.
     let (mut dom, owner, _) = build(display, columns, replaced);
-    let env = LayoutEnv::from_input(&input, dispatch_layout_child);
+    let env = LayoutEnv::from_input(&input, DISPATCH);
     let sizes = compute_intrinsic_sizes(&mut dom, owner, &env);
 
     let (mut dom, owner, children) = build(display, columns, replaced);

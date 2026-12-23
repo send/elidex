@@ -396,15 +396,16 @@ fn measure_in_area<'a>(
     let mut prelim_lb = if let Some((_, lb)) = cached {
         lb.clone()
     } else {
-        (env.layout_child)(
-            dom,
-            item.entity,
-            &LayoutInput {
-                subgrid,
-                ..prelim_input
-            },
-        )
-        .layout_box
+        env.dispatch
+            .layout(
+                dom,
+                item.entity,
+                &LayoutInput {
+                    subgrid,
+                    ..prelim_input
+                },
+            )
+            .layout_box
     };
     let sizing = elidex_layout_block::block::GridItemSizing {
         measured: Size {
@@ -554,7 +555,7 @@ pub(crate) fn position_items(
         // In vertical: column → Y (inline axis), row → X (block axis).
         let rect = placement.area(item);
         if let Some(input) = start_input(dom, item, placement, env, rect) {
-            (env.layout_child)(dom, item.entity, &input);
+            env.dispatch.layout(dom, item.entity, &input);
             continue;
         }
         let (area_width, area_height) = (rect.size.width, rect.size.height);
@@ -637,7 +638,7 @@ pub(crate) fn position_items(
             subgrid: subgrid.as_ref(),
             ..measured
         };
-        (env.layout_child)(dom, item.entity, &final_input);
+        env.dispatch.layout(dom, item.entity, &final_input);
     }
 
     // Grid container baseline (CSS Grid 2 §11.6):

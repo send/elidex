@@ -29,7 +29,7 @@ fn inline_span_gets_layout_box() {
     let children = dom.composed_children(parent);
     let env = crate::LayoutEnv {
         font_db: &font_db,
-        layout_child: crate::layout_block_only,
+        dispatch: crate::BLOCK_ONLY,
         depth: 0,
         scroll_limits: crate::ScrollLimits::default(),
         viewport: None,
@@ -97,7 +97,7 @@ fn whitespace_only_inline_span_gets_no_layout_box() {
     let children = dom.composed_children(parent);
     let env = crate::LayoutEnv {
         font_db: &font_db,
-        layout_child: crate::layout_block_only,
+        dispatch: crate::BLOCK_ONLY,
         depth: 0,
         scroll_limits: crate::ScrollLimits::default(),
         viewport: None,
@@ -139,7 +139,7 @@ fn multi_line_inline_box_unions_fragment_bounds() {
     let children = dom.composed_children(parent);
     let env = crate::LayoutEnv {
         font_db: &font_db,
-        layout_child: crate::layout_block_only,
+        dispatch: crate::BLOCK_ONLY,
         depth: 0,
         scroll_limits: crate::ScrollLimits::default(),
         viewport: None,
@@ -179,7 +179,7 @@ fn parent_entity_does_not_get_inline_layout_box() {
     let children = dom.composed_children(parent);
     let env = crate::LayoutEnv {
         font_db: &font_db,
-        layout_child: crate::layout_block_only,
+        dispatch: crate::BLOCK_ONLY,
         depth: 0,
         scroll_limits: crate::ScrollLimits::default(),
         viewport: None,

@@ -16,7 +16,7 @@ fn do_layout_grid_fragmented(
     offset: Point,
     font_db: &FontDatabase,
     depth: u32,
-    layout_child: elidex_layout_block::ChildLayoutFn,
+    dispatch: elidex_layout_block::FormattingDispatch,
     fragmentainer: Option<FragmentainerContext>,
     break_token: Option<elidex_layout_block::BreakToken>,
 ) -> LayoutOutcome {
@@ -44,7 +44,7 @@ fn do_layout_grid_fragmented(
         layout_generation: 0,
         is_probe: false,
     };
-    layout_grid(dom, entity, &input, layout_child)
+    layout_grid(dom, entity, &input, dispatch)
 }
 
 fn grid_container(cols: usize) -> ComputedStyle {
@@ -104,7 +104,7 @@ fn no_fragmentation_returns_none() {
         Point::ZERO,
         &fdb,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
         None, // no fragmentainer
         None,
     );
@@ -131,7 +131,7 @@ fn rows_fit_no_break() {
         Point::ZERO,
         &fdb,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
         Some(FragmentainerContext {
             available_block_size: 200.0,
             fragmentation_type: FragmentationType::Column,
@@ -162,7 +162,7 @@ fn overflow_at_row_boundary() {
         Point::ZERO,
         &fdb,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
         Some(FragmentainerContext {
             available_block_size: 130.0,
             fragmentation_type: FragmentationType::Column,
@@ -203,7 +203,7 @@ fn resume_from_break_token() {
         Point::ZERO,
         &fdb,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
         frag,
         None,
     );
@@ -218,7 +218,7 @@ fn resume_from_break_token() {
         Point::ZERO,
         &fdb,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
         frag,
         Some(bt1),
     );
@@ -250,7 +250,7 @@ fn forced_break_before_item() {
         Point::ZERO,
         &fdb,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
         Some(FragmentainerContext {
             available_block_size: 500.0,
             fragmentation_type: FragmentationType::Column,
@@ -290,7 +290,7 @@ fn forced_break_after_item() {
         Point::ZERO,
         &fdb,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
         Some(FragmentainerContext {
             available_block_size: 500.0,
             fragmentation_type: FragmentationType::Column,
@@ -333,7 +333,7 @@ fn break_inside_avoid() {
         Point::ZERO,
         &fdb,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
         Some(FragmentainerContext {
             available_block_size: 130.0,
             fragmentation_type: FragmentationType::Column,
@@ -375,7 +375,7 @@ fn spanning_item_fragmentation() {
         Point::ZERO,
         &fdb,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
         Some(FragmentainerContext {
             available_block_size: 150.0,
             fragmentation_type: FragmentationType::Column,
@@ -421,7 +421,7 @@ fn propagated_break_before() {
         Point::ZERO,
         &fdb,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
         Some(FragmentainerContext {
             available_block_size: 500.0,
             fragmentation_type: FragmentationType::Column,
@@ -457,7 +457,7 @@ fn propagated_break_after() {
         Point::ZERO,
         &fdb,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
         Some(FragmentainerContext {
             available_block_size: 500.0,
             fragmentation_type: FragmentationType::Column,
@@ -575,7 +575,7 @@ fn spanning_item_produces_child_break_token() {
         Point::ZERO,
         &fdb,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
         Some(FragmentainerContext {
             available_block_size: 110.0,
             fragmentation_type: FragmentationType::Column,
@@ -663,7 +663,7 @@ fn spanning_item_consumed_size_correct() {
         Point::ZERO,
         &fdb,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
         Some(FragmentainerContext {
             available_block_size: 95.0,
             fragmentation_type: FragmentationType::Column,
@@ -747,7 +747,7 @@ fn resume_with_child_break_tokens() {
         Point::ZERO,
         &fdb,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
         frag,
         None,
     );
@@ -776,7 +776,7 @@ fn resume_with_child_break_tokens() {
         Point::ZERO,
         &fdb,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
         frag,
         Some(bt1),
     );
@@ -822,7 +822,7 @@ fn percentage_gap_is_discarded_at_forced_and_automatic_breaks() {
             Point::ZERO,
             &FontDatabase::new(),
             0,
-            layout_block_only,
+            BLOCK_ONLY,
             Some(FragmentainerContext {
                 available_block_size: 100.,
                 fragmentation_type: FragmentationType::Page,

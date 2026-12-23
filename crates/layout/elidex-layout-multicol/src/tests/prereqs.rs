@@ -15,11 +15,12 @@
 use super::box_fragment::add_spanning_block;
 use super::*;
 use elidex_ecs::FragmentContent;
+use elidex_layout_block::FormattingDispatch;
 use elidex_plugin::{is_multicol, LayoutBox, Vector};
 
-/// A `layout_child` that dispatches a multicol child to [`layout_multicol`]
+/// A layout function that dispatches a multicol child to [`layout_multicol`]
 /// (recursively), so a NESTED multicol is exercised (the plain
-/// [`layout_child_fn`] only routes block layout).
+/// [`BLOCK_ONLY`] only routes block layout).
 fn layout_child_nested(
     dom: &mut EcsDom,
     entity: Entity,
@@ -30,9 +31,19 @@ fn layout_child_nested(
         .get::<&ComputedStyle>(entity)
         .is_ok_and(|s| is_multicol(&s));
     if is_mc {
-        crate::layout_multicol(dom, entity, input, layout_child_nested)
+        crate::layout_multicol(
+            dom,
+            entity,
+            input,
+            FormattingDispatch::new(layout_child_nested),
+        )
     } else {
-        elidex_layout_block::block::layout_block_inner(dom, entity, input, layout_child_nested)
+        elidex_layout_block::block::layout_block_inner(
+            dom,
+            entity,
+            input,
+            FormattingDispatch::new(layout_child_nested),
+        )
     }
 }
 
@@ -92,7 +103,12 @@ fn p1_nested_multicol_in_balanced_probe_leaves_no_store_garbage() {
 
     let font_db = make_font_db();
     let input = make_input(&font_db);
-    layout_multicol(&mut dom, outer, &input, layout_child_nested);
+    layout_multicol(
+        &mut dom,
+        outer,
+        &input,
+        FormattingDispatch::new(layout_child_nested),
+    );
 
     let frags = box_fragment_cols(&dom, span);
     assert_eq!(
@@ -123,7 +139,7 @@ fn p1_plain_multicol_unaffected_by_is_probe() {
     let span = add_spanning_block(&mut dom, container, 2, 50.0);
     let font_db = make_font_db();
     let input = make_input(&font_db);
-    layout_multicol(&mut dom, container, &input, layout_child_fn);
+    layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
     assert_eq!(
         box_fragment_cols(&dom, span).len(),
         2,
@@ -182,7 +198,12 @@ fn p1_abspos_multicol_under_ancestor_probe_leaves_no_store_garbage() {
 
     let font_db = make_font_db();
     let input = make_input(&font_db);
-    layout_multicol(&mut dom, outer, &input, layout_child_nested);
+    layout_multicol(
+        &mut dom,
+        outer,
+        &input,
+        FormattingDispatch::new(layout_child_nested),
+    );
 
     assert_eq!(
         box_fragment_cols(&dom, span).len(),
@@ -211,7 +232,7 @@ fn p2_ancestor_shift_moves_box_fragments() {
     let span = add_spanning_block(&mut dom, container, 2, 50.0);
     let font_db = make_font_db();
     let input = make_input(&font_db);
-    layout_multicol(&mut dom, container, &input, layout_child_fn);
+    layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
 
     let before = box_fragment_cols(&dom, span);
     assert_eq!(before.len(), 2);
@@ -258,7 +279,7 @@ fn probe_shift_does_not_move_persisted_box_fragments_but_moves_layout_box() {
     let span = add_spanning_block(&mut dom, container, 2, 50.0);
     let font_db = make_font_db();
     let input = make_input(&font_db);
-    layout_multicol(&mut dom, container, &input, layout_child_fn);
+    layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
 
     let before = box_fragment_cols(&dom, span);
     assert_eq!(before.len(), 2);
@@ -317,7 +338,7 @@ fn p2_excluding_own_fragments_variant_does_not_move_own_box_fragments() {
     let span = add_spanning_block(&mut dom, container, 2, 50.0);
     let font_db = make_font_db();
     let input = make_input(&font_db);
-    layout_multicol(&mut dom, container, &input, layout_child_fn);
+    layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
 
     let before = box_fragment_cols(&dom, span);
     let own: std::collections::HashSet<_> = std::iter::once(span).collect();
@@ -367,7 +388,12 @@ fn p2_whole_nested_multicol_fragments_shift_with_outer_column() {
 
     let font_db = make_font_db();
     let input = make_input(&font_db);
-    layout_multicol(&mut dom, outer, &input, layout_child_nested);
+    layout_multicol(
+        &mut dom,
+        outer,
+        &input,
+        FormattingDispatch::new(layout_child_nested),
+    );
 
     // Outer 600 wide / 2 columns → outer column width 300; the nested multicol sits
     // in outer column 1, so its content (and its grandchild's box fragments) are
@@ -418,7 +444,7 @@ fn p3_deferred_whole_child_is_positioned_once_not_double_shifted() {
 
     let font_db = make_font_db();
     let input = make_input(&font_db);
-    layout_multicol(&mut dom, container, &input, layout_child_fn);
+    layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
 
     // Container 600 wide, 2 columns, gap 0 → column width 300. B is deferred whole
     // to column 1, so its single LayoutBox sits at x≈300 — shifted to the column

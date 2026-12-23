@@ -1,5 +1,5 @@
 use super::*;
-use elidex_layout_block::UsedAssignment;
+use elidex_layout_block::{FormattingDispatch, UsedAssignment};
 use elidex_plugin::{BoxSizing, EdgeSizes, FlexBasis, GridTrackList, TrackSize};
 use std::cell::RefCell;
 
@@ -69,7 +69,7 @@ fn run_at_generation(dom: &mut EcsDom, parent: Entity, width: f32, generation: u
         layout_generation: generation,
         is_probe: false,
     };
-    elidex_layout_flex::layout_flex(dom, parent, &input, observe);
+    elidex_layout_flex::layout_flex(dom, parent, &input, FormattingDispatch::new(observe));
 }
 
 fn node(dom: &mut EcsDom, parent: Option<Entity>, style: ComputedStyle) -> Entity {
@@ -740,8 +740,7 @@ fn empty_vertical_table_direct_receiver_clamps_only_the_missing_axis() {
             layout_generation: 0,
             is_probe: false,
         };
-        let result =
-            elidex_layout_table::layout_table(&mut dom, table, &input, dispatch_layout_child);
+        let result = elidex_layout_table::layout_table(&mut dom, table, &input, DISPATCH);
         assert_eq!(result.layout_box.content.size, Size::new(expected, 80.0));
     }
 }

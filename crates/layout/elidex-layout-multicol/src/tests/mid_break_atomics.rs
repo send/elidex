@@ -140,7 +140,7 @@ fn multicol_midbreak_ifc_with_atomic_repositions_box_to_its_column() {
     dom.append_child(div, trailing);
 
     let input = make_input(&font_db);
-    layout_multicol(&mut dom, container, &input, layout_child_fn);
+    layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
 
     // Text deliverable holds with the atomic present: the run-start persists an
     // InlineFlow whose lines span ≥2 columns.
@@ -218,7 +218,7 @@ fn multicol_midbreak_relpos_atomic_repositions_to_its_column() {
     let mut dom_s = EcsDom::new();
     let (c_s, ib_s, _) = midbreak_ifc_with_atomic(&mut dom_s, inline_block_style());
     let input = make_input(&font_db);
-    layout_multicol(&mut dom_s, c_s, &input, layout_child_fn);
+    layout_multicol(&mut dom_s, c_s, &input, BLOCK_ONLY);
     let static_x = box_origin(&dom_s, ib_s).x;
     // Relpos layout: same structure + `position:relative; left:10px`.
     let mut dom_r = EcsDom::new();
@@ -226,7 +226,7 @@ fn multicol_midbreak_relpos_atomic_repositions_to_its_column() {
     style.position = Position::Relative;
     style.left = Dimension::Length(10.0);
     let (c_r, ib_r, run_start_r) = midbreak_ifc_with_atomic(&mut dom_r, style);
-    layout_multicol(&mut dom_r, c_r, &input, layout_child_fn);
+    layout_multicol(&mut dom_r, c_r, &input, BLOCK_ONLY);
     let relpos_x = box_origin(&dom_r, ib_r).x;
     // The relpos atomic is NOT carried as a flow member (render Layer 6 paints it).
     assert!(
@@ -243,12 +243,12 @@ fn multicol_midbreak_relpos_atomic_repositions_to_its_column() {
     // (excluded from the
     // generic per-column shift, so no double-shift accumulation; a col-shifted relpos
     // atomic in multiple columns' `frag.children` would land at a multiple of the
-    // offset). Here `relpos_x == static_x` because this test's `layout_child_fn`
+    // offset). Here `relpos_x == static_x` because this test's `BLOCK_ONLY`
     // (`layout_block_inner`) does NOT bake `apply_relative_offset` (see
     // `inline/tests/relpos_subflow.rs`), so the box carries no relative offset to
     // preserve. Offset-PRESERVATION (basis = un-offset origin) is covered by the
     // `reposition_atomic_box` unit tests in the block crate, which use a baking
-    // `layout_child`; here we pin the C-2-specific behavior: the relpos atomic is
+    // layout function; here we pin the C-2-specific behavior: the relpos atomic is
     // carried out and repositioned to its column (not stranded at column-0 base, not
     // double-shifted).
     assert!(
@@ -286,7 +286,7 @@ fn multicol_midbreak_atomic_subtree_follows_box_to_its_column() {
     dom.append_child(ib, child);
 
     let input = make_input(&font_db);
-    layout_multicol(&mut dom, container, &input, layout_child_fn);
+    layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
 
     let (run_inline, _) =
         atomic_run_position(&dom, run_start, ib).expect("atomic carried as a flow run");
@@ -335,7 +335,7 @@ fn multicol_midbreak_atomic_reposition_is_definitive_only_and_idempotent() {
     let mut dom = EcsDom::new();
     let (container, ib, run_start) = midbreak_ifc_with_atomic(&mut dom, inline_block_style());
     let input = make_input(&font_db);
-    layout_multicol(&mut dom, container, &input, layout_child_fn);
+    layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
     let (run_inline, _) =
         atomic_run_position(&dom, run_start, ib).expect("atomic carried as a flow run");
     assert!(run_inline >= 300.0, "atomic folded to column ≥1");
@@ -343,9 +343,9 @@ fn multicol_midbreak_atomic_reposition_is_definitive_only_and_idempotent() {
     // A throwaway probe (an ancestor/intrinsic pass) disturbs the LayoutBox...
     let mut probe = make_input(&font_db);
     probe.is_probe = true;
-    layout_multicol(&mut dom, container, &probe, layout_child_fn);
+    layout_multicol(&mut dom, container, &probe, BLOCK_ONLY);
     // ...then the next definitive pass restores it exactly (idempotent reposition).
-    layout_multicol(&mut dom, container, &input, layout_child_fn);
+    layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
     let again = box_origin(&dom, ib);
     assert!(
         (first.x - again.x).abs() < 0.01 && (first.y - again.y).abs() < 0.01,
@@ -394,7 +394,7 @@ fn multicol_midbreak_atomic_in_column0_repositions_to_on_line_position() {
     dom.append_child(div, run_start);
 
     let input = make_input(&font_db);
-    layout_multicol(&mut dom, container, &input, layout_child_fn);
+    layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
 
     // The atomic's run-start key is the atomic itself if it is `run[0]`; the text node
     // otherwise. Search both for the `AtomicBox` run.
@@ -460,7 +460,7 @@ fn multicol_midbreak_atomic_vertical_rl_projects_inline_axis() {
     // Vertical: inline axis = physical Y (height 600 available for the text flow).
     let mut input = make_input(&font_db);
     input.containing.height = Some(600.0);
-    layout_multicol(&mut dom, container, &input, layout_child_fn);
+    layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
 
     let (run_inline, line_block) =
         atomic_run_position(&dom, run_start, ib).expect("atomic carried as a flow run");

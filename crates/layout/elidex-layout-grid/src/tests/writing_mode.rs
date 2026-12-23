@@ -34,7 +34,7 @@ fn horizontal_tb_regression() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let child_lb = get_layout(&dom, child);
@@ -71,7 +71,7 @@ fn vertical_rl_grid_child_layout() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let child_lb = get_layout(&dom, child);
@@ -131,7 +131,7 @@ fn vertical_rl_padding_percent_resolves_against_inline_size() {
         layout_generation: 0,
         is_probe: false,
     };
-    let outcome = crate::layout_grid(&mut dom, grid, &input, layout_block_only);
+    let outcome = crate::layout_grid(&mut dom, grid, &input, BLOCK_ONLY);
 
     // 10% of 400 = 40 per side.
     // If the bug existed (resolving against containing_width=800), padding would be 80.
@@ -174,7 +174,7 @@ fn vertical_lr_grid_child_layout() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let child_lb = get_layout(&dom, child);
@@ -214,7 +214,7 @@ fn vertical_rl_two_column_tracks() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let c1 = get_layout(&dom, child1);
@@ -299,7 +299,7 @@ fn vertical_rl_margin_pct_resolves_against_inline_size() {
         layout_generation: 0,
         is_probe: false,
     };
-    let _outcome = crate::layout_grid(&mut dom, grid, &input, layout_block_only);
+    let _outcome = crate::layout_grid(&mut dom, grid, &input, BLOCK_ONLY);
 
     let child_lb = get_layout(&dom, child);
     // margin-top in vertical-rl is inline-start margin.
@@ -359,7 +359,7 @@ fn vertical_lr_padding_percent_resolves_against_inline_size() {
         layout_generation: 0,
         is_probe: false,
     };
-    let outcome = crate::layout_grid(&mut dom, grid, &input, layout_block_only);
+    let outcome = crate::layout_grid(&mut dom, grid, &input, BLOCK_ONLY);
 
     // 5% of 600 = 30.
     assert!(
@@ -404,7 +404,7 @@ fn vertical_grid_distinguishes_area_from_used_height_on_both_passes() {
         Point::ZERO,
         &FontDatabase::new(),
         0,
-        |dom, entity, input| {
+        FormattingDispatch::new(|dom, entity, input| {
             let outcome = layout_block_only(dom, entity, input);
             if matches!(
                 input.item_context,
@@ -419,7 +419,7 @@ fn vertical_grid_distinguishes_area_from_used_height_on_both_passes() {
                 SEEN.set((probe || input.is_probe, final_pass || !input.is_probe));
             }
             outcome
-        },
+        }),
     );
     assert_eq!(SEEN.get(), (true, true));
 }
