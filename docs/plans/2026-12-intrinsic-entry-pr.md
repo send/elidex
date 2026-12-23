@@ -1,6 +1,6 @@
 # The entry PR: one classification, and one value that carries layout and the measure
 
-Layout · PM 2744 (go-ahead), 2107, 2152, 2772, 2773 · per-PR plan, draft 2, 2026-12-23 · under the umbrella
+Layout · PM 2744 (go-ahead), 2107, 2152, 2772, 2773 · per-PR plan, draft 3, 2026-12-23 · under the umbrella
 docs/plans/2026-12-intrinsic-contribution-producer.md ("the intrinsic plan"), §5.2, §6.1, §10.1 D1, D16, D17, D21 ·
 base origin/main 9c3df786d, which has PR 1 (#1159), BF-2 (#1156) and #1166
 
@@ -136,11 +136,12 @@ The rows where layout and the measure differ. Each keeps today's result:
 
 1. **Multicol.** Layout places columns; the measure adds none. Receiver: `#11-multicol-intrinsic-size-as-block`
    (owner Layout, PM 2773, 2027-02-28), named in a comment at the measure's arm.
-2. **`contents`, on an element that is not replaced.** Layout makes no box; the measure would count the children as a
-   block. Nothing asks it today: child lists come from `composed_children_flat`, which puts the children in the element's
+2. **`contents`.** Layout makes no box; the measure would count the children as a block (for a `<button>`, give its
+   natural size, by the replaced branch). Nothing asks it today: child lists come from `composed_children_flat`, which puts the children in the element's
    place, and `shrink_to_fit_input` asks for inline-level displays only (read). No slot; the arm's comment says this.
-   On a replaced element `contents` computes to `none` (CSS Display 3 §2.5; `StyleSubject::UnusualHtml`), so the pair does not
-   arise from a page.
+   On an image, an iframe, a canvas and the drawn controls `contents` computes to `none` (CSS Display 3 §2.5 and the list in
+   its Appendix B, non-normative; `StyleSubject::UnusualHtml`), so there the pair does not arise at all. A `<button>` is not in
+   that list: Appendix B removes its box and renders its contents as normal, which is what flattening the child list does.
 3. **A replaced box whose `display` is flex, grid, table or, with columns, a block value.** `content_sizes_of` answers from
    `replaced_size` before it looks at `display`; `dispatch_inner` looks at `display` only, and the flex, grid, table and
    multicol formatters never ask whether their own box is replaced (read). Which side is wrong depends on the box:
@@ -245,13 +246,13 @@ Rejected: a `&'static` table of functions (a load on every call); a trait object
 Tests pass the value where they call. No helper keeps the old parameter, and no test function chooses a measure by `display`.
 
 Call sites (counted 2026-12-23 by a script over the test files of `git ls-files crates/layout`: each layout function used
-as a value, comments, imports and definitions excluded):
+as a value, comments, imports and the functions' own definitions excluded):
 
 | What tests pass today | Sites | Tomorrow |
 |---|---|---|
 | `layout_block_only`: block 43, flex 95, grid 77 | 215 | `BLOCK_ONLY` |
-| `layout_child_fn` (multicol), a copy of `layout_block_only` | 71 | `BLOCK_ONLY`; the copy goes |
-| `test_layout_child` (table), another copy | 104 | `BLOCK_ONLY`; the copy goes |
+| `layout_child_fn` (multicol), a copy of `layout_block_only` | 70 | `BLOCK_ONLY`; the copy goes, and with it its name in the comments at mid_break_flow.rs 1039 and prereqs.rs 22 |
+| `test_layout_child` (table), another copy | 103 | `BLOCK_ONLY`; the copy goes. The three calls by name inside closures (box_model.rs 869, 873, 930) become `layout_block_only` |
 | A closure that observes and then calls block layout: block tests/height_replaced.rs 829, 873; flex references.rs 29, spec_compliance.rs 28; grid writing_mode.rs 407; table box_model.rs 866, 929 | 7 | `FormattingDispatch::new(closure, compute_block_intrinsic)` |
 | A function of the test's own: block `test_layout` 4; grid `counting_layout` 1, `dispatch` 1, `visit` 3; multicol `layout_child_nested` 5 | 14 | the same |
 | The grid pointer: `no_grid` 2, the `unreachable!` closure at block/tests/mod.rs 222 | 3 | the argument goes; the last takes `BLOCK_ONLY` in its environment |
@@ -265,15 +266,20 @@ are among the first and third rows. The six helpers `do_layout_*` and `do_layout
 **Which cases need another measure than block's** (read, derived):
 
 - elidex-layout-block, `intrinsic_pr1`: **one**, `intrinsic_flex_gap_keeps_the_fixed_term`, which measures a flex container. It moves to
-  elidex-layout's tests/intrinsic_pr1.rs with its assertion unchanged and runs the production value. The others measure block, inline-block, cell or
+  elidex-layout's tests/intrinsic_pr1.rs with its assertion unchanged and runs the production value. Its gap,
+  `calc(10% + 10px)`, is built in the case by `resolve_non_negative_dimension`, as formatter_sizing.rs 31 does; the helper `mixed_size` stays
+  in values_a.rs for its other user. The others measure block, inline-block, cell or
   replaced boxes; case 14 builds a flex and a grid parent but measures the item. They use `compute_block_intrinsic`.
 - elidex-layout-grid: **none**. `area_input` measures an item only where `uses_inner_inline` holds. Every item in these
   tests that is itself a grid or a flex container is stretched, subgridded or has a stated inline size, so it is not
-  measured. The one centred item (references.rs 235) and the baseline ones are blocks.
+  measured. The items that are measured are blocks: the centred one (references.rs 235), the baseline ones, and the `horizontal-tb`
+  items of the vertical grids, whose inline axis is the grid's block axis, indefinite while rows are sized (writing_mode.rs from
+  line 49 on; references.rs 73).
 - flex, table, multicol: **none**; those crates do not reach the measure.
 
-A one-off run confirms the last two before commit 5: the content function of `BLOCK_ONLY` panics on a flex, grid or table
-question, uncommitted. A test that panics moves to elidex-layout the same way.
+A one-off run in commit 5's working tree confirms all three: `compute_block_intrinsic` itself panics, uncommitted, when the
+question's box has a flex, grid or table `display`, and the tests of the five formatter crates run. That covers `BLOCK_ONLY` and every
+`FormattingDispatch::new(…, compute_block_intrinsic)`. A test that panics moves to elidex-layout the same way.
 
 `visit` and `layout_child_nested` choose between two **layouts** by style, to nest the formatter under test in itself. They exist today, choose no
 measure and stay.
@@ -307,15 +313,37 @@ program (written in March 2026; one of the lines quotes a signature that has sin
    the first child got an anonymous parent, whether B has `MulticolInfo`). The measure is asked on a **second, fresh DOM**, since layout runs table
    fixup and so changes the answer for a table. Expected there: block 50, flex 87, grid 31, table 0 (the children are
    not cells yet), replaced 60 for a 60×30 picture (derived; min equals max). The values are taken from main's run,
-   checked against these, and written as literals. Later commits change only the line that builds the environment.
+   checked against these, and written as literals. Later commits change two lines of the file: commit 4 the one that builds the
+   environment, commit 5 the import of `compute_intrinsic_sizes`.
 2. **The reference reaches the block measure.** Same commit, in tests/intrinsic_pr1.rs: in a block of height 200, an auto-width
    `inline-block` with `height: 50%` holds a 60×30 picture with `height: 100%`. The picture is 100 high and 200 wide, and the
    inline-block is fitted to 200. Without the reference the measure gives 60 (derived).
-3. **The walk.** Same commit, in fixup_walk_sets.rs: `walk_equals_calls` on one page per kind that has a box (block, multicol,
-   flex, grid, table; the inline forms too), each holding a block with an orphan row (in a table, inside a cell). It also asserts
-   that the block was visited, so that an arm missing on both sides fails.
+3. **The walk.** Same commit, in fixup_walk_sets.rs: `walk_equals_calls` for each kind of container, over content on which the
+   arms of `dispatch_children` differ. Each case also asserts whether the inner box was visited, so that walk and layout
+   cannot be wrong together. A plain block child does not do: every arm but the table's visits it (derived from the walk's arms).
+
+   | Case: an orphan cell in … | Block | Multicol | Flex | Grid |
+   |---|---|---|---|---|
+   | R: a block child of a **replaced** container | no | yes | yes (`control_that_is_flex`) | yes |
+   | I: a block inside an **inline** child | no | no | yes | yes |
+   | F: a **fixed** box in a relative block child (grid items get no viewport) | yes | yes | yes | no |
+
+   | Pair of arms | Separated by |
+   |---|---|
+   | block, multicol | R |
+   | block, flex | R, I |
+   | block, grid | R, I, F |
+   | multicol, flex | I |
+   | multicol, grid | I, F |
+   | flex, grid | F |
+   | table, any other | any table: only its arm runs fixup on the table itself. One case with a plain table and one with a replaced one |
+   | contents, any other | no case. The arm adds nothing, and no page reaches it: child lists leave `contents` boxes out, and on the document element it computes to `block`. The pin covers layout's arm, the classification test the value |
+
+   The inline forms take the same arms; the classification test covers them.
 4. **The classification test** checks `formatting_context` against §4.2, value by value, 40 cases.
-5. **No existing assertion changes.** In test files the diff is the substitutions of §5.3 and two moves (one case, one file split).
+5. **No existing assertion changes.** In test files the diff is the substitutions of §5.3, the import of
+   `compute_intrinsic_sizes` in the three test modules of elidex-layout that use it (intrinsic/mod.rs, tests/intrinsic_pr1.rs 9, the pin), and two
+   moves (one case, one file split).
 6. **The count tests of PR 1** pass with their numbers: `case17_one_fit_per_level`, `case31b_alternating_chain_counts`,
    and the block crate's counts.rs.
 7. The three greps of §5.4 go into the PR text.
@@ -360,10 +388,10 @@ Each commit builds and passes its tests alone. A day before the PR is opened the
 | # | Commit | Files | Lines (estimate) |
 |---|---|---|---|
 | 1 | The split of mid_break_flow.rs, a pure move | it, `mid_break_atomics.rs`, multicol tests/mod.rs | +495 / −475 |
-| 2 | Tests on unchanged code: the pin, the reference case, the walk cases; the flex-gap case moves here | elidex-layout tests: the new file, mod.rs, intrinsic_pr1.rs, fixup_walk_sets.rs; block values_a.rs | +350 / −12 |
+| 2 | Tests on unchanged code: the pin, the reference case, the walk cases; the flex-gap case moves here | elidex-layout tests: the new file, mod.rs, intrinsic_pr1.rs, fixup_walk_sets.rs; block values_a.rs | +400 / −12 |
 | 3 | The classification; `dispatch_inner` and the walk match on it | formatting.rs with its test, layout/mod.rs, fixup_walk.rs; the row for `Display::Contents => LayoutBox {` in .claude/tools/layout-box-reader-allowlist.tsv, which records that line word for word; the section number for `contents` (CSS Display 3 §2.5, not §2.8) in the comments at layout/mod.rs:213, elidex-layout-block helpers.rs:326 and elidex-style resolve/mod.rs:553, and for blockification (§2.7) at resolve/mod.rs:273 | +165 / −40 |
 | 4 | `FormattingDispatch` with its layout half and `BLOCK_ONLY`; `ChildLayoutFn` goes. Mechanical | dispatch.rs; the layout functions of all six crates; every test file of §5.3 | +540 / −560, mostly one word a line |
-| 5 | The measure half and `ContentQuestion`; the `match` moves to the orchestrator; `GridIntrinsicFn` and the wrapper go | dispatch.rs, intrinsic/{mod,block,table}.rs, grid helpers.rs and position.rs, the orchestrator's intrinsic/mod.rs, layout/mod.rs and lib.rs; the 26 test sites that name a measure or the grid pointer (§5.3, verified 2026-12-23) | +170 / −130 |
+| 5 | The measure half and `ContentQuestion`; the `match` moves to the orchestrator; `GridIntrinsicFn` and the wrapper go | dispatch.rs, intrinsic/{mod,block,table}.rs, grid helpers.rs and position.rs, the orchestrator's intrinsic/mod.rs, layout/mod.rs and lib.rs; the import in tests/intrinsic_pr1.rs and in the pin; the 26 test sites that name a measure or the grid pointer (§5.3, verified 2026-12-23) | +170 / −130 |
 | 6 | The intrinsic plan corrected (§11) | docs only | ±35 |
 
 About 107 production lines in 22 files name one of the two pointers (verified 2026-12-23 by a script over `git ls-files crates/layout`,
