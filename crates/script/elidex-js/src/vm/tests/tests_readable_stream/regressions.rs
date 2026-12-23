@@ -14,7 +14,7 @@ use super::{eval_bool, eval_global_bool, eval_global_string};
 /// R1.1 regression: `controller.close()` issued while the queue
 /// still carries chunks must finalise the stream once the queue
 /// drains via reads.  Without the post-drain `finalize_close`
-/// hook in `deliver_pending_reads`, `reader.closed` stayed
+/// hook in `pull_steps`, `reader.closed` stayed
 /// pending forever.  We exercise this by enqueuing+closing
 /// inside `start` (queue carries chunks at close time) and then
 /// reading them out — `r.closed` must resolve synchronously
@@ -27,9 +27,7 @@ fn close_with_pending_chunks_finalises_after_drain() {
         });
         const r = s.getReader();
         // Queue a closed-resolves marker first; reads come after.
-        // The read+close finalisation only happens once
-        // deliver_pending_reads drains both queued chunks AND the
-        // close_requested gate fires from inside the same drain.
+        // The second pull drains the last chunk and completes the requested close.
         r.closed.then(() => { globalThis.closed_resolved = true; });
         r.read();  // delivers "a"
         r.read();  // delivers "b" → queue empties → close finalises

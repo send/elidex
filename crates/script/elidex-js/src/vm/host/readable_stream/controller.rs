@@ -5,7 +5,7 @@
 //! Lives alongside [`super::reader`] because the controller and
 //! the reader cooperate through the shared
 //! [`super::ReadableStreamState`] queue: `controller_enqueue` wakes
-//! pending reads via [`deliver_pending_reads`], and
+//! pending reads via [`fulfill_read`], and
 //! `controller_close` drains then finalises (with the reader's
 //! `closed` Promise resolved here too).
 
@@ -347,7 +347,7 @@ fn fulfill_read(vm: &mut VmInner, promise: ObjectId, chunk: JsValue) {
     let _ = settle_promise(vm, promise, false, JsValue::Object(result));
 }
 
-/// Streams [[PullSteps]] steps 2–3. The caller roots the new read.
+/// Streams §4.6.4 `[[PullSteps]]` steps 2–3. The caller roots the new read.
 /// A queued chunk belongs to this request even if pull releases the lock.
 pub(super) fn pull_steps(
     vm: &mut VmInner,
