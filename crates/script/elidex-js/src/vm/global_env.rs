@@ -29,12 +29,9 @@ impl VmInner {
     /// GetValue (ECMA-262 §6.2.5.5) of a global identifier. Step 2 throws a
     /// ReferenceError when no binding was found; otherwise step 6 is
     /// GetBindingValue (§9.1.1.2.6). Its step 2 looks for the property again,
-    /// which here is the same lookup: no script runs in between.
-    #[inline]
+    /// which here is the same lookup: no script runs in between. The inline
+    /// cache answers for most names before this runs.
     pub(super) fn get_global_binding(&mut self, name: StringId) -> Result<JsValue, VmError> {
-        if let Some(value) = self.own_global_data(name) {
-            return Ok(value);
-        }
         match self.find_global_binding(name)? {
             Some(value) => Ok(value),
             None => Err(self.global_not_defined(name)),
@@ -70,10 +67,10 @@ impl VmInner {
         self.set_property_val(JsValue::Object(global), name, value)
     }
 
-    /// The names the fast path leaves: an own accessor, an inherited property
-    /// (HasBinding, §9.1.1.2.1 step 2, asks the prototype chain too), or
-    /// `None`. The lookup result is copied out before a getter runs, so the
-    /// getter may change or delete the property.
+    /// HasProperty and Get in one lookup: HasBinding (§9.1.1.2.1 step 2) asks
+    /// the prototype chain too. `None` for a name that does not resolve. The
+    /// lookup result is copied out before a getter runs, so the getter may
+    /// change or delete the property.
     #[inline(never)]
     fn find_global_binding(&mut self, name: StringId) -> Result<Option<JsValue>, VmError> {
         let global = self.global_object;

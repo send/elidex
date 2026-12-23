@@ -48,6 +48,22 @@ impl VmInner {
         self.get_property_val(obj_val, name_id)
     }
 
+    /// GetGlobal with IC: a read of the global object, which has no virtual
+    /// names and is not an array. A name that does not resolve is a
+    /// ReferenceError.
+    pub(super) fn ic_get_global(
+        &mut self,
+        func_id: FuncId,
+        name_idx: u32,
+        ic_idx: usize,
+    ) -> Result<JsValue, VmError> {
+        if let Some(val) = self.ic_get_cached(func_id, name_idx, ic_idx, self.global_object)? {
+            return Ok(val);
+        }
+        let name_id = self.constant_to_string_id(func_id, name_idx)?;
+        self.get_global_binding(name_id)
+    }
+
     /// Read a property of `obj_id` where the cache says it is, filling the
     /// cache on a miss. `None` when the property is neither own nor on the
     /// immediate prototype, or cannot be cached.

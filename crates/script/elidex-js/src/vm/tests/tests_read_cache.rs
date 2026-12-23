@@ -80,6 +80,11 @@ fn reads_of_dictionaries_fill_the_cache() {
         "function own(o) { return o.x; }
          function inherited(o) { return o.x; }
          function deep(o) { return o.x; }
+         function identifier() { return seen; }
+         function scope() { return onScope; }
+         globalThis.readScope = () => { twice(identifier); twice(scope); };
+         globalThis.seen = 1;
+         Object.getPrototypeOf(globalThis).onScope = 2;
          globalThis.a = dict({x: 1});
          globalThis.b = dict({x: 1});
          globalThis.p = dict({x: 1});
@@ -106,6 +111,15 @@ fn reads_of_dictionaries_fill_the_cache() {
             if proto_layout == LayoutId::Dictionary(p) && proto_id == p_id)
     );
     assert!(caches(&vm, "deep")[0].is_none());
+
+    vm.eval("readScope(); readScope();").unwrap();
+    let global = LayoutId::Dictionary(layout_number(&mut vm, "globalThis"));
+    let identifier = caches(&vm, "identifier")[0].clone().unwrap();
+    assert_eq!(identifier.receiver_layout, global);
+    assert!(matches!(identifier.holder, ICHolder::Own));
+    let scope = caches(&vm, "scope")[0].clone().unwrap();
+    assert_eq!(scope.receiver_layout, global);
+    assert!(matches!(scope.holder, ICHolder::Proto { .. }));
 }
 
 #[test]

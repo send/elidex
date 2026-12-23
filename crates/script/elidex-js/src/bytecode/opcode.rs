@@ -98,7 +98,7 @@ pub enum Op {
     SetUpvalue,
 
     // ── Global access ───────────────────────────────────────────────
-    /// Operand: u32 (constant index for name). `[ -- value]`
+    /// Operands: u32 (constant index for name), u32 (inline cache slot). `[ -- value]`
     GetGlobal,
     /// Operand: u32 (constant index for name). `[value -- value]`
     SetGlobal,
@@ -750,7 +750,6 @@ impl Op {
             | Self::FreshLocal => 2,
             Self::IncLocal | Self::DecLocal => 3,
             Self::PushConst
-            | Self::GetGlobal
             | Self::SetGlobal
             | Self::DeleteProp
             | Self::GetPrivate
@@ -779,7 +778,7 @@ impl Op {
             | Self::DefineMethod
             | Self::DefineGetter
             | Self::DefineSetter => 5,
-            Self::GetProp | Self::SetProp | Self::PushExceptionHandler => 8,
+            Self::GetGlobal | Self::GetProp | Self::SetProp | Self::PushExceptionHandler => 8,
         }
     }
 }

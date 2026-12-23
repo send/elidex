@@ -27,7 +27,7 @@ pub enum LayoutId {
     Dictionary(u64),
 }
 
-/// Inline cache for a property access site (GetProp / SetProp).
+/// Inline cache for a property access site (GetProp / SetProp / GetGlobal).
 #[derive(Clone, Debug)]
 pub struct PropertyIC {
     /// Layout of the receiver at the time this IC was populated.
