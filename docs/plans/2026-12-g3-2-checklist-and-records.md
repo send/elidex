@@ -1,311 +1,340 @@
 # G3-2 plan: the checklist, the site record, and how a site is gone through
 
-**Tier (PM 1662)**: tier 3 for the checklist, the record format, the procedure and the change to the `hello` example: no test result
-depends on them, so a defect here hides no engine defect that a test should catch. A weak item finds less, which is what the control
-(§7) and the second look (§8) are for. Tier 1 for the rules that decide when a site counts (§5.3), because G3 could be declared met by
-an error in them; they are only listed here, and are built and reviewed in G3-3.
+**Tier (PM 1662)**: tier 3 for the checklist, the records, the procedure, the side window (§6.1) and the change to `hello`: no test result depends on
+them, so a defect here hides no engine defect that a test should catch. Tier 1 for the rules that decide when a site counts (§5.4): an error there
+could declare G3 met; G3-3 builds them. The tool of the looking agent (§10, unit T) is a security boundary and is reviewed as one.
 
 ## §0 Status
 
-- **Lane**: CI/tools. **Program**: `docs/plans/2026-12-m4-12-exit-gates-umbrella.md` (below: the umbrella), slice G3-2 of its §9. Its
-  §7 is fixed here. **Status**: draft 1 (2026-12-23), base `origin/main` `ecf637768`. Nothing was run and no site was opened.
-- **Allowed now**: this plan, and work that opens no site. A live site waits for the user's choice of the place (Q12).
-- **First handful**: five sites, gone through before G3-4 starts. The Layout lane's measurement reads the first five (PM 2775).
+- **Lane**: CI/tools. **Program**: `docs/plans/2026-12-m4-12-exit-gates-umbrella.md` (below: the umbrella), slice G3-2 of its §9. Its §7 is fixed
+  here, except one line of §7.1 that this pull request extends (two more grounds for an exclusion, PM 2843).
+- **Status**: draft 2 (2026-12-23), after one review and the user's answers. Nothing was run, no site was opened.
 - **Edge-dense**: yes (§2). It is a slice of an approved umbrella, so this plan with its own review is a terminal unit.
 
-## §1 What is settled here
+## §1 Decided: premises of this plan
 
-The items (§4), the record (§5), one look (§6), the control (§7), how sample sizes follow (§8), one new slot (§9) and the order (§10).
+- **Place** (user): a Linux virtual machine used for nothing else, called the guest below. **Lookers** (user): an agent looks; the second look is by
+  an agent of another model; the user sits beside the very first site.
+- **Four conditions** (user): the agent is outside the guest; it receives only pictures of the screen; it sends only mouse and keyboard input; while
+  looking it has no tool for files or commands.
+- **First five sites** (user), as they stand in the list: `https://wikipedia.org`, `https://nist.gov`, `https://cnn.com`, `https://tenki.jp`,
+  `https://itmedia.co.jp`. The Layout lane's measurement reads these five (PM 2775).
+- **Never**, on any site: a login, a purchase, an agreement to terms or cookies. **A live site is opened only after** the user has seen the result of
+  the network checks and has said yes.
+- **PM 2843**: whether a view of the live document is needed is decided after the five sites, from the count of `built by script`. Our own pages may
+  be opened in the container the user allowed, with the network off.
 
 ## §2 Coupled invariants
 
 - **N**: a site never counts because somebody did not look, and nothing is reported absent that could not be observed.
-- **S**: no site content enters the repository.
+- **S**: no site content enters the repository, and no page gains power over the machine or the record.
 - **B**: the expected side is a spec section or an elidex principle (umbrella §7.3).
 - **K**: a problem has one route: a test with a `live` row, or a slot.
 - **O**: an old record stays valid when the format grows.
 
 | Pair | Intersection |
 |---|---|
-| N × S | What elidex prints holds text of the page (exception messages, `console`), so the record holds counts per kind (§5.2). |
+| N × S | What elidex prints holds text of the page, so the record holds counts per kind. The looker sees only pictures, so the source and stderr are shown on the screen too (§6.1). |
 | N × B | If the expected side cannot be derived, the outcome is `undetermined`, never `ok`; the site then does not count. |
-| N × K | `problem` and `blocked` name IDs, and `blocked` keeps the site from counting, whatever its slot says. |
-| N × O | A new item makes old records incomplete, not wrong: the site counts again when the new item has been looked at (§5.3, C2). |
-| S × B | The finding cites the section and describes the cause in our own words; the page's source stays in the guest. |
+| N × K | `blocked` names the ID that hid an item, and keeps the site from counting even after the fix, until the item is looked at. |
+| N × O | A new item makes old records incomplete, not wrong. A batch sent back stops counting by one line outside the records (§5.4). |
+| S × B | The finding cites the section and describes the cause in our own words. The looker's answer is data for the driver, who writes the record. |
 | S × O | Fields of other lanes hold numbers only, so no text gets in where nobody reviews the meaning (§5.2). |
-| K × O | Looks are never rewritten, so a `problem` that was fixed stays readable, and taking one out is a declared weakening. |
+| K × O | Looks are never rewritten, so a fixed `problem` stays readable; one that comes back gets a new ID (§6.2, step 7). |
 
 ## §3 Spec coverage map
 
-What the items compare against. No engine code is written; "Touch" is the item. Looked up with `webref` on 2026-12-23. The breadth is
-that of a page, not of an implementation, so the split rule for wide maps does not apply.
+The basis of each item that rests on a spec; `load-page` and `errors-alive` rest on elidex principles (§4.2). "Touch" is the item. Looked up with
+`webref` on 2026-12-23. No engine code is written and the breadth is that of a page, so the split rule for wide maps does not apply.
 
 | Spec section | Step | Branch | Touch | Full enum? | User-input flow |
 |---|---|---|---|---|---|
 | WHATWG HTML §4.6.8.23 Link type "stylesheet" | load | external sheets of the source | `load-styles` | no, up to three | no |
 | WHATWG HTML §8.1.4.6 Runtime script errors | report an exception | the page's `error` listener; the console | `errors-exceptions` | no | no |
 | CSS2 §9.4.1 Block formatting contexts | vertical order | blocks in normal flow | `layout-flow` | no | no |
-| CSS FLEXBOX 1 §5 Ordering and Orientation | direction, wrap | a group that is a flex container | `layout-rows` | no | no |
-| CSS GRID 2 §8 Placing Grid Items | placement | a group that is a grid | `layout-rows` | no | no |
-| CSS TABLES 3 §3.9.1 Computing the table width | used width | a group that is a table | `layout-rows` | no | no |
+| CSS2 §9.5.2 Controlling flow next to floats: the clear property | clearance | content after a float | `layout-flow` | no | no |
+| CSS FLEXBOX 1 §5 Ordering and Orientation | direction, wrap | a flex container | `layout-rows` | no | no |
+| CSS GRID 2 §8 Placing Grid Items | placement | a grid | `layout-rows` | no | no |
+| CSS TABLES 3 §3.9.1 Computing the table width | used width | a table | `layout-rows` | no | no |
 | MEDIAQUERIES 4 §4.1 Width: the width feature | `width` | rules that switch between the two widths | `layout-narrow` | no | yes, window size |
-| CSS FONTS 4 §5.3 Cluster matching | font per cluster | text in more than one script | `paint-text` | no | no |
+| CSS FONTS 4 §5.2 Matching font styles | steps 7 and 8 | a font has the character; none has it | `paint-text` | no | no |
 | WHATWG HTML §4.8.4 Images | what `img` represents | available; not available | `paint-images` | no | no |
 | CSS BACKGROUNDS 3 §2.3 Image Sources: the background-image property | image | `url()`; gradient | `paint-images` | no | no |
 | CSS BACKGROUNDS 3 §2.2 Base Color: the background-color property | colour | page; one block | `paint-colours` | no | no |
 | CSS COLOR 4 §3.2 Foreground Color: the color property | colour | heading; link | `paint-colours` | no | no |
 | CSS OVERFLOW 3 §3.1 Managing Overflow: the overflow-x, overflow-y, and overflow properties | scrollable box | viewport; a box inside the page | `input-scroll` | no | yes, wheel |
-| WHATWG HTML §4.10.5.5 Common event behaviors | `input`, `change` | text; a choice | `input-control` | no | yes, keys |
+| CSS POSITION 3 §3.4 Sticky positioning | inset | a sticky box while its scroller moves | `input-scroll` | no | yes, wheel |
+| WHATWG HTML §4.10.5.5 Common event behaviors | `input`, `change` | a text field, before and after it is left | `input-control` | no | yes, keys |
+| WHATWG HTML §4.10.7 The select element | send select update notifications | `input` and `change` | `input-control` | no | yes, keys |
 | WHATWG HTML §4.6.5 Following hyperlinks | follow | a link in the same window | `input-link` | no | yes, click |
 
-## §4 The checklist, version 1
+## §4 The checklist, version 1: §4.1 What the shell does today
 
-### §4.1 What the shell does today
-
-Read in the code at `ecf637768` (paths below `crates/shell/elidex-shell/src/` unless given). The items rely on these facts.
+Read in the code at `ecf637768`; paths are below `crates/shell/elidex-shell/src/` unless given.
 
 | Fact | Where |
 |---|---|
 | The document, then each stylesheet, script and image are fetched one after another before anything is drawn. One request may take up to 30 s. | `load_document` (`elidex-navigation`), `request_timeout` (`elidex-net`) |
-| A document that cannot be fetched prints `Content thread: failed to load …`; its tab never loads again. An HTTP error status prints nothing, and the answer's body is shown as the page. | `load_initial_document`; `load_document` |
-| A stylesheet, script or image that fails prints nothing. | `tracing` calls in `load_document` |
-| The address bar shows the address that was committed, after redirects. The tab shows that address too, never the page's `<title>`. | `notify_navigation` |
-| A panic of the page's thread prints Rust's own line at once. The window keeps the last picture. The next input prints `Failed to send to content thread (disconnected)`; `Content thread panicked` comes only when the tab or window is closed, and closing waits for a hung page. | `app/mod.rs`, `app/tab.rs` |
+| A first document that cannot be fetched prints `Content thread: failed to load …` and `Navigation to … failed`; its tab never loads again. A link that fails prints `Content thread navigation error`; an iframe has lines of its own. | `content/mod.rs`, `content/navigation.rs`, `app/content_messages.rs`, `content/iframe/` |
+| An HTTP error status prints nothing, and the answer's body is shown as the page. A stylesheet, script or image that fails prints nothing. | `tracing` calls in `load_document` |
+| The address bar and the tab show the address that was committed, after redirects, never the page's `<title>`. | `notify_navigation` |
+| A panic of the page's thread prints Rust's own line at once. The window keeps the last picture. Each later input prints `Failed to send to content thread (disconnected)`, as it does after a failed first load. `Content thread panicked` comes only when the tab or window is closed, and closing waits for a hung page. | `app/mod.rs`, `app/tab.rs` |
 | `console.log` prints its text without a mark, so a page can print a line that looks like one of the engine's. | `console_output` (`elidex-js`) |
-| Wheel, pointer, click, keys to the focused element, Tab, window size, `<`, `>`, `R` and the address bar work by hand. No key scrolls the page. | `app/threaded.rs`, `content/event_handlers.rs` |
-| There is no way to see the live document, the computed styles or a page's source. | no such code |
+| Wheel, pointer, click, keys to the focused element, Tab, window size and the buttons work by hand. No key scrolls the page. | `app/threaded.rs`, `content/event_handlers.rs` |
 
-**The source** is therefore fetched beside the look: a plain request from inside the guest to the same address, with elidex's own
-`User-Agent` (`elidex/0.1`), and likewise for the stylesheets an item needs. It can differ from what elidex received, and it says
-nothing about what scripts built later. An item that depends on such a part is looked at on another part of the page. When there is no
-other part, the outcome is `undetermined`, with the reason `built by script` (Q-1).
+The shell shows neither the live document nor computed styles nor a page's source. **The source** is therefore fetched beside the look: a plain
+request from inside the guest to the same address, with elidex's own `User-Agent`, and likewise for the page's stylesheets. It can differ from what
+elidex received, and it says nothing about what scripts built later. An item that depends on such a part is looked at on another part of the page.
+When there is no other part, the outcome is `undetermined` with the reason `built by script`.
 
 ### §4.2 The items
 
-A *screen* is one window of the page. The window keeps its first size until `layout-narrow`. Where an item says "first", source order
-decides, so that the looker does not choose what looks good.
+A *screen* is one window of the page. "First" means source order, so that the looker does not choose what looks good. "Rendered" leaves out what the
+source hides, for example with `display: none`. The bases are in §3.
 
 | Item | Do | Compare | Cannot show |
 |---|---|---|---|
-| `load-page` | open the address; wait until something is drawn (§6) | the address bar has the final address of the plain request; the first heading and the last text of the source are on the page. Basis: elidex principle, no silent loss | that loading finished; what a script would have added |
-| `load-styles` | take the first three external stylesheets for screens; in each, the first rule that matches something visible | the rule's effect is on the page. HTML §4.6.8.23 | a missing sheet after the third |
-| `errors-exceptions` | read the exception lines; take the first of each different kind | what the line complains about: if a spec defines it, elidex lacks it or does it differently; if the spec makes the page's script throw, it is no problem. If the page has an `error` listener on `window`, its effect shows. HTML §8.1.4.6 | that no error happened: with no line printed, `at` says `no line printed`, never `none`. Silent today: failed subresources, HTTP error status |
-| `errors-alive` | after all other items (so run last), turn the wheel and point at a link | the window reacts; no line of a panic or of a lost thread. Basis: elidex principle, no panic, no hang | a crash that needs a longer visit |
-| `layout-flow` | go through every screen, top to bottom | blocks follow one another in source order; no text covers other text or is cut, unless a declaration in the source says so. CSS2 §9.4.1 | small errors of distance |
-| `layout-rows` | take the first repeated group (menu, cards, table) | number side by side, order, and which box is widest follow from its `display` and sizes. CSS Flexbox 1 §5, CSS Grid 2 §8, CSS Tables 3 §3.9.1 | exact sizes in pixels |
-| `layout-narrow` | make the window about half as wide, then as before | text wraps at the new width; `@media` rules on `width` between the two widths switch; the first picture comes back. Media Queries 4 §4.1 | widths in between |
-| `paint-text` | on the first two screens, read all text | every text of the source is there and readable, no placeholder boxes for characters. CSS Fonts 4 §5.3 | whether the right font was chosen |
-| `paint-images` | on the first two screens, count the `img` elements and `background-image` declarations of the source | each is drawn, or its replacement text is. HTML §4.8.4, CSS Backgrounds 3 §2.3 | why one is missing |
-| `paint-colours` | take the page, the first heading and the first link | background and text colour equal the winning declaration. CSS Backgrounds 3 §2.2, CSS Color 4 §3.2 | small differences of shade |
-| `input-scroll` | wheel to the end and back; then over the first box with `overflow: auto` or `scroll` | the last text is reached; the box moves its own content; a `sticky` box stays as declared. CSS Overflow 3 §3.1 | scrolling by keys or script |
-| `input-control` | type a short ASCII word in the first text field; without one, change the first choice with the arrow keys. Never submit | the value appears; what the page does on `input` or `change` happens. HTML §4.10.5.5 | text entered through an input method; sending a form |
-| `input-link` | last but one: click the first link to the same site that opens in the same window, then `<` | the address bar shows the link's address, then the old one. HTML §4.6.5 | links that open a new tab |
+| `load-page` | wait until something is drawn (§6.3) | the address bar has the final address of the plain request; the first rendered heading and the last rendered text of the source are on the page. Basis: no silent loss | that loading finished; what a script would have added |
+| `load-styles` | take the first three external stylesheets for screens; in each, the first rule that matches something visible | the rule's effect is on the page | a missing sheet after the third |
+| `errors-exceptions` | read the exception lines; take the first of each different kind | if a spec defines what the line complains about, elidex lacks it or does it differently; if the spec makes the page's script throw, it is no problem. An `error` listener on `window` shows its effect | that no error happened: with no line, `at` says `no line printed`. Silent today: failed subresources, HTTP error status |
+| `layout-flow` | go through the screens, top to bottom, at most 20 (a starting value) | blocks follow one another in source order; no text covers other text or is cut, unless a declaration says so | small errors of distance |
+| `layout-rows` | take the first repeated group (menu, cards, table) | the number side by side, the order and the widest box follow from its `display` and sizes | exact sizes in pixels |
+| `paint-text` | on the first two screens, read all text | every rendered text of the source is there and readable; no placeholder for a character that a font of the guest has | whether the right font was chosen |
+| `paint-images` | on the first two screens, take the `img` elements and `background-image` declarations of the source | each is drawn, or its replacement text is | why one is missing |
+| `paint-colours` | take the page, the first heading and the first link | background and text colour equal the winning declaration | small differences of shade |
+| `input-scroll` | wheel to the end and back; then over the first box with `overflow: auto` or `scroll` | the last text is reached; the box moves its own content; a `sticky` box stays within its insets | scrolling by keys or script |
+| `input-control` | type a prepared word in the first text field, then press Tab; without a field, change the first choice with the arrow keys. Never submit | the value appears; what the page does on `input` happens at once, on `change` after Tab (for a choice, at once) | text entered through an input method; sending a form |
+| `layout-narrow` | make the window about half as wide, then as before | text wraps at the new width; `@media` rules on `width` switch; the first picture comes back | widths in between |
+| `input-link` | click the first link to the same site that opens in the same window, then `<` | the address bar shows the link's address, then the old one | links that open a new tab |
+| `errors-alive` | always last: turn the wheel over a link | the window reacts, and no panic, hang or lost thread was met during the whole look. Basis: no panic, no hang | a crash that needs a longer visit |
 
-An item with nothing to look at (no image, no field) is `not applicable`. A page with several problems in one item names them all.
+`not applicable` is judged by the source, not by the picture: a field that the source has and the page does not show is a problem.
 
-**Changes.** An item ID never changes its meaning: a changed item gets a new ID and the old one ends. The version is a whole number that
-grows with every change. After the first handful the list moves to `docs/exit-gates/checklist.toml` (NEW), which is then its only home:
-per item its ID, heading, first and last version, and the text of the three columns; and for each version the kinds of error that could
-not be observed. So a record says that by naming the version, and the sentence is not repeated in each file.
+**Changes.** An item ID never changes its meaning: a changed item gets a new ID and the old one ends, which is a declared weakening (§5.3). The
+version is a whole number that grows with every change of the items or of the task text of §6. After the first five sites the list moves to
+`docs/exit-gates/checklist.toml` (NEW), then its only home: per item its ID, heading, first and last version, the text of the three columns and the
+bases; per version the kinds of error that could not be observed. So a record says those by naming the version.
 
-## §5 The record
+## §5 The record: §5.1 Place and shape
 
-### §5.1 Place and shape
-
-`docs/exit-gates/sites/<host>.toml` (NEW directory), next to `docs/exit-gates/sites.toml` of G3-1. The host is unique in that list. TOML,
-because the list and the gate files are TOML and the standard library reads it. Not under `gates/`: no cargo job reads a record.
-
-An invented site, shortened:
+`docs/exit-gates/sites/<host>.toml` (NEW directory; the umbrella leaves the name to G3-3, which takes this one unless it finds a reason against it).
+The host is unique in `sites.toml`. Not under `gates/`: no cargo job reads a record. An invented site, shortened:
 
 ```toml
 url = "https://shop.example"      # the entry in sites.toml
-copies = "none"                   # or the date on which the last local copy was deleted
-
+copies = 2027-01-12               # the day the last local copy was deleted, or "none"
 [[look]]
 commit = "0123456789abcdef0123456789abcdef01234567"
 date = 2027-01-12
-looker = "agent-a"                # an entry of lookers.toml (§7)
+looker = "agent-a"                # an entry of lookers.toml
+batch = "first-five"              # an entry of lookers.toml; `second = true` marks a second look
 checklist = 1
 printed = { load-failed = 0, exception = 2, callback = 0, panic = 0, disconnected = 0, other = 14 }
-
 [look.items]
 load-page = { result = "ok", at = "main heading and the footer line" }
 errors-exceptions = { result = "problem", ids = ["example-missing-interface"] }
-paint-images = { result = "undetermined", reason = "built by script" }
-input-control = { result = "not applicable", reason = "no field and no choice on the page" }
-
+input-control = { result = "not applicable", reason = "no field and no choice in the source" }
 [[look.finding]]
 item = "errors-exceptions"
 id = "example-missing-interface"  # left out when it was judged not to be a problem
 did = "read the two exception lines after loading"
 compared = "the script constructs an interface that the spec defines; elidex throws a ReferenceError"
 basis = "the section that defines the interface"
-
 [look.measured.layout]            # optional, defined by the Layout lane
 example-count = 1234
 ```
 
+`docs/exit-gates/lookers.toml` (NEW) holds the lookers (a label, never a person's name; for an agent the exact model), their controls (date, commit,
+checklist version, slots planted, slots found) and the batches (name, looker, checklist version, `result`: `open`, `passed` or `sent back`).
+
 ### §5.2 Rules of the fields
 
-- **Several looks**: opening a site again adds a `[[look]]` at the end. Outcomes lie inside their look, so each says at which commit it was
-  seen. A later look may hold only the items it repeats. The latest outcome of an item counts, and the IDs of earlier looks must still
-  resolve. A second look (§8) has `second = true`.
+- **`problem`** only when the whole comparison of the item was finished. An item that a crash or hang cut short is `blocked` by that problem, unless
+  it was finished after a restart. The finding is written either way, and `errors-alive` is a `problem` with that ID.
+- **Later looks**: opening a site again adds a `[[look]]` at the end. It may hold only the items it repeats, but always both `errors-…` items.
 - **`at`** is required with `ok`: a few own words on what was looked at. An `ok` without an object can be neither checked nor repeated.
-- **`printed`** holds the number of lines per kind, not the lines: they contain the page's text. Kinds: `load-failed`; `exception` (lines of
-  `report_exception`); `callback` (timers, observers, custom elements, promises); `panic`; `disconnected`; `other`. A page can imitate a
-  line (§4.1), so the counts are a hint, not a proof.
+- **`printed`** holds the number of lines per kind: `load-failed` (document, link, iframe); `exception` (lines of `report_exception`); `callback`
+  (timers, observers, custom elements, promises); `panic`; `disconnected`; `other`. A page can imitate a line (§4.1), so the counts are a hint, not a
+  proof.
 - **No site content**: no markup, text, address below the site or picture. A cause is described in our own words.
-- **Problem ID**: the slot's name without `#11-`. Each problem gets a slot unless its fix lands at once, so a second name and a mapping are
-  not needed. A cause that is only part of a wide slot gets its own name; the known-failure line joins the two (GC-1).
-- **Fields of other lanes** (PM 2776): any table `look.measured.<lane>` with numbers in it. The lane defines the names in its own plan. No
-  rule of G3 reads or requires them, so adding one touches no older record.
+- **Problem ID**: the slot's name without `#11-`. Each problem gets a slot unless its fix lands at once. A cause that is only part of a wide slot gets
+  its own name; the known-failure line joins the two.
+- **Fields of other lanes** (PM 2776): any table `look.measured.<lane>` with numbers in it. The lane defines the names in its own plan. No rule of G3
+  reads or requires them, so adding one touches no older record.
 
-### §5.3 Rules for the form check of G3-3
+### §5.3 Form rules for G3-3, red at any time
 
-Form, red at any time:
-
-1. The file parses; its name is the host of `url`; `url` is in the list; there is no unknown key outside `look.measured`.
-2. `commit` has 40 hex digits; `date` is a date; `looker` exists in `lookers.toml`; `checklist` is a version that exists.
-3. Every item ID exists in the version the look names; the first look of a site has every item of that version.
+1. A record parses; its name is the host of `url`, which is in the list; there is no unknown key outside `look.measured`, which has only numbers.
+2. `commit` has 40 hex digits; dates are dates; `looker`, `batch` and `checklist` exist. A look has the checklist version of its batch. Its looker is
+   the batch's; that of a second look is another one.
+3. Every item ID exists in the version the look names. The first look of a site has every item of that version, any other both `errors-…` items.
 4. `ok` has `at`; `problem` and `blocked` have `ids`; `not applicable` and `undetermined` have `reason`; no such text is empty.
-5. Each ID of a `problem` has a finding in that look; a finding has `did`, `compared` and `basis`.
+5. Each ID of a `problem` or `blocked` has a finding in that look; each ID of a finding is named by an item of that look; a finding has `did`,
+   `compared` and `basis`.
 6. Each ID resolves to a `live` row or a known-failure line; no line is without a record, and no ID is on both sides (umbrella §7.4).
-7. `copies` is `"none"` or a date. `look.measured` holds only numbers.
-8. A landed look is unchanged, except for added `measured` fields. A record, outcome or finding changed or taken out needs a declaration.
+7. A batch that is `passed` has at least the second looks that §8 asks for, and every ID a second look names is answered (§5.4, C3).
+8. These need a declaration: a record removed; a landed look changed, other than by added `measured` fields; an item ended; a control, looker or batch
+   removed; a batch moved from `sent back` to anything else, or changed in its looker or version.
 
-Counting, needed only for "met":
+G3-3 also has to extend GC-1's files: a declaration's subject can be only a row, a failure or a job today, so a site, an item and a batch need a form
+of their own; `G3` joins `KNOWN_FAILURE_GATES`; and each new line of G3 needs a declaration `known failure added`.
 
-- **C1**: the latest outcome of every item is `ok`, `problem` or `not applicable` (Q11).
-- **C2**: every item of the current checklist version has an outcome.
-- **C3**: the looker of each counted look passed a control for that version (§7), and no batch is outstanding (§8).
+### §5.4 When a site counts
 
-Whether text came from the site, and whether a judgment is right, is seen only in the review of the record's pull request.
+A look **counts** when it is not a second look, its batch is `passed`, and its looker passed a control for its checklist version. The **outcome** of
+an item is the one in the last look, in file order, that counts and holds the item. A site counts when all of these hold:
 
-## §6 One look
+- **C1**: every item of the current checklist version has an outcome, and each is `ok`, `problem` or `not applicable`.
+- **C2**: no look of the site is in an `open` batch.
+- **C3**: every ID named in a look that does not count (a second look, or one of a batch sent back) is *answered*: a look of the site that counts
+  names it too, or has a finding without `id` but with `dismisses = "<ID>"` that says why it is no problem, or the ID has a `live` row.
 
-**What the procedure needs from the place** (Q12): a clean guest that is thrown away after each site; the `hello` program built by
-`.github/workflows/guest-program.yml` from a named commit of `main`; fonts for Japanese and Latin text; a tool for the plain request;
-elidex's stderr in a file; a way to see the window and to send input. A check from inside that the host and the local network cannot be
-reached runs before the first site.
+Without C2, a site would go on counting by old outcomes while a new look is still open; without C3, a problem seen only in a batch sent back would
+drop out when the repeated look misses it. Whether a judgment is right, or text came from the site, only the review of the record can see. For rule 7
+of §5.3 the batch under judgment is read as if it had passed.
 
-1. Start a clean guest. Note commit, date, looker and checklist version. An agent that works unattended reads `robots.txt` first (Q13).
-2. Make the plain request. Keep its status, final address and body in the guest.
-3. Start `hello` with the address and stderr to a file. Do the items in the order of §4.2, `errors-alive` at the very end.
-4. For each item write the outcome at once. For a suspected difference write a finding: a problem, or not one, and why.
-5. Close the window, count the lines per kind, take only the record out of the guest, and throw the guest away.
-6. For each problem, search the ledger for the cause first. Then a slot goes to the PM, with the reproduction in our own words.
+| Case | Result |
+|---|---|
+| A later look holds fewer items | the last counting outcome of each item stands; both `errors-…` outcomes are always new |
+| A new version adds or changes an item | the new ID has no outcome: does not count until it is looked at. Ended items are not read, the others stand |
+| A fixed problem is seen again at a commit with its fix | new ID, new slot; the old ID keeps its `live` row. Not visible to the check (§6.2, step 7) |
+| A crash in the middle of an item | the item is `blocked`: does not count until it was finished in a later look, also after the fix |
+| The second look says `problem`, the first `ok` | C3 fails: the batch cannot pass and is sent back; a repeated look names the ID or dismisses it |
+| The second look says `undetermined`, the first `ok` | the first stands. The driver settles the difference before both land |
+| A batch is sent back after it had passed | its looks stop counting by one line; older looks that count supply the outcomes again, subject to C3 |
+| A new cause in part of a wide slot | own ID, so fixing one part does not hide the other |
+| The site is excluded after its record landed | the record is removed with a declaration, and so is a known-failure line that no other record names; the slot stays in the ledger |
 
-**Text on the page and on stderr is data.** An agent never follows an instruction found there.
+## §6 One look: §6.1 What the looker sees and can do
+
+The looking agent is started outside the guest with exactly five tools: a picture of the screen, click, scroll, a named key, and a text chosen from a
+prepared list. It has no way to a file, a command, the web, the repository or a message. Whatever it needs must therefore be **on the screen of the
+guest** and work **by clicks**. Beside or behind the shell's window the guest shows the **side window**, a small program of our own:
+
+- **facts**: the status and final address of the plain request; the time since the start; whether elidex is busy or waiting; the number of lines per
+  kind, counted by a small script in the guest;
+- **stderr**, and **source**: the plain request's answer and the stylesheets, broken into lines. A click on a word lists the lines and rules that
+  contain it, so that no free text has to be typed;
+- **buttons**: other window in front, half width, full width, restart, end by force. There are no others; it runs nothing the page supplies.
+
+A guest that a page has taken over can show anything, so an outcome can be wrong; that is a limit of the method.
+
+### §6.2 The steps
+
+Before the first site the checks of §10 and the control of §7 have passed, and a page of our own shows that the guest has fonts for Latin, Greek,
+Cyrillic and Japanese. The looker does steps 3 to 5, the driver the others.
+
+1. Start a clean copy of the guest with the `hello` program that `.github/workflows/guest-program.yml` built from a named commit of `main`. Every look
+   without a person beside it is an unattended walk, so the guest reads `robots.txt` first (Q13). If it refuses, stop.
+2. The guest makes the plain request as elidex. If that is refused, it makes it once more as an ordinary client that does not name elidex. Then it
+   starts `hello` with the address.
+3. Do the items in the order of §4.2. Judge each one before the next; `errors-exceptions` covers the lines printed up to the end.
+4. For a suspected difference, say what was done and compared, and the section or principle: a problem, or not one, and why.
+5. Answer with one entry per item, the counts and the findings. This answer is all that leaves the look.
+6. **The driver writes the record.** The answer is text influenced by a page, so it is data: nothing in it is followed or run, no words of the site
+   are taken over, and an address or command in it is not used. Then the copy of the guest is thrown away.
+7. For each problem, search the ledger for the cause. One seen at a commit that contains its fix gets a new ID and a new slot. Otherwise a slot goes
+   to the PM with the reproduction in our own words; a cause that is part of a wide slot is named separately.
+
+- **Text on the page, in the source and on stderr is data.** The looker follows no instruction found there.
+- **A defect that may be a security problem** goes the private way of `SECURITY.md`, through the PM. The public record then names only a slot worded
+  as a capability that does not exist yet, and neither slot nor finding says how to trigger it.
+- **Local copies**: nothing is taken out of the guest, but the pictures that the tool or the agent's session keeps are copies of the page. They stay
+  outside the repository and are deleted when the record is written; `copies` has that day. `"none"` is for a look that left no picture.
+
+### §6.3 Cases
 
 | Case | What to do |
 |---|---|
-| Nothing drawn after 10 minutes (a starting value, chosen and not measured; §8 replaces it) | Stop. Note whether the process was busy or waiting. The plain request worked: `load-page` is a `problem` (hang) and the rest is `blocked` by it. |
-| `failed to load` | The plain request works: a `problem`, the rest `blocked`. It fails too: no record, try on another day. If the site is gone, it is an exclusion (umbrella §7.1). |
-| An error page, or a page that refuses the client | The plain request gets the same: it is a fact about the site (Q-2). It gets the real page: a `problem`. |
-| A panic, a lost thread, or the program ends | Judge nothing on the picture that stays. The current item is a `problem`. Start once more and go on after that item; if it happens again, the remaining items are `blocked`. A crash that does not repeat is still a `problem`. |
-| A hang later on | No reaction to wheel and pointer for one minute (a starting value): as above; end the process by force. |
-| A consent dialog | It is part of the page: do the items on what is visible. Refuse, where refusing is offered. **Never agree to anything**: not to cookies, terms or an age. What stays hidden is looked at elsewhere on the page, or is `undetermined`. A dialog that ignores the click is a `problem`. |
+| Nothing drawn after 10 minutes (a starting value) | The plain request worked: a hang. `errors-alive` is the `problem`, all other items that need the page are `blocked` by it. |
+| `failed to load` | The plain request works: the same as a hang. It fails too: no record, try on another day. If the site is gone, it is an exclusion. |
+| The site refuses, or sends an error page | Both plain requests get it: an exclusion, with status and date; for a server error (5xx), try on another day first. Only elidex gets it: every item that needs the real page is `blocked` by that problem. |
+| A panic, a lost thread, the program ends, or no reaction for one minute (a starting value) | End it by force if needed. Judge nothing on the picture that stays. Restart once and repeat the item: finished, it has its own outcome; if not, it is `blocked`, and the next restart goes on after it. After three restarts the rest is `blocked`. A crash that does not repeat is still a `problem`. |
+
+| A consent dialog | Part of the page. Refuse where refusing is offered, otherwise leave it. What it hides is looked at elsewhere on the page, or is `undetermined` with the reason `needs consent`. |
+| Nothing is visible without agreeing | No way to refuse: the site gets no record, and the PM gets it as an exclusion. Refusing is offered but does not work in elidex: a `problem`, the rest `blocked`. |
 | An account, a payment, a download, a permission | Do not go on. A site that shows nothing without an account is an exclusion. |
 | The looker cannot say what the spec asks | `undetermined`, with the reason. The lane settles it before the site counts. |
 
-**Local copies**: what the guest held dies with it, and `copies` stays `"none"`. When a cause needs more time, a page may be saved outside
-the repository tree. It is deleted when the test or the slot exists, and `copies` then has that date.
+If one of the user's five sites turns out to be an exclusion, or its `robots.txt` refuses, no other site is opened in its place before the user has
+seen its name.
 
 ## §7 The control
 
-**A looker** is a person, or, for an agent, the pair of *exact model* and *checklist version*. A session is not the unit: every session
-starts without memory of the last, so what decides what is seen is the model and the text it follows. A new model or a new version needs a
-new control. The chance differences between sessions are what the second look catches. `docs/exit-gates/lookers.toml` (NEW) lists them:
-a label (never a person's name), the kind, the model, and per control its date, commit, version, planted slots and found slots.
+- **A looker** is the pair of *exact model* and *checklist version*. A session is not the unit: each starts without memory of the last, so the model
+  and the text it follows decide what is seen. Chance differences between sessions are what the second look catches.
 
-**Pages** are our own HTML files, small but like a real page: a heading, a menu, some blocks. Each has one known defect or none. They carry
-no hint: no slot name, no comment, a neutral file name. `hello` opens only its built-in page or a network address: `data:` and `file:`
-addresses and the machine's own address are refused (`validate_url`, `elidex-plugin`). So `hello` learns to read a file (§10, PR 2).
 
-**Without telling the looker**: the PM, or someone the PM names, draws the defects and writes the pages. The page list and the key stay with
-them, outside the repository, until the control is over. The looker gets the checklist, the procedure and the pages. An agent looker's
-session has no access to the repository, the ledger, this plan or earlier records. A person who has read this plan knows the pool, not
-the draw.
-
-**The draw**: one defect for each of the headings errors, layout, paint and input, and at least one page without a known defect. **Passed**:
-every planted defect is found at the right item, with the right section as its basis. A defect reported on the clean page is looked into:
-it may be real. After a miss the driver decides whether the item or the looker failed. An unclear item is changed, which makes a new
-version. Then the control is repeated with other defects.
-
-**First pool**: registered and open on 2026-12-23 (some still wait to be copied into the ledger). "Code" means the gap was also seen in the code at `ecf637768`. None was seen in a window yet.
-
-| Slot | Item | Seen in |
-|---|---|---|
-| `#11-html-report-an-exception` (the part about the page's own `error` listener) | `errors-exceptions` | code |
-| `#11-auto-width-table-fills-container` | `layout-rows` | code |
-| `#11-clear-on-br-has-no-effect` | `layout-flow` | ledger |
-| `#11-css-background-images-never-loaded` | `paint-images` | code |
-| `#11-wheel-ignores-element-scroll-containers` | `input-scroll` | code |
-| `#11-position-sticky-scroll-offset` | `input-scroll` | ledger |
-| `#11-select-keyboard-change-event` | `input-control` | code |
-
-Before a draw the writer opens each page once and confirms that the defect shows at the commit in use. G3-4 replaces defects that were fixed.
-
-**What the control does not show**: the load items (a page from a file has no network, and `<img>` is not loaded on that path);
-`errors-alive`, since no open slot in the pool is a crash; and the headings errors and paint have one defect each, so a repeated draw needs
-more slots from the ledger.
+- **The same conditions as a real look**: the same guest, clean copy, five tools, side window and task text. Only the network is off, and the page and
+  its source come from a file.
+- **Pages** are our own HTML files, small but like a real page: a heading, a menu, some blocks. Each has one known defect or none. The looker sees
+  their source, so they carry no hint: no slot name, no comment, a neutral file name. `hello` opens only its built-in page or a public network address
+  today (`validate_url`, `elidex-plugin`), so it learns to read a file (§10, PR 2).
+- **The draw**: a writer named by the PM has at least two candidates for each of the headings errors, layout, paint and input before the first
+  control, taken from the ledger, and draws one of each, plus at least one page without a known defect. The key stays with the writer, outside the
+  repository, until the control is over.
+- **Passed**: every planted defect is found at the right item, with the right basis. A defect reported on the clean page is looked into: it may be
+  real. After a miss the driver decides whether the item or the looker failed. An unclear item is changed, which makes a new version. Then the control
+  is repeated with other defects.
+- **A start for the candidates**, registered and open on 2026-12-23, none seen in a window yet. It is public, so it is not the set, and it does not
+  claim that nobody can guess. Errors: `#11-html-report-an-exception` (the page's own `error` listener). Layout:
+  `#11-auto-width-table-fills-container`, `#11-clear-on-br-has-no-effect`. Paint: `#11-css-background-images-never-loaded`. Input:
+  `#11-wheel-ignores-element-scroll-containers`, `#11-position-sticky-scroll-offset`, `#11-select-keyboard-change-event`. Errors and paint need at
+  least one more each. Before a draw the writer confirms on a picture that each defect shows at the commit in use. G3-4 replaces defects that were
+  fixed.
+- **Not covered by the control**: the load items (a page from a file has no network, and `<img>` is not loaded on that path) and `errors-alive`.
 
 ## §8 Sizes from the first five sites
 
-Each of the five sites is gone through twice, by two different lookers, the second without seeing the first record. That is a full sample.
-Measured per look: the time; the number of `undetermined` items by reason; the wait until the first picture; and for each problem which of
-the two looks found it. Differences are settled on the same day, since a site changes.
-
-- **Sample**: let *p* be the share of sites on which the second look found a problem the first had missed. A sample of *s* sites catches
-  such a looker with the chance 1 − (1 − p)^s. The PM chooses the chance with *p* in view, and *s* is the smallest number that reaches it.
-  Five sites give a rough *p*, so it is computed again after each batch. If nothing was missed, *p* is not zero; the first batch then
-  has the same full sample as the five.
-- **Batch**: sites gone through by one looker with one checklist version. A missed problem sends the whole batch back, so its size is the
-  largest whose repetition the PM accepts, at the measured time per look. It is never smaller than the sample.
-- **Waits**: the two starting values of §6 become the longest normal wait seen, with a margin that the review names.
-- **Items**: one that was `undetermined` or unclear on most sites is changed or dropped, with its reason.
+The five are one batch of the first looker. Each also gets a second look by the agent of the other model, which does not see the first answer.
+Measured: the time per look, the wait until the first picture, the `undetermined` items by reason, and which look found each problem. The driver
+settles differences on the same day, since a site changes. From these numbers, with the PM, follow: the **sample** of second looks in a later batch,
+larger the more often the second look found what the first had missed, and full while that is too few to say anything; the **batch**, no larger than
+what the PM accepts to repeat; the **starting values** of §4.2 and §6.3; and which unclear items change. A batch sent back twice is not repeated
+before the looker or the checklist has changed.
 
 ## §9 An owner that does not exist yet: proposal for the PM
 
-One slot. Nothing in the ledger covers it (searched for `subresource`: one hit, on another subject).
+> `#11-subresource-load-report` — **Capability that does not exist yet**: whoever runs the shell can learn that a stylesheet, script or image of a
+> document was not fetched or not decoded, and that a document or subresource came with an HTTP error status. **Today** the loader
+> (`crates/shell/elidex-navigation/src/loader.rs`) gives this to `tracing`, to which the shell attaches no output. **Not this slot**: the `error`
+> event at the element. **Shape**: through the channel of `#11-embedder-diagnostic-channel`, not a second one. **Owner**: shell/app proposed, because
+> it starts the program and chooses where a report goes. **Done when**: each case gives one report that names the kind and the address without
+> credentials, with a test per kind. **Trigger**: the channel exists, or G3-4 starts. **Re-eval-date**: 2027-01-31.
 
-> `#11-subresource-load-report` — **Capability that does not exist yet**: whoever runs the shell can learn that a stylesheet, script or
-> image of a document was not fetched or not decoded, and that a document or subresource came with an HTTP error status. **Today** the
-> loader (`crates/shell/elidex-navigation/src/loader.rs`) gives this to `tracing`, to which the shell attaches no output. **Not this slot**:
-> the `error` event at the element. **Shape**: through the channel of `#11-embedder-diagnostic-channel`, not a second one. **Owner**:
-> shell/app proposed, because it starts the program and chooses where a report goes. **Done when**: each of these cases gives one report that names the kind and
-> the address without credentials, with a test per kind; the checklist then takes it out of "could not be observed". **Trigger**: the
-> channel exists, or G3-4 starts. **Re-eval-date**: 2027-01-31.
-
-## §10 Order and pull requests
+## §10 Order and units
 
 | Step | What | Waits for |
 |---|---|---|
-| **PR 1** | this plan (about 310 lines) | its review |
+| **PR 1** | this plan, and the grounds for an exclusion in the umbrella and in `scripts/site_list.py` | the PM |
 | **PR 2** | `hello` reads a page from a file when its argument is a path, through the existing `elidex_shell::run` (about 20 lines) | nothing |
-| (no PR) | the slot of §9; the control pages and the key, by the PM's writer; each page opened once | PR 2; for opening them, Q-3 |
-| (no PR) | the control of the first two lookers | the pages, and a way to see the window and send input |
-| (no PR) | the check of what the guest reaches; the user sees the names of the five sites; the five sites, twice each | **the user's choice of the place (Q12)** |
+| **Unit T** | the tool that joins pictures and input (about 250 lines and its tests; a draft exists outside the repository and is in review) | its review |
+| **Unit W** | the side window of §6.1 and the scripts that feed it (about 250 lines, in the guest) | the review of T, whose screen it shares |
+| (no PR) | the slot of §9; the pages and the key; the control of both lookers; the font page | PR 2, T, W |
+| (no PR) | the network checks of the guest; the user sees the result | the guest |
+| (no PR) | the first site with the user beside, then four more, each with a second look | the control, and **the user's yes** |
 | **PR 3** | `checklist.toml`, `lookers.toml`, five records, the sizes of §8 (about 700 lines, all data) | the five sites |
-| after | G3-3: the form check of §5.3; then G3-4 | GC-1, PR 3 |
+| after | G3-3: the rules of §5.3 and §5.4; then G3-4 | PR 3 |
 
-PR 3 comes before any check exists, so its form is reviewed by hand against §5.3. The gate files come with GC-1, so until G3-3 the slot
-alone holds a problem. Problems go to the PM as they are found; no fix waits for PR 3.
+- **Unit T: the guarantee is by structure.** The agent is started with the five tools of §6.1 and nothing else, and the tool can do nothing else.
+  Before use it shows two things: the list of tools in the session's own start record, read by a program that stops the session at any other tool; and
+  an attempt to use something outside the five, which has to be refused.
+- **The network of the guest.** The guest has no network device of its own. Its requests go to a forwarder outside it, which refuses every address
+  that is not public. Before the first site, checks from inside the guest have to show that a public site is reached, and that the host and the local
+  network are not, over both versions of IP. The same checks run first without the refusal, to show that they can fail. A short form is repeated
+  before each site.
+- PR 3 comes before any check exists, so it is reviewed by hand against §5.3 and §5.4.
 
-## §11 Open questions
+## §11 Open
 
-| # | Question | Recommendation |
+| # | Question | For whom, and recommendation |
 |---|---|---|
-| Q-1 | Many pages are built by scripts, and the shell cannot show the live document. With Q11, each `undetermined` item keeps a site from counting. Is a way to read the live document needed? | Decide after the five sites, from the count of `built by script`. If most sites have one, ask the shell/app lane for it before G3-4. The umbrella makes no new output a condition, so this is the PM's decision. |
-| Q-2 | Is a site that refuses elidex's plain request too, or shows nothing before one agrees to something, an exclusion? The umbrella (§7.1) names other grounds. | Yes, both, as facts about the site, with the plain request as evidence. It changes the umbrella and the rule in `scripts/site_list.py`, so the PM decides. |
-| Q-3 | May our own pages be opened, with the network off, in the container the user allowed for a page of our own (PM 2105)? | Yes: same pages, same purpose, no site. The PM confirms the reading. |
-| Q-4 | The umbrella says a record states "what the engine printed". Are counts per kind enough? | Yes; the lines hold site content. G3-3 corrects §7.2, also on when the line of a panic comes (§4.1). |
-| Q-5 | Who looks at the first five sites? | An agent first, and a second agent of another model, or a person, second. The place and what the session holds are part of Q12. |
+| O-1 | C2 and C3 of §5.4 go beyond the decision on the review. | Driver: take them; each closes a case in which a site counts wrongly. |
+| O-2 | Where do units T and W live: in the repository, or beside the guest's scripts? | PM: in the repository before the control, so that a looker's conditions can be named by commit. |
+| O-3 | The agent's service receives the pictures. The site's pages are public, and no account is used. | PM: accept, and say so to the user beside the network result. |
 
 ## §12 Verification of this draft
 
-- Read at `ecf637768`: every file §4.1 names; the callers of `fetch_background_images` (a test only); `find_scroll_target` (always the
-  viewport); the arrow keys of a `select` (`input` without `change`); `report_exception` and its comment on what is missing. The list and
-  the rule of G3-1 on its branch: 100 hosts, all different. The sections of §3 with `webref`.
-- Not verified: anything in a window; that each defect of the pool shows on a page of our own; that a page read from a file runs like a page
-  from the network, apart from what §7 names; how long a look takes; that an agent can operate the window; any property of the place.
+- Read: the code §4.1 names; `scripts/gate_files.py` and `gate_changes.py`; the sections of §3 with `webref`; the five sites in the list.
+- Not verified: anything in a window or a guest; that a defect of §7 shows on a page of our own; that the side window is readable as a picture and
+  enough to find a rule; how long a look takes; whether the `robots.txt` of the five sites admits a walk.
