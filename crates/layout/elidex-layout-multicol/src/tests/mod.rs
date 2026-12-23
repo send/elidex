@@ -22,6 +22,7 @@ mod mid_break_flow;
 mod prereqs;
 mod spanner;
 mod support;
+mod zero_height;
 
 fn make_font_db() -> FontDatabase {
     FontDatabase::new()

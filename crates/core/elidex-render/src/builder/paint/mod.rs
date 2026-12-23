@@ -750,7 +750,9 @@ pub(crate) fn emit_column_rules(
     let is_horizontal = info.writing_mode.is_horizontal();
 
     for &(actual_count, seg_start, seg_extent) in &info.segments {
-        if actual_count <= 1 {
+        // A rule is as long as its columns (CSS Multi-column L1 §4). At length 0, nothing
+        // may be painted, but the round caps of a dotted line would be.
+        if actual_count <= 1 || seg_extent <= 0.0 {
             continue;
         }
 

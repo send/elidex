@@ -312,11 +312,10 @@ pub fn fill_columns_balanced(
     }
 
     // Step 1: Unconstrained probe to get total content height.
-    let total_height = probe_total_height(dom, children, env);
-
-    if total_height <= 0.0 {
-        return (Vec::new(), 0.0);
-    }
+    // Content of no height still needs the definitive pass below: its text has lines and
+    // its descendants have boxes, which overflow. The search then has no range, and the
+    // columns are 0 high.
+    let total_height = probe_total_height(dom, children, env).max(0.0);
 
     let tallest_monolithic = find_tallest_monolithic(dom, children, env.col_ctx.wm);
 
