@@ -686,10 +686,13 @@ impl VmInner {
                     self.op_define_property(name_id)?;
                 }
                 Op::DefineComputedProperty => {
-                    self.op_define_computed_property(entry_frame_depth)?;
+                    self.op_define_computed(super::shape::PropertyAttrs::DATA, entry_frame_depth)?;
                 }
                 Op::DefineComputedMethod => {
-                    self.op_define_computed_method(entry_frame_depth)?;
+                    self.op_define_computed(
+                        super::shape::PropertyAttrs::METHOD,
+                        entry_frame_depth,
+                    )?;
                 }
                 Op::CreateArray => self.op_create_array(),
                 Op::ArrayPush => self.op_array_push()?,
@@ -701,6 +704,11 @@ impl VmInner {
                 }
                 Op::ToPropertyKey => {
                     if let Err(e) = self.op_to_property_key() {
+                        self.throw_error(e, entry_frame_depth)?;
+                    }
+                }
+                Op::SetFunctionName => {
+                    if let Err(e) = self.op_set_function_name() {
                         self.throw_error(e, entry_frame_depth)?;
                     }
                 }
@@ -848,15 +856,13 @@ impl VmInner {
                     let name_idx = self.read_u32_op();
                     let flags = self.read_u8_op();
                     let name_id = self.constant_to_string_id(func_id, name_idx)?;
-                    let enumerable = flags & 1 != 0;
-                    self.op_define_accessor(name_id, true, enumerable)?;
+                    self.op_define_accessor(name_id, true, flags)?;
                 }
                 Op::DefineSetter => {
                     let name_idx = self.read_u32_op();
                     let flags = self.read_u8_op();
                     let name_id = self.constant_to_string_id(func_id, name_idx)?;
-                    let enumerable = flags & 1 != 0;
-                    self.op_define_accessor(name_id, false, enumerable)?;
+                    self.op_define_accessor(name_id, false, flags)?;
                 }
                 Op::DefineComputedGetter | Op::DefineComputedSetter => {
                     let enumerable = self.read_u8_op() & 1 != 0;
@@ -997,10 +1003,9 @@ impl VmInner {
                     self.op_define_method(name_id)?;
                 }
                 Op::DefineField => {
-                    self.read_u32_op();
-                    self.read_u8_op();
-                    self.pop()?; // value/closure
-                                 // Leave class on stack.
+                    // ECMA-262 §7.3.6 CreateDataPropertyOrThrow; the operands
+                    // stay rooted until the property is defined.
+                    self.op_define_computed(super::shape::PropertyAttrs::DATA, entry_frame_depth)?;
                 }
                 Op::SetPrototype => {
                     // `[child parent -- child]` — set child.[[Prototype]] = parent.

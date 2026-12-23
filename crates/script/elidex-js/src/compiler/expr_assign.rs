@@ -407,7 +407,10 @@ pub(super) fn emit_unsupported(
     emit_type_error(fc, message)
 }
 
-fn emit_type_error(fc: &mut FunctionCompiler, message: &str) -> Result<(), CompileError> {
+pub(super) fn emit_type_error(
+    fc: &mut FunctionCompiler,
+    message: &str,
+) -> Result<(), CompileError> {
     let idx = fc.add_constant(Constant::Wtf16(message.encode_utf16().collect()))?;
     fc.emit_u32(Op::ThrowTypeError, idx);
     Ok(())

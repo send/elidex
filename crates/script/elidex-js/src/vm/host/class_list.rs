@@ -181,7 +181,7 @@ impl VmInner {
             },
             storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
             prototype: Some(proto),
-            extensible: false,
+            extensible: true,
         })
     }
 }
@@ -323,7 +323,7 @@ pub(crate) use elidex_dom_api::TokenListOp;
 // Natives — one-line invoke_dom_api dispatch each.
 // ---------------------------------------------------------------------------
 
-fn native_class_list_length_get(
+pub(super) fn native_class_list_length_get(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     _args: &[JsValue],

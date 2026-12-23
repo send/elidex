@@ -788,6 +788,10 @@ fn dispatch_message_event(state: &mut ContentState, data: &str, origin: &str) {
 }
 
 #[cfg(test)]
+#[path = "../render_constructs_effects/content.rs"]
+pub(crate) mod render_constructs_content;
+
+#[cfg(test)]
 #[path = "../content_test_support.rs"]
 mod test_support;
 

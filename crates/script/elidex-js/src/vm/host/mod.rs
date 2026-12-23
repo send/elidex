@@ -284,6 +284,8 @@ pub(super) mod html_title_proto;
 pub(super) mod idl_coerce;
 #[cfg(feature = "engine")]
 pub(super) mod intersection_observer;
+#[cfg(feature = "engine")]
+pub(super) mod legacy_own;
 pub(super) mod location;
 #[cfg(feature = "engine")]
 pub(super) mod multipart;

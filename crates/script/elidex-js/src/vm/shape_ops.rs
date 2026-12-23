@@ -230,6 +230,105 @@ impl VmInner {
         }
     }
 
+    /// DefinePropertyOrThrow (ECMA-262 §7.3.8) with a complete descriptor, over
+    /// ValidateAndApplyPropertyDescriptor (§10.1.6.3): nothing is written when
+    /// the definition is refused.  The messages are VM-defined.
+    ///
+    /// An array index at or past an array's length extends the length first
+    /// (§10.4.2.1).  On the global object a data property is mirrored in
+    /// `globals`, the GetGlobal fast path; an accessor removes the mirrored
+    /// value, so GetGlobal falls back to the object.
+    pub(crate) fn define_own_property_or_throw(
+        &mut self,
+        obj_id: ObjectId,
+        key: value::PropertyKey,
+        new: value::Property,
+    ) -> Result<(), VmError> {
+        // A cross-origin window refuses every definition.
+        #[cfg(feature = "engine")]
+        self.check_window_write(obj_id)?;
+        let existing = if matches!(
+            self.get_object(obj_id).kind,
+            ObjectKind::Arguments { .. } | ObjectKind::Array { .. }
+        ) {
+            super::array_index::own_property(self, obj_id, key)
+        } else {
+            self.get_object(obj_id)
+                .storage
+                .get(key, &self.shapes)
+                .map(|(slot, attrs)| value::Property::from_attrs(*slot, attrs))
+        };
+        if let Some(existing) = existing.filter(|existing| !existing.configurable) {
+            if let Some(message) = refused_redefinition(&existing, &new) {
+                return Err(VmError::type_error(message));
+            }
+        }
+
+        if let (Some(len), value::PropertyKey::String(s)) =
+            (self.get_object(obj_id).kind.array_len(), key)
+        {
+            if let Some(i) = super::ops::parse_array_index_u16(self.strings.get(s)) {
+                if i >= len {
+                    if !self.get_object(obj_id).extensible {
+                        return Err(VmError::type_error("Cannot extend array"));
+                    }
+                    self.array_set_length(obj_id, super::array_length::LengthWrite::Resize(i + 1))?;
+                }
+            }
+        }
+
+        // §10.1.6.3 step 2.a.  A dense element that is promoted to a stored
+        // property is not new.
+        if existing.is_none() && !self.get_object(obj_id).extensible {
+            return Err(VmError::type_error(
+                "Cannot define property on a non-extensible object",
+            ));
+        }
+        self.write_own_property(obj_id, key, new);
+        Ok(())
+    }
+
+    /// Write a complete own property, new or in place of the one stored under
+    /// `key`, without validating it: the last step of
+    /// [`Self::define_own_property_or_throw`].
+    pub(super) fn write_own_property(
+        &mut self,
+        obj_id: ObjectId,
+        key: value::PropertyKey,
+        new: value::Property,
+    ) {
+        // Shape transitions keep the inline caches.
+        let new_attrs = new.attrs();
+        let stored_attrs = self
+            .get_object(obj_id)
+            .storage
+            .get(key, &self.shapes)
+            .map(|(_, attrs)| attrs);
+        match stored_attrs {
+            Some(attrs) if attrs == new_attrs => {
+                let object = self.objects[obj_id.0 as usize].as_mut().unwrap();
+                if let Some((slot, _)) = object.storage.get_mut(key, &self.shapes) {
+                    *slot = new.slot;
+                }
+            }
+            Some(_) => self.reconfigure_property(obj_id, key, new_attrs, Some(new.slot)),
+            None => self.define_shaped_property(obj_id, key, new.slot, new_attrs),
+        }
+
+        if obj_id == self.global_object {
+            if let value::PropertyKey::String(sid) = key {
+                match new.slot {
+                    value::PropertyValue::Data(v) => {
+                        self.globals.insert(sid, v);
+                    }
+                    value::PropertyValue::Accessor { .. } => {
+                        self.globals.remove(&sid);
+                    }
+                }
+            }
+        }
+    }
+
     /// Convert a Shaped object to Dictionary mode (on deletion or transition overflow).
     pub(crate) fn convert_to_dictionary(
         &mut self,
@@ -706,6 +805,46 @@ impl VmInner {
             Some(coerce::PropertyResult::Data(v)) => Ok(v),
             Some(coerce::PropertyResult::Getter(g)) => self.call(g, JsValue::Object(obj_id), &[]),
             None => Ok(JsValue::Undefined),
+        }
+    }
+}
+
+/// Why ValidateAndApplyPropertyDescriptor (ECMA-262 §10.1.6.3 step 5) refuses to
+/// replace the non-configurable `existing` by `new`, or `None` if it does not.
+fn refused_redefinition(existing: &value::Property, new: &value::Property) -> Option<&'static str> {
+    use value::{same_value, PropertyValue::Accessor, PropertyValue::Data};
+    if new.configurable {
+        return Some("Cannot redefine property: configurable is false");
+    }
+    if new.enumerable != existing.enumerable {
+        return Some("Cannot redefine property: cannot change enumerable");
+    }
+    let or_undefined = |id: Option<ObjectId>| id.map_or(JsValue::Undefined, JsValue::Object);
+    match (existing.slot, new.slot) {
+        (Data(_), Accessor { .. }) | (Accessor { .. }, Data(_)) => {
+            Some("Cannot redefine property: cannot convert between data and accessor")
+        }
+        (Data(_), Data(_)) if existing.writable => None,
+        (Data(_), Data(_)) if new.writable => {
+            Some("Cannot redefine property: cannot make non-writable property writable")
+        }
+        (Data(old), Data(new)) => (!same_value(old, new)).then_some(
+            "Cannot redefine property: cannot change value of non-writable, non-configurable property",
+        ),
+        (
+            Accessor {
+                getter: stored_get,
+                setter: stored_set,
+            },
+            Accessor { getter, setter },
+        ) => {
+            if !same_value(or_undefined(stored_get), or_undefined(getter)) {
+                Some("Cannot redefine property: cannot change getter of non-configurable accessor")
+            } else if !same_value(or_undefined(stored_set), or_undefined(setter)) {
+                Some("Cannot redefine property: cannot change setter of non-configurable accessor")
+            } else {
+                None
+            }
         }
     }
 }

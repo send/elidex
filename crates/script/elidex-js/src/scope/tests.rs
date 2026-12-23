@@ -429,12 +429,13 @@ fn class_expr_name_inner_scope() {
         "MyClass should not be in global scope: {:?}",
         sa.scopes[0].bindings
     );
-    // MyClass should be in the class inner scope (Block scope)
+    // MyClass should be in the class inner scope (Block scope), immutable
+    // (ECMA-262 §15.7.14 step 3.a)
     let inner = sa.scopes.iter().find(|s| {
         s.kind == ScopeKind::Block
             && s.bindings
                 .iter()
-                .any(|b| r(&out.program, b.name) == "MyClass" && b.kind == BindingKind::Class)
+                .any(|b| r(&out.program, b.name) == "MyClass" && b.kind == BindingKind::Const)
     });
     assert!(
         inner.is_some(),
@@ -771,7 +772,7 @@ fn computed_class_key_is_visited_in_the_class_scope() {
             sa.scopes[parent]
                 .bindings
                 .iter()
-                .any(|b| r(&out.program, b.name) == "C" && b.kind == BindingKind::Class),
+                .any(|b| r(&out.program, b.name) == "C" && b.kind == BindingKind::Const),
             "{member}"
         );
         assert_eq!(sa.scopes[parent].kind, ScopeKind::Block, "{member}");

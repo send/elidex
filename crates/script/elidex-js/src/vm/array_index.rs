@@ -281,7 +281,36 @@ impl OwnKey {
         }
     }
 
-    pub(super) fn current(self, vm: &mut VmInner, id: ObjectId) -> Option<Property> {
+    /// Recheck support and visibility after any preceding callback (Web IDL §3.9.1).
+    pub(super) fn current(
+        self,
+        vm: &mut VmInner,
+        id: ObjectId,
+    ) -> Result<Option<Property>, VmError> {
+        #[cfg(feature = "engine")]
+        if super::host::legacy_own::supports(&vm.get_object(id).kind) {
+            if let Some(prop) = super::host::legacy_own::descriptor(vm, id, self)? {
+                return Ok(Some(prop));
+            }
+        }
+        Ok(self.ordinary(vm, id))
+    }
+
+    /// A snapshot position is only a hint. Key reordering, deletion or
+    /// a different shape after a callback must fall back to a fresh lookup.
+    #[inline]
+    pub(super) fn shaped_at(self, vm: &VmInner, id: ObjectId, pos: usize) -> Option<Property> {
+        let Self::Named(key) = self else { return None };
+        let super::value::PropertyStorage::Shaped { shape, slots, .. } = &vm.get_object(id).storage
+        else {
+            return None;
+        };
+        let (stored, attrs) = vm.shapes[*shape as usize].ordered_entries.get(pos)?;
+        (*stored == key).then(|| Property::from_attrs(slots[pos], *attrs))
+    }
+
+    #[inline]
+    pub(super) fn ordinary(self, vm: &mut VmInner, id: ObjectId) -> Option<Property> {
         match self {
             Self::Named(key) => own_property(vm, id, key),
             Self::Dense(i)
@@ -313,6 +342,7 @@ impl OwnKey {
         let source = JsValue::Object(id);
         match vm.get_object(id).kind {
             ObjectKind::Array { .. } | ObjectKind::Ordinary => vm.resolve_slot(prop.slot, source),
+            ref kind if kind.has_virtual_names() => vm.resolve_slot(prop.slot, source),
             _ => {
                 let raw = self.as_value(vm, id);
                 vm.get_element(source, raw)
@@ -321,7 +351,35 @@ impl OwnKey {
     }
 }
 
+// The source kind is stable across script callbacks. Cache only the
+// lookup strategy, never the result of a property read.
+#[derive(Clone, Copy)]
+enum KeySource {
+    Ordinary,
+    #[cfg(feature = "engine")]
+    Legacy,
+    Exotic,
+}
+impl KeySource {
+    #[inline]
+    fn descriptor(
+        self,
+        vm: &mut VmInner,
+        id: ObjectId,
+        key: OwnKey,
+        pos: usize,
+    ) -> Result<Option<Property>, VmError> {
+        match self {
+            #[cfg(feature = "engine")]
+            Self::Legacy => key.current(vm, id),
+            _ => Ok(key.shaped_at(vm, id, pos).or_else(|| key.ordinary(vm, id))),
+        }
+    }
+}
+
 pub(super) struct OwnSnapshot {
+    strategy: KeySource,
+    position: usize,
     source: ObjectId,
     remaining: std::vec::IntoIter<OwnKey>,
 }
@@ -334,9 +392,18 @@ impl OwnSnapshot {
         Self::ordered(vm, source, dense(vm, source), 0)
     }
 
-    /// §14.7.5.10.2.1 takes all string keys, including non-enumerable
-    /// shadows. Virtual indices share the same merge as Array elements.
-    pub(super) fn for_in(vm: &VmInner, source: ObjectId) -> std::vec::IntoIter<OwnKey> {
+    /// Web IDL §3.9.6 and ECMA-262 §10.1.11.1. Retain keys across
+    /// callbacks, never a borrowed collection or a stale descriptor.
+    pub(super) fn capture(vm: &mut VmInner, source: ObjectId) -> Result<Self, VmError> {
+        #[cfg(feature = "engine")]
+        if super::host::legacy_own::supports(&vm.get_object(source).kind) {
+            return Ok(Self {
+                source,
+                strategy: KeySource::Legacy,
+                position: 0,
+                remaining: super::host::legacy_own::keys(vm, source)?.into_iter(),
+            });
+        }
         let (slots, virtual_len) = match &vm.get_object(source).kind {
             ObjectKind::Arguments { values } => (values.as_slice(), 0),
             ObjectKind::StringWrapper(s) => (&[][..], vm.strings.get(*s).len()),
@@ -350,16 +417,22 @@ impl OwnSnapshot {
                 &[][..],
                 (*byte_length / u32::from(element_kind.bytes_per_element())) as usize,
             ),
-            _ => (dense(vm, source), 0),
+            _ => return Ok(Self::new(vm, source)),
         };
-        Self::ordered(vm, source, slots, virtual_len).remaining
+        Ok(Self::ordered(vm, source, slots, virtual_len))
     }
 
     fn ordered(vm: &VmInner, source: ObjectId, slots: &[JsValue], virtual_len: usize) -> Self {
+        let strategy = match vm.get_object(source).kind {
+            ObjectKind::Ordinary | ObjectKind::Array { .. } => KeySource::Ordinary,
+            _ => KeySource::Exotic,
+        };
         #[cfg(feature = "engine")]
         if vm.remote_window(source).is_some() {
             return Self {
                 source,
+                strategy,
+                position: 0,
                 remaining: vm
                     .window_keys()
                     .into_iter()
@@ -388,6 +461,8 @@ impl OwnSnapshot {
             names.extend(symbols);
             return Self {
                 source,
+                strategy,
+                position: 0,
                 remaining: names.into_iter(),
             };
         }
@@ -408,28 +483,33 @@ impl OwnSnapshot {
         items.extend(symbols);
         Self {
             source,
+            strategy,
+            position: 0,
             remaining: items.into_iter(),
         }
     }
 
-    #[cfg(feature = "engine")]
-    pub(super) fn into_keys(self) -> impl Iterator<Item = OwnKey> {
+    pub(super) fn into_keys(self) -> std::vec::IntoIter<OwnKey> {
         self.remaining
     }
 
-    pub(super) fn enumerable_strings(self, vm: &mut VmInner) -> Vec<super::value::StringId> {
-        self.remaining
-            .filter_map(|key| {
-                let prop = key.current(vm, self.source)?;
-                if !prop.enumerable {
-                    return None;
+    pub(super) fn enumerable_strings(
+        self,
+        vm: &mut VmInner,
+    ) -> Result<Vec<super::value::StringId>, VmError> {
+        let mut result = Vec::with_capacity(self.remaining.len());
+        for (pos, key) in self.remaining.enumerate() {
+            if self
+                .strategy
+                .descriptor(vm, self.source, key, pos)?
+                .is_some_and(|p| p.enumerable)
+            {
+                if let PropertyKey::String(sid) = key.materialize(vm) {
+                    result.push(sid);
                 }
-                match key.materialize(vm) {
-                    PropertyKey::String(sid) => Some(sid),
-                    PropertyKey::Symbol(_) => None,
-                }
-            })
-            .collect()
+            }
+        }
+        Ok(result)
     }
 
     /// The caller roots the source. Only keys survive across callbacks.
@@ -441,6 +521,7 @@ impl OwnSnapshot {
         self.next_value_excluding(vm, strings_only, None)
     }
 
+    #[inline]
     pub(super) fn next_value_excluding(
         &mut self,
         vm: &mut VmInner,
@@ -448,6 +529,8 @@ impl OwnSnapshot {
         excluded: Option<&std::collections::HashSet<PropertyKey>>,
     ) -> Result<Option<(OwnKey, JsValue)>, VmError> {
         for key in self.remaining.by_ref() {
+            let pos = self.position;
+            self.position += 1;
             // §7.3.25 CopyDataProperties checks excludedItems before Get.
             if excluded.is_some_and(|keys| keys.contains(&key.materialize(vm))) {
                 continue;
@@ -455,13 +538,33 @@ impl OwnSnapshot {
             if strings_only && matches!(key, OwnKey::Named(PropertyKey::Symbol(_))) {
                 continue;
             }
-            let Some(prop) = key.current(vm, self.source) else {
+            // ECMA-262 §7.3.25 and §20.1.2.1. A present dense array
+            // slot without indexed descriptors is enumerable data. Recheck
+            // the live storage on every step since a setter may redefine it.
+            if let OwnKey::Dense(i) = key {
+                if let ObjectKind::Array {
+                    elements,
+                    indexed_descriptors: 0,
+                    ..
+                } = &vm.get_object(self.source).kind
+                {
+                    if let Some(&value) = elements.get(i).filter(|v| !v.is_empty()) {
+                        return Ok(Some((key, value)));
+                    }
+                    continue;
+                }
+            }
+            let Some(prop) = self.strategy.descriptor(vm, self.source, key, pos)? else {
                 continue;
             };
             if !prop.enumerable {
                 continue;
             }
-            let value = key.get(vm, self.source, prop)?;
+            let value = if matches!(self.strategy, KeySource::Exotic) {
+                key.get(vm, self.source, prop)?
+            } else {
+                vm.resolve_slot(prop.slot, JsValue::Object(self.source))?
+            };
             return Ok(Some((key, value)));
         }
         Ok(None)

@@ -39,6 +39,7 @@ mod tests_character_data;
 mod tests_child_node_mixin;
 mod tests_class_list;
 mod tests_class_machinery;
+mod tests_class_static_elements;
 mod tests_clone_created;
 mod tests_clone_form_state;
 mod tests_clone_node;

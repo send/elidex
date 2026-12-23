@@ -49,7 +49,7 @@ pub fn compile_stmt(
         }
 
         StmtKind::ClassDeclaration(class) => {
-            compile_class(fc, prog, analysis, func_scopes, class)?;
+            compile_class(fc, prog, analysis, func_scopes, class, false)?;
             // Store the class (constructor) in its binding.
             if let Some(name) = &class.name {
                 let loc = super::resolve::resolve_identifier(

@@ -1,11 +1,8 @@
 //! Web IDL §3.2.23, records with string keys and values.
 //! Keep the original JS key for Get even when conversion changes its spelling.
 
-use super::array_index::{OwnKey, OwnSnapshot};
-use super::coerce_format::parse_array_index_u32;
-use super::host::{array_buffer, dataset};
-use super::value::{JsValue, NativeContext, ObjectId, ObjectKind, PropertyKey, StringId, VmError};
-use super::VmInner;
+use super::array_index::OwnSnapshot;
+use super::value::{JsValue, NativeContext, ObjectId, PropertyKey, StringId, VmError};
 use std::collections::HashMap;
 
 /// The caller selects ByteString or USVString conversion. On a string or
@@ -20,23 +17,20 @@ pub(super) fn convert_string_record(
     frame.stack.push(source);
     let mut entries = Vec::new();
     let mut positions = HashMap::new();
-    for key in record_keys(&mut frame, id)? {
+    for key in OwnSnapshot::capture(&mut frame, id)?.into_keys() {
         // §3.2.23 steps 4.1–4.2. Check before converting even a Symbol.
-        let descriptor = key.current(&mut frame, id);
-        match descriptor {
-            Some(prop) if !prop.enumerable => continue,
-            None if !virtual_enumerable(&mut frame, id, key)? => continue,
-            _ => {}
+        let Some(prop) = key.current(&mut frame, id)? else {
+            continue;
+        };
+        if !prop.enumerable {
+            continue;
         }
         let raw = match key.materialize(&mut frame) {
             PropertyKey::String(s) => JsValue::String(s),
             PropertyKey::Symbol(s) => JsValue::Symbol(s),
         };
         let name = convert(&mut NativeContext::new_call(&mut frame), raw)?;
-        let value = match descriptor {
-            Some(prop) => key.get(&mut frame, id, prop)?,
-            None => frame.get_element(source, raw)?,
-        };
+        let value = key.get(&mut frame, id, prop)?;
         let mut step = frame.push_stack_scope();
         step.stack.push(value);
         let converted = convert(&mut NativeContext::new_call(&mut step), value)?;
@@ -49,65 +43,4 @@ pub(super) fn convert_string_record(
         }
     }
     Ok(entries)
-}
-
-// Snapshot the virtual key prefix once. OwnKey::current checks each live descriptor.
-fn virtual_length(vm: &VmInner, id: ObjectId) -> usize {
-    match vm.get_object(id).kind {
-        ObjectKind::StringWrapper(s) => vm.strings.get(s).len(),
-        ObjectKind::TypedArray {
-            buffer_id,
-            byte_length,
-            element_kind,
-            ..
-        } if !array_buffer::is_detached_buffer(vm, buffer_id) => {
-            (byte_length / u32::from(element_kind.bytes_per_element())) as usize
-        }
-        _ => 0,
-    }
-}
-
-fn record_keys(vm: &mut VmInner, id: ObjectId) -> Result<impl Iterator<Item = OwnKey>, VmError> {
-    let len = virtual_length(vm, id);
-    let names = match vm.get_object(id).kind {
-        ObjectKind::DOMStringMap { .. } => dataset::collect_keys(vm, id),
-        #[cfg(feature = "compat-webapi")]
-        ObjectKind::Storage { .. } => super::host::storage::collect_keys(vm, id),
-        _ => None,
-    }
-    .transpose()?
-    .unwrap_or_default();
-    let own = OwnSnapshot::new(vm, id).into_keys();
-    // Virtual indices form a prefix. Do not retain a borrow across Get.
-    let mut remaining = own.peekable();
-    if len != 0 {
-        while let Some(OwnKey::Named(PropertyKey::String(s))) = remaining.peek() {
-            if parse_array_index_u32(vm.strings.get(*s)).is_none_or(|i| (i as usize) >= len) {
-                break;
-            }
-            remaining.next();
-        }
-    }
-    Ok((0..len)
-        .map(OwnKey::Dense)
-        .chain(
-            names
-                .into_iter()
-                .map(|s| OwnKey::Named(PropertyKey::String(s))),
-        )
-        .chain(remaining))
-}
-
-fn virtual_enumerable(vm: &mut VmInner, id: ObjectId, key: OwnKey) -> Result<bool, VmError> {
-    let name = match key {
-        OwnKey::Named(PropertyKey::String(s)) => JsValue::String(s),
-        OwnKey::Dense(_) | OwnKey::Named(PropertyKey::Symbol(_)) => return Ok(false),
-    };
-    match vm.get_object(id).kind {
-        ObjectKind::DOMStringMap { .. } => dataset::try_has(vm, id, name),
-        #[cfg(feature = "compat-webapi")]
-        ObjectKind::Storage { .. } => super::host::storage::try_has(vm, id, name),
-        _ => None,
-    }
-    .unwrap_or(Ok(false))
 }
