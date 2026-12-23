@@ -813,3 +813,21 @@ fn async_as_an_ordinary_identifier() {
         assert!(!parse(src).errors.is_empty(), "{src}");
     }
 }
+
+#[test]
+fn yield_delegation_continues_on_the_next_line() {
+    for src in [
+        "function* g() { yield*\nx; }",
+        "function* g() { yield\nx; }",
+    ] {
+        let out = parse(src);
+        assert!(out.errors.is_empty(), "{src}: {:?}", out.errors);
+    }
+    for src in [
+        r"function* g() { yield*; }",
+        "function* g() { yield*\n; }",
+        "function* g() { yield\n*x; }",
+    ] {
+        assert!(!parse(src).errors.is_empty(), "{src}");
+    }
+}

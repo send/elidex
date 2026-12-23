@@ -287,17 +287,19 @@ impl Parser<'_> {
         if delegate {
             self.advance();
         }
-        let argument = if !self.had_newline_before
-            && !matches!(
-                self.at(),
-                TokenKind::Semicolon
-                    | TokenKind::RBrace
-                    | TokenKind::RParen
-                    | TokenKind::RBracket
-                    | TokenKind::Comma
-                    | TokenKind::Colon
-                    | TokenKind::Eof
-            ) {
+        // `yield*` requires its operand, on whichever line it is.
+        let argument = if delegate
+            || !self.had_newline_before
+                && !matches!(
+                    self.at(),
+                    TokenKind::Semicolon
+                        | TokenKind::RBrace
+                        | TokenKind::RParen
+                        | TokenKind::RBracket
+                        | TokenKind::Comma
+                        | TokenKind::Colon
+                        | TokenKind::Eof
+                ) {
             Some(self.parse_assignment_expression())
         } else if delegate {
             self.error(
