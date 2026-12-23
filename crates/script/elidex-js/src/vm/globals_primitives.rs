@@ -122,6 +122,36 @@ impl VmInner {
             super::natives_string::native_string_constructor,
         );
         self.wire_constructor_global("String", ctor_id, proto_id);
+        for (target, name, func, arity) in [
+            (
+                proto_id,
+                "at",
+                super::natives_string::native_string_at as NativeFn,
+                1,
+            ),
+            (
+                proto_id,
+                "isWellFormed",
+                super::natives_string::native_string_is_well_formed,
+                0,
+            ),
+            (
+                proto_id,
+                "toWellFormed",
+                super::natives_string::native_string_to_well_formed,
+                0,
+            ),
+            (ctor_id, "raw", super::natives_string::native_string_raw, 1),
+        ] {
+            let id = self.create_native_with_arity(name, func, arity);
+            let key = PropertyKey::String(self.strings.intern(name));
+            self.define_shaped_property(
+                target,
+                key,
+                PropertyValue::Data(JsValue::Object(id)),
+                PropertyAttrs::METHOD,
+            );
+        }
 
         // String.fromCharCode / String.fromCodePoint — static methods on constructor
         let from_char_code_fn =
