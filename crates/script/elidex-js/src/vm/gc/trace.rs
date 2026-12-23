@@ -286,6 +286,9 @@ pub(super) fn trace_work_list(
                     }
                 }
             }
+            ObjectKind::AsyncFromSync { record } => mark_object(*record, obj_marks, work),
+            ObjectKind::AsyncUnwrap { .. } => {}
+            ObjectKind::AsyncRejectClose { iterator } => mark_value(*iterator, obj_marks, work),
             ObjectKind::IteratorRecord { iterator, next, .. } => {
                 mark_value(*iterator, obj_marks, work);
                 mark_value(*next, obj_marks, work);
