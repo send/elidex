@@ -818,6 +818,10 @@ mod fragment_nav_tests;
 mod viewport_tests;
 
 #[cfg(test)]
+#[path = "../content_event_path_window_tests.rs"]
+mod event_path_window_tests;
+
+#[cfg(test)]
 #[path = "../content_change_on_blur_tests.rs"]
 mod change_on_blur_tests;
 
