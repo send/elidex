@@ -3,6 +3,7 @@
 //! These factory functions create registries that contain all built-in handlers,
 //! enabling engine-agnostic dispatch by name rather than direct handler references.
 
+use super::cssom_sheet::MediaEdit;
 use elidex_plugin::{PluginRegistry, SpecLevelPolicy};
 use elidex_script_session::{CssomApiHandler, DomApiHandler};
 
@@ -496,8 +497,9 @@ pub fn create_dom_registry_with_policy(policy: SpecLevelPolicy) -> DomHandlerReg
     );
 
     // --- CSSOM stylesheet (`#11-style-declaration` PR-B) ---
-    reg("cssRules.length", Box::new(super::CssRulesLength));
-    reg("cssRules.itemId", Box::new(super::CssRulesItemId));
+    reg("media.set", Box::new(MediaEdit::Set));
+    reg("media.append", Box::new(MediaEdit::Append));
+    reg("media.delete", Box::new(MediaEdit::Delete));
     reg("stylesheet.insertRule", Box::new(super::InsertRule));
     reg("stylesheet.deleteRule", Box::new(super::DeleteRule));
     reg("rule.cssText.get", Box::new(super::RuleCssText));

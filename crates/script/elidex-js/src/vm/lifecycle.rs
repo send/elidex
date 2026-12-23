@@ -160,7 +160,7 @@ impl Vm {
                 use super::wrapper_intern::WrapperKind;
                 hd.wrapper_store.retain(|key, _| {
                     key.kind.is_primary()
-                        || key.kind == WrapperKind::StyleSheet
+                        || matches!(key.kind, WrapperKind::StyleSheet | WrapperKind::RootRuleList)
                         // IDs allocated after binding start at this VM's watermark.
                         // This assumes sessions have no IDs preallocated by a different VM.
                         // Keep weak entries for deletion and same-DOM reuse.
@@ -649,8 +649,13 @@ impl Vm {
         self.unbind();
         if let Some(hd) = self.inner.host_data.as_deref_mut() {
             hd.cssom_identity = std::sync::Weak::new();
-            hd.wrapper_store
-                .retain(|key, _| key.kind != super::wrapper_intern::WrapperKind::StyleSheet);
+            hd.wrapper_store.retain(|key, _| {
+                !matches!(
+                    key.kind,
+                    super::wrapper_intern::WrapperKind::StyleSheet
+                        | super::wrapper_intern::WrapperKind::RootRuleList
+                )
+            });
         }
     }
 }

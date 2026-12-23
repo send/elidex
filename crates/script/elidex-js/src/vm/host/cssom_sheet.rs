@@ -14,9 +14,8 @@
 //!
 //! - [`VmInner::alloc_or_cached_stylesheet`] — `<style>.sheet` identity
 //!   cached per `<style>` entity.
-//! - [`VmInner::alloc_css_rule_list`] — fresh-alloc per `cssRules` access
-//!   although CSSOM §6.1.2 specifies `[SameObject]`.
-//! - [`VmInner::alloc_or_cached_css_style_rule`] — `(<style> Entity, rule_id)`
+//! - Rule lists are interned per sheet or grouping rule.
+//! - [`VmInner::alloc_rule`] — `(<style> Entity, rule_id)`
 //!   identity so `sheet.cssRules[i] === sheet.cssRules[i]`.
 //! - [`VmInner::alloc_or_cached_rule_style`] — `(<style> Entity, rule_id)`
 //!   identity for `r.style` (CSSStyleDeclaration source=Rule).
@@ -34,6 +33,8 @@
 
 #![cfg(feature = "engine")]
 
+mod grouping;
+mod media;
 use super::super::shape;
 use super::super::value::{
     JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyStorage, VmError,
@@ -41,6 +42,9 @@ use super::super::value::{
 use super::super::wrapper_intern::{WrapperKey, WrapperKind};
 use super::super::{NativeFn, VmInner};
 use super::dom_bridge::{coerce_first_arg_to_string_id, invoke_dom_api};
+use elidex_css::RuleKind;
+use elidex_dom_api::cssom_sheet::rule_sheet;
+pub(super) use media::media_length;
 
 use elidex_ecs::Entity;
 
@@ -67,7 +71,7 @@ impl VmInner {
     pub(in crate::vm) fn register_cssom_sheet_prototypes(&mut self) {
         self.install_css_stylesheet_prototype();
         self.install_css_rule_list_prototype();
-        self.install_css_style_rule_prototype();
+        self.install_rule_interfaces();
         self.install_style_sheet_list_prototype();
     }
 
@@ -94,7 +98,7 @@ impl VmInner {
             self.install_accessor_pair(proto, sid, getter, setter, ro);
         }
         for &(name_sid, func) in methods {
-            self.install_native_method(proto, name_sid, func, shape::PropertyAttrs::METHOD);
+            self.install_native_method(proto, name_sid, func, shape::PropertyAttrs::DATA);
         }
         proto
     }
@@ -129,32 +133,8 @@ impl VmInner {
             &[(self.well_known.length, native_rule_list_length_get, None)],
             &[(self.well_known.item, native_rule_list_item)],
         );
+        self.css_list_interface("CSSRuleList", proto);
         self.css_rule_list_prototype = Some(proto);
-    }
-
-    fn install_css_style_rule_prototype(&mut self) {
-        let proto = self.alloc_simple_prototype(
-            &[
-                (
-                    self.well_known.css_text,
-                    native_style_rule_css_text_get,
-                    None,
-                ),
-                (
-                    self.well_known.selector_text,
-                    native_style_rule_selector_text_get,
-                    None,
-                ),
-                (self.well_known.style, native_style_rule_style_get, None),
-                (
-                    self.well_known.parent_style_sheet,
-                    native_style_rule_parent_style_sheet_get,
-                    None,
-                ),
-            ],
-            &[],
-        );
-        self.css_style_rule_prototype = Some(proto);
     }
 
     fn install_style_sheet_list_prototype(&mut self) {
@@ -195,7 +175,9 @@ impl VmInner {
                 |vm| vm.new_css_rule_list(owner, parent),
             );
         }
-        self.new_css_rule_list(owner, None)
+        self.intern_wrapper(WrapperKey::entity(owner, WrapperKind::RootRuleList), |vm| {
+            vm.new_css_rule_list(owner, None)
+        })
     }
 
     fn new_css_rule_list(&mut self, owner: Entity, parent: Option<u64>) -> ObjectId {
@@ -220,20 +202,28 @@ impl VmInner {
         sheet: Entity,
         rule_id: u64,
     ) -> ObjectId {
+        self.alloc_rule(sheet, rule_id, RuleKind::Style)
+    }
+
+    fn alloc_rule(&mut self, sheet: Entity, rule_id: u64, kind: RuleKind) -> ObjectId {
         self.intern_wrapper(
             WrapperKey::entity_rule(sheet, WrapperKind::CssStyleRule, rule_id),
             |vm| {
-                let proto = vm.css_style_rule_prototype.expect(
-                    "alloc_or_cached_css_style_rule before register_cssom_sheet_prototypes",
-                );
+                let proto = match kind {
+                    RuleKind::Style => vm.css_style_rule_prototype,
+                    RuleKind::Media => vm.css_media_rule_prototype,
+                    RuleKind::Supports => vm.css_supports_rule_prototype,
+                }
+                .expect("CSS rule prototype");
                 vm.alloc_object(Object {
-                    kind: ObjectKind::CSSStyleRule {
+                    kind: ObjectKind::CSSRule {
+                        kind,
                         sheet_entity_bits: sheet.to_bits().get(),
                         rule_id,
                     },
                     storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
                     prototype: Some(proto),
-                    extensible: false,
+                    extensible: true,
                 })
             },
         )
@@ -322,13 +312,14 @@ fn require_rule_list_receiver(
     ctx: &NativeContext<'_>,
     this: JsValue,
     method: &'static str,
-) -> Result<Entity, VmError> {
+) -> Result<(Entity, Option<u64>), VmError> {
     require_branded(ctx, this, "CSSRuleList", method, |kind| {
         if let ObjectKind::CSSRuleList {
-            sheet_entity_bits, ..
+            sheet_entity_bits,
+            parent,
         } = kind
         {
-            Entity::from_bits(*sheet_entity_bits)
+            Some((Entity::from_bits(*sheet_entity_bits)?, *parent))
         } else {
             None
         }
@@ -341,7 +332,8 @@ fn require_style_rule_receiver(
     method: &'static str,
 ) -> Result<(Entity, u64), VmError> {
     require_branded(ctx, this, "CSSStyleRule", method, |kind| {
-        if let ObjectKind::CSSStyleRule {
+        if let ObjectKind::CSSRule {
+            kind: RuleKind::Style,
             sheet_entity_bits,
             rule_id,
         } = kind
@@ -468,6 +460,18 @@ fn native_sheet_insert_rule(
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let entity = require_sheet_receiver(ctx, this, "insertRule")?;
+    insert_rule(ctx, entity, None, args)
+}
+
+fn insert_rule(
+    ctx: &mut NativeContext<'_>,
+    entity: Entity,
+    parent: Option<u64>,
+    args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    if args.is_empty() {
+        return Err(VmError::type_error("insertRule requires a rule"));
+    }
     let rule_sid = coerce_first_arg_to_string_id(ctx, args)?;
     // CSSOM IDL: `insertRule(CSSOMString rule, optional unsigned long index = 0)`.
     // Missing arg defaults to 0; otherwise apply WebIDL `unsigned long` →
@@ -484,7 +488,11 @@ fn native_sheet_insert_rule(
         ctx,
         "stylesheet.insertRule",
         entity,
-        &[JsValue::String(rule_sid), index_value],
+        &[
+            JsValue::String(rule_sid),
+            index_value,
+            parent.map_or(JsValue::Undefined, rule_id_to_js),
+        ],
     )
 }
 
@@ -494,6 +502,15 @@ fn native_sheet_delete_rule(
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let entity = require_sheet_receiver(ctx, this, "deleteRule")?;
+    delete_rule(ctx, entity, None, args)
+}
+
+fn delete_rule(
+    ctx: &mut NativeContext<'_>,
+    entity: Entity,
+    parent: Option<u64>,
+    args: &[JsValue],
+) -> Result<JsValue, VmError> {
     // CSSOM IDL: `deleteRule(unsigned long index)` — required arg.
     // Missing arg → WebIDL TypeError; provided → ToUint32 coercion.
     let Some(arg) = args.first().copied() else {
@@ -509,7 +526,10 @@ fn native_sheet_delete_rule(
         ctx,
         "stylesheet.deleteRule",
         entity,
-        &[JsValue::Number(f64::from(idx))],
+        &[
+            JsValue::Number(f64::from(idx)),
+            parent.map_or(JsValue::Undefined, rule_id_to_js),
+        ],
     )?;
     if let JsValue::Number(root) = result {
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -532,6 +552,7 @@ fn discard_unobserved(ctx: &mut NativeContext<'_>, owner: Entity, root: u64) {
             WrapperKind::CssStyleRule,
             WrapperKind::RuleStyle,
             WrapperKind::ChildRuleList,
+            WrapperKind::MediaList,
         ]
         .into_iter()
         .any(|kind| {
@@ -547,16 +568,37 @@ fn discard_unobserved(ctx: &mut NativeContext<'_>, owner: Entity, root: u64) {
 // CSSRuleList natives
 // ---------------------------------------------------------------------------
 
+fn read<R>(
+    ctx: &mut NativeContext<'_>,
+    owner: Entity,
+    parent: Option<u64>,
+    project: impl FnOnce(&elidex_css::Stylesheet) -> R,
+) -> Option<R> {
+    let hd = ctx.host_if_bound()?;
+    Some(hd.with_session_and_dom(|session, dom| project(rule_sheet(owner, parent, session, dom))))
+}
+
+fn list_length(len: usize) -> JsValue {
+    JsValue::Number(f64::from(u32::try_from(len).unwrap_or(u32::MAX)))
+}
+
 pub(super) fn native_rule_list_length_get(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
-    _args: &[JsValue],
+    _: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let entity = require_rule_list_receiver(ctx, this, "length")?;
-    if ctx.host_if_bound().is_none() {
-        return Ok(JsValue::Number(0.0));
-    }
-    invoke_dom_api(ctx, "cssRules.length", entity, &[])
+    let (owner, parent) = require_rule_list_receiver(ctx, this, "length")?;
+    Ok(list_length(
+        read(ctx, owner, parent, |s| s.visible_rules(parent).count()).unwrap_or(0),
+    ))
+}
+
+fn item_index(ctx: &mut NativeContext<'_>, args: &[JsValue]) -> Result<u32, VmError> {
+    let arg = args
+        .first()
+        .copied()
+        .ok_or_else(|| VmError::type_error("item requires an index"))?;
+    super::super::coerce::to_uint32(ctx.vm, arg)
 }
 
 fn native_rule_list_item(
@@ -564,28 +606,21 @@ fn native_rule_list_item(
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let entity = require_rule_list_receiver(ctx, this, "item")?;
-    let arg = args.first().copied().unwrap_or(JsValue::Undefined);
-    let idx = super::super::coerce::to_uint32(ctx.vm, arg)?;
-    if ctx.host_if_bound().is_none() {
-        return Ok(JsValue::Null);
-    }
-    let id_value = invoke_dom_api(
-        ctx,
-        "cssRules.itemId",
-        entity,
-        &[JsValue::Number(f64::from(idx))],
-    )?;
-    let JsValue::Number(rule_id_f) = id_value else {
-        return Ok(JsValue::Null);
-    };
-    if rule_id_f < 0.0 {
-        return Ok(JsValue::Null);
-    }
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let rule_id = rule_id_f as u64;
-    let id = ctx.vm.alloc_or_cached_css_style_rule(entity, rule_id);
-    Ok(JsValue::Object(id))
+    let (owner, parent) = require_rule_list_receiver(ctx, this, "item")?;
+    let index = item_index(ctx, args)?;
+    Ok(rule_at(ctx, owner, parent, index).unwrap_or(JsValue::Null))
+}
+
+fn rule_at(
+    ctx: &mut NativeContext<'_>,
+    owner: Entity,
+    parent: Option<u64>,
+    index: u32,
+) -> Option<JsValue> {
+    let (id, kind) = read(ctx, owner, parent, |s| {
+        s.visible_rules(parent).nth(index as usize)
+    })??;
+    Some(JsValue::Object(ctx.vm.alloc_rule(owner, id, kind)))
 }
 
 /// Indexed-property exotic dispatch from `ops_element::get_element` — `list[i]`
@@ -597,13 +632,6 @@ pub(crate) fn try_indexed_get_rule_list(
     id: ObjectId,
     key: JsValue,
 ) -> Option<Result<JsValue, VmError>> {
-    let ObjectKind::CSSRuleList {
-        sheet_entity_bits, ..
-    } = vm.get_object(id).kind
-    else {
-        return None;
-    };
-    let entity = Entity::from_bits(sheet_entity_bits)?;
     let idx = match key {
         // ECMA-262 §7.1.22 canonical numeric-index string range is
         // `[0, 2^32-2]` — the same bound that
@@ -631,25 +659,23 @@ pub(crate) fn try_indexed_get_rule_list(
         return None;
     }
     let mut ctx = NativeContext::new_call(vm);
-    let id_value = match invoke_dom_api(
-        &mut ctx,
-        "cssRules.itemId",
-        entity,
-        &[JsValue::Number(f64::from(idx))],
-    ) {
-        Ok(v) => v,
-        Err(e) => return Some(Err(e)),
-    };
-    let JsValue::Number(rule_id_f) = id_value else {
-        return None;
-    };
-    if rule_id_f < 0.0 {
-        return None;
+    match ctx.vm.get_object(id).kind {
+        ObjectKind::CSSRuleList {
+            sheet_entity_bits,
+            parent,
+        } => rule_at(&mut ctx, Entity::from_bits(sheet_entity_bits)?, parent, idx).map(Ok),
+        ObjectKind::MediaList {
+            sheet_entity_bits,
+            rule_id,
+        } => media::indexed(
+            &mut ctx,
+            Entity::from_bits(sheet_entity_bits)?,
+            rule_id,
+            idx,
+        )
+        .map(Ok),
+        _ => None,
     }
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let rule_id = rule_id_f as u64;
-    let wrapper = vm.alloc_or_cached_css_style_rule(entity, rule_id);
-    Some(Ok(JsValue::Object(wrapper)))
 }
 
 // ---------------------------------------------------------------------------
@@ -661,7 +687,7 @@ fn native_style_rule_css_text_get(
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let (sheet, rule_id) = require_style_rule_receiver(ctx, this, "cssText")?;
+    let (sheet, rule_id, _) = grouping::rule(ctx, this, "cssText")?;
     if ctx.host_if_bound().is_none() {
         return Ok(JsValue::String(ctx.vm.well_known.empty));
     }
@@ -700,7 +726,7 @@ fn native_style_rule_parent_style_sheet_get(
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let (sheet, rule_id) = require_style_rule_receiver(ctx, this, "parentStyleSheet")?;
+    let (sheet, rule_id, _) = grouping::rule(ctx, this, "parentStyleSheet")?;
     if ctx
         .host_if_bound()
         .is_none_or(|hd| hd.session().detached_rules.get(sheet, rule_id).is_some())

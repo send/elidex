@@ -302,7 +302,7 @@ impl VmInner {
             ObjectKind::CSSStyleDeclaration { .. } | ObjectKind::CSSRuleStyleDeclaration { .. } => {
                 host::css_style_declaration::try_indexed_get(self, id, key)
             }
-            ObjectKind::CSSRuleList { .. } => {
+            ObjectKind::CSSRuleList { .. } | ObjectKind::MediaList { .. } => {
                 host::cssom_sheet::try_indexed_get_rule_list(self, id, key)
             }
             ObjectKind::StyleSheetList { .. } => {

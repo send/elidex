@@ -115,10 +115,15 @@ impl HostData {
         self.dom_ptr = dom;
         self.document_entity = Some(document);
         let identity = self.session().cssom_identity();
+        // Different documents can reuse entity IDs but must never share sheet wrappers.
         if !self.cssom_identity.ptr_eq(&identity) {
             use crate::vm::wrapper_intern::WrapperKind;
-            self.wrapper_store
-                .retain(|key, _| key.kind != WrapperKind::StyleSheet);
+            self.wrapper_store.retain(|key, _| {
+                !matches!(
+                    key.kind,
+                    WrapperKind::StyleSheet | WrapperKind::RootRuleList
+                )
+            });
             self.cssom_identity = identity;
         }
     }

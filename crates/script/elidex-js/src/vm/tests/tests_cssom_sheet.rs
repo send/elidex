@@ -17,6 +17,7 @@
 
 mod child_positions;
 mod generations;
+mod grouping;
 mod style_delete;
 
 use elidex_ecs::{Attributes, EcsDom, LinkStylesheet};
@@ -112,10 +113,10 @@ fn supports_groups_survive_top_level_edits_without_exposing_children() {
         "a{} @supports (unknown:x){@media print{p{} @page{size:A4}}} @supports (display:grid){} b{}",
         "var s=document.getElementsByTagName('style')[0], sheet=s.sheet;
          sheet.insertRule('div{}',1); sheet.deleteRule(0);
-         [sheet.cssRules.length,sheet.cssRules[0].selectorText,sheet.cssRules[1].selectorText,
+         [sheet.cssRules.length,sheet.cssRules[0].selectorText,sheet.cssRules[1].type,sheet.cssRules[2].type,sheet.cssRules[3].selectorText,
           s.textContent.includes('@supports (unknown:x)'),s.textContent.includes('@page'),
           s.textContent.includes('@supports (display:grid)')].join(',');");
-    assert_eq!(out, "2,div,b,true,true,true");
+    assert_eq!(out, "4,div,12,12,b,true,true,true");
 }
 
 #[test]
@@ -764,14 +765,11 @@ fn insert_rule_rejects_multi_rule_input() {
 }
 
 #[test]
-fn insert_rule_rejects_at_rule_input() {
-    // R8 IMP regression: pure at-rule input (e.g. `@media`) should
-    // fail because the strict parser treats unrecognised at-rules as
-    // skipped content per `parse_stylesheet`'s drop policy.
+fn insert_rule_rejects_unknown_at_rule_input() {
     let out = run_with_css(
         "div {}",
-        "var s = document.getElementsByTagName('style')[0]; \
-         try { s.sheet.insertRule('@media screen { p {} }', 0); 'no-throw'; } \
+        "var s = document.getElementsByTagName('style')[0];
+         try { s.sheet.insertRule('@unknown screen { p {} }', 0); 'no-throw'; }
          catch (e) { e.name; }",
     );
     assert_eq!(out, "SyntaxError");

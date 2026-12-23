@@ -1,6 +1,8 @@
 //! CSS Conditional 3 §2. Keep the author tree while sharing leaves with
 //! the source-ordered cascade, animation and page collections.
 mod edit;
+mod list;
+pub use list::RuleKind;
 #[cfg(test)]
 mod tests;
 pub use edit::RuleEditError;
