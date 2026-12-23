@@ -5,7 +5,7 @@
 use super::*;
 use std::fmt::Write as _;
 
-const VIEWPORT: Size = Size {
+pub(super) const VIEWPORT: Size = Size {
     width: 1200.0,
     height: 768.0,
 };
@@ -15,15 +15,15 @@ const W100: &str = "width:100px;height:20px";
 const W200: &str = "width:200px;height:20px";
 
 /// A body with elements that carry their own CSS declarations.
-struct Page {
-    dom: EcsDom,
-    body: Entity,
+pub(super) struct Page {
+    pub(super) dom: EcsDom,
+    pub(super) body: Entity,
     rules: String,
     count: usize,
 }
 
 impl Page {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let mut dom = EcsDom::new();
         let root = dom.create_document_root();
         let body = dom.create_element_ownerless_fixture("body", Attributes::default());
@@ -36,7 +36,7 @@ impl Page {
         }
     }
 
-    fn add(&mut self, parent: Entity, css: &str) -> Entity {
+    pub(super) fn add(&mut self, parent: Entity, css: &str) -> Entity {
         self.count += 1;
         let mut attributes = Attributes::default();
         attributes.set("class", format!("e{}", self.count));
@@ -47,13 +47,17 @@ impl Page {
     }
 
     /// A column flex container; `css` can override the direction.
-    fn column(&mut self, parent: Entity, css: &str) -> Entity {
+    pub(super) fn column(&mut self, parent: Entity, css: &str) -> Entity {
         self.add(parent, &format!("display:flex;flex-direction:column;{css}"))
     }
 
-    fn layout(&mut self) {
+    pub(super) fn resolve_styles(&mut self) {
         let sheet = elidex_css::parse_stylesheet(&self.rules, elidex_css::Origin::Author);
         elidex_style::resolve_styles(&mut self.dom, &[&sheet], VIEWPORT);
+    }
+
+    pub(super) fn layout(&mut self) {
+        self.resolve_styles();
         layout_tree(&mut self.dom, VIEWPORT, &FontDatabase::new());
     }
 

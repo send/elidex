@@ -5,7 +5,6 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use elidex_css::media::Medium;
 use elidex_css::Stylesheet;
 use elidex_dom_compat::parse_compat_stylesheet_with_registry;
 use elidex_ecs::EcsDom;
@@ -186,7 +185,12 @@ fn prepare_script_runtime(
     activation: crate::DocumentActivation,
     pre_eval_state: Option<PreEvalFrameState>,
     history_state: Option<Vec<u8>>,
-) -> (SessionCore, ElidexJsEngine, ViewportOverflow) {
+) -> (
+    SessionCore,
+    ElidexJsEngine,
+    ViewportOverflow,
+    elidex_css_anim::engine::AnimationEngine,
+) {
     dom.activate_iframe_containers(document);
     if pre_eval_state
         .as_ref()
@@ -201,12 +205,13 @@ fn prepare_script_runtime(
 
     // Initial style resolution (with compat layer) at the real content-area
     // viewport — so `@media (width)` evaluates correctly at the first cascade.
+    let media = device_facts.media_environment(viewport);
     let viewport_overflow = resolve_with_mode(
         dom,
         &stylesheet_refs,
         registry,
         viewport,
-        Medium::Screen,
+        media,
         engine_mode,
     );
 
@@ -331,7 +336,14 @@ fn prepare_script_runtime(
     // B23: `.bridge().set_history_state` → trait `set_history_state`.
     runtime.set_history_state(history_state);
 
-    (SessionCore::new(), runtime, viewport_overflow)
+    let animation_engine =
+        elidex_css_anim::engine::AnimationEngine::from_stylesheets(stylesheets, &media);
+    (
+        SessionCore::new(),
+        runtime,
+        viewport_overflow,
+        animation_engine,
+    )
 }
 
 impl PipelineResult {
@@ -387,7 +399,7 @@ impl PipelineResult {
             &stylesheet_refs,
             &self.registry,
             self.viewport,
-            Medium::Screen,
+            self.device_facts.media_environment(self.viewport),
             self.engine_mode,
         );
 
@@ -602,7 +614,8 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
         SandboxingFlagSet::unsandboxed(),
     );
 
-    let (session, runtime, viewport_overflow) = prepare_script_runtime(
+    let device_facts = crate::ipc::DeviceFacts::default();
+    let (session, runtime, viewport_overflow, animation_engine) = prepare_script_runtime(
         &mut dom,
         document,
         &stylesheets,
@@ -615,7 +628,7 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
         // explicit choice (D6 — not a silent in-pipeline guess).
         Size::new(DEFAULT_VIEWPORT_WIDTH, DEFAULT_VIEWPORT_HEIGHT),
         // No window → default device facts (1× / Light); C3 facts are a window thing.
-        crate::ipc::DeviceFacts::default(),
+        device_facts,
         EngineMode::BrowserCompat,
         activation,
         // Top-level document: no frame security (unsandboxed, URL-derived origin).
@@ -623,8 +636,6 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
         // No traversal → no `history.state` seed (standalone/test build).
         None,
     );
-
-    let animation_engine = elidex_css_anim::engine::AnimationEngine::from_stylesheets(&stylesheets);
 
     let mut result = PipelineResult {
         pending_initial_scripts: Some(scripts),
@@ -646,6 +657,7 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
         animation_engine,
         transition_generation: std::sync::Arc::default(),
         viewport: Size::new(DEFAULT_VIEWPORT_WIDTH, DEFAULT_VIEWPORT_HEIGHT),
+        device_facts,
         caret_visible: true,
         viewport_overflow,
         scroll_offset: Vector::<f32>::ZERO,
@@ -696,7 +708,7 @@ pub(crate) fn build_pipeline_interactive_with_network(
         SandboxingFlagSet::unsandboxed(),
     );
 
-    let (session, runtime, viewport_overflow) = prepare_script_runtime(
+    let (session, runtime, viewport_overflow, animation_engine) = prepare_script_runtime(
         &mut dom,
         document,
         &stylesheets,
@@ -714,8 +726,6 @@ pub(crate) fn build_pipeline_interactive_with_network(
         // No traversal → no `history.state` seed.
         None,
     );
-
-    let animation_engine = elidex_css_anim::engine::AnimationEngine::from_stylesheets(&stylesheets);
 
     let mut result = PipelineResult {
         pending_initial_scripts: Some(scripts),
@@ -737,6 +747,7 @@ pub(crate) fn build_pipeline_interactive_with_network(
         animation_engine,
         transition_generation: std::sync::Arc::default(),
         viewport,
+        device_facts,
         caret_visible: true,
         viewport_overflow,
         scroll_offset: Vector::<f32>::ZERO,
@@ -802,7 +813,7 @@ pub(crate) fn build_pipeline_interactive_shared(
     let (credentialless, referrer) = pre_eval_state
         .as_ref()
         .map_or((false, None), |s| (s.credentialless, s.referrer.clone()));
-    let (session, runtime, viewport_overflow) = prepare_script_runtime(
+    let (session, runtime, viewport_overflow, animation_engine) = prepare_script_runtime(
         &mut dom,
         document,
         &stylesheets,
@@ -820,8 +831,6 @@ pub(crate) fn build_pipeline_interactive_shared(
         // scope for 5c (D7 `#11-iframe-fragment-navigation`); top-level only.
         None,
     );
-
-    let animation_engine = elidex_css_anim::engine::AnimationEngine::from_stylesheets(&stylesheets);
 
     let mut result = PipelineResult {
         pending_initial_scripts: Some(scripts),
@@ -843,6 +852,7 @@ pub(crate) fn build_pipeline_interactive_shared(
         animation_engine,
         transition_generation: std::sync::Arc::default(),
         viewport,
+        device_facts,
         caret_visible: true,
         viewport_overflow,
         scroll_offset: Vector::<f32>::ZERO,
@@ -906,7 +916,7 @@ pub(crate) fn build_pipeline_from_loaded_for_activation(
     let (credentialless, referrer) = pre_eval_state
         .as_ref()
         .map_or((false, None), |s| (s.credentialless, s.referrer.clone()));
-    let (session, runtime, viewport_overflow) = prepare_script_runtime(
+    let (session, runtime, viewport_overflow, animation_engine) = prepare_script_runtime(
         &mut dom,
         document,
         &stylesheets,
@@ -922,8 +932,6 @@ pub(crate) fn build_pipeline_from_loaded_for_activation(
         pre_eval_state,
         history_state,
     );
-
-    let animation_engine = elidex_css_anim::engine::AnimationEngine::from_stylesheets(&stylesheets);
 
     let mut result = PipelineResult {
         pending_initial_scripts: Some(scripts),
@@ -945,6 +953,7 @@ pub(crate) fn build_pipeline_from_loaded_for_activation(
         animation_engine,
         transition_generation: std::sync::Arc::default(),
         viewport,
+        device_facts,
         caret_visible: true,
         viewport_overflow,
         scroll_offset: Vector::<f32>::ZERO,

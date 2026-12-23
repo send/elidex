@@ -345,8 +345,22 @@ fn parse_writing_mode() {
 
 #[test]
 fn parse_unicode_bidi() {
-    let val = parse_value("unicode-bidi", "isolate-override");
-    assert_eq!(val, CssValue::Keyword("isolate-override".to_string()));
+    assert_eq!(
+        parse_value("unicode-bidi", "normal"),
+        CssValue::Keyword("normal".into())
+    );
+    for value in [
+        "embed",
+        "isolate",
+        "bidi-override",
+        "isolate-override",
+        "plaintext",
+    ] {
+        let mut input = cssparser::ParserInput::new(value);
+        assert!(TextHandler
+            .parse("unicode-bidi", &mut cssparser::Parser::new(&mut input))
+            .is_err());
+    }
 }
 
 #[test]

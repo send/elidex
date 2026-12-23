@@ -245,14 +245,19 @@ fn import_hmac_key(
     usages: Vec<KeyUsage>,
     key_data: KeyData,
 ) -> Result<CryptoKeyData, AlgorithmError> {
+    // WebCrypto §31.6.4 step 1 checks explicit zero before step 3
+    // validates usages. Other lengths depend on the imported material.
+    if length == Some(0) {
+        return Err(AlgorithmError::Data(
+            "HMAC import length must be positive".to_string(),
+        ));
+    }
     // §31.6.4 Import Key step 3: a non-`sign`/`verify` usage is a
     // SyntaxError, checked before the key material is parsed.  The
     // *empty*-usages SyntaxError is a separate, later step
     // (§14.3.9 generic, below) — so empty usages must NOT short-circuit
     // material validation here, or `importKey('raw', new Uint8Array(0),
     // …, [])` would surface SyntaxError instead of the required DataError.
-    // ⚠ This order contradicts WebCrypto §31.6.4 step 1 (length check first);
-    // tracked by `#11-webcrypto-hmac-import-length-zero-order`.
     validate_usage_kinds(&usages, KeyUsage::is_hmac_usage, HMAC_USAGE_MSG)?;
 
     let material = match (format, key_data) {

@@ -89,8 +89,8 @@ fn with_call_mode_truncates_value_stack_on_panic() {
 
 /// D-17b-r1 panic-path upvalue-safety regression: a Rust panic
 /// mid-dispatch that triggers `with_call_mode`'s frame truncate
-/// must `close_upvalues` on every dropped frame's
-/// `local_upvalue_ids` BEFORE the stack is truncated, so an
+/// must `close_upvalues` on every open cell a dropped frame tracks
+/// (shared and unshared) BEFORE the stack is truncated, so an
 /// Upvalue still in `UpvalueState::Open { frame_base, slot }`
 /// gets its slot value snapshotted as `Closed(value)`. Without
 /// the close, the upvalue would point at a truncated-away stack
@@ -112,31 +112,31 @@ fn with_call_mode_closes_open_upvalues_on_panic() {
     let prev_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(|_| {}));
 
-    // Stash an UpvalueId before the panic so we can read its
+    // Stash the ids before the panic so we can read the cells'
     // post-panic state after with_call_mode runs.
-    let captured_uv_id: UpvalueId = {
+    let [unshared, shared] = [0, 1].map(|slot| {
         let id = UpvalueId(vm.inner.upvalues.len() as u32);
         vm.inner.upvalues.push(Upvalue {
             state: UpvalueState::Open {
                 frame_base: entry_stack_depth,
-                slot: 0,
+                slot,
             },
         });
         id
-    };
+    });
 
     let result = catch_unwind(AssertUnwindSafe(|| {
         let _: Result<JsValue, _> = vm.inner.with_call_mode(CallMode::Call, |vm, _mode| {
-            // Push the slot the upvalue references onto the value
-            // stack BEFORE pushing the frame that owns it.
-            let captured_value = JsValue::Number(123.0);
-            vm.stack.push(captured_value);
-            // Push a forged frame whose `local_upvalue_ids` lists
-            // the upvalue captured above; with_call_mode must
-            // close it before stack.truncate drops slot at
-            // `entry_stack_depth`.
-            vm.frames
-                .push(forged_frame(entry_stack_depth + 1, vec![captured_uv_id]));
+            // Push the slots the upvalues reference onto the value
+            // stack BEFORE pushing the frame that owns them.
+            vm.stack
+                .extend([JsValue::Number(123.0), JsValue::Number(456.0)]);
+            // Push a forged frame that tracks one cell of each kind;
+            // with_call_mode must close both before stack.truncate
+            // drops their slots.
+            let mut frame = forged_frame(entry_stack_depth + 2, vec![unshared]);
+            frame.shared_upvalues = vec![None, Some(shared)];
+            vm.frames.push(frame);
             panic!("intentional panic for close_upvalues regression")
         });
     }));
@@ -155,17 +155,19 @@ fn with_call_mode_closes_open_upvalues_on_panic() {
         "value stack must be truncated"
     );
 
-    // F1 invariant: the upvalue captured by the truncated frame
-    // must be Closed(captured_value), NOT still Open into a
+    // F1 invariant: each upvalue captured by the truncated frame
+    // must be Closed(captured value), NOT still Open into a
     // now-dropped stack region.
-    match vm.inner.upvalues[captured_uv_id.0 as usize].state {
-        UpvalueState::Closed(v) => assert_eq!(
-            v,
-            JsValue::Number(123.0),
-            "upvalue must snapshot the pre-truncate slot value"
-        ),
-        UpvalueState::Open { frame_base, slot } => {
-            panic!("upvalue still Open after panic-truncate: frame_base={frame_base}, slot={slot}")
+    for (id, value) in [(unshared, 123.0), (shared, 456.0)] {
+        match vm.inner.upvalues[id.0 as usize].state {
+            UpvalueState::Closed(v) => assert_eq!(
+                v,
+                JsValue::Number(value),
+                "upvalue must snapshot the pre-truncate slot value"
+            ),
+            UpvalueState::Open { frame_base, slot } => panic!(
+                "upvalue still Open after panic-truncate: frame_base={frame_base}, slot={slot}"
+            ),
         }
     }
 }
@@ -422,5 +424,5 @@ fn close_upvalues_outside_unwinding_rejects_slot_past_stack_end() {
             slot: 0,
         },
     });
-    vm.inner.close_upvalues(&[uv]);
+    vm.inner.close_upvalues([uv]);
 }

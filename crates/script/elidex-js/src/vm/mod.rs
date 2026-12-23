@@ -245,6 +245,9 @@ pub(crate) struct VmInner {
     pub(crate) bigint_prototype: Option<ObjectId>,
     /// Function.prototype (prototype for all function objects).
     pub(crate) function_prototype: Option<ObjectId>,
+    /// Identity of the frozen `%Function.prototype%[@@hasInstance]` intrinsic.
+    /// Traced through the permanent own property of the rooted function prototype.
+    pub(crate) function_has_instance: Option<ObjectId>,
     /// RegExp.prototype (prototype for RegExp instances).
     pub(crate) regexp_prototype: Option<ObjectId>,
     pub(crate) map_iterator_prototype: Option<ObjectId>,

@@ -51,6 +51,10 @@ use std::borrow::Cow;
 /// Also used by `elidex-css` selector matching to cap descendant walks.
 pub const MAX_ANCESTOR_DEPTH: usize = 10_000;
 
+/// Marks the Document that is rendered. [`EcsDom::create_document_root`] is its only
+/// writer, so at most one entity has it. A clone does not copy it.
+struct DocumentRoot;
+
 /// The mutation-dispatcher slot. `Taken` is a dispatcher handed out by
 /// `take_mutation_dispatcher` for a window (despawn / throwaway parse); the
 /// caller's restore is pending. `Absent` is "never installed", "cleared at
@@ -81,8 +85,6 @@ pub struct EcsDom {
     world: World,
     link_revision: u64,
     slot_change_trace: Option<Vec<Entity>>,
-    /// Cached document root entity, set by [`create_document_root()`](Self::create_document_root).
-    document_root: Option<Entity>,
     /// Optional mutation event dispatcher.  Fires synchronously from
     /// `append_child` / `insert_before` / `remove_child` /
     /// `replace_child` / `destroy_entity` / `set_text_data` /
@@ -194,7 +196,6 @@ impl EcsDom {
             world: World::new(),
             link_revision: 0,
             slot_change_trace: None,
-            document_root: None,
             dispatcher: DispatcherSlot::Absent,
             prepare_despawn: None,
             dispatch_depth: 0,
@@ -509,7 +510,8 @@ impl EcsDom {
     /// Create a document root entity (no tag, only tree relations).
     ///
     /// The document root serves as the parent of the `<html>` element.
-    /// The entity is cached for fast retrieval via [`document_root()`](Self::document_root).
+    /// It becomes the one Document that style, layout, paint and the hit test start from
+    /// ([`document_root()`](Self::document_root)); an earlier root stops being one.
     ///
     /// Eagerly attaches [`DocumentBaseUrl`] initialised to
     /// [`about_blank_url`](crate::about_blank_url): for a browsing-context
@@ -517,16 +519,19 @@ impl EcsDom {
     /// `elidex_dom_api::BaseUrlMaintainer` mutates it as `<base>`
     /// elements enter / leave the doc tree.
     pub fn create_document_root(&mut self) -> Entity {
+        if let Some(earlier) = self.document_root() {
+            let _ = self.world.remove_one::<DocumentRoot>(earlier);
+        }
         let entity = self.create_document_node();
-        self.document_root = Some(entity);
+        let _ = self.world.insert_one(entity, DocumentRoot);
         entity
     }
 
     /// Spawn a bare `Document` node ([`NodeKind::Document`]) **without**
-    /// registering it as the dom's cached document root.
+    /// making it the document root.
     ///
     /// For transient / throwaway documents that must not clobber the
-    /// persistent [`document_root()`](Self::document_root) cache — e.g. the
+    /// [`document_root()`](Self::document_root) — e.g. the
     /// WHATWG HTML §13.4 *HTML fragment parsing algorithm*'s throwaway document
     /// (step 1), which exists only to own the fragment's nodes during the
     /// parse and is despawned afterwards. Sharing the spawn with
@@ -561,12 +566,44 @@ impl EcsDom {
         std::mem::replace(&mut state.0, visible) != visible
     }
 
-    /// Returns the document root entity created by [`create_document_root()`](Self::create_document_root).
+    /// The Document that is rendered: the last one that
+    /// [`create_document_root()`](Self::create_document_root) made, while it lives.
     ///
-    /// Returns `None` if no document root has been created yet.
+    /// This looks through the World's archetypes. To ask whether one entity is the root,
+    /// use [`is_document_root()`](Self::is_document_root).
     #[must_use]
     pub fn document_root(&self) -> Option<Entity> {
-        self.document_root
+        let mut query = self.world.query::<(Entity, &DocumentRoot)>();
+        let mut roots = query.iter().map(|(entity, _)| entity);
+        let (root, second) = (roots.next(), roots.next());
+        debug_assert!(second.is_none(), "two entities are the document root");
+        root
+    }
+
+    /// Whether `entity` is the [`document_root()`](Self::document_root).
+    #[must_use]
+    pub fn is_document_root(&self, entity: Entity) -> bool {
+        self.world.satisfies::<&DocumentRoot>(entity)
+    }
+
+    /// Trees and entities that are not rendered, next to whatever the World has: a Document
+    /// that is not the root, a detached element, and entities outside the tree. Returns the
+    /// elements.
+    #[cfg(any(test, feature = "fixtures"))]
+    pub fn create_unrendered_trees_fixture(&mut self) -> [Entity; 4] {
+        struct Private;
+        let document = self.create_document_node();
+        let elements = ["html", "li", "ol", "li"]
+            .map(|tag| self.create_element_ownerless_fixture(tag, Attributes::default()));
+        let [html, li, detached, detached_li] = elements;
+        for (parent, child) in [(document, html), (html, li), (detached, detached_li)] {
+            assert!(self.append_child(parent, child));
+        }
+        self.create_window_root();
+        self.world.spawn((NodeKind::Worker,));
+        self.world.spawn((NodeKind::OffscreenCanvas,));
+        self.world.spawn((Private,));
+        elements
     }
 
     /// Create a Window root entity (WHATWG HTML §7.2.2).

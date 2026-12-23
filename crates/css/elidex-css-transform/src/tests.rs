@@ -317,8 +317,12 @@ fn parse_perspective_property_values() {
 
 #[test]
 fn parse_transform_style_backface() {
-    let decls = parse("transform-style", "preserve-3d");
-    assert_eq!(decls[0].value, CssValue::Keyword("preserve-3d".to_string()));
+    let decls = parse("transform-style", "flat");
+    assert_eq!(decls[0].value, CssValue::Keyword("flat".into()));
+    let mut input = cssparser::ParserInput::new("preserve-3d");
+    assert!(TransformHandler
+        .parse("transform-style", &mut cssparser::Parser::new(&mut input))
+        .is_err());
 
     let decls = parse("backface-visibility", "hidden");
     assert_eq!(decls[0].value, CssValue::Keyword("hidden".to_string()));

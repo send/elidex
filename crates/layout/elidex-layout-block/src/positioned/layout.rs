@@ -36,18 +36,19 @@ pub fn layout_positioned_children(
     }
     let (abs_children, fixed_children) = super::collect_positioned_descendants(dom, entity);
 
-    let owner = if dom.document_root() == Some(entity) {
+    let owner_style = if dom.is_document_root(entity) {
         None
     } else {
         try_get_style(dom, entity)
     };
+    let owner = owner_style.as_ref().map(|style| (entity, style));
     // Layout absolute children against this element's padding box.
     for child in abs_children {
         let sp = static_positions
             .get(&child)
             .copied()
             .unwrap_or(cb_padding_box.origin);
-        layout_absolutely_positioned(dom, child, cb_padding_box, owner.as_ref(), sp, env);
+        layout_absolutely_positioned(dom, child, cb_padding_box, owner, sp, env);
     }
 
     // Layout fixed children.
@@ -59,14 +60,14 @@ pub fn layout_positioned_children(
     // - If this element has `has_transform`, it is the CB per CSS Transforms L1 §2.
     // - Otherwise, this is a positioned/root element with no intervening transform,
     //   so the viewport is the CB per CSS Positioned Layout L3 §3.
-    let has_transform = owner.as_ref().is_some_and(|s| s.has_transform);
+    let has_transform = owner_style.as_ref().is_some_and(|s| s.has_transform);
     if !lays_out_fixed_descendants(dom, entity, env.viewport.is_some()) {
         return;
     }
     for child in fixed_children {
         let (cb, sp_default, scroll_limits) = if has_transform {
             (*cb_padding_box, cb_padding_box.origin, env.scroll_limits)
-        } else if dom.document_root() == Some(entity) {
+        } else if dom.is_document_root(entity) {
             // CSS Position 3 §2.1: the initial fixed containing block
             // starts at the page area's origin in paged media.
             (
@@ -88,7 +89,7 @@ pub fn layout_positioned_children(
             dom,
             child,
             &cb,
-            owner.as_ref(),
+            owner,
             sp,
             &crate::LayoutEnv {
                 scroll_limits,
@@ -105,26 +106,29 @@ pub fn layout_positioned_children(
 #[must_use]
 pub fn lays_out_fixed_descendants(dom: &EcsDom, entity: Entity, has_viewport: bool) -> bool {
     has_viewport
-        || dom.document_root() == Some(entity)
+        || dom.is_document_root(entity)
         || try_get_style(dom, entity).is_some_and(|style| style.has_transform)
 }
 
 /// CSS Writing Modes 4 §8.1: the initial containing block and viewport
 /// inherit the principal writing mode. A transform captures fixed descendants.
-fn containing_block_mode(
-    owner: Option<&elidex_plugin::ComputedStyle>,
+fn containing_block_flow(
+    dom: &EcsDom,
+    owner: Option<(Entity, &elidex_plugin::ComputedStyle)>,
     position: elidex_plugin::Position,
     env: &crate::LayoutEnv<'_>,
-) -> elidex_plugin::WritingMode {
+) -> WritingModeContext {
     match owner {
-        Some(style) if position != elidex_plugin::Position::Fixed || style.has_transform => {
-            style.writing_mode
+        Some((entity, style))
+            if position != elidex_plugin::Position::Fixed || style.has_transform =>
+        {
+            env.scroll_limits.flow_for_children(dom, entity, style)
         }
-        _ => env.scroll_limits.viewport_mode,
+        _ => env.scroll_limits.viewport_flow,
     }
 }
 
-/// Pass the containing element's style, or None for the initial containing block.
+/// Pass the containing element and its style, or None for the initial containing block.
 ///
 /// Layout a single absolutely positioned element against its containing block.
 ///
@@ -139,18 +143,18 @@ pub fn layout_absolutely_positioned(
     dom: &mut EcsDom,
     entity: Entity,
     cb: &Rect,
-    owner: Option<&elidex_plugin::ComputedStyle>,
+    owner: Option<(Entity, &elidex_plugin::ComputedStyle)>,
     static_position: Point,
     env: &crate::LayoutEnv<'_>,
 ) {
     let style = get_style(dom, entity);
-    let owner_mode = containing_block_mode(owner, style.position, env);
+    let owner_flow = containing_block_flow(dom, owner, style.position, env);
     let wm = WritingModeContext::new(style.writing_mode, style.direction);
 
     // CSS Box Model L3 §5.3: percentage padding/margin resolve against the
     // containing block's *inline size*.
-    let basis = crate::PercentageBasis::new(Some(cb.size.width), Some(cb.size.height), owner_mode);
-    let inline_containing = if owner_mode.is_horizontal() {
+    let basis = crate::PercentageBasis::new(Some(cb.size.width), Some(cb.size.height), owner_flow);
+    let inline_containing = if owner_flow.is_horizontal() {
         cb.size.width
     } else {
         cb.size.height
@@ -391,8 +395,7 @@ pub fn layout_absolutely_positioned(
     let content_block_from_layout = if block_size_specified.is_none() {
         let child_input = LayoutInput {
             viewport: env.viewport,
-            basis,
-            ..LayoutInput::probe(env, content_inline)
+            ..LayoutInput::probe(env, basis, content_inline)
         };
         let lb = env.dispatch.layout(dom, entity, &child_input).layout_box;
         // Content block from layout: in horizontal = height, in vertical = width.

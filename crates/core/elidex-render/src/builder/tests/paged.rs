@@ -429,10 +429,10 @@ fn precomputed_blank_page_paints_only_its_number() {
 fn continued_percentage_width_tracks_the_page_in_count_and_paint() {
     use elidex_plugin::{ComputedStyle, CssColor, Dimension, Display};
     let fonts = elidex_text::FontDatabase::new();
-    // Use the continued element itself as the fragment root so that the count
-    // pass returns its box, not the full-width anonymous document box.
+    // Style the document itself, so that the count pass returns the box whose width
+    // follows the page.
     let mut dom = elidex_ecs::EcsDom::new();
-    let root = dom.create_element_ownerless_fixture("div", Attributes::default());
+    let root = dom.create_document_root();
     dom.world_mut()
         .insert(
             root,

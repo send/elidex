@@ -64,6 +64,9 @@ pub struct SessionCore {
     pub document_ready_state: ReadyState,
     /// Per-`<style>` parsed-stylesheet cache for CSSOM rule-list APIs.
     pub cssom_sheets: HashMap<Entity, CssomSheetState>,
+    /// Upper bound across all sheets, including evicted cache entries. A
+    /// retained CSSRule wrapper must never address a later generation.
+    pub cssom_next_rule_id: u64,
 }
 
 /// Rendering owner supplied at document binding. Refresh must not dispatch script.
@@ -117,6 +120,7 @@ impl SessionCore {
             event_queue: EventQueue::new(),
             document_ready_state: ReadyState::default(),
             cssom_sheets: HashMap::new(),
+            cssom_next_rule_id: 0,
         }
     }
 

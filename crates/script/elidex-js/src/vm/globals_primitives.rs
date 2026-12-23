@@ -226,6 +226,7 @@ impl VmInner {
                 is_accessor: false,
             },
         );
+        self.install_builtin_tag(proto_id, "Symbol"); // ECMA-262 §20.4.3.6
         self.symbol_prototype = Some(proto_id);
     }
 
@@ -329,6 +330,7 @@ impl VmInner {
             ("valueOf", native_bigint_value_of),
             ("toLocaleString", native_bigint_to_string),
         ]);
+        self.install_builtin_tag(proto_id, "BigInt"); // ECMA-262 §21.2.3.5
         self.bigint_prototype = Some(proto_id);
         let proto_key = PropertyKey::String(self.well_known.prototype);
         self.define_shaped_property(

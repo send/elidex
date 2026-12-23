@@ -122,6 +122,8 @@ fn live_cssom_rechecks_assignment_fallback_and_document() {
                 throw new Error('adopted nodes must share the inert document root');
             if (host.parentNode !== inert.body || member.parentNode !== host || second.assignedNodes({flatten:true})[0] !== member)
                 throw new Error('adoption lost structural membership: '+(host.parentNode===inert.body)+','+(member.parentNode===host)+','+(second.assignedNodes({flatten:true})[0]===member));
+            if (!host.isConnected || !member.isConnected || !root.isConnected || !second.isConnected)
+                throw new Error('adopted nodes report disconnected');
             font(d,''); font(dh,'');
             document.body.appendChild(host);
         };

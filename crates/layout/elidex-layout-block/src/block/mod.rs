@@ -436,7 +436,7 @@ pub fn layout_block_inner(
             basis: crate::PercentageBasis::new(
                 child_width_definite.then_some(child_phys_width),
                 child_phys_height,
-                style.writing_mode,
+                input.flow_for_children(dom, entity, &style),
             ),
             item_context: crate::ItemContext::NormalFlow,
             assigned: crate::UsedAssignment::default(),
@@ -466,7 +466,7 @@ pub fn layout_block_inner(
         };
         // HTML §15.5.3: a button establishes a new formatting context for its contents.
         let is_bfc = matches!(input.item_context, crate::ItemContext::Independent)
-            || establishes_bfc(&style, input.basis.writing_mode)
+            || establishes_bfc(&style, input.basis.flow.writing_mode)
             || lays_out_children;
         let mut result =
             stack_block_children(dom, &children, &child_input, dispatch, is_bfc, entity);
@@ -664,7 +664,7 @@ pub fn layout_block_inner(
     // Screen and paged document entries with a viewport finish in the
     // orchestrator. A width-only block entry has no such caller.
     let root = input.depth == 0 && dom.get_parent(entity).is_none();
-    let document = root && dom.document_root() == Some(entity);
+    let document = root && dom.is_document_root(entity);
     let standalone = root && (!document || input.viewport.is_none());
     if !input.is_probe
         && !matches!(input.item_context, crate::ItemContext::TableCell)

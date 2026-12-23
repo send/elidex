@@ -251,11 +251,7 @@ pub(super) fn native_object_prototype_to_string(
                 ObjectKind::StringWrapper(_) => "String", // step 11 ([[StringData]])
                 ObjectKind::Date(_) => "Date",       // step 12 ([[DateValue]])
                 ObjectKind::RegExp { .. } => "RegExp", // step 13 ([[RegExpMatcher]])
-                // Promise has no §20.1.3.6 builtinTag (falls to step 14 "Object");
-                // its "[object Promise]" derives from @@toStringTag (§27.5.5.5).
-                // elidex keeps this compatible shortcut arm (behavior-preserving).
-                ObjectKind::Promise(_) => "Promise",
-                _ => "Object", // step 14 default
+                _ => "Object",                       // step 14 default
             }
         }
     };

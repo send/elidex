@@ -10,8 +10,8 @@ use super::array_sort::native_array_sort;
 use super::natives::{
     native_array_constructor, native_array_is_array, native_array_iterator_next,
     native_iterator_self, native_object_assign, native_object_constructor, native_object_create,
-    native_object_define_property, native_object_entries, native_object_freeze,
-    native_object_from_entries, native_object_get_own_property_descriptor,
+    native_object_define_properties, native_object_define_property, native_object_entries,
+    native_object_freeze, native_object_from_entries, native_object_get_own_property_descriptor,
     native_object_get_own_property_names, native_object_get_own_property_symbols,
     native_object_get_prototype_of, native_object_has_own_property, native_object_is,
     native_object_is_extensible, native_object_is_frozen, native_object_is_prototype_of,
@@ -78,6 +78,20 @@ impl VmInner {
             extensible: true,
         });
         self.function_prototype = Some(func_proto);
+
+        // ECMA-262 §20.2.3.6: non-writable, non-enumerable, non-configurable.
+        let has_instance = self.create_native_with_arity(
+            "[Symbol.hasInstance]",
+            super::dispatch_objects::native_function_has_instance,
+            1,
+        );
+        self.function_has_instance = Some(has_instance);
+        self.define_shaped_property(
+            func_proto,
+            PropertyKey::Symbol(self.well_known_symbols.has_instance),
+            PropertyValue::Data(JsValue::Object(has_instance)),
+            PropertyAttrs::BUILTIN,
+        );
 
         // Function.prototype methods (ECMA-262 §20.2.3)
         let fp_methods: &[(&str, NativeFn)] = &[
@@ -230,7 +244,9 @@ impl VmInner {
         };
         let array = concrete(native_array_iterator_next);
         let string = concrete(native_string_iterator_next);
+        self.install_builtin_tag(array, "Array Iterator"); // ECMA-262 §23.1.5.2.2
         self.array_iterator_prototype = Some(array);
+        self.install_builtin_tag(string, "String Iterator"); // ECMA-262 §22.1.5.1.2
         self.string_iterator_prototype = Some(string);
     }
 
@@ -275,6 +291,15 @@ impl VmInner {
                 ("isExtensible", native_object_is_extensible),
                 ("fromEntries", native_object_from_entries),
             ],
+        );
+        let method =
+            self.create_native_with_arity("defineProperties", native_object_define_properties, 2);
+        let key = PropertyKey::String(self.strings.intern("defineProperties"));
+        self.define_shaped_property(
+            ctor_id,
+            key,
+            PropertyValue::Data(JsValue::Object(method)),
+            PropertyAttrs::METHOD,
         );
         self.install_group_by(ctor_id, super::natives_collections::object_group_by);
         // §20.1.2.21 `Object.prototype` (BUILTIN) + §20.1.3.1
@@ -335,6 +360,23 @@ impl VmInner {
         self.globals.insert(name, JsValue::Object(ctor_id));
     }
 
+    pub(in crate::vm) fn install_builtin_tag(
+        &mut self,
+        target: super::value::ObjectId,
+        name: &str,
+    ) {
+        let tag = self.strings.intern(name);
+        self.define_shaped_property(
+            target,
+            PropertyKey::Symbol(self.well_known_symbols.to_string_tag),
+            PropertyValue::Data(JsValue::String(tag)),
+            PropertyAttrs {
+                writable: false,
+                ..PropertyAttrs::METHOD
+            },
+        );
+    }
+
     pub(super) fn register_math_global(&mut self) {
         let obj_id = self.create_object_with_methods(&[
             ("abs", native_math_abs),
@@ -385,6 +427,7 @@ impl VmInner {
                 PropertyAttrs::BUILTIN,
             );
         }
+        self.install_builtin_tag(obj_id, "Math"); // ECMA-262 §21.3.1.9
         let name = self.strings.intern("Math");
         self.globals.insert(name, JsValue::Object(obj_id));
     }
@@ -394,6 +437,7 @@ impl VmInner {
             ("stringify", super::natives_json::native_json_stringify),
             ("parse", super::natives_json::native_json_parse),
         ]);
+        self.install_builtin_tag(obj_id, "JSON"); // ECMA-262 §25.5.5
         let name = self.strings.intern("JSON");
         self.globals.insert(name, JsValue::Object(obj_id));
     }

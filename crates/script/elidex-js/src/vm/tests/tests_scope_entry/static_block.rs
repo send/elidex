@@ -121,15 +121,14 @@ fn closures_in_a_static_block() {
     ]);
 }
 
-/// Known defect (`#11-vm-per-iteration-loop-environment`): a binding in a loop gets a cell per
-/// capture, here one per static block.  ECMA-262 has one binding, so "1,2".
+/// Both static blocks of one iteration capture the same binding.
 #[test]
 fn loop_binding_captured_by_two_static_blocks() {
     check_bodies(&[(
         "function make() { const r = []; for (let i = 0; i < 1; i++) { let c = 0; \
            class C { static { r.push(() => ++c); } static { r.push(() => ++c); } } } return r; } \
          const r = make(); return r[0]() + ',' + r[1]();",
-        "1,1",
+        "1,2",
     )]);
 }
 
