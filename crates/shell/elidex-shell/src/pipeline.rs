@@ -1,6 +1,7 @@
 //! Internal pipeline helpers: script execution, lifecycle event dispatch, and
 //! the `build_pipeline_*` builder family (co-located with [`PreEvalFrameState`] and
 //! the `prepare_script_runtime` chokepoint they feed).
+//! The builder that loads by URL is in `document_activation`.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -76,31 +77,6 @@ pub struct PreEvalFrameState {
     /// `set_navigation_referrer(Option<url::Url>)` without re-parsing.
     pub referrer: Option<url::Url>,
 }
-
-/// Deferred inputs for deriving a (sub-)frame's [`PreEvalFrameState`] **after** the
-/// document loads — used by the URL-loading rebuild (`build_pipeline_from_url`,
-/// the OOP iframe `Navigate` path) where the origin must come from the final
-/// post-redirect `loaded.url`, not the requested URL (S5-4b F-a/F-c). The
-/// srcdoc / inherited-origin paths derive their origin before the build and
-/// pass a fully-formed [`PreEvalFrameState`] instead.
-pub struct PreEvalFrameInputs {
-    /// Parsed `sandbox` attribute flag set (`unsandboxed()` = no `sandbox`
-    /// attribute).
-    pub sandbox_flags: elidex_plugin::SandboxingFlagSet,
-    /// Whether this is a `credentialless` iframe (opaques the origin).
-    pub credentialless: bool,
-    /// Iframe nesting depth.
-    pub iframe_depth: usize,
-    /// Referrer URL (parent document URL); carried across the rebuild unchanged.
-    pub referrer: Option<url::Url>,
-}
-
-// `PreEvalFrameInputs::into_pre_eval_state` (the post-redirect origin
-// derivation) lives in `content/iframe/load.rs`, beside the `apply_sandbox_origin`
-// policy it applies — see that module. Keeping the derivation next to its policy
-// lets `apply_sandbox_origin` stay private to `content/iframe`; the URL-loading
-// builder below (`build_pipeline_from_url`) invokes the resolver by method
-// dispatch rather than reaching up into the sandbox-origin policy.
 
 /// Flush pending DOM mutations, then deliver the resulting records to the
 /// engine (record→CE enqueue + `MutationObserver` delivery) and drain the CE
@@ -821,44 +797,6 @@ pub(crate) fn build_pipeline_from_loaded_for_activation(
     }
 
     result
-}
-
-/// Build a pipeline from a URL.
-///
-/// Spawns a temporary Network Process broker to load the document (standalone mode).
-/// Content threads should use `build_pipeline_from_loaded` with a proper `NetworkHandle`.
-///
-/// `pre_eval_state` is `Some` on the OOP iframe thread's `Navigate` re-build
-/// (`content/iframe/thread.rs`). It carries [`PreEvalFrameInputs`] rather than
-/// a fully-formed `PreEvalFrameState` because the frame's origin must be derived
-/// from the **post-redirect** `loaded.url` (S5-4b F-a/F-c): this builder resolves
-/// the fetch (following redirects) and only then computes
-/// `PreEvalFrameState.origin = apply_sandbox_origin(from_url(loaded.url), flags,
-/// credentialless)` — the same derivation the initial OOP load performs — before
-/// installing it at the pre-eval chokepoint (see [`PreEvalFrameState`]). Standalone
-/// top-level callers pass `None` (URL-derived origin, unsandboxed).
-pub(crate) fn build_pipeline_from_url_for_activation(
-    url: &url::Url,
-    viewport: Size,
-    activation: crate::DocumentActivation,
-    pre_eval_state: Option<PreEvalFrameInputs>,
-) -> Result<PipelineResult, elidex_navigation::LoadError> {
-    // Standalone mode: use a disconnected handle for pipeline (no broker).
-    // load_document still routes through NetworkHandle::fetch_blocking which
-    // returns "network process disconnected" for disconnected handles, so
-    // we create a temporary broker for standalone URL loading.
-    let np = elidex_net::broker::spawn_network_process(elidex_net::NetClient::new());
-    let network_handle = Rc::new(np.create_renderer_handle());
-    let mut result = crate::document_activation::build_url_with_handle(
-        url,
-        viewport,
-        activation,
-        pre_eval_state,
-        network_handle,
-        Arc::clone(np.cookie_jar()),
-    )?;
-    result.broker_keepalive = Some(np);
-    Ok(result)
 }
 
 #[cfg(test)]

@@ -120,7 +120,7 @@ pub(super) fn iframe_thread_main(
                         activation,
                         channel,
                         routes,
-                        crate::pipeline::build_pipeline_from_url_for_activation,
+                        crate::document_activation::build_pipeline_from_url_for_activation,
                     );
                     if pipeline.generation == activation.generation {
                         awaiting_frame = false;
