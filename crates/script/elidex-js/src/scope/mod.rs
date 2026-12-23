@@ -458,8 +458,14 @@ impl ScopeState {
         });
     }
 
-    /// S7: Check if a `var` declaration being hoisted to `target_scope` conflicts with
-    /// any `CatchParam` in intermediate catch scopes on the scope stack.
+    /// S7: Check a `var` declaration being hoisted to `target_scope` against the
+    /// bindings of the catch scopes that it passes through.
+    ///
+    /// Each is a lexical binding and conflicts, except a `CatchParam`, the
+    /// parameter that is one identifier: ECMA-262 §14.15.1 lets a `var` of the
+    /// block repeat that name where the host supports `var` statements in catch
+    /// blocks, as this one does. It is that early-error rule itself, so it is
+    /// core.
     pub(super) fn check_var_catch_conflict(
         &mut self,
         prog: &Program,
@@ -476,12 +482,12 @@ impl ScopeState {
             }
             if self.scopes[idx].kind == ScopeKind::Catch {
                 for b in &self.scopes[idx].bindings {
-                    if b.name == name && b.kind == BindingKind::CatchParam {
+                    if b.name == name && b.kind != BindingKind::CatchParam {
                         let s = prog.interner.get_utf8(name);
                         self.errors.push(JsParseError {
                             kind: JsParseErrorKind::DuplicateBinding,
                             span,
-                            message: format!("Cannot redeclare catch parameter '{s}' with var"),
+                            message: format!("Cannot redeclare '{s}' of a catch clause with var"),
                         });
                         return;
                     }

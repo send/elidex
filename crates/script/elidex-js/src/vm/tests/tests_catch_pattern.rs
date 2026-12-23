@@ -103,7 +103,7 @@ fn a_name_is_uninitialized_until_the_pattern_reaches_it() {
     check_bodies(&[
         (
             "try { try { throw []; } catch ([a = b, b]) { return 'body'; } } \
-             catch (e) { return e.constructor.name; }",
+             catch (e) { return e.name; }",
             "ReferenceError",
         ),
         // Again on a later entry of the same clause.
@@ -111,7 +111,7 @@ fn a_name_is_uninitialized_until_the_pattern_reaches_it() {
             "var out = []; var inputs = [[1, 2], []]; \
              for (var i = 0; i < 2; i++) { \
                try { try { throw inputs[i]; } catch ([a = b, b]) { out.push(a + b); } } \
-               catch (e) { out.push(e.constructor.name); } } \
+               catch (e) { out.push(e.name); } } \
              return out.join();",
             "3,ReferenceError",
         ),
@@ -152,7 +152,7 @@ fn an_abrupt_initialization_is_the_completion_of_the_clause() {
         // No finalizer.
         (
             "try { try { throw null; } catch ({x}) { return 'body'; } } \
-             catch (e) { return e.constructor.name; }",
+             catch (e) { return e.name; }",
             "TypeError",
         ),
         // The finalizer of the same statement can replace the error.

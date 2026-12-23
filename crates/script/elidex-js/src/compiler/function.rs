@@ -418,8 +418,8 @@ pub(super) fn emit_scope_entry(
 /// Compile in the scope that the analysis made for a part of a statement, and
 /// leave it again whether or not that succeeds.
 ///
-/// Once the scope is entered, `bind` stores the value that the caller has for a
-/// binding of it (a catch parameter), then the function declarations among
+/// Once the scope is entered, `bind` stores the value that the caller has for
+/// bindings of it (a catch parameter), then the function declarations among
 /// `functions` are initialized, then `compile` runs.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn with_scope(
@@ -428,7 +428,7 @@ pub(super) fn with_scope(
     analysis: &ScopeAnalysis,
     func_scopes: &mut [FunctionScope],
     (stmt, part): (NodeId<Stmt>, ScopePart),
-    bind: impl FnOnce(&mut FunctionCompiler, &mut [FunctionScope]),
+    bind: impl FnOnce(&mut FunctionCompiler, &mut [FunctionScope]) -> Result<(), CompileError>,
     functions: &[NodeId<Stmt>],
     compile: impl FnOnce(&mut FunctionCompiler, &mut [FunctionScope]) -> Result<(), CompileError>,
 ) -> Result<(), CompileError> {
@@ -445,9 +445,9 @@ pub(super) fn with_scope(
         .ok_or_else(|| fail("no scope found"))?;
 
     in_scope(fc, analysis, func_scopes, scope_idx, |fc, func_scopes| {
-        bind(fc, func_scopes);
-        instantiate_functions(fc, prog, analysis, func_scopes, functions)
-            .and_then(|()| compile(fc, func_scopes))
+        bind(fc, func_scopes)?;
+        instantiate_functions(fc, prog, analysis, func_scopes, functions)?;
+        compile(fc, func_scopes)
     })
 }
 
@@ -485,7 +485,7 @@ mod tests {
                 &analysis,
                 &mut func_scopes,
                 block,
-                |_, _| {},
+                |_, _| Ok(()),
                 &[],
                 |fc, _| {
                     inside = Some(fc.current_scope_idx);
@@ -615,7 +615,10 @@ mod tests {
             &analysis,
             &mut func_scopes,
             (block, ScopePart::Body),
-            |fc, _| fc.emit(Op::PushTrue),
+            |fc, _| {
+                fc.emit(Op::PushTrue);
+                Ok(())
+            },
             statements,
             |fc, _| {
                 fc.emit(Op::PushFalse);
