@@ -197,6 +197,9 @@ impl Vm {
                         let _ = txn.abort(backend.conn());
                     }
                 }
+                // After the rollback, which would undo them, and before the
+                // clear, which would drop them.
+                self.inner.idb_run_waiting_deletions(&backend);
             }
             self.inner.idb_request_states.clear();
             self.inner.idb_transaction_states.clear();

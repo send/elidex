@@ -299,31 +299,13 @@ fn add_or_put(
     // The clone may have run user JS that aborted / finished the txn; the
     // transaction must still be active to take the write.
     require_active(ctx, txn, method)?;
-    // The store's metadata is read AGAIN: the clone can run script (a
-    // getter), and `deleteDatabase` deletes at once on the same
-    // backend today (VM-defined: the spec's delete waits for the connection,
-    // §5.3; plan C-3 removes this route), so the metadata read before the
-    // clone may be gone or changed.  A failed read wins over any key check and
-    // is delivered as the request's error (as the write would have failed
-    // when run); its uncancelled error event aborts the transaction, which
-    // also rolls back the deletion that caused it.
-    let (key_path, auto_increment) = match backend.get_store_meta(&db, &store) {
-        Ok(meta) => meta,
-        Err(e) => {
-            return Ok(JsValue::Object(request::failed_request(
-                ctx,
-                Some(store_id),
-                Some(txn),
-                &e,
-            )));
-        }
-    };
     // Step 11, on the clone: an invalid in-line key, or one the value can
     // neither supply nor take from the generator, is a DataError thrown
-    // SYNCHRONOUSLY, before the request exists, decided on that fresh metadata
-    // (which also re-runs steps 6-7).  Only operational failures
-    // (`ConstraintError` duplicate key, backend errors) are delivered through
-    // the request.
+    // SYNCHRONOUSLY, before the request exists.  The metadata read above still
+    // holds: script that the clone runs can delete neither the store (the
+    // transaction is inactive) nor the database (a deletion is a task).  Only
+    // operational failures (`ConstraintError` duplicate key, backend errors)
+    // are delivered through the request.
     let checked = elidex_indexeddb::ops::check_put_key_post(
         key_path.as_deref(),
         auto_increment,
@@ -359,7 +341,7 @@ fn add_or_put(
             record,
         }
     };
-    request::issue(ctx, store_id, txn, &op)
+    request::issue(ctx, store_id, txn, op, None)
 }
 
 pub(crate) fn native_os_add(
@@ -397,7 +379,7 @@ pub(crate) fn native_os_get(
         },
         query,
     };
-    request::issue(ctx, store_id, txn, &op)
+    request::issue(ctx, store_id, txn, op, None)
 }
 
 /// `getKey(query)` (§6.2): the primary key of the first matching record.
@@ -418,7 +400,7 @@ pub(crate) fn native_os_get_key(
         },
         query,
     };
-    request::issue(ctx, store_id, txn, &op)
+    request::issue(ctx, store_id, txn, op, None)
 }
 
 /// Optional `count` argument for `getAll` / `getAllKeys` (§4.5).  The WebIDL
@@ -457,7 +439,7 @@ pub(crate) fn native_os_get_all(
         range,
         count,
     };
-    request::issue(ctx, store_id, txn, &op)
+    request::issue(ctx, store_id, txn, op, None)
 }
 
 pub(crate) fn native_os_get_all_keys(
@@ -479,7 +461,7 @@ pub(crate) fn native_os_get_all_keys(
         range,
         count,
     };
-    request::issue(ctx, store_id, txn, &op)
+    request::issue(ctx, store_id, txn, op, None)
 }
 
 /// `delete(query)` (§6.4): key or range.
@@ -499,7 +481,7 @@ pub(crate) fn native_os_delete(
         store_name: store,
         query,
     };
-    request::issue(ctx, store_id, txn, &op)
+    request::issue(ctx, store_id, txn, op, None)
 }
 
 /// `clear()` (§6.6).
@@ -516,7 +498,7 @@ pub(crate) fn native_os_clear(
         db_name: db,
         store_name: store,
     };
-    request::issue(ctx, store_id, txn, &op)
+    request::issue(ctx, store_id, txn, op, None)
 }
 
 /// `count(query?)` (§6.5).
@@ -537,7 +519,7 @@ pub(crate) fn native_os_count(
         },
         range,
     };
-    request::issue(ctx, store_id, txn, &op)
+    request::issue(ctx, store_id, txn, op, None)
 }
 
 // ---------------------------------------------------------------------------

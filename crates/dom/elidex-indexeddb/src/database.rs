@@ -9,13 +9,13 @@
 use crate::backend::{BackendError, IdbBackend};
 use crate::transaction::{IdbTransaction, IdbTransactionMode};
 
-/// Result of [`decide_open`] and `open_database`.
+/// Result of [`decide_open`].
 #[derive(Debug)]
 pub enum IdbOpenResult {
     /// Database opened successfully at the requested version.
     Success(IdbDatabaseHandle),
-    /// An upgrade is needed. The caller must run the `upgradeneeded` callback
-    /// inside a versionchange transaction, then call `finish_upgrade()`.
+    /// An upgrade is needed: [`begin_upgrade`], then the `upgradeneeded`
+    /// callback, then [`finish_upgrade`].
     UpgradeNeeded {
         handle: IdbDatabaseHandle,
         old_version: u64,
@@ -86,19 +86,6 @@ pub fn decide_open(
         }),
         std::cmp::Ordering::Equal => Ok(IdbOpenResult::Success(handle)),
     }
-}
-
-/// [`decide_open`] that also writes the new version, outside any transaction.
-pub fn open_database(
-    backend: &IdbBackend,
-    db_name: &str,
-    version: Option<u64>,
-) -> Result<IdbOpenResult, BackendError> {
-    let result = decide_open(backend, db_name, version)?;
-    if let IdbOpenResult::UpgradeNeeded { new_version, .. } = result {
-        backend.set_version(db_name, new_version)?;
-    }
-    Ok(result)
 }
 
 /// The stage at which [`begin_upgrade`] failed.  No transaction is left open.
@@ -172,37 +159,16 @@ pub fn delete_step(backend: &IdbBackend, db_name: &str) -> Result<u64, BackendEr
     Ok(version)
 }
 
-/// Delete a database entirely: [`delete_step`] under the name the host calls.
-pub fn delete_database(backend: &IdbBackend, db_name: &str) -> Result<u64, BackendError> {
-    delete_step(backend, db_name)
-}
-
-/// Finish an upgrade by committing the version. Called after the `upgradeneeded`
-/// callback completes successfully. If the upgrade was aborted, call
-/// `abort_upgrade` instead.
+/// Finish an upgrade. Called after its transaction has committed.  An aborted
+/// upgrade needs nothing here: the rollback restores the version.
 pub fn finish_upgrade(
     backend: &IdbBackend,
     handle: &IdbDatabaseHandle,
 ) -> Result<(), BackendError> {
-    // Version was already set in open_database. This is a confirmation point
+    // The version was written by begin_upgrade. This is a confirmation point
     // that the upgrade transaction committed successfully.
     // In the full implementation, this is where we'd verify the transaction state.
     let _ = backend.get_version(&handle.db_name)?;
-    Ok(())
-}
-
-/// Abort an upgrade — revert to the old version.
-pub fn abort_upgrade(
-    backend: &IdbBackend,
-    handle: &IdbDatabaseHandle,
-    old_version: u64,
-) -> Result<(), BackendError> {
-    if old_version == 0 {
-        // Database was newly created — delete it entirely
-        backend.delete_database(&handle.db_name)?;
-    } else {
-        backend.set_version(&handle.db_name, old_version)?;
-    }
     Ok(())
 }
 
@@ -231,7 +197,7 @@ mod tests {
     #[test]
     fn open_new_database_triggers_upgrade() {
         let b = mem_backend();
-        let result = open_database(&b, "mydb", Some(1)).unwrap();
+        let result = decide_open(&b, "mydb", Some(1)).unwrap();
         match result {
             IdbOpenResult::UpgradeNeeded {
                 handle,
@@ -250,7 +216,7 @@ mod tests {
     #[test]
     fn open_new_database_default_version() {
         let b = mem_backend();
-        let result = open_database(&b, "mydb", None).unwrap();
+        let result = decide_open(&b, "mydb", None).unwrap();
         match result {
             IdbOpenResult::UpgradeNeeded { new_version, .. } => {
                 assert_eq!(new_version, 1);
@@ -263,7 +229,7 @@ mod tests {
     fn open_existing_same_version() {
         let b = mem_backend();
         b.set_version("mydb", 3).unwrap();
-        let result = open_database(&b, "mydb", Some(3)).unwrap();
+        let result = decide_open(&b, "mydb", Some(3)).unwrap();
         match result {
             IdbOpenResult::Success(handle) => {
                 assert_eq!(handle.version(), 3);
@@ -276,7 +242,7 @@ mod tests {
     fn open_existing_no_version_returns_current() {
         let b = mem_backend();
         b.set_version("mydb", 5).unwrap();
-        let result = open_database(&b, "mydb", None).unwrap();
+        let result = decide_open(&b, "mydb", None).unwrap();
         match result {
             IdbOpenResult::Success(handle) => {
                 assert_eq!(handle.version(), 5);
@@ -289,7 +255,7 @@ mod tests {
     fn open_existing_higher_version_triggers_upgrade() {
         let b = mem_backend();
         b.set_version("mydb", 2).unwrap();
-        let result = open_database(&b, "mydb", Some(5)).unwrap();
+        let result = decide_open(&b, "mydb", Some(5)).unwrap();
         match result {
             IdbOpenResult::UpgradeNeeded {
                 old_version,
@@ -307,14 +273,14 @@ mod tests {
     fn open_existing_lower_version_is_error() {
         let b = mem_backend();
         b.set_version("mydb", 5).unwrap();
-        let err = open_database(&b, "mydb", Some(3));
+        let err = decide_open(&b, "mydb", Some(3));
         assert!(matches!(err, Err(BackendError::VersionError(_))));
     }
 
     #[test]
     fn open_version_zero_is_error() {
         let b = mem_backend();
-        let err = open_database(&b, "mydb", Some(0));
+        let err = decide_open(&b, "mydb", Some(0));
         assert!(matches!(err, Err(BackendError::DataError(_))));
     }
 
@@ -325,7 +291,7 @@ mod tests {
         b.create_object_store("mydb", "store1", None, false)
             .unwrap();
 
-        let old_ver = delete_database(&b, "mydb").unwrap();
+        let old_ver = delete_step(&b, "mydb").unwrap();
         assert_eq!(old_ver, 3);
         assert_eq!(b.get_version("mydb").unwrap(), None);
     }
@@ -333,35 +299,8 @@ mod tests {
     #[test]
     fn delete_nonexistent_database() {
         let b = mem_backend();
-        let old_ver = delete_database(&b, "nope").unwrap();
+        let old_ver = delete_step(&b, "nope").unwrap();
         assert_eq!(old_ver, 0);
-    }
-
-    #[test]
-    fn abort_upgrade_new_db_deletes_it() {
-        let b = mem_backend();
-        let result = open_database(&b, "mydb", Some(1)).unwrap();
-        match result {
-            IdbOpenResult::UpgradeNeeded { handle, .. } => {
-                abort_upgrade(&b, &handle, 0).unwrap();
-                assert_eq!(b.get_version("mydb").unwrap(), None);
-            }
-            IdbOpenResult::Success(_) => panic!("expected UpgradeNeeded"),
-        }
-    }
-
-    #[test]
-    fn abort_upgrade_existing_db_reverts_version() {
-        let b = mem_backend();
-        b.set_version("mydb", 2).unwrap();
-        let result = open_database(&b, "mydb", Some(5)).unwrap();
-        match result {
-            IdbOpenResult::UpgradeNeeded { handle, .. } => {
-                abort_upgrade(&b, &handle, 2).unwrap();
-                assert_eq!(b.get_version("mydb").unwrap(), Some(2));
-            }
-            IdbOpenResult::Success(_) => panic!("expected UpgradeNeeded"),
-        }
     }
 
     #[test]

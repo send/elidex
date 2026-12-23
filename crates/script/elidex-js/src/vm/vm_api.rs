@@ -725,6 +725,8 @@ impl Vm {
                     let _ = txn.abort(old.conn());
                 }
             }
+            // As in `unbind`: a deletion asked of the old backend happens there.
+            self.inner.idb_run_waiting_deletions(&old);
             // Abort still-pending requests IN PLACE (Done + AbortError) rather
             // than dropping their state: a held `IDBRequest` wrapper must not
             // hang at `readyState === 'pending'` forever once its backend is

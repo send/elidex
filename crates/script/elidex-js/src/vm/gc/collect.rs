@@ -1218,6 +1218,8 @@ impl VmInner {
             #[cfg(feature = "engine")]
             idb_transaction_states: &self.idb_transaction_states,
             #[cfg(feature = "engine")]
+            idb_request_states: &self.idb_request_states,
+            #[cfg(feature = "engine")]
             dispatched_events: &self.dispatched_events,
         };
 

@@ -17,7 +17,7 @@ use super::{
     fire_idb_event, txn, value, DeferredOutcome, FireResult, IdbReadyState, IdbRequestState,
     IdbTxnState,
 };
-use elidex_indexeddb::{RequestOperation, RequestResult};
+use elidex_indexeddb::{IdbBackend, RequestOperation, RequestResult};
 
 /// Allocate a fresh `IDBRequest` (or `IDBOpenDBRequest` when `is_open`)
 /// wrapper + its side-store state.  Prototype is chosen so
@@ -50,88 +50,103 @@ pub(crate) fn create_request(
     id
 }
 
-/// Issue a plain store / index request sourced at `source` (a store or index
-/// handle) in `txn`: [`async_execute`] with no cursor and no existing request,
-/// returning the new `IDBRequest` as the method's result (§5.6).
+/// [`async_execute`] with a new request sourced at `source` in `txn`, returned
+/// as the method's result (§5.6 step 3).  `cursor` is that of the operation.
 pub(crate) fn issue(
     ctx: &mut NativeContext<'_>,
     source: ObjectId,
     txn: ObjectId,
-    op: &RequestOperation,
+    op: RequestOperation,
+    cursor: Option<ObjectId>,
 ) -> Result<JsValue, VmError> {
-    Ok(JsValue::Object(async_execute(
-        ctx,
-        Some(source),
-        Some(txn),
-        op,
-        None,
-        None,
-    )?))
+    let request = create_request(ctx.vm, Some(source), Some(txn), false);
+    async_execute(ctx, request, txn, op, cursor)?;
+    Ok(JsValue::Object(request))
 }
 
-/// A new request (`source`, `transaction`) whose outcome is the `error`
-/// `DOMException` for `err`: the way a backend failure that is not thrown at
-/// the call site reaches script (§5.6 step 5.6.3 delivers it as an `error`
-/// event; uncancelled, that aborts the transaction, §5.10).
-pub(crate) fn failed_request(
-    ctx: &mut NativeContext<'_>,
-    source: Option<ObjectId>,
-    transaction: Option<ObjectId>,
-    err: &elidex_indexeddb::BackendError,
-) -> ObjectId {
-    let exc = value::backend_error_to_dom_exception(ctx.vm, err);
-    stage_outcome(
-        ctx.vm,
-        source,
-        transaction,
-        DeferredOutcome::Error(exc),
-        None,
-    )
-}
-
-/// Run a request's backend operation and stage the request that delivers its
-/// result — the one entry for every store / index / cursor request (§5.6 step
-/// 5.2; prereq C plan D4).
+/// Place `op` as `request` on its transaction `txn` — the one entry for every
+/// store / index / cursor request (§5.6 steps 2 and 4).
 ///
 /// The method's synchronous steps (brand / active / writable checks, key
 /// conversion, value clone, the checks of the arguments) have already run at
 /// the call site; what reaches here is the backend-touching part as owned data.
-/// Under the current in-line scheduling the operation runs at once
-/// ([`RequestOperation::execute`]); the result is converted into the request's
-/// outcome ([`outcome_of`]) and handed to [`stage_outcome`].
+/// It runs at once if the transaction has started, and is recorded for
+/// [`txn::dispatch_start_transaction`] if not (§2.7.1: "the implementation must
+/// keep track of the requests and their order").
 ///
 /// `cursor` names the cursor the cursor variants run against (its
-/// `IdbCursorState::backend`); other operations ignore it.  `request`
-/// follows [`stage_outcome`] (`Some` for a cursor iteration re-fire and for
-/// the open of a cursor whose request was created first).
+/// `IdbCursorState::backend`); other operations have none.  `request` is new, or
+/// the cursor's own when it iterates.
 ///
 /// A failure of the operation is never thrown: it becomes the request's `error`
 /// outcome.
 pub(crate) fn async_execute(
     ctx: &mut NativeContext<'_>,
-    source: Option<ObjectId>,
-    transaction: Option<ObjectId>,
-    op: &RequestOperation,
+    request: ObjectId,
+    txn: ObjectId,
+    op: RequestOperation,
     cursor: Option<ObjectId>,
-    request: Option<ObjectId>,
-) -> Result<ObjectId, VmError> {
+) -> Result<(), VmError> {
     // Converting a query key can invoke an array getter that aborts
     // the transaction. Never execute an operation on that backend.
-    if let Some(txn) = transaction {
-        super::object_store::require_active(ctx, txn, "request")?;
-    }
+    super::object_store::require_active(ctx, txn, "request")?;
     let backend = ctx.vm.require_idb_backend()?;
+    let vm = &mut *ctx.vm;
+    let Some(st) = vm.idb_transaction_states.get_mut(&txn) else {
+        return Ok(());
+    };
+    st.request_list.push(request);
+    if st.start.has_begun() {
+        run_recorded(vm, &backend, request, &op, cursor);
+        return Ok(());
+    }
+    // Only an open: script gets the cursor of any other from an event, so after
+    // the start.
+    debug_assert!(cursor.is_none() || matches!(op, RequestOperation::CursorOpen));
+    if let Some(rs) = vm.idb_request_states.get_mut(&request) {
+        rs.pending_op = Some(op);
+        rs.deferred = cursor.map(|cursor_id| DeferredOutcome::CursorIteration { cursor_id });
+    }
+    Ok(())
+}
+
+/// Run the operation recorded on `request`, if there is one: a request placed
+/// after the start has already run.
+pub(super) fn run_pending(vm: &mut VmInner, backend: &IdbBackend, request: ObjectId) {
+    let Some(rs) = vm.idb_request_states.get_mut(&request) else {
+        return;
+    };
+    let Some(op) = rs.pending_op.take() else {
+        return;
+    };
+    let cursor = match rs.deferred {
+        Some(DeferredOutcome::CursorIteration { cursor_id }) => Some(cursor_id),
+        _ => None,
+    };
+    run_recorded(vm, backend, request, &op, cursor);
+}
+
+/// Perform `op` and queue the delivery of its result at `request` (§5.6 steps
+/// 5.2 and 5.6).  The request is in its transaction's request list, which keeps
+/// it while the result is converted.
+fn run_recorded(
+    vm: &mut VmInner,
+    backend: &IdbBackend,
+    request: ObjectId,
+    op: &RequestOperation,
+    cursor: Option<ObjectId>,
+) {
     let result = {
         let cursor_state = cursor
-            .and_then(|c| ctx.vm.idb_cursor_states.get_mut(&c))
+            .and_then(|c| vm.idb_cursor_states.get_mut(&c))
             .map(|st| &mut st.backend);
-        op.execute(&backend, cursor_state)
+        op.execute(backend, cursor_state)
     };
     let outcome = match result {
-        Ok(r) => outcome_of(ctx.vm, r, cursor),
-        Err(e) => DeferredOutcome::Error(value::backend_error_to_dom_exception(ctx.vm, &e)),
+        Ok(r) => outcome_of(vm, r, cursor),
+        Err(e) => DeferredOutcome::Error(value::backend_error_to_dom_exception(vm, &e)),
     };
-    Ok(stage_outcome(ctx.vm, source, transaction, outcome, request))
+    stage_outcome(vm, request, outcome);
 }
 
 /// Marshal an operation's owned [`RequestResult`] into the request's staged
@@ -169,7 +184,7 @@ pub(crate) fn outcome_of(
         // `expect` (release-abort entry, axes.md Axis 3): reachable only if a
         // `CursorMoved` result arrives with no cursor.  `CursorMoved` is
         // returned only by the cursor variants of `RequestOperation::execute`,
-        // each after `require_cursor` succeeded, i.e. after `async_execute`
+        // each after `require_cursor` succeeded, i.e. after `run_recorded`
         // passed a cursor whose state exists; every host caller of those
         // variants passes `Some(cursor_id)`.  Check:
         //   /usr/bin/grep -n "CursorMoved\|require_cursor(cursor)" \
@@ -184,63 +199,20 @@ pub(crate) fn outcome_of(
     }
 }
 
-/// Stage an already-decided `outcome` and queue its delivery (§5.6; §4.3 for
-/// factory results, which carry no transaction).
-///
-/// * `request == None` ⇒ the common case: create a fresh `IDBRequest`
-///   (`source` / `transaction` links), then proceed.
-/// * `request == Some(r)` ⇒ reuse `r` (reset its done flag to Pending) — the
-///   factory `open` / `deleteDatabase` flow (request created up-front to
-///   return synchronously) and the cursor iteration re-fire
-///   (`continue` / `advance`, plan §3 DR-1) both take this branch.
-///
-/// Only requests with a transaction join its request list (§5.6 step 4).
-pub(crate) fn stage_outcome(
-    vm: &mut VmInner,
-    source: Option<ObjectId>,
-    transaction: Option<ObjectId>,
-    outcome: DeferredOutcome,
-    request: Option<ObjectId>,
-) -> ObjectId {
-    let req = if let Some(r) = request {
-        // Reuse an existing request: reset it to a clean Pending state — clear
-        // the previous `result` / `error` so the §4.1 "result is undefined
-        // while pending" invariant holds and a stale prior result object is not
-        // kept artificially GC-rooted across the re-fire window (a re-fired
-        // cursor request, or a harmless reset of a just-created factory request).
-        if let Some(st) = vm.idb_request_states.get_mut(&r) {
-            st.ready_state = IdbReadyState::Pending;
-            st.result = JsValue::Undefined;
-            st.error = None;
-        }
-        r
-    } else {
-        // Keep the outcome rooted while its request is allocated.
-        let held = match &outcome {
-            DeferredOutcome::Success(v) => *v,
-            DeferredOutcome::Error(e) => JsValue::Object(*e),
-            DeferredOutcome::CursorIteration { cursor_id } => JsValue::Object(*cursor_id),
-        };
-        let mut roots = vm.push_stack_scope();
-        roots.stack.push(held);
-        create_request(&mut roots, source, transaction, false)
-    };
-    if let Some(st) = vm.idb_request_states.get_mut(&req) {
+/// Stage an already-decided `outcome` at `request` and queue its delivery (§5.6;
+/// §4.3 for factory results, which carry no transaction).  The request is reset
+/// to a clean Pending state first: a cursor's request still has the result of
+/// the iteration before (§4.1), which would also stay GC-rooted.
+pub(crate) fn stage_outcome(vm: &mut VmInner, request: ObjectId, outcome: DeferredOutcome) {
+    if let Some(st) = vm.idb_request_states.get_mut(&request) {
+        st.ready_state = IdbReadyState::Pending;
+        st.result = JsValue::Undefined;
+        st.error = None;
         st.deferred = Some(outcome);
     }
-    // §5.6 step 4: append to the request's OWN transaction's request list.
-    // Reading it from the request (rather than the `transaction` arg) unifies
-    // the create path (just set it) and the reuse path (factory open carries
-    // `None` → no push; a re-fired cursor carries its txn → re-push so
-    // auto-commit waits for the iteration).
-    let tid = vm.idb_request_states.get(&req).and_then(|s| s.transaction);
-    if let Some(tid) = tid {
-        if let Some(tx) = vm.idb_transaction_states.get_mut(&tid) {
-            tx.request_list.push(req);
-        }
-    }
-    vm.queue_task(PendingTask::IdbDeliver { request_id: req });
-    req
+    vm.queue_task(PendingTask::IdbDeliver {
+        request_id: request,
+    });
 }
 
 /// Drain step for [`PendingTask::IdbDeliver`]. For a transaction request,

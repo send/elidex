@@ -68,8 +68,17 @@ fn run(upgrade: &str, script: &str) -> String {
     run_with(upgrade, script, |_| {})
 }
 
-/// Makes every later read of the store `s` fail in the backend.
+/// Starts the transaction, which opens its cursor, and then makes every later
+/// read of the store `s` fail in the backend.
 fn drop_records(vm: &mut Vm) {
+    assert!(vm.inner.run_next_task());
+    assert!(
+        vm.inner
+            .idb_cursor_states
+            .values()
+            .all(|c| c.backend.current().is_some()),
+        "control: the cursor is at a record"
+    );
     let backend = vm.inner.ensure_idb_backend().unwrap();
     let table = backend.data_table("ops", "s");
     backend
@@ -296,12 +305,17 @@ fn x25_a_failure_while_committing_aborts_with_its_error() {
 
 /// X25 (ii): §5.5 step 6 for each request of the list.  That the first `put`
 /// succeeds is VM-defined too: its delivery comes before the one that aborts.
+/// (iii): the same when the transaction still waits for an earlier one at the
+/// `commit()`, so that the operations run and fail while it is committing.
 #[test]
 fn x25_the_requests_after_the_failed_one_are_aborted() {
-    assert_eq!(
-        run(
-            "db.createObjectStore('s').put(0, 1);",
-            "const tx = db.transaction('s', 'readwrite'), s = tx.objectStore('s');
+    for earlier in [
+        "",
+        "db.transaction('s', 'readwrite').objectStore('s').get(1);",
+    ] {
+        let script = format!(
+            "{earlier}
+             const tx = db.transaction('s', 'readwrite'), s = tx.objectStore('s');
              attempt('put', () => s.put(2, 2));
              const add = s.add(1, 1), last = s.put(3, 3);
              attempt('add', () => add);
@@ -309,11 +323,15 @@ fn x25_the_requests_after_the_failed_one_are_aborted() {
              tx.commit();
              dump(tx, ['keys', (s) => s.getAllKeys()]);
              tx.addEventListener('abort', () => __log.push(tx.error.name,
-                 'same error: ' + (add.error === last.error || add.error === tx.error)));",
-        ),
-        "put=2; add:request AbortError; last:request AbortError; abort; ConstraintError; \
-         same error: false; keys=[1]"
-    );
+                 'same error: ' + (add.error === last.error || add.error === tx.error)));"
+        );
+        assert_eq!(
+            run("db.createObjectStore('s').put(0, 1);", &script),
+            "put=2; add:request AbortError; last:request AbortError; abort; ConstraintError; \
+             same error: false; keys=[1]",
+            "after: {earlier}"
+        );
+    }
 }
 
 /// X29: §4.9 `continuePrimaryKey()` step 3 (the source is deleted) comes before
