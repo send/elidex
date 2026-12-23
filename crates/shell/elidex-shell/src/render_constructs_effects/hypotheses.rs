@@ -184,7 +184,7 @@ fn h6_pool_and_parent() {
         .unwrap_or(wrappers[0]);
     let live = p.dom.contains(wrapper);
     let parentless = live && p.dom.get_parent(wrapper).is_none();
-    let root = p.dom.root_entities().contains(&wrapper);
+    let root = p.dom.is_document_root(wrapper);
     Frame.report(
         "H6",
         "T",
