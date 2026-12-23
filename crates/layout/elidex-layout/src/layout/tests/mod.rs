@@ -7,6 +7,7 @@ use elidex_plugin::{CssSize, Dimension, LayoutBox, Point, Size, TrackSection};
 mod basic;
 mod break_progress;
 mod column_flex_cross;
+mod document_root;
 mod fixup_walk;
 mod fixup_walk_sets;
 mod flex_assignment;

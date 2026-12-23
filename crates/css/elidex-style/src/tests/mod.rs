@@ -64,6 +64,7 @@ fn registered_sheet_preserves_builtin_admission() {
 
 mod background;
 mod cascade;
+mod document_root;
 pub(crate) mod entered_children;
 mod flex_grammar;
 mod item_display;

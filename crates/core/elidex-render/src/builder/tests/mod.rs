@@ -8,6 +8,7 @@ mod basic;
 mod canvas;
 mod counter;
 mod display_types;
+mod document_root;
 mod font_selection;
 mod fragment_walk;
 mod inline_flow;
