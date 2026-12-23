@@ -4,6 +4,7 @@
 //! based on each element's `display` value. Re-exports shared types
 //! from `elidex-layout-block`.
 
+mod formatting;
 pub mod hit_test;
 mod layout;
 

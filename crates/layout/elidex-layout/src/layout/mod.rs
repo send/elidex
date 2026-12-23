@@ -4,6 +4,7 @@
 //! The public API is [`layout_tree`], which takes a styled DOM and produces
 //! layout boxes for the entire document.
 
+use crate::formatting::{formatting_context, FormattingContext};
 use elidex_ecs::{EcsDom, Entity};
 use elidex_layout_block::block::stack_block_children;
 use elidex_layout_block::positioned;
@@ -209,11 +210,11 @@ fn dispatch_inner(
             tests::TRACK_WIDTH.set(Some(input.containing.width));
         }
     }
-    let mut outcome = match style.display {
-        // display: contents — element generates no box (CSS Display Level 3 §2.8).
+    let mut outcome = match formatting_context(style) {
+        // display: contents — element generates no box (CSS Display Level 3 §2.5).
         // Children are promoted to the parent's formatting context via
         // flatten_contents(). Return a zero-size box at the given position.
-        Display::Contents => LayoutBox {
+        FormattingContext::Contents => LayoutBox {
             content: elidex_plugin::Rect::from_origin_size(input.offset, elidex_plugin::Size::ZERO),
             padding: elidex_plugin::EdgeSizes::default(),
             border: elidex_plugin::EdgeSizes::default(),
@@ -222,7 +223,7 @@ fn dispatch_inner(
             layout_generation: 0,
         }
         .into(),
-        Display::Flex | Display::InlineFlex => {
+        FormattingContext::Flex => {
             let formatter = elidex_layout_flex::layout_flex;
             #[cfg(test)]
             tests::record_flex_dispatch(
@@ -233,21 +234,19 @@ fn dispatch_inner(
             );
             formatter(dom, entity, effective_input, dispatch_layout_child)
         }
-        Display::Grid | Display::InlineGrid => {
+        FormattingContext::Grid => {
             elidex_layout_grid::layout_grid(dom, entity, effective_input, dispatch_layout_child)
         }
-        Display::Table | Display::InlineTable => {
+        FormattingContext::Table => {
             elidex_layout_table::layout_table(dom, entity, effective_input, dispatch_layout_child)
         }
-        // CSS Multi-column L1: multicol containers have block display +
-        // column-count/column-width. Check before falling through to block.
-        _ if elidex_plugin::is_multicol(style) => elidex_layout_multicol::layout_multicol(
+        FormattingContext::Multicol => elidex_layout_multicol::layout_multicol(
             dom,
             entity,
             effective_input,
             dispatch_layout_child,
         ),
-        _ => elidex_layout_block::block::layout_block_inner(
+        FormattingContext::Block => elidex_layout_block::block::layout_block_inner(
             dom,
             entity,
             effective_input,
