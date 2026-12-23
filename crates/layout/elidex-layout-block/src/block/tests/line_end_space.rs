@@ -3,7 +3,7 @@
 
 use super::*;
 use elidex_ecs::InlineFlow;
-use elidex_plugin::{LineHeight, TextAlign, WhiteSpace};
+use elidex_plugin::{LineHeight, Position, TextAlign, WhiteSpace};
 use elidex_text::{measure_text, FontStyle, TextMeasureParams};
 
 const LINE: f32 = 20.0;
@@ -185,4 +185,40 @@ fn spaces_at_the_end_do_not_count_in_end_alignment() {
 fn spaces_at_the_end_get_no_justification() {
     let lines = line_with_two_spaces_at_its_end(TextAlign::Justify);
     assert_close(lines[0].1, width(" ") / 2.0);
+}
+
+/// Mistake this catches: going back from the space at the end past a positioned inline box,
+/// whose text is not in the runs of the paragraph.
+#[test]
+fn a_space_before_a_positioned_box_is_justified() {
+    let (mut dom, owner) = paragraph(TextAlign::Justify);
+    let first = text(&mut dom, owner, "1 ");
+    let positioned = ComputedStyle {
+        position: Position::Relative,
+        ..style(Display::Inline, WhiteSpace::Normal)
+    };
+    let positioned = child(&mut dom, owner, positioned);
+    let inner = text(&mut dom, positioned, "2");
+    text(&mut dom, owner, " 33333333");
+    let free = width(" ") / 2.0;
+    assert_eq!(height(&mut dom, owner, width("1 2") + free), 2.0 * LINE);
+    assert_close(lines(&dom, first)[0].1, free);
+    assert_close(lines(&dom, inner)[0].0[0].1, width("1 ") + free);
+}
+
+/// The space in the positioned box hangs, and so does the preserved one before it.
+#[test]
+fn a_positioned_box_with_only_a_space_hangs_at_the_end() {
+    let (mut dom, owner) = paragraph(TextAlign::Justify);
+    let first = inline(&mut dom, owner, WhiteSpace::PreWrap, "1 1 ");
+    let positioned = ComputedStyle {
+        position: Position::Relative,
+        ..style(Display::Inline, WhiteSpace::Normal)
+    };
+    let positioned = child(&mut dom, owner, positioned);
+    text(&mut dom, positioned, " ");
+    text(&mut dom, owner, "33333333");
+    let free = width(" ") / 2.0;
+    assert_eq!(height(&mut dom, owner, width("1 1") + free), 2.0 * LINE);
+    assert_close(lines(&dom, first)[0].1, free);
 }
