@@ -31,6 +31,17 @@ impl CssomEdges {
         let Some(hd) = host else {
             return edges;
         };
+        // The root pass already marks every interned active rule and sheet
+        // for a cached node. Without a removed tree there are no extra
+        // edges to build when every active owner has that direct root.
+        if hd.is_bound()
+            && hd.session().detached_rules.roots().is_empty()
+            && active
+                .keys()
+                .all(|&owner| hd.get_cached_wrapper(owner).is_some())
+        {
+            return edges;
+        }
         // Membership is unavailable between turns. Conservatively group
         // by owner until the next bound GC separates deleted subtrees.
         let members = if hd.is_bound() {
@@ -38,9 +49,6 @@ impl CssomEdges {
         } else {
             None
         };
-        if members.is_some_and(HashMap::is_empty) && active.is_empty() {
-            return edges;
-        }
         // An uninterned object can still be reachable through JavaScript.
         // Build both directions from the objects themselves.
         for (index, slot) in objects.iter().enumerate() {
