@@ -717,3 +717,27 @@ fn request_ctor_requires_new() {
 fn response_ctor_requires_new() {
     super::assert_ctor_requires_new("Response()", "Response");
 }
+
+#[test]
+fn response_status_text_checks_reason_phrase_at_both_entry_points() {
+    let mut vm = Vm::new();
+    for factory in ["new Response(null, init)", "Response.json(0, init)"] {
+        let source = format!(
+            r"((make) => {{
+                for (let i = 0; i < 256; i++) {{
+                    const statusText = String.fromCharCode(i);
+                    const valid = i === 9 || (i >= 32 && i !== 127);
+                    try {{
+                        const r = make({{statusText}});
+                        if (!valid || r.statusText !== statusText) return i;
+                    }} catch (e) {{
+                        if (valid || !(e instanceof TypeError)) return i;
+                    }}
+                }}
+                return make({{statusText: ''}}).statusText === '' ? -1 : 256;
+            }})(init => {factory})"
+        );
+        let mismatch = eval_number(&mut vm, &source);
+        assert!(mismatch < 0.0, "{factory} disagreed at byte {mismatch}");
+    }
+}

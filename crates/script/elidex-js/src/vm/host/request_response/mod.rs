@@ -540,8 +540,8 @@ impl VmInner {
 ///   `CustomOperation` or `MKCOL` pass through verbatim —
 ///   matches Chromium / Firefox).
 ///
-/// The forbidden-method check runs on the uppercased token so
-/// `connect` / `Trace` / `track` all reject case-insensitively.
+/// Fetch §2.2.1 forbids three methods regardless of ASCII case.
+/// `connect` / `Trace` / `track` all reject.
 /// Error messages are prefixed with `error_prefix` (e.g.
 /// `"Failed to construct 'Request'"` or
 /// `"Failed to execute 'fetch'"`) so the caller's reporting
@@ -550,12 +550,12 @@ pub(in crate::vm::host) fn validate_http_method(
     raw: &str,
     error_prefix: &str,
 ) -> Result<String, VmError> {
-    let upper = raw.to_ascii_uppercase();
-    if matches!(upper.as_str(), "CONNECT" | "TRACE" | "TRACK") {
+    if elidex_api_fetch::is_forbidden_method(raw) {
         return Err(VmError::type_error(format!(
             "{error_prefix}: '{raw}' HTTP method is unsupported."
         )));
     }
+    let upper = raw.to_ascii_uppercase();
     if matches!(
         upper.as_str(),
         "GET" | "HEAD" | "POST" | "PUT" | "DELETE" | "OPTIONS" | "PATCH"
