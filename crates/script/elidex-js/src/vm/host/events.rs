@@ -63,6 +63,66 @@ use super::super::{NativeFn, VmInner};
 use super::event_shapes::CORE_KEY_COUNT;
 
 impl VmInner {
+    /// DOM §2.2 composedPath() starts at the dispatch target. The plan
+    /// stores entities in capture order, so reverse them at the JS boundary.
+    /// Closed-tree filtering (steps 7–16) still needs per-listener visibility
+    /// (#11-shadow-slot-assignment-flat-tree).
+    pub(super) fn seed_composed_path(&mut self, event_id: ObjectId, path: &[elidex_ecs::Entity]) {
+        let elements = path
+            .iter()
+            .rev()
+            .map(|&entity| JsValue::Object(self.create_element_wrapper(entity)))
+            .collect();
+        let arr_id = self.create_array_object(elements);
+        if let ObjectKind::Event { composed_path, .. } = &mut self.get_object_mut(event_id).kind {
+            *composed_path = Some(arr_id);
+        }
+    }
+
+    /// DOM §2.9 invoke step 4 updates the internal endpoint. Only refresh
+    /// its JS mirror if the constructor's own data property is still intact.
+    pub(super) fn set_event_related_target(&mut self, event: ObjectId, entity: elidex_ecs::Entity) {
+        let obj = self.get_object(event);
+        let ObjectKind::Event {
+            related_target_bits: Some((_, last)),
+            ..
+        } = obj.kind
+        else {
+            return;
+        };
+        let next = entity.to_bits().get();
+        if last == next {
+            return;
+        }
+        let key = PropertyKey::String(self.well_known.related_target);
+        let Some((PropertyValue::Data(JsValue::Object(current)), PropertyAttrs::WEBIDL_RO)) =
+            obj.storage.get(key, &self.shapes)
+        else {
+            return;
+        };
+        // defineProperty can replace just the value, preserving every flag.
+        if !matches!(self.get_object(*current).kind, ObjectKind::HostObject { entity_bits } if entity_bits == last)
+        {
+            return;
+        }
+        let value = JsValue::Object(self.create_element_wrapper(entity));
+        // No DefineOwnProperty or setter. A missing slot cannot abort dispatch.
+        let Some(obj) = self.objects[event.0 as usize].as_mut() else {
+            return;
+        };
+        if let (
+            Some((slot, _)),
+            ObjectKind::Event {
+                related_target_bits: Some((_, written)),
+                ..
+            },
+        ) = (obj.storage.get_mut(key, &self.shapes), &mut obj.kind)
+        {
+            *slot = PropertyValue::Data(value);
+            *written = next;
+        }
+    }
+
     /// Populate `event_prototype` with the four event methods +
     /// `defaultPrevented` accessor.  This is the spec `Event.prototype`
     /// (WebIDL §2.2) — JS-visible via the `Event` global constructor
@@ -158,6 +218,12 @@ impl VmInner {
                 bubbles: event.bubbles,
                 composed: event.composed,
                 composed_path: None,
+                related_target_bits: match &event.payload {
+                    elidex_plugin::EventPayload::Focus(focus) => {
+                        focus.related_target.map(|bits| (bits, bits))
+                    }
+                    _ => None,
+                },
             },
             storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
             // Methods + `defaultPrevented` accessor inherited from the
@@ -172,25 +238,9 @@ impl VmInner {
         // relatedTarget wrapper allocations below.
         let mut g = self.push_temp_root(JsValue::Object(event_id));
 
-        // ---- composedPath internal slot ----
-        // If the dispatch path populated `event.composed_path` (the
-        // ECS-side propagation list), translate each Entity into its
-        // HostObject wrapper and seed the Event's `composed_path`
-        // slot with the resulting Array.  `composedPath()` returns
-        // this Array directly (identity-preserving).  Empty
-        // `composed_path` leaves the slot None — `composedPath()`'s
-        // lazy-allocate path then provides an empty Array on first
-        // call and caches it (per WHATWG DOM §2.9 identity rule).
+        // Keep empty paths lazy (#11-event-composed-path-fresh-array).
         if !event.composed_path.is_empty() {
-            let elements: Vec<JsValue> = event
-                .composed_path
-                .iter()
-                .map(|&entity| JsValue::Object(g.create_element_wrapper(entity)))
-                .collect();
-            let arr_id = g.create_array_object(elements);
-            if let ObjectKind::Event { composed_path, .. } = &mut g.get_object_mut(event_id).kind {
-                *composed_path = Some(arr_id);
-            }
+            g.seed_composed_path(event_id, &event.composed_path);
         }
 
         // ---- Assemble slot Vec in shape order ----
@@ -306,6 +356,23 @@ impl VmInner {
         // `bubbles` / `composed` are seeded here too so dispatch
         // reads the authoritative ctor-supplied values rather than
         // the JS-exposed (user-mutable) data properties.
+        // Read the constructor's validated payload before user code can
+        // alter its mirror. Non-ECS EventTargets keep their original value.
+        let key = PropertyKey::String(self.well_known.related_target);
+        let related_target_bits =
+            self.shapes[shape_id as usize]
+                .lookup(key)
+                .and_then(|(index, _)| {
+                    let PropertyValue::Data(JsValue::Object(other)) =
+                        payload_slots.get(usize::from(index).checked_sub(CORE_KEY_COUNT)?)?
+                    else {
+                        return None;
+                    };
+                    match self.get_object(*other).kind {
+                        ObjectKind::HostObject { entity_bits } => Some((entity_bits, entity_bits)),
+                        _ => None,
+                    }
+                });
         self.get_object_mut(id).kind = ObjectKind::Event {
             default_prevented: false,
             propagation_stopped: false,
@@ -316,6 +383,7 @@ impl VmInner {
             bubbles: init.bubbles,
             composed: init.composed,
             composed_path: None,
+            related_target_bits,
         };
         let timestamp_ms = self.start_instant.elapsed().as_secs_f64() * 1000.0;
         let mut slots: Vec<PropertyValue> =

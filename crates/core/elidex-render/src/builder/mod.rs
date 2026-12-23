@@ -30,7 +30,6 @@ use elidex_style::counter::CounterState;
 use elidex_text::FontDatabase;
 
 use crate::display_list::DisplayList;
-use crate::font_cache::FontCache;
 
 // Re-export sub-module items used across sibling modules.
 use crate::display_list::DisplayItem;
@@ -138,7 +137,6 @@ pub fn build_display_list_with_scroll(
     scroll_offset: Vector,
 ) -> DisplayList {
     let mut dl = DisplayList::default();
-    let mut font_cache = FontCache::new();
     let has_scroll = scroll_offset.x.abs() > f32::EPSILON || scroll_offset.y.abs() > f32::EPSILON;
 
     let canvas = canvas::Canvas::select(dom);
@@ -152,7 +150,6 @@ pub fn build_display_list_with_scroll(
     let mut ctx = PaintContext {
         dom,
         font_db,
-        font_cache: &mut font_cache,
         dl: &mut dl,
         caret_visible,
         scroll_offset,

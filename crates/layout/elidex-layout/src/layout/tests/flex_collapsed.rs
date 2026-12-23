@@ -103,6 +103,19 @@ fn the_other_items_get_the_free_space() {
     ]);
 }
 
+/// §9.7 step 4: flex factors with a sum below 1 take that part of the free space, here of the
+/// space that the collapsed item left.
+#[test]
+fn a_factor_below_one_takes_its_part_of_the_space_that_was_left() {
+    let collapsed = "width:100px;height:10px;visibility:collapse";
+    check(&[(
+        "width:300px",
+        &["flex:0.5;height:20px", collapsed],
+        20.,
+        &[[0., 0., 150., 20.], [0., 0., 0., 10.]],
+    )]);
+}
+
 /// The other item is 50 wide in the first round, which breaks its children into two lines.
 #[test]
 fn a_line_keeps_the_size_of_the_first_round() {

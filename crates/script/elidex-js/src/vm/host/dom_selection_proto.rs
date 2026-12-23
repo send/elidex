@@ -701,6 +701,7 @@ pub(in crate::vm) fn dispatch_selectionchange_if_pending(vm: &mut VmInner) -> bo
             bubbles: false,
             composed: false,
             composed_path: None,
+            related_target_bits: None,
         },
         storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
         prototype: event_proto,

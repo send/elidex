@@ -2295,6 +2295,7 @@ dependencies = [
  "elidex-plugin",
  "fontdb",
  "icu_properties",
+ "linebender_resource_handle",
  "rustybuzz",
  "unicode-normalization",
  "unicode-segmentation",

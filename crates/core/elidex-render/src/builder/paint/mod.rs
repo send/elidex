@@ -17,7 +17,6 @@ use elidex_plugin::{
 use elidex_text::{shape_text, to_fontdb_style, FontDatabase};
 
 use crate::display_list::{DisplayItem, DisplayList};
-use crate::font_cache::FontCache;
 
 pub(crate) use track::emit_track_background;
 
@@ -610,7 +609,6 @@ pub(crate) fn emit_list_marker_with_counter(
     style: &ComputedStyle,
     marker_text: &str,
     font_db: &FontDatabase,
-    font_cache: &mut FontCache,
     dl: &mut DisplayList,
 ) {
     let marker_size = style.font_size * MARKER_SIZE_FACTOR;
@@ -666,7 +664,6 @@ pub(crate) fn emit_list_marker_with_counter(
                 ascent,
                 color,
                 font_db,
-                font_cache,
                 dl,
             );
         }
@@ -687,7 +684,6 @@ fn emit_text_marker(
     ascent: f32,
     color: CssColor,
     font_db: &FontDatabase,
-    font_cache: &mut FontCache,
     dl: &mut DisplayList,
 ) {
     let marker_text = format!("{marker_text}.");
@@ -697,7 +693,7 @@ fn emit_text_marker(
     let Some(shaped) = shape_text(font_db, font_id, style.font_size, &marker_text) else {
         return;
     };
-    let Some((font_blob, font_index)) = font_cache.get(font_db, font_id) else {
+    let Some(font) = font_db.font_data(font_id) else {
         return;
     };
     let text_width: f32 = shaped.glyphs.iter().map(|g| g.x_advance).sum();
@@ -716,8 +712,7 @@ fn emit_text_marker(
     );
     dl.push(DisplayItem::Text {
         glyphs,
-        font_blob,
-        font_index,
+        font,
         font_size: style.font_size,
         color,
     });
