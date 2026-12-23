@@ -328,6 +328,19 @@ pub enum Medium {
     Print,
 }
 
+impl MediaEnvironment {
+    /// Set the output medium and CSS viewport. Device-backed callers supply
+    /// their resolution and preferences on top of this baseline.
+    pub fn for_viewport(viewport: elidex_plugin::Size, medium: Medium) -> Self {
+        Self {
+            medium,
+            viewport_width: f64::from(viewport.width),
+            viewport_height: f64::from(viewport.height),
+            ..Self::default()
+        }
+    }
+}
+
 impl Default for MediaEnvironment {
     /// A screen UA at 1024×768, 1dppx, no user preference — lets Slice-1 unit
     /// tests (and a rewired boa) construct an environment with no engine

@@ -42,6 +42,10 @@ rust:
   - 'Cargo.lock'
   # The files of the exit gates: a change to the table runs `check`, whose tests its rows name.
   - 'gates/**'
+  # The last step of `check`, the module it reads the table with, and the Python pin it installs from.
+  - 'scripts/gate_files.py'
+  - 'scripts/gate_results.py'
+  - '.tool-versions'
   # Either spelling rustup reads for the toolchain pin.
   - 'rust-toolchain.toml'
   - 'rust-toolchain'
@@ -57,9 +61,8 @@ rust:
   # which this file defines (fail-fast, test threads, the slow-test
   # liveness bound), so a change to it changes what that step does.
   - '.config/nextest.toml'
-  # No clippy config is tracked (ADR #36: no MSRV during development);
-  # one added at the root (either spelling clippy reads) changes what
-  # clippy checks, so it runs the jobs. Per-crate ones fall under crates/**.
+  # Root Clippy configuration affects every crate. Cover both spellings.
+  # Per-crate configuration falls under crates/**.
   - 'clippy.toml'
   - '.clippy.toml'
   # Likewise no cargo config is tracked; one added at the root (either

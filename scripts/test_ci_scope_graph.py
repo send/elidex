@@ -38,7 +38,6 @@ MISE_FILE = "mise.toml"
 # P3 (a): a path a gated local task names that its key does not hit. (path, reason)
 LOCAL_GATED_NOT_INPUT = (
     ("scripts/ci_change_set.py", "the change set `scripts/doc-changed.sh` reads to choose which crates to document; it selects, it is not an input of any cargo result. A filter entry would run GitHub's `check` for a change that checks nothing there (the same reason as `scripts/ci_scope.py`'s, which is in the complement's allow list)"),
-    (".tool-versions", "named by `scripts/doc-changed.sh`'s go-full list (every project config file mise 2026.12.5 reads) only to widen a doc that `ci-rust` already runs; the `rust` list does not hit it, and this PR does not change the filter file. A filter entry is a decision for the CI filter, not for the doc launcher"),
     ("scripts/ci-sweep.sh", "the sweep after `ci-rust`'s cargo tasks; it prunes `target/` and cannot change a cargo result. A filter entry would run GitHub's `check` for a change that checks nothing there (plan R7)"),
 )
 
@@ -306,10 +305,9 @@ class TestLiveScope(unittest.TestCase):
         self.assertEqual(len(got), 1, got)
         self.assertIn("scripts/doc-changed.sh", got[0])
         got = p3a_problems(mise, self.filters, self.paths, self.read, allow=())
-        self.assertEqual(len(got), 3, got)
-        self.assertIn(".tool-versions", got[0])
-        self.assertIn("scripts/ci-sweep.sh", got[1])
-        self.assertIn("scripts/ci_change_set.py", got[2])
+        self.assertEqual(len(got), 2, got)
+        self.assertIn("scripts/ci-sweep.sh", got[0])
+        self.assertIn("scripts/ci_change_set.py", got[1])
         # The same without the change set's entry: the module `scripts/doc-changed.sh` names is red.
         got = p3a_problems(mise, self.filters, self.paths, self.read, allow=tuple(e for e in LOCAL_GATED_NOT_INPUT if e[0] != "scripts/ci_change_set.py"))
         self.assertEqual(len(got), 1, got)
