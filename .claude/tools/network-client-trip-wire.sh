@@ -2,6 +2,7 @@
 # Cargo.lock records package names even for renamed, target-specific and
 # workspace-inherited dependencies. Check direct edges only. Clients in
 # tools (e.g. the crawler) are outside the browser transport.
+# This list covers known package names only. It is not exhaustive.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 check_clients() {
@@ -17,7 +18,7 @@ check_clients() {
             split($0, parts, /"/)
             split(parts[2], fields, / /)
             name = fields[1]
-            if (name ~ /^(reqwest|ureq|isahc|surf|attohttpc|minreq|curl|curl-sys|awc|hyper-tls|hyper-rustls|hreq|ehttp|http-client|rquest|wreq)$/ ||
+            if (name ~ /^(socket2|reqwest|ureq|isahc|surf|attohttpc|minreq|curl|curl-sys|awc|hyper-tls|hyper-rustls|hreq|ehttp|http-client|rquest|wreq)$/ ||
                 (owner != "\"elidex-net\"" && name ~ /^(hyper|hyper-util|tokio-tungstenite|tungstenite)$/)) {
                 print owner " uses " name " outside the shared HTTP transport" > "/dev/stderr"
                 failed = 1

@@ -182,11 +182,11 @@ impl TcpDial {
         }
     }
 
-    fn check(self, addresses: Vec<SocketAddr>) -> Result<CheckedAddrs, NetError> {
+    fn check(self, host: &str, addresses: Vec<SocketAddr>) -> Result<CheckedAddrs, NetError> {
         if addresses.is_empty() {
             return Err(NetError::new(
                 NetErrorKind::DnsFailure,
-                "no addresses found",
+                format!("no addresses found for {host}"),
             ));
         }
         if !self.allow_private {
@@ -196,9 +196,9 @@ impl TcpDial {
                     continue;
                 }
                 if elidex_plugin::url_security::is_private_ip(addr.ip()) {
-                    return Err(NetError::ssrf_blocked(
-                        "address rejected by connection policy",
-                    ));
+                    return Err(NetError::ssrf_blocked(format!(
+                        "{host} resolved to a private address"
+                    )));
                 }
             }
         }
@@ -208,12 +208,12 @@ impl TcpDial {
     async fn phase<T>(
         self,
         operation: impl std::future::Future<Output = std::io::Result<T>>,
-        message: &'static str,
+        message: impl FnOnce() -> String,
     ) -> Result<std::io::Result<T>, NetError> {
         if let Some(limit) = self.timeout {
             tokio::time::timeout(limit, operation)
                 .await
-                .map_err(|_| NetError::new(NetErrorKind::Timeout, message))
+                .map_err(|_| NetError::new(NetErrorKind::Timeout, message()))
         } else {
             Ok(operation.await)
         }
@@ -253,7 +253,7 @@ impl TcpDial {
         let addresses = if let Ok(ip) = literal.parse() {
             vec![SocketAddr::new(ip, port)]
         } else {
-            self.phase(resolve, "DNS resolution timed out")
+            self.phase(resolve, || format!("DNS resolution for {host} timed out"))
                 .await?
                 .map_err(|e| {
                     NetError::with_source(
@@ -263,17 +263,19 @@ impl TcpDial {
                     )
                 })?
         };
-        let checked = self.check(addresses)?;
-        self.phase(dial(checked), "TCP connection timed out")
-            .await?
-            .map_err(|e| {
-                let kind = if e.kind() == std::io::ErrorKind::ConnectionRefused {
-                    NetErrorKind::ConnectionRefused
-                } else {
-                    NetErrorKind::Other
-                };
-                NetError::with_source(kind, format!("failed to connect to {host}:{port}"), e)
-            })
+        let checked = self.check(host, addresses)?;
+        self.phase(dial(checked), || {
+            format!("connection to {host}:{port} timed out")
+        })
+        .await?
+        .map_err(|e| {
+            let kind = if e.kind() == std::io::ErrorKind::ConnectionRefused {
+                NetErrorKind::ConnectionRefused
+            } else {
+                NetErrorKind::Other
+            };
+            NetError::with_source(kind, format!("failed to connect to {host}:{port}"), e)
+        })
     }
 }
 
@@ -357,10 +359,12 @@ mod tests {
                     .await
                     .unwrap_err();
                 assert_eq!(err.kind, NetErrorKind::SsrfBlocked);
+                assert_eq!(err.message, "example.org resolved to a private address");
             }
         }
-        let err = TcpDial::STREAM.check(vec![]).err().unwrap();
+        let err = TcpDial::STREAM.check("example.org", vec![]).err().unwrap();
         assert_eq!(err.kind, NetErrorKind::DnsFailure);
+        assert_eq!(err.message, "no addresses found for example.org");
         let other = addr("[2606:4700:4700::1111]:81");
         let selected = TcpDial::STREAM
             .connect_with(
@@ -398,13 +402,23 @@ mod tests {
                 assert_eq!(result.unwrap(), [expected]);
             }
         }
-        assert!(TcpDial::LOOPBACK.check(vec![addr("10.0.0.1:80")]).is_err());
+        assert!(TcpDial::LOOPBACK
+            .check("example.org", vec![addr("10.0.0.1:80")])
+            .is_err());
     }
 
     #[tokio::test(start_paused = true)]
     async fn http_limits_each_phase_once_for_all_candidates() {
         let config = ConnectorConfig::default();
         let dial = TcpDial::http(&config);
+        let dns = dial
+            .connect_with("example.org", 80, std::future::pending(), |_| {
+                std::future::ready(Ok(()))
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(dns.kind, NetErrorKind::Timeout);
+        assert_eq!(dns.message, "DNS resolution for example.org timed out");
         let start = tokio::time::Instant::now();
         let err = dial
             .connect_with(
@@ -419,6 +433,7 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(err.kind, NetErrorKind::Timeout);
+        assert_eq!(err.message, "connection to example.org:80 timed out");
         assert_eq!(
             start.elapsed(),
             config.connect_timeout + Duration::from_secs(1)
