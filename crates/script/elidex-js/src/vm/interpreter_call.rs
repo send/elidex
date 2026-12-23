@@ -544,10 +544,10 @@ impl VmInner {
         let is_generator = compiled.is_generator;
         let is_async = compiled.is_async;
         let has_rest_param = compiled.has_rest_param;
-        let new_instance = if compiled.is_derived_ctor {
-            None
+        let (this_env, new_instance) = if compiled.is_derived_ctor {
+            (this_env.defer_derived_binding(), None)
         } else {
-            new_instance
+            (this_env, new_instance)
         };
         // Class-ctor frames carry `home_class = Some(closure_id)` so
         // `Op::SuperCall` ([C13] SuperCall) resolves the super class

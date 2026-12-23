@@ -297,7 +297,7 @@ fn classify(kind: &ObjectKind) -> CloneKind {
         ObjectKind::Function(_)
         | ObjectKind::NativeFunction(_)
         | ObjectKind::BoundFunction { .. }
-        | ObjectKind::ThisEnvironment(_)
+        | ObjectKind::ThisEnvironment(..)
         | ObjectKind::ReadableStreamStartStep { .. }
         | ObjectKind::ReadableStreamPullStep { .. }
         | ObjectKind::ReadableStreamCancelStep { .. } => CloneKind::Unclonable("Function"),

@@ -1158,10 +1158,6 @@ impl VmInner {
             Err(VmError::type_error(
                 "Derived constructor must return an object or undefined",
             ))
-        } else if frame.new_instance.is_none() {
-            Err(VmError::reference_error(
-                "Missing super() in derived constructor",
-            ))
         } else {
             self.this_binding(&frame.this_env)?
         };

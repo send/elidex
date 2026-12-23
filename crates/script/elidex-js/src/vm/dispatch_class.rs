@@ -41,9 +41,7 @@ impl VmInner {
     /// resolves the super class via `home_class.[[Prototype]]`
     /// (\[C13\] GetSuperConstructor), dispatches `[[Construct]]` with
     /// the outer frame's `new_target` propagated unchanged, and
-    /// substitutes the current frame's this-binding + `new_instance`
-    /// to the returned object so subsequent reads see the
-    /// super-initialized receiver.
+    /// installs the returned object in the shared this-environment.
     pub(super) fn op_super_call(&mut self, argc: usize) -> Result<(), VmError> {
         let start = self
             .stack
@@ -56,9 +54,7 @@ impl VmInner {
 
     fn dispatch_super_inner(&mut self, args: &[JsValue]) -> Result<(), VmError> {
         let frame_idx = self.frames.len() - 1;
-        let home = self.frames[frame_idx]
-            .home_class
-            .ok_or_else(|| VmError::syntax_error("'super' keyword unexpected here"))?;
+        let (home, new_target, receiver) = self.super_receiver(&self.frames[frame_idx])?;
         // GetSuperConstructor (ECMA-262 §13.3.7.2): home.[[Prototype]],
         // an Object or `null`.  The read does not refuse: SuperCall
         // Evaluation (§13.3.7.1) step 5's IsConstructor, `null` included,
@@ -67,20 +63,6 @@ impl VmInner {
             .get_object(home)
             .prototype
             .map_or(JsValue::Null, JsValue::Object);
-        // Propagate the outer frame's new_target unchanged — \[C13\]
-        // SuperCall "GetNewTarget" returns the outermost-invoked
-        // class regardless of nesting. Derived-ctor frames carry
-        // `CallMode::Construct { new_target }` by construction (the
-        // `Call` fallback is defensive only — a `super()` reached
-        // via a non-ctor frame would already be a SyntaxError at the
-        // `home_class` check above).
-        let new_target = match self.frames[frame_idx].mode {
-            CallMode::Construct { new_target } => new_target,
-            CallMode::Call => home,
-        };
-        // The receiver handed to the pre-allocation contract: the frame's
-        // this-binding, read through its record (`vm/frame.rs`).
-        let receiver = self.this_binding(&self.frames[frame_idx].this_env)??;
         let pre_alloc = match receiver {
             JsValue::Object(id) => Some(id),
             _ => None,
@@ -95,16 +77,9 @@ impl VmInner {
             pre_alloc,
         )?;
 
-        // Substitute the outer frame's `this`/`new_instance` to the
-        // super-returned object so subsequent reads (e.g.
-        // `this.tagName` after `super()`) see the spec receiver.  The
-        // `this` write goes into the frame's record, so an arrow created
-        // before `super()` (sharing the record) sees it too.  Today's
-        // pre-allocation swap, not BindThisValue.
-        let frame_idx = self.frames.len() - 1;
-        if let JsValue::Object(id) = result {
+        // Update the shared record, including when an arrow called super().
+        if matches!(result, JsValue::Object(_)) {
             self.overwrite_this_for_pre_allocation(frame_idx, result)?;
-            self.frames[frame_idx].new_instance = Some(id);
         }
 
         self.stack.push(result);

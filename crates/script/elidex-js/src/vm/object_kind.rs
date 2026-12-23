@@ -240,7 +240,7 @@ pub enum ObjectKind {
     /// one at the script entry frame), shared by a non-arrow call frame and the arrows
     /// created in it that observe it (`vm/frame.rs`).  Internal: never a
     /// `JsValue`, reached only through a `ThisEnvId` handle.
-    ThisEnvironment(ThisEnvironment),
+    ThisEnvironment(ThisEnvironment, Option<(ObjectId, ObjectId)>),
     /// Per-item fulfill/reject step for a combinator.  Stores the shared
     /// state handle + the index the callback should write, so the native
     /// function pointer itself stays stateless.

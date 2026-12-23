@@ -409,3 +409,105 @@ fn derived_completion_before_frame_teardown() {
         "class Base { constructor(){return 1} } new Base() instanceof Base"
     ));
 }
+
+#[test]
+fn derived_binding_gate() {
+    assert!(super::eval_bool(
+        "class A {} class B extends A {
+           constructor() { try { this.x } catch (e) { super() } }
+         } new B() instanceof B"
+    ));
+}
+
+#[test]
+fn derived_binding_arrow_and_finally() {
+    assert!(super::eval_bool(
+        "let caught = 0;
+         class A { constructor(){return {x:7}} }
+         class B extends A {
+           constructor() {
+             const read = () => this;
+             try { read() } catch(e) { if(e instanceof ReferenceError) caught++ }
+             try { try { this.x } finally { super() } }
+             catch(e) { if(e instanceof ReferenceError) caught++ }
+             this.ok = read() === this && read().x === 7;
+           }
+         }
+         new B().ok && caught === 2"
+    ));
+}
+
+#[test]
+fn derived_binding_arrow_super() {
+    assert!(super::eval_bool(
+        "class A { constructor(){this.target=new.target} }
+         class B extends A { constructor(){ const f=()=>super(); f() } }
+         class C extends B {} new C().target === C"
+    ));
+}
+
+#[test]
+fn derived_binding_synchronous_construct() {
+    use crate::vm::{
+        construct_admission::ConstructEntry,
+        value::{CallMode, JsValue},
+        Vm,
+    };
+    let mut vm = Vm::new();
+    let JsValue::Object(ctor) = vm
+        .eval(
+            "class A {} class B extends A {
+        constructor(){try {this.x} catch(e){super();this.ok=e instanceof ReferenceError}}
+    } B",
+        )
+        .unwrap()
+    else {
+        panic!()
+    };
+    // Reflect.construct is pending (#11-vm-proxy-reflect). Exercise its
+    // synchronous Construct entry with the same constructor and newTarget.
+    let obj = vm
+        .inner
+        .construct_synchronous(
+            JsValue::Object(ctor),
+            ConstructEntry::New,
+            JsValue::Undefined,
+            &[],
+            CallMode::Construct { new_target: ctor },
+            None,
+        )
+        .unwrap();
+    vm.set_global("B", JsValue::Object(ctor));
+    vm.set_global("result", obj);
+    assert_eq!(
+        vm.eval("result.ok && result instanceof B").unwrap(),
+        JsValue::Boolean(true)
+    );
+}
+
+#[test]
+fn derived_binding_escaped_super_survives_gc() {
+    use crate::vm::{value::JsValue, Vm};
+    let mut vm = Vm::new();
+    vm.eval(
+        "
+        class A {constructor(){this.ok=new.target===B}}
+        class B extends A {
+            constructor(){return {init:()=>super(),read:()=>this}}
+        }
+        globalThis.pair=new B()",
+    )
+    .unwrap();
+    vm.inner.collect_garbage();
+    assert_eq!(
+        vm.eval(
+            "
+        let caught=false;
+        try {pair.read()} catch(e){caught=e instanceof ReferenceError}
+        const receiver=pair.init();
+        caught && receiver.ok && pair.read()===receiver"
+        )
+        .unwrap(),
+        JsValue::Boolean(true)
+    );
+}

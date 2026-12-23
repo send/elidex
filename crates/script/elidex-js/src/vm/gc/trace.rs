@@ -256,7 +256,11 @@ pub(super) fn trace_work_list(
                     mark_object(env.object_id(), obj_marks, work);
                 }
             }
-            ObjectKind::ThisEnvironment(record) => {
+            ObjectKind::ThisEnvironment(record, constructor) => {
+                if let Some((home, target)) = constructor {
+                    mark_object(*home, obj_marks, work);
+                    mark_object(*target, obj_marks, work);
+                }
                 if let Some(v) = record.traced_value() {
                     mark_value(v, obj_marks, work);
                 }
