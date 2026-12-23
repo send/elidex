@@ -6,9 +6,9 @@ use hashbrown::HashMap;
 /// insertion of the same key appears at the end (OrdinaryOwnPropertyKeys).
 #[derive(Default)]
 pub struct PropertyDictionary {
-    /// Hashes the number of an interned name or a symbol, never the text: a page
-    /// affects only the order in which numbers are handed out. The hasher makes
-    /// no claim of resistance to chosen collisions, so do not use it for strings.
+    /// Hashes the number of an interned name or a symbol, never the text. A page
+    /// can choose which of those numbers become keys. The hasher is seeded but
+    /// claims no resistance to chosen collisions, so do not use it for strings.
     positions: HashMap<PropertyKey, usize>,
     entries: Vec<Option<(PropertyKey, Property)>>,
 }

@@ -60,7 +60,7 @@ fn prototype_and_constructor_descriptors() {
     assert!(eval_bool("Function.prototype.constructor === Function"));
 }
 
-/// ECMA-262 §17: the global binding is an own property of the global object,
+/// ECMA-262 §18: the global binding is an own property of the global object,
 /// { writable: true, enumerable: false, configurable: true }.
 #[test]
 fn global_binding_is_writable_and_not_enumerable() {
@@ -77,7 +77,7 @@ fn global_binding_is_writable_and_not_enumerable() {
     assert!(eval_bool("Function = 1; Function === 1"));
 }
 
-/// ECMA-262 §20.2.2 (`length` is 1), §17 (`name`, and the attributes of both).
+/// ECMA-262 §20.2.2 (`length` is 1), §18 (`name`, and the attributes of both).
 #[test]
 fn length_and_name() {
     for (key, value) in [("length", "1"), ("name", "Function")] {
@@ -172,7 +172,7 @@ fn script_goes_on_after_the_type_error() {
 }
 
 /// ECMA-262 §20.2.3.4: the intrinsic link does not go through the global
-/// binding, which is configurable (§17) and can be deleted.
+/// binding, which is configurable (§18) and can be deleted.
 #[test]
 fn losing_the_global_keeps_the_constructor() {
     assert_eq!(
