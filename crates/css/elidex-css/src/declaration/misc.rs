@@ -6,7 +6,7 @@ use cssparser::{Parser, Token};
 use elidex_plugin::{CssValue, LengthUnit};
 
 use elidex_plugin::css_resolve::strict::{
-    parse_length_or_percentage, parse_non_negative_length_or_percentage,
+    parse_length_or_percentage, parse_non_negative_length_or_percentage, parse_scalar_box_length,
 };
 
 use super::{parse_value_property, try_keyword_value, try_parse_keyword};
@@ -29,7 +29,7 @@ pub(super) fn parse_border_radius(input: &mut Parser) -> Vec<Declaration> {
         .try_parse(|i| -> Result<Vec<Declaration>, ()> {
             let mut values = Vec::with_capacity(4);
             for _ in 0..4 {
-                match i.try_parse(parse_non_negative_length_or_percentage) {
+                match i.try_parse(parse_scalar_box_length) {
                     Ok(val) => {
                         if matches!(val, CssValue::Percentage(_)) {
                             return Err(());
@@ -581,14 +581,14 @@ pub(super) fn parse_vertical_align(input: &mut Parser) -> Vec<Declaration> {
 pub(super) fn parse_border_spacing(input: &mut Parser) -> Vec<Declaration> {
     input
         .try_parse(|i| -> Result<Vec<Declaration>, ()> {
-            let h = parse_non_negative_length_or_percentage(i)?;
+            let h = parse_scalar_box_length(i)?;
             // Reject percentages (CSS 2.1 border-spacing only accepts lengths).
             if matches!(h, CssValue::Percentage(_)) {
                 return Err(());
             }
             let v = i
                 .try_parse(|i2| {
-                    let v = parse_non_negative_length_or_percentage(i2)?;
+                    let v = parse_scalar_box_length(i2)?;
                     if matches!(v, CssValue::Percentage(_)) {
                         return Err(());
                     }

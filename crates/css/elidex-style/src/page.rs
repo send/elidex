@@ -161,6 +161,93 @@ fn prepare_geometry(
     )
 }
 
+/// Compute the bounding area `(x, y, width, height)` for a margin box.
+///
+/// CSS Paged Media L3 §5, Table 1 defines 16 margin box positions:
+///
+/// ```text
+/// ┌──────────┬──────────┬──────────┬──────────┬──────────┐
+/// │ TL corner│ top-left │top-center│top-right │ TR corner│
+/// ├──────────┼──────────┴──────────┴──────────┼──────────┤
+/// │ left-top │                                │ right-top│
+/// ├──────────┤                                ├──────────┤
+/// │left-mid  │       content area             │ right-mid│
+/// ├──────────┤                                ├──────────┤
+/// │left-btm  │                                │right-btm │
+/// ├──────────┼──────────┬──────────┬──────────┼──────────┤
+/// │ BL corner│ bot-left │bot-center│bot-right │ BR corner│
+/// └──────────┴──────────┴──────────┴──────────┴──────────┘
+/// ```
+#[must_use]
+pub fn margin_box_area(
+    position: &str,
+    page_width: f32,
+    page_height: f32,
+    margins: &EdgeSizes,
+) -> (f32, f32, f32, f32) {
+    let content_x = margins.left;
+    let content_y = margins.top;
+    let content_w = (page_width - margins.left - margins.right).max(0.0);
+    let content_h = (page_height - margins.top - margins.bottom).max(0.0);
+    let third_w = content_w / 3.0;
+    let third_h = content_h / 3.0;
+
+    match position {
+        // Top edge (3 boxes split content width into thirds)
+        "top-left" => (content_x, 0.0, third_w, margins.top),
+        "top-center" => (content_x + third_w, 0.0, third_w, margins.top),
+        "top-right" => (content_x + 2.0 * third_w, 0.0, third_w, margins.top),
+
+        // Bottom edge (3 boxes split content width into thirds)
+        "bottom-left" => (content_x, content_y + content_h, third_w, margins.bottom),
+        "bottom-center" => (
+            content_x + third_w,
+            content_y + content_h,
+            third_w,
+            margins.bottom,
+        ),
+        "bottom-right" => (
+            content_x + 2.0 * third_w,
+            content_y + content_h,
+            third_w,
+            margins.bottom,
+        ),
+
+        // Left edge (3 boxes split content height into thirds)
+        "left-top" => (0.0, content_y, margins.left, third_h),
+        "left-middle" => (0.0, content_y + third_h, margins.left, third_h),
+        "left-bottom" => (0.0, content_y + 2.0 * third_h, margins.left, third_h),
+
+        // Right edge (3 boxes split content height into thirds)
+        "right-top" => (content_x + content_w, content_y, margins.right, third_h),
+        "right-middle" => (
+            content_x + content_w,
+            content_y + third_h,
+            margins.right,
+            third_h,
+        ),
+        "right-bottom" => (
+            content_x + content_w,
+            content_y + 2.0 * third_h,
+            margins.right,
+            third_h,
+        ),
+
+        // 4 corner boxes (intersection of margin strips)
+        "top-left-corner" => (0.0, 0.0, margins.left, margins.top),
+        "top-right-corner" => (content_x + content_w, 0.0, margins.right, margins.top),
+        "bottom-left-corner" => (0.0, content_y + content_h, margins.left, margins.bottom),
+        "bottom-right-corner" => (
+            content_x + content_w,
+            content_y + content_h,
+            margins.right,
+            margins.bottom,
+        ),
+
+        _ => (0.0, 0.0, 0.0, 0.0),
+    }
+}
+
 fn prepare_boxes(page: &mut PreparedPage, em_base: f32, root_font_size: f32, viewport: Size) {
     let parent = ComputedStyle {
         font_size: em_base,
@@ -171,7 +258,10 @@ fn prepare_boxes(page: &mut PreparedPage, em_base: f32, root_font_size: f32, vie
         root_font_size,
         viewport,
     };
-    for (_, slot) in &mut page.boxes {
+    for (position, slot) in &mut page.boxes {
+        let sheet = page.geometry.sheet;
+        let (_, _, width, height) =
+            margin_box_area(position, sheet.width, sheet.height, &page.geometry.margins);
         let values = slot
             .properties
             .iter()
@@ -185,11 +275,13 @@ fn prepare_boxes(page: &mut PreparedPage, em_base: f32, root_font_size: f32, vie
             CssValue::Length(font, LengthUnit::Px),
         ));
         for decl in &mut slot.properties {
-            if let CssValue::Length(n, u) = decl.value {
-                decl.value = CssValue::Length(
-                    elidex_plugin::css_resolve::resolve_length(n, u, &ctx),
-                    LengthUnit::Px,
-                );
+            let base = if decl.property == "height" {
+                height
+            } else {
+                width
+            };
+            if let Some(px) = length(&decl.value, base, &ctx) {
+                decl.value = CssValue::Length(px, LengthUnit::Px);
             }
         }
     }
