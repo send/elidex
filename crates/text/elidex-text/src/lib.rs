@@ -11,6 +11,6 @@ pub use elidex_linebreak::{find_break_opportunities, trim_mandatory_break, Break
 pub use elidex_shaping::{
     apply_text_transform, is_word_separator, measure_on_axis, measure_text, shape_runs, shape_text,
     shape_text_vertical, shape_text_vertical_sideways, to_fontdb_style, transform_with_source,
-    FontDatabase, FontId, FontMetrics, FontStyle, ShapeAxis, ShapedGlyph, ShapedRun, ShapedText,
-    ShapedTextWithFonts, TextMeasureParams, TextMetrics, UnicodeSegmentation,
+    FontData, FontDatabase, FontId, FontMetrics, FontStyle, ShapeAxis, ShapedGlyph, ShapedRun,
+    ShapedText, ShapedTextWithFonts, TextMeasureParams, TextMetrics, UnicodeSegmentation,
 };

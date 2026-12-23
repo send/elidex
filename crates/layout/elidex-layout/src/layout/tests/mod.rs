@@ -13,6 +13,8 @@ mod document_root;
 mod fixup_walk;
 mod fixup_walk_sets;
 mod flex_assignment;
+mod flex_collapsed;
+mod flexible_lengths;
 mod formatting_contexts;
 mod fragmentation;
 mod grid_alignment;

@@ -11,7 +11,7 @@ use elidex_plugin::transform_math::{
     apply_affine, compute_element_transform, invert_affine, is_affine_identity, mul_affine,
     resolve_child_perspective, Perspective, IDENTITY,
 };
-use elidex_plugin::{ComputedStyle, Display, LayoutBox, Point, Vector};
+use elidex_plugin::{ComputedStyle, Display, LayoutBox, Point, Vector, Visibility};
 
 /// Result of a hit test.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -168,7 +168,9 @@ fn hit_test_subtree(
         } else {
             hit
         };
-        if bb.contains(test_pt) && !(is_table_row_track(display) && cell_is_hit(dom, entity, pass))
+        if can_be_hit(style_opt.as_deref())
+            && bb.contains(test_pt)
+            && !(is_table_row_track(display) && cell_is_hit(dom, entity, pass))
         {
             pass.result = Some(HitTestResult { entity });
         }
@@ -198,6 +200,12 @@ fn hit_test_subtree(
     } else {
         hit_test_non_sc(dom, entity, query, pass, depth, child_ctx);
     }
+}
+
+/// Whether a box with this style takes hits. An invisible one does not (CSS Display 4 §6),
+/// but its descendants have their own `visibility`. A box without a style is visible.
+fn can_be_hit(style: Option<&ComputedStyle>) -> bool {
+    style.is_none_or(|style| style.visibility == Visibility::Visible)
 }
 
 /// Whether the hit so far is in a cell of the table that `track`, a row or a row group,
@@ -451,6 +459,119 @@ mod tests {
         let _ = dom.append_child(doc, e);
         set_layout(&mut dom, e, 50.0, 50.0, 0.0, 0.0);
         assert_eq!(hit_test(&dom, Point::new(50.0, 50.0)), None);
+    }
+
+    /// An element with a box and a `visibility`.
+    fn boxed(dom: &mut EcsDom, parent: Entity, rect: Rect, visibility: Visibility) -> Entity {
+        let e = elem(dom, "div");
+        let _ = dom.append_child(parent, e);
+        let style = ComputedStyle {
+            display: Display::Block,
+            visibility,
+            ..Default::default()
+        };
+        let _ = dom.world_mut().insert_one(e, style);
+        set_layout(
+            dom,
+            e,
+            rect.origin.x,
+            rect.origin.y,
+            rect.size.width,
+            rect.size.height,
+        );
+        e
+    }
+
+    #[test]
+    fn invisible_box_no_hit() {
+        for visibility in [Visibility::Hidden, Visibility::Collapse] {
+            let mut dom = EcsDom::new();
+            let doc = dom.create_document_root();
+            let rect = Rect::new(0.0, 0.0, 100.0, 100.0);
+            let behind = boxed(&mut dom, doc, rect, Visibility::Visible);
+            let _invisible = boxed(&mut dom, doc, rect, visibility);
+            let hit = hit_test(&dom, Point::new(50.0, 50.0));
+            assert_eq!(hit, Some(HitTestResult { entity: behind }));
+        }
+    }
+
+    #[test]
+    fn visible_child_of_invisible_box_hit() {
+        let mut dom = EcsDom::new();
+        let doc = dom.create_document_root();
+        let outer = Rect::new(0.0, 0.0, 100.0, 100.0);
+        let inner = Rect::new(20.0, 20.0, 20.0, 20.0);
+        let behind = boxed(&mut dom, doc, outer, Visibility::Visible);
+        let hidden = boxed(&mut dom, doc, outer, Visibility::Hidden);
+        let child = boxed(&mut dom, hidden, inner, Visibility::Visible);
+        let hit = |x, y| hit_test(&dom, Point::new(x, y)).map(|hit| hit.entity);
+        assert_eq!(hit(30.0, 30.0), Some(child));
+        assert_eq!(hit(60.0, 60.0), Some(behind));
+    }
+
+    /// Each box counts by its own value.
+    #[test]
+    fn invisible_child_of_visible_box_no_hit() {
+        let mut dom = EcsDom::new();
+        let doc = dom.create_document_root();
+        let rect = Rect::new(0.0, 0.0, 100.0, 100.0);
+        let parent = boxed(&mut dom, doc, rect, Visibility::Visible);
+        let _child = boxed(&mut dom, parent, rect, Visibility::Hidden);
+        let hit = hit_test(&dom, Point::new(50.0, 50.0));
+        assert_eq!(hit, Some(HitTestResult { entity: parent }));
+    }
+
+    /// An inline box with text, and a replaced box, in a line of a visible block.
+    #[test]
+    fn invisible_inline_and_replaced_box_no_hit() {
+        for (tag, visibility) in [
+            ("span", Visibility::Visible),
+            ("span", Visibility::Hidden),
+            ("iframe", Visibility::Visible),
+            ("iframe", Visibility::Hidden),
+        ] {
+            let mut dom = EcsDom::new();
+            let doc = dom.create_document_root();
+            let fonts = ["Arial", "Helvetica", "Liberation Sans", "DejaVu Sans"];
+            let style = |display, visibility| ComputedStyle {
+                display,
+                visibility,
+                font_family: fonts.iter().map(|&f| f.to_string()).collect(),
+                ..Default::default()
+            };
+            let block = elem(&mut dom, "div");
+            assert!(dom.append_child(doc, block));
+            let _ = dom
+                .world_mut()
+                .insert_one(block, style(Display::Block, Visibility::Visible));
+            let inline = elem(&mut dom, tag);
+            assert!(dom.append_child(block, inline));
+            let _ = dom
+                .world_mut()
+                .insert_one(inline, style(Display::Inline, visibility));
+            if tag == "iframe" {
+                let data = elidex_ecs::IframeData::default();
+                let _ = dom.world_mut().insert_one(inline, data);
+            } else {
+                let text = dom.create_text_ownerless_fixture("some text");
+                assert!(dom.append_child(inline, text));
+            }
+            let viewport = elidex_plugin::Size::new(800.0, 600.0);
+            crate::layout_tree(&mut dom, viewport, &elidex_text::FontDatabase::new());
+
+            let bb = dom.world().get::<&LayoutBox>(inline).unwrap().border_box();
+            assert!(
+                bb.size.width > 10.0 && bb.size.height > 5.0,
+                "{tag}: {bb:?}"
+            );
+            let entity = if visibility == Visibility::Visible {
+                inline
+            } else {
+                block
+            };
+            let hit = hit_test(&dom, bb.center());
+            assert_eq!(hit, Some(HitTestResult { entity }), "{tag} {visibility:?}");
+        }
     }
 
     #[test]
