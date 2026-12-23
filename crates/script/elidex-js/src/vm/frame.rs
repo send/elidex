@@ -440,9 +440,7 @@ impl CallFrame {
         let shared = self.shared_upvalues.iter().flatten();
         self.local_upvalue_ids.iter().chain(shared).copied()
     }
-}
 
-impl CallFrame {
     /// Initialize TDZ bits for `local_count` locals (all slots start in TDZ).
     pub fn tdz_init(local_count: usize) -> (u64, Box<[u64]>) {
         let bits = if local_count == 0 {
