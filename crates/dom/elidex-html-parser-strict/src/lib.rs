@@ -43,7 +43,7 @@ mod tokenizer;
 mod tree_builder;
 
 pub use error::StrictParseError;
-pub use result::{ParseFragmentOptions, ParseResult, ParseTier};
+pub use result::{ParseFragmentOptions, ParseResult, ParseTier, ParsedScripts};
 
 /// Borrow decoded markup without replacing isolated UTF-16 units.
 #[derive(Clone, Copy)]

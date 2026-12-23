@@ -16,6 +16,34 @@ use super::helpers::{flush_inline_run, layout_float};
 use super::{make_block_break_token, StackResult};
 use crate::BlockContinuation;
 
+/// What a child of a block container is to [`stack_block_children`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FlowChild {
+    /// `display: none`: no box.
+    Hidden,
+    /// Absolutely positioned: out of flow, laid out by its containing block.
+    OutOfFlow,
+    /// Text or an inline-level element: part of an inline run.
+    Inline,
+    /// A floated block-level box.
+    Float,
+    /// An in-flow block-level box.
+    InFlow,
+}
+
+/// How [`stack_block_children`] treats a child with this style (`None` for a text node).
+#[must_use]
+pub fn flow_child(style: Option<&elidex_plugin::ComputedStyle>) -> FlowChild {
+    match style {
+        None => FlowChild::Inline,
+        Some(style) if style.display == Display::None => FlowChild::Hidden,
+        Some(style) if crate::positioned::is_absolutely_positioned(style) => FlowChild::OutOfFlow,
+        Some(style) if !is_block_level(style.display) => FlowChild::Inline,
+        Some(style) if style.float != Float::None => FlowChild::Float,
+        Some(_) => FlowChild::InFlow,
+    }
+}
+
 /// Stack block-level children along the block axis with margin collapse.
 ///
 /// Writing-mode-aware: the block axis is vertical in `horizontal-tb` and
@@ -61,8 +89,9 @@ pub fn stack_block_children(
     // CSS 2.1 §9.5: BFC-establishing elements create their own FloatContext.
     // FloatContext works in abstract 2D space: "containing_width" = inline-axis size,
     // "y" positions = block-axis positions.
-    let inline_containing = input.containing_inline_size;
-    let local_ctx = RefCell::new(FloatContext::new(inline_containing));
+    let inline_containing = input.basis.inline().unwrap_or(0.0);
+    let used_inline = super::helpers::used_inline_size(input, wm);
+    let local_ctx = RefCell::new(FloatContext::new(used_inline));
     let float_ctx: &RefCell<FloatContext> = if let Some(ancestor_ctx) = input.float_ctx {
         if is_bfc {
             &local_ctx
@@ -130,21 +159,16 @@ pub fn stack_block_children(
             continue;
         }
         let child_style = crate::try_get_style(dom, child);
+        let kind = flow_child(child_style.as_ref());
 
         // Skip display: none entirely.
-        if child_style
-            .as_ref()
-            .is_some_and(|s| s.display == Display::None)
-        {
+        if kind == FlowChild::Hidden {
             continue;
         }
 
         // CSS 2.1 §9.3.1/§9.6: absolutely positioned elements are removed from flow.
         // Record static position before skipping (CSS 2.1 §10.3.7 / §10.6.4).
-        if child_style
-            .as_ref()
-            .is_some_and(crate::positioned::is_absolutely_positioned)
-        {
+        if kind == FlowChild::OutOfFlow {
             let static_pos = if is_horizontal {
                 Point::new(input.offset.x, cursor_block)
             } else {
@@ -154,11 +178,7 @@ pub fn stack_block_children(
             continue;
         }
 
-        let is_block = child_style
-            .as_ref()
-            .is_some_and(|s| is_block_level(s.display));
-
-        if !is_block {
+        if kind == FlowChild::Inline {
             // Text node or inline element — collect for anonymous block box.
             if inline_run.is_empty() {
                 inline_run_start_idx = Some(idx);
@@ -262,7 +282,7 @@ pub fn stack_block_children(
         // --- Floated children: out of normal flow (CSS 2.1 §9.5) ---
         // TODO(G9): Float fragmentation — push float to next fragmentainer if it
         // overflows. Requires fragmentainer-aware float placement (CSS Frag §4.1).
-        if child_float != Float::None {
+        if kind == FlowChild::Float {
             layout_float(
                 dom,
                 child,
@@ -278,8 +298,10 @@ pub fn stack_block_children(
         }
 
         // Margin collapse between adjacent block siblings (CSS 2.1 §8.3.1).
-        let child_margin_block_start =
-            resolve_margin(child_margin_block_start_dim, input.containing_inline_size);
+        let child_margin_block_start = resolve_margin(
+            child_margin_block_start_dim,
+            input.basis.inline().unwrap_or(0.0),
+        );
         if first_child_margin_block_start.is_none() && !has_clearance {
             first_child_margin_block_start = Some(child_margin_block_start);
         }
@@ -341,7 +363,7 @@ pub fn stack_block_children(
         } else {
             None
         };
-        let child_input = if is_horizontal {
+        let mut child_input = if is_horizontal {
             LayoutInput {
                 offset: elidex_plugin::Point::new(input.offset.x, cursor_block),
                 float_ctx: Some(float_ctx),
@@ -356,7 +378,32 @@ pub fn stack_block_children(
                 ..*input
             }
         };
+        // Resolve both physical axes together before handing the box to its formatter.
+        if let Some(natural) = crate::helpers::replaced_size(dom, child, None) {
+            let padding = crate::resolve_padding(&child_style, inline_containing);
+            let border = crate::sanitize_border(&child_style);
+            let used = crate::block::used_replaced_size(
+                &child_style,
+                natural,
+                child_input.assigned,
+                child_input.basis.size,
+                &padding,
+                &border,
+                None,
+            );
+            child_input.assigned.content = elidex_plugin::Size {
+                width: Some(used.width),
+                height: Some(used.height),
+            };
+        }
         let child_outcome = layout_child(dom, child, &child_input);
+        let mut pending = child_outcome.static_positions;
+        if pending.len() > static_positions.len() {
+            std::mem::swap(&mut static_positions, &mut pending);
+        }
+        if !pending.is_empty() {
+            static_positions.extend(pending);
+        }
         let child_box = child_outcome.layout_box;
 
         // --- Fragmentation: propagate child's break token upward ---

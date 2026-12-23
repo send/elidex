@@ -278,42 +278,34 @@ fn dataset_set_equals_throws_invalid_character_error() {
     assert_eq!(out, "InvalidCharacterError");
 }
 
-// --- DOMStringMap named-property visibility (current behavior) ----
-//
-// ⚠ KNOWN SPEC-DIVERGENCE — the tests below pin the CURRENT non-override
-// behavior, which is WRONG: DOMStringMap IS `[LegacyOverrideBuiltIns]`
-// (WHATWG HTML IDL), so a `data-*` attribute
-// whose camelCase key collides with an `Object.prototype` member DOES
-// override it — `dataset.toString` with `data-to-string` set returns the
-// attribute value, `Object.keys` includes it, and `dataset.toString = 'x'`
-// creates the attribute.  (The earlier Codex "R5 #1" review reached the
-// opposite, incorrect conclusion.)  Inverting the `host/dataset.rs`
-// `key_on_prototype_chain` guards changes VM named-property dispatch across
-// all five traps + the deleter's supported-name gating + the uppercase
-// getter path (edge-dense) → deferred to the plan-review-gated slot
-// `#11-domstringmap-legacy-override-builtins`, where these tests are inverted.
-
+// HTML DOMStringMap [LegacyOverrideBuiltIns] and Web IDL
+// #dfn-named-property-visibility: supported names win over prototype keys.
 #[test]
-fn dataset_does_not_shadow_object_prototype_to_string() {
-    // Even with a `data-to-string` attribute set, `dataset.toString`
-    // must remain a function (`Object.prototype.toString`), not the
-    // attribute value.
+fn dataset_data_attributes_shadow_inherited_methods() {
     let out = run("var d = document.createElement('div'); \
-         d.setAttribute('data-to-string', 'shadow'); \
-         (typeof d.dataset.toString === 'function') ? 'function' : 'string';");
-    assert_eq!(out, "function");
+         d.setAttribute('data-to-string', 'a'); \
+         d.setAttribute('data-has-own-property', 'b'); \
+         d.dataset.toString + d.dataset.hasOwnProperty;");
+    assert_eq!(out, "ab");
 }
 
 #[test]
-fn dataset_does_not_shadow_object_prototype_has_own_property() {
-    let out = run("var d = document.createElement('div'); \
-         d.setAttribute('data-has-own-property', 'shadow'); \
-         (typeof d.dataset.hasOwnProperty === 'function') ? 'function' : 'string';");
-    assert_eq!(out, "function");
+fn dataset_get_rechecks_visibility_after_attribute_changes() {
+    let out = run(r"
+        var d=document.createElement('div'), data=d.dataset;
+        Object.getPrototypeOf(data).x='prototype';
+        function read(){return data.x;}
+        var before=read();
+        d.setAttribute('data-x','own');
+        var during=read();
+        d.removeAttribute('data-x');
+        [before,during,read()].join(':');
+    ");
+    assert_eq!(out, "prototype:own:prototype");
 }
 
 #[test]
-fn dataset_in_operator_with_shadowed_key_returns_true_via_prototype() {
+fn dataset_in_operator_with_shadowed_key_returns_true() {
     // `'toString' in dataset` must be true (Object.prototype has it),
     // even when `data-to-string` exists.
     let out = run("var d = document.createElement('div'); \
@@ -323,33 +315,68 @@ fn dataset_in_operator_with_shadowed_key_returns_true_via_prototype() {
 }
 
 #[test]
-fn dataset_object_keys_filters_shadowed_keys() {
-    // Object.keys(dataset) must NOT surface 'toString' even when
-    // `data-to-string` is set.
-    let out = run("var d = document.createElement('div'); \
-         d.setAttribute('data-to-string', 'shadow'); \
-         d.setAttribute('data-foo', '1'); \
-         Object.keys(d.dataset).join(',');");
-    assert_eq!(out, "foo");
+fn dataset_override_keys_and_set() {
+    let out = run("
+        const e=document.createElement('div'), d=e.dataset;
+        d.toString='x';d.hasOwnProperty='y';d.__proto__='z';
+        const keys=[];for(const k in d)keys.push(k);
+        [Object.keys(d).join(),keys.join(),e.getAttribute('data-to-string'),
+         d.hasOwnProperty,d.__proto__].join('|');");
+    assert_eq!(
+        out,
+        "toString,hasOwnProperty,__proto__|toString,hasOwnProperty,__proto__|x|y|z"
+    );
 }
 
 #[test]
-fn dataset_set_with_shadowed_key_does_not_create_data_attr() {
-    // `dataset.toString = 'x'` must fall through to ordinary [[Set]]
-    // on the sealed wrapper.  Whether that throws TypeError or
-    // silently fails depends on strict-mode context; in either case
-    // the `data-to-string` attribute MUST NOT be created.
-    let out = run("var d = document.createElement('div'); \
-         try { d.dataset.toString = 'x'; } catch (e) {} \
-         '' + d.hasAttribute('data-to-string');");
-    assert_eq!(out, "false");
+fn dataset_override_delete_only_supported() {
+    let out = run("
+        const e=document.createElement('div'), d=e.dataset;
+        e.setAttribute('data-to-string','x');d.fooBar='ok';
+        let alias=d['foo-bar']; delete d['foo-bar']; delete d.toString;
+        [alias===undefined,d.fooBar,typeof d.toString,e.hasAttribute('data-to-string')].join();");
+    assert_eq!(out, "true,ok,function,false");
+}
+
+#[test]
+fn dataset_override_prototype_receiver() {
+    let out = run("
+        const d=document.createElement('div').dataset;
+        const c=Object.create(d), b=Object.create(c);
+        d.x=1;
+        const before=[b.x,b['x'],'x' in b];
+        c.x=2;
+        before.concat([d.x,c.x,b.x]).join();");
+    assert_eq!(out, "1,1,true,1,2,2");
+}
+
+#[test]
+fn dataset_override_define_and_descriptor_source() {
+    let out = run("
+        const d=document.createElement('div').dataset;
+        d.value='v';
+        let o=Object.defineProperty({},'x',Object.create(d));
+        Object.defineProperty(d,'toString',{value:3});
+        Object.defineProperty(d,'x',{writable:true});
+        let errors=0;
+        try{Object.defineProperty(d,'z',{});}catch(e){if(e instanceof TypeError)errors++;}
+        try{Object.defineProperty(d,'y',{get(){}});}catch(e){if(e instanceof TypeError)errors++;}
+        [o.x,d.toString,typeof d.x,d.x,errors].join();");
+    assert_eq!(out, "v,3,string,undefined,2");
+}
+
+#[test]
+fn dataset_override_coercion() {
+    let out = run("
+        const e=document.createElement('div'),d=e.dataset;
+        e.setAttribute('data-to-string','x');let threw=false;
+        try {d.y=d;} catch(e){threw=e instanceof TypeError;}
+        [threw,'y' in d].join();");
+    assert_eq!(out, "true,false");
 }
 
 #[test]
 fn dataset_shadowed_key_still_reachable_via_get_attribute() {
-    // The `data-to-string` attribute is still reachable through
-    // `getAttribute('data-to-string')` — only the dataset trap layer
-    // is required to fall through to inherited members.
     let out = run("var d = document.createElement('div'); \
          d.setAttribute('data-to-string', 'attr-value'); \
          d.getAttribute('data-to-string');");
@@ -512,4 +539,26 @@ fn attribute_key_dataset_dash_pairs_and_empty_names() {
         checks.join(',');
     ");
     assert_eq!(out, ["true"; 7].join(","));
+}
+
+#[test]
+fn for_in_live_dataset_rechecks_presence() {
+    assert_eq!(
+        run("const d=document.createElement('div');
+        d.setAttribute('data-0','zero');d.dataset.a='1';d.dataset.b='2';let out='';
+        for(const k in d.dataset){out+=k;delete d.dataset.b;}out;"),
+        "0a"
+    );
+}
+
+#[test]
+fn dataset_override_live_conversion_and_own_descriptor() {
+    let out = run("
+        const d=document.createElement('div').dataset;
+        let n=0;
+        d.toString={toString(){n++;d.toString='inner';return 'outer';}};
+        const desc=Object.getOwnPropertyDescriptor(d,'toString');
+        try{d.toString={toString(){throw 42;}};}catch(e){if(e!==42)throw e;}
+        [n,desc.value,desc.enumerable,desc.writable,desc.configurable,d.toString].join();");
+    assert_eq!(out, "1,outer,true,true,true,outer");
 }

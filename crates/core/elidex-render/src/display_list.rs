@@ -64,6 +64,8 @@ pub enum DisplayItem {
         size: Size,
         /// Repeat mode for tiling.
         repeat: elidex_plugin::background::BgRepeat,
+        /// Space between two tiles of an axis that is `repeat`.
+        gap: Size,
         /// Element opacity (0.0–1.0).
         opacity: f32,
     },

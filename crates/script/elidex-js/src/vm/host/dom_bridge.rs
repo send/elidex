@@ -99,6 +99,19 @@ pub(super) fn coerce_first_arg_to_string(
     Ok(ctx.vm.strings.get_utf8(sid))
 }
 
+/// Web IDL #js-nullable-type and #js-DOMString. Keep null distinct from
+/// the empty string until the receiving algorithm applies its own rules.
+pub(super) fn nullable_dom_string(
+    ctx: &mut NativeContext<'_>,
+    value: JsValue,
+) -> Result<Option<super::super::value::StringId>, VmError> {
+    if value.is_nullish() {
+        Ok(None)
+    } else {
+        super::super::coerce::to_string(ctx.vm, value).map(Some)
+    }
+}
+
 /// Coerce the first argument to a string and return the interned
 /// `StringId` directly — skips the `get_utf8 → intern` round trip
 /// for callers that need the id (e.g. building `JsValue::String` for

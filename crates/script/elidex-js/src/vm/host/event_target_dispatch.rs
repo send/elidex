@@ -34,8 +34,8 @@ use super::events::{
 ///
 /// Return contract: `Ok(!default_prevented)` on normal completion;
 /// errors are surfaced only if the VM itself cannot continue
-/// (e.g. allocator failure). Listener exceptions leave the walk running.
-/// See #11-html-report-an-exception.
+/// (e.g. allocator failure). A listener's exception is reported and leaves
+/// the walk running ([`invoke_listeners_shared`]).
 #[allow(clippy::too_many_lines)] // single capture/target/bubble walk — splitting would scatter the §2.9 flow
 pub(super) fn dispatch_script_event(
     ctx: &mut NativeContext<'_>,
@@ -396,7 +396,8 @@ fn sync_flags_from_event(
 /// - invokes with `this` = `current_target`,
 /// - retires a fired `once` listener's engine-side store entry +
 ///   AbortSignal back-ref,
-/// - runs the HTML §8.1.7.3 microtask checkpoint.
+/// - cleans up after running script: a microtask checkpoint if nothing is
+///   running below the listener ([`VmInner::invoke_callback`](super::super::VmInner::invoke_callback)).
 ///
 /// `home` is the listener-home adapter ([`DispatchTarget`]) for the
 /// `once`-removal write + the callable resolve (incl. the node-only
@@ -408,16 +409,14 @@ fn sync_flags_from_event(
 ///
 /// Returns whether a listener threw. IDB uses that flag to decide whether to
 /// abort the transaction (§5.9/§5.10 step 8.2). The Node walk ignores it.
-/// See #11-html-report-an-exception for reporting to the callback's global.
+/// Each error is reported through `VmInner::report_exception` (DOM §2.9 inner
+/// invoke step 2.13.1); reporting it at the callback's global is
+/// #11-html-report-an-exception.
 ///
-/// `drain_after_each` runs a microtask checkpoint after each listener.  The
-/// Node script/UA dispatch does this (established elidex behavior, mirroring
-/// the session-crate UA walk).  VM UA-fires (IDB / AbortSignal) pass `false`:
-/// a microtask queued by a handler must run only once dispatch fully
-/// unwinds — e.g. an IDB transaction is set inactive by its post-dispatch
-/// step, so a `tx.commit()` deferred via `Promise.resolve().then(...)` must
-/// observe the *inactive* transaction (the W3C IDB transaction-active
-/// window), which a mid-dispatch drain would break.
+/// `drain_after_each` forces a further checkpoint after each listener, whatever
+/// is running below it.  Only the Node walk passes `true`.  That is wrong for a
+/// dispatch made by script, whose microtasks wait until script has returned
+/// (#11-vm-ua-fire-listener-microtask-checkpoint).
 pub(super) fn invoke_listeners_shared(
     ctx: &mut NativeContext<'_>,
     event_id: ObjectId,
@@ -447,8 +446,16 @@ pub(super) fn invoke_listeners_shared(
         // listener can't add to this plan but removeEventListener / abort
         // signals can drop planned entries).  Silent continue matches
         // §2.9 inner invoke step 2 (the removed-field / removed-flag check).
-        let Some(func_obj_id) = home.resolve_callable(ctx, entry) else {
-            continue;
+        // An error is a handler whose source could not be compiled for want of
+        // stack: the same report as a listener that throws.
+        let func_obj_id = match home.resolve_callable(ctx, entry) {
+            Ok(Some(id)) => id,
+            Ok(None) => continue,
+            Err(error) => {
+                ctx.vm.report_exception("JS Listener Error", &error);
+                threw = true;
+                continue;
+            }
         };
 
         // WHATWG DOM §2.9 inner invoke: passive is a per-listener bit,
@@ -462,22 +469,17 @@ pub(super) fn invoke_listeners_shared(
         // call_value instead.
         set_event_passive(ctx.vm, event_id, entry.passive);
         // Invoke the listener with currentTarget as its receiver (DOM §2.9).
-        // Record a failed call for IDB's transaction-abort check and continue.
-        // See #11-html-report-an-exception.
-        if ctx
-            .call_value(
-                JsValue::Object(func_obj_id),
-                current_target,
-                &[JsValue::Object(event_id)],
-            )
-            .is_err()
+        // Report a failed call, record it for IDB's transaction-abort check
+        // and continue (steps 2.13.1 and 2.13.2).
+        if let Err(error) =
+            ctx.vm
+                .invoke_callback(func_obj_id, current_target, &[JsValue::Object(event_id)])
         {
+            ctx.vm.report_exception("JS Listener Error", &error);
             threw = true;
         }
-        // Restore the slot to `false` so post-dispatch `preventDefault()`
-        // (if called from outside any listener — e.g. a microtask
-        // scheduled during dispatch) observes the default non-passive
-        // state.
+        // Step 2.14 comes after the callback's cleanup, so the listener's own
+        // microtasks still found the flag set.
         set_event_passive(ctx.vm, event_id, false);
 
         // Post-listener cleanup: drop the engine-side function store entry
@@ -488,9 +490,6 @@ pub(super) fn invoke_listeners_shared(
             ctx.vm.remove_listener_and_prune_back_ref(entry.id);
         }
 
-        // Microtask checkpoint — drain Promise reactions queued by the
-        // listener before invoking the next listener (Node path only; VM
-        // UA-fires defer to post-dispatch — see `drain_after_each`).
         if drain_after_each {
             ctx.vm.drain_microtasks();
         }

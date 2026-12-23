@@ -232,6 +232,8 @@ pub(crate) mod media_query;
 #[cfg(feature = "engine")]
 pub(super) mod offscreen_canvas;
 #[cfg(feature = "engine")]
+pub(super) mod pair_iterator;
+#[cfg(feature = "engine")]
 pub(super) mod shadow_root_proto;
 #[cfg(feature = "engine")]
 mod slottable;
@@ -326,6 +328,8 @@ pub(crate) mod service_worker;
 pub(super) mod static_range_proto;
 // A2: the Web Storage glue (`Storage` + `StorageEvent`) is `Legacy`, so it is
 // compile-excluded from `App`-profile builds (`engine` without `compat-webapi`).
+#[cfg(feature = "engine")]
+mod restricted_window;
 #[cfg(all(feature = "engine", feature = "compat-webapi"))]
 pub(super) mod storage;
 #[cfg(all(feature = "engine", feature = "compat-webapi"))]

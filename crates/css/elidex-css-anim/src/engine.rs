@@ -49,12 +49,12 @@ pub struct KeyframeTarget<'a> {
 }
 
 /// Document stylesheet and standalone keyframe definitions.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct AnimationEngine {
     /// Registered `@keyframes` rules by name.
-    standalone: HashMap<String, IndexedRule>,
-    stylesheet_rules: HashMap<String, Arc<IndexedRule>>,
-    sheets: Vec<stylesheets::SheetCapture>,
+    standalone: Arc<HashMap<String, Arc<IndexedRule>>>,
+    stylesheet_rules: Arc<HashMap<String, Arc<IndexedRule>>>,
+    sheets: Arc<Vec<stylesheets::SheetCapture>>,
 }
 
 impl AnimationEngine {
@@ -62,9 +62,9 @@ impl AnimationEngine {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            standalone: HashMap::new(),
-            stylesheet_rules: HashMap::new(),
-            sheets: Vec::new(),
+            standalone: Arc::default(),
+            stylesheet_rules: Arc::default(),
+            sheets: Arc::default(),
         }
     }
 
@@ -79,8 +79,10 @@ impl AnimationEngine {
         rule: KeyframesRule,
         registry: Option<&elidex_plugin::CssPropertyRegistry>,
     ) {
-        self.standalone
-            .insert(rule.name.clone(), IndexedRule::new(rule, registry));
+        Arc::make_mut(&mut self.standalone).insert(
+            rule.name.clone(),
+            Arc::new(IndexedRule::new(rule, registry)),
+        );
     }
 
     /// Look up a `@keyframes` rule by name.
@@ -92,7 +94,8 @@ impl AnimationEngine {
     fn indexed_rule(&self, name: &str) -> Option<&IndexedRule> {
         self.standalone
             .get(name)
-            .or_else(|| self.stylesheet_rules.get(name).map(Arc::as_ref))
+            .or_else(|| self.stylesheet_rules.get(name))
+            .map(Arc::as_ref)
     }
 
     /// Sample only the surrounding declarations of each longhand for this target.
@@ -110,8 +113,7 @@ impl AnimationEngine {
 
     /// Retain standalone rules referenced by any live target.
     pub fn prune_unused_keyframes(&mut self, referenced: &std::collections::HashSet<&str>) {
-        self.standalone
-            .retain(|name, _| referenced.contains(name.as_str()));
+        Arc::make_mut(&mut self.standalone).retain(|name, _| referenced.contains(name.as_str()));
     }
 }
 
@@ -249,11 +251,14 @@ impl ActiveAnimations {
         property: &str,
         before: elidex_plugin::CssValue,
         after: &elidex_plugin::CssValue,
-        properties: &[crate::style::TransitionProperty],
+        style: &crate::style::AnimStyle,
         events: &mut Vec<(EntityId, AnimationEvent)>,
     ) -> Option<elidex_plugin::CssValue> {
-        let matches = crate::detection::find_transition_index(properties, property).is_some();
-        if matches && self.completed_transitions.get(property) == Some(after) {
+        let matched = crate::detection::find_transition_index(&style.transition_property, property);
+        let can_start = matched
+            .and_then(|index| crate::detection::positive_timing(style, index))
+            .is_some();
+        if matched.is_some() && self.completed_transitions.get(property) == Some(after) {
             return None;
         }
         let before = self
@@ -261,16 +266,16 @@ impl ActiveAnimations {
             .remove(property)
             .unwrap_or(before);
         let Some(index) = self.transitions.iter().position(|t| t.property == property) else {
-            return matches.then_some(before);
+            return can_start.then_some(before);
         };
         let transition = &self.transitions[index];
-        if matches && transition.end_value() == after {
+        if matched.is_some() && transition.end_value() == after {
             return None;
         }
         let current = transition.current_value().unwrap_or(before);
-        if matches
+        if can_start
             && &current != after
-            && crate::detection::transitionable_pair(property, &current, after)
+            && crate::interpolate::transitionable_pair(property, &current, after)
         {
             return Some(current);
         }

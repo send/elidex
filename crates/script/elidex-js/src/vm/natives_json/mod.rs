@@ -37,20 +37,21 @@ pub(in crate::vm) use stringify::{stringify_for_structured_shortcut, stringify_t
 /// Body mixin's `JSON.parse`. Debug and release therefore diverge at 600 vs
 /// 1000 for all of them. The binding constraint is `internalize`: measured
 /// 2026-11-05 at `c3965fdc` (re-measure by varying the `chain_reviver` depth in
-/// `tests_json.rs`) on a 2 MiB thread (the smallest stack any production VM thread
-/// gets), its debug frames use about 2.7 KiB/level: 760 levels pass, 770
+/// `tests_json.rs`) on a 2 MiB thread (the smallest stack the VM runs on: a
+/// thread Rust starts by default, where the unit tests run; page script gets
+/// more), its debug frames use about 2.7 KiB/level: 760 levels pass, 770
 /// overflow. `stringify` passed 790 and the parser 800 on the same thread.
 /// 600 = 760 less >= 20% (608), rounded down to a multiple of 50. The
 /// `parse_reviver_*` cells in `tests_json.rs` (cap - 10 must pass) ratchet
 /// this against frame growth. An iterative `internalize` would remove the
 /// constraint; iterative walks for all three are `#11-vm-json-walkers-iterative`.
 ///
-/// Thread survey: every VM thread in elidex-shell `app/tab.rs`,
-/// `app/sw_coordinator.rs`, `content/iframe/load.rs`, `content/mod.rs` and the
-/// worker spawn in `elidex-api-workers` is a plain `std::thread::spawn`, with
-/// no `stack_size` and no `RUST_MIN_STACK`; the event-loop main thread runs no
-/// content VM except the test-only inline `build_pipeline` path. Re-check when
-/// this goes stale: `git grep -n 'thread::spawn\|stack_size\|RUST_MIN_STACK' -- crates`.
+/// Thread survey: every thread that runs page script (a tab's content thread, a
+/// cross-origin iframe, a dedicated worker, a service worker) is started by
+/// `elidex_plugin::spawn_script_thread` with `SCRIPT_THREAD_STACK_SIZE`; the
+/// event-loop main thread runs no content VM except the test-only inline
+/// `build_pipeline` path. Re-check when this goes stale:
+/// `git grep -n 'thread::spawn\|stack_size\|RUST_MIN_STACK' -- crates`.
 #[cfg(debug_assertions)]
 pub(in crate::vm) const MAX_JSON_DEPTH: usize = 600;
 #[cfg(not(debug_assertions))]

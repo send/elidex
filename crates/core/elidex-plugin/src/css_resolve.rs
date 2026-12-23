@@ -14,7 +14,7 @@ use crate::{
 
 /// Resolve relative length units (em, rem, vw, etc.) inside a `TransformFunction`.
 ///
-/// Translate arguments may contain `CssValue::Length` with relative units that
+/// Translate and perspective arguments may contain `CssValue::Length` with relative units that
 /// must be resolved to px during style resolution. Other functions (rotate, scale,
 /// skew, matrix) use angles or numbers and need no resolution.
 #[must_use]
@@ -37,6 +37,12 @@ pub fn resolve_transform_func(func: &TransformFunction, ctx: &ResolveContext) ->
             resolve_css_length(y, ctx),
             resolve_css_length(z, ctx),
         ),
+        TransformFunction::PerspectiveFunc(depth @ (CssValue::Length(..) | CssValue::Calc(_))) => {
+            TransformFunction::PerspectiveFunc(CssValue::Length(
+                resolve_to_px(depth, ctx).max(0.),
+                LengthUnit::Px,
+            ))
+        }
         // All other functions use angles, numbers, or raw matrices — no resolution needed.
         other => other.clone(),
     }
@@ -63,17 +69,15 @@ pub fn resolve_length(value: f32, unit: LengthUnit, ctx: &ResolveContext) -> f32
 }
 
 fn resolve_length_wide(value: f32, unit: LengthUnit, ctx: &ResolveContext) -> f64 {
+    if let Some(basis) = unit.viewport_basis(
+        f64::from(ctx.viewport.width),
+        f64::from(ctx.viewport.height),
+    ) {
+        return basis * f64::from(value) / 100.;
+    }
     match unit {
         LengthUnit::Em => f64::from(value) * f64::from(ctx.em_base),
         LengthUnit::Rem => f64::from(value) * f64::from(ctx.root_font_size),
-        LengthUnit::Vw | LengthUnit::Lvw => percentage_wide(ctx.viewport.width, value),
-        LengthUnit::Vh | LengthUnit::Lvh => percentage_wide(ctx.viewport.height, value),
-        LengthUnit::Vmin | LengthUnit::Lvmin => {
-            percentage_wide(ctx.viewport.width.min(ctx.viewport.height), value)
-        }
-        LengthUnit::Vmax | LengthUnit::Lvmax => {
-            percentage_wide(ctx.viewport.width.max(ctx.viewport.height), value)
-        }
         _ => f64::from(value) * unit.physical_px_ratio().unwrap_or(1.0),
     }
 }
@@ -97,6 +101,49 @@ pub fn resolve_dimension(value: &CssValue, ctx: &ResolveContext) -> Dimension {
         CssValue::Number(n) if *n == 0.0 => Dimension::Length(0.0),
         CssValue::Calc(expr) => Dimension::Length(resolve_calc_expr(expr, 0.0, ctx)),
         _ => Dimension::Auto,
+    }
+}
+
+/// CSS Values 4 §10.12: apply the size range at computed-value time.
+#[must_use]
+pub fn resolve_non_negative_dimension(value: &CssValue, ctx: &ResolveContext) -> Dimension {
+    match resolve_dimension(value, ctx) {
+        Dimension::Length(px) => Dimension::Length(px.max(0.)),
+        Dimension::Percentage(p) => Dimension::Percentage(p.max(0.)),
+        Dimension::Auto => Dimension::Auto,
+    }
+}
+
+/// Resolve sizes whose grammar excludes auto (padding and gaps).
+#[must_use]
+pub fn resolve_spacing_dimension(value: &CssValue, ctx: &ResolveContext) -> Dimension {
+    match resolve_non_negative_dimension(value, ctx) {
+        Dimension::Auto => Dimension::ZERO,
+        size => size,
+    }
+}
+
+/// Resolve length math only when it needs no percentage basis.
+#[must_use]
+pub fn absolute_calc(expr: &CalcExpr, ctx: &ResolveContext) -> Option<f32> {
+    match calc_length_percentage(expr, ctx) {
+        (px, None) => px,
+        _ => None,
+    }
+}
+
+/// Compute a flex basis while retaining standalone percentages.
+#[must_use]
+pub fn resolve_flex_basis(value: &CssValue, ctx: &ResolveContext) -> crate::FlexBasis {
+    use crate::FlexBasis;
+    match value {
+        CssValue::Keyword(k) if k == "content" => FlexBasis::Content,
+        CssValue::Calc(expr) if expr.contains_percentage() => FlexBasis::Auto,
+        _ => match resolve_non_negative_dimension(value, ctx) {
+            Dimension::Length(px) => FlexBasis::Length(px),
+            Dimension::Percentage(p) => FlexBasis::Percentage(p),
+            Dimension::Auto => FlexBasis::Auto,
+        },
     }
 }
 
@@ -137,11 +184,27 @@ fn percentage_wide(base: f32, percent: f32) -> f64 {
 /// for percentage terms (e.g. containing block width).
 #[must_use]
 pub fn resolve_calc_expr(expr: &CalcExpr, percentage_base: f32, ctx: &ResolveContext) -> f32 {
-    let result = match resolve_calc_typed(expr, percentage_base, ctx) {
-        CalcResolved::Length(l) => l,
+    let result = match resolve_calc_typed(expr, ctx, Some(percentage_base)) {
+        CalcResolved::Length(px, _) => px.unwrap_or_default(),
         CalcResolved::Scalar(_) => 0.0,
     };
-    finite_length(result)
+    calc_result(result)
+}
+
+/// CSS Values 4 §§10.7.2, 10.12: keep IEEE arithmetic inside the
+/// expression and censor NaN and infinities only at the outer boundary.
+#[allow(clippy::cast_possible_truncation)]
+fn calc_result(value: f64) -> f32 {
+    if value.is_nan() {
+        0.
+    } else {
+        let narrowed = value.clamp(f64::from(f32::MIN), f64::from(f32::MAX)) as f32;
+        if narrowed == 0. {
+            0.
+        } else {
+            narrowed
+        }
+    }
 }
 
 /// CSS Values 4 §§9.1, 10.12: apply the property range to the final scalar.
@@ -149,13 +212,13 @@ pub fn resolve_calc_expr(expr: &CalcExpr, percentage_base: f32, ctx: &ResolveCon
 pub fn resolve_flex_factor(value: &CssValue, ctx: &ResolveContext) -> Option<f32> {
     let n = match value {
         CssValue::Number(n) => f64::from(*n),
-        CssValue::Calc(expr) => match resolve_calc_typed(expr, 0.0, ctx) {
+        CssValue::Calc(expr) => match resolve_calc_typed(expr, ctx, None) {
             CalcResolved::Scalar(n) => n,
-            CalcResolved::Length(_) => return None,
+            CalcResolved::Length(..) => return None,
         },
         _ => return None,
     };
-    Some(finite_length(n).max(0.0))
+    Some(calc_result(n).max(0.0))
 }
 
 /// Resolve an exact CSS integer or a finite number to an `i32`.
@@ -209,20 +272,6 @@ pub fn keyword_from<T: AsRef<str>>(val: &T) -> CssValue {
     CssValue::Keyword(val.as_ref().to_string())
 }
 
-/// Map a CSS unit string to a [`LengthUnit`].
-#[must_use]
-pub fn parse_length_unit(unit: &str) -> LengthUnit {
-    match unit.to_ascii_lowercase().as_str() {
-        "em" => LengthUnit::Em,
-        "rem" => LengthUnit::Rem,
-        "vw" => LengthUnit::Vw,
-        "vh" => LengthUnit::Vh,
-        "vmin" => LengthUnit::Vmin,
-        "vmax" => LengthUnit::Vmax,
-        _ => LengthUnit::Px, // px and unknown units
-    }
-}
-
 // ---------------------------------------------------------------------------
 // CSS parse helpers shared by handler crates
 // ---------------------------------------------------------------------------
@@ -240,28 +289,13 @@ pub fn parse_length_unit(unit: &str) -> LengthUnit {
 pub fn parse_length_or_percentage(
     input: &mut cssparser::Parser<'_, '_>,
 ) -> Result<CssValue, ParseError> {
-    let token = input
-        .next()
-        .map_err(|_| ParseError::simple("expected length or percentage"))?;
-    match *token {
-        cssparser::Token::Dimension {
-            value, ref unit, ..
-        } => {
-            let unit = parse_length_unit(unit);
-            Ok(CssValue::Length(value, unit))
-        }
-        cssparser::Token::Percentage { unit_value, .. } => {
-            Ok(CssValue::Percentage(unit_value * 100.0))
-        }
-        cssparser::Token::Number { value: 0.0, .. } => Ok(CssValue::Length(0.0, LengthUnit::Px)),
-        _ => Err(ParseError::simple("expected length or percentage")),
-    }
+    strict::parse_literal_length_or_percentage(input)
+        .map_err(|()| ParseError::simple("expected length or percentage"))
 }
 
 /// Parse a non-negative length or percentage value.
 ///
-/// Delegates to [`parse_length_or_percentage`] and then rejects negative
-/// lengths and negative percentages.
+/// Reject negative literals and leave calculations for computed-value resolution.
 ///
 /// # Errors
 ///
@@ -269,16 +303,8 @@ pub fn parse_length_or_percentage(
 pub fn parse_non_negative_length_or_percentage(
     input: &mut cssparser::Parser<'_, '_>,
 ) -> Result<CssValue, ParseError> {
-    let value = parse_length_or_percentage(input)?;
-    match &value {
-        CssValue::Length(v, _) if *v < 0.0 => {
-            Err(ParseError::simple("negative values not allowed"))
-        }
-        CssValue::Percentage(p) if *p < 0.0 => {
-            Err(ParseError::simple("negative values not allowed"))
-        }
-        _ => Ok(value),
-    }
+    strict::parse_non_negative_length_or_percentage(input)
+        .map_err(|()| ParseError::simple("expected non-negative length or percentage"))
 }
 
 /// Parse a non-negative length value (no percentages).
@@ -292,25 +318,9 @@ pub fn parse_non_negative_length_or_percentage(
 pub fn parse_non_negative_length(
     input: &mut cssparser::Parser<'_, '_>,
 ) -> Result<CssValue, ParseError> {
-    let token = input
-        .next()
-        .map_err(|_| ParseError::simple("expected length value"))?;
-    match *token {
-        cssparser::Token::Dimension {
-            value, ref unit, ..
-        } => {
-            if value < 0.0 {
-                return Err(ParseError {
-                    property: String::new(),
-                    input: format!("{value}{unit}"),
-                    message: "negative length not allowed".into(),
-                });
-            }
-            let unit = parse_length_unit(unit);
-            Ok(CssValue::Length(value, unit))
-        }
-        cssparser::Token::Number { value: 0.0, .. } => Ok(CssValue::Length(0.0, LengthUnit::Px)),
-        _ => Err(ParseError::simple("expected length value")),
+    match parse_length_or_percentage(input)? {
+        val @ CssValue::Length(v, _) if v >= 0. => Ok(val),
+        _ => Err(ParseError::simple("expected non-negative length")),
     }
 }
 
@@ -345,7 +355,7 @@ pub fn parse_length_percentage_auto_or_none(
     if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
         return Ok(CssValue::Auto); // `none` maps to Auto (unconstrained)
     }
-    parse_length_or_percentage(input)
+    parse_non_negative_length_or_percentage(input)
 }
 
 /// Convert a [`Dimension`] to a [`CssValue`].
@@ -370,62 +380,134 @@ pub fn resolve_color(value: &CssValue, current_color: CssColor) -> CssColor {
 
 // --- Internal helpers ---
 
+/// Property range for a computed length-percentage (CSS Values 4 §10.12).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LengthRange {
+    /// Negative used values are allowed, as for margins.
+    All,
+    /// Clamp the sum, never its individual terms, as for widths.
+    NonNegative,
+}
+
+/// A simplified calculation before substitution of a percentage basis.
+///
+/// CSS Values 4 §§10.11–10.13: even a cancelled percentage term still
+/// depends on the basis. The receiving property supplies the range.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ComputedLengthPercentage {
+    px: Option<f64>,
+    percent: Option<f64>,
+    range: LengthRange,
+}
+
+impl ComputedLengthPercentage {
+    /// Simplify a dimensional expression, retaining binary64 coefficients.
+    /// A unitless scalar has no length-percentage representation.
+    #[must_use]
+    pub fn from_calc(expr: &CalcExpr, ctx: &ResolveContext, range: LengthRange) -> Option<Self> {
+        let CalcResolved::Length(mut px, mut percent) = resolve_calc_typed(expr, ctx, None) else {
+            return None;
+        };
+        // CSS Values 4 §10.7.2: censor NaN only at the outer boundary.
+        if px.is_some_and(f64::is_nan) || percent.is_some_and(f64::is_nan) {
+            px = px.map(|_| 0.);
+            percent = percent.map(|_| 0.);
+        }
+        Some(Self { px, percent, range })
+    }
+
+    /// CSS pixels, absent for a pure percentage.
+    #[must_use]
+    pub fn pixels(self) -> Option<f64> {
+        self.px
+    }
+
+    /// Percentage points. A present zero is distinct from an absent term.
+    #[must_use]
+    pub fn percentage(self) -> Option<f64> {
+        self.percent
+    }
+
+    /// Range to apply after combining the two terms.
+    #[must_use]
+    pub fn range(self) -> LengthRange {
+        self.range
+    }
+}
+
+/// Preserve the two coefficients of a length-percentage until its basis is known.
+/// CSS Values 4 §§10.11, 10.13: absent terms differ from zero terms.
+/// Returns (CSS pixels, percentage points).
+#[must_use]
+pub fn calc_length_percentage(expr: &CalcExpr, ctx: &ResolveContext) -> (Option<f32>, Option<f32>) {
+    ComputedLengthPercentage::from_calc(expr, ctx, LengthRange::All).map_or((None, None), |value| {
+        (
+            value.pixels().map(calc_result),
+            value.percentage().map(calc_result),
+        )
+    })
+}
+
 enum CalcResolved {
-    Length(f64),
+    Length(Option<f64>, Option<f64>),
     Scalar(f64),
 }
 
-fn resolve_calc_typed(expr: &CalcExpr, percentage_base: f32, ctx: &ResolveContext) -> CalcResolved {
+fn resolve_calc_typed(expr: &CalcExpr, ctx: &ResolveContext, basis: Option<f32>) -> CalcResolved {
+    fn combine(a: Option<f64>, b: Option<f64>, op: fn(f64, f64) -> f64) -> Option<f64> {
+        (a.is_some() || b.is_some()).then(|| op(a.unwrap_or_default(), b.unwrap_or_default()))
+    }
     match expr {
-        CalcExpr::Length(v, unit) => CalcResolved::Length(resolve_length_wide(*v, *unit, ctx)),
-        CalcExpr::Percentage(p) => CalcResolved::Length(percentage_wide(percentage_base, *p)),
+        CalcExpr::Length(v, unit) => {
+            CalcResolved::Length(Some(resolve_length_wide(*v, *unit, ctx)), None)
+        }
+        CalcExpr::Percentage(p) => match basis {
+            // CSS Values 4 §10.10.1: substitute a known percentage at its leaf
+            // so cancellation happens before subsequent arithmetic.
+            Some(base) => CalcResolved::Length(Some(percentage_wide(base, *p)), None),
+            None => CalcResolved::Length(None, Some(f64::from(*p))),
+        },
         CalcExpr::Number(n) => CalcResolved::Scalar(f64::from(*n)),
         CalcExpr::Add(a, b) | CalcExpr::Sub(a, b) => {
             let is_sub = matches!(expr, CalcExpr::Sub(..));
-            let left = resolve_calc_typed(a, percentage_base, ctx);
-            let right = resolve_calc_typed(b, percentage_base, ctx);
+            let left = resolve_calc_typed(a, ctx, basis);
+            let right = resolve_calc_typed(b, ctx, basis);
             let op: fn(f64, f64) -> f64 = if is_sub { |a, b| a - b } else { |a, b| a + b };
             match (left, right) {
-                (CalcResolved::Length(l1), CalcResolved::Length(l2)) => {
-                    CalcResolved::Length(op(l1, l2))
+                (CalcResolved::Length(l1, p1), CalcResolved::Length(l2, p2)) => {
+                    CalcResolved::Length(combine(l1, l2, op), combine(p1, p2, op))
                 }
                 (CalcResolved::Scalar(s1), CalcResolved::Scalar(s2)) => {
                     CalcResolved::Scalar(op(s1, s2))
                 }
-                _ => CalcResolved::Length(0.0),
+                _ => CalcResolved::Length(Some(0.), None),
             }
         }
         CalcExpr::Mul(a, b) => {
-            let left = resolve_calc_typed(a, percentage_base, ctx);
-            let right = resolve_calc_typed(b, percentage_base, ctx);
+            let left = resolve_calc_typed(a, ctx, basis);
+            let right = resolve_calc_typed(b, ctx, basis);
             match (left, right) {
-                (CalcResolved::Length(l), CalcResolved::Scalar(s))
-                | (CalcResolved::Scalar(s), CalcResolved::Length(l)) => CalcResolved::Length(l * s),
+                (CalcResolved::Length(px, percent), CalcResolved::Scalar(s))
+                | (CalcResolved::Scalar(s), CalcResolved::Length(px, percent)) => {
+                    CalcResolved::Length(px.map(|v| v * s), percent.map(|v| v * s))
+                }
                 (CalcResolved::Scalar(s1), CalcResolved::Scalar(s2)) => {
                     CalcResolved::Scalar(s1 * s2)
                 }
-                _ => CalcResolved::Length(0.0),
+                _ => CalcResolved::Length(Some(0.), None),
             }
         }
         CalcExpr::Div(a, b) => {
-            let left = resolve_calc_typed(a, percentage_base, ctx);
-            let right = resolve_calc_typed(b, percentage_base, ctx);
+            let left = resolve_calc_typed(a, ctx, basis);
+            let right = resolve_calc_typed(b, ctx, basis);
             match (left, right) {
-                (CalcResolved::Length(l), CalcResolved::Scalar(s)) => {
-                    if s == 0.0 {
-                        CalcResolved::Length(0.0)
-                    } else {
-                        CalcResolved::Length(l / s)
-                    }
+                (CalcResolved::Length(px, percent), CalcResolved::Scalar(s)) => {
+                    CalcResolved::Length(px.map(|v| v / s), percent.map(|v| v / s))
                 }
                 (CalcResolved::Scalar(s1), CalcResolved::Scalar(s2)) => {
-                    if s2 == 0.0 {
-                        CalcResolved::Scalar(0.0)
-                    } else {
-                        CalcResolved::Scalar(s1 / s2)
-                    }
+                    CalcResolved::Scalar(s1 / s2)
                 }
-                _ => CalcResolved::Length(0.0),
+                _ => CalcResolved::Length(Some(0.), None),
             }
         }
     }
@@ -587,13 +669,66 @@ mod tests {
     }
 
     #[test]
+    fn computed_terms_retain_precision_range_and_cancelled_percentages() {
+        let ctx = default_ctx();
+        let px = |v| Box::new(CalcExpr::Length(v, LengthUnit::Px));
+        let pct = || Box::new(CalcExpr::Percentage(100.));
+        let wide = CalcExpr::Add(px(16_777_216.), px(1.));
+        let zero = CalcExpr::Sub(pct(), pct());
+        let expr = CalcExpr::Sub(Box::new(zero), Box::new(wide));
+        let value =
+            ComputedLengthPercentage::from_calc(&expr, &ctx, LengthRange::NonNegative).unwrap();
+        assert_eq!(value.pixels(), Some(-16_777_217.));
+        assert_eq!(value.percentage(), Some(0.));
+        assert_eq!(value.range(), LengthRange::NonNegative);
+        assert_eq!(
+            calc_length_percentage(&expr, &ctx),
+            (Some(-16_777_216.), Some(0.))
+        );
+        assert_eq!(absolute_calc(&expr, &ctx), None);
+    }
+
+    #[test]
+    fn coefficient_projection_preserves_the_existing_output() {
+        let ctx = default_ctx();
+        let px = |v| CalcExpr::Length(v, LengthUnit::Px);
+        let pct = |v| CalcExpr::Percentage(v);
+        let div_zero = |a| CalcExpr::Div(Box::new(a), Box::new(CalcExpr::Number(0.)));
+        let add = |a, b| CalcExpr::Add(Box::new(a), Box::new(b));
+        for (expr, expected) in [
+            (CalcExpr::Number(1.), (None, None)),
+            (px(2.), (Some(2.), None)),
+            (pct(0.), (None, Some(0.))),
+            (add(px(-20.), pct(100.)), (Some(-20.), Some(100.))),
+            (div_zero(px(1.)), (Some(f32::MAX), None)),
+            (div_zero(pct(-1.)), (None, Some(f32::MIN))),
+            (add(div_zero(px(0.)), pct(50.)), (Some(0.), Some(0.))),
+            (add(px(3.), div_zero(pct(0.))), (Some(0.), Some(0.))),
+        ] {
+            assert_eq!(calc_length_percentage(&expr, &ctx), expected);
+        }
+    }
+
+    #[test]
+    fn calc_keeps_percentage_when_pixel_coefficient_is_large() {
+        let scale = Box::new(CalcExpr::Number(2.));
+        let length = Box::new(CalcExpr::Length(1e20, LengthUnit::Px));
+        let percent = Box::new(CalcExpr::Percentage(25.));
+        let expr = CalcExpr::Div(Box::new(CalcExpr::Add(length, percent)), scale);
+        assert_eq!(
+            calc_length_percentage(&expr, &default_ctx()),
+            (Some(5e19), Some(12.5))
+        );
+    }
+
+    #[test]
     fn resolve_calc_div_by_zero() {
         let ctx = default_ctx();
         let expr = CalcExpr::Div(
             Box::new(CalcExpr::Length(100.0, LengthUnit::Px)),
             Box::new(CalcExpr::Number(0.0)),
         );
-        assert_eq!(resolve_calc_expr(&expr, 0.0, &ctx), 0.0);
+        assert_eq!(resolve_calc_expr(&expr, 0.0, &ctx), f32::MAX);
     }
 
     #[test]

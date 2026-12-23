@@ -195,9 +195,11 @@ mod engine_feature {
         /// nesting.  Per-context interim; its B1 ECS grain follows the
         /// decision's grain rule (PR #434 §5 req 5), not asserted here.
         iframe_depth: usize,
+        pub(crate) window_routes: Option<elidex_script_session::WindowRoutes>,
+        pub(crate) remote_windows: Vec<ObjectId>,
         /// The S5-6a cross-context effect queues ([`HostEffectQueues`] —
         /// `localStorage` broadcasts / IndexedDB versionchange requests /
-        /// `window.focus()` flag / iframe→parent `postMessage` intents):
+        /// `window.focus()` flag):
         /// transient FIFO intents the shell drains per turn via the
         /// `HostDriver` drain group (the `pending_history` /
         /// `pending_window_open` event-queue standing; B1-neutral).  Carved
@@ -411,13 +413,11 @@ mod engine_feature {
         /// `Vm::unbind` because the registered `RangeId` references
         /// live in `live_range_registry`, which is also cleared.
         pub(crate) selection_state: Option<elidex_dom_api::SelectionState>,
-        /// Canonical `[SameObject]` wrapper for the per-document
-        /// Selection.  `window.getSelection()` and
+        /// Canonical wrapper for the one Selection of the document
+        /// (Selection API §2).  `window.getSelection()` and
         /// `document.getSelection()` both return THIS `ObjectId` —
         /// identity is preserved across both entry points.
-        /// GC sweep tail clears this slot when the wrapper becomes
-        /// unreachable; the next `getSelection()` call materialises a
-        /// fresh wrapper backed by the same `selection_state`.
+        /// A GC root (`gc_root_object_ids`) until `Vm::unbind` clears it.
         pub(crate) selection_instance: Option<ObjectId>,
         /// Coalesces document selection changes until the pending-task drain
         /// calls `dispatch_selectionchange_if_pending` (Selection API §6.2.1).
@@ -587,6 +587,8 @@ mod engine_feature {
                 document_origin_override: None,
                 fallback_opaque_origin: elidex_plugin::SecurityOrigin::opaque(),
                 iframe_depth: 0,
+                window_routes: None,
+                remote_windows: Vec::new(),
                 effect_queues: HostEffectQueues::default(),
                 mutation_observers: elidex_api_observers::mutation::MutationObserverRegistry::new(),
                 mutation_observer_bindings: HashMap::new(),

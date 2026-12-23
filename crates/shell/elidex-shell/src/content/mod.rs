@@ -3,6 +3,8 @@
 //! The content thread runs a message loop, processing events from the browser
 //! thread and sending back display list updates.
 
+mod browser_channel;
+pub(crate) use browser_channel::BrowserChannel;
 mod drain_host;
 mod event_handlers;
 mod event_loop;
@@ -60,7 +62,7 @@ struct ContentState {
     /// the PostMessage arm lands (2e-b), `ContentToSw::PostMessage.client_id` —
     /// the ONE generator so all SW client-id reads agree (§6.4).
     client_id: String,
-    channel: LocalChannel<ContentToBrowser, BrowserToContent>,
+    channel: BrowserChannel,
     nav_controller: NavigationController,
     /// The traversable's **session history traversal queue** (WHATWG HTML
     /// §7.3.1.1) — the deferred Phase-2 traversal-apply queue the
@@ -98,6 +100,9 @@ struct ContentState {
     /// [`ControlFlow::Break`](std::ops::ControlFlow::Break) so `run_event_loop`
     /// exits promptly. Never cleared — a torn-down content thread is exiting.
     shutdown_requested: bool,
+    /// Number of the navigation or traversal that started last
+    /// ([`navigation::OngoingNavigation`]).
+    last_navigation: u64,
     hover_chain: Vec<Entity>,
     active_chain: Vec<Entity>,
     /// Whether the caret is currently visible (toggles every 500ms).
@@ -134,15 +139,6 @@ struct ContentState {
     /// so a navigation racing rapid DPI/theme changes does not replay an obsolete
     /// color-scheme/dppx backward.
     applied_facts_seq: u64,
-    /// Wake the browser event loop to schedule a repaint after a
-    /// display/chrome-affecting send. Under `ControlFlow::Wait` a content-initiated
-    /// frame (timer / rAF / animation / async DOM / `SetViewport` round-trip)
-    /// would otherwise paint only on the next OS event; calling `wake()` schedules
-    /// a redraw so the frame reaches a rendering opportunity (WHATWG HTML
-    /// §8.1.7.3). Windowing-agnostic
-    /// (`crate::WakeHandle = Box<dyn Fn() + Send>`) so the content thread stays
-    /// winit-free.
-    wake: crate::WakeHandle,
     /// The document-root `inclusive_descendants_version` as of the last completed
     /// `re_render` — the §4.3.8 version-delta baseline replacing the boa
     /// flush-record stream + `needs_render` bool.
@@ -154,26 +150,8 @@ struct ContentState {
 }
 
 impl ContentState {
-    /// Send a `ContentToBrowser` message AND wake the browser event loop so a
-    /// content-initiated UI change reaches a rendering opportunity (WHATWG HTML
-    /// §8.1.7.3) rather than stalling under `ControlFlow::Wait`.
-    ///
-    /// The chokepoint for every **rendering / chrome / window-action** variant —
-    /// `DisplayListReady`, `TitleChanged`, `UrlChanged`, `NavigationState` (via the
-    /// `send_*` helpers below) plus `OpenNewTab` / `FocusWindow` (routed at their
-    /// call sites). Defined by `ContentToBrowser` *variant* (the read contract),
-    /// not by which helper was called.
-    ///
-    /// Pure **non-rendering coordination** messages (`StorageChanged` /
-    /// `IdbVersionChangeRequest` / `SwRegister` / `IdbConnectionsClosed` /
-    /// `ManifestDiscovered`) keep the bare `self.channel.send`: they change no
-    /// on-screen state, so they need no repaint. Their delivery latency under
-    /// `ControlFlow::Wait` (processed on the next drain rather than an immediate
-    /// wake) is a pre-existing, separate concern — slot
-    /// `#11-content-message-coordination-wake`.
     fn notify_browser(&self, msg: ContentToBrowser) {
         let _ = self.channel.send(msg);
-        (self.wake)();
     }
 
     /// Send the current display list to the browser thread (+ wake).
@@ -204,10 +182,14 @@ impl ContentState {
 
     /// Send all post-navigation notifications to the browser thread
     /// (title, URL, navigation state, display list).
-    fn notify_navigation(&self, url: &url::Url) {
-        let title = format!("elidex \u{2014} {url}");
-        self.send_title(title);
-        self.send_url_changed(url);
+    ///
+    /// Title and URL come from the installed pipeline's URL (the committed
+    /// document's, `LoadedDocument::url`); with no URL they are skipped.
+    fn notify_navigation(&self) {
+        if let Some(url) = &self.pipeline.url {
+            self.send_title(crate::chrome::window_title(url));
+            self.send_url_changed(url);
+        }
         self.send_navigation_state();
         self.send_display_list();
     }
@@ -235,11 +217,10 @@ impl ContentState {
     // cohesive content-pipeline signature; a params struct is a separate refactor
     #[allow(clippy::too_many_arguments)]
     fn new(
-        channel: LocalChannel<ContentToBrowser, BrowserToContent>,
+        channel: BrowserChannel,
         nav_controller: NavigationController,
         pipeline: PipelineResult,
         web_storage: std::sync::Arc<elidex_storage_core::WebStorageManager>,
-        wake: crate::WakeHandle,
         viewport_cell: std::sync::Arc<crate::ipc::ViewportCell>,
         applied_viewport_seq: u64,
         applied_facts_seq: u64,
@@ -252,6 +233,7 @@ impl ContentState {
             traversal_queue: TraversalQueue::new(),
             deferred_reentrant_messages: Vec::new(),
             shutdown_requested: false,
+            last_navigation: 0,
             hover_chain: Vec::new(),
             active_chain: Vec::new(),
             caret_visible: true,
@@ -265,7 +247,6 @@ impl ContentState {
             client_id: uuid::Uuid::new_v4().to_string(),
             iframes: iframe::IframeRegistry::new(),
             focused_iframe: None,
-            wake,
             viewport_cell,
             applied_viewport_seq,
             applied_facts_seq,
@@ -518,7 +499,8 @@ pub(crate) fn spawn_content_thread(
     viewport_cell: std::sync::Arc<crate::ipc::ViewportCell>,
     wake: crate::WakeHandle,
 ) -> JoinHandle<()> {
-    std::thread::spawn(move || {
+    let channel = BrowserChannel::new(channel, wake);
+    elidex_plugin::spawn_script_thread(move || {
         content_thread_main(
             channel,
             network_handle,
@@ -527,7 +509,6 @@ pub(crate) fn spawn_content_thread(
             &html,
             &css,
             viewport_cell,
-            wake,
         );
     })
 }
@@ -544,7 +525,8 @@ pub(crate) fn spawn_content_thread_url(
     viewport_cell: std::sync::Arc<crate::ipc::ViewportCell>,
     wake: crate::WakeHandle,
 ) -> JoinHandle<()> {
-    std::thread::spawn(move || {
+    let channel = BrowserChannel::new(channel, wake);
+    elidex_plugin::spawn_script_thread(move || {
         content_thread_main_url(
             channel,
             network_handle,
@@ -552,7 +534,6 @@ pub(crate) fn spawn_content_thread_url(
             web_storage,
             &url,
             viewport_cell,
-            wake,
         );
     })
 }
@@ -568,7 +549,8 @@ pub(crate) fn spawn_content_thread_blank(
     viewport_cell: std::sync::Arc<crate::ipc::ViewportCell>,
     wake: crate::WakeHandle,
 ) -> JoinHandle<()> {
-    std::thread::spawn(move || {
+    let channel = BrowserChannel::new(channel, wake);
+    elidex_plugin::spawn_script_thread(move || {
         content_thread_main(
             channel,
             network_handle,
@@ -577,21 +559,19 @@ pub(crate) fn spawn_content_thread_blank(
             crate::BLANK_TAB_HTML,
             crate::BLANK_TAB_CSS,
             viewport_cell,
-            wake,
         );
     })
 }
 
 #[allow(clippy::too_many_arguments)]
 fn content_thread_main(
-    channel: LocalChannel<ContentToBrowser, BrowserToContent>,
+    channel: BrowserChannel,
     network_handle: elidex_net::broker::NetworkHandle,
     cookie_jar: std::sync::Arc<elidex_net::CookieJar>,
     web_storage: std::sync::Arc<elidex_storage_core::WebStorageManager>,
     html: &str,
     css: &str,
     viewport_cell: std::sync::Arc<crate::ipc::ViewportCell>,
-    wake: crate::WakeHandle,
 ) {
     if let Err(e) = elidex_sandbox::apply_sandbox(&elidex_plugin::PlatformSandbox::Unsandboxed) {
         eprintln!("Sandbox enforcement failed (fatal): {e}");
@@ -622,7 +602,6 @@ fn content_thread_main(
         NavigationController::new(),
         pipeline,
         web_storage,
-        wake,
         viewport_cell,
         build_seq,
         build_facts_seq,
@@ -641,29 +620,62 @@ fn content_thread_main(
 }
 
 fn content_thread_main_url(
-    channel: LocalChannel<ContentToBrowser, BrowserToContent>,
+    channel: BrowserChannel,
     network_handle: elidex_net::broker::NetworkHandle,
     cookie_jar: std::sync::Arc<elidex_net::CookieJar>,
     web_storage: std::sync::Arc<elidex_storage_core::WebStorageManager>,
     url: &url::Url,
     viewport_cell: std::sync::Arc<crate::ipc::ViewportCell>,
-    wake: crate::WakeHandle,
 ) {
     if let Err(e) = elidex_sandbox::apply_sandbox(&elidex_plugin::PlatformSandbox::Unsandboxed) {
         eprintln!("Sandbox enforcement failed (fatal): {e}");
         return;
     }
 
-    let nh = std::rc::Rc::new(network_handle);
-    let loaded = match elidex_navigation::load_document(url, &nh, None) {
+    let Some(mut state) = load_initial_document(
+        channel,
+        std::rc::Rc::new(network_handle),
+        cookie_jar,
+        web_storage,
+        url,
+        viewport_cell,
+    ) else {
+        return;
+    };
+    event_loop::run_event_loop(&mut state);
+}
+
+/// Load `url` as the tab's first document: build its pipeline, push the history
+/// entry, and send the first-load notifications. `None` after sending
+/// `NavigationFailed` when the load fails.
+///
+/// The entry and the notifications take the installed pipeline's URL (the
+/// post-redirect `LoadedDocument::url`), not the requested `url`.
+fn load_initial_document(
+    channel: BrowserChannel,
+    nh: std::rc::Rc<elidex_net::broker::NetworkHandle>,
+    cookie_jar: std::sync::Arc<elidex_net::CookieJar>,
+    web_storage: std::sync::Arc<elidex_storage_core::WebStorageManager>,
+    url: &url::Url,
+    viewport_cell: std::sync::Arc<crate::ipc::ViewportCell>,
+) -> Option<ContentState> {
+    let loaded = match elidex_navigation::load_document(
+        url,
+        &nh,
+        None,
+        elidex_plugin::SandboxingFlagSet::unsandboxed(),
+    ) {
         Ok(l) => l,
         Err(e) => {
-            eprintln!("Content thread: failed to load {url}: {e}");
+            eprintln!(
+                "Content thread: failed to load {}: {e}",
+                elidex_net::display_url(url)
+            );
             let _ = channel.send(ContentToBrowser::NavigationFailed {
                 url: url.clone(),
                 error: format!("{e}"),
             });
-            return;
+            return None;
         }
     };
     // Read the cell **after** the blocking load returns, so a resize that landed
@@ -692,14 +704,15 @@ fn content_thread_main_url(
     );
 
     let mut nav_controller = NavigationController::new();
-    nav_controller.push(url.clone());
+    if let Some(committed_url) = &pipeline.url {
+        nav_controller.push(committed_url.clone());
+    }
 
     let mut state = ContentState::new(
         channel,
         nav_controller,
         pipeline,
         web_storage,
-        wake,
         viewport_cell,
         build_seq,
         build_facts_seq,
@@ -717,8 +730,8 @@ fn content_thread_main_url(
     // Scan for <iframe> elements present in the initial parsed DOM.
     iframe::scan_initial_iframes(&mut state);
     state.re_render();
-    state.notify_navigation(url);
-    event_loop::run_event_loop(&mut state);
+    state.notify_navigation();
+    Some(state)
 }
 
 // run_event_loop + pump_turn are in event_loop.rs; the BrowserToContent dispatch
@@ -760,15 +773,9 @@ fn dispatch_storage_event(
 /// Dispatch a `MessageEvent` on the parent document (WHATWG HTML §9.3.3 step 8.7).
 fn dispatch_message_event(state: &mut ContentState, data: &str, origin: &str) {
     // `message` fires on the Window (HTML §9.3.3) — after the VM flip
-    // `window.addEventListener('message', …)` records against the dedicated
-    // Window entity, so target it (falling back to `document` pre-bind), the
-    // same window-vs-document routing as the `resize` dispatch. `dispatch_event`
-    // still binds the ScriptContext to the pipeline's document internally.
-    let window_target = state
-        .pipeline
-        .runtime
-        .window_entity()
-        .unwrap_or(state.pipeline.document);
+    let Some(window_target) = state.pipeline.runtime.window_entity() else {
+        return;
+    };
     let mut event = elidex_script_session::DispatchEvent::new_composed("message", window_target);
     event.bubbles = false;
     event.cancelable = false;
@@ -780,17 +787,6 @@ fn dispatch_message_event(state: &mut ContentState, data: &str, origin: &str) {
     state.pipeline.dispatch_event(&mut event);
 }
 
-/// WHATWG HTML §9.3.3 "Posting messages" step 8.1: an iframe→parent message is
-/// delivered iff the sender's resolved `targetOrigin` is `*` (any origin) or it
-/// equals the parent window's origin key. Both keys are identity-preserving
-/// `storage_origin_key`s (opaque → per-VM sentinel), so distinct opaque origins
-/// never alias — there is NO lossy `"null"` special case (the send side
-/// fail-closes on opaque URL targets and uses the sentinel for `/`). Fail-closed:
-/// any `target_origin` that is neither `"*"` nor an exact key match is dropped.
-fn parent_message_allowed(parent_key: &str, target_origin: &str) -> bool {
-    target_origin == "*" || parent_key == target_origin
-}
-
 #[cfg(test)]
 #[path = "../content_test_support.rs"]
 mod test_support;
@@ -800,8 +796,15 @@ mod test_support;
 mod content_tests;
 
 #[cfg(test)]
+#[path = "../content_button_tests.rs"]
+mod button_tests;
+
+#[cfg(test)]
 #[path = "../content_iframe_security_tests.rs"]
 mod iframe_security_tests;
+
+#[cfg(test)]
+mod iframe_message_tests;
 
 #[cfg(test)]
 #[path = "../content_eh_attrs_bind_tests.rs"]
@@ -810,6 +813,10 @@ mod eh_attrs_bind_tests;
 #[cfg(test)]
 #[path = "../content_window_open_tests.rs"]
 mod window_open_tests;
+
+#[cfg(test)]
+#[path = "../content_redirect_commit_tests.rs"]
+mod redirect_commit_tests;
 
 #[cfg(test)]
 #[path = "../content_history_drain_tests.rs"]
@@ -838,40 +845,3 @@ mod change_on_blur_tests;
 #[cfg(test)]
 #[path = "../content_focus_fixup_tests.rs"]
 mod focus_fixup_tests;
-
-#[cfg(test)]
-mod parent_message_gate_tests {
-    use super::parent_message_allowed;
-
-    #[test]
-    fn wildcard_target_allows_any_origin() {
-        assert!(parent_message_allowed("https://parent.example", "*"));
-        assert!(parent_message_allowed("opaque-origin:7", "*"));
-    }
-
-    #[test]
-    fn equal_keys_allow() {
-        assert!(parent_message_allowed(
-            "https://parent.example",
-            "https://parent.example"
-        ));
-    }
-
-    #[test]
-    fn distinct_keys_drop() {
-        assert!(!parent_message_allowed(
-            "https://parent.example",
-            "https://evil.example"
-        ));
-    }
-
-    #[test]
-    fn distinct_opaque_sentinels_drop() {
-        // Two DIFFERENT per-VM opaque sentinels must NOT alias — the whole point
-        // of keying on the sentinel rather than the lossy `"null"`.
-        assert!(!parent_message_allowed(
-            "opaque-origin:1",
-            "opaque-origin:2"
-        ));
-    }
-}

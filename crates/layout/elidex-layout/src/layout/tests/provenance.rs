@@ -48,11 +48,10 @@ fn direct_dispatch_after_publish_invalidates_the_phase() {
 
     let input = LayoutInput {
         available_height_if_indefinite: None,
-        containing_width_definite: true,
+        basis: elidex_layout_block::PercentageBasis::horizontal(CssSize::definite(800.0, 600.0)),
         item_context: elidex_layout_block::ItemContext::NormalFlow,
         assigned: elidex_layout_block::UsedAssignment::default(),
         containing: CssSize::definite(800.0, 600.0),
-        containing_inline_size: 800.0,
         offset: elidex_plugin::Point::ZERO,
         font_db: &font_db,
         depth: 0,
@@ -99,11 +98,10 @@ fn a_boxless_dispatch_after_publish_leaves_the_phase_alone() {
 
     let input = LayoutInput {
         available_height_if_indefinite: None,
-        containing_width_definite: true,
+        basis: elidex_layout_block::PercentageBasis::horizontal(CssSize::definite(800.0, 600.0)),
         item_context: elidex_layout_block::ItemContext::NormalFlow,
         assigned: elidex_layout_block::UsedAssignment::default(),
         containing: CssSize::definite(800.0, 600.0),
-        containing_inline_size: 800.0,
         offset: elidex_plugin::Point::ZERO,
         font_db: &font_db,
         depth: 0,
@@ -156,11 +154,10 @@ fn a_boxless_layout_generation_stamp_leaves_the_phase_alone() {
 
     let input = LayoutInput {
         available_height_if_indefinite: None,
-        containing_width_definite: true,
+        basis: elidex_layout_block::PercentageBasis::horizontal(CssSize::definite(800.0, 600.0)),
         item_context: elidex_layout_block::ItemContext::NormalFlow,
         assigned: elidex_layout_block::UsedAssignment::default(),
         containing: CssSize::definite(800.0, 600.0),
-        containing_inline_size: 800.0,
         offset: elidex_plugin::Point::ZERO,
         font_db: &font_db,
         depth: 0,
@@ -197,11 +194,10 @@ fn a_write_that_bypasses_the_dispatcher_still_invalidates() {
 
     let input = LayoutInput {
         available_height_if_indefinite: None,
-        containing_width_definite: true,
+        basis: elidex_layout_block::PercentageBasis::horizontal(CssSize::definite(800.0, 600.0)),
         item_context: elidex_layout_block::ItemContext::NormalFlow,
         assigned: elidex_layout_block::UsedAssignment::default(),
         containing: CssSize::definite(800.0, 600.0),
-        containing_inline_size: 800.0,
         offset: elidex_plugin::Point::ZERO,
         font_db: &font_db,
         depth: 0,
@@ -254,11 +250,10 @@ fn layout_fragmented_invalidates_screen_geometry_provenance() {
     };
     let input = elidex_layout_block::LayoutInput {
         available_height_if_indefinite: None,
-        containing_width_definite: true,
+        basis: elidex_layout_block::PercentageBasis::horizontal(CssSize::definite(400.0, 1000.0)),
         item_context: elidex_layout_block::ItemContext::NormalFlow,
         assigned: elidex_layout_block::UsedAssignment::default(),
         containing: CssSize::definite(400.0, 1000.0),
-        containing_inline_size: 400.0,
         offset: Point::ZERO,
         font_db: &font_db,
         depth: 0,
@@ -286,7 +281,9 @@ fn layout_paged_invalidates_screen_geometry_provenance() {
     // screen pass once it lays anything out. Guards the path a future
     // non-interleaved-driver caller of `layout_paged` would take.
     let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
     let div = dom.create_element_ownerless_fixture("div", Attributes::default());
+    dom.append_child(doc, div);
     dom.world_mut().insert_one(
         div,
         ComputedStyle {
@@ -339,7 +336,9 @@ fn a_zero_write_paged_early_return_leaves_the_phase_alone() {
     // falls out of it rather than being an exception to it. This test pins the decision
     // so a future reader of that section cannot "fix" the code back.
     let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
     let div = dom.create_element_ownerless_fixture("div", Attributes::default());
+    dom.append_child(doc, div);
     dom.world_mut().insert_one(
         div,
         ComputedStyle {

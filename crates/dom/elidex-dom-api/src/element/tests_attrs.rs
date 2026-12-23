@@ -349,6 +349,29 @@ fn dataset_keys_excludes_uppercase_remainder() {
     let s = s.to_scalar();
     let keys: Vec<&str> = s.split_terminator('\0').collect();
     assert_eq!(keys, vec!["fooBar"]);
+    let alias = [JsValue::String("foo-bar".into())];
+    assert_eq!(
+        DatasetGet
+            .invoke(parent, &alias, &mut session, &mut dom)
+            .unwrap(),
+        JsValue::Undefined
+    );
+    DatasetDelete
+        .invoke(parent, &alias, &mut session, &mut dom)
+        .unwrap();
+    assert_eq!(
+        DatasetGet
+            .invoke(
+                parent,
+                &[JsValue::String("fooBar".into())],
+                &mut session,
+                &mut dom
+            )
+            .unwrap(),
+        JsValue::String("1".into())
+    );
+    let attrs = dom.world().get::<&Attributes>(parent).unwrap();
+    assert_eq!(attrs.get("data-fooBar"), Some(&"2".into()));
 }
 
 #[test]

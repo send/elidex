@@ -1,4 +1,9 @@
 //! Document-scoped sampling and pending animation event delivery.
+//!
+//! Sample connected effects and deliver events → run rAF → cascade the frame
+//! → mark unrendered targets and retire old effects → start and publish effects.
+//! Synchronous reads during script freeze the baseline once, then cascade and
+//! sample current rules at the existing time without retiring or starting effects.
 use super::{
     anim_event_to_payload, eligible_for_effects, sync_css_animations, ActiveAnimations,
     AnimationEvent, DispatchEvent, Entity, PipelineResult, RestartCssEffects,
@@ -185,6 +190,7 @@ impl PipelineResult {
     }
 
     pub(super) fn reconcile_animation_targets(&mut self) {
+        super::record_rendered_targets(&mut self.dom, self.document);
         let document = self.document;
         let ended: Vec<_> = self
             .dom
@@ -204,7 +210,13 @@ impl PipelineResult {
                 capture(&self.dom);
             }
             let _ = self.dom.world_mut().remove_one::<ActiveAnimations>(entity);
-            let _ = self.dom.world_mut().insert_one(entity, RestartCssEffects);
+            // The frame walk handles targets in this document. An adopted
+            // target outside it must also lose the old document's baseline.
+            if self.dom.node_document(entity) != Some(document)
+                && self.dom.world().get::<&RestartCssEffects>(entity).is_err()
+            {
+                let _ = self.dom.world_mut().insert_one(entity, RestartCssEffects);
+            }
         }
     }
 
@@ -270,7 +282,6 @@ impl PipelineResult {
             return false;
         };
         let running = self.has_running_animations();
-        self.reconcile_animation_targets();
         self.produce_animation_events(time);
         #[cfg(test)]
         {
@@ -326,12 +337,8 @@ impl PipelineResult {
     ) -> Vec<(u64, AnimationEvent)> {
         let mut events = Vec::new();
         let mut empty = Vec::new();
-        for (entity, target) in self
-            .dom
-            .world_mut()
-            .query_mut::<(Entity, &mut ActiveAnimations)>()
-        {
-            if target.document != self.document.to_bits().get() {
+        for (entity, target) in &mut self.dom.world().query::<(Entity, &mut ActiveAnimations)>() {
+            if !super::can_sample(&self.dom, entity, self.document, target) {
                 continue;
             }
             #[cfg(test)]
@@ -382,5 +389,6 @@ pub(crate) fn initialize_document_animations(result: &mut PipelineResult) {
             (timeline, PendingAnimationEvents::default()),
         )
         .expect("pipeline document exists at initial render");
+    super::record_rendered_targets(&mut result.dom, result.document);
     sync_css_animations(result, &[]);
 }

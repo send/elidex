@@ -8,7 +8,8 @@
 //! `setSelectionRange()` / `setRangeText()` methods (HTML
 //! §4.10.20).
 //!
-//! All entry points share the same shape:
+//! `setRangeText` checks applicability in the form layer after conversion.
+//! The other selection setters use this sequence:
 //!
 //! 1. [`require_input_receiver`] for `<input>` brand check,
 //! 2. [`super::selection_api::require_text_control`] to reject
@@ -129,7 +130,9 @@ pub(super) fn native_input_set_selection_direction(
     let Some(entity) = input_check(ctx, this, "selectionDirection")? else {
         return Ok(JsValue::Undefined);
     };
-    super::selection_api::set_selection_direction(ctx, entity, args)?;
+    let arg = args.first().copied().unwrap_or(JsValue::Undefined);
+    let direction = super::dom_bridge::nullable_dom_string(ctx, arg)?;
+    super::selection_api::set_selection_direction(ctx, entity, direction);
     Ok(JsValue::Undefined)
 }
 
@@ -170,9 +173,9 @@ pub(super) fn native_input_set_range_text(
     this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let Some(entity) = input_check(ctx, this, "setRangeText")? else {
+    let Some(entity) = require_input_receiver(ctx, this, "setRangeText")? else {
         return Ok(JsValue::Undefined);
     };
-    super::selection_api::set_range_text(ctx, entity, args)?;
+    super::selection_api::set_range_text(ctx, entity, args, INPUT_INTERFACE, INPUT_ELEM_LABEL)?;
     Ok(JsValue::Undefined)
 }

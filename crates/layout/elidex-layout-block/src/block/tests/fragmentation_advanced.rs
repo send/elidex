@@ -781,7 +781,7 @@ fn mixed_stack_routes_both_local_runs_to_their_source() {
     for _ in 0..10 {
         let input = LayoutInput {
             containing: elidex_plugin::CssSize::definite(1.0, 1.0),
-            containing_inline_size: 1.0,
+            basis: crate::PercentageBasis::horizontal(elidex_plugin::CssSize::definite(1.0, 1.0)),
             fragmentainer: Some(&frag),
             break_token: token.as_ref(),
             ..base_input(&font_db)

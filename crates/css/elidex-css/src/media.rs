@@ -14,7 +14,7 @@
 //!
 //! Scope = Slice 1 (the evaluator skeleton + common feature/value cases). Carved
 //! follow-ups (registered defer slots): full CSS-Values unit/math fidelity
-//! (abs-unit/resolution `calc()`, `ch`/`ex`/`lh`/`vi`/`svw` units, `min`/`max`/
+//! (resolution-unit `calc()`, `ch`/`ex`/`lh`/`vi`/`svi` units, `min`/`max`/
 //! `clamp`) → `#11-media-css-values-fidelity`; the extended MQ5 feature set →
 //! `#11-media-extended-features` / `#11-media-prefers-features`; the `@media`
 //! cascade wiring → `#11-css-at-media-cascade`.
@@ -743,8 +743,33 @@ mod conversion_tests {
     use super::*;
 
     #[test]
+    fn viewport_families_resolve_in_media_queries() {
+        let env = MediaEnvironment {
+            viewport_width: 800.,
+            viewport_height: 600.,
+            ..MediaEnvironment::default()
+        };
+        for prefix in ["s", "l", "d"] {
+            for (feature, axis) in [
+                ("width", "w"),
+                ("height", "h"),
+                ("width", "max"),
+                ("height", "min"),
+            ] {
+                let value = format!("100{prefix}v{axis}");
+                for operand in [value.clone(), format!("calc({value})")] {
+                    let query = parse_media_query_list(&format!("({feature}: {operand})"));
+                    assert!(evaluate(&query, &env), "{operand}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn absent_reference_units_do_not_become_pixel_thresholds() {
-        for unit in "ex rex cap rcap ch rch ic ric lh rlh vi vb lvi lvb svw svh svi svb svmin svmax dvw dvh dvi dvb dvmin dvmax".split_whitespace() {
+        for unit in
+            "ex rex cap rcap ch rch ic ric lh rlh vi vb lvi lvb svi svb dvi dvb".split_whitespace()
+        {
             for operand in [format!("1{unit}"), format!("calc(1{unit})")] {
                 let query = parse_media_query_list(&format!("(width >= {operand})"));
                 assert!(!evaluate(&query, &MediaEnvironment::default()), "{operand}");

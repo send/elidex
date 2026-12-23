@@ -19,7 +19,10 @@ use crate::PipelineResult;
 #[allow(dead_code)] // Variants constructed by parent thread for IPC dispatch.
 pub enum BrowserToIframe {
     /// Published endpoint may now run parser scripts with the captured system input.
-    Activate { visible: bool },
+    Activate {
+        visible: bool,
+        routes: elidex_script_session::WindowRoutes,
+    },
     VisibilityChanged {
         generation: crate::DocumentGeneration,
         visible: bool,
@@ -55,8 +58,9 @@ pub enum BrowserToIframe {
         /// New height in logical pixels.
         height: f32,
     },
-    /// Cross-document postMessage (WHATWG HTML §9.4.3).
-    PostMessage {
+    /// Stimulate the child Window listener in visibility tests only.
+    #[cfg(test)]
+    TestWindowMessage {
         /// JSON-serialized message data.
         data: String,
         /// Sender's serialized origin.
@@ -75,17 +79,6 @@ pub enum IframeToBrowser {
     DisplayListReady {
         display_list: DisplayList,
         needs_animation_frame: bool,
-    },
-    /// Cross-document postMessage from iframe to parent (WHATWG HTML §9.3.3).
-    PostMessage {
-        /// JSON-serialized message data.
-        data: String,
-        /// Sender's serialized origin (→ parent-side `MessageEvent.origin`).
-        origin: String,
-        /// The §9.3.3 `targetOrigin` gate input, resolved to an identity-
-        /// preserving `storage_origin_key` at send time (steps 4-5). The parent
-        /// gate (`parent_message_allowed`) compares it against the parent's key.
-        target_origin: String,
     },
 }
 
@@ -174,7 +167,7 @@ pub struct IframeLoadContext<'a> {
     /// Security origin of the parent document.
     pub parent_origin: &'a SecurityOrigin,
     /// URL of the parent document (for relative URL resolution).
-    pub parent_url: Option<&'a url::Url>,
+    pub parent_url: Option<url::Url>,
     /// Shared font database.
     pub font_db: &'a std::sync::Arc<elidex_text::FontDatabase>,
     /// Network handle for communicating with the Network Process broker.

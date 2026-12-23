@@ -8,16 +8,13 @@ use elidex_layout_block::{
 };
 use elidex_plugin::{
     AlignContent, AlignmentSafety, ComputedStyle, CssSize, Display, EdgeSizes, GridAutoFlow,
-    JustifyContent, JustifyItems, JustifySelf, Point, Rect, Size, TrackSize,
+    GridLine, JustifyContent, JustifyItems, JustifySelf, Rect, Size, TrackSize, WritingMode,
 };
 
 use elidex_layout_block::block::resolve_margin;
 
 /// Axis-specific grid track info for abs-pos containing block resolution.
 pub(crate) struct GridAxisInfo<'a> {
-    pub(crate) positions: &'a [f32],
-    pub(crate) tracks: &'a [track::ResolvedTrack],
-    pub(crate) gap: f32,
     pub(crate) name_map: &'a placement::LineNameMap,
     pub(crate) explicit_count: usize,
 }
@@ -30,32 +27,41 @@ use crate::GridItem;
 // Item collection
 // ---------------------------------------------------------------------------
 
+/// Write each item's blockified `display` (CSS Grid 2 §6.1) back to its style. Layout does
+/// this and the grid measure does not; BX-2b removes the write from layout too.
+pub(crate) fn blockify_item_styles(dom: &mut EcsDom, items: &[GridItem]) {
+    for item in items {
+        let Some(mut style) = elidex_layout_block::try_get_style(dom, item.entity) else {
+            continue;
+        };
+        let blockified = style.display.blockify();
+        if blockified != style.display {
+            style.display = blockified;
+            let _ = dom.world_mut().insert_one(item.entity, style);
+        }
+    }
+}
+
 /// Collect grid items from children, skipping `display:none` and text nodes.
 pub(crate) fn collect_grid_items(
-    dom: &mut EcsDom,
+    dom: &EcsDom,
     children: &[Entity],
     container_style: &ComputedStyle,
 ) -> Vec<GridItem> {
     let mut items = Vec::new();
     for (i, &child) in children.iter().enumerate() {
-        let Some(mut child_style) = elidex_layout_block::try_get_style(dom, child) else {
-            // #11-intrinsic-contribution-producer: visible text still needs an anonymous grid item.
-            continue; // Text node — skip.
-        };
-        if child_style.display == Display::None {
-            continue;
-        }
+        // #11-intrinsic-contribution-producer: visible text still needs an anonymous grid item.
         // Absolutely positioned grid children are removed from grid layout.
-        if elidex_layout_block::positioned::is_absolutely_positioned(&child_style) {
+        let Some(mut child_style) = elidex_layout_block::try_get_style(dom, child)
+            .filter(|style| elidex_layout_block::helpers::is_container_item(Some(style)))
+        else {
             continue;
-        }
+        };
 
-        // Grid §6.1: blockify grid items.
-        let blockified = child_style.display.blockify();
-        if blockified != child_style.display {
-            child_style.display = blockified;
-            let _ = dom.world_mut().insert_one(child, child_style.clone());
-        }
+        // Grid §6.1: blockify grid items. The collector classifies on its local copy and
+        // writes no style; `layout_grid` writes the blockified `display` back
+        // (`blockify_item_styles`), so the grid measure writes none.
+        child_style.display = child_style.display.blockify();
 
         let align = effective_align(child_style.align_self, container_style.align_items);
         let justify = effective_justify(child_style.justify_self, container_style.justify_items);
@@ -85,6 +91,7 @@ pub(crate) fn collect_grid_items(
             (is_subgrid_rows, is_subgrid_cols)
         };
         items.push(GridItem {
+            row_measurement: None,
             entity: child,
             source_order: i,
             order: child_style.order,
@@ -142,12 +149,12 @@ pub(crate) fn measure_item_content(
     dom: &mut EcsDom,
     items: &mut [GridItem],
     container_inline: f32,
-    horizontal_inline: bool,
+    owner_mode: elidex_plugin::WritingMode,
     input: &LayoutInput<'_>,
     layout_child: ChildLayoutFn,
 ) {
     let probe_area = |inline| {
-        if horizontal_inline {
+        if owner_mode.is_horizontal() {
             CssSize {
                 width: inline,
                 height: input.containing.height,
@@ -156,7 +163,7 @@ pub(crate) fn measure_item_content(
             CssSize::definite(input.containing.width, inline)
         }
     };
-    let containing_inline_size = input.containing_inline_size;
+    let containing_inline_size = input.basis.inline().unwrap_or(0.0);
     let parent_subgrid = input.subgrid;
     let probe_env = LayoutEnv::from_input(input, layout_child);
     for item in items.iter_mut() {
@@ -190,6 +197,7 @@ pub(crate) fn measure_item_content(
         let saved_styles = elidex_layout_block::save_descendant_styles(dom, item.entity);
         let min_input = LayoutInput {
             item_context: elidex_layout_block::ItemContext::Independent,
+            basis: elidex_layout_block::PercentageBasis::from_size(probe_area(1.), owner_mode),
             containing: probe_area(1.),
             subgrid: probe_subgrid,
             ..LayoutInput::probe(&probe_env, 1.0)
@@ -205,6 +213,10 @@ pub(crate) fn measure_item_content(
         // Max-content probe: layout at container width.
         let max_input = LayoutInput {
             item_context: elidex_layout_block::ItemContext::Independent,
+            basis: elidex_layout_block::PercentageBasis::from_size(
+                probe_area(container_inline),
+                owner_mode,
+            ),
             containing: probe_area(container_inline),
             subgrid: probe_subgrid,
             ..LayoutInput::probe(&probe_env, container_inline)
@@ -217,27 +229,14 @@ pub(crate) fn measure_item_content(
     }
 }
 
-/// Compute intrinsic content sizes per track.
-///
-/// Returns `(min_content_sizes, max_content_sizes)` per track.
-/// For items spanning a single track, contribute their full size.
-/// For multi-span items, distribute proportionally.
-#[allow(clippy::cast_precision_loss)]
-/// Build per-item track contributions for the track sizing algorithm.
-pub(crate) fn build_contributions(
+/// Keep the two existing column probes independent of row sizing.
+pub(crate) fn column_contributions(
     items: &[GridItem],
-    is_column: bool,
-    horizontal_inline: bool,
+    horizontal: bool,
 ) -> Vec<track::TrackContribution> {
-    let horizontal = is_column == horizontal_inline;
     items
         .iter()
         .map(|item| {
-            let (start, span) = if is_column {
-                (item.col_start, item.col_span)
-            } else {
-                (item.row_start, item.row_span)
-            };
             let (min, max, margin) = if horizontal {
                 (
                     item.min_content_size.width,
@@ -252,13 +251,78 @@ pub(crate) fn build_contributions(
                 )
             };
             track::TrackContribution {
-                start,
-                span,
+                start: item.col_start,
+                span: item.col_span,
                 min_content: min + margin,
                 max_content: max + margin,
             }
         })
         .collect()
+}
+
+/// CSS Grid 2 §§12.1, 11.5: after column sizing the entire span, including
+/// distributed space between its tracks, is available for row measurement.
+pub(super) fn row_contributions(
+    dom: &mut EcsDom,
+    items: &mut [GridItem],
+    mode: WritingMode,
+    env: &LayoutEnv<'_>,
+    parent: Option<&elidex_layout_block::SubgridContext>,
+    columns: &[track::ResolvedTrack],
+    positions: &[f32],
+) -> Vec<track::TrackContribution> {
+    let horizontal = mode.is_horizontal();
+    items
+        .iter_mut()
+        .map(|item| {
+            let inline =
+                crate::position::cell_span_size(columns, positions, item.col_start, item.col_span);
+            let (mut input, _) = crate::position::area_input(
+                dom,
+                item,
+                env,
+                mode,
+                elidex_plugin::Point::ZERO,
+                inline,
+                None,
+            );
+            if item.is_subgrid_cols || item.is_subgrid_rows {
+                input.subgrid = parent;
+            }
+            let lb = (env.layout_child)(dom, item.entity, &input).layout_box;
+            let outer = lb.margin_box().size;
+            item.row_measurement = Some((inline, lb));
+            let extent = if horizontal {
+                outer.height
+            } else {
+                outer.width
+            };
+            track::TrackContribution {
+                start: item.row_start,
+                span: item.row_span,
+                min_content: extent,
+                max_content: extent,
+            }
+        })
+        .collect()
+}
+
+/// Keep the subgrid boundary adjustment separate from the item's own contribution.
+pub(super) fn subgrid_edges(style: &ComputedStyle, inline: f32, horizontal: bool) -> (f32, f32) {
+    let margin = elidex_layout_block::resolve_margins(style, inline);
+    let padding = elidex_layout_block::resolve_padding(style, inline);
+    let border = sanitize_border(style);
+    if horizontal {
+        (
+            margin.left + padding.left + border.left,
+            margin.right + padding.right + border.right,
+        )
+    } else {
+        (
+            margin.top + padding.top + border.top,
+            margin.bottom + padding.bottom + border.bottom,
+        )
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -417,12 +481,12 @@ pub(crate) fn distribute_tracks<D: Into<ContentDistribution>>(
 }
 
 // ---------------------------------------------------------------------------
-// Grid abs-pos containing block (CSS Grid §11)
+// Grid abs-pos containing block (CSS Grid 2 §10.1)
 // ---------------------------------------------------------------------------
 
 /// Resolve the containing block for an absolutely positioned grid child.
 ///
-/// CSS Grid §11: If the child specifies grid lines, the grid area is the CB.
+/// CSS Grid 2 §10.1: If the child specifies grid lines, the grid area is the CB.
 /// If all placement is auto, the container padding-box is used.
 /// If one axis is auto and the other is placed, the auto axis uses the
 /// full extent of the container padding-box.
@@ -431,109 +495,88 @@ pub(crate) fn resolve_grid_abspos_cb(
     child: Entity,
     col: &GridAxisInfo<'_>,
     row: &GridAxisInfo<'_>,
-    content_origin: Point,
+    grid: &crate::position::GridPlacement<'_>,
     padding_box: &Rect,
 ) -> Rect {
-    let style = elidex_layout_block::try_get_style(dom, child).unwrap_or_default();
+    let Some(style) = elidex_layout_block::try_get_style(dom, child) else {
+        return *padding_box;
+    };
 
-    let col_range = resolve_abspos_axis(
+    let columns = col.edges(
         &style.grid_column_start,
         &style.grid_column_end,
-        col.explicit_count,
-        col.name_map,
+        grid.col_tracks,
+        grid.col_positions,
     );
-    let row_range = resolve_abspos_axis(
+    let rows = row.edges(
         &style.grid_row_start,
         &style.grid_row_end,
-        row.explicit_count,
-        row.name_map,
+        grid.row_tracks,
+        grid.row_positions,
     );
-
-    let (x, w) = match col_range {
-        Some((start, end)) => track_range_rect(
-            col.positions,
-            col.tracks,
-            col.gap,
-            start,
-            end,
-            content_origin.x,
-        ),
-        None => (padding_box.origin.x, padding_box.size.width),
-    };
-    let (y, h) = match row_range {
-        Some((start, end)) => track_range_rect(
-            row.positions,
-            row.tracks,
-            row.gap,
-            start,
-            end,
-            content_origin.y,
-        ),
-        None => (padding_box.origin.y, padding_box.size.height),
-    };
-
-    Rect::new(x, y, w, h)
+    grid.abspos_area(columns, rows, padding_box)
 }
 
-/// Resolve an abs-pos grid line pair to a (`start_index`, `end_index`) range.
-///
-/// Returns `None` if both start and end are `Auto`.
-fn resolve_abspos_axis(
-    start: &elidex_plugin::GridLine,
-    end: &elidex_plugin::GridLine,
-    explicit_count: usize,
-    name_map: &placement::LineNameMap,
-) -> Option<(usize, usize)> {
-    let s = placement::resolve_line(start, explicit_count, name_map, false);
-    let e = placement::resolve_line(end, explicit_count, name_map, true);
-
-    match (s, e) {
-        (None, None) => None,
-        (Some(si), Some(ei)) => match ei.cmp(&si) {
-            std::cmp::Ordering::Greater => Some((si, ei)),
-            std::cmp::Ordering::Less => Some((ei, si)),
-            std::cmp::Ordering::Equal => Some((si, si + 1)),
-        },
-        (Some(si), None) => Some((si, si + 1)),
-        (None, Some(ei)) => Some((ei.saturating_sub(1), ei)),
-    }
-}
-
-/// Compute the position and size for a range of tracks.
-#[allow(clippy::cast_precision_loss)] // Track counts are small.
-fn track_range_rect(
-    positions: &[f32],
-    tracks: &[track::ResolvedTrack],
-    gap: f32,
-    start: usize,
-    end: usize,
-    content_offset: f32,
-) -> (f32, f32) {
-    let start = start.min(tracks.len());
-    let end = end.min(tracks.len());
-    if start >= end || positions.is_empty() {
-        return (content_offset, 0.0);
-    }
-    let x = positions.get(start).copied().unwrap_or(0.0) + content_offset;
-    // Width = sum of tracks + gaps between them
-    let mut w = 0.0;
-    for i in start..end {
-        if let Some(t) = tracks.get(i) {
-            w += t.size;
-        }
-    }
-    if end > start + 1 {
-        let mut actual_gaps = 0;
-        for i in start..(end - 1) {
-            if tracks.get(i).is_some_and(|t| !t.collapsed)
-                && tracks.get(i + 1).is_some_and(|t| !t.collapsed)
-            {
-                actual_gaps += 1;
+impl GridAxisInfo<'_> {
+    /// CSS Grid 2 §10.1: an absent line is auto. A span needs a real
+    /// anchor and must not create tracks outside the existing grid.
+    fn edges(
+        &self,
+        start: &GridLine,
+        end: &GridLine,
+        tracks: &[track::ResolvedTrack],
+        positions: &[f32],
+    ) -> (Option<f32>, Option<f32>) {
+        let count = tracks.len();
+        let line = |value: &GridLine, is_end| {
+            let index = match value {
+                GridLine::Line(n) if *n < 0 => {
+                    (self.explicit_count + 1).checked_sub(n.unsigned_abs() as usize)
+                }
+                GridLine::Line(n) => usize::try_from(*n).ok()?.checked_sub(1),
+                _ => placement::resolve_line(value, self.explicit_count, self.name_map, is_end),
+            };
+            index.filter(|&i| i <= count)
+        };
+        let mut first = line(start, false);
+        let mut last = line(end, true);
+        match (first, last) {
+            // CSS Grid 2 §8.3.1: swap reversed lines and drop an equal end.
+            (Some(a), Some(b)) if a > b => std::mem::swap(&mut first, &mut last),
+            (Some(a), Some(b)) if a == b => last = None,
+            (Some(a), None) => {
+                let span = match end {
+                    GridLine::Span(n) => Some(*n as usize),
+                    GridLine::SpanNamed(name, n) => {
+                        placement::resolve_span_named_forward(name, *n, a, self.name_map)
+                    }
+                    _ => None,
+                };
+                last = span.and_then(|n| a.checked_add(n)).filter(|&i| i <= count);
             }
+            (None, Some(b)) => {
+                let span = match start {
+                    GridLine::Span(n) => Some(*n as usize),
+                    GridLine::SpanNamed(name, n) => {
+                        placement::resolve_span_named_backward(name, *n, b, self.name_map)
+                    }
+                    _ => None,
+                };
+                first = span.and_then(|n| b.checked_sub(n));
+            }
+            _ => {}
         }
-        w += gap * actual_gaps as f32;
+        // CSS Grid 2 §11.1: opposite sides of a gutter use different
+        // coordinates. The two outermost lines have no gutter.
+        let edge = |i: usize, is_end: bool| {
+            if i == 0 || (!is_end && i < count) {
+                positions.get(i).copied().unwrap_or(0.)
+            } else {
+                positions[i - 1] + tracks[i - 1].size
+            }
+        };
+        (first.map(|i| edge(i, false)), last.map(|i| edge(i, true)))
     }
-    (x, w)
 }
 
 /// `justify-self: auto` resolves to the container's `justify-items`.
@@ -615,25 +658,25 @@ pub fn compute_grid_intrinsic(
     let col_contribs: Vec<_> = items
         .iter()
         .map(|item| {
-            let sizes = elidex_layout_block::intrinsic::intrinsic_on_parent_axis(
+            // No percentage reference: a grid item's is its grid area, which the column
+            // measure has not sized (PR 4 hands it, plan §7.1(b)).
+            let indefinite = elidex_plugin::Size {
+                width: None,
+                height: None,
+            };
+            let sizes = elidex_layout_block::intrinsic::intrinsic_contribution(
                 dom,
                 item.entity,
-                style.writing_mode.is_horizontal(),
+                style.writing_mode,
+                indefinite,
                 &deeper,
                 compute_grid_intrinsic,
             );
-            let child_style = elidex_layout_block::get_style(dom, item.entity);
-            let margins = elidex_layout_block::resolve_margins(&child_style, 0.);
-            let inline_margin = if style.writing_mode.is_horizontal() {
-                margins.horizontal()
-            } else {
-                margins.vertical()
-            };
             track::TrackContribution {
                 start: item.col_start,
                 span: item.col_span,
-                min_content: sizes.min_content + inline_margin,
-                max_content: sizes.max_content + inline_margin,
+                min_content: sizes.min_content,
+                max_content: sizes.max_content,
             }
         })
         .collect();

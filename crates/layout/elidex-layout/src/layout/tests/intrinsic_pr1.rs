@@ -1,0 +1,561 @@
+//! The orchestrator's tests of the intrinsic-contribution producer's PR 1 (plan
+//! `docs/plans/2026-12-intrinsic-contribution-producer.md`, §7.7 and §7.8): the cases that need
+//! the orchestrator's fit (`shrink_to_fit_input`), a grid, a flex container or `layout_tree`.
+//! Counts are of what this crate's own code does: dispatches of a tracked entity
+//! (`TRACK_CHILD`). An auto-width atomic with no assigned size is fitted at each of its
+//! dispatches, so the dispatches of such a box are its fits.
+
+use super::*;
+use crate::intrinsic::compute_intrinsic_sizes;
+use elidex_ecs::{ImageData, InlineFlow};
+use elidex_plugin::{BoxSizing, FlexDirection, FlexWrap, Float, JustifyItems, WritingMode};
+use elidex_text::FontDatabase;
+use std::sync::Arc;
+
+const FAMILIES: &[&str] = &[
+    "Arial",
+    "Helvetica",
+    "Liberation Sans",
+    "DejaVu Sans",
+    "Noto Sans",
+    "Hiragino Sans",
+];
+
+/// A fixture's edit of an element's style.
+type Edit = fn(&mut ComputedStyle);
+
+fn st(display: Display) -> ComputedStyle {
+    ComputedStyle {
+        display,
+        font_family: FAMILIES.iter().map(|&s| s.to_string()).collect(),
+        ..Default::default()
+    }
+}
+
+fn px(v: f32) -> Dimension {
+    Dimension::Length(v)
+}
+
+fn pct(v: f32) -> Dimension {
+    Dimension::Percentage(v)
+}
+
+fn el(dom: &mut EcsDom, parent: Option<Entity>, tag: &str, style: ComputedStyle) -> Entity {
+    let e = dom.create_element_ownerless_fixture(tag, Attributes::default());
+    dom.world_mut().insert_one(e, style);
+    if let Some(parent) = parent {
+        dom.append_child(parent, e);
+    }
+    e
+}
+
+fn with(display: Display, edit: impl FnOnce(&mut ComputedStyle)) -> ComputedStyle {
+    let mut s = st(display);
+    edit(&mut s);
+    s
+}
+
+fn ib(dom: &mut EcsDom, parent: Entity, w: f32) -> Entity {
+    el(
+        dom,
+        Some(parent),
+        "i",
+        with(Display::InlineBlock, |s| {
+            s.width = px(w);
+            s.height = px(10.0);
+        }),
+    )
+}
+
+fn env(fonts: &FontDatabase) -> elidex_layout_block::LayoutEnv<'_> {
+    elidex_layout_block::LayoutEnv {
+        font_db: fonts,
+        layout_child: dispatch_layout_child,
+        depth: 0,
+        scroll_limits: elidex_layout_block::ScrollLimits::default(),
+        viewport: None,
+        layout_generation: 0,
+        is_probe: false,
+        no_probe: false,
+    }
+}
+
+fn border_width(dom: &EcsDom, e: Entity) -> f32 {
+    dom.world()
+        .get::<&LayoutBox>(e)
+        .map_or(f32::NAN, |lb| lb.border_box().size.width)
+}
+
+fn content_size(dom: &EcsDom, e: Entity) -> (f32, f32) {
+    dom.world()
+        .get::<&LayoutBox>(e)
+        .map_or((f32::NAN, f32::NAN), |lb| {
+            (lb.content.size.width, lb.content.size.height)
+        })
+}
+
+/// Lays the tree out in a `width` × 768 viewport; returns how often `tracked` was dispatched.
+fn layout_counting(dom: &mut EcsDom, tracked: Option<Entity>, width: f32) -> usize {
+    TRACK_CHILD.set(tracked);
+    TRACK_TOTAL.set(0);
+    TRACK_DISPATCHES.set(0);
+    layout_tree(dom, Size::new(width, 768.), &FontDatabase::new());
+    TRACK_CHILD.set(None);
+    TRACK_TOTAL.get()
+}
+
+/// Soft assertions, as in the block crate's PR 1 tests: every fixture is printed before the
+/// case fails.
+struct Case(&'static str, Vec<String>, bool);
+
+impl Case {
+    fn new(name: &'static str) -> Self {
+        Self(name, Vec::new(), false)
+    }
+    fn eq(&mut self, what: &str, got: f32, want: f32) {
+        self.rec(
+            what,
+            &format!("{got}"),
+            &format!("{want}"),
+            (got - want).abs() < 0.05,
+        );
+    }
+    fn count(&mut self, what: &str, got: usize, want: usize) {
+        self.rec(what, &got.to_string(), &want.to_string(), got == want);
+    }
+    fn holds(&mut self, what: &str, ok: bool) {
+        self.rec(what, &ok.to_string(), "true", ok);
+    }
+    fn rec(&mut self, what: &str, got: &str, want: &str, ok: bool) {
+        let line = format!(
+            "[{}] {what}: got {got}, expected {want} -> {}",
+            self.0,
+            if ok { "green" } else { "RED" }
+        );
+        eprintln!("{line}");
+        self.2 |= !ok;
+        self.1.push(line);
+    }
+    fn done(self) {
+        assert!(!self.2, "{}", self.1.join("\n"));
+    }
+}
+
+/// Case 2: row 10's fixture. A grid item (`display: block`, `justify-self: start` through the
+/// container's `justify-items`) whose only child is D holding `ib(40)` is fitted to 40 (CSS
+/// Sizing 3 §2.2: a contribution is based on the outer size of the box).
+#[test]
+fn case02_grid_item_holding_an_inline_block() {
+    let mut dom = EcsDom::new();
+    let grid = el(
+        &mut dom,
+        None,
+        "div",
+        with(Display::Grid, |s| s.justify_items = JustifyItems::Start),
+    );
+    let item = el(&mut dom, Some(grid), "div", st(Display::Block));
+    let d = el(&mut dom, Some(item), "div", st(Display::Block));
+    ib(&mut dom, d, 40.0);
+    layout_counting(&mut dom, None, 1024.0);
+    let mut case = Case::new("case 2");
+    case.eq("item's used width", border_width(&dom, item), 40.0);
+    case.done();
+}
+
+/// Case 17 (orchestrator half): 12 auto-width `inline-block`s nested, the innermost holding
+/// `ib(10)`. One layout fits each level once.
+#[test]
+fn case17_one_fit_per_level() {
+    let mut case = Case::new("case 17(b)");
+    for k in [1usize, 6, 12] {
+        let mut dom = EcsDom::new();
+        let root = el(&mut dom, None, "div", st(Display::Block));
+        let mut levels = Vec::new();
+        let mut parent = root;
+        for _ in 0..12 {
+            parent = el(&mut dom, Some(parent), "span", st(Display::InlineBlock));
+            levels.push(parent);
+        }
+        ib(&mut dom, parent, 10.0);
+        let fits = layout_counting(&mut dom, Some(levels[k - 1]), 1024.0);
+        case.count(&format!("fits of level {k}"), fits, 1);
+    }
+    case.done();
+}
+
+/// The alternating chain of §7.2 (n levels, A₁ inside a block root); returns (root, A, B,
+/// innermost).
+fn alternating_chain(dom: &mut EcsDom, n: usize) -> (Entity, Vec<Entity>, Vec<Entity>, Entity) {
+    let root = el(dom, None, "div", st(Display::Block));
+    let (mut a_list, mut b_list) = (Vec::new(), Vec::new());
+    let mut parent = root;
+    let mut mode = WritingMode::HorizontalTb;
+    for _ in 0..n {
+        let a = el(
+            dom,
+            Some(parent),
+            "span",
+            with(Display::InlineBlock, |s| s.writing_mode = mode),
+        );
+        mode = if mode == WritingMode::HorizontalTb {
+            WritingMode::VerticalRl
+        } else {
+            WritingMode::HorizontalTb
+        };
+        let b = el(
+            dom,
+            Some(a),
+            "div",
+            with(Display::Block, |s| s.writing_mode = mode),
+        );
+        a_list.push(a);
+        b_list.push(b);
+        parent = b;
+    }
+    let inner = el(
+        dom,
+        Some(parent),
+        "div",
+        with(Display::Block, |s| {
+            s.writing_mode = mode;
+            s.width = px(10.0);
+            s.height = px(10.0);
+        }),
+    );
+    (root, a_list, b_list, inner)
+}
+
+/// Case 31(b): one layout of the alternating chain (n = 12) dispatches the innermost box 2¹²
+/// times and fits A₁₂ 2¹¹ times (derived in §7.2; §10.2 D31). PR 1 must not change them.
+#[test]
+fn case31b_alternating_chain_counts() {
+    let mut case = Case::new("case 31(b)");
+    let mut dom = EcsDom::new();
+    let (_, _, _, inner) = alternating_chain(&mut dom, 12);
+    let n = layout_counting(&mut dom, Some(inner), 1024.0);
+    case.count("dispatches of the innermost box", n, 4096);
+    let mut dom = EcsDom::new();
+    let (_, a_list, _, _) = alternating_chain(&mut dom, 12);
+    let n = layout_counting(&mut dom, Some(a_list[11]), 1024.0);
+    case.count("fits of A12", n, 2048);
+    case.done();
+}
+
+/// What one entity holds after a pass: its children, `ComputedStyle`, `LayoutBox` and
+/// `InlineFlow`.
+#[derive(Debug, PartialEq)]
+struct Held {
+    entity: Entity,
+    children: Vec<Entity>,
+    style: Option<ComputedStyle>,
+    layout: Option<LayoutBox>,
+    flow: Option<InlineFlow>,
+}
+
+fn snapshot(dom: &EcsDom, root: Entity) -> Vec<Held> {
+    let mut out = Vec::new();
+    let mut stack = vec![root];
+    while let Some(e) = stack.pop() {
+        let children = dom.composed_children(e);
+        let world = dom.world();
+        out.push(Held {
+            entity: e,
+            children: children.clone(),
+            style: world.get::<&ComputedStyle>(e).ok().map(|s| (*s).clone()),
+            layout: world.get::<&LayoutBox>(e).ok().map(|b| (*b).clone()),
+            flow: world.get::<&InlineFlow>(e).ok().map(|f| (*f).clone()),
+        });
+        stack.extend(children);
+    }
+    out
+}
+
+/// Case 31(c): a measure of A₁ before a layout leaves nothing the layout would not have
+/// written: the children, `ComputedStyle`, `LayoutBox` and `InlineFlow` of every entity equal
+/// those of a layout alone.
+#[test]
+fn case31c_measure_then_layout_equals_layout() {
+    let fonts = FontDatabase::new();
+    let mut alone = EcsDom::new();
+    let (root_a, ..) = alternating_chain(&mut alone, 12);
+    layout_counting(&mut alone, None, 1024.0);
+    let mut measured = EcsDom::new();
+    let (root_m, a_list, ..) = alternating_chain(&mut measured, 12);
+    compute_intrinsic_sizes(&mut measured, a_list[0], &env(&fonts));
+    layout_counting(&mut measured, None, 1024.0);
+    let mut case = Case::new("case 31(c)");
+    case.holds(
+        "same tree and components",
+        snapshot(&alone, root_a) == snapshot(&measured, root_m),
+    );
+    case.done();
+}
+
+/// Case 33 (orchestrator half): a grid item with `width: 50px` holding a `vertical-rl` block
+/// 200 wide is 50 wide; the dispatches of the vertical block are main's (§7.8 records them).
+#[test]
+fn case33_sized_grid_item_with_an_orthogonal_child() {
+    let mut dom = EcsDom::new();
+    let grid = el(&mut dom, None, "div", st(Display::Grid));
+    let item = el(
+        &mut dom,
+        Some(grid),
+        "div",
+        with(Display::Block, |s| s.width = px(50.0)),
+    );
+    let v = el(
+        &mut dom,
+        Some(item),
+        "div",
+        with(Display::Block, |s| {
+            s.writing_mode = WritingMode::VerticalRl;
+            s.width = px(200.0);
+        }),
+    );
+    let n = layout_counting(&mut dom, Some(v), 1024.0);
+    eprintln!("[case 33] dispatches of the vertical block on this main: {n}");
+    let mut case = Case::new("case 33");
+    case.eq("item's used width", border_width(&dom, item), 50.0);
+    case.count("dispatches of the vertical block (main's, §7.8)", n, n);
+    case.done();
+}
+
+/// Case 34: an `inline-grid` atomic in a run is measured by the grid measure, which writes no
+/// style: the item's `display` stays as set (`collect_grid_items` classifies on a local copy).
+#[test]
+fn case34_inline_grid_measure_writes_no_style() {
+    let fonts = FontDatabase::new();
+    let mut dom = EcsDom::new();
+    let d = el(&mut dom, None, "div", st(Display::Block));
+    let g = el(&mut dom, Some(d), "span", st(Display::InlineGrid));
+    let i = el(
+        &mut dom,
+        Some(g),
+        "i",
+        with(Display::Inline, |s| s.width = px(20.0)),
+    );
+    let before = snapshot(&dom, d);
+    let m = compute_intrinsic_sizes(&mut dom, d, &env(&fonts));
+    let mut case = Case::new("case 34");
+    case.eq("min of D", m.min_content, 20.0);
+    case.eq("max of D", m.max_content, 20.0);
+    let display = dom.world().get::<&ComputedStyle>(i).map(|s| s.display).ok();
+    case.holds(
+        "the <i>'s display is still inline",
+        display == Some(Display::Inline),
+    );
+    case.holds("tree equal", before == snapshot(&dom, d));
+    case.done();
+}
+
+/// Case 39 (guard), flex half: a flex container's and a float's specified size clamped by the
+/// box's own limits (CSS 2 §10.4, §10.7), at the two sites D36 moves into
+/// `definite_content_size`.
+#[test]
+fn case39_own_limits_clamp_flex_height() {
+    let mut case = Case::new("case 39");
+    let flexes: [(&str, Edit, (f32, f32)); 2] = [
+        (
+            "flex border-box padding-top 10, height 50%, max-height 60",
+            |s| {
+                s.box_sizing = BoxSizing::BorderBox;
+                s.padding.top = px(10.0);
+                s.height = pct(50.0);
+                s.max_height = px(60.0);
+            },
+            (50.0, 25.0),
+        ),
+        (
+            "flex height 20, min-height 40",
+            |s| {
+                s.height = px(20.0);
+                s.min_height = px(40.0);
+            },
+            (40.0, 20.0),
+        ),
+    ];
+    for (what, edit, (container, item)) in flexes {
+        let mut dom = EcsDom::new();
+        let outer = el(
+            &mut dom,
+            None,
+            "div",
+            with(Display::Block, |s| {
+                s.width = px(200.0);
+                s.height = px(200.0);
+            }),
+        );
+        let flex = el(
+            &mut dom,
+            Some(outer),
+            "div",
+            with(Display::Flex, |s| {
+                s.flex_direction = FlexDirection::Column;
+                edit(s);
+            }),
+        );
+        let it = el(
+            &mut dom,
+            Some(flex),
+            "div",
+            with(Display::Block, |s| s.height = pct(50.0)),
+        );
+        layout_counting(&mut dom, None, 1024.0);
+        case.eq(
+            &format!("{what}: container height"),
+            content_size(&dom, flex).1,
+            container,
+        );
+        case.eq(
+            &format!("{what}: item height"),
+            content_size(&dom, it).1,
+            item,
+        );
+    }
+    case.done();
+}
+
+/// Case 39 (guard), float half: a float's specified width clamped by its own limits.
+#[test]
+fn case39_own_limits_clamp_float_width() {
+    let mut case = Case::new("case 39");
+    let floats: [(&str, Edit, f32); 2] = [
+        (
+            "float border-box padding-left 10, width 50%, max-width 60",
+            |s| {
+                s.box_sizing = BoxSizing::BorderBox;
+                s.padding.left = px(10.0);
+                s.width = pct(50.0);
+                s.max_width = px(60.0);
+            },
+            50.0,
+        ),
+        (
+            "float width 20, min-width 40",
+            |s| {
+                s.width = px(20.0);
+                s.min_width = px(40.0);
+            },
+            40.0,
+        ),
+    ];
+    for (what, edit, want) in floats {
+        let mut dom = EcsDom::new();
+        let outer = el(
+            &mut dom,
+            None,
+            "div",
+            with(Display::Block, |s| {
+                s.width = px(200.0);
+                s.height = px(200.0);
+            }),
+        );
+        let f = el(
+            &mut dom,
+            Some(outer),
+            "div",
+            with(Display::Block, |s| {
+                s.float = Float::Left;
+                s.height = px(10.0);
+                edit(s);
+            }),
+        );
+        layout_counting(&mut dom, None, 1024.0);
+        case.eq(
+            &format!("{what}: content width"),
+            content_size(&dom, f).0,
+            want,
+        );
+    }
+    case.done();
+}
+
+/// Case 41 ≡: each flex item contributes its outer size by the box rule, margins once (CSS
+/// Flexbox 1 §9.9.1; CSS Sizing 3 §5.2): `min-width: 100px` plus 10 of margins each.
+#[test]
+fn case41_flex_item_margins_counted_once() {
+    let fonts = FontDatabase::new();
+    let build = |dom: &mut EcsDom| {
+        let d = el(dom, None, "div", st(Display::Block));
+        let f = el(
+            dom,
+            Some(d),
+            "span",
+            with(Display::InlineFlex, |s| {
+                s.flex_direction = FlexDirection::Row;
+                s.flex_wrap = FlexWrap::Nowrap;
+            }),
+        );
+        for _ in 0..2 {
+            let item = el(
+                dom,
+                Some(f),
+                "div",
+                with(Display::Block, |s| {
+                    s.margin_left = px(5.0);
+                    s.margin_right = px(5.0);
+                    s.min_width = px(100.0);
+                }),
+            );
+            let t = dom.create_text_ownerless_fixture("x");
+            dom.append_child(item, t);
+        }
+        (d, f)
+    };
+    let mut case = Case::new("case 41");
+    let mut dom = EcsDom::new();
+    let (d, f) = build(&mut dom);
+    let mf = compute_intrinsic_sizes(&mut dom, f, &env(&fonts));
+    let md = compute_intrinsic_sizes(&mut dom, d, &env(&fonts));
+    case.eq("F min", mf.min_content, 220.0);
+    case.eq("F max", mf.max_content, 220.0);
+    case.eq("D min", md.min_content, 220.0);
+    case.eq("D max", md.max_content, 220.0);
+    for (width, want) in [(0.0, md.min_content), (100_000.0, md.max_content)] {
+        let mut dom = EcsDom::new();
+        let (_, f) = build(&mut dom);
+        layout_counting(&mut dom, None, width);
+        let mb = dom
+            .world()
+            .get::<&LayoutBox>(f)
+            .map_or(f32::NAN, |lb| lb.margin_box().size.width);
+        case.eq(&format!("≡ F's line at width {width}"), mb, want);
+    }
+    case.done();
+}
+
+/// Case 25 (layout half, second fixture): where the orchestrator places P, an auto-width
+/// `inline-block` of height 30 holding an image with `height: 100px; max-height: 100%`. The
+/// image is 60 wide (30 high through the ratio, CSS 2 §10.3.2, §10.7), and P fits it.
+#[test]
+fn case25_inline_block_placed_round_a_limited_image() {
+    let mut dom = EcsDom::new();
+    let d = el(&mut dom, None, "div", st(Display::Block));
+    let p = el(
+        &mut dom,
+        Some(d),
+        "span",
+        with(Display::InlineBlock, |s| s.height = px(30.0)),
+    );
+    let img = el(
+        &mut dom,
+        Some(p),
+        "img",
+        with(Display::InlineBlock, |s| {
+            s.height = px(100.0);
+            s.max_height = pct(100.0);
+        }),
+    );
+    dom.world_mut().insert_one(
+        img,
+        ImageData {
+            pixels: Arc::new(vec![0u8; 60 * 30 * 4]),
+            width: 60,
+            height: 30,
+        },
+    );
+    layout_counting(&mut dom, None, 1024.0);
+    let mut case = Case::new("case 25 (layout)");
+    case.eq("P placed width", border_width(&dom, p), 60.0);
+    case.done();
+}

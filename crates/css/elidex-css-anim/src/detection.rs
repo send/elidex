@@ -1,6 +1,6 @@
 //! Transition detection — detects style changes that should trigger transitions.
 
-use crate::interpolate::is_animatable;
+use crate::interpolate::{is_animatable, transitionable_pair};
 use crate::style::{AnimStyle, TransitionProperty};
 use crate::timing::TimingFunction;
 use elidex_plugin::CssValue;
@@ -23,18 +23,6 @@ pub struct DetectedTransition {
     pub delay: f32,
     /// Timing function.
     pub timing_function: TimingFunction,
-}
-
-/// CSS Transitions 1 §3: normal transitions require a transitionable pair.
-pub(crate) fn transitionable_pair(property: &str, before: &CssValue, after: &CssValue) -> bool {
-    if property == "transform" {
-        return crate::interpolate::transform_transitionable(before, after);
-    }
-    property != "z-index"
-        || matches!(
-            (before, after),
-            (CssValue::Integer(_), CssValue::Integer(_))
-        )
 }
 
 /// Detect transitions that should be triggered when computed values change.
@@ -71,18 +59,9 @@ pub fn detect_transitions(
         let Some(idx) = find_transition_index(&anim_style.transition_property, property) else {
             continue;
         };
-        let duration = get_cyclic(&anim_style.transition_duration, idx)
-            .copied()
-            .unwrap_or(0.0);
-        // CSS Transitions §2.2: negative durations are invalid; skip them.
-        // Zero-duration transitions are allowed — they complete immediately
-        // but still fire transitionrun/transitionstart/transitionend events.
-        if duration < 0.0 {
+        let Some((duration, delay)) = positive_timing(anim_style, idx) else {
             continue;
-        }
-        let delay = get_cyclic(&anim_style.transition_delay, idx)
-            .copied()
-            .unwrap_or(0.0);
+        };
         let timing = get_cyclic(&anim_style.transition_timing_function, idx)
             .cloned()
             .unwrap_or_default();
@@ -91,8 +70,8 @@ pub fn detect_transitions(
             property: property.clone(),
             from: old_value.clone(),
             to: new_value.clone(),
-            duration: crate::time::duration(duration),
-            delay: crate::time::delay(delay),
+            duration,
+            delay,
             timing_function: timing,
         });
 
@@ -102,6 +81,22 @@ pub fn detect_transitions(
     }
 
     detected
+}
+
+/// CSS Transitions 1 §3 #starting, steps 1 and 4.2. A matching property
+/// can keep its endpoint even if the new timing would not start a transition.
+pub(crate) fn positive_timing(style: &AnimStyle, index: usize) -> Option<(f32, f32)> {
+    let duration = crate::time::duration(
+        get_cyclic(&style.transition_duration, index)
+            .copied()
+            .unwrap_or_default(),
+    );
+    let delay = crate::time::delay(
+        get_cyclic(&style.transition_delay, index)
+            .copied()
+            .unwrap_or_default(),
+    );
+    (duration + delay > 0.0).then_some((duration, delay))
 }
 
 /// Find the index of a property in the transition-property list.
@@ -145,6 +140,134 @@ mod tests {
     }
 
     #[test]
+    fn normal_transitions_require_interpolable_endpoints() {
+        let kw = |s: &str| CssValue::Keyword(s.into());
+        let px = |v| CssValue::Length(v, LengthUnit::Px);
+        for (name, a, b, starts) in [
+            ("list-style-type", kw("circle"), kw("disc"), false),
+            ("list-style-position", kw("outside"), kw("inside"), false),
+            ("font-style", kw("normal"), kw("italic"), false),
+            ("width", px(10.0), CssValue::Auto, false),
+            ("width", px(10.0), px(20.0), true),
+            ("width", px(100.0), CssValue::Percentage(50.0), true),
+            ("height", px(0.0), CssValue::Percentage(100.0), true),
+            (
+                "background-position",
+                CssValue::SpaceList(vec![px(10.0), px(5.0)]),
+                CssValue::SpaceList(vec![px(30.0), px(15.0)]),
+                true,
+            ),
+            (
+                "background-size",
+                CssValue::SpaceList(vec![px(10.), CssValue::Auto]),
+                CssValue::SpaceList(vec![px(20.), CssValue::Auto]),
+                true,
+            ),
+            (
+                "background-size",
+                CssValue::SpaceList(vec![px(10.), CssValue::Auto]),
+                CssValue::SpaceList(vec![px(20.), px(5.)]),
+                false,
+            ),
+            (
+                "background-position",
+                CssValue::List(vec![CssValue::SpaceList(vec![px(1.), px(2.)]); 2]),
+                CssValue::List(vec![CssValue::SpaceList(vec![px(3.), px(4.)]); 2]),
+                true,
+            ),
+            ("background-size", kw("cover"), kw("contain"), false),
+            ("z-index", CssValue::Integer(1), CssValue::Auto, false),
+            ("z-index", CssValue::Integer(1), CssValue::Integer(2), true),
+            ("visibility", kw("hidden"), kw("collapse"), false),
+            ("visibility", kw("hidden"), kw("visible"), true),
+            ("visibility", kw("visible"), kw("collapse"), true),
+        ] {
+            assert!(is_animatable(name));
+            for property in [
+                TransitionProperty::Property(name.into()),
+                TransitionProperty::All,
+            ] {
+                let mut style = make_anim_style(name, 1.0);
+                style.transition_property = vec![property];
+                for (from, to) in [(&a, &b), (&b, &a)] {
+                    let changes = [(name.into(), from.clone(), to.clone())];
+                    assert_eq!(
+                        detect_transitions(&style, &changes).len(),
+                        usize::from(starts),
+                        "{name} {from:?} -> {to:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn repeated_background_layers_compare_only_aligned_axes() {
+        use crate::interpolate::interpolate;
+        let name = "background-size";
+        let style = make_anim_style(name, 1.0);
+        let px = |v| CssValue::Length(v, LengthUnit::Px);
+        let auto = |v| CssValue::SpaceList(vec![px(v), CssValue::Auto]);
+        let size = |v| CssValue::SpaceList(vec![px(v), px(v + 10.)]);
+        let two = CssValue::List(vec![auto(10.), size(20.)]);
+        let four = CssValue::List(vec![auto(30.), size(40.), auto(30.), size(40.)]);
+        let mismatch = CssValue::List(vec![auto(30.), size(40.), size(30.), size(40.)]);
+        let three = CssValue::List(vec![size(1.), size(2.), size(3.)]);
+        let numeric = CssValue::List(vec![size(4.), size(5.)]);
+        for (left, right, starts) in [
+            (&two, &four, true),
+            (&two, &mismatch, false),
+            (&three, &numeric, true),
+            (&three, &two, false),
+        ] {
+            for (from, to) in [(left, right), (right, left)] {
+                let changes = [(name.into(), from.clone(), to.clone())];
+                assert_eq!(
+                    detect_transitions(&style, &changes).len(),
+                    usize::from(starts)
+                );
+                assert_eq!(transitionable_pair(name, from, to), starts);
+                // Component sampling is deferred. Both endpoint classes currently
+                // sample the original lists without expanding their repetitions.
+                assert_eq!(interpolate(from, to, 0.49, name).as_ref(), Some(from));
+                assert_eq!(interpolate(from, to, 0.5, name).as_ref(), Some(to));
+            }
+        }
+    }
+
+    #[test]
+    fn mixed_dimensions_preserve_transition_sampling() {
+        use crate::interpolate::interpolate;
+        let px = |v| CssValue::Length(v, LengthUnit::Px);
+        let pct = CssValue::Percentage;
+        for (from, to, expected) in [
+            (px(0.), pct(100.), pct(25.)),
+            (pct(100.), px(0.), pct(75.)),
+            (pct(0.), px(100.), px(25.)),
+            (px(100.), pct(0.), px(75.)),
+        ] {
+            assert_eq!(interpolate(&from, &to, 0.25, "height"), Some(expected));
+        }
+        for (name, from, to) in [
+            ("width", px(100.), pct(50.)),
+            (
+                "background-size",
+                CssValue::SpaceList(vec![px(10.), px(5.)]),
+                CssValue::SpaceList(vec![px(20.), px(10.)]),
+            ),
+            (
+                "border-radius",
+                CssValue::List(vec![px(2.), px(4.)]),
+                CssValue::List(vec![px(4.), px(8.)]),
+            ),
+        ] {
+            assert!(transitionable_pair(name, &from, &to));
+            assert_eq!(interpolate(&from, &to, 0.49, name).as_ref(), Some(&from));
+            assert_eq!(interpolate(&from, &to, 0.5, name).as_ref(), Some(&to));
+        }
+    }
+
+    #[test]
     fn detect_opacity_transition() {
         let style = make_anim_style("opacity", 0.3);
         let changes = vec![(
@@ -182,8 +305,6 @@ mod tests {
         assert!(detected.is_empty());
     }
 
-    // CSS Transitions §2.2: zero-duration transitions are valid and complete
-    // immediately. Negative durations are invalid and should be skipped.
     #[test]
     fn detect_no_transition_negative_duration() {
         let style = make_anim_style("opacity", -1.0);
@@ -271,22 +392,26 @@ mod tests {
         );
     }
 
-    // S4-7: Zero-duration transitions should be detected (not skipped).
     #[test]
-    fn zero_duration_transition_detected() {
-        let style = make_anim_style("opacity", 0.0);
+    fn transition_requires_positive_combined_duration() {
         let changes = vec![(
             "opacity".into(),
             CssValue::Number(1.0),
             CssValue::Number(0.0),
         )];
-        let detected = detect_transitions(&style, &changes);
-        assert_eq!(
-            detected.len(),
-            1,
-            "zero-duration transition should be detected"
-        );
-        assert_eq!(detected[0].duration, 0.0);
+        for (duration, delay, starts) in [
+            (0.0, 0.0, false),
+            (0.0, 0.5, true),
+            (1.0, -1.0, false),
+            (1.0, -1.5, false),
+            (1.0, -0.5, true),
+            (-1.0, 0.5, true),
+        ] {
+            let mut style = make_anim_style("opacity", duration);
+            style.transition_delay = vec![delay];
+            let detected = detect_transitions(&style, &changes);
+            assert_eq!(detected.len(), usize::from(starts), "{duration} + {delay}");
+        }
     }
 
     #[test]

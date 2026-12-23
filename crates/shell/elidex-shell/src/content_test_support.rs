@@ -188,11 +188,10 @@ fn finalize_test_content_state(
 ) -> ContentState {
     let viewport_cell = crate::ipc::ViewportCell::new(viewport);
     let mut state = ContentState::new(
-        content,
+        super::BrowserChannel::new(content, Box::new(|| {})),
         elidex_navigation::NavigationController::new(),
         pipeline,
         test_web_storage(),
-        Box::new(|| {}),
         viewport_cell,
         0,
         0,
@@ -206,24 +205,30 @@ fn finalize_test_content_state(
 
 /// Serve one HTML response and record requests issued by this content state.
 pub(super) fn serve_page(state: &mut ContentState, url: &url::Url, html: &'static str) {
-    let response = elidex_net::Response {
-        status: 200,
-        headers: vec![("content-type".into(), "text/html".into())],
-        body: html.into(),
-        url: url.clone(),
-        version: elidex_net::HttpVersion::H1,
-        url_list: vec![url.clone()],
-        is_redirect_tainted: false,
-        credentialed_network: false,
-    };
-    state.pipeline.network_handle = std::rc::Rc::new(
-        elidex_net::broker::NetworkHandle::mock_with_responses(vec![(url.clone(), Ok(response))]),
-    );
+    state.pipeline.network_handle =
+        crate::net_test_support::redirected_page_handle(std::slice::from_ref(url), html);
+}
+
+/// Serve one HTML response whose **final** URL (`landed`) differs from the requested
+/// one (a single redirect, [`crate::net_test_support::redirected_page_handle`] with
+/// the two-URL chain).
+pub(super) fn serve_redirected_page(
+    state: &mut ContentState,
+    requested: &url::Url,
+    landed: &url::Url,
+    html: &'static str,
+) {
+    state.pipeline.network_handle =
+        crate::net_test_support::redirected_page_handle(&[requested.clone(), landed.clone()], html);
 }
 
 /// The top-level document URL the content test modules build against.
 pub(super) fn base() -> url::Url {
     url::Url::parse("https://example.com/").unwrap()
+}
+
+pub(super) fn url(s: &str) -> url::Url {
+    url::Url::parse(s).unwrap()
 }
 
 /// Discard every message currently queued on the browser channel end so a later
@@ -335,37 +340,57 @@ pub(super) fn in_process_entry(state: &ContentState) -> &InProcessIframe {
 /// `parse_progressive_str` (strict first, tolerant fallback), as the loader
 /// parses a fetched document.
 pub(super) fn synth_loaded(html: &str, url: &str) -> elidex_navigation::LoadedDocument {
-    let parsed = elidex_html_parser::parse_progressive_str(html);
-    let scripts = elidex_navigation::extract_inline_scripts(&parsed.dom, parsed.document);
+    let mut parsed = elidex_html_parser::parse_progressive_str(html);
+    let scripts = elidex_navigation::prepare_inline_scripts(
+        &mut parsed.dom,
+        parsed.document,
+        &parsed.scripts,
+        elidex_plugin::SandboxingFlagSet::unsandboxed(),
+    );
     elidex_navigation::LoadedDocument {
         dom: parsed.dom,
         document: parsed.document,
         stylesheets: Vec::new(),
         scripts,
         url: url::Url::parse(url).expect("test URL should parse"),
+        redirected: false,
         response_headers: std::collections::HashMap::new(),
         manifest_url: None,
     }
 }
 
-/// Pump the OOP entry's channel until two `DisplayListReady` frames arrive,
-/// then shut the thread down and return the collected `PostMessage`s.
-///
-/// Two frames, not one: the iframe thread's loop sends the frame's display
-/// list BEFORE draining the bridge's pending `postMessage` queue in the same
-/// iteration, so posts queued by the *initial* scripts (during the build,
-/// before the loop) are on the channel only once the SECOND frame is —
-/// channel delivery is FIFO. The two-frame requirement also proves the
-/// pipeline built and the thread is alive (non-vacuity for the
-/// no-message-expected case).
+pub(super) fn capture_routes() -> (
+    elidex_script_session::WindowRoutes,
+    crossbeam_channel::Receiver<elidex_script_session::WindowMessage>,
+) {
+    use elidex_script_session::{NavigableId, WindowRoutes};
+    let (tx, rx) = crossbeam_channel::unbounded();
+    let parent = NavigableId::fresh();
+    (
+        WindowRoutes {
+            parent: parent.clone(),
+            top: parent.clone(),
+            send: std::sync::Arc::new(move |message| {
+                assert_eq!(message.target, parent);
+                let _ = tx.send(message);
+            }),
+        },
+        rx,
+    )
+}
+
+/// Two frames prove the child ran even when no messages were expected.
 pub(super) fn run_oop_and_collect_posts(entry: IframeEntry) -> Vec<(String, String)> {
     let IframeHandle::OutOfProcess(mut oop) = entry.handle else {
         panic!("expected an out-of-process iframe entry");
     };
+    let (routes, rx) = capture_routes();
     oop.channel
-        .send(BrowserToIframe::Activate { visible: true })
+        .send(BrowserToIframe::Activate {
+            visible: true,
+            routes,
+        })
         .unwrap();
-    let mut posts = Vec::new();
     let mut frames = 0_usize;
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while frames < 2 && std::time::Instant::now() < deadline {
@@ -382,7 +407,6 @@ pub(super) fn run_oop_and_collect_posts(entry: IframeEntry) -> Vec<(String, Stri
                     .unwrap();
             }
             Ok(IframeToBrowser::DisplayListReady { .. }) => frames += 1,
-            Ok(IframeToBrowser::PostMessage { data, origin, .. }) => posts.push((data, origin)),
             Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
             Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
         }
@@ -398,7 +422,9 @@ pub(super) fn run_oop_and_collect_posts(entry: IframeEntry) -> Vec<(String, Stri
             .join()
             .expect("OOP iframe thread should join cleanly");
     }
-    posts
+    rx.try_iter()
+        .map(|msg| (msg.data, msg.origin.serialize()))
+        .collect()
 }
 
 /// Build a top-level (main-document) pipeline for `html` at

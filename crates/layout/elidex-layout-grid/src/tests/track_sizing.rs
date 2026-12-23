@@ -543,12 +543,14 @@ fn auto_fill_200px_in_900px() {
             container,
             ComputedStyle {
                 display: Display::Grid,
-                grid_template_columns: GridTrackList::AutoRepeat {
-                    before: TrackSection::from_tracks(vec![]),
-                    pattern: TrackSection::from_tracks(vec![TrackSize::Length(200.0)]),
-                    mode: elidex_plugin::AutoRepeatMode::AutoFill,
-                    after: TrackSection::from_tracks(vec![]),
-                },
+                grid_template_columns: GridTrackList::AutoRepeat(Box::new(
+                    elidex_plugin::AutoRepeatTracks {
+                        before: TrackSection::from_tracks(vec![]),
+                        pattern: TrackSection::from_tracks(vec![TrackSize::Length(200.0)]),
+                        mode: elidex_plugin::AutoRepeatMode::AutoFill,
+                        after: TrackSection::from_tracks(vec![]),
+                    },
+                )),
                 ..Default::default()
             },
         )
@@ -594,15 +596,17 @@ fn auto_fill_multi_pattern_in_900px() {
             container,
             ComputedStyle {
                 display: Display::Grid,
-                grid_template_columns: GridTrackList::AutoRepeat {
-                    before: TrackSection::from_tracks(vec![]),
-                    pattern: TrackSection::from_tracks(vec![
-                        TrackSize::Length(100.0),
-                        TrackSize::Length(200.0),
-                    ]),
-                    mode: elidex_plugin::AutoRepeatMode::AutoFill,
-                    after: TrackSection::from_tracks(vec![]),
-                },
+                grid_template_columns: GridTrackList::AutoRepeat(Box::new(
+                    elidex_plugin::AutoRepeatTracks {
+                        before: TrackSection::from_tracks(vec![]),
+                        pattern: TrackSection::from_tracks(vec![
+                            TrackSize::Length(100.0),
+                            TrackSize::Length(200.0),
+                        ]),
+                        mode: elidex_plugin::AutoRepeatMode::AutoFill,
+                        after: TrackSection::from_tracks(vec![]),
+                    },
+                )),
                 ..Default::default()
             },
         )
@@ -657,12 +661,14 @@ fn auto_fit_collapses_empty_tracks() {
             container,
             ComputedStyle {
                 display: Display::Grid,
-                grid_template_columns: GridTrackList::AutoRepeat {
-                    before: TrackSection::from_tracks(vec![]),
-                    pattern: TrackSection::from_tracks(vec![TrackSize::Length(200.0)]),
-                    mode: elidex_plugin::AutoRepeatMode::AutoFit,
-                    after: TrackSection::from_tracks(vec![]),
-                },
+                grid_template_columns: GridTrackList::AutoRepeat(Box::new(
+                    elidex_plugin::AutoRepeatTracks {
+                        before: TrackSection::from_tracks(vec![]),
+                        pattern: TrackSection::from_tracks(vec![TrackSize::Length(200.0)]),
+                        mode: elidex_plugin::AutoRepeatMode::AutoFit,
+                        after: TrackSection::from_tracks(vec![]),
+                    },
+                )),
                 ..Default::default()
             },
         )
@@ -703,12 +709,14 @@ fn auto_fill_minimum_one_repetition() {
             container,
             ComputedStyle {
                 display: Display::Grid,
-                grid_template_columns: GridTrackList::AutoRepeat {
-                    before: TrackSection::from_tracks(vec![]),
-                    pattern: TrackSection::from_tracks(vec![TrackSize::Length(300.0)]),
-                    mode: elidex_plugin::AutoRepeatMode::AutoFill,
-                    after: TrackSection::from_tracks(vec![]),
-                },
+                grid_template_columns: GridTrackList::AutoRepeat(Box::new(
+                    elidex_plugin::AutoRepeatTracks {
+                        before: TrackSection::from_tracks(vec![]),
+                        pattern: TrackSection::from_tracks(vec![TrackSize::Length(300.0)]),
+                        mode: elidex_plugin::AutoRepeatMode::AutoFill,
+                        after: TrackSection::from_tracks(vec![]),
+                    },
+                )),
                 ..Default::default()
             },
         )
@@ -747,12 +755,14 @@ fn auto_fill_with_fixed_before_after() {
             container,
             ComputedStyle {
                 display: Display::Grid,
-                grid_template_columns: GridTrackList::AutoRepeat {
-                    before: TrackSection::from_tracks(vec![TrackSize::Length(100.0)]),
-                    pattern: TrackSection::from_tracks(vec![TrackSize::Length(200.0)]),
-                    mode: elidex_plugin::AutoRepeatMode::AutoFill,
-                    after: TrackSection::from_tracks(vec![TrackSize::Length(100.0)]),
-                },
+                grid_template_columns: GridTrackList::AutoRepeat(Box::new(
+                    elidex_plugin::AutoRepeatTracks {
+                        before: TrackSection::from_tracks(vec![TrackSize::Length(100.0)]),
+                        pattern: TrackSection::from_tracks(vec![TrackSize::Length(200.0)]),
+                        mode: elidex_plugin::AutoRepeatMode::AutoFill,
+                        after: TrackSection::from_tracks(vec![TrackSize::Length(100.0)]),
+                    },
+                )),
                 ..Default::default()
             },
         )

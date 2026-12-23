@@ -95,7 +95,7 @@ fn install_header_list(vm: &mut VmInner, headers_id: ObjectId, pairs: &[(String,
         list.push((name_sid, value_sid));
     }
     if let Some(state) = vm.headers_states.get_mut(&headers_id) {
-        state.list = list;
+        *state.list_mut() = list;
     }
 }
 
@@ -194,7 +194,7 @@ fn headers_to_owned(vm: &VmInner, headers_id: ObjectId) -> Vec<(String, String)>
     // `VmInner` fields, so both shared borrows coexist; no need to clone the
     // `(StringId, StringId)` list first.
     state
-        .list
+        .list()
         .iter()
         .map(|(k, v)| (vm.strings.get_utf8(*k), vm.strings.get_utf8(*v)))
         .collect()

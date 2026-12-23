@@ -197,29 +197,14 @@ pub fn serialize_shorthand_value(
         .zip(decls.iter().map(|(value, _)| value.as_str()))
         .collect();
 
-    // Dispatch to the owning handler FIRST — its return distinguishes "this
-    // coordinator serializes `property`" (`Some`) from "it does not" (`None`).
-    //
-    // The registry is keyed by **longhand** name (`CssPropertyHandler::property_names`
-    // is longhands-only — shorthand expansion is internal to `parse`), so a
-    // shorthand name never resolves. Find the owning handler via the shorthand's
-    // first longhand: every longhand of a shorthand is owned by the same handler
-    // (`margin-*` → Box, `border-spacing-*` → Table, `flex-*` → Flex, …).
-    //
-    // A `None` here means the shorthand is **not covered** — no handler
-    // serializes it (`background` / `flex` / `text-decoration`, or the
-    // omit-initial families still deferred under `#11-style-shorthand-expand`).
-    // The coordinator is then NOT authoritative: the caller falls back to a
-    // *direct* shorthand declaration stored under the shorthand name — a
-    // whole-shorthand `var()` (`background: var(--bg)`) — which, being the later
-    // declaration, wins by order of appearance (css-cascade-4 §6.1) and is read
-    // back via the caller's `.or_else` (a getter fallback outside the §6.6.1
-    // shorthand-reconstruction algorithm). css-values-5 #pending-substitution-value:
-    // `background: initial; background: var(--bg)` →
-    // `getPropertyValue("background")` == `"var(--bg)"`, NOT the expanded-longhand
-    // `"initial"`). Running the value-KIND gate *before* this dispatch would emit
-    // `Some("initial")` / `Some("")` from those still-present longhands and preempt
-    // that fallback — so the gate applies ONLY once coverage is established.
+    // CSS Values 5 #pending-substitution-value requires all members to
+    // originate in the same pending shorthand. Until the block tracks
+    // provenance (#11-shorthand-direct-decl-cascade-order), preserve the
+    // caller's direct read of a whole pending shorthand.
+    if family.registered_handler.is_some() && get(property).is_some() {
+        return None;
+    }
+    // Builtin families dispatch via their first longhand.
     let collapsed = family
         .registered_handler
         .or_else(|| registry.resolve(&longhands[0]))?
@@ -227,7 +212,7 @@ pub fn serialize_shorthand_value(
     let Some(collapsed) = collapsed else {
         // Registered families expand CSS-wide values even when their physical
         // shorthand serializer is unavailable. Preserve a pending direct entry.
-        return if family.registered_handler.is_some() && get(property).is_none() {
+        return if family.registered_handler.is_some() {
             value_kind_gate(&pairs)
         } else {
             None
@@ -248,7 +233,10 @@ pub fn serialize_shorthand_value(
 /// returns.
 ///
 /// This differs from `get_computed(..).to_css_string()` (the *declared*
-/// value serialization) for **color** properties only:
+/// value serialization) for colors and the background shorthand.
+///
+/// - CSSOM §6.7.2 reconstructs `background` from its eight resolved
+///   longhands. A direct computed lookup has no stored shorthand.
 ///
 /// - A concrete [`CssValue::Color`] serializes in the CSSOM resolved/used
 ///   form `rgb()` / `rgba()` (CSS Color 4 §16.2.2) via
@@ -262,7 +250,7 @@ pub fn serialize_shorthand_value(
 ///   Any future color longhand whose used value is the element color
 ///   inherits this resolution for free.
 ///
-/// Every non-color value delegates to the unchanged declared-value
+/// Every other longhand delegates to the unchanged declared-value
 /// serializer [`CssValue::to_css_string`].
 ///
 /// KNOWN GAP — list separators (slot `#11-cssvalue-list-separator-fidelity`):
@@ -286,12 +274,78 @@ pub fn serialize_shorthand_value(
 /// removed as an incomplete-by-construction generator layer — PR #385).
 #[must_use]
 pub fn serialize_resolved_value(property: &str, style: &ComputedStyle) -> String {
+    if property == "background" {
+        return serialize_shorthand_value(default_css_property_registry(), property, |member| {
+            // Computed styles have no direct pending shorthand entry.
+            (member != property).then(|| (serialize_resolved_value(member, style), false))
+        })
+        .unwrap_or_default();
+    }
     match get_computed(property, style) {
         CssValue::Color(c) => c.to_resolved_value_string(),
         CssValue::Keyword(ref k) if k.eq_ignore_ascii_case("currentcolor") => {
             style.color.to_resolved_value_string()
         }
         other => other.to_css_string(),
+    }
+}
+
+/// CSSOM §9 and CSS Transforms 1 §4. Other properties retain the style projection.
+#[must_use]
+pub fn needs_screen_geometry(property: &str) -> bool {
+    matches!(property, "width" | "transform-origin")
+}
+
+/// Read the target's current screen box after a rendering owner has refreshed it.
+/// `applies` says whether `property` applies to the target's box — `width`: CSS 2 §10.2 (not
+/// to non-replaced inline boxes, table rows and row groups); `transform-origin`: CSS
+/// Transforms 1 §4 (transformable elements, §1.2: not non-replaced inline boxes, table
+/// columns and column groups). Layout answers it per property
+/// (`elidex_layout::geometry_applies`); the resolved value is the used value only where the
+/// property applies (CSSOM §9). `None` means there is no current layout pass.
+#[must_use]
+pub fn resolved_value_for_element(
+    property: &str,
+    style: &ComputedStyle,
+    dom: &EcsDom,
+    target: Entity,
+    applies: Option<bool>,
+) -> String {
+    use elidex_plugin::{BoxModel, BoxSizing, Display, LengthUnit};
+    let fallback = || serialize_resolved_value(property, style);
+    if !needs_screen_geometry(property)
+        || applies != Some(true)
+        || matches!(style.display, Display::None | Display::Contents)
+    {
+        return fallback();
+    }
+    let Some(fragment) = dom
+        .screen_geometry()
+        .and_then(|view| view.principal_fragment(target))
+    else {
+        return fallback();
+    };
+    let border = fragment.border_box();
+    let px = |n| CssValue::Length(n, LengthUnit::Px);
+    match property {
+        "width" => {
+            let width = if style.box_sizing == BoxSizing::BorderBox {
+                border.size.width
+            } else {
+                fragment.content.size.width
+            };
+            px(width).to_css_string()
+        }
+        "transform-origin" => {
+            let (x, y, z) = style.transform_origin;
+            let local = elidex_plugin::transform_math::local_origin_pair(&(x, y), border.size);
+            let mut axes = vec![px(local.x), px(local.y)];
+            if z.abs() > f32::EPSILON {
+                axes.push(px(z));
+            }
+            CssValue::List(axes).to_css_string()
+        }
+        _ => fallback(),
     }
 }
 

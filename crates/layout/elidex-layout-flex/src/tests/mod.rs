@@ -11,6 +11,7 @@ mod baseline;
 mod direction;
 mod fragmentation;
 mod grow_shrink;
+pub(super) mod references;
 mod spec_compliance;
 mod writing_mode;
 
@@ -28,14 +29,16 @@ fn do_layout_flex(
 ) -> LayoutBox {
     let input = LayoutInput {
         available_height_if_indefinite: None,
-        containing_width_definite: true,
+        basis: elidex_layout_block::PercentageBasis::horizontal(CssSize {
+            width: containing_width,
+            height: containing_height,
+        }),
         item_context: elidex_layout_block::ItemContext::NormalFlow,
         assigned: elidex_layout_block::UsedAssignment::default(),
         containing: CssSize {
             width: containing_width,
             height: containing_height,
         },
-        containing_inline_size: containing_width,
         offset,
         font_db,
         depth,
@@ -90,4 +93,68 @@ fn get_lb(dom: &EcsDom, entity: Entity) -> LayoutBox {
         .get::<&LayoutBox>(entity)
         .map(|lb| (*lb).clone())
         .expect("LayoutBox not found")
+}
+
+#[test]
+fn percentage_main_sizes_do_not_establish_the_automatic_minimum() {
+    use elidex_plugin::WritingMode;
+    for (direction, mode, padded) in [
+        (FlexDirection::Row, WritingMode::HorizontalTb, false),
+        (FlexDirection::Column, WritingMode::HorizontalTb, false),
+        (FlexDirection::Row, WritingMode::HorizontalTb, true),
+        (FlexDirection::Row, WritingMode::VerticalRl, false),
+        (FlexDirection::Column, WritingMode::VerticalRl, false),
+    ] {
+        let horizontal = is_main_horizontal(direction, mode);
+        let owner = ComputedStyle {
+            width: Dimension::Length(200.),
+            height: Dimension::Length(200.),
+            flex_direction: direction,
+            writing_mode: mode,
+            ..flex_container()
+        };
+        let mut item = ComputedStyle {
+            writing_mode: mode,
+            min_width: Dimension::Auto,
+            min_height: Dimension::Auto,
+            flex_shrink: 1.,
+            flex_basis: FlexBasis::Auto,
+            ..flex_item(10., 10.)
+        };
+        if horizontal {
+            item.width = Dimension::Percentage(100.);
+        } else {
+            item.height = Dimension::Percentage(100.);
+        }
+        if padded {
+            item.padding.left = Dimension::Percentage(10.);
+        }
+        let (mut dom, root, children) = make_flex_dom(owner, &[item.clone(), item]);
+        do_layout_flex(
+            &mut dom,
+            root,
+            400.,
+            Some(400.),
+            Point::ZERO,
+            &FontDatabase::new(),
+            0,
+            layout_block_only,
+        );
+        for child in children {
+            let lb = get_lb(&dom, child);
+            let outer = lb.border_box().size;
+            assert_eq!(
+                if horizontal {
+                    outer.width
+                } else {
+                    outer.height
+                },
+                100.,
+                "{direction:?} {mode:?} {padded}"
+            );
+            if padded {
+                assert_eq!((lb.content.size.width, lb.padding.left), (80., 20.));
+            }
+        }
+    }
 }

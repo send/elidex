@@ -92,9 +92,8 @@
 //!    `BrowserToContent` messages mid-navigation (guarded by
 //!    `content/drain_host.rs::dispatch_or_buffer_reentrant`), is the ENTIRE
 //!    content-mode reentrancy vector and is structurally absent here.
-//! 4. The app-mode SW facilities (`app/sw_coordinator.rs`, `app/sw_fetch_relay.rs`)
-//!    are browser-thread facilities operating over content-thread channels; they
-//!    never touch `InteractiveState`.
+//! 4. The SW coordinator (`app/sw_coordinator.rs`) operates on the browser
+//!    thread over content-thread channels and never touches `InteractiveState`.
 //! 5. **Root invariant:** *no app-mode apply body synchronously drives the
 //!    coordinator's Phase-1 partition* (`run_synchronous_phase_body`). The Phase-2
 //!    apply chain ([`host::apply_traversal_delta`] → `traverse_to` →

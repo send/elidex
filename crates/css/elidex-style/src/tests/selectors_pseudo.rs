@@ -265,6 +265,25 @@ fn link_element_gets_link_state() {
 }
 
 #[test]
+fn svg_link_by_xlink_href_gets_link_state() {
+    for svg in [true, false] {
+        let (mut dom, _root, _html, body) = build_simple_dom();
+        let mut attrs = Attributes::default();
+        attrs.set("xlink:href", "https://example.com");
+        let a = dom.create_element_ownerless_fixture("a", attrs);
+        if svg {
+            dom.world_mut().insert_one(a, Namespace::Svg).unwrap();
+        }
+        dom.append_child(body, a);
+
+        resolve_styles(&mut dom, &[], Size::new(1920.0, 1080.0));
+
+        let state = dom.world().get::<&ElementState>(a).map(|s| *s);
+        assert_eq!(state.is_ok_and(|s| s.contains(ElementState::LINK)), svg);
+    }
+}
+
+#[test]
 fn ua_link_gets_blue_color() {
     let (mut dom, _root, _html, body) = build_simple_dom();
     let mut attrs = Attributes::default();

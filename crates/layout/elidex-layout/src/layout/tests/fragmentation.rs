@@ -23,11 +23,10 @@ fn layout_fragmented_single_fragment_when_content_fits() {
     };
     let input = elidex_layout_block::LayoutInput {
         available_height_if_indefinite: None,
-        containing_width_definite: true,
+        basis: elidex_layout_block::PercentageBasis::horizontal(CssSize::definite(400.0, 1000.0)),
         item_context: elidex_layout_block::ItemContext::NormalFlow,
         assigned: elidex_layout_block::UsedAssignment::default(),
         containing: CssSize::definite(400.0, 1000.0),
-        containing_inline_size: 400.0,
         offset: Point::ZERO,
         font_db: &font_db,
         depth: 0,
@@ -76,11 +75,10 @@ fn layout_fragmented_two_fragments_on_overflow() {
     };
     let input = elidex_layout_block::LayoutInput {
         available_height_if_indefinite: None,
-        containing_width_definite: true,
+        basis: elidex_layout_block::PercentageBasis::horizontal(CssSize::definite(400.0, 1000.0)),
         item_context: elidex_layout_block::ItemContext::NormalFlow,
         assigned: elidex_layout_block::UsedAssignment::default(),
         containing: CssSize::definite(400.0, 1000.0),
-        containing_inline_size: 400.0,
         offset: Point::ZERO,
         font_db: &font_db,
         depth: 0,
@@ -147,11 +145,10 @@ fn layout_fragmented_forced_break_produces_two_fragments() {
     };
     let input = elidex_layout_block::LayoutInput {
         available_height_if_indefinite: None,
-        containing_width_definite: true,
+        basis: elidex_layout_block::PercentageBasis::horizontal(CssSize::definite(400.0, 1000.0)),
         item_context: elidex_layout_block::ItemContext::NormalFlow,
         assigned: elidex_layout_block::UsedAssignment::default(),
         containing: CssSize::definite(400.0, 1000.0),
-        containing_inline_size: 400.0,
         offset: Point::ZERO,
         font_db: &font_db,
         depth: 0,
@@ -187,11 +184,10 @@ fn layout_fragmented_without_fragmentainer_returns_one() {
     };
     let input = elidex_layout_block::LayoutInput {
         available_height_if_indefinite: None,
-        containing_width_definite: true,
+        basis: elidex_layout_block::PercentageBasis::horizontal(CssSize::definite(400.0, 1000.0)),
         item_context: elidex_layout_block::ItemContext::NormalFlow,
         assigned: elidex_layout_block::UsedAssignment::default(),
         containing: CssSize::definite(400.0, 1000.0),
-        containing_inline_size: 400.0,
         offset: Point::ZERO,
         font_db: &font_db,
         depth: 0,
@@ -242,7 +238,9 @@ fn paged_single_page_fits_all_content() {
 #[test]
 fn paged_multi_page_break() {
     let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
     let parent = dom.create_element_ownerless_fixture("div", Attributes::default());
+    dom.append_child(doc, parent);
     dom.world_mut().insert_one(
         parent,
         ComputedStyle {
@@ -282,7 +280,9 @@ fn paged_selector_first() {
     use elidex_plugin::PageSelector as PS;
 
     let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
     let div = dom.create_element_ownerless_fixture("div", Attributes::default());
+    dom.append_child(doc, div);
     dom.world_mut().insert_one(
         div,
         ComputedStyle {
@@ -319,7 +319,9 @@ fn paged_blank_page_from_forced_break() {
     use elidex_plugin::BreakValue;
 
     let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
     let parent = dom.create_element_ownerless_fixture("div", Attributes::default());
+    dom.append_child(doc, parent);
     dom.world_mut().insert_one(
         parent,
         ComputedStyle {
@@ -374,7 +376,9 @@ fn paged_size_from_rule() {
 #[test]
 fn paged_counter_page_increments() {
     let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
     let parent = dom.create_element_ownerless_fixture("div", Attributes::default());
+    dom.append_child(doc, parent);
     dom.world_mut().insert_one(
         parent,
         ComputedStyle {
@@ -407,7 +411,9 @@ fn paged_counter_page_increments() {
 #[test]
 fn paged_two_pass_counter_pages() {
     let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
     let parent = dom.create_element_ownerless_fixture("div", Attributes::default());
+    dom.append_child(doc, parent);
     dom.world_mut().insert_one(
         parent,
         ComputedStyle {
@@ -440,7 +446,9 @@ fn paged_two_pass_counter_pages() {
 #[test]
 fn new_paged_run_starts_at_first_child_after_style_change() {
     let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
     let parent = dom.create_element_ownerless_fixture("div", Attributes::default());
+    assert!(dom.append_child(doc, parent));
     let style = |height| ComputedStyle {
         display: Display::Block,
         height,

@@ -101,6 +101,24 @@ Producer-crate test-only reads are noted separately in the appendix.
 
 ## Per-crate classified reader tables
 
+### `elidex-style` — resolved CSSOM geometry (C1a)
+
+`resolved_value_for_element` imports `BoxModel` for the principal screen fragment's border box.
+
+1. Frame uses local CSS pixel sizes and offsets, independent of scroll.
+2. Phase is screen post-layout after a synchronous refresh or harness layout.
+3. Boxless and inapplicable properties use their computed values.
+4. The source is the published screen projection shared by DOM and harness.
+5. Reduction selects the principal fragment.
+6. The style query takes one target and its current style.
+7. Only the serialized string survives the read.
+8. The basis is untransformed. Paint adds the reference box position to the local pivot.
+
+The C1a tests in `elidex-wpt/src/harness.rs` and `elidex-shell/src/tests/resolved_geometry.rs`
+read the same principal fragment after each screen layout. Both require an existing box for one
+target, compare its untransformed border origin in document CSS pixels before and after movement,
+and keep only the coordinates for assertions. Neither test retains a fragment across layouts.
+
 ### `elidex-dom-api` — CSSOM-View geometry → **C-3b** (4 reader sites, one family)
 
 All CSSOM-View handlers in `element/layout_query.rs` source their box geometry from **four**
@@ -194,6 +212,8 @@ the per-page `LayoutBox` path "until paged×multicol store unification" — so C
 | `builder/transform.rs:19` `element_transform` | helper-param `&LayoutBox` → `.border_box()` | computes the PushTransform basis | render is the transform *producer*; reads pre-transform (correct) | pending-migration | C-3e |
 | `builder/paint/mod.rs:56` `emit_background` | helper-param `&dyn BoxModel` | `.border_box()`,`.padding_box()` | | pending-migration | C-3e |
 | `builder/paint/mod.rs:376` `emit_borders` | helper-param `&dyn BoxModel` | `.border_box()`,`.border()`,`.padding_box()` | | pending-migration | C-3e |
+| `builder/walk.rs` `emit_backgrounds_of_tracks` | get<&LayoutBox> of the row and the row group, helper-param `&LayoutBox` of the cell | a cell draws the backgrounds of its tracks (CSS Tables 3 §5.3.2) | N=1 only | pending-migration | C-3e |
+| `builder/paint/track.rs` `emit_track_background` | helper-params `&dyn BoxModel` (track, cell) | `.padding_box()` of the track, `.border_box()` of the cell | | pending-migration | C-3e |
 | `builder/slice.rs:79` `sliced_box` | helper-param `&dyn BoxModel` | slices a fragment's edges | | pending-migration | C-3e |
 | `builder/paint/mod.rs:599` `emit_list_marker_with_counter` | helper-param `&LayoutBox` → `.content.origin` | | | pending-migration | C-3e |
 | `builder/paint/mod.rs:672` `emit_text_marker` | helper-param `&LayoutBox` → `.content.origin` | | | pending-migration | C-3e |
@@ -242,10 +262,12 @@ writes; see plan §2 for what it does and does not bound.
 |---|---|---|
 | `&mut LayoutBox` read-modify-write (**via `EcsDom::layout_box_mut`**) | `block/children/shift.rs:164` (probe-lag shift, I-phase fact 1), `inline/mod.rs:705` (atomic reposition), `layout/mod.rs:157` (layout_generation stamp), `positioned/mod.rs:101` (`apply_relative_offset` param) | producer |
 | multicol committer read (feeds store) | `multicol/fill.rs:76` (`snapshot_box` get<&LayoutBox>) + `:77` `BoxFragment::from`, `multicol/fill.rs:421` (monolithic block extent) | producer |
-| in-layout presence check | `inline/pack/boxes.rs:62` (`get<&LayoutBox>.is_ok()` — "skip if already laid") | producer |
+| in-layout presence check | `inline/pack/boxes.rs:62` (`get<&LayoutBox>.is_ok()` — "skip if already laid"; since the table track boxes PR only for an element with content in an earlier fragment) | producer |
+| table tracks and cells | `elidex-layout-table/src/tracks.rs` (construction + `EcsDom::set_layout_box` / `remove_layout_box`), `src/cell_box.rs` (extends the box a cell was given) | producer |
 | in-layout derived-value helper (LOCAL box) | `table/helpers.rs:23` `box_total_height`, `table/lib.rs:61` `cell_baseline` | producer |
 | construction + **`EcsDom::set_layout_box`** (one per algorithm) | `block/mod.rs:624`, `block/lib.rs:363`, `block/children/helpers.rs:355` (display:contents/anon — axis 3), `inline/pack/boxes.rs:88`, `positioned/layout.rs:515,523`, `flex/lib.rs:491,504`, `grid/lib.rs:619`, `multicol/lib.rs:329`, `table/lib.rs:331,394,714,741,785`, `layout/mod.rs::publish_relative_offset` (normal-flow box parameter and relative publication) | producer |
 | struct field / result holder | `block/lib.rs:57` `pub layout_box: LayoutBox`, `layout/mod.rs:189` `PageFragment.layout_box`, `table/lib.rs:493` `Vec<LayoutBox>` | producer |
+| table finalization (local box published via `EcsDom::set_layout_box`, padding box used for positioned children) | `table/lib.rs:406` `finish_table` | producer |
 | producer field-read | `multicol/lib.rs:269` `outcome.layout_box.margin_box()` | producer |
 
 ---
@@ -456,6 +478,12 @@ transform wrapper from `border_box()` (`transform.rs:19`, perspective `walk.rs:3
   this is where the display-list `PushTransform` is derived (memo §2 I-transform).
 
 ---
+
+Grid's `GridItem::row_measurement` is a producer-local result holder. During
+each sizing pass it keeps the box returned by the row probe alongside its
+column span. Alignment uses the returned size, edges and baseline directly.
+It performs no component lookup and has no dependency on the fragment store
+or its clearing. Final placement still dispatches the item in its area.
 
 ## (d) Producer-crate reads that are in-layout or presence-checks whose meaning flips under a `clear()`ed store
 

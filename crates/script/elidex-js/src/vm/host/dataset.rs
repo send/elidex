@@ -1,5 +1,5 @@
 //! `DOMStringMap.prototype` intrinsic + `HTMLElement.dataset`
-//! accessor plumbing (WHATWG HTML §3.2.6 / WebIDL §3.10).
+//! accessor plumbing (WHATWG HTML §3.2.6 / Web IDL §3.9).
 //!
 //! Thin binding to the engine-independent
 //! `elidex_dom_api::element::attrs` dataset handlers
@@ -89,9 +89,9 @@ fn entity_from_id(vm: &VmInner, id: ObjectId) -> Option<Entity> {
     Entity::from_bits(entity_bits)
 }
 
-use super::named_property_exotic::{coerce_key_or_none, key_on_prototype_chain};
+use super::named_property_exotic::{coerce_key_or_none, visible_for_get};
 
-/// `[[HasProperty]]` trap (WebIDL §3.10 named-property exotic).
+/// `[[HasProperty]]` trap (Web IDL §3.9 named-property exotic).
 /// Returns `Some(true)` when the key names a present `data-*`
 /// attribute (so `'fooBar' in el.dataset` is true after
 /// `el.setAttribute('data-foo-bar', _)`).  Returns `None` in every
@@ -107,38 +107,17 @@ pub(crate) fn try_has(
     id: ObjectId,
     key: JsValue,
 ) -> Option<Result<bool, VmError>> {
-    let entity = entity_from_id(vm, id)?;
-    let sid = match coerce_key_or_none(vm, key)? {
-        Ok(sid) => sid,
-        Err(e) => return Some(Err(e)),
-    };
-    if key_on_prototype_chain(vm, id, sid) {
-        return None;
-    }
-    if !vm.is_bound() {
-        return None;
-    }
-    let mut ctx = NativeContext::new_call(vm);
-    let result = invoke_dom_api(&mut ctx, "dataset.get", entity, &[JsValue::String(sid)]);
-    match result {
-        Ok(JsValue::Undefined) => None,
-        Ok(_) => Some(Ok(true)),
-        Err(e) => Some(Err(e)),
-    }
+    try_get(vm, id, key).map(|result| result.map(|_| true))
 }
 
-/// `[[Get]]` trap (WebIDL §3.10 named-property getter).  Returns
+/// `[[Get]]` trap (Web IDL §3.9 named-property getter).  Returns
 /// `Some(Ok(value))` only when the key names a present `data-*`
 /// attribute — `dataset.fooBar` with `data-foo-bar` set.  Returns
 /// `None` for Symbol keys, non-string non-numeric keys, and string
 /// keys that miss the `data-*` set, so the dispatch site falls
 /// through to the ordinary \[\[Get\]\] / prototype-chain walk.
 ///
-/// This matches WebIDL: a non-`[LegacyOverrideBuiltIns]` named
-/// property exotic provides the supported-name → value mapping, but
-/// non-matching keys still resolve through `Object.prototype`
-/// (`dataset.toString === Object.prototype.toString`,
-/// `dataset.hasOwnProperty('foo')` works).
+/// HTML #domstringmap overrides inherited keys when the attribute exists.
 pub(crate) fn try_get(
     vm: &mut VmInner,
     id: ObjectId,
@@ -149,10 +128,7 @@ pub(crate) fn try_get(
         Ok(sid) => sid,
         Err(e) => return Some(Err(e)),
     };
-    if key_on_prototype_chain(vm, id, sid) {
-        return None;
-    }
-    if !vm.is_bound() {
+    if !visible_for_get(vm, id, sid) || !vm.is_bound() {
         return None;
     }
     let mut ctx = NativeContext::new_call(vm);
@@ -178,9 +154,7 @@ pub(crate) fn try_set(
         Ok(sid) => sid,
         Err(e) => return Some(Err(e)),
     };
-    if key_on_prototype_chain(vm, id, key_sid) {
-        return None;
-    }
+    // Web IDL §3.9.2 step 1.2. Only the receiver invokes its setter.
     let val_sid = match super::super::coerce::to_string(vm, value) {
         Ok(sid) => sid,
         Err(e) => return Some(Err(e)),
@@ -198,11 +172,7 @@ pub(crate) fn try_set(
     Some(result.map(|_| ()))
 }
 
-/// `[[Delete]]` trap.  String / numeric keys route to
-/// `dataset.delete`; Symbol keys / non-string-coercible keys fall
-/// through.  WebIDL §3.10 deletion is total-success (returns `true`
-/// even when the key was absent), matching how `dataset.delete`
-/// resolves: the handler calls `attrs.remove` which is idempotent.
+/// Web IDL §3.9.4 step 2 invokes the deleter only for visible names.
 pub(crate) fn try_delete(
     vm: &mut VmInner,
     id: ObjectId,
@@ -213,11 +183,10 @@ pub(crate) fn try_delete(
         Ok(sid) => sid,
         Err(e) => return Some(Err(e)),
     };
-    if key_on_prototype_chain(vm, id, key_sid) {
-        return None;
-    }
-    if !vm.is_bound() {
-        return Some(Ok(true));
+    match try_has(vm, id, JsValue::String(key_sid))? {
+        Ok(true) => {}
+        Ok(false) => return None,
+        Err(e) => return Some(Err(e)),
     }
     let mut ctx = NativeContext::new_call(vm);
     let result = invoke_dom_api(
@@ -251,18 +220,10 @@ pub(crate) fn collect_keys(
             let keys: Vec<_> = elidex_dom_api::decode_dataset_keys(&joined)
                 .map(|key| vm.strings.intern_dom(&key))
                 .collect();
-            // WebIDL §3.10 named-property visibility — drop any key
-            // whose own-property descriptor would have been
-            // shadowed by `Object.prototype` so `Object.keys(dataset)`
-            // never surfaces a stub like `"toString"` even if a
-            // `data-to-string` attribute exists (HTML attribute names
-            // are lowercased on storage; the camel↔kebab mapping
-            // turns `data-to-string` into the camelCase key
-            // `toString`).  The shadowed attribute remains
-            // accessible via `el.getAttribute("data-to-string")`.
+            // §3.9.6 step 3 preserves attribute order, including numeric names.
             let filtered = keys
                 .into_iter()
-                .filter(|sid| !key_on_prototype_chain(vm, id, *sid))
+                .filter(|sid| visible_for_get(vm, id, *sid))
                 .collect();
             Ok(filtered)
         }

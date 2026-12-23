@@ -82,6 +82,7 @@ pub(super) fn layout_authored(dom: &mut EcsDom, root: Entity, viewport: Size, pa
             scroll_limits: elidex_layout_block::ScrollLimits::default(),
             layout_generation: 0,
             is_probe: false,
+            no_probe: false,
         };
         let input = LayoutInput {
             depth: 0,
@@ -108,7 +109,8 @@ fn authored_grid_uses_nearest_scroll_origin_after_relayout() {
             ("safe end", "unsafe end", [20., 20., 45.]),
         ] {
             let mut dom = EcsDom::new();
-            let root = add(&mut dom, None, ComputedStyle::default());
+            let doc = dom.create_document_root();
+            let root = add(&mut dom, Some(doc), ComputedStyle::default());
             let scroller = add(&mut dom, Some(root), ComputedStyle::default());
             let grid = add(&mut dom, Some(scroller), ComputedStyle::default());
             let item = add(&mut dom, Some(grid), ComputedStyle::default());
@@ -146,7 +148,8 @@ fn authored_self_values_preserve_serialization_through_placement() {
             ("unsafe end", 120, -20.),
         ] {
             let mut dom = EcsDom::new();
-            let grid = add(&mut dom, None, ComputedStyle::default());
+            let doc = dom.create_document_root();
+            let grid = add(&mut dom, Some(doc), ComputedStyle::default());
             let item = add(&mut dom, Some(grid), ComputedStyle::default());
             dom.set_attribute(grid, "id", "grid");
             dom.set_attribute(item, "id", "item");
@@ -368,12 +371,14 @@ fn empty_auto_fit_tracks_collapse_their_gutters_beside_an_authored_track() {
                 ComputedStyle::default(),
                 ComputedStyle {
                     justify_self: JustifySelf::Start,
-                    grid_template_columns: GridTrackList::AutoRepeat {
-                        before: TrackSection::from_tracks(vec![TrackSize::Length(30.)]),
-                        pattern: TrackSection::from_tracks(vec![TrackSize::Length(20.)]),
-                        mode,
-                        after: TrackSection::from_tracks(vec![]),
-                    },
+                    grid_template_columns: GridTrackList::AutoRepeat(Box::new(
+                        elidex_plugin::AutoRepeatTracks {
+                            before: TrackSection::from_tracks(vec![TrackSize::Length(30.)]),
+                            pattern: TrackSection::from_tracks(vec![TrackSize::Length(20.)]),
+                            mode,
+                            after: TrackSection::from_tracks(vec![]),
+                        },
+                    )),
                     column_gap: Dimension::Length(7.),
                     ..Default::default()
                 },
@@ -401,9 +406,10 @@ fn vertical_inline_grid_shrinks_its_auto_height_with_definite_width() {
     use elidex_plugin::TrackSize;
     for paged in [false, true] {
         let mut dom = EcsDom::new();
+        let doc = dom.create_document_root();
         let grid = add(
             &mut dom,
-            None,
+            Some(doc),
             ComputedStyle {
                 display: Display::InlineGrid,
                 writing_mode: WritingMode::VerticalRl,
@@ -458,6 +464,7 @@ fn vertical_grid_percentage_references_survive_inline_sizing() {
         scroll_limits: elidex_layout_block::ScrollLimits::default(),
         layout_generation: 0,
         is_probe: false,
+        no_probe: false,
     };
     let page = FragmentainerContext {
         available_block_size: 500.,
@@ -466,7 +473,7 @@ fn vertical_grid_percentage_references_survive_inline_sizing() {
     for paged in [false, true] {
         let input = LayoutInput {
             containing: CssSize::definite(300., 500.),
-            containing_inline_size: 300.,
+            basis: elidex_layout_block::PercentageBasis::horizontal(CssSize::definite(300., 500.)),
             fragmentainer: paged.then_some(&page),
             depth: 0,
             is_probe: false,
@@ -487,7 +494,7 @@ fn vertical_grid_percentage_references_survive_inline_sizing() {
         dispatch_layout_child(&mut dom, grid, &input);
         assert_eq!(get_layout(&dom, grid).padding.top, 30.);
 
-        for reference in [None, Some(200.)] {
+        for reference in [None, Some(0.), Some(200.), Some(500.)] {
             let height_for = |height| {
                 let mut dom = EcsDom::new();
                 let grid = add(
@@ -501,10 +508,12 @@ fn vertical_grid_percentage_references_survive_inline_sizing() {
                     },
                 );
                 let input = LayoutInput {
-                    containing: CssSize {
-                        width: 300.,
-                        height: reference,
-                    },
+                    basis: elidex_layout_block::PercentageBasis::new(
+                        Some(300.),
+                        reference,
+                        WritingMode::HorizontalTb,
+                    ),
+                    containing: CssSize::width_only(300.),
                     available_height_if_indefinite: Some(200.),
                     ..input
                 };

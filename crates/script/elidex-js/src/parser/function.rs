@@ -186,6 +186,10 @@ impl Parser<'_> {
                 span: param_start.merge(end),
             });
 
+            if self.check_list_limit(params.len(), "parameters") {
+                break;
+            }
+
             if rest {
                 // Rest must be last
                 if matches!(self.at(), TokenKind::Comma) {
@@ -194,10 +198,6 @@ impl Parser<'_> {
                         "Rest parameter must be last".into(),
                     );
                 }
-                break;
-            }
-
-            if self.check_list_limit(params.len(), "parameters") {
                 break;
             }
 
@@ -413,7 +413,7 @@ impl Parser<'_> {
                 self.at(),
                 TokenKind::Eq | TokenKind::Semicolon | TokenKind::RBrace
             ) {
-                let value = self.parse_optional_initializer();
+                let value = self.parse_field_initializer();
                 self.expect_semicolon();
                 let end = value.map_or(start, |v| self.exprs.get(v).span);
                 return ClassMember {
@@ -437,7 +437,10 @@ impl Parser<'_> {
                 self.context.in_loop = false;
                 self.context.in_switch = false;
                 self.context.in_static_block = true;
+                // ECMA-262 §15.7.1: labels do not cross a static block boundary.
+                let labels = std::mem::take(&mut self.labels);
                 let body = self.parse_block_body();
+                self.labels = labels;
                 self.context = saved;
                 let end = self.span();
                 return ClassMember {
@@ -479,7 +482,7 @@ impl Parser<'_> {
                 };
             }
 
-            let value = self.parse_optional_initializer();
+            let value = self.parse_field_initializer();
             self.expect_semicolon();
             let end = value.map_or(start, |v| self.exprs.get(v).span);
             return ClassMember {
@@ -517,8 +520,12 @@ impl Parser<'_> {
     ) -> ClassMember {
         let (key, computed) = self.parse_property_key();
 
-        // Check for constructor (identifier or string literal key)
-        if !is_static && !computed && key_matches_name(&key, self.atoms.constructor) {
+        let names_constructor = !computed && key_matches_name(&key, self.atoms.constructor);
+        let is_method = matches!(self.at(), TokenKind::LParen);
+
+        // Check for constructor (identifier or string literal key).  A field
+        // of that name is not a constructor; it is rejected below.
+        if !is_static && is_method && names_constructor {
             if *seen_constructor {
                 self.error(
                     JsParseErrorKind::UnexpectedToken,
@@ -556,7 +563,7 @@ impl Parser<'_> {
         }
 
         // Method
-        if matches!(self.at(), TokenKind::LParen) {
+        if is_method {
             let is_ctor = *method_kind == MethodKind::Constructor;
             // V11: super() only allowed in constructors of classes with extends
             let func =
@@ -575,8 +582,16 @@ impl Parser<'_> {
             };
         }
 
-        // Property (field)
-        let value = self.parse_optional_initializer();
+        // Property (field).  ECMA-262 §15.7.1: a FieldDefinition, static or
+        // not, whose PropName is "constructor" is a Syntax Error; a computed
+        // key has no PropName, so `['constructor'] = 1` is allowed.
+        if names_constructor {
+            self.error(
+                JsParseErrorKind::UnexpectedToken,
+                "Class fields cannot be named 'constructor'".into(),
+            );
+        }
+        let value = self.parse_field_initializer();
         self.expect_semicolon();
         let end = value.map_or(start, |v| self.exprs.get(v).span);
         ClassMember {
@@ -588,6 +603,33 @@ impl Parser<'_> {
             },
             span: start.merge(end),
         }
+    }
+
+    /// Parse a class field's optional `= Initializer` (ECMA-262 §15.7.1
+    /// `FieldDefinition : ClassElementName Initializer?`).
+    ///
+    /// The initializer is the body of its own function (§15.7.10
+    /// ClassFieldDefinitionEvaluation steps 2.e-2.f: OrdinaryFunctionCreate
+    /// over the Initializer, then MakeMethod), so it is
+    /// parsed in a fresh function context: labels and loop/switch state do not
+    /// leak in, `new.target` is allowed, `super.x` is allowed (the function is
+    /// a method, `in_method`), and `super()` is an early error (§15.7.1:
+    /// "It is a Syntax Error if Initializer is present and Initializer
+    /// Contains SuperCall is true"), since the constructor flags are cleared.
+    /// The grammar passes `[?Yield, ?Await]` through, so `yield` and `await`
+    /// keep the meaning they have outside the class.
+    fn parse_field_initializer(&mut self) -> Option<NodeId<Expr>> {
+        if !matches!(self.at(), TokenKind::Eq) {
+            return None;
+        }
+        self.advance();
+        let outer = self.context;
+        Some(
+            self.with_function_context(outer.await_is_keyword(), outer.in_generator, |this| {
+                this.context.in_method = true;
+                this.parse_assignment_expression()
+            }),
+        )
     }
 }
 

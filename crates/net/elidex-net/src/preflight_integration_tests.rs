@@ -28,7 +28,9 @@ use transport::TransportConfig;
 /// strings (UTF-8-lossy) in accept order.  The function
 /// shuts down once `responses.len()` connections have been
 /// served.
-async fn spawn_scripted_server(responses: Vec<Vec<u8>>) -> (u16, StdArc<StdMutex<Vec<String>>>) {
+pub(crate) async fn spawn_scripted_server(
+    responses: Vec<Vec<u8>>,
+) -> (u16, StdArc<StdMutex<Vec<String>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let recorded: StdArc<StdMutex<Vec<String>>> = StdArc::new(StdMutex::new(Vec::new()));
@@ -202,6 +204,142 @@ async fn preflight_acao_mismatch_blocks_request() {
     let request = cors_request("PUT", port, vec![]);
     let err = client.send(request).await.unwrap_err();
     assert_eq!(err.kind, NetErrorKind::CorsBlocked);
+}
+
+// Keep the URL, origin, method and author headers identical. Only
+// credentials mode changes between the two requests (Fetch §4.9).
+async fn credential_cache_methods(
+    first: CredentialsMode,
+    second: CredentialsMode,
+    first_acac: bool,
+) -> Vec<String> {
+    let response = |acac: bool| {
+        let extra = if acac {
+            "Access-Control-Allow-Credentials: true\r\n"
+        } else {
+            ""
+        };
+        format!(
+            "HTTP/1.1 204 No Content\r\n\
+            Access-Control-Allow-Origin: http://example.com\r\n\
+            Access-Control-Allow-Methods: PUT\r\n\
+            Access-Control-Max-Age: 60\r\n\
+            {extra}Connection: close\r\n\r\n"
+        )
+        .into_bytes()
+    };
+    let (port, recorded) = spawn_scripted_server(vec![
+        response(first_acac),
+        response(true),
+        response(true),
+        response(true),
+    ])
+    .await;
+    let client = test_client();
+    for mode in [first, second] {
+        let mut request = cors_request("PUT", port, vec![]);
+        request.credentials = mode;
+        assert_eq!(client.send(request).await.unwrap().status, 204);
+    }
+    let requests = recorded.lock().unwrap();
+    requests
+        .iter()
+        .map(|raw| raw.split_ascii_whitespace().next().unwrap().to_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn cache_credentials_acac_cannot_upgrade_an_omit_entry() {
+    let methods =
+        credential_cache_methods(CredentialsMode::Omit, CredentialsMode::Include, true).await;
+    assert_eq!(methods, ["OPTIONS", "PUT", "OPTIONS", "PUT"]);
+}
+
+#[tokio::test]
+async fn cache_credentials_false_retries_instead_of_rejecting_include() {
+    let methods =
+        credential_cache_methods(CredentialsMode::SameOrigin, CredentialsMode::Include, false)
+            .await;
+    assert_eq!(methods, ["OPTIONS", "PUT", "OPTIONS", "PUT"]);
+}
+
+#[tokio::test]
+async fn cache_credentials_wildcard_omit_requires_fresh_include_preflight() {
+    // Fetch §4.9: cache credentials reflect the original request mode.
+    let (port, recorded) = spawn_scripted_server(vec![
+        b"HTTP/1.1 204 No Content\r\n\
+          Access-Control-Allow-Origin: *\r\n\
+          Access-Control-Allow-Methods: *\r\n\
+          Access-Control-Allow-Credentials: true\r\n\
+          Access-Control-Max-Age: 600\r\n\
+          Connection: close\r\n\r\n"
+            .to_vec(),
+        b"HTTP/1.1 204 No Content\r\n\
+          Access-Control-Allow-Origin: http://example.com\r\n\
+          Connection: close\r\n\r\n"
+            .to_vec(),
+        b"HTTP/1.1 403 Forbidden\r\n\
+          Access-Control-Allow-Origin: http://example.com\r\n\
+          Access-Control-Allow-Credentials: true\r\n\
+          Access-Control-Allow-Methods: PUT\r\n\
+          Content-Length: 0\r\nConnection: close\r\n\r\n"
+            .to_vec(),
+    ])
+    .await;
+    let client = test_client();
+    let mut request = cors_request("PUT", port, vec![]);
+    request.credentials = CredentialsMode::Omit;
+    assert_eq!(client.send(request.clone()).await.unwrap().status, 204);
+    request.credentials = CredentialsMode::Include;
+    let err = client.send(request).await.unwrap_err();
+    assert_eq!(err.kind, NetErrorKind::CorsBlocked);
+
+    let requests = recorded.lock().unwrap();
+    let methods: Vec<_> = requests
+        .iter()
+        .map(|raw| raw.split_ascii_whitespace().next().unwrap())
+        .collect();
+    assert_eq!(methods, ["OPTIONS", "PUT", "OPTIONS"]);
+}
+
+#[tokio::test]
+async fn cache_credentials_include_entry_matches_omit() {
+    let methods =
+        credential_cache_methods(CredentialsMode::Include, CredentialsMode::Omit, true).await;
+    assert_eq!(methods, ["OPTIONS", "PUT", "PUT"]);
+}
+
+#[tokio::test]
+async fn preflight_fragments_distinguish_cache_keys_but_never_reach_http_targets() {
+    // The fragment alone exceeds http::Uri's length limit in the last case.
+    let long = "x".repeat(65_536);
+    let fragments = [None, Some(""), Some("part"), Some(long.as_str())];
+    let response = b"HTTP/1.1 204 No Content\r\n\
+        Access-Control-Allow-Origin: http://example.com\r\n\
+        Access-Control-Allow-Methods: PUT\r\n\
+        Access-Control-Max-Age: 60\r\n\
+        Connection: close\r\n\r\n";
+    let (port, recorded) =
+        spawn_scripted_server(vec![response.to_vec(); fragments.len() * 2]).await;
+    let client = test_client();
+    let mut keys = std::collections::HashSet::new();
+    for fragment in fragments {
+        let mut request = cors_request("PUT", port, vec![]);
+        request.url.set_query(Some("q=%23"));
+        request.url.set_fragment(fragment);
+        assert_eq!(build_preflight_request(&request).url, request.url);
+        assert!(keys.insert(PreflightCacheKey::from_request(&request).unwrap()));
+        assert_eq!(client.send(request).await.unwrap().status, 204);
+    }
+
+    // Each distinct current URL requires OPTIONS. RFC 9110 §7.1 excludes
+    // the fragment from both request targets, preserving the encoded '#'.
+    let recorded = recorded.lock().unwrap();
+    assert_eq!(recorded.len(), fragments.len() * 2);
+    for [options, put] in recorded.as_chunks::<2>().0 {
+        assert_eq!(options.lines().next(), Some("OPTIONS /data?q=%23 HTTP/1.1"));
+        assert_eq!(put.lines().next(), Some("PUT /data?q=%23 HTTP/1.1"));
+    }
 }
 
 #[tokio::test]

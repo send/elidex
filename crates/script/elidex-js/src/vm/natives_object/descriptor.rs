@@ -8,6 +8,22 @@ use super::super::value::{
 };
 use super::{to_object_arg, to_property_key};
 
+/// ECMA-262 §6.2.6.5 steps 12.b and 14.b. Validate each accessor
+/// immediately, before reading another potentially observable field.
+fn validate_accessor(
+    ctx: &NativeContext<'_>,
+    value: JsValue,
+    role: &str,
+) -> Result<Option<super::super::value::ObjectId>, VmError> {
+    match value {
+        JsValue::Undefined => Ok(None),
+        JsValue::Object(id) if ctx.get_object(id).kind.is_callable() => Ok(Some(id)),
+        _ => Err(VmError::type_error(format!(
+            "Property descriptor {role} must be a function or undefined"
+        ))),
+    }
+}
+
 #[allow(clippy::too_many_lines)]
 pub(in super::super) fn native_object_define_property(
     ctx: &mut NativeContext<'_>,
@@ -23,6 +39,9 @@ pub(in super::super) fn native_object_define_property(
             "Object.defineProperty called on non-object",
         ));
     };
+    let mut roots = ctx.vm.push_stack_scope();
+    roots.stack.extend([obj_val, prop_val, desc_val]);
+    let ctx = &mut NativeContext::new_call(&mut roots);
     let key = match prop_val {
         JsValue::Symbol(sid) => PropertyKey::Symbol(sid),
         other => PropertyKey::String(ctx.to_string_val(other)?),
@@ -37,67 +56,102 @@ pub(in super::super) fn native_object_define_property(
         let configurable_key = PropertyKey::String(ctx.vm.well_known.configurable);
         let writable_key = PropertyKey::String(ctx.vm.well_known.writable);
 
-        // §6.2.5.5 ToPropertyDescriptor: HasProperty + Get per field in
+        // §6.2.6.5 ToPropertyDescriptor: HasProperty + Get per field in
         // spec order (enumerable, configurable, value, writable, get, set).
         // No up-front snapshot — each Get sees the current state, including
         // mutations from earlier getters and inherited fields.
         let has_enumerable = ctx.try_get_property_value(desc_id, enumerable_key)?;
+        ctx.vm.stack.extend(has_enumerable);
         let has_configurable = ctx.try_get_property_value(desc_id, configurable_key)?;
+        ctx.vm.stack.extend(has_configurable);
         let has_value = ctx.try_get_property_value(desc_id, value_key)?;
+        ctx.vm.stack.extend(has_value);
         let has_writable = ctx.try_get_property_value(desc_id, writable_key)?;
-        let has_get = ctx.try_get_property_value(desc_id, get_key)?;
-        let has_set = ctx.try_get_property_value(desc_id, set_key)?;
-        // ToBoolean coercion for boolean descriptor fields (§6.2.5.1).
+        ctx.vm.stack.extend(has_writable);
+        let has_get = ctx
+            .try_get_property_value(desc_id, get_key)?
+            .map(|v| validate_accessor(ctx, v, "get"))
+            .transpose()?;
+        if let Some(Some(getter)) = has_get {
+            ctx.vm.stack.push(JsValue::Object(getter));
+        }
+        let has_set = ctx
+            .try_get_property_value(desc_id, set_key)?
+            .map(|v| validate_accessor(ctx, v, "set"))
+            .transpose()?;
+        // ToBoolean coercion for boolean descriptor fields (§6.2.6.5 steps 4, 6 and 10).
         let enumerable = has_enumerable.map(|v| super::super::coerce::to_boolean(ctx.vm, v));
         let configurable = has_configurable.map(|v| super::super::coerce::to_boolean(ctx.vm, v));
 
         let has_accessor = has_get.is_some() || has_set.is_some();
         let has_data = has_value.is_some() || has_writable.is_some();
 
-        // §10.1.6.3 step 2: mixing accessor and data fields is a TypeError.
+        // §6.2.6.5 step 15: mixing accessor and data fields is a TypeError.
         if has_accessor && has_data {
             return Err(VmError::type_error(
                 "Invalid property descriptor. Cannot both specify accessors and a value or writable attribute",
             ));
         }
 
-        // §10.1.6.3 step 7-8: get/set must be callable or undefined.
-        let validate_accessor =
-            |v: JsValue, role: &str| -> Result<Option<super::super::value::ObjectId>, VmError> {
-                match v {
-                    JsValue::Undefined => Ok(None),
-                    JsValue::Object(id) => {
-                        if ctx.get_object(id).kind.is_callable() {
-                            Ok(Some(id))
-                        } else {
-                            Err(VmError::type_error(format!(
-                                "Property descriptor {role} must be a function or undefined"
-                            )))
-                        }
-                    }
-                    _ => Err(VmError::type_error(format!(
-                        "Property descriptor {role} must be a function or undefined"
-                    ))),
+        // Web IDL §3.9.3 step 2. Test the original descriptor before
+        // filling defaults. A generic descriptor has no data field.
+        #[cfg(feature = "engine")]
+        if matches!(ctx.get_object(obj_id).kind, ObjectKind::DOMStringMap { .. }) {
+            if let PropertyKey::String(sid) = key {
+                if !has_data {
+                    return Err(VmError::type_error(
+                        "DOMStringMap requires a data descriptor",
+                    ));
                 }
-            };
-
+                if let Some(result) = super::super::host::dataset::try_set(
+                    ctx.vm,
+                    obj_id,
+                    JsValue::String(sid),
+                    has_value.unwrap_or(JsValue::Undefined),
+                ) {
+                    result?;
+                    return Ok(obj_val);
+                }
+            }
+        }
+        if ctx.vm.is_array_length(obj_id, key) {
+            let writable = has_writable.map(|v| super::super::coerce::to_boolean(ctx.vm, v));
+            ctx.vm.array_set_length(
+                obj_id,
+                super::super::array_length::LengthWrite::Define {
+                    value: has_value,
+                    writable,
+                    invalid_attrs: has_accessor
+                        || enumerable == Some(true)
+                        || configurable == Some(true),
+                },
+            )?;
+            return Ok(obj_val);
+        }
         // Look up the existing property to merge partial descriptors.
-        let existing = ctx
-            .get_object(obj_id)
-            .storage
-            .get(key, &ctx.vm.shapes)
-            .map(|(pv, attrs)| Property::from_attrs(*pv, attrs));
+        let existing = if matches!(
+            ctx.get_object(obj_id).kind,
+            ObjectKind::Arguments { .. } | ObjectKind::Array { .. }
+        ) {
+            super::super::array_index::own_property(ctx.vm, obj_id, key)
+        } else {
+            ctx.get_object(obj_id)
+                .storage
+                .get(key, &ctx.vm.shapes)
+                .map(|(pv, attrs)| Property::from_attrs(*pv, attrs))
+        };
 
-        if has_accessor {
+        // A generic descriptor preserves the current kind (§10.1.6.3).
+        if has_accessor || (!has_data && existing.is_some_and(|p| p.attrs().is_accessor)) {
             let getter = match has_get {
-                Some(v) => validate_accessor(v, "get")?,
+                Some(getter) => getter,
                 None => existing.and_then(|p| match p.slot {
                     super::super::value::PropertyValue::Accessor { getter, .. } => getter,
                     super::super::value::PropertyValue::Data(_) => None,
                 }),
             };
             let setter = match has_set {
-                Some(v) => validate_accessor(v, "set")?,
+                Some(setter) => setter,
                 None => existing.and_then(|p| match p.slot {
                     super::super::value::PropertyValue::Accessor { setter, .. } => setter,
                     super::super::value::PropertyValue::Data(_) => None,
@@ -131,148 +185,10 @@ pub(in super::super) fn native_object_define_property(
         ));
     };
 
-    // §10.1.6.3: Validate attribute changes against existing non-configurable property.
-    if let Some(existing) = ctx
-        .get_object(obj_id)
-        .storage
-        .get(key, &ctx.vm.shapes)
-        .map(|(pv, attrs)| Property::from_attrs(*pv, attrs))
-    {
-        if !existing.configurable {
-            // Cannot change configurable from false to true.
-            if new_prop.configurable {
-                return Err(VmError::type_error(
-                    "Cannot redefine property: configurable is false",
-                ));
-            }
-            // Cannot change enumerable on non-configurable property.
-            if new_prop.enumerable != existing.enumerable {
-                return Err(VmError::type_error(
-                    "Cannot redefine property: cannot change enumerable",
-                ));
-            }
-            // Cannot change from data to accessor or vice versa.
-            let existing_is_accessor = matches!(
-                existing.slot,
-                super::super::value::PropertyValue::Accessor { .. }
-            );
-            let new_is_accessor = matches!(
-                new_prop.slot,
-                super::super::value::PropertyValue::Accessor { .. }
-            );
-            if existing_is_accessor != new_is_accessor {
-                return Err(VmError::type_error(
-                    "Cannot redefine property: cannot convert between data and accessor",
-                ));
-            }
-            match (existing.slot, new_prop.slot) {
-                // Non-configurable data: cannot change writable false→true
-                // or value if non-writable.
-                (
-                    super::super::value::PropertyValue::Data(existing_val),
-                    super::super::value::PropertyValue::Data(new_val),
-                ) => {
-                    if !existing.writable && new_prop.writable {
-                        return Err(VmError::type_error(
-                            "Cannot redefine property: cannot make non-writable property writable",
-                        ));
-                    }
-                    if !existing.writable && !super::super::value::same_value(existing_val, new_val)
-                    {
-                        return Err(VmError::type_error(
-                            "Cannot redefine property: cannot change value of non-writable, non-configurable property",
-                        ));
-                    }
-                }
-                // Non-configurable accessor: cannot change getter or setter
-                // unless SameValue (§10.1.6.3 step 11).
-                (
-                    super::super::value::PropertyValue::Accessor {
-                        getter: eg,
-                        setter: es,
-                    },
-                    super::super::value::PropertyValue::Accessor {
-                        getter: ng,
-                        setter: ns,
-                    },
-                ) => {
-                    let obj_or_undef = |o: Option<super::super::value::ObjectId>| {
-                        o.map_or(JsValue::Undefined, JsValue::Object)
-                    };
-                    if !super::super::value::same_value(obj_or_undef(eg), obj_or_undef(ng)) {
-                        return Err(VmError::type_error(
-                            "Cannot redefine property: cannot change getter of non-configurable accessor",
-                        ));
-                    }
-                    if !super::super::value::same_value(obj_or_undef(es), obj_or_undef(ns)) {
-                        return Err(VmError::type_error(
-                            "Cannot redefine property: cannot change setter of non-configurable accessor",
-                        ));
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
+    #[cfg(feature = "engine")]
+    super::super::host::css_style_declaration::check_index_definition(ctx.vm, obj_id, key)?;
 
-    // Sync globals HashMap: data properties are cached for GetGlobal fast path;
-    // accessor properties remove any stale data entry so GetGlobal falls back
-    // to the global object.
-    if obj_id == ctx.vm.global_object {
-        if let PropertyKey::String(sid) = key {
-            match new_prop.slot {
-                super::super::value::PropertyValue::Data(v) => {
-                    ctx.vm.globals.insert(sid, v);
-                }
-                super::super::value::PropertyValue::Accessor { .. } => {
-                    ctx.vm.globals.remove(&sid);
-                }
-            }
-        }
-    }
-    // Write the property using shape transitions (preserves IC caching).
-    let new_attrs = super::super::shape::PropertyAttrs {
-        writable: new_prop.writable,
-        enumerable: new_prop.enumerable,
-        configurable: new_prop.configurable,
-        is_accessor: matches!(
-            new_prop.slot,
-            super::super::value::PropertyValue::Accessor { .. }
-        ),
-    };
-    let existing_info = {
-        let obj = ctx.vm.objects[obj_id.0 as usize].as_ref().unwrap();
-        obj.storage.get(key, &ctx.vm.shapes).map(|(_, attrs)| attrs)
-    };
-    if let Some(existing_attrs) = existing_info {
-        if existing_attrs == new_attrs {
-            // Attrs unchanged — just write the slot value.
-            let obj = ctx.vm.objects[obj_id.0 as usize].as_mut().unwrap();
-            if let Some((slot, _)) = obj.storage.get_mut(key, &ctx.vm.shapes) {
-                *slot = new_prop.slot;
-            }
-        } else {
-            // Attrs changed — reconfigure transition + slot write.
-            ctx.vm
-                .reconfigure_property(obj_id, key, new_attrs, Some(new_prop.slot));
-            // Dictionary mode: reconfigure_property is a no-op, update in place.
-            let obj = ctx.vm.objects[obj_id.0 as usize].as_mut().unwrap();
-            if let super::super::value::PropertyStorage::Dictionary(vec) = &mut obj.storage {
-                if let Some((_, p)) = vec.iter_mut().find(|(k, _)| *k == key) {
-                    *p = new_prop;
-                }
-            }
-        }
-    } else {
-        // New property — reject if non-extensible (§10.1.6.3 step 2.a).
-        if !ctx.get_object(obj_id).extensible {
-            return Err(VmError::type_error(
-                "Cannot define property on a non-extensible object",
-            ));
-        }
-        ctx.vm
-            .define_shaped_property(obj_id, key, new_prop.slot, new_attrs);
-    }
+    ctx.vm.define_own_property_or_throw(obj_id, key, new_prop)?;
     Ok(obj_val)
 }
 
@@ -282,6 +198,19 @@ pub(in super::super) fn native_object_get_own_property_symbols(
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let obj_id = to_object_arg(ctx, args)?;
+    #[cfg(feature = "engine")]
+    if ctx.vm.remote_window(obj_id).is_some() {
+        let keys = ctx
+            .vm
+            .window_keys()
+            .into_iter()
+            .filter_map(|k| match k {
+                PropertyKey::Symbol(id) => Some(JsValue::Symbol(id)),
+                PropertyKey::String(_) => None,
+            })
+            .collect();
+        return Ok(create_array(ctx, keys));
+    }
     let syms: Vec<JsValue> = ctx
         .get_object(obj_id)
         .storage
@@ -303,7 +232,6 @@ pub(in super::super) fn native_object_get_own_property_symbols(
 /// property exotic branches (currently DOMStringMap supported
 /// names; other exotics can route through this helper as they
 /// land).
-#[cfg(feature = "engine")]
 fn build_data_descriptor(
     ctx: &mut NativeContext<'_>,
     value: JsValue,
@@ -356,6 +284,15 @@ pub(in super::super) fn native_object_get_own_property_descriptor(
 ) -> Result<JsValue, VmError> {
     let obj_id = to_object_arg(ctx, args)?;
     let prop = args.get(1).copied().unwrap_or(JsValue::Undefined);
+    #[cfg(feature = "engine")]
+    if ctx.vm.remote_window(obj_id).is_some() {
+        let key = ctx.vm.make_property_key(prop)?;
+        if let Some(value) = ctx.vm.window_property(obj_id, key)? {
+            return Ok(JsValue::Object(build_data_descriptor(
+                ctx, value, false, false, true,
+            )));
+        }
+    }
     // DOMStringMap (HTMLElement.dataset) named-property exotic
     // [[GetOwnProperty]] — supported names ARE own properties at
     // the WebIDL level (writable, enumerable, configurable), so
@@ -387,12 +324,19 @@ pub(in super::super) fn native_object_get_own_property_descriptor(
         }
     }
     let key = to_property_key(ctx, prop)?;
-    let result = ctx.get_object(obj_id).storage.get(key, &ctx.vm.shapes);
-    let Some((slot, attrs)) = result else {
+    if key == PropertyKey::String(ctx.vm.well_known.length) {
+        if let Some((value, writable)) = ctx.vm.array_length_descriptor(obj_id) {
+            return Ok(JsValue::Object(build_data_descriptor(
+                ctx, value, writable, false, false,
+            )));
+        }
+    }
+    let Some(prop) = super::super::array_index::own_property(ctx.vm, obj_id, key) else {
         return Ok(JsValue::Undefined);
     };
     // Build the descriptor object.
-    let slot = *slot;
+    let slot = prop.slot;
+    let attrs = prop.attrs();
     let desc_id = ctx.alloc_object(Object {
         kind: ObjectKind::Ordinary,
         storage: PropertyStorage::shaped(super::super::shape::ROOT_SHAPE),
@@ -459,22 +403,30 @@ pub(in super::super) fn native_object_get_own_property_names(
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
     let obj_id = to_object_arg(ctx, args)?;
+    #[cfg(feature = "engine")]
+    if ctx.vm.remote_window(obj_id).is_some() {
+        let keys = ctx
+            .vm
+            .window_keys()
+            .into_iter()
+            .filter_map(|k| match k {
+                PropertyKey::String(id) => Some(JsValue::String(id)),
+                PropertyKey::Symbol(_) => None,
+            })
+            .collect();
+        return Ok(create_array(ctx, keys));
+    }
     // §10.1.11.1 OrdinaryOwnPropertyKeys: array element indices (ascending),
     // then named property indices (ascending), then other string keys
     // (insertion order). Non-string keys (symbols) are excluded.
-    let elem_indices: Vec<usize> = match &ctx.get_object(obj_id).kind {
-        ObjectKind::Array { elements } => elements
-            .iter()
-            .enumerate()
-            .filter(|(_, e)| !e.is_empty())
-            .map(|(i, _)| i)
-            .collect(),
-        _ => Vec::new(),
-    };
+    let elem_indices: Vec<usize> = ctx.get_object(obj_id).kind.dense_indices().collect();
     // Collect named properties, partitioning numeric-index keys from others.
     let obj = ctx.get_object(obj_id);
     let mut index_keys: Vec<(u32, super::super::value::StringId)> = Vec::new();
     let mut other_keys: Vec<super::super::value::StringId> = Vec::new();
+    if matches!(obj.kind, ObjectKind::Array { .. }) {
+        other_keys.push(ctx.vm.well_known.length);
+    }
     for (k, _) in obj.storage.iter_keys(&ctx.vm.shapes) {
         if let PropertyKey::String(sid) = k {
             let units = ctx.vm.strings.get(sid);

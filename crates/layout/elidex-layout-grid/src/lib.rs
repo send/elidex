@@ -40,8 +40,9 @@ use elidex_plugin::{
 use elidex_layout_block::horizontal_pb;
 
 use helpers::{
-    build_contributions, build_track_definitions, collect_grid_items, distribute_tracks,
-    measure_item_content, percentage_tracks_to_auto, resolve_grid_abspos_cb,
+    blockify_item_styles, build_track_definitions, collect_grid_items, column_contributions,
+    distribute_tracks, measure_item_content, percentage_tracks_to_auto, resolve_grid_abspos_cb,
+    row_contributions,
 };
 
 // ---------------------------------------------------------------------------
@@ -67,6 +68,8 @@ struct GridItem {
     grid_row_end: GridLine,
     grid_column_start: GridLine,
     grid_column_end: GridLine,
+    /// Column span and measured box for alignment within this sizing pass.
+    row_measurement: Option<(f32, LayoutBox)>,
     /// Resolved margins.
     margin: EdgeSizes,
     /// Padding + border on each side.
@@ -106,8 +109,6 @@ pub fn layout_grid(
     input: &LayoutInput<'_>,
     layout_child: ChildLayoutFn,
 ) -> elidex_layout_block::LayoutOutcome {
-    let containing_width = input.containing.width;
-    let containing_height = input.containing.height;
     let offset_x = input.offset.x;
     let offset_y = input.offset.y;
     let depth = input.depth;
@@ -117,23 +118,18 @@ pub fn layout_grid(
     // --- 1. Container box model resolution ---
     // Percentage margins/padding resolve against the containing block's inline size
     // (CSS Box Model §4/§5), not the physical width.
-    let containing_inline = input.containing_inline_size;
-    let (padding, border, margin) =
-        elidex_layout_block::resolve_box_model(&style, containing_inline);
-    let margin = input.assigned.margins(margin);
+    let containing_inline = input.basis.inline().unwrap_or(0.0);
+    let padding = elidex_layout_block::resolve_padding(&style, containing_inline);
+    let border = elidex_layout_block::sanitize_border(&style);
+    let margin = input.assigned.resolved_margins(&style, containing_inline);
     let margin_top = margin.top;
     let margin_bottom = margin.bottom;
     let margin_left = margin.left;
     let margin_right = margin.right;
 
     let h_pb = horizontal_pb(&padding, &border);
-    let content_width = input.assigned.target().width.unwrap_or_else(|| {
-        elidex_layout_block::resolve_content_width(
-            &style,
-            containing_width,
-            h_pb,
-            margin_left + margin_right,
-        )
+    let content_width = input.assigned.axis(true).used.unwrap_or_else(|| {
+        elidex_layout_block::resolve_content_width(&style, input, h_pb, margin_left + margin_right)
     });
     let content_x = offset_x + margin_left + border.left + padding.left;
     let content_y = offset_y + margin_top + border.top + padding.top;
@@ -143,46 +139,36 @@ pub fn layout_grid(
     // In vertical writing modes, the inline axis is physical Y (height) and
     // block axis is physical X (width).
     let is_horizontal_wm = style.writing_mode.is_horizontal();
+    let assigned_block = input.assigned.axis(!is_horizontal_wm);
     let (container_inline_size, block_available) = if is_horizontal_wm {
         // Horizontal: inline = width, block = height
-        let avail_h = input
-            .assigned
-            .target()
-            .height
-            .or_else(|| resolve_explicit_height(&style, containing_height));
+        let avail_h = assigned_block.reference_or_else(|| {
+            resolve_explicit_height(&style, input.basis.size.height, &padding, &border)
+        });
         (content_width, avail_h)
     } else {
         // Vertical: inline = height (physical Y), block = width (physical X)
         let v_pb = elidex_layout_block::vertical_pb(&padding, &border);
         let v_margin = margin_top + margin_bottom;
-        let inline_h = {
+        let inline_h = input.assigned.axis(false).used.unwrap_or_else(|| {
             let available = input.available_height().unwrap_or(containing_inline);
-            let auto_val = (available - v_pb - v_margin).max(0.0);
-            let explicit = match style.height {
-                elidex_plugin::Dimension::Length(px) => Some(px),
-                elidex_plugin::Dimension::Percentage(pct) => {
-                    containing_height.map(|height| height * pct / 100.)
-                }
-                elidex_plugin::Dimension::Auto => None,
-            };
-            explicit.map_or(auto_val, |height| {
-                let height = elidex_layout_block::sanitize(height);
-                if style.box_sizing == elidex_plugin::BoxSizing::BorderBox {
-                    (height - v_pb).max(0.)
-                } else {
-                    height
-                }
-            })
-        };
+            let auto = (available - v_pb - v_margin).max(0.);
+            elidex_layout_block::block::AxisSizing::new(&style, false).preferred(
+                input.basis.size.height,
+                auto,
+                v_pb,
+            )
+        });
         // Block available = content_width (physical width = block direction).
         (
-            input.assigned.target().height.unwrap_or(inline_h),
-            input.assigned.target().width.or_else(|| {
+            inline_h,
+            assigned_block.reference_or_else(|| {
                 (style.width != elidex_plugin::Dimension::Auto).then_some(content_width)
             }),
         )
     };
 
+    let used_block = assigned_block.used.or(block_available);
     let mut gap_col =
         elidex_layout_block::resolve_dimension_value(style.column_gap, container_inline_size, 0.0)
             .max(0.0);
@@ -202,11 +188,9 @@ pub fn layout_grid(
             &EmptyContainerParams {
                 content_origin,
                 content_width,
-                resolved_height: input
-                    .assigned
-                    .target()
-                    .height
-                    .or_else(|| resolve_explicit_height(&style, containing_height)),
+                resolved_height: input.assigned.axis(false).used.or_else(|| {
+                    resolve_explicit_height(&style, input.basis.size.height, &padding, &border)
+                }),
                 padding,
                 border,
                 margin,
@@ -218,6 +202,7 @@ pub fn layout_grid(
 
     // --- 2. Collect child items (skip display:none) ---
     let mut items = collect_grid_items(dom, &children, &style);
+    blockify_item_styles(dom, &items);
 
     // --- 3. Sort by order (stable) ---
     items.sort_by(|a, b| {
@@ -304,6 +289,7 @@ pub fn layout_grid(
     let mut col_positions: Vec<f32> = Vec::new();
     let mut row_positions: Vec<f32> = Vec::new();
 
+    let grid_env = elidex_layout_block::LayoutEnv::from_input(input, layout_child);
     for pass in 0..max_passes {
         // --- 8. Measure content sizes (initial layout) ---
         // Measure at inline-available width (column = inline axis).
@@ -311,14 +297,13 @@ pub fn layout_grid(
             dom,
             &mut items,
             container_inline_size,
-            is_horizontal_wm,
+            style.writing_mode,
             input,
             layout_child,
         );
 
         // --- Build per-item intrinsic size contributions ---
-        let mut col_contribs = build_contributions(&items, true, is_horizontal_wm);
-        let mut row_contribs = build_contributions(&items, false, is_horizontal_wm);
+        let mut col_contribs = column_contributions(&items, is_horizontal_wm);
 
         // CSS Grid L2 §2.5: subgrid m/b/p contributes to parent track sizing.
         // A subgrid's margin, border, and padding on the subgridded axis are
@@ -342,27 +327,6 @@ pub fn layout_grid(
                     &mut col_contribs,
                     item.col_start,
                     item.col_span,
-                    mbp_start,
-                    mbp_end,
-                );
-            }
-            if item.is_subgrid_rows {
-                // Block-axis (row) m/b/p: horizontal→top/bottom, vertical→left/right.
-                let (mbp_start, mbp_end) = if is_horizontal_wm {
-                    (
-                        item.margin.top + item.pb.top,
-                        item.margin.bottom + item.pb.bottom,
-                    )
-                } else {
-                    (
-                        item.margin.left + item.pb.left,
-                        item.margin.right + item.pb.right,
-                    )
-                };
-                add_subgrid_axis_mbp(
-                    &mut row_contribs,
-                    item.row_start,
-                    item.row_span,
                     mbp_start,
                     mbp_end,
                 );
@@ -397,6 +361,42 @@ pub fn layout_grid(
                 ct
             };
 
+        col_positions = track::compute_track_positions(&col_tracks, gap_col);
+        if !col_track_list.is_subgrid()
+            || input.subgrid.and_then(|sg| sg.col_sizes.as_ref()).is_none()
+        {
+            distribute_tracks(
+                &mut col_positions,
+                &col_tracks,
+                gap_col,
+                container_inline_size,
+                style.justify_content,
+                style.justify_content_safety,
+            );
+        }
+        let mut row_contribs = row_contributions(
+            dom,
+            &mut items,
+            style.writing_mode,
+            &grid_env,
+            input.subgrid,
+            &col_tracks,
+            &col_positions,
+        );
+        for item in items.iter().filter(|item| item.is_subgrid_rows) {
+            let inline = position::cell_span_size(
+                &col_tracks,
+                &col_positions,
+                item.col_start,
+                item.col_span,
+            );
+            let (start, end) = helpers::subgrid_edges(
+                &elidex_layout_block::get_style(dom, item.entity),
+                inline,
+                !is_horizontal_wm,
+            );
+            add_subgrid_axis_mbp(&mut row_contribs, item.row_start, item.row_span, start, end);
+        }
         // --- 10. Resolve row tracks ---
         row_tracks =
             if let Some(parent) = inherited_parent_tracks(row_track_list, input.subgrid, false) {
@@ -429,23 +429,7 @@ pub fn layout_grid(
                 rt
             };
 
-        // --- 11. Compute track positions ---
-        col_positions = track::compute_track_positions(&col_tracks, gap_col);
         row_positions = track::compute_track_positions(&row_tracks, gap_row);
-
-        // --- 11b. Track distribution (justify-content / align-content) ---
-        if !col_track_list.is_subgrid()
-            || input.subgrid.and_then(|sg| sg.col_sizes.as_ref()).is_none()
-        {
-            distribute_tracks(
-                &mut col_positions,
-                &col_tracks,
-                gap_col,
-                container_inline_size,
-                style.justify_content,
-                style.justify_content_safety,
-            );
-        }
         if !row_track_list.is_subgrid()
             || input.subgrid.and_then(|sg| sg.row_sizes.as_ref()).is_none()
         {
@@ -487,6 +471,17 @@ pub fn layout_grid(
         }
     }
 
+    // CSS Gaps 1 §2.3: cyclic gutters contribute zero to intrinsic
+    // sizing, then resolve against the resulting content box for layout.
+    let total_row_size = track::total_track_size(&row_tracks, gap_row);
+    if block_available.is_none()
+        && matches!(style.row_gap, elidex_plugin::Dimension::Percentage(_))
+        && !(row_track_list.is_subgrid() && input.subgrid.and_then(|sg| sg.row_gap).is_some())
+    {
+        gap_row =
+            elidex_layout_block::resolve_dimension_value(style.row_gap, total_row_size, 0.).max(0.);
+        row_positions = track::compute_track_positions(&row_tracks, gap_row);
+    }
     // --- Parse break token for resumption ---
     let (resume_row, resume_child_bts) = match input.break_token {
         Some(bt) => match &bt.mode_data {
@@ -525,13 +520,11 @@ pub fn layout_grid(
         row_positions: &row_positions,
         content_origin,
         container_inline_size,
-        block_extent: block_available
-            .unwrap_or_else(|| track::total_track_size(&row_tracks, gap_row)),
+        block_extent: used_block.unwrap_or(total_row_size),
         direction: style.direction,
         subgrid_ctx: subgrid_ctx.as_ref(),
         writing_mode: style.writing_mode,
     };
-    let grid_env = elidex_layout_block::LayoutEnv::from_input(input, layout_child);
     let grid_baseline = position::position_items(dom, &items, &placement, &grid_env);
 
     // --- 12b. Fragmentation (CSS Grid L1 §10) ---
@@ -546,13 +539,12 @@ pub fn layout_grid(
     // CSS Grid §7.1: column tracks = inline axis, row tracks = block axis.
     // In horizontal: width = inline, height = block.
     // In vertical: width = block, height = inline.
-    let total_row_size = track::total_track_size(&row_tracks, gap_row);
     let (final_content_width, mut final_content_height) = if is_horizontal_wm {
-        (content_width, block_available.unwrap_or(total_row_size))
+        (content_width, used_block.unwrap_or(total_row_size))
     } else {
         // Vertical: width = block-size (row tracks), height = inline-size
         // #11-intrinsic-contribution-producer: vertical used widths can escape min/max limits.
-        let block_size = block_available.unwrap_or(total_row_size);
+        let block_size = used_block.unwrap_or(total_row_size);
         (block_size, container_inline_size)
     };
 
@@ -579,41 +571,41 @@ pub fn layout_grid(
     dom.set_layout_box(entity, lb.clone());
 
     // --- 15. Layout positioned descendants ---
-    // CSS Grid §11: Grid containers establish containing blocks for abs-pos
+    // CSS Grid 2 §10.1: Grid containers establish containing blocks for abs-pos
     // children. When placement properties specify grid lines, the grid area
     // is the CB; otherwise, the container padding-box is used.
     let is_root = dom.get_parent(entity).is_none();
-    let is_cb = style.position != elidex_plugin::Position::Static || is_root || style.has_transform;
+    let is_cb = !input.is_probe
+        && (is_root || elidex_layout_block::positioned::owns_positioned_descendants(&style));
+    let mut static_positions = elidex_layout_block::positioned::collect_abspos_static_positions(
+        dom,
+        &children,
+        content_origin,
+    );
     if is_cb {
-        let static_positions = elidex_layout_block::positioned::collect_abspos_static_positions(
-            dom,
-            &children,
-            content_origin,
-        );
         let pb = lb.padding_box();
         let (abs_children, fixed_children) =
             elidex_layout_block::positioned::collect_positioned_descendants(dom, entity);
 
         let col_axis = helpers::GridAxisInfo {
-            positions: &col_positions,
-            tracks: &col_tracks,
-            gap: gap_col,
             name_map: &col_name_map,
             explicit_count: explicit_cols,
         };
         let row_axis = helpers::GridAxisInfo {
-            positions: &row_positions,
-            tracks: &row_tracks,
-            gap: gap_row,
             name_map: &row_name_map,
             explicit_count: explicit_rows,
         };
         let pos_env = elidex_layout_block::LayoutEnv::from_input(input, layout_child);
         for child in abs_children {
-            let cb = resolve_grid_abspos_cb(dom, child, &col_axis, &row_axis, content_origin, &pb);
+            let cb = resolve_grid_abspos_cb(dom, child, &col_axis, &row_axis, &placement, &pb);
             let sp = static_positions.get(&child).copied().unwrap_or(cb.origin);
             elidex_layout_block::positioned::layout_absolutely_positioned(
-                dom, child, &cb, sp, &pos_env,
+                dom,
+                child,
+                &cb,
+                Some(&style),
+                sp,
+                &pos_env,
             );
         }
 
@@ -629,13 +621,20 @@ pub fn layout_grid(
             };
             let sp = static_positions.get(&child).copied().unwrap_or(sp_default);
             elidex_layout_block::positioned::layout_absolutely_positioned(
-                dom, child, &cb, sp, &pos_env,
+                dom,
+                child,
+                &cb,
+                Some(&style),
+                sp,
+                &pos_env,
             );
         }
+        static_positions = std::collections::HashMap::new();
     }
 
     elidex_layout_block::LayoutOutcome {
         layout_box: lb,
+        static_positions,
         break_token: result_break_token,
         propagated_break_before,
         propagated_break_after,
@@ -708,7 +707,7 @@ fn compute_grid_fragmentation(
     // Account for rows before resume_row (already consumed in prior fragment).
     for (row_idx, track) in row_tracks.iter().enumerate().take(resume_row.min(num_rows)) {
         consumed += track.size;
-        if row_idx + 1 < num_rows {
+        if row_idx + 1 < resume_row.min(num_rows) {
             consumed += gap_row;
         }
     }
@@ -785,6 +784,11 @@ fn compute_grid_fragmentation(
             });
         }
 
+        // CSS Grid 2 §11.1: discard the gutter at a fragment boundary.
+        // Charge it only when both adjacent rows are in this fragment.
+        if row_idx > resume_row {
+            consumed += gap_row;
+        }
         // Add this row's size to consumed.
         consumed += row_size;
 
@@ -805,11 +809,6 @@ fn compute_grid_fragmentation(
                 };
                 return (Some(bt), propagated_before, propagated_after);
             }
-        }
-
-        // Add row gap after this row (before the next).
-        if row_idx + 1 < num_rows {
-            consumed += gap_row;
         }
     }
 

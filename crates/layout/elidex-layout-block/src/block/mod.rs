@@ -10,7 +10,7 @@ pub mod fragmentation;
 mod margin;
 mod replaced;
 mod sizing;
-use sizing::AxisSizing;
+pub use sizing::AxisSizing;
 pub use sizing::{fit_inline_content, GridItemSizing};
 
 #[cfg(test)]
@@ -19,22 +19,22 @@ mod tests;
 
 use elidex_ecs::{EcsDom, Entity};
 use elidex_plugin::{
-    BoxSizing, CssSize, Dimension, Display, EdgeSizes, Float, LayoutBox, LogicalEdges, Overflow,
-    Point, Position, Rect, WritingModeContext,
+    CssSize, Dimension, Display, EdgeSizes, Float, LayoutBox, LogicalEdges, Overflow, Point,
+    Position, Rect, WritingModeContext,
 };
 use elidex_text::FontDatabase;
 
 use crate::{sanitize_border, LayoutInput, MAX_LAYOUT_DEPTH};
 
 pub use children::{
-    resolve_block_height, shift_descendants, shift_descendants_excluding_own_fragments,
-    stack_block_children, StackResult,
+    flow_child, shift_descendants, shift_descendants_excluding_own_fragments, stack_block_children,
+    FlowChild, StackResult,
 };
 pub use margin::resolve_margin;
 
 use children::shift_block_children;
 use margin::{apply_margin_auto_centering, collapse_margins};
-use replaced::{resolve_replaced_height, resolve_replaced_width};
+pub(crate) use replaced::{used_replaced_size, ContentAxis};
 
 /// Returns `true` if the display value establishes a block-level box.
 ///
@@ -66,7 +66,8 @@ pub fn is_block_level(display: Display) -> bool {
 /// When this returns `true` and inline children are also present,
 /// [`stack_block_children`] wraps consecutive inline runs in anonymous
 /// block boxes (CSS 2.1 §9.2.1.1).
-fn children_are_block(dom: &EcsDom, children: &[Entity]) -> bool {
+#[must_use]
+pub fn children_are_block(dom: &EcsDom, children: &[Entity]) -> bool {
     children
         .iter()
         .any(|&child| crate::try_get_style(dom, child).is_some_and(|s| is_block_level(s.display)))
@@ -82,11 +83,10 @@ pub fn layout_block(
 ) -> LayoutBox {
     let input = LayoutInput {
         available_height_if_indefinite: None,
-        containing_width_definite: true,
+        basis: crate::PercentageBasis::horizontal(CssSize::width_only(containing_width)),
         item_context: crate::ItemContext::NormalFlow,
         assigned: crate::UsedAssignment::default(),
         containing: CssSize::width_only(containing_width),
-        containing_inline_size: containing_width,
         offset,
         font_db,
         depth: 0,
@@ -116,14 +116,16 @@ pub fn layout_block_with_height(
 ) -> LayoutBox {
     let input = LayoutInput {
         available_height_if_indefinite: None,
-        containing_width_definite: true,
+        basis: crate::PercentageBasis::horizontal(CssSize {
+            width: containing_width,
+            height: containing_height,
+        }),
         item_context: crate::ItemContext::NormalFlow,
         assigned: crate::UsedAssignment::default(),
         containing: CssSize {
             width: containing_width,
             height: containing_height,
         },
-        containing_inline_size: containing_width,
         offset,
         font_db,
         depth: 0,
@@ -157,8 +159,8 @@ pub fn layout_block_inner(
     layout_child: crate::ChildLayoutFn,
 ) -> crate::LayoutOutcome {
     let containing_width = input.containing.width;
-    let width_reference = input.containing_width_definite.then_some(containing_width);
-    let containing_height = input.containing.height;
+    let width_reference = input.basis.size.width;
+    let containing_height = input.basis.size.height;
     let offset_x = input.offset.x;
     let offset_y = input.offset.y;
     let font_db = input.font_db;
@@ -172,9 +174,9 @@ pub fn layout_block_inner(
     // --- Containing dimensions for inline and block axes ---
     // `containing_inline` is for margin/padding % (CSS Box Model L3 §5.3),
     // determined by the **containing block's** writing mode.
-    let containing_inline = input.containing_inline_size;
+    let containing_inline = input.basis.inline().unwrap_or(0.0);
     let containing_block: Option<f32> = if is_horizontal {
-        input.containing.height
+        containing_height
     } else {
         width_reference
     };
@@ -199,9 +201,7 @@ pub fn layout_block_inner(
     let l_border = LogicalEdges::from_physical(border, wm);
 
     // --- Resolve margins (all four sides, then map to inline/block) ---
-    let margin = input
-        .assigned
-        .margins(crate::resolve_margins(&style, containing_inline));
+    let margin = input.assigned.resolved_margins(&style, containing_inline);
     let EdgeSizes {
         top: margin_top,
         right: margin_right_raw,
@@ -260,8 +260,19 @@ pub fn layout_block_inner(
     if intrinsic.is_some() && matches!(sizing.fit, crate::FitTarget::ShrinkToFit(_)) {
         sizing.fit = crate::FitTarget::None;
     }
-    let (assigned_inline, assigned_block) = sizing.axes(is_horizontal);
-    let target = sizing.target();
+    let inline_assignment = sizing.axis(is_horizontal);
+    let block_assignment = sizing.axis(!is_horizontal);
+    let assigned_inline = inline_assignment.used;
+    let assigned_block = block_assignment.used;
+    let replaced = intrinsic.map(|natural| {
+        established.unwrap_or_else(|| {
+            let reference = elidex_plugin::Size {
+                width: width_reference,
+                height: containing_height,
+            };
+            used_replaced_size(&style, natural, sizing, reference, &padding, &border, None)
+        })
+    });
 
     // --- Resolve inline-size ---
     // CSS: `width` and `height` are physical properties. In vertical modes,
@@ -283,14 +294,11 @@ pub fn layout_block_inner(
     let inline_extra = margin_inline_start_raw + margin_inline_end_raw + i_pb;
     let mut content_inline = if let Some(size) = assigned_inline {
         size
-    } else if let Some(intr) = intrinsic {
-        // Replaced element: resolve physical dimensions, then extract inline-axis.
-        let phys_w =
-            resolve_replaced_width(&style, width_reference, intr, target, &padding, &border);
+    } else if let Some(size) = replaced {
         if is_horizontal {
-            phys_w
+            size.width
         } else {
-            resolve_replaced_height(&style, phys_w, intr, target, &padding, &border)
+            size.height
         }
     } else {
         AxisSizing::new(&style, is_horizontal).preferred(
@@ -299,29 +307,32 @@ pub fn layout_block_inner(
             i_pb,
         )
     };
-    if assigned_inline.is_none() {
+    if assigned_inline.is_none() && replaced.is_none() {
         content_inline = AxisSizing::new(&style, is_horizontal).constrained(
             content_inline,
-            containing_inline,
+            inline_reference,
             i_pb,
-            intrinsic.is_some(),
         );
     }
 
-    // --- Inline-axis margin auto centering ---
+    // --- Inline-axis margins ---
+    // Only the margins of a block-level box fill its containing block (CSS 2 §10.3.3,
+    // §10.3.4). Those of an inline-level box are as given, `auto` as zero (§10.3.2,
+    // §10.3.9, §10.3.10), or the box would take the whole line.
     let used_inline = content_inline + i_pb;
-    let (margin_inline_start, margin_inline_end) =
-        if matches!(inline_size_dim, Dimension::Auto) && intrinsic.is_none() {
-            (margin_inline_start_raw, margin_inline_end_raw)
-        } else {
-            apply_margin_auto_centering(
-                assigned_start.map_or(start_dim, Dimension::Length),
-                assigned_end.map_or(end_dim, Dimension::Length),
-                available_inline,
-                used_inline,
-                style.direction,
-            )
-        };
+    let (margin_inline_start, margin_inline_end) = if !is_block_level(style.display)
+        || (matches!(inline_size_dim, Dimension::Auto) && intrinsic.is_none())
+    {
+        (margin_inline_start_raw, margin_inline_end_raw)
+    } else {
+        apply_margin_auto_centering(
+            assigned_start.or((start_dim != Dimension::Auto).then_some(margin_inline_start_raw)),
+            assigned_end.or((end_dim != Dimension::Auto).then_some(margin_inline_end_raw)),
+            available_inline,
+            used_inline,
+            style.direction,
+        )
+    };
 
     let margin_inline_start = assigned_start.unwrap_or(margin_inline_start);
     let margin_inline_end = assigned_end.unwrap_or(margin_inline_end);
@@ -349,53 +360,18 @@ pub fn layout_block_inner(
 
     // Compute definite block-size for children's percentage resolution.
     // In horizontal: explicit height. In vertical: explicit width.
-    let child_containing_block = if assigned_block.is_some() {
-        let definite = input.assigned.definite_for_percentages;
-        assigned_block.filter(|_| {
-            if is_horizontal {
-                definite.height
-            } else {
-                definite.width
-            }
-        })
-    } else if is_horizontal {
-        crate::resolve_explicit_height(&style, containing_height)
-    } else {
-        // In vertical mode, block-size = physical width. If style.width is explicit,
-        // use it; otherwise None.
-        match style.width {
-            Dimension::Length(px) if px.is_finite() => {
-                let b_pb_val = crate::block_pb(&wm, &padding, &border);
-                if style.box_sizing == BoxSizing::BorderBox {
-                    Some((px - b_pb_val).max(0.0))
-                } else {
-                    Some(px)
-                }
-            }
-            Dimension::Percentage(pct) => containing_block.map(|cb| {
-                let resolved = cb * pct / 100.0;
-                let b_pb_val = crate::block_pb(&wm, &padding, &border);
-                if style.box_sizing == BoxSizing::BorderBox {
-                    (resolved - b_pb_val).max(0.0)
-                } else {
-                    resolved
-                }
-            }),
-            _ => None,
-        }
-    };
+    let axis = AxisSizing::new(&style, !is_horizontal);
+    let pb = crate::block_pb(&wm, &padding, &border);
+    let child_containing_block =
+        block_assignment.reference_or_else(|| axis.definite_content_size(containing_block, pb));
 
     // Keep available space for layout independent of the reference used by percentages.
-    let inline_definite = if assigned_inline.is_some() {
-        let definite = input.assigned.definite_for_percentages;
-        if is_horizontal {
-            definite.width
-        } else {
-            definite.height
-        }
-    } else {
-        matches!(inline_size_dim, Dimension::Length(_)) || inline_reference.is_some()
-    };
+    let inline_definite = inline_assignment
+        .reference_or_else(|| {
+            (matches!(inline_size_dim, Dimension::Length(_)) || inline_reference.is_some())
+                .then_some(content_inline)
+        })
+        .is_some();
     let (child_phys_width, child_width_definite, child_phys_height) = if is_horizontal {
         (content_inline, inline_definite, child_containing_block)
     } else {
@@ -434,22 +410,21 @@ pub fn layout_block_inner(
         }
     });
 
-    let content_block = if let Some(intr) = intrinsic {
-        if let Some(size) = assigned_block {
-            size
-        } else if is_horizontal {
-            resolve_replaced_height(&style, content_inline, intr, target, &padding, &border)
+    // A `<button>` is sized as a replaced box but lays out its children inside that size
+    // (`NaturalSize::lays_out_children`); any other replaced box lays out none.
+    let lays_out_children = intrinsic.is_some_and(|natural| natural.lays_out_children);
+    let replaced_block = replaced.map(|size| {
+        if is_horizontal {
+            size.height
         } else {
-            resolve_replaced_width(&style, width_reference, intr, target, &padding, &border)
+            size.width
         }
+    });
+    let content_block = if let Some(size) = replaced_block.filter(|_| !lays_out_children) {
+        size
     } else if children.is_empty() || depth >= MAX_LAYOUT_DEPTH {
         0.0
     } else if children_are_block(dom, &children) {
-        let child_containing_inline_size = crate::compute_inline_containing(
-            style.writing_mode,
-            child_phys_width,
-            child_phys_height,
-        );
         let child_bt_for_stack = input.break_token;
         let child_input = LayoutInput {
             available_height_if_indefinite: if child_phys_height.is_none() {
@@ -461,14 +436,17 @@ pub fn layout_block_inner(
             } else {
                 None
             },
-            containing_width_definite: child_width_definite,
+            basis: crate::PercentageBasis::new(
+                child_width_definite.then_some(child_phys_width),
+                child_phys_height,
+                style.writing_mode,
+            ),
             item_context: crate::ItemContext::NormalFlow,
             assigned: crate::UsedAssignment::default(),
             containing: CssSize {
                 width: child_phys_width,
                 height: child_phys_height,
             },
-            containing_inline_size: child_containing_inline_size,
             offset: Point::new(content_x, content_y),
             font_db,
             depth: depth + 1,
@@ -481,8 +459,10 @@ pub fn layout_block_inner(
             layout_generation: input.layout_generation,
             is_probe: input.is_probe,
         };
+        // HTML §15.5.3: a button establishes a new formatting context for its contents.
         let is_bfc = matches!(input.item_context, crate::ItemContext::Independent)
-            || establishes_bfc(&style);
+            || establishes_bfc(&style)
+            || lays_out_children;
         let mut result =
             stack_block_children(dom, &children, &child_input, layout_child, is_bfc, entity);
 
@@ -592,6 +572,7 @@ pub fn layout_block_inner(
             &children,
             inline_size,
             entity,
+            child_containing_block,
             Point::new(content_x, content_y),
             &env,
             inline_frag_constraint.as_ref(),
@@ -609,18 +590,16 @@ pub fn layout_block_inner(
         // vertical-rl/lr: physical width (column widths stacked horizontally)
         inline_result.height
     };
+    // The children of a `<button>` may overflow its replaced size; the box keeps that size.
+    let content_block = replaced_block.unwrap_or(content_block);
 
     // --- Resolve block-size ---
     let block_size = assigned_block.unwrap_or_else(|| {
-        resolve_block_height(
-            &style,
-            content_block,
-            containing_block,
-            &padding,
-            &border,
-            intrinsic.is_some(),
-            &wm,
-        )
+        if replaced.is_some() {
+            return content_block;
+        }
+        child_containing_block
+            .unwrap_or_else(|| axis.constrained(content_block, containing_block, pb))
     });
 
     // --- Build physical LayoutBox ---
@@ -674,10 +653,27 @@ pub fn layout_block_inner(
     }
 
     // Layout positioned descendants owned by this containing block.
-    let is_root = dom.get_parent(entity).is_none();
-    let is_cb = style.position != Position::Static || is_root || style.has_transform;
-    if is_cb {
-        let pb = lb.padding_box();
+    // Screen and paged document entries with a viewport finish in the
+    // orchestrator. A width-only block entry has no such caller.
+    let root = input.depth == 0 && dom.get_parent(entity).is_none();
+    let document = root && dom.document_root() == Some(entity);
+    let standalone = root && (!document || input.viewport.is_none());
+    if !input.is_probe
+        && (standalone || (!document && crate::positioned::owns_positioned_descendants(&style)))
+    {
+        let pb = if document {
+            Rect::new(
+                input.offset.x,
+                input.offset.y,
+                input.containing.width,
+                input
+                    .containing
+                    .height
+                    .unwrap_or(lb.padding_box().size.height),
+            )
+        } else {
+            lb.padding_box()
+        };
         let pos_env = crate::LayoutEnv::from_input(input, layout_child);
         crate::positioned::layout_positioned_children(
             dom,
@@ -686,6 +682,7 @@ pub fn layout_block_inner(
             &static_positions_stash,
             &pos_env,
         );
+        static_positions_stash = std::collections::HashMap::new();
     }
 
     // Inline-only fragmentation break: return directly without wrapping
@@ -693,6 +690,7 @@ pub fn layout_block_inner(
     if let Some((first, progress)) = inline_progress {
         return crate::LayoutOutcome {
             layout_box: lb,
+            static_positions: static_positions_stash,
             break_token: Some(crate::BreakToken {
                 entity,
                 consumed_block_size: inline_content_block + block_start_pb,
@@ -711,6 +709,7 @@ pub fn layout_block_inner(
         child_bt.consumed_block_size += block_start_pb;
         return crate::LayoutOutcome {
             layout_box: lb,
+            static_positions: static_positions_stash,
             break_token: Some(child_bt),
             propagated_break_before,
             propagated_break_after,
@@ -719,6 +718,7 @@ pub fn layout_block_inner(
 
     crate::LayoutOutcome {
         layout_box: lb,
+        static_positions: static_positions_stash,
         break_token: None,
         propagated_break_before,
         propagated_break_after,

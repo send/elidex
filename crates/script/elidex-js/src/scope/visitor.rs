@@ -9,7 +9,7 @@ use crate::arena::NodeId;
 use crate::ast::*;
 use crate::span::Span;
 
-use super::{has_use_strict, BindingKind, ScopeKind, ScopeState};
+use super::{has_use_strict, BindingKind, ScopeKind, ScopePart, ScopeState};
 
 /// Visit a statement for scope analysis.
 #[allow(clippy::too_many_lines)]
@@ -49,8 +49,10 @@ pub(super) fn visit_stmt(prog: &Program, state: &mut ScopeState, stmt_id: NodeId
         }
 
         StmtKind::While { test, body } | StmtKind::DoWhile { body, test } => {
-            visit_expr(prog, state, *test);
-            visit_stmt(prog, state, *body);
+            state.visit_loop(|state| {
+                visit_expr(prog, state, *test);
+                visit_stmt(prog, state, *body);
+            });
         }
         StmtKind::With { object, body } => {
             visit_expr(prog, state, *object);
@@ -69,7 +71,7 @@ pub(super) fn visit_stmt(prog: &Program, state: &mut ScopeState, stmt_id: NodeId
         }
 
         StmtKind::Block(body) => {
-            state.push_scope(ScopeKind::Block, state.is_strict(), span);
+            state.push_stmt_scope(stmt_id, ScopePart::Body, ScopeKind::Block, span);
             for &s in body {
                 visit_stmt(prog, state, s);
             }
@@ -82,45 +84,49 @@ pub(super) fn visit_stmt(prog: &Program, state: &mut ScopeState, stmt_id: NodeId
             update,
             body,
         } => {
-            state.push_scope(ScopeKind::Block, state.is_strict(), span);
-            if let Some(init) = init {
-                match init {
-                    ForInit::Declaration { kind, declarators } => {
-                        let bk = BindingKind::from(*kind);
-                        for d in declarators {
-                            visit_pattern_binding(prog, state, d.pattern, bk);
-                            if let Some(i) = d.init {
-                                visit_expr(prog, state, i);
+            state.visit_loop(|state| {
+                state.push_stmt_scope(stmt_id, ScopePart::Body, ScopeKind::Block, span);
+                if let Some(init) = init {
+                    match init {
+                        ForInit::Declaration { kind, declarators } => {
+                            let bk = BindingKind::from(*kind);
+                            for d in declarators {
+                                visit_pattern_binding(prog, state, d.pattern, bk);
+                                if let Some(i) = d.init {
+                                    visit_expr(prog, state, i);
+                                }
                             }
                         }
+                        ForInit::Expression(e) => visit_expr(prog, state, *e),
                     }
-                    ForInit::Expression(e) => visit_expr(prog, state, *e),
                 }
-            }
-            if let Some(t) = test {
-                visit_expr(prog, state, *t);
-            }
-            if let Some(u) = update {
-                visit_expr(prog, state, *u);
-            }
-            visit_stmt(prog, state, *body);
-            state.pop_scope();
+                if let Some(t) = test {
+                    visit_expr(prog, state, *t);
+                }
+                if let Some(u) = update {
+                    visit_expr(prog, state, *u);
+                }
+                visit_stmt(prog, state, *body);
+                state.pop_scope();
+            });
         }
 
         StmtKind::ForIn { left, right, body }
         | StmtKind::ForOf {
             left, right, body, ..
         } => {
-            state.push_scope(ScopeKind::Block, state.is_strict(), span);
-            match left {
-                ForInOfLeft::Declaration { kind, pattern } => {
-                    visit_pattern_binding(prog, state, *pattern, (*kind).into());
+            state.visit_loop(|state| {
+                state.push_stmt_scope(stmt_id, ScopePart::Body, ScopeKind::Block, span);
+                match left {
+                    ForInOfLeft::Declaration { kind, pattern } => {
+                        visit_pattern_binding(prog, state, *pattern, (*kind).into());
+                    }
+                    ForInOfLeft::Pattern(e) => visit_expr(prog, state, *e),
                 }
-                ForInOfLeft::Pattern(e) => visit_expr(prog, state, *e),
-            }
-            visit_expr(prog, state, *right);
-            visit_stmt(prog, state, *body);
-            state.pop_scope();
+                visit_expr(prog, state, *right);
+                visit_stmt(prog, state, *body);
+                state.pop_scope();
+            });
         }
 
         StmtKind::Switch {
@@ -128,7 +134,7 @@ pub(super) fn visit_stmt(prog: &Program, state: &mut ScopeState, stmt_id: NodeId
             cases,
         } => {
             visit_expr(prog, state, *discriminant);
-            state.push_scope(ScopeKind::Block, state.is_strict(), span);
+            state.push_stmt_scope(stmt_id, ScopePart::Body, ScopeKind::Block, span);
             for case in cases {
                 if let Some(t) = case.test {
                     visit_expr(prog, state, t);
@@ -145,14 +151,14 @@ pub(super) fn visit_stmt(prog: &Program, state: &mut ScopeState, stmt_id: NodeId
             handler,
             finalizer,
         } => {
-            state.push_scope(ScopeKind::Block, state.is_strict(), span);
+            state.push_stmt_scope(stmt_id, ScopePart::TryBlock, ScopeKind::Block, span);
             for &s in block {
                 visit_stmt(prog, state, s);
             }
             state.pop_scope();
 
             if let Some(h) = handler {
-                state.push_scope(ScopeKind::Catch, state.is_strict(), h.span);
+                state.push_stmt_scope(stmt_id, ScopePart::Catch, ScopeKind::Catch, h.span);
                 if let Some(p) = h.param {
                     visit_pattern_binding(prog, state, p, BindingKind::CatchParam);
                 }
@@ -163,7 +169,7 @@ pub(super) fn visit_stmt(prog: &Program, state: &mut ScopeState, stmt_id: NodeId
             }
 
             if let Some(f) = finalizer {
-                state.push_scope(ScopeKind::Block, state.is_strict(), span);
+                state.push_stmt_scope(stmt_id, ScopePart::Finalizer, ScopeKind::Block, span);
                 for &s in f {
                     visit_stmt(prog, state, s);
                 }
@@ -238,16 +244,24 @@ pub(super) fn visit_expr(prog: &Program, state: &mut ScopeState, expr_id: NodeId
 
     let expr = prog.exprs.get(expr_id);
     match &expr.kind {
-        // M3: §15.7.14 — `arguments` is a Syntax Error in ClassStaticBlock
+        // ECMA-262 §15.7.1: ContainsArguments (§15.7.9) of a
+        // ClassStaticBlockStatementList or of a field's Initializer is a
+        // Syntax Error.  ContainsArguments looks into arrows but not into
+        // ordinary functions or methods, which stop the walk below.
         ExprKind::Identifier(name) if *name == prog.atoms.arguments => {
             if !state.at_error_limit() {
                 for &idx in state.scope_stack.iter().rev() {
                     match state.scopes[idx].kind {
-                        ScopeKind::StaticBlock => {
+                        kind @ (ScopeKind::StaticBlock | ScopeKind::FieldInitializer) => {
+                            let place = if kind == ScopeKind::StaticBlock {
+                                "class static blocks"
+                            } else {
+                                "class field initializers"
+                            };
                             state.errors.push(crate::error::JsParseError {
                                 kind: crate::error::JsParseErrorKind::UnexpectedToken,
                                 span: expr.span,
-                                message: "'arguments' is not allowed in class static blocks".into(),
+                                message: format!("'arguments' is not allowed in {place}"),
                             });
                             break;
                         }
@@ -285,9 +299,21 @@ pub(super) fn visit_expr(prog: &Program, state: &mut ScopeState, expr_id: NodeId
             }
         }
 
-        ExprKind::Binary { left, right, .. } | ExprKind::Logical { left, right, .. } => {
-            visit_expr(prog, state, *left);
-            visit_expr(prog, state, *right);
+        // The parser builds `a + b + …` without nesting, so the left operands can be deeper
+        // than the recursion limit.
+        ExprKind::Binary { .. } | ExprKind::Logical { .. } => {
+            let mut leftmost = expr_id;
+            let mut rights = Vec::new();
+            while let ExprKind::Binary { left, right, .. } | ExprKind::Logical { left, right, .. } =
+                &prog.exprs.get(leftmost).kind
+            {
+                leftmost = *left;
+                rights.push(*right);
+            }
+            visit_expr(prog, state, leftmost);
+            for right in rights.into_iter().rev() {
+                visit_expr(prog, state, right);
+            }
         }
 
         ExprKind::DynamicImport { source, options } => {
@@ -399,7 +425,7 @@ pub(super) fn visit_expr(prog: &Program, state: &mut ScopeState, expr_id: NodeId
         ExprKind::Function(f) => visit_function(prog, state, f, true),
         ExprKind::Class(c) => visit_class(prog, state, c),
         ExprKind::Arrow(arrow) => {
-            state.push_scope(ScopeKind::Function, state.is_strict(), arrow.span);
+            state.push_expression_scope(ScopeKind::Function, state.is_strict(), arrow.span);
             let arrow_scope_idx = state.current_scope();
             state.scopes[arrow_scope_idx].is_arrow = true;
             visit_params(prog, state, &arrow.params);
@@ -453,7 +479,7 @@ fn visit_function(prog: &Program, state: &mut ScopeState, func: &Function, is_ex
         });
     }
 
-    state.push_scope(ScopeKind::Function, is_strict, func.span);
+    state.push_expression_scope(ScopeKind::Function, is_strict, func.span);
 
     if is_expression {
         if let Some(name) = func.name {
@@ -520,39 +546,71 @@ fn visit_params(prog: &Program, state: &mut ScopeState, params: &[Param]) {
             visit_pattern_binding(prog, state, param.pattern, BindingKind::Param);
         }
     }
+    let idx = state.current_scope();
+    let scope = &mut state.scopes[idx];
+    if !scope.children.is_empty() {
+        scope.body_bindings_start = Some(scope.bindings.len());
+    }
 }
 
 fn visit_class(prog: &Program, state: &mut ScopeState, class: &Class) {
-    // super_class is evaluated in outer scope
+    // B26: the class scope (ECMA-262 §15.7.14 ClassDefinitionEvaluation
+    // step 2, classEnv) holds the class's own name (step 3.a), which stays
+    // uninitialized until step 28.a.  The ClassHeritage is evaluated with
+    // classEnv as the LexicalEnvironment (step 8.a), so it resolves in this
+    // scope too: a read of the name there is a TDZ read, and a closure made
+    // there captures the binding.
+    // B9: class bodies are always strict (ECMA-262 §15.7.1).
+    state.push_expression_scope(ScopeKind::Block, true, class.span);
+    if let Some(name) = class.name {
+        // Step 3.a creates it with CreateImmutableBinding(classBinding, true):
+        // a write to it throws a TypeError, as a `const` one does.  The outer
+        // binding of a class declaration stays mutable.
+        let scope = state.current_scope();
+        state.add_binding(prog, scope, name, BindingKind::Const, class.span, false);
+    }
     if let Some(sc) = class.super_class {
         visit_expr(prog, state, sc);
     }
-
-    // B26: create inner scope for class name (visible within class body).
-    // B9: class bodies are always strict (ECMA-262 §15.7.1).
-    state.push_scope(ScopeKind::Block, true, class.span);
-    if let Some(name) = class.name {
-        let scope = state.current_scope();
-        state.add_binding(prog, scope, name, BindingKind::Class, class.span, false);
-    }
-    visit_class_body(prog, state, &class.body);
+    visit_class_body(prog, state, class);
     state.pop_scope();
 }
 
-fn visit_class_body(prog: &Program, state: &mut ScopeState, body: &[ClassMember]) {
-    for member in body {
+fn visit_class_body(prog: &Program, state: &mut ScopeState, class: &Class) {
+    for member in &class.body {
+        if let ClassMemberKind::Method {
+            key: PropertyKey::Computed(key),
+            ..
+        }
+        | ClassMemberKind::Property {
+            key: PropertyKey::Computed(key),
+            ..
+        } = &member.kind
+        {
+            visit_expr(prog, state, *key);
+        }
         match &member.kind {
             ClassMemberKind::Method { function: f, .. }
             | ClassMemberKind::PrivateMethod { function: f, .. } => {
                 visit_function(prog, state, f, false);
             }
-            ClassMemberKind::Property { value: Some(v), .. }
-            | ClassMemberKind::PrivateField { value: Some(v), .. } => {
-                visit_expr(prog, state, *v);
+            ClassMemberKind::Property {
+                value: Some(v),
+                is_static: true,
+                key,
+                ..
+            } => {
+                let computed = matches!(key, PropertyKey::Computed(_));
+                visit_field_initializer(prog, state, member.span, *v, computed);
             }
+            ClassMemberKind::PrivateField {
+                value: Some(v),
+                is_static: true,
+                ..
+            } => visit_field_initializer(prog, state, member.span, *v, false),
             ClassMemberKind::StaticBlock(stmts) => {
                 // B9: class body is always strict
-                state.push_scope(ScopeKind::StaticBlock, true, member.span);
+                state.push_expression_scope(ScopeKind::StaticBlock, true, member.span);
                 for &s in stmts {
                     visit_stmt(prog, state, s);
                 }
@@ -561,6 +619,50 @@ fn visit_class_body(prog: &Program, state: &mut ScopeState, body: &[ClassMember]
             _ => {}
         }
     }
+    // The instance fields' initializers share one function scope, keyed by
+    // the class's span (they run in one walk, ECMA-262 §7.3.33
+    // InitializeInstanceElements).  Nothing compiles them yet; the scope
+    // gives their code the analysis it will be compiled with, the `arguments`
+    // early error included (`docs/plans/2026-12-vm-class-instance-fields.md`
+    // §4.2 builds the function from it).
+    let mut instance = class.body.iter().filter_map(|member| match &member.kind {
+        ClassMemberKind::Property {
+            value: Some(v),
+            is_static: false,
+            ..
+        }
+        | ClassMemberKind::PrivateField {
+            value: Some(v),
+            is_static: false,
+            ..
+        } => Some(*v),
+        _ => None,
+    });
+    if let Some(first) = instance.next() {
+        state.push_expression_scope(ScopeKind::FieldInitializer, true, class.span);
+        for value in std::iter::once(first).chain(instance) {
+            visit_expr(prog, state, value);
+        }
+        state.pop_scope();
+    }
+}
+
+/// A static field's initializer: its own function scope, keyed by the
+/// member's span, whose one parameter is the computed key.
+fn visit_field_initializer(
+    prog: &Program,
+    state: &mut ScopeState,
+    span: Span,
+    value: NodeId<Expr>,
+    computed_key: bool,
+) {
+    state.push_expression_scope(ScopeKind::FieldInitializer, true, span);
+    if computed_key {
+        let scope = state.current_scope();
+        state.add_param_placeholder(scope, span);
+    }
+    visit_expr(prog, state, value);
+    state.pop_scope();
 }
 
 /// S4: Check if a function has non-simple parameters (destructuring, default, rest).

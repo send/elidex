@@ -8,6 +8,7 @@
 //! to a single space. Whitespace-only text is discarded.
 
 mod bidi;
+mod canvas;
 mod form;
 mod glyph;
 mod inline;
@@ -41,7 +42,7 @@ pub(super) use paint::{
     apply_opacity, emit_background, emit_borders, emit_list_marker_with_counter,
     find_nearest_layout_box,
 };
-pub(super) use text::{compute_text_align_offset, query_segment_font, resolve_text_align};
+pub(super) use text::{compute_text_align_offset, resolve_text_align};
 pub(super) use walk::{walk, PaintContext};
 pub(super) use whitespace::collapse_segments;
 
@@ -66,10 +67,6 @@ pub(super) const DECIMAL_MARKER_GAP_FACTOR: f32 = 0.3;
 // ---------------------------------------------------------------------------
 // Named constants for text metrics (R5)
 // ---------------------------------------------------------------------------
-
-/// Default descent as a fraction of `font_size` when font metrics are
-/// unavailable (negative direction).
-pub(super) const DEFAULT_DESCENT_FACTOR: f32 = 0.25;
 
 /// Underline position as a fraction of the descent below the baseline.
 ///
@@ -144,6 +141,10 @@ pub fn build_display_list_with_scroll(
     let mut font_cache = FontCache::new();
     let has_scroll = scroll_offset.x.abs() > f32::EPSILON || scroll_offset.y.abs() > f32::EPSILON;
 
+    let canvas = canvas::Canvas::select(dom);
+    if let Some(canvas) = &canvas {
+        canvas.paint_color(&mut dl);
+    }
     if has_scroll {
         dl.push(DisplayItem::PushScrollOffset { scroll_offset });
     }
@@ -157,6 +158,7 @@ pub fn build_display_list_with_scroll(
         scroll_offset,
         counter_state: CounterState::new(),
         paged: false,
+        canvas_source: canvas.map(|c| c.source),
         expected_generation: None,
         continuation_entities: None,
     };

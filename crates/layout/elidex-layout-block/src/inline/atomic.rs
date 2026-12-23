@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use elidex_ecs::{EcsDom, Entity};
-use elidex_plugin::Point;
+use elidex_plugin::{CssSize, Point};
 
 use super::InlineItem;
 
@@ -26,11 +26,30 @@ pub(super) fn layout_atomic_items(
     dom: &mut EcsDom,
     items: &mut [InlineItem],
     containing_inline_size: f32,
+    containing_block_size: Option<f32>,
     content_origin: Point,
     env: &crate::LayoutEnv<'_>,
-    is_vertical: bool,
+    writing_mode: elidex_plugin::WritingMode,
 ) -> HashMap<Entity, Point> {
+    let is_vertical = !writing_mode.is_horizontal();
     let mut unoffset_origins = HashMap::new();
+    let (containing, containing_width_definite) = if is_vertical {
+        (
+            CssSize::definite(
+                containing_block_size.unwrap_or(containing_inline_size),
+                containing_inline_size,
+            ),
+            containing_block_size.is_some(),
+        )
+    } else {
+        (
+            CssSize {
+                width: containing_inline_size,
+                height: containing_block_size,
+            },
+            true,
+        )
+    };
     for item in items.iter_mut() {
         if let InlineItem::Atomic {
             entity,
@@ -41,11 +60,14 @@ pub(super) fn layout_atomic_items(
         {
             let input = crate::LayoutInput {
                 available_height_if_indefinite: None,
-                containing_width_definite: true,
+                basis: crate::PercentageBasis::new(
+                    containing_width_definite.then_some(containing.width),
+                    containing.height,
+                    writing_mode,
+                ),
                 item_context: crate::ItemContext::NormalFlow,
                 assigned: crate::UsedAssignment::default(),
-                containing: elidex_plugin::CssSize::width_only(containing_inline_size),
-                containing_inline_size,
+                containing,
                 offset: content_origin,
                 font_db: env.font_db,
                 depth: env.depth + 1,

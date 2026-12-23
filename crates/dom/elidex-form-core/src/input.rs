@@ -16,16 +16,6 @@ pub enum KeyAction {
     None,
 }
 
-/// Process a key press for a textarea or a text, password, email, URL,
-/// telephone, search, or number input.
-///
-/// Returns `true` for [`KeyAction::Consumed`] or [`KeyAction::Submit`] and
-/// `false` for [`KeyAction::None`], including for unsupported control kinds.
-#[must_use]
-pub fn form_control_key_input(state: &mut FormControlState, key: &str, code: &str) -> bool {
-    form_control_key_input_action(state, key, code) != KeyAction::None
-}
-
 /// Process a key press with detailed action result.
 #[must_use]
 pub fn form_control_key_input_action(
@@ -64,7 +54,6 @@ pub fn form_control_key_input_action(
                         state.cursor_pos = start;
                         state.selection_start = 0;
                         state.selection_end = 0;
-                        state.dirty_value = true;
                         state.update_char_count();
                         return KeyAction::Consumed;
                     }
@@ -82,11 +71,7 @@ pub fn form_control_key_input_action(
                 }
             }
 
-            let result = handle_text_key(state, key);
-            if result == KeyAction::Consumed {
-                state.dirty_value = true;
-            }
-            result
+            handle_text_key(state, key)
         }
         _ => KeyAction::None,
     }

@@ -17,9 +17,8 @@ pub(crate) mod hover;
 pub(crate) mod inline;
 pub(crate) mod navigation;
 mod render;
+mod repaint;
 pub(crate) mod sw_coordinator;
-#[allow(dead_code)] // Infrastructure for FetchEvent IPC wiring — callers added in next commit.
-pub(crate) mod sw_fetch_relay;
 pub(crate) mod tab;
 mod threaded;
 mod viewport;
@@ -43,6 +42,10 @@ mod history_phase_sep_tests;
 #[cfg(test)]
 #[path = "../app_turn_completion_tests.rs"]
 mod turn_completion_tests;
+
+#[cfg(test)]
+#[path = "../app_redirect_commit_tests.rs"]
+mod redirect_commit_tests;
 
 use std::sync::Arc;
 
@@ -167,6 +170,7 @@ pub(super) struct RenderState {
     pub(super) gpu: crate::gpu::GpuContext,
     pub(super) renderer: elidex_render::VelloRenderer,
     pub(super) blitter: TextureBlitter,
+    repaint: repaint::Repaint,
     pub(super) egui_ctx: egui::Context,
     pub(super) egui_state: egui_winit::State,
     pub(super) egui_renderer: egui_wgpu::Renderer,
@@ -458,7 +462,11 @@ impl App {
             interactive: None,
             pending_focus: false,
             network_process: Some(np),
-            sw_coordinator: sw_coordinator::SwCoordinator::new(),
+            sw_coordinator: {
+                let mut coordinator = sw_coordinator::SwCoordinator::new();
+                coordinator.wake = Some(Self::wake_from_proxy(&wake_proxy).into());
+                coordinator
+            },
             browser_db: None,
             origin_storage: None,
             // ONE process-wide manager, cloned to each content thread at spawn so
@@ -649,25 +657,16 @@ impl App {
         }
     }
 
-    /// Forward a window event to egui's `State` for its own bookkeeping.
-    ///
-    /// The `Resized` / `ScaleFactorChanged` / `ThemeChanged` arms in `window_event`
-    /// handle-and-`return` before the per-mode dispatch (`handle_window_event_threaded`
-    /// / `_inline`) where egui normally sees events, so egui-winit's cached
-    /// `native_pixels_per_point` (`ScaleFactorChanged`) and `system_theme`
-    /// (`ThemeChanged`) would otherwise stay stale after a monitor/theme change — the
-    /// browser chrome would keep rendering at the old DPI scale / color theme while the
-    /// content device facts update. These are non-input events (no `consumed` routing to
-    /// preserve), so this forwards on `render_state` alone (egui exists whenever it
-    /// does) — narrower than the per-mode input gating and sufficient for the cached
-    /// window state. Honors egui's `repaint` request like the per-mode handlers do.
-    fn forward_to_egui(&mut self, event: &WindowEvent) {
-        if let Some(state) = self.render_state.as_mut() {
+    /// Keep egui's cached window state current even for resize, scale and theme
+    /// events handled before mode dispatch. Return whether egui consumed input.
+    fn forward_to_egui(&mut self, event: &WindowEvent) -> bool {
+        self.render_state.as_mut().is_some_and(|state| {
             let response = state.egui_state.on_window_event(&state.window, event);
-            if response.repaint {
+            if repaint::request_from_event(event, response.repaint) {
                 state.window.request_redraw();
             }
-        }
+            response.consumed
+        })
     }
 
     /// Get the tab bar position from the active tab's chrome state.
@@ -706,19 +705,26 @@ impl Drop for App {
 }
 
 impl ApplicationHandler<crate::WakeEvent> for App {
-    /// A content thread asked for a repaint (a content-initiated frame is
-    /// pending: timer / rAF / animation / async DOM / `SetViewport` round-trip).
-    /// Schedule a redraw; the redraw handler drains the pending content messages
-    /// (`drain_content_messages`) before presenting, satisfying the
-    /// wake→redraw→drain→paint ordering. Best-effort: if the window is not yet
-    /// created (`render_state` is `None`, e.g. a wake arriving before `resumed`),
-    /// this no-ops — `resumed` issues its own `request_redraw` and the channel is
-    /// the source of truth for the pending frame, so no frame is lost.
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        let flow =
+            self.render_state
+                .as_mut()
+                .map_or(winit::event_loop::ControlFlow::Wait, |state| {
+                    state
+                        .repaint
+                        .before_wait(std::time::Instant::now(), || state.window.request_redraw())
+                });
+        event_loop.set_control_flow(flow);
+    }
+
     fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: crate::WakeEvent) {
         match event {
             crate::WakeEvent::Repaint => {
+                let changed = self.pump_browser_messages();
                 if let Some(state) = &self.render_state {
-                    state.window.request_redraw();
+                    state
+                        .repaint
+                        .after_messages(changed, || state.window.request_redraw());
                 }
             }
         }
@@ -807,6 +813,11 @@ impl ApplicationHandler<crate::WakeEvent> for App {
         // Process AccessKit events first.
         if let Some(state) = &mut self.render_state {
             state.a11y_adapter.process_event(&state.window, &event);
+            if let WindowEvent::Occluded(hidden) = &event {
+                if state.repaint.set_occluded(*hidden) {
+                    state.window.request_redraw();
+                }
+            }
         }
 
         // Handle events that always need processing regardless of egui.

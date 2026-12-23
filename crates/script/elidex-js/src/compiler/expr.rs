@@ -12,8 +12,10 @@ use super::{CompileError, CompileErrorKind};
 use crate::scope::ScopeAnalysis;
 
 use super::expr_assign::{compile_assignment, compile_identifier_load};
+use super::expr_class_field::throw_if_suspending_in_field_initializer;
 use super::expr_member::{
     compile_arguments, compile_call_expr, compile_member_property, compile_optional_chain_expr,
+    CallSite,
 };
 use super::expr_object::compile_object_expr;
 use super::expr_ops::{binary_op_to_opcode, compile_unary_expr, compile_update_expr};
@@ -65,8 +67,8 @@ fn compile_function_closure(
     creation: FunctionCreation,
 ) -> Result<(), CompileError> {
     let child_func = compile_nested_function(fc, prog, analysis, func_scopes, func, creation)?;
-    let idx = fc.add_constant(Constant::Function(Box::new(child_func)));
-    fc.emit_u16(Op::Closure, idx);
+    let idx = fc.add_constant(Constant::Function(Box::new(child_func)))?;
+    fc.emit_u32(Op::Closure, idx);
     Ok(())
 }
 
@@ -84,9 +86,9 @@ pub fn compile_expr(
     fc.source_map.add(fc.pc(), span);
 
     match &expr.kind {
-        ExprKind::Literal(lit) => compile_literal(fc, prog, lit),
+        ExprKind::Literal(lit) => compile_literal(fc, prog, lit)?,
         ExprKind::Identifier(atom) => {
-            compile_identifier_load(fc, prog, analysis, func_scopes, *atom);
+            compile_identifier_load(fc, prog, analysis, func_scopes, *atom)?;
         }
         ExprKind::This => fc.emit(Op::PushThis),
 
@@ -139,9 +141,7 @@ pub fn compile_expr(
 
         ExprKind::New { callee, arguments } => {
             compile_expr(fc, prog, analysis, func_scopes, *callee)?;
-            compile_arguments(fc, prog, analysis, func_scopes, arguments)?;
-            let argc = arguments.len() as u8;
-            fc.emit_u8(Op::New, argc);
+            compile_arguments(fc, prog, analysis, func_scopes, arguments, CallSite::New)?;
         }
 
         ExprKind::Member {
@@ -176,19 +176,24 @@ pub fn compile_expr(
 
         ExprKind::Template(tpl) => {
             // Push quasis and expressions interleaved, then concat.
-            let total = tpl.quasis.len() + tpl.expressions.len();
+            let total = tpl
+                .quasis
+                .len()
+                .checked_add(tpl.expressions.len())
+                .and_then(|len| u32::try_from(len).ok())
+                .ok_or_else(|| CompileError::limit("template piece count"))?;
             for (i, quasi) in tpl.quasis.iter().enumerate() {
                 let cooked_u16: Vec<u16> = quasi
                     .cooked
                     .as_ref()
                     .map_or_else(Vec::new, |a| prog.interner.get(*a).to_vec());
-                let idx = fc.add_constant(Constant::Wtf16(cooked_u16));
-                fc.emit_u16(Op::PushConst, idx);
+                let idx = fc.add_constant(Constant::Wtf16(cooked_u16))?;
+                fc.emit_u32(Op::PushConst, idx);
                 if i < tpl.expressions.len() {
                     compile_expr(fc, prog, analysis, func_scopes, tpl.expressions[i])?;
                 }
             }
-            fc.emit_u16(Op::TemplateConcat, total as u16);
+            fc.emit_u32(Op::TemplateConcat, total);
         }
 
         ExprKind::Sequence(exprs) => {
@@ -210,29 +215,33 @@ pub fn compile_expr(
 
         ExprKind::Await(arg) => {
             compile_expr(fc, prog, analysis, func_scopes, *arg)?;
-            fc.emit(Op::Await);
+            if !throw_if_suspending_in_field_initializer(fc, analysis, "await")? {
+                fc.emit(Op::Await);
+            }
         }
 
         ExprKind::Yield { argument, delegate } => {
             if *delegate {
-                // `yield* expr` is expanded inline into a loop that
-                // drives the iterator's `.next(received)`, yielding each
-                // `value` and using `result.value` as the yield*
-                // expression's own value once `done` is true.  See
-                // `compile_yield_star` for the full layout + abrupt
-                // completion (return / throw) forwarding.
+                // ECMA-262 §15.5.5 steps 5–8. Keep the iterator record
+                // on the suspended frame until delegation completes.
                 let arg_id = argument.ok_or_else(|| CompileError {
                     kind: CompileErrorKind::Syntax,
                     message: "yield* requires an operand".into(),
                 })?;
-                compile_yield_star(fc, prog, analysis, func_scopes, arg_id)?;
+                compile_expr(fc, prog, analysis, func_scopes, arg_id)?;
+                if !throw_if_suspending_in_field_initializer(fc, analysis, "yield*")? {
+                    fc.emit(Op::GetIterator);
+                    fc.emit(Op::YieldStar);
+                }
             } else {
                 if let Some(arg) = argument {
                     compile_expr(fc, prog, analysis, func_scopes, *arg)?;
                 } else {
                     fc.emit(Op::PushUndefined);
                 }
-                fc.emit(Op::Yield);
+                if !throw_if_suspending_in_field_initializer(fc, analysis, "yield")? {
+                    fc.emit(Op::Yield);
+                }
             }
         }
 
@@ -273,8 +282,8 @@ pub fn compile_expr(
 
         ExprKind::Arrow(arrow) => {
             let child_func = compile_arrow_function(fc, prog, analysis, func_scopes, arrow)?;
-            let idx = fc.add_constant(Constant::Function(Box::new(child_func)));
-            fc.emit_u16(Op::Closure, idx);
+            let idx = fc.add_constant(Constant::Function(Box::new(child_func)))?;
+            fc.emit_u32(Op::Closure, idx);
         }
 
         ExprKind::OptionalChain { base, chain } => {
@@ -284,12 +293,12 @@ pub fn compile_expr(
         ExprKind::PrivateIn { name, right } => {
             compile_expr(fc, prog, analysis, func_scopes, *right)?;
             let name_u16 = prog.interner.get(*name);
-            let idx = fc.add_name_u16(name_u16);
-            fc.emit_u16(Op::PrivateIn, idx);
+            let idx = fc.add_name_u16(name_u16)?;
+            fc.emit_u32(Op::PrivateIn, idx);
         }
 
         ExprKind::Class(class) => {
-            compile_class(fc, prog, analysis, func_scopes, class)?;
+            compile_class(fc, prog, analysis, func_scopes, class, false)?;
         }
 
         // Tagged templates — not yet implemented.
@@ -303,13 +312,46 @@ pub fn compile_expr(
     Ok(())
 }
 
+/// §13.2.5 PropertyName. Return a constant name or leave a key on the
+/// stack. Numeric literals use the VM's Number and BigInt conversions.
+pub(super) fn compile_property_key(
+    fc: &mut FunctionCompiler,
+    prog: &Program,
+    analysis: &ScopeAnalysis,
+    func_scopes: &mut [FunctionScope],
+    key: &PropertyKey,
+) -> Result<Option<u32>, CompileError> {
+    match key {
+        PropertyKey::Identifier(name)
+        | PropertyKey::PrivateIdentifier(name)
+        | PropertyKey::Literal(Literal::String(name)) => {
+            return Ok(Some(fc.add_name_u16(prog.interner.get(*name))?));
+        }
+        PropertyKey::Literal(lit @ (Literal::Number(_) | Literal::BigInt(_))) => {
+            compile_literal(fc, prog, lit)?;
+        }
+        PropertyKey::Computed(expr) => compile_expr(fc, prog, analysis, func_scopes, *expr)?,
+        PropertyKey::Literal(_) => {
+            return Err(CompileError {
+                kind: CompileErrorKind::Syntax,
+                message: "unsupported literal property key".into(),
+            })
+        }
+    }
+    Ok(None)
+}
+
 /// Compile a literal value.
 #[allow(
     clippy::cast_possible_truncation,
     clippy::cast_precision_loss,
     clippy::cast_sign_loss
 )]
-fn compile_literal(fc: &mut FunctionCompiler, prog: &Program, lit: &Literal) {
+fn compile_literal(
+    fc: &mut FunctionCompiler,
+    prog: &Program,
+    lit: &Literal,
+) -> Result<(), CompileError> {
     match lit {
         Literal::Number(n) => {
             // Optimize small integers.
@@ -319,22 +361,22 @@ fn compile_literal(fc: &mut FunctionCompiler, prog: &Program, lit: &Literal) {
             {
                 fc.emit_u8(Op::PushI8, ni as u8);
             } else {
-                let idx = fc.add_constant(Constant::Number(*n));
-                fc.emit_u16(Op::PushConst, idx);
+                let idx = fc.add_constant(Constant::Number(*n))?;
+                fc.emit_u32(Op::PushConst, idx);
             }
         }
         Literal::String(atom) => {
             let units = prog.interner.get(*atom).to_vec();
-            let idx = fc.add_constant(Constant::Wtf16(units));
-            fc.emit_u16(Op::PushConst, idx);
+            let idx = fc.add_constant(Constant::Wtf16(units))?;
+            fc.emit_u32(Op::PushConst, idx);
         }
         Literal::Boolean(true) => fc.emit(Op::PushTrue),
         Literal::Boolean(false) => fc.emit(Op::PushFalse),
         Literal::Null => fc.emit(Op::PushNull),
         Literal::BigInt(atom) => {
             let s = prog.interner.get_utf8(*atom);
-            let idx = fc.add_constant(Constant::BigInt(s));
-            fc.emit_u16(Op::PushConst, idx);
+            let idx = fc.add_constant(Constant::BigInt(s))?;
+            fc.emit_u32(Op::PushConst, idx);
         }
         Literal::RegExp { pattern, flags } => {
             let p = prog.interner.get_utf8(*pattern);
@@ -342,10 +384,11 @@ fn compile_literal(fc: &mut FunctionCompiler, prog: &Program, lit: &Literal) {
             let idx = fc.add_constant(Constant::RegExp {
                 pattern: p,
                 flags: f,
-            });
-            fc.emit_u16(Op::PushConst, idx);
+            })?;
+            fc.emit_u32(Op::PushConst, idx);
         }
     }
+    Ok(())
 }
 
 // Re-exports from split modules so that existing call-sites keep working.
@@ -353,4 +396,3 @@ pub(super) use super::expr_class::compile_class;
 pub(super) use super::expr_function::{
     compile_arrow_function, compile_nested_function, FunctionCreation,
 };
-pub(super) use super::expr_yield_star::compile_yield_star;

@@ -78,7 +78,7 @@ fn add_date_value_throws_data_clone_error() {
 #[test]
 fn add_with_explicit_key_on_inline_store_throws_sync_data_error() {
     with_vm(|vm| {
-        // R9 #1 / §10.2.4: providing an explicit key to an inline-key store is
+        // R9 #1 / §4.5 add or put step 6: providing an explicit key to an inline-key store is
         // a deterministic DataError thrown SYNCHRONOUSLY from add()/put(), not
         // delivered as an async request error (only ConstraintError is async).
         vm.eval(
@@ -117,4 +117,198 @@ fn lone_surrogate_string_key_is_rejected() {
              catch (e) { return false; } })()"
         ));
     });
+}
+
+#[test]
+fn live_descriptor_array_keys_observe_own_values_in_order() {
+    with_vm(|vm| {
+        assert!(eval_bool(
+            vm,
+            r"
+            var a=[1], calls=0, b=[1,2];
+            Object.defineProperty(a,'0',{value:1,writable:true,configurable:true});
+            a[0]=2;
+            Object.defineProperty(b,'0',{get(){calls++;b[1]=3;return a}});
+            indexedDB.cmp(a,[2])===0 && indexedDB.cmp(b,[[2],3])===0 && calls===1;
+        "
+        ));
+    });
+}
+
+#[test]
+fn live_descriptor_array_key_rejects_holes_and_propagates_throws() {
+    with_vm(|vm| {
+        assert!(eval_bool(
+            vm,
+            r"
+            var a=[1,2], b=[1], invalid=false, thrown=false;
+            Object.setPrototypeOf(a,{1:3});
+            Object.defineProperty(a,'0',{get(){a.length=1;return 1}});
+            Object.defineProperty(b,'0',{get(){throw 42}});
+            try{indexedDB.cmp(a,[1,3])}catch(e){invalid=e.name==='DataError'}
+            try{indexedDB.cmp(b,[1])}catch(e){thrown=e===42}
+            invalid && thrown;
+        "
+        ));
+    });
+}
+
+#[test]
+fn live_descriptor_storage_validates_the_current_index() {
+    with_vm(|vm| {
+        vm.eval(
+            "globalThis.result = 'pending';
+             const open = indexedDB.open('live_index', 1);
+             open.onupgradeneeded = e => e.target.result.createObjectStore('s');
+             open.onsuccess = e => {
+                 const tx = e.target.result.transaction(['s'], 'readwrite');
+                 const store = tx.objectStore('s');
+                 const a = [NaN];
+                 Object.defineProperty(a,'0',{value:NaN,writable:true,enumerable:true,configurable:true});
+                 a[0]=2;
+                 store.add(a,1);
+                 a[0]=NaN;
+                 try { store.add(a,2); } catch (err) { globalThis.result=err.name; }
+             };",
+        )
+        .unwrap();
+        assert_eq!(eval_string(vm, "globalThis.result"), "DataCloneError");
+    });
+}
+
+#[test]
+fn live_descriptor_aborting_key_getter_prevents_backend_write() {
+    with_vm(|vm| {
+        vm.eval(
+            "globalThis.result = 'pending';
+             const open = indexedDB.open('abort_key', 1);
+             open.onupgradeneeded = e => e.target.result.createObjectStore('s');
+             open.onsuccess = e => {
+                 const tx = e.target.result.transaction(['s'], 'readwrite');
+                 const store = tx.objectStore('s');
+                 const key = [1];
+                 Object.defineProperty(key,'0',{get(){tx.abort();return 1}});
+                 try { store.delete(key); } catch (err) { globalThis.result=err.name; }
+             };",
+        )
+        .unwrap();
+        assert_eq!(
+            eval_string(vm, "globalThis.result"),
+            "TransactionInactiveError"
+        );
+    });
+}
+
+#[test]
+fn live_index_replacement_table() {
+    // In the reviver, install the test array before visiting the second item.
+    let revive = "JSON.parse('[0,0]',function(k,v){
+        if(k==='0'&&this!==a)this[1]=a;
+        if(this===a)globalThis.out=v;
+        return v;
+    })";
+    let store = "var open=indexedDB.open('replacement',1);
+        open.onupgradeneeded=e=>e.target.result.createObjectStore('s');
+        open.onsuccess=e=>{
+            var s=e.target.result.transaction(['s'],'readwrite').objectStore('s');
+            try { s.add(a,1); s.get(1).onsuccess=e=>globalThis.out=JSON.stringify(e.target.result); }
+            catch(e){globalThis.out=e.name}
+        };";
+    for (site, read, expected) in [
+        ("sort", "globalThis.out=a.sort()[0]", "3"),
+        ("iterator", "globalThis.out=a.values().next().value", "3"),
+        (
+            "apply",
+            "globalThis.out=(function(x){return x}).apply(null,a)",
+            "3",
+        ),
+        ("reviver", revive, "3"),
+        ("stringify", "globalThis.out=JSON.stringify(a)", "[3]"),
+        (
+            "replacer",
+            "globalThis.out=JSON.stringify({1:1,2:2,3:3},a)",
+            r#"{"3":3}"#,
+        ),
+        ("key", "globalThis.out=indexedDB.cmp(a,[3])", "0"),
+        ("storage", store, "[3]"),
+        ("entries", "Object.fromEntries(a)", "TypeError"),
+        ("in", "globalThis.out=0 in a", "true"),
+        (
+            "own",
+            "globalThis.out='';for(var k in a)globalThis.out+=k",
+            "0",
+        ),
+        (
+            "inherited",
+            "globalThis.out='';for(var k in Object.create(a))globalThis.out+=k",
+            "0",
+        ),
+        (
+            "enumerable",
+            "globalThis.out=Object.prototype.propertyIsEnumerable.call(a,'0')",
+            "true",
+        ),
+        ("clone", "globalThis.out=structuredClone(a)[0]", "3"),
+    ] {
+        with_vm(|vm| {
+            let initial = if site == "clone" { "()=>0" } else { "1" };
+            vm.eval(&format!(
+                "var a=[{initial}];
+                 globalThis.out='unset';
+                 Object.defineProperty(a,'0',{{value:2,writable:true,enumerable:true,configurable:true}});
+                 a[0]=3;
+                 try{{{read}}}catch(e){{globalThis.out=e.name}}"
+            ))
+            .unwrap();
+            let actual = eval_string(vm, "String(globalThis.out)");
+            assert_eq!(actual, expected, "{site}");
+        });
+    }
+}
+
+// IndexedDB §§4.5, 4.9, 5.11. The clone may run JS even without a JSON hook.
+#[test]
+fn clone_reentry_transaction_state() {
+    for operation in ["s.add(v,2)", "s.put(v,1)", "cursor.update(v)"] {
+        for (effect, expected) in [
+            ("return 3", "outer,active"),
+            (
+                "tx.abort();return 3",
+                "TransactionInactiveError,TransactionInactiveError",
+            ),
+            ("throw 42", "sentinel,active"),
+        ] {
+            with_vm(|vm| {
+                let script = "
+                    globalThis.log = [];
+                    const open = indexedDB.open('getter',1);
+                    open.onupgradeneeded = e => { e.target.result.createObjectStore('s'); };
+                    open.onsuccess = e => {
+                        const tx = e.target.result.transaction(['s'],'readwrite');
+                        const s = tx.objectStore('s');
+                        s.put(1,1);
+                        const r = s.openCursor();
+                        r.onsuccess = () => {
+                            const cursor = r.result;
+                            const v = {get x(){
+                                try {s.put(2,2);} catch(e){log.push(e.name);}
+                                try {s.delete(1);} catch(e){log.push(e.name);}
+                                EFFECT;
+                            }};
+                            try {OPERATION;log.push('outer');}
+                            catch(e){log.push(e===42?'sentinel':e.name);}
+                            try {s.get(1);log.push('active');} catch(e){log.push(e.name);}
+                        };
+                    };"
+                .replace("EFFECT", effect)
+                .replace("OPERATION", operation);
+                vm.eval(&script).unwrap();
+                assert_eq!(
+                    eval_string(vm, "globalThis.log.join()"),
+                    format!("TransactionInactiveError,TransactionInactiveError,{expected}"),
+                    "{operation} with {effect}"
+                );
+            });
+        }
+    }
 }

@@ -1,8 +1,9 @@
-//! Web IDL HeadersInit conversion and Fetch §5.2 header filling.
+//! Web IDL HeadersInit conversion and Fetch §5.1 header filling.
 
 #![cfg(feature = "engine")]
 
 use super::super::super::value::{JsValue, NativeContext, PropertyKey, StringId, VmError};
+use super::super::super::webidl_record::convert_string_record;
 use super::super::super::webidl_sequence::{
     webidl_iter_to_vec, webidl_sequence_to_vec, SeqMessages,
 };
@@ -27,7 +28,10 @@ impl HeadersInit {
         let key = PropertyKey::Symbol(ctx.vm.well_known_symbols.iterator);
         let method = ctx.get_property_value(id, key)?;
         let entries = if matches!(method, JsValue::Null | JsValue::Undefined) {
-            super::record::convert_record(ctx, id)?
+            convert_string_record(ctx, id, to_byte_string)?
+                .into_iter()
+                .map(|(name, value)| vec![name, value])
+                .collect()
         } else {
             let iter = ctx.vm.call_value(method, input, &[])?;
             if !matches!(iter, JsValue::Object(_)) {

@@ -59,16 +59,7 @@ impl App {
         }
 
         // Pass events to egui.
-        let egui_consumed =
-            if let (Some(_), Some(state)) = (&self.interactive, self.render_state.as_mut()) {
-                let response = state.egui_state.on_window_event(&state.window, &event);
-                if response.repaint {
-                    state.window.request_redraw();
-                }
-                response.consumed
-            } else {
-                false
-            };
+        let egui_consumed = self.interactive.is_some() && self.forward_to_egui(&event);
 
         let address_focused = self
             .interactive

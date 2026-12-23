@@ -30,6 +30,7 @@ pub mod origin;
 pub mod process_sandbox;
 mod registry;
 pub mod sandbox;
+mod script_thread;
 mod shorthand;
 mod spec_level;
 mod traits;
@@ -43,13 +44,13 @@ pub use channel::{channel_pair, LocalChannel};
 pub use color::{named_color, parse_color};
 pub use computed_style::{
     is_multicol, validate_area_rectangles, AlignContent, AlignItems, AlignSelf, AlignmentSafety,
-    AutoRepeatMode, BorderCollapse, BorderSide, BorderStyle, BoxDecorationBreak, BoxSizing,
-    BreakInsideValue, BreakValue, CaptionSide, Clear, ColumnFill, ColumnSpan, ComputedStyle,
-    ContentItem, ContentValue, CounterResetEntry, Dimension, Direction, Display, EmptyCells,
-    FlexBasis, FlexDirection, FlexWrap, Float, FontStyle, GridAutoFlow, GridLine,
+    AutoRepeatMode, AutoRepeatTracks, BorderCollapse, BorderSide, BorderStyle, BoxDecorationBreak,
+    BoxSizing, BreakInsideValue, BreakValue, CaptionSide, Clear, ColumnFill, ColumnSpan,
+    ComputedStyle, ContentItem, ContentValue, CounterResetEntry, Dimension, Direction, Display,
+    EmptyCells, FlexBasis, FlexDirection, FlexWrap, Float, FontStyle, GridAutoFlow, GridLine,
     GridTemplateAreas, GridTrackList, JustifyContent, JustifyItems, JustifySelf, LineHeight,
-    ListStyleType, MarginBoxContent, MulticolInfo, NamedPageSize, Overflow, PageGeometry,
-    PageSelector, Position, PreparedPage, PreparedPages, TableLayout, TextAlign,
+    ListStylePosition, ListStyleType, MarginBoxContent, MulticolInfo, NamedPageSize, Overflow,
+    PageGeometry, PageSelector, Position, PreparedPage, PreparedPages, TableLayout, TextAlign,
     TextDecorationLine, TextDecorationStyle, TextOrientation, TextTransform, TrackBreadth,
     TrackSection, TrackSize, UnicodeBidi, VerticalAlign, ViewportOverflow, Visibility, WhiteSpace,
     WritingMode,
@@ -77,6 +78,7 @@ pub use origin::{
 pub use process_sandbox::{PlatformSandbox, SandboxError, SandboxPolicy};
 pub use registry::PluginRegistry;
 pub use sandbox::{parse_sandboxing_directive, SandboxingFlagSet};
+pub use script_thread::{spawn_script_thread, SCRIPT_THREAD_STACK_SIZE};
 /// Shared CSS shorthand-collapse helpers for
 /// [`CssPropertyHandler::serialize_shorthand`] implementations. Homed in the base
 /// crate so every handler crate can reach them (`elidex-css-flex` depends only on
@@ -239,6 +241,37 @@ pub fn register_css_handler<H: CssPropertyHandler + Clone + 'static>(
     for name in names {
         registry.register_dynamic(name, Box::new(handler.clone()));
     }
+}
+
+/// Parse one represented list-style-type identifier (CSS Lists 3 §3.4).
+/// The caller owns declaration boundaries and priority.
+pub fn parse_list_style_type(
+    input: &mut cssparser::Parser<'_, '_>,
+) -> Result<CssValue, ParseError> {
+    parse_marker_keyword(input, ListStyleType::from_keyword)
+}
+
+/// Parse one marker position identifier (CSS Lists 3 §3.5).
+pub fn parse_list_style_position(
+    input: &mut cssparser::Parser<'_, '_>,
+) -> Result<CssValue, ParseError> {
+    parse_marker_keyword(input, ListStylePosition::from_keyword)
+}
+
+fn parse_marker_keyword<T: AsRef<str>>(
+    input: &mut cssparser::Parser<'_, '_>,
+    decode: fn(&str) -> Option<T>,
+) -> Result<CssValue, ParseError> {
+    let ident = input
+        .expect_ident()
+        .map_err(|_| ParseError::simple("expected identifier"))?;
+    decode(ident)
+        .map(|kind| css_resolve::keyword_from(&kind))
+        .ok_or_else(|| ParseError {
+            property: String::new(),
+            input: ident.to_ascii_lowercase(),
+            message: "unexpected keyword".into(),
+        })
 }
 
 /// Parse a CSS keyword from the input, accepting only values in `allowed`.

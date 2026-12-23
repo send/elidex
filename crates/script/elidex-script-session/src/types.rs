@@ -1,8 +1,22 @@
 //! Core types for the script session layer.
 
 use std::fmt;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use elidex_ecs::NodeKind;
+
+/// Identity of one live document, including a document rebuilt from history.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DocumentGeneration(u64);
+
+impl DocumentGeneration {
+    /// Allocate a fresh identity for a newly created document.
+    #[must_use]
+    pub fn fresh() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
 
 /// Opaque reference to a JavaScript object wrapper.
 ///

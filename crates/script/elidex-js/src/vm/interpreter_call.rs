@@ -73,6 +73,7 @@ impl VmInner {
                         call_args,
                         upvalue_ids,
                         FrameKind::Function,
+                        Some(current_id),
                     );
                 }
                 ObjectKind::NativeFunction(nf) => {
@@ -159,7 +160,9 @@ impl VmInner {
                     if !bound_args.is_empty() {
                         let prev = owned_args.take();
                         let extra = prev.as_deref().unwrap_or(args);
-                        let mut combined = bound_args.clone();
+                        let n = super::ops::checked_arg_count(bound_args.len(), extra.len())?;
+                        let mut combined = Vec::with_capacity(n);
+                        combined.extend_from_slice(bound_args);
                         combined.extend_from_slice(extra);
                         owned_args = Some(combined);
                     }
@@ -307,6 +310,7 @@ impl VmInner {
         args: &[JsValue],
         upvalue_ids: Arc<[UpvalueId]>,
         kind: FrameKind,
+        callee_id: Option<ObjectId>,
     ) -> Result<JsValue, VmError> {
         // ECMA-262 §10.2.1 step 4: class constructors throw a
         // TypeError when invoked in `[[Call]]` mode (i.e. without
@@ -400,6 +404,7 @@ impl VmInner {
             base,
             upvalue_ids,
             local_upvalue_ids: Vec::new(),
+            shared_upvalues: Vec::new(),
             this_env,
             exception_handlers: Vec::new(),
             tdz_bits,
@@ -432,7 +437,7 @@ impl VmInner {
                 kind: FrameKind::Function,
                 ..frame
             };
-            let (gen_id, wrapper) = self.create_coroutine(is_async, frame);
+            let (gen_id, wrapper) = self.create_coroutine(is_async, callee_id, frame);
             return match wrapper {
                 Some(w) => {
                     super::natives_generator::make_async_coroutine_and_drive(self, gen_id, w)
@@ -552,16 +557,6 @@ impl VmInner {
             self.stack.resize(base + local_count, JsValue::Undefined);
         }
 
-        // Pack rest args into a fresh Array and install at slot
-        // `param_count - 1`. Performed after the resize so the slot is
-        // guaranteed to exist (local_count >= param_count by construction
-        // in compile_nested_function / compile_arrow_function).
-        if let Some(rest_vec) = rest_args_snapshot {
-            let arr_id = self.create_array_object(rest_vec);
-            let rest_slot_idx = param_count - 1;
-            self.stack[base + rest_slot_idx] = JsValue::Object(arr_id);
-        }
-
         let (tdz_bits, tdz_overflow) = CallFrame::tdz_init(local_count);
 
         let frame = CallFrame {
@@ -570,6 +565,7 @@ impl VmInner {
             base,
             upvalue_ids: callee.upvalue_ids,
             local_upvalue_ids: Vec::new(),
+            shared_upvalues: Vec::new(),
             this_env,
             exception_handlers: Vec::new(),
             tdz_bits,
@@ -584,13 +580,30 @@ impl VmInner {
             pending_completion: None,
         };
 
+        // Register the frame before the first allocation: the frame can be
+        // the only holder of the receiver (`do_new`'s instance is a Rust
+        // value until here), and `alloc_object` may collect.
+        self.frames.push(frame);
+
+        // Pack rest args into a fresh Array and install at slot
+        // `param_count - 1`. Performed after the resize so the slot is
+        // guaranteed to exist (local_count >= param_count by construction
+        // in compile_nested_function / compile_arrow_function).
+        if let Some(rest_vec) = rest_args_snapshot {
+            let arr_id = self.create_array_object(rest_vec);
+            let rest_slot_idx = param_count - 1;
+            self.stack[base + rest_slot_idx] = JsValue::Object(arr_id);
+        }
+
         // Async / generator: the coroutine owns the frame and the call
         // pushes its result in place of the callee (+ receiver) — see
         // `VmInner::create_coroutine`.  An async call returns its wrapper
         // Promise; a generator call returns the Generator without running
         // the body.
         if is_async || is_generator {
-            let (gen_id, wrapper) = self.create_coroutine(is_async, frame);
+            let frame = self.frames.pop().expect("the frame pushed above");
+            let (gen_id, wrapper) =
+                self.create_coroutine(is_async, Some(callee.callee_obj_id), frame);
             let result = match wrapper {
                 // `make_async_coroutine_and_drive` settles the wrapper Promise
                 // on throw and returns Ok; any Err is an internal bug.
@@ -603,9 +616,7 @@ impl VmInner {
                 None => JsValue::Object(gen_id),
             };
             self.stack.push(result);
-            return Ok(());
         }
-        self.frames.push(frame);
         Ok(())
     }
 }

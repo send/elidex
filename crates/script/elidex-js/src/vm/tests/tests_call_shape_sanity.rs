@@ -24,7 +24,9 @@
 
 use super::super::value::JsValue;
 use super::super::Vm;
-use super::{assert_ctor_requires_new, assert_illegal_constructor, eval_bool};
+#[cfg(feature = "engine")]
+use super::assert_illegal_constructor;
+use super::{assert_ctor_requires_new, eval_bool};
 
 // ---------------------------------------------------------------------------
 // CallableOnly — Symbol (ECMA-262 §10.3 + §20.4.1.1)
@@ -90,6 +92,7 @@ fn promise_construct_resolves() {
 // (#11-vm-native-illegal-constructor-shape §3.2 + AbortSignal)
 // ---------------------------------------------------------------------------
 
+#[cfg(feature = "engine")]
 #[test]
 fn illegal_constructor_both_modes_all_sites() {
     // Every WebIDL interface object that declares no constructor
@@ -128,6 +131,7 @@ fn illegal_constructor_both_modes_all_sites() {
     assert_illegal_constructor("Storage");
 }
 
+#[cfg(feature = "engine")]
 #[test]
 fn illegal_constructor_distinct_from_typedarray_carveout() {
     // The abstract intrinsic throws TypeError at step 1. The VM chooses a diagnostic distinct

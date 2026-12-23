@@ -520,10 +520,10 @@ fn oop_iframe_vm_native_hidden_runs_focus_fixup() {
         "<div id=d><input id=b></div><script>\
            const b = document.getElementById('b'); \
            b.addEventListener('blur', () => \
-             postMessage('blur:' + (document.activeElement === document.body), '*')); \
+             parent.postMessage('blur:' + (document.activeElement === document.body), '*')); \
            b.focus(); \
            document.getElementById('d').hidden = true; \
-           postMessage('armed', '*');\
+           parent.postMessage('armed', '*');\
          </script>",
         "https://other.example/",
     );

@@ -2,25 +2,10 @@
 
 use elidex_ecs::{EcsDom, Entity, ImageData};
 use elidex_plugin::{
-    AlignItems, AlignSelf, BoxSizing, ComputedStyle, Dimension, Display, EdgeSizes, Size,
-    WritingMode, WritingModeContext,
+    AlignItems, AlignSelf, ComputedStyle, Dimension, Display, EdgeSizes, Size, WritingModeContext,
 };
 
 use super::MAX_LAYOUT_DEPTH;
-
-/// Compute the inline-axis containing size from the element's writing mode.
-///
-/// Used when a layout function constructs `LayoutInput` for its children.
-/// In `horizontal-tb`, inline size equals physical width. In vertical writing
-/// modes, inline size equals physical height.
-#[must_use]
-pub fn compute_inline_containing(wm: WritingMode, width: f32, height: Option<f32>) -> f32 {
-    if wm.is_horizontal() {
-        width
-    } else {
-        height.unwrap_or(width)
-    }
-}
 
 /// Replace non-finite f32 values (NaN, infinity) with 0.0.
 #[must_use]
@@ -183,7 +168,7 @@ pub fn block_pb(wm: &WritingModeContext, padding: &EdgeSizes, border: &EdgeSizes
 pub fn resolve_dimension_value(dim: Dimension, containing: f32, auto_value: f32) -> f32 {
     match dim {
         Dimension::Length(px) => px,
-        Dimension::Percentage(pct) => containing * pct / 100.0,
+        Dimension::Percentage(pct) => elidex_plugin::css_resolve::percentage_of(containing, pct),
         Dimension::Auto => auto_value,
     }
 }
@@ -191,20 +176,22 @@ pub fn resolve_dimension_value(dim: Dimension, containing: f32, auto_value: f32)
 /// Resolve a `Dimension` to a pixel value for min/max constraints.
 ///
 /// `Auto` returns `default_value` (0.0 for min-*, infinity for max-*).
-/// Percentages against indefinite or non-positive containing sizes return
+/// Percentages against indefinite or negative containing sizes return
 /// `default_value`. Negative results are clamped to 0.
 #[must_use]
-pub fn resolve_min_max(dim: Dimension, containing: f32, default_value: f32) -> f32 {
+pub fn resolve_min_max(
+    dim: Dimension,
+    containing: impl Into<Option<f32>>,
+    default_value: f32,
+) -> f32 {
     match dim {
         Dimension::Length(px) if px.is_finite() => px.max(0.0),
-        Dimension::Percentage(pct) => {
-            // Guard against indefinite containing sizes (flex) and zero/negative.
-            if containing > 0.0 && containing < f32::MAX / 2.0 {
-                sanitize(containing * pct / 100.0).max(0.0)
-            } else {
-                default_value
-            }
-        }
+        Dimension::Percentage(pct) => containing
+            .into()
+            .filter(|size| (0.0..f32::MAX / 2.).contains(size))
+            .map_or(default_value, |size| {
+                elidex_plugin::css_resolve::percentage_of(size, pct).clamp(0., f32::MAX)
+            }),
         _ => default_value,
     }
 }
@@ -237,22 +224,12 @@ pub fn total_gap(count: usize, gap: f32) -> f32 {
 #[must_use]
 pub fn resolve_content_width(
     style: &ComputedStyle,
-    containing_width: f32,
+    input: &crate::LayoutInput<'_>,
     h_pb: f32,
     h_margin: f32,
 ) -> f32 {
-    let auto_value = (containing_width - h_margin - h_pb).max(0.0);
-    let mut w = sanitize(resolve_dimension_value(
-        style.width,
-        containing_width,
-        auto_value,
-    ));
-    if style.box_sizing == BoxSizing::BorderBox {
-        if let Dimension::Length(_) | Dimension::Percentage(_) = style.width {
-            w = (w - h_pb).max(0.0);
-        }
-    }
-    w
+    let auto = (input.containing.width - h_margin - h_pb).max(0.);
+    crate::block::AxisSizing::new(style, true).preferred(input.basis.size.width, auto, h_pb)
 }
 
 /// Adjust min/max constraint values for `box-sizing: border-box`.
@@ -327,30 +304,11 @@ pub fn restore_descendant_styles(dom: &mut EcsDom, saved: &[(Entity, ComputedSty
 pub fn resolve_explicit_height(
     style: &ComputedStyle,
     containing_height: Option<f32>,
+    padding: &EdgeSizes,
+    border: &EdgeSizes,
 ) -> Option<f32> {
-    let bb_pb = || {
-        let p = sanitize_padding(style);
-        let b = sanitize_border(style);
-        vertical_pb(&p, &b)
-    };
-    match style.height {
-        Dimension::Length(px) if px.is_finite() => {
-            if style.box_sizing == BoxSizing::BorderBox {
-                Some((px - bb_pb()).max(0.0))
-            } else {
-                Some(px)
-            }
-        }
-        Dimension::Percentage(pct) => containing_height.map(|ch| {
-            let resolved = ch * pct / 100.0;
-            if style.box_sizing == BoxSizing::BorderBox {
-                (resolved - bb_pb()).max(0.0)
-            } else {
-                resolved
-            }
-        }),
-        _ => None,
-    }
+    crate::block::AxisSizing::new(style, false)
+        .specified(containing_height, vertical_pb(padding, border))
 }
 
 /// Get composed children with `display: contents` flattened.
@@ -408,21 +366,75 @@ pub fn try_get_style(dom: &EcsDom, entity: Entity) -> Option<ComputedStyle> {
         .map(|s| (*s).clone())
 }
 
-/// Detect intrinsic dimensions from `ImageData`, `FormControlState`, or `IframeData`.
+/// Natural dimensions of an element sized as a replaced box (`replaced_size`).
 ///
-/// Returns `Some(Size)` for replaced elements (images, form controls, iframes),
-/// `None` otherwise.
+/// Returns `Some(Size)` for an image, an iframe, a drawn canvas, a control the engine draws
+/// and a `<button>`, `None` otherwise.
 #[must_use]
 pub fn get_intrinsic_size(dom: &EcsDom, entity: Entity) -> Option<Size> {
-    replaced_size(dom, entity, None)
+    replaced_size(dom, entity, None).map(|natural| natural.size)
 }
 
 enum ReplacedContent<'a> {
     Image(&'a ImageData),
-    Control(&'a elidex_form::FormControlState),
+    /// `substitutes` is false for a `<button>`: sized from its natural size, but its children
+    /// are laid out and painted ([`ControlBox::Button`]).
+    Control {
+        control: &'a elidex_form::FormControlState,
+        substitutes: bool,
+    },
     Iframe(&'a elidex_ecs::IframeData),
 }
 
+impl ReplacedContent<'_> {
+    /// Whether layout substitutes this content for the element's children ([`is_replaced`]).
+    fn substitutes(&self) -> bool {
+        !matches!(
+            self,
+            Self::Control {
+                substitutes: false,
+                ..
+            }
+        )
+    }
+}
+
+/// How layout treats the box of a form control.
+enum ControlBox {
+    /// The engine draws the control in a replaced box sized from its natural size
+    /// (`elidex_form::form_intrinsic_size`) and lays out no children: an `<input>` (an
+    /// `<input>` button's label is its `value`, HTML §15.5.12; a hidden `<input>` has natural
+    /// size zero and paints nothing), a `<select>` and a `<textarea>`.
+    Drawn,
+    /// A `<button>`: sized as a replaced box from its natural size, like [`Self::Drawn`], but
+    /// it lays out and paints its children, which may overflow the box. Its `value` is the
+    /// submission value, not a label, so it is never painted. The natural size is
+    /// engine-defined until button layout (HTML §15.5.3–4) sizes the box from its children
+    /// (`#11-button-layout`).
+    Button,
+    /// An ordinary box that lays out its children: `<meter>` and `<progress>` until their
+    /// gauge is drawn (`#11-meter-progress-not-painted`), and `<output>` (HTML §4.10.12).
+    Ordinary,
+}
+
+fn control_box(
+    dom: &EcsDom,
+    entity: Entity,
+    control: &elidex_form::FormControlState,
+) -> ControlBox {
+    use elidex_form::FormControlKind as Kind;
+    match control.kind {
+        Kind::Output | Kind::Meter | Kind::Progress => ControlBox::Ordinary,
+        Kind::SubmitButton | Kind::ResetButton | Kind::Button if dom.has_tag(entity, "button") => {
+            ControlBox::Button
+        }
+        _ => ControlBox::Drawn,
+    }
+}
+
+/// Reads the content of an element sized as a replaced box, if any: the one place that
+/// answers both [`replaced_size`] (sized from a natural size) and [`is_replaced`] (the content
+/// is substituted for the children).
 fn with_replaced_content<T>(
     dom: &EcsDom,
     entity: Entity,
@@ -431,7 +443,15 @@ fn with_replaced_content<T>(
     if let Ok(img) = dom.world().get::<&ImageData>(entity) {
         Some(read(ReplacedContent::Image(&img)))
     } else if let Ok(control) = dom.world().get::<&elidex_form::FormControlState>(entity) {
-        Some(read(ReplacedContent::Control(&control)))
+        let substitutes = match control_box(dom, entity, &control) {
+            ControlBox::Drawn => true,
+            ControlBox::Button => false,
+            ControlBox::Ordinary => return None,
+        };
+        Some(read(ReplacedContent::Control {
+            control: &control,
+            substitutes,
+        }))
     } else {
         dom.world()
             .get::<&elidex_ecs::IframeData>(entity)
@@ -440,25 +460,183 @@ fn with_replaced_content<T>(
     }
 }
 
-pub(crate) fn is_replaced(dom: &EcsDom, entity: Entity) -> bool {
-    with_replaced_content(dom, entity, |_| ()).is_some()
+/// Whether a child of a flex or grid container with this style (`None` for a text
+/// node) is laid out as one of its items: an element that has a box and is in flow.
+#[must_use]
+pub fn is_container_item(style: Option<&elidex_plugin::ComputedStyle>) -> bool {
+    style.is_some_and(|style| {
+        style.display != elidex_plugin::Display::None
+            && !crate::positioned::is_absolutely_positioned(style)
+    })
 }
 
+/// Whether layout substitutes the element's content instead of laying out its children:
+/// an image with its picture and a drawn canvas (HTML §15.4.1–2, `ImageData`), an iframe
+/// (`IframeData`), and a control the engine draws (`ControlBox::Drawn`). Such an element is
+/// sized as a replaced box (CSS 2 §10.3.2, §10.6.2) and no box is made below it. A `<button>`
+/// is sized as a replaced box too (`replaced_size`) but is not replaced in this sense.
+#[must_use]
+pub fn is_replaced(dom: &EcsDom, entity: Entity) -> bool {
+    with_replaced_content(dom, entity, |content| content.substitutes()).unwrap_or(false)
+}
+
+/// Whether an element with `display: inline` is one atomic item on its line (CSS Display 3
+/// §A, *atomic inline*): a replaced element ([`is_replaced`]), or a widget HTML §15.5
+/// renders as an `inline-block` box — an `<input>` of any type but hidden (§15.5.6–12), a
+/// `<button>` (§15.5.3–4, button layout), a `<meter>` (§15.5.14), a `<progress>` (§15.5.15),
+/// a `<select>` (§15.5.16) and a `<textarea>` (§15.5.17). A widget whose content is not
+/// substituted lays out its children inside the atomic box. `<output>` (HTML §4.10.12) and a
+/// hidden `<input>` are ordinary inline elements: a hidden `<input>` is sized as a replaced
+/// box of natural size zero where it is laid out as a box, but takes no room on a line.
+#[must_use]
+pub fn is_atomic_inline_element(dom: &EcsDom, entity: Entity) -> bool {
+    use elidex_form::FormControlKind as Kind;
+    match dom.world().get::<&elidex_form::FormControlState>(entity) {
+        Ok(control) => !matches!(control.kind, Kind::Output | Kind::Hidden),
+        Err(_) => is_replaced(dom, entity),
+    }
+}
+
+/// Whether rule 3 of CSS Sizing 3 §5.2.1 (*compressible replaced elements*) applies to the
+/// element: its min-content contribution under a cyclic percentage preferred or maximum size
+/// is zero. That is an image or a drawn canvas (`ImageData`), an iframe (`IframeData`), and
+/// the controls §5.2.2 lists as "considered to be replaced elements for the purpose of the
+/// percentage-sized replaced element rule": an `<input>` of a type that is not button-like,
+/// a `<select>`, a `<textarea>`, a `<progress>` and a `<meter>`. It does not imply that
+/// `replaced_size` answers for the box (a `<meter>` and a `<progress>` lay out their
+/// children, `ControlBox::Ordinary`). Button-like inputs, a `<button>` and an `<output>`
+/// are not listed; a hidden `<input>` is left out (engine-defined: HTML gives it no box,
+/// `#11-ua-sheet-hidden-elements-incomplete`).
+#[must_use]
+pub fn is_compressible_replaced(dom: &EcsDom, entity: Entity) -> bool {
+    use elidex_form::FormControlKind as Kind;
+    if let Ok(control) = dom.world().get::<&elidex_form::FormControlState>(entity) {
+        return match control.kind {
+            Kind::TextInput
+            | Kind::Password
+            | Kind::Email
+            | Kind::Url
+            | Kind::Tel
+            | Kind::Search
+            | Kind::Number
+            | Kind::Range
+            | Kind::Date
+            | Kind::DatetimeLocal
+            | Kind::Time
+            | Kind::Week
+            | Kind::Month
+            | Kind::File
+            | Kind::Checkbox
+            | Kind::Radio
+            | Kind::TextArea
+            | Kind::Select
+            | Kind::Meter
+            | Kind::Progress => true,
+            Kind::SubmitButton
+            | Kind::ResetButton
+            | Kind::Button
+            | Kind::Color
+            | Kind::Output
+            | Kind::Hidden => false,
+        };
+    }
+    dom.world().get::<&ImageData>(entity).is_ok()
+        || dom.world().get::<&elidex_ecs::IframeData>(entity).is_ok()
+}
+
+/// Whether the element's box is a non-replaced inline box: `display: inline` and not an
+/// atomic inline ([`is_atomic_inline_element`]).
+fn is_non_replaced_inline_box(dom: &EcsDom, entity: Entity, style: &ComputedStyle) -> bool {
+    style.display == Display::Inline && !is_atomic_inline_element(dom, entity)
+}
+
+/// Whether `width` applies to the element's box (CSS 2 §10.2, "Applies to: all elements but
+/// non-replaced inline elements, table rows, and row groups"). The resolved value of `width`
+/// is the used value only where it applies (CSSOM §9, [`geometry_applies`]).
+#[must_use]
+pub fn width_applies(dom: &EcsDom, entity: Entity) -> bool {
+    dom.world()
+        .get::<&ComputedStyle>(entity)
+        .is_ok_and(|style| {
+            !matches!(
+                style.display,
+                Display::TableRow
+                    | Display::TableRowGroup
+                    | Display::TableHeaderGroup
+                    | Display::TableFooterGroup
+            ) && !is_non_replaced_inline_box(dom, entity, &style)
+        })
+}
+
+/// Whether the element is a *transformable element* (CSS Transforms 1 §1.2): an element with
+/// a CSS box, "except for non-replaced inline boxes, table-column boxes, and table-column-group
+/// boxes" — so table rows, row groups and atomic inlines are included. `transform-origin`
+/// applies to transformable elements (CSS Transforms 1 §4), and its resolved value is the used
+/// value only where it applies (CSSOM §9, [`geometry_applies`]).
+#[must_use]
+pub fn transform_origin_applies(dom: &EcsDom, entity: Entity) -> bool {
+    dom.world()
+        .get::<&ComputedStyle>(entity)
+        .is_ok_and(|style| {
+            !matches!(
+                style.display,
+                Display::TableColumn | Display::TableColumnGroup
+            ) && !is_non_replaced_inline_box(dom, entity, &style)
+        })
+}
+
+/// Whether `property` applies to the element's box, for a property whose resolved value is a
+/// used value read from layout (CSSOM §9; `elidex_style::needs_screen_geometry`): `width`
+/// asks [`width_applies`] and `transform-origin` asks [`transform_origin_applies`]. Any other
+/// property has no used value here.
+#[must_use]
+pub fn geometry_applies(dom: &EcsDom, entity: Entity, property: &str) -> bool {
+    match property {
+        "width" => width_applies(dom, entity),
+        "transform-origin" => transform_origin_applies(dom, entity),
+        _ => false,
+    }
+}
+
+/// Natural dimensions of an element sized as a replaced box.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct NaturalSize {
+    pub size: Size,
+    /// Width over height, for content that has a ratio: an image. The size of a form
+    /// control or an `<iframe>` is a default, not a ratio to keep.
+    pub ratio: Option<f32>,
+    /// Whether the box lays out its children inside the replaced size (a `<button>`,
+    /// [`ControlBox::Button`]) instead of having its content substituted ([`is_replaced`]).
+    pub lays_out_children: bool,
+}
+
+/// The natural size of an element sized as a replaced box (CSS 2 §10.3.2, §10.6.2): an image,
+/// an iframe, a drawn canvas, a control the engine draws and a `<button>`. `established` is a
+/// size already assigned by the formatting context, which replaces the natural one.
 #[allow(clippy::cast_precision_loss)]
 pub(crate) fn replaced_size(
     dom: &EcsDom,
     entity: Entity,
     established: Option<Size>,
-) -> Option<Size> {
+) -> Option<NaturalSize> {
     with_replaced_content(dom, entity, |content| {
-        established.unwrap_or_else(|| match content {
+        let is_image = matches!(content, ReplacedContent::Image(_));
+        let lays_out_children = !content.substitutes();
+        let size = established.unwrap_or_else(|| match content {
             ReplacedContent::Image(img) => Size::new(img.width as f32, img.height as f32),
             ReplacedContent::Iframe(frame) => Size::new(frame.width as f32, frame.height as f32),
-            ReplacedContent::Control(control) => {
+            ReplacedContent::Control { control, .. } => {
                 let size = elidex_form::form_intrinsic_size(control);
                 Size::new(size.width.max(0.0), size.height.max(0.0))
             }
-        })
+        });
+        let ratio =
+            (is_image && size.width > 0.0 && size.height > 0.0).then(|| size.width / size.height);
+        NaturalSize {
+            size,
+            ratio,
+            lays_out_children,
+        }
     })
 }
 

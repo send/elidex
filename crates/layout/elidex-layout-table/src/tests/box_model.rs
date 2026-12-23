@@ -796,3 +796,148 @@ fn separate_model_no_collapse_adjustment() {
     // Should not panic; separate model doesn't reduce by collapsed borders.
     assert!(dom.world().get::<&LayoutBox>(td).is_ok());
 }
+
+#[test]
+fn table_root_resolves_percentage_padding_before_border_box_height() {
+    for (width, pad) in [(100., 10.), (200., 20.)] {
+        let mut style = ComputedStyle {
+            display: Display::Table,
+            height: Dimension::Length(40.),
+            box_sizing: elidex_plugin::BoxSizing::BorderBox,
+            border_spacing_h: 0.,
+            border_spacing_v: 0.,
+            ..Default::default()
+        };
+        style.padding.top = Dimension::Percentage(10.);
+        let (mut dom, table, cells) = create_simple_table(1, 1, style);
+        let lb = do_layout_table(
+            &mut dom,
+            table,
+            width,
+            None,
+            Point::ZERO,
+            &FontDatabase::new(),
+            0,
+            test_layout_child,
+        );
+        assert_eq!((lb.padding.top, lb.content.size.height), (pad, 40. - pad));
+        assert_eq!(get_layout(&dom, cells[0]).content.origin.y, pad);
+        assert_eq!(
+            dom.world()
+                .get::<&ComputedStyle>(table)
+                .unwrap()
+                .padding
+                .top,
+            Dimension::Percentage(10.)
+        );
+    }
+}
+
+#[test]
+fn cell_padding_uses_the_wrapper_in_both_passes() {
+    thread_local! {static VISITS:std::cell::Cell<[usize;2]>=const{std::cell::Cell::new([0;2])};}
+    for table_layout in [TableLayout::Auto, TableLayout::Fixed] {
+        let (mut dom, table, cells) = create_simple_table(
+            1,
+            2,
+            ComputedStyle {
+                width: Dimension::Length(200.),
+                table_layout,
+                border_spacing_h: 0.,
+                border_spacing_v: 0.,
+                ..default_table_style()
+            },
+        );
+        for &cell in &cells {
+            let mut style = dom.world().get::<&mut ComputedStyle>(cell).unwrap();
+            style.padding.left = Dimension::Percentage(10.);
+            style.border_right.width = 4.;
+            style.border_right.style = BorderStyle::Solid;
+        }
+        VISITS.set([0; 2]);
+        do_layout_table(
+            &mut dom,
+            table,
+            200.,
+            None,
+            Point::ZERO,
+            &FontDatabase::new(),
+            0,
+            |dom, cell, input| {
+                if input.basis.inline().is_none() {
+                    assert!(input.is_probe);
+                    return test_layout_child(dom, cell, input);
+                }
+                assert_eq!(input.basis.inline(), Some(200.));
+                assert_eq!(input.assigned.content.width, Some(76.));
+                let out = test_layout_child(dom, cell, input);
+                assert_eq!(out.layout_box.padding.left, 20.);
+                assert_eq!(out.layout_box.content.size.width, 76.);
+                let mut visits = VISITS.get();
+                visits[usize::from(input.is_probe)] += 1;
+                VISITS.set(visits);
+                out
+            },
+        );
+        assert_eq!(VISITS.get(), [2, 2]);
+        assert_eq!(get_layout(&dom, cells[1]).content.origin.x, 120.);
+    }
+}
+
+#[test]
+fn real_cell_probes_exclude_cyclic_padding() {
+    thread_local! {static PROBES:std::cell::Cell<[usize;2]>=const{std::cell::Cell::new([0;2])};}
+    PROBES.set([0; 2]);
+    let (mut dom, table, cells) = create_simple_table(
+        1,
+        2,
+        ComputedStyle {
+            width: Dimension::Length(60.),
+            border_spacing_h: 0.,
+            border_spacing_v: 0.,
+            ..default_table_style()
+        },
+    );
+    for &cell in &cells {
+        {
+            let mut s = dom.world().get::<&mut ComputedStyle>(cell).unwrap();
+            s.padding.left = Dimension::Percentage(10.);
+            s.border_right.width = 4.;
+            s.border_right.style = BorderStyle::Solid;
+        }
+        let child = dom.create_element_ownerless_fixture("div", Attributes::default());
+        dom.append_child(cell, child);
+        dom.world_mut()
+            .insert_one(
+                child,
+                ComputedStyle {
+                    display: Display::Block,
+                    width: Dimension::Length(40.),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    }
+    do_layout_table(
+        &mut dom,
+        table,
+        60.,
+        None,
+        Point::ZERO,
+        &FontDatabase::new(),
+        0,
+        |dom, cell, input| {
+            let outcome = test_layout_child(dom, cell, input);
+            if input.basis.inline().is_none() {
+                assert!(input.is_probe);
+                assert_eq!(outcome.layout_box.padding.left, 0.);
+                assert_eq!(outcome.layout_box.border.right, 4.);
+                let mut visits = PROBES.get();
+                visits[usize::from(input.containing.width > 1.)] += 1;
+                PROBES.set(visits);
+            }
+            outcome
+        },
+    );
+    assert_eq!(PROBES.get(), [2, 2]);
+}

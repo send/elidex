@@ -488,7 +488,7 @@ fn request_base_from_vm(
         .headers_states
         .get(&state.headers_id)
         .map(|hs| {
-            hs.list
+            hs.list()
                 .iter()
                 .map(|(n, v)| (ctx.vm.strings.get_utf8(*n), ctx.vm.strings.get_utf8(*v)))
                 .collect()

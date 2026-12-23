@@ -21,6 +21,7 @@ hecs.workspace = true
 url.workspace = true
 
 [dev-dependencies]
+elidex-css = { workspace = true, features = ["fixtures"] }
 elidex-ecs = { workspace = true, features = ["fixtures"] }
 
 [lints]

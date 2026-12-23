@@ -8,12 +8,12 @@ fn layout(dom: &mut EcsDom, root: Entity, paged: bool) {
     layout_authored(dom, root, Size::new(500., 500.), paged);
 }
 
-fn container(dom: &mut EcsDom, height: f32) -> Entity {
+fn container(dom: &mut EcsDom, doc: Entity, height: f32) -> Entity {
     let track =
         |size| GridTrackList::Explicit(TrackSection::from_tracks(vec![TrackSize::Length(size)]));
     add(
         dom,
-        None,
+        Some(doc),
         ComputedStyle {
             display: Display::Grid,
             grid_template_columns: track(100.),
@@ -31,7 +31,9 @@ fn inline_image_reconciles_its_auto_axis_with_the_authored_opposite_axis() {
             (WritingMode::VerticalRl, Length(120.), Dimension::Auto),
         ] {
             let mut dom = EcsDom::new();
+            let doc = dom.create_document_root();
             let image = dom.create_element_ownerless_fixture("img", Attributes::default());
+            assert!(dom.append_child(doc, image));
             dom.world_mut()
                 .insert(
                     image,
@@ -62,7 +64,8 @@ fn table_rows_determine_used_height_before_grid_distributes_auto_margins() {
     for paged in [false, true] {
         for (area, margin, inset) in [(100., Length(0.), 0.), (160., Dimension::Auto, 30.)] {
             let mut dom = EcsDom::new();
-            let grid = container(&mut dom, area);
+            let doc = dom.create_document_root();
+            let grid = container(&mut dom, doc, area);
             let table = add(
                 &mut dom,
                 Some(grid),
@@ -108,7 +111,8 @@ fn flex_lines_multicol_spanners_and_grid_rows_supply_their_own_auto_height() {
     for paged in [false, true] {
         for display in [Display::Flex, Display::Block, Display::Grid] {
             let mut dom = EcsDom::new();
-            let grid = container(&mut dom, 100.);
+            let doc = dom.create_document_root();
+            let grid = container(&mut dom, doc, 100.);
             let item = add(
                 &mut dom,
                 Some(grid),
@@ -149,7 +153,8 @@ fn fitted_table_includes_both_outer_spacing_edges() {
     for paged in [false, true] {
         for spacing in [0., 10.] {
             let mut dom = EcsDom::new();
-            let grid = container(&mut dom, 100.);
+            let doc = dom.create_document_root();
+            let grid = container(&mut dom, doc, 100.);
             let t = add(
                 &mut dom,
                 Some(grid),
@@ -196,9 +201,10 @@ fn fixed_grid_uses_the_scroll_limits_of_its_containing_block() {
         (true, Overflow::Hidden, 100.),
     ] {
         let mut dom = EcsDom::new();
+        let doc = dom.create_document_root();
         let root = add(
             &mut dom,
-            None,
+            Some(doc),
             ComputedStyle {
                 display: Display::Block,
                 ..Default::default()
@@ -260,7 +266,8 @@ fn auto_block_margins_exclude_the_item_from_the_shared_row_baseline() {
     for paged in [false, true] {
         for margin in [Length(0.), Dimension::Auto] {
             let mut dom = EcsDom::new();
-            let grid = container(&mut dom, 100.);
+            let doc = dom.create_document_root();
+            let grid = container(&mut dom, doc, 100.);
             {
                 let mut style = dom.world_mut().get::<&mut ComputedStyle>(grid).unwrap();
                 style.align_items = AlignItems::Baseline;
@@ -298,6 +305,113 @@ fn auto_block_margins_exclude_the_item_from_the_shared_row_baseline() {
             );
             assert_eq!(get_layout(&dom, large).content.origin.y, 0.);
             assert_eq!(get_layout(&dom, grid).first_baseline, Some(40.));
+        }
+    }
+}
+
+#[test]
+fn orthogonal_row_probe_uses_intrinsic_inline_space_without_a_percentage_basis() {
+    for mode in [WritingMode::VerticalLr, WritingMode::VerticalRl] {
+        for width in [Dimension::Auto, Dimension::Percentage(50.)] {
+            let mut dom = EcsDom::new();
+            let doc = dom.create_document_root();
+            let grid = add(
+                &mut dom,
+                Some(doc),
+                ComputedStyle {
+                    display: Display::Grid,
+                    writing_mode: mode,
+                    height: Length(100.),
+                    align_items: elidex_plugin::AlignItems::Start,
+                    ..Default::default()
+                },
+            );
+            let item = add(
+                &mut dom,
+                Some(grid),
+                ComputedStyle {
+                    display: Display::Block,
+                    width,
+                    ..Default::default()
+                },
+            );
+            add(
+                &mut dom,
+                Some(item),
+                ComputedStyle {
+                    display: Display::Block,
+                    width: Length(80.),
+                    height: Length(20.),
+                    ..Default::default()
+                },
+            );
+            layout(&mut dom, grid, false);
+            assert_eq!(get_layout(&dom, grid).content.size.width, 80.);
+            let expected = if width == Dimension::Auto { 80. } else { 40. };
+            assert_eq!(get_layout(&dom, item).content.size.width, expected);
+        }
+    }
+}
+
+#[test]
+fn mixed_row_baselines_are_relative_to_the_grid_after_measurement() {
+    use elidex_plugin::AlignItems;
+    let grid = |n| ComputedStyle {
+        display: Display::Grid,
+        align_items: AlignItems::Baseline,
+        grid_template_columns: GridTrackList::Explicit(TrackSection::from_tracks(
+            vec![TrackSize::Length(100.); n],
+        )),
+        ..Default::default()
+    };
+    let block = || ComputedStyle {
+        display: Display::Block,
+        ..Default::default()
+    };
+    let mut reference = None;
+    for offset in [0., 37., 83.] {
+        let (mut dom, _, _, body) = build_styled_dom();
+        let root = add(
+            &mut dom,
+            Some(body),
+            ComputedStyle {
+                margin_top: Length(offset),
+                margin_left: Length(offset),
+                ..grid(3)
+            },
+        );
+        let text = add(&mut dom, Some(root), block());
+        let padded = |mut style: ComputedStyle, px| {
+            style.padding.top = Length(px);
+            style
+        };
+        let image = add(&mut dom, Some(root), padded(block(), 3.));
+        dom.world_mut()
+            .insert_one(
+                image,
+                elidex_ecs::ImageData {
+                    width: 40,
+                    height: 20,
+                    pixels: vec![0; 3200].into(),
+                },
+            )
+            .unwrap();
+        let nested = add(&mut dom, Some(root), padded(grid(1), 6.));
+        let inner = add(&mut dom, Some(nested), block());
+        for parent in [text, inner] {
+            let node = dom.create_text_ownerless_fixture("Grid");
+            assert!(dom.append_child(parent, node));
+        }
+        layout_tree(&mut dom, Size::new(600., 500.), &FONTS);
+        let row = get_layout(&dom, root);
+        let shared = row.first_baseline.unwrap();
+        let items = [text, image, nested].map(|id| get_layout(&dom, id));
+        let readings = (shared, items.each_ref().map(|item| item.first_baseline));
+        assert_eq!(readings, *reference.get_or_insert(readings));
+        for item in items {
+            let baseline = item.first_baseline.unwrap_or(item.content.size.height);
+            let relative = item.content.origin.y - row.content.origin.y + baseline;
+            assert!((relative - shared).abs() < 0.001);
         }
     }
 }

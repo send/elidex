@@ -33,7 +33,21 @@ pub(crate) use pipeline::{
 pub mod quota;
 
 #[cfg(test)]
+mod forced_break_tests;
+#[cfg(test)]
+mod inline_form_control_tests;
+#[cfg(test)]
+mod inline_level_tests;
+#[cfg(test)]
+mod inline_replaced_tests;
+#[cfg(test)]
+mod net_test_support;
+#[cfg(test)]
 mod slot_projection_tests;
+#[cfg(test)]
+mod table_fixup_tests;
+#[cfg(test)]
+mod table_track_tests;
 #[cfg(test)]
 mod tests;
 
@@ -57,35 +71,21 @@ use elidex_text::FontDatabase;
 use winit::event_loop::EventLoop;
 
 use animation::{
-    apply_active_animations, collect_computed_without_anim, collect_old_anim_styles,
-    detect_and_start_transitions, sync_css_animations,
+    apply_active_animations, capture_before_change, detect_and_start_transitions,
+    sync_css_animations, take_before_change,
 };
 
 use app::App;
 
-/// User event delivered to the winit event loop to schedule a repaint.
-///
-/// The content thread runs the browser loop under `ControlFlow::Wait`; a
-/// content-initiated frame (timers / rAF / animation / async DOM / the
-/// `SetViewport` round-trip's corrected frame) would otherwise paint only on the
-/// next OS-driven event. Sending this wakes the loop so the produced frame
-/// reaches a rendering opportunity (WHATWG HTML §8.1.7.3). Browser-internal: the
-/// content thread never references this type — it holds only a [`WakeHandle`].
+/// Work has arrived on a browser IPC channel under ControlFlow::Wait.
 #[derive(Debug, Clone, Copy)]
 pub enum WakeEvent {
-    /// Request a redraw of the active window (drains pending content messages).
+    /// Drain pending messages and present only if the visible state changed.
     Repaint,
 }
 
-/// A windowing-agnostic "wake the browser to repaint" callback handed to a
-/// content thread at spawn.
-///
-/// Keeps `content/` free of `winit` types (the content thread is the CSS/renderer
-/// owner per *concurrency-by-ownership*): it calls `wake()` after a
-/// display/chrome-affecting send, knowing only "notify the host", not the winit
-/// `EventLoopProxy`. Each content thread owns its own boxed closure (built from a
-/// cloned `EventLoopProxy<WakeEvent>` in the browser half), so `Send` suffices.
-pub type WakeHandle = Box<dyn Fn() + Send>;
+/// Windowing-independent notification for a successful channel send.
+pub type WakeHandle = Box<dyn Fn() + Send + Sync>;
 
 /// Build the CSS property registry with all standard property handlers.
 ///
@@ -217,6 +217,9 @@ pub struct PipelineResult {
     pub font_db: Arc<FontDatabase>,
     /// The URL of the current page, if loaded from a URL.
     pub url: Option<url::Url>,
+    /// Whether the load of this document followed a redirect
+    /// (`LoadedDocument::redirected`).
+    pub redirected: bool,
     /// Network handle for communicating with the Network Process broker.
     /// `disconnected()` when no broker is available (standalone tests).
     pub network_handle: Rc<elidex_net::broker::NetworkHandle>,
@@ -274,7 +277,86 @@ pub struct PipelineResult {
     pub engine_mode: EngineMode,
 }
 
+struct ScreenRead {
+    document: Entity,
+    registry: Arc<elidex_plugin::CssPropertyRegistry>,
+    viewport: Size,
+    mode: EngineMode,
+    fonts: Arc<FontDatabase>,
+    animations: AnimationEngine,
+}
+
+impl std::fmt::Debug for ScreenRead {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ScreenRead")
+            .field("document", &self.document)
+            .finish_non_exhaustive()
+    }
+}
+
+fn screen_sheets(
+    dom: &mut EcsDom,
+    document: Entity,
+    registry: &elidex_plugin::CssPropertyRegistry,
+) -> Vec<Arc<Stylesheet>> {
+    elidex_dom_api::collect_document_stylesheets(document, dom, |css| {
+        Arc::new(parse_compat_stylesheet_with_registry(
+            css,
+            elidex_css::Origin::Author,
+            registry,
+        ))
+    })
+}
+
+fn screen_cascade(
+    dom: &mut EcsDom,
+    sheets: &[Arc<Stylesheet>],
+    registry: &elidex_plugin::CssPropertyRegistry,
+    viewport: Size,
+    mode: EngineMode,
+) -> ViewportOverflow {
+    let refs: Vec<&Stylesheet> = sheets.iter().map(AsRef::as_ref).collect();
+    resolve_with_mode(
+        dom,
+        &refs,
+        registry,
+        viewport,
+        elidex_css::media::Medium::Screen,
+        mode,
+    )
+}
+
+impl elidex_script_session::LayoutReader for ScreenRead {
+    fn refresh(&mut self, dom: &mut EcsDom, target: Entity, property: &str) -> bool {
+        capture_before_change(dom, self.document);
+        let sheets = screen_sheets(dom, self.document, &self.registry);
+        // Use this read's rule definitions with the already sampled time.
+        self.animations.sync_stylesheets(&sheets);
+        screen_cascade(dom, &sheets, &self.registry, self.viewport, self.mode);
+        animation::apply_samples(
+            dom,
+            self.document,
+            &self.registry,
+            self.viewport,
+            &self.animations,
+        );
+        layout_tree(dom, self.viewport, &self.fonts);
+        elidex_layout::geometry_applies(dom, target, property)
+    }
+}
+
 impl PipelineResult {
+    fn bind_layout_reader(&mut self) {
+        self.session.set_layout_reader(ScreenRead {
+            document: self.document,
+            registry: Arc::clone(&self.registry),
+            viewport: self.viewport,
+            mode: self.engine_mode,
+            fonts: Arc::clone(&self.font_db),
+            animations: self.animation_engine.clone(),
+        });
+    }
+
     pub(crate) fn is_visible(&self) -> bool {
         self.dom.document_is_visible(self.document)
     }
@@ -307,6 +389,7 @@ impl PipelineResult {
     /// the next one, perturbing observable ordering.
     #[allow(unsafe_code)]
     pub fn dispatch_event(&mut self, event: &mut elidex_script_session::DispatchEvent) -> bool {
+        self.bind_layout_reader();
         let mut ctx = ScriptContext::new(&mut self.session, &mut self.dom, self.document);
         // SAFETY: `ctx` outlives the bracket and neither this method nor the
         // trait methods touch `ctx.session` / `ctx.dom` through a `&mut` while
@@ -321,6 +404,7 @@ impl PipelineResult {
     /// Evaluate a JavaScript source string (bracketed, §4.1).
     #[allow(unsafe_code)]
     pub fn eval_script(&mut self, source: &str) -> elidex_script_session::EvalResult {
+        self.bind_layout_reader();
         let mut ctx = ScriptContext::new(&mut self.session, &mut self.dom, self.document);
         // SAFETY: see `dispatch_event` — the `with_bound` unaliased contract.
         unsafe {
@@ -333,6 +417,7 @@ impl PipelineResult {
     /// microtask checkpoint before taking the document’s pending-event snapshot.
     #[allow(unsafe_code)]
     fn animation_microtask_checkpoint(&mut self) {
+        self.bind_layout_reader();
         let mut ctx = ScriptContext::new(&mut self.session, &mut self.dom, self.document);
         // SAFETY: the exclusive pipeline borrow owns both the runtime and the context.
         unsafe {
@@ -346,6 +431,7 @@ impl PipelineResult {
     /// Drain and execute all ready timers (bracketed, §4.1).
     #[allow(unsafe_code)]
     pub fn drain_timers(&mut self) -> Vec<elidex_script_session::EvalResult> {
+        self.bind_layout_reader();
         let mut ctx = ScriptContext::new(&mut self.session, &mut self.dom, self.document);
         // SAFETY: see `dispatch_event` — the `with_bound` unaliased contract.
         unsafe {
@@ -367,6 +453,7 @@ impl PipelineResult {
     /// `ctx.session` / `ctx.dom` while bound, which neither method does.
     #[allow(unsafe_code)]
     fn deliver_records_and_drain(&mut self, records: &[elidex_script_session::MutationRecord]) {
+        self.bind_layout_reader();
         let mut ctx = ScriptContext::new(&mut self.session, &mut self.dom, self.document);
         // SAFETY: see `dispatch_event` — the `with_bound` unaliased contract.
         // `records` is owned outside the bracket and does not alias `ctx`.
@@ -378,6 +465,19 @@ impl PipelineResult {
         }
     }
 
+    /// Run the tasks this document's script left queued, if there are any, and
+    /// say whether there were.  An embedded document needs this once per loop
+    /// turn: it has no network tick, and a rendering update only queues
+    /// (HTML §8.1.7.3: the update is one task, and the tasks it queues are
+    /// later ones).
+    pub(crate) fn run_queued_tasks(&mut self) -> bool {
+        if !self.runtime.has_queued_tasks() {
+            return false;
+        }
+        self.deliver_records_and_drain(&[]);
+        true
+    }
+
     /// Flush every dirty `<canvas>` into its display-list source (HTML §4.12.5),
     /// in ONE batch bracket (§4.1). Bracketed because `sync_dirty_canvases` is
     /// assume-bound (it reads the bound `EcsDom` to reach each canvas's backing
@@ -387,6 +487,7 @@ impl PipelineResult {
     /// `dispatch_event` / `deliver_records_and_drain`.
     #[allow(unsafe_code)]
     pub fn sync_dirty_canvases(&mut self) {
+        self.bind_layout_reader();
         let mut ctx = ScriptContext::new(&mut self.session, &mut self.dom, self.document);
         // SAFETY: see `dispatch_event` — the `with_bound` unaliased contract.
         unsafe {
@@ -420,6 +521,7 @@ impl PipelineResult {
     /// callbacks produced.
     #[allow(unsafe_code)]
     pub fn deliver_layout_observations(&mut self) {
+        self.bind_layout_reader();
         let mut ctx = ScriptContext::new(&mut self.session, &mut self.dom, self.document);
         // SAFETY: see `dispatch_event` — the `with_bound` unaliased contract.
         unsafe {
@@ -443,6 +545,7 @@ impl PipelineResult {
         old_version: u64,
         new_version: Option<u64>,
     ) {
+        self.bind_layout_reader();
         let mut ctx = ScriptContext::new(&mut self.session, &mut self.dom, self.document);
         // SAFETY: see `dispatch_event` — the `with_bound` unaliased contract.
         // `db_name` is borrowed external data and does not alias `ctx`.
@@ -461,6 +564,7 @@ impl PipelineResult {
     /// `statechange`/`updatefound`/`controllerchange`/`message`, in ONE bracket.
     #[allow(unsafe_code)]
     pub fn deliver_sw_client_update(&mut self, update: elidex_api_sw::SwClientUpdate) {
+        self.bind_layout_reader();
         let mut ctx = ScriptContext::new(&mut self.session, &mut self.dom, self.document);
         // SAFETY: see `dispatch_event` — the `with_bound` unaliased contract.
         // `update` is owned external data and does not alias `ctx`.
@@ -479,6 +583,7 @@ impl PipelineResult {
     /// `message` handlers produced.
     #[allow(unsafe_code)]
     pub fn drain_worker_messages(&mut self) {
+        self.bind_layout_reader();
         let mut ctx = ScriptContext::new(&mut self.session, &mut self.dom, self.document);
         // SAFETY: see `dispatch_event` — the `with_bound` unaliased contract.
         unsafe {
@@ -497,6 +602,7 @@ impl PipelineResult {
     #[allow(unsafe_code)]
     pub fn teardown_document(&mut self) {
         self.clear_document_animations();
+        self.bind_layout_reader();
         let mut ctx = ScriptContext::new(&mut self.session, &mut self.dom, self.document);
         // SAFETY: `ctx` borrows `self.session` / `self.dom` exclusively for this
         // call and nothing else accesses them meanwhile — the `with_bound`
@@ -515,6 +621,7 @@ impl PipelineResult {
     /// draining the microtask + CE reactions the message handlers produced.
     #[allow(unsafe_code)]
     pub fn tick_network(&mut self) {
+        self.bind_layout_reader();
         let mut ctx = ScriptContext::new(&mut self.session, &mut self.dom, self.document);
         // SAFETY: see `dispatch_event` — the `with_bound` unaliased contract.
         unsafe {
@@ -533,6 +640,7 @@ impl PipelineResult {
     /// the microtask + CE reactions the popstate/hashchange handlers produced.
     #[allow(unsafe_code)]
     pub fn deliver_history_step_events(&mut self, ev: elidex_script_session::HistoryStepEvents) {
+        self.bind_layout_reader();
         let mut ctx = ScriptContext::new(&mut self.session, &mut self.dom, self.document);
         // SAFETY: see `dispatch_event` — the `with_bound` unaliased contract.
         // `ev` is owned external data and does not alias `ctx`.
@@ -554,6 +662,7 @@ impl PipelineResult {
     /// reactions the `change` handlers produced.
     #[allow(unsafe_code)]
     pub fn deliver_media_query_changes(&mut self) {
+        self.bind_layout_reader();
         let mut ctx = ScriptContext::new(&mut self.session, &mut self.dom, self.document);
         // SAFETY: see `dispatch_event` — the `with_bound` unaliased contract.
         unsafe {
@@ -667,8 +776,8 @@ pub(crate) fn re_render(result: &mut PipelineResult) {
     // Phase 1: Save old computed values for entities with AnimStyle (transition detection).
     // Also snapshot entities without AnimStyle but with ComputedStyle, so that
     // entities gaining AnimStyle in this render cycle have a baseline for transitions.
-    let old_styles = collect_old_anim_styles(&result.dom, result.document);
-    let old_computed_no_anim = collect_computed_without_anim(&result.dom, result.document);
+    capture_before_change(&mut result.dom, result.document);
+    let old_styles = take_before_change(&mut result.dom, result.document);
 
     // Phase 2: Re-resolve styles.
     //
@@ -682,32 +791,19 @@ pub(crate) fn re_render(result: &mut PipelineResult) {
     // parser is dependency-injected (F3) so vendor-prefix normalisation +
     // `transition-*`/`animation-*` handler dispatch survive a script re-parse,
     // matching the build-time cascade's `parse_compat_stylesheet_with_registry`.
-    let registry = &result.registry;
-    let collected =
-        elidex_dom_api::collect_document_stylesheets(result.document, &mut result.dom, |css| {
-            std::sync::Arc::new(parse_compat_stylesheet_with_registry(
-                css,
-                elidex_css::Origin::Author,
-                Some(registry),
-            ))
-        });
-    let stylesheet_refs: Vec<&Stylesheet> =
-        collected.iter().map(std::convert::AsRef::as_ref).collect();
-
+    let collected = screen_sheets(&mut result.dom, result.document, &result.registry);
     result.animation_engine.sync_stylesheets(&collected);
-
-    result.viewport_overflow = resolve_with_mode(
+    result.viewport_overflow = screen_cascade(
         &mut result.dom,
-        &stylesheet_refs,
+        &collected,
         &result.registry,
         result.viewport,
-        elidex_css::media::Medium::Screen,
         result.engine_mode,
     );
 
     // Phase 3: Detect transitions by comparing old vs new computed values.
     // Includes entities that newly gained AnimStyle (transition-* properties).
-    detect_and_start_transitions(result, &old_styles, &old_computed_no_anim);
+    detect_and_start_transitions(result, &old_styles);
 
     // Phase 3b: Start/cancel CSS animations based on animation-name changes.
     // CSS Animations L1 §4.2: when animation-name changes, old names are cancelled

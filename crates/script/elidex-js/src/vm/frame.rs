@@ -323,6 +323,9 @@ pub struct CallFrame {
     pub upvalue_ids: Arc<[UpvalueId]>,
     /// Upvalues that capture *this* frame's local slots (closed on frame pop).
     pub local_upvalue_ids: Vec<UpvalueId>,
+    /// Those of `local_upvalue_ids` that later closures share, indexed by
+    /// local slot (shorter than the frame's slots when the rest has none).
+    pub shared_upvalues: Vec<Option<UpvalueId>>,
     /// The this-environment record GetThisEnvironment reaches from this
     /// frame: inline for a non-arrow frame until an arrow observes it, a
     /// shared cell after that and for an observing arrow's frame (see
@@ -456,11 +459,7 @@ impl CallFrame {
 
 /// A registered exception handler within a call frame.
 ///
-/// The compiler encodes a missing slot as `0xFFFF` in the bytecode
-/// operand; `PushExceptionHandler` decodes that to `None` here so
-/// runtime callers work with a type-safe sentinel instead of a raw
-/// magic number (avoids confusing `u32::MAX` vs `0xFFFF` mismatches
-/// — see PR #72 round 7).
+/// PushExceptionHandler decodes an absent PC (u32::MAX) into None.
 #[derive(Clone, Debug)]
 pub struct HandlerEntry {
     /// Bytecode offset of the catch block, or `None` if no catch.

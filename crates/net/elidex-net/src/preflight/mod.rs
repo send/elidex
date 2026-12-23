@@ -28,10 +28,8 @@
 //!    against the cached allowance (so a cache hit short-circuits
 //!    the OPTIONS round-trip).
 //!
-//! `cors.rs` (the pre-existing module) is intentionally separate
-//! — it implements only the §4.10 CORS check
-//! (`Access-Control-Allow-Origin`) on the actual response, not
-//! preflight.
+//! The OPTIONS validator and actual response handling share the
+//! Fetch §4.10 CORS check in `cors.rs`.
 //!
 //! ## File layout
 //!
@@ -88,13 +86,20 @@ pub struct PreflightAllowance {
     /// `Access-Control-Allow-Headers` parsed value (lowercased).
     /// `None` means the response permitted `*`.
     pub allowed_headers: Option<Vec<String>>,
-    /// Whether `Access-Control-Allow-Credentials: true` was
-    /// present.  Required when the actual request has
-    /// [`crate::CredentialsMode::Include`].
+    /// Fetch §4.9, create a new cache entry, step 1. True only when
+    /// the original request used [`crate::CredentialsMode::Include`].
+    /// A server's ACAC header alone cannot upgrade an entry.
     pub allow_credentials: bool,
     /// Cached lifetime, capped to [`MAX_AGE_CAP_SECONDS`].  When
     /// `Duration::ZERO`, callers must NOT cache the entry.
     pub max_age: Duration,
+}
+
+impl PreflightAllowance {
+    /// Fetch §4.9 cache entry match, credentials condition.
+    fn matches_credentials(&self, mode: crate::CredentialsMode) -> bool {
+        self.allow_credentials || mode != crate::CredentialsMode::Include
+    }
 }
 
 /// Decide whether a request requires a CORS preflight per
@@ -346,7 +351,12 @@ pub async fn run_preflight(
             "preflight: cors-mode request reached preflight stage without origin context",
         ));
     };
-    if let Some(allowance) = cache.lookup(&key) {
+    // §4.4 step 4.1: incompatible credentials mean a miss. Give the
+    // server a chance to authorize this request with a new preflight.
+    if let Some(allowance) = cache
+        .lookup(&key)
+        .filter(|entry| entry.matches_credentials(request.credentials))
+    {
         return validate_actual_against_allowance(request, &allowance);
     }
     let preflight_req = build_preflight_request(request);

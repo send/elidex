@@ -6,13 +6,9 @@
 //! Every offset crossing this IDL surface is measured in **UTF-16
 //! code units of the relevant value**.  `FormControlState` stores
 //! selection offsets internally as **byte** offsets (natural for
-//! Rust `String` slicing), so this module is the single boundary
-//! where the two representations are reconciled: getters convert
-//! byte→UTF-16 on read, setters convert UTF-16→byte before write,
-//! via [`byte_offset_to_utf16`] / [`utf16_to_byte_offset`].  No
-//! other reader of the selection offsets escapes to JS (the shell /
-//! render consumers stay byte-internal), so the editing logic in
-//! `elidex_form` remains byte-internal and unchanged.
+//! Rust `String` slicing). Getters convert with [`byte_offset_to_utf16`].
+//! Setters use [`utf16_to_byte_offset`]. For `setRangeText`, the form layer
+//! performs that conversion against the value after argument coercion.
 //!
 //! ### Known limitation of the byte-internal model (deferred)
 //!
@@ -56,7 +52,8 @@
 //!    `require_textarea_receiver`) — interface-specific so error
 //!    messages report the correct `HTMLInputElement` /
 //!    `HTMLTextAreaElement`,
-//! 2. [`require_text_control`] to reject types whose
+//! 2. Except for `setRangeText` (checked after conversion in the form layer),
+//!    [`require_text_control`] to reject types whose
 //!    `FormControlKind::supports_selection` returns false, and
 //! 3. forwards to a shared body in this module that performs the
 //!    `FormControlState` read / write.
@@ -79,7 +76,7 @@
 
 use elidex_ecs::Entity;
 use elidex_form::util::{byte_offset_to_utf16, utf16_to_byte_offset};
-use elidex_form::{FormControlState, SelectionDirection};
+use elidex_form::{FormControlState, SelectionDirection, SetRangeTextError};
 
 use super::super::value::{JsValue, NativeContext, VmError};
 
@@ -109,15 +106,21 @@ pub(super) fn require_text_control(
         .map(|s| s.kind.supports_selection())
         .unwrap_or(false);
     if !supports {
-        return Err(VmError::dom_exception(
-            ctx.vm.well_known.dom_exc_invalid_state_error,
-            format!(
-                "Failed to execute '{method}' on '{interface}': \
-                 The {elem_label}'s type does not support selection"
-            ),
-        ));
+        return Err(unsupported_selection(ctx, method, interface, elem_label));
     }
     Ok(())
+}
+
+fn unsupported_selection(
+    ctx: &NativeContext<'_>,
+    method: &str,
+    interface: &str,
+    elem_label: &str,
+) -> VmError {
+    VmError::dom_exception(
+        ctx.vm.well_known.dom_exc_invalid_state_error,
+        format!("Failed to execute '{method}' on '{interface}': The {elem_label}'s type does not support selection"),
+    )
 }
 
 /// Whether `entity`'s control has selectable text for `select()` to act
@@ -236,17 +239,15 @@ pub(super) fn get_selection_direction(ctx: &mut NativeContext<'_>, entity: Entit
 pub(super) fn set_selection_direction(
     ctx: &mut NativeContext<'_>,
     entity: Entity,
-    args: &[JsValue],
-) -> Result<(), VmError> {
-    let val = args.first().copied().unwrap_or(JsValue::Undefined);
-    let sid = super::super::coerce::to_string(ctx.vm, val)?;
-    let s = ctx.vm.strings.get_utf8(sid);
-    let dir = parse_selection_direction(s.as_str());
+    direction: Option<super::super::value::StringId>,
+) {
+    let dir = direction.map_or(SelectionDirection::None, |sid| {
+        parse_selection_direction(&ctx.vm.strings.get_utf8(sid))
+    });
     let dom = ctx.host().dom();
     if let Ok(mut state) = dom.world_mut().get::<&mut FormControlState>(entity) {
         state.selection_direction = dir;
     }
-    Ok(())
 }
 
 // -------------------------------------------------------------------------
@@ -297,6 +298,8 @@ pub(super) fn set_range_text(
     ctx: &mut NativeContext<'_>,
     entity: Entity,
     args: &[JsValue],
+    interface: &str,
+    elem_label: &str,
 ) -> Result<(), VmError> {
     let replacement_arg = args.first().copied().unwrap_or(JsValue::Undefined);
     let sid = super::super::coerce::to_string(ctx.vm, replacement_arg)?;
@@ -307,34 +310,25 @@ pub(super) fn set_range_text(
     // throw TypeError (ES `ToNumber` on BigInt is a hard error — see
     // `coerce::to_number`).  `Undefined` / missing → use the current
     // selection bounds.  The coerced values are UTF-16 code-unit
-    // offsets against the PRE-replacement value (converted below).
+    // offsets converted by the form layer against the pre-replacement value.
     let coerced_start = coerce_optional_clamp(ctx, args.get(1).copied())?;
     let coerced_end = coerce_optional_clamp(ctx, args.get(2).copied())?;
-    let dom = ctx.host().dom();
-    if let Ok(mut state) = dom.world_mut().get::<&mut FormControlState>(entity) {
-        let (cur_s, cur_e) = state.safe_selection_range();
-        // Provided start / end are UTF-16 code units against the
-        // pre-replacement value → convert to byte offsets here (where
-        // `state.value()` is still the old value).  Omitted args fall
-        // back to the current selection bounds, which are ALREADY byte
-        // offsets — these must NOT be converted (mixing a converted
-        // arg with an unconverted byte fallback is the hazard the
-        // per-arg `match` prevents).
-        let start = match coerced_start {
-            Some(u) => utf16_to_byte_offset(&state.value(), u),
-            None => cur_s,
-        };
-        let end = match coerced_end {
-            Some(u) => utf16_to_byte_offset(&state.value(), u),
-            None => cur_e,
-        };
-        state.set_selection(start, end);
-        // FormControlState exposes `replace_selection` directly,
-        // matching `elidex_form::selection::replace_selection` but
-        // accessible without the private-module re-export.
-        state.replace_selection_units(&replacement);
-    }
-    Ok(())
+    let result = ctx
+        .host()
+        .dom()
+        .world_mut()
+        .get::<&mut FormControlState>(entity)
+        .map_err(|_| SetRangeTextError::UnsupportedControl)
+        .and_then(|mut state| state.set_range_text(&replacement, coerced_start, coerced_end));
+    result.map_err(|err| match err {
+        SetRangeTextError::UnsupportedControl => {
+            unsupported_selection(ctx, "setRangeText", interface, elem_label)
+        }
+        SetRangeTextError::ReversedRange => VmError::dom_exception(
+            ctx.vm.well_known.dom_exc_index_size_error,
+            "The start offset exceeds the end offset",
+        ),
+    })
 }
 
 // -------------------------------------------------------------------------

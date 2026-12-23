@@ -97,7 +97,9 @@ fn mixed_block_text_content() {
 #[test]
 fn grid_container_dispatches() {
     let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
     let container = dom.create_element_ownerless_fixture("div", Attributes::default());
+    dom.append_child(doc, container);
     dom.world_mut().insert_one(
         container,
         ComputedStyle {
@@ -179,7 +181,9 @@ fn grid_nested_in_block() {
 #[test]
 fn grid_item_is_flex_container() {
     let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
     let grid = dom.create_element_ownerless_fixture("div", Attributes::default());
+    dom.append_child(doc, grid);
     dom.world_mut().insert_one(
         grid,
         ComputedStyle {
@@ -225,7 +229,9 @@ fn grid_item_is_flex_container() {
 #[test]
 fn inline_grid_dispatches_to_grid() {
     let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
     let container = dom.create_element_ownerless_fixture("div", Attributes::default());
+    dom.append_child(doc, container);
     dom.world_mut().insert_one(
         container,
         ComputedStyle {
@@ -263,7 +269,9 @@ fn inline_grid_dispatches_to_grid() {
 #[test]
 fn viewport_height_enables_root_percentage_height() {
     let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
     let root = dom.create_element_ownerless_fixture("div", Attributes::default());
+    dom.append_child(doc, root);
     dom.world_mut().insert_one(
         root,
         ComputedStyle {
@@ -287,7 +295,9 @@ fn viewport_height_enables_root_percentage_height() {
 #[test]
 fn table_dispatches_to_table_layout() {
     let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
     let table = dom.create_element_ownerless_fixture("table", Attributes::default());
+    dom.append_child(doc, table);
     dom.world_mut().insert_one(
         table,
         ComputedStyle {
@@ -397,7 +407,9 @@ fn table_is_block_level() {
 #[test]
 fn table_item_is_flex_container() {
     let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
     let table = dom.create_element_ownerless_fixture("table", Attributes::default());
+    dom.append_child(doc, table);
     dom.world_mut().insert_one(
         table,
         ComputedStyle {
@@ -465,7 +477,9 @@ fn table_item_is_flex_container() {
 #[test]
 fn orphan_row_wrapped_in_anonymous_table() {
     let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
     let div = dom.create_element_ownerless_fixture("div", Attributes::default());
+    dom.append_child(doc, div);
     dom.world_mut().insert_one(
         div,
         ComputedStyle {
@@ -504,7 +518,9 @@ fn orphan_row_wrapped_in_anonymous_table() {
 #[test]
 fn orphan_row_group_wrapped_in_anonymous_table() {
     let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
     let div = dom.create_element_ownerless_fixture("div", Attributes::default());
+    dom.append_child(doc, div);
     dom.world_mut().insert_one(
         div,
         ComputedStyle {
@@ -557,7 +573,9 @@ fn orphan_row_group_wrapped_in_anonymous_table() {
 #[test]
 fn orphan_row_in_grid_wrapped_in_anonymous_table() {
     let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
     let grid = dom.create_element_ownerless_fixture("div", Attributes::default());
+    dom.append_child(doc, grid);
     dom.world_mut().insert_one(
         grid,
         ComputedStyle {
@@ -599,7 +617,9 @@ fn orphan_row_in_grid_wrapped_in_anonymous_table() {
 #[test]
 fn orphan_row_in_flex_wrapped_in_anonymous_table() {
     let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
     let flex = dom.create_element_ownerless_fixture("div", Attributes::default());
+    dom.append_child(doc, flex);
     dom.world_mut().insert_one(
         flex,
         ComputedStyle {
@@ -645,7 +665,9 @@ fn orphan_row_in_flex_wrapped_in_anonymous_table() {
 #[test]
 fn orphan_cell_wrapped_in_anonymous_row_and_table() {
     let mut dom = EcsDom::new();
+    let doc = dom.create_document_root();
     let div = dom.create_element_ownerless_fixture("div", Attributes::default());
+    dom.append_child(doc, div);
     dom.world_mut().insert_one(
         div,
         ComputedStyle {
@@ -875,11 +897,10 @@ fn first_child_dispatch_uses_published_display_through_contents() {
     let font_db = FontDatabase::new();
     let input = LayoutInput {
         available_height_if_indefinite: None,
-        containing_width_definite: true,
+        basis: elidex_layout_block::PercentageBasis::horizontal(CssSize::definite(200., 150.)),
         item_context: elidex_layout_block::ItemContext::NormalFlow,
         assigned: elidex_layout_block::UsedAssignment::default(),
         containing: CssSize::definite(200., 150.),
-        containing_inline_size: 200.,
         offset: Point::ZERO,
         font_db: &font_db,
         depth: 0,

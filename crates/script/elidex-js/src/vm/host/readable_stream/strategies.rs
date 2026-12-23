@@ -45,15 +45,9 @@ fn extract_strategy_high_water_mark(
         JsValue::Undefined | JsValue::Null => None,
         JsValue::Object(obj_id) => {
             let key = PropertyKey::String(ctx.vm.well_known.high_water_mark);
-            match super::super::super::coerce::get_property(ctx.vm, obj_id, key) {
-                Some(prop) => match ctx.vm.resolve_property(prop, JsValue::Object(obj_id))? {
-                    // An explicitly-present `undefined` is treated
-                    // as missing per WebIDL dict member rules
-                    // (Copilot R10 — symmetry with omitted member).
-                    JsValue::Undefined => None,
-                    other => Some(other),
-                },
-                None => None,
+            match ctx.get_property_value(obj_id, key)? {
+                JsValue::Undefined => None,
+                other => Some(other),
             }
         }
         _ => {

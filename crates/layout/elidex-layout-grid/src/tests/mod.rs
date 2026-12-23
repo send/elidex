@@ -24,14 +24,16 @@ fn do_layout_grid(
 ) -> LayoutBox {
     let input = LayoutInput {
         available_height_if_indefinite: None,
-        containing_width_definite: true,
+        basis: elidex_layout_block::PercentageBasis::horizontal(CssSize {
+            width: containing_width,
+            height: containing_height,
+        }),
         item_context: elidex_layout_block::ItemContext::NormalFlow,
         assigned: elidex_layout_block::UsedAssignment::default(),
         containing: CssSize {
             width: containing_width,
             height: containing_height,
         },
-        containing_inline_size: containing_width,
         offset,
         font_db,
         depth,
@@ -52,6 +54,7 @@ mod baseline;
 mod blockification;
 mod fragmentation;
 mod placement;
+mod references;
 mod subgrid;
 mod track_sizing;
 mod writing_mode;

@@ -25,7 +25,9 @@ pub(crate) use elidex_plugin::Rect;
 
 use crate::{sanitize, try_get_style, MAX_LAYOUT_DEPTH};
 
-pub use layout::{layout_absolutely_positioned, layout_positioned_children};
+pub use layout::{
+    layout_absolutely_positioned, layout_positioned_children, lays_out_fixed_descendants,
+};
 
 // Re-export constraint types for tests.
 #[cfg(test)]
@@ -61,6 +63,21 @@ pub fn resolve_offset(dim: &Dimension, containing: f32) -> Option<f32> {
 #[must_use]
 pub fn is_absolutely_positioned(style: &ComputedStyle) -> bool {
     matches!(style.position, Position::Absolute | Position::Fixed)
+}
+
+/// Whether this box owns the positioned descendants collected below it.
+/// Replaced boxes have no participating descendants. CSS Transforms 1
+/// #transformable-element excludes ordinary inline boxes and table columns.
+#[must_use]
+pub fn owns_positioned_descendants(style: &ComputedStyle) -> bool {
+    !matches!(
+        style.display,
+        Display::None
+            | Display::Contents
+            | Display::Inline
+            | Display::TableColumn
+            | Display::TableColumnGroup
+    ) && (style.position != Position::Static || style.has_transform)
 }
 
 /// Build a static-position map for absolutely positioned children.
@@ -202,27 +219,8 @@ fn collect_inner(
         match style.position {
             Position::Absolute => abs.push(child),
             Position::Fixed => fixed.push(child),
-            Position::Relative | Position::Sticky => {
-                if style.display == Display::Contents {
-                    // display:contents doesn't generate a box → not a CB.
-                    collect_inner(dom, child, abs, fixed, depth + 1);
-                }
-                // else: positioned + generates box → this child owns its own abs children.
-                // If it also has transform it owns fixed children too, but that's
-                // handled by its own layout_positioned_children call.
-            }
-            Position::Static => {
-                if style.has_transform && style.display != Display::Contents {
-                    // CSS Transforms L1 §2: a transform establishes a containing
-                    // block for all descendants, including fixed-positioned ones.
-                    // Stop fixed collection here — this element will handle its own
-                    // fixed descendants via layout_positioned_children.
-                    // Absolute children are also owned by this transform element,
-                    // but we still collect them for the nearest positioned ancestor
-                    // since absolute CB resolution is position-based in current arch.
-                    collect_inner(dom, child, abs, &mut Vec::new(), depth + 1);
-                } else {
-                    // Static child → transparent, continue scan.
+            Position::Relative | Position::Sticky | Position::Static => {
+                if !owns_positioned_descendants(&style) {
                     collect_inner(dom, child, abs, fixed, depth + 1);
                 }
             }

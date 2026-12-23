@@ -329,6 +329,7 @@ fn paged_consumable_clipping_uses_the_all_column_union_clip() {
         scroll_offset: elidex_plugin::Vector::<f32>::ZERO,
         counter_state: elidex_style::counter::CounterState::new(),
         paged: true,
+        canvas_source: None,
         // Legacy paged renderer: paged with NO generation filter (the R8-F2 path).
         expected_generation: None,
         continuation_entities: None,

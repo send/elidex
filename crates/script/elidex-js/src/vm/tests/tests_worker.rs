@@ -291,7 +291,7 @@ fn add_event_listener_message_receives_in_order() {
 // ---------------------------------------------------------------------------
 
 /// Build a 200 response for `url` with `content_type` and `body`.
-fn js_response(url: &str, content_type: &str, body: &'static [u8]) -> NetResponse {
+pub(super) fn js_response(url: &str, content_type: &str, body: &'static [u8]) -> NetResponse {
     let parsed = Url::parse(url).expect("valid URL");
     NetResponse {
         status: 200,
@@ -341,6 +341,44 @@ fn import_scripts_fetches_validates_and_runs() {
         // Explicit SameOrigin mode (not the NoCors default) so the broker
         // applies CORS/same-origin gating (F-R7-1).
         assert_eq!(req.mode, elidex_net::RequestMode::SameOrigin);
+    });
+}
+
+/// Every URL is converted and parsed before the first one is fetched (HTML §10.3.1 step 5).
+#[test]
+fn import_scripts_parses_every_url_first() {
+    let helper = "https://example.com/app/helper.js";
+    for (second, error) in [
+        ("'http://['", "SyntaxError"),
+        ("{ toString() { throw { name: 'thrown' } } }", "thrown"),
+    ] {
+        with_worker_vm("", WORKER_URL, true, |vm| {
+            let response = js_response(helper, "text/javascript", b"globalThis.imported = 1;");
+            let handle = Rc::new(NetworkHandle::mock_with_responses(vec![(
+                Url::parse(helper).unwrap(),
+                Ok(response),
+            )]));
+            vm.install_network_handle(handle.clone());
+            vm.eval(&format!(
+                "try {{ importScripts('helper.js', {second}); }} catch (e) {{ globalThis.e = e; }}"
+            ))
+            .unwrap();
+            assert!(
+                eval_bool_on(vm, &format!("e.name === '{error}'")),
+                "{error}"
+            );
+            assert!(
+                eval_bool_on(vm, "typeof imported === 'undefined'"),
+                "{error}"
+            );
+            assert!(handle.drain_recorded_requests().is_empty(), "{error}");
+        });
+    }
+    with_worker_vm("", WORKER_URL, true, |vm| {
+        vm.install_network_handle(Rc::new(NetworkHandle::mock_with_responses(vec![])));
+        let source = "try { importScripts('http://['); false } \
+                      catch (e) { e instanceof DOMException }";
+        assert!(eval_bool_on(vm, source));
     });
 }
 
@@ -684,5 +722,23 @@ fn post_message_throwing_getter_propagates_original_error() {
             ),
             "DataCloneError"
         );
+    });
+}
+
+#[test]
+fn index_width_import_scripts_reports_the_local_limit_and_recovers() {
+    let helper = "https://example.com/app/big.js";
+    let mut response = js_response(helper, "application/javascript", b"");
+    response.body = bytes::Bytes::from(super::tests_index_width::too_many_locals());
+    with_worker_vm("", WORKER_URL, true, |vm| {
+        vm.install_network_handle(Rc::new(NetworkHandle::mock_with_responses(vec![(
+            Url::parse(helper).unwrap(),
+            Ok(response),
+        )])));
+        vm.eval(
+            "try { importScripts('big.js'); } catch (e) { postMessage(e.name); } postMessage(6*7);",
+        )
+        .unwrap();
+        assert_eq!(vm.inner.worker_outgoing, [r#""RangeError""#, "42"]);
     });
 }

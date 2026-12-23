@@ -4,7 +4,7 @@
 use cssparser::{Parser, Token};
 use elidex_plugin::CssValue;
 
-use elidex_plugin::css_resolve::strict::parse_length_or_percentage;
+use elidex_plugin::css_resolve::strict::parse_non_negative_length_or_percentage;
 
 use super::{parse_value_property, single_decl, try_parse_keyword, Declaration};
 
@@ -27,7 +27,7 @@ pub(super) fn parse_font_size(input: &mut Parser) -> Vec<Declaration> {
         return single_decl("font-size", CssValue::Keyword(kw));
     }
     // Fall back to length/percentage.
-    parse_value_property(input, "font-size", parse_length_or_percentage)
+    parse_value_property(input, "font-size", parse_non_negative_length_or_percentage)
 }
 
 pub(super) fn parse_font_weight(input: &mut Parser) -> Vec<Declaration> {
@@ -71,7 +71,11 @@ pub(super) fn parse_line_height(input: &mut Parser) -> Vec<Declaration> {
         return decls;
     }
     // Fall back to length/percentage.
-    parse_value_property(input, "line-height", parse_length_or_percentage)
+    parse_value_property(
+        input,
+        "line-height",
+        parse_non_negative_length_or_percentage,
+    )
 }
 
 /// Parse the `font` shorthand property (CSS Fonts Level 3 section 4).
@@ -186,7 +190,7 @@ fn parse_font_size_value(input: &mut Parser) -> Result<CssValue, ()> {
     if let Ok(kw) = input.try_parse(|i| try_parse_keyword(i, FONT_SIZE_KEYWORDS).map_err(|_| ())) {
         return Ok(CssValue::Keyword(kw));
     }
-    parse_length_or_percentage(input)
+    parse_non_negative_length_or_percentage(input)
 }
 
 /// Parse a line-height value (keyword `normal`, unitless number, or length/percentage).
@@ -205,7 +209,7 @@ fn parse_line_height_value(input: &mut Parser) -> Result<CssValue, ()> {
     }) {
         return Ok(val);
     }
-    parse_length_or_percentage(input)
+    parse_non_negative_length_or_percentage(input)
 }
 
 /// Parse a comma-separated font-family list, returning `CssValue::List`.

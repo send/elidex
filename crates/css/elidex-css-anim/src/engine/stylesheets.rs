@@ -7,7 +7,7 @@ use std::{
     sync::{Arc, Weak},
 };
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct SheetCapture {
     version: Weak<Stylesheet>,
     rules: Vec<Arc<IndexedRule>>,
@@ -52,8 +52,7 @@ impl AnimationEngine {
         {
             return;
         }
-        let mut previous: HashMap<_, _> = self
-            .sheets
+        let mut previous: HashMap<_, _> = Arc::make_mut(&mut self.sheets)
             .drain(..)
             .map(|s| (s.version.as_ptr(), s))
             .collect();
@@ -68,14 +67,14 @@ impl AnimationEngine {
     }
 
     fn install_captures(&mut self, captures: Vec<SheetCapture>) {
-        self.stylesheet_rules.clear();
+        let mut rules = HashMap::new();
         for capture in &captures {
             for indexed in &capture.rules {
-                self.standalone.remove(&indexed.rule.name);
-                self.stylesheet_rules
-                    .insert(indexed.rule.name.clone(), Arc::clone(indexed));
+                Arc::make_mut(&mut self.standalone).remove(&indexed.rule.name);
+                rules.insert(indexed.rule.name.clone(), Arc::clone(indexed));
             }
         }
-        self.sheets = captures;
+        self.sheets = Arc::new(captures);
+        self.stylesheet_rules = Arc::new(rules);
     }
 }

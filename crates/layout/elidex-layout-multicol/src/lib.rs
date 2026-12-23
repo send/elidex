@@ -10,19 +10,19 @@ mod fill;
 use elidex_ecs::{EcsDom, Entity, InlineFlow};
 use elidex_layout_block::inline::reposition_atomic_box;
 use elidex_layout_block::{
-    adjust_min_max_for_border_box, clamp_min_max, composed_children_flat, resolve_dimension_value,
-    resolve_padding, sanitize_border, ChildLayoutFn, LayoutInput, LayoutOutcome,
+    clamp_min_max, composed_children_flat, resolve_dimension_value, resolve_padding,
+    sanitize_border, ChildLayoutFn, LayoutInput, LayoutOutcome,
 };
 use elidex_plugin::{
-    BoxSizing, ColumnFill, ColumnSpan, ComputedStyle, CssSize, Dimension, Display, EdgeSizes,
-    Float, LayoutBox, MulticolInfo, Point, Position, Rect, Size, Vector, WritingModeContext,
+    ColumnFill, ColumnSpan, ComputedStyle, CssSize, Display, EdgeSizes, Float, InlineClientRects,
+    LayoutBox, MulticolInfo, Point, Position, Rect, Size, Vector, WritingModeContext,
 };
 
 use algo::{compute_column_geometry, ColumnGeometry};
 use fill::{fill_columns_balanced, fill_columns_sequential, ColumnFillEnv};
 
 /// Segment of children between `column-span: all` elements.
-enum Segment {
+pub enum Segment {
     /// Normal children to be laid out across columns.
     Normal(Vec<Entity>),
     /// A `column-span: all` element that spans the full container width.
@@ -54,18 +54,16 @@ pub fn layout_multicol(
     let wm = WritingModeContext::new(style.writing_mode, style.direction);
     let is_horizontal = wm.is_horizontal();
 
-    let (assigned_inline, assigned_block) = input.assigned.axes(is_horizontal);
+    let assigned_inline = input.assigned.axis(is_horizontal).used;
+    let assigned_block = input.assigned.axis(!is_horizontal);
 
     // --- Resolve box model ---
-    let containing_inline = input.containing_inline_size;
+    let containing_inline = input.basis.inline().unwrap_or(0.0);
     let padding = resolve_padding(&style, containing_inline);
     let border = sanitize_border(&style);
     let i_pb = elidex_layout_block::inline_pb(&wm, &padding, &border);
 
-    let margin = input.assigned.margins(elidex_layout_block::resolve_margins(
-        &style,
-        containing_inline,
-    ));
+    let margin = input.assigned.resolved_margins(&style, containing_inline);
     let EdgeSizes {
         top: margin_top,
         right: margin_right,
@@ -85,43 +83,14 @@ pub fn layout_multicol(
             input.containing.height_or_width()
         };
 
-        // --- Resolve inline-size ---
-        let inline_size_dim = if is_horizontal {
-            style.width
+        let axis = elidex_layout_block::block::AxisSizing::new(&style, is_horizontal);
+        let reference = if is_horizontal {
+            input.basis.size.width
         } else {
-            style.height
+            input.basis.size.height
         };
-        let inline_extra = margin_inline_start + margin_inline_end + i_pb;
-        let auto_inline = (available_inline - inline_extra).max(0.0);
-        let mut content_inline =
-            resolve_dimension_value(inline_size_dim, available_inline, auto_inline).max(0.0);
-        // box-sizing: border-box — subtract inline p+b from specified inline-size.
-        if style.box_sizing == BoxSizing::BorderBox {
-            if let Dimension::Length(_) | Dimension::Percentage(_) = inline_size_dim {
-                content_inline = (content_inline - i_pb).max(0.0);
-            }
-        }
-        // Apply min/max inline-size constraints.
-        let (min_inline_dim, max_inline_dim) = if is_horizontal {
-            (style.min_width, style.max_width)
-        } else {
-            (style.min_height, style.max_height)
-        };
-        {
-            let mut min_i =
-                elidex_layout_block::resolve_min_max(min_inline_dim, containing_inline, 0.0);
-            let mut max_i = elidex_layout_block::resolve_min_max(
-                max_inline_dim,
-                containing_inline,
-                f32::INFINITY,
-            );
-            if style.box_sizing == BoxSizing::BorderBox {
-                adjust_min_max_for_border_box(&mut min_i, &mut max_i, i_pb);
-            }
-            content_inline = clamp_min_max(content_inline, min_i, max_i);
-        }
-
-        content_inline
+        let auto = (available_inline - margin_inline_start - margin_inline_end - i_pb).max(0.);
+        axis.constrained(axis.preferred(reference, auto, i_pb), reference, i_pb)
     });
 
     let content_origin = Point::new(
@@ -140,26 +109,15 @@ pub fn layout_multicol(
 
     // --- Height determination ---
     let containing_block = if is_horizontal {
-        input.containing.height
+        input.basis.size.height
     } else {
-        Some(input.containing.width)
+        input.basis.size.width
     };
-    let definite_height = assigned_block
-        .or_else(|| resolve_definite_block_size(&style, containing_block, &padding, &border, wm));
-
-    // Resolve max-block-size for balanced fill upper bound.
-    let max_block_dim = if is_horizontal {
-        style.max_height
-    } else {
-        style.max_width
-    };
-    let containing_for_minmax = if is_horizontal {
-        input.containing.height_or_zero()
-    } else {
-        input.containing.width
-    };
-    let max_block_size =
-        elidex_layout_block::resolve_min_max(max_block_dim, containing_for_minmax, f32::INFINITY);
+    let axis = elidex_layout_block::block::AxisSizing::new(&style, !is_horizontal);
+    let pb = elidex_layout_block::block_pb(&wm, &padding, &border);
+    let (min_block, max_block_size) = axis.limits(containing_block, pb);
+    let definite_height =
+        assigned_block.reference_or_else(|| axis.definite_content_size(containing_block, pb));
 
     // --- Collect children and split into segments ---
     let children = composed_children_flat(dom, entity);
@@ -226,22 +184,33 @@ pub fn layout_multicol(
                 };
                 let spanner_input = LayoutInput {
                     available_height_if_indefinite: None,
-                    containing_width_definite: true,
+                    basis: elidex_layout_block::PercentageBasis::new(
+                        if is_horizontal {
+                            Some(content_inline)
+                        } else {
+                            definite_height
+                        },
+                        if is_horizontal {
+                            definite_height
+                        } else {
+                            Some(content_inline)
+                        },
+                        style.writing_mode,
+                    ),
                     item_context: elidex_layout_block::ItemContext::NormalFlow,
                     assigned: elidex_layout_block::UsedAssignment::default(),
                     containing: CssSize {
                         width: if is_horizontal {
                             content_inline
                         } else {
-                            input.containing.width
+                            definite_height.unwrap_or(input.containing.width)
                         },
                         height: if is_horizontal {
-                            input.containing.height
+                            definite_height
                         } else {
                             Some(content_inline)
                         },
                     },
-                    containing_inline_size: content_inline,
                     offset: Point::new(spanner_x, spanner_y),
                     font_db: input.font_db,
                     depth: input.depth + 1,
@@ -268,17 +237,10 @@ pub fn layout_multicol(
     }
 
     // --- Resolve final block size ---
-    let content_block = definite_height.unwrap_or(block_cursor);
-
-    // Apply min/max block-size constraints.
-    let min_block_dim = if is_horizontal {
-        style.min_height
-    } else {
-        style.min_width
-    };
-    let min_block = elidex_layout_block::resolve_min_max(min_block_dim, containing_for_minmax, 0.0);
-    let final_block =
-        assigned_block.unwrap_or_else(|| clamp_min_max(content_block, min_block, max_block_size));
+    let final_block = assigned_block
+        .used
+        .or(definite_height)
+        .unwrap_or_else(|| clamp_min_max(block_cursor, min_block, max_block_size));
 
     // --- Build LayoutBox ---
     let (phys_width, phys_height) = if is_horizontal {
@@ -309,7 +271,8 @@ pub fn layout_multicol(
 
     // --- Layout positioned descendants ---
     let is_root = dom.get_parent(entity).is_none();
-    let is_cb = style.position != Position::Static || is_root || style.has_transform;
+    let is_cb = !input.is_probe
+        && (is_root || elidex_layout_block::positioned::owns_positioned_descendants(&style));
     if is_cb {
         let pb = lb.padding_box();
         let pos_env = elidex_layout_block::LayoutEnv::from_input(input, layout_child);
@@ -413,6 +376,18 @@ fn position_column_fragments(
     let own: std::collections::HashSet<Entity> = frags
         .iter()
         .flat_map(|f| f.box_snapshots.iter().map(|s| s.entity))
+        .collect();
+    // The inline content of the multicol itself can be split too. It has no box fragments;
+    // the shift must not move its line rectangles either, which are in several columns.
+    let split: std::collections::HashSet<Entity> = frags
+        .iter()
+        .filter(|f| f.splits_run)
+        .flat_map(|f| f.children.iter().copied())
+        .filter(|&child| {
+            !elidex_layout_block::try_get_style(dom, child)
+                .is_some_and(|style| elidex_layout_block::block::is_block_level(style.display))
+        })
+        .chain(own)
         .collect();
     // Axis the atomic reposition projects inline↔physical onto (C-2), from the
     // multicol element's own `wm` (`style.writing_mode`). This is the SAME axis the
@@ -529,6 +504,13 @@ fn position_column_fragments(
                 // pruned from the per-column shift (`atomic_exclude`), so each is moved
                 // exactly once, here, to its born-absolute target.
                 reposition_midbreak_atomics(dom, snap, inline_offset, is_vertical);
+                for &element in &snap.line_rects {
+                    if let Ok(mut rects) = dom.world_mut().get::<&mut InlineClientRects>(element) {
+                        for rect in &mut rects.0 {
+                            rect.origin += delta;
+                        }
+                    }
+                }
             }
         }
 
@@ -562,7 +544,7 @@ fn position_column_fragments(
             dom,
             &frag.children,
             delta,
-            &own,
+            &split,
             &atomic_exclude,
             is_probe,
         );
@@ -643,7 +625,8 @@ fn reposition_midbreak_atomics(
 ///
 /// Absolutely/fixedly positioned children are excluded from column content
 /// entirely — they are laid out separately via `layout_positioned_children`.
-fn split_segments(dom: &EcsDom, children: &[Entity]) -> Vec<Segment> {
+#[must_use]
+pub fn split_segments(dom: &EcsDom, children: &[Entity]) -> Vec<Segment> {
     let mut segments = Vec::new();
     let mut current_normal: Vec<Entity> = Vec::new();
 
@@ -687,44 +670,6 @@ fn split_segments(dom: &EcsDom, children: &[Entity]) -> Vec<Segment> {
     }
 
     segments
-}
-
-/// Resolve a definite block-size for the multicol container.
-///
-/// Returns `Some(content_height)` for explicit `height`/`width` (depending on
-/// writing mode), `None` for `auto`.
-fn resolve_definite_block_size(
-    style: &ComputedStyle,
-    containing_block: Option<f32>,
-    padding: &EdgeSizes,
-    border: &EdgeSizes,
-    wm: WritingModeContext,
-) -> Option<f32> {
-    let block_size_dim = if wm.is_horizontal() {
-        style.height
-    } else {
-        style.width
-    };
-    let b_pb = elidex_layout_block::block_pb(&wm, padding, border);
-
-    match block_size_dim {
-        Dimension::Length(px) if px.is_finite() => {
-            if style.box_sizing == BoxSizing::BorderBox {
-                Some((px - b_pb).max(0.0))
-            } else {
-                Some(px)
-            }
-        }
-        Dimension::Percentage(pct) => containing_block.map(|cb| {
-            let resolved = cb * pct / 100.0;
-            if style.box_sizing == BoxSizing::BorderBox {
-                (resolved - b_pb).max(0.0)
-            } else {
-                resolved
-            }
-        }),
-        _ => None,
-    }
 }
 
 #[cfg(test)]

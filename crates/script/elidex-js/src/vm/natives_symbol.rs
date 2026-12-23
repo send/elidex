@@ -1,8 +1,8 @@
 //! Native implementations of Symbol, Array iterator, and Object.prototype.toString.
 
 use super::value::{
-    ArrayIterState, JsValue, NativeContext, Object, ObjectKind, PropertyKey, PropertyStorage,
-    StringIterState, SymbolId, VmError,
+    JsValue, NativeContext, Object, ObjectKind, PropertyKey, PropertyStorage, StringIterState,
+    SymbolId, VmError,
 };
 
 // -- Symbol constructor & methods -------------------------------------------
@@ -138,102 +138,66 @@ pub(super) fn native_iterator_self(
 
 // -- Array iterator (Symbol.iterator protocol) --------------------------------
 
-/// `Array.prototype[Symbol.iterator]()` — creates an ArrayIterator.
-///
-/// Methods (`next`, `@@iterator`) live on the shared array iterator
-/// prototype registered during VM initialisation, so individual
-/// iterator objects carry no per-instance function allocations.
-pub(super) fn native_array_values(
-    ctx: &mut NativeContext<'_>,
-    this: JsValue,
-    _args: &[JsValue],
-) -> Result<JsValue, VmError> {
-    let JsValue::Object(arr_id) = this else {
-        return Err(VmError::type_error(
-            "Array.prototype[Symbol.iterator] called on non-object",
-        ));
-    };
-    if !matches!(ctx.get_object(arr_id).kind, ObjectKind::Array { .. }) {
-        return Err(VmError::type_error(
-            "Array.prototype[Symbol.iterator] called on non-array",
-        ));
-    }
-    let iter_obj = ctx.alloc_object(Object {
-        kind: ObjectKind::ArrayIterator(ArrayIterState {
-            array_id: arr_id,
-            index: 0,
-            kind: 0, // Values
-        }),
-        storage: PropertyStorage::shaped(super::shape::ROOT_SHAPE),
-        prototype: ctx.vm.array_iterator_prototype,
-        extensible: true,
-    });
-    Ok(JsValue::Object(iter_obj))
-}
-
 /// `ArrayIterator.prototype.next()` — returns `{ value, done }`.
 pub(super) fn native_array_iterator_next(
     ctx: &mut NativeContext<'_>,
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
+    let error = || VmError::type_error("Array Iterator.next called on incompatible receiver");
     let JsValue::Object(iter_id) = this else {
+        return Err(error());
+    };
+    let ObjectKind::ArrayIterator(state) = &ctx.get_object(iter_id).kind else {
+        return Err(error());
+    };
+    let Some(id) = state.array_id else {
         return create_iter_result(ctx, JsValue::Undefined, true);
     };
-    let (array_id, idx, kind) = {
-        let iter_obj = ctx.get_object(iter_id);
-        if let ObjectKind::ArrayIterator(state) = &iter_obj.kind {
-            (state.array_id, state.index, state.kind)
-        } else {
-            return create_iter_result(ctx, JsValue::Undefined, true);
-        }
-    };
-    let len = match &ctx.get_object(array_id).kind {
-        ObjectKind::Array { elements } => Some(elements.len()),
+    let (index, kind) = (state.index, state.kind);
+    // A reentrant length getter can finish the iterator and clear array_id.
+    let mut roots = ctx.vm.push_stack_scope();
+    roots.stack.extend([this, JsValue::Object(id)]);
+    let ctx = &mut NativeContext::new_call(&mut roots);
+    // ECMA-262 §23.1.5.2.1. Length can throw before the index advances.
+    let len = match ctx.get_object(id).kind {
+        ref kind @ ObjectKind::Array { .. } => kind.array_len().expect("Array") as u64,
         #[cfg(feature = "engine")]
-        &ObjectKind::TypedArray {
+        ObjectKind::TypedArray {
+            buffer_id,
             byte_length,
             element_kind,
             ..
         } => {
-            // TypedArray iteration reuses `ArrayIterState` with
-            // `array_id` pointing at the TypedArray instance.  The
-            // element count is byte_length / bpe — computed here
-            // so the value-fetch path below (`get_element`) sees
-            // the correct length and defers to the TypedArray
-            // integer-indexed get (installed in C3).
-            let bpe = u32::from(element_kind.bytes_per_element());
-            Some((byte_length / bpe) as usize)
+            if super::host::array_buffer::is_detached_buffer(ctx.vm, buffer_id) {
+                return Err(VmError::type_error("Detached TypedArray iterator"));
+            }
+            u64::from(byte_length / u32::from(element_kind.bytes_per_element()))
         }
-        _ => None,
+        _ => super::array_like::length(ctx.vm, id)?,
     };
-    let (value, done) = if let Some(len) = len {
-        if idx < len {
-            let idx_val = super::natives_array::index_to_number(idx);
-            let val = match kind {
-                1 => idx_val, // Keys
-                2 => {
-                    // Entries: [index, value]
-                    let elem = ctx.vm.get_element(JsValue::Object(array_id), idx_val)?;
-                    let pair = vec![idx_val, elem];
-                    super::natives_array::create_array(ctx, pair)
-                }
-                _ => ctx.vm.get_element(JsValue::Object(array_id), idx_val)?, // Values
-            };
-            (val, false)
-        } else {
-            (JsValue::Undefined, true)
-        }
-    } else {
-        (JsValue::Undefined, true)
+    let ObjectKind::ArrayIterator(state) = &mut ctx.get_object_mut(iter_id).kind else {
+        unreachable!()
     };
-    if !done {
-        let iter_obj = ctx.get_object_mut(iter_id);
-        if let ObjectKind::ArrayIterator(state) = &mut iter_obj.kind {
-            state.index += 1;
-        }
+    if index >= len {
+        state.array_id = None;
+        return create_iter_result(ctx, JsValue::Undefined, true);
     }
-    create_iter_result(ctx, value, done)
+    // A throwing or reentrant getter must see the advanced cursor.
+    state.index = index + 1;
+    let key = super::array_like::number(index);
+    let value = if kind == 1 {
+        key
+    } else {
+        let item = roots.get_element(JsValue::Object(id), key)?;
+        if kind == 2 {
+            JsValue::Object(roots.create_array_object(vec![key, item]))
+        } else {
+            item
+        }
+    };
+    roots.stack.push(value);
+    Ok(JsValue::Object(roots.create_iter_result(value, false)))
 }
 
 // -- Object.prototype.toString (ECMA-262 §20.1.3.6) -----------------------
@@ -357,11 +321,8 @@ pub(super) fn native_string_iterator(
     this: JsValue,
     _args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    let JsValue::String(sid) = this else {
-        return Err(VmError::type_error(
-            "String.prototype[Symbol.iterator] called on non-string",
-        ));
-    };
+    // ECMA-262 §22.1.3.36 steps 2–3, before creating the iterator.
+    let sid = super::natives_string::coerce_this_string(ctx, this)?;
     let iter_obj = ctx.alloc_object(Object {
         kind: ObjectKind::StringIterator(StringIterState {
             string_id: sid,

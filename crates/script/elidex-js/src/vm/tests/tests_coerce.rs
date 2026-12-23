@@ -578,3 +578,32 @@ fn to_index_u64_undefined_via_to_number_pipeline_returns_zero() {
     let mut vm = Vm::new();
     assert_eq!(try_to_index_u64(&mut vm, JsValue::Undefined).unwrap(), 0);
 }
+
+#[test]
+fn abstract_eq_nullish_does_not_convert_objects() {
+    assert!(super::eval_bool(
+        "
+        var calls = 0;
+        var obj = {valueOf() { calls++; return 1; }};
+        !(obj == null) && !(undefined == obj) && !(null == obj) &&
+          !(obj == undefined) && calls === 0;
+    "
+    ));
+}
+
+#[test]
+fn abstract_eq_symbol_converts_object_in_either_order() {
+    assert!(super::eval_bool(
+        "
+        var s = Symbol('s'), box = Object(s);
+        s == box && box == s && !(Symbol('s') == box);
+    "
+    ));
+    super::eval_throws(
+        "
+        var obj = {};
+        obj[Symbol.toPrimitive] = function() { throw new Error('conversion'); };
+        Symbol() == obj;
+    ",
+    );
+}

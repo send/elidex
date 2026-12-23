@@ -25,6 +25,16 @@ pub(crate) const DENSE_ARRAY_LEN_LIMIT: usize = 1 << 27;
 /// Separate from array limit since strings are denser (2 bytes/unit vs 16 bytes/JsValue).
 pub(crate) const STRING_LEN_LIMIT: usize = 1 << 24;
 
+/// VM-defined limit for bytecode argument layout and bound argument joins.
+pub(super) const MAX_CALL_ARGS: usize = 65_536;
+
+pub(super) fn checked_arg_count(prefix: usize, tail: usize) -> Result<usize, VmError> {
+    prefix
+        .checked_add(tail)
+        .filter(|&count| count <= MAX_CALL_ARGS)
+        .ok_or_else(|| VmError::range_error("Too many call arguments"))
+}
+
 impl VmInner {
     /// Collect every value produced by `iterator` into a `Vec`.  Caps at
     /// [`DENSE_ARRAY_LEN_LIMIT`] to prevent a hostile user iterator from
@@ -33,50 +43,34 @@ impl VmInner {
     ///
     /// GC-safe against user-defined `.next()` methods: the iterator and
     /// each collected value are pushed onto `self.stack` while iteration
-    /// runs, so a GC cycle triggered by user code inside `iter_next` sees
+    /// runs, so a GC cycle triggered by user code inside `iter_next_with_method` sees
     /// them as roots.  Mirrors the pattern in
     /// [`Self::op_iterator_rest`].  The returned `Vec` is not itself a
     /// GC root; callers that allocate further before the values are
     /// placed into a GC-reachable container must re-root (or pass the
     /// `Vec` to [`Self::create_array_object`], which roots internally).
     pub(crate) fn collect_iterator(&mut self, iterator: JsValue) -> Result<Vec<JsValue>, VmError> {
-        let iter_slot = self.stack.len();
-        self.stack.push(iterator);
-        let values_start = self.stack.len();
-        loop {
-            let iter = self.stack[iter_slot]; // re-read in case stack moved
-            match self.iter_next(iter) {
-                Ok(Some(v)) => {
-                    if self.stack.len() - values_start >= DENSE_ARRAY_LEN_LIMIT {
-                        // §7.4.11: abrupt completion during iteration must
-                        // call IteratorClose (`.return()`).  Drop
-                        // collected values first but keep `iter` rooted
-                        // for the .return() call; if that call itself
-                        // throws, its error takes precedence over the
-                        // range-error we'd otherwise surface.
-                        self.stack.truncate(values_start);
-                        let close_result = self.iter_close(iter);
-                        self.stack.truncate(iter_slot);
-                        return Err(close_result.err().unwrap_or_else(|| {
-                            VmError::range_error("iterable exceeds implementation limit")
-                        }));
-                    }
-                    self.stack.push(v);
-                }
-                Ok(None) => break,
-                Err(e) => {
-                    // Err from `iter_next` means the iterator's own
-                    // `.next()` threw — the iterator is abandoned as-is,
-                    // no IteratorClose (per spec, an iterator that
-                    // threw is not closed again).
-                    self.stack.truncate(iter_slot);
-                    return Err(e);
-                }
+        let (mut frame, next) = self.root_iterator(iterator)?;
+        frame.collect_remaining(iterator, next, "iterable exceeds implementation limit")
+    }
+
+    /// Caller keeps both record fields rooted until the last step returns.
+    pub(super) fn collect_remaining(
+        &mut self,
+        iterator: JsValue,
+        next: JsValue,
+        limit_error: &'static str,
+    ) -> Result<Vec<JsValue>, VmError> {
+        let mut frame = self.push_stack_scope();
+        let start = frame.stack.len();
+        while let Some(value) = frame.iter_next_with_method(iterator, next)? {
+            if frame.stack.len() - start >= DENSE_ARRAY_LEN_LIMIT {
+                frame.stack.truncate(start);
+                return Err(frame.close_on_throw(iterator, VmError::range_error(limit_error)));
             }
+            frame.stack.push(value);
         }
-        let out = self.stack[values_start..].to_vec();
-        self.stack.truncate(iter_slot);
-        Ok(out)
+        Ok(frame.stack[start..].to_vec())
     }
 }
 
@@ -232,7 +226,7 @@ impl VmInner {
                 // Object, including primitive wrappers — a user-defined
                 // Symbol.toPrimitive on a wrapper must be honored.
                 let to_prim_key = PropertyKey::Symbol(self.well_known_symbols.to_primitive);
-                let exotic_to_prim = match get_property(self, obj_id, to_prim_key) {
+                let exotic_to_prim = match self.lookup_property(obj_id, to_prim_key)? {
                     Some(PropertyResult::Data(v)) => Some(v),
                     Some(PropertyResult::Getter(g)) => Some(self.call(g, val, &[])?),
                     None => None,
@@ -311,7 +305,7 @@ impl VmInner {
             ]
         };
         for key in method_keys {
-            let method = match get_property(self, obj_id, key) {
+            let method = match self.lookup_property(obj_id, key)? {
                 Some(PropertyResult::Data(v)) => v,
                 Some(PropertyResult::Getter(g)) => self.call(g, val, &[])?,
                 None => continue,
@@ -415,6 +409,16 @@ impl VmInner {
             JsValue::Symbol(sid) => Ok(PropertyKey::Symbol(sid)),
             other => Ok(PropertyKey::String(to_string(self, other)?)),
         }
+    }
+
+    /// ECMA-262 §7.1.21 ToPropertyKey: ToPrimitive with hint string (step 1),
+    /// then a Symbol is the key itself (step 2) and anything else its
+    /// ToString (step 3).  ToPrimitive can run script, so the caller keeps
+    /// `value` rooted.
+    #[allow(clippy::wrong_self_convention)] // matches the abstract operation name
+    pub(crate) fn to_property_key(&mut self, value: JsValue) -> Result<PropertyKey, VmError> {
+        let primitive = self.to_primitive(value, "string")?;
+        self.make_property_key(primitive)
     }
 }
 
@@ -538,7 +542,7 @@ impl VmInner {
     /// statement has a finally clause — the compiler emits a valid
     /// `finally_ip` for every such handler (including the
     /// try/finally-without-catch layout).  `None` means the original
-    /// bytecode encoded `0xFFFF` for the no-slot sentinel.
+    /// bytecode encoded `u32::MAX` for the no-slot sentinel.
     pub(super) fn route_to_next_finally(
         &mut self,
         completion: super::value::FrameCompletion,
@@ -659,25 +663,24 @@ impl VmInner {
 // ---------------------------------------------------------------------------
 
 impl VmInner {
-    /// Call `iterator.next()` and return `Some(value)` if not done,
-    /// or `None` when the iterator is exhausted (`done=true`).
-    /// Returns `Err(TypeError)` for protocol violations.
-    pub(crate) fn iter_next(&mut self, iter_val: JsValue) -> Result<Option<JsValue>, VmError> {
-        let JsValue::Object(iter_id) = iter_val else {
+    /// ECMA-262 §7.4.3 GetIteratorFromMethod and §7.4.2 GetIteratorDirect.
+    /// Keep the iterator alive during Get and both values until the drain ends.
+    pub(crate) fn root_iterator(
+        &mut self,
+        iterator: JsValue,
+    ) -> Result<(super::temp_root::VmStackScope<'_>, JsValue), VmError> {
+        let JsValue::Object(id) = iterator else {
             return Err(VmError::type_error("iterator value is not an object"));
         };
-
-        // Generic iterator protocol (.next() call + {value, done}).
-        // No fast paths — optimise in M4-11 (inline caches) where we can
-        // safely guard against `.next` override.
-        let next_key = PropertyKey::String(self.well_known.next);
-        let next_fn = match get_property(self, iter_id, next_key) {
-            Some(result) => self.resolve_property(result, iter_val)?,
-            None => return Err(VmError::type_error("iterator.next is not defined")),
-        };
-        self.iter_next_with_method(iter_val, next_fn)
+        let mut frame = self.push_stack_scope();
+        frame.stack.push(iterator);
+        let key = PropertyKey::String(frame.well_known.next);
+        let next = frame.get_property_value(id, key)?;
+        frame.stack.push(next);
+        Ok((frame, next))
     }
 
+    /// ECMA-262 §7.4.10 IteratorStepValue with a captured `[[NextMethod]]`.
     pub(crate) fn iter_next_with_method(
         &mut self,
         iter_val: JsValue,
@@ -687,19 +690,16 @@ impl VmInner {
         let JsValue::Object(result_id) = result else {
             return Err(VmError::type_error("iterator.next() must return an object"));
         };
-        let done_key = PropertyKey::String(self.well_known.done);
-        let done = match get_property(self, result_id, done_key) {
-            Some(result) => self.resolve_property(result, JsValue::Object(result_id))?,
-            None => JsValue::Boolean(false),
-        };
-        if to_boolean(self, done) {
+        // Either getter may run JS and trigger collection.
+        let mut frame = self.push_stack_scope();
+        frame.stack.push(result);
+        let done_key = PropertyKey::String(frame.well_known.done);
+        let done = frame.get_property_value(result_id, done_key)?;
+        if to_boolean(&frame, done) {
             return Ok(None);
         }
-        let value_key = PropertyKey::String(self.well_known.value);
-        let value = match get_property(self, result_id, value_key) {
-            Some(result) => self.resolve_property(result, JsValue::Object(result_id))?,
-            None => JsValue::Undefined,
-        };
+        let value_key = PropertyKey::String(frame.well_known.value);
+        let value = frame.get_property_value(result_id, value_key)?;
         Ok(Some(value))
     }
 }
@@ -740,8 +740,11 @@ impl VmInner {
         // last, are returned for the splice below.  Shared with
         // `construct_synchronous`, so `new BoundCtor()` and `super()`
         // over a bound constructor resolve identically.
-        let (ctor_id, prepended) =
-            self.admit_construct(constructor, super::construct_admission::ConstructEntry::New)?;
+        let (ctor_id, prepended) = self.admit_construct(
+            constructor,
+            super::construct_admission::ConstructEntry::New,
+            argc,
+        )?;
         let prepended_len = prepended.len();
         if !prepended.is_empty() {
             // Replace the constructor slot with the unwrapped target and
@@ -825,7 +828,7 @@ impl VmInner {
     pub(crate) fn create_closure(
         &mut self,
         parent_func_id: FuncId,
-        const_idx: u16,
+        const_idx: u32,
     ) -> Result<(), VmError> {
         // Get the CompiledFunction from the parent's constant pool.
         let constant = self.compiled_functions[parent_func_id.0 as usize]
@@ -833,17 +836,19 @@ impl VmInner {
             .get(const_idx as usize)
             .ok_or_else(|| VmError::internal("closure constant out of bounds"))?;
 
-        let compiled = match constant {
-            Constant::Function(f) => (**f).clone(),
-            _ => return Err(VmError::internal("expected function constant for Closure")),
+        let Constant::RegisteredFunction(func_id) = *constant else {
+            return Err(VmError::internal(
+                "expected a registered function constant for Closure",
+            ));
         };
 
+        let compiled = self.get_compiled(func_id);
         let upvalue_descs = compiled.upvalues.clone();
         let is_arrow = compiled.is_arrow;
+        let generator = compiled.is_generator && !compiled.is_async;
+        let is_class_ctor = compiled.is_class_ctor;
         let observes_this_environment = compiled.observes_this_environment;
         let name = compiled.name.clone();
-
-        let func_id = self.register_function(compiled);
 
         // Build upvalue IDs from descriptors.
         let frame = self.frames.last().unwrap();
@@ -853,16 +858,34 @@ impl VmInner {
         let mut upvalue_ids = Vec::with_capacity(upvalue_descs.len());
         for desc in &upvalue_descs {
             let uv_id = if desc.is_local {
-                // Capture from parent's locals.
-                let id = self.alloc_upvalue(Upvalue {
-                    state: UpvalueState::Open {
-                        frame_base,
-                        slot: desc.index,
-                    },
-                });
-                // Track on the current frame so pop_frame can close it.
-                self.frames.last_mut().unwrap().local_upvalue_ids.push(id);
-                id
+                // Capture from parent's locals.  Closures over one binding
+                // share its cell (ECMA-262 §9.1: a closure keeps the
+                // environment record, not a copy).  Where a slot holds more
+                // than one, every closure still gets its own cell: in a loop
+                // body (`#11-vm-per-iteration-loop-environment`), and for a
+                // parameter that the body declares again
+                // (`#11-vm-parameter-environment-instantiation`).
+                let slot = usize::from(desc.index);
+                let frame = self.frames.last().unwrap();
+                let shared = frame.shared_upvalues.get(slot).copied().flatten();
+                shared.unwrap_or_else(|| {
+                    let id = self.alloc_upvalue(Upvalue {
+                        state: UpvalueState::Open {
+                            frame_base,
+                            slot: desc.index,
+                        },
+                    });
+                    let frame = self.frames.last_mut().unwrap();
+                    // Track on the current frame so pop_frame can close it.
+                    frame.local_upvalue_ids.push(id);
+                    if desc.one_binding {
+                        if frame.shared_upvalues.len() <= slot {
+                            frame.shared_upvalues.resize(slot + 1, None);
+                        }
+                        frame.shared_upvalues[slot] = Some(id);
+                    }
+                    id
+                })
             } else {
                 // Capture from parent's upvalues.
                 parent_upvalues[desc.index as usize]
@@ -906,20 +929,34 @@ impl VmInner {
             extensible: true,
         });
 
-        // Non-arrow functions get a `.prototype` property (a plain object with
-        // a `.constructor` back-reference), matching ECMA-262 §10.2.5.
+        // Root the closure before allocating its prototype.
+        self.stack.push(JsValue::Object(func_obj));
         if !is_arrow {
-            // Push func_obj onto the stack to protect it from GC during
-            // proto_obj allocation (alloc_object may trigger collection).
-            self.stack.push(JsValue::Object(func_obj));
-            let obj_proto = self.object_prototype;
-            let proto_obj = self.alloc_object(super::value::Object {
-                kind: ObjectKind::Ordinary,
-                storage: super::value::PropertyStorage::shaped(super::shape::ROOT_SHAPE),
-                prototype: obj_proto,
-                extensible: true,
-            });
-            // Set constructor back-reference on the prototype.
+            self.install_closure_prototype(func_obj, generator, is_class_ctor);
+        }
+        Ok(())
+    }
+
+    // ECMA-262 §15.5.4. The per-function generator prototype inherits
+    // %GeneratorPrototype% without an ordinary constructor backlink.
+    fn install_closure_prototype(
+        &mut self,
+        func_obj: super::value::ObjectId,
+        generator: bool,
+        is_class_ctor: bool,
+    ) {
+        let obj_proto = if generator {
+            self.generator_prototype
+        } else {
+            self.object_prototype
+        };
+        let proto_obj = self.alloc_object(super::value::Object {
+            kind: ObjectKind::Ordinary,
+            storage: super::value::PropertyStorage::shaped(super::shape::ROOT_SHAPE),
+            prototype: obj_proto,
+            extensible: true,
+        });
+        if !generator {
             let ctor_key = PropertyKey::String(self.well_known.constructor);
             self.define_shaped_property(
                 proto_obj,
@@ -927,23 +964,21 @@ impl VmInner {
                 PropertyValue::Data(JsValue::Object(func_obj)),
                 super::shape::PropertyAttrs::METHOD,
             );
-            // Set .prototype on the function object (writable, non-enumerable,
-            // non-configurable per ECMA-262 §10.2.5).
-            let proto_key = PropertyKey::String(self.well_known.prototype);
-            self.define_shaped_property(
-                func_obj,
-                proto_key,
-                PropertyValue::Data(JsValue::Object(proto_obj)),
-                super::shape::PropertyAttrs::WRITABLE_HIDDEN,
-            );
         }
-
-        if is_arrow {
-            // Arrow functions have no prototype — push func_obj now.
-            self.stack.push(JsValue::Object(func_obj));
-        }
-        // Non-arrow: func_obj was already pushed above for GC protection
-        // during proto_obj allocation; it's at the correct stack position.
-        Ok(())
+        // Set .prototype on the function object: non-enumerable,
+        // non-configurable, and writable except for a class (ECMA-262
+        // §10.2.5 MakeConstructor; §15.7.14 passes `writablePrototype`
+        // false).
+        let proto_key = PropertyKey::String(self.well_known.prototype);
+        self.define_shaped_property(
+            func_obj,
+            proto_key,
+            PropertyValue::Data(JsValue::Object(proto_obj)),
+            if is_class_ctor {
+                super::shape::PropertyAttrs::BUILTIN
+            } else {
+                super::shape::PropertyAttrs::WRITABLE_HIDDEN
+            },
+        );
     }
 }

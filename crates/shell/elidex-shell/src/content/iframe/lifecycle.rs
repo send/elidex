@@ -203,7 +203,9 @@ fn try_load_iframe_entity(
     let source = match request {
         FrameLoad::Navigate(url) => IframeSource::from_url(url.clone()),
         FrameLoad::Attributes | FrameLoad::Resume => {
-            IframeSource::from_attributes(&data, state.pipeline.url.as_ref())
+            // The VM's URL: a script's `pushState` changes it at once, the shell's
+            // copy only when the history work is drained.
+            IframeSource::from_attributes(&data, state.pipeline.runtime.current_url().as_ref())
         }
     };
     let parent_origin = state.pipeline.runtime.origin();
@@ -229,7 +231,8 @@ fn try_load_iframe_entity(
         return;
     }
     state.iframes.remove_lazy_pending(entity);
-    if let Some(previous) = state.iframes.remove(entity) {
+    // Keep the navigable while this connection changes documents.
+    if let Some(previous) = state.iframes.entries.remove(&entity) {
         unload_iframe_entry(state, entity, previous);
     }
     let ctx = build_load_context(state, entity, &parent_origin);
@@ -362,7 +365,7 @@ fn build_load_context<'a>(
         activation: crate::DocumentActivation::new(state.system_visible).after_publication(),
         transition_generation: &state.pipeline.transition_generation,
         parent_origin,
-        parent_url: state.pipeline.url.as_ref(),
+        parent_url: state.pipeline.runtime.current_url(),
         font_db: &state.pipeline.font_db,
         network_handle: &state.pipeline.network_handle,
         cookie_jar: state.pipeline.cookie_jar.clone(),
@@ -396,7 +399,9 @@ fn register_iframe_entry(
     entry.incarnation = state.pipeline.dom.iframe_incarnation(entity);
     entry.loaded_src.clone_from(&data.src);
     entry.loaded_srcdoc.clone_from(&data.srcdoc);
-    state.iframes.insert(entity, entry, state.system_visible);
+    state
+        .iframes
+        .insert(entity, entry, state.system_visible, &state.pipeline);
     let entry = state
         .iframes
         .get_mut(entity)
@@ -453,7 +458,7 @@ mod tests {
             srcdoc: Some("<div id='x'></div><script>document.getElementById('x').setAttribute('ran','yes')</script>".into()),
             ..elidex_ecs::IframeData::default()
         };
-        let source = IframeSource::from_attributes(&data, ctx.parent_url);
+        let source = IframeSource::from_attributes(&data, ctx.parent_url.as_ref());
         let entry = load_iframe(source, &data, &ctx);
         let observed = |entry: &IframeEntry| {
             let IframeHandle::InProcess(child) = &entry.handle else {
@@ -466,6 +471,62 @@ mod tests {
         assert_eq!(
             observed(state.iframes.get(entity).unwrap()).as_deref(),
             Some("yes")
+        );
+    }
+
+    /// An iframe in the parsed document is loaded after the initial scripts: its
+    /// relative `src` resolves against the URL that a `pushState` in them set.
+    #[test]
+    fn an_initial_iframe_resolves_against_the_url_an_initial_script_pushed() {
+        let url = |path: &str| {
+            url::Url::parse("https://example.com/")
+                .unwrap()
+                .join(path)
+                .unwrap()
+        };
+        let page = |at: &url::Url, html: &'static str| {
+            let response = elidex_net::Response {
+                status: 200,
+                headers: vec![("content-type".into(), "text/html".into())],
+                body: html.into(),
+                url: at.clone(),
+                version: elidex_net::HttpVersion::H1,
+                url_list: vec![at.clone()],
+                is_redirect_tainted: false,
+                credentialed_network: false,
+            };
+            (at.clone(), Ok(response))
+        };
+        let child = url("/dir/child");
+        let handle = elidex_net::broker::NetworkHandle::mock_with_responses(vec![
+            page(
+                &url("/page"),
+                "<iframe src='child'></iframe><script>history.pushState(null, '', '/dir/');</script>",
+            ),
+            page(&child, "<div id='x' doc='child'></div>"),
+        ]);
+        let (_browser, content) = crate::ipc::channel_pair();
+        let state = crate::content::load_initial_document(
+            crate::content::BrowserChannel::new(content, Box::new(|| {})),
+            std::rc::Rc::new(handle),
+            std::sync::Arc::new(elidex_net::CookieJar::new()),
+            crate::content::test_support::test_web_storage(),
+            &url("/page"),
+            crate::ipc::ViewportCell::new(elidex_plugin::Size::new(
+                crate::DEFAULT_VIEWPORT_WIDTH,
+                crate::DEFAULT_VIEWPORT_HEIGHT,
+            )),
+        )
+        .expect("the first load succeeds");
+
+        let entry = state.iframes.get(single_iframe_entity(&state)).unwrap();
+        let IframeHandle::InProcess(frame) = &entry.handle else {
+            panic!("expected in-process child")
+        };
+        assert_eq!(frame.pipeline.url.as_ref(), Some(&child));
+        assert_eq!(
+            crate::content::test_support::probe_attr(&frame.pipeline, "x", "doc").as_deref(),
+            Some("child")
         );
     }
 
@@ -631,7 +692,9 @@ mod tests {
     #[test]
     fn lazy_to_eager_flip_loads_immediately_on_rescan_without_scroll() {
         let (mut state, _guard) = build_test_content_state(
-            r#"<iframe loading="lazy" srcdoc="<p>lazy</p>"></iframe>"#,
+            // Far below the viewport: an inline iframe has a box on its line, and a lazy
+            // one near the viewport loads at once (`check_lazy_iframes`).
+            r#"<div style="height:5000px"></div><iframe loading="lazy" srcdoc="<p>lazy</p>"></iframe>"#,
             "",
         );
         let entity = single_iframe_entity(&state);
@@ -692,7 +755,9 @@ mod tests {
     #[test]
     fn still_lazy_iframe_redefers_idempotently_on_rescan() {
         let (mut state, _guard) = build_test_content_state(
-            r#"<iframe loading="lazy" srcdoc="<p>lazy</p>"></iframe>"#,
+            // Far below the viewport: an inline iframe has a box on its line, and a lazy
+            // one near the viewport loads at once (`check_lazy_iframes`).
+            r#"<div style="height:5000px"></div><iframe loading="lazy" srcdoc="<p>lazy</p>"></iframe>"#,
             "",
         );
         let entity = single_iframe_entity(&state);

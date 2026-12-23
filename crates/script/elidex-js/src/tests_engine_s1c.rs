@@ -399,7 +399,7 @@ fn peek_excludes_channels_phase_one_does_not_consume() {
     // which `has_pending_session_history_work(&self)` can reach — so it is the one
     // channel a careless `||` really could add, and it is pinned above. The other
     // four (`take_pending_storage_changes`, `take_pending_focus`,
-    // `take_pending_parent_messages`, `take_pending_idb_versionchange_requests`)
+    // `take_pending_idb_versionchange_requests`)
     // all live on the per-VM `HostData`, whose ONLY accessor is
     // `Vm::host_data(&mut self)` — so widening the peek to any of them does not
     // compile without also changing the trait method's `&self`, which is a visible

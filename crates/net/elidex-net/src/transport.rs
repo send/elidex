@@ -148,11 +148,13 @@ impl HttpTransport {
 
             // Build hyper request
             let authority = build_authority(&request.url)?;
-            let path_and_query = request.url[url::Position::BeforePath..].to_string();
+            // RFC 9110 §7.1 excludes the fragment from the HTTP target.
+            // Drop it before http::Uri checks the input length.
+            let path_and_query = &request.url[url::Position::BeforePath..url::Position::AfterQuery];
 
             let mut builder = HyperRequest::builder()
                 .method(request.method.as_str())
-                .uri(&path_and_query);
+                .uri(path_and_query);
 
             // Set Host header (including port for non-default ports)
             builder = builder.header("host", &authority);
@@ -232,7 +234,7 @@ impl HttpTransport {
         let cancelled_err = || {
             NetError::new(
                 NetErrorKind::Cancelled,
-                format!("request to {url} cancelled"),
+                format!("request to {} cancelled", crate::display_url(&url)),
             )
         };
         let result = match cancel {
@@ -245,12 +247,18 @@ impl HttpTransport {
             })
             .await
             .map_err(|_| {
-                NetError::new(NetErrorKind::Timeout, format!("request to {url} timed out"))
+                NetError::new(
+                    NetErrorKind::Timeout,
+                    format!("request to {} timed out", crate::display_url(&url)),
+                )
             })?,
             None => tokio::time::timeout(self.config.request_timeout, send_future)
                 .await
                 .map_err(|_| {
-                    NetError::new(NetErrorKind::Timeout, format!("request to {url} timed out"))
+                    NetError::new(
+                        NetErrorKind::Timeout,
+                        format!("request to {} timed out", crate::display_url(&url)),
+                    )
                 })?,
         };
 
@@ -414,6 +422,24 @@ impl Drop for SendGuard {
 }
 
 #[cfg(test)]
+impl HttpTransport {
+    /// Supply one HTTP/1 connection below request serialization. With no
+    /// connection permits, an unscripted origin cannot fall back to TCP.
+    pub(crate) async fn script_http1(&self, url: &url::Url) -> tokio::io::DuplexStream {
+        assert_eq!(self.config.max_total_connections, 0);
+        let (client, server) = tokio::io::duplex(4096);
+        let (mut sender, driver) =
+            hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(client))
+                .await
+                .unwrap();
+        tokio::spawn(driver);
+        sender.ready().await.unwrap();
+        self.pool.checkin(url, sender);
+        server
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -518,6 +544,34 @@ mod tests {
         // a timeout (the listener never replies).  If we get any
         // other kind, something else regressed.
         assert_eq!(err2.kind, NetErrorKind::Timeout, "unexpected: {err2:#}");
+    }
+
+    /// The text of a timeout reaches the console through the failed navigation; it
+    /// names the URL without its username and password.
+    #[tokio::test]
+    async fn timeout_text_omits_the_credentials() {
+        // Never accepted: the request gets no reply.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let transport = HttpTransport::with_config(TransportConfig {
+            allow_private_ips: true,
+            request_timeout: Duration::from_millis(100),
+            ..Default::default()
+        });
+        let request = Request {
+            method: "GET".to_string(),
+            url: url::Url::parse(&format!("http://user:pw@127.0.0.1:{port}/x")).unwrap(),
+            ..Default::default()
+        };
+
+        let err = transport.send(&request, None).await.unwrap_err();
+
+        assert_eq!(err.kind, NetErrorKind::Timeout);
+        assert!(
+            err.to_string()
+                .contains(&format!("request to http://127.0.0.1:{port}/x timed out")),
+            "{err}"
+        );
     }
 
     #[tokio::test]

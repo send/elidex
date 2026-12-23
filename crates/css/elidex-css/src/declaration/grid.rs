@@ -9,9 +9,7 @@
 use cssparser::{Parser, Token};
 use elidex_plugin::{CssValue, LengthUnit};
 
-use elidex_plugin::css_resolve::strict::{
-    parse_length_or_percentage, parse_non_negative_length_or_percentage,
-};
+use elidex_plugin::css_resolve::strict::parse_non_negative_length_or_percentage;
 
 use super::{single_decl, Declaration};
 
@@ -107,7 +105,7 @@ fn parse_track_breadth(input: &mut Parser) -> Result<CssValue, ()> {
     }
 
     // Fall back to length/percentage.
-    parse_length_or_percentage(input)
+    parse_non_negative_length_or_percentage(input)
 }
 
 /// Result from parsing a `repeat()` function.

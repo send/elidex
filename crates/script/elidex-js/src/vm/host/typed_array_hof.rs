@@ -15,7 +15,7 @@
 //!   [`super::typed_array_static::species_constructor_for_typed_array`]
 //!   + [`super::typed_array_static::create_typed_array_for_length`])
 //! - `sort` (in-place; default numeric / `BigInt` ordering or
-//!   user-supplied `compareFn` insertion sort)
+//!   user-supplied `compareFn` merge sort)
 //!
 //! Install-time wiring lives in
 //! `super::typed_array::install_typed_array_prototype_members`.
@@ -684,9 +684,9 @@ fn reduce_impl(
 /// pool unboundedly), sort, write back via
 /// [`write_element_raw`]. ECMA-262 §23.2.3.29 step 7 propagates any error
 /// from `SortIndexedProperties` before step 9 writes the sorted list back.
-/// Side effects of the comparator itself remain observable. The `compareFn` branch uses a
-/// stable insertion sort (same shape as
-/// `Array.prototype.sort`); default branch uses Rust's stable
+/// Side effects of the comparator itself remain observable. The `compareFn` branch uses
+/// the same stable merge sort as
+/// `Array.prototype.sort`. The default branch uses Rust's stable
 /// `slice::sort_by`.
 pub(crate) fn native_typed_array_sort(
     ctx: &mut NativeContext<'_>,
@@ -724,27 +724,7 @@ pub(crate) fn native_typed_array_sort(
         .collect();
 
     if let Some(fn_id) = compare_fn {
-        // Insertion sort swaps elements in the snapshot. If the comparator
-        // throws, sort skips its write-back. The comparator's own writes persist.
-        for i in 1..snapshot.len() {
-            let mut j = i;
-            while j > 0 {
-                let a = snapshot[j - 1];
-                let b = snapshot[j];
-                let result = ctx.call_function(fn_id, JsValue::Undefined, &[a, b])?;
-                let cmp_val = ctx.to_number(result)?;
-                let cmp = if cmp_val.is_nan() { 0.0 } else { cmp_val };
-                if cmp > 0.0 {
-                    snapshot.swap(j - 1, j);
-                    j -= 1;
-                } else {
-                    // Stable: equal or `cmp < 0` means current
-                    // pair is in order; insertion sort stops the
-                    // inward walk at first non-swap.
-                    break;
-                }
-            }
-        }
+        super::super::array_sort::sort_by_callback(ctx, &mut snapshot, fn_id)?;
     } else {
         // Default ordering — `&VmInner` capture is sound because
         // `snapshot` is a local `Vec`, not `vm.stack`, so the

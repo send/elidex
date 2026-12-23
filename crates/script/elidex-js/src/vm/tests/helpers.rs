@@ -208,6 +208,7 @@ pub(crate) fn assert_ctor_requires_new(expr: &str, interface: &str) {
 /// quotes (e.g. `"Crypto"`, `"FileList"`).  One call per the 16
 /// IllegalConstructor sites covered by plan-memo
 /// `m4-12-pr-vm-native-illegal-constructor-shape-plan.md` §3.2 (+ AbortSignal).
+#[cfg(feature = "engine")]
 pub(crate) fn assert_illegal_constructor(interface: &str) {
     let expected = format!("Failed to construct '{interface}': Illegal constructor");
     for expr in [format!("new {interface}()"), format!("{interface}()")] {
@@ -260,6 +261,7 @@ pub(crate) fn forged_frame(
         base,
         upvalue_ids: std::sync::Arc::from([] as [super::super::value::UpvalueId; 0]),
         local_upvalue_ids,
+        shared_upvalues: Vec::new(),
         this_env: super::super::frame::FrameThisEnv::bound(super::super::value::JsValue::Undefined),
         exception_handlers: Vec::new(),
         tdz_bits: 0,

@@ -358,29 +358,10 @@ impl<'a> JsonParser<'a> {
 
             let val = self.parse_value(ctx)?;
 
-            // Duplicate keys: last value wins (ECMA-262 §25.5.2 + web compat).
+            // Duplicate keys: last value wins (ECMA-262 §25.5.2.1 ParseJSON Note 2).
             let pk = PropertyKey::String(key_sid);
-            let existing_idx = {
-                let obj = ctx.get_object(obj_id);
-                match &obj.storage {
-                    PropertyStorage::Shaped { shape, .. } => {
-                        ctx.vm.shapes[*shape as usize].lookup(pk).map(|(i, _)| i)
-                    }
-                    PropertyStorage::Dictionary(_) => None,
-                }
-            };
-            if let Some(idx) = existing_idx {
-                ctx.get_object_mut(obj_id)
-                    .storage
-                    .set_slot_value(idx, PropertyValue::Data(val));
-            } else {
-                ctx.vm.define_shaped_property(
-                    obj_id,
-                    pk,
-                    PropertyValue::Data(val),
-                    PropertyAttrs::DATA,
-                );
-            }
+            ctx.vm
+                .upsert_data_property(obj_id, pk, val, PropertyAttrs::DATA);
 
             self.skip_ws();
             match self.peek() {
@@ -398,6 +379,21 @@ impl<'a> JsonParser<'a> {
 
         Ok(JsValue::Object(obj_id))
     }
+}
+
+// §25.5.2.4 ignores false, but propagates abrupt completions.
+fn write_revived(
+    ctx: &mut NativeContext<'_>,
+    id: ObjectId,
+    key: PropertyKey,
+    result: JsValue,
+) -> Result<(), VmError> {
+    if matches!(result, JsValue::Undefined) {
+        ctx.vm.try_delete_property(id, key)?;
+    } else {
+        ctx.vm.create_data_property(id, key, result)?;
+    }
+    Ok(())
 }
 
 /// §25.5.2.4 InternalizeJSONProperty — apply reviver function.
@@ -421,8 +417,8 @@ fn internalize(
                 return Err(depth_exceeded());
             }
             match &ctx.get_object(obj_id).kind {
-                ObjectKind::Array { elements } => {
-                    let len = elements.len();
+                kind @ ObjectKind::Array { .. } => {
+                    let len = kind.array_len().expect("Array");
                     for i in 0..len {
                         #[allow(clippy::cast_precision_loss)]
                         let elem = ctx
@@ -437,20 +433,7 @@ fn internalize(
                             JsValue::Object(obj_id),
                             &[JsValue::String(key_str), new_val],
                         )?;
-                        // Spec §25.5.2.4 step 5.b.iv.4.a: reviver returning undefined → [[Delete]].
-                        // With JsValue::Empty this creates a proper sparse hole.
-                        // JS code cannot produce Empty, so only check Undefined.
-                        debug_assert!(!result.is_empty(), "reviver should never return Empty");
-                        if let ObjectKind::Array { elements } = &mut ctx.get_object_mut(obj_id).kind
-                        {
-                            if i < elements.len() {
-                                elements[i] = if matches!(result, JsValue::Undefined) {
-                                    JsValue::Empty
-                                } else {
-                                    result
-                                };
-                            }
-                        }
+                        write_revived(ctx, obj_id, PropertyKey::String(key_str), result)?;
                     }
                 }
                 ObjectKind::Ordinary | ObjectKind::Arguments { .. } => {
@@ -465,17 +448,7 @@ fn internalize(
                             JsValue::Object(obj_id),
                             &[JsValue::String(key_sid), new_val],
                         )?;
-                        if matches!(result, JsValue::Undefined) {
-                            // §25.5.2.4 step 5.c.ii.3.a: `? value.[[Delete]](propertyKey)`.
-                            // Observable only via Proxy deleteProperty trap
-                            // (not yet implemented), but propagate for spec
-                            // conformance once Proxy lands.
-                            ctx.vm
-                                .try_delete_property(obj_id, PropertyKey::String(key_sid))?;
-                        } else {
-                            ctx.vm
-                                .set_property_val(JsValue::Object(obj_id), key_sid, result)?;
-                        }
+                        write_revived(ctx, obj_id, PropertyKey::String(key_sid), result)?;
                     }
                 }
                 _ => {}

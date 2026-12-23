@@ -13,14 +13,14 @@ use elidex_ecs::Entity;
 use elidex_html_parser::parse_progressive_str;
 use elidex_js::ElidexJsEngine;
 use elidex_layout::layout_tree;
-use elidex_navigation::extract_inline_scripts;
+use elidex_navigation::prepare_inline_scripts;
 use elidex_render::build_display_list;
 use elidex_script_session::{DispatchEvent, HostDriver, ScriptContext, ScriptEngine, SessionCore};
 use elidex_text::FontDatabase;
 
 use elidex_plugin::ViewportOverflow;
 
-use elidex_plugin::{EngineMode, Size, Vector};
+use elidex_plugin::{EngineMode, SandboxingFlagSet, Size, Vector};
 
 use crate::animation::initialize_document_animations;
 use crate::{
@@ -333,6 +333,7 @@ impl PipelineResult {
         let Some(scripts) = self.pending_initial_scripts.take() else {
             return;
         };
+        self.bind_layout_reader();
         let document = self.document;
         let (session, runtime, dom) = (&mut self.session, &mut self.runtime, &mut self.dom);
         // S5-6b batch-bind bracket (§4.1 "`<script>` eval loop"): ONE bracket around
@@ -384,6 +385,8 @@ impl PipelineResult {
 
         layout_tree(dom, self.viewport, &self.font_db);
         self.display_list = build_display_list(dom, &self.font_db);
+        // Initial layout establishes the first frame baseline.
+        let _ = crate::animation::take_before_change(dom, document);
         initialize_document_animations(self);
     }
 }
@@ -580,11 +583,16 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
     let stylesheets = vec![parse_compat_stylesheet_with_registry(
         css,
         elidex_css::Origin::Author,
-        Some(&registry),
+        &registry,
     )];
     let font_db = Arc::new(FontDatabase::new());
 
-    let scripts = extract_inline_scripts(&dom, document);
+    let scripts = prepare_inline_scripts(
+        &mut dom,
+        document,
+        &parse_result.scripts,
+        SandboxingFlagSet::unsandboxed(),
+    );
 
     let (session, runtime, viewport_overflow) = prepare_script_runtime(
         &mut dom,
@@ -621,6 +629,7 @@ pub fn build_pipeline_interactive(html: &str, css: &str) -> PipelineResult {
         stylesheets,
         font_db,
         url: None,
+        redirected: false,
         network_handle: Rc::new(elidex_net::broker::NetworkHandle::disconnected()),
         cookie_jar: None,
         credentialless: false,
@@ -669,10 +678,15 @@ pub(crate) fn build_pipeline_interactive_with_network(
     let stylesheets = vec![parse_compat_stylesheet_with_registry(
         css,
         elidex_css::Origin::Author,
-        Some(&registry),
+        &registry,
     )];
     let font_db = Arc::new(FontDatabase::new());
-    let scripts = extract_inline_scripts(&dom, document);
+    let scripts = prepare_inline_scripts(
+        &mut dom,
+        document,
+        &parse_result.scripts,
+        SandboxingFlagSet::unsandboxed(),
+    );
 
     let (session, runtime, viewport_overflow) = prepare_script_runtime(
         &mut dom,
@@ -706,6 +720,7 @@ pub(crate) fn build_pipeline_interactive_with_network(
         stylesheets,
         font_db,
         url: None,
+        redirected: false,
         network_handle,
         cookie_jar: Some(cookie_jar),
         credentialless: false,
@@ -761,10 +776,17 @@ pub(crate) fn build_pipeline_interactive_shared(
     let stylesheets = vec![parse_compat_stylesheet_with_registry(
         "",
         elidex_css::Origin::Author,
-        Some(&registry),
+        &registry,
     )];
 
-    let scripts = extract_inline_scripts(&dom, document);
+    let scripts = prepare_inline_scripts(
+        &mut dom,
+        document,
+        &parse_result.scripts,
+        pre_eval_state
+            .as_ref()
+            .map_or(SandboxingFlagSet::unsandboxed(), |s| s.sandbox_flags),
+    );
 
     // Shell-owned frame config (no VM getter — B19): capture off `pre_eval_state`
     // before it is moved into the builder, to seed the `PipelineResult` fields the
@@ -804,6 +826,7 @@ pub(crate) fn build_pipeline_interactive_shared(
         stylesheets,
         font_db,
         url,
+        redirected: false,
         network_handle,
         cookie_jar,
         credentialless,
@@ -860,6 +883,7 @@ pub(crate) fn build_pipeline_from_loaded_for_activation(
         stylesheets,
         scripts,
         url,
+        redirected,
         response_headers: _, // Used by iframe loading for CSP/X-Frame-Options checks.
         manifest_url: _,     // Handled by content thread → IPC → browser thread.
     } = loaded;
@@ -904,6 +928,7 @@ pub(crate) fn build_pipeline_from_loaded_for_activation(
         stylesheets,
         font_db,
         url: Some(url),
+        redirected,
         network_handle,
         cookie_jar,
         credentialless,
