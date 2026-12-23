@@ -464,6 +464,29 @@ fn ecdh_derive_bits_length_truncation() {
 }
 
 #[test]
+fn ecdh_peer_length_precedes_curve_mismatch() {
+    let (_, base) = ecdh_keypair(NamedCurve::P256, fill_seq);
+    let (public, _) = ecdh_keypair(NamedCurve::P384, fill_offset);
+    let derive = |bits| {
+        derive_bits(
+            NormalizedAlgorithm::EcdhDerive {
+                peer: ecdh_peer(&public),
+            },
+            &base,
+            Some(bits),
+        )
+    };
+    assert!(matches!(
+        derive(384),
+        Err(crate::AlgorithmError::InvalidAccess(_))
+    ));
+    assert!(matches!(
+        derive(385),
+        Err(crate::AlgorithmError::Operation(_))
+    ));
+}
+
+#[test]
 fn ecdh_derive_bits_peer_mismatches_are_invalid_access() {
     let (_, base_priv) = ecdh_keypair(NamedCurve::P256, fill_seq);
     let (good_pub, _) = ecdh_keypair(NamedCurve::P256, fill_offset);
