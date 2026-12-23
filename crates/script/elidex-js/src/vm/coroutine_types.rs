@@ -42,29 +42,9 @@ pub struct GeneratorState {
     pub wrapper: Option<ObjectId>,
 }
 
-/// An abrupt completion flowing through a call frame (ECMA-262 §6.2.4).
-///
-/// Used in two roles:
-///
-/// 1. **Generator resumption kind** (argument to
-///    `VmInner::resume_generator`): distinguishes `.next(v)` (`Normal`)
-///    from `.return(v)` (`Return`) and `.throw(e)` (`Throw`).
-///
-/// 2. **Pending abrupt completion on a call frame**
-///    ([`CallFrame::pending_completion`]): set when control transfers
-///    into a `finally` block because a higher-level abrupt completion
-///    (return / throw) needs to propagate past it.  The enclosing
-///    `Op::EndFinally` consults this at the end of the finally body to
-///    resume the abrupt completion — or observes that the finally
-///    itself performed an abrupt completion and was implicitly cleared
-///    (§13.15 override semantics).
-///
-/// - `Normal(v)`: the normal-completion value.  As a resumption kind
-///   this is the `.next(v)` argument; as a pending completion it is
-///   unused (a normal completion is represented by `None`).
-/// - `Return(v)`: `return v` from outside the frame (or a pending return
-///   flowing through finally).
-/// - `Throw(e)`: pending throw; when finally ends, re-raise `e`.
+/// ECMA-262 §6.2.4. A resumption passed to a generator, or the completion
+/// saved by an active finally (§14.15.3). Normal entry to finally uses
+/// undefined here; script completion values are tracked independently.
 #[derive(Clone, Copy, Debug)]
 pub enum FrameCompletion {
     Normal(JsValue),

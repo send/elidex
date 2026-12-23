@@ -110,6 +110,7 @@ mod tests_function_code_sharing;
 mod tests_function_prototype;
 mod tests_gc_audit;
 mod tests_generator;
+mod tests_generator_exits;
 mod tests_headers;
 mod tests_history;
 mod tests_history_events;

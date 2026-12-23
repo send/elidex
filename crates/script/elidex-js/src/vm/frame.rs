@@ -390,19 +390,6 @@ pub struct CallFrame {
     /// into this generator object instead of completing normally.  `None`
     /// for ordinary (non-generator) frames.
     pub generator: Option<ObjectId>,
-    /// Pending abrupt completion for `Op::EndFinally` at the tail of a
-    /// finally body.  Set when jumping into finally via an externally
-    /// injected abrupt completion (e.g. `Generator.prototype.return`);
-    /// consulted by `Op::EndFinally` to resume that completion once the
-    /// finally body finishes.  `None` for normal control flow.
-    ///
-    /// Boxed so `CallFrame` stays pointer-sized for the field — the
-    /// common case is `None` on every call, and the inline 24-byte
-    /// `Option<FrameCompletion>` would transitively push
-    /// `ObjectKind::Generator` past the `large_enum_variant` limit.
-    /// The heap allocation only fires on `.return()` / `.throw()`
-    /// injection or a finally cascade (cold paths).
-    pub pending_completion: Option<Box<FrameCompletion>>,
 }
 
 impl CallFrame {
@@ -457,15 +444,14 @@ impl CallFrame {
     }
 }
 
-/// A registered exception handler within a call frame.
-///
-/// PushExceptionHandler decodes an absent PC (u32::MAX) into None.
+/// A protected region becomes an active cleanup when its finally runs.
+/// Both stay on the same unwind stack across yield and await.
 #[derive(Clone, Debug)]
-pub struct HandlerEntry {
-    /// Bytecode offset of the catch block, or `None` if no catch.
-    pub catch_ip: Option<u32>,
-    /// Bytecode offset of the finally block, or `None` if no finally.
-    pub finally_ip: Option<u32>,
-    /// Stack depth when the handler was registered (for unwinding).
-    pub stack_depth: usize,
+pub enum HandlerEntry {
+    Protected {
+        catch_ip: Option<u32>,
+        finally_ip: Option<u32>,
+        stack_depth: usize,
+    },
+    Finally(FrameCompletion),
 }
