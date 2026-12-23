@@ -187,7 +187,6 @@ pub(super) fn mark_frame(
         mode,
         home_class,
         generator,
-        pending_completion,
         exception_handlers,
         kind,
         func_id,
@@ -212,15 +211,21 @@ pub(super) fn mark_frame(
     match kind {
         FrameKind::Eval | FrameKind::Function => {}
     }
-    for HandlerEntry {
-        catch_ip,
-        finally_ip,
-        stack_depth,
-    } in exception_handlers
-    {
-        let _: &Option<u32> = catch_ip;
-        let _: &Option<u32> = finally_ip;
-        let _: &usize = stack_depth;
+    for entry in exception_handlers {
+        match entry {
+            HandlerEntry::Protected {
+                catch_ip,
+                finally_ip,
+                stack_depth,
+            } => {
+                let _: &Option<u32> = catch_ip;
+                let _: &Option<u32> = finally_ip;
+                let _: &usize = stack_depth;
+            }
+            HandlerEntry::Finally(
+                FrameCompletion::Normal(v) | FrameCompletion::Return(v) | FrameCompletion::Throw(v),
+            ) => mark_value(*v, obj_marks, work),
+        }
     }
 
     match this_env.gc_edge() {
@@ -251,14 +256,5 @@ pub(super) fn mark_frame(
     }
     if let Some(id) = generator {
         mark_object(*id, obj_marks, work);
-    }
-    // Pending completion value: held across a finally body, an independent
-    // root during that window.  Every variant's value is marked (`Normal` is
-    // never stored here today; marking it is the fail-safe direction).
-    match pending_completion.as_deref() {
-        Some(
-            FrameCompletion::Normal(v) | FrameCompletion::Return(v) | FrameCompletion::Throw(v),
-        ) => mark_value(*v, obj_marks, work),
-        None => {}
     }
 }

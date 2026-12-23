@@ -9,10 +9,9 @@ use super::coerce::{abstract_eq, strict_eq, to_boolean, to_number, typeof_str};
 use super::coerce_ops::{op_bitnot, op_neg, op_not, op_pos, op_void, BitwiseOp, NumericBinaryOp};
 use super::dispatch_iter::{CloseCompletion, DelegateStep};
 use super::frame::{FrameKind, HandlerEntry};
-use super::ops::{parse_array_index_u16, try_as_array_index, EndFinallyAction};
+use super::ops::{parse_array_index_u16, try_as_array_index};
 use super::value::{
     FrameCompletion, GeneratorStatus, JsValue, ObjectId, ObjectKind, PropertyKey, VmError,
-    VmErrorKind,
 };
 use super::VmInner;
 
@@ -792,7 +791,7 @@ impl VmInner {
                     let finally_ip = handler_pc(self.read_u32_op());
                     let stack_depth = self.stack.len();
                     let frame = self.frames.last_mut().unwrap();
-                    frame.exception_handlers.push(HandlerEntry {
+                    frame.exception_handlers.push(HandlerEntry::Protected {
                         catch_ip,
                         finally_ip,
                         stack_depth,
@@ -809,47 +808,41 @@ impl VmInner {
                 }
                 Op::Throw => {
                     let val = self.pop()?;
-                    // Try to find an exception handler.
-                    if self.handle_exception(val, entry_frame_depth) {
-                        // Handler found and activated — continue the dispatch loop.
-                        continue;
-                    }
-                    // No handler found — clean up frames above the entry
-                    // frame so subsequent `eval()` calls don't see stale
-                    // state.  The entry frame itself is NOT popped here:
-                    // for nested `run()` calls (re-entrant native → JS
-                    // callbacks), the caller's frames must survive so that
-                    // the outer dispatch loop can still catch the exception.
-                    while self.frames.len() > entry_frame_depth + 1 {
-                        let frame = self.frames.pop().unwrap();
-                        self.close_upvalues(&frame.local_upvalue_ids);
-                        self.stack.truncate(frame.cleanup_base);
-                    }
-                    return Err(VmError {
-                        kind: VmErrorKind::ThrowValue(val),
-                        message: "uncaught throw".into(),
-                    });
+                    self.throw_value(val, entry_frame_depth)?;
                 }
                 Op::PushException => {
                     let exc = self.current_exception;
                     self.stack.push(exc);
                 }
-                Op::EndFinally => match self.op_end_finally(frame_idx, entry_frame_depth) {
-                    EndFinallyAction::Continue | EndFinallyAction::Jumped => {}
-                    EndFinallyAction::EntryReturn(v) => return Ok(v),
-                    // Match Op::Throw's unhandled path (same semantic
-                    // event: a throw value exiting the script without
-                    // any handler catching it) so diagnostic messages
-                    // are consistent regardless of whether the throw
-                    // originated directly from Op::Throw or was
-                    // re-raised here via a finally block.
-                    EndFinallyAction::ThrowUncaught(e) => {
-                        return Err(VmError {
-                            kind: VmErrorKind::ThrowValue(e),
-                            message: "uncaught throw".into(),
-                        });
+                Op::BeginFinally => {
+                    self.frames[frame_idx]
+                        .exception_handlers
+                        .push(HandlerEntry::Finally(FrameCompletion::Normal(
+                            JsValue::Undefined,
+                        )));
+                }
+                Op::EndFinally => {
+                    let Some(HandlerEntry::Finally(saved)) =
+                        self.frames[frame_idx].exception_handlers.pop()
+                    else {
+                        return Err(VmError::internal("EndFinally without active finally"));
+                    };
+                    match saved {
+                        FrameCompletion::Normal(_) => {}
+                        FrameCompletion::Throw(e) => {
+                            self.throw_value(e, entry_frame_depth)?;
+                        }
+                        FrameCompletion::Return(value) => {
+                            if !self.route_abrupt(saved) {
+                                if frame_idx == entry_frame_depth {
+                                    self.pop_frame();
+                                    return Ok(value);
+                                }
+                                self.complete_inline_frame(value);
+                            }
+                        }
                     }
-                },
+                }
 
                 // ── Switch ──────────────────────────────────────────
                 Op::SwitchJump => {
@@ -944,11 +937,7 @@ impl VmInner {
                             self.stack.push(value);
                         }
                         Ok(DelegateStep::Return(value)) => {
-                            if let Some(target) =
-                                self.route_to_next_finally(FrameCompletion::Return(value))
-                            {
-                                self.frames[frame_idx].ip = target;
-                            } else {
+                            if !self.route_abrupt(FrameCompletion::Return(value)) {
                                 self.pop_frame();
                                 return Ok(value);
                             }
