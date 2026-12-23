@@ -233,7 +233,11 @@ fn receiver<const MAP: bool>(vm: &mut VmInner, this: JsValue) -> Result<&mut Col
 }
 
 #[allow(clippy::unnecessary_wraps)] // NativeFn signature.
-fn species(_: &mut NativeContext<'_>, this: JsValue, _: &[JsValue]) -> Result<JsValue, VmError> {
+pub(super) fn species(
+    _: &mut NativeContext<'_>,
+    this: JsValue,
+    _: &[JsValue],
+) -> Result<JsValue, VmError> {
     Ok(this)
 }
 

@@ -240,13 +240,12 @@ fn iterate(
             ));
         }
         let (promise, then) =
-            super::natives_promise_resolve::resolve_for_combinator(&mut roots, item)?;
-        // Native dispatch normally suppresses collection for the allocation
-        // window. Neither step allocation invokes script. The observable Get
-        // above and Call below each have their own unconditional roots.
+            super::natives_promise_resolve::resolve_for_combinator(&mut roots, item)
+                .map_err(|e| roots.close_on_throw(iterator, e))?;
         let start = roots.stack.len();
-        if roots.gc_enabled {
-            roots.stack.extend([JsValue::Object(promise), then]);
+        roots.stack.push(JsValue::Object(promise));
+        if let Some(method) = then {
+            roots.stack.push(method);
         }
         let ObjectKind::PromiseCombinatorState(data) = &mut roots.get_object_mut(state).kind else {
             unreachable!()
@@ -262,10 +261,12 @@ fn iterate(
             }
             CombinatorKind::Any | CombinatorKind::Race => resolve,
         };
-        if roots.gc_enabled && kind == CombinatorKind::AllSettled {
+        // Shared resolving functions are rooted for the entire loop.
+        // Each fresh element step needs its own root until subscription.
+        if fulfill != resolve {
             roots.stack.push(JsValue::Object(fulfill));
         }
-        let reject = match kind {
+        let reject_step = match kind {
             CombinatorKind::Any => alloc_step(&mut roots, Step::AnyReject { state, index }),
             CombinatorKind::AllSettled => {
                 alloc_step(&mut roots, Step::AllSettledReject { state, index })
@@ -273,10 +274,12 @@ fn iterate(
             CombinatorKind::All | CombinatorKind::Race => reject,
         };
 
-        subscribe(&mut roots, promise, then, fulfill, reject, result)?;
-        if roots.gc_enabled {
-            roots.stack.truncate(start);
+        if reject_step != reject {
+            roots.stack.push(JsValue::Object(reject_step));
         }
+        subscribe(&mut roots, promise, then, fulfill, reject_step, result)
+            .map_err(|e| roots.close_on_throw(iterator, e))?;
+        roots.stack.truncate(start);
         index += 1;
     }
     finish_one(&mut roots, state);
@@ -289,11 +292,15 @@ fn iterate(
 fn subscribe(
     vm: &mut VmInner,
     promise: ObjectId,
-    then: JsValue,
+    then: Option<JsValue>,
     fulfill: ObjectId,
     reject: ObjectId,
     result: ObjectId,
 ) -> Result<(), VmError> {
+    let internal = ReactionTarget::Internal(ReactionOwner::Promise(result));
+    let Some(then) = then else {
+        return then_impl_internal(vm, promise, Some(fulfill), Some(reject), internal);
+    };
     if Some(then) != vm.promise_then.map(JsValue::Object) {
         vm.call_value(
             then,
@@ -302,13 +309,15 @@ fn subscribe(
         )?;
         return Ok(());
     }
-    then_impl_internal(
-        vm,
-        promise,
-        Some(fulfill),
-        Some(reject),
-        ReactionTarget::Internal(ReactionOwner::Promise(result)),
-    )
+    // The then lookup may itself have replaced @@species. Only the
+    // intrinsic discarded child can use the internal owner directly.
+    let ctor = super::natives_promise_capability::species(vm, promise)?;
+    let target = if Some(ctor) == vm.promise_constructor {
+        internal
+    } else {
+        super::natives_promise_capability::capability(vm, ctor, Some(result))?.1
+    };
+    then_impl_internal(vm, promise, Some(fulfill), Some(reject), target)
 }
 
 // ---------------------------------------------------------------------------

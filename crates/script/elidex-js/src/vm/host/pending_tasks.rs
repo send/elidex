@@ -112,11 +112,11 @@ pub(crate) enum PendingTask {
     IdbAbortDone { txn_id: ObjectId },
     /// W3C IndexedDB §5.7 "upgrade a database": fire `upgradeneeded`
     /// (an `IDBVersionChangeEvent` with `oldVersion` / `newVersion`) at the
-    /// open request. For subsequent commit and open success delivery, see
-    /// [`PendingTask::IdbCommitDone`].
+    /// upgrade transaction's open request. For subsequent commit and open
+    /// success delivery, see [`PendingTask::IdbCommitDone`].
     #[cfg(feature = "engine")]
     IdbUpgrade {
-        request_id: ObjectId,
+        txn_id: ObjectId,
         old_version: u64,
         new_version: u64,
     },
@@ -289,13 +289,13 @@ impl VmInner {
             }
             #[cfg(feature = "engine")]
             PendingTask::IdbUpgrade {
-                request_id,
+                txn_id,
                 old_version,
                 new_version,
             } => {
                 super::indexeddb::factory::dispatch_idb_upgrade(
                     self,
-                    request_id,
+                    txn_id,
                     old_version,
                     new_version,
                 );

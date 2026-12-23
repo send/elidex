@@ -271,6 +271,8 @@ impl Vm {
                     elidex_dom_api::registry::create_dom_registry_with_policy(spec_level_policy),
                 ),
                 promise_then: None,
+                promise_species_slot: None,
+                promise_species: None,
                 promise_then_slot: None,
                 promise_constructor: None,
                 promise_constructor_slot: None,

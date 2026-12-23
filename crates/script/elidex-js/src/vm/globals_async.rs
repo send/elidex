@@ -80,6 +80,23 @@ impl VmInner {
                 .map(|(slot, _)| slot)
         });
 
+        // ECMA-262 §27.5.4.10. The inherited getter returns its receiver.
+        let getter = self.create_native_with_arity(
+            "get [Symbol.species]",
+            super::natives_collections::species,
+            0,
+        );
+        self.promise_species = Some(getter);
+        self.define_shaped_property(
+            ctor_id,
+            PropertyKey::Symbol(self.well_known_symbols.species),
+            PropertyValue::Accessor {
+                getter: Some(getter),
+                setter: None,
+            },
+            PropertyAttrs::ES_BUILTIN_ACCESSOR,
+        );
+
         // Static methods: resolve / reject / all / allSettled / race / any.
         for (name, func) in [
             ("resolve", native_promise_resolve as NativeFn),
@@ -99,6 +116,16 @@ impl VmInner {
             );
         }
 
+        let species_key = PropertyKey::Symbol(self.well_known_symbols.species);
+        self.promise_species_slot = self
+            .get_object(ctor_id)
+            .storage
+            .shape_id()
+            .and_then(|shape| {
+                self.shapes[shape as usize]
+                    .lookup(species_key)
+                    .map(|(slot, _)| (shape, slot))
+            });
         let name = self.strings.intern("Promise");
         self.globals.insert(name, JsValue::Object(ctor_id));
     }
