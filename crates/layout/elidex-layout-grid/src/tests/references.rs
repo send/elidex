@@ -168,6 +168,7 @@ fn nested_grids_do_not_add_a_fifth_layout_per_level() {
                 ),
                 layout_generation: 0,
                 is_probe: false,
+                no_probe: false,
             };
             let input = LayoutInput {
                 depth: 0,

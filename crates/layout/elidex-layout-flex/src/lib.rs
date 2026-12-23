@@ -264,8 +264,7 @@ pub fn layout_flex(
         let axis = AxisSizing::new(&style, false);
         let pb = vertical_pb(&padding, &border);
         let reference = input.basis.size.height;
-        axis.specified(reference, pb)
-            .map(|h| axis.constrained(h, reference, pb))
+        axis.definite_content_size(reference, pb)
     });
     let main_reference = if horizontal {
         resolved_width

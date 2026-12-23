@@ -22,7 +22,7 @@ use algo::{compute_column_geometry, ColumnGeometry};
 use fill::{fill_columns_balanced, fill_columns_sequential, ColumnFillEnv};
 
 /// Segment of children between `column-span: all` elements.
-enum Segment {
+pub enum Segment {
     /// Normal children to be laid out across columns.
     Normal(Vec<Entity>),
     /// A `column-span: all` element that spans the full container width.
@@ -116,10 +116,8 @@ pub fn layout_multicol(
     let axis = elidex_layout_block::block::AxisSizing::new(&style, !is_horizontal);
     let pb = elidex_layout_block::block_pb(&wm, &padding, &border);
     let (min_block, max_block_size) = axis.limits(containing_block, pb);
-    let definite_height = assigned_block.reference_or_else(|| {
-        axis.specified(containing_block, pb)
-            .map(|size| clamp_min_max(size, min_block, max_block_size))
-    });
+    let definite_height =
+        assigned_block.reference_or_else(|| axis.definite_content_size(containing_block, pb));
 
     // --- Collect children and split into segments ---
     let children = composed_children_flat(dom, entity);
@@ -627,7 +625,8 @@ fn reposition_midbreak_atomics(
 ///
 /// Absolutely/fixedly positioned children are excluded from column content
 /// entirely — they are laid out separately via `layout_positioned_children`.
-fn split_segments(dom: &EcsDom, children: &[Entity]) -> Vec<Segment> {
+#[must_use]
+pub fn split_segments(dom: &EcsDom, children: &[Entity]) -> Vec<Segment> {
     let mut segments = Vec::new();
     let mut current_normal: Vec<Entity> = Vec::new();
 

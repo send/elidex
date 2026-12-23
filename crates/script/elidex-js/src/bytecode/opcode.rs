@@ -286,8 +286,8 @@ pub enum Op {
     // ── Destructuring ───────────────────────────────────────────────
     /// `[iterable -- record]`
     GetIterator,
-    /// `[record -- iterator next]` for yield delegation.
-    UnpackIterator,
+    /// `[record -- value]` on completion. Suspends with the record on the stack.
+    YieldStar,
     /// `[record -- record value done]`
     IteratorNext,
     /// `[record -- ]`
@@ -554,7 +554,7 @@ impl Op {
             | Self::TemplateConcat
             | Self::TaggedTemplate
             | Self::GetIterator
-            | Self::UnpackIterator
+            | Self::YieldStar
             | Self::IteratorNext
             | Self::IteratorClose
             | Self::IteratorCloseThrow
@@ -651,7 +651,7 @@ impl Op {
             | Self::ArraySpread
             | Self::ArrayHole
             | Self::GetIterator
-            | Self::UnpackIterator
+            | Self::YieldStar
             | Self::IteratorNext
             | Self::IteratorClose
             | Self::IteratorCloseThrow

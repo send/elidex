@@ -15,10 +15,9 @@
 - **Multi-tab architecture (M3.5-10)**: `App.tab_manager: Option<TabManager>` replaces single `ContentHandle`. Each tab has independent content thread, display list, chrome state. `drain_content_messages()` drains all tabs, active tab title synced to window. `cursor_pos`/`modifiers` at App level (window-wide). `BLANK_TAB_HTML`/`BLANK_TAB_CSS` constants, `spawn_content_thread_blank()` for new tabs.
 - **IPC module** (`ipc.rs`): `BrowserToContent` (Navigate/MouseClick/MouseMove/CursorLeft/KeyDown/KeyUp/SetViewport/GoBack/GoForward/Reload/Shutdown), `ContentToBrowser` (DisplayListReady/TitleChanged/NavigationState/UrlChanged/NavigationFailed), `ModifierState`, `LocalChannel<S,R>`, `channel_pair()`.
 - **Content thread** (`content.rs`): `spawn_content_thread()`/`spawn_content_thread_url()`/`spawn_content_thread_blank()`, `content_thread_main()` event loop, hover/focus/active management, link navigation detection, JS timer drain via `recv_timeout`, history action handling.
-- **SwFetchRelay**: `app/sw_fetch_relay.rs` — `initiate()`/`resolve()`/`check_timeouts()`. Tracks pending fetch by `fetch_id`.
 - **App.browser_db**: Initialized in `init_browser_db()`. Cookie sync via `sync_cookies_if_dirty()` in frame loop (generation-based dirty check, persistent cookies only).
 - **content/event_loop.rs**: Extracted `run_event_loop()` + `handle_message()` from `content/mod.rs`.
-- **Navigation SW filter**: Fragment-only skip, fetch_id verification loop, POST method/headers pass-through.
+- **Navigation SW filter**: Fragment-only skip, fetch_id verification loop, POST method/headers pass-through. The browser replies to each `SwFetchRequest` with `SwFetchResponse` carrying the same ID and no intercepted response.
 - **Dependencies**: egui 0.33, egui-wgpu 0.33, egui-winit 0.33 (all MIT/Apache-2.0, wgpu 27 compatible), accesskit 0.24, accesskit_winit 0.32, elidex-a11y, crossbeam-channel 0.5.
 
 ## elidex-web-canvas

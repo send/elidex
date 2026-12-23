@@ -12,7 +12,7 @@ use super::{CompileError, CompileErrorKind};
 use crate::scope::ScopeAnalysis;
 
 use super::expr_assign::{compile_assignment, compile_identifier_load};
-use super::expr_class_field::{in_field_initializer, throw_if_suspending_in_field_initializer};
+use super::expr_class_field::throw_if_suspending_in_field_initializer;
 use super::expr_member::{
     compile_arguments, compile_call_expr, compile_member_property, compile_optional_chain_expr,
     CallSite,
@@ -222,21 +222,16 @@ pub fn compile_expr(
 
         ExprKind::Yield { argument, delegate } => {
             if *delegate {
-                // `yield* expr` is expanded inline into a loop that
-                // drives the iterator's `.next(received)`, yielding each
-                // `value` and using `result.value` as the yield*
-                // expression's own value once `done` is true.  See
-                // `compile_yield_star` for the full layout + abrupt
-                // completion (return / throw) forwarding.
+                // ECMA-262 §15.5.5 steps 5–8. Keep the iterator record
+                // on the suspended frame until delegation completes.
                 let arg_id = argument.ok_or_else(|| CompileError {
                     kind: CompileErrorKind::Syntax,
                     message: "yield* requires an operand".into(),
                 })?;
-                if in_field_initializer(fc, analysis) {
-                    compile_expr(fc, prog, analysis, func_scopes, arg_id)?;
-                    throw_if_suspending_in_field_initializer(fc, analysis, "yield*")?;
-                } else {
-                    compile_yield_star(fc, prog, analysis, func_scopes, arg_id)?;
+                compile_expr(fc, prog, analysis, func_scopes, arg_id)?;
+                if !throw_if_suspending_in_field_initializer(fc, analysis, "yield*")? {
+                    fc.emit(Op::GetIterator);
+                    fc.emit(Op::YieldStar);
                 }
             } else {
                 if let Some(arg) = argument {
@@ -401,4 +396,3 @@ pub(super) use super::expr_class::compile_class;
 pub(super) use super::expr_function::{
     compile_arrow_function, compile_nested_function, FunctionCreation,
 };
-pub(super) use super::expr_yield_star::compile_yield_star;

@@ -264,7 +264,7 @@ fn anonymous_definition(prog: &Program, mut expr: NodeId<Expr>) -> Option<Anonym
 }
 
 /// Whether `fc` compiles a field initializer's own function.
-pub(super) fn in_field_initializer(fc: &FunctionCompiler, analysis: &ScopeAnalysis) -> bool {
+fn in_field_initializer(fc: &FunctionCompiler, analysis: &ScopeAnalysis) -> bool {
     analysis
         .function_roots
         .get(fc.func_scope_idx)

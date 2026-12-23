@@ -19,8 +19,6 @@ pub(crate) mod navigation;
 mod render;
 mod repaint;
 pub(crate) mod sw_coordinator;
-#[allow(dead_code)] // Infrastructure for FetchEvent IPC wiring — callers added in next commit.
-pub(crate) mod sw_fetch_relay;
 pub(crate) mod tab;
 mod threaded;
 mod viewport;

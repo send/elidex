@@ -22,6 +22,7 @@ elidex-layout-table.workspace = true
 elidex-layout-multicol.workspace = true
 
 [dev-dependencies]
+elidex-layout-table = { workspace = true, features = ["fixtures"] }
 elidex-css = { workspace = true, features = ["fixtures"] }
 elidex-style = { workspace = true, features = ["fixtures"] }
 elidex-ecs = { workspace = true, features = ["fixtures"] }

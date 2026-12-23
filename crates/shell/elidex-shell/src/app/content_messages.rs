@@ -216,33 +216,20 @@ impl App {
                         client_id: _,
                         resulting_client_id: _,
                     } => {
-                        // Route the FetchEvent to the controlling SW via the relay.
-                        // TODO(M4-10): Use SwFetchRelay to dispatch ContentToSw::FetchEvent
-                        // to the SW handle and route the response back. Currently sends
-                        // passthrough because SwCoordinator.handles is not directly accessible
-                        // from drain_content_messages (ownership boundary). Full wiring requires
-                        // async fetch in M4-10 (elidex-js VM event loop).
+                        // Navigation currently falls through to the network even
+                        // when a service worker controls the request URL.
+                        let _ = tab
+                            .channel
+                            .send(crate::ipc::BrowserToContent::SwFetchResponse {
+                                fetch_id,
+                                response: None,
+                            });
                         if let Some(reg) = self.sw_coordinator.find_controller(&request.url) {
-                            let scope = reg.scope.clone();
-                            let _ =
-                                tab.channel
-                                    .send(crate::ipc::BrowserToContent::SwFetchResponse {
-                                        fetch_id,
-                                        response: None, // passthrough
-                                    });
                             tracing::debug!(
-                                scope = %elidex_net::display_url(&scope),
+                                scope = %elidex_net::display_url(&reg.scope),
                                 url = %elidex_net::display_url(&request.url),
-                                "SW FetchEvent relay — passthrough (full wiring pending)"
+                                "SW navigation fetch passthrough"
                             );
-                        } else {
-                            // No controlling SW — passthrough.
-                            let _ =
-                                tab.channel
-                                    .send(crate::ipc::BrowserToContent::SwFetchResponse {
-                                        fetch_id,
-                                        response: None,
-                                    });
                         }
                     }
                 }

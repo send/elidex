@@ -27,13 +27,14 @@ use elidex_text::FontDatabase;
 use crate::{sanitize_border, LayoutInput, MAX_LAYOUT_DEPTH};
 
 pub use children::{
-    shift_descendants, shift_descendants_excluding_own_fragments, stack_block_children, StackResult,
+    flow_child, shift_descendants, shift_descendants_excluding_own_fragments, stack_block_children,
+    FlowChild, StackResult,
 };
 pub use margin::resolve_margin;
 
 use children::shift_block_children;
 use margin::{apply_margin_auto_centering, collapse_margins};
-pub(crate) use replaced::used_replaced_size;
+pub(crate) use replaced::{used_replaced_size, ContentAxis};
 
 /// Returns `true` if the display value establishes a block-level box.
 ///
@@ -65,7 +66,8 @@ pub fn is_block_level(display: Display) -> bool {
 /// When this returns `true` and inline children are also present,
 /// [`stack_block_children`] wraps consecutive inline runs in anonymous
 /// block boxes (CSS 2.1 §9.2.1.1).
-fn children_are_block(dom: &EcsDom, children: &[Entity]) -> bool {
+#[must_use]
+pub fn children_are_block(dom: &EcsDom, children: &[Entity]) -> bool {
     children
         .iter()
         .any(|&child| crate::try_get_style(dom, child).is_some_and(|s| is_block_level(s.display)))
@@ -268,7 +270,7 @@ pub fn layout_block_inner(
                 width: width_reference,
                 height: containing_height,
             };
-            used_replaced_size(&style, natural, sizing, reference, &padding, &border)
+            used_replaced_size(&style, natural, sizing, reference, &padding, &border, None)
         })
     });
 
@@ -360,10 +362,8 @@ pub fn layout_block_inner(
     // In horizontal: explicit height. In vertical: explicit width.
     let axis = AxisSizing::new(&style, !is_horizontal);
     let pb = crate::block_pb(&wm, &padding, &border);
-    let child_containing_block = block_assignment.reference_or_else(|| {
-        axis.specified(containing_block, pb)
-            .map(|size| axis.constrained(size, containing_block, pb))
-    });
+    let child_containing_block =
+        block_assignment.reference_or_else(|| axis.definite_content_size(containing_block, pb));
 
     // Keep available space for layout independent of the reference used by percentages.
     let inline_definite = inline_assignment
@@ -410,12 +410,18 @@ pub fn layout_block_inner(
         }
     });
 
-    let content_block = if let Some(size) = replaced {
+    // A `<button>` is sized as a replaced box but lays out its children inside that size
+    // (`NaturalSize::lays_out_children`); any other replaced box lays out none.
+    let lays_out_children = intrinsic.is_some_and(|natural| natural.lays_out_children);
+    let replaced_block = replaced.map(|size| {
         if is_horizontal {
             size.height
         } else {
             size.width
         }
+    });
+    let content_block = if let Some(size) = replaced_block.filter(|_| !lays_out_children) {
+        size
     } else if children.is_empty() || depth >= MAX_LAYOUT_DEPTH {
         0.0
     } else if children_are_block(dom, &children) {
@@ -453,8 +459,10 @@ pub fn layout_block_inner(
             layout_generation: input.layout_generation,
             is_probe: input.is_probe,
         };
+        // HTML §15.5.3: a button establishes a new formatting context for its contents.
         let is_bfc = matches!(input.item_context, crate::ItemContext::Independent)
-            || establishes_bfc(&style);
+            || establishes_bfc(&style)
+            || lays_out_children;
         let mut result =
             stack_block_children(dom, &children, &child_input, layout_child, is_bfc, entity);
 
@@ -582,6 +590,8 @@ pub fn layout_block_inner(
         // vertical-rl/lr: physical width (column widths stacked horizontally)
         inline_result.height
     };
+    // The children of a `<button>` may overflow its replaced size; the box keeps that size.
+    let content_block = replaced_block.unwrap_or(content_block);
 
     // --- Resolve block-size ---
     let block_size = assigned_block.unwrap_or_else(|| {
