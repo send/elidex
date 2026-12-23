@@ -348,8 +348,8 @@ fn a_collapsed_item_takes_no_part_in_the_main_axis() {
 #[test]
 fn the_baseline_of_a_collapsed_item_is_not_used() {
     let own = "display:flex;align-items:baseline;width:10px";
-    let large = format!("{own};height:40px;visibility:collapse>width:10px;height:30px");
-    let small = format!("{own};height:20px>width:10px;height:15px");
+    let large = format!("{own};visibility:collapse>width:10px;height:30px;margin-bottom:10px");
+    let small = format!("{own}>width:10px;height:15px;margin-bottom:5px");
     for (align, y) in [("baseline", 0.), ("center", 10.)] {
         let css = format!("align-items:{align}");
         check(&[(
@@ -612,11 +612,11 @@ fn only_a_collapsed_item_makes_a_second_round() {
     let auto = "flex:1>height:20px";
     let stated = "flex:1;height:20px>height:20px";
     let collapsed = "width:100px;visibility:collapse>height:30px";
-    // Automatic minimum, cross size, position.
-    assert_eq!(layouts(&[auto, "width:100px>height:30px"], 0), 3);
-    assert_eq!(layouts(&[stated, "width:100px>height:30px"], 0), 2);
+    // Cross size and position.
+    assert_eq!(layouts(&[auto, "width:100px>height:30px"], 0), 2);
+    assert_eq!(layouts(&[stated, "width:100px>height:30px"], 0), 1);
     // The cross size once more, if it is not stated.
-    assert_eq!(layouts(&[auto, collapsed], 0), 4);
-    assert_eq!(layouts(&[stated, collapsed], 0), 2);
-    assert_eq!(layouts(&[auto, collapsed], 1), 3);
+    assert_eq!(layouts(&[auto, collapsed], 0), 3);
+    assert_eq!(layouts(&[stated, collapsed], 0), 1);
+    assert_eq!(layouts(&[auto, collapsed], 1), 2);
 }
