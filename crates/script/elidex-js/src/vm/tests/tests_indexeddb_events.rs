@@ -532,26 +532,30 @@ fn add_stores_structured_clone_not_tojson_output() {
 }
 
 #[test]
-fn get_all_with_null_query_throws_data_error() {
+fn get_all_with_null_query_returns_all_records() {
     with_vm(|vm| {
-        // R15 #4 / §4.5: a SUPPLIED `null` query is not an omitted optional
-        // argument — it goes through key conversion and fails with `DataError`
-        // (whereas an omitted query returns all records).
+        // "create a request to retrieve multiple items": null is no potentially
+        // valid key range (step 8), so it is converted as the options
+        // dictionary, whose `query` is undefined, and step 9.1 gives the
+        // unbounded range, as for an omitted query.
         vm.eval(
             "globalThis.__log = [];
              const open = indexedDB.open('db_null_q', 1);
-             open.onupgradeneeded = (e) => { e.target.result.createObjectStore('s'); };
+             open.onupgradeneeded = (e) => { e.target.result.createObjectStore('s').put('a', 1); };
              open.onsuccess = (e) => {
                  const store = e.target.result.transaction(['s'], 'readonly').objectStore('s');
-                 try { store.getAll(null); globalThis.__log.push('null:no-throw'); }
-                 catch (err) { globalThis.__log.push('null:' + err.name); }
-                 store.getAll().onsuccess = () => { globalThis.__log.push('omitted:ok'); };
+                 try {
+                     const n = store.getAll(null);
+                     n.onsuccess = () => { globalThis.__log.push('null:' + n.result.length); };
+                 } catch (err) { globalThis.__log.push('null:' + err.name); }
+                 const o = store.getAll();
+                 o.onsuccess = () => { globalThis.__log.push('omitted:' + o.result.length); };
              };",
         )
         .unwrap();
         assert_eq!(
             eval_string(vm, "globalThis.__log.join(',')"),
-            "null:DataError,omitted:ok"
+            "null:1,omitted:1"
         );
     });
 }
