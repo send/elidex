@@ -80,6 +80,7 @@ pub mod pools;
 pub(crate) mod resource_limit;
 pub(crate) mod shape;
 mod shape_ops;
+mod string_replace;
 #[cfg(feature = "engine")]
 pub mod sw_thread;
 mod temp_root;
