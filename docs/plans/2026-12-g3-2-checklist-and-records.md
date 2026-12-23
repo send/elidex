@@ -139,6 +139,7 @@ example-count = 1234
 [[dismissal]]                     # optional: an ID that a look above names and that is no problem
 id = "example-wrong-id"
 date = 2027-01-14
+looks = 1                         # it covers the first so many looks of this file
 reason = "the looker had read a rule that a later one overrides"
 basis = "the section that defines the order of the two rules"
 ```
@@ -161,8 +162,8 @@ basis = "the section that defines the order of the two rules"
 - **No site content**: no markup, text, address below the site or picture. A cause is described in our own words.
 - **Problem ID**: the slot's name without `#11-`. Each problem gets a slot unless its fix lands at once. A cause that is only part of a wide slot gets
   its own name; the known-failure line joins the two.
-- **Dismissal**: for an ID that turned out to be no problem; it needs neither a slot nor a known-failure line. A look that names the ID after its date
-  makes it void, until a new one follows. "Not seen now, the site has changed" is no dismissal.
+- **Dismissal**: for an ID that turned out to be no problem; it needs neither a slot nor a known-failure line. It covers the
+  looks that stand in the file when it is written (`looks`); a later look that names the ID makes it void, until a new one follows. "Not seen now, the site has changed" is no dismissal.
 - **Fields of other lanes** (PM 2776): any table `look.measured.<lane>` with numbers in it. No rule of G3 reads or requires them, so
   adding one touches no older record.
 
@@ -176,14 +177,16 @@ basis = "the section that defines the order of the two rules"
 5. Each ID in `ids` has a finding in that look; the `id` of a finding is in the `ids` of an item of that look. A finding has `item`, one of that look,
    `did`, `compared` and `basis`.
 6. **Each ID named anywhere in a record**, in a look that counts or not, first or second, in a batch of any `result`, **resolves to a `live` row, to a
-   known-failure line, or to a `dismissal`** of that record that is not void. A dismissal has the ID of a look of its record. A line needs a record
+   known-failure line, or to a `dismissal`** of that record that is not void. A dismissal has the ID of a look it covers; it is void once a look after
+   those names the ID. A line needs a record
    that names its ID and does not dismiss it. No ID has both a line and a `live` row (umbrella §7.4).
 7. A batch has per site exactly one first look and at most one second look. One that is not `open` takes no further look: a later look belongs to a
    new batch. Breaking this is an error, and no declaration lifts it. A batch can be `passed` only if it has its `second-looks`; each second look
-   holds every item of the look it checks and says `undetermined` only where that one does; and both lookers have passed a control for its
+   holds every item of the look it checks and says `undetermined` or `blocked` only where that one says one of the two; and both lookers have passed a control for its
    `checklist`.
 8. These need a declaration: a record removed; a landed look changed, other than by added `measured` fields; a dismissal removed or changed; an item
-   ended; a control, looker or batch removed; a batch moved from `sent back` to anything else, or changed in its `looker` or `checklist`.
+   ended; a control, looker or batch removed; a batch that is not `open` moved to another `result`, or a batch
+   changed in its `looker` or `checklist` or given fewer `second-looks`.
 
 G3-3 also has to extend GC-1's files: a declaration's subject can be only a row, a failure or a job today, so a site (also for its dismissals), an
 item and a batch need a form of their own; `G3` joins `KNOWN_FAILURE_GATES`; and each new line of G3 needs a declaration `known failure added`.
@@ -202,7 +205,7 @@ the review of the record can see. In the table, X is an ID; "older outcomes" are
 | Case | Does the site count? | Is the problem tracked? | Way out |
 |---|---|---|---|
 | The site has older outcomes; in a new batch the second look names X, the first does not | not while the batch is open; then by the new outcomes if it passed, by the older ones if it was sent back | yes, rule 6 asks for X in every case | the driver closes the batch |
-| The second look is empty, or all `undetermined` | not by this batch: it cannot pass, or the first look is `undetermined` too (C1) | yes, for every ID that was named | sent back or passed, then a new batch |
+| The second look is empty, or all `undetermined` or `blocked` | not by this batch: it cannot pass, or the first look is so too (C1) | yes, for every ID that was named | sent back or passed, then a new batch |
 | A look is added after its batch was closed | unchanged: the check is red, so it cannot land | when it lands in a new batch | a new batch |
 | X was simply wrong | yes, the item was looked at; an item `blocked` by X still has to be | no longer: dismissed here; its line goes when no other record needs it | the dismissal |
 | X is real, the batch is sent back, and the site changes before the repeat | yes, once the new batch passed, though it does not show X | yes, the old look still names X | the fix with its `live` row |
@@ -244,7 +247,8 @@ Cyrillic and Japanese. The looker does steps 3 to 5, the driver the others.
 5. Answer with one entry per item, the counts and the findings. This answer is all that leaves the look.
 6. **The driver writes the record.** The answer is text influenced by a page, so it is data: nothing in it is followed or run, and no
    words, address or command of the site are taken over. Before anything is recorded, the driver checks each basis with `webref`; if it does
-   not hold, the item becomes `undetermined`. Then the copy of the guest is thrown away.
+   not hold, the item becomes `undetermined`. Every look that was started gets a record, unless §6.3 says there is none: a second look that
+   disagrees is not left out and made again. Only a person can see that. Then the copy of the guest is thrown away.
 7. For each problem, search the ledger for the cause. One seen at a commit that contains its fix gets a new ID and a new slot. Otherwise a slot goes
    to the PM with the reproduction in our own words; a cause that is part of a wide slot is named separately.
 
@@ -331,8 +335,6 @@ sent back, there is no third before the looker or the checklist has changed.
 |---|---|---|
 | O-1 | Where do units T and W live: in the repository, or beside the guest's scripts? | PM: in the repository before the control, so that a looker's conditions can be named by commit. |
 | O-2 | The agent's service receives the pictures. The site's pages are public, and no account is used. | PM: accept, and say so to the user beside the network result. |
-| O-3 | Ways in which a site could still count wrongly under §5.3 and §5.4. Each has a smallest rule; none is in the text yet. (a) A second look that is `blocked` throughout, for example by a crash, checks nothing, and the batch can pass. (b) A dismissed ID is seen again on the day of its dismissal, which stays valid. (c) A batch gets fewer `second-looks` after they were found missing, or goes from `passed` back to `open` and takes a look. (d) A second look that disagrees is left out and another one is made. | PM: take all four. (a) Rule 7: `undetermined` or `blocked` only where the first look is one of the two. (b) Rule 6: a look added later that names a dismissed ID is dated after the dismissal. (c) Rule 8: both need a declaration. (d) §6.2: every look that was started is recorded, except where §6.3 says there is no record; only a person can see this. |
-| O-4 | The umbrella (§4.3, §7.4) lets an ID in a record point only at a test or a known-failure line; it does not know the dismissal. | PM: one clause there, in this pull request. |
 
 ## §12 Verification of this draft
 - Read: the code §4.1 names; `scripts/gate_files.py` and `gate_changes.py`; the sections of §3 with `webref`; the five sites in the list.

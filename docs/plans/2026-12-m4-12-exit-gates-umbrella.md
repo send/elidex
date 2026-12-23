@@ -473,7 +473,8 @@ derive what the spec requires, the outcome is `undetermined`, and it is settled 
   checker sees (§4.3: the slot on such a line must be open).
 - **No second route** (§4.3, K × X): a record grants nothing. A `problem` outcome whose ID is neither a `live` row nor a
   known-failure line is red in the form check (§7.5); a line that no record points at, and an ID on both sides, are red
-  too. The slot stays counted under exit condition (c), which G3 does not touch (D-g).
+  too. An ID that turned out to be no problem is dismissed in its record, with the reason and the basis; that says the
+  finding was wrong, never that a problem is accepted (G3-2's plan, §5.2). The slot stays counted under exit condition (c), which G3 does not touch (D-g).
 
 ### §7.5 Against meeting the gate by not looking
 
