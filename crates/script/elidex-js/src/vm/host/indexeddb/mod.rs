@@ -217,11 +217,12 @@ pub(crate) struct IdbTransactionState {
     pub(crate) error: Option<ObjectId>,
     /// The open request associated with an upgrade transaction, if any.
     pub(crate) upgrade_request: Option<ObjectId>,
-    /// Backend database handle for an upgrade transaction (needed by
-    /// `begin_upgrade` and the version of the upgrade).  `None` for a normal txn.
+    /// Backend database handle of an upgrade transaction: what `begin_upgrade`
+    /// writes to, and the version it writes.  `None` for a normal txn.
     pub(crate) upgrade_handle: Option<elidex_indexeddb::IdbDatabaseHandle>,
-    /// The version before the upgrade, for its `versionchange` and
-    /// `upgradeneeded` events.
+    /// The version before the upgrade, 0 for a new database: for its
+    /// `versionchange` and `upgradeneeded` events, and what an abort gives
+    /// back to the connection (§5.8 step 3).
     pub(crate) upgrade_old_version: u64,
     /// Whether the transaction's "cleanup event loop" (§2.7.1) is set: a
     /// transaction that script created in the current task and that no

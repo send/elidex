@@ -133,7 +133,8 @@ impl VmInner {
 
     /// Stop using `backend` while requests may still wait on it: roll back the
     /// open transaction, then run the waiting deletions, which the rollback
-    /// would otherwise undo.  The caller drops the requests next.
+    /// would otherwise undo.  The caller drops the requests next (unbind) or
+    /// fails the pending ones with an `AbortError` (backend swap).
     pub(crate) fn idb_roll_back_and_delete(&mut self, backend: &IdbBackend) {
         for state in self.idb_transaction_states.values_mut() {
             if let Some(mut txn) = state.backend_txn.take() {
@@ -143,13 +144,13 @@ impl VmInner {
         self.idb_run_waiting_deletions(backend);
     }
 
-    /// Run the deletions that still wait, because their requests are about to
-    /// be dropped: a deletion that was asked for happens (§5.3 step 11), even
-    /// in a bracket whose tasks never run.  VM-defined: the end of a bracket is
-    /// not in the specification.
+    /// Run the deletions that still wait, because their tasks will not run: a
+    /// deletion that was asked for happens (§5.3 step 11).  VM-defined: neither
+    /// the end of a bracket nor a backend swap is in the specification.
     ///
-    /// Nothing holds the backend by now.  Script learns nothing.  A waiting
-    /// open has written nothing and is just dropped.
+    /// Nothing holds the backend by now.  Script does not learn that the
+    /// deletion happened: after an unbind the request is gone, and after a swap
+    /// it fails with an `AbortError`.  A waiting open has written nothing.
     fn idb_run_waiting_deletions(&mut self, backend: &IdbBackend) {
         let mut deletions: Vec<(u64, ObjectId, String)> = self
             .idb_request_states

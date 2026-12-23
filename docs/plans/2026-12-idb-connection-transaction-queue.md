@@ -320,8 +320,8 @@ C-2-upgrade の DoD (1) の赤の範囲、§5.4 の書き直す test、§8 の�
   `complete` の listener の checkpoint (次の行) の時点で保持は解けている。仕様の「are not finished」(§2.7.2) と同じ点で解ける。
 - **K1×K4**: 「占有者」と「待ち」は表ではなく、`idb_transaction_states` を `start` と `seq` (NEW) で、`idb_request_states` を delete の段 (`AwaitingBackend { seq }` /
   `StepQueued` — C-2-queue は `open_step`、C-3 は `conn_queue`) で引く問い合わせ。entry が消えれば待ちからも消える (observer registry → component query の対応。§4 D2)。
-- **K1×K5**: upgrade の transaction は、判定が UpgradeNeeded になった時に作られ (§5.1 step 10.6 → §5.7 step 2)、その時に `seq` を取って同じ問い合わせに乗る。upgrade の後始末の `finish_upgrade` は `IdbCommitDone`
-  の task の中 (`dispatch_commit_done` が event を出す前) なので、K1×K3 により次の占有者の `BEGIN` (別の task) より必ず前に走る。
+- **K1×K5**: upgrade の transaction は、判定が UpgradeNeeded になった時に作られ (§5.1 step 10.6 → §5.7 step 2)、その時に `seq` を取って同じ問い合わせに乗る。新しい version は `finalize_commit` の COMMIT で決まり、
+  `finish_upgrade` は無い (C-2-queue の review で除いた) ので、次の占有者の `BEGIN` より後に残る upgrade の後始末は無い。
 - **K1×K6**: 進める関数 `VmInner::idb_schedule` (NEW) は §2.0 の 2 種類の場所からだけ呼ぶ。finished になる経路 (`dispatch_commit_done`、
   `abort_transaction`、GC の prune、`Vm::unbind`、backend の差し替え) はどれも task か eval の中で起き、その後に checkpoint が来るので、
   finished の後に start が queue されない経路は無い。**checkpoint は dispatch の途中でも走る** (#1070 — `VmInner::invoke_callback`、
@@ -619,6 +619,8 @@ verified 2026-12-23 via `python3 .claude/skills/elidex-plan-review/preflight.py`
   差し替えで新しい列が始まる (K4×K7)。`VmInner` に待ちの表は足さない。足すのは目印 1 つだけ: `idb_may_have_open_steps: bool`
   (偽なら `open_step` を持つ entry は無い。正は entry のまま)。無いと checkpoint ごとに request の表を全部見るので、n 件の配送が n² になる
   (測定、release: put 1 万件の配送が 14 ms → 125 ms)。
+  残る限界 (未測定): 待っている open / delete がある間は表を全部見る。また checkpoint ごとに、終わって GC を待つ transaction の entry も歩く
+  (`idb_cleanup_transactions` と `reserve_backend`。前者は main にもある)。
 - connection queue の状態は `IdbRequestState` (`mod.rs:113-131`。`IDBOpenDBRequest` もこの entry) の `conn_queue: Option<IdbConnQueueEntry>`
   (NEW、C-3) に置く (§4 D8)。C-2-queue は同じ場所に、その一部 (名前ごとの順と delete の占有) だけを持つ `open_step: Option<OpenStepEntry>` (NEW、D5) を置く。
   delete の占有の順 `seq` は別の field にせず、段 `AwaitingBackend { seq }` の中身にする (その段の間だけ意味を持つ)。
@@ -1017,7 +1019,7 @@ ECS-native check: OO の「scheduler object が待ち行列を持ち、終わっ
 - versionchange の送出 (`enqueue_versionchange`) は C-2-queue では upgrade の start の task の `begin_upgrade` の成功の後 (今の不変条件「始まった
   upgrade についてだけ送る」を保つ、`factory.rs:157-163`)。C-3 で connection queue の step (§5.1 step 10.2) に移る (§2.0)。
 - 壊さないもの (K5): `upgrading` の InvalidStateError、checkpoint の cleanup が upgrade の transaction に触れないこと (`cleanup_pending` を
-  立てない — filter ではない)、`IdbUpgrade` → `dispatch_idb_upgrade` の流れ (書く時点は上のとおり変わる)、`dispatch_commit_done` の `finish_upgrade`、`abort_transaction` の abort の経路 (backend の書き戻しを除く)。既存の VM の upgrade の
+  立てない — filter ではない)、`IdbUpgrade` → `dispatch_idb_upgrade` の流れ (書く時点は上のとおり変わる)、`abort_transaction` の abort の経路 (backend の書き戻しを除く)。既存の VM の upgrade の
   test はすべて緑 (aborted な upgrade の VM の test 3 本 — `tests_indexeddb.rs:238`・`:399`、`tests_indexeddb_events.rs:387` — は後の有無を
   観測しない)。期待値が変わるのは「aborted な最初の upgrade の後の database の有無」だけで、§6 X13 が仕様の行で固定し、crate の
   `abort_upgrade` の test 2 本は §5.3.2 の DoD (3) のとおり置き換える。
@@ -1673,6 +1675,7 @@ C-2-ops の X19〜X25・X29・X36 は同時に生きる 2 つの transaction を
   | `crates/dom/elidex-indexeddb/src/backend.rs` | `next_occupant_seq` と unit test | 594 |
   | `crates/dom/elidex-indexeddb/src/lib.rs` | `scheduling` の公開 | 31 |
   | `crates/script/elidex-js/src/vm/host/indexeddb/schedule.rs` (NEW) | `idb_schedule` (名前ごとの先頭 → 層 2: 事実の収集 → crate の関数 → 段の書き込みと task の queue)、`idb_run_waiting_deletions` (D6) | — |
+  | `crates/script/elidex-js/src/vm/mod.rs`・`vm/init.rs` | 目印の field `idb_may_have_open_steps` (NEW) とその初期値 | 2787・— |
   | `crates/script/elidex-js/src/vm/lifecycle.rs` | `Vm::unbind` の rollback の loop の後・7 つの表の clear の前に `idb_run_waiting_deletions` の呼び出し 1 つ (K4×K6) | 640 |
   | `crates/script/elidex-js/src/vm/vm_api.rs` | `install_idb_backend` の rollback の loop の後・`abort_pending_idb_requests` の前に、古い backend で同じ呼び出し 1 つ (K4×K7) | 776 |
   | `crates/script/elidex-js/src/vm/host/indexeddb/mod.rs` | 2 field・`pending_op`・`open_step`・`open_origin`、cleanup の末尾の呼び出し、`abort_pending_idb_requests` の reset | 390 |
@@ -1724,7 +1727,7 @@ C-2-ops の X19〜X25・X29・X36 は同時に生きる 2 つの transaction を
 - **大きさ**: 約 1050〜1200 行 (crate 約 270、host 約 350〜400、test 約 430〜530)。draft 14 の見積もり (1250〜1450) から C-2-upgrade (約 200〜250) が出て、判定の task と段が減った (E-i)。
   これ以上の線 (transaction だけ先・open だけ後・削除だけ後) は K7 か D-iii を途中で破るので切れない。
 - **後に残るもの** ((i)〜(iii) の受け手は C-3): (i) open は同じ名前の順に 1 つずつ判定されるが、他の接続を待たず、同じ VM の他の接続に versionchange
-  も blocked も送らない (§5.1 step 10.1〜10.5 が無い)。open の version の判定そのものは古くならない (D5、X16)。`transaction()` の名前の検査は、別の接続の commit 前の upgrade が書いた store も見る: その upgrade が abort すると、呼び出しの NotFoundError の代わりに後の request が失敗する (C-3 で消える)。(ii) delete は占有の順で
+  も blocked も送らない (§5.1 step 10.1〜10.5 が無い)。open の version の判定そのものは古くならない (D5、X16)。`transaction()` の名前の検査は、別の接続の commit 前の upgrade が書いた store も見る: その upgrade が abort すると、呼び出しの NotFoundError の代わりに後の request が失敗する。逆に、その upgrade が消した store は、abort で戻る場合でも呼び出しが NotFoundError になる (どちらも C-3 で消える)。(ii) delete は占有の順で
   削除するが、他の接続が閉じるのを待たず blocked も送らない (§5.3 step 5〜9 が無い)。そのため `deleteDatabase(n)` の後に同じ task で開いた接続から作った transaction は、削除の後に走る:
   base の同期の NotFoundError が、作成の成功と後の request の失敗に変わる (D5)。どちらも仕様に対する欠陥 (仕様では transaction が先に終わる) で、X35 が固定し C-3 が反転する。(iii)
   version 0 の database の delete は送出をしない (D5)。(iv) **ある database の削除と upgrade は別の名前の transaction の終わりも待つ** (E-iii、main との差。無い database の delete は待たない): transaction をその `success` まで保つ page は進まない (§3.1)。C-3 の後も
@@ -1807,7 +1810,7 @@ base `8e4a8d1ab`、verified 2026-12-23 via `wc -l`: **C-2-upgrade・C-2-ops・C-
 - **新しい test は file を分ける**: key path は `tests_indexeddb_key_path.rs`、失敗した操作は `tests_indexeddb_failed_operations.rs` (どちらも NEW:
   C-2-ops)、占有は `tests_indexeddb_scheduling.rs` (498、C-2-queue の後 約 850 の見込み)、
   open の判定と unbind は `tests_indexeddb_open_step.rs` (NEW: C-2-queue)、upgrade の見え方は `tests_indexeddb_upgrade.rs` (NEW: C-2-upgrade)。
-- 触らない 1000 行超の file: `vm/mod.rs` (2787、field は entry と backend に置く — D2)。`gc/trace.rs` (890) も触らない (`request_list` と
+- 1000 行超の file: `vm/mod.rs` (2787) に入るのは目印の field 1 つだけ (`idb_may_have_open_steps`。待ちの状態は entry と backend に置く — D2)。`gc/trace.rs` (890) も触らない (`request_list` と
   `CursorIteration` は `gc/trace/host.rs` で既に trace される — K4・K2×K4)。
 - host の IDB の module: C-2-ops は `request.rs` 532・`txn.rs` 475 をほぼ変えず、`value.rs` 480 → 約 580、`object_store.rs` 833 と `cursor.rs` 644 は
   ±約 40。C-2-upgrade は `factory.rs`・`pending_tasks.rs` を ±約 40。C-2-queue は `mod.rs` 390 → 約 480、`factory.rs` 411 → 約 520、`txn.rs` → 約 610、`request.rs` → 約 610、`schedule.rs` (NEW) 約 200、`lifecycle.rs` と `vm_api.rs` は数行。C-3 は `conn_queue.rs` (NEW) に置く。

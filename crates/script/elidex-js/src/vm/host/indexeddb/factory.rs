@@ -418,8 +418,8 @@ fn create_upgrade_transaction(
 /// [`PendingTask::IdbUpgrade`](super::super::pending_tasks::PendingTask::IdbUpgrade) (§5.7 step 10): give the open
 /// request its connection and upgrade transaction, fire `upgradeneeded` at
 /// it, then run the transaction's post-dispatch lifecycle (set inactive →
-/// commit if its request list is empty).  The commit's deferred task
-/// finalizes the version bump + fires the open request's `success`.
+/// commit if its request list is empty).  The COMMIT makes the new version
+/// durable; its deferred task fires the open request's `success`.
 ///
 /// Does nothing if the transaction is gone (unbind, backend swap) or
 /// finished.
