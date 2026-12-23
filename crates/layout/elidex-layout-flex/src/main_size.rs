@@ -112,15 +112,23 @@ pub(crate) fn main_contribution(
     if !grows && (!shrinks || base_is_preferred) {
         return item.hypo_main;
     }
+    let preferred = AxisSizing::new(style, false).specified(ctx.main_reference, item.pb_main);
     let content = measured.unwrap_or_else(|| {
         let input = LayoutInput {
             item_context: ItemContext::Independent,
             basis: ctx.item_basis(),
             ..LayoutInput::probe(env, ctx.content_width)
         };
-        content_height(&env.dispatch.layout(dom, item.entity, &input), style)
+        let outcome = env.dispatch.layout(dom, item.entity, &input);
+        let height = outcome.layout_box.content.size.height;
+        // Some formatters give no content size, and a stated height is not one: the flex
+        // base size stands in for it (`#11-layout-outcome-without-content-size`).
+        reported_content(&outcome, style).unwrap_or(if preferred.is_some() {
+            item.flex_base_size
+        } else {
+            height
+        })
     });
-    let preferred = AxisSizing::new(style, false).specified(ctx.main_reference, item.pb_main);
     let mut size = content.max(preferred.unwrap_or(0.0));
     if !grows {
         size = size.min(item.flex_base_size);
@@ -131,11 +139,10 @@ pub(crate) fn main_contribution(
     clamp_min_max(size, item.min_main, item.max_main)
 }
 
-/// The height of the content of a measured item. Block layout also reports it for an item
-/// with a preferred height.
-pub(crate) fn content_height(outcome: &LayoutOutcome, style: &ComputedStyle) -> f32 {
+/// The height of the content of a measured item, apart from its stated height, if its
+/// formatter gives it. It is a block size, so not for an item in a vertical writing mode.
+pub(crate) fn reported_content(outcome: &LayoutOutcome, style: &ComputedStyle) -> Option<f32> {
     outcome
         .natural_block_size
         .filter(|_| style.writing_mode.is_horizontal())
-        .unwrap_or(outcome.layout_box.content.size.height)
 }

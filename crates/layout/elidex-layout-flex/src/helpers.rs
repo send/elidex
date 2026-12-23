@@ -136,8 +136,10 @@ pub(crate) fn collect_flex_items(
             if ctx.horizontal {
                 child_lb.content.size.width
             } else {
-                measured = Some(main_size::content_height(&outcome, &child_style));
-                child_lb.content.size.height
+                let height = child_lb.content.size.height;
+                measured =
+                    Some(main_size::reported_content(&outcome, &child_style).unwrap_or(height));
+                height
             }
         };
 
@@ -202,7 +204,7 @@ pub(crate) fn collect_flex_items(
             first_baseline: None,
             margin_cross_start,
         };
-        if matches!(ctx.main_sizing, main_size::MainSizing::MaxContent { .. }) {
+        if ctx.needs_content_height {
             item.main_contribution =
                 main_size::main_contribution(dom, &item, &child_style, measured, ctx, env);
         }

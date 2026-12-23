@@ -5,7 +5,7 @@
 
 use elidex_ecs::{EcsDom, Entity};
 use elidex_layout_block::{
-    block::AxisSizing, horizontal_pb, sanitize_border, vertical_pb, BreakTokenData,
+    block::AxisSizing, horizontal_pb, sanitize_border, total_gap, vertical_pb, BreakTokenData,
     EmptyContainerParams, FormattingDispatch, LayoutInput, MAX_LAYOUT_DEPTH,
 };
 use elidex_plugin::{
@@ -208,7 +208,8 @@ pub(crate) struct FlexContext {
     pub(crate) content_width: f32,
     pub(crate) resolved_width: Option<f32>,
     pub(crate) horizontal: bool,
-    pub(crate) main_sizing: main_size::MainSizing,
+    /// Whether the size of the content on a vertical main axis is needed.
+    pub(crate) needs_content_height: bool,
     pub(crate) main_reference: Option<f32>,
     pub(crate) direction: FlexDirection,
     pub(crate) wrap: FlexWrap,
@@ -297,10 +298,14 @@ pub fn layout_flex(
         main_size::MainSizing::Known,
     );
 
+    // A probe without an assigned height also asks for the content's size under a stated height.
+    let needs_content_height =
+        !horizontal && (used_height.is_none() || (input.is_probe && height.used.is_none()));
+
     // --- Early return for empty containers ---
     let children = elidex_layout_block::composed_children_flat(dom, entity);
     if children.is_empty() || depth >= MAX_LAYOUT_DEPTH {
-        return elidex_layout_block::empty_container_box(
+        let layout_box = elidex_layout_block::empty_container_box(
             dom,
             entity,
             &EmptyContainerParams {
@@ -316,8 +321,11 @@ pub fn layout_flex(
                 margin,
                 layout_generation: input.layout_generation,
             },
-        )
-        .into();
+        );
+        return elidex_layout_block::LayoutOutcome {
+            natural_block_size: style.writing_mode.is_horizontal().then_some(0.0),
+            ..layout_box.into()
+        };
     }
 
     // CSS Gaps 1 §2.3: column and row gaps use the inline and block
@@ -343,7 +351,7 @@ pub fn layout_flex(
         content_origin: Point::new(content_x, content_y),
         content_width,
         horizontal,
-        main_sizing,
+        needs_content_height,
         main_reference,
         direction: style.flex_direction,
         wrap: style.flex_wrap,
@@ -390,7 +398,9 @@ pub fn layout_flex(
             .then(a.source_order.cmp(&b.source_order))
     });
 
-    let mut container_main = main_sizing.used(|| main_size::max_content_size(&items, ctx.gap_main));
+    let mut content_main =
+        needs_content_height.then(|| main_size::max_content_size(&items, ctx.gap_main));
+    let mut container_main = main_sizing.used(|| content_main.unwrap_or_default());
     let line_ranges = algo::build_line_ranges(&items, container_main, ctx.wrap, ctx.gap_main);
     for &(start, end) in &line_ranges {
         algo::resolve_flexible_lengths(&mut items[start..end], container_main, ctx.gap_main);
@@ -411,8 +421,11 @@ pub fn layout_flex(
     // final sizes: it has no space for the collapsed items, and its other items still fit
     // (§9.4 step 4 flexes again instead: `#11-flex-visibility-collapse-strut`).
     if items.iter().any(|item| item.collapsed) {
-        container_main =
-            main_sizing.used(|| main_size::longest_line(&items, &line_ranges, ctx.gap_main));
+        let line = main_size::longest_line(&items, &line_ranges, ctx.gap_main);
+        container_main = main_sizing.used(|| line);
+        if used_height.is_none() {
+            content_main = Some(line);
+        }
     }
 
     algo::layout_items_cross(dom, &mut items, &ctx, &env);
@@ -569,9 +582,16 @@ pub fn layout_flex(
         static_positions = std::collections::HashMap::new();
     }
 
+    let natural_block_size = if !style.writing_mode.is_horizontal() {
+        None
+    } else if horizontal {
+        Some(total_line_cross + total_gap(line_ranges.len(), gap_cross))
+    } else {
+        content_main
+    };
     elidex_layout_block::LayoutOutcome {
         layout_box: lb,
-        natural_block_size: None,
+        natural_block_size,
         static_positions,
         break_token: result_break_token,
         overflows: false,
