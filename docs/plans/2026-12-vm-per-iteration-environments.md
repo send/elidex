@@ -30,14 +30,14 @@ sec-try-statement-runtime-semantics-evaluation、sec-runtime-semantics-catchclau
 
 **命令は二つ**。どちらも operand は u16 の local slot、評価 stack の増減はゼロ、throw しない。
 
-- CloseLocal (NEW): shared_upvalues のその slot に cell があれば、現在の値で閉じ、frame の追跡から外す。無ければ何もしない。値と TDZ は変えない。
-- FreshLocal (NEW): CloseLocal と同じ処理の後、その slot を未初期化に戻す。cell が無くても TDZ は戻す。値は変えない。初期化の時に既存の InitLocal が解除する。
+- CloseLocal: shared_upvalues のその slot に cell があれば、現在の値で閉じ、frame の追跡から外す。無ければ何もしない。値と TDZ は変えない。
+- FreshLocal: CloseLocal と同じ処理の後、その slot を未初期化に戻す。cell が無くても TDZ は戻す。値は変えない。初期化の時に既存の InitLocal が解除する。
 
-処理は VmInner の一つの関数 close_local (NEW、vm/ops.rs の close_upvalues の隣) に置き、両命令が呼ぶ。
+処理は VmInner の一つの関数 close_local (vm/ops.rs の close_upvalues の隣) に置き、両命令が呼ぶ。
 追跡は二つあり、**両方から外す**: shared_upvalues の該当 slot を None にし、local_upvalue_ids からその ID を除いて、close_upvalues にその ID だけを渡す。
 切り離した cell は closure だけが持つ。GC が回収した ID は VmInner::free_upvalues から再利用されるので、shared_upvalues にだけ残すと
 別の束縛の cell を指し得る (GC が印を付けるのは local_upvalue_ids の側)。local_upvalue_ids にだけ残すと、loop の間 cell が回収されず積み上がる。
-TDZ を立てるのは CallFrame::set_tdz (NEW、vm/frame.rs)。clear_tdz と対称に、inline の語と overflow の両方を扱う。
+TDZ を立てるのは CallFrame::set_tdz (vm/frame.rs)。clear_tdz と対称に、inline の語と overflow の両方を扱う。
 
 命令は bytecode/opcode.rs の Wide より前に置き、operand_size は 2、reads_this_environment は No。全 variant を並べる match はこの二つと
 vm/dispatch.rs の run_with_delegate だけ (disassembler は operand_size で一般に読む)。
@@ -91,11 +91,11 @@ E **経路**: scope に入る全ての道が入口の命令を通る。
 ### §2.2 scope に入る処理を一つにする (決定)
 
 いま fc.current_scope_idx を替える所は二つある: with_scope (compiler/function.rs) と compile_class (compiler/expr_class.rs、#1155)。
-共通の in_scope (NEW、compiler/function.rs) を作り、両方がこれを呼ぶ。
+共通の in_scope (compiler/function.rs) を作り、両方がこれを呼ぶ。
 
 1. scope がこの関数のものかを確かめる (いま with_scope にある検査)。関数の root scope でないことを debug_assert する。
 2. current_scope_idx を替える。
-3. emit_scope_entry (NEW) で、**その scope 自身の束縛**に下の表の命令を出す。
+3. emit_scope_entry で、**その scope 自身の束縛**に下の表の命令を出す。
 4. 渡された compile を走らせ、成否によらず current_scope_idx を戻す。
 
 with_scope は、文の scope を引いて in_scope を呼び、その中で bind、instantiate_functions、compile の順に走らせる (順はいまと同じ)。
@@ -158,7 +158,7 @@ X2 が後で複製を減らす時も、残る本体ごとに入口の命令が�
 ### §2.5 file の大きさ
 
 vm/dispatch.rs は 1183 行。**先に分割しない**: run_with_delegate の一つの match が大半を占める一枚岩で、E が足すのは処理本体を外に置く短い arm だけ。
-vm/ops.rs は 906 行で、close_local を足しても 1000 行に届かない。新しい試験は vm/tests/ の tests_iteration_environment.rs (NEW) に置く。
+vm/ops.rs は 906 行で、close_local を足しても 1000 行に届かない。新しい試験は vm/tests/ の tests_iteration_environment.rs に置く。
 
 ## §3. Spec coverage map
 
