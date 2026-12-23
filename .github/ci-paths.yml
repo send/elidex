@@ -40,6 +40,8 @@ rust:
   - 'crates/**'
   - 'Cargo.toml'
   - 'Cargo.lock'
+  # The files of the exit gates: a change to the table runs `check`, whose tests its rows name.
+  - 'gates/**'
   # Either spelling rustup reads for the toolchain pin.
   - 'rust-toolchain.toml'
   - 'rust-toolchain'

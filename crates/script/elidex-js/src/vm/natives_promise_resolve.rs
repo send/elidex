@@ -82,7 +82,7 @@ fn plain_promise(vm: &VmInner, value: JsValue) -> Option<(ObjectId, &[PropertyVa
     }
 }
 
-fn resolve_with(
+pub(super) fn resolve_with(
     vm: &mut VmInner,
     constructor: ObjectId,
     value: JsValue,

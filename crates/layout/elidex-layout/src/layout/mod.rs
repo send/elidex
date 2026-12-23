@@ -88,6 +88,15 @@ pub fn dispatch_layout_child(
             );
         }
     }
+    if matches!(
+        input.assigned.fit,
+        elidex_layout_block::FitTarget::FitContent
+    ) {
+        // Measured once, before the scrollport pass lays the box out a first time.
+        if let Some(fitted) = shrink_to_fit_input(dom, entity, &input, &style) {
+            input = fitted;
+        }
+    }
     if !input.scroll_limits.measuring
         && (style.overflow_x.allows_programmatic_scroll()
             || style.overflow_y.allows_programmatic_scroll())
@@ -146,11 +155,12 @@ fn shrink_to_fit_input<'a>(
         Display::InlineBlock | Display::InlineFlex | Display::InlineGrid | Display::InlineTable
     ) || (style.display == Display::Inline
         && elidex_layout_block::helpers::is_atomic_inline_element(dom, entity));
-    if inline_level
-        && matches!(input.assigned.fit, elidex_layout_block::FitTarget::None)
-        && assigned_inline.is_none()
-        && inline_size.is_auto()
-    {
+    let fits = match input.assigned.fit {
+        elidex_layout_block::FitTarget::None => inline_level,
+        elidex_layout_block::FitTarget::FitContent => true,
+        _ => false,
+    };
+    if fits && assigned_inline.is_none() && inline_size.is_auto() {
         let env = elidex_layout_block::LayoutEnv::from_input(input, DISPATCH);
         let inner =
             elidex_layout_block::intrinsic::content_sizes(dom, entity, input.basis.size, &env);
