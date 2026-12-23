@@ -60,7 +60,7 @@ parser の数え方は visitor と違い、例えば parse_suffix_loop (parser/p
 Error の式と pattern は、visitor も compiler も名前を読まない。
 
 ### §1.3 時間とメモリ
-- 時間: 参照ごとに集合への挿入が一回、異なる (scope, 名前) ごとに親の探索が一回。compiler は同じ探索を参照ごとにすでに行うので、探索の分は今の名前解決の一倍以内と見積もる (未測定)。
+- 時間: 参照ごとに集合への挿入が一回、親の探索は (scope, 名前) ごとに 1 回。compile されない関数 (同名の後の宣言に置き換わるもの) の分も含む。増える量は、その関数が置き換えられなかった時に compiler が払う探索と同じで、scope の深さは上限 1024 で止まる。約 1 MB の source の compile で測る。
 - メモリ: 一件 16 byte と表の余り。件数は識別子の式の数以下で、式は Arena::MAX_NODES (16 Mi) が上限。集合は analyze の終わりに捨てる。残るのは束縛ごとの bool 一つ。
 - 確認: 入れ子の関数を並べた約 1 MB の生成 source で、parse から compile までの命令数と最大メモリを変更前後で測る。命令数が 5% を超えて増えたら、着地の前に lane driver に報告する。
 
