@@ -763,3 +763,27 @@ fn do_while_inserts_its_semicolon_on_the_same_line() {
         assert!(!parse(src).errors.is_empty(), "{src}");
     }
 }
+
+#[test]
+fn static_is_a_class_element_name() {
+    for src in [
+        r"class C { static(){} }",
+        r"class C { static = 1 }",
+        r"class C { static; }",
+        r"class C { static }",
+        r"class C { static static(){} }",
+        r"class C { get static(){ return 1 } }",
+        r"class C { static static = 1; }",
+        "class C { static\n(){} }",
+    ] {
+        let out = parse(src);
+        assert!(out.errors.is_empty(), "{src}: {:?}", out.errors);
+    }
+    for src in [
+        r"class C { static = 1 2 }",
+        r"class C { static static static(){} }",
+        r"class C { static x y }",
+    ] {
+        assert!(!parse(src).errors.is_empty(), "{src}");
+    }
+}
