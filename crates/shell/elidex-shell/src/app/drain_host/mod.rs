@@ -87,7 +87,7 @@
 //! 2. The inline path has NO service-worker machinery: `new_interactive_with_url`
 //!    sets `network_process: None` and `origin_storage: None`.
 //! 3. Its navigation body issues a DIRECT blocking fetch with no SW hook
-//!    (`load_url_into_pipeline` → `elidex_navigation::load_document` →
+//!    (`load_url_into_pipeline` → `elidex_navigation::receive_document` →
 //!    `fetch_blocking`). Content-mode's SW-fetch **wait loop**, which re-dispatches
 //!    `BrowserToContent` messages mid-navigation (guarded by
 //!    `content/drain_host.rs::dispatch_or_buffer_reentrant`), is the ENTIRE

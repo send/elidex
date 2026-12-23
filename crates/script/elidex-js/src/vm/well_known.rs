@@ -136,6 +136,8 @@ define_well_known_strings! {
         /// per dispatched event.
         ports => "ports",
         flags => "flags",
+        exec => "exec",
+        groups => "groups",
         status => "status",
         fulfilled => "fulfilled",
         rejected => "rejected",
@@ -1557,10 +1559,12 @@ pub(crate) struct WellKnownSymbols {
     pub(crate) to_string_tag: SymbolId,
     pub(crate) species: SymbolId,
     pub(crate) is_concat_spreadable: SymbolId,
+    pub(crate) replace: SymbolId,
+    pub(crate) r#match: SymbolId,
 }
 
 impl WellKnownSymbols {
-    /// Allocate the 7 well-known Symbol records at fixed SymbolIds 0-6
+    /// Allocate the 9 well-known Symbol records at fixed SymbolIds 0-8
     /// and return the populated table alongside the symbol Vec (which
     /// the caller stores on `VmInner.symbols`).  Returning the Vec
     /// avoids a second `SymbolId` round-trip during VM construction —
@@ -1582,6 +1586,8 @@ impl WellKnownSymbols {
             to_string_tag: alloc("Symbol.toStringTag"),
             species: alloc("Symbol.species"),
             is_concat_spreadable: alloc("Symbol.isConcatSpreadable"),
+            replace: alloc("Symbol.replace"),
+            r#match: alloc("Symbol.match"),
         };
         (well_known, symbols)
     }

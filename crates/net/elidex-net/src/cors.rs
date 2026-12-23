@@ -7,7 +7,8 @@ use crate::error::{NetError, NetErrorKind};
 
 /// Fetch §2.2.2, get a header from a list. Field names are ASCII
 /// case-insensitive. Parsed values retain their bytes and order.
-fn get_header<'a>(
+#[must_use]
+pub fn get_header<'a>(
     headers: &'a [(String, String)],
     name: &str,
 ) -> Option<std::borrow::Cow<'a, str>> {
