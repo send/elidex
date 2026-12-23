@@ -350,7 +350,9 @@ pub(super) fn trace_work_list(
                 }
             }
             ObjectKind::PromiseCombinatorState(state) => {
-                mark_object(state.result, obj_marks, work);
+                mark_object(state.capability, obj_marks, work);
+                mark_object(state.resolve, obj_marks, work);
+                mark_object(state.reject, obj_marks, work);
                 for &v in &state.values {
                     mark_value(v, obj_marks, work);
                 }
