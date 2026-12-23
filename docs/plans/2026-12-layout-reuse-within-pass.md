@@ -10,7 +10,7 @@ receives slots `#11-nested-flex-grid-items-laid-out-twice` and `#11-nested-table
 84a5a6b27 and, for draft 4, at 1f36eb053 (no file under crates/layout differs between the two, nor from
 184293d71, the base of draft 2).
 
-**For the architect: two points of draft 4 change the structure.** (1) A request says whether the baseline of the
+**Two points of draft 4 change the structure (passed by the architect).** (1) A request says whether the baseline of the
 returned box is wanted, and a probe that owes a baseline it can only get from an item at its stretched size lays
 that one item out a second time (§5.2). With it comes a named exception that is exponential (§5.3, E8), accepted
 by PM 2786 with the kept-result slot as its receiver. (2) R2 and D are asserted in a frame per column run of a
@@ -270,7 +270,7 @@ after the fix it does not: a change of result, with its test. Grid has the same 
 |---|---|---|
 | a flex row | each baseline-aligned item without an auto cross margin (`compute_line_baselines`; nothing in a column) | yes: `compute_line_cross_sizes` |
 | a table | T3's returned box of every cell (`cell_baselines`); a row's baseline is the largest among its cells with `vertical-align: baseline` and a row span of 1 | yes: the row grows to hold what lies above and below that baseline |
-| a grid | each baseline-aligned item that spans one track, from `measure_in_area` inside `position_items` | not in the code: the tracks are sized before. By CSS Grid 2 §12.5 step 1 it does: "Shim baseline-aligned items so their intrinsic size contributions reflect their baseline alignment". A defect; once built, a grid with a baseline-aligned item reads like a flex row does. A default grid has none, so default grids stay linear |
+| a grid | each baseline-aligned item that spans one track, from `measure_in_area` inside `position_items` | not in the code: the tracks are sized before. By CSS Grid 2 §12.5 step 1 it does: "Shim baseline-aligned items so their intrinsic size contributions reflect their baseline alignment". A defect, slot `#11-grid-track-sizing-ignores-baseline-shims`, which changes track sizes and is not K2 (grid)'s; once built, a grid with a baseline-aligned item reads like a flex row does and belongs to E8's readers. Until then K2 (grid) pins such a grid as linear in depth by a test. A default grid has none, so default grids stay linear |
 | a block container | its first in-flow child's returned box; in its first line the text, or the first atomic inline's box | no: no line is sized by an atomic's baseline (elidex-layout-block has no handling of `vertical-align`; the line-box memo's) |
 
 Without a baseline-aligned item a container's own baseline is the first item's (flex), the first item of row 0's
@@ -278,7 +278,8 @@ Without a baseline-aligned item a container's own baseline is the first item's (
 
 **The mark.** `LayoutInput` gets one bool (NEW): the caller wants the baseline of the returned box. It is the only
 new field: the second request below states its size as a placing call does. A definitive layout ignores the mark and
-takes its baseline from the boxes its placing calls returned. A probe without the mark owes no baseline. Rules:
+takes its baseline from the boxes its placing calls returned. A probe without the mark owes no baseline, and what it
+returns cannot be read as one: reading it fails in the form K2 (flex)'s plan chooses (the architect, on draft 4). Rules:
 
 - **Who sets it.** A flex row for a baseline-aligned item and a table for a cell with `vertical-align: baseline`,
   in every layout of theirs, probe or not, since their size depends on it. A grid for a baseline-aligned item, in a
@@ -374,6 +375,8 @@ The assertions exist in debug builds only.
   column's children are counted there and not in the multicol's own frame, so R2 holds as it stands: one probe per
   child per run. A float or an atomic inline of a child that continues across columns is requested by that child's
   own layout, once per layout of it, and the child has one layout per run it is in; they need no rule of their own.
+  A request is recorded once, in the run's frame, which is nested in the multicol's. When it closes, the run's
+  frame folds its set of children, and whether the run belongs to the last fill, into the multicol's frame.
 - **`ProbeKind` (NEW)**, a closed enum carried by each request: the ordinary measuring call, and one variant per
   exception of §5.3 that a frame counts (E1; the width probes before PR 4 and PR 2; G4; the subgrid passes; the
   placing call of a fragmented probe; the orthogonal probe; the baseline probe; the placing call of E9, which the
@@ -381,7 +384,7 @@ The assertions exist in debug builds only.
   at most one ordinary probe per child per frame, and at most the stated count for each named kind.
 - **D in the same frames** (the architect's condition 2). When a frame of a definitive layout closes, every child
   that received a probe in it has also received a definitive request in it. For a multicol D is asserted on its own
-  frame, over its runs: every child that was requested in any run has a definitive request in a run of the last
+  frame, over the sets its runs folded in: every child that was requested in any run has a definitive request in a run of the last
   fill (the one call of `fill_columns_sequential` that is not a search probe). That fill is the definitive one;
   M1's run and the runs of the trial fills never are. A child that continues across columns gets several
   definitive requests, which D allows.
@@ -455,11 +458,11 @@ for. Each K2 plan repeats this search for its formatter at its base.
 | Writer-removal PR | grid's two style writers go, after a check that they change no value: `blockify_item_styles` and `save_descendant_styles` / `restore_descendant_styles` (§9.4) | nothing | unchanged |
 | PR 4 (intrinsic plan) | grid items measured: G1 and G2 go | as that plan says; the writer-removal PR | grid 2^d |
 | **Grid baseline fix** | §5.2 for grid | nothing; before K2 (grid) | unchanged |
-| **K2 (grid)** | R1 for grid, with the mark; E2 and E3 as named kinds; count tests | PR 4, the grid baseline fix | grid d + 1; a mix of flex and grid d + 1 once both have their K2 |
+| **K2 (grid)** | R1 for grid, with the mark; E2 and E3 as named kinds; count tests, one of them for nested grids with baseline-aligned items (linear today, §5.2) | PR 4, the grid baseline fix | grid d + 1; a mix of flex and grid d + 1 once both have their K2 |
 | PR 2 (intrinsic plan) | T1 and T2 go | as that plan says | tables 2^d |
 | **K2 (tables)** | R1 for tables, with the mark for baseline-aligned cells; count tests | PR 2 | tables d + 1 |
 | The last K2 to land, whichever it is | the mixed tests of §7 (C2) and the deletion of the kind of E9 | all three K2; for C2's half with default cells, `#11-ua-sheet-tables-incomplete` (Owner L1) landed | any mix of the three at default styles d + 1 |
-| **The counter for real sites** | §8.2: the counts of layouts, measures and boxes of one pass outside tests, behind a feature that is not compiled by default, written out through the diagnostic output that already exists (PM 2776) | nothing (PM 2794); before G3's first record | unchanged |
+| **The counter for real sites** | §8.2: the counts of layouts (from K2 (flex) on also per `ProbeKind`, so that condition 3 shows as a number), measures and boxes of one pass outside tests, behind a feature that is not compiled by default, written out through the diagnostic output that already exists (PM 2776) | nothing (PM 2794); before G3's first record | unchanged |
 | **The measurement** | §8.2 | the counter; K2 (tables), or 2027-02-28 if that comes first | — |
 | K0, K1 (the kept result) | §8 | not built; opened by the PM on §8.2 | target: a constant |
 
@@ -800,7 +803,9 @@ exactly that class.
 
 Nothing. The three differences from the specifications found with draft 4: the grid shims and the second round for
 `visibility: collapse` items get slots (Owner Layout, Re-eval-date 2027-02-28); the table crate's row baseline is
-fixed in L1's table unit, with `#11-table-cell-set-height-content-alignment` (PM 2794).
+fixed in L1's table unit, with `#11-table-cell-set-height-content-alignment` (PM 2794). The architect passed draft 4's
+two structural points (the note added to the record of the second structure review); the additions are in §5.2, §5.4
+and §6.
 
 ## §11. What was checked, and what was not
 
