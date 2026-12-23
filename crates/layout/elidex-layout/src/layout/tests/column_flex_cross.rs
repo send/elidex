@@ -92,10 +92,13 @@ impl Differences {
     }
 }
 
-/// Lay out one container in the 1200px body per case: `(container, items, expected)`.
+/// `(container, items, expected)`; the expected values are those of [`Page::at`].
+type Case<'a> = (&'a str, &'a [&'a str], &'a [[f32; 3]]);
+
+/// Lay out one container in the 1200px body per case.
 /// `item>child` is an item with one child.
 #[track_caller]
-fn check(cases: &[(&str, &[&str], &[[f32; 3]])]) {
+fn check(cases: &[Case<'_>]) {
     let mut differences = Differences::default();
     for &(css, items, want) in cases {
         let mut page = Page::new();
