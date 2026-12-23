@@ -120,7 +120,7 @@ struct ContentState {
     focused_iframe: Option<Entity>,
     /// Latest browser-published content-area viewport (a *pull* source) — read at
     /// every build site, including the navigation rebuild in `handle_navigate`, so a
-    /// resize landing during a blocking `load_document` is observed by construction
+    /// resize landing during a blocking load is observed by construction
     /// rather than reconciled after the fact. Shared `Arc` (one per window; all tabs
     /// share the content area). See [`crate::ipc::ViewportCell`].
     viewport_cell: std::sync::Arc<crate::ipc::ViewportCell>,
@@ -573,7 +573,7 @@ fn content_thread_main(
     }
 
     // Read the latest published viewport + device facts by construction (no
-    // `load_document` blocks this HTML path, so the read is immediate). `build_seq`
+    // fetch blocks this HTML path, so the read is immediate). `build_seq`
     // becomes the document's high-water mark so the resume-time
     // `broadcast_viewport(seq)` re-delivery — and any queued resize at
     // `seq ≤ build_seq` — is dropped instead of double-painting. The device facts
@@ -652,13 +652,14 @@ fn load_initial_document(
     url: &url::Url,
     viewport_cell: std::sync::Arc<crate::ipc::ViewportCell>,
 ) -> Option<ContentState> {
-    let loaded = match elidex_navigation::load_document(
-        url,
-        &nh,
-        None,
-        elidex_plugin::SandboxingFlagSet::unsandboxed(),
-    ) {
-        Ok(l) => l,
+    let accepted = elidex_navigation::receive_document(url, None, &nh)
+        .and_then(|response| response.accept(elidex_navigation::Embedding::TopLevel));
+    let loaded = match accepted {
+        Ok(accepted) => elidex_navigation::publish_document(
+            accepted,
+            &nh,
+            elidex_plugin::SandboxingFlagSet::unsandboxed(),
+        ),
         Err(e) => {
             eprintln!(
                 "Content thread: failed to load {}: {e}",
@@ -762,23 +763,6 @@ fn dispatch_storage_event(
     state.pipeline.dispatch_event(&mut event);
 }
 
-/// Dispatch a `MessageEvent` on the parent document (WHATWG HTML §9.3.3 step 8.7).
-fn dispatch_message_event(state: &mut ContentState, data: &str, origin: &str) {
-    // `message` fires on the Window (HTML §9.3.3) — after the VM flip
-    let Some(window_target) = state.pipeline.runtime.window_entity() else {
-        return;
-    };
-    let mut event = elidex_script_session::DispatchEvent::new_composed("message", window_target);
-    event.bubbles = false;
-    event.cancelable = false;
-    event.payload = elidex_plugin::EventPayload::Message {
-        data: data.to_string(),
-        origin: origin.to_string(),
-        last_event_id: String::new(),
-    };
-    state.pipeline.dispatch_event(&mut event);
-}
-
 #[cfg(test)]
 #[path = "../render_constructs_effects/content.rs"]
 pub(crate) mod render_constructs_content;
@@ -798,6 +782,15 @@ mod button_tests;
 #[cfg(test)]
 #[path = "../content_iframe_security_tests.rs"]
 mod iframe_security_tests;
+
+#[cfg(test)]
+mod iframe_error_document_tests;
+
+#[cfg(test)]
+mod iframe_framing_tests;
+
+#[cfg(test)]
+mod top_level_framing_header_tests;
 
 #[cfg(test)]
 mod iframe_message_tests;
@@ -833,6 +826,10 @@ mod fragment_nav_tests;
 #[cfg(test)]
 #[path = "../viewport_tests.rs"]
 mod viewport_tests;
+
+#[cfg(test)]
+#[path = "../content_event_path_window_tests.rs"]
+mod event_path_window_tests;
 
 #[cfg(test)]
 #[path = "../content_change_on_blur_tests.rs"]

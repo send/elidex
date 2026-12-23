@@ -405,36 +405,32 @@ fn rtl_margin_auto_centering_centers() {
 #[test]
 fn rtl_overconstrained_both_auto_negative() {
     // Both margins auto, overconstrained (box wider than container).
-    // RTL: margin-right = 0, margin-left absorbs negative overflow.
+    // Containing block RTL: margin-right = 0, margin-left absorbs negative overflow.
     let style = ComputedStyle {
         display: Display::Block,
         width: Dimension::Length(900.0),
         margin_left: Dimension::Auto,
         margin_right: Dimension::Auto,
-        direction: Direction::Rtl,
         ..Default::default()
     };
     let (mut dom, div) = make_dom_with_block_div(style);
-    let font_db = FontDatabase::new();
-    let lb = layout_block(&mut dom, div, 800.0, Point::ZERO, &font_db);
+    let lb = layout_in_rtl_block(&mut dom, div);
     assert!((lb.margin.right - 0.0).abs() < f32::EPSILON);
     assert!((lb.margin.left - (-100.0)).abs() < f32::EPSILON);
 }
 
 #[test]
 fn rtl_overconstrained_no_auto() {
-    // No auto margins, overconstrained. RTL: margin-left is recalculated.
+    // No auto margins, overconstrained. Containing block RTL: margin-left is recalculated.
     let style = ComputedStyle {
         display: Display::Block,
         width: Dimension::Length(600.0),
         margin_left: Dimension::Length(50.0),
         margin_right: Dimension::Length(50.0),
-        direction: Direction::Rtl,
         ..Default::default()
     };
     let (mut dom, div) = make_dom_with_block_div(style);
-    let font_db = FontDatabase::new();
-    let lb = layout_block(&mut dom, div, 800.0, Point::ZERO, &font_db);
+    let lb = layout_in_rtl_block(&mut dom, div);
     // RTL: margin-right is preserved (50), margin-left is recalculated.
     // margin-left = 800 - 600 - 50 = 150.
     assert!((lb.margin.right - 50.0).abs() < f32::EPSILON);

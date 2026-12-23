@@ -473,3 +473,45 @@ fn deferred_rejection_wakes_the_page_without_input() {
     assert!(engine.next_timer_deadline().is_none());
     assert!(!engine.has_queued_tasks());
 }
+
+#[test]
+fn posted_message_survives_unbound_reads_and_wakes_before_timers() {
+    let (mut engine, mut session, mut dom, doc) = fresh_unbound();
+    with_bound_ctx(&mut engine, &mut session, &mut dom, doc, |engine, ctx| {
+        assert!(engine
+            .eval(
+                "globalThis.log=''; onmessage=e=>{
+            log+=e.data.key;
+            if(e.data.key==='a') Promise.resolve().then(()=>postMessage({key:'b'},'*'));
+        }; postMessage({key:'a'},'*'); setTimeout(()=>log+='t',0)",
+                ctx
+            )
+            .outcome
+            .is_ok());
+    });
+    engine.vm().inner.collect_garbage();
+    assert_eq!(engine.eval_string("log"), "a");
+    assert!(engine.has_queued_tasks());
+    with_bound_ctx(&mut engine, &mut session, &mut dom, doc, |engine, ctx| {
+        assert_eq!(engine.drain_timers(ctx).len(), 1);
+    });
+    assert_eq!(engine.eval_string("log"), "abt");
+    assert!(!engine.has_queued_tasks());
+}
+
+#[test]
+fn replacing_document_discards_deferred_posts() {
+    let (mut engine, mut session, mut dom, doc) = fresh_unbound();
+    with_bound_ctx(&mut engine, &mut session, &mut dom, doc, |engine, ctx| {
+        assert!(engine
+            .eval(
+                "onmessage=e=>{if(e.data<2)postMessage(e.data+1,'*')}; postMessage(0,'*')",
+                ctx
+            )
+            .outcome
+            .is_ok());
+    });
+    assert!(engine.has_queued_tasks());
+    engine.vm().teardown_document();
+    assert!(!engine.has_queued_tasks());
+}

@@ -535,9 +535,6 @@ fn formatter_width_uses_available_space_only_for_auto() {
     };
     for (basis, expected) in [(Some(200.), 100.), (None, 70.), (Some(0.), 0.)] {
         input.basis.size.width = basis;
-        assert_eq!(
-            crate::resolve_content_width(&style, &input, 10., 0.),
-            expected
-        );
+        assert_eq!(inline_geometry(&style, &input, 10., None).size, expected);
     }
 }

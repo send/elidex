@@ -14,6 +14,7 @@ mod unicode;
 pub use database::{to_fontdb_style, FontDatabase, FontMetrics};
 pub use fontdb::Style as FontStyle;
 pub use fontdb::ID as FontId;
+pub use linebender_resource_handle::FontData;
 pub use measurement::{measure_on_axis, measure_text, TextMeasureParams, TextMetrics};
 pub use shaping::{
     shape_text, shape_text_vertical, shape_text_vertical_sideways, ShapedGlyph, ShapedText,

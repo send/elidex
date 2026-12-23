@@ -357,7 +357,11 @@ impl Parser<'_> {
         let super_class = if self.at_keyword(Keyword::Extends) {
             self.advance();
             // H1: spec §15.7.1 — ClassHeritage: extends LeftHandSideExpression
-            Some(self.parse_primary_and_suffix())
+            let heritage = self.parse_primary_and_suffix();
+            if self.is_arrow_function(heritage) {
+                self.reject_arrow_operand(heritage);
+            }
+            Some(heritage)
         } else {
             None
         };
@@ -403,29 +407,15 @@ impl Parser<'_> {
     fn parse_class_member(&mut self, seen_constructor: &mut bool, has_super: bool) -> ClassMember {
         let start = self.span();
 
-        let is_static = self.at_keyword(Keyword::Static);
+        // §15.7: `static` directly before `(`, `=`, `;` or `}` is the element's name.
+        let is_static = self.at_keyword(Keyword::Static)
+            && !matches!(
+                self.peek_kind(),
+                TokenKind::LParen | TokenKind::Eq | TokenKind::Semicolon | TokenKind::RBrace
+            );
 
         if is_static {
             self.advance(); // consume `static`
-
-            // E3/§15.7.1: `static` is a field name only when followed by `=`, `;`, or `}`.
-            if matches!(
-                self.at(),
-                TokenKind::Eq | TokenKind::Semicolon | TokenKind::RBrace
-            ) {
-                let value = self.parse_field_initializer();
-                self.expect_semicolon();
-                let end = value.map_or(start, |v| self.exprs.get(v).span);
-                return ClassMember {
-                    kind: ClassMemberKind::Property {
-                        key: PropertyKey::Identifier(self.intern("static")),
-                        value,
-                        is_static: false,
-                        computed: false,
-                    },
-                    span: start.merge(end),
-                };
-            }
 
             // Static block: `static { ... }` (ES2022)
             // B22: static blocks are NOT function contexts — return is not allowed

@@ -13,7 +13,7 @@
 //! tests build an `App` via [`App::new_interactive_with_url`] (no winit —
 //! `render_state` is `None`) over a **disconnected** network, so a *successful*
 //! cross-document rebuild is reachable only when a test installs a response handle
-//! ([`serve_page`] / [`serve_redirected_page`]); otherwise `load_document` always
+//! ([`serve_page`] / [`serve_redirected_page`]); otherwise a document load always
 //! fails, leaving the pipeline + cursor unchanged. Traversals between entries that share a
 //! `document_sequence` (seeded with [`seed_same_document_pair`], or created by
 //! `pushState`) take the no-fetch `same_document_step` path, so their Phase-2

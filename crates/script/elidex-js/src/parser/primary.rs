@@ -10,15 +10,28 @@ use crate::token::{Keyword, TokenKind};
 use super::Parser;
 
 impl Parser<'_> {
-    /// Parse a primary expression and any member/call suffixes.
+    /// Parse a primary or `new` expression and any member/call suffixes.  An
+    /// arrow function takes none (ECMA-262 §15.3); the caller decides whether
+    /// it is allowed there.
     pub(super) fn parse_primary_and_suffix(&mut self) -> NodeId<Expr> {
-        let expr = self.parse_primary();
+        let expr = if matches!(self.at(), TokenKind::Keyword(Keyword::New)) {
+            self.parse_new_expression()
+        } else {
+            self.parse_primary()
+        };
+        if self.is_arrow_function(expr) {
+            return expr;
+        }
         self.parse_suffix_loop(expr, true)
     }
 
     /// Parse primary + member access (no call — for `new` callee).
     pub(super) fn parse_member_expression(&mut self) -> NodeId<Expr> {
         let expr = self.parse_primary();
+        if self.is_arrow_function(expr) {
+            self.reject_arrow_operand(expr);
+            return expr;
+        }
         self.parse_suffix_loop(expr, false)
     }
 
@@ -348,6 +361,14 @@ impl Parser<'_> {
             TokenKind::TemplateNoSub { .. } | TokenKind::TemplateHead { .. } => {
                 let tl = self.parse_template_literal();
                 let span = tl.span;
+                // §13.2.8.1: only a tagged template may hold an invalid escape.
+                if tl.quasis.iter().any(|quasi| quasi.cooked.is_none()) {
+                    self.error_at(
+                        JsParseErrorKind::InvalidEscape,
+                        "Invalid escape sequence in template literal".into(),
+                        span,
+                    );
+                }
                 self.exprs.alloc(Expr {
                     kind: ExprKind::Template(tl),
                     span,
