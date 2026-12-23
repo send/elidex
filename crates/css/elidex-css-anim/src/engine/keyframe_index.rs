@@ -80,6 +80,16 @@ impl IndexedRule {
                     } else {
                         value
                     };
+                    if let (Some(range), CssValue::Length(..) | CssValue::Calc(_)) =
+                        (crate::apply::dimension_range(name), value)
+                    {
+                        use elidex_plugin::css_resolve::{
+                            dimension_to_css_value, dimension_with_range,
+                        };
+                        return Some(dimension_to_css_value(dimension_with_range(
+                            value, reference, range,
+                        )));
+                    }
                     Some(match value {
                         CssValue::Length(v, unit) => CssValue::Length(
                             elidex_plugin::css_resolve::resolve_length(*v, *unit, reference),
