@@ -720,9 +720,13 @@ impl VmInner {
             // Construct mode (`CallMode::Construct { new_target: ctor_id }`),
             // so the class-ctor-call-mode guard in `push_js_call_frame`
             // never fires — the `?` is for signature compatibility.
+            let env = super::frame::FrameThisEnv::for_construct(
+                JsValue::Object(instance),
+                self.get_compiled(callee.func_id).is_derived_ctor,
+            );
             self.push_js_call_frame(
                 callee,
-                super::frame::FrameThisEnv::bound(JsValue::Object(instance)),
+                env,
                 argc,
                 1,
                 Some(instance),

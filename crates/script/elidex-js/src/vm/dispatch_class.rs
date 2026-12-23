@@ -291,9 +291,11 @@ impl VmInner {
                         // class-ctor-call-mode guard never fires when
                         // `mode = CallMode::Construct { .. }`.
                         let frames_before = vm.frames.len();
+                        let env = super::frame::FrameThisEnv::for_construct(
+                            receiver, vm.get_compiled(callee.func_id).is_derived_ctor);
                         vm.push_js_call_frame(
                             callee,
-                            super::frame::FrameThisEnv::bound(receiver),
+                            env,
                             args.len(),
                             1,
                             pre_alloc_instance,

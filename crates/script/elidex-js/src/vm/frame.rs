@@ -127,15 +127,14 @@ impl FrameThisEnv {
     }
 
     /// ECMA-262 §10.2.2 step 6 skips OrdinaryCallBindThis for derived constructors.
-    pub(super) fn defer_derived_binding(mut self) -> Self {
-        let FrameThisRepr::Inline(record) = &mut self.0 else {
-            unreachable!()
-        };
-        let ThisBinding::Initialized(receiver) = record.binding else {
-            unreachable!()
-        };
-        record.binding = ThisBinding::Uninitialized(receiver);
-        self
+    pub(super) fn for_construct(receiver: JsValue, derived: bool) -> Self {
+        if derived {
+            Self(FrameThisRepr::Inline(ThisEnvironment {
+                binding: ThisBinding::Uninitialized(receiver),
+            }))
+        } else {
+            Self::bound(receiver)
+        }
     }
 
     /// An arrow frame: its closure's handle, or `Unobserved` when the
@@ -234,20 +233,26 @@ impl VmInner {
         &self,
         frame: &CallFrame,
     ) -> Result<(ObjectId, ObjectId, JsValue), VmError> {
-        let constructor = match (frame.home_class, frame.mode) {
-            (Some(home), CallMode::Construct { new_target }) => Some((home, new_target)),
-            _ => match frame.this_env.0 {
-                FrameThisRepr::Cell(id) => match self.get_object(id.0).kind {
-                    ObjectKind::ThisEnvironment(_, context) => context,
-                    _ => unreachable!(),
-                },
-                _ => None,
-            },
+        let (record, home, target) = match &frame.this_env.0 {
+            FrameThisRepr::Inline(record) => {
+                let (Some(home), CallMode::Construct { new_target }) =
+                    (frame.home_class, frame.mode)
+                else {
+                    return Err(VmError::syntax_error("'super' keyword unexpected here"));
+                };
+                (record, home, new_target)
+            }
+            FrameThisRepr::Cell(id) => {
+                let ObjectKind::ThisEnvironment(record, Some((home, target))) =
+                    &self.get_object(id.0).kind
+                else {
+                    return Err(VmError::syntax_error("'super' keyword unexpected here"));
+                };
+                (record, *home, *target)
+            }
+            FrameThisRepr::Unobserved => return Err(VmError::internal("unobserved super call")),
         };
-        let (home, target) =
-            constructor.ok_or_else(|| VmError::syntax_error("'super' keyword unexpected here"))?;
-        let (ThisBinding::Uninitialized(v) | ThisBinding::Initialized(v)) =
-            self.binding_record(&frame.this_env)?.binding;
+        let (ThisBinding::Uninitialized(v) | ThisBinding::Initialized(v)) = record.binding;
         Ok((home, target, v))
     }
 
