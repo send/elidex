@@ -217,6 +217,7 @@ mod tests_stack_guard;
 mod tests_storage;
 mod tests_string;
 mod tests_string_complement;
+mod tests_string_replace;
 mod tests_structured_clone;
 mod tests_symbol_coercion;
 mod tests_symbol_iter;
