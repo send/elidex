@@ -5,8 +5,9 @@
 
 use elidex_ecs::{EcsDom, Entity};
 use elidex_layout_block::{
-    block::AxisSizing, horizontal_pb, sanitize_border, vertical_pb, BreakTokenData,
-    EmptyContainerParams, FormattingDispatch, LayoutInput, MAX_LAYOUT_DEPTH,
+    block::{inline_geometry, AxisSizing, InlineGeometry},
+    horizontal_pb, sanitize_border, vertical_pb, BreakTokenData, EmptyContainerParams,
+    FormattingDispatch, LayoutInput, MAX_LAYOUT_DEPTH,
 };
 use elidex_plugin::{
     AlignContent, AlignItems, AlignmentSafety, BoxSizing, ComputedStyle, Direction, EdgeSizes,
@@ -160,6 +161,8 @@ pub(crate) struct FlexItem {
     pub(crate) final_main: f32,
     pub(crate) final_cross: f32,
     pub(crate) align: AlignItems,
+    /// Whether the item's own inline axis is the cross axis of the container.
+    pub(crate) cross_is_own_inline: bool,
     /// Whether the item's cross-size dimension is `auto` (stretch only applies when true).
     pub(crate) cross_size_auto: bool,
     /// A definite preferred content size lets the cross pass skip measurement.
@@ -255,8 +258,6 @@ pub fn layout_flex(
     input: &LayoutInput<'_>,
     dispatch: FormattingDispatch,
 ) -> elidex_layout_block::LayoutOutcome {
-    let offset_x = input.offset.x;
-    let offset_y = input.offset.y;
     let depth = input.depth;
     let style = elidex_layout_block::get_style(dom, entity);
     let input = &input.resolve_item(&style);
@@ -264,40 +265,56 @@ pub fn layout_flex(
     let inline_containing = input.basis.inline().unwrap_or(0.0);
     let padding = elidex_layout_block::resolve_padding(&style, inline_containing);
     let border = sanitize_border(&style);
-    let margin = input.assigned.resolved_margins(&style, inline_containing);
-    let EdgeSizes {
-        top: margin_top,
-        right: margin_right,
-        bottom: _,
-        left: margin_left,
-    } = margin;
-
     let h_pb = horizontal_pb(&padding, &border);
+    let v_pb = vertical_pb(&padding, &border);
+    let horizontal_mode = style.writing_mode.is_horizontal();
+    let inline_pb = if horizontal_mode { h_pb } else { v_pb };
+    let InlineGeometry {
+        size: inline_size,
+        margin,
+        in_block_flow,
+    } = inline_geometry(&style, input, inline_pb, None);
+
     let width = input.assigned.axis(true);
     let height = input.assigned.axis(false);
     let content_width = width.used.unwrap_or_else(|| {
-        elidex_layout_block::resolve_content_width(&style, input, h_pb, margin_left + margin_right)
+        if horizontal_mode {
+            return inline_size;
+        }
+        // The block size of a vertical container. An `auto` one is the available width, not
+        // that of the lines (`#11-vertical-flex-auto-block-size`).
+        AxisSizing::for_box(&style, input.assigned, true)
+            .definite_content_size(input.basis.size.width, h_pb)
+            .unwrap_or_else(|| (input.containing.width - margin.horizontal() - h_pb).max(0.))
     });
-    let content_x = offset_x + margin_left + border.left + padding.left;
-    let content_y = offset_y + margin_top + border.top + padding.top;
+    let content_x = input.offset.x + margin.left + border.left + padding.left;
+    let content_y = input.offset.y + margin.top + border.top + padding.top;
     let horizontal = is_main_horizontal(style.flex_direction, style.writing_mode);
     let resolved_width = width.reference_or_else(|| Some(content_width));
+
+    let height_reference = input.basis.size.height;
+    let height_axis = AxisSizing::for_box(&style, input.assigned, false);
+    let own_height = if horizontal_mode {
+        height_axis.definite_content_size(height_reference, v_pb)
+    } else {
+        // The inline size of a vertical container. An `auto` one fills the containing block
+        // only in block flow, and where the extent of that block is known; else it is the size
+        // of the content (`#11-orthogonal-flow-auto-margins-and-size`).
+        let fills = in_block_flow && input.available_height().is_some();
+        (fills || height_axis.specified(height_reference, v_pb).is_some()).then_some(inline_size)
+    };
     let resolved_height = height.reference_or_else(|| {
-        let axis = AxisSizing::new(&style, false);
-        let pb = vertical_pb(&padding, &border);
-        let reference = input.basis.size.height;
-        axis.definite_content_size(reference, pb)
+        own_height.filter(|_| height_reference.is_some() || style.height.used_value(None).is_some())
     });
     let main_reference = if horizontal {
         resolved_width
     } else {
         resolved_height
     };
-    let used_height = height.used.or(resolved_height);
+    let used_height = height.used.or(own_height);
     let height_sizing = used_height.map_or_else(
         || {
-            let pb = vertical_pb(&padding, &border);
-            let (min, max) = AxisSizing::new(&style, false).limits(input.basis.size.height, pb);
+            let (min, max) = height_axis.limits(height_reference, v_pb);
             main_size::ContainerSizing::Content { min, max }
         },
         main_size::ContainerSizing::Known,

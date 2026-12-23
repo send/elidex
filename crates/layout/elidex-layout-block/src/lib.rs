@@ -30,9 +30,9 @@ pub use dispatch::{layout_block_only, FormattingDispatch, LayoutFn, BLOCK_ONLY};
 pub use helpers::{
     adjust_min_max_for_border_box, block_pb, clamp_min_max, composed_children_flat,
     effective_align, flatten_contents, get_intrinsic_size, get_style, horizontal_pb, inline_pb,
-    resolve_box_model, resolve_content_width, resolve_dimension_value, resolve_explicit_height,
-    resolve_gap, resolve_margins, resolve_min_max, resolve_padding, restore_descendant_styles,
-    sanitize, sanitize_border, sanitize_edge_values, sanitize_non_negative, sanitize_padding,
+    resolve_box_model, resolve_dimension_value, resolve_explicit_height, resolve_gap,
+    resolve_margins, resolve_min_max, resolve_padding, restore_descendant_styles, sanitize,
+    sanitize_border, sanitize_edge_values, sanitize_non_negative, sanitize_padding,
     save_descendant_styles, total_gap, try_get_style, vertical_pb,
 };
 
@@ -219,6 +219,10 @@ pub struct UsedAssignment {
     pub definite_for_percentages: Size<bool>,
     /// Used physical margins, measured from the margin-box origin.
     pub margin: EdgeSizes<Option<f32>>,
+    /// The physical axes on which the parent applies the box's minimum and maximum itself, so
+    /// that the box is sized without them: the main axis of a flex item while its base size is
+    /// measured (CSS Flexbox 1 §9.2 step 3).
+    pub limits_by_parent: Size<bool>,
 }
 
 impl Default for UsedAssignment {
@@ -234,6 +238,10 @@ impl Default for UsedAssignment {
                 height: true,
             },
             margin: EdgeSizes::default(),
+            limits_by_parent: Size {
+                width: false,
+                height: false,
+            },
         }
     }
 }

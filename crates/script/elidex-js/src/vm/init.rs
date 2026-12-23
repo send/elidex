@@ -220,6 +220,8 @@ impl Vm {
                 function_prototype: None,
                 function_has_instance: None,
                 regexp_prototype: None,
+                regexp_exec: None,
+                regexp_initial_shape: None,
                 map_iterator_prototype: None,
                 set_iterator_prototype: None,
                 map_prototype: None,

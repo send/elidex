@@ -141,6 +141,15 @@ pub(crate) fn collect_flex_items(
             };
             let child_input = LayoutInput {
                 item_context: elidex_layout_block::ItemContext::Independent,
+                // The base size ignores the item's limits (CSS Flexbox 1 §9.2 step 3); they
+                // are applied to the hypothetical size below.
+                assigned: elidex_layout_block::UsedAssignment {
+                    limits_by_parent: elidex_plugin::Size {
+                        width: true,
+                        height: false,
+                    },
+                    ..Default::default()
+                },
                 viewport: env.viewport,
                 ..LayoutInput::probe(env, ctx.item_basis(), probe_width)
             };
@@ -219,6 +228,7 @@ pub(crate) fn collect_flex_items(
             final_main: hypo_main,
             final_cross: 0.0,
             align: effective_align(child_style.align_self, ctx.align_items),
+            cross_is_own_inline: child_style.writing_mode.is_horizontal() != ctx.horizontal,
             cross_size_auto,
             preferred_cross,
             min_main,
