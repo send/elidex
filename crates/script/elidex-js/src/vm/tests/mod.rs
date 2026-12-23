@@ -142,6 +142,7 @@ mod tests_indexeddb_cursor;
 mod tests_indexeddb_events;
 mod tests_indexeddb_microtasks;
 mod tests_indexeddb_scheduling;
+mod tests_indexeddb_upgrade;
 mod tests_indexeddb_value;
 mod tests_inner_html_mixin;
 mod tests_insert_adjacent;
