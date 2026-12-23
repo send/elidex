@@ -479,3 +479,77 @@ fn array_from_reads_iterator_once_before_array_like_fallback() {
         "7,8,TypeError,TypeError,TypeError"
     );
 }
+
+#[test]
+fn array_from_rejects_mapper_before_number_iterator_getter() {
+    assert_eq!(
+        eval_string(
+            r"
+        let n = 0, error;
+        Object.defineProperty(Number.prototype, Symbol.iterator, {get(){ n++; throw 7 }});
+        try { Array.from(1, {}) } catch (e) { n += e === 7 ? 10 : 0; error = e.name }
+        n + ':' + error;
+    "
+        ),
+        "0:TypeError"
+    );
+}
+
+#[test]
+fn array_from_rejects_mapper_even_without_string_iterator() {
+    assert_eq!(
+        eval_string(
+            r"
+        String.prototype[Symbol.iterator] = null;
+        let error;
+        try { Array.from('x', {}) } catch(e) { error = e.name }
+        String(error);
+    "
+        ),
+        "TypeError"
+    );
+}
+
+#[test]
+fn array_from_boxes_string_when_iterator_is_null() {
+    assert_eq!(
+        eval_string(
+            r#"
+        String.prototype[Symbol.iterator] = null;
+        JSON.stringify(Array.from("x"));
+    "#
+        ),
+        r#"["x"]"#
+    );
+}
+
+#[test]
+fn array_from_roots_wrapper_and_mapped_values() {
+    let mut vm = Vm::new();
+    let gc = vm.inner.create_native_function("gc", |ctx, _, _| {
+        ctx.vm.collect_garbage();
+        Ok(JsValue::Undefined)
+    });
+    vm.set_global("gc", JsValue::Object(gc));
+    let JsValue::String(id) = vm
+        .eval(
+            r"
+        Object.defineProperty(Number.prototype, 'length', {get(){
+            'use strict'; this.flag = 42; return 2;
+        }});
+        Object.defineProperty(Number.prototype, 0, {get(){
+            'use strict'; gc(); return typeof this + ':' + this.flag;
+        }});
+        Object.defineProperty(Number.prototype, 1, {get(){
+            gc(); return this.valueOf();
+        }});
+        const a = Array.from(7, (v, i) => ({ v, i }));
+        a[0].v + ':' + a[1].v + ':' + a[1].i;
+    ",
+        )
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(vm.get_string(id), "object:42:7:1");
+}
