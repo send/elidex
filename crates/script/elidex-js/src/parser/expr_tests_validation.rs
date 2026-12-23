@@ -1,3 +1,4 @@
+use crate::ast::{ExprKind, StmtKind};
 use crate::{parse_module, parse_script};
 
 // ── A5: for-in/of multiple declarators ──
@@ -416,6 +417,61 @@ fn leftover_literal_errors_are_reported_once_each() {
             assert!(error.message.contains(message), "{src}: {:?}", out.errors);
         }
     }
+}
+
+// ── Trailing comma in arrow parameters (§13.2) ──
+
+#[test]
+fn trailing_comma_is_accepted() {
+    for src in [
+        "(a,) => a;",
+        "(a, b,) => a;",
+        "({a}, [b],) => a;",
+        "async (a,) => a;",
+        "async (a, b,) => a;",
+        "f(a,);",
+        "async(a, b,);",
+        "[a, b,];",
+    ] {
+        let out = parse_script(src);
+        assert!(out.errors.is_empty(), "{src}: {:?}", out.errors);
+    }
+}
+
+#[test]
+fn trailing_comma_is_an_error() {
+    for src in [
+        "(a,);",
+        "(a, b,);",
+        "((a,)) => a;",
+        "(a,)\n=> a;",
+        "(,) => a;",
+        "(a,,) => a;",
+        "(...a,) => a;",
+        "(a, ...b,) => a;",
+        "async (a, ...b,) => a;",
+        "async (...a,) => a;",
+        "f(,);",
+        "async(,);",
+        "for (a, b,;;);",
+        "x[a,];",
+    ] {
+        let out = parse_script(src);
+        assert!(!out.errors.is_empty(), "{src}");
+    }
+}
+
+#[test]
+fn async_call_with_trailing_comma_has_one_argument() {
+    let out = parse_script("async(a,);");
+    assert!(out.errors.is_empty(), "{:?}", out.errors);
+    let StmtKind::Expression(e) = out.program.stmts.get(out.program.body[0]).kind else {
+        panic!("Expected expression statement");
+    };
+    let ExprKind::Call { arguments, .. } = &out.program.exprs.get(e).kind else {
+        panic!("Expected call");
+    };
+    assert_eq!(arguments.len(), 1);
 }
 
 // ── V1: Update expression target validation ──
