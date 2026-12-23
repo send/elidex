@@ -80,7 +80,7 @@ fn make_grid_dom(
 fn grid_item(height: f32) -> ComputedStyle {
     ComputedStyle {
         display: Display::Block,
-        height: Dimension::Length(height),
+        height: Dimension::Length(f64::from(height)),
         ..Default::default()
     }
 }

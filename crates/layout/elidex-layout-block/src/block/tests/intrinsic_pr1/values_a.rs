@@ -187,6 +187,74 @@ fn case07_cyclic_percentages_by_placement() {
     case.done();
 }
 
+fn mixed_size(percent: f32, length: f32) -> Dimension {
+    use elidex_plugin::{
+        css_resolve::resolve_non_negative_dimension, CalcExpr, CssValue, LengthUnit,
+    };
+    resolve_non_negative_dimension(
+        &CssValue::Calc(Box::new(CalcExpr::Add(
+            Box::new(CalcExpr::Percentage(percent)),
+            Box::new(CalcExpr::Length(length, LengthUnit::Px)),
+        ))),
+        &elidex_plugin::ResolveContext::default(),
+    )
+}
+
+#[test]
+fn cyclic_preferred_and_maximum_keep_the_fixed_term() {
+    let mut fx = Fx::new();
+    let preferred = |s: &mut ComputedStyle| {
+        use elidex_plugin::{CalcExpr, Comparison, CssValue, LengthUnit};
+        let expr = CalcExpr::Compare(
+            Comparison::Max,
+            vec![
+                CalcExpr::Percentage(50.),
+                CalcExpr::Length(30., LengthUnit::Px),
+            ],
+        );
+        s.width = elidex_plugin::css_resolve::resolve_non_negative_dimension(
+            &CssValue::Calc(Box::new(expr)),
+            &elidex_plugin::ResolveContext::default(),
+        );
+    };
+    let image = fx.d();
+    fx.img(image, preferred);
+    assert_eq!(fx.measure(image), (30., 60.));
+    let (x, _) = fx.font();
+    let ordinary = fx.d();
+    let item = fx.auto_ib(ordinary, preferred);
+    fx.text(item, "x");
+    assert_eq!(fx.measure(ordinary), (x, x));
+    let d = fx.d();
+    fx.control(
+        d,
+        "input",
+        Some("text"),
+        control_style(|s| s.width = mixed_size(50., 50.)),
+    );
+    assert_eq!(fx.measure(d), (50., 173.));
+    for (preferred, cap, expected) in [(80., 50., 50.), (30., 50., 30.)] {
+        let d = fx.d();
+        fx.img(d, |s| {
+            s.width = mixed_size(50., preferred);
+            s.max_width = mixed_size(50., cap);
+        });
+        assert_eq!(fx.measure(d), (expected, 60.));
+    }
+}
+
+#[test]
+fn intrinsic_flex_gap_keeps_the_fixed_term() {
+    let mut fx = Fx::new();
+    let d = fx.d_with(|s| {
+        s.display = Display::Flex;
+        s.column_gap = mixed_size(10., 10.);
+    });
+    fx.ib(d, 20.);
+    fx.ib(d, 20.);
+    assert_eq!(fx.measure(d), (50., 50.));
+}
+
 fn control_style(edit: impl FnOnce(&mut ComputedStyle)) -> ComputedStyle {
     let mut s = st(Display::InlineBlock);
     edit(&mut s);

@@ -73,10 +73,8 @@ pub(crate) fn collect_grid_items(
 
         // Grid 2 §11.2: an auto margin on the alignment axis removes
         // this item from baseline sharing, including baseline displacement.
-        let auto_x = child_style.margin_left == elidex_plugin::Dimension::Auto
-            || child_style.margin_right == elidex_plugin::Dimension::Auto;
-        let auto_y = child_style.margin_top == elidex_plugin::Dimension::Auto
-            || child_style.margin_bottom == elidex_plugin::Dimension::Auto;
+        let auto_x = child_style.margin_left.is_auto() || child_style.margin_right.is_auto();
+        let auto_y = child_style.margin_top.is_auto() || child_style.margin_bottom.is_auto();
         let (auto_inline, auto_block) = if container_style.writing_mode.is_horizontal() {
             (auto_x, auto_y)
         } else {
@@ -177,10 +175,10 @@ pub(crate) fn measure_item_content(
             padding.left + border.left,
         );
         item.margin = EdgeSizes::new(
-            resolve_margin(child_style.margin_top, containing_inline_size),
-            resolve_margin(child_style.margin_right, containing_inline_size),
-            resolve_margin(child_style.margin_bottom, containing_inline_size),
-            resolve_margin(child_style.margin_left, containing_inline_size),
+            resolve_margin(&child_style.margin_top, containing_inline_size),
+            resolve_margin(&child_style.margin_right, containing_inline_size),
+            resolve_margin(&child_style.margin_bottom, containing_inline_size),
+            resolve_margin(&child_style.margin_left, containing_inline_size),
         );
 
         // For subgrid items, pass parent's subgrid context through so nested
@@ -496,10 +494,11 @@ pub(crate) fn resolve_grid_abspos_cb(
     col: &GridAxisInfo<'_>,
     row: &GridAxisInfo<'_>,
     grid: &crate::position::GridPlacement<'_>,
-    padding_box: &Rect,
+    content: Rect,
+    padding: EdgeSizes,
 ) -> Rect {
     let Some(style) = elidex_layout_block::try_get_style(dom, child) else {
-        return *padding_box;
+        return content.expand(padding);
     };
 
     let columns = col.edges(
@@ -514,7 +513,7 @@ pub(crate) fn resolve_grid_abspos_cb(
         grid.row_tracks,
         grid.row_positions,
     );
-    grid.abspos_area(columns, rows, padding_box)
+    grid.abspos_area(columns, rows, content, padding)
 }
 
 impl GridAxisInfo<'_> {
@@ -695,7 +694,7 @@ pub fn compute_grid_intrinsic(
     let col_defs =
         build_track_definitions(&col_section.tracks, &style.grid_auto_columns, actual_cols);
     let col_defs = percentage_tracks_to_auto(col_defs);
-    let gap = elidex_layout_block::resolve_dimension_value(style.column_gap, 0.0, 0.0).max(0.0);
+    let gap = elidex_layout_block::resolve_gap(&style.column_gap, None);
     let mut col_tracks = track::resolve_tracks(&col_defs, 0.0, gap, &col_contribs, false);
     if style.grid_template_columns.is_auto_fit() {
         crate::collapse_empty_auto_tracks(

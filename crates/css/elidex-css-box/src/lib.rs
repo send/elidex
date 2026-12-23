@@ -3,14 +3,13 @@
 
 use elidex_plugin::{
     css_resolve::{
-        dimension_to_css_value, keyword_from, parse_length_percentage_auto,
-        parse_length_percentage_auto_or_none, parse_non_negative_length_or_percentage,
-        resolve_color, resolve_dimension, resolve_non_negative_dimension,
-        resolve_spacing_dimension, resolve_to_px,
+        keyword_from, parse_length_percentage_auto, parse_length_percentage_auto_or_none,
+        parse_non_negative_length_or_percentage, resolve_color, resolve_dimension,
+        resolve_non_negative_dimension, resolve_spacing_dimension, resolve_to_px,
     },
     parse_css_keyword as parse_keyword, BorderStyle, BoxDecorationBreak, BoxSizing,
     BreakInsideValue, BreakValue, ComputedStyle, ContentItem, ContentValue, CssPropertyHandler,
-    CssValue, Dimension, Display, LengthUnit, ListStyleType, Overflow, ParseError, Position,
+    CssValue, Display, LengthUnit, ListStyleType, Overflow, ParseError, Position,
     PropertyDeclaration, ResolveContext,
 };
 
@@ -446,28 +445,34 @@ impl CssPropertyHandler for BoxHandler {
             "overflow-x" => keyword_from(&style.overflow_x),
             "overflow-y" => keyword_from(&style.overflow_y),
 
-            "width" => dimension_to_css_value(style.width),
-            "height" => dimension_to_css_value(style.height),
-            "min-width" => dimension_to_css_value(style.min_width),
-            "min-height" => dimension_to_css_value(style.min_height),
-            "max-width" => match style.max_width {
-                Dimension::Auto => CssValue::Keyword("none".to_string()),
-                other => dimension_to_css_value(other),
-            },
-            "max-height" => match style.max_height {
-                Dimension::Auto => CssValue::Keyword("none".to_string()),
-                other => dimension_to_css_value(other),
-            },
+            "width" => style.width.to_css_value(),
+            "height" => style.height.to_css_value(),
+            "min-width" => style.min_width.to_css_value(),
+            "min-height" => style.min_height.to_css_value(),
+            "max-width" => {
+                if style.max_width.is_auto() {
+                    CssValue::Keyword("none".into())
+                } else {
+                    style.max_width.to_css_value()
+                }
+            }
+            "max-height" => {
+                if style.max_height.is_auto() {
+                    CssValue::Keyword("none".into())
+                } else {
+                    style.max_height.to_css_value()
+                }
+            }
 
-            "margin-top" => dimension_to_css_value(style.margin_top),
-            "margin-right" => dimension_to_css_value(style.margin_right),
-            "margin-bottom" => dimension_to_css_value(style.margin_bottom),
-            "margin-left" => dimension_to_css_value(style.margin_left),
+            "margin-top" => style.margin_top.to_css_value(),
+            "margin-right" => style.margin_right.to_css_value(),
+            "margin-bottom" => style.margin_bottom.to_css_value(),
+            "margin-left" => style.margin_left.to_css_value(),
 
-            "padding-top" => dimension_to_css_value(style.padding.top),
-            "padding-right" => dimension_to_css_value(style.padding.right),
-            "padding-bottom" => dimension_to_css_value(style.padding.bottom),
-            "padding-left" => dimension_to_css_value(style.padding.left),
+            "padding-top" => style.padding.top.to_css_value(),
+            "padding-right" => style.padding.right.to_css_value(),
+            "padding-bottom" => style.padding.bottom.to_css_value(),
+            "padding-left" => style.padding.left.to_css_value(),
 
             "border-top-width" => CssValue::Length(style.border_top.width, LengthUnit::Px),
             "border-right-width" => CssValue::Length(style.border_right.width, LengthUnit::Px),
@@ -496,13 +501,13 @@ impl CssPropertyHandler for BoxHandler {
 
             "content" => computed_content(style),
 
-            "row-gap" => dimension_to_css_value(style.row_gap),
-            "column-gap" => dimension_to_css_value(style.column_gap),
+            "row-gap" => style.row_gap.to_css_value(),
+            "column-gap" => style.column_gap.to_css_value(),
 
-            "top" => dimension_to_css_value(style.top),
-            "right" => dimension_to_css_value(style.right),
-            "bottom" => dimension_to_css_value(style.bottom),
-            "left" => dimension_to_css_value(style.left),
+            "top" => style.top.to_css_value(),
+            "right" => style.right.to_css_value(),
+            "bottom" => style.bottom.to_css_value(),
+            "left" => style.left.to_css_value(),
             "z-index" => style.z_index.map_or(CssValue::Auto, CssValue::Integer),
 
             "break-before" => keyword_from(&style.break_before),
@@ -554,7 +559,8 @@ fn parse_border_width(input: &mut cssparser::Parser<'_, '_>) -> Result<CssValue,
             }),
         };
     }
-    parse_non_negative_length_or_percentage(input)
+    elidex_plugin::css_resolve::strict::parse_scalar_box_length(input)
+        .map_err(|()| ParseError::simple("expected border width"))
 }
 
 /// Parse opacity: a number clamped to 0.0..=1.0.

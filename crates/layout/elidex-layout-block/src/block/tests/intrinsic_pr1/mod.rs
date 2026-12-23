@@ -72,11 +72,11 @@ fn st(display: Display) -> ComputedStyle {
 }
 
 fn px(v: f32) -> Dimension {
-    Dimension::Length(v)
+    Dimension::Length(f64::from(v))
 }
 
 fn pct(v: f32) -> Dimension {
-    Dimension::Percentage(v)
+    Dimension::Percentage(f64::from(v))
 }
 
 fn solid(width: f32) -> BorderSide {
@@ -107,14 +107,14 @@ fn test_layout(dom: &mut EcsDom, entity: Entity, input: &LayoutInput<'_>) -> Lay
     ) || (style.display == Display::Inline
         && crate::helpers::is_atomic_inline_element(dom, entity));
     let (preferred, assigned) = if horizontal {
-        (style.width, input.assigned.content.width)
+        (&style.width, input.assigned.content.width)
     } else {
-        (style.height, input.assigned.content.height)
+        (&style.height, input.assigned.content.height)
     };
     if inline_level
         && matches!(input.assigned.fit, FitTarget::None)
         && assigned.is_none()
-        && preferred == Dimension::Auto
+        && preferred.is_auto()
     {
         let available = if horizontal {
             input.containing.width

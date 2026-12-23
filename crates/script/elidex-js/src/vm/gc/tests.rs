@@ -154,6 +154,7 @@ fn gc_traces_function_upvalues() {
             this_mode: super::super::value::ThisMode::Strict,
             name: None,
             this_env: None,
+            instance_elements: None,
         }),
         storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
         prototype: None,

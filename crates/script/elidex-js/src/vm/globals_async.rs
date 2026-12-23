@@ -20,13 +20,14 @@ impl VmInner {
     pub(super) fn register_promise_global(&mut self) {
         use super::natives_promise::{
             native_promise_constructor, native_promise_prototype_catch,
-            native_promise_prototype_then, native_promise_reject, native_promise_resolve,
+            native_promise_prototype_then, native_promise_reject,
         };
         use super::natives_promise_combinator::{
             native_promise_all, native_promise_all_settled, native_promise_any,
             native_promise_prototype_finally, native_promise_race,
         };
 
+        use super::natives_promise_resolve::native_promise_resolve;
         // Promise.prototype with `.then` / `.catch` / `.finally`.
         let proto_id = self.create_object_with_methods(&[
             ("then", native_promise_prototype_then as NativeFn),
@@ -39,6 +40,7 @@ impl VmInner {
         // — NewTarget undefined throws TypeError, enforced at dispatch
         // via `CallShape::ConstructorOnly`).
         let ctor_id = self.create_constructor_only_function("Promise", native_promise_constructor);
+        self.promise_constructor = Some(ctor_id);
         let proto_key = PropertyKey::String(self.well_known.prototype);
         self.define_shaped_property(
             ctor_id,
@@ -54,6 +56,29 @@ impl VmInner {
             PropertyValue::Data(JsValue::Object(ctor_id)),
             PropertyAttrs::METHOD,
         );
+
+        self.promise_constructor_slot =
+            self.get_object(proto_id)
+                .storage
+                .shape_id()
+                .and_then(|shape| {
+                    self.shapes[shape as usize]
+                        .lookup(ctor_key)
+                        .map(|(slot, _)| (shape, slot))
+                });
+
+        let then_key = PropertyKey::String(self.well_known.window_then);
+        let storage = &self.get_object(proto_id).storage;
+        if let Some((PropertyValue::Data(JsValue::Object(id)), _)) =
+            storage.get(then_key, &self.shapes)
+        {
+            self.promise_then = Some(*id);
+        }
+        self.promise_then_slot = self.promise_constructor_slot.and_then(|(shape, _)| {
+            self.shapes[shape as usize]
+                .lookup(then_key)
+                .map(|(slot, _)| slot)
+        });
 
         // Static methods: resolve / reject / all / allSettled / race / any.
         for (name, func) in [
@@ -76,6 +101,41 @@ impl VmInner {
 
         let name = self.strings.intern("Promise");
         self.globals.insert(name, JsValue::Object(ctor_id));
+    }
+
+    /// ECMA-262 §27.1.4 and §27.1.5.2. Both prototypes are realm intrinsics.
+    pub(super) fn register_async_iterators(&mut self) {
+        use super::async_iter::{adapter_next, adapter_return, adapter_throw};
+        let parent = self.create_object_with_methods(&[]);
+        self.async_iterator_prototype = Some(parent);
+        let identity = self.create_native_with_arity(
+            "[Symbol.asyncIterator]",
+            super::natives_symbol::native_iterator_self,
+            0,
+        );
+        self.define_shaped_property(
+            parent,
+            PropertyKey::Symbol(self.well_known_symbols.async_iterator),
+            PropertyValue::Data(JsValue::Object(identity)),
+            PropertyAttrs::METHOD,
+        );
+        let adapter = self.create_object_with_methods(&[]);
+        self.async_from_sync_prototype = Some(adapter);
+        self.get_object_mut(adapter).prototype = Some(parent);
+        for (name, func) in [
+            ("next", adapter_next as NativeFn),
+            ("return", adapter_return),
+            ("throw", adapter_throw),
+        ] {
+            let id = self.create_native_with_arity(name, func, 1);
+            let key = PropertyKey::String(self.strings.intern(name));
+            self.define_shaped_property(
+                adapter,
+                key,
+                PropertyValue::Data(JsValue::Object(id)),
+                PropertyAttrs::METHOD,
+            );
+        }
     }
 
     /// ECMA-262 §27.8.1. %GeneratorPrototype% inherits @@iterator.

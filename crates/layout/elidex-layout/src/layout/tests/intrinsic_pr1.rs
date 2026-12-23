@@ -33,11 +33,11 @@ fn st(display: Display) -> ComputedStyle {
 }
 
 fn px(v: f32) -> Dimension {
-    Dimension::Length(v)
+    Dimension::Length(f64::from(v))
 }
 
 fn pct(v: f32) -> Dimension {
-    Dimension::Percentage(v)
+    Dimension::Percentage(f64::from(v))
 }
 
 fn el(dom: &mut EcsDom, parent: Option<Entity>, tag: &str, style: ComputedStyle) -> Entity {

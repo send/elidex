@@ -619,32 +619,53 @@ fn visit_class_body(prog: &Program, state: &mut ScopeState, class: &Class) {
             _ => {}
         }
     }
-    // The instance fields' initializers share one function scope, keyed by
-    // the class's span (they run in one walk, ECMA-262 §7.3.33
-    // InitializeInstanceElements).  Nothing compiles them yet; the scope
-    // gives their code the analysis it will be compiled with, the `arguments`
-    // early error included (`docs/plans/2026-12-vm-class-instance-fields.md`
-    // §4.2 builds the function from it).
-    let mut instance = class.body.iter().filter_map(|member| match &member.kind {
-        ClassMemberKind::Property {
-            value: Some(v),
-            is_static: false,
-            ..
+    visit_instance_initializers(prog, state, class);
+}
+
+/// The instance fields' initializers share one function scope, keyed by the
+/// class's span: one function defines all the public fields (ECMA-262 §7.3.33
+/// InitializeInstanceElements step 4), so a class with a public field has the
+/// scope even if none has an initializer.  Its parameters are the computed
+/// keys, in source order.  A private field's initializer is visited for its
+/// early errors.
+fn visit_instance_initializers(prog: &Program, state: &mut ScopeState, class: &Class) {
+    let mut public = false;
+    let mut computed_keys = Vec::new();
+    let mut values = Vec::new();
+    for member in &class.body {
+        match &member.kind {
+            ClassMemberKind::Property {
+                key,
+                value,
+                is_static: false,
+                ..
+            } => {
+                public = true;
+                if matches!(key, PropertyKey::Computed(_)) {
+                    computed_keys.push(member.span);
+                }
+                values.extend(*value);
+            }
+            ClassMemberKind::PrivateField {
+                value,
+                is_static: false,
+                ..
+            } => values.extend(*value),
+            _ => {}
         }
-        | ClassMemberKind::PrivateField {
-            value: Some(v),
-            is_static: false,
-            ..
-        } => Some(*v),
-        _ => None,
-    });
-    if let Some(first) = instance.next() {
-        state.push_expression_scope(ScopeKind::FieldInitializer, true, class.span);
-        for value in std::iter::once(first).chain(instance) {
-            visit_expr(prog, state, value);
-        }
-        state.pop_scope();
     }
+    if !public && values.is_empty() {
+        return;
+    }
+    state.push_expression_scope(ScopeKind::FieldInitializer, true, class.span);
+    let scope = state.current_scope();
+    for span in computed_keys {
+        state.add_param_placeholder(scope, span);
+    }
+    for value in values {
+        visit_expr(prog, state, value);
+    }
+    state.pop_scope();
 }
 
 /// A static field's initializer: its own function scope, keyed by the

@@ -51,19 +51,44 @@ pub fn parse_length_or_percentage(input: &mut Parser) -> Result<CssValue, ()> {
     parse_literal_length_or_percentage(input)
 }
 
+// cssparser stores the fraction in binary32. Multiplying that rounded
+// number by 100 changes e.g. 60% to 60.000004%. Read the percentage
+// points from the already validated token, rounding only once.
+fn percentage_points(token: &str) -> Result<f32, ()> {
+    let points = token
+        .strip_suffix('%')
+        .ok_or(())?
+        .parse::<f32>()
+        .map_err(|_| ())?;
+    points.is_finite().then_some(points).ok_or(())
+}
+
 /// Parse a single length or percentage token in a grammar without math functions.
 #[allow(clippy::result_unit_err)]
 pub fn parse_literal_length_or_percentage(input: &mut Parser) -> Result<CssValue, ()> {
+    input.skip_whitespace();
+    let start = input.position();
     let token = input.next().map_err(|_| ())?;
     if let Some(val) = try_dimension_or_zero(token) {
         return Ok(val);
     }
     match *token {
-        cssparser::Token::Percentage { unit_value, .. } if unit_value.is_finite() => {
-            Ok(CssValue::Percentage(unit_value * 100.0))
-        }
+        cssparser::Token::Percentage { unit_value, .. } if unit_value.is_finite() => Ok(
+            CssValue::Percentage(percentage_points(input.slice_from(start))?),
+        ),
         _ => Err(()),
     }
+}
+
+/// Preserve legacy literal and linear inputs for pixel-only consumers.
+/// A comparison needing a box must not displace a supported declaration.
+#[allow(clippy::result_unit_err)]
+pub fn parse_scalar_box_length(input: &mut Parser) -> Result<CssValue, ()> {
+    let value = parse_non_negative_length_or_percentage(input)?;
+    if matches!(&value,CssValue::Calc(e) if e.has_comparison() && e.contains_percentage()) {
+        return Err(());
+    }
+    Ok(value)
 }
 
 /// Parse a non-negative length or percentage value.
@@ -158,11 +183,11 @@ fn parse_calc(input: &mut Parser) -> Result<CssValue, ()> {
 }
 
 fn parse_typed_calc(input: &mut Parser, expected: CalcType) -> Result<CssValue, ()> {
-    input.expect_function_matching("calc").map_err(|_| ())?;
-    let mut node_count: u32 = 0;
+    let name = input.expect_function().map_err(|_| ())?.clone();
+    let mut node_count = u32::from(!name.eq_ignore_ascii_case("calc"));
     let expr = input
         .parse_nested_block(|block| {
-            parse_calc_sum(block, 0, &mut node_count)
+            math_body(&name, block, 0, &mut node_count)
                 .map_err(|()| block.current_source_location().new_custom_error(()))
         })
         .map_err(|_: cssparser::ParseError<'_, ()>| ())?;
@@ -171,6 +196,45 @@ fn parse_typed_calc(input: &mut Parser, expected: CalcType) -> Result<CssValue, 
         return Err(());
     }
     Ok(CssValue::Calc(Box::new(expr)))
+}
+
+/// CSS Values 4 §§10.1–2, 10.8. All arguments share the enclosing budgets.
+fn math_body(name: &str, input: &mut Parser, depth: u32, nodes: &mut u32) -> Result<CalcExpr, ()> {
+    use crate::Comparison;
+    if name.eq_ignore_ascii_case("calc") {
+        return parse_calc_sum(input, depth, nodes);
+    }
+    if name.eq_ignore_ascii_case("clamp") {
+        let mut args = Vec::with_capacity(3);
+        let lower = input
+            .try_parse(|i| i.expect_ident_matching("none"))
+            .is_err();
+        if lower {
+            args.push(parse_calc_sum(input, depth, nodes)?);
+        }
+        input.expect_comma().map_err(|_| ())?;
+        args.push(parse_calc_sum(input, depth, nodes)?);
+        input.expect_comma().map_err(|_| ())?;
+        let upper = input
+            .try_parse(|i| i.expect_ident_matching("none"))
+            .is_err();
+        if upper {
+            args.push(parse_calc_sum(input, depth, nodes)?);
+        }
+        return Ok(CalcExpr::Compare(Comparison::Clamp { lower, upper }, args));
+    }
+    let op = if name.eq_ignore_ascii_case("min") {
+        Comparison::Min
+    } else if name.eq_ignore_ascii_case("max") {
+        Comparison::Max
+    } else {
+        return Err(());
+    };
+    let mut args = vec![parse_calc_sum(input, depth, nodes)?];
+    while input.try_parse(Parser::expect_comma).is_ok() {
+        args.push(parse_calc_sum(input, depth, nodes)?);
+    }
+    Ok(CalcExpr::Compare(op, args))
 }
 
 /// Parse a calc sum: `<product> [ ['+' | '-'] <product> ]*`.
@@ -256,14 +320,16 @@ fn parse_calc_value(input: &mut Parser, depth: u32, nodes: &mut u32) -> Result<C
     // CSS Values 4 §10.1: nested calc() acts as parentheses. Both forms
     // share the enclosing expression's depth and node budgets.
     if let Ok(expr) = input.try_parse(|i| {
-        if i.try_parse(Parser::expect_parenthesis_block).is_err() {
-            i.expect_function_matching("calc").map_err(|_| ())?;
-        }
+        let name = if i.try_parse(Parser::expect_parenthesis_block).is_ok() {
+            "calc".into()
+        } else {
+            i.expect_function().map_err(|_| ())?.clone()
+        };
         if depth >= MAX_CALC_DEPTH {
             return Err(());
         }
         i.parse_nested_block(|block| {
-            parse_calc_sum(block, depth + 1, nodes)
+            math_body(&name, block, depth + 1, nodes)
                 .map_err(|()| block.current_source_location().new_custom_error(()))
         })
         .map_err(|_: cssparser::ParseError<'_, ()>| ())
@@ -274,8 +340,20 @@ fn parse_calc_value(input: &mut Parser, depth: u32, nodes: &mut u32) -> Result<C
     // CSS Values 4 §10.9.2: tokens have only one zero. Arithmetic
     // inside a calculation may subsequently produce a signed zero.
     let literal = |n: f32| if n == 0. { 0. } else { n };
+    input.skip_whitespace();
+    let start = input.position();
     let token = input.next().map_err(|_| ())?;
     match *token {
+        // CSS Values 4 §10.7.2: constants are numbers inside math only.
+        Token::Ident(ref name) if name.eq_ignore_ascii_case("infinity") => {
+            Ok(CalcExpr::Number(f32::INFINITY))
+        }
+        Token::Ident(ref name) if name.eq_ignore_ascii_case("-infinity") => {
+            Ok(CalcExpr::Number(f32::NEG_INFINITY))
+        }
+        Token::Ident(ref name) if name.eq_ignore_ascii_case("NaN") => {
+            Ok(CalcExpr::Number(f32::NAN))
+        }
         Token::Number { value, .. } if value.is_finite() => Ok(CalcExpr::Number(literal(value))),
         Token::Dimension {
             value, ref unit, ..
@@ -283,9 +361,9 @@ fn parse_calc_value(input: &mut Parser, depth: u32, nodes: &mut u32) -> Result<C
             let u = parse_length_unit(unit)?;
             Ok(CalcExpr::Length(literal(value), u))
         }
-        Token::Percentage { unit_value, .. } if unit_value.is_finite() => {
-            Ok(CalcExpr::Percentage(literal(unit_value) * 100.0))
-        }
+        Token::Percentage { unit_value, .. } if unit_value.is_finite() => Ok(CalcExpr::Percentage(
+            literal(percentage_points(input.slice_from(start))?),
+        )),
         _ => Err(()),
     }
 }
@@ -308,6 +386,13 @@ enum CalcType {
 /// - `/`: the right operand must be `<number>`
 fn infer_calc_type(expr: &CalcExpr) -> Option<CalcType> {
     match expr {
+        CalcExpr::Compare(_, args) => {
+            let (first, rest) = args.split_first()?;
+            let ty = infer_calc_type(first)?;
+            rest.iter()
+                .all(|a| infer_calc_type(a) == Some(ty))
+                .then_some(ty)
+        }
         CalcExpr::Number(_) => Some(CalcType::Number),
         CalcExpr::Length(..) | CalcExpr::Percentage(_) => Some(CalcType::LengthPercentage),
         CalcExpr::Add(a, b) | CalcExpr::Sub(a, b) => {
@@ -411,6 +496,96 @@ mod tests {
     }
 
     #[test]
+    fn comparison_grammar_and_types() {
+        for input in [
+            "min()",
+            "max(1px,)",
+            "min(,1px)",
+            "min(1px,,2px)",
+            "min(0,1px)",
+            "max(1px,2px,3)",
+            "clamp(1px,2px)",
+            "clamp(1px,2px,3px,4px)",
+            "min(none,1px)",
+            "clamp(1px,none,3px)",
+            "clamp(none + 1px,2px,none)",
+            "min(1px+ 2px,3px)",
+            "max(1px +2px)",
+            "min(1px 2px)",
+            "min(1px,abs(2px))",
+            "calc(min(1px,2px)*3px)",
+        ] {
+            assert!(length_or_pct(input).is_err(), "{input}");
+        }
+        assert!(length("min(1px,max(2px,0%))").is_err());
+        for (input, text) in [
+            ("calc(MIN(50%,40px))", "min(50%, 40px)"),
+            ("MaX(1px,2px,1px)", "calc(2px)"),
+            ("clamp(none,20%,none)", "calc(20%)"),
+            ("calc(clamp(8px,4px,6px))", "calc(8px)"),
+            ("clamp(none,5px,4px)", "calc(4px)"),
+            ("clamp(4px,1px,none)", "calc(4px)"),
+            ("min(1px + 2px,5px)", "calc(3px)"),
+        ] {
+            let value = length_or_pct(input).unwrap();
+            assert_eq!(value.to_css_string(), text);
+            assert_eq!(length_or_pct(text).unwrap().to_css_string(), text);
+        }
+    }
+
+    #[test]
+    fn comparison_serialization_preserves_computed_tree_and_used_value() {
+        let computed = |source: &str| {
+            let value = length_or_pct(source).unwrap();
+            crate::css_resolve::resolve_dimension(&value, &crate::ResolveContext::default())
+        };
+        let negative = "clamp(10px,min(50%,20px) / (0 * -1),30px)";
+        let positive = "clamp(10px,min(50%,20px) / 0,30px)";
+        assert_ne!(computed(negative), computed(positive));
+        let sum = format!("calc(min(50%, 10px){})", " + 1px".repeat(34));
+        let product = format!("calc(min(50%, 10px){})", " * 1".repeat(80));
+        for (source, expected) in [
+            (negative, 10.),
+            (positive, 30.),
+            (&sum, 44.),
+            (&product, 10.),
+            ("min(50%, 40px, 20px)", 20.),
+            ("min(50%)", 100.),
+            ("max(1px / 0, 2px)", f32::MAX),
+            ("min(-InFiNiTy * 1px, 2px)", f32::MIN),
+            ("max(NaN * 1px, 2px)", 0.),
+            ("calc(min(50%,40px) - (min(20%,10px) + 3px))", 27.),
+        ] {
+            let first = computed(source);
+            let text = length_or_pct(source).unwrap().to_css_string();
+            let second = computed(&text);
+            assert_eq!(first, second, "{source} -> {text}");
+            assert_eq!(second.used_value(Some(200.)), Some(expected), "{text}");
+            if let crate::Dimension::Calc(_) = first {
+                assert_eq!(first, computed(&first.css_text()));
+            }
+        }
+        assert_eq!(computed("min(50%)").css_text(), "50%");
+        assert_eq!(computed("min(50%,40px,20px)").css_text(), "min(50%, 20px)");
+        assert_eq!(
+            length_or_pct(&sum).unwrap().to_css_string(),
+            "calc(min(50%, 10px) + 34px)"
+        );
+    }
+
+    #[test]
+    fn comparisons_share_depth_and_sibling_budgets() {
+        for (n, ok) in [(32, true), (33, false)] {
+            let nested = format!("calc({}1px{})", "min(".repeat(n), ")".repeat(n));
+            assert_eq!(length(&nested).is_ok(), ok);
+        }
+        for (n, ok) in [(255, true), (256, false)] {
+            let list = format!("max({})", vec!["1px"; n].join(","));
+            assert_eq!(length(&list).is_ok(), ok);
+        }
+    }
+
+    #[test]
     fn parse_px_length() {
         assert_eq!(length("10px"), Ok(CssValue::Length(10.0, LengthUnit::Px)));
     }
@@ -434,6 +609,13 @@ mod tests {
     #[test]
     fn parse_percentage() {
         assert_eq!(length_or_pct("50%"), Ok(CssValue::Percentage(50.0)));
+        for token in ["60%", "  /* comment */ 60.0%", "6e1%"] {
+            assert_eq!(length_or_pct(token), Ok(CssValue::Percentage(60.)));
+            assert_eq!(
+                length_or_pct(&format!("calc({token})")),
+                Ok(CssValue::Calc(Box::new(CalcExpr::Percentage(60.))))
+            );
+        }
     }
 
     #[test]

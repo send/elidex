@@ -701,6 +701,72 @@ fn percentage_limits_of_an_inline_image_use_the_container() {
     }
 }
 
+fn mixed_length(percent: f32, px: f32) -> Dimension {
+    use elidex_plugin::{
+        css_resolve::resolve_non_negative_dimension, CalcExpr, CssValue, LengthUnit,
+    };
+    resolve_non_negative_dimension(
+        &CssValue::Calc(Box::new(CalcExpr::Add(
+            Box::new(CalcExpr::Percentage(percent)),
+            Box::new(CalcExpr::Length(px, LengthUnit::Px)),
+        ))),
+        &elidex_plugin::ResolveContext::default(),
+    )
+}
+
+#[test]
+fn mixed_max_height_needs_a_basis_even_when_the_pixel_term_is_known() {
+    let fonts = FontDatabase::new();
+    for (height, expected) in [(None, 30.), (Some(0.), 2.), (Some(100.), 12.)] {
+        let (mut dom, parent) = make_dom_with_block_div(ComputedStyle {
+            max_height: mixed_length(10., 2.),
+            ..block_style()
+        });
+        make_block_child(&mut dom, parent, 30.);
+        let mut input = base_input(&fonts);
+        input.basis.size.height = height;
+        let lb = crate::layout_block_only(&mut dom, parent, &input).layout_box;
+        assert_eq!(lb.content.size.height, expected, "{height:?}");
+    }
+}
+
+#[test]
+fn mixed_image_height_transfers_through_the_natural_ratio() {
+    use elidex_plugin::Position;
+    let fonts = FontDatabase::new();
+    for position in [Position::Static, Position::Absolute] {
+        let (mut dom, img) = make_dom_with_image(
+            ComputedStyle {
+                position,
+                height: mixed_length(40., 10.),
+                ..block_style()
+            },
+            60,
+            30,
+        );
+        let root = dom.create_element_ownerless_fixture("div", Attributes::default());
+        assert!(dom.append_child(root, img));
+        dom.world_mut()
+            .insert_one(
+                root,
+                ComputedStyle {
+                    position: Position::Relative,
+                    height: Dimension::Length(100.),
+                    ..block_style()
+                },
+            )
+            .unwrap();
+        layout_block_inner(
+            &mut dom,
+            root,
+            &base_input(&fonts),
+            crate::layout_block_only,
+        );
+        let lb = dom.world().get::<&LayoutBox>(img).unwrap();
+        assert_eq!(lb.content.size, elidex_plugin::Size::new(100., 50.));
+    }
+}
+
 #[test]
 fn percentage_max_height_of_auto_content_requires_a_definite_basis() {
     let fonts = FontDatabase::new();
@@ -747,8 +813,8 @@ fn image_is_solved_once_before_dispatch_on_both_paths() {
                 height: Dimension::Length(100.),
                 position: Position::Relative,
                 padding: elidex_plugin::EdgeSizes {
-                    top: Dimension::Length(padding),
-                    bottom: Dimension::Length(padding),
+                    top: Dimension::Length(f64::from(padding)),
+                    bottom: Dimension::Length(f64::from(padding)),
                     ..Default::default()
                 },
                 ..block_style()
@@ -787,7 +853,7 @@ fn vertical_owner_preserves_missing_and_zero_height_for_flex_and_columns() {
             let (mut dom, parent) = make_dom_with_block_div(ComputedStyle {
                 writing_mode: elidex_plugin::WritingMode::VerticalLr,
                 width: Dimension::Length(90.),
-                height: height.map_or(Dimension::Auto, Dimension::Length),
+                height: height.map_or(Dimension::Auto, |v| Dimension::Length(f64::from(v))),
                 ..block_style()
             });
             let child = make_block_child(&mut dom, parent, 30.);

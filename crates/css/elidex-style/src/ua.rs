@@ -31,10 +31,6 @@ th { font-weight: bold; text-align: center; }
 colgroup { display: table-column-group; }
 col { display: table-column; }
 
-head, link, meta, script, style, title, template {
-    display: none;
-}
-
 body {
     margin: 8px;
 }
@@ -192,17 +188,69 @@ legend {
 }
 ";
 
-/// Returns the parsed UA stylesheet (lazily initialized, cached).
-#[must_use]
-pub fn ua_stylesheet() -> &'static Stylesheet {
-    static UA: OnceLock<Stylesheet> = OnceLock::new();
-    UA.get_or_init(|| {
-        parse_stylesheet_with_registry(
+/// Document marker for the UA scripting media condition. The embedding
+/// pipeline supplies the setting before the first style resolution.
+pub struct ScriptingDisabled;
+
+/// HTML §15.3.1. The default namespace applies to every subject, including
+/// the implicit universal selector of `[hidden]`. CV-core owns the
+/// content-visibility property for until-found (2026-10-content-visibility).
+const HIDDEN_ELEMENTS: &str = r"
+area, base, basefont, datalist, head, link, meta, noembed,
+noframes, param, rp, script, style, template, title { display: none; }
+[hidden]:not([hidden=until-found i]):not(embed) { display: none; }
+embed[hidden] { display: inline; width: 0; height: 0; }
+input[type=hidden i] { display: none !important; }
+";
+
+pub(crate) fn for_document(dom: &elidex_ecs::EcsDom) -> &'static Stylesheet {
+    let disabled = dom
+        .document_root()
+        .is_some_and(|e| dom.world().get::<&ScriptingDisabled>(e).is_ok());
+    stylesheet(disabled)
+}
+
+fn stylesheet(disabled: bool) -> &'static Stylesheet {
+    static ENABLED: OnceLock<Stylesheet> = OnceLock::new();
+    static DISABLED: OnceLock<Stylesheet> = OnceLock::new();
+    let cache = if disabled { &DISABLED } else { &ENABLED };
+    cache.get_or_init(|| {
+        // Evaluate @media (scripting) once for each UA sheet variant.
+        let noscript = if disabled {
+            ""
+        } else {
+            "noscript { display: none !important; }"
+        };
+        // Keep a single UA sheet so shadow and slotted rules share one author index.
+        let mut sheet = parse_stylesheet_with_registry(
             UA_CSS,
             Origin::UserAgent,
             crate::default_css_property_registry(),
-        )
+        );
+        let hidden = parse_stylesheet_with_registry(
+            &format!("{HIDDEN_ELEMENTS}{noscript}"),
+            Origin::UserAgent,
+            crate::default_css_property_registry(),
+        );
+        for mut rule in hidden.rules {
+            rule.source_order = u32::try_from(sheet.rules.len()).expect("bounded UA sheet");
+            rule.rule_id = sheet.next_rule_id;
+            sheet.next_rule_id += 1;
+            for selector in &mut rule.selectors {
+                selector
+                    .components
+                    .push(elidex_css::SelectorComponent::HtmlNamespace);
+            }
+            sheet.rules.push(rule);
+        }
+        sheet
     })
+}
+
+/// Returns the parsed UA stylesheet (lazily initialized, cached).
+#[must_use]
+pub fn ua_stylesheet() -> &'static Stylesheet {
+    stylesheet(false)
 }
 
 #[cfg(test)]
@@ -278,8 +326,13 @@ mod tests {
     }
 
     #[test]
-    fn head_display_none() {
-        assert_ua_keyword("head", "display", "none");
+    fn hidden_elements_have_no_display() {
+        for tag in [
+            "area", "base", "basefont", "datalist", "head", "link", "meta", "noembed", "noframes",
+            "param", "rp", "script", "style", "template", "title",
+        ] {
+            assert_ua_keyword(tag, "display", "none");
+        }
     }
 
     #[test]
@@ -417,11 +470,6 @@ mod tests {
             })
         });
         assert!(rule.is_some(), "bdo direction: rtl rule not found");
-    }
-
-    #[test]
-    fn template_display_none() {
-        assert_ua_keyword("template", "display", "none");
     }
 
     #[test]

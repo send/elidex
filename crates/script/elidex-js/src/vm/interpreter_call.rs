@@ -168,22 +168,49 @@ impl VmInner {
                     }
                     current_id = next_id;
                 }
-                ObjectKind::PromiseResolver { promise, is_reject } => {
-                    // ECMA-262 CreateResolvingFunctions: invoking a Promise
-                    // resolve/reject function empties its promiseOrEmpty record
-                    // (resolve step 2.c / reject step 4.c).  GC
-                    // must not run inside the native body since we're about
-                    // to mutate the target promise and enqueue reactions.
-                    let promise = *promise;
-                    let is_reject = *is_reject;
-                    let saved_gc = self.gc_enabled;
-                    self.gc_enabled = false;
-                    let call_args = owned_args.as_deref().unwrap_or(args);
-                    let value = call_args.first().copied().unwrap_or(JsValue::Undefined);
-                    let result =
-                        super::natives_promise::settle_promise(self, promise, is_reject, value);
-                    self.gc_enabled = saved_gc;
-                    return result;
+                ObjectKind::AsyncUnwrap { done } => {
+                    let done = *done;
+                    let value = owned_args
+                        .as_deref()
+                        .unwrap_or(args)
+                        .first()
+                        .copied()
+                        .unwrap_or(JsValue::Undefined);
+                    let mut scope = self.push_stack_scope();
+                    scope.stack.push(value);
+                    return Ok(JsValue::Object(scope.create_iter_result(value, done)));
+                }
+                ObjectKind::AsyncRejectClose { iterator } => {
+                    let iterator = *iterator;
+                    let reason = owned_args
+                        .as_deref()
+                        .unwrap_or(args)
+                        .first()
+                        .copied()
+                        .unwrap_or(JsValue::Undefined);
+                    return Err(self.close_on_throw(iterator, VmError::throw(reason)));
+                }
+                ObjectKind::PromiseResolver {
+                    promise,
+                    continuation,
+                    is_reject,
+                } => {
+                    // §27.5.1.3. Claim the cell before a then getter can reenter.
+                    let Some(target) = promise.take() else {
+                        return Ok(JsValue::Undefined);
+                    };
+                    let value = owned_args
+                        .as_deref()
+                        .unwrap_or(args)
+                        .first()
+                        .copied()
+                        .unwrap_or(JsValue::Undefined);
+                    let (continuation, is_reject) = (*continuation, *is_reject);
+                    if continuation {
+                        super::natives_promise::finish_resolution(self, target, is_reject, value);
+                        return Ok(JsValue::Undefined);
+                    }
+                    return super::natives_promise::settle_promise(self, target, is_reject, value);
                 }
                 ObjectKind::PromiseCombinatorStep(step) => {
                     let step = *step;

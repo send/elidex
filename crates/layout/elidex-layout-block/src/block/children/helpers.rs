@@ -1,16 +1,13 @@
 //! Helper functions for block child stacking.
 
-use std::cell::RefCell;
 use std::collections::HashMap;
 
 use elidex_ecs::{EcsDom, Entity};
-use elidex_plugin::{
-    BoxSizing, Dimension, Display, EdgeSizes, Float, LayoutBox, Point, WritingModeContext,
-};
+use elidex_plugin::{BoxSizing, Display, EdgeSizes, Float, LayoutBox, Point, WritingModeContext};
 
 use crate::LayoutInput;
 
-use super::super::float::FloatContext;
+use super::super::float::FloatFrame;
 use super::super::is_block_level;
 use super::super::margin::resolve_margin;
 use super::shift::shift_descendants;
@@ -39,7 +36,8 @@ pub(super) struct InlineRunResult {
 /// Lays out consecutive inline/text children via the inline formatting
 /// context and returns the block extent consumed and the first baseline.
 /// Writing-mode-aware: uses inline-axis size for the line width and
-/// positions the content origin based on the block cursor.
+/// positions the content origin based on the block cursor, which is the
+/// distance from the parent's content start.
 ///
 /// Resume from the committed source intervals for this run.
 #[allow(clippy::too_many_arguments)]
@@ -50,7 +48,6 @@ pub(super) fn flush_inline_run(
     input: &LayoutInput<'_>,
     wm: WritingModeContext,
     cursor_block: f32,
-    cursor_block_origin: f32,
     env: &crate::LayoutEnv<'_>,
     static_positions: &mut HashMap<Entity, Point>,
     progress: Option<crate::source_progress::SourceProgress>,
@@ -61,16 +58,11 @@ pub(super) fn flush_inline_run(
 
     let inline_size = used_inline_size(input, wm);
 
-    // Content origin: inline-start position is fixed, block position is the cursor.
-    let content_origin = if is_horizontal {
-        Point::new(input.offset.x, cursor_block)
-    } else {
-        Point::new(cursor_block, input.offset.y)
-    };
+    let content_origin = input.offset + wm.block_vector(cursor_block);
 
     // Build fragmentation constraint for inline layout if fragmentainer is active.
     let frag_constraint = input.fragmentainer.map(|frag| {
-        let consumed = (cursor_block - cursor_block_origin).max(0.0);
+        let consumed = cursor_block.max(0.0);
         crate::inline::InlineFragConstraint {
             available_block: (frag.available_block_size - consumed).max(0.0),
             orphans: parent_style.orphans,
@@ -173,17 +165,13 @@ pub(crate) fn max_content_width(
             let cp = crate::sanitize_padding(&cs);
             let cb = crate::sanitize_border(&cs);
             let child_h_pb = crate::horizontal_pb(&cp, &cb);
-            let child_w = match cs.width {
-                Dimension::Length(px) if px.is_finite() => {
+            let child_w = match cs.width.used_value(None) {
+                Some(px) if px.is_finite() => {
                     if cs.box_sizing == BoxSizing::BorderBox {
                         px.max(0.0)
                     } else {
                         px + child_h_pb
                     }
-                }
-                Dimension::Percentage(_) => {
-                    // Percentage width is indeterminate for max-content; use content.
-                    max_content_width(dom, child, font_db, depth + 1) + child_h_pb
                 }
                 _ => max_content_width(dom, child, font_db, depth + 1) + child_h_pb,
             };
@@ -238,7 +226,7 @@ pub(super) fn layout_float(
     dom: &mut EcsDom,
     child: Entity,
     float_side: Float,
-    float_ctx: &RefCell<FloatContext>,
+    floats: FloatFrame<'_>,
     input: &LayoutInput<'_>,
     wm: WritingModeContext,
     cursor_block: f32,
@@ -250,10 +238,10 @@ pub(super) fn layout_float(
     // Resolve margins for the float's margin box.
     // CSS Box Model Level 3 §5.3: margin % refers to containing block's inline size.
     let containing_inline = input.basis.inline().unwrap_or(0.0);
-    let margin_top = resolve_margin(child_style.margin_top, containing_inline);
-    let margin_right = resolve_margin(child_style.margin_right, containing_inline);
-    let margin_bottom = resolve_margin(child_style.margin_bottom, containing_inline);
-    let margin_left = resolve_margin(child_style.margin_left, containing_inline);
+    let margin_top = resolve_margin(&child_style.margin_top, containing_inline);
+    let margin_right = resolve_margin(&child_style.margin_right, containing_inline);
+    let margin_bottom = resolve_margin(&child_style.margin_bottom, containing_inline);
+    let margin_left = resolve_margin(&child_style.margin_left, containing_inline);
 
     let padding = crate::resolve_padding(&child_style, containing_inline);
     let border = crate::sanitize_border(&child_style);
@@ -352,8 +340,8 @@ pub(super) fn layout_float(
     let margin_box_inline = content_inline + i_pb + margin_inline_start + margin_inline_end;
     let margin_box_block = content_block + b_pb + margin_block_start + margin_block_end;
 
-    // Place the float via FloatContext (operates in inline/block space).
-    let float_pos = float_ctx.borrow_mut().place_float(
+    // Place the float among the others (operates in inline/block space).
+    let float_pos = floats.place(
         float_side,
         margin_box_inline,
         margin_box_block,
@@ -362,7 +350,7 @@ pub(super) fn layout_float(
     let (float_inline, float_block) = (float_pos.x, float_pos.y);
 
     // Convert float position from inline/block to physical coordinates.
-    // float_inline is relative to the containing block's inline-start edge.
+    // Both are relative to the start edges of the containing block's content.
     let l_padding = elidex_plugin::LogicalEdges::from_physical(padding, wm);
     let l_border = elidex_plugin::LogicalEdges::from_physical(border, wm);
 
@@ -371,19 +359,18 @@ pub(super) fn layout_float(
     let final_block =
         float_block + margin_block_start + l_border.block_start + l_padding.block_start;
 
-    // Convert to physical (x, y).
-    let (final_x, final_y) = if is_horizontal {
-        (input.offset.x + final_inline, final_block)
-    } else {
-        // In vertical modes, the inline position maps to Y, block to X.
-        // offset_y is the inline-axis origin.
-        (final_block, input.offset.y + final_inline)
-    };
+    // Convert to physical. In vertical modes, the inline position maps to Y, block to X.
+    let final_origin = input.offset
+        + if is_horizontal {
+            elidex_plugin::Vector::new(final_inline, final_block)
+        } else {
+            elidex_plugin::Vector::new(final_block, final_inline)
+        };
 
     // Overwrite the LayoutBox that layout_child inserted at a temporary
     // position — hecs `insert_one` on an existing component is an upsert.
     let lb = LayoutBox {
-        content: elidex_plugin::Rect::new(final_x, final_y, content_width, content_height),
+        content: elidex_plugin::Rect::from_origin_size(final_origin, child_box.content.size),
         padding,
         border,
         margin: EdgeSizes::new(margin_top, margin_right, margin_bottom, margin_left),
@@ -393,15 +380,9 @@ pub(super) fn layout_float(
     dom.set_layout_box(child, lb);
 
     // Reposition descendants relative to the new origin.
-    let delta_x = final_x - child_box.content.origin.x;
-    let delta_y = final_y - child_box.content.origin.y;
-    if delta_x.abs() > f32::EPSILON || delta_y.abs() > f32::EPSILON {
+    let delta = final_origin - child_box.content.origin;
+    if delta.x.abs() > f32::EPSILON || delta.y.abs() > f32::EPSILON {
         let grandchildren = dom.composed_children(child);
-        shift_descendants(
-            dom,
-            &grandchildren,
-            elidex_plugin::Vector::new(delta_x, delta_y),
-            input.is_probe,
-        );
+        shift_descendants(dom, &grandchildren, delta, input.is_probe);
     }
 }

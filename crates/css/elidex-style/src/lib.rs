@@ -337,11 +337,11 @@ pub fn resolved_value_for_element(
             px(width).to_css_string()
         }
         "transform-origin" => {
-            let (x, y, z) = style.transform_origin;
-            let local = elidex_plugin::transform_math::local_origin_pair(&(x, y), border.size);
+            let (x, y, z) = &style.transform_origin;
+            let local = elidex_plugin::transform_math::local_origin_pair((x, y), border.size);
             let mut axes = vec![px(local.x), px(local.y)];
             if z.abs() > f32::EPSILON {
-                axes.push(px(z));
+                axes.push(px(*z));
             }
             CssValue::List(axes).to_css_string()
         }
@@ -399,7 +399,7 @@ pub fn resolve_styles_with_compat(
     _registry: Option<&CssPropertyRegistry>,
 ) -> ViewportOverflow {
     dom.prepare_slot_projections();
-    let sheets = style_sheets(author_stylesheets, extra_ua_sheets);
+    let sheets = style_sheets(dom, author_stylesheets, extra_ua_sheets);
     apply_document_style(
         dom,
         &sheets,
@@ -409,8 +409,12 @@ pub fn resolve_styles_with_compat(
     )
 }
 
-fn style_sheets<'a>(authors: &[&'a Stylesheet], extra: &[&'a Stylesheet]) -> Vec<&'a Stylesheet> {
-    std::iter::once(ua::ua_stylesheet())
+fn style_sheets<'a>(
+    dom: &EcsDom,
+    authors: &[&'a Stylesheet],
+    extra: &[&'a Stylesheet],
+) -> Vec<&'a Stylesheet> {
+    std::iter::once(ua::for_document(dom))
         .chain(extra.iter().copied())
         .chain(authors.iter().copied())
         .collect()

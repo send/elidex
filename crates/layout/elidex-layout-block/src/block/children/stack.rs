@@ -8,7 +8,7 @@ use elidex_plugin::{BreakValue, Clear, Display, Float, Point, WritingModeContext
 
 use crate::{BreakToken, BreakTokenData, LayoutInput};
 
-use super::super::float::FloatContext;
+use super::super::float::{FloatContext, FloatFrame};
 use super::super::fragmentation;
 use super::super::is_block_level;
 use super::super::margin::{collapse_margins, resolve_margin};
@@ -74,13 +74,10 @@ pub fn stack_block_children(
     let wm = WritingModeContext::new(parent_style.writing_mode, parent_style.direction);
     let is_horizontal = wm.is_horizontal();
 
-    // Block-axis cursor: tracks Y in horizontal-tb, X in vertical modes.
-    let mut cursor_block = if is_horizontal {
-        input.offset.y
-    } else {
-        input.offset.x
-    };
-    let cursor_block_origin = cursor_block;
+    // Block-axis cursor: the distance from this container's content start. The start is
+    // added only where a position is written, so that sizes and breaks are not rounded
+    // at the size of the position.
+    let mut cursor_block = 0.0_f32;
 
     let mut prev_margin_block_end: Option<f32> = None;
     let mut first_child_margin_block_start: Option<f32> = None;
@@ -88,19 +85,14 @@ pub fn stack_block_children(
 
     // CSS 2.1 §9.5: BFC-establishing elements create their own FloatContext.
     // FloatContext works in abstract 2D space: "containing_width" = inline-axis size,
-    // "y" positions = block-axis positions.
+    // "y" positions = block-axis distances from the content start of the box that owns it.
     let inline_containing = input.basis.inline().unwrap_or(0.0);
     let used_inline = super::helpers::used_inline_size(input, wm);
     let local_ctx = RefCell::new(FloatContext::new(used_inline));
-    let float_ctx: &RefCell<FloatContext> = if let Some(ancestor_ctx) = input.float_ctx {
-        if is_bfc {
-            &local_ctx
-        } else {
-            ancestor_ctx
-        }
-    } else {
-        &local_ctx
-    };
+    let floats = input
+        .float_ctx
+        .filter(|_| !is_bfc)
+        .unwrap_or_else(|| FloatFrame::new(&local_ctx));
     let mut inline_run: Vec<Entity> = Vec::new();
     // Array index of the first child in the current inline run.
     // Used for break token child_index when an inline run is fragmented.
@@ -169,12 +161,7 @@ pub fn stack_block_children(
         // CSS 2.1 §9.3.1/§9.6: absolutely positioned elements are removed from flow.
         // Record static position before skipping (CSS 2.1 §10.3.7 / §10.6.4).
         if kind == FlowChild::OutOfFlow {
-            let static_pos = if is_horizontal {
-                Point::new(input.offset.x, cursor_block)
-            } else {
-                Point::new(cursor_block, input.offset.y)
-            };
-            static_positions.insert(child, static_pos);
+            static_positions.insert(child, input.offset + wm.block_vector(cursor_block));
             continue;
         }
 
@@ -199,16 +186,13 @@ pub fn stack_block_children(
                 input,
                 wm,
                 cursor_block,
-                cursor_block_origin,
                 &env,
                 &mut static_positions,
                 progress,
                 &mut column_runs,
             );
             if first_baseline.is_none() {
-                first_baseline = run_result
-                    .first_baseline
-                    .map(|bl| (cursor_block - cursor_block_origin) + bl);
+                first_baseline = run_result.first_baseline.map(|bl| cursor_block + bl);
             }
             cursor_block += run_result.block_extent;
             // Anonymous block box has zero margins.
@@ -221,7 +205,7 @@ pub fn stack_block_children(
             if let Some(progress) = run_result.continuation {
                 result_break_token = Some(make_block_break_token(
                     parent_entity,
-                    (cursor_block - cursor_block_origin).max(0.0),
+                    cursor_block.max(0.0),
                     inline_run_start_idx.unwrap_or(idx),
                     BlockContinuation::LocalRun {
                         first: inline_run[0],
@@ -250,7 +234,7 @@ pub fn stack_block_children(
                 }
                 result_break_token = Some(make_block_break_token(
                     parent_entity,
-                    (cursor_block - cursor_block_origin).max(0.0),
+                    cursor_block.max(0.0),
                     idx,
                     BlockContinuation::ChildBoundary,
                 ));
@@ -261,23 +245,21 @@ pub fn stack_block_children(
         // Block-start margin of the child (for collapse).
         // CSS WM: block-start = top (horizontal), right (vertical-rl), left (vertical-lr).
         let child_margin_block_start_dim = if is_horizontal {
-            child_style.margin_top
+            &child_style.margin_top
         } else if wm.is_block_reversed() {
-            child_style.margin_right
+            &child_style.margin_right
         } else {
-            child_style.margin_left
+            &child_style.margin_left
         };
 
         // --- Clear: advance past floats (CSS 2.1 §9.5.2) ---
-        // FloatContext clear_y operates on block-axis positions.
-        let has_clearance = if child_clear == Clear::None {
-            false
+        let cleared = if child_clear == Clear::None {
+            None
         } else {
-            let new_block = float_ctx.borrow().clear_y(child_clear, cursor_block);
-            let cleared = new_block > cursor_block;
-            cursor_block = new_block;
-            cleared
+            floats.clear(child_clear, cursor_block)
         };
+        let has_clearance = cleared.is_some();
+        cursor_block = cleared.unwrap_or(cursor_block);
 
         // --- Floated children: out of normal flow (CSS 2.1 §9.5) ---
         // TODO(G9): Float fragmentation — push float to next fragmentainer if it
@@ -287,7 +269,7 @@ pub fn stack_block_children(
                 dom,
                 child,
                 child_float,
-                float_ctx,
+                floats,
                 input,
                 wm,
                 cursor_block,
@@ -329,7 +311,7 @@ pub fn stack_block_children(
                 break_candidates.push(fragmentation::BreakCandidate {
                     child_index: idx,
                     class: fragmentation::BreakClass::A,
-                    cursor_block: (cursor_block - cursor_block_origin).max(0.0),
+                    cursor_block: cursor_block.max(0.0),
                     violates_avoid,
                     orphan_widow_penalty: false,
                 });
@@ -340,7 +322,7 @@ pub fn stack_block_children(
         if let Some(frag) = frag_ctx {
             let child_has_intrinsic = crate::get_intrinsic_size(dom, child).is_some();
             if fragmentation::is_monolithic(&child_style, child_has_intrinsic) {
-                let consumed = (cursor_block - cursor_block_origin).max(0.0);
+                let consumed = cursor_block.max(0.0);
                 // CSS Frag §4: if prior content exists and no remaining space,
                 // defer monolithic child to next fragmentainer.
                 if consumed > 0.0 && consumed >= frag.available_block_size {
@@ -356,27 +338,19 @@ pub fn stack_block_children(
         }
 
         // Dispatch child layout via callback.
-        // Set the block-axis offset in the child input.
+        // Place the child, and its view of the floats, at the cursor.
         // Pass child break token only to the first child being resumed.
         let child_bt = if idx == start_index {
             resume_child_break_token
         } else {
             None
         };
-        let mut child_input = if is_horizontal {
-            LayoutInput {
-                offset: elidex_plugin::Point::new(input.offset.x, cursor_block),
-                float_ctx: Some(float_ctx),
-                break_token: child_bt,
-                ..*input
-            }
-        } else {
-            LayoutInput {
-                offset: elidex_plugin::Point::new(cursor_block, input.offset.y),
-                float_ctx: Some(float_ctx),
-                break_token: child_bt,
-                ..*input
-            }
+        let child_start = wm.block_vector(cursor_block);
+        let mut child_input = LayoutInput {
+            offset: input.offset + child_start,
+            float_ctx: Some(floats.moved_by(cursor_block)),
+            break_token: child_bt,
+            ..*input
         };
         // Resolve both physical axes together before handing the box to its formatter.
         if let Some(natural) = crate::helpers::replaced_size(dom, child, None) {
@@ -420,7 +394,7 @@ pub fn stack_block_children(
             // here — the child hasn't finished, so its last-child break info is premature.
             result_break_token = Some(make_block_break_token(
                 parent_entity,
-                (cursor_block - cursor_block_origin).max(0.0) + child_bt.consumed_block_size,
+                cursor_block.max(0.0) + child_bt.consumed_block_size,
                 idx,
                 BlockContinuation::InterruptedChild(Box::new(child_bt)),
             ));
@@ -430,12 +404,22 @@ pub fn stack_block_children(
         // Capture baseline from first in-flow block child (CSS 2.1 §10.8.1).
         if first_baseline.is_none() {
             if let Some(child_bl) = child_box.first_baseline {
-                let child_block_pos = if is_horizontal {
-                    child_box.content.origin.y
+                // The content of a box starts at its offset plus these edges. Both axes
+                // take the edges at the physical start, the side `offset` is on.
+                let (margin, border, padding) = if is_horizontal {
+                    (
+                        child_box.margin.top,
+                        child_box.border.top,
+                        child_box.padding.top,
+                    )
                 } else {
-                    child_box.content.origin.x
+                    (
+                        child_box.margin.left,
+                        child_box.border.left,
+                        child_box.padding.left,
+                    )
                 };
-                first_baseline = Some(child_block_pos - cursor_block_origin + child_bl);
+                first_baseline = Some(cursor_block + margin + border + padding + child_bl);
             }
         }
 
@@ -449,7 +433,7 @@ pub fn stack_block_children(
 
         // --- Fragmentation: overflow detection ---
         if let Some(frag) = frag_ctx {
-            let consumed = (cursor_block - cursor_block_origin).max(0.0);
+            let consumed = cursor_block.max(0.0);
             if consumed > frag.available_block_size {
                 // Select best break from candidates.
                 if let Some(best_idx) =
@@ -501,7 +485,7 @@ pub fn stack_block_children(
                 }
                 result_break_token = Some(make_block_break_token(
                     parent_entity,
-                    (cursor_block - cursor_block_origin).max(0.0),
+                    cursor_block.max(0.0),
                     idx + 1,
                     BlockContinuation::ChildBoundary,
                 ));
@@ -525,16 +509,13 @@ pub fn stack_block_children(
             input,
             wm,
             cursor_block,
-            cursor_block_origin,
             &env,
             &mut static_positions,
             progress,
             &mut column_runs,
         );
         if first_baseline.is_none() {
-            first_baseline = run_result
-                .first_baseline
-                .map(|bl| (cursor_block - cursor_block_origin) + bl);
+            first_baseline = run_result.first_baseline.map(|bl| cursor_block + bl);
         }
         cursor_block += run_result.block_extent;
         if first_child_margin_block_start.is_none() {
@@ -545,7 +526,7 @@ pub fn stack_block_children(
         if let Some(progress) = run_result.continuation {
             result_break_token = Some(make_block_break_token(
                 parent_entity,
-                (cursor_block - cursor_block_origin).max(0.0),
+                cursor_block.max(0.0),
                 inline_run_start_idx.unwrap_or(children.len()),
                 BlockContinuation::LocalRun {
                     first: inline_run[0],
@@ -562,22 +543,14 @@ pub fn stack_block_children(
 
     // CSS 2.1 §10.6.7: Only elements that establish a BFC have their
     // block extent increased to contain floats.
-    let normal_extent = cursor_block - cursor_block_origin;
-
     // H3: When fragmented, clamp height to the break point's consumed size
     // (the cursor may have advanced past the break point for overflow detection).
     let height = if let Some(ref bt) = result_break_token {
-        bt.consumed_block_size.min(normal_extent)
+        bt.consumed_block_size.min(cursor_block)
     } else if is_bfc {
-        let float_bottom = float_ctx.borrow().float_bottom();
-        let float_extend = if float_bottom > 0.0 {
-            (float_bottom - cursor_block_origin).max(0.0)
-        } else {
-            0.0
-        };
-        normal_extent.max(float_extend)
+        cursor_block.max(floats.bottom())
     } else {
-        normal_extent
+        cursor_block
     };
 
     if !column_runs.flow_groups.is_empty() || !column_runs.atomic_repositions.is_empty() {

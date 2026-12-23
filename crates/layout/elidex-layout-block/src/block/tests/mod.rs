@@ -14,6 +14,8 @@ mod fragmentation_breaks;
 mod height_replaced;
 mod intrinsic_pr1;
 mod margin_collapse;
+mod mixed_writing_modes;
+mod position_independence;
 mod shift_probe_guard;
 mod whitespace;
 mod width;
@@ -42,8 +44,8 @@ fn make_float_child(dom: &mut EcsDom, parent: Entity, float: Float, w: f32, h: f
         ComputedStyle {
             display: Display::Block,
             float,
-            width: Dimension::Length(w),
-            height: Dimension::Length(h),
+            width: Dimension::Length(f64::from(w)),
+            height: Dimension::Length(f64::from(h)),
             ..Default::default()
         },
     );
@@ -57,7 +59,7 @@ fn make_block_child(dom: &mut EcsDom, parent: Entity, height: f32) -> Entity {
         child,
         ComputedStyle {
             display: Display::Block,
-            height: Dimension::Length(height),
+            height: Dimension::Length(f64::from(height)),
             ..Default::default()
         },
     );
@@ -77,7 +79,7 @@ fn make_block_child_with_break(
         child,
         ComputedStyle {
             display: Display::Block,
-            height: Dimension::Length(height),
+            height: Dimension::Length(f64::from(height)),
             break_before,
             break_after,
             ..Default::default()

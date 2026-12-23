@@ -72,6 +72,8 @@ pub enum CssValue {
     RawTokens(String),
     /// A `calc()` expression (CSS Values Level 3 §8).
     Calc(Box<CalcExpr>),
+    /// Already computed length-percentage, preserved through the cascade.
+    ComputedLength(crate::Dimension),
     /// A time value (e.g. `0.3s`, `200ms`). Stored in seconds.
     Time(f32),
     /// A CSS `url()` value. Stores the URL string as-is (relative or absolute).
@@ -442,11 +444,49 @@ pub enum BackfaceVisibility {
     Hidden,
 }
 
+/// CSS Values 4 §10.2. A missing clamp bound is omitted from the argument list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Comparison {
+    /// Least argument.
+    Min,
+    /// Greatest argument.
+    Max,
+    /// Constrain a value, giving priority to the lower bound.
+    Clamp {
+        /// Lower bound is present.
+        lower: bool,
+        /// Upper bound is present.
+        upper: bool,
+    },
+}
+
+impl Comparison {
+    pub(crate) fn text(self, terms: impl Iterator<Item = String>) -> String {
+        let mut args: Vec<_> = terms.collect();
+        let name = match self {
+            Self::Min => "min",
+            Self::Max => "max",
+            Self::Clamp { lower, upper } => {
+                if !lower {
+                    args.insert(0, "none".into());
+                }
+                if !upper {
+                    args.push("none".into());
+                }
+                "clamp"
+            }
+        };
+        format!("{name}({})", args.join(", "))
+    }
+}
+
 /// A node in a `calc()` expression tree.
 ///
 /// Supports `+`, `-`, `*`, `/` with length, percentage, and number operands.
 #[derive(Clone, Debug, PartialEq)]
 pub enum CalcExpr {
+    /// Ordered comparison arguments with a common type.
+    Compare(Comparison, Vec<Self>),
     /// A length value (resolved to a specific unit).
     Length(f32, LengthUnit),
     /// A percentage value.
@@ -471,6 +511,7 @@ impl CalcExpr {
     #[must_use]
     pub fn contains_percentage(&self) -> bool {
         match self {
+            Self::Compare(_, args) => args.iter().any(Self::contains_percentage),
             Self::Percentage(_) => true,
             Self::Length(..) | Self::Number(_) => false,
             Self::Add(a, b) | Self::Sub(a, b) | Self::Mul(a, b) | Self::Div(a, b) => {
@@ -493,22 +534,34 @@ impl CalcExpr {
     /// `a - b + c`); the `calc()` parser accepts nested parentheses.
     #[must_use]
     pub fn to_css_string(&self) -> String {
+        // Left-associated chains already reparse in source order. Extra
+        // parentheses here would consume a depth level per operation.
+        fn product_left(e: &CalcExpr) -> String {
+            match e {
+                CalcExpr::Add(..) | CalcExpr::Sub(..) => operand(e),
+                _ => e.to_css_string(),
+            }
+        }
         fn operand(e: &CalcExpr) -> String {
             match e {
-                CalcExpr::Length(..) | CalcExpr::Percentage(_) | CalcExpr::Number(_) => {
-                    e.to_css_string()
-                }
+                CalcExpr::Length(..)
+                | CalcExpr::Percentage(_)
+                | CalcExpr::Number(_)
+                | CalcExpr::Compare(..) => e.to_css_string(),
                 _ => format!("({})", e.to_css_string()),
             }
         }
         match self {
+            Self::Compare(op, args) => op.text(args.iter().map(Self::to_css_string)),
             Self::Length(v, unit) => format!("{v}{}", unit.as_str()),
             Self::Percentage(p) => format!("{p}%"),
+            Self::Number(n) if *n == f32::INFINITY => "infinity".into(),
+            Self::Number(n) if *n == f32::NEG_INFINITY => "-infinity".into(),
             Self::Number(n) => format!("{n}"),
-            Self::Add(a, b) => format!("{} + {}", operand(a), operand(b)),
-            Self::Sub(a, b) => format!("{} - {}", operand(a), operand(b)),
-            Self::Mul(a, b) => format!("{} * {}", operand(a), operand(b)),
-            Self::Div(a, b) => format!("{} / {}", operand(a), operand(b)),
+            Self::Add(a, b) => format!("{} + {}", a.to_css_string(), operand(b)),
+            Self::Sub(a, b) => format!("{} - {}", a.to_css_string(), operand(b)),
+            Self::Mul(a, b) => format!("{} * {}", product_left(a), operand(b)),
+            Self::Div(a, b) => format!("{} / {}", product_left(a), operand(b)),
         }
     }
 }
@@ -624,7 +677,8 @@ impl CssValue {
                 .join(", "),
             Self::Custom(seq) if seq.items().is_empty() => " ".into(),
             Self::Pending(seq) | Self::Custom(seq) => seq.source().to_owned(),
-            Self::Calc(expr) => format!("calc({})", expr.to_css_string()),
+            Self::Calc(expr) => expr.math_css(),
+            Self::ComputedLength(value) => value.css_text(),
             Self::Time(secs) => {
                 // CSS time values are stored in seconds; serialize to ms if
                 // it's a clean millisecond value, otherwise use seconds.

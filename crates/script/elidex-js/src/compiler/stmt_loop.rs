@@ -109,6 +109,64 @@ pub(super) fn compile_for_of(
     Ok(())
 }
 
+/// §7.4.15 steps 3–7. Only an absent method skips Await.
+pub(super) fn emit_async_close(fc: &mut FunctionCompiler, slot: u16) {
+    fc.emit_u16(Op::GetLocal, slot);
+    fc.emit(Op::AsyncIteratorReturn);
+    let absent = fc.emit_jump(Op::JumpIfFalse);
+    fc.emit(Op::Await);
+    fc.emit(Op::CheckIteratorReturn);
+    fc.patch_jump(absent);
+}
+
+/// §14.7.5.7 step 8. Only binding and body failures require close.
+pub(super) fn compile_for_await(
+    fc: &mut FunctionCompiler,
+    prog: &Program,
+    analysis: &ScopeAnalysis,
+    func_scopes: &mut [FunctionScope],
+    left: &ForInOfLeft,
+    right: NodeId<Expr>,
+    body: NodeId<Stmt>,
+) -> Result<(), CompileError> {
+    compile_expr(fc, prog, analysis, func_scopes, right)?;
+    let iter = func_scopes[fc.func_scope_idx].reserve_slot()?;
+    let value = func_scopes[fc.func_scope_idx].reserve_slot()?;
+    fc.emit(Op::GetAsyncIterator);
+    fc.emit_u16(Op::SetLocal, iter);
+    fc.emit(Op::Pop);
+    let start = fc.pc();
+    fc.emit_u16(Op::GetLocal, iter);
+    fc.emit(Op::AsyncIteratorNext);
+    fc.emit(Op::Await);
+    fc.emit(Op::UnpackAsyncStep);
+    let done = fc.emit_jump(Op::JumpIfTrue);
+    fc.emit_u16(Op::SetLocal, value);
+    fc.emit(Op::Pop);
+    let protected = fc.emit_exception_handler();
+    fc.enter_loop(Iteration::AsyncIterate(iter));
+    fc.emit_u16(Op::GetLocal, value);
+    compile_forin_left_binding(fc, prog, analysis, func_scopes, left)?;
+    compile_stmt(fc, prog, analysis, func_scopes, body)?;
+    fc.patch_continues(fc.pc());
+    fc.emit(Op::PopExceptionHandler);
+    fc.emit_jump_to(Op::Jump, start);
+
+    // §7.4.15 step 5. Keep the original throw below the awaited close,
+    // including while a rejection overwrites current_exception.
+    let failed = fc.pc();
+    fc.patch_exception_handler(protected, Some(failed), None);
+    fc.emit(Op::PushException);
+    let closing = fc.emit_exception_handler();
+    emit_async_close(fc, iter);
+    fc.emit(Op::PopExceptionHandler);
+    fc.patch_exception_handler(closing, Some(fc.pc()), None);
+    fc.emit(Op::Throw);
+    fc.patch_jump(done);
+    fc.finish_target();
+    Ok(())
+}
+
 /// `while (test) body` — ECMA-262 §14.7.3.
 pub(super) fn compile_while(
     fc: &mut FunctionCompiler,

@@ -188,6 +188,14 @@ fn prepare_script_runtime(
     history_state: Option<Vec<u8>>,
 ) -> (SessionCore, ElidexJsEngine, ViewportOverflow) {
     dom.activate_iframe_containers(document);
+    if pre_eval_state
+        .as_ref()
+        .is_some_and(|s| !elidex_plugin::sandbox::scripting_enabled(s.sandbox_flags))
+    {
+        dom.world_mut()
+            .insert_one(document, elidex_style::ua::ScriptingDisabled)
+            .expect("active document");
+    }
     dom.set_document_visibility(document, activation.visible);
     let stylesheet_refs: Vec<&Stylesheet> = stylesheets.iter().collect();
 

@@ -18,21 +18,19 @@ pub mod table_parts;
 #[path = "source_progress/ordered_map.rs"]
 mod ordered_map;
 
-use std::cell::RefCell;
-
 use elidex_ecs::{EcsDom, Entity};
 use elidex_plugin::{CssSize, EdgeSizes, LayoutBox, Point, Size};
 use elidex_text::FontDatabase;
 
-use crate::block::float::FloatContext;
+use crate::block::float::FloatFrame;
 
 // Re-export all helpers for backward compatibility.
 pub use helpers::{
     adjust_min_max_for_border_box, block_pb, clamp_min_max, composed_children_flat,
     effective_align, flatten_contents, get_intrinsic_size, get_style, horizontal_pb, inline_pb,
     resolve_box_model, resolve_content_width, resolve_dimension_value, resolve_explicit_height,
-    resolve_margins, resolve_min_max, resolve_padding, restore_descendant_styles, sanitize,
-    sanitize_border, sanitize_edge_values, sanitize_non_negative, sanitize_padding,
+    resolve_gap, resolve_margins, resolve_min_max, resolve_padding, restore_descendant_styles,
+    sanitize, sanitize_border, sanitize_edge_values, sanitize_non_negative, sanitize_padding,
     save_descendant_styles, total_gap, try_get_style, vertical_pb,
 };
 
@@ -272,10 +270,10 @@ impl UsedAssignment {
         let edge =
             |value: Option<f32>, dim| value.unwrap_or_else(|| block::resolve_margin(dim, inline));
         EdgeSizes::new(
-            edge(self.margin.top, style.margin_top),
-            edge(self.margin.right, style.margin_right),
-            edge(self.margin.bottom, style.margin_bottom),
-            edge(self.margin.left, style.margin_left),
+            edge(self.margin.top, &style.margin_top),
+            edge(self.margin.right, &style.margin_right),
+            edge(self.margin.bottom, &style.margin_bottom),
+            edge(self.margin.left, &style.margin_left),
         )
     }
 
@@ -457,12 +455,12 @@ pub struct LayoutInput<'a> {
     pub font_db: &'a FontDatabase,
     /// Recursion depth guard.
     pub depth: u32,
-    /// Float context from the nearest ancestor BFC.
+    /// Floats of the nearest ancestor BFC, seen from `offset`.
     ///
     /// Non-BFC blocks forward this to children for float propagation
-    /// (CSS 2.1 9.5). BFC-establishing elements create their own
-    /// `FloatContext` and ignore this field.
-    pub float_ctx: Option<&'a RefCell<FloatContext>>,
+    /// (CSS 2.1 9.5), moved to each child's own start. BFC-establishing
+    /// elements create their own `FloatContext` and ignore this field.
+    pub float_ctx: Option<FloatFrame<'a>>,
     /// Viewport dimensions for fixed positioning.
     ///
     /// Set at the root layout and propagated downward. Fixed-positioned

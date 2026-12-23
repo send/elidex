@@ -343,15 +343,16 @@ impl VmInner {
         // chance to drive cancels through the old handle.
         let outgoing_handle = self.network_handle.as_ref().map(std::rc::Rc::clone);
         let stale: Vec<(FetchId, ObjectId)> = self.pending_fetches.drain().collect();
+        let mut roots = self.root_promise_batch(stale.iter().map(|&(_, p)| p));
         for (fetch_id, promise) in stale {
             // Tear down the back-refs so a subsequent
             // `controller.abort()` does not chase a stale FetchId
             // through the old handle.
-            if let Some(signal_id) = self.fetch_signal_back_refs.remove(&fetch_id) {
-                if let Some(observers) = self.fetch_abort_observers.get_mut(&signal_id) {
+            if let Some(signal_id) = roots.fetch_signal_back_refs.remove(&fetch_id) {
+                if let Some(observers) = roots.fetch_abort_observers.get_mut(&signal_id) {
                     observers.retain(|&id| id != fetch_id);
                     if observers.is_empty() {
-                        self.fetch_abort_observers.remove(&signal_id);
+                        roots.fetch_abort_observers.remove(&signal_id);
                     }
                 }
             }
@@ -366,14 +367,9 @@ impl VmInner {
             if let Some(ref h) = outgoing_handle {
                 let _ = h.cancel_fetch(fetch_id);
             }
-            // Defensive root mirroring `settle_fetch` /
-            // `abort_signal` (R2 fixes): `vm_error_to_thrown`
-            // allocates an Error object before settlement.
-            let mut g = self.push_temp_root(JsValue::Object(promise));
             let err = VmError::type_error(format!("Failed to fetch: {msg}"));
-            let reason = g.vm_error_to_thrown(&err);
-            reject_promise_sync(&mut g, promise, reason);
-            drop(g);
+            let reason = roots.vm_error_to_thrown(&err);
+            reject_promise_sync(&mut roots, promise, reason);
         }
     }
 
@@ -490,6 +486,26 @@ mod tests {
 
     use super::super::super::value::JsValue;
     use super::super::super::Vm;
+
+    #[test]
+    fn fetch_teardown_roots_all_waiters_during_error_allocation() {
+        let mut vm = Vm::new();
+        vm.inner.navigation.current_url = url::Url::parse("http://example.com/page").unwrap();
+        vm.install_network_handle(Rc::new(NetworkHandle::mock_with_responses(vec![])));
+        vm.eval(
+            "globalThis.count=0;
+             fetch('http://example.com/a').catch(()=>count++);
+             fetch('http://example.com/b').catch(()=>count++);",
+        )
+        .unwrap();
+        assert_eq!(vm.inner.pending_fetches.len(), 2);
+        vm.inner.gc_enabled = true;
+        vm.inner.force_gc_before_next_alloc = true;
+        vm.inner.reject_pending_fetches_with_error("handle swap");
+        assert!(!vm.inner.force_gc_before_next_alloc);
+        vm.inner.drain_microtasks();
+        assert_eq!(vm.eval("count").unwrap(), JsValue::Number(2.0));
+    }
 
     fn ok_response(url: &str) -> NetResponse {
         let parsed = url::Url::parse(url).expect("valid URL");

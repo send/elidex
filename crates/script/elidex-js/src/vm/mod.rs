@@ -12,6 +12,7 @@ mod array_like;
 mod array_mutation;
 mod array_sort;
 mod array_store;
+mod async_iter;
 pub mod coerce;
 pub(crate) mod coerce_format;
 pub(crate) mod coerce_ops;
@@ -40,6 +41,7 @@ pub mod host_data;
 pub(crate) mod ic;
 mod init;
 mod inner;
+mod instance_elements;
 pub mod interpreter;
 mod interpreter_call;
 mod lifecycle;
@@ -62,6 +64,7 @@ mod natives_object;
 mod natives_promise;
 mod natives_promise_combinator;
 mod natives_promise_reaction;
+mod natives_promise_resolve;
 mod natives_regexp;
 mod natives_string;
 mod natives_string_ext;
@@ -249,6 +252,8 @@ pub(crate) struct VmInner {
     pub(crate) weak_map_prototype: Option<ObjectId>,
     pub(crate) weak_set_prototype: Option<ObjectId>,
     pub(crate) iterator_prototype: Option<ObjectId>,
+    pub(crate) async_iterator_prototype: Option<ObjectId>,
+    pub(crate) async_from_sync_prototype: Option<ObjectId>,
     /// Shared prototype for array iterator objects (next + @@iterator).
     pub(crate) array_iterator_prototype: Option<ObjectId>,
     /// Shared prototype for string iterator objects (next + @@iterator).
@@ -350,6 +355,13 @@ pub(crate) struct VmInner {
     /// independent side enforces the CLAUDE.md "Layering mandate".
     #[cfg(feature = "engine")]
     pub(crate) dom_registry: std::rc::Rc<elidex_dom_api::registry::DomHandlerRegistry>,
+    /// Intrinsic then identity for the internal combinator subscription.
+    pub(crate) promise_then: Option<ObjectId>,
+    pub(crate) promise_then_slot: Option<u16>,
+    /// Realm %Promise%, independent of the writable global and prototype.
+    pub(crate) promise_constructor: Option<ObjectId>,
+    /// Shape and slot of the original Promise.prototype.constructor data property.
+    pub(crate) promise_constructor_slot: Option<(shape::ShapeId, u16)>,
     /// Promise.prototype object (§27.5.5).
     pub(crate) promise_prototype: Option<ObjectId>,
     /// Microtask queue (HTML §8.1.7.1 Definitions).  Drained at HTML

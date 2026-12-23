@@ -596,6 +596,30 @@ fn worker_script_url_is_immutable_across_unregister() {
 // ---------------------------------------------------------------------------
 
 #[test]
+fn registration_failure_roots_all_waiters_during_error_allocation() {
+    with_vm(|vm| {
+        vm.eval(
+            "globalThis.count=0;
+             navigator.serviceWorker.register('sw.js').catch(()=>count++);
+             navigator.serviceWorker.register('sw.js').catch(()=>count++);",
+        )
+        .unwrap();
+        vm.drain_sw_client_requests();
+        vm.inner.gc_enabled = true;
+        vm.inner.force_gc_before_next_alloc = true;
+        vm.deliver_sw_client_update(SwClientUpdate::Registered {
+            scope: url(SCOPE),
+            success: false,
+            error: None,
+            worker: None,
+            update_via_cache: UpdateViaCache::default(),
+        });
+        assert!(!vm.inner.force_gc_before_next_alloc);
+        assert!(eval_bool(vm, "count === 2"));
+    });
+}
+
+#[test]
 fn pending_register_survives_gc() {
     with_vm(|vm| {
         vm.eval(
@@ -834,4 +858,27 @@ fn teardown_document_drops_sw_registration_wrapper_so_reregister_is_valid() {
          (teardown dropped the stale wrapper_store entry)",
     );
     vm.unbind();
+}
+
+#[test]
+fn registration_then_getter_can_collect_before_second_waiter_settles() {
+    with_vm(|vm| {
+        let gc = vm.inner.create_native_function("gc", |ctx, _, _| {
+            ctx.vm.collect_garbage();
+            Ok(JsValue::Undefined)
+        });
+        vm.set_global("gc", JsValue::Object(gc));
+        vm.eval(
+            "globalThis.log='';
+             navigator.serviceWorker.register('sw.js').then(()=>log+='A');
+             navigator.serviceWorker.register('sw.js').then(()=>log+='B');
+             Object.defineProperty(Object.prototype,'then',{configurable:true,get(){
+                delete Object.prototype.then; log+='G'; gc();
+             }});",
+        )
+        .unwrap();
+        vm.drain_sw_client_requests();
+        deliver_registered(vm, SwState::Installing);
+        assert_eq!(eval_string(vm, "log"), "GAB");
+    });
 }

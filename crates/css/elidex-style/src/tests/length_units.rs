@@ -13,6 +13,25 @@ fn style_for(declarations: &str) -> ComputedStyle {
 }
 
 #[test]
+fn column_width_keeps_the_computed_coefficient_through_inheritance() {
+    let sheet = elidex_css::parse_stylesheet_with_registry(
+        "html {column-width:1cm} body {column-width:inherit}",
+        Origin::Author,
+        default_css_property_registry(),
+    );
+    let (mut dom, _, html, body) = build_simple_dom();
+    resolve_styles(&mut dom, &[&sheet], Size::new(800., 600.));
+    let parent = get_style(&dom, html);
+    let child = get_style(&dom, body);
+    assert_eq!(parent.column_width, child.column_width);
+    assert!(matches!(
+        get_computed("column-width", &child),
+        CssValue::ComputedLength(_)
+    ));
+    assert_eq!(child.column_width.used_value(None), Some(96. / 2.54));
+}
+
+#[test]
 fn unknown_length_units_do_not_override_valid_declarations() {
     for unit in ["ch", "ex", "lh", "dvi", "svb", "s", "deg", "bogus"] {
         for (name, pattern) in [
@@ -147,7 +166,7 @@ fn signed_zero_is_internal_to_math() {
     let style = style_for(
         "padding-left:calc(1px / -0);padding-right:calc(1px / (-1 * 0));margin-left:calc(-1px * 0)",
     );
-    assert_eq!(style.padding.left, Dimension::Length(f32::MAX));
+    assert_eq!(style.padding.left, Dimension::Length(f64::from(f32::MAX)));
     assert_eq!(style.padding.right, Dimension::ZERO);
     let Dimension::Length(px) = style.margin_left else {
         panic!()
@@ -221,6 +240,7 @@ fn calculated_keyframes_compute_before_interpolation_and_apply() {
     );
     let ctx = elidex_plugin::ResolveContext::default();
     let target = KeyframeTarget {
+        line_height: ctx.em_base * 1.2,
         underlying: None,
         lengths: &ctx,
         font_lengths: &ctx,
@@ -238,4 +258,33 @@ fn calculated_keyframes_compute_before_interpolation_and_apply() {
     assert_eq!(style.perspective, Some(200.));
     assert_eq!(style.margin_left, Dimension::Length(-10.));
     assert_eq!(style.flex_grow, 3.);
+}
+
+#[test]
+fn comparisons_reduce_only_at_the_property_boundary() {
+    let s=style_for("width:min(100%,1200px);max-width:min(100%,1200px);font-size:clamp(1rem,2vw,2rem);height:min(1px,0px / 0);padding-left:calc(1px / min(0,-1 * 0));padding-right:calc(1px / max(0,-1 * 0));flex-grow:max(2,3)");
+    assert_eq!(s.width.used_value(Some(1400.)), Some(1200.));
+    assert_eq!(s.max_width.used_value(Some(300.)), Some(300.));
+    assert_eq!(s.font_size, 16.);
+    assert_eq!(s.height, Dimension::ZERO);
+    assert_eq!(s.padding.left, Dimension::ZERO);
+    assert_eq!(s.padding.right, Dimension::Length(f64::from(f32::MAX)));
+    assert_eq!(s.flex_grow, 3.);
+}
+
+#[test]
+fn auto_repeat_resolves_fixed_comparisons() {
+    for mode in ["auto-fill", "auto-fit"] {
+        let tracks = |track: &str| {
+            style_for(&format!("grid-template-columns:repeat({mode},{track})"))
+                .grid_template_columns
+        };
+        for (expr, px) in [
+            ("max(10px,2em)", "32px"),
+            ("minmax(max(10px,2em),1fr)", "minmax(32px,1fr)"),
+        ] {
+            assert_ne!(tracks(px), elidex_plugin::GridTrackList::default());
+            assert_eq!(tracks(expr), tracks(px));
+        }
+    }
 }

@@ -2,7 +2,6 @@
 resolver = "2"
 members = [
     "crates/core/elidex-plugin",
-    "crates/core/elidex-plugin-macros",
     "crates/core/elidex-ecs",
     "crates/core/elidex-render",
     "crates/core/elidex-sandbox",
@@ -104,9 +103,6 @@ serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros", "net", "io-util", "fs"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-syn = { version = "2", features = ["full"] }
-quote = "1"
-proc-macro2 = "1"
 phf = "0.14"
 phf_codegen = "0.14"
 caseless = "0.2"
@@ -253,7 +249,7 @@ pollster = "0.4"
 tiny-skia = "0.12"
 accesskit = "0.24"
 accesskit_winit = "0.33"
-# wasmtime 50 needs rustc 1.97 (`rust-toolchain.toml`).
+# wasmtime 51 needs rustc 1.97 (`rust-toolchain.toml`).
 #
 # Default features are off: each feature below is one elidex-wasm-runtime uses,
 # and anything wasmtime adds to its defaults stays out until something here
@@ -271,7 +267,7 @@ accesskit_winit = "0.33"
 #   modules built with atomics still compile.
 # - `backtrace`, `demangle`: a trap's `RuntimeError` message carries the
 #   wasm backtrace with demangled names, as before.
-wasmtime = { version = "50", default-features = false, features = [
+wasmtime = { version = "51", default-features = false, features = [
     "runtime",
     "std",
     "cranelift",

@@ -191,15 +191,19 @@ fn root_rem_uses_computed_size_after_resolving_font_size() {
         let sheet=parse_stylesheet(&format!("html {{font-size:{font};padding:1rem}} html::before {{content:'x';font-size:2rem;padding:1rem}} body {{padding:1rem}}"),Origin::Author);
         resolve_styles(&mut dom, &[&sheet], Size::new(800., 600.));
         let root = get_style(&dom, html);
-        assert_eq!(root.padding.left, Dimension::Length(expected), "{font}");
+        assert_eq!(
+            root.padding.left,
+            Dimension::Length(f64::from(expected)),
+            "{font}"
+        );
         let pseudo = dom.get_first_child(html).unwrap();
         assert!(dom.world().get::<&PseudoElementMarker>(pseudo).is_ok());
         let before = get_style(&dom, pseudo);
         assert!((before.font_size - 2. * expected).abs() < f32::EPSILON);
-        assert_eq!(before.padding.left, Dimension::Length(expected));
+        assert_eq!(before.padding.left, Dimension::Length(f64::from(expected)));
         assert_eq!(
             get_style(&dom, body).padding.left,
-            Dimension::Length(expected)
+            Dimension::Length(f64::from(expected))
         );
     }
 }

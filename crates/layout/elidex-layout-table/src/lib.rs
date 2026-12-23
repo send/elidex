@@ -381,15 +381,15 @@ pub fn layout_table(
         let width = input.assigned.axis(true).used.unwrap_or_else(|| {
             let natural = if is_horizontal_wm {
                 content_width
-            } else if style.width != elidex_plugin::Dimension::Auto {
+            } else if !style.width.is_auto() {
                 elidex_layout_block::resolve_content_width(&style, input, h_pb, h_margin)
             } else {
                 0.0
             };
             helpers::constrain_empty_extent(
                 natural,
-                style.min_width,
-                style.max_width,
+                &style.min_width,
+                &style.max_width,
                 input.basis.size.width,
                 h_pb,
                 style.box_sizing,
@@ -401,8 +401,8 @@ pub fn layout_table(
                 .max(caption_top_height);
             helpers::constrain_empty_extent(
                 natural,
-                style.min_height,
-                style.max_height,
+                &style.min_height,
+                &style.max_height,
                 containing_height,
                 v_pb,
                 style.box_sizing,
@@ -779,11 +779,10 @@ pub fn layout_table(
         dom.set_layout_box(cell.entity, cell_lb);
     }
 
+    // The rows span the columns and the spacing between them, without the outer spacing.
+    let inline_extent = (total_table_width - 2. * spacing_h).max(0.);
     tracks::RowTracks {
-        inline: (
-            content_x + spacing_h,
-            content_x + total_table_width - spacing_h,
-        ),
+        inline: (content_x + spacing_h, inline_extent),
         block_origin: cursor_y,
         offsets: &row_y_offsets,
         heights: &row_heights,
@@ -796,7 +795,6 @@ pub fn layout_table(
     // their positioned descendants once the cell coordinates are final.
     if !input.is_probe {
         let env = elidex_layout_block::LayoutEnv::from_input(input, layout_child);
-        let inline_extent = (total_table_width - 2. * spacing_h).max(0.);
         let owners = structure::positioned_row_owners(dom, &all_rows, num_rows);
         for structure::RowOwner {
             entity: owner,

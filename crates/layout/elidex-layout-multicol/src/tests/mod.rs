@@ -55,7 +55,7 @@ fn add_block_child(dom: &mut EcsDom, parent: Entity, height: f32) -> Entity {
     dom.append_child(parent, child);
     let style = ComputedStyle {
         display: Display::Block,
-        height: Dimension::Length(height),
+        height: Dimension::Length(f64::from(height)),
         ..ComputedStyle::default()
     };
     let _ = dom.world_mut().insert_one(child, style);
@@ -102,7 +102,7 @@ fn add_text_block(dom: &mut EcsDom, parent: Entity, text: &str, height: f32) -> 
     dom.append_child(parent, div);
     let style = ComputedStyle {
         display: Display::Block,
-        height: Dimension::Length(height),
+        height: Dimension::Length(f64::from(height)),
         font_family: TEST_FONTS.iter().map(|&s| s.to_string()).collect(),
         ..ComputedStyle::default()
     };

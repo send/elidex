@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use super::{ComputedStyle, Dimension, Display, WritingMode};
+use super::{ComputedStyle, Display, WritingMode};
 
 keyword_enum! {
     /// The CSS `column-fill` property (CSS Multi-column Layout Level 1 §7.1).
@@ -33,7 +33,7 @@ pub fn is_multicol(style: &ComputedStyle) -> bool {
             | Display::InlineBlock
             | Display::TableCell
             | Display::TableCaption
-    ) && (style.column_count.is_some() || !matches!(style.column_width, Dimension::Auto))
+    ) && (style.column_count.is_some() || !style.column_width.is_auto())
 }
 
 /// Resolved multicol geometry, attached to multicol containers for rendering.

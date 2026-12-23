@@ -214,6 +214,9 @@ pub fn compile_expr(
         }
 
         ExprKind::Await(arg) => {
+            if fc.reject_unsupported_await()? {
+                return Ok(());
+            }
             compile_expr(fc, prog, analysis, func_scopes, *arg)?;
             if !throw_if_suspending_in_field_initializer(fc, analysis, "await")? {
                 fc.emit(Op::Await);

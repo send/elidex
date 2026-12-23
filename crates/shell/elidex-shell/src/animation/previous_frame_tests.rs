@@ -107,6 +107,47 @@ fn revealing_an_initially_hidden_animation_starts_it_once() {
 }
 
 #[test]
+fn mixed_transition_interpolates_before_resolving_width() {
+    let mut p = build_pipeline_interactive(
+        "<div id='target'></div>",
+        "div{width:calc(0% + 10px);transition:width 1s linear}",
+    );
+    let origin = clock(&mut p);
+    let target = p.dom.query_by_tag("div")[0];
+    p.dom.set_attribute(target, "style", "width:30px");
+    re_render(&mut p);
+    p.advance_animation_frame(origin + Duration::from_millis(250));
+    eval(&mut p, "if (getComputedStyle(document.getElementById('target')).width !== '15px') throw Error('quarter frame')");
+}
+
+#[test]
+fn computed_width_changes_are_compared_before_narrowing_or_layout() {
+    for (before, after, scheduled) in [
+        ("min(50%,40px)", "calc(min(50%,40px))", false),
+        ("calc(10% + 2px)", "calc(2px + 10%)", false),
+        ("calc(10% + 2px)", "calc(20% + 2px)", true),
+        ("1px", "calc(100% - 100% + 1px)", true),
+        ("16777216px", "calc(16777216px + 1px)", true),
+    ] {
+        let mut p = build_pipeline_interactive(
+            "<div></div>",
+            &format!("div {{width:{before};transition:width 1s linear}}"),
+        );
+        let _origin = clock(&mut p);
+        let target = p.dom.query_by_tag("div")[0];
+        p.dom
+            .set_attribute(target, "style", format!("width:{after}"));
+        re_render(&mut p);
+        let active = p
+            .dom
+            .world()
+            .get::<&ActiveAnimations>(target)
+            .is_ok_and(|a| a.active_transitions().iter().any(|t| t.property == "width"));
+        assert_eq!(active, scheduled, "{before} to {after}");
+    }
+}
+
+#[test]
 fn no_transition_after_a_frame_detached_or_under_a_hidden_parent() {
     for detached in [true, false] {
         for read in [false, true] {
@@ -223,5 +264,39 @@ fn geometry_reads_follow_live_keyframes_at_the_sampled_time() {
         re_render(&mut p);
         assert!(frames(&p).is_empty());
         eval(&mut p, "if (getComputedStyle(document.getElementById('target')).width !== '255px') throw Error('next frame')");
+    }
+}
+
+#[test]
+fn filled_vertical_align_uses_target_line_height() {
+    for (value, expected) in [("min(50%,40px)", 15.), ("calc(50% + 1px)", 16.)] {
+        let mut p=build_pipeline_interactive("<div></div>",&format!("@keyframes rise {{to{{vertical-align:{value}}}}} div{{line-height:30px;animation:rise 1s linear forwards}}"));
+        let origin = clock(&mut p);
+        p.advance_animation_frame(origin + Duration::from_secs(2));
+        apply_active_animations(&mut p);
+        let target = p.dom.query_by_tag("div")[0];
+        assert_eq!(
+            p.dom
+                .world()
+                .get::<&ComputedStyle>(target)
+                .unwrap()
+                .vertical_align,
+            elidex_plugin::VerticalAlign::Length(expected)
+        );
+    }
+}
+
+#[test]
+fn deferred_keyframes_choose_endpoints_while_sums_interpolate() {
+    for (start, quarter, three_quarters) in [
+        ("min(50%,10px)", "10px", "30px"),
+        ("calc(0% + 10px)", "15px", "25px"),
+    ] {
+        let mut p=build_pipeline_interactive("<div id='target'></div>",&format!("@keyframes expand {{from{{width:{start}}}to{{width:30px}}}} div{{animation:expand 1s linear}}"));
+        let origin = clock(&mut p);
+        for (millis, width) in [(250, quarter), (750, three_quarters)] {
+            p.advance_animation_frame(origin + Duration::from_millis(millis));
+            eval(&mut p,&format!("if (getComputedStyle(document.getElementById('target')).width !== '{width}') throw Error('sample {millis} for {start}')"));
+        }
     }
 }

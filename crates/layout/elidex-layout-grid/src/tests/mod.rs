@@ -49,6 +49,7 @@ fn do_layout_grid(
     layout_grid(dom, entity, &input, layout_child).layout_box
 }
 
+mod abspos_area;
 mod alignment_box;
 mod baseline;
 mod blockification;
@@ -82,7 +83,7 @@ fn make_grid_child(
             child,
             ComputedStyle {
                 display: Display::Block,
-                height: Dimension::Length(height),
+                height: Dimension::Length(f64::from(height)),
                 ..Default::default()
             },
         )
