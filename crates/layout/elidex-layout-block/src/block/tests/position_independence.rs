@@ -30,7 +30,7 @@ fn append(dom: &mut EcsDom, parent: Entity, style: ComputedStyle) -> Entity {
 fn cleared_block(height: f32) -> ComputedStyle {
     ComputedStyle {
         clear: Clear::Both,
-        height: Dimension::Length(height),
+        height: Dimension::Length(f64::from(height)),
         ..block_style()
     }
 }
