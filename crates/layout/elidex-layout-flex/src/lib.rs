@@ -20,6 +20,7 @@ use elidex_plugin::{CssSize, Dimension, Display, FlexBasis, Visibility};
 mod algo;
 mod align;
 mod baseline;
+mod flexible_lengths;
 mod fragment;
 mod helpers;
 mod main_size;
@@ -404,7 +405,11 @@ pub fn layout_flex(
     let mut container_main = main_sizing.used(|| content_main.unwrap_or_default());
     let line_ranges = algo::build_line_ranges(&items, container_main, ctx.wrap, ctx.gap_main);
     for &(start, end) in &line_ranges {
-        algo::resolve_flexible_lengths(&mut items[start..end], container_main, ctx.gap_main);
+        flexible_lengths::resolve_flexible_lengths(
+            &mut items[start..end],
+            container_main,
+            ctx.gap_main,
+        );
     }
 
     // Flex §4.4: After flexible length resolution, collapsed items have their
