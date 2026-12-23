@@ -57,9 +57,7 @@ fn length_is_not_a_named_slot_or_write_cache() {
         PropertyKey::String(vm.inner.well_known.length),
         &vm.inner.shapes
     ));
-    assert!(
-        matches!(&vm.inner.get_object(id).kind,ObjectKind::Array{elements,..} if elements.is_empty())
-    );
+    assert!(matches!(&vm.inner.get_object(id).kind,ObjectKind::Array{store} if store.length==0));
 }
 
 #[test]
@@ -243,15 +241,23 @@ fn growth_charges_capacity_without_collecting() {
         .unwrap();
     assert!(vm.inner.objects[dead.0 as usize].is_some());
     assert!(vm.inner.objects[rhs.0 as usize].is_some());
+    let ObjectKind::Array { store } = &vm.inner.get_object(id).kind else {
+        panic!()
+    };
+    assert_eq!(store.length, 4);
+    assert!(store.elements.is_empty());
+    let table = store.sparse.as_ref().unwrap();
     assert!(
-        matches!(&vm.inner.get_object(id).kind,ObjectKind::Array{elements,..}
-        if matches!(elements.get(3),Some(JsValue::Object(r)) if *r==rhs))
+        matches!(store.property(3).unwrap().slot,super::super::value::PropertyValue::Data(JsValue::Object(r)) if r==rhs)
     );
-    assert!(vm.inner.gc_bytes_since_last >= before + 4 * size_of::<JsValue>());
+    assert_eq!(
+        vm.inner.gc_bytes_since_last - before,
+        table.allocation_size() + size_of_val(&**table)
+    );
 }
 
 #[test]
-fn named_index_count_tracks_redefinition_deletion_and_shrink() {
+fn index_ownership_tracks_redefinition_deletion_and_shrink() {
     let mut vm = Vm::new();
     let JsValue::Object(id) = vm
         .eval(
@@ -263,22 +269,14 @@ fn named_index_count_tracks_redefinition_deletion_and_shrink() {
     else {
         panic!()
     };
-    assert!(matches!(
-        vm.inner.get_object(id).kind,
-        ObjectKind::Array {
-            indexed_descriptors: 1,
-            ..
-        }
-    ));
+    assert!(
+        matches!(&vm.inner.get_object(id).kind,ObjectKind::Array{store} if store.property(2).is_some()    )
+    );
     vm.eval("delete a[2];Object.defineProperty(a,'4',{value:4,configurable:true});a.length=0;")
         .unwrap();
-    assert!(matches!(
-        vm.inner.get_object(id).kind,
-        ObjectKind::Array {
-            indexed_descriptors: 0,
-            ..
-        }
-    ));
+    assert!(
+        matches!(&vm.inner.get_object(id).kind,ObjectKind::Array{store} if store.property(2).is_none() && store.property(4).is_none()    )
+    );
 }
 
 #[test]
@@ -337,7 +335,7 @@ fn array_builder_charges_reserved_capacity() {
     let before = vm.inner.gc_bytes_since_last;
     let slots = vec![JsValue::Empty; 32];
     let bytes = slots.capacity() * size_of::<JsValue>();
-    vm.inner.promote_to_array(id, slots);
+    vm.inner.promote_to_array(id, slots).unwrap();
     assert_eq!(vm.inner.gc_bytes_since_last - before, bytes);
 }
 
@@ -349,13 +347,13 @@ fn array_builder_charges_bulk_copy_once() {
     let before = vm.inner.gc_bytes_since_last;
     let mut ctx = super::super::value::NativeContext::new_call(&mut vm.inner);
     super::super::array_like::copy(&mut ctx, src, 0..32, JsValue::Object(dest)).unwrap();
-    let ObjectKind::Array { elements, .. } = &vm.inner.get_object(dest).kind else {
+    let ObjectKind::Array { store } = &vm.inner.get_object(dest).kind else {
         panic!()
     };
-    assert_eq!(elements.len(), 32);
+    assert_eq!(store.length, 32);
     assert_eq!(
         vm.inner.gc_bytes_since_last - before,
-        elements.capacity() * size_of::<JsValue>()
+        store.elements.capacity() * size_of::<JsValue>()
     );
 }
 
