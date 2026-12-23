@@ -800,7 +800,7 @@ fn gc_keeps_vm_held_objects_after_all_globals_are_deleted() {
     let url = |s: &str| url::Url::parse(s).unwrap();
     let credentials = elidex_net::CredentialsMode::SameOrigin;
     let script = || url("https://example.com/app/worker.js");
-    let vms = [
+    let vms = vec![
         ("window", Vm::new()),
         (
             "worker",
