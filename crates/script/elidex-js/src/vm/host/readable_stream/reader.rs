@@ -219,8 +219,9 @@ fn native_reader_read(
     let id = require_reader_this(ctx, this, "read")?;
     let p = create_promise(ctx.vm);
 
-    let stream_id_opt = ctx
-        .vm
+    let mut root = ctx.vm.push_temp_root(JsValue::Object(p));
+    let vm = &mut *root;
+    let stream_id_opt = vm
         .readable_stream_reader_states
         .get(&id)
         .and_then(|s| s.stream_id);
@@ -229,20 +230,20 @@ fn native_reader_read(
         let err = VmError::type_error(
             "Failed to execute 'read' on 'ReadableStreamDefaultReader': reader is released",
         );
-        let reason = ctx.vm.vm_error_to_thrown(&err);
-        let _ = settle_promise(ctx.vm, p, true, reason);
+        let reason = vm.vm_error_to_thrown(&err);
+        let _ = settle_promise(vm, p, true, reason);
         return Ok(JsValue::Object(p));
     };
 
-    match stream_state(ctx.vm, stream_id).state {
+    match stream_state(vm, stream_id).state {
         ReadableStreamStateKind::Errored => {
-            let stored = stream_state(ctx.vm, stream_id).stored_error;
-            let _ = settle_promise(ctx.vm, p, true, stored);
+            let stored = stream_state(vm, stream_id).stored_error;
+            let _ = settle_promise(vm, p, true, stored);
             return Ok(JsValue::Object(p));
         }
-        ReadableStreamStateKind::Closed if stream_state(ctx.vm, stream_id).queue.is_empty() => {
-            let result = ctx.vm.create_iter_result(JsValue::Undefined, true);
-            let _ = settle_promise(ctx.vm, p, false, JsValue::Object(result));
+        ReadableStreamStateKind::Closed if stream_state(vm, stream_id).queue.is_empty() => {
+            let result = vm.create_iter_result(JsValue::Undefined, true);
+            let _ = settle_promise(vm, p, false, JsValue::Object(result));
             return Ok(JsValue::Object(p));
         }
         _ => {}
@@ -253,13 +254,13 @@ fn native_reader_read(
     // pops it).  Otherwise the promise stays pending until a
     // future `controller.enqueue` / `controller.close` /
     // `controller.error`.
-    if let Some(reader_state) = ctx.vm.readable_stream_reader_states.get_mut(&id) {
+    if let Some(reader_state) = vm.readable_stream_reader_states.get_mut(&id) {
         reader_state.pending_read_promises.push_back(p);
     }
-    deliver_pending_reads(ctx.vm, stream_id);
+    deliver_pending_reads(vm, stream_id);
     // Even if nothing was delivered, a queued read may now satisfy
     // backpressure for `pull` — recompute pump.
-    pull_if_needed(ctx.vm, stream_id);
+    pull_if_needed(vm, stream_id);
     Ok(JsValue::Object(p))
 }
 
@@ -287,13 +288,15 @@ fn native_reader_release_lock(
         } else {
             Vec::new()
         };
+    let mut roots = ctx.vm.root_promise_batch(pending.iter().copied());
     for read_p in pending {
         let err = VmError::type_error(
             "Pending reader read was released before the stream produced a value",
         );
-        let reason = ctx.vm.vm_error_to_thrown(&err);
-        let _ = settle_promise(ctx.vm, read_p, true, reason);
+        let reason = roots.vm_error_to_thrown(&err);
+        let _ = settle_promise(&mut roots, read_p, true, reason);
     }
+    drop(roots);
     // Spec §4.3.4 ReadableStreamReaderGenericRelease step 1-2:
     // - If stream state is "readable" → reject the *existing*
     //   closedPromise (so `const p = r.closed; r.releaseLock();`
@@ -451,5 +454,29 @@ impl VmInner {
         for (name_sid, func) in methods {
             self.install_native_method(proto_id, name_sid, func, PropertyAttrs::METHOD);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{native_reader_release_lock, JsValue, NativeContext};
+    use crate::vm::Vm;
+
+    #[test]
+    fn release_roots_all_waiters_during_error_allocation() {
+        let mut vm = Vm::new();
+        let reader = vm
+            .eval(
+                "globalThis.count=0; globalThis.r=new ReadableStream().getReader();
+             r.read().catch(()=>count++); r.read().catch(()=>count++); r",
+            )
+            .unwrap();
+        vm.inner.gc_enabled = true;
+        vm.inner.force_gc_before_next_alloc = true;
+        native_reader_release_lock(&mut NativeContext::new_call(&mut vm.inner), reader, &[])
+            .unwrap();
+        assert!(!vm.inner.force_gc_before_next_alloc);
+        vm.inner.drain_microtasks();
+        assert_eq!(vm.eval("count").unwrap(), JsValue::Number(2.0));
     }
 }

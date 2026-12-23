@@ -25,6 +25,19 @@ use super::VmInner;
 
 #[cfg(feature = "engine")]
 impl VmInner {
+    /// Protect a detached promise batch until the last settlement. Even
+    /// preparing the first result or error can collect later waiters.
+    pub(crate) fn root_promise_batch(
+        &mut self,
+        promises: impl IntoIterator<Item = super::value::ObjectId>,
+    ) -> VmStackScope<'_> {
+        let mut roots = self.push_stack_scope();
+        roots
+            .stack
+            .extend(promises.into_iter().map(JsValue::Object));
+        roots
+    }
+
     /// Push `value` onto the VM stack as a temporary GC root and
     /// return an RAII guard that restores the stack on drop.
     ///
