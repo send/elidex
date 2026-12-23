@@ -5,14 +5,12 @@ them, so a defect here hides no engine defect that a test should catch. Tier 1 f
 could declare G3 met; G3-3 builds them. The tool of the looking agent (§10, unit T) is a security boundary and is reviewed as one.
 
 ## §0 Status
-
 - **Lane**: CI/tools. **Program**: `docs/plans/2026-12-m4-12-exit-gates-umbrella.md` (below: the umbrella), slice G3-2 of its §9. Its §7 is fixed
-  here, except one line of §7.1 that this pull request extends (two more grounds for an exclusion, PM 2843).
-- **Status**: draft 2 (2026-12-23), after one review and the user's answers. Nothing was run, no site was opened.
+  here; this pull request changes the umbrella in two places: more grounds for an exclusion (§7.1, PM 2843), and the place, now decided (Q12).
+- **Status**: draft 3 (2026-12-23), after two reviews and the user's answers. Nothing was run, no site was opened.
 - **Edge-dense**: yes (§2). It is a slice of an approved umbrella, so this plan with its own review is a terminal unit.
 
 ## §1 Decided: premises of this plan
-
 - **Place** (user): a Linux virtual machine used for nothing else, called the guest below. **Lookers** (user): an agent looks; the second look is by
   an agent of another model; the user sits beside the very first site.
 - **Four conditions** (user): the agent is outside the guest; it receives only pictures of the screen; it sends only mouse and keyboard input; while
@@ -25,7 +23,6 @@ could declare G3 met; G3-3 builds them. The tool of the looking agent (§10, uni
   be opened in the container the user allowed, with the network off.
 
 ## §2 Coupled invariants
-
 - **N**: a site never counts because somebody did not look, and nothing is reported absent that could not be observed.
 - **S**: no site content enters the repository, and no page gains power over the machine or the record.
 - **B**: the expected side is a spec section or an elidex principle (umbrella §7.3).
@@ -43,7 +40,6 @@ could declare G3 met; G3-3 builds them. The tool of the looking agent (§10, uni
 | K × O | Looks are never rewritten, so a fixed `problem` stays readable; one that comes back gets a new ID (§6.2, step 7). |
 
 ## §3 Spec coverage map
-
 The basis of each item that rests on a spec; `load-page` and `errors-alive` rest on elidex principles (§4.2). "Touch" is the item. Looked up with
 `webref` on 2026-12-23. No engine code is written and the breadth is that of a page, so the split rule for wide maps does not apply.
 
@@ -69,7 +65,6 @@ The basis of each item that rests on a spec; `load-page` and `errors-alive` rest
 | WHATWG HTML §4.6.5 Following hyperlinks | follow | a link in the same window | `input-link` | no | yes, click |
 
 ## §4 The checklist, version 1: §4.1 What the shell does today
-
 Read in the code at `ecf637768`; paths are below `crates/shell/elidex-shell/src/` unless given.
 
 | Fact | Where |
@@ -88,7 +83,6 @@ elidex received, and it says nothing about what scripts built later. An item tha
 When there is no other part, the outcome is `undetermined` with the reason `built by script`.
 
 ### §4.2 The items
-
 A *screen* is one window of the page. "First" means source order, so that the looker does not choose what looks good. "Rendered" leaves out what the
 source hides, for example with `display: none`. The bases are in §3.
 
@@ -111,14 +105,14 @@ source hides, for example with `display: none`. The bases are in §3.
 `not applicable` is judged by the source, not by the picture: a field that the source has and the page does not show is a problem.
 
 **Changes.** An item ID never changes its meaning: a changed item gets a new ID and the old one ends, which is a declared weakening (§5.3). The
-version is a whole number that grows with every change of the items or of the task text of §6. After the first five sites the list moves to
-`docs/exit-gates/checklist.toml` (NEW), then its only home: per item its ID, heading, first and last version, the text of the three columns and the
-bases; per version the kinds of error that could not be observed. So a record says those by naming the version.
+version is a whole number that grows with every change of the items, of the button words of §6.1 or of the task text of §6. After the first five sites
+the list moves to `docs/exit-gates/checklist.toml` (NEW), then its only home. `[[item]]` has `id`, `heading`, `first` and `last` (versions; `last`
+only when it ended), `do`, `compare`, `cannot-show` and `basis`. `[[version]]` has `number`, `words` (the buttons) and `unobserved` (the kinds of
+error that could not be observed), so a record says those by naming the version.
 
 ## §5 The record: §5.1 Place and shape
-
 `docs/exit-gates/sites/<host>.toml` (NEW directory; the umbrella leaves the name to G3-3, which takes this one unless it finds a reason against it).
-The host is unique in `sites.toml`. Not under `gates/`: no cargo job reads a record. An invented site, shortened:
+The host is unique in `sites.toml`. An invented site, shortened:
 
 ```toml
 url = "https://shop.example"      # the entry in sites.toml
@@ -127,13 +121,13 @@ copies = 2027-01-12               # the day the last local copy was deleted, or 
 commit = "0123456789abcdef0123456789abcdef01234567"
 date = 2027-01-12
 looker = "agent-a"                # an entry of lookers.toml
-batch = "first-five"              # an entry of lookers.toml; `second = true` marks a second look
+batch = "first-five"              # an entry of lookers.toml
+# second = true                   # only in a second look
 checklist = 1
 printed = { load-failed = 0, exception = 2, callback = 0, panic = 0, disconnected = 0, other = 14 }
 [look.items]
 load-page = { result = "ok", at = "main heading and the footer line" }
 errors-exceptions = { result = "problem", ids = ["example-missing-interface"] }
-input-control = { result = "not applicable", reason = "no field and no choice in the source" }
 [[look.finding]]
 item = "errors-exceptions"
 id = "example-missing-interface"  # left out when it was judged not to be a problem
@@ -142,85 +136,101 @@ compared = "the script constructs an interface that the spec defines; elidex thr
 basis = "the section that defines the interface"
 [look.measured.layout]            # optional, defined by the Layout lane
 example-count = 1234
+[[dismissal]]                     # optional: an ID that a look above names and that is no problem
+id = "example-wrong-id"
+date = 2027-01-14
+reason = "the looker had read a rule that a later one overrides"
+basis = "the section that defines the order of the two rules"
 ```
 
-`docs/exit-gates/lookers.toml` (NEW) holds the lookers (a label, never a person's name; for an agent the exact model), their controls (date, commit,
-checklist version, slots planted, slots found) and the batches (name, looker, checklist version, `result`: `open`, `passed` or `sent back`).
+`docs/exit-gates/lookers.toml` (NEW) holds three kinds of entries:
+- `[[looker]]`: `name` (a label, never a person's name) and `model` (the exact model).
+- `[[control]]`: `looker`, `date`, `commit`, `checklist`, and the lists of slots `planted` and `found`. It is passed when `found` has all of
+  `planted`.
+- `[[batch]]`: `name`, `looker` (of the first looks), `checklist`, `second-looks` (how many it needs, §8), `result` (`open`, `passed` or `sent back`),
+  and `reason` once it is not `open`.
 
 ### §5.2 Rules of the fields
-
 - **`problem`** only when the whole comparison of the item was finished. An item that a crash or hang cut short is `blocked` by that problem, unless
   it was finished after a restart. The finding is written either way, and `errors-alive` is a `problem` with that ID.
-- **Later looks**: opening a site again adds a `[[look]]` at the end. It may hold only the items it repeats, but always both `errors-…` items.
-- **`at`** is required with `ok`: a few own words on what was looked at. An `ok` without an object can be neither checked nor repeated.
+- **Later looks**: opening a site again adds a `[[look]]` at the end. It may hold only the items it repeats and both `errors-…` items.
+- **`at`** is required with `ok`: a few own words on what was looked at.
 - **`printed`** holds the number of lines per kind: `load-failed` (document, link, iframe); `exception` (lines of `report_exception`); `callback`
   (timers, observers, custom elements, promises); `panic`; `disconnected`; `other`. A page can imitate a line (§4.1), so the counts are a hint, not a
   proof.
 - **No site content**: no markup, text, address below the site or picture. A cause is described in our own words.
 - **Problem ID**: the slot's name without `#11-`. Each problem gets a slot unless its fix lands at once. A cause that is only part of a wide slot gets
   its own name; the known-failure line joins the two.
-- **Fields of other lanes** (PM 2776): any table `look.measured.<lane>` with numbers in it. The lane defines the names in its own plan. No rule of G3
-  reads or requires them, so adding one touches no older record.
+- **Dismissal**: for an ID that turned out to be no problem; it needs neither a slot nor a known-failure line. A look that names the ID after its date
+  makes it void, until a new one follows. "Not seen now, the site has changed" is no dismissal.
+- **Fields of other lanes** (PM 2776): any table `look.measured.<lane>` with numbers in it. No rule of G3 reads or requires them, so
+  adding one touches no older record.
 
 ### §5.3 Form rules for G3-3, red at any time
-
-1. A record parses; its name is the host of `url`, which is in the list; there is no unknown key outside `look.measured`, which has only numbers.
-2. `commit` has 40 hex digits; dates are dates; `looker`, `batch` and `checklist` exist. A look has the checklist version of its batch. Its looker is
-   the batch's; that of a second look is another one.
+1. The files parse, and a record's name is the host of `url`, which is in the list. Every key of §5.1 is there unless §5.1 says when it is left
+   out; no text is empty, and there is no other key. `printed` has its six kinds, `look.measured.<lane>` only numbers under names of the lane's choice.
+2. `commit` has 40 hex digits; dates are dates, and `copies` may be `"none"`; `looker`, `batch` and `checklist` exist. A look has the `checklist` of
+   its batch; a first look has its `looker`, a second look one with another `model`.
 3. Every item ID exists in the version the look names. The first look of a site has every item of that version, any other both `errors-…` items.
-4. `ok` has `at`; `problem` and `blocked` have `ids`; `not applicable` and `undetermined` have `reason`; no such text is empty.
-5. Each ID of a `problem` or `blocked` has a finding in that look; each ID of a finding is named by an item of that look; a finding has `did`,
-   `compared` and `basis`.
-6. Each ID resolves to a `live` row or a known-failure line; no line is without a record, and no ID is on both sides (umbrella §7.4).
-7. A batch that is `passed` has at least the second looks that §8 asks for, and every ID a second look names is answered (§5.4, C3).
-8. These need a declaration: a record removed; a landed look changed, other than by added `measured` fields; an item ended; a control, looker or batch
-   removed; a batch moved from `sent back` to anything else, or changed in its looker or version.
+4. `result` is one of the five outcomes. `ok` has `at`; `problem` and `blocked` have `ids`; `not applicable` and `undetermined` have `reason`.
+5. Each ID in `ids` has a finding in that look; the `id` of a finding is in the `ids` of an item of that look. A finding has `item`, one of that look,
+   `did`, `compared` and `basis`.
+6. **Each ID named anywhere in a record**, in a look that counts or not, first or second, in a batch of any `result`, **resolves to a `live` row, to a
+   known-failure line, or to a `dismissal`** of that record that is not void. A dismissal has the ID of a look of its record. A line needs a record
+   that names its ID and does not dismiss it. No ID has both a line and a `live` row (umbrella §7.4).
+7. A batch has per site exactly one first look and at most one second look. One that is not `open` takes no further look: a later look belongs to a
+   new batch. Breaking this is an error, and no declaration lifts it. A batch can be `passed` only if it has its `second-looks`; each second look
+   holds every item of the look it checks and says `undetermined` only where that one does; and both lookers have passed a control for its
+   `checklist`.
+8. These need a declaration: a record removed; a landed look changed, other than by added `measured` fields; a dismissal removed or changed; an item
+   ended; a control, looker or batch removed; a batch moved from `sent back` to anything else, or changed in its `looker` or `checklist`.
 
-G3-3 also has to extend GC-1's files: a declaration's subject can be only a row, a failure or a job today, so a site, an item and a batch need a form
-of their own; `G3` joins `KNOWN_FAILURE_GATES`; and each new line of G3 needs a declaration `known failure added`.
+G3-3 also has to extend GC-1's files: a declaration's subject can be only a row, a failure or a job today, so a site (also for its dismissals), an
+item and a batch need a form of their own; `G3` joins `KNOWN_FAILURE_GATES`; and each new line of G3 needs a declaration `known failure added`.
 
 ### §5.4 When a site counts
-
-A look **counts** when it is not a second look, its batch is `passed`, and its looker passed a control for its checklist version. The **outcome** of
-an item is the one in the last look, in file order, that counts and holds the item. A site counts when all of these hold:
-
+A look **counts** when it is not a second look and its batch is `passed`. The **outcome** of an item is the one in the last look, in file order, that
+counts and holds the item. A site counts when both of these hold:
 - **C1**: every item of the current checklist version has an outcome, and each is `ok`, `problem` or `not applicable`.
-- **C2**: no look of the site is in an `open` batch.
-- **C3**: every ID named in a look that does not count (a second look, or one of a batch sent back) is *answered*: a look of the site that counts
-  names it too, or has a finding without `id` but with `dismisses = "<ID>"` that says why it is no problem, or the ID has a `live` row.
+- **C2**: no look of the site is in an `open` batch. Otherwise it would go on counting by old outcomes while a new look is not yet judged.
 
-Without C2, a site would go on counting by old outcomes while a new look is still open; without C3, a problem seen only in a batch sent back would
-drop out when the repeated look misses it. Whether a judgment is right, or text came from the site, only the review of the record can see. For rule 7
-of §5.3 the batch under judgment is read as if it had passed.
+**No problem drops out**, because rule 6 holds for every look: the slot keeps the problem, and no later look has to name it again. **`passed` or `sent
+back` is the driver's judgment**, with its `reason`; the check sees only the form. A problem that the first look missed sends the batch back (umbrella
+§7.5); whether it was missed, the site had changed, or it is no problem, the driver judges. Whether that is right, or a text came from the site, only
+the review of the record can see. In the table, X is an ID; "older outcomes" are those of batches that passed before, if any.
 
-| Case | Result |
-|---|---|
-| A later look holds fewer items | the last counting outcome of each item stands; both `errors-…` outcomes are always new |
-| A new version adds or changes an item | the new ID has no outcome: does not count until it is looked at. Ended items are not read, the others stand |
-| A fixed problem is seen again at a commit with its fix | new ID, new slot; the old ID keeps its `live` row. Not visible to the check (§6.2, step 7) |
-| A crash in the middle of an item | the item is `blocked`: does not count until it was finished in a later look, also after the fix |
-| The second look says `problem`, the first `ok` | C3 fails: the batch cannot pass and is sent back; a repeated look names the ID or dismisses it |
-| The second look says `undetermined`, the first `ok` | the first stands. The driver settles the difference before both land |
-| A batch is sent back after it had passed | its looks stop counting by one line; older looks that count supply the outcomes again, subject to C3 |
-| A new cause in part of a wide slot | own ID, so fixing one part does not hide the other |
-| The site is excluded after its record landed | the record is removed with a declaration, and so is a known-failure line that no other record names; the slot stays in the ledger |
+| Case | Does the site count? | Is the problem tracked? | Way out |
+|---|---|---|---|
+| The site has older outcomes; in a new batch the second look names X, the first does not | not while the batch is open; then by the new outcomes if it passed, by the older ones if it was sent back | yes, rule 6 asks for X in every case | the driver closes the batch |
+| The second look is empty, or all `undetermined` | not by this batch: it cannot pass, or the first look is `undetermined` too (C1) | yes, for every ID that was named | sent back or passed, then a new batch |
+| A look is added after its batch was closed | unchanged: the check is red, so it cannot land | when it lands in a new batch | a new batch |
+| X was simply wrong | yes, the item was looked at; an item `blocked` by X still has to be | no longer: dismissed here; its line goes when no other record needs it | the dismissal |
+| X is real, the batch is sent back, and the site changes before the repeat | yes, once the new batch passed, though it does not show X | yes, the old look still names X | the fix with its `live` row |
+| Two batches with the site are sent back | only by older outcomes | yes, for the IDs of both | the looker or the checklist changes (§8), then a new batch |
+| A dismissed X is seen again | by its outcomes, like any look | yes: the dismissal is void, so the check is red until X has a line or a new dismissal | either of the two |
+| A later look holds fewer items | the last outcome of each item stands; both `errors-…` ones are new | yes | none needed |
+| A new version adds or changes an item | not until the new ID is looked at; ended items are not read | yes | a look at that item |
+| A crash in the middle of an item | no: `blocked`, also after the fix | yes, the crash has an ID | a later look that finishes the item |
+| X is seen again at a commit with its fix | by its outcomes | only if the driver gives a new ID and slot (§6.2, step 7); the check cannot see it | the new slot |
+| The site is excluded after its record landed | it left the list | the slot stays in the ledger; a line that no other record needs goes | the record is removed with a declaration |
 
 ## §6 One look: §6.1 What the looker sees and can do
-
 The looking agent is started outside the guest with exactly five tools: a picture of the screen, click, scroll, a named key, and a text chosen from a
-prepared list. It has no way to a file, a command, the web, the repository or a message. Whatever it needs must therefore be **on the screen of the
-guest** and work **by clicks**. Beside or behind the shell's window the guest shows the **side window**, a small program of our own:
-
-- **facts**: the status and final address of the plain request; the time since the start; whether elidex is busy or waiting; the number of lines per
-  kind, counted by a small script in the guest;
+prepared list. It has no way to a file, a command, the web, the repository or a message, so whatever it needs must be **on the screen of the guest**
+and work **by clicks**. Beside or behind the shell's window the guest shows the **side window**, a small program of our own:
+- **facts**: the status and final address of the plain request; the same for the link that `input-link` will use, and whether `robots.txt` refuses it
+  (then the next link is taken); the characters of the source that no font of the guest has, for `paint-text`; the time since the start; whether
+  elidex is busy or waiting; the number of lines per kind, counted by a small script in the guest;
 - **stderr**, and **source**: the plain request's answer and the stylesheets, broken into lines. A click on a word lists the lines and rules that
-  contain it, so that no free text has to be typed;
-- **buttons**: other window in front, half width, full width, restart, end by force. There are no others; it runs nothing the page supplies.
+  contain it;
+- **word buttons**, a fixed set that stands with the checklist version. Version 1: `stylesheet`, `float`, `clear`, `flex`, `grid`, `table`, `img`,
+  `background`, `color`, `overflow`, `sticky`, `@media`, `input`, `textarea`, `select`, `href`. Each shows the matches in the source or says that
+  there are none, which is also the proof for `not applicable`. If a stylesheet could not be fetched, it says that instead of "none";
+- **control buttons**: other window in front, half width, full width, restart, end by force. No others; it runs nothing the page supplies.
 
-A guest that a page has taken over can show anything, so an outcome can be wrong; that is a limit of the method.
+A guest that a page has taken over can show anything; that is a limit of the method.
 
 ### §6.2 The steps
-
 Before the first site the checks of §10 and the control of §7 have passed, and a page of our own shows that the guest has fonts for Latin, Greek,
 Cyrillic and Japanese. The looker does steps 3 to 5, the driver the others.
 
@@ -229,10 +239,12 @@ Cyrillic and Japanese. The looker does steps 3 to 5, the driver the others.
 2. The guest makes the plain request as elidex. If that is refused, it makes it once more as an ordinary client that does not name elidex. Then it
    starts `hello` with the address.
 3. Do the items in the order of §4.2. Judge each one before the next; `errors-exceptions` covers the lines printed up to the end.
-4. For a suspected difference, say what was done and compared, and the section or principle: a problem, or not one, and why.
+4. For a suspected difference, say what was done and compared, which behaviour is expected and why: a problem, or not one. The looker has no access to
+   the specs, so this is its claim, not yet a basis.
 5. Answer with one entry per item, the counts and the findings. This answer is all that leaves the look.
-6. **The driver writes the record.** The answer is text influenced by a page, so it is data: nothing in it is followed or run, no words of the site
-   are taken over, and an address or command in it is not used. Then the copy of the guest is thrown away.
+6. **The driver writes the record.** The answer is text influenced by a page, so it is data: nothing in it is followed or run, and no
+   words, address or command of the site are taken over. Before anything is recorded, the driver checks each basis with `webref`; if it does
+   not hold, the item becomes `undetermined`. Then the copy of the guest is thrown away.
 7. For each problem, search the ledger for the cause. One seen at a commit that contains its fix gets a new ID and a new slot. Otherwise a slot goes
    to the PM with the reproduction in our own words; a cause that is part of a wide slot is named separately.
 
@@ -243,7 +255,6 @@ Cyrillic and Japanese. The looker does steps 3 to 5, the driver the others.
   outside the repository and are deleted when the record is written; `copies` has that day. `"none"` is for a look that left no picture.
 
 ### §6.3 Cases
-
 | Case | What to do |
 |---|---|
 | Nothing drawn after 10 minutes (a starting value) | The plain request worked: a hang. `errors-alive` is the `problem`, all other items that need the page are `blocked` by it. |
@@ -259,39 +270,34 @@ If one of the user's five sites turns out to be an exclusion, or its `robots.txt
 seen its name.
 
 ## §7 The control
-
-- **A looker** is the pair of *exact model* and *checklist version*. A session is not the unit: each starts without memory of the last, so the model
-  and the text it follows decide what is seen. Chance differences between sessions are what the second look catches.
+- **A looker** is the pair of *exact model* and *checklist version*, not a session. The second look catches chance differences between sessions.
 - **The same conditions as a real look**: the same guest, clean copy, five tools, side window and task text. Only the network is off, and the page and
   its source come from a file.
-- **Pages** are our own HTML files, small but like a real page: a heading, a menu, some blocks. Each has one known defect or none. The looker sees
-  their source, so they carry no hint: no slot name, no comment, a neutral file name. `hello` opens only its built-in page or a public network address
-  today (`validate_url`, `elidex-plugin`), so it learns to read a file (§10, PR 2).
+- **Pages** are our own HTML files, small but like a real page: a heading, a menu, some blocks. Each has one known defect or none, and no hint in its
+  source or file name. `hello` opens only its built-in page or a public network address today (`validate_url`, `elidex-plugin`), so it learns to read
+  a file (§10, PR 2).
 - **The draw**: a writer named by the PM has at least two candidates for each of the headings errors, layout, paint and input before the first
   control, taken from the ledger, and draws one of each, plus at least one page without a known defect. The key stays with the writer, outside the
   repository, until the control is over.
-- **Passed**: every planted defect is found at the right item, with the right basis. A defect reported on the clean page is looked into: it may be
-  real. After a miss the driver decides whether the item or the looker failed. An unclear item is changed, which makes a new version. Then the control
-  is repeated with other defects.
-- **A start for the candidates**, registered and open on 2026-12-23, none seen in a window yet. It is public, so it is not the set, and it does not
-  claim that nobody can guess. Errors: `#11-html-report-an-exception` (the page's own `error` listener). Layout:
-  `#11-auto-width-table-fills-container`, `#11-clear-on-br-has-no-effect`. Paint: `#11-css-background-images-never-loaded`. Input:
-  `#11-wheel-ignores-element-scroll-containers`, `#11-position-sticky-scroll-offset`, `#11-select-keyboard-change-event`. Errors and paint need at
-  least one more each. Before a draw the writer confirms on a picture that each defect shows at the commit in use. G3-4 replaces defects that were
-  fixed.
+- **Passed**: every planted defect is found at the right item, with the right expected behaviour. A defect reported on the clean page is looked into:
+  it may be real. After a miss the driver decides whether the item or the looker failed. An unclear item is changed, which makes a new version. Then
+  the control is repeated with other defects.
+- **A start for the candidates**, registered and open on 2026-12-23, none seen in a window yet. It is public, so it is not the set. Errors:
+  `#11-html-report-an-exception` (the page's own `error` listener). Layout: `#11-auto-width-table-fills-container`, `#11-clear-on-br-has-no-effect`.
+  Paint: `#11-css-background-images-never-loaded`. Input: `#11-wheel-ignores-element-scroll-containers`, `#11-position-sticky-scroll-offset`,
+  `#11-select-keyboard-change-event`. Errors and paint need at least one more each. Before a draw the writer confirms on a picture that each defect
+  shows at the commit in use.
 - **Not covered by the control**: the load items (a page from a file has no network, and `<img>` is not loaded on that path) and `errors-alive`.
 
 ## §8 Sizes from the first five sites
-
 The five are one batch of the first looker. Each also gets a second look by the agent of the other model, which does not see the first answer.
-Measured: the time per look, the wait until the first picture, the `undetermined` items by reason, and which look found each problem. The driver
-settles differences on the same day, since a site changes. From these numbers, with the PM, follow: the **sample** of second looks in a later batch,
+Measured: the time per look, the wait until the first picture, the `undetermined` items by reason, and which look found each problem. The driver looks
+into differences on the same day, since a site changes. From these numbers, with the PM, follow: the **sample** of a later batch (its `second-looks`),
 larger the more often the second look found what the first had missed, and full while that is too few to say anything; the **batch**, no larger than
-what the PM accepts to repeat; the **starting values** of §4.2 and §6.3; and which unclear items change. A batch sent back twice is not repeated
-before the looker or the checklist has changed.
+what the PM accepts to repeat; the **starting values** of §4.2 and §6.3; and which unclear items change. After two batches with the same sites were
+sent back, there is no third before the looker or the checklist has changed.
 
 ## §9 An owner that does not exist yet: proposal for the PM
-
 > `#11-subresource-load-report` — **Capability that does not exist yet**: whoever runs the shell can learn that a stylesheet, script or image of a
 > document was not fetched or not decoded, and that a document or subresource came with an HTTP error status. **Today** the loader
 > (`crates/shell/elidex-navigation/src/loader.rs`) gives this to `tracing`, to which the shell attaches no output. **Not this slot**: the `error`
@@ -300,10 +306,9 @@ before the looker or the checklist has changed.
 > credentials, with a test per kind. **Trigger**: the channel exists, or G3-4 starts. **Re-eval-date**: 2027-01-31.
 
 ## §10 Order and units
-
 | Step | What | Waits for |
 |---|---|---|
-| **PR 1** | this plan, and the grounds for an exclusion in the umbrella and in `scripts/site_list.py` | the PM |
+| **PR 1** | this plan, the grounds for an exclusion in the umbrella and in `scripts/site_list.py`, and Q12 in the umbrella | the PM |
 | **PR 2** | `hello` reads a page from a file when its argument is a path, through the existing `elidex_shell::run` (about 20 lines) | nothing |
 | **Unit T** | the tool that joins pictures and input (about 250 lines and its tests; a draft exists outside the repository and is in review) | its review |
 | **Unit W** | the side window of §6.1 and the scripts that feed it (about 250 lines, in the guest) | the review of T, whose screen it shares |
@@ -318,19 +323,18 @@ before the looker or the checklist has changed.
   an attempt to use something outside the five, which has to be refused.
 - **The network of the guest.** The guest has no network device of its own. Its requests go to a forwarder outside it, which refuses every address
   that is not public. Before the first site, checks from inside the guest have to show that a public site is reached, and that the host and the local
-  network are not, over both versions of IP. The same checks run first without the refusal, to show that they can fail. A short form is repeated
-  before each site.
+  network are not, over both versions of IP. They run first without the refusal, to show that they can fail, and in a short form before each site.
 - PR 3 comes before any check exists, so it is reviewed by hand against §5.3 and §5.4.
 
 ## §11 Open
-
 | # | Question | For whom, and recommendation |
 |---|---|---|
 | O-1 | Where do units T and W live: in the repository, or beside the guest's scripts? | PM: in the repository before the control, so that a looker's conditions can be named by commit. |
 | O-2 | The agent's service receives the pictures. The site's pages are public, and no account is used. | PM: accept, and say so to the user beside the network result. |
+| O-3 | Ways in which a site could still count wrongly under §5.3 and §5.4. Each has a smallest rule; none is in the text yet. (a) A second look that is `blocked` throughout, for example by a crash, checks nothing, and the batch can pass. (b) A dismissed ID is seen again on the day of its dismissal, which stays valid. (c) A batch gets fewer `second-looks` after they were found missing, or goes from `passed` back to `open` and takes a look. (d) A second look that disagrees is left out and another one is made. | PM: take all four. (a) Rule 7: `undetermined` or `blocked` only where the first look is one of the two. (b) Rule 6: a look added later that names a dismissed ID is dated after the dismissal. (c) Rule 8: both need a declaration. (d) §6.2: every look that was started is recorded, except where §6.3 says there is no record; only a person can see this. |
+| O-4 | The umbrella (§4.3, §7.4) lets an ID in a record point only at a test or a known-failure line; it does not know the dismissal. | PM: one clause there, in this pull request. |
 
 ## §12 Verification of this draft
-
 - Read: the code §4.1 names; `scripts/gate_files.py` and `gate_changes.py`; the sections of §3 with `webref`; the five sites in the list.
 - Not verified: anything in a window or a guest; that a defect of §7 shows on a page of our own; that the side window is readable as a picture and
   enough to find a rule; how long a look takes; whether the `robots.txt` of the five sites admits a walk.
