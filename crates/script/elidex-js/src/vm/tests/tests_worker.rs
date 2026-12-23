@@ -33,7 +33,12 @@ pub(super) const WORKER_URL: &str = "https://example.com/app/worker.js";
 /// both alive and untouched for the VM's lifetime (raw-pointer aliasing
 /// contract — see [`Vm::bind_worker`]).
 #[allow(unsafe_code)]
-unsafe fn bind_worker_vm(vm: &mut Vm, session: &mut SessionCore, dom: &mut EcsDom, doc: Entity) {
+pub(super) unsafe fn bind_worker_vm(
+    vm: &mut Vm,
+    session: &mut SessionCore,
+    dom: &mut EcsDom,
+    doc: Entity,
+) {
     if vm.host_data().is_none() {
         vm.install_host_data(HostData::new());
     }

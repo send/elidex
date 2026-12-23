@@ -60,10 +60,14 @@ impl VmInner {
         result
     }
 
-    /// Load and execute a compiled script.
+    /// Load and execute a compiled classic script.
+    ///
+    /// Its `this` is the global object, whatever its strictness (ECMA-262
+    /// §16.1.6 ScriptEvaluation runs it in the global environment, whose
+    /// §9.1.1.4.9 GetThisBinding returns `[[GlobalThisValue]]`).
     pub fn run_script(&mut self, script: CompiledScript) -> Result<JsValue, VmError> {
         let func_id = self.register_function(script.top_level);
-        self.run_function(func_id, JsValue::Undefined, &[])
+        self.run_function(func_id, JsValue::Object(self.global_object), &[])
     }
 
     /// Call a JS function object with the given `this` and arguments.
