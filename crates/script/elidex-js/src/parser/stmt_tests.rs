@@ -743,7 +743,7 @@ fn reserved_word_after_a_dot_is_followed_by_division() {
         let out = parse(src);
         assert!(out.errors.is_empty(), "{src}: {:?}", out.errors);
     }
-    for src in [r"a.default /re/;"] {
+    for src in [r"a.default /re/;", r"a.in /re/;"] {
         assert!(!parse(src).errors.is_empty(), "{src}");
     }
 }
@@ -839,7 +839,7 @@ fn class_heritage_may_be_a_new_expression() {
         let out = parse(src);
         assert!(out.errors.is_empty(), "{src}: {:?}", out.errors);
     }
-    for src in [r"class C extends a = b {}"] {
+    for src in [r"class C extends a = b {}", r"class C extends a ? b : c {}"] {
         assert!(!parse(src).errors.is_empty(), "{src}");
     }
 }
