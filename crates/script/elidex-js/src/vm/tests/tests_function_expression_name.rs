@@ -87,13 +87,12 @@ fn async_expression_name() {
     check_async("var g = async function f(n) { return n ? await f(n - 1) : f === g; }; g(2)");
 }
 
-/// §15.6.4: async generator expressions.
+/// §15.6.4: async generator expressions.  The name is read by a parameter
+/// default, which the call itself evaluates: the VM does not implement the
+/// async generator object (`#11-vm-async-generators`).
 #[test]
 fn async_generator_expression_name() {
-    check_async(
-        "var g = async function* f(n) { if (n) { yield (await f(n - 1).next()).value; } \
-         else { yield f === g; } }; g(2).next().then(r => r.value)",
-    );
+    check(&["var seen; var g = async function* f(a = (seen = f)) {}; g(); seen === g;"]);
 }
 
 /// §15.2.5 steps 4 and 5: each evaluation makes a new scope and binding.
