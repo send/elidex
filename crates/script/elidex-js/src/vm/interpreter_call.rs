@@ -229,14 +229,10 @@ impl VmInner {
                 }
                 ObjectKind::PromiseCombinatorStep(step) => {
                     let step = *step;
-                    let saved_gc = self.gc_enabled;
-                    self.gc_enabled = false;
                     let call_args = owned_args.as_deref().unwrap_or(args);
                     let value = call_args.first().copied().unwrap_or(JsValue::Undefined);
-                    let result =
-                        super::natives_promise_combinator::step_combinator(self, step, value);
-                    self.gc_enabled = saved_gc;
-                    return result;
+                    // The last step can invoke a user-provided capability callback.
+                    return super::natives_promise_combinator::step_combinator(self, step, value);
                 }
                 ObjectKind::PromiseFinallyStep {
                     on_finally,

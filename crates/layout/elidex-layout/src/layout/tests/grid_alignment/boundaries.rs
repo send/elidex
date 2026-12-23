@@ -1,5 +1,7 @@
 use super::*;
+use crate::intrinsic::content_sizes_by_context;
 use elidex_css::{parse_stylesheet, Origin};
+use elidex_layout_block::FormattingDispatch;
 use elidex_plugin::GridTrackList;
 
 struct AreaProbe(Size);
@@ -53,7 +55,12 @@ fn subgrid_area_probe_and_publication_agree() {
                     }
                 },
                 |dom, grid, item, input| {
-                    elidex_layout_grid::layout_grid(dom, grid, input, record_area_probe);
+                    elidex_layout_grid::layout_grid(
+                        dom,
+                        grid,
+                        input,
+                        FormattingDispatch::new(record_area_probe, content_sizes_by_context),
+                    );
                     let probe = dom
                         .world()
                         .get::<&AreaProbe>(item)
@@ -76,7 +83,7 @@ pub(super) fn layout_authored(dom: &mut EcsDom, root: Entity, viewport: Size, pa
     if paged {
         let env = elidex_layout_block::LayoutEnv {
             font_db: &FONTS,
-            layout_child: dispatch_layout_child,
+            dispatch: DISPATCH,
             depth: 0,
             viewport: Some(viewport),
             scroll_limits: elidex_layout_block::ScrollLimits::default(),
@@ -458,7 +465,7 @@ fn vertical_grid_percentage_references_survive_inline_sizing() {
     use elidex_plugin::TrackSize;
     let env = LayoutEnv {
         font_db: &FONTS,
-        layout_child: dispatch_layout_child,
+        dispatch: DISPATCH,
         depth: 0,
         viewport: Some(Size::new(300., 500.)),
         scroll_limits: elidex_layout_block::ScrollLimits::default(),

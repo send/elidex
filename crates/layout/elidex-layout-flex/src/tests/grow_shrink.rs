@@ -29,7 +29,7 @@ fn flex_grow_distributes_space() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb0 = get_lb(&dom, items[0]);
@@ -73,7 +73,7 @@ fn flex_shrink_reduces_items() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb0 = get_lb(&dom, items[0]);
@@ -125,7 +125,7 @@ fn grown_item_child_uses_flex_resolved_width() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let item_lb = get_lb(&dom, item);
@@ -184,7 +184,7 @@ fn margin_item_child_not_double_offset() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let item_lb = get_lb(&dom, item);
@@ -218,14 +218,7 @@ fn descendant_positioned_at_container_offset() {
     let font_db = FontDatabase::new();
     let offset = Point::new(100.0, 200.0);
     let outer_lb = do_layout_flex(
-        &mut dom,
-        outer,
-        800.0,
-        None,
-        offset,
-        &font_db,
-        0,
-        layout_block_only,
+        &mut dom, outer, 800.0, None, offset, &font_db, 0, BLOCK_ONLY,
     );
 
     // Container starts at (100, 200).
@@ -257,7 +250,7 @@ fn stretch_skips_explicit_cross_size() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb0 = get_lb(&dom, items[0]);
@@ -301,7 +294,7 @@ fn flex_item_border_box_width() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb = get_lb(&dom, items[0]);
@@ -345,7 +338,7 @@ fn flex_container_border_box_height() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     // content height = 200 - 15 - 15 - 5 - 5 = 160
@@ -377,7 +370,7 @@ fn flex_child_percentage_height() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb = get_lb(&dom, items[0]);
@@ -409,7 +402,7 @@ fn flex_item_min_width_prevents_shrink() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb0 = get_lb(&dom, items[0]);
@@ -454,7 +447,7 @@ fn flex_item_max_width_prevents_grow() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb0 = get_lb(&dom, items[0]);
@@ -505,7 +498,7 @@ fn parsed_zero_grow_leaves_all_free_space_to_other_item() {
             Point::ZERO,
             &FontDatabase::new(),
             0,
-            layout_block_only,
+            BLOCK_ONLY,
         );
         assert_eq!(get_lb(&dom, first).content.size.width, 0.);
         assert_eq!(get_lb(&dom, second).content.size.width, 100.);
@@ -531,7 +524,7 @@ fn maximum_factors_share_finite_free_space() {
             Point::ZERO,
             &FontDatabase::new(),
             0,
-            layout_block_only,
+            BLOCK_ONLY,
         );
         for item in items {
             assert_eq!(get_lb(&dom, item).content.size.width, 100.);

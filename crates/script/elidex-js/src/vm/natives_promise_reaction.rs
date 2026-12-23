@@ -160,7 +160,7 @@ pub(super) fn subscribe_then(
 /// derived Promise that settles on each reaction's result; a
 /// [`ReactionTarget::Internal`] elides that wasted allocation for internal
 /// subscribers (async driver continuations, stream steps, Promise
-/// combinator per-item reactions) that don't observe the derived promise,
+/// combinator reactions with intrinsic outer and child capabilities),
 /// and names the owner a failed handler call settles.
 ///
 /// The capability-bearing path is the user-visible `.then` / `.catch` /

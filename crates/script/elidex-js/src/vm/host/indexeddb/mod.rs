@@ -123,8 +123,9 @@ pub(crate) struct IdbRequestState {
     /// `request.source` — the IDBObjectStore / IDBIndex / IDBCursor that
     /// produced this request, or `None` (factory `open` / `deleteDatabase`).
     pub(crate) source: Option<ObjectId>,
-    /// Owning `IDBTransaction` `ObjectId` (`None` for a factory open request
-    /// until an upgrade transaction is associated).
+    /// Owning `IDBTransaction` `ObjectId`.  `None` for a factory open request,
+    /// except from the task that fires `upgradeneeded` (§5.7 step 10.2) until
+    /// the upgrade transaction finishes.
     pub(crate) transaction: Option<ObjectId>,
     /// Staged backend outcome awaiting its `IdbDeliver` database task.
     pub(crate) deferred: Option<DeferredOutcome>,
