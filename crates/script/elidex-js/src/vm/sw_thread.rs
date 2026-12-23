@@ -118,9 +118,8 @@ pub fn sw_thread_main(
     );
 }
 
-/// Fetch + validate the SW classic script (driven by the SW "Update"
-/// algorithm; the fetch + MIME/status validation is HTML §10.2.4 "fetch a
-/// classic worker script", reused via `elidex_api_workers`).
+/// Service Workers, Update, processResponse step 7 checks the JavaScript
+/// MIME type for every service worker script.
 fn obtain_sw_source(script_url: &url::Url, handle: &NetworkHandle) -> Result<String, String> {
     let request = elidex_net::Request {
         method: "GET".to_string(),
@@ -134,16 +133,12 @@ fn obtain_sw_source(script_url: &url::Url, handle: &NetworkHandle) -> Result<Str
     let response = handle
         .fetch_blocking(request)
         .map_err(|e| format!("NetworkError: failed to fetch SW script: {e}"))?;
-    let content_type = response
-        .headers
-        .iter()
-        .find(|(k, _)| k.eq_ignore_ascii_case("content-type"))
-        .map(|(_, v)| v.as_str());
-    elidex_api_workers::validate_worker_script_response(
-        content_type,
+    elidex_api_workers::validate_fetched_script(
+        elidex_api_workers::ScriptKind::Service,
+        &response.headers,
         response.status,
         &response.body,
-        script_url,
+        &response.url,
     )
     .map_err(|e| format!("NetworkError: {e}"))
 }

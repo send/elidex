@@ -68,8 +68,9 @@ pub(crate) fn native_object_constructor(
 }
 
 pub(super) use descriptor::{
-    native_object_define_property, native_object_get_own_property_descriptor,
-    native_object_get_own_property_names, native_object_get_own_property_symbols,
+    native_object_define_properties, native_object_define_property,
+    native_object_get_own_property_descriptor, native_object_get_own_property_names,
+    native_object_get_own_property_symbols,
 };
 pub(super) use integrity::{
     native_object_freeze, native_object_is_extensible, native_object_is_frozen,

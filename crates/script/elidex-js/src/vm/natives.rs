@@ -847,8 +847,8 @@ pub(super) fn native_console_trace(
 // Re-exports from split modules.
 pub(super) use super::natives_object::{
     native_object_assign, native_object_constructor, native_object_create,
-    native_object_define_property, native_object_entries, native_object_freeze,
-    native_object_from_entries, native_object_get_own_property_descriptor,
+    native_object_define_properties, native_object_define_property, native_object_entries,
+    native_object_freeze, native_object_from_entries, native_object_get_own_property_descriptor,
     native_object_get_own_property_names, native_object_get_own_property_symbols,
     native_object_get_prototype_of, native_object_has_own_property, native_object_is,
     native_object_is_extensible, native_object_is_frozen, native_object_is_prototype_of,

@@ -1,9 +1,10 @@
-//! Object descriptor methods — defineProperty, getOwnPropertyDescriptor,
+//! Object descriptor methods — defineProperty, defineProperties, getOwnPropertyDescriptor,
 //! getOwnPropertyNames, getOwnPropertySymbols.
 
 use super::super::natives_array::create_array;
 use super::super::value::{
-    JsValue, NativeContext, Object, ObjectKind, Property, PropertyKey, PropertyStorage, VmError,
+    JsValue, NativeContext, Object, ObjectId, ObjectKind, Property, PropertyKey, PropertyStorage,
+    VmError,
 };
 use super::{to_object_arg, to_property_key};
 
@@ -23,7 +24,6 @@ fn validate_accessor(
     }
 }
 
-#[allow(clippy::too_many_lines)]
 pub(in super::super) fn native_object_define_property(
     ctx: &mut NativeContext<'_>,
     _this: JsValue,
@@ -41,57 +41,139 @@ pub(in super::super) fn native_object_define_property(
     let mut roots = ctx.vm.push_stack_scope();
     roots.stack.extend([obj_val, prop_val, desc_val]);
     let ctx = &mut NativeContext::new_call(&mut roots);
-    let key = match prop_val {
-        JsValue::Symbol(sid) => PropertyKey::Symbol(sid),
-        other => PropertyKey::String(ctx.to_string_val(other)?),
+    let key = to_property_key(ctx, prop_val)?;
+    let desc = to_property_descriptor(ctx, desc_val)?;
+    define_property_or_throw(ctx, obj_id, key, &desc)
+}
+
+/// ECMA-262 §20.1.2.3 Object.defineProperties.
+pub(in super::super) fn native_object_define_properties(
+    ctx: &mut NativeContext<'_>,
+    _this: JsValue,
+    args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    let Some(&JsValue::Object(target)) = args.first() else {
+        return Err(VmError::type_error(
+            "Object.defineProperties called on non-object",
+        ));
     };
+    object_define_properties(
+        ctx,
+        target,
+        args.get(1).copied().unwrap_or(JsValue::Undefined),
+    )
+}
 
-    // Extract descriptor fields.
-    let new_prop = if let JsValue::Object(desc_id) = desc_val {
-        let get_key = PropertyKey::String(ctx.vm.well_known.get);
-        let set_key = PropertyKey::String(ctx.vm.well_known.set);
-        let value_key = PropertyKey::String(ctx.vm.well_known.value);
-        let enumerable_key = PropertyKey::String(ctx.vm.well_known.enumerable);
-        let configurable_key = PropertyKey::String(ctx.vm.well_known.configurable);
-        let writable_key = PropertyKey::String(ctx.vm.well_known.writable);
+/// §20.1.2.3.1 ObjectDefineProperties. Snapshot only the keys. Each
+/// getter can delete a later key or change its enumerability.
+pub(super) fn object_define_properties(
+    ctx: &mut NativeContext<'_>,
+    target: ObjectId,
+    properties: JsValue,
+) -> Result<JsValue, VmError> {
+    let mut roots = ctx.vm.push_stack_scope();
+    roots.stack.extend([JsValue::Object(target), properties]);
+    let source = super::super::coerce::to_object(&mut roots, properties)?;
+    roots.stack.push(JsValue::Object(source));
+    let mut keys = super::super::array_index::OwnSnapshot::capture(&mut roots, source)?;
+    let ctx = &mut NativeContext::new_call(&mut roots);
+    let mut pending = Vec::new();
+    while let Some((key, value)) = keys.next_value(ctx.vm, false)? {
+        let key = key.materialize(ctx.vm);
+        pending.push((key, to_property_descriptor(ctx, value)?));
+    }
+    // Only conversion is atomic. Earlier writes survive a failed definition.
+    for (key, desc) in pending {
+        define_property_or_throw(ctx, target, key, &desc)?;
+    }
+    Ok(JsValue::Object(target))
+}
 
-        // §6.2.6.5 ToPropertyDescriptor: HasProperty + Get per field in
-        // spec order (enumerable, configurable, value, writable, get, set).
-        // No up-front snapshot — each Get sees the current state, including
-        // mutations from earlier getters and inherited fields.
-        let has_enumerable = ctx.try_get_property_value(desc_id, enumerable_key)?;
-        ctx.vm.stack.extend(has_enumerable);
-        let has_configurable = ctx.try_get_property_value(desc_id, configurable_key)?;
-        ctx.vm.stack.extend(has_configurable);
-        let has_value = ctx.try_get_property_value(desc_id, value_key)?;
-        ctx.vm.stack.extend(has_value);
-        let has_writable = ctx.try_get_property_value(desc_id, writable_key)?;
-        ctx.vm.stack.extend(has_writable);
-        let has_get = ctx
-            .try_get_property_value(desc_id, get_key)?
-            .map(|v| validate_accessor(ctx, v, "get"))
-            .transpose()?;
-        if let Some(Some(getter)) = has_get {
-            ctx.vm.stack.push(JsValue::Object(getter));
-        }
-        let has_set = ctx
-            .try_get_property_value(desc_id, set_key)?
-            .map(|v| validate_accessor(ctx, v, "set"))
-            .transpose()?;
-        // ToBoolean coercion for boolean descriptor fields (§6.2.6.5 steps 4, 6 and 10).
-        let enumerable = has_enumerable.map(|v| super::super::coerce::to_boolean(ctx.vm, v));
-        let configurable = has_configurable.map(|v| super::super::coerce::to_boolean(ctx.vm, v));
+/// Absent fields are distinct from explicit undefined, including accessors.
+#[allow(clippy::option_option)]
+struct Descriptor {
+    enumerable: Option<bool>,
+    configurable: Option<bool>,
+    value: Option<JsValue>,
+    writable: Option<bool>,
+    get: Option<Option<ObjectId>>,
+    set: Option<Option<ObjectId>>,
+}
 
-        let has_accessor = has_get.is_some() || has_set.is_some();
-        let has_data = has_value.is_some() || has_writable.is_some();
+/// §6.2.6.5 ToPropertyDescriptor. The caller's stack scope keeps each
+/// result alive through later getters and both passes of ObjectDefineProperties.
+fn to_property_descriptor(
+    ctx: &mut NativeContext<'_>,
+    desc: JsValue,
+) -> Result<Descriptor, VmError> {
+    let JsValue::Object(id) = desc else {
+        return Err(VmError::type_error(
+            "Property description must be an object",
+        ));
+    };
+    ctx.vm.stack.push(desc);
+    let names = &ctx.vm.well_known;
+    let [enumerable, configurable, value, writable, get, set] = [
+        names.enumerable,
+        names.configurable,
+        names.value,
+        names.writable,
+        names.get,
+        names.set,
+    ]
+    .map(PropertyKey::String);
+    let enumerable = ctx
+        .try_get_property_value(id, enumerable)?
+        .map(|v| super::super::coerce::to_boolean(ctx.vm, v));
+    let configurable = ctx
+        .try_get_property_value(id, configurable)?
+        .map(|v| super::super::coerce::to_boolean(ctx.vm, v));
+    let value = ctx.try_get_property_value(id, value)?;
+    ctx.vm.stack.extend(value);
+    let writable = ctx
+        .try_get_property_value(id, writable)?
+        .map(|v| super::super::coerce::to_boolean(ctx.vm, v));
+    let mut accessor = |key, role| {
+        let field = ctx.try_get_property_value(id, key)?;
+        ctx.vm.stack.extend(field);
+        field.map(|v| validate_accessor(ctx, v, role)).transpose()
+    };
+    let get = accessor(get, "get")?;
+    let set = accessor(set, "set")?;
+    if (get.is_some() || set.is_some()) && (value.is_some() || writable.is_some()) {
+        return Err(VmError::type_error(
+            "Invalid property descriptor. Cannot both specify accessors and a value or writable attribute",
+        ));
+    }
+    Ok(Descriptor {
+        enumerable,
+        configurable,
+        value,
+        writable,
+        get,
+        set,
+    })
+}
 
-        // §6.2.6.5 step 15: mixing accessor and data fields is a TypeError.
-        if has_accessor && has_data {
-            return Err(VmError::type_error(
-                "Invalid property descriptor. Cannot both specify accessors and a value or writable attribute",
-            ));
-        }
-
+/// DefinePropertyOrThrow merges absent fields against the target at write time.
+fn define_property_or_throw(
+    ctx: &mut NativeContext<'_>,
+    obj_id: ObjectId,
+    key: PropertyKey,
+    desc: &Descriptor,
+) -> Result<JsValue, VmError> {
+    let Descriptor {
+        enumerable,
+        configurable,
+        value: has_value,
+        writable,
+        get: has_get,
+        set: has_set,
+    } = *desc;
+    let obj_val = JsValue::Object(obj_id);
+    let has_data = has_value.is_some() || writable.is_some();
+    let has_accessor = has_get.is_some() || has_set.is_some();
+    let new_prop = {
         // Test the original descriptor before filling defaults (Web IDL §3.9.3).
         #[cfg(feature = "engine")]
         if super::super::host::legacy_own::supports(&ctx.get_object(obj_id).kind)
@@ -105,7 +187,6 @@ pub(in super::super) fn native_object_define_property(
             return Ok(obj_val);
         }
         if ctx.vm.is_array_length(obj_id, key) {
-            let writable = has_writable.map(|v| super::super::coerce::to_boolean(ctx.vm, v));
             ctx.vm.array_set_length(
                 obj_id,
                 super::super::array_length::LengthWrite::Define {
@@ -157,10 +238,7 @@ pub(in super::super) fn native_object_define_property(
         } else {
             let value = has_value
                 .unwrap_or_else(|| existing.map_or(JsValue::Undefined, |p| p.data_value()));
-            let writable = has_writable.map_or_else(
-                || existing.is_some_and(|p| p.writable),
-                |v| super::super::coerce::to_boolean(ctx.vm, v),
-            );
+            let writable = writable.unwrap_or_else(|| existing.is_some_and(|p| p.writable));
             Property {
                 slot: super::super::value::PropertyValue::Data(value),
                 writable,
@@ -169,12 +247,7 @@ pub(in super::super) fn native_object_define_property(
                     .unwrap_or_else(|| existing.is_some_and(|p| p.configurable)),
             }
         }
-    } else {
-        return Err(VmError::type_error(
-            "Property description must be an object",
-        ));
     };
-
     ctx.vm.define_own_property_or_throw(obj_id, key, new_prop)?;
     Ok(obj_val)
 }

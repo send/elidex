@@ -57,8 +57,8 @@ pub(crate) fn op_yield_suspend(
     let stack_slice: Vec<JsValue> = vm.stack.drain(frame.base..).collect();
 
     // Close open upvalues; remember their slots for the later reopen.
-    let mut upvalue_slots = Vec::with_capacity(frame.local_upvalue_ids.len());
-    for &uv_id in &frame.local_upvalue_ids {
+    let mut upvalue_slots = Vec::with_capacity(frame.open_upvalue_ids().count());
+    for uv_id in frame.open_upvalue_ids() {
         let uv = &mut vm.upvalues[uv_id.0 as usize];
         if let UpvalueState::Open { slot, .. } = uv.state {
             let captured = stack_slice
@@ -287,11 +287,9 @@ impl VmInner {
         // reopening, write the *current* closed value back into the stack
         // slot so writes done while the generator was suspended aren't lost.
         //
-        // We do NOT re-push `uv_id` into `frame.local_upvalue_ids`: the list
-        // was preserved verbatim in the suspended frame (`op_yield_suspend`
-        // iterates it without mutating), so pushing here would accumulate
-        // duplicates across every yield/resume cycle — each subsequent
-        // suspend would then close the same upvalue multiple times.
+        // The frame's tracking of these cells is not touched here: the
+        // suspended frame kept it (`op_yield_suspend` only reads it), and
+        // adding `uv_id` again would track the cell twice.
         for (uv_id, slot) in &upvalue_slots {
             if let UpvalueState::Closed(val) = self.upvalues[uv_id.0 as usize].state {
                 let idx = new_base + *slot as usize;

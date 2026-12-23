@@ -1,6 +1,6 @@
 //! HTTP header validation and guard types (WHATWG Fetch §2.2, §5.1).
 
-/// Forbidden request header names (Fetch spec §2.2.1).
+/// Unconditionally forbidden request header names (Fetch §2.2.2 step 1).
 ///
 /// These headers cannot be set programmatically on a Request with
 /// `"request"` guard.
@@ -20,12 +20,110 @@ pub const FORBIDDEN_REQUEST_HEADERS: &[&str] = &[
     "keep-alive",
     "origin",
     "referer",
+    "set-cookie",
     "te",
     "trailer",
     "transfer-encoding",
     "upgrade",
     "via",
 ];
+
+/// Fetch §2.2.1, forbidden method.
+#[must_use]
+pub fn is_forbidden_method(method: &str) -> bool {
+    ["CONNECT", "TRACE", "TRACK"]
+        .iter()
+        .any(|token| method.eq_ignore_ascii_case(token))
+}
+
+/// Fetch §2.2.2, forbidden request-header. The name is already ASCII-lowercase.
+/// Read the value lazily so bindings only decode it for method overrides.
+#[must_use]
+pub fn is_forbidden_request_header<V: AsRef<str>>(
+    lower_name: &str,
+    value: impl FnOnce() -> V,
+) -> bool {
+    FORBIDDEN_REQUEST_HEADERS.contains(&lower_name)
+        || lower_name.starts_with("proxy-")
+        || lower_name.starts_with("sec-")
+        || (matches!(
+            lower_name,
+            "x-http-method" | "x-http-method-override" | "x-method-override"
+        ) && contains_forbidden_method(value().as_ref()))
+}
+
+/// Fetch §2.2.2, get, decode, and split a header value, step 5.
+/// Input is already isomorphically decoded. Keep quoted strings and escapes
+/// intact and trim only HTTP tabs and spaces around each part.
+pub fn split_header_value(value: &str) -> impl Iterator<Item = &str> {
+    let mut quoted = false;
+    let mut escaped = false;
+    value
+        .split(move |c| {
+            if escaped {
+                escaped = false;
+            } else if quoted && c == '\\' {
+                escaped = true;
+            } else if c == '"' {
+                quoted = !quoted;
+            }
+            !quoted && c == ','
+        })
+        .map(|item| item.trim_matches([' ', '\t']))
+}
+
+fn contains_forbidden_method(value: &str) -> bool {
+    split_header_value(value).any(is_forbidden_method)
+}
+
+/// JavaScript MIME types accepted for worker scripts (WHATWG HTML §10.2.4 —
+/// "fetch a classic worker script", essence check against the JavaScript MIME
+/// type set defined in MIME Sniffing §4.6 — the full essence list, incl. the
+/// `ecmascript` / `x-` family and the legacy `text/javascript1.x` essences).
+pub const JS_MIME_TYPES: &[&str] = &[
+    "application/ecmascript",
+    "application/javascript",
+    "application/x-ecmascript",
+    "application/x-javascript",
+    "text/ecmascript",
+    "text/javascript",
+    "text/javascript1.0",
+    "text/javascript1.1",
+    "text/javascript1.2",
+    "text/javascript1.3",
+    "text/javascript1.4",
+    "text/javascript1.5",
+    "text/jscript",
+    "text/livescript",
+    "text/x-ecmascript",
+    "text/x-javascript",
+];
+
+/// Fetch §2.2.2, extract a MIME type, steps 4–6. Only the essence
+/// matters here. Parameters do not affect JavaScript classification.
+#[must_use]
+pub fn script_mime_essence(content_type: &str) -> Option<&str> {
+    split_header_value(content_type)
+        .filter_map(|item| {
+            // MIME Sniffing #parse-a-mime-type, steps 1–10.
+            let essence = item
+                .split(';')
+                .next()?
+                .trim_matches([' ', '\t', '\r', '\n']);
+            let (top, sub) = essence.split_once('/')?;
+            (essence != "*/*" && is_valid_header_name(top) && is_valid_header_name(sub))
+                .then_some(essence)
+        })
+        .last()
+}
+
+/// MIME Sniffing, JavaScript MIME type, compared by essence.
+#[must_use]
+pub fn is_javascript_mime_essence(essence: &str) -> bool {
+    JS_MIME_TYPES
+        .iter()
+        .any(|js| js.eq_ignore_ascii_case(essence))
+}
 
 /// Headers guard controlling mutation rules (WHATWG Fetch §5.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,16 +143,15 @@ pub enum HeaderGuard {
 impl HeaderGuard {
     /// Check whether setting the given header name is allowed under this guard.
     ///
-    /// Returns `true` if the header can be set, `false` if it is forbidden.
+    /// Checks an empty value. For method overrides with a value, use
+    /// [`is_forbidden_request_header`].
     #[must_use]
     pub fn allows_set(&self, name: &str) -> bool {
         match self {
             Self::Immutable => false,
             Self::Request => {
                 let lower = name.to_ascii_lowercase();
-                !FORBIDDEN_REQUEST_HEADERS.contains(&lower.as_str())
-                    && !lower.starts_with("proxy-")
-                    && !lower.starts_with("sec-")
+                !is_forbidden_request_header(&lower, || "")
             }
             Self::None | Self::Response | Self::RequestNoCors => true,
         }
@@ -85,6 +182,27 @@ pub fn is_valid_header_value(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn split_preserves_empty_and_unterminated_fields() {
+        let parts = |s: &'static str| split_header_value(s).collect::<Vec<_>>();
+        assert_eq!(parts(""), [""]);
+        assert_eq!(parts(", \t, a ,"), ["", "", "a", ""]);
+        assert_eq!(parts("a, \"b,c"), ["a", "\"b,c"]);
+        assert_eq!(parts("\"x,\\"), ["\"x,\\"]);
+        assert_eq!(parts("a\\,b"), ["a\\", "b"]);
+        assert_eq!(parts(" \"a,b\" , c"), ["\"a,b\"", "c"]);
+    }
+
+    #[test]
+    fn override_method_list_preserves_quoted_pairs() {
+        assert!(!contains_forbidden_method(r#""a\",TRACE,b", PATCH"#));
+        assert!(contains_forbidden_method(r#""a\\", TRACK"#));
+        assert!(!contains_forbidden_method(
+            "\"CONNECT\", XTRACE, \u{a0}TRACK"
+        ));
+        assert!(contains_forbidden_method(",\ttrAce ,"));
+    }
 
     #[test]
     fn valid_header_names() {

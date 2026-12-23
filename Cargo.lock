@@ -1778,6 +1778,7 @@ name = "elidex-api-sw"
 version = "0.1.0"
 dependencies = [
  "crossbeam-channel",
+ "elidex-api-fetch",
  "elidex-plugin",
  "elidex-storage-core",
  "regex",
@@ -1793,6 +1794,7 @@ name = "elidex-api-workers"
 version = "0.1.0"
 dependencies = [
  "crossbeam-channel",
+ "elidex-api-fetch",
  "elidex-plugin",
  "url",
 ]
@@ -2066,6 +2068,7 @@ dependencies = [
  "crossbeam-channel",
  "elidex-api-canvas",
  "elidex-api-crypto",
+ "elidex-api-fetch",
  "elidex-api-observers",
  "elidex-api-sw",
  "elidex-api-workers",
@@ -2203,6 +2206,7 @@ dependencies = [
  "bytes",
  "cookie",
  "crossbeam-channel",
+ "elidex-api-ws",
  "elidex-plugin",
  "futures-util",
  "http",

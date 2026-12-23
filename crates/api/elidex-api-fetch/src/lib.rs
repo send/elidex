@@ -8,6 +8,8 @@ mod headers;
 mod response;
 
 pub use headers::{
-    is_valid_header_name, is_valid_header_value, HeaderGuard, FORBIDDEN_REQUEST_HEADERS,
+    is_forbidden_method, is_forbidden_request_header, is_javascript_mime_essence,
+    is_valid_header_name, is_valid_header_value, script_mime_essence, split_header_value,
+    HeaderGuard, FORBIDDEN_REQUEST_HEADERS, JS_MIME_TYPES,
 };
-pub use response::{status_text_for, ResponseParts, REDIRECT_STATUSES};
+pub use response::{is_valid_status_text, status_text_for, ResponseParts, REDIRECT_STATUSES};
