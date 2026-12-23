@@ -1,0 +1,103 @@
+//! PromiseResolve and the static Promise.resolve entry (§27.5.4.7).
+
+use super::natives_promise::{create_promise, settle_promise_gated};
+use super::value::{
+    JsValue, NativeContext, ObjectId, ObjectKind, PropertyKey, PropertyStorage, PropertyValue,
+    VmError,
+};
+use super::{shape, VmInner};
+
+/// `Promise.resolve` (ECMA-262 §27.5.4.7).
+pub(super) fn native_promise_resolve(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    let JsValue::Object(constructor) = this else {
+        return Err(VmError::type_error(
+            "Promise.resolve requires an object receiver",
+        ));
+    };
+    let value = args.first().copied().unwrap_or(JsValue::Undefined);
+    resolve_with(ctx.vm, constructor, value).map(JsValue::Object)
+}
+
+/// ECMA-262 §27.5.4.7.1 with the intrinsic %Promise% for Await and async iteration.
+pub(super) fn promise_resolve(vm: &mut VmInner, value: JsValue) -> Result<ObjectId, VmError> {
+    if let Some((id, _)) = plain_promise(vm, value) {
+        return Ok(id);
+    }
+    resolve_with(vm, vm.promise_constructor.expect("realm Promise"), value)
+}
+
+/// Resolve and read then together only when both reads are data accesses.
+/// Otherwise perform each observable Get once with the promise rooted.
+#[inline]
+pub(super) fn resolve_for_combinator(
+    vm: &mut VmInner,
+    value: JsValue,
+) -> Result<(ObjectId, JsValue), VmError> {
+    if let Some((id, slots)) = plain_promise(vm, value) {
+        if let Some(slot) = vm.promise_then_slot {
+            if let PropertyValue::Data(then) = slots[usize::from(slot)] {
+                return Ok((id, then));
+            }
+        }
+    }
+    let promise = resolve_with(vm, vm.promise_constructor.expect("realm Promise"), value)?;
+    let key = PropertyKey::String(vm.well_known.window_then);
+    let mut scope = vm.push_stack_scope();
+    scope.stack.push(JsValue::Object(promise));
+    let then = scope.get_property_value(promise, key)?;
+    Ok((promise, then))
+}
+
+// Read the live slots even under an unchanged shape. Assignment can
+// replace either data value. Accessors and shadowing require ordinary Get.
+#[inline]
+fn plain_promise(vm: &VmInner, value: JsValue) -> Option<(ObjectId, &[PropertyValue])> {
+    let JsValue::Object(id) = value else {
+        return None;
+    };
+    let object = vm.get_object(id);
+    let proto = vm.promise_prototype?;
+    let (expected, slot) = vm.promise_constructor_slot?;
+    if !matches!(object.kind, ObjectKind::Promise(_))
+        || object.storage.shape_id() != Some(shape::ROOT_SHAPE)
+        || object.prototype != Some(proto)
+    {
+        return None;
+    }
+    let PropertyStorage::Shaped { shape, slots, .. } = &vm.get_object(proto).storage else {
+        return None;
+    };
+    if *shape == expected
+        && matches!(slots[usize::from(slot)], PropertyValue::Data(JsValue::Object(actual)) if Some(actual)==vm.promise_constructor)
+    {
+        Some((id, slots))
+    } else {
+        None
+    }
+}
+
+fn resolve_with(
+    vm: &mut VmInner,
+    constructor: ObjectId,
+    value: JsValue,
+) -> Result<ObjectId, VmError> {
+    let mut scope = vm.push_stack_scope();
+    scope.stack.push(value);
+    let vm = &mut *scope;
+    if let JsValue::Object(id) = value {
+        if matches!(vm.get_object(id).kind, ObjectKind::Promise(_)) {
+            let key = PropertyKey::String(vm.well_known.constructor);
+            if vm.get_property_value(id, key)? == JsValue::Object(constructor) {
+                return Ok(id);
+            }
+        }
+    }
+    // Generic NewPromiseCapability(C) follows in #11-vm-p4-9da-promise-resolution-surface.
+    let id = create_promise(vm);
+    let _ = settle_promise_gated(vm, id, false, value);
+    Ok(id)
+}

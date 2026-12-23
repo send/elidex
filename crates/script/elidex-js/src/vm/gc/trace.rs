@@ -326,7 +326,9 @@ pub(super) fn trace_work_list(
                 }
             }
             ObjectKind::PromiseResolver { promise, .. } => {
-                mark_object(*promise, obj_marks, work);
+                if let Some(id) = promise.get() {
+                    mark_object(id, obj_marks, work);
+                }
             }
             ObjectKind::PromiseCombinatorState(state) => {
                 mark_object(state.result, obj_marks, work);
@@ -338,10 +340,8 @@ pub(super) fn trace_work_list(
                 use super::super::value::PromiseCombinatorStep as Step;
                 let state_id = match step {
                     Step::AllFulfill { state, .. }
-                    | Step::AllReject { state }
                     | Step::AllSettledFulfill { state, .. }
                     | Step::AllSettledReject { state, .. }
-                    | Step::AnyFulfill { state }
                     | Step::AnyReject { state, .. } => *state,
                 };
                 mark_object(state_id, obj_marks, work);
