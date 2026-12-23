@@ -288,19 +288,19 @@ pub fn layout_flex(
         resolved_height
     };
     let used_height = height.used.or(resolved_height);
-    let known_main = if horizontal {
-        Some(content_width)
-    } else {
-        used_height
-    };
-    let main_sizing = known_main.map_or_else(
+    let height_sizing = used_height.map_or_else(
         || {
             let pb = vertical_pb(&padding, &border);
             let (min, max) = AxisSizing::new(&style, false).limits(input.basis.size.height, pb);
-            main_size::MainSizing::MaxContent { min, max }
+            main_size::ContainerSizing::Content { min, max }
         },
-        main_size::MainSizing::Known,
+        main_size::ContainerSizing::Known,
     );
+    let main_sizing = if horizontal {
+        main_size::ContainerSizing::Known(content_width)
+    } else {
+        height_sizing
+    };
 
     // A probe without an assigned height also asks for the content's size under a stated height.
     let needs_content_height =
@@ -315,11 +315,7 @@ pub fn layout_flex(
             &EmptyContainerParams {
                 content_origin: Point::new(content_x, content_y),
                 content_width,
-                resolved_height: if horizontal {
-                    used_height
-                } else {
-                    Some(main_sizing.used(|| 0.0))
-                },
+                resolved_height: Some(height_sizing.used(|| 0.0)),
                 padding,
                 border,
                 margin,
@@ -444,16 +440,19 @@ pub fn layout_flex(
 
     // CSS Flexbox 1 §9.6 (#cross-alignment) step 3: the formatting context of the container
     // gives its used cross size. An inline-axis width is the width of the content box also when
-    // it is `auto`; an `auto` block size is the sum of the lines (for a vertical writing mode,
-    // `#11-vertical-flex-auto-block-size`).
+    // it is `auto`; an `auto` block size is the sum of the lines and the gaps between them (for
+    // the width in a vertical writing mode, `#11-vertical-flex-auto-block-size`). An `auto`
+    // height is limited by `min-height` and `max-height`.
+    let content_cross = total_line_cross + total_gap(line_ranges.len(), gap_cross);
     let container_cross = if horizontal {
-        used_height.unwrap_or(total_line_cross)
+        height_sizing.used(|| content_cross)
     } else if style.writing_mode.is_horizontal() || width.used.is_some() || !style.width.is_auto() {
         content_width
     } else {
-        total_line_cross
+        content_cross
     };
-    // CSS Flexbox §9.4 (#cross-sizing): a single line takes the definite container cross size.
+    // CSS Flexbox §9.4 (#cross-sizing) step 2: a single line takes the definite container cross
+    // size, or is limited by the container's minimum and maximum.
     if ctx.wrap == FlexWrap::Nowrap && line_cross_sizes.len() == 1 {
         line_cross_sizes[0] = container_cross;
     }
@@ -509,9 +508,11 @@ pub fn layout_flex(
         };
 
     // --- Container LayoutBox ---
-    let content_height = height.used.unwrap_or_else(|| {
-        algo::compute_container_height(&ctx, container_main, line_ranges.len(), total_line_cross)
-    });
+    let content_height = if horizontal {
+        container_cross
+    } else {
+        container_main
+    };
 
     // Flex container baseline (CSS Flexbox §9.4): first line's max baseline.
     let wrap_reverse = matches!(ctx.wrap, FlexWrap::WrapReverse);
@@ -590,7 +591,7 @@ pub fn layout_flex(
     let natural_block_size = if !style.writing_mode.is_horizontal() {
         None
     } else if horizontal {
-        Some(total_line_cross + total_gap(line_ranges.len(), gap_cross))
+        Some(content_cross)
     } else {
         content_main
     };

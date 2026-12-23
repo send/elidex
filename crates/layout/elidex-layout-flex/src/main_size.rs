@@ -7,21 +7,21 @@ use elidex_plugin::ComputedStyle;
 
 use super::{algo::LayoutEnv, FlexContext, FlexItem};
 
-/// How the container gets its inner main size.
+/// How the container gets its inner size on one axis.
 #[derive(Clone, Copy)]
-pub(crate) enum MainSizing {
+pub(crate) enum ContainerSizing {
     /// The size does not depend on the items.
     Known(f32),
-    /// The max-content size, within the container's own minimum and maximum.
-    MaxContent { min: f32, max: f32 },
+    /// The size of the content, within the container's own minimum and maximum.
+    Content { min: f32, max: f32 },
 }
 
-impl MainSizing {
-    /// The used inner main size, for flexing (§9.7) and main-axis alignment (§9.5).
-    pub(crate) fn used(self, max_content: impl FnOnce() -> f32) -> f32 {
+impl ContainerSizing {
+    /// The used inner size. Alignment on the axis uses it, and flexing on the main axis.
+    pub(crate) fn used(self, content: impl FnOnce() -> f32) -> f32 {
         match self {
             Self::Known(size) => size,
-            Self::MaxContent { min, max } => clamp_min_max(max_content(), min, max),
+            Self::Content { min, max } => clamp_min_max(content(), min, max),
         }
     }
 }

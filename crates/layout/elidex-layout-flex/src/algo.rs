@@ -568,20 +568,5 @@ pub(crate) fn position_items(
     }
 }
 
-pub(crate) fn compute_container_height(
-    ctx: &FlexContext,
-    container_main: f32,
-    line_count: usize,
-    total_line_cross: f32,
-) -> f32 {
-    if ctx.horizontal {
-        // Auto height: include cross-axis gaps between lines.
-        let cross_gaps = total_gap(line_count, ctx.gap_cross);
-        ctx.resolved_height.unwrap_or(total_line_cross + cross_gaps)
-    } else {
-        container_main
-    }
-}
-
 // Justify-content and align-content helpers are in the `align` module.
 // Baseline helpers are in the `baseline` module.
