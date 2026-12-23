@@ -18,7 +18,9 @@ use std::{rc::Rc, sync::Arc};
 /// the OOP iframe `Navigate` path) where the origin must come from the final
 /// post-redirect `loaded.url`, not the requested URL (S5-4b F-a/F-c). The
 /// srcdoc / inherited-origin paths derive their origin before the build and
-/// pass a fully-formed [`PreEvalFrameState`] instead.
+/// pass a fully-formed [`PreEvalFrameState`] instead. An error document takes
+/// these facts too, with an opaque origin of its own.
+#[derive(Clone)]
 pub struct PreEvalFrameInputs {
     /// Parsed `sandbox` attribute flag set (`unsandboxed()` = no `sandbox`
     /// attribute).

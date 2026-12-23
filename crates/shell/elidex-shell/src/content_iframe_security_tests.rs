@@ -3,8 +3,8 @@
 //! Invariant under test (closes `#11-iframe-origin-before-initial-scripts`):
 //! the security installs (`set_sandbox_flags` + `set_origin` +
 //! `set_iframe_depth`) precede the FIRST eval on every iframe shape —
-//! in-process (srcdoc, about:blank, no-src, URL-load, and the `blank_entry`
-//! fallback) AND out-of-process (`make_out_of_process_entry`). They land as
+//! in-process (srcdoc, about:blank, no-src, URL-load, and the error
+//! document) AND out-of-process (`make_out_of_process_entry`). They land as
 //! one block at the `run_scripts_and_finalize` pre-eval chokepoint
 //! (`crate::PreEvalFrameState`), so an order-proof against that block covers all
 //! three setters at once.
@@ -42,8 +42,8 @@
 //! **OOP path reachability.** The production route into
 //! `make_out_of_process_entry` needs a successful cross-origin
 //! `load_document` — a real network fetch, so it is unreachable over the
-//! test harness's disconnected `NetworkHandle` (a URL-load iframe here falls
-//! into `blank_entry` instead). The OOP tests therefore drive the entry
+//! test harness's disconnected `NetworkHandle` (a URL-load iframe here
+//! gets an error document instead). The OOP tests therefore drive the entry
 //! constructor directly with a synthesized `LoadedDocument`; the caller-side
 //! origin/flags computation they skip (`apply_sandbox_origin`,
 //! `parse_sandbox`) is covered by the in-process tests above and the
@@ -314,12 +314,11 @@ fn no_src_iframe_installs_sandbox_state() {
     ));
 }
 
-/// `blank_entry` fallback arm (invalid `src` URL): the blank document still
-/// gets the security installs through the same `PreEvalFrameState` threading.
+/// A `src` that does not parse gives an `about:blank` document, which gets the
+/// security installs through the same `PreEvalFrameState` threading.
 #[test]
-fn blank_entry_fallback_installs_sandbox_state() {
+fn unparsable_src_iframe_installs_sandbox_state() {
     let (state, _browser) = build_test_content_state_with_url(
-        // "http://[" fails to parse/join → load_iframe_from_url → blank_entry.
         r#"<iframe sandbox="" src="http://["></iframe>"#,
         url::Url::parse("https://parent.example/").unwrap(),
     );
@@ -334,8 +333,8 @@ fn blank_entry_fallback_installs_sandbox_state() {
             ip.pipeline.runtime.origin(),
             elidex_plugin::SecurityOrigin::Opaque(_)
         ),
-        "sandbox without allow-same-origin must yield an opaque origin on the \
-         blank fallback too"
+        "sandbox without allow-same-origin must yield an opaque origin for an \
+         unparsable src too"
     );
 }
 

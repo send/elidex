@@ -783,6 +783,9 @@ mod button_tests;
 mod iframe_security_tests;
 
 #[cfg(test)]
+mod iframe_error_document_tests;
+
+#[cfg(test)]
 mod iframe_message_tests;
 
 #[cfg(test)]

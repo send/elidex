@@ -3,6 +3,7 @@
 use elidex_plugin::Size;
 use elidex_script_session::HostDriver;
 
+use super::load::error_document;
 use super::types::{BrowserToIframe, IframeToBrowser};
 
 use crate::ipc::LocalChannel;
@@ -122,10 +123,8 @@ pub(super) fn iframe_thread_main(
                         routes,
                         crate::document_activation::build_pipeline_from_url_for_activation,
                     );
-                    if pipeline.generation == activation.generation {
-                        awaiting_frame = false;
-                        system_visible = activation.visible;
-                    }
+                    awaiting_frame = false;
+                    system_visible = activation.visible;
                 }
             },
             Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
@@ -215,6 +214,9 @@ fn dispatch_key_in_pipeline(
 }
 
 /// Handle Navigate in OOP iframe: rebuild pipeline, applying sandbox origin (B1 fix).
+///
+/// If the build fails, the frame shows an [`error_document`] (HTML §7.4.5). Either
+/// way the new document replaces the old one and has `activation`'s generation.
 pub(in crate::content) fn handle_navigate(
     pipeline: &mut crate::PipelineResult,
     url: &url::Url,
@@ -272,22 +274,35 @@ pub(in crate::content) fn handle_navigate(
     //       handle instead of starting cookie-less.
     // Neither is fixed here: referrer-chain tracking + per-navigation cookie-jar
     // handoff are out of scope until a production Navigate sender exists.
-    match build(url, viewport, activation.after_publication(), Some(inputs)) {
-        Ok(mut new_pipeline) => {
-            new_pipeline.transition_generation = pipeline.transition_generation.clone();
-            *pipeline = new_pipeline;
-            pipeline.runtime.install_window_routes(routes.clone());
-            pipeline.run_initial_scripts();
-            let _ = channel.send(IframeToBrowser::DisplayListReady {
-                display_list: pipeline.display_list.clone(),
-                needs_animation_frame: pipeline.needs_animation_frame(),
-            });
-        }
+    let activation = activation.after_publication();
+    let mut new_pipeline = match build(url, viewport, activation, Some(inputs.clone())) {
+        Ok(new_pipeline) => new_pipeline,
         Err(e) => {
             eprintln!(
                 "OOP iframe navigate to {} failed: {e}",
                 elidex_net::display_url(url)
             );
+            let mut document = error_document(
+                inputs,
+                pipeline.font_db.clone(),
+                pipeline.network_handle.clone(),
+                pipeline.registry.clone(),
+                pipeline.cookie_jar.clone(),
+                viewport,
+                pipeline.device_facts,
+                activation,
+            );
+            // The broker behind the network handle it shares with the old document.
+            document.broker_keepalive = pipeline.broker_keepalive.take();
+            document
         }
-    }
+    };
+    new_pipeline.transition_generation = pipeline.transition_generation.clone();
+    *pipeline = new_pipeline;
+    pipeline.runtime.install_window_routes(routes.clone());
+    pipeline.run_initial_scripts();
+    let _ = channel.send(IframeToBrowser::DisplayListReady {
+        display_list: pipeline.display_list.clone(),
+        needs_animation_frame: pipeline.needs_animation_frame(),
+    });
 }

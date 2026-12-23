@@ -57,8 +57,8 @@ impl<'a> IframeSource<'a> {
 /// 3. Creates a `PipelineResult` (DOM, JS runtime, styles, layout)
 /// 4. Wraps it in an `InProcessIframe` (same-origin) or `OutOfProcessIframe` (cross-origin)
 ///
-/// Always returns an `IframeEntry`. If framing is blocked by security headers,
-/// returns a blank document with an opaque origin.
+/// Always returns an `IframeEntry`. If the load fails, the response refuses
+/// framing, or the nesting limit is reached, it holds an [`error_document`].
 ///
 /// `ctx.depth` is the nesting depth of this iframe (`parent_depth + 1`).
 /// It is stored on the iframe's bridge so nested iframes can compute their own depth.
@@ -68,7 +68,7 @@ pub(super) fn load_iframe(
     ctx: &IframeLoadContext<'_>,
 ) -> IframeEntry {
     // Parse sandbox flags once, before the depth guard — every path (including
-    // the guard's blank fallback) reuses them without re-parsing.
+    // the guard's error document) reuses them without re-parsing.
     let sandbox_flags = parse_sandbox(iframe_data);
     // The iframe element's `referrerpolicy` attribute (canonical keyword), read
     // once and threaded into every referrer computation below.
@@ -77,13 +77,7 @@ pub(super) fn load_iframe(
     // Guard against excessive iframe nesting (DoS prevention).
     if ctx.depth >= elidex_plugin::MAX_IFRAME_DEPTH {
         eprintln!("iframe nesting exceeds MAX_IFRAME_DEPTH ({})", ctx.depth);
-        return blank_entry(
-            SecurityOrigin::opaque(),
-            sandbox_flags,
-            iframe_data.credentialless,
-            referrer_policy,
-            ctx,
-        );
+        return error_entry(iframe_data, sandbox_flags, referrer_policy, ctx);
     }
 
     let (content, document_url) = match source {
@@ -142,13 +136,7 @@ fn load_iframe_from_url(
                     "iframe blocked by frame-ancestors/X-Frame-Options: {}",
                     elidex_net::display_url(&loaded.url)
                 );
-                return blank_entry(
-                    SecurityOrigin::opaque(),
-                    sandbox_flags,
-                    iframe_data.credentialless,
-                    referrer_policy,
-                    ctx,
-                );
+                return error_entry(iframe_data, sandbox_flags, referrer_policy, ctx);
             }
 
             let origin = apply_sandbox_origin(
@@ -276,13 +264,7 @@ fn load_iframe_from_url(
         }
         Err(e) => {
             eprintln!("iframe load error: {e}");
-            blank_entry(
-                parent_inherited_origin(iframe_data, sandbox_flags, ctx),
-                sandbox_flags,
-                iframe_data.credentialless,
-                referrer_policy,
-                ctx,
-            )
+            error_entry(iframe_data, sandbox_flags, referrer_policy, ctx)
         }
     }
 }
@@ -418,27 +400,72 @@ pub(in crate::content) fn make_out_of_process_entry(
     }
 }
 
-/// Create a blank `IframeEntry` (empty document) for error/fallback cases.
+/// Create an `InProcess` entry that holds an [`error_document`].
 ///
-/// Used when iframe loading fails, is blocked by security headers,
-/// or exceeds the nesting depth limit. Always same-origin (`InProcess`).
-///
-/// The caller passes the already-parsed `sandbox_flags` and the `credentialless`
-/// flag — every call site holds them, so this fallback never re-parses the
-/// `sandbox` attribute.
-fn blank_entry(
-    origin: SecurityOrigin,
+/// The caller passes the already-parsed `sandbox_flags`.
+fn error_entry(
+    iframe_data: &elidex_ecs::IframeData,
     sandbox_flags: SandboxingFlagSet,
-    credentialless: bool,
     referrer_policy: &str,
     ctx: &IframeLoadContext<'_>,
 ) -> IframeEntry {
-    make_in_process_entry(build_iframe_pipeline(
-        "",
-        ctx.parent_url.clone(),
-        ctx,
-        pre_eval_state(origin, sandbox_flags, credentialless, referrer_policy, ctx),
+    make_in_process_entry(error_document(
+        crate::PreEvalFrameInputs {
+            sandbox_flags,
+            credentialless: iframe_data.credentialless,
+            iframe_depth: ctx.depth,
+            referrer: same_origin_referrer(referrer_policy, ctx),
+        },
+        ctx.font_db.clone(),
+        ctx.network_handle.clone(),
+        ctx.registry.clone(),
+        ctx.cookie_jar.clone(),
+        // iframe build at DEFAULT *size* — box not yet known (slot #11-iframe-build-viewport).
+        elidex_plugin::Size::new(
+            crate::DEFAULT_VIEWPORT_WIDTH,
+            crate::DEFAULT_VIEWPORT_HEIGHT,
+        ),
+        ctx.device_facts,
+        ctx.activation,
     ))
+}
+
+/// Build the document a frame shows when its navigation has no document to load:
+/// no response, or a response that refuses framing (HTML §7.4.5).
+///
+/// It is empty, has a new opaque origin (HTML §7.5.7 step 1) and no URL. `frame`
+/// gives the facts of the frame, which outlive the document.
+#[allow(clippy::too_many_arguments)] // The build inputs of `build_pipeline_interactive_shared`.
+pub(super) fn error_document(
+    frame: crate::PreEvalFrameInputs,
+    font_db: std::sync::Arc<elidex_text::FontDatabase>,
+    network_handle: std::rc::Rc<elidex_net::broker::NetworkHandle>,
+    registry: std::sync::Arc<elidex_plugin::CssPropertyRegistry>,
+    cookie_jar: Option<std::sync::Arc<elidex_net::CookieJar>>,
+    viewport: elidex_plugin::Size,
+    device_facts: crate::ipc::DeviceFacts,
+    activation: crate::DocumentActivation,
+) -> crate::PipelineResult {
+    crate::build_pipeline_interactive_shared(
+        "",
+        None,
+        font_db,
+        network_handle,
+        registry,
+        cookie_jar,
+        // Nothing else has this origin, so there is no stored data to share.
+        None,
+        viewport,
+        device_facts,
+        activation,
+        Some(crate::PreEvalFrameState {
+            origin: SecurityOrigin::opaque(),
+            sandbox_flags: frame.sandbox_flags,
+            iframe_depth: frame.iframe_depth,
+            credentialless: frame.credentialless,
+            referrer: frame.referrer,
+        }),
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -460,14 +487,11 @@ fn parse_sandbox(iframe_data: &elidex_ecs::IframeData) -> SandboxingFlagSet {
 /// Bundle the security state an iframe build (in-process or OOP-thread)
 /// installs **before** its initial scripts run (see [`crate::PreEvalFrameState`]).
 ///
-/// The referrer is computed by the single [`compute_referrer`] pipeline under
-/// the iframe element's `referrer_policy` (canonical keyword from
-/// [`iframe_referrer_policy`]); it rides the same pre-eval chokepoint as
-/// origin/flags/depth so the initial scripts read a populated
-/// `document.referrer`. This is the same-origin path (srcdoc / about:blank /
-/// same-origin URL in-process build), so the request origin passed IS the
-/// parent origin; the cross-origin call site (OOP branch) passes the real
-/// request origin instead.
+/// The referrer rides the same pre-eval chokepoint as origin/flags/depth so the
+/// initial scripts read a populated `document.referrer`. This is the same-origin
+/// path (srcdoc / about:blank / same-origin URL in-process build), so it is the
+/// [`same_origin_referrer`]; the cross-origin call site (OOP branch) replaces it
+/// with one computed for the real request origin.
 fn pre_eval_state(
     origin: SecurityOrigin,
     sandbox_flags: SandboxingFlagSet,
@@ -480,25 +504,27 @@ fn pre_eval_state(
         sandbox_flags,
         iframe_depth: ctx.depth,
         credentialless,
-        // Same-origin path: srcdoc / about:blank / same-origin URL loads inherit
-        // the parent origin, so the request origin IS the parent origin.
-        // Parsed to `url::Url` at the construction source (see the OOP arm) so the
-        // `PreEvalFrameState.referrer` field is already typed for the pre-eval seam.
-        referrer: compute_referrer(
-            referrer_policy,
-            ctx.parent_url.as_ref(),
-            ctx.parent_origin,
-            ctx.parent_origin,
-        )
-        .and_then(|s| url::Url::parse(&s).ok()),
+        referrer: same_origin_referrer(referrer_policy, ctx),
     }
+}
+
+/// The referrer of a frame whose request origin is the parent's origin, from the
+/// single [`compute_referrer`] pipeline under the iframe element's
+/// `referrer_policy` (canonical keyword from [`iframe_referrer_policy`]).
+fn same_origin_referrer(referrer_policy: &str, ctx: &IframeLoadContext<'_>) -> Option<url::Url> {
+    compute_referrer(
+        referrer_policy,
+        ctx.parent_url.as_ref(),
+        ctx.parent_origin,
+        ctx.parent_origin,
+    )
+    .and_then(|s| url::Url::parse(&s).ok())
 }
 
 /// Parent-inherited origin with sandbox / credentialless opaqueness applied.
 ///
-/// The srcdoc / about:blank / no-src documents and the invalid-src / load-error
-/// fallbacks all inherit the parent origin the same way (WHATWG HTML §4.8.5),
-/// so this collapses the repeated `apply_sandbox_origin(parent_origin, …)`.
+/// For the `srcdoc` and `about:blank` documents only. A frame with no `src`, or
+/// one that does not parse, has an `about:blank` document (WHATWG HTML §4.8.5).
 fn parent_inherited_origin(
     iframe_data: &elidex_ecs::IframeData,
     sandbox_flags: SandboxingFlagSet,
