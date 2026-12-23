@@ -470,7 +470,7 @@ mod tests {
     use crate::vm::Vm;
 
     #[test]
-    fn slice_stops_probing_runs_after_a_hole() {
+    fn slice_resumes_bulk_copy_after_a_leading_hole() {
         let mut vm = Vm::new();
         vm.eval("globalThis.a=Array(256).fill(1);delete a[0];")
             .unwrap();
@@ -480,7 +480,7 @@ mod tests {
                 .unwrap(),
             JsValue::Boolean(true)
         );
-        assert_eq!(RUN_SCANS.get(), 1);
+        assert_eq!(RUN_SCANS.get(), 2);
     }
 
     #[test]

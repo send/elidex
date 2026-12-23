@@ -313,6 +313,66 @@ mod tests {
     use super::*;
 
     #[test]
+    fn plain_entries_move_together_only_on_growth() {
+        let mut s = ArrayStore::new(vec![]);
+        let mut bytes = 0;
+        let data = Property::data(JsValue::Null);
+        s.put(1, data, &mut bytes).unwrap();
+        assert_eq!(s.dense(1), Some(JsValue::Null));
+        assert!(s.dense(0).is_none());
+        assert!(s.sparse.is_none());
+        check(&s);
+        for random in [false, true] {
+            let mut s = ArrayStore::new(vec![]);
+            s.resize(1024, false).unwrap();
+            for i in (0..1024).rev() {
+                let index = if random { (i * 347 + 71) % 1024 } else { i };
+                s.put(index, data, &mut bytes).unwrap();
+            }
+            assert_eq!(s.occupied, 1024);
+            assert!(s.sparse.is_none());
+            check(&s);
+        }
+    }
+
+    #[test]
+    fn growth_preserves_descriptors_and_commits_after_reservation() {
+        let mut s = ArrayStore::new(vec![]);
+        let mut bytes = 0;
+        let data = Property::data(JsValue::Null);
+        s.put(2, Property::accessor(None, None, true), &mut bytes)
+            .unwrap();
+        s.put(3, Property::builtin(JsValue::Undefined), &mut bytes)
+            .unwrap();
+        s.put(5, data, &mut bytes).unwrap();
+        assert!(s.elements.is_empty());
+        let old = bytes;
+        fail_next_reservation();
+        assert!(s.put(6, data, &mut bytes).is_err());
+        assert_eq!(bytes, old);
+        assert_eq!(s.length, 6);
+        assert!(s.elements.is_empty());
+        assert_eq!(s.sparse.as_ref().unwrap().len(), 3);
+        check(&s);
+        s.put(6, data, &mut bytes).unwrap();
+        assert_eq!(s.dense(5), Some(JsValue::Null));
+        assert_eq!(s.dense(6), Some(JsValue::Null));
+        assert_eq!(s.sparse.as_ref().unwrap().len(), 2);
+        assert!(matches!(
+            s.property(2).unwrap().slot,
+            PropertyValue::Accessor { .. }
+        ));
+        assert!(!s.delete(3));
+        assert!(!s.property(3).unwrap().writable);
+        check(&s);
+        for i in 1..100 {
+            s.put(u32::MAX - i, data, &mut bytes).unwrap();
+        }
+        assert_eq!(s.elements.len(), 7);
+        check(&s);
+    }
+
+    #[test]
     fn shared_byte_ceiling_rejects_growth_before_mutation() {
         let mut s = ArrayStore::new(vec![JsValue::Undefined]);
         let data = Property::data(JsValue::Null);
@@ -376,7 +436,7 @@ mod tests {
         let mut s = ArrayStore::new(Vec::new());
         let mut bytes = 0;
         for i in 1..1000 {
-            s.put(i, Property::data(JsValue::Undefined), &mut bytes)
+            s.put(i, Property::method(JsValue::Undefined), &mut bytes)
                 .unwrap();
         }
         s.put(997, Property::builtin(JsValue::Null), &mut bytes)

@@ -237,18 +237,18 @@ fn growth_charges_capacity_without_collecting() {
     vm.inner.gc_threshold = 1;
     let before = vm.inner.gc_bytes_since_last;
     vm.inner
-        .write_array_index(id, 3, JsValue::Object(rhs))
+        .write_array_index(id, 1000, JsValue::Object(rhs))
         .unwrap();
     assert!(vm.inner.objects[dead.0 as usize].is_some());
     assert!(vm.inner.objects[rhs.0 as usize].is_some());
     let ObjectKind::Array { store } = &vm.inner.get_object(id).kind else {
         panic!()
     };
-    assert_eq!(store.length, 4);
+    assert_eq!(store.length, 1001);
     assert!(store.elements.is_empty());
     let table = store.sparse.as_ref().unwrap();
     assert!(
-        matches!(store.property(3).unwrap().slot,super::super::value::PropertyValue::Data(JsValue::Object(r)) if r==rhs)
+        matches!(store.property(1000).unwrap().slot,super::super::value::PropertyValue::Data(JsValue::Object(r)) if r==rhs)
     );
     assert_eq!(
         vm.inner.gc_bytes_since_last - before,
