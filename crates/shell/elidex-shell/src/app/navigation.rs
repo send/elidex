@@ -304,13 +304,15 @@ impl App {
         };
         let network_handle = std::rc::Rc::clone(&interactive.pipeline.network_handle);
         let font_db = std::sync::Arc::clone(&interactive.pipeline.font_db);
-        match elidex_navigation::load_document(
-            url,
-            &network_handle,
-            None,
-            elidex_plugin::SandboxingFlagSet::unsandboxed(),
-        ) {
-            Ok(loaded) => {
+        let accepted = elidex_navigation::receive_document(url, None, &network_handle)
+            .and_then(|response| response.accept(elidex_navigation::Embedding::TopLevel));
+        match accepted {
+            Ok(accepted) => {
+                let loaded = elidex_navigation::publish_document(
+                    accepted,
+                    &network_handle,
+                    elidex_plugin::SandboxingFlagSet::unsandboxed(),
+                );
                 let cookie_jar = interactive.pipeline.cookie_jar.clone();
                 // Rebuild at the current viewport + device facts, not `DEFAULT`
                 // (C1/C3 — same as the content-thread navigation path). The fresh

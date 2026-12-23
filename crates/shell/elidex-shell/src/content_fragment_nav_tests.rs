@@ -4,14 +4,14 @@
 //! Boa is the live shell engine until the S5-6 flip, so the popstate/hashchange
 //! FIRING is VM-tested (flip-inert — boa stubs `deliver_history_step_events`).
 //! These tests pin the **engine-agnostic-now** observable behavior: a fragment
-//! nav does NOT rebuild the pipeline (no `load_document`, so it *succeeds* over
+//! nav does NOT rebuild the pipeline (no document load, so it *succeeds* over
 //! the disconnected test network where a rebuild `Err`s), commits exactly one
 //! history entry, scrolls to the indicated element, preserves focus, keeps the
 //! document origin stable by construction, and — the reload / removal / unload
 //! pins — a `location.reload()` / fragment removal / body-bearing nav still
 //! rebuilds, and a same-page `#fragment` address-bar nav fires no unload.
 //!
-//! Oracle: the disconnected `NetworkHandle` makes every REBUILD `load_document`
+//! Oracle: the disconnected `NetworkHandle` makes every REBUILD load
 //! fail (`handle_navigate` → `false` + a `NavigationFailed` on the channel,
 //! `state.pipeline` unchanged), while a FRAGMENT nav takes the no-rebuild path
 //! (→ `true`, no `NavigationFailed`, `pipeline.url` updated in place). So

@@ -228,7 +228,7 @@ fn pure_pushstate_turn_unchanged() {
 }
 
 /// `handle_navigate` reports whether it **replaced the pipeline**. In the
-/// disconnected test harness `load_document` always fails (Err branch →
+/// disconnected test harness a document load always fails (Err branch →
 /// `NavigationFailed`, `state.pipeline` unchanged), so it returns `false` — the
 /// signal `handle_history_action` propagates so a failed traversal load does NOT
 /// supersede the current document (Codex R2). The `true`-on-success case needs a
@@ -288,7 +288,7 @@ fn handle_navigate_commit_op_is_success_gated() {
 /// sync updates now). `shipped = true` ONLY for a traversal that genuinely
 /// superseded the document (a target existed AND `handle_navigate` replaced the
 /// pipeline / applied same-document). In the disconnected harness every
-/// cross-document `load_document` fails, so a `Back` with a target still reports
+/// cross-document load fails, so a `Back` with a target still reports
 /// `shipped = false` (no replacement), and a no-op out-of-range `Go(999)` reports
 /// the default (no target → no `handle_navigate`) — so neither over-suppresses the
 /// caller's fallback. The `shipped`-on-successful-rebuild case is VM /
@@ -323,7 +323,7 @@ fn apply_traversal_delta_reports_no_supersede_on_failed_or_noop() {
 /// Phase-2 body) reports `shipped = false` on the failed load, and the trailing
 /// `SyncUpdate` (`handle_history_action`) still commits — the phase-separated form
 /// of the retired "the drain continues past a no-supersede traversal." In the
-/// disconnected harness cross-document `load_document` always fails, so this is the
+/// disconnected harness a cross-document load always fails, so this is the
 /// path exercised here; the successful-load complement (a document-changing
 /// traversal CANCELS the trailing `SyncUpdate`, Resolution D) is VM /
 /// connected-integration-covered.
@@ -416,7 +416,7 @@ fn failed_traversal_load_leaves_cursor_unmoved() {
 /// (unchanged), not a step-20 derivation of it.
 ///
 /// The Phase-2 back() here is CROSS-document ([base, /a] via `push`, distinct
-/// `document_sequence`s), so its `load_document` fails over the disconnected
+/// `document_sequence`s), so its load fails over the disconnected
 /// harness → `shipped = false`, cursor left unmoved on /a (the successful-rebuild
 /// landing is VM / connected-integration coverage). The land-on-the-back-target
 /// success complement is pinned by `nav_vs_traversal_supersede_lands_on_back_target`
@@ -498,7 +498,7 @@ fn same_turn_traversal_supersedes_and_discards_navigation() {
 ///
 /// Reachability boundary (same as `#283` above): the DISCRIMINATING success-path
 /// assertion — the shipped `NavigationState` carries the *committed*
-/// `can_go_back`/`can_go_forward` — needs a real `load_document`, but the
+/// `can_go_back`/`can_go_forward` — needs a real document load, but the
 /// disconnected test network `Err`s every load, so `handle_navigate`'s `Ok`
 /// branch (where the commit + `notify_navigation` run) is unreachable here. That
 /// assertion is registered as VM / connected-integration coverage (an S5-6-flip
