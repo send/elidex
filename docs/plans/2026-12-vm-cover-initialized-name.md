@@ -18,6 +18,9 @@
    - object の spread の枝: 結果が識別子でなければ、`parse_object_pattern` と同じ「Object rest element must be an identifier」の誤り (BindingRestProperty は `... BindingIdentifier`)。
    今は通る不正な `([({x})]) => x`、`([(x)]) => x`、`((x)) => x`、`({a: b.c}) => 1`、`([a.b]) => 1`、`({...{x}}) => x` も誤りになる (仕様どおり)。この 6 つも試験に入れる。
 
+**arrow の引数の末尾の comma** (§13.2、`( Expression ,opt )`): `(a,) => a` と `async (a,) => a` を通す。comma を知るのは括弧を読む 2 箇所だけ (`parse_sequence(true)`、parser/expr.rs)。`=>` の無い `(a,)` と rest の後の comma は誤り。`async(a,)` は引数 1 個の呼び出し。
+変異: `=>` 無しで comma を通す → `(a,);`。rest の後で通す → `(a, ...b,) => a`。
+
 **式を pattern か代入の target にする所の全部** (code で確かめた)
 
 | 所 | 行が消えるか |

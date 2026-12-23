@@ -44,27 +44,44 @@ impl Parser<'_> {
 
     /// Parse an expression including comma sequences.
     pub(crate) fn parse_expression(&mut self) -> NodeId<Expr> {
+        self.parse_sequence(false).0
+    }
+
+    /// The comma sequence of `parse_expression`. With `before_paren`, a comma
+    /// directly before `)` ends the sequence and its span is returned; the
+    /// caller decides whether that comma is allowed.
+    pub(super) fn parse_sequence(&mut self, before_paren: bool) -> (NodeId<Expr>, Option<Span>) {
         let first = self.parse_assignment_expression();
         if !matches!(self.at(), TokenKind::Comma) {
-            return first;
+            return (first, None);
         }
+        let mut trailing_comma = None;
         let start = self.exprs.get(first).span;
         let mut exprs = vec![first];
         while matches!(self.at(), TokenKind::Comma) && !self.aborted {
+            let comma = self.span();
             self.advance();
+            if before_paren && matches!(self.at(), TokenKind::RParen) {
+                trailing_comma = Some(comma);
+                break;
+            }
             exprs.push(self.parse_assignment_expression());
             if self.check_list_limit(exprs.len(), "sequence expressions") {
                 break;
             }
         }
+        if exprs.len() == 1 {
+            return (first, trailing_comma);
+        }
         let end = self
             .exprs
             .get(*exprs.last().expect("sequence has at least two elements"))
             .span;
-        self.exprs.alloc(Expr {
+        let sequence = self.exprs.alloc(Expr {
             kind: ExprKind::Sequence(exprs),
             span: start.merge(end),
-        })
+        });
+        (sequence, trailing_comma)
     }
 
     // ── Pratt parser core ────────────────────────────────────────────
