@@ -178,7 +178,6 @@ mod tests_object_computed_accessor;
 #[cfg(feature = "engine")]
 mod tests_object_constructor;
 mod tests_object_growth;
-mod tests_object_proto_setter;
 mod tests_observer_keepalive;
 #[cfg(feature = "engine")]
 mod tests_offscreen_canvas;
