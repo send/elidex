@@ -4,7 +4,7 @@
 //! `item>child` is an item with one child.
 
 use super::column_flex_cross::Page;
-use super::column_flex_main::check as check_auto_height;
+use super::column_flex_main::{check as check_auto_height, y_and_height};
 use super::*;
 use std::fmt::Write as _;
 
@@ -363,4 +363,51 @@ fn an_auto_height_with_a_negative_base_size() {
             &[[0., 70.]],
         ),
     ]);
+}
+
+/// Near 1e20 a step of `f64` is 16384, so 300 less such a base size loses the 300.
+#[test]
+fn a_huge_base_size_keeps_the_size_of_the_container() {
+    let huge = "flex-basis:1e20px;min-width:0;max-width:400px";
+    check(&[
+        ("width:300px;height:300px", &[huge], &[[0., 300.]]),
+        (
+            "width:300px;height:300px",
+            &[huge, huge],
+            &[[0., 150.], [150., 150.]],
+        ),
+        // From the preferred size, and in a column from the content.
+        (
+            "width:300px;height:300px",
+            &["width:1e20px;min-width:0;max-width:400px"],
+            &[[0., 300.]],
+        ),
+        (
+            "width:300px;height:300px",
+            &["min-width:0;max-width:400px>width:1e20px"],
+            &[[0., 300.]],
+        ),
+    ]);
+}
+
+/// The base size of the first item is its contribution, so the flex fraction (§9.9.1.1) is zero
+/// and the second item keeps its base size.
+#[test]
+fn a_huge_item_does_not_flex_the_others_in_an_auto_height() {
+    for huge in [
+        "flex:1 1 auto;height:1e20px",
+        "flex:1 1 auto;height:1e20px>height:1e20px",
+        "flex:1 1 auto>height:1e20px",
+    ] {
+        let mut page = Page::new();
+        let container = page.column(page.body, "");
+        let (own, child) = huge.split_once('>').unwrap_or((huge, ""));
+        let first = page.add(container, own);
+        page.add(first, child);
+        let second = page.add(container, "flex:1 1 auto");
+        page.add(second, "height:50px");
+        page.layout();
+        let height = y_and_height(&page, second, container)[1];
+        assert!((height - 50.).abs() < 0.05, "{huge}: {height}");
+    }
 }
