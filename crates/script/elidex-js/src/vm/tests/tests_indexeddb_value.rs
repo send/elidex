@@ -17,8 +17,8 @@ use super::tests_indexeddb_common::{eval_bool, eval_string, with_vm};
 fn add_cyclic_value_throws_data_clone_error() {
     with_vm(|vm| {
         // R8 / §5.11: a value that cannot be serialized for storage (a cyclic
-        // object — JSON.stringify rejects it with TypeError) surfaces as
-        // DataCloneError, not the raw `JSON.stringify` TypeError.
+        // object — the JSON copy rejects it with TypeError) surfaces as
+        // DataCloneError, not that TypeError.
         vm.eval(
             "globalThis.__err = 'none';
              const open = indexedDB.open('db_clone', 1);
@@ -38,10 +38,9 @@ fn add_cyclic_value_throws_data_clone_error() {
 #[test]
 fn date_is_not_a_valid_key() {
     with_vm(|vm| {
-        // §7.4 admits Date keys, but the backend's key routes all pass keys
-        // through `json_to_idb_key` / `idb_key_to_json`, which cannot carry an
-        // `IdbKey::Date` (see `host/indexeddb/value.rs`) — deferred to
-        // `#11-idb-binary-key`.  Until the backend lands, the VM now has a
+        // §7.4 admits Date keys, but index keys are read from the stored JSON
+        // and a result key has no Date form (see `host/indexeddb/value.rs`) —
+        // deferred to `#11-idb-binary-key`.  Until the backend lands, the VM now has a
         // `Date` builtin, so a Date key is reachable and must be a DataError
         // rather than an explicit-key-only half-support.  Exercised
         // synchronously via `indexedDB.cmp` → `js_to_idb_key`.
@@ -56,8 +55,8 @@ fn date_is_not_a_valid_key() {
 #[test]
 fn add_date_value_throws_data_clone_error() {
     with_vm(|vm| {
-        // A Date is structured-cloneable but not JSON-representable (`toJSON` →
-        // ISO string), so the JSON backend would silently persist a String.
+        // A Date is structured-cloneable but not JSON-representable: the
+        // JSON copy would silently persist `{}`.
         // Reject with DataCloneError — same stance as Error / RegExp / Blob
         // values — until `#11-idb-structured-clone-storage` lands.
         vm.eval(
@@ -311,4 +310,52 @@ fn clone_reentry_transaction_state() {
             });
         }
     }
+}
+
+/// `#11-idb-structured-clone-storage`: the storage form holds an Array's
+/// elements only, so an Array with another own enumerable string-keyed property
+/// is refused (the specification stores and keeps it).  Non-enumerable and
+/// symbol-keyed ones are not part of what is refused.
+#[test]
+fn an_array_with_a_named_property_is_not_storable() {
+    with_vm(|vm| {
+        vm.eval(
+            "globalThis.__log = [];
+             const open = indexedDB.open('db_array_props', 1);
+             open.onupgradeneeded = (e) => { e.target.result.createObjectStore('s'); };
+             open.onsuccess = (e) => {
+                 const s = e.target.result.transaction('s', 'readwrite').objectStore('s');
+                 const attempt = (value) => {
+                     try { s.put(value, 1); __log.push('stored'); }
+                     catch (err) {
+                         const named = /property named '(\\w+)'/.exec(err.message);
+                         __log.push(err.name + ' ' + (named && named[1]));
+                     }
+                 };
+                 attempt(Object.assign([1], { k: 5 }));
+                 attempt({ a: [{ b: Object.assign([], { deep: 1 }) }] });
+                 attempt('abc'.match(/b/));
+                 const hidden = [1, 2];
+                 Object.defineProperty(hidden, 'h', { value: 1, enumerable: false });
+                 hidden[Symbol('y')] = 1;
+                 attempt(hidden);
+             };",
+        )
+        .unwrap();
+        assert_eq!(
+            eval_string(vm, "globalThis.__log.join(', ')"),
+            "DataCloneError k, DataCloneError deep, DataCloneError index, stored"
+        );
+    });
+}
+
+/// The refusal above is IndexedDB storage's alone.
+#[test]
+fn structured_clone_keeps_an_arrays_named_property() {
+    with_vm(|vm| {
+        assert!(eval_bool(
+            vm,
+            "structuredClone(Object.assign([1], { k: 5 })).k === 5"
+        ));
+    });
 }

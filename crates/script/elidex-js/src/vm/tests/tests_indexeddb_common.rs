@@ -73,3 +73,17 @@ pub(crate) fn eval_number(vm: &mut Vm, source: &str) -> f64 {
         other => panic!("expected number, got {other:?} for `{source}`"),
     }
 }
+
+/// Defines `attempt(label, fn)`: logs to `__log` the exception `fn` throws, or
+/// the outcome of the request it returns; a failed request's `error` event is
+/// canceled.
+pub(crate) const ATTEMPT: &str = "globalThis.attempt = (label, fn) => {
+    try {
+        const req = fn();
+        req.onsuccess = () => __log.push(label + '=' + JSON.stringify(req.result));
+        req.onerror = (e) => {
+            e.preventDefault();
+            __log.push(label + ':request ' + req.error.name);
+        };
+    } catch (e) { __log.push(label + ':' + (e.name || e)); }
+};";

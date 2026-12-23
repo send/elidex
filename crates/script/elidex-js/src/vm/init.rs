@@ -284,11 +284,9 @@ impl Vm {
                 #[cfg(feature = "engine")]
                 pending_tasks: VecDeque::new(),
                 #[cfg(feature = "engine")]
-                task_drain_depth: 0,
+                task_turn: super::host::pending_tasks::TaskTurn::Idle,
                 #[cfg(feature = "engine")]
-                notification_started_this_turn: false,
-                #[cfg(feature = "engine")]
-                deferred_notifications: VecDeque::new(),
+                deferred_tasks: VecDeque::new(),
                 outstanding_rejections: HashSet::new(),
                 pending_rejections: Vec::new(),
                 error_prototype: None,
@@ -299,8 +297,6 @@ impl Vm {
                 element_prototype: None,
                 #[cfg(feature = "engine")]
                 worker_scope_prototype: None,
-                #[cfg(feature = "engine")]
-                worker_prototype: None,
                 #[cfg(feature = "engine")]
                 character_data_prototype: None,
                 #[cfg(feature = "engine")]
@@ -682,11 +678,7 @@ impl Vm {
                 #[cfg(feature = "engine")]
                 blob_data: HashMap::new(),
                 #[cfg(feature = "engine")]
-                file_prototype: None,
-                #[cfg(feature = "engine")]
                 file_list_prototype: None,
-                #[cfg(feature = "engine")]
-                file_reader_prototype: None,
                 #[cfg(feature = "engine")]
                 file_data: HashMap::new(),
                 #[cfg(feature = "engine")]

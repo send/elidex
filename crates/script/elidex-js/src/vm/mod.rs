@@ -80,6 +80,7 @@ pub mod pools;
 pub(crate) mod resource_limit;
 pub(crate) mod shape;
 mod shape_ops;
+mod string_replace;
 #[cfg(feature = "engine")]
 pub mod sw_thread;
 mod temp_root;
@@ -1283,12 +1284,6 @@ pub(crate) struct VmInner {
     /// `register_globals()`.
     #[cfg(feature = "engine")]
     pub(crate) worker_scope_prototype: Option<ObjectId>,
-    /// `Worker.prototype` — the main-side `Worker` object's prototype
-    /// (WHATWG HTML §10.2.6.3), chained to `EventTarget.prototype`. `None` in a
-    /// worker VM; set by `register_worker_global()` during the Window fork of
-    /// `register_globals()`.
-    #[cfg(feature = "engine")]
-    pub(crate) worker_prototype: Option<ObjectId>,
     /// `AbortSignal.prototype` — chained directly to
     /// `EventTarget.prototype` (Node.prototype is **skipped**: WHATWG
     /// DOM §3.2 (`interface AbortSignal : EventTarget`) — AbortSignal is an
@@ -2062,20 +2057,10 @@ pub(crate) struct VmInner {
     /// pattern as `body_data` / `headers_states`.
     #[cfg(feature = "engine")]
     pub(crate) blob_data: HashMap<ObjectId, host::blob::BlobData>,
-    /// `File.prototype` (File API §4).  Chains through
-    /// `Blob.prototype → Object.prototype`.  `None` until
-    /// `register_file_global()` runs during `register_globals()`.
-    #[cfg(feature = "engine")]
-    pub(crate) file_prototype: Option<ObjectId>,
     /// `FileList.prototype` (File API §5).  Chains directly to
     /// `Object.prototype`.
     #[cfg(feature = "engine")]
     pub(crate) file_list_prototype: Option<ObjectId>,
-    /// `FileReader.prototype` (File API §6).  Chains directly to
-    /// `EventTarget.prototype` (FileReader is an EventTarget per
-    /// FileAPI §6.2 IDL).
-    #[cfg(feature = "engine")]
-    pub(crate) file_reader_prototype: Option<ObjectId>,
     /// Per-`File` out-of-band state, keyed by the File instance's
     /// `ObjectId`.  Holds the link to the backing Blob wrapper
     /// (`blob_id`), the file `name`, and `lastModified` epoch ms.
@@ -2780,24 +2765,13 @@ pub(crate) struct VmInner {
     /// unbind.
     #[cfg(feature = "engine")]
     pub(crate) worker_entities: HashMap<elidex_api_workers::WorkerId, elidex_ecs::Entity>,
-    /// HTML §8.1.7.1 same-window task queue.  Currently populated only
-    /// by `window.postMessage`; drained at the end of every
-    /// `VmInner::eval` after the microtask flush.  See
-    /// [`host::pending_tasks`] for the full task shape and GC
-    /// contract.
+    /// HTML §8.1.7.1. Both queues are traced and survive an ordinary unbind.
     #[cfg(feature = "engine")]
     pub(crate) pending_tasks: VecDeque<host::pending_tasks::PendingTask>,
-    /// Reentrancy guard for [`Self::drain_tasks`] — nested drain
-    /// calls (triggered by a listener body that enqueued and
-    /// drained inline) are no-ops, matching the microtask queue's
-    /// drain-depth invariant.
     #[cfg(feature = "engine")]
-    pub(crate) task_drain_depth: u32,
-    /// Set by the first notification until the next VM-defined outer turn.
+    pub(crate) task_turn: host::pending_tasks::TaskTurn,
     #[cfg(feature = "engine")]
-    pub(crate) notification_started_this_turn: bool,
-    #[cfg(feature = "engine")]
-    pub(crate) deferred_notifications: VecDeque<host::pending_tasks::PendingTask>,
+    pub(crate) deferred_tasks: VecDeque<host::pending_tasks::PendingTask>,
 }
 
 /// The elidex-js bytecode VM.

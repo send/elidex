@@ -4,7 +4,8 @@
 use elidex_ecs::{Attributes, EcsDom, Entity};
 use elidex_script_session::event_dispatch::{script_dispatch_event, DispatchEvent};
 use elidex_script_session::{
-    EvalResult, EventListeners, ListenerId, ScriptContext, ScriptEngine, ScriptFailure, SessionCore,
+    EvalResult, EventListeners, HostDriver, ListenerId, ScriptContext, ScriptEngine, ScriptFailure,
+    SessionCore,
 };
 
 use super::*;
@@ -124,12 +125,13 @@ pub(super) fn dispatch_recorded_type(
     target: Entity,
     ctx: &mut ScriptContext<'_>,
 ) -> Vec<Result<(), ScriptFailure>> {
+    let active = engine.active_document();
     let mut rec = Recording {
         inner: engine,
         calls: Vec::new(),
     };
     let mut event = DispatchEvent::new_composed(event_type, target);
-    script_dispatch_event(&mut rec, &mut event, ctx);
+    script_dispatch_event(&mut rec, &mut event, ctx, active);
     rec.calls
 }
 

@@ -21,7 +21,7 @@ const TAG_ARRAY_END: u8 = 0x00;
 const STRING_TERMINATOR: [u8; 2] = [0x00, 0x00];
 
 /// Maximum nesting depth for array keys (prevents stack overflow from malicious input).
-const MAX_KEY_DEPTH: usize = 64;
+pub(crate) const MAX_KEY_DEPTH: usize = 64;
 
 /// An `IndexedDB` key value.
 ///

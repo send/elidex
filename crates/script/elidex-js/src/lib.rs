@@ -15,7 +15,7 @@
 //! elidex intentionally does NOT implement ECMA-262 Annex B ("Additional ECMAScript
 //! Features for Web Browsers"). This includes: legacy octal escapes in strings/regexps,
 //! `\0` followed by digits in non-unicode regexps, legacy octal integer literals,
-//! sloppy mode `with` statements, `__proto__` semantics, HTML-like comments, relaxed
+//! sloppy mode `with` statements, the `Object.prototype.__proto__` accessor, HTML-like comments, relaxed
 //! `RegExp` identity escapes/control escapes/backreferences in non-unicode mode, and
 //! block-scoped function declarations in sloppy mode. See `docs/design` for rationale.
 

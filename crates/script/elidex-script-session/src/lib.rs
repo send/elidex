@@ -33,7 +33,7 @@ pub use cssom_api::CssomApiHandler;
 pub use dom_api::DomApiHandler;
 pub use engine::{EvalResult, HostDriver, ScriptContext, ScriptEngine};
 pub use event_dispatch::{
-    apply_retarget, build_dispatch_plan, build_propagation_path, retarget, script_dispatch_event,
+    build_dispatch_plan, build_propagation_path, get_the_parent, retarget, script_dispatch_event,
     script_dispatch_event_core, DispatchEvent, DispatchFlags, DispatchPlan, ListenerPlanEntry,
 };
 pub use event_handler_consumer::{
@@ -43,7 +43,8 @@ pub use event_handler_consumer::{
     WORKER_OBJECT_EVENT_HANDLER_ATTRS,
 };
 pub use event_handler_processing::{
-    process_before_handler_write, HandlerAttrsProcessed, PreBindHandlerAttrsProcessed,
+    process_before_handler_write, ActiveDocument, HandlerAttrsProcessed,
+    PreBindHandlerAttrsProcessed,
 };
 pub use event_handler_reconcile::{
     complete_event_handler_compile, reconcile_event_handler, HandlerCompiled, HandlerReconcile,

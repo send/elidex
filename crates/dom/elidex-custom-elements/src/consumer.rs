@@ -322,7 +322,7 @@ pub fn classify_connected_subtree(
                 // "try to upgrade element": an Undefined element with a
                 // registered definition gets `try to upgrade` on
                 // insertion. The Upgrade reaction's `invoke_upgrade`
-                // itself enqueues Connected once the constructor returns.
+                // itself enqueues Connected before it runs the constructor.
                 enqueued.push(CustomElementReaction::Upgrade(entity));
             }
             UpgradeTarget::None => {}
@@ -412,10 +412,11 @@ fn is_custom(entity: Entity, dom: &EcsDom) -> bool {
 /// - `Connected` — Custom element already upgraded → enqueue
 ///   connectedCallback.
 /// - `Upgrade` — Undefined element whose definition IS registered
-///   (`try to upgrade element` branch). The Upgrade reaction's
-///   `invoke_upgrade` will subsequently enqueue Connected on success.
-/// - `None` — built-in element, Failed / Precustomized element, or
-///   Undefined element without a registered definition.
+///   (`try to upgrade element` branch). `invoke_upgrade` enqueues
+///   Connected. Also an element that its own constructor inserts: the
+///   upgrade does nothing, but the reactions queued before it run.
+/// - `None` — built-in element, Failed element, or element without a
+///   registered definition.
 enum UpgradeTarget {
     Connected,
     Upgrade,
@@ -432,7 +433,7 @@ fn try_to_upgrade_target(
     };
     match state.state {
         CEState::Custom => UpgradeTarget::Connected,
-        CEState::Undefined => {
+        CEState::Undefined | CEState::Precustomized => {
             // Null-registry elements are outside every registry — the
             // insertion path must not upgrade them either (the
             // executor's `prepare_upgrade` would skip anyway; gating
@@ -447,7 +448,7 @@ fn try_to_upgrade_target(
                 UpgradeTarget::None
             }
         }
-        // Failed / Precustomized / Uncustomized: no reaction.
+        // Failed / Uncustomized: no reaction.
         _ => UpgradeTarget::None,
     }
 }
