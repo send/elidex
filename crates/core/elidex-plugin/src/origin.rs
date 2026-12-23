@@ -130,12 +130,7 @@ impl SecurityOrigin {
     pub fn serialize(&self) -> String {
         match self {
             Self::Tuple { scheme, host, port } => {
-                let default_port = match scheme.as_str() {
-                    "http" => 80,
-                    "https" => 443,
-                    _ => 0,
-                };
-                if *port == default_port {
+                if default_port(scheme) == Some(*port) {
                     format!("{scheme}://{host}")
                 } else {
                     format!("{scheme}://{host}:{port}")
@@ -143,6 +138,15 @@ impl SecurityOrigin {
             }
             Self::Opaque(_) => "null".to_string(),
         }
+    }
+}
+
+/// The default port of the scheme of a tuple origin.
+fn default_port(scheme: &str) -> Option<u16> {
+    match scheme {
+        "http" => Some(80),
+        "https" => Some(443),
+        _ => None,
     }
 }
 
@@ -182,9 +186,9 @@ pub enum FrameAncestorSource {
     SelfOrigin,
     /// `*` — matches all origins.
     All,
-    /// Host source (e.g. `"example.com"`, `"*.example.com"`).
+    /// Host source in lower case (e.g. `"example.com"`, `"https://*.example.com:8443"`).
     Host(String),
-    /// Scheme source (e.g. `"https"`). Stored without trailing colon.
+    /// Scheme source in lower case (e.g. `"https"`). Stored without trailing colon.
     Scheme(String),
 }
 
@@ -250,77 +254,85 @@ pub fn is_framing_allowed(
     parent_origin: &SecurityOrigin,
     document_origin: &SecurityOrigin,
 ) -> bool {
-    match policy {
-        FrameAncestorsPolicy::Deny => false,
-        FrameAncestorsPolicy::AllowList(sources) => {
-            for source in sources {
-                match source {
-                    FrameAncestorSource::SelfOrigin => {
-                        if parent_origin == document_origin {
-                            return true;
-                        }
-                    }
-                    FrameAncestorSource::All => {
-                        return true;
-                    }
-                    FrameAncestorSource::Host(pattern) => {
-                        if let SecurityOrigin::Tuple {
-                            scheme, host, port, ..
-                        } = parent_origin
-                        {
-                            // CSP host-source may include scheme: "https://example.com"
-                            // or be bare: "example.com" or "*.example.com".
-                            let (pattern_scheme, pattern_host) =
-                                if let Some(rest) = pattern.strip_prefix("https://") {
-                                    (Some("https"), rest)
-                                } else if let Some(rest) = pattern.strip_prefix("http://") {
-                                    (Some("http"), rest)
-                                } else {
-                                    (None, pattern.as_str())
-                                };
-
-                            // Scheme check (if specified in pattern).
-                            if let Some(ps) = pattern_scheme {
-                                if scheme != ps {
-                                    continue;
-                                }
-                            }
-
-                            // Host check with wildcard support.
-                            // Strip port from pattern if present.
-                            let (ph, pp) = pattern_host
-                                .rsplit_once(':')
-                                .map_or((pattern_host, None), |(h, p)| (h, p.parse::<u16>().ok()));
-
-                            if let Some(expected_port) = pp {
-                                if *port != expected_port {
-                                    continue;
-                                }
-                            }
-
-                            if let Some(_domain) = ph.strip_prefix("*.") {
-                                // W3C CSP L3: *.example.com matches sub.example.com
-                                // but NOT example.com itself (apex domain).
-                                let suffix = &ph[1..]; // ".example.com"
-                                if host.ends_with(suffix) {
-                                    return true;
-                                }
-                            } else if host == ph {
-                                return true;
-                            }
-                        }
-                    }
-                    FrameAncestorSource::Scheme(scheme_source) => {
-                        if let SecurityOrigin::Tuple { scheme, .. } = parent_origin {
-                            if scheme == scheme_source {
-                                return true;
-                            }
-                        }
-                    }
-                }
-            }
-            false
+    let FrameAncestorsPolicy::AllowList(sources) = policy else {
+        return false;
+    };
+    sources.iter().any(|source| match source {
+        FrameAncestorSource::SelfOrigin => parent_origin == document_origin,
+        FrameAncestorSource::All => true,
+        FrameAncestorSource::Host(expression) => {
+            host_source_matches(expression, parent_origin, document_origin)
         }
+        FrameAncestorSource::Scheme(scheme_part) => match parent_origin {
+            SecurityOrigin::Tuple { scheme, .. } => scheme_part_matches(scheme_part, scheme),
+            SecurityOrigin::Opaque(_) => false,
+        },
+    })
+}
+
+/// Whether a host-source expression matches the URL of `origin` (CSP3 §6.7.2.8
+/// steps 2 and 3). An opaque origin has no URL.
+fn host_source_matches(
+    expression: &str,
+    origin: &SecurityOrigin,
+    document_origin: &SecurityOrigin,
+) -> bool {
+    let SecurityOrigin::Tuple { scheme, host, port } = origin else {
+        return false;
+    };
+    let (scheme_part, rest) = match expression.split_once("://") {
+        Some((scheme_part, rest)) => (Some(scheme_part), rest),
+        None => (None, expression),
+    };
+    // Without a scheme-part, the scheme of the document's own origin is used.
+    let scheme_part = match (scheme_part, document_origin) {
+        (Some(scheme_part), _) => scheme_part,
+        (None, SecurityOrigin::Tuple { scheme, .. }) => scheme,
+        (None, SecurityOrigin::Opaque(_)) => return false,
+    };
+    // The path of an origin's URL is "/". Only an absent path-part and "/" match it
+    // (CSP3 §6.7.2.12).
+    let authority = rest.strip_suffix('/').unwrap_or(rest);
+    if authority.contains('/') {
+        return false;
+    }
+    let (host_part, port_part) = match authority.split_once(':') {
+        Some((host_part, port_part)) => (host_part, Some(port_part)),
+        None => (authority, None),
+    };
+    scheme_part_matches(scheme_part, scheme)
+        && host_part_matches(host_part, host)
+        && port_part_matches(port_part, scheme, *port)
+}
+
+/// CSP3 §6.7.2.9. Both schemes are in lower case.
+fn scheme_part_matches(scheme_part: &str, scheme: &str) -> bool {
+    scheme_part == scheme
+        || matches!(
+            (scheme_part, scheme),
+            ("http" | "wss", "https") | ("ws", "wss" | "http" | "https")
+        )
+}
+
+/// CSP3 §6.7.2.10. Both hosts are in lower case. An IP address is not a domain.
+fn host_part_matches(host_part: &str, host: &str) -> bool {
+    if host.starts_with('[') || host.parse::<std::net::Ipv4Addr>().is_ok() {
+        return false;
+    }
+    match host_part.strip_prefix('*') {
+        Some("") => true,
+        Some(suffix) => suffix.starts_with('.') && host.ends_with(suffix),
+        None => host_part == host,
+    }
+}
+
+/// CSP3 §6.7.2.11. `port` is the origin's port, also when it is the default one of
+/// `scheme`, which is the only one that an absent port-part matches.
+fn port_part_matches(port_part: Option<&str>, scheme: &str, port: u16) -> bool {
+    match port_part {
+        None => default_port(scheme) == Some(port),
+        Some("*") => true,
+        Some(digits) => digits.bytes().all(|b| b.is_ascii_digit()) && digits.parse() == Ok(port),
     }
 }
 
@@ -859,6 +871,57 @@ mod tests {
             port: 443,
         };
         assert!(!is_framing_allowed(&policy, &wrong_port, &doc));
+    }
+
+    /// Host-source and scheme-source matching (CSP3 §6.7.2.8 to §6.7.2.12).
+    #[test]
+    fn frame_ancestors_source_matching() {
+        const DOC: &str = "https://d.test";
+        let origin = |url: &str| SecurityOrigin::from_url(&url::Url::parse(url).unwrap());
+        // (source expression, parent, document, allowed)
+        let rows = [
+            // An absent port-part is the default port of the parent's scheme.
+            ("https://a.test", "https://a.test", DOC, true),
+            ("https://a.test", "https://a.test:8443", DOC, false),
+            ("a.test", "https://a.test:8443", DOC, false),
+            ("a.test:443", "https://a.test", DOC, true),
+            ("http://a.test:80", "https://a.test", DOC, false),
+            ("a.test:*", "https://a.test:8443", DOC, true),
+            ("a.test:+443", "https://a.test", DOC, false),
+            ("a.test:x", "https://a.test", DOC, false),
+            // "http" also matches "https", not the other way round.
+            ("http://a.test", "https://a.test", DOC, true),
+            ("https://a.test", "http://a.test", DOC, false),
+            ("http:", "https://a.test", DOC, true),
+            ("https:", "http://a.test", DOC, false),
+            ("ftp://a.test", "https://a.test", DOC, false),
+            // Without a scheme-part, the document's scheme decides.
+            ("a.test", "http://a.test", DOC, false),
+            ("a.test", "https://a.test", "http://d.test", true),
+            ("a.test", "http://a.test", "http://d.test", true),
+            ("a.test", "https://a.test", "data:,", false),
+            ("https://a.test", "https://a.test", "data:,", true),
+            // Hosts.
+            ("https://*", "https://a.test", DOC, true),
+            ("https://*.a.test", "https://b.a.test", DOC, true),
+            ("https://*.a.test", "https://a.test", DOC, false),
+            ("*a.test", "https://ba.test", DOC, false),
+            ("https://127.0.0.1", "https://127.0.0.1", DOC, false),
+            ("https://[::1]", "https://[::1]", DOC, false),
+            ("https://*", "data:,", DOC, false),
+            // The path of an origin's URL is "/".
+            ("https://a.test/", "https://a.test", DOC, true),
+            ("https://a.test/b", "https://a.test", DOC, false),
+            ("https://a.test/b/", "https://a.test", DOC, false),
+        ];
+        for (source, parent, document, allowed) in rows {
+            let policy = parse_frame_ancestors(&format!("frame-ancestors {source}")).unwrap();
+            assert_eq!(
+                is_framing_allowed(&policy, &origin(parent), &origin(document)),
+                allowed,
+                "{source} in {document}, framed by {parent}"
+            );
+        }
     }
 
     #[test]
