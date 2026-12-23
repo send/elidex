@@ -422,5 +422,5 @@ fn close_upvalues_outside_unwinding_rejects_slot_past_stack_end() {
             slot: 0,
         },
     });
-    vm.inner.close_upvalues(&[uv]);
+    vm.inner.close_upvalues([uv]);
 }

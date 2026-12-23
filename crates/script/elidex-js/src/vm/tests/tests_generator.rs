@@ -281,7 +281,7 @@ fn generator_closure_reads_updated_local() {
 fn generator_closure_survives_many_yield_resume_cycles() {
     // Regression guard for the resume-side upvalue bookkeeping fix
     // (Copilot PR #71 #2/#3): `resume_generator` previously re-pushed
-    // upvalue ids into `frame.local_upvalue_ids` on every resume, so the
+    // upvalue ids into the frame's tracked cells on every resume, so that
     // list grew unboundedly and each subsequent suspend closed the same
     // upvalue multiple times.  A tight yield loop with a closure reading
     // the captured local keeps the state machine exercised; if

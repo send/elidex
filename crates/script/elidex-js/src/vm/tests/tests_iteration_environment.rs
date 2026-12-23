@@ -745,11 +745,105 @@ fn tracked_cells_after(iterations: usize) -> usize {
         panic!("not a generator")
     };
     let suspended = state.suspended.as_ref().expect("suspended at the yield");
-    suspended.frame.local_upvalue_ids.len()
+    suspended.frame.open_upvalue_ids().count()
 }
 
 #[test]
 fn tracked_cells_do_not_grow_with_the_iteration_count() {
     let (few, many) = (tracked_cells_after(10), tracked_cells_after(100));
     assert_eq!(few, many, "tracked cells after 10 and after 100 iterations");
+}
+
+/// A shared cell is found through its slot alone, so detaching one needs no
+/// search, however the captures are ordered.
+#[test]
+fn a_shared_cell_is_tracked_by_its_slot_alone() {
+    for k in [8, 200] {
+        let mut declarations = String::new();
+        let mut captures = String::new();
+        for i in 0..k {
+            write!(declarations, "let b{i} = {i}; ").unwrap();
+            write!(captures, "r.push(() => b{}); ", k - 1 - i).unwrap();
+        }
+        let mut vm = Vm::new();
+        let JsValue::Object(id) = vm
+            .eval(&format!(
+                "globalThis.r = []; function* g() {{ for (let n = 0; n < 3; n++) {{ \
+                   {declarations} {captures} yield; }} }} \
+                 const it = g(); it.next(); it.next(); it.next(); it;"
+            ))
+            .unwrap()
+        else {
+            panic!("not a generator object")
+        };
+        let ObjectKind::Generator(state) = &vm.get_object(id).kind else {
+            panic!("not a generator")
+        };
+        let frame = &state
+            .suspended
+            .as_ref()
+            .expect("suspended in the loop")
+            .frame;
+        assert_eq!(frame.local_upvalue_ids, [], "k = {k}");
+        assert_eq!(frame.open_upvalue_ids().count(), k, "k = {k}");
+    }
+}
+
+// ------------------------------------------ shared and unshared cells at once
+
+/// A function body whose frame holds both kinds of cell: `p` is a parameter
+/// that the body declares again beside a closure in the parameter list, so
+/// each closure over it has a cell of its own, and the closures over `s` share
+/// one (`#11-vm-parameter-environment-instantiation`).
+const BOTH_KINDS: &str = "var p = { n: 'p' }; const read = () => p; let s = { n: 's0' }; \
+     const get = () => s; const set = (x) => { s = x; }; w.read = read; w.get = get; w.set = set;";
+
+#[test]
+fn both_kinds_of_cell_follow_a_suspended_frame() {
+    let setup = format!(
+        "globalThis.out = ''; globalThis.w = {{}}; function* g(p, q = () => p) {{ {BOTH_KINDS} yield; \
+           w.during = [read().n, get().n, p.n, s.n]; }} \
+         globalThis.it = g({{ n: 'argument' }}); it.next();"
+    );
+    let mut vm = Vm::new();
+    vm.eval(&setup).unwrap();
+    vm.eval("w.set({ n: 's1' });").unwrap();
+    vm.inner.collect_garbage();
+    vm.eval("it.next();").unwrap();
+    vm.inner.collect_garbage();
+    let JsValue::String(id) = vm.eval("'' + [w.during, w.read().n, w.get().n]").unwrap() else {
+        panic!("not a string")
+    };
+    assert_eq!(vm.get_string(id), "p,s1,p,s1,p,s1");
+}
+
+/// Both kinds of cell are closed however their frame ends.
+#[test]
+fn both_kinds_of_cell_outlive_their_frame() {
+    let cases: Vec<(String, &str, &str)> = [
+        // A return.
+        ("return 0;", "keep({});"),
+        // A throw caught by the caller, in the same dispatch.
+        ("throw 0;", "try { keep({}); } catch (e) {}"),
+        // A throw that leaves through a native function.
+        ("throw 0;", "try { [{}].forEach(keep); } catch (e) {}"),
+    ]
+    .into_iter()
+    .map(|(end, call)| {
+        (
+            format!(
+                "globalThis.w = {{}}; function keep(p, q = () => p) {{ {BOTH_KINDS} {end} }} {call}"
+            ),
+            "function reuse(n) { let a = { n: 'other' }, b = a, c = a, d = a, e = a, f = a, g = a, h = a; \
+               if (n) reuse(n - 1); return h; } \
+             reuse(4); globalThis.out = [w.read().n, w.get().n];",
+            "p,s0",
+        )
+    })
+    .collect();
+    let cases: Vec<(&str, &str, &str)> = cases
+        .iter()
+        .map(|(setup, later, expected)| (setup.as_str(), *later, *expected))
+        .collect();
+    check_steps(&cases);
 }

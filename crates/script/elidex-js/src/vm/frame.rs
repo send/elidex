@@ -364,11 +364,13 @@ pub struct CallFrame {
     pub base: usize,
     /// Upvalue handles for this invocation (shared via `Arc`).
     pub upvalue_ids: Arc<[UpvalueId]>,
-    /// Upvalues that capture *this* frame's local slots and are still open
-    /// (closed on frame pop; a cell detached by `close_local` leaves).
+    /// Open cells over this frame's local slots that no later capture
+    /// shares (closed when the frame ends).  A shared cell is in
+    /// `shared_upvalues` instead: each open cell is in one of the two.
     pub local_upvalue_ids: Vec<UpvalueId>,
-    /// Those of `local_upvalue_ids` that later closures share, indexed by
-    /// local slot (shorter than the frame's slots when the rest has none).
+    /// Open cells over this frame's local slots that later closures share,
+    /// indexed by local slot (shorter than the frame's slots when the rest
+    /// has none).  Closed when the frame ends, or by `close_local`.
     pub shared_upvalues: Vec<Option<UpvalueId>>,
     /// The this-environment record GetThisEnvironment reaches from this
     /// frame: inline for a non-arrow frame until an arrow observes it, a
@@ -430,6 +432,14 @@ pub struct CallFrame {
     /// into this generator object instead of completing normally.  `None`
     /// for ordinary (non-generator) frames.
     pub generator: Option<ObjectId>,
+}
+
+impl CallFrame {
+    /// The ids of all the cells this frame tracks as open.
+    pub(crate) fn open_upvalue_ids(&self) -> impl Iterator<Item = UpvalueId> + '_ {
+        let shared = self.shared_upvalues.iter().flatten();
+        self.local_upvalue_ids.iter().chain(shared).copied()
+    }
 }
 
 impl CallFrame {

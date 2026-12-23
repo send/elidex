@@ -454,7 +454,7 @@ impl VmInner {
                 return false;
             }
             let frame = self.frames.pop().unwrap();
-            self.close_upvalues(&frame.local_upvalue_ids);
+            self.close_upvalues(frame.open_upvalue_ids());
             self.stack.truncate(frame.cleanup_base);
         }
     }
@@ -491,7 +491,7 @@ impl VmInner {
 
     pub(crate) fn pop_frame(&mut self) {
         if let Some(frame) = self.frames.pop() {
-            self.close_upvalues(&frame.local_upvalue_ids);
+            self.close_upvalues(frame.open_upvalue_ids());
             self.stack.truncate(frame.cleanup_base);
         }
     }
@@ -516,7 +516,7 @@ impl VmInner {
                 .frames
                 .pop()
                 .expect("frames.len() > frames_len per loop guard");
-            self.close_upvalues(&frame.local_upvalue_ids);
+            self.close_upvalues(frame.open_upvalue_ids());
         }
         self.stack.truncate(stack_len);
     }
@@ -531,8 +531,11 @@ impl VmInner {
     /// outside unwinding it panics (in every build), and while unwinding
     /// the upvalue is skipped or closed with `undefined` rather than left
     /// `Open` past the end.
-    pub(crate) fn close_upvalues(&mut self, upvalue_ids: &[super::value::UpvalueId]) {
-        for &uv_id in upvalue_ids {
+    pub(crate) fn close_upvalues(
+        &mut self,
+        upvalue_ids: impl IntoIterator<Item = super::value::UpvalueId>,
+    ) {
+        for uv_id in upvalue_ids {
             let Some(upvalue) = self.upvalues.get(uv_id.0 as usize) else {
                 assert!(
                     std::thread::panicking(),
@@ -554,18 +557,15 @@ impl VmInner {
     }
 
     /// Detach the cell that the closures over local `slot` of frame
-    /// `frame_idx` share, if there is one.  It is closed with the current
-    /// value and leaves both of the frame's lists, so only those closures
-    /// hold it, and the next capture of the slot makes a new one.
+    /// `frame_idx` share, if there is one.  It leaves the slot and is closed
+    /// with the current value, so only those closures hold it, and the next
+    /// capture of the slot makes a new one.
     pub(crate) fn close_local(&mut self, frame_idx: usize, slot: usize) {
         let frame = &mut self.frames[frame_idx];
         let Some(id) = frame.shared_upvalues.get_mut(slot).and_then(Option::take) else {
             return;
         };
-        if let Some(position) = frame.local_upvalue_ids.iter().position(|&uv| uv == id) {
-            frame.local_upvalue_ids.swap_remove(position);
-        }
-        self.close_upvalues(&[id]);
+        self.close_upvalues([id]);
     }
 }
 
@@ -826,13 +826,14 @@ impl VmInner {
                         },
                     });
                     let frame = self.frames.last_mut().unwrap();
-                    // Track on the current frame so pop_frame can close it.
-                    frame.local_upvalue_ids.push(id);
+                    // Track on the current frame, which closes it when it ends.
                     if desc.one_binding {
                         if frame.shared_upvalues.len() <= slot {
                             frame.shared_upvalues.resize(slot + 1, None);
                         }
                         frame.shared_upvalues[slot] = Some(id);
+                    } else {
+                        frame.local_upvalue_ids.push(id);
                     }
                     id
                 })
