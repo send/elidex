@@ -375,7 +375,7 @@ mod tests {
 
     #[tokio::test]
     async fn address_policy_is_fatal_on_initial_and_redirected_streams() {
-        let start = url::Url::parse("https://example.org/stream-policy").unwrap();
+        let start = url::Url::parse("https://policy.sse-wire.test/stream").unwrap();
         let mut peer = crate::sse::test_io::register(&start);
         peer.write_all(b"HTTP/1.1 302 Found\r\nLocation: https://[::1]/events\r\n\r\n")
             .await
