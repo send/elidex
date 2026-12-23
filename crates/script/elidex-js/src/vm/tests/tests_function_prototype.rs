@@ -1,5 +1,16 @@
 //! Tests for Function.prototype methods (ES2020 \u00a719.2.3).
 
+/// Assert that `expr` throws the TypeError of the method's own receiver check.
+fn assert_not_a_function(expr: &str) {
+    assert_eq!(
+        super::eval_string(&format!(
+            "try {{ {expr}; 'no error' }} catch (e) {{ e.name + ': ' + e.message }}"
+        )),
+        "TypeError: not a function",
+        "{expr}"
+    );
+}
+
 // ---------------------------------------------------------------------------
 // Function.prototype.call (\u00a719.2.3.3)
 // ---------------------------------------------------------------------------
@@ -44,7 +55,7 @@ fn call_on_non_function_throws() {
     // §20.2.3.1 step 1: IsCallable(this) must be true, else TypeError.
     // Use `Function.prototype.call.call(42)` to bypass property lookup
     // on the primitive and exercise the IsCallable branch directly.
-    super::eval_throws("Function.prototype.call.call(42);");
+    assert_not_a_function("Function.prototype.call.call(42)");
 }
 
 // ---------------------------------------------------------------------------
@@ -97,7 +108,7 @@ fn apply_empty_array() {
 #[test]
 fn apply_on_non_function_throws() {
     // §20.2.3.3 step 1: IsCallable(this) must be true.
-    super::eval_throws("Function.prototype.apply.call({}, null, []);");
+    assert_not_a_function("Function.prototype.apply.call({}, null, [])");
 }
 
 // ---------------------------------------------------------------------------
@@ -145,7 +156,7 @@ fn bind_nested() {
 #[test]
 fn bind_on_non_function_throws() {
     // §20.2.3.2 step 2: IsCallable(Target) must be true.
-    super::eval_throws("Function.prototype.bind.call(42, null);");
+    assert_not_a_function("Function.prototype.bind.call(42, null)");
 }
 
 #[test]

@@ -21,7 +21,7 @@ use super::super::super::value::{
 use super::super::super::VmInner;
 use super::value;
 use super::{cursor, object_store, request, IdbIndexState};
-use elidex_indexeddb::{RecordSource, RequestOperation};
+use elidex_indexeddb::{KeyQuery, RecordSource, RequestOperation};
 
 /// Allocate a bare `IDBIndex` wrapper + side-store state (no caching).  Used
 /// directly by the `createIndex` async-abort path (DR-4): the index was rolled
@@ -239,7 +239,7 @@ pub(crate) fn native_index_get(
     let index_id = require_index_this(ctx, this, "get")?;
     let (db, store, index, txn) = op_ctx(ctx, index_id, "get")?;
     let arg = value::require_arg(args, 0, "IDBIndex", "get", 1)?;
-    let query = value::js_to_query(ctx, arg)?;
+    let query = value::value_to_bounded_key_range(ctx, arg)?;
     let op = RequestOperation::Get {
         source: RecordSource::Index {
             db_name: db,
@@ -260,7 +260,7 @@ pub(crate) fn native_index_get_key(
     let index_id = require_index_this(ctx, this, "getKey")?;
     let (db, store, index, txn) = op_ctx(ctx, index_id, "getKey")?;
     let arg = value::require_arg(args, 0, "IDBIndex", "getKey", 1)?;
-    let query = value::js_to_query(ctx, arg)?;
+    let query = value::value_to_bounded_key_range(ctx, arg)?;
     let op = RequestOperation::GetKey {
         source: RecordSource::Index {
             db_name: db,
@@ -280,7 +280,8 @@ pub(crate) fn native_index_get_all(
 ) -> Result<JsValue, VmError> {
     let index_id = require_index_this(ctx, this, "getAll")?;
     let (db, store, index, txn) = op_ctx(ctx, index_id, "getAll")?;
-    let range = object_store::optional_range(ctx, args.first().copied())?;
+    let query = args.first().copied().unwrap_or(JsValue::Undefined);
+    let range = value::value_to_key_range(ctx, query, false)?.map(KeyQuery::into_range);
     let count = object_store::optional_count(ctx, args.get(1).copied())?;
     let op = RequestOperation::GetAll {
         source: RecordSource::Index {
@@ -302,7 +303,8 @@ pub(crate) fn native_index_get_all_keys(
 ) -> Result<JsValue, VmError> {
     let index_id = require_index_this(ctx, this, "getAllKeys")?;
     let (db, store, index, txn) = op_ctx(ctx, index_id, "getAllKeys")?;
-    let range = object_store::optional_range(ctx, args.first().copied())?;
+    let query = args.first().copied().unwrap_or(JsValue::Undefined);
+    let range = value::value_to_key_range(ctx, query, false)?.map(KeyQuery::into_range);
     let count = object_store::optional_count(ctx, args.get(1).copied())?;
     let op = RequestOperation::GetAllKeys {
         source: RecordSource::Index {
@@ -324,7 +326,8 @@ pub(crate) fn native_index_count(
 ) -> Result<JsValue, VmError> {
     let index_id = require_index_this(ctx, this, "count")?;
     let (db, store, index, txn) = op_ctx(ctx, index_id, "count")?;
-    let range = object_store::optional_range(ctx, args.first().copied())?;
+    let query = args.first().copied().unwrap_or(JsValue::Undefined);
+    let range = value::value_to_key_range(ctx, query, false)?.map(KeyQuery::into_range);
     let op = RequestOperation::Count {
         source: RecordSource::Index {
             db_name: db,
@@ -354,7 +357,8 @@ fn open_cursor(
     };
     let index_id = require_index_this(ctx, this, method)?;
     let (db, store, index, txn) = op_ctx(ctx, index_id, method)?;
-    let range = object_store::optional_range(ctx, args.first().copied())?;
+    let query = args.first().copied().unwrap_or(JsValue::Undefined);
+    let range = value::value_to_key_range(ctx, query, false)?.map(KeyQuery::into_range);
     let direction = cursor::parse_direction(ctx, args.get(1).copied())?;
     let state = elidex_indexeddb::cursor::IdbCursorState::new(
         RecordSource::Index {

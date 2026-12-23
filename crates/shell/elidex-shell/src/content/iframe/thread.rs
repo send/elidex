@@ -107,7 +107,11 @@ pub(super) fn iframe_thread_main(
                 }
                 #[cfg(test)]
                 BrowserToIframe::TestWindowMessage { data, origin } => {
-                    dispatch_message_in_pipeline(&mut pipeline, &data, &origin);
+                    pipeline.runtime.queue_window_message(
+                        &data,
+                        &origin,
+                        elidex_script_session::TargetOrigin::Any,
+                    );
                 }
                 BrowserToIframe::Navigate { url, activation } => {
                     handle_navigate(
@@ -129,15 +133,8 @@ pub(super) fn iframe_thread_main(
         }
 
         // Frame tick: run queued tasks, drain timers.
-        pipeline.run_queued_tasks();
         let now = Instant::now();
-        if pipeline
-            .runtime
-            .next_timer_deadline()
-            .is_some_and(|d| d <= now)
-        {
-            pipeline.drain_timers();
-        }
+        pipeline.pump_tasks_and_due_timers();
 
         // Re-render and send updated display list.
         let dt = now.duration_since(last_frame);
@@ -148,7 +145,7 @@ pub(super) fn iframe_thread_main(
                     .send(IframeToBrowser::RequestFrame(pipeline.generation))
                     .is_ok();
             }
-            crate::re_render(&mut pipeline);
+            pipeline.render_after_tasks();
             let _ = channel.send(IframeToBrowser::DisplayListReady {
                 display_list: pipeline.display_list.clone(),
                 needs_animation_frame: pipeline.needs_animation_frame(),
@@ -214,22 +211,6 @@ fn dispatch_key_in_pipeline(
         .unwrap_or(pipeline.document);
     let mut event = elidex_script_session::DispatchEvent::new_composed(event_type, target);
     event.payload = elidex_plugin::EventPayload::Keyboard(init);
-    pipeline.dispatch_event(&mut event);
-}
-
-#[cfg(test)]
-fn dispatch_message_in_pipeline(pipeline: &mut crate::PipelineResult, data: &str, origin: &str) {
-    let Some(window) = pipeline.runtime.window_entity() else {
-        return;
-    };
-    let mut event = elidex_script_session::DispatchEvent::new_composed("message", window);
-    event.bubbles = false;
-    event.cancelable = false;
-    event.payload = elidex_plugin::EventPayload::Message {
-        data: data.to_string(),
-        origin: origin.to_string(),
-        last_event_id: String::new(),
-    };
     pipeline.dispatch_event(&mut event);
 }
 

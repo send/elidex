@@ -144,15 +144,9 @@ fn structured_clone_rejects_node_list_wrapper() {
 }
 
 // ---------------------------------------------------------------------------
-// Listener body that issues another postMessage — the re-entrant
-// post is deferred (task_drain_depth guard) until after the current
-// drain iteration finishes its microtask checkpoint.  Because we
-// DON'T reentrantly drain, the nested `postMessage` is picked up by
-// the outer drain's next iteration.
-// ---------------------------------------------------------------------------
-
+// A nested message waits for the next outer turn, even across GC.
 #[test]
-fn nested_post_message_is_picked_up_by_outer_drain() {
+fn nested_post_message_waits_for_next_turn() {
     setup_bound_vm!(vm, session, dom, doc);
     vm.eval(
         "globalThis.order = '';
@@ -163,8 +157,8 @@ fn nested_post_message_is_picked_up_by_outer_drain() {
          window.postMessage('a', '*');",
     )
     .unwrap();
-    // Nested 'b' is queued during 'a' dispatch, then drained in the
-    // same outer drain loop — both fire within the single eval.
+    vm.inner.collect_garbage();
+    assert_eq!(eval_string(&mut vm, "globalThis.order;"), "a");
     assert_eq!(eval_string(&mut vm, "globalThis.order;"), "ab");
     vm.unbind();
 }

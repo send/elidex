@@ -160,8 +160,12 @@ pub fn compile_expr(
                 LogicalOp::Or => Op::JumpIfTrue,
                 LogicalOp::NullCoal => Op::JumpIfNotNullish,
             };
-            // Short-circuit: duplicate TOS, conditional jump over RHS.
-            fc.emit(Op::Dup);
+            // Short-circuit: keep the left value, jump over the RHS.
+            // `JumpIfFalse`/`JumpIfTrue` pop their condition, so they need a
+            // copy; `JumpIfNotNullish` peeks, and a copy would stay behind.
+            if *op != LogicalOp::NullCoal {
+                fc.emit(Op::Dup);
+            }
             let patch = fc.emit_jump(jump_op);
             fc.emit(Op::Pop); // discard LHS
             compile_expr(fc, prog, analysis, func_scopes, *right)?;

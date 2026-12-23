@@ -716,6 +716,7 @@ fn selectionchange_fires_after_mutation() {
     // Second eval — mutation happens inside this eval, drain at end
     // fires the event.
     vm.eval("s.collapse(root, 0);").unwrap();
+    assert_eq!(vm.get_global("fired").unwrap().as_number(), Some(1.0));
     assert_eq!(
         eval_num(&mut vm, "fired"),
         1.0,

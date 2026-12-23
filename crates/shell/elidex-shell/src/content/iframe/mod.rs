@@ -36,7 +36,7 @@ pub(super) use lifecycle::{
 pub(super) use load::make_out_of_process_entry;
 pub(super) use render::{
     advance_document_animation_frames, any_iframe_needs_animation_frame, any_iframe_needs_render,
-    next_iframe_timer_deadline, re_render_all_iframes, run_iframe_tasks, tick_iframe_timers,
+    next_iframe_timer_deadline, re_render_all_iframes, tick_iframe_timers,
 };
 pub(super) use thread::{click_event_types, mouse_event_init_from_click};
 pub use types::*;
@@ -71,7 +71,7 @@ impl IframeRegistry {
         entity: Entity,
         entry: IframeEntry,
         visible: bool,
-        parent: &crate::PipelineResult,
+        parent: &mut crate::PipelineResult,
     ) {
         let routes = self.inbox.register(entity, parent);
         self.activate(entity, entry, visible, routes);
