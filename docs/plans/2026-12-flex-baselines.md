@@ -242,6 +242,10 @@ pass stay, and no pass is added:
   80, 40, where main has two. So a column takes content that is larger than it by up to `FIT_SLACK` (NEW), 1/64 px. It
   is added in one place, where `fill_columns_sequential` makes the `FragmentainerContext`; percentages and the
   containing block keep the height without it. All columns get it, those of a stated height too.
+- **Edges of a broken box** are counted as layout places them today, so that a refill gives the same columns. With
+  `box-decoration-break: clone` its padding and border at the end count, since the fit subtracts them. A box that
+  continues from the column before and breaks again counts its margin, border and padding at the start again. For
+  `slice` that place is wrong (`#11-continued-box-repeats-its-start-edge`, §8).
 - **Margins at the end of a column** count, as they do in the fit today: the margin after the last child, also before a
   break. By CSS Break 3 §5.2 the margins at an unforced break are zero. The height alone cannot follow that: laid out
   again at a height without the margin, the last child would go to the next column. The slot is
@@ -849,6 +853,17 @@ that the first stays below.
 > 50px blocks, each with `break-after: column`: 150 high, and should be 50 (derived, not run). Why later: it is about
 > the number of columns, and FB-B of docs/plans/2026-12-flex-baselines.md does not change which heights pass. Trigger: a
 > PR that changes the search, or `#11-forced-break-of-first-or-last-child-not-propagated`.
+
+> **New: `#11-continued-box-repeats-its-start-edge`** — Owner Layout, Re-eval-date 2027-02-28. **Defect** (CSS Break 3
+> §5.4, `slice`, the initial value: "no border and no padding are inserted at a break"; §5.2: "any margins adjoining the
+> break are truncated to zero"). `layout_block_inner` in crates/layout/elidex-layout-block/src/block/mod.rs places the
+> content of a block that continues in the next column or page below its margin, border and padding at the start, as in
+> the first fragment. The space it gives the children leaves the edges out there, so the content also stands out at the
+> end. Page: `columns: 2; column-fill: auto; height: 100px` with a block, `padding-top: 20px`, that holds nine 20px
+> blocks: in the second column the first of them is at y 20 and the last ends at 120; they should be at 0 and 100
+> (derived, not run). Why later: it changes every box that is broken, on pages too. Trigger: work starts on
+> `#11-in-flow-child-fragmentainer-ignores-position` or `#11-placed-before-a-break-keeps-its-margin`, or a PR changes
+> the edges of a broken box.
 
 > **New: `#11-table-without-cells-ignores-row-height`** — Owner Layout, Re-eval-date 2027-02-28.
 > **Defect** (CSS Tables 3 §3.10.1). `layout_table` in crates/layout/elidex-layout-table/src/lib.rs returns for a table
