@@ -37,7 +37,7 @@ use elidex_layout_block::{
 };
 use elidex_plugin::{
     BorderCollapse, CaptionSide, ComputedStyle, CssSize, Direction, Display, EdgeSizes, LayoutBox,
-    Point, VerticalAlign,
+    Point, VerticalAlign, WritingModeContext,
 };
 
 use algo::resolve_collapsed_borders;
@@ -60,12 +60,18 @@ pub use structure::{fixup_table, in_left_out_table, TableDispatch};
 pub(crate) use helpers::col_span_count;
 
 /// Content start, used content extent and end decoration along the table block axis.
-fn cell_edges(cell: &LayoutBox, horizontal: bool) -> (f32, f32, f32) {
-    if horizontal {
+fn cell_edges(cell: &LayoutBox, wm: WritingModeContext) -> (f32, f32, f32) {
+    if wm.is_horizontal() {
         (
             cell.padding.top + cell.border.top,
             cell.content.size.height,
             cell.padding.bottom + cell.border.bottom,
+        )
+    } else if wm.is_block_reversed() {
+        (
+            cell.padding.right + cell.border.right,
+            cell.content.size.width,
+            cell.padding.left + cell.border.left,
         )
     } else {
         (
@@ -78,8 +84,8 @@ fn cell_edges(cell: &LayoutBox, horizontal: bool) -> (f32, f32, f32) {
 
 /// A table cell's baseline from the block-start edge of its border box (CSS 2 §17.5.3):
 /// that of its first line or, without one, the end of its content box.
-fn cell_baseline(cell: &LayoutBox, horizontal: bool) -> f32 {
-    let (edges, content, _) = cell_edges(cell, horizontal);
+fn cell_baseline(cell: &LayoutBox, wm: WritingModeContext) -> f32 {
+    let (edges, content, _) = cell_edges(cell, wm);
     edges + cell.first_baseline.unwrap_or(content)
 }
 
@@ -210,7 +216,8 @@ pub fn layout_table(
     let style = elidex_layout_block::get_style(dom, entity);
     let input = &input.resolve_item(&style);
     let is_rtl = style.direction == Direction::Rtl;
-    let is_horizontal_wm = style.writing_mode.is_horizontal();
+    let wm = WritingModeContext::new(style.writing_mode, style.direction);
+    let is_horizontal_wm = wm.is_horizontal();
     let is_collapse = style.border_collapse == BorderCollapse::Collapse;
     // CSS 2.1 §17.6.2: in the collapsing border model, the table has no padding.
     let padding = if is_collapse {
@@ -595,7 +602,7 @@ pub fn layout_table(
     // Pre-compute per-cell baselines to avoid repeated computation.
     let cell_baselines: Vec<f32> = cell_layout_boxes
         .iter()
-        .map(|cell| cell_baseline(cell, is_horizontal_wm))
+        .map(|cell| cell_baseline(cell, wm))
         .collect();
 
     // Per-row baseline for baseline-aligned cells (CSS 2.1 §17.5.1).
@@ -776,7 +783,7 @@ pub fn layout_table(
         let mut cell_lb = outcome.layout_box;
         // CSS Tables 3 §§3.10.2, 3.10.6. Align the contents using the final pass.
         // Orthogonal cells use their inline extent along the table's block axis.
-        let (start, used, end) = cell_edges(&cell_lb, is_horizontal_wm);
+        let (start, used, end) = cell_edges(&cell_lb, wm);
         let natural = if cell_styles[i].writing_mode.is_horizontal() == is_horizontal_wm {
             outcome.natural_block_size.unwrap_or(used)
         } else {
@@ -800,8 +807,11 @@ pub fn layout_table(
             cell.entity,
             &mut cell_lb,
             cell_height,
-            va_offset,
-            is_horizontal_wm,
+            cell_box::Alignment {
+                wm,
+                free,
+                offset: va_offset,
+            },
             input.is_probe,
         );
         let padding_box = cell_lb.padding_box();

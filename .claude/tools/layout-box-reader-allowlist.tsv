@@ -118,8 +118,8 @@ import	crates/layout/elidex-layout-table/src/helpers.rs	BoxSizing, ComputedStyle
 producer	crates/layout/elidex-layout-table/src/helpers.rs	LayoutBox {
 producer	crates/layout/elidex-layout-table/src/helpers.rs	pub(crate) fn box_total_height(lb: &LayoutBox) -> f32 {
 import	crates/layout/elidex-layout-table/src/lib.rs	BorderCollapse, CaptionSide, ComputedStyle, CssSize, Direction, Display, EdgeSizes, LayoutBox,
-producer	crates/layout/elidex-layout-table/src/lib.rs	fn cell_baseline(cell: &LayoutBox, horizontal: bool) -> f32 {
-producer	crates/layout/elidex-layout-table/src/lib.rs	fn cell_edges(cell: &LayoutBox, horizontal: bool) -> (f32, f32, f32) {
+producer	crates/layout/elidex-layout-table/src/lib.rs	fn cell_baseline(cell: &LayoutBox, wm: WritingModeContext) -> f32 {
+producer	crates/layout/elidex-layout-table/src/lib.rs	fn cell_edges(cell: &LayoutBox, wm: WritingModeContext) -> (f32, f32, f32) {
 producer	crates/layout/elidex-layout-table/src/lib.rs	lb: LayoutBox,
 producer	crates/layout/elidex-layout-table/src/lib.rs	let mut cell_layout_boxes: Vec<LayoutBox> = Vec::with_capacity(cells.len());
 producer	crates/layout/elidex-layout-table/src/lib.rs	return LayoutBox::default().into();

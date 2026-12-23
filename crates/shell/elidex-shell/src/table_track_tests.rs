@@ -177,6 +177,26 @@ fn cell_padding_edge_anchors_positioned_boxes_with_inline_or_column_content() {
 }
 
 #[test]
+fn cell_alignment_in_vertical_writing_modes() {
+    for (mode, align, offset) in [
+        ("vertical-rl", "bottom", 0.),
+        ("vertical-rl", "top", 40.),
+        ("vertical-lr", "bottom", 40.),
+        ("vertical-lr", "top", 0.),
+        ("vertical-rl", "middle", 20.),
+    ] {
+        let mut p = build_pipeline_interactive("<table><tr><td id=c><div id=a></div></td></tr></table>",
+            &format!("table{{writing-mode:{mode}}}td{{width:50px;padding:0;vertical-align:{align}}}div{{width:10px;height:10px}}"));
+        re_render(&mut p);
+        assert_eq!(
+            rect(&p, "a").unwrap().origin.x - rect(&p, "c").unwrap().origin.x,
+            offset,
+            "{mode} {align}"
+        );
+    }
+}
+
+#[test]
 fn table_border_colors_follow_groups_rules_and_frame() {
     use elidex_plugin::{ComputedStyle, CssColor};
     for (attrs, table_color, cell_color) in [
