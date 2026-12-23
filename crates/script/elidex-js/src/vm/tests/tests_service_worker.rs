@@ -828,7 +828,7 @@ fn handover_respond_with_cannot_resend_bytes() {
             h.send(fetch_event("https://example.com/x", "c1"));
             match h.recv() {
                 SwToContent::FetchResponse { response, .. } => {
-                    assert_eq!(body_string(&response), expected, "{setup}")
+                    assert_eq!(body_string(&response), expected, "{setup}");
                 }
                 other => panic!("expected FetchResponse, got {other:?}"),
             }
