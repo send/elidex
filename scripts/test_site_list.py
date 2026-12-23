@@ -1,7 +1,9 @@
 """Tests of `scripts/site_list.py`, and of the tracked list against the rule."""
 
 import os
+import tempfile
 import unittest
+from unittest import mock
 
 import site_list
 
@@ -47,6 +49,17 @@ class TestTheFile(unittest.TestCase):
         sites = rows("ja", "news", 2)
         text = 'excluded = [\n  { url = "https://a.example", reason = "gone", date = 2026-12-23 },\n]\n'
         self.assertEqual(site_list.read_list(text + site_list.render(sites)), (["https://a.example"], sites))
+
+    def test_a_selection_error_leaves_the_file_as_it_was(self):
+        text = 'excluded = [{ url = "https://typo.example", reason = "gone", date = 2026-12-23 }]\n'
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "sites.toml")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text)
+            with mock.patch.object(site_list, "LIST", path), self.assertRaisesRegex(ValueError, "not a candidate"):
+                site_list.main(["--write"])
+            with open(path, encoding="utf-8") as f:
+                self.assertEqual(f.read(), text)
 
     def test_an_exclusion_without_reason_or_date_is_refused(self):
         for entry in ('reason = " ", date = 2026-12-23', 'reason = "gone"', 'reason = "gone", date = "soon"'):

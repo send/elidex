@@ -93,17 +93,23 @@ def render(sites):
     ) + "]\n"
 
 
+def rewritten(text, rows):
+    """A list file's text with the sites that the rule gives for its exclusions."""
+    by_hand = text.partition(SITES)[0]
+    excluded, _ = read_list(by_hand)
+    return by_hand + SITES + render(pick(rows, excluded))
+
+
 def main(argv):
     if argv != ["--write"]:
         print("usage: site_list.py --write", file=sys.stderr)
         return 2
     path = os.path.join(REPO, LIST)
     with open(path, encoding="utf-8") as f:
-        text = f.read()
-    by_hand = text.partition(SITES)[0]
-    excluded, _ = read_list(by_hand)
+        text = rewritten(f.read(), candidates())
+    # Opened only now: an error above leaves the exclusions, written by hand, in the file.
     with open(path, "w", encoding="utf-8") as f:
-        f.write(by_hand + SITES + render(pick(candidates(), excluded)))
+        f.write(text)
     return 0
 
 
