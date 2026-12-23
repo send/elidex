@@ -21,6 +21,19 @@
 **arrow の引数の末尾の comma** (§13.2、`( Expression ,opt )`): `(a,) => a` と `async (a,) => a` を通す。comma を知るのは括弧を読む 2 箇所だけ (`parse_sequence(true)`、parser/expr.rs)。`=>` の無い `(a,)` と rest の後の comma は誤り。`async(a,)` は引数 1 個の呼び出し。
 変異: `=>` 無しで comma を通す → `(a,);`。rest の後で通す → `(a, ...b,) => a`。
 
+**同じ PR で直す、parser が拒んでいた正しい形**
+
+| 形 | 仕様 | 直し (parser、lexer) |
+|---|---|---|
+| 識別子で始まる式文の comma (`a(), b()`) | §13.16、§14.5 | label は `:` の先読みで決め、他は式文 |
+| 通常の文字の escape (`"\$"`) | §12.9.4 NonEscapeCharacter | その文字を値にする |
+| `a.default / 2` | §12 の goal symbol | `.` / `?.` の後の予約語は名前 |
+| `do;while(a)b()` | §12.10.1 | do-while の後の `;` は同じ行でも補う |
+| `class C { static(){} }` | §15.7 | `(` `=` `;` `}` の前の `static` は名前 |
+| `async => 1`、`for await (async of c)` | §15.3、§14.7.5 | `async x =>` 以外の `async` は識別子 |
+| `yield*` の後の改行 | §14.4 | `yield*` は operand が必須 |
+| `class C extends new B {}` | §15.7 | heritage は LeftHandSideExpression |
+
 **式を pattern か代入の target にする所の全部** (code で確かめた)
 
 | 所 | 行が消えるか |
