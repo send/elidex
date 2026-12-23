@@ -306,19 +306,34 @@ pub(crate) fn stretch_items(
 /// Based on the item's `align-self` (resolved to `AlignItems`), returns the
 /// offset within the line's cross space. For baseline alignment, `line_max_baseline`
 /// is the maximum baseline among baseline-participating items in the line.
-fn cross_align_offset(item: &FlexItem, line_cross: f32, line_max_baseline: f32) -> f32 {
+/// In a column the start edges can be on the right: `start` follows the `direction` of the
+/// container, `flex-start` (also for `stretch` and `baseline`) its cross-start edge.
+fn cross_align_offset(
+    item: &FlexItem,
+    ctx: &FlexContext,
+    line_cross: f32,
+    line_max_baseline: f32,
+) -> f32 {
     debug_assert!(
         line_cross >= 0.0,
         "line_cross must be non-negative: {line_cross}"
     );
     let item_outer_cross = item.final_cross + item.margin_cross;
+    let start_at_far_edge = ctx.cross_is_rtl();
+    let flex_start_at_far_edge = ctx.cross_is_inline_width() && ctx.reversed_cross();
+    let at_far_edge = match item.align {
+        AlignItems::Start => start_at_far_edge,
+        AlignItems::End => !start_at_far_edge,
+        AlignItems::FlexEnd => !flex_start_at_far_edge,
+        _ => flex_start_at_far_edge,
+    };
     match item.align {
-        AlignItems::End | AlignItems::FlexEnd => line_cross - item_outer_cross,
         AlignItems::Center => (line_cross - item_outer_cross) / 2.0,
-        AlignItems::Baseline => {
+        AlignItems::Baseline if ctx.horizontal => {
             // CSS Flexbox §9.4: align item's baseline with the line's max baseline.
             (line_max_baseline - item.baseline_or_synthesized()).max(0.0)
         }
+        _ if at_far_edge => line_cross - item_outer_cross,
         _ => 0.0,
     }
 }
@@ -411,7 +426,7 @@ pub(crate) fn position_items(
     // CSS Flexbox §4.2: RTL flips the main-axis direction for row layouts.
     // Row + RTL → reversed, RowReverse + RTL → not reversed (double reversal).
     let reversed_main = ctx.reversed_main();
-    let reversed_cross = matches!(ctx.wrap, FlexWrap::WrapReverse);
+    let reversed_cross = ctx.reversed_cross();
 
     for (line_idx, &(start, end)) in line_ranges.iter().enumerate() {
         let line_items = &items[start..end];
@@ -500,7 +515,7 @@ pub(crate) fn position_items(
             let align_offset = if has_cross_auto {
                 0.0
             } else {
-                cross_align_offset(item, line_cross, line_bl)
+                cross_align_offset(item, ctx, line_cross, line_bl)
             };
 
             let (main_low, main_high) = if reversed_main {

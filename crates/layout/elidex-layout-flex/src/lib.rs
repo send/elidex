@@ -71,6 +71,17 @@ impl FlexContext {
         !self.horizontal && self.writing_mode.is_horizontal()
     }
 
+    /// Whether the inline-start edge is the right edge of a column's cross axis.
+    fn cross_is_rtl(&self) -> bool {
+        self.cross_is_inline_width() && self.css_direction == Direction::Rtl
+    }
+
+    /// Whether the lines are placed from the right or bottom edge: `wrap-reverse` swaps
+    /// cross-start and cross-end (CSS Flexbox 1 §5.2).
+    fn reversed_cross(&self) -> bool {
+        (self.wrap == FlexWrap::WrapReverse) ^ self.cross_is_rtl()
+    }
+
     fn reversed_main(&self) -> bool {
         let row = matches!(
             self.direction,

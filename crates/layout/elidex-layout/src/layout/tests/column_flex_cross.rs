@@ -535,3 +535,79 @@ fn a_fit_content_item_is_laid_out_as_often_as_a_stretched_one() {
     // Flex base size, cross size, position.
     assert_eq!(counts, [3, 3]);
 }
+
+/// In a column, cross-start is the inline-start edge of the container, and `wrap-reverse`
+/// swaps it with cross-end (CSS Flexbox 1 §5.2).
+#[test]
+fn a_column_aligns_to_the_edges_of_its_direction_and_wrap() {
+    let two_lines: &[&str] = &[W100, W100, W200];
+    check(&[
+        (
+            "direction:rtl;align-items:flex-start",
+            &[W100],
+            &[[1100., 0., 100.]],
+        ),
+        (
+            "direction:rtl;align-items:flex-end",
+            &[W100],
+            &[[0., 0., 100.]],
+        ),
+        (
+            "direction:rtl;align-items:start",
+            &[W100],
+            &[[1100., 0., 100.]],
+        ),
+        ("direction:rtl;align-items:end", &[W100], &[[0., 0., 100.]]),
+        (
+            "direction:rtl;align-items:baseline",
+            &[W100],
+            &[[1100., 0., 100.]],
+        ),
+        (
+            "direction:rtl",
+            &[W100, "height:20px;max-width:300px", "height:20px"],
+            &[[1100., 0., 100.], [900., 20., 300.], [0., 40., 1200.]],
+        ),
+        (
+            "direction:rtl;align-items:flex-start;",
+            &["width:1300px;height:20px"],
+            &[[-100., 0., 1300.]],
+        ),
+        (
+            "direction:rtl;flex-wrap:wrap;align-content:flex-end",
+            &[W100],
+            &[[0., 0., 100.]],
+        ),
+        (
+            "direction:rtl;flex-wrap:wrap;height:50px;align-content:flex-start",
+            two_lines,
+            &[[1100., 0., 100.], [1100., 20., 100.], [900., 0., 200.]],
+        ),
+        // The two swaps cancel.
+        (
+            "direction:rtl;flex-wrap:wrap-reverse;height:50px;align-content:flex-start",
+            two_lines,
+            &[[0., 0., 100.], [0., 20., 100.], [100., 0., 200.]],
+        ),
+        (
+            "flex-wrap:wrap-reverse;align-items:flex-start",
+            &[W100],
+            &[[1100., 0., 100.]],
+        ),
+        (
+            "flex-wrap:wrap-reverse;align-items:flex-end",
+            &[W100],
+            &[[0., 0., 100.]],
+        ),
+        (
+            "flex-wrap:wrap-reverse;align-items:end",
+            &[W100],
+            &[[1100., 0., 100.]],
+        ),
+        (
+            "flex-wrap:wrap-reverse;align-items:flex-start;align-content:flex-start",
+            &[W100, "width:40px;height:20px"],
+            &[[1100., 0., 100.], [1160., 20., 40.]],
+        ),
+    ]);
+}
