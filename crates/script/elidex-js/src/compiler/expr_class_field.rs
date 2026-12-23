@@ -1,11 +1,13 @@
-//! Class fields: their keys, and static fields' definitions (ECMA-262
-//! §15.7.10 ClassFieldDefinitionEvaluation, §7.3.32 DefineField).
+//! Class fields: their keys and their definitions (ECMA-262 §15.7.10
+//! ClassFieldDefinitionEvaluation, §7.3.32 DefineField).
 //!
 //! A computed key is evaluated once, where its element is defined in the
 //! first walk of the class body, and waits in a hidden local of the enclosing
-//! function.  A static field is defined in the second walk: one with an
-//! initializer by calling the initializer's own function with the class as
-//! the receiver, one without in place.
+//! function.  The public instance fields are defined by one function, which
+//! the constructor records with their computed keys.  A static field is
+//! defined in the second walk: one with an initializer by calling the
+//! initializer's own function with the class as the receiver, one without in
+//! place.
 
 use crate::arena::NodeId;
 #[allow(clippy::wildcard_imports)]
@@ -17,7 +19,7 @@ use crate::scope::{ScopeAnalysis, ScopeKind};
 use super::expr::{compile_expr, compile_property_key};
 use super::expr_assign::emit_type_error;
 use super::expr_class::compile_class;
-use super::expr_function::{find_func_scope_for_span, initialize_var_slots};
+use super::expr_function::{find_func_scope_for_span, initialize_var_slots, parameter_count};
 use super::function::FunctionCompiler;
 use super::resolve::FunctionScope;
 use super::{CompileError, CompileErrorKind};
@@ -25,9 +27,8 @@ use super::{CompileError, CompileErrorKind};
 /// First walk: evaluate a field's computed key (ECMA-262 §15.7.10 step 1;
 /// ComputedPropertyName evaluation, §13.2.5.5 step 3, ends in
 /// `? ToPropertyKey`), so its conversion runs
-/// once, when the element is defined.  A static field's key is kept in a
-/// hidden local of the enclosing function, returned, for the second walk; an
-/// instance field's is dropped (nothing defines instance fields yet).
+/// once, when the element is defined.  The key is kept in a hidden local of
+/// the enclosing function, returned, until the fields are recorded or defined.
 /// Leaves the stack as it was; does nothing for a key that is not computed.
 pub(super) fn evaluate_field_key(
     fc: &mut FunctionCompiler,
@@ -35,26 +36,22 @@ pub(super) fn evaluate_field_key(
     analysis: &ScopeAnalysis,
     func_scopes: &mut [FunctionScope],
     key: &PropertyKey,
-    is_static: bool,
 ) -> Result<Option<u16>, CompileError> {
     let PropertyKey::Computed(expr) = key else {
         return Ok(None);
     };
     compile_expr(fc, prog, analysis, func_scopes, *expr)?;
     fc.emit(Op::ToPropertyKey);
-    if !is_static {
-        fc.emit(Op::Pop);
-        return Ok(None);
-    }
     let slot = func_scopes[fc.func_scope_idx].reserve_slot()?;
     fc.emit_u16(Op::SetLocal, slot);
     fc.emit(Op::Pop);
     Ok(Some(slot))
 }
 
-/// A static field: a public one's key and whether it is computed (then
-/// `key_slot` holds the converted key), or a private one's name.
-pub(super) enum StaticField<'a> {
+/// A field to define: a public one's key and, if it is computed, the local of
+/// the defining function that holds the converted key, or a private one's
+/// name.
+pub(super) enum Field<'a> {
     Public {
         key: &'a PropertyKey,
         key_slot: Option<u16>,
@@ -62,6 +59,60 @@ pub(super) enum StaticField<'a> {
     /// The value stays an ordinary property named after the private name
     /// without its `#` until private names are implemented.
     Private(crate::atom::Atom),
+}
+
+/// Record the public instance fields on the class at TOS (ECMA-262 §15.7.14
+/// step 30): one function that defines them all, and their computed keys, its
+/// arguments.  `key_slots` holds each member's hidden local.  Emits nothing for
+/// a class without one.  Stack: `[ctor]` → `[ctor]`.
+///
+/// The keys are arguments because an upvalue reads a hidden local as long as
+/// the enclosing frame lives, and a loop reuses the local for its next class.
+///
+/// A private field is not defined, nor its initializer run: conformance
+/// defect (`#11-step9-class-extras`).
+pub(super) fn set_instance_elements(
+    fc: &mut FunctionCompiler,
+    prog: &Program,
+    analysis: &ScopeAnalysis,
+    func_scopes: &mut [FunctionScope],
+    class: &Class,
+    key_slots: &[Option<u16>],
+) -> Result<(), CompileError> {
+    let mut fields = Vec::new();
+    let mut waiting_keys = Vec::new();
+    for (member, waiting) in class.body.iter().zip(key_slots) {
+        let ClassMemberKind::Property {
+            key,
+            value,
+            is_static: false,
+            ..
+        } = &member.kind
+        else {
+            continue;
+        };
+        let key_slot = match waiting {
+            Some(slot) => {
+                waiting_keys.push(*slot);
+                Some(parameter_count(waiting_keys.len() - 1)?)
+            }
+            None => None,
+        };
+        fields.push((Field::Public { key, key_slot }, *value));
+    }
+    if fields.is_empty() {
+        return Ok(());
+    }
+    let key_count = parameter_count(waiting_keys.len())?;
+    let child =
+        compile_field_initializer(prog, analysis, func_scopes, &fields, key_count, class.span)?;
+    let const_idx = fc.add_constant(Constant::Function(Box::new(child)))?;
+    for slot in waiting_keys {
+        fc.emit_u16(Op::GetLocal, slot);
+    } //                                                   [ctor key1..keyN]
+    fc.emit_u32(Op::Closure, const_idx); //                [ctor key1..keyN init]
+    fc.emit_u16(Op::SetInstanceElements, key_count); //    [ctor]
+    Ok(())
 }
 
 /// Second walk: define a static field on the class at TOS (ECMA-262 §15.7.14
@@ -72,61 +123,90 @@ pub(super) fn define_static_field(
     prog: &Program,
     analysis: &ScopeAnalysis,
     func_scopes: &mut [FunctionScope],
-    field: &StaticField<'_>,
+    field: Field<'_>,
     value: Option<NodeId<Expr>>,
     span: crate::span::Span,
 ) -> Result<(), CompileError> {
     fc.emit(Op::Dup); //                                   [ctor ctor]
-    let Some(value) = value else {
-        // §7.3.32 step 4.a: no initializer, the value is undefined.
-        push_key(fc, prog, analysis, func_scopes, field)?; // [ctor ctor key] ([ctor ctor] if private)
-        fc.emit(Op::PushUndefined);
-        emit_definition(fc, prog, field)?; //              [ctor ctor]
+    if value.is_none() {
+        define_field(fc, prog, analysis, func_scopes, &field, None)?;
         fc.emit(Op::Pop); //                               [ctor]
         return Ok(());
+    }
+    // The computed key is the function's argument (VM-defined: the spec keeps
+    // it in the field record), in the slot of the analysis's placeholder.
+    let (field, waiting) = match field {
+        Field::Public {
+            key,
+            key_slot: Some(slot),
+        } => {
+            let key_slot = Some(0);
+            (Field::Public { key, key_slot }, Some(slot))
+        }
+        field => (field, None),
     };
-    let child = compile_field_initializer(prog, analysis, func_scopes, field, value, span)?;
+    let argc = u8::from(waiting.is_some());
+    let child = compile_field_initializer(
+        prog,
+        analysis,
+        func_scopes,
+        &[(field, value)],
+        argc.into(),
+        span,
+    )?;
     let const_idx = fc.add_constant(Constant::Function(Box::new(child)))?;
     fc.emit_u32(Op::Closure, const_idx); //                [ctor ctor init]
-                                         // §7.3.32 step 3.a: Call(initializer, receiver).  The computed key is the
-                                         // function's argument (VM-defined: the spec keeps it in the field record).
-    let argc = match field {
-        StaticField::Public {
-            key_slot: Some(slot),
-            ..
-        } => {
-            fc.emit_u16(Op::GetLocal, *slot); //           [ctor ctor init key]
-            1
-        }
-        _ => 0,
-    };
+    if let Some(slot) = waiting {
+        fc.emit_u16(Op::GetLocal, slot); //                [ctor ctor init key]
+    }
+    // §7.3.32 step 3.a: Call(initializer, receiver).
     let call_ic = fc.alloc_call_ic_slot()?;
     fc.emit_u8_u32(Op::CallMethod, argc, call_ic); //      [ctor undefined]
     fc.emit(Op::Pop); //                                   [ctor]
     Ok(())
 }
 
-/// Push a static field's key: from its hidden local if computed, else the
+/// Define a field on the object at TOS (ECMA-262 §7.3.32 DefineField), with
+/// its initializer, if any, compiled in place.  Stack: `[obj]` → `[obj]`.
+fn define_field(
+    fc: &mut FunctionCompiler,
+    prog: &Program,
+    analysis: &ScopeAnalysis,
+    func_scopes: &mut [FunctionScope],
+    field: &Field<'_>,
+    value: Option<NodeId<Expr>>,
+) -> Result<(), CompileError> {
+    push_key(fc, prog, analysis, func_scopes, field)?; //  [obj key] ([obj] if private)
+    if let Some(value) = value {
+        compile_field_value(fc, prog, analysis, func_scopes, field, value)?;
+    } else {
+        // Step 4.a: no initializer, the value is undefined.
+        fc.emit(Op::PushUndefined);
+    } //                                                   [obj key value]
+    emit_definition(fc, prog, field) //                    [obj]
+}
+
+/// Push a field's key: from its local if computed, else the
 /// literal (a numeric literal is converted where it is used).
 fn push_key(
     fc: &mut FunctionCompiler,
     prog: &Program,
     analysis: &ScopeAnalysis,
     func_scopes: &mut [FunctionScope],
-    field: &StaticField<'_>,
+    field: &Field<'_>,
 ) -> Result<(), CompileError> {
     match field {
-        StaticField::Public {
+        Field::Public {
             key_slot: Some(slot),
             ..
         } => fc.emit_u16(Op::GetLocal, *slot),
-        StaticField::Public { key, .. } => {
+        Field::Public { key, .. } => {
             if let Some(idx) = compile_property_key(fc, prog, analysis, func_scopes, key)? {
                 fc.emit_u32(Op::PushConst, idx);
             }
         }
         // The private name is the operand of its definition instead.
-        StaticField::Private(_) => {}
+        Field::Private(_) => {}
     }
     Ok(())
 }
@@ -143,68 +223,38 @@ fn push_key(
 fn emit_definition(
     fc: &mut FunctionCompiler,
     prog: &Program,
-    field: &StaticField<'_>,
+    field: &Field<'_>,
 ) -> Result<(), CompileError> {
     match field {
-        StaticField::Private(name) => {
+        Field::Private(name) => {
             let idx = fc.add_name_u16(prog.interner.get(*name))?;
             fc.emit_u32(Op::DefineProperty, idx);
         }
-        StaticField::Public { .. } => fc.emit(Op::DefineField),
+        Field::Public { .. } => fc.emit(Op::DefineField),
     }
     Ok(())
 }
 
-/// Compile a static field's initializer as the body of its own method
-/// (ECMA-262 §15.7.10 steps 2.a-2.f), together with the definition the
-/// field makes (§7.3.32 steps 3 and 6):
-/// `PushThis; key; value; DefineField; Pop; ReturnUndefined`.  Defining
-/// inside the function keeps the computed key a local of the function
-/// while the initializer runs.  `span` is the member's span, the key of the
-/// field's `FieldInitializer` scope.
-fn compile_field_initializer(
+/// Compile a field's initializer.  Stack: `[key]` → `[key value]` for a public
+/// field, `[]` → `[value]` for a private one.
+fn compile_field_value(
+    fc: &mut FunctionCompiler,
     prog: &Program,
     analysis: &ScopeAnalysis,
     func_scopes: &mut [FunctionScope],
-    field: &StaticField<'_>,
+    field: &Field<'_>,
     value: NodeId<Expr>,
-    span: crate::span::Span,
-) -> Result<CompiledFunction, CompileError> {
-    let child_func_idx = find_func_scope_for_span(analysis, ScopeKind::FieldInitializer, span)
-        .ok_or_else(|| CompileError {
-            kind: CompileErrorKind::Syntax,
-            message: format!("no function scope found for field initializer span {span:?}"),
-        })?;
-    let root_scope_idx = analysis.function_roots[child_func_idx];
-    let mut child_fc = FunctionCompiler::new(child_func_idx, root_scope_idx, true);
-    let computed = matches!(
-        field,
-        StaticField::Public {
-            key_slot: Some(_),
-            ..
-        }
-    );
-    let param_count = u16::from(computed);
-    initialize_var_slots(&mut child_fc, func_scopes, usize::from(param_count));
-
-    let fc = &mut child_fc;
-    fc.emit(Op::PushThis); //                              [this]
-    if computed {
-        // The parameter slot of the analysis's placeholder.
-        fc.emit_u16(Op::GetLocal, 0); //                   [this key]
-    } else {
-        push_key(fc, prog, analysis, func_scopes, field)?; // [this key] ([this] if private)
-    }
+) -> Result<(), CompileError> {
     let anonymous = anonymous_definition(prog, value);
     // §10.2.9 SetFunctionName step 3: a private name names a function after
     // its description, `#` included.  The property key stays the bare name,
     // so the description goes above it while the value is named.
     let private_description = match (field, anonymous) {
-        (StaticField::Private(name), Some(_)) => {
+        (Field::Private(name), Some(_)) => {
             let mut description = vec![u16::from(b'#')];
             description.extend_from_slice(prog.interner.get(*name));
             let idx = fc.add_name_u16(&description)?;
-            fc.emit_u32(Op::PushConst, idx); //            [this description]
+            fc.emit_u32(Op::PushConst, idx); //            [key description]
             true
         }
         _ => false,
@@ -220,15 +270,48 @@ fn compile_field_initializer(
             fc.emit(Op::SetFunctionName);
         }
         None => compile_expr(fc, prog, analysis, func_scopes, value)?,
-    } //                                                   [this key value]
+    } //                                                   [key value]
     if private_description {
         fc.emit_u8(Op::PopUnder, 1);
     }
-    emit_definition(fc, prog, field)?; //                  [this]
-    fc.emit(Op::Pop);
+    Ok(())
+}
+
+/// Compile the function that defines `fields` in order on its `this`: for each
+/// `PushThis; key; value; DefineField; Pop`, then `ReturnUndefined`.  Its
+/// parameters are the computed keys, so each stays a local of the function
+/// while the initializers run.  `span` is the key of the `FieldInitializer`
+/// scope: the member's span for a static field, the class's for the instance
+/// fields.
+///
+/// VM-defined: the spec makes a function of each initializer (ECMA-262
+/// §15.7.10 steps 2.a-2.f) and defines the field outside it (§7.3.32 steps 3
+/// and 6).  Script cannot tell: it never gets the function, and an initializer
+/// has no bindings of its own.
+fn compile_field_initializer(
+    prog: &Program,
+    analysis: &ScopeAnalysis,
+    func_scopes: &mut [FunctionScope],
+    fields: &[(Field<'_>, Option<NodeId<Expr>>)],
+    param_count: u16,
+    span: crate::span::Span,
+) -> Result<CompiledFunction, CompileError> {
+    let child_func_idx = find_func_scope_for_span(analysis, ScopeKind::FieldInitializer, span)
+        .ok_or_else(|| CompileError {
+            kind: CompileErrorKind::Syntax,
+            message: format!("no function scope found for field initializer span {span:?}"),
+        })?;
+    let root_scope_idx = analysis.function_roots[child_func_idx];
+    let mut fc = FunctionCompiler::new(child_func_idx, root_scope_idx, true);
+    initialize_var_slots(&mut fc, func_scopes, usize::from(param_count));
+    for (field, value) in fields {
+        fc.emit(Op::PushThis);
+        define_field(&mut fc, prog, analysis, func_scopes, field, *value)?;
+        fc.emit(Op::Pop);
+    }
     fc.emit(Op::ReturnUndefined);
 
-    let mut compiled = child_fc.finish(&func_scopes[child_func_idx])?;
+    let mut compiled = fc.finish(&func_scopes[child_func_idx])?;
     compiled.param_count = param_count;
     Ok(compiled)
 }
@@ -279,7 +362,7 @@ fn in_field_initializer(fc: &FunctionCompiler, analysis: &ScopeAnalysis) -> bool
 /// VM-defined: the grammar passes `[?Yield, ?Await]` on to the initializer
 /// (ECMA-262 §15.7.1 `FieldDefinition`), but the initializer is evaluated as
 /// a function that is neither a generator nor async, which has nowhere to
-/// suspend.  Class evaluation throws a TypeError the surrounding code can
+/// suspend.  The initializer throws a TypeError the surrounding code can
 /// catch.  The operand stays on the stack, as the expression's value would,
 /// for the unreachable code after the throw.
 pub(super) fn throw_if_suspending_in_field_initializer(

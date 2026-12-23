@@ -211,13 +211,11 @@ pub enum ObjectKind {
     /// A Promise (ECMA-262 §27.5).  Holds the state machine (status + result)
     /// and reaction lists; reactions are drained via the microtask queue.
     Promise(PromiseState),
-    /// Resolve/reject function bound to a specific Promise capability
-    /// (ECMA-262 CreateResolvingFunctions).  Created synchronously by `new Promise(executor)`
-    /// and handed to the executor; settling is idempotent because subsequent
-    /// invocations see `status != Pending` and become no-ops.
+    /// ECMA-262 §27.5.1.3. Both functions share one promiseOrEmpty.
     PromiseResolver {
-        /// The Promise this function settles.
-        promise: ObjectId,
+        promise: std::rc::Rc<std::cell::Cell<Option<ObjectId>>>,
+        /// Jobs continue an already claimed resolution with a fresh pair.
+        continuation: bool,
         /// Which side — `true` for reject, `false` for resolve.
         is_reject: bool,
     },

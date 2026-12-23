@@ -263,17 +263,15 @@ fn a_grid_button_keeps_its_natural_height() {
     ));
 }
 
-/// A hidden `<input>` laid out as a block keeps its natural size zero
-/// (`elidex_form::form_intrinsic_size`): its specified `height` and red background make no
-/// band. That it has no box at all (HTML §15.3.1) is `#11-ua-sheet-hidden-elements-incomplete`.
+/// HTML §15.3.1. Even a block declaration cannot create a box or paint a band.
 #[test]
-fn a_block_hidden_input_has_no_width() {
+fn a_block_hidden_input_has_no_box() {
     let p = page(
         "<div style='width: 400px'><input id='h' type='hidden' style='display: block; \
          padding: 0; border: 0; height: 10px; background: red'></div>",
         "",
     );
-    assert_eq!(size_of(&p, "h").width, 0.0);
+    assert!(rect_of(&p, "h").is_none());
     let painted: Vec<_> = p
         .display_list
         .iter()

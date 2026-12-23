@@ -29,7 +29,7 @@
 //!   `ReadableStream` global / prototype.
 //! - [`controller`] — pull pump, controller mutators
 //!   (`enqueue` / `close` / `error`), reader-delivery loops
-//!   (`deliver_pending_reads`, `reject_pending_reads`,
+//!   (`pull_steps`, `reject_pending_reads`,
 //!   `deliver_close_to_reader`), and registration of the
 //!   `ReadableStreamDefaultController` prototype.
 //! - [`reader`] — `getReader`, `ReadableStreamDefaultReader`
@@ -117,7 +117,7 @@ pub(crate) struct ReadableStreamState {
     pub(crate) reader_id: Option<ObjectId>,
     /// Pending chunks awaiting a reader, paired with the
     /// `size(chunk)` value computed at enqueue time.  Storing the
-    /// per-chunk size lets `deliver_pending_reads` decrement
+    /// per-chunk size lets `pull_steps` decrement
     /// `queue_total_size` by the *exact* contribution this chunk
     /// added — without it, a custom size algorithm (e.g.
     /// `ByteLengthQueuingStrategy`) would invert the

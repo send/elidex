@@ -341,6 +341,15 @@ pub enum Op {
     /// §7.3.6 CreateDataPropertyOrThrow (a field's definition, §7.3.32
     /// DefineField step 6.b). `[object key value -- object]`
     DefineField,
+    /// Operand: u16 (N, the number of computed keys). Record a class's public
+    /// instance fields on its constructor (ECMA-262 §15.7.14
+    /// ClassDefinitionEvaluation step 30). `[ctor key1..keyN init -- ctor]`
+    SetInstanceElements,
+    /// Define the active class constructor's public instance fields on its
+    /// `this` (ECMA-262 §7.3.33 InitializeInstanceElements step 4), by calling
+    /// the function `SetInstanceElements` recorded.  Does nothing for a class
+    /// without one. `[ -- undefined]`
+    InitializeFields,
     /// Operand: u8 (argc). `[arg0..argN -- this]`
     ///
     /// `new.target` is NOT a stack operand — the dispatcher reads it
@@ -451,14 +460,16 @@ impl Op {
             // and MakeSuperPropertyReference (`super.x` / `super[x]`; the
             // three stubs read nothing at dispatch today, but the spec
             // operation calls GetThisEnvironment; the stubs are slot
-            // `#11-step9-class-extras`).
+            // `#11-step9-class-extras`).  InitializeFields takes the record's
+            // `this` and function (SuperCall steps 10 / 12).
             Self::PushThis
             | Self::NewTarget
             | Self::SuperCall
             | Self::SuperCallSpread
             | Self::GetSuperProp
             | Self::SetSuperProp
-            | Self::GetSuperElem => ThisEnvRead::Reads,
+            | Self::GetSuperElem
+            | Self::InitializeFields => ThisEnvRead::Reads,
 
             // Creates the child function its u32 constant names: reads iff
             // that child is an arrow that observes the record.
@@ -583,6 +594,7 @@ impl Op {
             | Self::CreateClass
             | Self::DefineMethod
             | Self::DefineField
+            | Self::SetInstanceElements
             | Self::SetPrototype
             | Self::AssertConstructor
             | Self::CreateArguments
@@ -691,6 +703,7 @@ impl Op {
             | Self::ForInIterator
             | Self::ForInNext
             | Self::CreateArguments
+            | Self::InitializeFields
             | Self::SetPrototype
             | Self::AssertConstructor
             | Self::IncrementNumeric
@@ -717,6 +730,7 @@ impl Op {
             | Self::GetUpvalue
             | Self::SetUpvalue
             | Self::GetModuleVar
+            | Self::SetInstanceElements
             | Self::ObjectRest => 2,
             Self::IncLocal | Self::DecLocal => 3,
             Self::PushConst

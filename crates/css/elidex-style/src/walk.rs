@@ -426,7 +426,7 @@ fn walk_shadow_tree(
     };
 
     // Build shadow stylesheet list: UA + shadow-internal only.
-    let ua = crate::ua::ua_stylesheet();
+    let ua = crate::ua::for_document(dom);
     let shadow_ctx = ShadowWalkContext {
         root,
         host,

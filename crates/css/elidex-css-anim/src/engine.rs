@@ -40,6 +40,8 @@ use std::sync::Arc;
 pub struct KeyframeTarget<'a> {
     /// Computed values supplying implicit boundary keyframes.
     pub underlying: Option<&'a HashMap<String, elidex_plugin::CssValue>>,
+    /// Line-height basis of vertical-align on this target.
+    pub line_height: f32,
     /// References for ordinary length endpoints.
     pub lengths: &'a elidex_plugin::ResolveContext,
     /// References for font-size endpoints, including the flat-tree parent's font.

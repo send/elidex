@@ -9,7 +9,7 @@
 use cssparser::{Parser, Token};
 use elidex_plugin::{CssValue, LengthUnit};
 
-use elidex_plugin::css_resolve::strict::parse_non_negative_length_or_percentage;
+use elidex_plugin::css_resolve::strict::parse_scalar_box_length;
 
 use super::{single_decl, Declaration};
 
@@ -51,7 +51,7 @@ pub(crate) fn parse_track_size(input: &mut Parser) -> Result<CssValue, ()> {
     }
 
     // Fall back to length/percentage.
-    parse_non_negative_length_or_percentage(input)
+    parse_scalar_box_length(input)
 }
 
 /// Parse an `<fr>` dimension value.
@@ -105,7 +105,7 @@ fn parse_track_breadth(input: &mut Parser) -> Result<CssValue, ()> {
     }
 
     // Fall back to length/percentage.
-    parse_non_negative_length_or_percentage(input)
+    parse_scalar_box_length(input)
 }
 
 /// Result from parsing a `repeat()` function.
@@ -370,8 +370,7 @@ fn parse_repeat(input: &mut Parser) -> Result<RepeatResult, ()> {
 ///   - `minmax(<inflexible-breadth>, <fixed-breadth>)` — any non-fr min OK if max is fixed
 fn is_fixed_track_value(v: &CssValue) -> bool {
     match v {
-        CssValue::Length(_, unit) => *unit != LengthUnit::Fr,
-        CssValue::Percentage(_) => true,
+        _ if is_fixed_breadth_value(v) => true,
         CssValue::List(items)
             if items.first() == Some(&CssValue::Keyword("minmax".into())) && items.len() == 3 =>
         {
@@ -393,6 +392,7 @@ fn is_fixed_track_value(v: &CssValue) -> bool {
 /// `fr` units are not fixed.
 fn is_fixed_breadth_value(v: &CssValue) -> bool {
     match v {
+        CssValue::Calc(expr) => !expr.contains_percentage(),
         CssValue::Length(_, unit) => *unit != LengthUnit::Fr,
         CssValue::Percentage(_) => true,
         _ => false,
@@ -629,6 +629,19 @@ mod tests {
             }
         } else {
             panic!("expected List with auto-repeat marker");
+        }
+    }
+
+    #[test]
+    fn repeat_accepts_fixed_math() {
+        for mode in ["auto-fill", "auto-fit"] {
+            for track in ["max(10px,2em)", "minmax(max(10px,2em),1fr)"] {
+                assert!(
+                    !parse_template(&format!("repeat({mode},{track})")).is_empty(),
+                    "{track}"
+                );
+            }
+            assert!(parse_template(&format!("repeat({mode},min(10%,2em))")).is_empty());
         }
     }
 

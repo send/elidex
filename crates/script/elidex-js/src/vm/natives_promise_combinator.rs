@@ -18,39 +18,15 @@ use super::VmInner;
 // Combinators: Promise.all / allSettled / race / any + prototype.finally
 // ---------------------------------------------------------------------------
 
-/// Allocate a fresh `PromiseCombinatorState` object.  Pre-fills `values`
-/// with `Undefined` placeholders so each step can write its own slot
-/// without further resizing.
-///
-/// # Safety invariant
-///
-/// Must be called from a native-dispatch context with `vm.gc_enabled ==
-/// false`.  The returned `ObjectId` is held only in a Rust local until the
-/// caller threads it into a step object that itself lives on the heap; if
-/// the GC were to run before the step is wired up, the state object would
-/// be collected while still logically in use, leading to use-after-free
-/// when a later step dereferences its `state` field.  The
-/// `interpreter_call.rs::call_dispatch` paths that drive combinator execution already
-/// save/restore `gc_enabled`; the `debug_assert` below catches any future
-/// caller that skips that dance.
-fn alloc_combinator_state(
-    vm: &mut VmInner,
-    kind: CombinatorKind,
-    result: ObjectId,
-    total: u32,
-) -> ObjectId {
-    debug_assert!(
-        !vm.gc_enabled,
-        "alloc_combinator_state must run with GC disabled (native dispatch only)"
-    );
-    let placeholder = vec![JsValue::Undefined; total as usize];
+/// ECMA-262 §§27.5.4.1.2, 27.5.4.2.1 and 27.5.4.3.1. One count
+/// belongs to the iterator until exhaustion, even for a synchronous then.
+fn alloc_combinator_state(vm: &mut VmInner, kind: CombinatorKind, result: ObjectId) -> ObjectId {
     vm.alloc_object(Object {
         kind: ObjectKind::PromiseCombinatorState(PromiseCombinatorState {
             kind,
             result,
-            values: placeholder,
-            remaining: total,
-            total,
+            values: Vec::new(),
+            remaining: 1,
             settled: false,
         }),
         storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
@@ -59,21 +35,9 @@ fn alloc_combinator_state(
     })
 }
 
-/// Allocate a step object as a standalone callable.
-///
-/// # Safety invariant
-///
-/// Same as [`alloc_combinator_state`]: must be called with
-/// `vm.gc_enabled == false`.  The step carries its `state` ObjectId as an
-/// inline field, so the state is kept alive once the step is reachable —
-/// but between allocations inside `run_combinator`'s loop, neither the
-/// freshly-allocated step nor the state is rooted through the object
-/// graph.  Running GC in that window would collect them.
+/// The iteration scope roots the state during allocation.
+#[inline]
 fn alloc_step(vm: &mut VmInner, step: PromiseCombinatorStep) -> ObjectId {
-    debug_assert!(
-        !vm.gc_enabled,
-        "alloc_step must run with GC disabled (native dispatch only)"
-    );
     let proto = vm.function_prototype;
     vm.alloc_object(Object {
         kind: ObjectKind::PromiseCombinatorStep(step),
@@ -92,104 +56,62 @@ pub(super) fn step_combinator(
 ) -> Result<JsValue, VmError> {
     use PromiseCombinatorStep as Step;
 
-    let state_id = match step {
-        Step::AllFulfill { state, .. }
-        | Step::AllReject { state }
-        | Step::AllSettledFulfill { state, .. }
-        | Step::AllSettledReject { state, .. }
-        | Step::AnyFulfill { state }
-        | Step::AnyReject { state, .. } => state,
+    let (state_id, index) = match step {
+        Step::AllFulfill { state, index }
+        | Step::AllSettledFulfill { state, index }
+        | Step::AllSettledReject { state, index }
+        | Step::AnyReject { state, index } => (state, index as usize),
     };
-
-    match step {
-        Step::AllFulfill { index, .. } => {
-            let (result, finished, values) = {
-                let ObjectKind::PromiseCombinatorState(state) =
-                    &mut vm.get_object_mut(state_id).kind
-                else {
-                    return Ok(JsValue::Undefined);
-                };
-                if state.settled {
-                    return Ok(JsValue::Undefined);
-                }
-                state.values[index as usize] = value;
-                state.remaining -= 1;
-                if state.remaining == 0 {
-                    state.settled = true;
-                    (state.result, true, std::mem::take(&mut state.values))
-                } else {
-                    (state.result, false, Vec::new())
-                }
-            };
-            if finished {
-                let arr = vm.create_array_object(values);
-                let _ = settle_promise(vm, result, false, JsValue::Object(arr));
-            }
-        }
-        Step::AllReject { .. } => {
-            let result = {
-                let ObjectKind::PromiseCombinatorState(state) =
-                    &mut vm.get_object_mut(state_id).kind
-                else {
-                    return Ok(JsValue::Undefined);
-                };
-                if state.settled {
-                    return Ok(JsValue::Undefined);
-                }
-                state.settled = true;
-                state.result
-            };
-            let _ = settle_promise(vm, result, true, value);
-        }
-        Step::AllSettledFulfill { index, .. } => {
-            let entry = make_settled_entry(vm, true, value);
-            settle_all_settled_slot(vm, state_id, index, entry);
-        }
-        Step::AllSettledReject { index, .. } => {
-            let entry = make_settled_entry(vm, false, value);
-            settle_all_settled_slot(vm, state_id, index, entry);
-        }
-        Step::AnyFulfill { .. } => {
-            let result = {
-                let ObjectKind::PromiseCombinatorState(state) =
-                    &mut vm.get_object_mut(state_id).kind
-                else {
-                    return Ok(JsValue::Undefined);
-                };
-                if state.settled {
-                    return Ok(JsValue::Undefined);
-                }
-                state.settled = true;
-                state.result
-            };
-            let _ = settle_promise(vm, result, false, value);
-        }
-        Step::AnyReject { index, .. } => {
-            let (result, finished, errors) = {
-                let ObjectKind::PromiseCombinatorState(state) =
-                    &mut vm.get_object_mut(state_id).kind
-                else {
-                    return Ok(JsValue::Undefined);
-                };
-                if state.settled {
-                    return Ok(JsValue::Undefined);
-                }
-                state.values[index as usize] = value;
-                state.remaining -= 1;
-                if state.remaining == 0 {
-                    state.settled = true;
-                    (state.result, true, std::mem::take(&mut state.values))
-                } else {
-                    (state.result, false, Vec::new())
-                }
-            };
-            if finished {
-                let agg = build_aggregate_error(vm, errors);
-                let _ = settle_promise(vm, result, true, agg);
-            }
-        }
+    let ObjectKind::PromiseCombinatorState(state) = &mut vm.get_object_mut(state_id).kind else {
+        unreachable!()
+    };
+    if state.settled {
+        return Ok(JsValue::Undefined);
     }
+    // A custom then can call either callback repeatedly. An unfilled
+    // slot is the shared alreadyCalled flag, including for undefined.
+    if !state.values[index].is_empty() {
+        return Ok(JsValue::Undefined);
+    }
+    if matches!(
+        step,
+        Step::AllSettledFulfill { .. } | Step::AllSettledReject { .. }
+    ) {
+        let entry = make_settled_entry(vm, matches!(step, Step::AllSettledFulfill { .. }), value);
+        let ObjectKind::PromiseCombinatorState(state) = &mut vm.get_object_mut(state_id).kind
+        else {
+            unreachable!()
+        };
+        state.values[index] = entry;
+    } else {
+        state.values[index] = value;
+    }
+    finish_one(vm, state_id);
     Ok(JsValue::Undefined)
+}
+
+/// Shared completion for both an element and iterator exhaustion.
+#[inline]
+fn finish_one(vm: &mut VmInner, id: ObjectId) {
+    let ObjectKind::PromiseCombinatorState(state) = &mut vm.get_object_mut(id).kind else {
+        unreachable!()
+    };
+    state.remaining -= 1;
+    // PerformPromiseRace (§27.5.4.5.1) returns the pending capability at
+    // exhaustion. Only its resolving functions can choose a winner.
+    if state.remaining != 0 || state.settled || state.kind == CombinatorKind::Race {
+        return;
+    }
+    state.settled = true;
+    let result = state.result;
+    let reject = state.kind == CombinatorKind::Any;
+    let values = std::mem::take(&mut state.values);
+    let output = if reject {
+        build_aggregate_error(vm, values)
+    } else {
+        JsValue::Object(vm.create_array_object(values))
+    };
+    let _ = settle_promise(vm, result, reject, output);
 }
 
 /// Build a `{status: ..., value|reason: ...}` result object used by
@@ -219,33 +141,6 @@ fn make_settled_entry(vm: &mut VmInner, fulfilled: bool, value: JsValue) -> JsVa
         PropertyAttrs::DATA,
     );
     JsValue::Object(obj)
-}
-
-/// Shared tail for `AllSettledFulfill` / `AllSettledReject`: write the
-/// `{status,value|reason}` entry at `index`, dec the counter, and resolve
-/// when every slot has arrived.
-fn settle_all_settled_slot(vm: &mut VmInner, state_id: ObjectId, index: u32, entry: JsValue) {
-    let (result, finished, values) = {
-        let ObjectKind::PromiseCombinatorState(state) = &mut vm.get_object_mut(state_id).kind
-        else {
-            return;
-        };
-        if state.settled {
-            return;
-        }
-        state.values[index as usize] = entry;
-        state.remaining -= 1;
-        if state.remaining == 0 {
-            state.settled = true;
-            (state.result, true, std::mem::take(&mut state.values))
-        } else {
-            (state.result, false, Vec::new())
-        }
-    };
-    if finished {
-        let arr = vm.create_array_object(values);
-        let _ = settle_promise(vm, result, false, JsValue::Object(arr));
-    }
 }
 
 /// Build an `AggregateError` for `Promise.any` when every input rejects.
@@ -301,159 +196,119 @@ fn build_aggregate_error(vm: &mut VmInner, errors: Vec<JsValue>) -> JsValue {
     JsValue::Object(obj)
 }
 
-/// Shared body for `Promise.all` / `allSettled` / `any` / `race`.  Reads
-/// the iterable, allocates a result promise + (optional) aggregator state,
-/// and subscribes per-item reactions via `.then(...)`.  `race` passes
-/// `None` for `kind` and uses outer resolve/reject directly.
+/// ECMA-262 §27.5.4. Each combinator returns its promise even on an
+/// abrupt iterator step. Closing on abrupt per-item work belongs to 9db.
 fn run_combinator(
     ctx: &mut NativeContext<'_>,
     args: &[JsValue],
-    kind: Option<CombinatorKind>,
+    kind: CombinatorKind,
 ) -> Result<JsValue, VmError> {
     let iterable = args.first().copied().unwrap_or(JsValue::Undefined);
-
-    let iterator = match ctx.vm.resolve_iterator(iterable)? {
-        Some(JsValue::Object(id)) => JsValue::Object(id),
-        Some(_) => return Err(VmError::type_error("@@iterator must return an object")),
-        None => {
-            return Err(VmError::type_error(
-                "Promise.<combinator> input is not iterable",
-            ))
-        }
-    };
-
     let result = create_promise(ctx.vm);
-    let (resolve, reject) = create_resolver_pair(ctx.vm, result);
-
-    // Collect all items into a buffer; step allocation needs to know
-    // `total` up front to pre-size the state's values vec.  This also
-    // matches the spec's eager `IteratorStep` loop — values are awaited
-    // via `.then` attachment, not pulled lazily.
-    let items = ctx.vm.collect_iterator(iterator)?;
-    let total = u32::try_from(items.len())
-        .map_err(|_| VmError::range_error("Promise combinator input exceeded u32 length limit"))?;
-
-    // Empty iterable: spec-specific resolution.  For all/allSettled, resolve
-    // immediately with []; for any, reject immediately with an empty
-    // AggregateError; for race, stay Pending forever (resolve/reject never
-    // called).  Returning eagerly also avoids allocating a no-op state.
-    if total == 0 {
-        match kind {
-            Some(CombinatorKind::All | CombinatorKind::AllSettled) => {
-                let empty = ctx.vm.create_array_object(Vec::new());
-                let _ = settle_promise(ctx.vm, result, false, JsValue::Object(empty));
-            }
-            Some(CombinatorKind::Any) => {
-                let agg = build_aggregate_error(ctx.vm, Vec::new());
-                let _ = settle_promise(ctx.vm, result, true, agg);
-            }
-            None => {} // race: stays pending
-        }
-        return Ok(JsValue::Object(result));
+    let mut roots = ctx.vm.push_stack_scope();
+    roots.stack.push(JsValue::Object(result));
+    if let Err(error) = iterate(&mut roots, iterable, kind, result) {
+        let reason = roots.vm_error_to_thrown(&error);
+        settle_promise(&mut roots, result, true, reason)?;
     }
-
-    match kind {
-        None => {
-            // race: attach outer resolve/reject to every input.
-            for item in items {
-                subscribe(ctx, item, resolve, reject, result)?;
-            }
-        }
-        Some(k) => {
-            let state = alloc_combinator_state(ctx.vm, k, result, total);
-            // Pre-allocate the shared reject step for `all` so every item
-            // shares the same `AllReject` callable (spec doesn't mandate
-            // identity but saving allocations makes per-iteration cheaper).
-            let shared_all_reject = if k == CombinatorKind::All {
-                Some(alloc_step(
-                    ctx.vm,
-                    PromiseCombinatorStep::AllReject { state },
-                ))
-            } else {
-                None
-            };
-            let shared_any_fulfill = if k == CombinatorKind::Any {
-                Some(alloc_step(
-                    ctx.vm,
-                    PromiseCombinatorStep::AnyFulfill { state },
-                ))
-            } else {
-                None
-            };
-
-            for (i, item) in items.into_iter().enumerate() {
-                let idx = u32::try_from(i).expect("items length already bounded by u32");
-                let (on_fulfilled_id, on_rejected_id) = match k {
-                    CombinatorKind::All => (
-                        alloc_step(
-                            ctx.vm,
-                            PromiseCombinatorStep::AllFulfill { state, index: idx },
-                        ),
-                        shared_all_reject.expect("AllReject step allocated above for All kind"),
-                    ),
-                    CombinatorKind::AllSettled => (
-                        alloc_step(
-                            ctx.vm,
-                            PromiseCombinatorStep::AllSettledFulfill { state, index: idx },
-                        ),
-                        alloc_step(
-                            ctx.vm,
-                            PromiseCombinatorStep::AllSettledReject { state, index: idx },
-                        ),
-                    ),
-                    CombinatorKind::Any => (
-                        shared_any_fulfill.expect("AnyFulfill step allocated above for Any kind"),
-                        alloc_step(
-                            ctx.vm,
-                            PromiseCombinatorStep::AnyReject { state, index: idx },
-                        ),
-                    ),
-                };
-                subscribe(ctx, item, on_fulfilled_id, on_rejected_id, result)?;
-            }
-        }
-    }
-
     Ok(JsValue::Object(result))
 }
 
-/// `item.then(on_fulfilled, on_rejected)` after `Promise.resolve(item)`
-/// normalisation.  Used by every combinator to wire per-item reactions
-/// onto the outer state machine.  `result` is the combinator's result
-/// promise: the owner a failed element step rejects (plan P0a-1 §5.5).
-fn subscribe(
-    ctx: &mut NativeContext<'_>,
-    item: JsValue,
-    on_fulfilled: ObjectId,
-    on_rejected: ObjectId,
+fn iterate(
+    vm: &mut VmInner,
+    iterable: JsValue,
+    kind: CombinatorKind,
     result: ObjectId,
 ) -> Result<(), VmError> {
-    // Normalise non-promise inputs via Promise.resolve.
-    let promise_id = if let JsValue::Object(id) = item {
-        if matches!(ctx.get_object(id).kind, ObjectKind::Promise(_)) {
-            id
-        } else {
-            let p = create_promise(ctx.vm);
-            let _ = settle_promise(ctx.vm, p, false, item);
-            p
+    use PromiseCombinatorStep as Step;
+    let iterator = vm
+        .resolve_iterator(iterable)?
+        .ok_or_else(|| VmError::type_error("Promise combinator input is not iterable"))?;
+    let (mut roots, next) = vm.root_iterator(iterator)?;
+    let state = alloc_combinator_state(&mut roots, kind, result);
+    roots.stack.push(JsValue::Object(state));
+    let (resolve, reject) = create_resolver_pair(&mut roots, result);
+    roots
+        .stack
+        .extend([JsValue::Object(resolve), JsValue::Object(reject)]);
+    let mut index = 0u32;
+    while let Some(item) = roots.iter_next_with_method(iterator, next)? {
+        if index as usize >= super::ops::DENSE_ARRAY_LEN_LIMIT {
+            return Err(roots.close_on_throw(
+                iterator,
+                VmError::range_error("iterable exceeds implementation limit"),
+            ));
         }
-    } else {
-        let p = create_promise(ctx.vm);
-        let _ = settle_promise(ctx.vm, p, false, item);
-        p
-    };
-    // Combinator per-item subscribers never observe the derived promise
-    // (settlement flows through the combinator state, not through a
-    // `.then` chain), so we skip the capability allocation; a failed
-    // element step rejects the result promise instead.
-    then_impl_internal(
-        ctx.vm,
-        promise_id,
-        Some(on_fulfilled),
-        Some(on_rejected),
-        ReactionTarget::Internal(ReactionOwner::Promise(result)),
-    )?;
+        let (promise, then) =
+            super::natives_promise_resolve::resolve_for_combinator(&mut roots, item)?;
+        // Native dispatch normally suppresses collection for the allocation
+        // window. Neither step allocation invokes script. The observable Get
+        // above and Call below each have their own unconditional roots.
+        let start = roots.stack.len();
+        if roots.gc_enabled {
+            roots.stack.extend([JsValue::Object(promise), then]);
+        }
+        let ObjectKind::PromiseCombinatorState(data) = &mut roots.get_object_mut(state).kind else {
+            unreachable!()
+        };
+        if kind != CombinatorKind::Race {
+            data.values.push(JsValue::Empty);
+            data.remaining += 1;
+        }
+        let fulfill = match kind {
+            CombinatorKind::All => alloc_step(&mut roots, Step::AllFulfill { state, index }),
+            CombinatorKind::AllSettled => {
+                alloc_step(&mut roots, Step::AllSettledFulfill { state, index })
+            }
+            CombinatorKind::Any | CombinatorKind::Race => resolve,
+        };
+        if roots.gc_enabled && kind == CombinatorKind::AllSettled {
+            roots.stack.push(JsValue::Object(fulfill));
+        }
+        let reject = match kind {
+            CombinatorKind::Any => alloc_step(&mut roots, Step::AnyReject { state, index }),
+            CombinatorKind::AllSettled => {
+                alloc_step(&mut roots, Step::AllSettledReject { state, index })
+            }
+            CombinatorKind::All | CombinatorKind::Race => reject,
+        };
+
+        subscribe(&mut roots, promise, then, fulfill, reject, result)?;
+        if roots.gc_enabled {
+            roots.stack.truncate(start);
+        }
+        index += 1;
+    }
+    finish_one(&mut roots, state);
     Ok(())
+}
+
+/// Invoke nextPromise.then before advancing the iterator. Keep the
+/// intrinsic subscription internal so failures still target the owner.
+#[inline]
+fn subscribe(
+    vm: &mut VmInner,
+    promise: ObjectId,
+    then: JsValue,
+    fulfill: ObjectId,
+    reject: ObjectId,
+    result: ObjectId,
+) -> Result<(), VmError> {
+    if Some(then) != vm.promise_then.map(JsValue::Object) {
+        vm.call_value(
+            then,
+            JsValue::Object(promise),
+            &[JsValue::Object(fulfill), JsValue::Object(reject)],
+        )?;
+        return Ok(());
+    }
+    then_impl_internal(
+        vm,
+        promise,
+        Some(fulfill),
+        Some(reject),
+        ReactionTarget::Internal(ReactionOwner::Promise(result)),
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -491,7 +346,7 @@ pub(super) fn native_promise_all(
     _this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    run_combinator(ctx, args, Some(CombinatorKind::All))
+    run_combinator(ctx, args, CombinatorKind::All)
 }
 
 /// `Promise.allSettled(iterable)` — §27.5.4.2
@@ -500,7 +355,7 @@ pub(super) fn native_promise_all_settled(
     _this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    run_combinator(ctx, args, Some(CombinatorKind::AllSettled))
+    run_combinator(ctx, args, CombinatorKind::AllSettled)
 }
 
 /// `Promise.race(iterable)` — §27.5.4.5
@@ -509,7 +364,7 @@ pub(super) fn native_promise_race(
     _this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    run_combinator(ctx, args, None)
+    run_combinator(ctx, args, CombinatorKind::Race)
 }
 
 /// `Promise.any(iterable)` — §27.5.4.3
@@ -518,7 +373,7 @@ pub(super) fn native_promise_any(
     _this: JsValue,
     args: &[JsValue],
 ) -> Result<JsValue, VmError> {
-    run_combinator(ctx, args, Some(CombinatorKind::Any))
+    run_combinator(ctx, args, CombinatorKind::Any)
 }
 
 /// `Promise.prototype.finally(onFinally)` — §27.5.5.3

@@ -45,6 +45,14 @@ pub(crate) fn op_yield_suspend(
         .generator
         .ok_or_else(|| VmError::internal("Yield/Await outside a coroutine frame"))?;
 
+    // Await (§27.10.5.3 step 2) can throw before suspension. Normalize
+    // in the live frame, including raw yields routed through the current
+    // async driver. Synchronous generators pass their values through.
+    let value = if async_wrapper(vm, gen_id).is_some() {
+        JsValue::Object(super::natives_promise_resolve::promise_resolve(vm, value)?)
+    } else {
+        value
+    };
     let mut frame = vm.frames.pop().expect("frame for Yield");
     let stack_slice: Vec<JsValue> = vm.stack.drain(frame.base..).collect();
 
@@ -571,7 +579,7 @@ pub(crate) fn drive_async_coroutine(
 
     match result {
         Ok((yielded_value, false)) => {
-            // Await: treat the yielded value as a Promise (auto-wrap).
+            // The live frame already performed PromiseResolve.
             // `AsyncDriverStep` dispatch in `interpreter_call.rs` does not
             // save/restore `gc_enabled` (user JS inside the resumed body
             // needs GC to keep running), so the intervening allocations
@@ -582,7 +590,9 @@ pub(crate) fn drive_async_coroutine(
             // the allocation + linkage window and restore on exit; once
             // `subscribe_then` has attached the step to the awaited
             // promise's reaction list, normal reachability takes over.
-            let awaited = super::natives_promise::promise_resolve(vm, yielded_value);
+            let JsValue::Object(awaited) = yielded_value else {
+                return Err(VmError::internal("missing awaited promise"));
+            };
             // Attach fulfil + reject continuation steps.
             let saved_gc_enabled = vm.gc_enabled;
             vm.gc_enabled = false;

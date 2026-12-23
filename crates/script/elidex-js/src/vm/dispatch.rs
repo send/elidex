@@ -1007,6 +1007,13 @@ impl VmInner {
                     // stay rooted until the property is defined.
                     self.op_define_computed(super::shape::PropertyAttrs::DATA, entry_frame_depth)?;
                 }
+                Op::SetInstanceElements => {
+                    let key_count = usize::from(self.read_u16_op());
+                    self.op_set_instance_elements(key_count)?;
+                }
+                // It only starts the call: an error here is a VM invariant
+                // violation, propagated and not made catchable.
+                Op::InitializeFields => self.op_initialize_fields()?,
                 Op::SetPrototype => {
                     // `[child parent -- child]` — set child.[[Prototype]] = parent.
                     // parent must be Object or Null. Used by class-chain setup
@@ -1112,19 +1119,16 @@ impl VmInner {
 
                 // ── Generator/Async ─────────────────────────────────
                 Op::Yield | Op::Await => {
-                    // Both Yield and Await suspend the current frame
-                    // identically — the driver (Generator.prototype.next
-                    // or the async coroutine driver) interprets the
-                    // yielded value.  The suspend mechanics live in
-                    // `natives_generator::op_yield_suspend` so the
-                    // dispatcher stays compact.
                     let value = self.pop()?;
-                    super::natives_generator::op_yield_suspend(
+                    if let Err(error) = super::natives_generator::op_yield_suspend(
                         self,
                         frame_idx,
                         value,
                         GeneratorStatus::SuspendedYield,
-                    )?;
+                    ) {
+                        self.throw_error(error, entry_frame_depth)?;
+                        continue;
+                    }
                     if self.frames.len() <= entry_frame_depth {
                         // resume_generator takes `generator_yielded` out
                         // of the VM to decide yield vs return; the raw

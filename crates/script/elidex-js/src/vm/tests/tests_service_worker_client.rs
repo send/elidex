@@ -859,3 +859,26 @@ fn teardown_document_drops_sw_registration_wrapper_so_reregister_is_valid() {
     );
     vm.unbind();
 }
+
+#[test]
+fn registration_then_getter_can_collect_before_second_waiter_settles() {
+    with_vm(|vm| {
+        let gc = vm.inner.create_native_function("gc", |ctx, _, _| {
+            ctx.vm.collect_garbage();
+            Ok(JsValue::Undefined)
+        });
+        vm.set_global("gc", JsValue::Object(gc));
+        vm.eval(
+            "globalThis.log='';
+             navigator.serviceWorker.register('sw.js').then(()=>log+='A');
+             navigator.serviceWorker.register('sw.js').then(()=>log+='B');
+             Object.defineProperty(Object.prototype,'then',{configurable:true,get(){
+                delete Object.prototype.then; log+='G'; gc();
+             }});",
+        )
+        .unwrap();
+        vm.drain_sw_client_requests();
+        deliver_registered(vm, SwState::Installing);
+        assert_eq!(eval_string(vm, "log"), "GAB");
+    });
+}

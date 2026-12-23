@@ -241,7 +241,7 @@ fn write_range(
 fn write_value(f: &mut fmt::Formatter<'_>, value: &RangeValue) -> fmt::Result {
     match value {
         RangeValue::Length { value, unit } => write!(f, "{}{}", fmt_num(*value), unit.as_str()),
-        RangeValue::Calc(expr) => write!(f, "calc({})", expr.to_css_string()),
+        RangeValue::Calc(expr) => f.write_str(&expr.math_css()),
         RangeValue::Ratio { num, den } => write!(f, "{} / {}", fmt_num(*num), fmt_num(*den)),
         RangeValue::Dppx(dppx) => {
             // MQ4 §5.1 defines the infinite resolution keyword. This serializer
@@ -454,6 +454,7 @@ mod tests {
         rt("(max-resolution: infinite)");
         // length-typed calc().
         rt("(min-width: calc(50px + 1em))");
+        rt("(min-width: max(20em, 10vw))");
     }
 
     #[test]

@@ -11,7 +11,7 @@ use super::super::super::value::{
     PropertyValue, StringId, VmError,
 };
 use super::super::super::{NativeFn, VmInner};
-use super::controller::{deliver_pending_reads, pull_if_needed};
+use super::controller::pull_steps;
 use super::{
     do_stream_cancel, require_stream_this, stream_state, ReadableStreamStateKind, ReaderState,
 };
@@ -83,7 +83,7 @@ fn initialise_default_reader(vm: &mut VmInner, reader_id: ObjectId, stream_id: O
         }
         ReadableStreamStateKind::Errored => {
             let stored = stream_state(vm, stream_id).stored_error;
-            let _ = settle_promise(vm, closed_promise, true, stored);
+            reject_closed(vm, closed_promise, stored);
         }
         ReadableStreamStateKind::Readable => {}
     }
@@ -249,18 +249,7 @@ fn native_reader_read(
         _ => {}
     }
 
-    // If a chunk is already queued, deliver synchronously (after
-    // queueing the promise on the reader so deliver_pending_reads
-    // pops it).  Otherwise the promise stays pending until a
-    // future `controller.enqueue` / `controller.close` /
-    // `controller.error`.
-    if let Some(reader_state) = vm.readable_stream_reader_states.get_mut(&id) {
-        reader_state.pending_read_promises.push_back(p);
-    }
-    deliver_pending_reads(vm, stream_id);
-    // Even if nothing was delivered, a queued read may now satisfy
-    // backpressure for `pull` — recompute pump.
-    pull_if_needed(vm, stream_id);
+    pull_steps(vm, stream_id, id, p);
     Ok(JsValue::Object(p))
 }
 
@@ -278,62 +267,52 @@ fn native_reader_release_lock(
     let Some(stream_id) = stream_id_opt else {
         return Ok(JsValue::Undefined);
     };
-    // Spec §4.3.5: reject any pending reads with TypeError, then
-    // unlock.
-    let pending: Vec<ObjectId> =
-        if let Some(reader_state) = ctx.vm.readable_stream_reader_states.get_mut(&id) {
-            std::mem::take(&mut reader_state.pending_read_promises)
-                .into_iter()
-                .collect()
-        } else {
-            Vec::new()
-        };
-    let mut roots = ctx.vm.root_promise_batch(pending.iter().copied());
-    for read_p in pending {
-        let err = VmError::type_error(
-            "Pending reader read was released before the stream produced a value",
-        );
-        let reason = roots.vm_error_to_thrown(&err);
-        let _ = settle_promise(&mut roots, read_p, true, reason);
-    }
-    drop(roots);
-    // Spec §4.3.4 ReadableStreamReaderGenericRelease step 1-2:
-    // - If stream state is "readable" → reject the *existing*
-    //   closedPromise (so `const p = r.closed; r.releaseLock();`
-    //   sees `p` reject — Copilot R10 finding).
-    // - Otherwise → replace closedPromise with a fresh rejected
-    //   Promise (the previous one was already settled on
-    //   close/error, so rejection is a no-op via the
-    //   already_resolved gate).
-    // We always do "reject prev + install fresh rejected" because
-    // settle_promise no-ops on settled promises, so the readable
-    // case naturally rejects the prev and the closed/errored
-    // case simply swaps in a new rejected one.  Anyone holding
-    // the prev reference observes the rejection in the readable
-    // case and observes the prior settlement otherwise (matching
-    // spec semantics either way).
-    let prev_closed = ctx
-        .vm
-        .readable_stream_reader_states
-        .get(&id)
-        .map(|s| s.closed_promise);
+    // Streams §4.9.3 ReadableStreamReaderGenericRelease steps 4–9.
+    let closed = if stream_state(ctx.vm, stream_id).state == ReadableStreamStateKind::Readable {
+        ctx.vm.readable_stream_reader_states[&id].closed_promise
+    } else {
+        let replacement = create_promise(ctx.vm);
+        ctx.vm
+            .readable_stream_reader_states
+            .get_mut(&id)
+            .expect("attached reader")
+            .closed_promise = replacement;
+        replacement
+    };
     let err = VmError::type_error("ReadableStream reader was released");
     let reason = ctx.vm.vm_error_to_thrown(&err);
-    if let Some(prev) = prev_closed {
-        let _ = settle_promise(ctx.vm, prev, true, reason);
-    }
-    let new_closed = create_promise(ctx.vm);
-    let _ = settle_promise(ctx.vm, new_closed, true, reason);
-    if let Some(reader_state) = ctx.vm.readable_stream_reader_states.get_mut(&id) {
-        reader_state.stream_id = None;
-        reader_state.closed_promise = new_closed;
-    }
+    reject_closed(ctx.vm, closed, reason);
+    let reader = ctx
+        .vm
+        .readable_stream_reader_states
+        .get_mut(&id)
+        .expect("attached reader");
+    reader.stream_id = None;
+    let pending = std::mem::take(&mut reader.pending_read_promises);
     if let Some(stream_state) = ctx.vm.readable_stream_states.get_mut(&stream_id) {
         if stream_state.reader_id == Some(id) {
             stream_state.reader_id = None;
         }
     }
+    // ReadableStreamDefaultReaderRelease steps 2–3 share one TypeError.
+    if !pending.is_empty() {
+        let mut roots = ctx.vm.root_promise_batch(pending.iter().copied());
+        let err = VmError::type_error("Pending read on a released reader");
+        let reason = roots.vm_error_to_thrown(&err);
+        for read in pending {
+            let _ = settle_promise(&mut roots, read, true, reason);
+        }
+    }
     Ok(JsValue::Undefined)
+}
+
+/// Streams §4.9.2 ReadableStreamError and §4.9.3 generic release
+/// handle the rejection before the host can report it.
+pub(super) fn reject_closed(vm: &mut VmInner, closed: ObjectId, reason: JsValue) {
+    if let ObjectKind::Promise(state) = &mut vm.get_object_mut(closed).kind {
+        state.handled = true;
+    }
+    let _ = settle_promise(vm, closed, true, reason);
 }
 
 fn native_reader_get_closed(
