@@ -10,9 +10,13 @@ use crate::token::{Keyword, TokenKind};
 use super::Parser;
 
 impl Parser<'_> {
-    /// Parse a primary expression and any member/call suffixes.
+    /// Parse a primary or `new` expression and any member/call suffixes.
     pub(super) fn parse_primary_and_suffix(&mut self) -> NodeId<Expr> {
-        let expr = self.parse_primary();
+        let expr = if matches!(self.at(), TokenKind::Keyword(Keyword::New)) {
+            self.parse_new_expression()
+        } else {
+            self.parse_primary()
+        };
         self.parse_suffix_loop(expr, true)
     }
 

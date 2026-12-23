@@ -831,3 +831,19 @@ fn yield_delegation_continues_on_the_next_line() {
         assert!(!parse(src).errors.is_empty(), "{src}");
     }
 }
+
+#[test]
+fn class_heritage_may_be_a_new_expression() {
+    for src in [
+        r"class C extends new B {}",
+        r"class C extends new B() {}",
+        r"class C extends new a.B().c {}",
+        r"new B().c;",
+    ] {
+        let out = parse(src);
+        assert!(out.errors.is_empty(), "{src}: {:?}", out.errors);
+    }
+    for src in [r"class C extends a = b {}", r"class C extends a => b {}"] {
+        assert!(!parse(src).errors.is_empty(), "{src}");
+    }
+}

@@ -236,11 +236,6 @@ impl Parser<'_> {
             TokenKind::Keyword(Keyword::Yield) if self.context.in_generator => {
                 self.parse_yield_expression(start)
             }
-            // new — apply suffix loop so `new Foo().bar` works
-            TokenKind::Keyword(Keyword::New) => {
-                let new_expr = self.parse_new_expression();
-                self.parse_suffix_loop(new_expr, true)
-            }
             // B5: #x in obj — private field membership test (ES2022)
             TokenKind::PrivateIdentifier(name) => {
                 self.advance();
