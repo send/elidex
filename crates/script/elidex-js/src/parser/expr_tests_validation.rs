@@ -494,6 +494,7 @@ fn proto_setter_duplicates_are_not_errors_in_cover_patterns() {
         "for ({__proto__:a,__proto__:b} of items) {}",
         "for ({__proto__:a,__proto__:b} in items) {}",
         "(({__proto__:a,__proto__:b})=>a);",
+        "async ({__proto__:a,__proto__:b}) => a;",
     ] {
         let out = parse_script(src);
         assert!(out.errors.is_empty(), "{src}: {:?}", out.errors);
@@ -506,6 +507,8 @@ fn proto_setter_duplicate_in_a_pattern_expression_is_still_an_error() {
         "({x:a={__proto__:1,__proto__:2}}=obj);",
         "({[{__proto__:1,__proto__:2}]:a}=obj);",
         "({x:{__proto__:1,__proto__:2}});",
+        "f({__proto__:1,__proto__:2});",
+        "async({__proto__:1,__proto__:2});",
     ] {
         let out = parse_script(src);
         assert!(
