@@ -174,6 +174,7 @@ pub fn enter_constructor(dom: &mut EcsDom, entity: Entity) {
 pub fn finalize_success(
     dom: &mut EcsDom,
     queues: &ElementQueues,
+    registry: &CustomElementRegistry,
     entity: Entity,
     observed_attributes: &[DomString],
 ) {
@@ -197,6 +198,7 @@ pub fn finalize_success(
             enqueue_reaction(
                 dom,
                 queues,
+                registry,
                 CustomElementReaction::AttributeChanged {
                     entity,
                     name,
@@ -207,7 +209,12 @@ pub fn finalize_success(
         }
     }
     if dom.is_connected(entity) {
-        enqueue_reaction(dom, queues, CustomElementReaction::Connected(entity));
+        enqueue_reaction(
+            dom,
+            queues,
+            registry,
+            CustomElementReaction::Connected(entity),
+        );
     }
 }
 

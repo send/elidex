@@ -10,6 +10,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use elidex_ecs::{EcsDom, Entity};
 use elidex_plugin::DomString;
 
+use crate::registry::{CustomElementRegistry, LifecycleCallback};
 use crate::state::CustomElementState;
 
 /// A custom element lifecycle reaction, queued on its element.
@@ -45,6 +46,18 @@ impl CustomElementReaction {
         match self {
             Self::Upgrade(e) | Self::Connected(e) | Self::Disconnected(e) => *e,
             Self::AttributeChanged { entity, .. } | Self::Adopted { entity, .. } => *entity,
+        }
+    }
+
+    /// The lifecycle callback that this reaction runs; `None` for an upgrade.
+    #[must_use]
+    pub fn callback(&self) -> Option<LifecycleCallback> {
+        match self {
+            Self::Upgrade(_) => None,
+            Self::Connected(_) => Some(LifecycleCallback::Connected),
+            Self::Disconnected(_) => Some(LifecycleCallback::Disconnected),
+            Self::Adopted { .. } => Some(LifecycleCallback::Adopted),
+            Self::AttributeChanged { .. } => Some(LifecycleCallback::AttributeChanged),
         }
     }
 }
@@ -94,12 +107,26 @@ impl ElementQueues {
 
 /// Queue `reaction` on its element and add the element to the innermost element
 /// queue (HTML §4.13.7 "enqueue an element on the appropriate element queue").
-/// An entity without a [`CustomElementState`] has no reactions.
-pub fn enqueue_reaction(dom: &EcsDom, queues: &ElementQueues, reaction: CustomElementReaction) {
+/// An entity without a [`CustomElementState`] has no reactions. Nothing is
+/// queued for a callback that the element's definition does not have ("enqueue
+/// a custom element callback reaction" step 4), so such a change does not give
+/// the element a place among the others.
+pub fn enqueue_reaction(
+    dom: &EcsDom,
+    queues: &ElementQueues,
+    registry: &CustomElementRegistry,
+    reaction: CustomElementReaction,
+) {
     let entity = reaction.target_entity();
     let Ok(mut state) = dom.world().get::<&mut CustomElementState>(entity) else {
         return;
     };
+    if let Some(callback) = reaction.callback() {
+        let definition = state.registry_key().and_then(|key| registry.get(key));
+        if !definition.is_some_and(|d| d.has_callback(callback)) {
+            return;
+        }
+    }
     state.reactions.push_back(reaction);
     queues.add(entity);
 }

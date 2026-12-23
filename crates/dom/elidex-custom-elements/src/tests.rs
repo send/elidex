@@ -311,12 +311,10 @@ fn setup_custom_el() -> (EcsDom, elidex_ecs::Entity, CustomElementRegistry) {
     assert!(dom.is_connected(el));
     let mut registry = CustomElementRegistry::new();
     registry
-        .define(CustomElementDefinition::new(
-            "x-el".to_string(),
-            1,
-            vec!["data-x".into()],
-            None,
-        ))
+        .define(
+            CustomElementDefinition::new("x-el".to_string(), 1, vec!["data-x".into()], None)
+                .with_callbacks(LifecycleCallback::ALL),
+        )
         .unwrap();
     (dom, el, registry)
 }
@@ -401,14 +399,29 @@ fn element_queues_take_only_what_is_above_the_mark() {
 
 #[test]
 fn reactions_are_queued_per_element_and_discarded_with_the_queues() {
-    let (mut dom, el, _registry) = setup_custom_el();
+    let (mut dom, el, registry) = setup_custom_el();
     let plain = dom.create_element_ownerless_fixture("p", elidex_ecs::Attributes::default());
     let queues = ElementQueues::default();
-    enqueue_reaction(&dom, &queues, CustomElementReaction::Connected(plain));
+    enqueue_reaction(
+        &dom,
+        &queues,
+        &registry,
+        CustomElementReaction::Connected(plain),
+    );
     assert_eq!(queues.length(), 0, "no state, no reaction");
 
-    enqueue_reaction(&dom, &queues, CustomElementReaction::Connected(el));
-    enqueue_reaction(&dom, &queues, CustomElementReaction::Disconnected(el));
+    enqueue_reaction(
+        &dom,
+        &queues,
+        &registry,
+        CustomElementReaction::Connected(el),
+    );
+    enqueue_reaction(
+        &dom,
+        &queues,
+        &registry,
+        CustomElementReaction::Disconnected(el),
+    );
     assert_eq!(queues.length(), 2);
     assert!(matches!(
         take_next_reaction(&dom, el),
@@ -421,9 +434,14 @@ fn reactions_are_queued_per_element_and_discarded_with_the_queues() {
 
 #[test]
 fn failed_upgrade_empties_the_reaction_queue_of_its_element() {
-    let (mut dom, el, _registry) = setup_custom_el();
+    let (mut dom, el, registry) = setup_custom_el();
     let queues = ElementQueues::default();
-    enqueue_reaction(&dom, &queues, CustomElementReaction::Connected(el));
+    enqueue_reaction(
+        &dom,
+        &queues,
+        &registry,
+        CustomElementReaction::Connected(el),
+    );
     finalize_failure(&mut dom, el);
     assert!(take_next_reaction(&dom, el).is_none());
     assert_eq!(queues.take_above(0), vec![el]);
@@ -652,12 +670,10 @@ fn u13_fixture() -> U13 {
     }
     let mut registry = CustomElementRegistry::new();
     registry
-        .define(CustomElementDefinition::new(
-            "x-el".to_string(),
-            1,
-            Vec::new(),
-            None,
-        ))
+        .define(
+            CustomElementDefinition::new("x-el".to_string(), 1, Vec::new(), None)
+                .with_callbacks(LifecycleCallback::ALL),
+        )
         .unwrap();
     let queues = Arc::new(ElementQueues::default());
     let consumer =

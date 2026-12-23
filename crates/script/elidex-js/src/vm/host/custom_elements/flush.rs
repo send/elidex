@@ -16,10 +16,10 @@
 
 use std::sync::PoisonError;
 
-use elidex_custom_elements::{CustomElementReaction, CustomElementState};
+use elidex_custom_elements::{CustomElementReaction, CustomElementState, LifecycleCallback};
 use elidex_ecs::Entity;
 
-use super::super::super::value::{JsValue, NativeContext, PropertyKey, VmError};
+use super::super::super::value::{JsValue, NativeContext, VmError};
 use super::super::super::VmInner;
 
 impl VmInner {
@@ -120,12 +120,10 @@ fn invoke_one(vm: &mut VmInner, reaction: CustomElementReaction) -> Result<(), V
             }
         }
         CustomElementReaction::Connected(entity) => {
-            let cb_sid = ctx.vm.well_known.connected_callback;
-            invoke_callback(&mut ctx, entity, cb_sid, &[]);
+            invoke_callback(&mut ctx, entity, LifecycleCallback::Connected, &[]);
         }
         CustomElementReaction::Disconnected(entity) => {
-            let cb_sid = ctx.vm.well_known.disconnected_callback;
-            invoke_callback(&mut ctx, entity, cb_sid, &[]);
+            invoke_callback(&mut ctx, entity, LifecycleCallback::Disconnected, &[]);
         }
         CustomElementReaction::AttributeChanged {
             entity,
@@ -144,8 +142,7 @@ fn invoke_one(vm: &mut VmInner, reaction: CustomElementReaction) -> Result<(), V
             // changes" step 2 pass the attribute namespace last. The reaction
             // carries no namespace yet (`#11-attribute-namespace-model`).
             let args = [JsValue::String(name_sid), old_val, new_val, JsValue::Null];
-            let cb_sid = ctx.vm.well_known.attribute_changed_callback;
-            invoke_callback(&mut ctx, entity, cb_sid, &args);
+            invoke_callback(&mut ctx, entity, LifecycleCallback::AttributeChanged, &args);
         }
         CustomElementReaction::Adopted {
             entity,
@@ -156,100 +153,51 @@ fn invoke_one(vm: &mut VmInner, reaction: CustomElementReaction) -> Result<(), V
             // HTML §4.13.7 invokes the callback with those arguments.
             // Each Document resolves to its wrapper as `ownerDocument`
             // does (the identity cache), so `n === node.ownerDocument`.
-            // `invoke_callback` reads `adoptedCallback` at reaction time, not
-            // once at `define()`: `#11-ce-lifecycle-callbacks-read-once-at-define`.
             let old = JsValue::Object(ctx.vm.create_element_wrapper(old_document));
             let new = JsValue::Object(ctx.vm.create_element_wrapper(new_document));
-            let cb_sid = ctx.vm.well_known.adopted_callback;
-            invoke_callback(&mut ctx, entity, cb_sid, &[old, new]);
+            invoke_callback(&mut ctx, entity, LifecycleCallback::Adopted, &[old, new]);
         }
     }
     Ok(())
 }
 
-/// Look up the named callback on `entity`'s constructor prototype and
-/// invoke it with `args` (this = the element wrapper). The VM logs
-/// errors to stderr and continues the drain. HTML §4.13.7 invokes the
-/// stored callback with exception behavior "report".
+/// Call the `callback` that `define()` stored for `entity`'s definition, with
+/// `args` (this = the element wrapper). The VM logs errors to stderr. HTML
+/// §4.13.7 invokes the callback with exception behavior "report".
 fn invoke_callback(
     ctx: &mut NativeContext<'_>,
     entity: Entity,
-    callback_sid: super::super::super::value::StringId,
+    callback: LifecycleCallback,
     args: &[JsValue],
 ) {
     let Some(host) = ctx.host_if_bound() else {
         return;
     };
-    let constructor_id_u64 = {
-        let dom = host.dom_shared();
-        let Ok(state) = dom.world().get::<&CustomElementState>(entity) else {
+    let constructor_id = {
+        let Ok(state) = host.dom_shared().world().get::<&CustomElementState>(entity) else {
             return;
         };
         if !matches!(state.state, elidex_custom_elements::CEState::Custom) {
             return;
         }
-        let Some(key) = state.registry_key() else {
-            return;
-        };
         let registry = host
             .ce_registry
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        match registry.get(key) {
-            Some(def) => def.constructor_id,
-            None => return,
-        }
-    };
-    let Some(constructor) = host.ce_constructors.get(&constructor_id_u64).copied() else {
-        return;
-    };
-    // Resolve `constructor.prototype.<callback_sid>` — present iff the
-    // CE class defines the lifecycle method.
-    let proto_key = PropertyKey::String(ctx.vm.well_known.prototype);
-    let proto_value = match ctx.vm.get_property_value(constructor, proto_key) {
-        Ok(v) => v,
-        Err(err) => {
-            // Log lookup failures to stderr just like callback exceptions.
-            eprintln!("[CE Callback Error] {}", err.message);
+        let Some(definition) = state.registry_key().and_then(|key| registry.get(key)) else {
             return;
-        }
+        };
+        definition.constructor_id
     };
-    let JsValue::Object(proto_obj) = proto_value else {
-        // HTML §4.13.4 `define` step 14.2 checks the prototype at
-        // definition time. The VM checks it again during dispatch.
-        eprintln!("[CE Callback Error] constructor.prototype is not an object");
+    let Some(function) = host
+        .ce_constructors
+        .get(&constructor_id)
+        .and_then(|c| c.callbacks[callback as usize])
+    else {
         return;
     };
-    let cb_value = match ctx
-        .vm
-        .get_property_value(proto_obj, PropertyKey::String(callback_sid))
-    {
-        Ok(v) => v,
-        Err(err) => {
-            eprintln!("[CE Callback Error] {}", err.message);
-            return;
-        }
-    };
-    // HTML §4.13.7 “enqueue a custom element callback reaction” step 4
-    // skips a null callback in the definition. The VM reads the property
-    // at dispatch and skips both undefined and null here
-    // (`#11-ce-lifecycle-callbacks-read-once-at-define`).
-    if matches!(cb_value, JsValue::Undefined | JsValue::Null) {
-        return;
-    }
-    let JsValue::Object(cb_id) = cb_value else {
-        // HTML §4.13.4 `define` step 14.4.2 converts values other than
-        // undefined to Function. Web IDL §3.2.19 step 1 rejects non-callable
-        // values with TypeError. Here the VM logs a diagnostic at dispatch.
-        eprintln!("[CE Callback Error] non-callable lifecycle property");
-        return;
-    };
-    if !ctx.vm.get_object(cb_id).kind.is_callable() {
-        eprintln!("[CE Callback Error] non-callable lifecycle property");
-        return;
-    }
     let wrapper_id = ctx.vm.create_element_wrapper(entity);
-    if let Err(err) = ctx.vm.call(cb_id, JsValue::Object(wrapper_id), args) {
+    if let Err(err) = ctx.vm.call(function, JsValue::Object(wrapper_id), args) {
         eprintln!("[CE Callback Error] {}", err.message);
     }
 }

@@ -175,7 +175,11 @@ pub(crate) fn invoke_upgrade(ctx: &mut NativeContext<'_>, entity: Entity) -> Res
             ));
         }
     };
-    let Some(constructor) = host.ce_constructors.get(&constructor_id).copied() else {
+    let Some(constructor) = host
+        .ce_constructors
+        .get(&constructor_id)
+        .map(|c| c.constructor)
+    else {
         // Invariant violation: registry's `prepare_upgrade` resolved
         // the definition by `constructor_id`, but the host-side
         // `ce_constructors` map (which stores the per-VM JS ObjectId
@@ -296,9 +300,11 @@ pub(crate) fn invoke_upgrade(ctx: &mut NativeContext<'_>, entity: Entity) -> Res
             }
             let host = ctx.host();
             let queues = Arc::clone(&host.ce_element_queues);
+            let registry = Arc::clone(&host.ce_registry);
             elidex_custom_elements::finalize_success(
                 host.dom(),
                 &queues,
+                &registry.lock().unwrap_or_else(PoisonError::into_inner),
                 entity,
                 &observed_attributes,
             );

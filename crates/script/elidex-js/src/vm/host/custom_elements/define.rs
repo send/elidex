@@ -5,10 +5,12 @@
 
 use std::sync::PoisonError;
 
-use elidex_custom_elements::{CustomElementDefinition, CustomElementReaction, DefineError};
+use elidex_custom_elements::{
+    CustomElementDefinition, CustomElementReaction, DefineError, LifecycleCallback,
+};
 
-use super::super::super::value::{JsValue, NativeContext, ObjectId, VmError};
-use super::require_ce_registry_receiver;
+use super::super::super::value::{JsValue, NativeContext, ObjectId, PropertyKey, VmError};
+use super::{require_ce_registry_receiver, CeCallbacks, CeConstructor};
 
 const MAX_OBSERVED_ATTRIBUTES: usize = 1000;
 
@@ -138,11 +140,20 @@ pub(crate) fn native_ce_define(
         ));
     }
 
-    // 4. HTML §4.13.4 `define` step 14.5 reads `constructor.observedAttributes`
-    //    only if the stored `attributeChangedCallback` is non-null. The VM
-    //    always reads it here, so even a class without that callback can
-    //    trigger a getter exception (`#11-ce-lifecycle-callbacks-read-once-at-define`).
-    let observed_attributes = read_observed_attributes(ctx, ctor_id)?;
+    // 4. HTML §4.13.4 `define` steps 8, 9 and 14. The getters that step 14
+    //    runs cannot define another element. The flag is cleared before an
+    //    exception of the step goes on.
+    if ctx.host().ce_definition_is_running {
+        return Err(VmError::dom_exception(
+            ctx.vm.well_known.dom_exc_not_supported_error,
+            "Failed to execute 'define' on 'CustomElementRegistry': \
+             another element definition is running.",
+        ));
+    }
+    ctx.host().ce_definition_is_running = true;
+    let read = read_definition(ctx, ctor_id);
+    ctx.host().ce_definition_is_running = false;
+    let (callbacks, observed_attributes) = read?;
 
     // 5. Register the definition (delegates name-validity check +
     //    duplicate-name check).  Allocate a fresh per-VM constructor
@@ -162,7 +173,13 @@ pub(crate) fn native_ce_define(
         .ce_next_constructor_id
         .checked_add(1)
         .expect("CE constructor ID counter overflow (2^64 defines in one VM)");
-    host.ce_constructors.insert(constructor_id_u64, ctor_id);
+    host.ce_constructors.insert(
+        constructor_id_u64,
+        CeConstructor {
+            constructor: ctor_id,
+            callbacks,
+        },
+    );
     // Reverse map for native_html_element_ctor's `new.target → constructor_id`
     // resolution. Populated + rolled back in lockstep with the forward map
     // so the bijection holds by construction (D-17b R2 G1 — replaces the
@@ -170,7 +187,12 @@ pub(crate) fn native_ce_define(
     host.ce_constructor_to_id
         .insert(ctor_id, constructor_id_u64);
     let definition =
-        CustomElementDefinition::new(name.clone(), constructor_id_u64, observed_attributes, None);
+        CustomElementDefinition::new(name.clone(), constructor_id_u64, observed_attributes, None)
+            .with_callbacks(
+                LifecycleCallback::ALL
+                    .into_iter()
+                    .filter(|&c| callbacks[c as usize].is_some()),
+            );
     let define_result = {
         let mut registry = host
             .ce_registry
@@ -239,10 +261,57 @@ fn read_extends_option(
     }
 }
 
+/// HTML §4.13.4 `define` steps 14.1–14.5: read the prototype and each lifecycle
+/// callback once, then `observedAttributes` if there is an
+/// `attributeChangedCallback`.
+fn read_definition(
+    ctx: &mut NativeContext<'_>,
+    ctor_id: ObjectId,
+) -> Result<(CeCallbacks, Vec<elidex_plugin::DomString>), VmError> {
+    let prototype = super::html_element::resolve_validated_prototype(ctx.vm, ctor_id)?;
+    let mut callbacks = CeCallbacks::default();
+    for callback in LifecycleCallback::ALL {
+        callbacks[callback as usize] = read_lifecycle_callback(ctx, prototype, callback)?;
+    }
+    let observed_attributes = if callbacks[LifecycleCallback::AttributeChanged as usize].is_some() {
+        read_observed_attributes(ctx, ctor_id)?
+    } else {
+        Vec::new()
+    };
+    Ok((callbacks, observed_attributes))
+}
+
+/// HTML §4.13.4 `define` step 14.4: the value of `callback` on `prototype`,
+/// converted to the Web IDL `Function` type (Web IDL §3.2.19). `None` for
+/// `undefined`; everything else that is not callable is a TypeError.
+fn read_lifecycle_callback(
+    ctx: &mut NativeContext<'_>,
+    prototype: ObjectId,
+    callback: LifecycleCallback,
+) -> Result<Option<ObjectId>, VmError> {
+    let names = &ctx.vm.well_known;
+    let name = match callback {
+        LifecycleCallback::Connected => names.connected_callback,
+        LifecycleCallback::Disconnected => names.disconnected_callback,
+        LifecycleCallback::Adopted => names.adopted_callback,
+        LifecycleCallback::AttributeChanged => names.attribute_changed_callback,
+    };
+    match ctx
+        .vm
+        .get_property_value(prototype, PropertyKey::String(name))?
+    {
+        JsValue::Undefined => Ok(None),
+        JsValue::Object(id) if ctx.vm.get_object(id).kind.is_callable() => Ok(Some(id)),
+        _ => Err(VmError::type_error(format!(
+            "Failed to execute 'define' on 'CustomElementRegistry': {} is not a function.",
+            ctx.vm.strings.get_utf8(name)
+        ))),
+    }
+}
+
 /// HTML §4.13.4 `define` step 14.5.2 converts every value except `undefined`
 /// to `sequence<DOMString>`. Web IDL §3.2.21 step 1 rejects `null` with a
-/// TypeError. The VM treats both `undefined` and `null` as an empty sequence
-/// (`#11-ce-lifecycle-callbacks-read-once-at-define`).
+/// TypeError.
 /// Preserve case and code units, including when deduplicating names.
 fn read_observed_attributes(
     ctx: &mut NativeContext<'_>,
@@ -251,7 +320,7 @@ fn read_observed_attributes(
     let observed_key =
         super::super::super::value::PropertyKey::String(ctx.vm.well_known.observed_attributes);
     let observed_val = ctx.vm.get_property_value(ctor_id, observed_key)?;
-    if matches!(observed_val, JsValue::Undefined | JsValue::Null) {
+    if matches!(observed_val, JsValue::Undefined) {
         return Ok(Vec::new());
     }
     let msgs = super::super::super::webidl_sequence::SeqMessages {
@@ -326,18 +395,18 @@ fn enqueue_upgrade_walk(ctx: &mut NativeContext<'_>, name: &str) {
     let Some(document) = host.document_entity_opt() else {
         return;
     };
-    let to_upgrade = {
-        let registry = host
-            .ce_registry
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let dom = host.dom_shared();
-        elidex_custom_elements::collect_upgrade_candidates(dom, document, &registry, name)
-    };
+    let registry = host
+        .ce_registry
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    let dom = host.dom_shared();
+    let to_upgrade =
+        elidex_custom_elements::collect_upgrade_candidates(dom, document, &registry, name);
     for entity in to_upgrade {
         elidex_custom_elements::enqueue_reaction(
-            host.dom_shared(),
+            dom,
             &host.ce_element_queues,
+            &registry,
             CustomElementReaction::Upgrade(entity),
         );
     }

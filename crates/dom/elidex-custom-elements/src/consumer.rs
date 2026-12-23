@@ -259,8 +259,17 @@ impl CustomElementReactionConsumer {
     }
 
     fn enqueue(&self, reactions: impl IntoIterator<Item = CustomElementReaction>, dom: &EcsDom) {
+        let mut reactions = reactions.into_iter().peekable();
+        if reactions.peek().is_none() {
+            return;
+        }
+        // Recovers from poison for the clone arm's sake.
+        let registry = self
+            .registry
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         for reaction in reactions {
-            enqueue_reaction(dom, &self.queues, reaction);
+            enqueue_reaction(dom, &self.queues, &registry, reaction);
         }
     }
 }

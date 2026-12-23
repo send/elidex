@@ -390,6 +390,113 @@ fn e6_one_elements_reactions_run_before_the_next_elements() {
     );
 }
 
+/// HTML §4.13.7 *enqueue a custom element callback reaction* step 4: a removal
+/// queues nothing for an element without a `disconnectedCallback`, so it gets
+/// its place in the element queue when it is inserted.
+#[test]
+fn e6b_an_element_without_the_callback_takes_no_place() {
+    assert_eq!(
+        during(
+            "customElements.define('x-one', class extends HTMLElement { \
+                 connectedCallback() { log.push('in'); } }); \
+             customElements.define('x-two', class extends HTMLElement { \
+                 disconnectedCallback() { log.push('out'); } }); \
+             globalThis.box = document.createElement('div'); globalThis.to = document.createElement('div'); \
+             box.append(document.createElement('x-one'), document.createElement('x-two')); \
+             document.body.append(box, to);",
+            "const r = document.createRange(); r.setStart(to, 0); r.insertNode(box);"
+        ),
+        "out,in"
+    );
+}
+
+/// The same step, and step 5.2 for an attribute that is not observed.
+#[test]
+fn e6c_nothing_is_queued_for_a_missing_callback_or_an_unobserved_attribute() {
+    on_page(|vm| {
+        let x = page_entity(vm, "x");
+        write(&mut vm.inner, x, "z", "1");
+        assert_eq!(vm.inner.element_queue_length(), 0);
+        let e = page_entity(
+            vm,
+            "customElements.define('x-ad', class extends HTMLElement { \
+                 static get observedAttributes() { return ['a']; } \
+                 adoptedCallback(o, n) { log.push(docName(o) + ' ' + docName(n)); } }); \
+             globalThis.e = document.createElement('x-ad'); document.body.append(e); e",
+        );
+        write(&mut vm.inner, e, "a", "1");
+        let body = page_entity(vm, "document.body");
+        assert!(vm
+            .host_data()
+            .expect("host data")
+            .dom()
+            .remove_child(body, e));
+        assert_eq!(vm.inner.element_queue_length(), 0);
+        assert_eq!(read(vm, "dp.adoptNode(e); log.join()"), "doc dp");
+    });
+}
+
+/// The definition alone holds a callback that the page took off the prototype.
+#[test]
+fn e13d_a_callback_survives_a_collection_after_it_left_the_prototype() {
+    assert_v_kept_at_every_collection(
+        "class C extends HTMLElement {} \
+         C.prototype.connectedCallback = () => { globalThis.v = 'kept'; }; \
+         customElements.define('x-c', C); delete C.prototype.connectedCallback; \
+         ARM; fill(); document.body.append(document.createElement('x-c')); v",
+    );
+}
+
+/// `define()` holds the prototype and the callbacks in Rust while it runs the
+/// next getter. It is a native, so no collection runs there (R5): the one that
+/// each getter asks for waits until `define()` is over.
+#[test]
+fn e13e_what_the_getters_of_define_return_survives() {
+    for prototype in [
+        "",
+        "Object.defineProperty(C, 'prototype', { get() { return ask(P); } });",
+    ] {
+        let script = format!(
+            "globalThis.log = []; globalThis.asked = 0; \
+             globalThis.ask = (v) => {{ __arm(1); fill(); asked += __pending(); return v; }}; \
+             class K extends HTMLElement {{ static get observedAttributes() {{ return ask(['a']); }} }} \
+             const C = K.bind(null); Object.setPrototypeOf(C, K); \
+             const P = K.prototype; \
+             Object.defineProperty(C, 'prototype', {{ value: P, configurable: true }}); \
+             ['connected', 'disconnected', 'adopted', 'attributeChanged'].forEach((n) => \
+                 Object.defineProperty(P, n + 'Callback', \
+                     {{ get() {{ return ask(() => log.push(n)); }} }})); \
+             {prototype} \
+             customElements.define('x-k', C); fill(); String(asked)"
+        );
+        on_page(|vm| {
+            vm.eval(JUNK).expect("junk");
+            let asked = if prototype.is_empty() { "5" } else { "6" };
+            assert_eq!(read(vm, &script), asked, "no collection ran in a getter");
+            assert!(
+                !vm.inner.force_gc_before_next_alloc,
+                "it ran after define()"
+            );
+            let k = page_entity(vm, "globalThis.k = document.createElement('p'); k");
+            // A bound constructor constructs its target, which is not the one
+            // that was defined; the element is made custom here.
+            let host = vm.host_data().expect("host data");
+            let state = elidex_custom_elements::CustomElementState::custom("x-k");
+            host.dom()
+                .world_mut()
+                .insert_one(k, state)
+                .expect("an entity");
+            assert_eq!(
+                read(
+                    vm,
+                    "document.body.append(k); k.setAttribute('a', 1); dp.adoptNode(k); log.join()"
+                ),
+                "connected,attributeChanged,disconnected,adopted"
+            );
+        });
+    }
+}
+
 #[test]
 fn e8_an_inner_exit_runs_the_older_reaction_of_its_element_first() {
     assert_eq!(
@@ -470,7 +577,12 @@ fn e12_a_failed_upgrade_drops_the_reactions_behind_it() {
                     new_value: Some("1".into()),
                 },
             ] {
-                enqueue_reaction(host.dom_shared(), &host.ce_element_queues, reaction);
+                enqueue_reaction(
+                    host.dom_shared(),
+                    &host.ce_element_queues,
+                    &host.ce_registry.lock().expect("registry"),
+                    reaction,
+                );
             }
         }
         vm.inner.flush_ce_reactions();

@@ -531,7 +531,8 @@ fn clone_node_propagates_customized_builtin_identity() {
 #[test]
 fn clone_node_does_not_copy_pending_custom_element_reactions() {
     use elidex_custom_elements::{
-        enqueue_reaction, take_next_reaction, CustomElementReaction, ElementQueues,
+        enqueue_reaction, take_next_reaction, CustomElementReaction, CustomElementRegistry,
+        ElementQueues,
     };
     let (mut dom, mut session) = setup();
     let el = dom.create_element_ownerless_fixture("my-x", Attributes::default());
@@ -541,7 +542,8 @@ fn clone_node_does_not_copy_pending_custom_element_reactions() {
     enqueue_reaction(
         &dom,
         &ElementQueues::default(),
-        CustomElementReaction::Connected(el),
+        &CustomElementRegistry::new(),
+        CustomElementReaction::Upgrade(el),
     );
     wrap(el, &mut session);
 

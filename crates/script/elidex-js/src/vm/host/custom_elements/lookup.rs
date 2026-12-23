@@ -38,8 +38,7 @@ pub(crate) fn native_ce_get(
     Ok(host
         .ce_constructors
         .get(&constructor_id_u64)
-        .copied()
-        .map_or(JsValue::Undefined, JsValue::Object))
+        .map_or(JsValue::Undefined, |c| JsValue::Object(c.constructor)))
 }
 
 pub(crate) fn native_ce_when_defined(
@@ -93,7 +92,8 @@ pub(crate) fn native_ce_when_defined(
         registry
             .get(&name)
             .map(|d| d.constructor_id)
-            .and_then(|cid| host.ce_constructors.get(&cid).copied())
+            .and_then(|cid| host.ce_constructors.get(&cid))
+            .map(|c| c.constructor)
     };
     if let Some(ctor_id) = ctor_id_opt {
         let promise = natives_promise::create_promise(ctx.vm);
@@ -174,10 +174,15 @@ pub(crate) fn native_ce_upgrade(
         });
     }
     let host = ctx.host();
+    let registry = host
+        .ce_registry
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
     for entity in candidates {
         elidex_custom_elements::enqueue_reaction(
             host.dom_shared(),
             &host.ce_element_queues,
+            &registry,
             elidex_custom_elements::CustomElementReaction::Upgrade(entity),
         );
     }

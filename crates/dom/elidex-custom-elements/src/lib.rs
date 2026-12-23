@@ -27,6 +27,7 @@ pub use reaction::{
 };
 pub use registry::{
     collect_upgrade_candidates, CustomElementDefinition, CustomElementRegistry, DefineError,
+    LifecycleCallback,
 };
 pub use state::{CEState, CustomElementState, RegistryAssociation};
 pub use upgrade::{

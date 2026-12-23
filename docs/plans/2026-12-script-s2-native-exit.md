@@ -1,7 +1,7 @@
 # S2: custom element reactions run before the method returns
 
 - Draft 4, 2026-12-23. Owner: L3. VM P4 reviewed the engine side of draft 1; its points are worked in. Draft 3 adds the second place of the exit (§2 item 4b), and draft 4 the third (item 4c), both found when the code was read again. Part of `2026-12-script-element-umbrella.md` (§5, §6 row S2).
-- Closes `#11-ce-reactions-method-scope-drain` and `#11-ce-element-queue-grouping`.
+- Closes `#11-ce-reactions-method-scope-drain`, `#11-ce-element-queue-grouping` and `#11-ce-lifecycle-callbacks-read-once-at-define` (§2 item 7, added after the code gate).
 - Its prerequisites have landed: S1 (#1091) and the stack guard's PR-1a (#1079), which covers recursion through natives. It should land before VM P4's microtask PR 2 and before R-JS-3, which rewrites `invoke_upgrade`.
 - Base for code cites: `34937f76f`; §2 item 4b was read at `742501bef`, item 4c and the callers of R5 at `2b436600b`. Everything here was read, not run.
 
@@ -35,6 +35,12 @@ The reactions of all elements also sit in one flat list. HTML gives each element
    the reactions of all of them run when the exported function returns. A module's start function runs inside a native or a task, which have their exit or checkpoint.
 5. **The checkpoint stays for the backup queue**: `flush_ce_reactions` becomes 3 with mark 0, then `drain_microtasks` if a reaction ran. Its callers don't change. `define()` loses its own call; it gets the exit like every other native.
 6. **`customElements.upgrade(root)` queues like everybody else.** Today it runs each constructor inside the method, and the callbacks that follow wait for the checkpoint. In HTML it queues an upgrade reaction for each candidate, and they run at the exit.
+
+7. **`define()` reads the lifecycle callbacks once and keeps them** (HTML §4.13.4 `define` steps 14.1–14.5). HTML queues nothing for a callback that the definition doesn't have (§4.13.7 *enqueue a custom element callback reaction*, step 4).
+   With a queue per element this shows: an empty reaction would give its element a place before others (E6b). So the queueing has to know which callbacks exist, and that is settled at `define()`. The definition in `elidex-custom-elements`
+   holds which callbacks are not null, and `enqueue_reaction` asks it. The functions are `ObjectId`s, so they stay in `HostData`, in one entry with the constructor (`CeConstructor`), and the collector keeps them.
+   A value that is neither `undefined` nor callable makes `define()` throw a TypeError. `observedAttributes` is read only if there is an `attributeChangedCallback`.
+   These reads can run page code, so *element definition is running* comes with them: a `define()` inside a getter throws a NotSupportedError.
 
 ### Invariants, and where they cross
 
@@ -96,9 +102,11 @@ Whoever adds such an operation has to add the distinction, and the comment at th
 | WHATWG HTML §4.13.7 Custom element reactions | invoke custom element reactions 1.1–1.3 | upgrade; callback | `invoke_reactions_above` | ✓ | yes |
 | WHATWG HTML §4.13.5 Upgrades | upgrade an element, step 11's clean-up | exception empties the element's queue | `finalize_failure` | the rest is unchanged | yes |
 | WHATWG HTML §4.13.4 The CustomElementRegistry interface | `upgrade(root)` | each candidate is queued | `lookup.rs` | ✓ | yes |
+| WHATWG HTML §4.13.7 Custom element reactions | enqueue a custom element callback reaction 4, 5.2 | callback null; attribute not observed | `enqueue_reaction`; `classify_attribute_change` | step 3 is `connectedMoveCallback` (§8) | yes |
+| WHATWG HTML §4.13.4 The CustomElementRegistry interface | `define` 8, 9, 14.1–14.5 | already running; undefined; callable; neither; an exception clears the flag | `define.rs` | 14.6–14.13 (`disabledFeatures`, `formAssociated`) are not here; `formAssociated` is `#11-element-internals` | yes |
 | WHATWG HTML §4.13.4 The CustomElementRegistry interface | `define` 18 | candidates are upgraded at the exit | `define.rs` | ✓ | yes |
 
-**Breadth**: K=1, M=9. Single PR.
+**Breadth**: K=1, M=11. Single PR.
 
 ## §4. Cost
 
@@ -120,6 +128,8 @@ Every native call pays for two reads of one atomic number and one comparison. No
 | E5 | E4 with `define()` of a name that the page already uses | constructor, log, promise | red |
 | E5b | `customElements.upgrade(root)` with two elements in the root, both with an observed attribute | constructor and callback of the first, then of the second, all before it returns | red |
 | E6 | `insertNode` moves connected `x` and `y` | x.disconnected, x.connected, y.disconnected, y.connected | red |
+| E6b | `insertNode` moves `x`, which has only a `connectedCallback`, and `y`, which has only a `disconnectedCallback` | y.disconnected, x.connected | guard: the flat list has this order; red with an empty reaction in `x`'s queue |
+| E6c | a change of an attribute that is not observed; a removal of, and an attribute change on, an element that has only an `adoptedCallback`; then its adoption | nothing is queued by the first three; the adoption runs | red |
 | E7 | the existing `t7_variant_replace_child_adopts_before_removing_old_child` | HTML's order; the test changes | red |
 | E8 | `x`'s callback sets an attribute of `y` while `y` has a reaction pending in the outer native | `y`'s older reaction, then the new one, then the rest of `x`'s callback | red |
 | E9 | a method that queues a reaction and then throws; the callback throws as well | both run; the caller gets the method's own error object | red |
@@ -129,6 +139,8 @@ Every native call pays for two reads of one atomic number and one comparison. No
 | E13 | a method returns, or throws, a new object, with a collection forced at every allocation from the method's entry to its caller | the object arrives whole | guard |
 | E13b | `v = (x.dataset.a = {toString() {…}})`, where only the expression holds the object, with a collection forced at every allocation of the callback | `v` is the object | guard |
 | E13c | a bound constructor whose `prototype` getter returns a new object, an element from the parser, `define`, with a collection forced at every allocation | before `super()` the element's prototype is that object | red without the root in `upgrade.rs` |
+| E13d | a callback deleted from the prototype after `define`, with a collection forced at every allocation before it runs | it runs | red |
+| E13e | `define()` of a constructor whose getters, for the callbacks and for `prototype`, return new objects, and ask for a collection each | none runs before `define()` is over, and all four callbacks run later | guard |
 | E14 | E13, where an outer native runs with the collector off | the collector stays off | guard |
 | E15 | `connectedCallback` that appends another element of the same class, endlessly | a `RangeError` in the callback, no abort, nothing left on the stack, and the page goes on (that it is reported goes to stderr and is not checked) | red: it is cut off after 16 waves |
 | E15b | a native that itself fails because the call depth is reached, with a reaction queued | the caller gets the native's error; the refused callback is only reported | red |
@@ -138,6 +150,8 @@ Every native call pays for two reads of one atomic number and one comparison. No
 Mutants: no exit on the error path → E9. A flat list → E6, E7, E8. The drain left in 3 → E4. `define()` keeps its flush with the drain → E5. No rooting → E13, E13b; none of the prototype → E13c. No exit in one of the three writes of item 4b → E2b, one part each. No exit in the WebAssembly arm → E2c. Collector switched on → E14. Unbind clears only the stack → E17.
 
 ## §6. Existing tests
+
+Two tests of `define()` change with item 7. A callback that is a number now makes `define()` throw, and a class needs an `attributeChangedCallback` before its `observedAttributes` are read.
 
 Tests that read a log in a second `eval` don't notice the change. Those that read it in the same script, or that expect `[]` before the script ends, change to HTML's order; the PR lists each with its old and new value. Files with custom element tests:
 `tests_custom_elements*`, `tests_insertion_adoption.rs`, `tests_clone_created.rs`, `tests_create_element_options.rs`, `tests_mutation_observer/attr_node.rs`, `tests_dom_parser.rs`, `tests_template_owner_document.rs`, `tests_engine_s1a.rs`.
@@ -153,5 +167,5 @@ Tests that read a log in a second `eval` don't notice the change. Those that rea
 ## §8. Not here
 
 - Microtasks that a nested listener dispatch runs too early: the checkpoint program.
-- Reading the callbacks once at `define()`: `#11-ce-lifecycle-callbacks-read-once-at-define`. The order of enqueues in an upgrade: `#11-ce-upgrade-reaction-enqueue-order`. Reporting exceptions at the global: `#11-html-report-an-exception`.
+- The order of enqueues in an upgrade: `#11-ce-upgrade-reaction-enqueue-order`. Reporting exceptions at the global: `#11-html-report-an-exception`.
 - `connectedMoveCallback`: `moveBefore` doesn't exist.

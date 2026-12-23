@@ -52,12 +52,32 @@ pub(super) mod lookup;
 pub(super) mod records;
 pub(super) mod upgrade;
 
+use elidex_custom_elements::LifecycleCallback;
+
 use super::super::shape::{self, PropertyAttrs};
 use super::super::value::{
     JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage,
     PropertyValue, VmError,
 };
 use super::super::{NativeFn, VmInner};
+
+/// The *lifecycle callbacks* of a definition (HTML §4.13.3), indexed by
+/// [`LifecycleCallback`].
+pub(in crate::vm) type CeCallbacks = [Option<ObjectId>; LifecycleCallback::ALL.len()];
+
+/// The JS objects of one definition, as `define()` read them.
+#[derive(Clone, Copy)]
+pub(crate) struct CeConstructor {
+    pub(in crate::vm) constructor: ObjectId,
+    pub(in crate::vm) callbacks: CeCallbacks,
+}
+
+impl CeConstructor {
+    /// Every object it holds, for the collector's roots.
+    pub(in crate::vm) fn objects(&self) -> impl Iterator<Item = ObjectId> {
+        std::iter::once(self.constructor).chain(self.callbacks.into_iter().flatten())
+    }
+}
 
 impl VmInner {
     /// Allocate `CustomElementRegistry.prototype` chained to

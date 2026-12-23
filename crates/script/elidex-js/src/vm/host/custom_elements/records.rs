@@ -134,10 +134,8 @@ impl VmInner {
                 _ => {}
             }
         }
-        drop(registry);
-
         for reaction in reactions {
-            elidex_custom_elements::enqueue_reaction(dom, &queues, reaction);
+            elidex_custom_elements::enqueue_reaction(dom, &queues, &registry, reaction);
         }
     }
 }
