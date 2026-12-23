@@ -361,7 +361,7 @@ impl<'a> JsonParser<'a> {
             // Duplicate keys: last value wins (ECMA-262 §25.5.2.1 ParseJSON Note 2).
             let pk = PropertyKey::String(key_sid);
             ctx.vm
-                .upsert_data_property(obj_id, pk, val, PropertyAttrs::DATA);
+                .upsert_data_property(obj_id, pk, val, PropertyAttrs::DATA)?;
 
             self.skip_ws();
             match self.peek() {

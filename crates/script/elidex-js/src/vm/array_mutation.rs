@@ -136,8 +136,8 @@ fn take_end(vm: &mut VmInner, id: ObjectId, len: u64, shift: bool) -> Output {
     if try_dense_mutation(vm, id, len, start..len, |slots| {
         value = slots[0];
         slots.copy_within(1.., 0);
-        slots[slots.len() - 1] = JsValue::Empty;
     }) {
+        delete_index_or_throw(vm, id, last)?;
         set_length(vm, id, last)?;
         return Ok(value);
     }

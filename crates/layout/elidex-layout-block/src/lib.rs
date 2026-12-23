@@ -70,6 +70,9 @@ pub struct LayoutOutcome {
     pub static_positions: std::collections::HashMap<Entity, Point>,
     /// If layout was interrupted by a fragmentainer break, the token to resume.
     pub break_token: Option<BreakToken>,
+    /// Whether the content before `break_token` is larger than the space it had. Without a
+    /// token the caller compares the size of `layout_box`. Only block layout reports it.
+    pub overflows: bool,
     /// CSS Fragmentation L3 §3.1.1: propagated forced break-before from first child.
     pub propagated_break_before: Option<elidex_plugin::BreakValue>,
     /// CSS Fragmentation L3 §3.1.1: propagated forced break-after from last child.
@@ -83,6 +86,7 @@ impl From<LayoutBox> for LayoutOutcome {
             natural_block_size: None,
             static_positions: std::collections::HashMap::new(),
             break_token: None,
+            overflows: false,
             propagated_break_before: None,
             propagated_break_after: None,
         }
@@ -195,6 +199,10 @@ pub struct SubgridContext {
 pub enum FitTarget {
     #[default]
     None,
+    /// The parent asks for the fit-content size on the box's own inline axis, where that size
+    /// is `auto` and not assigned. The dispatcher measures the content and passes the result
+    /// on as [`Self::ShrinkToFit`]; without a dispatcher the box keeps its own sizing.
+    FitContent,
     /// Intrinsic fit on the inline axis. Replaced boxes resolve that axis from their ratio.
     ShrinkToFit(Size<Option<f32>>),
     /// Preferred dimensions resolved against the occupied grid area.
@@ -255,7 +263,7 @@ impl UsedAssignment {
     pub fn axis(self, width: bool) -> AssignedAxis {
         let select = |size: Size<Option<f32>>| if width { size.width } else { size.height };
         let used = select(self.content).or_else(|| match self.fit {
-            FitTarget::None => None,
+            FitTarget::None | FitTarget::FitContent => None,
             FitTarget::ShrinkToFit(fit) | FitTarget::GridArea(fit) => select(fit),
         });
         let definite = self.definite_for_percentages;

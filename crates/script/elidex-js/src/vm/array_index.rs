@@ -1,43 +1,19 @@
-//! Own-property reads for ordinary storage and dense Array elements.
-//! ECMA-262 §10.1.5.1 and §10.1.11.1. A stored descriptor takes precedence
-//! over an overlapping dense slot until Array writes have a single owner.
-
+//! ECMA-262 §§10.1.5.1, 10.1.11.1. Descriptor lookup and key snapshots.
 use super::coerce_format::parse_array_index_u32;
-use super::object_kind::ElementIntegrity;
+
 use super::value::{JsValue, ObjectId, ObjectKind, Property, PropertyKey, VmError};
 use super::VmInner;
 
 impl ObjectKind {
-    pub(super) fn restrict_array_elements(&mut self, integrity: ElementIntegrity) {
-        if let Self::Array {
-            element_integrity, ..
-        } = self
-        {
-            if *element_integrity != ElementIntegrity::Frozen {
-                *element_integrity = integrity;
-            }
-        }
-    }
-
     fn dense_slots(&self) -> Option<&[JsValue]> {
         match self {
-            Self::Array { elements, .. } => Some(elements),
+            Self::Array { store } => Some(&store.elements),
             _ => None,
         }
     }
 
     pub(super) fn has_dense_element(&self, index: usize) -> bool {
-        self.dense_slots()
-            .and_then(|slots| slots.get(index))
-            .is_some_and(|v| !v.is_empty())
-    }
-
-    pub(super) fn dense_indices(&self) -> impl Iterator<Item = usize> + '_ {
-        self.dense_slots()
-            .unwrap_or_default()
-            .iter()
-            .enumerate()
-            .filter_map(|(i, v)| (!v.is_empty()).then_some(i))
+        matches!(self,Self::Array{store} if store.property(index).is_some())
     }
 
     // Only internal argument arrays take this path. Transfer holes as undefined.
@@ -50,14 +26,8 @@ impl ObjectKind {
         )
     }
 
-    pub(super) fn has_configurable_elements(&self) -> bool {
-        matches!(
-            self,
-            Self::Array {
-                element_integrity: ElementIntegrity::Ordinary,
-                ..
-            }
-        ) && self.dense_indices().next().is_some()
+    pub(super) fn unrestricted_indices(&self, frozen: bool) -> bool {
+        matches!(self,Self::Array{store} if store.occupied!=0 || store.sparse.as_ref().is_some_and(|t|t.values().any(|p|p.configurable || (frozen && p.writable && matches!(p.slot,super::value::PropertyValue::Data(_))))))
     }
 }
 
@@ -66,18 +36,6 @@ fn dense(vm: &VmInner, id: ObjectId) -> &[JsValue] {
 }
 
 impl VmInner {
-    pub(super) fn note_index_descriptor(&mut self, obj_id: ObjectId, key: PropertyKey) {
-        if self.array_index_key(obj_id, key).is_some() {
-            if let ObjectKind::Array {
-                indexed_descriptors,
-                ..
-            } = &mut self.get_object_mut(obj_id).kind
-            {
-                *indexed_descriptors += 1;
-            }
-        }
-    }
-
     // An argument stays in its original slot until deletion or successful
     // promotion to a named descriptor. Empty slots never shadow that descriptor.
     pub(super) fn argument_slot_mut(
@@ -100,20 +58,7 @@ impl VmInner {
 
 fn dense_property(vm: &mut VmInner, id: ObjectId, index: usize) -> Option<Property> {
     let property = match &vm.get_object(id).kind {
-        ObjectKind::Array {
-            elements,
-            element_integrity,
-            ..
-        } => {
-            let value = *elements.get(index)?;
-            if value.is_empty() {
-                return None;
-            }
-            let mut p = Property::data(value);
-            p.configurable = *element_integrity == ElementIntegrity::Ordinary;
-            p.writable = *element_integrity != ElementIntegrity::Frozen;
-            p
-        }
+        ObjectKind::Array { store } => return store.property(index),
         ObjectKind::StringWrapper(s) => {
             let unit = *vm.strings.get(*s).get(index)?;
             let mut p = Property::data(JsValue::String(vm.strings.intern_utf16(&[unit])));
@@ -162,6 +107,9 @@ pub(super) fn own_property(vm: &mut VmInner, id: ObjectId, key: PropertyKey) -> 
     }
     if let Some((slot, attrs)) = vm.get_object(id).storage.get(key, &vm.shapes) {
         return Some(Property::from_attrs(*slot, attrs));
+    }
+    if vm.is_array_length(id, key) {
+        return vm.array_property(id, key);
     }
     let PropertyKey::String(sid) = key else {
         return None;
@@ -313,15 +261,7 @@ impl OwnKey {
     pub(super) fn ordinary(self, vm: &mut VmInner, id: ObjectId) -> Option<Property> {
         match self {
             Self::Named(key) => own_property(vm, id, key),
-            Self::Dense(i)
-                if matches!(
-                    vm.get_object(id).kind,
-                    ObjectKind::Array {
-                        indexed_descriptors: 0,
-                        ..
-                    }
-                ) =>
-            {
+            Self::Dense(i) if matches!(vm.get_object(id).kind, ObjectKind::Array { .. }) => {
                 dense_property(vm, id, i)
             }
             Self::Dense(i) => match vm.strings.lookup(&i.to_string()) {
@@ -388,8 +328,38 @@ impl OwnSnapshot {
     /// Array length is permanently non-enumerable and cannot become visible.
     /// Walk the dictionary once. Sort only stored index names, then merge
     /// with the already ordered vector, including non-enumerable shadows.
-    pub(super) fn new(vm: &VmInner, source: ObjectId) -> Self {
-        Self::ordered(vm, source, dense(vm, source), 0)
+    pub(super) fn new(vm: &VmInner, source: ObjectId) -> Result<Self, VmError> {
+        if let ObjectKind::Array { store } = &vm.get_object(source).kind {
+            let mut items = Vec::new();
+            let mut sparse = store.sparse_keys(0)?.into_iter().peekable();
+            let names = &vm.get_object(source).storage;
+            let n = names.iter_keys(&vm.shapes).count();
+            items
+                .try_reserve_exact(store.occupied as usize + sparse.len() + 1 + n)
+                .map_err(|_| VmError::range_error("Array key allocation failed"))?;
+            for (i, v) in store.elements.iter().enumerate() {
+                if !v.is_empty() {
+                    while let Some(k) = sparse.next_if(|&k| (k as usize) < i) {
+                        items.push(OwnKey::Dense(k as usize));
+                    }
+                    items.push(OwnKey::Dense(i));
+                }
+            }
+            items.extend(sparse.map(|k| OwnKey::Dense(k as usize)));
+            items.push(OwnKey::Named(PropertyKey::String(vm.well_known.length)));
+            for symbols in [false, true] {
+                items.extend(names.iter_keys(&vm.shapes).filter_map(|(k, _)| {
+                    (matches!(k, PropertyKey::Symbol(_)) == symbols).then_some(OwnKey::Named(k))
+                }));
+            }
+            return Ok(Self {
+                source,
+                strategy: KeySource::Ordinary,
+                position: 0,
+                remaining: items.into_iter(),
+            });
+        }
+        Ok(Self::ordered(vm, source, dense(vm, source), 0))
     }
 
     /// Web IDL §3.9.6 and ECMA-262 §10.1.11.1. Retain keys across
@@ -417,7 +387,7 @@ impl OwnSnapshot {
                 &[][..],
                 (*byte_length / u32::from(element_kind.bytes_per_element())) as usize,
             ),
-            _ => return Ok(Self::new(vm, source)),
+            _ => return Self::new(vm, source),
         };
         Ok(Self::ordered(vm, source, slots, virtual_len))
     }
@@ -497,6 +467,36 @@ impl OwnSnapshot {
         self,
         vm: &mut VmInner,
     ) -> Result<Vec<super::value::StringId>, VmError> {
+        // Ordinary named keys need no descriptor copy. Enumeration
+        // observes attributes only, with no Get between these checks.
+        if matches!(vm.get_object(self.source).kind, ObjectKind::Ordinary) {
+            let obj = vm.get_object(self.source);
+            let mut result = Vec::with_capacity(self.remaining.len());
+            for (pos, key) in self.remaining.enumerate() {
+                let OwnKey::Named(PropertyKey::String(s)) = key else {
+                    continue;
+                };
+                let k = PropertyKey::String(s);
+                let attrs = match &obj.storage {
+                    super::value::PropertyStorage::Shaped { shape, .. } => {
+                        let shape = &vm.shapes[*shape as usize];
+                        shape
+                            .ordered_entries
+                            .get(pos)
+                            .filter(|(name, _)| *name == k)
+                            .map(|(_, a)| *a)
+                            .or_else(|| shape.lookup(k).map(|(_, a)| a))
+                    }
+                    super::value::PropertyStorage::Dictionary(_) => {
+                        obj.storage.get(k, &vm.shapes).map(|(_, a)| a)
+                    }
+                };
+                if attrs.is_some_and(|a| a.enumerable) {
+                    result.push(s);
+                }
+            }
+            return Ok(result);
+        }
         let mut result = Vec::with_capacity(self.remaining.len());
         for (pos, key) in self.remaining.enumerate() {
             if self
@@ -538,20 +538,10 @@ impl OwnSnapshot {
             if strings_only && matches!(key, OwnKey::Named(PropertyKey::Symbol(_))) {
                 continue;
             }
-            // ECMA-262 §7.3.25 and §20.1.2.1. A present dense array
-            // slot without indexed descriptors is enumerable data. Recheck
-            // the live storage on every step since a setter may redefine it.
+            // §7.3.25 and §20.1.2.1. Only a live default slot can skip Get.
             if let OwnKey::Dense(i) = key {
-                if let ObjectKind::Array {
-                    elements,
-                    indexed_descriptors: 0,
-                    ..
-                } = &vm.get_object(self.source).kind
-                {
-                    if let Some(&value) = elements.get(i).filter(|v| !v.is_empty()) {
-                        return Ok(Some((key, value)));
-                    }
-                    continue;
+                if let Some(value) = vm.dense_index(self.source, i) {
+                    return Ok(Some((key, value)));
                 }
             }
             let Some(prop) = self.strategy.descriptor(vm, self.source, key, pos)? else {

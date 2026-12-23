@@ -76,7 +76,16 @@ pub(super) fn walk_property<V: std::ops::Deref<Target = VmInner>, E>(
         let Some(obj) = vm.objects[holder.0 as usize].as_ref() else {
             break;
         };
-        if let Some((slot, _)) = obj.storage.get(key, &vm.shapes) {
+        let indexed = if matches!(obj.kind, ObjectKind::Array { .. }) {
+            vm.array_property(holder, key)
+        } else {
+            None
+        };
+        if let Some(slot) = indexed
+            .as_ref()
+            .map(|p| &p.slot)
+            .or_else(|| obj.storage.get(key, &vm.shapes).map(|(slot, _)| slot))
+        {
             return Ok(Some(match slot {
                 PropertyValue::Data(v) => PropertyResult::Data(*v),
                 PropertyValue::Accessor {
@@ -86,11 +95,6 @@ pub(super) fn walk_property<V: std::ops::Deref<Target = VmInner>, E>(
                     PropertyResult::Data(JsValue::Undefined)
                 }
             }));
-        }
-        if key == PropertyKey::String(vm.well_known.length) {
-            if let Some((length, _)) = vm.array_length_descriptor(holder) {
-                return Ok(Some(PropertyResult::Data(length)));
-            }
         }
         current = obj.prototype;
         if obj.kind.has_virtual_names() {
@@ -263,7 +267,7 @@ impl VmInner {
         obj_id: ObjectId,
         pk: PropertyKey,
     ) -> Option<super::ic::PropertyIC> {
-        if self.is_array_length(obj_id, pk) {
+        if self.is_array_length(obj_id, pk) || self.array_index_key(obj_id, pk).is_some() {
             return None;
         }
         let obj = self.objects[obj_id.0 as usize].as_ref()?;
@@ -338,7 +342,7 @@ impl VmInner {
         obj_id: ObjectId,
         pk: PropertyKey,
     ) -> Option<super::ic::PropertyIC> {
-        if self.is_array_length(obj_id, pk) {
+        if self.is_array_length(obj_id, pk) || self.array_index_key(obj_id, pk).is_some() {
             return None;
         }
         let obj = self.objects[obj_id.0 as usize].as_ref()?;
@@ -438,7 +442,7 @@ impl VmInner {
             return Ok(false);
         }
         if let Some(i) = self.array_index_key(id, pk) {
-            return Ok(self.delete_array_index(id, pk, i));
+            return Ok(self.delete_array_index(id, i));
         }
         if let Some(slot) = self.argument_slot_mut(id, pk) {
             *slot = JsValue::Empty;
@@ -512,9 +516,11 @@ impl VmInner {
         // Step 1: read own descriptor on target (no mutation yet).
         let own = {
             let obj_ref = self.objects[id.0 as usize].as_ref().unwrap();
-            obj_ref
-                .storage
-                .get(pk, &self.shapes)
+            let indexed = self.array_property(id, pk);
+            indexed
+                .as_ref()
+                .map(|p| (&p.slot, p.attrs()))
+                .or_else(|| obj_ref.storage.get(pk, &self.shapes))
                 .map(|(slot, attrs)| match slot {
                     PropertyValue::Data(_) if attrs.writable => OwnDesc::DataWritable,
                     PropertyValue::Data(_) => OwnDesc::DataReadOnly,
@@ -579,6 +585,14 @@ impl VmInner {
                 "Cannot set property on non-object receiver",
             ));
         };
+        if let Some(i) = self.array_index_key(recv_id, pk) {
+            self.set_receiver_index(recv_id, i, val)?;
+            return Ok(SetOutcome::DataWritten);
+        }
+        if self.is_array_length(recv_id, pk) {
+            self.array_set_length(recv_id, super::array_length::LengthWrite::Set(val))?;
+            return Ok(SetOutcome::DataWritten);
+        }
         // Fast path: existing own data slot → write in place.  (An accessor
         // slot on the receiver diverging from the target's data descriptor
         // is a Proxy/recursive-[[Set]] scenario not yet wired up; falling
@@ -591,12 +605,6 @@ impl VmInner {
                 return Ok(SetOutcome::DataWritten);
             }
         }
-        if let Some(i) = self.array_index_key(recv_id, pk) {
-            if !self.create_array_index(recv_id, pk, i, val)? {
-                return Err(VmError::type_error("Cannot create array index"));
-            }
-            return Ok(SetOutcome::DataWritten);
-        }
         if !self.get_object(recv_id).extensible {
             return Err(VmError::type_error(
                 "Cannot add property to a non-extensible object",
@@ -608,12 +616,12 @@ impl VmInner {
         {
             return Ok(SetOutcome::DataWritten);
         }
-        self.define_shaped_property(
+        self.try_define_shaped_property(
             recv_id,
             pk,
             PropertyValue::Data(val),
             super::shape::PropertyAttrs::DATA,
-        );
+        )?;
         Ok(SetOutcome::DataWritten)
     }
 

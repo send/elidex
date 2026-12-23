@@ -2059,6 +2059,7 @@ dependencies = [
 name = "elidex-js"
 version = "0.1.0"
 dependencies = [
+ "allocator-api2",
  "base64",
  "bytes",
  "criterion",
@@ -2109,6 +2110,7 @@ dependencies = [
  "elidex-layout-multicol",
  "elidex-layout-table",
  "elidex-plugin",
+ "elidex-shaping",
  "elidex-style",
  "elidex-text",
 ]
