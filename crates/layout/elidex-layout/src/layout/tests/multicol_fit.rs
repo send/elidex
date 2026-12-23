@@ -2,7 +2,10 @@
 //! them, so the content after the columns does not start on top of it.
 
 use super::*;
-use elidex_plugin::{BreakValue, Clear, ColumnSpan, Float, LineHeight, WhiteSpace};
+use elidex_plugin::{
+    AlignItems, BorderStyle, BreakValue, Clear, ColumnFill, ColumnSpan, Float, LineHeight,
+    WhiteSpace,
+};
 
 /// The search for the height stops when it is this near.
 const SEARCH_STEP: f32 = 1.0;
@@ -23,6 +26,12 @@ fn columns_of(count: u32) -> ComputedStyle {
         column_count: Some(count),
         ..block(None)
     }
+}
+
+fn padded(mut style: ComputedStyle, top: f64, bottom: f64) -> ComputedStyle {
+    style.padding.top = Dimension::Length(top);
+    style.padding.bottom = Dimension::Length(bottom);
+    style
 }
 
 /// A block with lines of this height; its line breaks are kept.
@@ -68,6 +77,29 @@ fn add_spanner(dom: &mut EcsDom, parent: Entity) -> Entity {
         ..block(Some(20.0))
     };
     add(dom, parent, style)
+}
+
+/// Ten blocks, 20px high each: 200px of content.
+fn add_ten_blocks(dom: &mut EcsDom, parent: Entity) -> Vec<Entity> {
+    (0..10)
+        .map(|_| add(dom, parent, block(Some(20.0))))
+        .collect()
+}
+
+/// The height of these blocks in each column. A block that is not below the one before it
+/// starts a column.
+fn heights_by_column(dom: &EcsDom, blocks: &[Entity]) -> Vec<f32> {
+    let mut columns: Vec<f32> = Vec::new();
+    let mut before = f32::INFINITY;
+    for &entity in blocks {
+        let content = get_layout(dom, entity).content;
+        if content.origin.y <= before {
+            columns.push(0.0);
+        }
+        *columns.last_mut().unwrap() += content.size.height;
+        before = content.origin.y;
+    }
+    columns
 }
 
 /// A document with one 400px wide container of this style in it.
@@ -319,4 +351,73 @@ fn lines_after_a_short_block_are_still_balanced() {
     let (count, height) = first_segment(&dom, owner);
     assert_eq!(count, 2);
     assert_found(height, 168.0);
+}
+
+#[test]
+fn spanner_starts_at_the_end_of_the_content() {
+    let (mut dom, row) = page(ComputedStyle {
+        display: Display::Flex,
+        align_items: AlignItems::Center,
+        ..block(None)
+    });
+    let owner = ComputedStyle {
+        width: Dimension::Length(100.0),
+        column_fill: ColumnFill::Auto,
+        ..columns_of(2)
+    };
+    let owner = add(&mut dom, row, owner);
+    let above = add_ten_blocks(&mut dom, owner);
+    let spanner = add_spanner(&mut dom, owner);
+    let below = add_ten_blocks(&mut dom, owner);
+    lay_out(&mut dom);
+    assert_eq!(heights_by_column(&dom, &above), [100.0, 100.0]);
+    assert_eq!(heights_by_column(&dom, &below), [100.0, 100.0]);
+    assert_eq!(extent(&dom, owner, spanner), (100.78125, 120.78125));
+    assert_eq!(get_layout(&dom, owner).content.size.height, 221.5625);
+}
+
+/// The rules between the columns get their length from the segment.
+#[test]
+fn balanced_container_is_as_high_as_its_content() {
+    let (mut dom, owner) = page(ComputedStyle {
+        column_rule_style: BorderStyle::Solid,
+        column_rule_width: 1.0,
+        ..columns_of(2)
+    });
+    let blocks = add_ten_blocks(&mut dom, owner);
+    lay_out(&mut dom);
+    assert_eq!(heights_by_column(&dom, &blocks), [100.0, 100.0]);
+    assert_eq!(first_segment(&dom, owner), (2, 100.78125));
+    assert_eq!(get_layout(&dom, owner).content.size.height, 100.78125);
+}
+
+/// The first column holds the padding of the block that is broken, and five of its blocks.
+#[test]
+fn broken_child_counts_with_its_padding() {
+    let (mut dom, owner) = page(columns_of(2));
+    let padded = padded(block(None), 10.0, 0.0);
+    let padded = add(&mut dom, owner, padded);
+    let blocks = add_ten_blocks(&mut dom, padded);
+    let spanner = add_spanner(&mut dom, owner);
+    lay_out(&mut dom);
+    assert_eq!(heights_by_column(&dom, &blocks), [100.0, 100.0]);
+    assert_eq!(extent(&dom, owner, blocks[4]).1, 110.0);
+    assert_eq!(extent(&dom, owner, spanner).0, 110.742_187_5);
+}
+
+/// The grid adds the padding to the measured height and takes it away again, which rounds.
+/// The columns are then filled up to the height that comes back.
+#[test]
+fn stretched_item_keeps_its_columns() {
+    let (mut dom, grid) = page(ComputedStyle {
+        display: Display::Grid,
+        ..block(None)
+    });
+    let item = padded(columns_of(2), 14.2, 14.2);
+    let item = add(&mut dom, grid, item);
+    let blocks = add_ten_blocks(&mut dom, item);
+    lay_out(&mut dom);
+    assert_eq!(heights_by_column(&dom, &blocks), [100.0, 100.0]);
+    let height = get_layout(&dom, item).content.size.height;
+    assert!((height - 100.78125).abs() < 0.001, "height {height}");
 }
