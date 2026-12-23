@@ -78,6 +78,7 @@ impl VmInner {
             extensible: true,
         });
         self.install_array_buffer_members(proto_id);
+        self.install_builtin_tag(proto_id, "ArrayBuffer"); // ECMA-262 §25.1.6.10
         self.array_buffer_prototype = Some(proto_id);
 
         let ctor =

@@ -1,2 +1,6 @@
 # The gate table: the jobs that compare their results with it ([[job]]) and the declared properties of
 # the exit gates ([[row]]). The format and its rules: the docstring of scripts/gate_files.py.
+
+[[job]]
+name = "check"
+legs = { Linux = "ubuntu-latest", macOS = "macos-latest", Windows = "windows-latest" }

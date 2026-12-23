@@ -341,27 +341,27 @@ fn from_mime_is_ascii_case_insensitive() {
     );
 }
 
+/// HTML §4.12.5.5 a serialization of the bitmap as a file: "If the type has any parameters, then it must be treated as
+/// not supported", and an unsupported type gives PNG.
 #[test]
-fn from_mime_strips_parameters_and_whitespace() {
-    // WHATWG MIME parser: essence = pre-`;`, HTTP-whitespace-trimmed.
-    // `oc.convertToBlob({type: 'image/jpeg; charset=utf-8'})` must map to
-    // JPEG, not silently fall back to PNG.
-    assert_eq!(
-        BlobImageFormat::from_mime("image/jpeg; charset=utf-8"),
-        BlobImageFormat::Jpeg
-    );
-    assert_eq!(
-        BlobImageFormat::from_mime("image/webp;quality=0.9"),
-        BlobImageFormat::Webp
-    );
-    // Leading / trailing whitespace tolerated.
+fn from_mime_treats_a_type_with_parameters_as_unsupported() {
+    for with_parameters in [
+        "image/jpeg; charset=utf-8",
+        "image/webp;quality=0.9",
+        " Image/JPEG ; q=1 ",
+    ] {
+        assert_eq!(
+            BlobImageFormat::from_mime(with_parameters),
+            BlobImageFormat::Png,
+            "{with_parameters:?}"
+        );
+    }
+}
+
+#[test]
+fn from_mime_ignores_whitespace_around_the_type() {
     assert_eq!(
         BlobImageFormat::from_mime("  image/jpeg  "),
-        BlobImageFormat::Jpeg
-    );
-    // Whitespace + params + case combined.
-    assert_eq!(
-        BlobImageFormat::from_mime(" Image/JPEG ; q=1 "),
         BlobImageFormat::Jpeg
     );
 }

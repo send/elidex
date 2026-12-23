@@ -9,8 +9,8 @@ the local half of the change check and for the wording of messages.
 
 - **Lane**: CI/tools. **Program**: `docs/plans/2026-12-m4-12-exit-gates-umbrella.md` (below: the umbrella), slice GC-1 of its §9.
   Its decisions are fixed here; this plan chooses formats, code and order. **Status**: draft 2 (2026-12-23), base `origin/main`
-  `1c34a93d1`. It answers the two reviews of draft 1 (`a404effea`), mostly by removing mechanism. Nothing is implemented. The
-  umbrella corrections that go with it are in the same documentation pull request, which lands before PR-1.
+  `1c34a93d1`. It answers the two reviews of draft 1 (`a404effea`), mostly by removing mechanism. PR-1 landed as #1191; PR-2 is the
+  pull request that carries this change.
 - **What exists when GC-1 is done**: two tracked files that say what the three exit gates (security, WPT, 100 sites) assert
   and which failures are known; a check that turns a pull request red when it weakens them without saying so; and a last step
   in each leg of the `check` job that turns the job red when a test the table requires did not run or did not pass.
@@ -296,13 +296,13 @@ ordinary test.
 |---|---|
 | W1 | the job is not in `ci.yml`, or has a key outside `name`, `needs`, `if`, `timeout-minutes`, `strategy`, `runs-on`, `steps`; so `continue-on-error`, `env`, `defaults` and `container` are refused. The values of `needs` and `if` stay with `gate_problems` |
 | W2 | there is not exactly one step whose `run` is `cargo nextest run --workspace --all-features --profile ci`, or it has a key other than `name` and `run` |
-| W3 | the last step is not exactly the comparison: keys `name` and `run`, `run` as in §4.4 with the job's name |
+| W3 | the last step is not exactly the comparison: keys `name` and `run`, `run` as in §4.4 with the job's name; or the step before it is not exactly `uses: actions/setup-python@…` (any ref) with `with: {python-version-file: .tool-versions}` |
 | W4 | `strategy` is not `fail-fast: false` and a matrix whose one axis, `os`, has exactly the images in the job's `legs`; or `runs-on` is not that axis; or any step has `continue-on-error` |
-| W5 | in `.config/nextest.toml`: the path of `profile.ci.junit` is not `junit.xml`; or a key `on-timeout` or `default-filter` appears at any depth. `on-timeout` can count a killed test as passed, and the report would not show it. `default-filter` is refused for the tests no row names |
+| W5 | `.config/nextest.toml` has a key, at any depth and in arrays of tables too, outside `profile.default.{fail-fast,test-threads,slow-timeout.period,slow-timeout.terminate-after}`, `profile.ci.fail-fast` and `profile.ci.junit.path`; or the path of `profile.ci.junit` is not `junit.xml`. The list is closed because nextest has keys that change which tests run or what counts as passed, and gains more |
 | W6 | the table has no `[[job]]` named `check`; without it the pins above would hold for nothing |
 
 The command of W2 and the matrix of W4 are those of `check`; a later gate job adds its own beside them. What an earlier step puts in the
-environment, a cargo configuration and a setup script are not pinned: an accident there makes the run red or touches only tests no row
+environment and a cargo configuration are not pinned: an accident there makes the run red or touches only tests no row
 names.
 
 The pins get their own suite, `scripts/test_python_suites_gates.py` (NEW), because `scripts/test_python_suites_ci.py` has 919 lines. It
@@ -366,8 +366,8 @@ files. Their slot IDs are real ones that the ledger holds, so that the PM's chec
 |---|---|
 | `scripts/test_gate_files.py` (NEW) | each clause of F4 to F7 and F9, F7 with a gate list that admits G2 and G3; one table each for F1, F2, F3 and F8; the live files give no problem |
 | `scripts/test_gate_changes.py` (NEW) | one table over the kinds of change, each undeclared (red) and declared once (green), with the rules of cover: a removed row with two checks, a row turned `unguarded`, a removed job; `live -> pending` with a check dropped (two entries); a test taken out of one row while another names it; additions and `pending -> live` (green). Declarations: a leftover, an edited old one, a repeat of an old one with and without its own entry. On scratch git repositories: a merge commit cloned at depth 2 whose `main` parent weakened something the branch did not (green), and whose branch did (red); depth 1 (red); HEAD other than `GITHUB_SHA` (red); a `git revert` of a declared weakening (green). The shallow clones use a `file://` address, since git ignores the depth for a plain path |
-| `scripts/test_gate_results.py` (NEW) | each comparison row of the table in §4.4, for a `live` and a `pending` row; no row at all; a report that holds only a setup script. The base fixture is cut from a real report of the PR's own run and names nextest's version |
-| `scripts/test_python_suites_gates.py` (NEW) | each clause of W1 to W6: an `if:` on the comparison, a step after it, a masked exit status, `continue-on-error` on the step and on the job, a leg missing on either side, a filter argument on the test command, `on-timeout` in an override. The live files give no problem |
+| `scripts/test_gate_results.py` (NEW) | each comparison row of the table in §4.4, for a `live` and a `pending` row; no row at all; a report that holds only a setup script. The base fixture is cut from a real report of a local run, whose nextest version it names; the runner's report is not kept |
+| `scripts/test_python_suites_gates.py` (NEW) | each clause of W1 to W6: an `if:` on the comparison, a step after it, a masked exit status, `continue-on-error` on the step and on the job, a leg missing on either side, a filter argument on the test command, a Python step that is missing, conditional, unpinned or not next to the comparison, a nextest key outside the list. The live files give no problem |
 
 **On the runner** (PR-2, run IDs in its body; two commits, reverted before the final head):
 
@@ -395,7 +395,7 @@ Line counts are estimates of added plus changed lines.
 3. The pins in `scripts/python_suites_readers.py` (75), their suite (125), the list in `scripts/python_suites_fixtures.py` and the
    header of `scripts/python-suites.sh` that names the pin files (5); a short section in `docs/architecture/tools.md` (10).
 
-`scripts/python_suites_readers.py` goes from 789 to about 865 lines and no touched file passes 1,000, so no split comes first. The
+`scripts/python_suites_readers.py` goes from 789 to about 910 lines and no touched file passes 1,000, so no split comes first. The
 step and its pins land in the same pull request; the order of commits is for reading.
 
 **Cost in `check`**: one interpreter install per leg and one read of the report. Python 3.15.2, the version pinned today, is published

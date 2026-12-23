@@ -67,6 +67,7 @@ impl VmInner {
             extensible: true,
         });
         self.install_data_view_members(proto_id);
+        self.install_builtin_tag(proto_id, "DataView"); // ECMA-262 §25.3.4.27
         self.data_view_prototype = Some(proto_id);
 
         let ctor = self.create_constructor_only_function("DataView", native_data_view_constructor);

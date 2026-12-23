@@ -40,7 +40,7 @@ mod tests;
 /// and emits an abnormal close to the JS side (slot #10.6a
 /// Copilot R5 HX23 / HX24 / HX25).  Applies to:
 /// - the upgrade-response read inside
-///   `tokio_tungstenite::connect_async_tls_with_config` — bounds
+///   `tokio_tungstenite::client_async_tls_with_config` — bounds
 ///   pre-OPEN handshake hangs (e.g. server accepts the TCP
 ///   connection but never replies to the upgrade).
 /// - each `write.send(msg).await` issued by
@@ -203,10 +203,7 @@ pub struct WsHandle {
 /// The caller is responsible for SSRF validation (`validate_url`) and
 /// mixed-content blocking (`ws://` from `https://`) before calling this.
 ///
-/// **Note**: DNS rebinding attacks are not fully mitigated because
-/// `tokio-tungstenite::connect_async` performs DNS resolution internally.
-/// The resolved IP is not re-validated against private address ranges.
-/// Full mitigation requires a custom connector (deferred to M4-7 Network Process).
+/// The shared connector selects a checked peer before the upgrade.
 #[must_use]
 pub fn spawn_ws_thread(url: url::Url, protocols: Vec<String>, origin: String) -> WsHandle {
     let (_, port) = ws_command_channel();
@@ -218,6 +215,22 @@ pub(crate) fn spawn_ws_thread_with_port(
     protocols: Vec<String>,
     origin: String,
     port: WsCommandPort,
+) -> WsHandle {
+    spawn_with_dial(
+        url,
+        protocols,
+        origin,
+        port,
+        crate::connector::TcpDial::STREAM,
+    )
+}
+
+pub(crate) fn spawn_with_dial(
+    url: url::Url,
+    protocols: Vec<String>,
+    origin: String,
+    port: WsCommandPort,
+    dial: crate::connector::TcpDial,
 ) -> WsHandle {
     let id = WsId::next();
     let WsCommandPort {
@@ -242,6 +255,7 @@ pub(crate) fn spawn_ws_thread_with_port(
             cmd_rx,
             evt_tx,
             worker_cancel,
+            dial,
         ));
     });
 

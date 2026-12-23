@@ -158,16 +158,7 @@ impl VmInner {
         let ctor = self.create_constructor_only_function(name, constructor);
         self.collection_length(ctor, 0);
         self.wire_constructor_global(name, ctor, proto);
-        let tag = self.strings.intern(name);
-        self.define_shaped_property(
-            proto,
-            PropertyKey::Symbol(self.well_known_symbols.to_string_tag),
-            PropertyValue::Data(JsValue::String(tag)),
-            PropertyAttrs {
-                writable: false,
-                ..PropertyAttrs::METHOD
-            },
-        );
+        self.install_builtin_tag(proto, name);
         for &(name, func, length) in methods {
             let sid = self.strings.intern(name);
             let id = self.install_native_method(proto, sid, func, PropertyAttrs::METHOD);
