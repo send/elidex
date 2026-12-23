@@ -516,3 +516,22 @@ fn dynamic_definition_and_reconfiguration_propagate_reservation_errors() {
     assert_eq!(vm.inner.dense_index(id, 0), Some(JsValue::Null));
     assert!(!vm.inner.get_object(id).storage.has(key, &vm.inner.shapes));
 }
+
+#[test]
+fn json_converts_member_before_charging_its_escaped_name() {
+    assert_eq!(
+        eval_string(r#"JSON.stringify([{["\u0000".repeat(3000000)]:undefined}])"#),
+        "[{}]"
+    );
+    assert!(eval_bool(
+        r#"var caught=false;
+        try { JSON.stringify([{["\u0000".repeat(3000000)]:{toJSON(){throw 7}}}]); }
+        catch(e){caught=e===7;} caught"#
+    ));
+    assert!(matches!(
+        eval(r#"JSON.stringify([{["\u0000".repeat(3000000)]:1}])"#)
+            .unwrap_err()
+            .kind,
+        VmErrorKind::RangeError
+    ));
+}
