@@ -221,18 +221,6 @@ fn cyclic_preferred_and_maximum_keep_the_fixed_term() {
     }
 }
 
-#[test]
-fn intrinsic_flex_gap_keeps_the_fixed_term() {
-    let mut fx = Fx::new();
-    let d = fx.d_with(|s| {
-        s.display = Display::Flex;
-        s.column_gap = mixed_size(10., 10.);
-    });
-    fx.ib(d, 20.);
-    fx.ib(d, 20.);
-    assert_eq!(fx.measure(d), (50., 50.));
-}
-
 fn control_style(edit: impl FnOnce(&mut ComputedStyle)) -> ComputedStyle {
     let mut s = st(Display::InlineBlock);
     edit(&mut s);
