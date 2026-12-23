@@ -64,8 +64,8 @@ fn flex_container() -> ComputedStyle {
 fn flex_item(width: f32, height: f32) -> ComputedStyle {
     ComputedStyle {
         display: Display::Block,
-        width: Dimension::Length(width),
-        height: Dimension::Length(height),
+        width: Dimension::Length(f64::from(width)),
+        height: Dimension::Length(f64::from(height)),
         ..Default::default()
     }
 }

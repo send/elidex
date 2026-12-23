@@ -89,7 +89,7 @@ keyword_enum! {
 /// The CSS `flex-basis` property (CSS Flexbox §7.3).
 ///
 /// Represents the initial main size of a flex item before free space distribution.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub enum FlexBasis {
     /// `auto` — uses the item's main-size property as the basis.
     #[default]
@@ -97,9 +97,11 @@ pub enum FlexBasis {
     /// `content` — uses the item's max-content size as the basis.
     Content,
     /// A fixed length in pixels.
-    Length(f32),
+    Length(f64),
     /// A percentage of the flex container's main size.
-    Percentage(f32),
+    Percentage(f64),
+    /// A length and a percentage awaiting a reference.
+    Calc(crate::css_resolve::MixedLength),
 }
 
 /// CSS Box Alignment Level 3 `safe`/`unsafe` modifier.

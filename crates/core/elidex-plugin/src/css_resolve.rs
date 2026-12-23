@@ -95,23 +95,42 @@ fn finite_length(value: f64) -> f32 {
 /// Resolve a [`CssValue`] to a [`Dimension`].
 #[must_use]
 pub fn resolve_dimension(value: &CssValue, ctx: &ResolveContext) -> Dimension {
-    match value {
-        CssValue::Length(v, unit) => Dimension::Length(resolve_length(*v, *unit, ctx)),
-        CssValue::Percentage(p) => Dimension::Percentage(*p),
-        CssValue::Number(n) if *n == 0.0 => Dimension::Length(0.0),
-        CssValue::Calc(expr) => Dimension::Length(resolve_calc_expr(expr, 0.0, ctx)),
-        _ => Dimension::Auto,
-    }
+    dimension_with_range(value, ctx, LengthRange::All)
 }
 
-/// CSS Values 4 §10.12: apply the size range at computed-value time.
+/// CSS Values 4 §10.12: range checking waits for percentage substitution.
 #[must_use]
 pub fn resolve_non_negative_dimension(value: &CssValue, ctx: &ResolveContext) -> Dimension {
-    match resolve_dimension(value, ctx) {
-        Dimension::Length(px) => Dimension::Length(px.max(0.)),
-        Dimension::Percentage(p) => Dimension::Percentage(p.max(0.)),
-        Dimension::Auto => Dimension::Auto,
-    }
+    dimension_with_range(value, ctx, LengthRange::NonNegative)
+}
+
+/// Compute a dimension using the receiving property's permitted range.
+#[must_use]
+pub fn dimension_with_range(
+    value: &CssValue,
+    ctx: &ResolveContext,
+    range: LengthRange,
+) -> Dimension {
+    let terms = match value {
+        CssValue::Length(v, unit) => ComputedLengthPercentage {
+            px: Some(resolve_length_wide(*v, *unit, ctx)),
+            percent: None,
+            range,
+        },
+        CssValue::Percentage(p) => ComputedLengthPercentage {
+            px: None,
+            percent: Some(f64::from(*p)),
+            range,
+        },
+        CssValue::Number(n) if *n == 0. => return Dimension::ZERO,
+        CssValue::Calc(expr) => {
+            return ComputedLengthPercentage::from_calc(expr, ctx, range)
+                .map_or(Dimension::ZERO, Dimension::from_computed)
+        }
+        CssValue::ComputedLength(value) => return value.clone(),
+        _ => return Dimension::Auto,
+    };
+    Dimension::from_computed(terms)
 }
 
 /// Resolve sizes whose grammar excludes auto (padding and gaps).
@@ -138,12 +157,19 @@ pub fn resolve_flex_basis(value: &CssValue, ctx: &ResolveContext) -> crate::Flex
     use crate::FlexBasis;
     match value {
         CssValue::Keyword(k) if k == "content" => FlexBasis::Content,
-        CssValue::Calc(expr) if expr.contains_percentage() => FlexBasis::Auto,
-        _ => match resolve_non_negative_dimension(value, ctx) {
+        _ => FlexBasis::from(resolve_non_negative_dimension(value, ctx)),
+    }
+}
+
+impl From<Dimension> for crate::FlexBasis {
+    fn from(value: Dimension) -> Self {
+        use crate::FlexBasis;
+        match value {
             Dimension::Length(px) => FlexBasis::Length(px),
             Dimension::Percentage(p) => FlexBasis::Percentage(p),
+            Dimension::Calc(v) => FlexBasis::Calc(v),
             Dimension::Auto => FlexBasis::Auto,
-        },
+        }
     }
 }
 
@@ -361,11 +387,7 @@ pub fn parse_length_percentage_auto_or_none(
 /// Convert a [`Dimension`] to a [`CssValue`].
 #[must_use]
 pub fn dimension_to_css_value(d: Dimension) -> CssValue {
-    match d {
-        Dimension::Length(px) => CssValue::Length(px, LengthUnit::Px),
-        Dimension::Percentage(p) => CssValue::Percentage(p),
-        Dimension::Auto => CssValue::Auto,
-    }
+    d.into_css_value()
 }
 
 /// Resolve a color value, with `currentcolor` mapping to the element's `color`.
@@ -432,6 +454,193 @@ impl ComputedLengthPercentage {
     #[must_use]
     pub fn range(self) -> LengthRange {
         self.range
+    }
+}
+
+/// The allocation is shared by inherited values. Only a two-term sum
+/// needs storage outside the inline length and percentage variants.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MixedLength(std::sync::Arc<ComputedLengthPercentage>);
+
+impl crate::FlexBasis {
+    /// Numeric flex bases need the inner main-axis reference.
+    #[must_use]
+    pub fn used_value(&self, basis: Option<f32>) -> Option<f32> {
+        match self {
+            Self::Auto | Self::Content => None,
+            Self::Length(px) => Dimension::Length(*px).used_value(basis),
+            Self::Percentage(p) => Dimension::Percentage(*p).used_value(basis),
+            Self::Calc(value) => value.used_value(basis),
+        }
+    }
+
+    /// Whether the preferred main size supplies the basis.
+    #[must_use]
+    pub fn is_auto(&self) -> bool {
+        matches!(self, Self::Auto)
+    }
+
+    /// Whether the intrinsic content supplies the basis.
+    #[must_use]
+    pub fn is_content(&self) -> bool {
+        matches!(self, Self::Content)
+    }
+
+    /// Preserve both numeric terms through explicit inheritance.
+    #[must_use]
+    pub fn to_css_value(&self) -> CssValue {
+        match self {
+            Self::Auto => CssValue::Keyword("auto".into()),
+            Self::Content => CssValue::Keyword("content".into()),
+            Self::Length(px) => Dimension::Length(*px).to_css_value(),
+            Self::Percentage(p) => Dimension::Percentage(*p).to_css_value(),
+            Self::Calc(value) => CssValue::ComputedLength(Dimension::Calc(value.clone())),
+        }
+    }
+}
+
+impl MixedLength {
+    fn used_value(&self, basis: Option<f32>) -> Option<f32> {
+        let terms = self.terms();
+        let result = terms.px.unwrap_or_default()
+            + f64::from(basis?) * terms.percent.unwrap_or_default() / 100.;
+        Some(calc_result(match terms.range {
+            LengthRange::All => result,
+            LengthRange::NonNegative => result.max(0.),
+        }))
+    }
+
+    /// Coefficients in CSS pixels and percentage points.
+    #[must_use]
+    pub fn terms(&self) -> ComputedLengthPercentage {
+        *self.0
+    }
+}
+
+/// CSSOM §6.7.2: round only the public projection, including signed zero.
+fn css_decimal(value: f64) -> String {
+    let decimal = format!("{value:.6}");
+    match decimal.trim_end_matches('0').trim_end_matches('.') {
+        "-0" => "0".into(),
+        n => n.into(),
+    }
+}
+
+impl Dimension {
+    /// CSS Values 4 §§10.11–12. Do not discard a present 0% or clamp
+    /// individual terms of a sum whose basis is still unknown.
+    #[must_use]
+    pub fn from_computed(value: ComputedLengthPercentage) -> Self {
+        let single = |n: f64| {
+            if n == 0. || n.is_nan() {
+                return 0.;
+            }
+            let lower = if value.range == LengthRange::All {
+                f64::from(f32::MIN)
+            } else {
+                0.
+            };
+            n.clamp(lower, f64::from(f32::MAX))
+        };
+        match (value.px, value.percent) {
+            (Some(_), Some(_)) => Self::Calc(MixedLength(std::sync::Arc::new(value))),
+            (Some(px), None) => Self::Length(single(px)),
+            (None, Some(p)) => Self::Percentage(single(p)),
+            (None, None) => Self::ZERO,
+        }
+    }
+
+    /// CSS Values 4 §10.14: interpolate each coefficient of the computed
+    /// sum. The property range constrains the result after substitution.
+    #[must_use]
+    pub fn interpolate(&self, other: &Self, t: f64, range: LengthRange) -> Option<Self> {
+        let components = |d: &Self| match d {
+            Self::Auto => None,
+            Self::Length(px) => Some((Some(*px), None)),
+            Self::Percentage(p) => Some((None, Some(*p))),
+            Self::Calc(v) => Some((v.terms().px, v.terms().percent)),
+        };
+        let (ax, ap) = components(self)?;
+        let (bx, bp) = components(other)?;
+        let sample = |a: Option<f64>, b: Option<f64>| {
+            a.or(b)
+                .map(|_| crate::weighted_sum(a.unwrap_or_default(), b.unwrap_or_default(), t))
+        };
+        Some(Self::from_computed(ComputedLengthPercentage {
+            px: sample(ax, bx),
+            percent: sample(ap, bp),
+            range,
+        }))
+    }
+
+    /// Resolve the physical reference supplied by the formatting context.
+    /// An absent basis cannot resolve even 0%, whereas a definite zero can.
+    #[must_use]
+    pub fn used_value(&self, basis: Option<f32>) -> Option<f32> {
+        match self {
+            Self::Auto => None,
+            Self::Length(px) => Some(calc_result(*px)),
+            Self::Percentage(p) => Some(calc_result(f64::from(basis?) * *p / 100.)),
+            Self::Calc(value) => value.used_value(basis),
+        }
+    }
+
+    /// Whether the property selects automatic sizing.
+    #[must_use]
+    pub fn is_auto(&self) -> bool {
+        matches!(self, Self::Auto)
+    }
+
+    /// Whether a containing-block reference is needed.
+    #[must_use]
+    pub fn depends_on_percentage(&self) -> bool {
+        matches!(self, Self::Percentage(_) | Self::Calc(_))
+    }
+
+    /// CSSOM serialization of a computed numeric value without a used box.
+    #[must_use]
+    pub fn css_text(&self) -> String {
+        match self {
+            Self::Auto => "auto".into(),
+            Self::Length(px) => format!("{px}px"),
+            Self::Percentage(p) => format!("{p}%"),
+            Self::Calc(v) => {
+                let terms = v.terms();
+                let px = terms.pixels().unwrap_or_default();
+                let p = terms.percentage().unwrap_or_default();
+                let px = css_decimal(px);
+                let p = css_decimal(p);
+                let (sign, magnitude) = px
+                    .strip_prefix('-')
+                    .map_or(("+", px.as_str()), |n| ("-", n));
+                format!("calc({p}% {sign} {magnitude}px)")
+            }
+        }
+    }
+
+    /// CSS Values 4 §10.11: mixed table-internal sizes behave as auto.
+    #[must_use]
+    pub fn is_mixed(&self) -> bool {
+        matches!(self, Self::Calc(_))
+    }
+
+    /// Computed value for inheritance, animation and CSSOM.
+    #[must_use]
+    pub fn to_css_value(&self) -> CssValue {
+        self.clone().into_css_value()
+    }
+
+    fn into_css_value(self) -> CssValue {
+        match self {
+            Self::Length(px) if f64::from(calc_result(px)) == px => {
+                CssValue::Length(calc_result(px), LengthUnit::Px)
+            }
+            Self::Percentage(p) if f64::from(calc_result(p)) == p => {
+                CssValue::Percentage(calc_result(p))
+            }
+            Self::Length(_) | Self::Percentage(_) | Self::Calc(_) => CssValue::ComputedLength(self),
+            Self::Auto => CssValue::Auto,
+        }
     }
 }
 

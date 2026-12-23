@@ -14,7 +14,9 @@ fn sample_with_grow(keyframes: &str, progress: f64, grow: f32) -> ComputedStyle 
 }
 
 fn sample_on(keyframes: &str, progress: f64, underlying: &str) -> ComputedStyle {
-    let css = format!("@keyframes test {{ {keyframes} }} div {{ {underlying}; animation-name:test; animation-duration:1s; animation-timing-function:linear }}");
+    let css = format!(
+        "@keyframes test {{ {keyframes} }} div {{ {underlying}; animation-name:test; animation-duration:1s; animation-timing-function:linear }}"
+    );
     let mut result = build_pipeline_interactive("<div></div>", &css);
     let target = result.dom.query_by_tag("div")[0];
     let _events = result.tick_animations(progress);
@@ -26,7 +28,9 @@ fn sample_on(keyframes: &str, progress: f64, underlying: &str) -> ComputedStyle 
 #[test]
 fn rotation_axis_regression_opposite_z_uses_planar_interpolation() {
     for (from, to) in [(1, -1), (-1, 1)] {
-        let rule = format!("from {{transform:rotate3d(0,0,{from},91deg)}} to {{transform:rotate3d(0,0,{to},91deg)}}");
+        let rule = format!(
+            "from {{transform:rotate3d(0,0,{from},91deg)}} to {{transform:rotate3d(0,0,{to},91deg)}}"
+        );
         let style = sample(&rule, 0.5);
         let matrix = elidex_plugin::transform_math::function_to_4x4_no_resolve(&style.transform[0]);
         // The shorter planar arc crosses 180 degrees, mapping X to -X.
@@ -100,7 +104,9 @@ fn primitive_pairing_keeps_the_prefix_and_converts_only_the_suffix() {
         ("scaleX(1)", "scaleZ(1)"),
         ("translateZ(0px)", "translateY(0px)"),
     ] {
-        let rule = format!("from {{transform:{a} rotate(0deg) scale(1)}} to {{transform:{b} rotate(720deg) skewX(0deg)}}");
+        let rule = format!(
+            "from {{transform:{a} rotate(0deg) scale(1)}} to {{transform:{b} rotate(720deg) skewX(0deg)}}"
+        );
         let style = sample(&rule, 0.25);
         assert_eq!(style.transform.len(), 3);
         let matrix = function_list_product(&style.transform, Size::ZERO);
@@ -215,7 +221,9 @@ pub(super) fn singular_matrices() -> [(&'static str, [f64; 16]); 4] {
 #[test]
 fn property_offsets_ignore_unrelated_or_invalid_declarations() {
     for interior in ["opacity:.5", "margin-left:invalid"] {
-        let frames = format!("from {{ flex:0 4 auto; margin-left:0px }} 50% {{ {interior}; animation-timing-function:steps(1, end) }} to {{ flex:calc(1 + 1) calc(-1) auto; margin-left:100px }}");
+        let frames = format!(
+            "from {{ flex:0 4 auto; margin-left:0px }} 50% {{ {interior}; animation-timing-function:steps(1, end) }} to {{ flex:calc(1 + 1) calc(-1) auto; margin-left:100px }}"
+        );
         for (t, grow, shrink, margin) in [
             (0.25, 0.5, 3., 25.),
             (0.5, 1., 2., 50.),
@@ -273,8 +281,11 @@ fn shared_keyframes_use_each_targets_font_and_current_viewport() {
         re_render(&mut result);
         for entity in result.dom.query_by_tag("div") {
             let style = result.dom.world().get::<&ComputedStyle>(entity).unwrap();
-            assert_eq!(style.margin_left, Dimension::Length(style.font_size));
-            assert_eq!(style.margin_top, Dimension::Length(width * 0.05));
+            assert_eq!(
+                style.margin_left,
+                Dimension::Length(f64::from(style.font_size))
+            );
+            assert_eq!(style.margin_top, Dimension::Length(f64::from(width) * 0.05));
         }
     }
 }
@@ -550,7 +561,13 @@ fn initial_border_endpoints_use_target_style_and_color() {
     );
     assert_eq!(style.border_top.width, 6.);
     for border in ["none", "hidden", "solid"] {
-        let style = sample_on("from {border-top-width:initial;border-top-color:initial} to {border-top-width:initial;border-top-color:initial}", 0.5, &format!("border-top-style:{border};border-top-width:12px;color:red;border-top-color:blue"));
+        let style = sample_on(
+            "from {border-top-width:initial;border-top-color:initial} to {border-top-width:initial;border-top-color:initial}",
+            0.5,
+            &format!(
+                "border-top-style:{border};border-top-width:12px;color:red;border-top-color:blue"
+            ),
+        );
         assert_eq!(
             style.border_top.width,
             if border == "solid" { 3. } else { 0. }
@@ -587,6 +604,24 @@ fn perspective_property_resolves_physical_and_viewport_literals() {
         if unit == "1in" {
             assert_eq!(style.perspective, Some(96.));
         }
+    }
+}
+
+#[test]
+fn percentage_basis_samples_both_implicit_endpoints() {
+    for (keyframes, expected) in [
+        ("to { flex-basis:60% }", 30.),
+        ("from { flex-basis:60% }", 50.),
+    ] {
+        let style = sample_on(keyframes, 0.25, "flex-basis:20%");
+        assert_eq!(
+            style.flex_basis,
+            elidex_plugin::FlexBasis::Percentage(f64::from(expected))
+        );
+        assert_eq!(
+            elidex_style::get_computed("flex-basis", &style),
+            elidex_plugin::CssValue::Percentage(expected)
+        );
     }
 }
 

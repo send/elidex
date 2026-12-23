@@ -6,8 +6,8 @@ use elidex_plugin::{
         keyword_from, parse_flex_basis, parse_flex_factor, resolve_flex_basis, resolve_flex_factor,
     },
     parse_css_keyword as parse_keyword, AlignContent, AlignItems, AlignSelf, AlignmentSafety,
-    ComputedStyle, CssPropertyHandler, CssValue, FlexBasis, FlexDirection, FlexWrap,
-    JustifyContent, LengthUnit, ParseError, PropertyDeclaration, ResolveContext,
+    ComputedStyle, CssPropertyHandler, CssValue, FlexDirection, FlexWrap, JustifyContent,
+    ParseError, PropertyDeclaration, ResolveContext,
 };
 
 /// CSS flexbox property handler.
@@ -200,12 +200,7 @@ impl CssPropertyHandler for FlexHandler {
             ),
             "flex-grow" => CssValue::Number(style.flex_grow),
             "flex-shrink" => CssValue::Number(style.flex_shrink),
-            "flex-basis" => match style.flex_basis {
-                FlexBasis::Auto => CssValue::Keyword("auto".to_string()),
-                FlexBasis::Content => CssValue::Keyword("content".to_string()),
-                FlexBasis::Length(px) => CssValue::Length(px, LengthUnit::Px),
-                FlexBasis::Percentage(pct) => CssValue::Percentage(pct),
-            },
+            "flex-basis" => style.flex_basis.to_css_value(),
             "order" => CssValue::Integer(style.order),
             _ => CssValue::Initial,
         }
@@ -276,6 +271,7 @@ fn parse_order(input: &mut cssparser::Parser<'_, '_>) -> Result<CssValue, ParseE
 #[cfg(test)]
 mod tests {
     use super::*;
+    use elidex_plugin::{FlexBasis, LengthUnit};
 
     fn parse(name: &str, css: &str) -> Vec<PropertyDeclaration> {
         let handler = FlexHandler;

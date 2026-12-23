@@ -195,8 +195,8 @@ impl CssPropertyHandler for TransformHandler {
             }
             "transform-origin" => {
                 let mut parts = vec![
-                    dim_to_css(style.transform_origin.0),
-                    dim_to_css(style.transform_origin.1),
+                    dim_to_css(&style.transform_origin.0),
+                    dim_to_css(&style.transform_origin.1),
                 ];
                 // Only include Z when non-zero (CSS serialization convention).
                 if style.transform_origin.2.abs() > f32::EPSILON {
@@ -209,8 +209,8 @@ impl CssPropertyHandler for TransformHandler {
                 None => CssValue::Keyword("none".to_string()),
             },
             "perspective-origin" => CssValue::List(vec![
-                dim_to_css(style.perspective_origin.0),
-                dim_to_css(style.perspective_origin.1),
+                dim_to_css(&style.perspective_origin.0),
+                dim_to_css(&style.perspective_origin.1),
             ]),
             "transform-style" => match style.transform_style {
                 TransformStyle::Flat => CssValue::Keyword("flat".to_string()),
@@ -238,11 +238,11 @@ impl CssPropertyHandler for TransformHandler {
     }
 }
 
-fn dim_to_css(d: Dimension) -> CssValue {
-    match d {
-        Dimension::Length(px) => CssValue::Length(px, LengthUnit::Px),
-        Dimension::Percentage(p) => CssValue::Percentage(p),
-        Dimension::Auto => CssValue::Percentage(50.0),
+fn dim_to_css(d: &Dimension) -> CssValue {
+    if d.is_auto() {
+        CssValue::Percentage(50.)
+    } else {
+        d.to_css_value()
     }
 }
 
@@ -253,8 +253,10 @@ fn resolve_origin_value(value: &CssValue, ctx: &ResolveContext) -> Dimension {
             "right" | "bottom" => Dimension::Percentage(100.0),
             _ => Dimension::Percentage(50.0),
         },
-        CssValue::Length(v, unit) => Dimension::Length(resolve_length(*v, *unit, ctx)),
-        CssValue::Percentage(p) => Dimension::Percentage(*p),
+        CssValue::Length(..)
+        | CssValue::Percentage(_)
+        | CssValue::ComputedLength(_)
+        | CssValue::Calc(_) => elidex_plugin::css_resolve::resolve_dimension(value, ctx),
         _ => Dimension::Percentage(50.0),
     }
 }

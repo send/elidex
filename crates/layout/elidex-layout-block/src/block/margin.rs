@@ -9,7 +9,7 @@ use crate::{resolve_dimension_value, sanitize};
 /// `Auto` returns 0.0 here; horizontal auto centering is handled separately.
 /// Non-finite results are replaced with 0.0. Margins may be negative (unlike
 /// padding/border), so `sanitize()` is used instead of clamping to non-negative.
-pub fn resolve_margin(dim: Dimension, containing_width: f32) -> f32 {
+pub fn resolve_margin(dim: &Dimension, containing_width: f32) -> f32 {
     sanitize(resolve_dimension_value(dim, containing_width, 0.0))
 }
 

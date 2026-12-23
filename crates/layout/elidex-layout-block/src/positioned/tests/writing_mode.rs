@@ -279,7 +279,7 @@ fn vertical_rl_relative_offset() {
     // vertical-rl LTR:
     //   inline axis (top/bottom): top(inline-start) wins → dy = +10
     //   block axis (left/right): left only specified → dx = +20
-    apply_relative_offset(&mut lb, &style, 800.0, Some(600.0));
+    apply_relative_offset(&mut lb, &style, Some(800.0), Some(600.0));
     assert!(approx_eq(lb.content.origin.x, 120.0)); // 100 + 20
     assert!(approx_eq(lb.content.origin.y, 210.0)); // 200 + 10
 }
@@ -367,7 +367,7 @@ fn horizontal_tb_relative_offset_regression() {
         left: Dimension::Length(20.0),
         ..Default::default()
     };
-    apply_relative_offset(&mut lb, &style, 800.0, Some(600.0));
+    apply_relative_offset(&mut lb, &style, Some(800.0), Some(600.0));
     assert!(approx_eq(lb.content.origin.x, 20.0));
     assert!(approx_eq(lb.content.origin.y, 10.0));
     assert!(approx_eq(lb.content.size.width, 100.0));
@@ -571,7 +571,7 @@ fn vertical_rl_relative_offset_both_top_bottom() {
         ..Default::default()
     };
     // vertical-rl LTR: top (inline-start) wins over bottom (inline-end).
-    apply_relative_offset(&mut lb, &style, 800.0, Some(600.0));
+    apply_relative_offset(&mut lb, &style, Some(800.0), Some(600.0));
     assert!(
         approx_eq(lb.content.origin.y, 210.0), // 200 + 10 (top wins)
         "top (inline-start) should win, got y={}",
@@ -600,7 +600,7 @@ fn vertical_rl_relative_offset_both_left_right() {
         ..Default::default()
     };
     // vertical-rl: block-start = right. When both specified, block-start (right) wins.
-    apply_relative_offset(&mut lb, &style, 800.0, Some(600.0));
+    apply_relative_offset(&mut lb, &style, Some(800.0), Some(600.0));
     assert!(
         approx_eq(lb.content.origin.x, 80.0), // 100 + (-20) = 80, right wins
         "right (block-start) should win in vertical-rl, got x={}",
@@ -629,7 +629,7 @@ fn vertical_lr_relative_offset_both_left_right() {
         ..Default::default()
     };
     // vertical-lr: block-start = left. Left wins.
-    apply_relative_offset(&mut lb, &style, 800.0, Some(600.0));
+    apply_relative_offset(&mut lb, &style, Some(800.0), Some(600.0));
     assert!(
         approx_eq(lb.content.origin.x, 110.0), // 100 + 10 (left wins)
         "left (block-start) should win in vertical-lr, got x={}",

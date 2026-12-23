@@ -99,11 +99,11 @@ pub fn layout_multicol(
     );
 
     // --- Column geometry ---
-    let column_gap = resolve_dimension_value(style.column_gap, content_inline, 0.0).max(0.0);
+    let column_gap = resolve_dimension_value(&style.column_gap, content_inline, 0.0).max(0.0);
     let geom = compute_column_geometry(
         content_inline,
         style.column_count,
-        style.column_width,
+        &style.column_width,
         column_gap,
     );
 
