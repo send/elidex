@@ -388,6 +388,11 @@ impl VmInner {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static RUN_SCANS:std::cell::Cell<usize>=const {std::cell::Cell::new(0)};
+}
+
 /// A contiguous run from the next index in traversal order. A hole may
 /// invoke inherited code, so never carry a run across a property lookup.
 /// The returned slice is always in storage order, even for lastIndexOf.
@@ -399,6 +404,8 @@ pub(super) fn dense_run(
     let ObjectKind::Array { store } = kind else {
         return &[];
     };
+    #[cfg(test)]
+    RUN_SCANS.set(RUN_SCANS.get() + 1);
     let elements = &store.elements;
     let start = usize::try_from(range.start).unwrap_or(usize::MAX);
     let end = usize::try_from(range.end).unwrap_or(usize::MAX);
@@ -461,6 +468,20 @@ impl VmInner {
 mod tests {
     use super::*;
     use crate::vm::Vm;
+
+    #[test]
+    fn slice_stops_probing_runs_after_a_hole() {
+        let mut vm = Vm::new();
+        vm.eval("globalThis.a=Array(256).fill(1);delete a[0];")
+            .unwrap();
+        RUN_SCANS.set(0);
+        assert_eq!(
+            vm.eval("let b=a.slice();b.length===256 && !(0 in b) && b[255]===1")
+                .unwrap(),
+            JsValue::Boolean(true)
+        );
+        assert_eq!(RUN_SCANS.get(), 1);
+    }
 
     #[test]
     fn failed_reservation_restores_charge() {

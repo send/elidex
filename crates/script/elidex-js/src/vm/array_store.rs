@@ -353,6 +353,19 @@ mod tests {
     }
 
     #[test]
+    fn short_shrink_from_array_methods_probes_once() {
+        for op in ["a.pop()", "a.shift()", "a.length=a.length-1"] {
+            let mut vm = crate::vm::Vm::new();
+            vm.eval("globalThis.a=Array(256); for(let i=1;i<256;i++)a[i]=i;")
+                .unwrap();
+            PROBES.set(0);
+            vm.eval(op).unwrap();
+            assert_eq!(PROBES.get(), 1, "{op}");
+            assert_eq!(vm.eval("a.length").unwrap(), JsValue::Number(255.0));
+        }
+    }
+
+    #[test]
     fn short_shrink_probes_only_the_tail() {
         let mut s = ArrayStore::new(Vec::new());
         let mut bytes = 0;
