@@ -687,7 +687,7 @@ fn vertical_rl_fixed_positioning() {
         layout_generation: 0,
         is_probe: false,
     };
-    crate::block::layout_block_inner(&mut dom, root, &input, crate::layout_block_only);
+    crate::block::layout_block_inner(&mut dom, root, &input, crate::BLOCK_ONLY);
 
     let lb = dom.world().get::<&LayoutBox>(fixed_child).unwrap();
     // vertical-rl: block-start = right(10). x = viewport_w(1024) - right(10) - width(100) = 914

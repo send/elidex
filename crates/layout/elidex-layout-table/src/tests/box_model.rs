@@ -47,7 +47,7 @@ fn table_padding_border() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
     let lb = get_layout(&dom, table);
     assert!(approx_eq(lb.padding.top, 5.0));
@@ -98,7 +98,7 @@ fn table_cell_padding() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
     let td_lb = get_layout(&dom, td);
     assert!(approx_eq(td_lb.padding.top, 5.0));
@@ -151,7 +151,7 @@ fn table_nested_content() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
 
     let td_lb = get_layout(&dom, td);
@@ -196,7 +196,7 @@ fn table_cell_align() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
     // Should not panic; text-align is inherited by cell content.
     assert!(dom.world().get::<&LayoutBox>(td).is_ok());
@@ -215,7 +215,7 @@ fn table_row_background() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
     assert!(dom.world().get::<&LayoutBox>(table).is_ok());
 }
@@ -242,7 +242,7 @@ fn table_collapse_basic() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
     let lb = get_layout(&dom, table);
     assert!(approx_eq(lb.content.size.width, 400.0));
@@ -268,7 +268,7 @@ fn table_collapse_no_spacing() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
 
     let c0 = get_layout(&dom, cells[0]);
@@ -351,7 +351,7 @@ fn table_collapse_border_merge() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
     // Should not panic; border merge logic should work.
     assert!(dom.world().get::<&LayoutBox>(td1).is_ok());
@@ -380,7 +380,7 @@ fn table_collapse_outer_border() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
     assert!(dom.world().get::<&LayoutBox>(table).is_ok());
 }
@@ -651,7 +651,7 @@ fn fixed_layout_collapse_aware_sizing() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
 
     // Layout should complete successfully with both cells assigned boxes.
@@ -721,7 +721,7 @@ fn fixed_layout_collapse_aware_sizing() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
 
     // In separate model, td1s should have a different width than td1
@@ -790,7 +790,7 @@ fn separate_model_no_collapse_adjustment() {
         Point::ZERO,
         &font_db,
         0,
-        test_layout_child,
+        BLOCK_ONLY,
     );
 
     // Should not panic; separate model doesn't reduce by collapsed borders.
@@ -818,7 +818,7 @@ fn table_root_resolves_percentage_padding_before_border_box_height() {
             Point::ZERO,
             &FontDatabase::new(),
             0,
-            test_layout_child,
+            BLOCK_ONLY,
         );
         assert_eq!((lb.padding.top, lb.content.size.height), (pad, 40. - pad));
         assert_eq!(get_layout(&dom, cells[0]).content.origin.y, pad);
@@ -863,21 +863,24 @@ fn cell_padding_uses_the_wrapper_in_both_passes() {
             Point::ZERO,
             &FontDatabase::new(),
             0,
-            |dom, cell, input| {
-                if input.basis.inline().is_none() {
-                    assert!(input.is_probe);
-                    return test_layout_child(dom, cell, input);
-                }
-                assert_eq!(input.basis.inline(), Some(200.));
-                assert_eq!(input.assigned.content.width, Some(76.));
-                let out = test_layout_child(dom, cell, input);
-                assert_eq!(out.layout_box.padding.left, 20.);
-                assert_eq!(out.layout_box.content.size.width, 76.);
-                let mut visits = VISITS.get();
-                visits[usize::from(input.is_probe)] += 1;
-                VISITS.set(visits);
-                out
-            },
+            FormattingDispatch::new(
+                |dom, cell, input| {
+                    if input.basis.inline().is_none() {
+                        assert!(input.is_probe);
+                        return layout_block_only(dom, cell, input);
+                    }
+                    assert_eq!(input.basis.inline(), Some(200.));
+                    assert_eq!(input.assigned.content.width, Some(76.));
+                    let out = layout_block_only(dom, cell, input);
+                    assert_eq!(out.layout_box.padding.left, 20.);
+                    assert_eq!(out.layout_box.content.size.width, 76.);
+                    let mut visits = VISITS.get();
+                    visits[usize::from(input.is_probe)] += 1;
+                    VISITS.set(visits);
+                    out
+                },
+                elidex_layout_block::intrinsic::compute_block_intrinsic,
+            ),
         );
         assert_eq!(VISITS.get(), [2, 2]);
         assert_eq!(get_layout(&dom, cells[1]).content.origin.x, 120.);
@@ -926,18 +929,21 @@ fn real_cell_probes_exclude_cyclic_padding() {
         Point::ZERO,
         &FontDatabase::new(),
         0,
-        |dom, cell, input| {
-            let outcome = test_layout_child(dom, cell, input);
-            if input.basis.inline().is_none() {
-                assert!(input.is_probe);
-                assert_eq!(outcome.layout_box.padding.left, 0.);
-                assert_eq!(outcome.layout_box.border.right, 4.);
-                let mut visits = PROBES.get();
-                visits[usize::from(input.containing.width > 1.)] += 1;
-                PROBES.set(visits);
-            }
-            outcome
-        },
+        FormattingDispatch::new(
+            |dom, cell, input| {
+                let outcome = layout_block_only(dom, cell, input);
+                if input.basis.inline().is_none() {
+                    assert!(input.is_probe);
+                    assert_eq!(outcome.layout_box.padding.left, 0.);
+                    assert_eq!(outcome.layout_box.border.right, 4.);
+                    let mut visits = PROBES.get();
+                    visits[usize::from(input.containing.width > 1.)] += 1;
+                    PROBES.set(visits);
+                }
+                outcome
+            },
+            elidex_layout_block::intrinsic::compute_block_intrinsic,
+        ),
     );
     assert_eq!(PROBES.get(), [2, 2]);
 }

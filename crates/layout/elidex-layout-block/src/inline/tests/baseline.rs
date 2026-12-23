@@ -12,7 +12,7 @@ fn inline_baseline_from_text() {
     let children = dom.composed_children(parent);
     let env = crate::LayoutEnv {
         font_db: &font_db,
-        layout_child: crate::layout_block_only,
+        dispatch: crate::BLOCK_ONLY,
         depth: 0,
         scroll_limits: crate::ScrollLimits::default(),
         viewport: None,
@@ -58,7 +58,7 @@ fn inline_baseline_with_atomic_box() {
     let children = dom.composed_children(parent);
     let env = crate::LayoutEnv {
         font_db: &font_db,
-        layout_child: crate::layout_block_only,
+        dispatch: crate::BLOCK_ONLY,
         depth: 0,
         scroll_limits: crate::ScrollLimits::default(),
         viewport: None,
@@ -84,7 +84,7 @@ fn empty_inline_no_baseline() {
 
     let env = crate::LayoutEnv {
         font_db: &font_db,
-        layout_child: crate::layout_block_only,
+        dispatch: crate::BLOCK_ONLY,
         depth: 0,
         scroll_limits: crate::ScrollLimits::default(),
         viewport: None,
@@ -111,7 +111,7 @@ fn vertical_writing_mode_no_baseline() {
     let children = dom.composed_children(parent);
     let env = crate::LayoutEnv {
         font_db: &font_db,
-        layout_child: crate::layout_block_only,
+        dispatch: crate::BLOCK_ONLY,
         depth: 0,
         scroll_limits: crate::ScrollLimits::default(),
         viewport: None,
@@ -160,7 +160,7 @@ fn block_inline_text_baseline() {
         &mut dom,
         &children_list,
         &input,
-        crate::layout_block_only,
+        crate::BLOCK_ONLY,
         false,
         parent,
     );
@@ -219,7 +219,7 @@ fn nested_block_baseline_propagation() {
         &mut dom,
         &children_list,
         &input,
-        crate::layout_block_only,
+        crate::BLOCK_ONLY,
         false,
         parent,
     );
@@ -275,7 +275,7 @@ fn block_without_baseline_none() {
         &mut dom,
         &children_list,
         &input,
-        crate::layout_block_only,
+        crate::BLOCK_ONLY,
         false,
         parent,
     );
@@ -336,7 +336,7 @@ fn mixed_block_inline_baseline() {
         &mut dom,
         &children_list,
         &input,
-        crate::layout_block_only,
+        crate::BLOCK_ONLY,
         false,
         parent,
     );

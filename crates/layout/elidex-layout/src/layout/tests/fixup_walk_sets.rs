@@ -376,3 +376,107 @@ fn orphan_row_in_each_kind_of_container() {
         assert!(!wrapped(&p.dom, row));
     }
 }
+
+// Each kind of container, over content on which the arms of `dispatch_children` differ. An
+// arm that took another's place would visit another set, or visit it with another viewport.
+
+/// A container of each formatting context but the table's.
+fn containers() -> [(&'static str, ComputedStyle); 4] {
+    let multicol = ComputedStyle {
+        column_count: Some(2),
+        ..styled(Display::Block)
+    };
+    [
+        ("block", styled(Display::Block)),
+        ("multicol", multicol),
+        ("flex", styled(Display::Flex)),
+        ("grid", styled(Display::Grid)),
+    ]
+}
+
+/// A block child of a replaced container. Only `layout_block_inner` asks whether its own box
+/// is replaced, and then lays out nothing below it.
+#[test]
+fn block_in_a_replaced_container_of_each_kind() {
+    for ((kind, style), reached) in containers().into_iter().zip([false, true, true, true]) {
+        let mut p = Page::new();
+        let body = p.body;
+        let container = el(&mut p, body, style);
+        replaced(&mut p, container);
+        let inner = p.add(container, Display::Block);
+        let cell = p.add(inner, Display::TableCell);
+        let visited = screen(&mut p);
+        assert_eq!(visited.contains(&inner), reached, "{kind}");
+        assert_eq!(wrapped(&p.dom, cell), reached, "{kind}");
+    }
+}
+
+/// A block inside an inline child. The inline is an item of a flex container and is
+/// dispatched; in a block or a column it is part of a line, which does not reach the block.
+/// Not for a grid: `layout_grid` writes the blockified `display` back to its items (the
+/// cascade has done it on a real page), so after it the child is no inline.
+#[test]
+fn block_in_an_inline_child_of_a_container_of_each_kind() {
+    for ((kind, style), reached) in containers().into_iter().zip([false, false, true]) {
+        let mut p = Page::new();
+        let body = p.body;
+        let container = el(&mut p, body, style);
+        let inline = p.add(container, Display::Inline);
+        let inner = p.add(inline, Display::Block);
+        let cell = p.add(inner, Display::TableCell);
+        let visited = screen(&mut p);
+        assert_eq!(visited.contains(&inner), reached, "{kind}");
+        assert_eq!(wrapped(&p.dom, cell), reached, "{kind}");
+    }
+}
+
+/// A fixed box in a relative block child. The child lays it out only with a viewport, which a
+/// grid item does not get. The child has a height: columns with nothing in them end after
+/// their probe, which lays out no positioned box.
+#[test]
+fn fixed_box_in_a_relative_child_of_a_container_of_each_kind() {
+    for ((kind, style), reached) in containers().into_iter().zip([true, true, true, false]) {
+        let mut p = Page::new();
+        let body = p.body;
+        let container = el(&mut p, body, style);
+        let relative = el(
+            &mut p,
+            container,
+            ComputedStyle {
+                height: Dimension::Length(10.0),
+                ..positioned(Display::Block, Position::Relative)
+            },
+        );
+        let inner = el(
+            &mut p,
+            relative,
+            positioned(Display::Block, Position::Fixed),
+        );
+        let cell = p.add(inner, Display::TableCell);
+        let visited = screen(&mut p);
+        assert_eq!(visited.contains(&inner), reached, "{kind}");
+        assert_eq!(wrapped(&p.dom, cell), reached, "{kind}");
+    }
+}
+
+/// A table, plain and replaced. Only its own arm runs fixup on the table, which gives the
+/// direct cell a row, and goes on to the block in the cell.
+#[test]
+fn table_with_a_direct_cell_plain_and_replaced() {
+    for is_replaced in [false, true] {
+        let mut p = Page::new();
+        let body = p.body;
+        let table = p.add(body, Display::Table);
+        if is_replaced {
+            replaced(&mut p, table);
+        }
+        let direct = p.add(table, Display::TableCell);
+        let inner = p.add(direct, Display::Block);
+        let cell = p.add(inner, Display::TableCell);
+        let visited = screen(&mut p);
+        assert!(visited.contains(&table), "replaced: {is_replaced}");
+        assert!(wrapped(&p.dom, direct), "replaced: {is_replaced}");
+        assert!(visited.contains(&inner), "replaced: {is_replaced}");
+        assert!(wrapped(&p.dom, cell), "replaced: {is_replaced}");
+    }
+}
