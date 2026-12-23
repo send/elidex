@@ -118,6 +118,26 @@ fn a_name_is_uninitialized_until_the_pattern_reaches_it() {
     ]);
 }
 
+/// A defect against ECMA-262 §14.15.2: step 7 evaluates the block in an
+/// environment of its own, so a default of the pattern sees the outer `y`. Here
+/// the parameter and the block share one scope.
+#[test]
+fn known_deviation_pattern_default_sees_the_names_of_the_block() {
+    check_bodies(&[
+        (
+            "var y = 'outer'; \
+             try { try { throw {}; } catch ({x = y}) { let y = 'inner'; return x; } } \
+             catch (e) { return e.name; }",
+            "ReferenceError",
+        ),
+        (
+            "var y = 'outer'; \
+             try { throw {}; } catch ({x = () => y}) { let y = 'inner'; return x(); }",
+            "inner",
+        ),
+    ]);
+}
+
 #[test]
 fn an_abrupt_initialization_is_the_completion_of_the_clause() {
     let shapes = [
