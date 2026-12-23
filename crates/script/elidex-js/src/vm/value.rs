@@ -281,7 +281,7 @@ pub enum PropertyStorage {
         slots: Vec<PropertyValue>,
     },
     /// Keyed fallback with stable insertion order.
-    Dictionary(Box<PropertyDictionary>),
+    Dictionary(allocator_api2::boxed::Box<PropertyDictionary>),
 }
 
 impl PropertyStorage {
@@ -298,7 +298,7 @@ impl PropertyStorage {
     /// Create a new empty Dictionary storage.
     #[inline]
     pub fn dictionary() -> Self {
-        Self::Dictionary(Box::default())
+        Self::Dictionary(allocator_api2::boxed::Box::default())
     }
 
     /// Return the shape ID if in Shaped mode.
@@ -552,6 +552,8 @@ pub struct FunctionObject {
     /// enclosing function's record, boxed at closure creation and shared
     /// with that frame.  `None` for every other function.
     pub this_env: Option<ThisEnvId>,
+    /// A class constructor's public instance fields; `None` if it has none.
+    pub(crate) instance_elements: Option<Box<super::instance_elements::InstanceElements>>,
 }
 
 /// How `this` is bound for a function.

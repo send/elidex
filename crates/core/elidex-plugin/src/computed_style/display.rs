@@ -7,6 +7,7 @@ keyword_enum! {
     Display {
         Inline => "inline",
         Block => "block",
+        FlowRoot => "flow-root",
         InlineBlock => "inline-block",
         None => "none",
         Flex => "flex",
@@ -47,7 +48,8 @@ impl Display {
     /// CSS 2.1 §9.7 / Flex §4.2 / Grid §6.1: blockify a display value.
     ///
     /// Inline-level and table-internal values become their block-level equivalents.
-    /// Already block-level values are returned unchanged.
+    /// CSS Display 3 §2.7. Block-level values, including `flow-root`, stay unchanged.
+    /// The legacy `inline-block` blockifies to `block`.
     #[must_use]
     pub fn blockify(self) -> Self {
         match self {

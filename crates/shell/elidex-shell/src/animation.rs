@@ -633,6 +633,11 @@ pub(crate) fn apply_samples(
                     sample,
                     Some(anim.timing_function()),
                     &elidex_css_anim::engine::KeyframeTarget {
+                        line_height: target
+                            .as_deref()
+                            .unwrap_or(&initial_style)
+                            .line_height
+                            .resolve_px(ctx.em_base),
                         underlying: underlying_values.as_ref(),
                         lengths: &ctx,
                         font_lengths: &font_ctx,

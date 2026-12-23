@@ -1,27 +1,40 @@
-//! Intrinsic sizing with the Grid track-sizing formatter.
-use elidex_ecs::{EcsDom, Entity};
-pub use elidex_layout_block::intrinsic::shrink_to_fit_width;
-use elidex_layout_block::{IntrinsicSizes, LayoutEnv};
+//! The content measure of each formatting context.
 
-/// Compute intrinsic inline sizes including the box's padding and border.
-pub fn compute_intrinsic_sizes(
+use crate::formatting::{formatting_context, FormattingContext};
+use elidex_ecs::EcsDom;
+use elidex_layout_block::intrinsic::{
+    compute_block_intrinsic, compute_flex_intrinsic, compute_table_intrinsic, ContentQuestion,
+};
+use elidex_layout_block::{IntrinsicSizes, LayoutEnv};
+use elidex_layout_grid::compute_grid_intrinsic;
+
+/// The content sizes of a box by its formatting context: the measure half of
+/// [`DISPATCH`](crate::formatting::DISPATCH).
+pub(crate) fn content_sizes_by_context(
     dom: &mut EcsDom,
-    entity: Entity,
+    question: &ContentQuestion<'_>,
     env: &LayoutEnv<'_>,
 ) -> IntrinsicSizes {
-    elidex_layout_block::intrinsic::compute_intrinsic_sizes(
-        dom,
-        entity,
-        env,
-        elidex_layout_grid::compute_grid_intrinsic,
-    )
+    match formatting_context(question.style()) {
+        FormattingContext::Flex => compute_flex_intrinsic(dom, question, env),
+        FormattingContext::Grid => compute_grid_intrinsic(dom, question, env),
+        FormattingContext::Table => compute_table_intrinsic(dom, question, env),
+        // Layout places columns and the measure adds none, so the sizes are those of a block
+        // container without columns: a defect, `#11-multicol-intrinsic-size-as-block`.
+        FormattingContext::Multicol
+        // Layout makes no box. Nothing asks this: child lists hold the element's children in
+        // its place, and the fit asks for inline-level displays only.
+        | FormattingContext::Contents
+        | FormattingContext::Block => compute_block_intrinsic(dom, question, env),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layout::dispatch_layout_child;
-    use elidex_ecs::Attributes;
+    use crate::formatting::DISPATCH;
+    use elidex_ecs::{Attributes, Entity};
+    use elidex_layout_block::intrinsic::{compute_intrinsic_sizes, shrink_to_fit_width};
     use elidex_plugin::{ComputedStyle, Dimension, FlexDirection, FlexWrap};
     use elidex_plugin::{Display, WritingMode};
     use elidex_text::FontDatabase;
@@ -29,7 +42,7 @@ mod tests {
     fn test_env(font_db: &FontDatabase) -> LayoutEnv<'_> {
         LayoutEnv {
             font_db,
-            layout_child: dispatch_layout_child,
+            dispatch: DISPATCH,
             depth: 0,
             scroll_limits: elidex_layout_block::ScrollLimits::default(),
             viewport: None,

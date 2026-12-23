@@ -39,6 +39,7 @@ impl VmInner {
         ordered_entries.push((key, attrs));
         let child_id = self.shapes.len() as shape::ShapeId;
         self.shapes.push(shape::Shape {
+            has_index:parent_shape.has_index || matches!(key,value::PropertyKey::String(s) if super::coerce_format::parse_array_index_u32(self.strings.get(s)).is_some()),
             transitions: HashMap::new(),
             property_map,
             ordered_entries,
@@ -72,6 +73,7 @@ impl VmInner {
         ordered_entries[slot_index as usize].1 = attrs;
         let child_id = self.shapes.len() as shape::ShapeId;
         self.shapes.push(shape::Shape {
+            has_index:parent_shape.has_index || matches!(key,value::PropertyKey::String(s) if super::coerce_format::parse_array_index_u32(self.strings.get(s)).is_some()),
             transitions: HashMap::new(),
             property_map,
             ordered_entries,
@@ -114,14 +116,21 @@ impl VmInner {
         key: value::PropertyKey,
         new_attrs: shape::PropertyAttrs,
         new_value: Option<value::PropertyValue>,
-    ) {
+    ) -> Result<(), VmError> {
+        if let Some(old) = self.array_property(obj_id, key) {
+            return self.define_own_property_or_throw(
+                obj_id,
+                key,
+                value::Property::from_attrs(new_value.unwrap_or(old.slot), new_attrs),
+            );
+        }
         let Some(current_shape) = self.begin_shape_transition(obj_id) else {
             let prop = self
                 .convert_to_dictionary(obj_id)
                 .get_mut(key)
                 .expect("reconfiguration requires an existing property");
             *prop = value::Property::from_attrs(new_value.unwrap_or(prop.slot), new_attrs);
-            return;
+            return Ok(());
         };
         let new_shape = self.shape_reconfigure_transition(current_shape, key, new_attrs);
         let obj = self.objects[obj_id.0 as usize].as_mut().unwrap();
@@ -132,6 +141,7 @@ impl VmInner {
                 slots[slot_idx as usize] = val;
             }
         }
+        Ok(())
     }
 
     /// Install a pre-built shape and its matching slot values on an
@@ -179,6 +189,12 @@ impl VmInner {
         shape_id: shape::ShapeId,
         slots: Vec<value::PropertyValue>,
     ) {
+        debug_assert!(
+            !matches!(self.get_object(obj_id).kind, ObjectKind::Array { .. })
+                || (!self.shapes[shape_id as usize].has_index
+                    && !self.shapes[shape_id as usize]
+                        .has(value::PropertyKey::String(self.well_known.length)))
+        );
         debug_assert_eq!(
             self.shapes[shape_id as usize].property_count(),
             slots.len(),
@@ -200,8 +216,31 @@ impl VmInner {
         }
     }
 
-    /// Define a new property on a Shaped object: transition + slot push.
+    /// Define a fresh property whose key may have come from script.
+    #[inline]
+    pub(super) fn try_define_shaped_property(
+        &mut self,
+        obj_id: ObjectId,
+        key: value::PropertyKey,
+        slot: value::PropertyValue,
+        attrs: shape::PropertyAttrs,
+    ) -> Result<(), VmError> {
+        if matches!(self.get_object(obj_id).kind, ObjectKind::Array { .. })
+            && (self.array_index_key(obj_id, key).is_some() || self.is_array_length(obj_id, key))
+        {
+            return self.define_own_property_or_throw(
+                obj_id,
+                key,
+                value::Property::from_attrs(slot, attrs),
+            );
+        }
+        self.insert_named_property(obj_id, key, slot, attrs);
+        Ok(())
+    }
+
+    /// Fixed-name registration or a known non-array target.
     /// If the object is in Dictionary mode, pushes directly.
+    #[inline]
     pub(crate) fn define_shaped_property(
         &mut self,
         obj_id: ObjectId,
@@ -209,7 +248,22 @@ impl VmInner {
         value: value::PropertyValue,
         attrs: shape::PropertyAttrs,
     ) {
-        self.note_index_descriptor(obj_id, key);
+        assert!(
+            !matches!(self.get_object(obj_id).kind, ObjectKind::Array { .. })
+                || (self.array_index_key(obj_id, key).is_none()
+                    && !self.is_array_length(obj_id, key)),
+            "array descriptors require the fallible property entry"
+        );
+        self.insert_named_property(obj_id, key, value, attrs);
+    }
+
+    fn insert_named_property(
+        &mut self,
+        obj_id: ObjectId,
+        key: value::PropertyKey,
+        value: value::PropertyValue,
+        attrs: shape::PropertyAttrs,
+    ) {
         // Descriptor validation and partial-field merging have completed.
         // Both dictionary and shaped storage now take sole ownership.
         if let Some(slot) = self.argument_slot_mut(obj_id, key) {
@@ -234,7 +288,7 @@ impl VmInner {
     /// ValidateAndApplyPropertyDescriptor (§10.1.6.3): nothing is written when
     /// the definition is refused.  The messages are VM-defined.
     ///
-    /// An array index at or past an array's length extends the length first
+    /// An array index at or past an array's length extends the length after insertion
     /// (§10.4.2.1).  On the global object a data property is mirrored in
     /// `globals`, the GetGlobal fast path; an accessor removes the mirrored
     /// value, so GetGlobal falls back to the object.
@@ -247,6 +301,20 @@ impl VmInner {
         // A cross-origin window refuses every definition.
         #[cfg(feature = "engine")]
         self.check_window_write(obj_id)?;
+        // §10.4.2.1 step 1: an array's `length` has its own definition.
+        if self.is_array_length(obj_id, key) {
+            let attrs = new.attrs();
+            let value = match new.slot {
+                value::PropertyValue::Data(value) => Some(value),
+                value::PropertyValue::Accessor { .. } => None,
+            };
+            let write = super::array_length::LengthWrite::Define {
+                value,
+                writable: Some(new.writable),
+                invalid_attrs: attrs.is_accessor || attrs.enumerable || attrs.configurable,
+            };
+            return self.array_set_length(obj_id, write);
+        }
         let existing = if matches!(
             self.get_object(obj_id).kind,
             ObjectKind::Arguments { .. } | ObjectKind::Array { .. }
@@ -264,19 +332,6 @@ impl VmInner {
             }
         }
 
-        if let (Some(len), value::PropertyKey::String(s)) =
-            (self.get_object(obj_id).kind.array_len(), key)
-        {
-            if let Some(i) = super::ops::parse_array_index_u16(self.strings.get(s)) {
-                if i >= len {
-                    if !self.get_object(obj_id).extensible {
-                        return Err(VmError::type_error("Cannot extend array"));
-                    }
-                    self.array_set_length(obj_id, super::array_length::LengthWrite::Resize(i + 1))?;
-                }
-            }
-        }
-
         // §10.1.6.3 step 2.a.  A dense element that is promoted to a stored
         // property is not new.
         if existing.is_none() && !self.get_object(obj_id).extensible {
@@ -284,8 +339,7 @@ impl VmInner {
                 "Cannot define property on a non-extensible object",
             ));
         }
-        self.write_own_property(obj_id, key, new);
-        Ok(())
+        self.write_own_property(obj_id, key, new)
     }
 
     /// Write a complete own property, new or in place of the one stored under
@@ -296,7 +350,13 @@ impl VmInner {
         obj_id: ObjectId,
         key: value::PropertyKey,
         new: value::Property,
-    ) {
+    ) -> Result<(), VmError> {
+        if let Some(i) = self.array_index_key(obj_id, key) {
+            return self.put_array_property(obj_id, i, new);
+        }
+        if self.is_array_length(obj_id, key) {
+            return self.define_own_property_or_throw(obj_id, key, new);
+        }
         // Shape transitions keep the inline caches.
         let new_attrs = new.attrs();
         let stored_attrs = self
@@ -311,8 +371,8 @@ impl VmInner {
                     *slot = new.slot;
                 }
             }
-            Some(_) => self.reconfigure_property(obj_id, key, new_attrs, Some(new.slot)),
-            None => self.define_shaped_property(obj_id, key, new.slot, new_attrs),
+            Some(_) => self.reconfigure_property(obj_id, key, new_attrs, Some(new.slot))?,
+            None => self.try_define_shaped_property(obj_id, key, new.slot, new_attrs)?,
         }
 
         if obj_id == self.global_object {
@@ -327,6 +387,7 @@ impl VmInner {
                 }
             }
         }
+        Ok(())
     }
 
     /// Convert a Shaped object to Dictionary mode (on deletion or transition overflow).
@@ -343,7 +404,7 @@ impl VmInner {
                 .zip(slots.iter())
                 .map(|(&(key, attrs), &slot)| (key, value::Property::from_attrs(slot, attrs)))
                 .collect();
-            *storage = value::PropertyStorage::Dictionary(Box::new(dict));
+            *storage = value::PropertyStorage::Dictionary(allocator_api2::boxed::Box::new(dict));
         }
         let value::PropertyStorage::Dictionary(dict) = storage else {
             unreachable!("converted above")
@@ -718,7 +779,7 @@ impl VmInner {
             return Ok(false);
         }
         if let Some(i) = self.array_index_key(obj_id, key) {
-            return self.create_array_index(obj_id, key, i, val);
+            return self.create_array_index(obj_id, i, val);
         }
         // ValidateAndApplyPropertyDescriptor (§10.1.6.3 steps 2.a and 5.a).
         let obj = self.get_object(obj_id);
@@ -729,7 +790,7 @@ impl VmInner {
         if !allowed {
             return Ok(false);
         }
-        self.upsert_data_property(obj_id, key, val, shape::PropertyAttrs::DATA);
+        self.upsert_data_property(obj_id, key, val, shape::PropertyAttrs::DATA)?;
         if obj_id == self.global_object {
             if let value::PropertyKey::String(sid) = key {
                 self.globals.insert(sid, val);
@@ -739,13 +800,21 @@ impl VmInner {
     }
 
     /// Update an existing data property or define a new one.
+    #[inline]
     pub(crate) fn upsert_data_property(
         &mut self,
         obj_id: ObjectId,
         key: value::PropertyKey,
         val: JsValue,
         attrs: shape::PropertyAttrs,
-    ) {
+    ) -> Result<(), VmError> {
+        if matches!(self.get_object(obj_id).kind, ObjectKind::Array { .. }) {
+            return self.define_own_property_or_throw(
+                obj_id,
+                key,
+                value::Property::from_attrs(value::PropertyValue::Data(val), attrs),
+            );
+        }
         let existing_attrs = {
             let shapes = &self.shapes;
             let obj = self.objects[obj_id.0 as usize].as_ref().unwrap();
@@ -766,16 +835,22 @@ impl VmInner {
                     key,
                     attrs,
                     Some(value::PropertyValue::Data(val)),
-                );
+                )?;
             }
             None => {
                 // Non-extensible objects cannot gain new properties.
                 if !self.get_object(obj_id).extensible {
-                    return;
+                    return Ok(());
                 }
-                self.define_shaped_property(obj_id, key, value::PropertyValue::Data(val), attrs);
+                self.try_define_shaped_property(
+                    obj_id,
+                    key,
+                    value::PropertyValue::Data(val),
+                    attrs,
+                )?;
             }
         }
+        Ok(())
     }
 
     /// Resolve a `PropertyValue` slot to a `JsValue`, invoking the getter

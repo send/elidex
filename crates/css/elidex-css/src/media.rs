@@ -41,6 +41,20 @@ mod tests {
         MediaEnvironment::default()
     }
 
+    #[test]
+    fn comparison_uses_the_current_query_environment() {
+        let q = parse_media_query_list("(min-width: max(50em, 75vw))");
+        assert!(evaluate(&q, &landscape()));
+        assert!(!evaluate(&q, &portrait()));
+        assert!(evaluate(
+            &q,
+            &MediaEnvironment {
+                root_font_size_px: 12.,
+                ..portrait()
+            }
+        ));
+    }
+
     fn portrait() -> MediaEnvironment {
         MediaEnvironment {
             viewport_width: 768.0,

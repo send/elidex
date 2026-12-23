@@ -41,9 +41,7 @@ impl VmInner {
     /// resolves the super class via `home_class.[[Prototype]]`
     /// (\[C13\] GetSuperConstructor), dispatches `[[Construct]]` with
     /// the outer frame's `new_target` propagated unchanged, and
-    /// substitutes the current frame's this-binding + `new_instance`
-    /// to the returned object so subsequent reads see the
-    /// super-initialized receiver.
+    /// installs the returned object in the shared this-environment.
     pub(super) fn op_super_call(&mut self, argc: usize) -> Result<(), VmError> {
         let start = self
             .stack
@@ -56,9 +54,7 @@ impl VmInner {
 
     fn dispatch_super_inner(&mut self, args: &[JsValue]) -> Result<(), VmError> {
         let frame_idx = self.frames.len() - 1;
-        let home = self.frames[frame_idx]
-            .home_class
-            .ok_or_else(|| VmError::syntax_error("'super' keyword unexpected here"))?;
+        let (home, new_target, receiver) = self.super_receiver(&self.frames[frame_idx])?;
         // GetSuperConstructor (ECMA-262 §13.3.7.2): home.[[Prototype]],
         // an Object or `null`.  The read does not refuse: SuperCall
         // Evaluation (§13.3.7.1) step 5's IsConstructor, `null` included,
@@ -67,21 +63,10 @@ impl VmInner {
             .get_object(home)
             .prototype
             .map_or(JsValue::Null, JsValue::Object);
-        // Propagate the outer frame's new_target unchanged — \[C13\]
-        // SuperCall "GetNewTarget" returns the outermost-invoked
-        // class regardless of nesting. Derived-ctor frames carry
-        // `CallMode::Construct { new_target }` by construction (the
-        // `Call` fallback is defensive only — a `super()` reached
-        // via a non-ctor frame would already be a SyntaxError at the
-        // `home_class` check above).
-        let new_target = match self.frames[frame_idx].mode {
-            CallMode::Construct { new_target } => new_target,
-            CallMode::Call => home,
+        let pre_alloc = match receiver {
+            JsValue::Object(id) => Some(id),
+            _ => None,
         };
-        // The receiver handed to the pre-allocation contract: the frame's
-        // this-binding, read through its record (`vm/frame.rs`).
-        let receiver = self.this_binding(&self.frames[frame_idx].this_env)??;
-        let pre_alloc = self.frames[frame_idx].new_instance;
 
         let result = self.construct_synchronous(
             super_ctor,
@@ -92,16 +77,9 @@ impl VmInner {
             pre_alloc,
         )?;
 
-        // Substitute the outer frame's `this`/`new_instance` to the
-        // super-returned object so subsequent reads (e.g.
-        // `this.tagName` after `super()`) see the spec receiver.  The
-        // `this` write goes into the frame's record, so an arrow created
-        // before `super()` (sharing the record) sees it too.  Today's
-        // pre-allocation swap, not BindThisValue.
-        let frame_idx = self.frames.len() - 1;
-        if let JsValue::Object(id) = result {
+        // Update the shared record, including when an arrow called super().
+        if matches!(result, JsValue::Object(_)) {
             self.overwrite_this_for_pre_allocation(frame_idx, result)?;
-            self.frames[frame_idx].new_instance = Some(id);
         }
 
         self.stack.push(result);
@@ -197,13 +175,8 @@ impl VmInner {
     /// outer `with_call_mode` boundary that bakes `NativeContext::mode`
     /// for the entry frame) and the JS-call path (via the
     /// `push_js_call_frame` `mode` arg → `CallFrame::mode`), then
-    /// keeps an object result or falls back to the supplied instance.
-    /// For ECMAScript functions, §10.2.2 `[[Construct]]` steps 12–13
-    /// cover object returns and the base fallback. Extending this VM-defined
-    /// fallback to derived constructors is a conformance defect (R-JS-2).
-    /// Steps 14–17 require TypeError for a non-undefined primitive and
-    /// GetThisBinding for undefined, throwing ReferenceError for an
-    /// uninitialized binding (§9.1.1.3.3 step 2).
+    /// completes JS frames inside run before the receiver binding is lost.
+    /// Only native constructors need the fallback here.
     ///
     /// Always invoked with [`CallMode::Construct`] in current callers
     /// (`dispatch_super_inner` and the custom-element upgrade; `do_new`
@@ -253,6 +226,25 @@ impl VmInner {
         // `args`) and before any frame push or callee body.  The
         // admission owns every refusal and unwraps a bound chain.
         let (ctor_id, prepended) = self.admit_construct(callee, entry, args.len())?;
+        // A fresh Construct with no supplied receiver (NewPromiseCapability).
+        // Bound [[Construct]] forwards the unwrapped target as newTarget.
+        let mut allocation = self.push_stack_scope();
+        let (receiver, mode, pre_alloc_instance) = if matches!(entry, ConstructEntry::New)
+            && pre_alloc_instance.is_none()
+            && matches!(receiver, JsValue::Undefined)
+        {
+            let id = allocation.new_receiver(ctor_id)?;
+            allocation.stack.push(JsValue::Object(id));
+            (
+                JsValue::Object(id),
+                CallMode::Construct {
+                    new_target: ctor_id,
+                },
+                Some(id),
+            )
+        } else {
+            (receiver, mode, pre_alloc_instance)
+        };
         let combined_args: Vec<JsValue> = if prepended.is_empty() {
             args.to_vec()
         } else {
@@ -265,7 +257,10 @@ impl VmInner {
 
         // Admitted: a JS function with `[[Construct]]`, or a
         // constructable native.
-        let is_js = matches!(&self.get_object(ctor_id).kind, ObjectKind::Function(_));
+        let is_js = matches!(
+            &allocation.get_object(ctor_id).kind,
+            ObjectKind::Function(_)
+        );
 
         // Thread `mode` through both the JS and native dispatch
         // branches via the outer `with_call_mode` boundary
@@ -275,7 +270,7 @@ impl VmInner {
         // so the body's `ctx.is_construct()` / `ctx.new_target()` see
         // the right context. Single SoT for per-invocation construct
         // mode (replaces D-17b §7 `native_construct_stack`).
-        let raw_result = self.with_call_mode(mode, |vm, mode| {
+        let raw_result = allocation.with_call_mode(mode, |vm, mode| {
             if is_js {
                 // JS construct: push frame + re-entrant `run()` until the
                 // pushed frame returns. push_js_call_frame consumes
@@ -296,9 +291,11 @@ impl VmInner {
                         // class-ctor-call-mode guard never fires when
                         // `mode = CallMode::Construct { .. }`.
                         let frames_before = vm.frames.len();
+                        let env = super::frame::FrameThisEnv::for_construct(
+                            receiver, vm.get_compiled(callee.func_id).is_derived_ctor);
                         vm.push_js_call_frame(
                             callee,
-                            super::frame::FrameThisEnv::bound(receiver),
+                            env,
                             args.len(),
                             1,
                             pre_alloc_instance,
@@ -331,12 +328,7 @@ impl VmInner {
         });
 
         let raw = raw_result?;
-        // Conformance defect (R-JS-2, C-4): this VM-defined snapshot
-        // predates the call and can lose the object installed by nested
-        // super(). For an explicit derived constructor returning undefined,
-        // §10.2.2 steps 14–17 read the callee's binding. VM-defined inline
-        // return uses the frame's updated new_instance.
-        let final_val = if matches!(raw, JsValue::Object(_)) {
+        let final_val = if is_js || matches!(raw, JsValue::Object(_)) {
             raw
         } else if let Some(id) = pre_alloc_instance {
             JsValue::Object(id)

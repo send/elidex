@@ -57,9 +57,7 @@ fn length_is_not_a_named_slot_or_write_cache() {
         PropertyKey::String(vm.inner.well_known.length),
         &vm.inner.shapes
     ));
-    assert!(
-        matches!(&vm.inner.get_object(id).kind,ObjectKind::Array{elements,..} if elements.is_empty())
-    );
+    assert!(matches!(&vm.inner.get_object(id).kind,ObjectKind::Array{store} if store.length==0));
 }
 
 #[test]
@@ -97,7 +95,7 @@ fn conversions_reread_and_failures() {
     assert!(eval_bool("var a=[1];var n=0;a.length={valueOf:function(){n++;a.push(2);return 1;}}; n===2 && a.length===1 && !(1 in a)"));
     assert!(eval_bool("var a=[1];var n=0, caught=false;try {a.length={valueOf:function(){return ++n;}};}catch(e){caught=e instanceof RangeError} caught && n===2 && a.length===1"));
     assert!(eval_bool("var a=[1];var n=0, caught=false;try {a.length={valueOf:function(){n++;Object.freeze(a);return 2;}};}catch(e){caught=e instanceof TypeError} caught && n===2 && a.length===1"));
-    for value in ["-1", "1.5", "NaN", "Infinity", "4294967296", "134217728"] {
+    for value in ["-1", "1.5", "NaN", "Infinity", "4294967296"] {
         assert!(
             matches!(
                 eval(&format!("var a=[];a.length={value}"))
@@ -126,14 +124,23 @@ fn gc_charges_capacity_only_once_across_refill() {
     vm.inner
         .array_set_length(id, LengthWrite::Resize(64))
         .unwrap();
+    assert_eq!(before, vm.inner.gc_bytes_since_last);
+    for i in 0..64 {
+        vm.inner
+            .write_array_index(id, i, JsValue::Undefined)
+            .unwrap();
+    }
     let after = vm.inner.gc_bytes_since_last;
     assert!(after >= before + 64 * size_of::<JsValue>());
-    for n in [0, 64] {
+    vm.inner
+        .array_set_length(id, LengthWrite::Resize(0))
+        .unwrap();
+    for i in 0..64 {
         vm.inner
-            .array_set_length(id, LengthWrite::Resize(n))
+            .write_array_index(id, i, JsValue::Undefined)
             .unwrap();
-        assert_eq!(after, vm.inner.gc_bytes_since_last);
     }
+    assert_eq!(after, vm.inner.gc_bytes_since_last);
 }
 
 #[test]
@@ -230,19 +237,27 @@ fn growth_charges_capacity_without_collecting() {
     vm.inner.gc_threshold = 1;
     let before = vm.inner.gc_bytes_since_last;
     vm.inner
-        .write_array_index(id, 3, JsValue::Object(rhs))
+        .write_array_index(id, 1000, JsValue::Object(rhs))
         .unwrap();
     assert!(vm.inner.objects[dead.0 as usize].is_some());
     assert!(vm.inner.objects[rhs.0 as usize].is_some());
+    let ObjectKind::Array { store } = &vm.inner.get_object(id).kind else {
+        panic!()
+    };
+    assert_eq!(store.length, 1001);
+    assert!(store.elements.is_empty());
+    let table = store.sparse.as_ref().unwrap();
     assert!(
-        matches!(&vm.inner.get_object(id).kind,ObjectKind::Array{elements,..}
-        if matches!(elements.get(3),Some(JsValue::Object(r)) if *r==rhs))
+        matches!(store.property(1000).unwrap().slot,super::super::value::PropertyValue::Data(JsValue::Object(r)) if r==rhs)
     );
-    assert!(vm.inner.gc_bytes_since_last >= before + 4 * size_of::<JsValue>());
+    assert_eq!(
+        vm.inner.gc_bytes_since_last - before,
+        table.allocation_size() + size_of_val(&**table)
+    );
 }
 
 #[test]
-fn named_index_count_tracks_redefinition_deletion_and_shrink() {
+fn index_ownership_tracks_redefinition_deletion_and_shrink() {
     let mut vm = Vm::new();
     let JsValue::Object(id) = vm
         .eval(
@@ -254,22 +269,14 @@ fn named_index_count_tracks_redefinition_deletion_and_shrink() {
     else {
         panic!()
     };
-    assert!(matches!(
-        vm.inner.get_object(id).kind,
-        ObjectKind::Array {
-            indexed_descriptors: 1,
-            ..
-        }
-    ));
+    assert!(
+        matches!(&vm.inner.get_object(id).kind,ObjectKind::Array{store} if store.property(2).is_some()    )
+    );
     vm.eval("delete a[2];Object.defineProperty(a,'4',{value:4,configurable:true});a.length=0;")
         .unwrap();
-    assert!(matches!(
-        vm.inner.get_object(id).kind,
-        ObjectKind::Array {
-            indexed_descriptors: 0,
-            ..
-        }
-    ));
+    assert!(
+        matches!(&vm.inner.get_object(id).kind,ObjectKind::Array{store} if store.property(2).is_none() && store.property(4).is_none()    )
+    );
 }
 
 #[test]
@@ -328,7 +335,7 @@ fn array_builder_charges_reserved_capacity() {
     let before = vm.inner.gc_bytes_since_last;
     let slots = vec![JsValue::Empty; 32];
     let bytes = slots.capacity() * size_of::<JsValue>();
-    vm.inner.promote_to_array(id, slots);
+    vm.inner.promote_to_array(id, slots).unwrap();
     assert_eq!(vm.inner.gc_bytes_since_last - before, bytes);
 }
 
@@ -340,12 +347,191 @@ fn array_builder_charges_bulk_copy_once() {
     let before = vm.inner.gc_bytes_since_last;
     let mut ctx = super::super::value::NativeContext::new_call(&mut vm.inner);
     super::super::array_like::copy(&mut ctx, src, 0..32, JsValue::Object(dest)).unwrap();
-    let ObjectKind::Array { elements, .. } = &vm.inner.get_object(dest).kind else {
+    let ObjectKind::Array { store } = &vm.inner.get_object(dest).kind else {
         panic!()
     };
-    assert_eq!(elements.len(), 32);
+    assert_eq!(store.length, 32);
     assert_eq!(
         vm.inner.gc_bytes_since_last - before,
-        elements.capacity() * size_of::<JsValue>()
+        store.elements.capacity() * size_of::<JsValue>()
     );
+}
+
+#[test]
+fn sparse_length_and_boundary_names() {
+    assert!(eval_bool(
+        r"
+        var a=[];
+        a.length=134217728;
+        a[4294967294]=7;
+        a[4294967295]=9;
+        var names=Object.getOwnPropertyNames(a).join();
+        var high=a.length===4294967295 && a[4294967294]===7;
+        a.length=0;
+        high && names==='4294967294,length,4294967295' &&
+        !(4294967294 in a) && a[4294967295]===9
+    "
+    ));
+}
+
+#[test]
+fn sparse_shrink_keeps_blocker_and_locks_length() {
+    assert!(eval_bool(
+        r"
+        var a=[1], failed=false;
+        Object.defineProperty(a, '200000000', {value:5});
+        a[4294967294]=undefined;
+        try {Object.defineProperty(a,'length',{value:0,writable:false});}
+        catch (e) {failed=e instanceof TypeError;}
+        failed && a.length===200000001 && a[0]===1 && a[200000000]===5 &&
+        !(4294967294 in a) && !Object.getOwnPropertyDescriptor(a,'length').writable
+    "
+    ));
+}
+
+#[test]
+fn sparse_length_attribute_only_preserves_elements() {
+    assert!(eval_bool(
+        r"
+        var a=[], n=0;
+        Object.defineProperty(a, '4000000000', {get(){n++;return 5;}});
+        Object.defineProperty(a,'length',{writable:false});
+        n===0 && a.length===4000000001 && (4000000000 in a) &&
+        !Object.getOwnPropertyDescriptor(a,'length').writable
+    "
+    ));
+}
+
+#[test]
+fn sparse_copy_and_iteration_use_live_ordered_keys() {
+    assert!(eval_bool(
+        r"
+        var a=[undefined], keys='';
+        a.foo=1; a[10]=10; a[2]=2;
+        Object.defineProperty(a,'1',{get(){delete a[2];return 1;},enumerable:true});
+        var names=Object.keys(a).join();
+        var copy={...a};
+        for (var k in a) keys+=k+',';
+        names==='0,1,2,10,foo' && keys==='0,1,10,foo,' &&
+        (0 in copy) && !(2 in copy) && copy[10]===10 && copy.foo===1
+    "
+    ));
+}
+
+#[test]
+fn sparse_freeze_preserves_accessors() {
+    assert!(eval_bool(
+        r"
+        var a=[], seen=0;
+        Object.defineProperty(a,'4000000000',{set(v){seen=v;},configurable:true});
+        Object.freeze(a); a[4000000000]=7;
+        seen===7 && Object.isFrozen(a) && !Object.getOwnPropertyDescriptor(a,'4000000000').configurable
+    "
+    ));
+}
+
+#[test]
+fn sparse_gc_traces_data_and_accessor_halves() {
+    let mut vm = Vm::new();
+    vm.eval("globalThis.a=[];a[4000000000]={n:41};Object.defineProperty(a,'2000000000',{get(){return this[4000000000].n;},set(n){this[4000000000].n=n;}});").unwrap();
+    vm.inner.collect_garbage();
+    assert_eq!(
+        vm.eval("a[2000000000]++;a[2000000000]").unwrap(),
+        JsValue::Number(42.0)
+    );
+    let JsValue::Object(id) = vm.eval("a[4000000000]").unwrap() else {
+        panic!()
+    };
+    vm.eval("delete a[4000000000];").unwrap();
+    vm.inner.collect_garbage();
+    assert!(vm.inner.objects[id.0 as usize].is_none());
+}
+
+#[test]
+fn sparse_set_preserves_receiver_and_attributes() {
+    assert!(eval_bool(
+        r"
+        var p=[], a=[], reads=0;
+        Object.defineProperty(p,'4000000000',{get(){reads++;return this.n;},set(v){this.n=v;}});
+        Object.setPrototypeOf(a,p);
+        a[4000000000]=42;
+        var ok=reads===0 && (4000000000 in a) && reads===0 && a[4000000000]===42 && a.length===0;
+        Object.defineProperty(a,'4000000000',{value:1,writable:true});
+        a[4000000000]=7;
+        var d=Object.getOwnPropertyDescriptor(a,'4000000000');
+        ok && d.value===7 && !d.enumerable && !d.configurable && reads===1
+    "
+    ));
+}
+
+#[test]
+fn sparse_json_runs_getter_before_output_limit() {
+    assert!(eval_bool(
+        r"
+        var a=new Array(4294967295), caught=false;
+        Object.defineProperty(a,'0',{get(){throw 7;}});
+        try { JSON.stringify(a); } catch(e) {caught=e===7;}
+        caught
+    "
+    ));
+}
+
+#[test]
+#[should_panic(expected = "array descriptors require the fallible property entry")]
+fn fixed_registration_rejects_array_indices_in_release() {
+    let mut vm = Vm::new();
+    let id = vm.inner.create_array_object(Vec::new());
+    let key = PropertyKey::String(vm.inner.strings.intern("42"));
+    vm.inner.define_shaped_property(
+        id,
+        key,
+        super::super::value::PropertyValue::Data(JsValue::Undefined),
+        super::super::shape::PropertyAttrs::DATA,
+    );
+}
+
+#[test]
+fn dynamic_definition_and_reconfiguration_propagate_reservation_errors() {
+    use super::super::{
+        array_store::fail_next_reservation, shape::PropertyAttrs, value::PropertyValue,
+    };
+    let mut vm = Vm::new();
+    let id = vm.inner.create_array_object(Vec::new());
+    let key = PropertyKey::String(vm.inner.strings.intern("0"));
+    let value = PropertyValue::Data(JsValue::Null);
+    fail_next_reservation();
+    assert!(vm
+        .inner
+        .try_define_shaped_property(id, key, value, PropertyAttrs::DATA)
+        .is_err());
+    assert_eq!(vm.inner.get_object(id).kind.array_len(), Some(0));
+    vm.inner
+        .try_define_shaped_property(id, key, value, PropertyAttrs::DATA)
+        .unwrap();
+    fail_next_reservation();
+    assert!(vm
+        .inner
+        .reconfigure_property(id, key, PropertyAttrs::METHOD, None)
+        .is_err());
+    assert_eq!(vm.inner.dense_index(id, 0), Some(JsValue::Null));
+    assert!(!vm.inner.get_object(id).storage.has(key, &vm.inner.shapes));
+}
+
+#[test]
+fn json_converts_member_before_charging_its_escaped_name() {
+    assert_eq!(
+        eval_string(r#"JSON.stringify([{["\u0000".repeat(3000000)]:undefined}])"#),
+        "[{}]"
+    );
+    assert!(eval_bool(
+        r#"var caught=false;
+        try { JSON.stringify([{["\u0000".repeat(3000000)]:{toJSON(){throw 7}}}]); }
+        catch(e){caught=e===7;} caught"#
+    ));
+    assert!(matches!(
+        eval(r#"JSON.stringify([{["\u0000".repeat(3000000)]:1}])"#)
+            .unwrap_err()
+            .kind,
+        VmErrorKind::RangeError
+    ));
 }

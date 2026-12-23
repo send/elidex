@@ -154,6 +154,7 @@ fn gc_traces_function_upvalues() {
             this_mode: super::super::value::ThisMode::Strict,
             name: None,
             this_env: None,
+            instance_elements: None,
         }),
         storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
         prototype: None,
@@ -199,7 +200,9 @@ fn gc_traces_accessor_property() {
     let accessors = Property::accessor(Some(getter), Some(setter), true);
     let obj = vm.inner.alloc_object(Object {
         kind: ObjectKind::Ordinary,
-        storage: PropertyStorage::Dictionary(Box::new([(key, accessors)].into_iter().collect())),
+        storage: PropertyStorage::Dictionary(allocator_api2::boxed::Box::new(
+            [(key, accessors)].into_iter().collect(),
+        )),
         prototype: None,
         extensible: true,
     });

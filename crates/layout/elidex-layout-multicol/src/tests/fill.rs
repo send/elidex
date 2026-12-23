@@ -20,7 +20,7 @@ fn auto_vs_balance_fill() {
 
     let font_db = make_font_db();
     let input = make_input(&font_db);
-    layout_multicol(&mut dom, container, &input, layout_child_fn);
+    layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
 
     let lb = dom.world().get::<&LayoutBox>(container).unwrap();
     // With auto fill and definite height=200, container uses 200.
@@ -48,7 +48,7 @@ fn overflow_columns_beyond_count() {
 
     let font_db = make_font_db();
     let input = make_input(&font_db);
-    layout_multicol(&mut dom, container, &input, layout_child_fn);
+    layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
 
     let lb = dom.world().get::<&LayoutBox>(container).unwrap();
     // With definite height + auto fill, container height = definite height
@@ -100,7 +100,7 @@ fn direct_text_resumes_in_each_column_without_a_spanning_child_snapshot() {
                 width: 1.0,
                 gap: 0.0,
             },
-            env: &LayoutEnv::from_input(&input, layout_child_fn),
+            env: &LayoutEnv::from_input(&input, BLOCK_ONLY),
             parent_entity: owner,
             col_ctx: &crate::ColumnLayoutCtx {
                 content_origin: Point::ZERO,
@@ -171,7 +171,7 @@ fn nested_text_between_siblings_survives_auto_and_balanced_fill() {
             )),
             ..make_input(&font_db)
         };
-        layout_multicol(&mut dom, owner, &input, layout_child_fn);
+        layout_multicol(&mut dom, owner, &input, BLOCK_ONLY);
         for (key, expected) in [(a, "before"), (b, words), (c, "after")] {
             let flow = dom.world().get::<&InlineFlow>(key).unwrap();
             let actual: Vec<_> = flow
@@ -236,7 +236,7 @@ fn mixed_child_keeps_both_run_keys_in_the_resumed_column() {
                 )),
                 ..make_input(&font_db)
             };
-            layout_multicol(&mut dom, owner, &input, layout_child_fn);
+            layout_multicol(&mut dom, owner, &input, BLOCK_ONLY);
             for (key, expected) in [(first, "A B C"), (last, tail)] {
                 let flow = dom.world().get::<&InlineFlow>(key).unwrap();
                 let words: Vec<_> = flow
@@ -250,5 +250,35 @@ fn mixed_child_keeps_both_run_keys_in_the_resumed_column() {
                 assert_eq!(words, expected.split_whitespace().collect::<Vec<_>>());
             }
         }
+    }
+}
+
+/// Two blocks that exactly fill a column stay in it wherever the container is.
+#[test]
+fn blocks_that_exactly_fill_a_column_stay_in_it_at_every_position() {
+    let font_db = make_font_db();
+    for start in [0.0, 8.0, 1000.3, 8192.0, 8192.3] {
+        let mut dom = EcsDom::new();
+        let container = elem(&mut dom, "div");
+        let style = ComputedStyle {
+            display: Display::Block,
+            column_count: Some(2),
+            column_fill: ColumnFill::Auto,
+            height: Dimension::Length(120.7),
+            ..ComputedStyle::default()
+        };
+        let _ = dom.world_mut().insert_one(container, style);
+        add_block_child(&mut dom, container, 60.35);
+        add_block_child(&mut dom, container, 60.35);
+
+        let input = LayoutInput {
+            offset: Point::new(0.0, start),
+            ..make_input(&font_db)
+        };
+        layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
+
+        let info = dom.world().get::<&MulticolInfo>(container).unwrap();
+        let columns: Vec<u32> = info.segments.iter().map(|&(count, _, _)| count).collect();
+        assert_eq!(columns, [1], "start {start}");
     }
 }

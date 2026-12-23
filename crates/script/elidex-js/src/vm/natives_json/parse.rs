@@ -361,7 +361,7 @@ impl<'a> JsonParser<'a> {
             // Duplicate keys: last value wins (ECMA-262 §25.5.2.1 ParseJSON Note 2).
             let pk = PropertyKey::String(key_sid);
             ctx.vm
-                .upsert_data_property(obj_id, pk, val, PropertyAttrs::DATA);
+                .upsert_data_property(obj_id, pk, val, PropertyAttrs::DATA)?;
 
             self.skip_ws();
             match self.peek() {
@@ -478,8 +478,13 @@ pub(in crate::vm) fn parse_json_str(vm: &mut VmInner, source: &str) -> Result<Js
     crate::vm::resource_limit::hook(crate::vm::resource_limit::CheckKind::JsonParse)?;
     let text: Vec<u16> = source.encode_utf16().collect();
     let mut parser = JsonParser::new(&text);
-    let mut ctx = NativeContext::new_call(vm);
-    let result = parser.parse_value(&mut ctx)?;
+    // The parser does not root what it builds, so no collection runs while it
+    // works.  `native_json_parse` has this from the native call; tasks do not.
+    let saved_gc = vm.gc_enabled;
+    vm.gc_enabled = false;
+    let result = parser.parse_value(&mut NativeContext::new_call(vm));
+    vm.gc_enabled = saved_gc;
+    let result = result?;
     parser.skip_ws();
     if parser.pos < parser.input.len() {
         return Err(VmError::syntax_error(format!(

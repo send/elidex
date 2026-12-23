@@ -24,8 +24,8 @@ ecma262 <n>` (§12 M-1), step prose by `webref body`. Rows are keyed by AO name.
 ### §0.1 What is carried in (ratified; not re-opened)
 - **PM 675** — direction (R), R-JS before R-NAT, cut by callee kind; never per-native migration. **Umbrella §4.2** —
   one `Construct(ctor, args, newTarget)` entry; JS base allocates callee-side through phase 1; JS derived `this`
-  uninitialized, `Op::PushThis` = GetThisBinding, SuperCall = Construct then BindThisValue then the
-  InitializeInstanceElements seam (E-10); one return step; the native arm keeps today's contract, centralised (E-8,
+  uninitialized, `Op::PushThis` = GetThisBinding, SuperCall = Construct then BindThisValue, with
+  `Op::InitializeFields` as the next instruction (E-10); one return step; the native arm keeps today's contract, centralised (E-8,
   E-9); the upgrade loses its receiver and S-2's two statements; the representation is decided once, with S
   (`#11-vm-arrow-lexical-super`) and N (`#11-vm-arrow-lexical-new-target`).
 - **PM 805 / PM 808** — R-JS throws upgrade step 11.4's TypeError in `invoke_upgrade` and carries the slot's test
@@ -99,7 +99,7 @@ conforming case into a ReferenceError) and is what removes pre-allocation (axis 
 |---|---|---|---|
 | **R-JS-1** this-environment | 1 | the this-environment record and its one capture route for arrows (§1.3); `captured_this` deleted; `dispatch_super_inner`'s rebind writes through the record (pre-allocation unchanged); wire #5 born with its record half | E-4 for every parent that returns an object other than the pre-allocation (C1-1, C1-2, C1-10); the representation the S / N rows wait on |
 | **R-JS-2** return step | 3 | `[[ConstructorKind]]` on `CompiledFunction`; one §10.2.2 steps 9-17 implementation for both drivers, reading the callee frame's binding; `CallFrame::new_instance` and `construct_synchronous`'s `pre_alloc_instance` deleted; wire #5's `new_instance` / `pre_alloc_instance` check | E-3's fourth regression and its base control; C-3; C-4 |
-| **R-JS-3** construct entry | 2 (+ the entry) | the single `Construct` entry; derived `this` uninitialized; GetThisBinding / BindThisValue; JS base allocation callee-side; frame-first frame push; the native arm centralised; the upgrade without a receiver, S-2, step 11.4's TypeError; the E-10 seam; wire #5 extended | E-1 (JS facet), E-2, E-3 regressions 1-3, E-6, E-9; `#11-vm-do-new-instance-rooting` (registered); the umbrella row `#11-vm-derived-constructor-this-binding` retires at R-JS-3's landing |
+| **R-JS-3** construct entry | 2 (+ the entry) | the single `Construct` entry; derived `this` uninitialized; GetThisBinding / BindThisValue; JS base allocation callee-side; frame-first frame push; the native arm centralised; the upgrade without a receiver, S-2, step 11.4's TypeError; E-10's order kept; wire #5 extended | E-1 (JS facet), E-2, E-3 regressions 1-3, E-6, E-9; `#11-vm-do-new-instance-rooting` (registered); the umbrella row `#11-vm-derived-constructor-this-binding` retires at R-JS-3's landing |
 
 - **Order R-JS-1 → R-JS-2 → R-JS-3**, each from main after the previous lands. R-JS-3 needs R-JS-1 (without the
   record, derived `this` = uninitialized would break E-4's conforming case) and R-JS-2's kind and return step (§10.2.2
@@ -119,7 +119,7 @@ conforming case into a ReferenceError) and is what removes pre-allocation (axis 
   PR runs `/pre-push` and a single-pass Codex.
 - **Docstrings, every child.** Each new or rewritten symbol that implements an AO step (R-JS-1: `ThisBinding`,
   `ThisEnvironment`, `FrameThisEnv` with `::bound` / `::lexical`, `this_binding`, `this_env_for_call`, `Op::reads_this_environment`;
-  R-JS-2: `ConstructorKind`, `complete_construct`; R-JS-3: the entry, the helper, `initialize_instance_elements`,
+  R-JS-2: `ConstructorKind`, `complete_construct`; R-JS-3: the entry, the helper,
   `bind_this`, `ThisBinding::Uninitialized` / `FrameThisEnv::uninitialized` with GetThisBinding's step 2 in `this_binding`) names
   the AO by name and its number from `webref aoid` / `heading` at the child's base (CLAUDE.md "Spec citation").
 
@@ -405,7 +405,7 @@ child (the #650 practice).
 | E-6 upgrade | C3-11 (`setPrototypeOf(C, Blob)`: TypeError at 11.4, wrapper kind/brand untouched), A-1 green; L3's A-2 … A-8 re-expected | R-JS-3 |
 | E-8 step position | stated: the native arm's pre-allocation stays before argument conversion (umbrella E-8); no cell | R-JS-3 |
 | E-9 CP-1 | C3-18 (P0a-1's `rl_cp1_entry_failure_no_callee_effect` through the entry: no callee effect, no allocation) | R-JS-3 |
-| E-10 seam | the call points (base: after the frame push; derived: after BindThisValue); acceptance by the two-call-site count (§4.3 DoD) — the body is Slice 2ab's | R-JS-3 |
+| E-10 instance fields | no code here: `Op::InitializeFields` runs in the constructor's frame (base: its first instruction; derived: right after `super()`, so after BindThisValue). Acceptance: the tests of `2026-12-vm-class-instance-fields.md` stay green, and a second `super()` runs no initializer (its D11, a recorded wrong value until this child) | R-JS-3 |
 | R-1 `do_new` window (`#11-vm-do-new-instance-rooting`, registered) | C3-9 (red at k = 1 today, green at k = 1, 2 after) | R-JS-3 |
 | R-2 sync return reads the caller's pre-allocation (C-4) | C2-6 (red measured at `378633f6` → green), C2-7 (the error surfaces at the caller's `super()`) | R-JS-2 |
 | R-3 `[[ConstructorKind]]` for `extends null` (C-3) | C2-8 (red: instance → green: TypeError), C2-9 (literal / parenthesised parity), C3-3b (`extends null` with an empty user constructor: ReferenceError after R-JS-3) | R-JS-2, R-JS-3 |
@@ -437,7 +437,7 @@ child (the #650 practice).
 | ECMA-262 §13.2.1.1 Runtime Semantics: Evaluation | 1 | `this` | `Op::PushThis` | ✓ | yes |
 | ECMA-262 §10.2.3 OrdinaryFunctionCreate ( proto, sourceText, paramList, body, thisMode, envRecord, privateEnv ) | 9-10 | lexical (arrow) / strict | `create_closure` | ✓ | no |
 | ECMA-262 §15.7.14 Runtime Semantics: ClassDefinitionEvaluation | 14.a.4-5, 14.b, 18 | default ctor derived / base (built-in, 14.b: its [[Construct]] is §10.3.2's, C-4); ClassHeritage present → derived (`null` included) | `compile_class` default ctors, `[[ConstructorKind]]` (R-JS-2) | ✓ | yes |
-| ECMA-262 §7.3.33 InitializeInstanceElements ( obj, ctor ) | — | call points only (Slice 2ab) | the entry (base), `dispatch_super_inner` (derived) | ✗ | yes |
+| ECMA-262 §7.3.33 InitializeInstanceElements ( obj, ctor ) | — | unchanged (E-10) | `Op::InitializeFields` | ✗ | yes |
 | Web IDL §3.12 Invoking callback functions | construct 3, 10 | `Construct(F, jsArgs)`, newTarget absent | `invoke_upgrade` → the entry (R-JS-3) | ✓ | yes |
 | WHATWG HTML §4.13.5 Upgrades | upgrade 11.3-11.4 | constructResult ≠ element → TypeError | `invoke_upgrade` (R-JS-3) | ✓ | yes |
 | WHATWG HTML §4.13.4 The CustomElementRegistry interface | define 14.1-14.2 | the only `prototype` check; the upgrade-time re-read is deleted (S-2) | `invoke_upgrade` Phase 2 / 3 (R-JS-3) | ✓ | yes |
@@ -625,22 +625,9 @@ so a getter runs; non-Object → the default). Docstrings name the AO, numbers f
 - **JS callee** (`ObjectKind::Function`):
   - `Base`: `proto = ? get_prototype_from_constructor(newTarget, %Object.prototype%)` (§10.2.2 step 3), `thisArg =`
     OrdinaryObjectCreate(proto) (in R-JS an `Ordinary` allocation; R-NAT's phase 2 is not needed for it), the frame
-    pushed with `FrameThisEnv::bound(thisArg)` (steps 4-6.a), then the InitializeInstanceElements call point (6.b,
-    `initialize_instance_elements(thisArg, func)` (NEW), body Slice 2ab's, `#11-step9-class-extras`); if it is
-    abrupt, the frame is popped and the error is the caller's (6.c: calleeContext removed, `? initializeResult`).
-    **In R-JS-3 the body is empty, and says so**: elidex functions carry no [[Fields]] / [[PrivateMethods]] yet
-    (instance field initializers are not compiled, `compile_class`'s `Property` arm), so steps 1-4 iterate nothing
-    and the function returns `Ok(())`; its docstring names the AO, the slot and that its parameters (`_obj`,
-    `_ctor` until then: an unread parameter is a warning under `-D warnings`) are read by 2ab's body. **Form**
-    (re-check A3 MIN-1): a free `pub(super) fn initialize_instance_elements(_obj: ObjectId, _ctor: ObjectId) ->
-    Result<(), VmError>` in `vm/construct.rs`, not a `VmInner` method: with no `self` the workspace's pedantic
-    `clippy::unused_self` (`Cargo.toml:312`) cannot fire, and the always-`Ok` `Result` is the AO's completion
-    (6.c reads it), under the `vm` module's existing `unnecessary_wraps` allow (`lib.rs:37`); no `#[allow]` is added.
-    2ab makes it a method when its body first reads the VM (its two call sites gain `self.`). It is the seam umbrella §2.2 E-10 ratifies (two callers, the two-call-site DoD), not an unwired stub;
-    6.c is unreachable until 2ab, and is written now because it belongs to the call point. The
-  `compile_class` markers this seam makes stale (`compiler/expr_class.rs`, the `Property` arm's "for simplicity we skip
-  instance field initializers for now" and "Non-static properties: skip") are retagged to `#11-step9-class-extras` in
-  R-JS-3 (that slot's adoption terms ask for the in-code retag).
+    pushed with `FrameThisEnv::bound(thisArg)` (steps 4-6.a). Step 6.b is the constructor's first instruction, `Op::InitializeFields`
+    (`2026-12-vm-class-instance-fields.md` §4.3; E-10), present when the class has instance fields; an abrupt
+    initializer leaves the constructor's frame like any other throw in it (6.c). R-JS-3 adds nothing for it.
   - `Derived`: no allocation, no `Get`; the frame pushed with `FrameThisEnv::uninitialized()`.
 - **Native callee**: today's contract centralised (umbrella §4.2): inside `with_call_mode`'s closure,
   `proto = ? get_prototype_from_constructor(newTarget, %Object.prototype%)` with the umbrella's `debug_assert` on the
@@ -681,8 +668,8 @@ array while the instance is only in Rust locals (`this`, `new_instance`).
   arm, unchanged; the ReferenceError comes out of `this_binding` and is thrown via `throw_error` (catchable in the
   frame); the return step's step 15 likewise.
 - `dispatch_super_inner`: `result = construct(superCtor, args, newTarget)` (step 6; errors in the derived frame), then
-  `bind_this` (step 9, NEW here with this caller, §1.3.3; ReferenceError in the derived frame), then `initialize_instance_elements(result, func)` (12),
-  then push `result`. Nothing before `construct` mutates state (keeps P0a-1's reading, umbrella §8.1).
+  `bind_this` (step 9, NEW here with this caller, §1.3.3; ReferenceError in the derived frame),
+  then push `result`. Step 12 is the next instruction, `Op::InitializeFields` (E-10). Nothing before `construct` mutates state (keeps P0a-1's reading, umbrella §8.1).
 
 #### §4.3.4 The upgrade (`vm/host/custom_elements/upgrade.rs` `invoke_upgrade`)
 - Phase 2's `prototype` `Get` with its two failure exits and Phase 3's `set_wrapper_prototype` call go (S-2);
@@ -751,8 +738,8 @@ in the 1321-line `tests_custom_elements.rs`):
 
 **DoD.** Cells green; `#11-vm-do-new-instance-rooting` closed (C3-9; the upgrade item answered by C3-17);
 `#11-vm-derived-constructor-this-binding` retired (§7.1); wire #5 extended with its mutant (no construct-entry `this`
-parameter; `overwrite_this_for_pre_allocation` → 0); `git grep -n 'initialize_instance_elements('` → the definition
-and two calls; `git grep -n -P '\bbind_this\('` → the definition and `dispatch_super_inner`'s call; `git grep -n -P
+parameter; `overwrite_this_for_pre_allocation` → 0); the tests of `2026-12-vm-class-instance-fields.md` green, D11 now a ReferenceError
+with no second run; `git grep -n -P '\bbind_this\('` → the definition and `dispatch_super_inner`'s call; `git grep -n -P
 '\bFrameThisEnv::uninitialized\('` → the derived frame push only (`ThisBinding` is private to `vm/frame.rs`); `git grep -n -w construct_synchronous` → 0;
 each grep with `-- crates/script/elidex-js/src`; **one GetPrototypeFromConstructor** (R1 A3 IMP): if
 `#11-vm-generator-instance-prototype-from-function` landed first with its own `? Get` of `prototype` in
@@ -833,7 +820,7 @@ caller). The `ObjectKind::HostObject` definition is untouched by all three.
 | `#11-vm-native-ctor-receiver-promotion-admission` | both vectors removed by R-JS-3 (umbrella §4.2); the class closes with R-NAT |
 | `#11-vm-get-prototype-from-constructor-fallback` | R-JS-3 discharges the reachable facet (C3-6); R-NAT the rest |
 | `#11-vm-arrow-lexical-super` (S), `#11-vm-arrow-lexical-new-target` (N) | the `[[ThisBindingStatus]]` mint S waits on is R-JS-1's record; S / N add fields, not a capture route (§1.3.2) |
-| `#11-step9-class-extras` (Slice 2ab) | R-JS-3 places the two InitializeInstanceElements call points |
+| `#11-step9-class-extras` (Slice 2ab) | no code in R-JS-3: `Op::InitializeFields` keeps its place after the bind (E-10) |
 | umbrella C (`#11-vm-declarative-environment-and-capture-representation`) | **new edge** (PM 883 D1, shape (i), §1.3.4): `ObjectKind::ThisEnvironment` is C's first record kind; C's derivation extends it and mints no second function-environment kind or this-capture. Slice-plan row C's classification is rewritten here (RS-6); the slot row's line is in the landing list (§9) |
 | `#11-vm-upvalue-tdz-check` | **no edge**: the record uses no upvalue state (umbrella §5.2's row asked the plan to record which owns the state: the this-binding's uninitialized state is the record's, the named bindings' is C's) |
 | `#11-vm-generator-instance-prototype-from-function` (PM 850; trigger met, Re-eval 12-05) | its fix (EvaluateGeneratorBody step 2's OrdinaryCreateFromConstructor) calls R-JS-3's phase-1 helper if it lands after R-JS-3; if it lands first with its own `? Get` in `vm/natives_generator.rs`, **R-JS-3 converges it onto the helper** (§4.3 DoD) — one GetPrototypeFromConstructor, no strangler |

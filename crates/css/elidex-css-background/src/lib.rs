@@ -337,6 +337,7 @@ fn axis_to_css(axis: &elidex_plugin::background::BgPositionAxis) -> CssValue {
     match *axis {
         BgPositionAxis::Length(v) => CssValue::Length(v, LengthUnit::Px),
         BgPositionAxis::Percentage(p) => CssValue::Percentage(p),
+        BgPositionAxis::Deferred(ref v) => elidex_plugin::Dimension::Calc(v.clone()).to_css_value(),
         BgPositionAxis::Mixed { percent, px } => {
             let a = Box::new(CalcExpr::Percentage(percent));
             let b = Box::new(CalcExpr::Length(px.abs(), LengthUnit::Px));

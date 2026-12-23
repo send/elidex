@@ -29,6 +29,7 @@ pub fn is_multicol(style: &ComputedStyle) -> bool {
     matches!(
         style.display,
         Display::Block
+            | Display::FlowRoot
             | Display::ListItem
             | Display::InlineBlock
             | Display::TableCell

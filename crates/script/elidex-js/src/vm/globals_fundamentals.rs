@@ -122,7 +122,7 @@ impl VmInner {
 
         // Array.prototype — inherits from Object.prototype.
         let arr_proto = self.alloc_object(Object {
-            kind: ObjectKind::Ordinary,
+            kind: ObjectKind::array(Vec::new()),
             storage: PropertyStorage::shaped(shape::ROOT_SHAPE),
             prototype: Some(obj_proto),
             extensible: true,

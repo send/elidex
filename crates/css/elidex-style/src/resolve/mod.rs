@@ -270,7 +270,7 @@ fn resolve_float_visibility_properties(
     }
 }
 
-/// CSS Display Level 3 §2.8 / CSS 2.1 §9.7: Map inline-level display values
+/// CSS Display Level 3 §2.7 / CSS 2.1 §9.7: Map inline-level display values
 /// to their block-level equivalents when the element is floated or absolutely
 /// positioned.
 ///
@@ -550,7 +550,7 @@ mod tests {
 
     #[test]
     fn blockify_contents_unchanged() {
-        // CSS Display Level 3 §2.8: display:contents generates no box,
+        // CSS Display Level 3 §2.5: display:contents generates no box,
         // so blockification does not apply — value is preserved.
         assert_eq!(blockify_display(Display::Contents), Display::Contents);
     }

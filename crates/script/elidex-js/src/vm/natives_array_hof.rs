@@ -4,7 +4,7 @@
 use super::natives_array::{check_len, create_array, index_to_number};
 use super::shape;
 use super::value::{
-    JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage, VmError,
+    JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyStorage, VmError,
 };
 
 pub(super) fn array_iterator(
@@ -78,63 +78,37 @@ pub(super) fn native_array_from(
 ) -> Result<JsValue, VmError> {
     let items = args.first().copied().unwrap_or(JsValue::Undefined);
     let map_fn = match args.get(1).copied() {
-        Some(JsValue::Object(id)) => Some(id),
+        Some(JsValue::Object(id)) if ctx.get_object(id).kind.is_callable() => Some(id),
         Some(JsValue::Undefined) | None => None,
         Some(_) => return Err(VmError::type_error("mapFn is not a function")),
     };
     let this_arg = args.get(2).copied().unwrap_or(JsValue::Undefined);
 
-    if matches!(items, JsValue::Object(_) | JsValue::String(_)) {
-        // ECMA-262 §7.3.10 GetMethod: treat null/undefined @@iterator as absent.
-        let has_iterator = match items {
-            JsValue::Object(obj_id) => {
-                let iter_key = PropertyKey::Symbol(ctx.vm.well_known_symbols.iterator);
-                match super::coerce::get_property(ctx.vm, obj_id, iter_key) {
-                    Some(prop) => {
-                        let val = ctx.vm.resolve_property(prop, items)?;
-                        !val.is_nullish()
-                    }
-                    None => false,
-                }
-            }
-            JsValue::String(_) => true,
-            _ => false,
-        };
-        if has_iterator {
-            let iter = ctx.vm.resolve_iterator(items)?;
-            let Some(iter_val) = iter else {
-                return Ok(create_array(ctx, Vec::new()));
-            };
-            let result = drain_iterator(ctx, iter_val, map_fn, this_arg)?;
-            return Ok(create_array(ctx, result));
-        }
+    if let Some(iter) = ctx.vm.resolve_iterator(items)? {
+        let result = drain_iterator(ctx, iter, map_fn, this_arg)?;
+        return Ok(create_array(ctx, result));
     }
 
-    if let JsValue::Object(obj_id) = items {
-        let len_key = PropertyKey::String(ctx.vm.well_known.length);
-        let len_val = ctx.get_property_value(obj_id, len_key)?;
-        let len = ctx.to_number(len_val)?.trunc();
-        if len.is_nan() || len < 0.0 {
-            return Ok(create_array(ctx, Vec::new()));
-        }
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let len = len as usize;
+    // ECMA-262 §23.1.2.1 steps 7–12. Read length and indices on the
+    // same wrapper. A getter or mapper can collect earlier results.
+    super::array_like::boxed(ctx, items, |ctx, id| {
+        let len = usize::try_from(super::array_like::length(ctx.vm, id)?)
+            .map_err(|_| VmError::range_error("Invalid array length"))?;
         check_len(len)?;
-        let mut result = Vec::with_capacity(len);
+        let start = ctx.vm.stack.len();
         for i in 0..len {
             let idx = index_to_number(i);
-            let val = ctx.vm.get_element(JsValue::Object(obj_id), idx)?;
+            let val = ctx.vm.get_element(JsValue::Object(id), idx)?;
             let mapped = if let Some(fn_id) = map_fn {
                 ctx.call_function(fn_id, this_arg, &[val, idx])?
             } else {
                 val
             };
-            result.push(mapped);
+            ctx.vm.stack.push(mapped);
         }
-        return Ok(create_array(ctx, result));
-    }
-
-    Ok(create_array(ctx, Vec::new()))
+        let result = ctx.vm.stack.split_off(start);
+        Ok(create_array(ctx, result))
+    })
 }
 
 /// `Array.of(...items)` — create array from arguments.

@@ -204,11 +204,25 @@ pub(crate) fn idb_key_to_js(vm: &mut VmInner, key: &elidex_indexeddb::IdbKey) ->
             JsValue::Number(*n)
         }
         elidex_indexeddb::IdbKey::String(s) => JsValue::String(vm.strings.intern(s)),
-        elidex_indexeddb::IdbKey::Array(items) => {
-            let elems: Vec<JsValue> = items.iter().map(|k| idb_key_to_js(vm, k)).collect();
-            JsValue::Object(vm.create_array_object(elems))
-        }
+        elidex_indexeddb::IdbKey::Array(items) => converted_array(vm, items, idb_key_to_js),
     }
+}
+
+/// An array of `items`, each converted by `convert`.  The converted values stay
+/// rooted on the VM stack while later ones are allocated.
+pub(super) fn converted_array<T>(
+    vm: &mut VmInner,
+    items: &[T],
+    convert: impl Fn(&mut VmInner, &T) -> JsValue,
+) -> JsValue {
+    let mut roots = vm.push_stack_scope();
+    let base = roots.stack.len();
+    for item in items {
+        let value = convert(&mut roots, item);
+        roots.stack.push(value);
+    }
+    let elems = roots.stack.split_off(base);
+    JsValue::Object(roots.create_array_object(elems))
 }
 
 /// Resolve a query argument to a single key or an `IDBKeyRange` (§4.5).
@@ -320,13 +334,16 @@ fn reject_non_json_storable(
     let children: Vec<JsValue> = match kind {
         Kind::Reject(label) => return Err(reject_unstorable(ctx, label)),
         Kind::Array(len) => {
-            // The clone is a data graph. Validate the same live indices
-            // JSON.stringify reads, ignoring any shadowed dense slots.
-            for i in 0..len {
-                let key = crate::vm::array_index::OwnKey::Dense(i);
-                if let Some(prop) = key.ordinary(ctx.vm, id) {
-                    let child = key.get(ctx.vm, id, prop)?;
-                    reject_non_json_storable(ctx, child, seen)?;
+            // Only present indices can contribute children to this cloned data graph.
+            for key in crate::vm::array_index::OwnSnapshot::new(ctx.vm, id)?.into_keys() {
+                let crate::vm::array_index::OwnKey::Dense(i) = key else {
+                    continue;
+                };
+                if i < len {
+                    if let Some(prop) = key.ordinary(ctx.vm, id) {
+                        let child = key.get(ctx.vm, id, prop)?;
+                        reject_non_json_storable(ctx, child, seen)?;
+                    }
                 }
             }
             return Ok(());

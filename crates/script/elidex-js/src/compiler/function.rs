@@ -352,6 +352,7 @@ impl FunctionCompiler {
             needs_arguments: self.needs_arguments,
             has_rest_param: false, // set by caller after compile completes
             is_class_ctor: self.is_class_ctor,
+            is_derived_ctor: false,
             has_construct: false, // set by `compile_nested_function` from its `FunctionCreation`
             observes_this_environment: self.is_arrow && self.observes_this_environment,
             ic_slots: vec![None; self.ic_slot_count as usize],

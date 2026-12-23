@@ -66,7 +66,7 @@ fn vertical_rl_row_items_stacked_vertically() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb0 = get_lb(&dom, items[0]);
@@ -101,7 +101,7 @@ fn horizontal_tb_row_regression() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb0 = get_lb(&dom, items[0]);
@@ -135,7 +135,7 @@ fn vertical_lr_column_items_stacked_horizontally() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb0 = get_lb(&dom, items[0]);
@@ -171,7 +171,7 @@ fn vertical_rl_row_reverse_items_stacked_vertically_reversed() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb0 = get_lb(&dom, items[0]);
@@ -224,7 +224,7 @@ fn vertical_rl_padding_percent_resolves_against_inline_size() {
         layout_generation: 0,
         is_probe: false,
     };
-    let outcome = crate::layout_flex(&mut dom, container, &input, layout_block_only);
+    let outcome = crate::layout_flex(&mut dom, container, &input, BLOCK_ONLY);
     // 10% of inline size 500 = 50.
     assert!(
         approx_eq(outcome.layout_box.padding.top, 50.0),
@@ -266,7 +266,7 @@ fn vertical_rl_margin_percent_resolves_against_inline_size() {
         layout_generation: 0,
         is_probe: false,
     };
-    let outcome = crate::layout_flex(&mut dom, container, &input, layout_block_only);
+    let outcome = crate::layout_flex(&mut dom, container, &input, BLOCK_ONLY);
     // 10% of inline size 500 = 50.
     assert!(
         approx_eq(outcome.layout_box.margin.top, 50.0),
@@ -301,7 +301,7 @@ fn vertical_rl_flex_items_non_zero_size() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     for &item in &items {
@@ -333,7 +333,7 @@ fn vertical_lr_row_items_stacked_vertically() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb0 = get_lb(&dom, items[0]);
@@ -377,7 +377,7 @@ fn vertical_rl_flex_wrap_wraps_on_cross_axis() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb0 = get_lb(&dom, items[0]);
@@ -430,7 +430,7 @@ fn vertical_rl_flex_grow_distributes_on_main_axis() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb0 = get_lb(&dom, items[0]);
@@ -482,7 +482,7 @@ fn vertical_rl_flex_shrink_reduces_on_main_axis() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb0 = get_lb(&dom, items[0]);
