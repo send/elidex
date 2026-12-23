@@ -126,11 +126,15 @@ pub(crate) struct GridPlacement<'a> {
 impl GridPlacement<'_> {
     /// Map logical lines to physical edges before filling auto sides
     /// from the padding box (CSS Grid 2 §10.1).
+    ///
+    /// The edges are distances from the content origin, which is added to the finished
+    /// area, so that its size is not rounded at the size of the grid's position.
     pub(super) fn abspos_area(
         &self,
         columns: (Option<f32>, Option<f32>),
         rows: (Option<f32>, Option<f32>),
-        padding: &elidex_plugin::Rect,
+        content: elidex_plugin::Rect,
+        padding: elidex_plugin::EdgeSizes,
     ) -> elidex_plugin::Rect {
         let physical = |(start, end): (Option<f32>, Option<f32>), extent: f32, reversed: bool| {
             if reversed {
@@ -154,11 +158,20 @@ impl GridPlacement<'_> {
         } else {
             (block, inline)
         };
-        let x = left.map_or(padding.origin.x, |v| self.content_origin.x + v);
-        let y = top.map_or(padding.origin.y, |v| self.content_origin.y + v);
-        let right = right.map_or(padding.right(), |v| self.content_origin.x + v);
-        let bottom = bottom.map_or(padding.bottom(), |v| self.content_origin.y + v);
-        elidex_plugin::Rect::new(x, y, (right - x).max(0.), (bottom - y).max(0.))
+        let mut area = content.expand(padding);
+        if left.is_some() || right.is_some() {
+            let left = left.unwrap_or(-padding.left);
+            let right = right.unwrap_or(content.size.width + padding.right);
+            area.origin.x = content.origin.x + left;
+            area.size.width = (right - left).max(0.);
+        }
+        if top.is_some() || bottom.is_some() {
+            let top = top.unwrap_or(-padding.top);
+            let bottom = bottom.unwrap_or(content.size.height + padding.bottom);
+            area.origin.y = content.origin.y + top;
+            area.size.height = (bottom - top).max(0.);
+        }
+        area
     }
 
     fn area(&self, item: &GridItem) -> elidex_plugin::Rect {
