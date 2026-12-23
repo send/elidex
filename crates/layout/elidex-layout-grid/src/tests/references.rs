@@ -64,6 +64,32 @@ fn row_uses_the_resolved_column_span_including_its_gap() {
 }
 
 #[test]
+fn vertical_grid_fits_mixed_height_to_its_column_before_subtracting_edges() {
+    use elidex_plugin::{
+        css_resolve::resolve_non_negative_dimension, CalcExpr, CssValue, LengthUnit, WritingMode,
+    };
+    let (mut dom, root) = grid(vec![TrackSize::Length(200.)]);
+    edit(&mut dom, root, |s| {
+        s.writing_mode = WritingMode::VerticalLr;
+        s.height = Dimension::Length(200.);
+    });
+    let item = make_grid_child(&mut dom, root, 10.);
+    edit(&mut dom, item, |s| {
+        s.height = resolve_non_negative_dimension(
+            &CssValue::Calc(Box::new(CalcExpr::Add(
+                Box::new(CalcExpr::Percentage(10.)),
+                Box::new(CalcExpr::Length(2., LengthUnit::Px)),
+            ))),
+            &elidex_plugin::ResolveContext::default(),
+        );
+        s.padding.top = Dimension::Length(4.);
+        s.box_sizing = elidex_plugin::BoxSizing::BorderBox;
+    });
+    run(&mut dom, root);
+    assert_eq!(get_layout(&dom, item).content.size.height, 18.);
+}
+
+#[test]
 fn cyclic_row_gap_is_zero_for_sizing_and_resolved_at_placement() {
     let (mut dom, root) = grid(vec![TrackSize::Length(100.)]);
     edit(&mut dom, root, |style| {

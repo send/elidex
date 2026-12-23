@@ -228,7 +228,14 @@ fn opacity_border_radius_combined() {
 
 #[test]
 fn inset_cascades_and_inherits_as_physical_longhands() {
-    let sides = |s: &ComputedStyle| [s.top, s.right, s.bottom, s.left];
+    let sides = |s: &ComputedStyle| {
+        [
+            s.top.clone(),
+            s.right.clone(),
+            s.bottom.clone(),
+            s.left.clone(),
+        ]
+    };
     let (_,_,_,parent,child)=resolve_with_child("div {position:absolute;inset:calc(1px + 2px) auto 25% -4px !important;left:9px} span {position:absolute;inset:inherit}");
     assert_eq!(
         sides(&parent),
@@ -241,7 +248,7 @@ fn inset_cascades_and_inherits_as_physical_longhands() {
     );
     assert_eq!(sides(&child), sides(&parent));
     let style = resolve_single("div {position:absolute;inset:0;inset:unset}").2;
-    assert_eq!(sides(&style), [Dimension::Auto; 4]);
+    assert_eq!(sides(&style), [const { Dimension::Auto }; 4]);
     let style =
         resolve_single("div {position:absolute;--edges:0 2px;inset:var(--edges);bottom:3px}").2;
     assert_eq!(

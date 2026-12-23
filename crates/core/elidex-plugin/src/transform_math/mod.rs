@@ -73,14 +73,9 @@ fn finite_or_zero(v: f32) -> f64 {
 /// Resolve a `Dimension` to pixels for transform-origin / perspective-origin.
 ///
 /// Non-finite results (from NaN/Infinity in inputs) are clamped to 0.
-// TODO: handle Dimension::Calc when calc() support is added to Dimension (Phase 4).
 #[must_use]
 pub fn resolve_origin_dim(dim: &Dimension, ref_size: f32) -> f32 {
-    let v = match dim {
-        Dimension::Length(px) => *px,
-        Dimension::Percentage(pct) => ref_size * pct / 100.0,
-        Dimension::Auto => ref_size * 0.5,
-    };
+    let v = dim.used_value(Some(ref_size)).unwrap_or(ref_size * 0.5);
     if v.is_finite() {
         v
     } else {
@@ -95,7 +90,11 @@ pub fn resolve_origin_dim(dim: &Dimension, ref_size: f32) -> f32 {
 /// with non-finite guard.
 #[must_use]
 pub fn resolve_origin_pair(dim: &(Dimension, Dimension), bb: &Rect) -> Point<f64> {
-    let offset = local_origin_pair(dim, bb.size);
+    origin_from_refs(&dim.0, &dim.1, bb)
+}
+
+fn origin_from_refs(x: &Dimension, y: &Dimension, bb: &Rect) -> Point<f64> {
+    let offset = local_origin_pair((x, y), bb.size);
     Point::new(
         finite_or_zero(bb.origin.x + offset.x),
         finite_or_zero(bb.origin.y + offset.y),
@@ -104,10 +103,10 @@ pub fn resolve_origin_pair(dim: &(Dimension, Dimension), bb: &Rect) -> Point<f64
 
 /// CSS Transforms 1 §4. CSSOM exposes offsets local to the reference box.
 #[must_use]
-pub fn local_origin_pair(dim: &(Dimension, Dimension), size: Size) -> Point {
+pub fn local_origin_pair(dim: (&Dimension, &Dimension), size: Size) -> Point {
     Point::new(
-        resolve_origin_dim(&dim.0, size.width),
-        resolve_origin_dim(&dim.1, size.height),
+        resolve_origin_dim(dim.0, size.width),
+        resolve_origin_dim(dim.1, size.height),
     )
 }
 
@@ -222,7 +221,7 @@ pub fn compute_element_transform(
     bb: &Rect,
     parent_perspective: &Perspective,
 ) -> Option<[f64; 6]> {
-    let o = resolve_origin_pair(&(style.transform_origin.0, style.transform_origin.1), bb);
+    let o = origin_from_refs(&style.transform_origin.0, &style.transform_origin.1, bb);
     let oz = finite_or_zero(style.transform_origin.2);
     compute_transform(
         &style.transform,

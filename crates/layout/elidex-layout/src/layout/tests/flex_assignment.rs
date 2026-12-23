@@ -146,7 +146,7 @@ fn definitive_used_edges_are_signed_and_advance_the_next_item_once() {
         );
         let base = ComputedStyle {
             width: Dimension::Length(40.0),
-            height: Dimension::Length(height),
+            height: Dimension::Length(f64::from(height)),
             flex_shrink: 0.0,
             ..style(Display::Block)
         };
@@ -157,7 +157,7 @@ fn definitive_used_edges_are_signed_and_advance_the_next_item_once() {
                 margin_left: if fixed == 0.0 {
                     Dimension::Auto
                 } else {
-                    Dimension::Length(fixed)
+                    Dimension::Length(f64::from(fixed))
                 },
                 margin_top: Dimension::Auto,
                 margin_bottom: Dimension::Auto,
@@ -210,7 +210,7 @@ fn stretch_uses_content_height_for_descendants_and_replaced_final_pair() {
             &mut dom,
             None,
             ComputedStyle {
-                height: Dimension::Length(height),
+                height: Dimension::Length(f64::from(height)),
                 ..style(Display::Flex)
             },
         );
@@ -223,8 +223,8 @@ fn stretch_uses_content_height_for_descendants_and_replaced_final_pair() {
                 flex_basis: FlexBasis::Length(100.0),
                 min_width: Dimension::ZERO,
                 padding: EdgeSizes {
-                    top: Dimension::Length(padding),
-                    bottom: Dimension::Length(padding),
+                    top: Dimension::Length(f64::from(padding)),
+                    bottom: Dimension::Length(f64::from(padding)),
                     ..Default::default()
                 },
                 box_sizing: BoxSizing::BorderBox,
@@ -410,7 +410,7 @@ fn relative_flex_item_preserves_paged_generation_and_flow_origin() {
             Some(parent),
             ComputedStyle {
                 position: Position::Relative,
-                left: Dimension::Length(left),
+                left: Dimension::Length(f64::from(left)),
                 width: Dimension::Length(40.0),
                 ..style(Display::Block)
             },
@@ -501,7 +501,7 @@ fn stretch_respects_cross_margins_and_clamps_used_content() {
                 width: Dimension::Length(40.0),
                 min_height: Dimension::Length(min),
                 max_height: max,
-                margin_top: edge,
+                margin_top: edge.clone(),
                 margin_bottom: edge,
                 ..style(Display::Block)
             },
@@ -668,11 +668,11 @@ fn empty_vertical_table_keeps_each_main_only_assignment_on_its_axis() {
             Some(parent),
             ComputedStyle {
                 writing_mode: elidex_plugin::WritingMode::VerticalRl,
-                flex_basis: FlexBasis::Length(if direction == FlexDirection::Column {
+                flex_basis: FlexBasis::Length(f64::from(if direction == FlexDirection::Column {
                     height
                 } else {
                     width
-                }),
+                })),
                 min_width: Dimension::Length(minimum),
                 min_height: Dimension::ZERO,
                 ..style(Display::Table)
@@ -775,7 +775,7 @@ fn vertical_block_percentage_width_requires_a_definite_flex_cross_size() {
             Some(parent),
             ComputedStyle {
                 height: Dimension::Length(80.0),
-                margin_left: edge,
+                margin_left: edge.clone(),
                 margin_right: edge,
                 ..vertical.clone()
             },

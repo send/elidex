@@ -261,11 +261,11 @@ pub fn stack_block_children(
         // Block-start margin of the child (for collapse).
         // CSS WM: block-start = top (horizontal), right (vertical-rl), left (vertical-lr).
         let child_margin_block_start_dim = if is_horizontal {
-            child_style.margin_top
+            &child_style.margin_top
         } else if wm.is_block_reversed() {
-            child_style.margin_right
+            &child_style.margin_right
         } else {
-            child_style.margin_left
+            &child_style.margin_left
         };
 
         // --- Clear: advance past floats (CSS 2.1 §9.5.2) ---

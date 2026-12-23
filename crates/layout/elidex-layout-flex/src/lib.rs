@@ -10,11 +10,11 @@ use elidex_layout_block::{
 };
 use elidex_plugin::{
     AlignContent, AlignItems, AlignmentSafety, BoxSizing, ComputedStyle, Direction, EdgeSizes,
-    FlexBasis, FlexDirection, FlexWrap, JustifyContent, LayoutBox, Point, Rect, WritingMode,
+    FlexDirection, FlexWrap, JustifyContent, LayoutBox, Point, Rect, WritingMode,
 };
 // Re-export for test modules that use `use super::*`.
 #[cfg(test)]
-use elidex_plugin::{CssSize, Dimension, Display, Visibility};
+use elidex_plugin::{CssSize, Dimension, Display, FlexBasis, Visibility};
 /// Sentinel value representing an indefinite container main-axis size.
 ///
 /// Uses `f32::MAX / 2.0` (approximately 1.7e38) to avoid overflow when adding margins/padding,
@@ -88,12 +88,10 @@ fn resolve_flex_basis(
     reference: Option<f32>,
     pb: f32,
 ) -> Option<f32> {
-    let size = match style.flex_basis {
-        FlexBasis::Length(px) => px,
-        FlexBasis::Percentage(pct) => elidex_plugin::css_resolve::percentage_of(reference?, pct),
-        FlexBasis::Content => return None,
-        FlexBasis::Auto => return AxisSizing::new(style, horizontal).specified(reference, pb),
-    };
+    if style.flex_basis.is_auto() {
+        return AxisSizing::new(style, horizontal).specified(reference, pb);
+    }
+    let size = style.flex_basis.used_value(reference)?;
     Some(if style.box_sizing == BoxSizing::BorderBox {
         (size - pb).max(0.)
     } else {
@@ -297,17 +295,22 @@ pub fn layout_flex(
         .into();
     }
 
-    // Resolve gap: row-gap applies between rows, column-gap between columns.
-    // For flex-direction: row, main axis is horizontal → gap_main = column_gap, gap_cross = row_gap.
-    // For flex-direction: column, main axis is vertical → gap_main = row_gap, gap_cross = column_gap.
-    let resolve_gap = |dim: elidex_plugin::Dimension| {
-        elidex_layout_block::resolve_dimension_value(dim, content_width, 0.0).max(0.0)
-    };
-    // #11-intrinsic-contribution-producer: vertical flex placement interchanges row and column gaps.
-    let (gap_main, gap_cross) = if horizontal {
-        (resolve_gap(style.column_gap), resolve_gap(style.row_gap))
+    // CSS Gaps 1 §2.3: column and row gaps use the inline and block
+    // references respectively, independent of the flex direction.
+    let (inline, block) = if style.writing_mode.is_horizontal() {
+        (resolved_width, resolved_height)
     } else {
-        (resolve_gap(style.row_gap), resolve_gap(style.column_gap))
+        (resolved_height, resolved_width)
+    };
+    let column_gap = elidex_layout_block::resolve_gap(&style.column_gap, inline);
+    let row_gap = elidex_layout_block::resolve_gap(&style.row_gap, block);
+    let (gap_main, gap_cross) = if matches!(
+        style.flex_direction,
+        FlexDirection::Row | FlexDirection::RowReverse
+    ) {
+        (column_gap, row_gap)
+    } else {
+        (row_gap, column_gap)
     };
 
     let ctx = FlexContext {
@@ -390,7 +393,7 @@ pub fn layout_flex(
 
     let container_cross = if horizontal {
         used_height.unwrap_or(total_line_cross)
-    } else if width.used.is_some() || style.width != elidex_plugin::Dimension::Auto {
+    } else if width.used.is_some() || !style.width.is_auto() {
         content_width
     } else {
         total_line_cross

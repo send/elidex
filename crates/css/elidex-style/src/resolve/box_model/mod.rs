@@ -712,16 +712,13 @@ fn resolve_multicol_properties(
     }
 
     // column-width: length ≥ 0, or Auto
-    match get_resolved_winner("column-width", winners, parent_style) {
-        Some(CssValue::Auto) => {
-            style.column_width = Dimension::Auto;
-        }
-        Some(ref v) => {
-            let px = resolve_to_px(v, ctx).max(0.0);
-            style.column_width = Dimension::Length(px);
-        }
-        None => {}
-    }
+    resolve_prop(
+        "column-width",
+        winners,
+        parent_style,
+        |value| elidex_plugin::css_resolve::resolve_non_negative_dimension(value, ctx),
+        |width| style.column_width = width,
+    );
 
     // column-fill
     resolve_keyword_enum_prop!(

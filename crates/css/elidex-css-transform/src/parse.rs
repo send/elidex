@@ -337,7 +337,8 @@ fn parse_origin_value_with_axis(
             _ => Err(ParseError::simple("unknown origin keyword")),
         };
     }
-    let val = parse_length_or_percentage(input)?;
+    let val = strict::parse_length_or_percentage(input)
+        .map_err(|()| ParseError::simple("expected origin coordinate"))?;
     Ok((val, OriginAxis::Either))
 }
 

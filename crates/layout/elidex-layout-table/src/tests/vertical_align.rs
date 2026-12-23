@@ -18,7 +18,7 @@ fn set_cell_style(dom: &mut EcsDom, cell: elidex_ecs::Entity, height: f32, va: V
         cell,
         ComputedStyle {
             display: Display::TableCell,
-            height: Dimension::Length(height),
+            height: Dimension::Length(f64::from(height)),
             vertical_align: va,
             ..Default::default()
         },
@@ -26,7 +26,7 @@ fn set_cell_style(dom: &mut EcsDom, cell: elidex_ecs::Entity, height: f32, va: V
     let block = dom.create_element_ownerless_fixture("div", Attributes::default());
     let style = ComputedStyle {
         display: Display::Block,
-        height: Dimension::Length(height),
+        height: Dimension::Length(f64::from(height)),
         ..Default::default()
     };
     dom.world_mut().insert_one(block, style);

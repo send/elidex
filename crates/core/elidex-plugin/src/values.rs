@@ -72,6 +72,8 @@ pub enum CssValue {
     RawTokens(String),
     /// A `calc()` expression (CSS Values Level 3 §8).
     Calc(Box<CalcExpr>),
+    /// Already computed length-percentage, preserved through the cascade.
+    ComputedLength(crate::Dimension),
     /// A time value (e.g. `0.3s`, `200ms`). Stored in seconds.
     Time(f32),
     /// A CSS `url()` value. Stores the URL string as-is (relative or absolute).
@@ -625,6 +627,7 @@ impl CssValue {
             Self::Custom(seq) if seq.items().is_empty() => " ".into(),
             Self::Pending(seq) | Self::Custom(seq) => seq.source().to_owned(),
             Self::Calc(expr) => format!("calc({})", expr.to_css_string()),
+            Self::ComputedLength(value) => value.css_text(),
             Self::Time(secs) => {
                 // CSS time values are stored in seconds; serialize to ms if
                 // it's a clean millisecond value, otherwise use seconds.
