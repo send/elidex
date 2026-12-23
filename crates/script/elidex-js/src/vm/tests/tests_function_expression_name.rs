@@ -121,6 +121,8 @@ fn name_binds_in_every_position() {
         "var g; { let y = 1; g = function f(n) { return n ? f(n - 1) : y; }; } g(2) === 1;",
         "var g; try { throw 1; } catch (e) { g = function f(n) { return n ? f(n - 1) : e; }; } \
          g(2) === 1;",
+        "((a = function f(n) { return n ? f(n - 1) : 9; }) => a(2))() === 9;",
+        "function h(a = function f(n) { return n ? f(n - 1) : 9; }) { return a(2); } h() === 9;",
         "function* gen() { yield 0; var h = function f(n) { return n ? f(n - 1) : 7; }; yield h(2); } \
          var it = gen(); it.next(); it.next().value === 7;",
     ]);
