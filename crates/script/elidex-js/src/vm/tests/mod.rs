@@ -115,6 +115,8 @@ mod tests_function_code_sharing;
 mod tests_function_global;
 mod tests_function_prototype;
 mod tests_gc_audit;
+#[cfg(feature = "engine")]
+mod tests_gc_host_objects;
 mod tests_generator;
 mod tests_generator_exits;
 mod tests_headers;
