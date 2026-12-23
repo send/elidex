@@ -102,31 +102,50 @@ fn instanceof_get_method_propagates_an_abrupt_getter() {
 #[cfg(feature = "engine")]
 #[test]
 fn instanceof_global_constructors() {
-    use crate::vm::tests::tests_worker::{eval_str_on, with_worker_vm, WORKER_URL};
+    use crate::vm::tests::tests_worker::{with_worker_vm, WORKER_URL};
     use crate::vm::tests::tests_worker_parent::with_main_vm;
-    use crate::vm::{construct_admission::is_constructor, value::JsValue, Vm};
+    use crate::vm::{
+        array_index::OwnSnapshot,
+        construct_admission::is_constructor,
+        value::{JsValue, PropertyKey},
+        Vm,
+    };
 
     fn check(vm: &mut Vm) -> Vec<String> {
-        let names = eval_str_on(vm, "Object.getOwnPropertyNames(globalThis).join(',')");
-        let mut failures = Vec::new();
-        let mut saw_object = false;
-        for name in names.split(',') {
-            // ECMA-262 §28.2.2: Proxy has no prototype property.
-            if name == "Proxy" {
-                continue;
-            }
-            let expr = format!("globalThis[{name:?}]");
-            let Ok(JsValue::Object(id)) = vm.eval(&expr) else {
+        // Global bindings live in a separate table and need not appear
+        // in Object.getOwnPropertyNames(globalThis). Inspect both stores.
+        let global = vm.inner.global_object;
+        let mut bindings = vm.inner.globals.clone();
+        for key in OwnSnapshot::capture(&mut vm.inner, global)
+            .unwrap()
+            .into_keys()
+        {
+            let PropertyKey::String(name) = key.materialize(&mut vm.inner) else {
                 continue;
             };
-            if !is_constructor(&vm.inner, id) {
+            if let Ok(value) = vm
+                .inner
+                .get_property_value(global, PropertyKey::String(name))
+            {
+                bindings.entry(name).or_insert(value);
+            }
+        }
+        let mut failures = Vec::new();
+        let mut saw_object = false;
+        for (key, value) in bindings {
+            let JsValue::Object(id) = value else { continue };
+            let name = vm.get_string(key);
+            // ECMA-262 §28.2.2: Proxy has no prototype property.
+            if name == "Proxy" || !is_constructor(&vm.inner, id) {
                 continue;
             }
             saw_object |= name == "Object";
-            if vm.eval(&format!("({{}}) instanceof {expr}")).is_err() {
-                failures.push(name.to_owned());
+            let lhs = vm.eval("({})").unwrap();
+            if vm.inner.op_instanceof(lhs, value).is_err() {
+                failures.push(name);
             }
         }
+        failures.sort();
         assert!(saw_object);
         failures
     }
