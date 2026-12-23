@@ -203,10 +203,8 @@ fn match_simple<'s>(
         }
         SelectorComponent::Not(inner) => !local(inner, entity, dom, host, mode)?,
         SelectorComponent::Universal => true,
-        SelectorComponent::Tag(tag) => dom
-            .world()
-            .get::<&TagType>(entity)
-            .is_ok_and(|t| t.0 == *tag),
+        SelectorComponent::HtmlNamespace => dom.is_html_namespace(entity),
+        SelectorComponent::Tag(tag) => dom.has_tag(entity, tag),
         SelectorComponent::Class(class) => dom
             .world()
             .get::<&Attributes>(entity)
@@ -271,9 +269,11 @@ fn match_simple<'s>(
                 }
             }
         }
-        SelectorComponent::Attribute { name, matcher } => {
-            match_attr(name, matcher.as_ref(), entity, dom)
-        }
+        SelectorComponent::Attribute {
+            name,
+            matcher,
+            ascii_insensitive,
+        } => match_attr(name, matcher.as_ref(), *ascii_insensitive, entity, dom),
         SelectorComponent::Host | SelectorComponent::HostFunction(_) => {
             matches!(host, Some(Host::Shadow(id) | Host::Slotted(id)) if id == entity)
                 && match component {
@@ -488,6 +488,7 @@ fn matches_validity(entity: Entity, dom: &EcsDom, flag: u16) -> bool {
 fn match_attr(
     name: &str,
     matcher: Option<&AttributeMatcher>,
+    insensitive: bool,
     entity: Entity,
     dom: &EcsDom,
 ) -> bool {
@@ -495,7 +496,13 @@ fn match_attr(
         .get::<&Attributes>(entity)
         .is_ok_and(|attrs| match matcher {
             None => attrs.get(name).is_some(),
-            Some(m) => attrs.get(name).is_some_and(|v| match_attribute(m, v)),
+            Some(m) => attrs.get(name).is_some_and(|v| match (insensitive, m) {
+                (true, AttributeMatcher::Exact(expected)) => v
+                    .as_scalar()
+                    .is_some_and(|s| s.eq_ignore_ascii_case(expected)),
+                (true, _) => match_attribute(m, &v.to_ascii_lowercase()),
+                _ => match_attribute(m, v),
+            }),
         })
 }
 

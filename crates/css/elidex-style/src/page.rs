@@ -211,7 +211,7 @@ pub fn prepare_print_style(
     hints: &dyn Fn(elidex_ecs::Entity, &elidex_ecs::EcsDom) -> Vec<elidex_css::Declaration>,
     device: PageGeometry,
 ) -> PreparedPages {
-    let sheets = crate::style_sheets(authors, extra);
+    let sheets = crate::style_sheets(dom, authors, extra);
     let media = crate::media_environment(device.sheet, elidex_css::media::Medium::Print);
     let ctx = ResolveContext {
         viewport: device.area().size,

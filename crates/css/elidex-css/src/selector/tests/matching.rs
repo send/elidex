@@ -178,6 +178,28 @@ fn match_attr_presence() {
 }
 
 #[test]
+fn attribute_i_folds_ascii_only() {
+    let mut dom = EcsDom::new();
+    let e = elem_with_attr(&mut dom, "div", "data-k", "Grün-BLUE");
+    for selector in [
+        "[data-k=grün-BLUE i]",
+        "[data-k^=GRüN I]",
+        "[data-k$=blue i]",
+        "[data-k*=N-b i]",
+        "[data-k|=grün i]",
+        "[data-k~=grün-blue i]",
+    ] {
+        assert!(parse_sel(selector).unwrap().matches(e, &dom), "{selector}");
+    }
+    for selector in ["[data-k=GRÜN-BLUE i]", "[data-k=grün-blue]"] {
+        assert!(!parse_sel(selector).unwrap().matches(e, &dom));
+    }
+    for selector in ["[data-k i]", "[data-k=x i i]", "[data-k=x unknown]"] {
+        assert!(parse_sel(selector).is_err());
+    }
+}
+
+#[test]
 fn match_attr_exact() {
     let mut dom = EcsDom::new();
     let input = elem_with_attr(&mut dom, "input", "type", "text");
