@@ -187,7 +187,7 @@ impl VmInner {
         if self.worker_close_requested {
             return;
         }
-        if self.running_rejection_notification && task.is_rejection_notification() {
+        if self.notification_started_this_turn && task.is_rejection_notification() {
             self.deferred_notifications.push_back(task);
             return;
         }
@@ -210,14 +210,10 @@ impl VmInner {
         self.task_drain_depth = self.task_drain_depth.saturating_add(1);
         loop {
             while let Some(task) = self.pending_tasks.pop_front() {
-                self.running_rejection_notification = task.is_rejection_notification();
+                self.notification_started_this_turn |= task.is_rejection_notification();
                 self.execute_task(task);
                 // Per §8.1.7.3: microtask checkpoint between tasks.
                 self.drain_microtasks();
-                if self.running_rejection_notification {
-                    self.flush_ce_reactions();
-                    self.running_rejection_notification = false;
-                }
             }
             // Dispatch a pending document selectionchange inside the drain-depth
             // bracket so listeners cannot re-enter the drain. See
@@ -250,11 +246,16 @@ impl VmInner {
     /// reactions, until neither leaves a task: a reaction can queue one
     /// (`postMessage`, a rejected promise), and no loop is woken for it.
     pub(crate) fn settle_tasks_and_reactions(&mut self) {
-        // The turn boundary is VM-defined. Notifications queued by a notification
-        // or its checkpoint wait for the next outer turn, in enqueue order.
-        if self.task_drain_depth == 0 && !self.deferred_notifications.is_empty() {
-            self.deferred_notifications.append(&mut self.pending_tasks);
-            std::mem::swap(&mut self.pending_tasks, &mut self.deferred_notifications);
+        // A VM turn begins at the outermost settle. Once its first notification
+        // starts, even notifications from later message tasks or CE reactions
+        // must wait in FIFO order. Otherwise they can overtake earlier ones or
+        // keep the turn alive forever. Already queued tasks keep their places.
+        if self.task_drain_depth == 0 {
+            self.notification_started_this_turn = false;
+            if !self.deferred_notifications.is_empty() {
+                self.deferred_notifications.append(&mut self.pending_tasks);
+                std::mem::swap(&mut self.pending_tasks, &mut self.deferred_notifications);
+            }
         }
         loop {
             self.drain_tasks();

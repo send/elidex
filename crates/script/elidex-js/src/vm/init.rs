@@ -285,7 +285,7 @@ impl Vm {
                 #[cfg(feature = "engine")]
                 task_drain_depth: 0,
                 #[cfg(feature = "engine")]
-                running_rejection_notification: false,
+                notification_started_this_turn: false,
                 #[cfg(feature = "engine")]
                 deferred_notifications: VecDeque::new(),
                 outstanding_rejections: HashSet::new(),

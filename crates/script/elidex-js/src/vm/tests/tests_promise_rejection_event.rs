@@ -165,22 +165,91 @@ fn listeners_share_the_dispatched_event() {
 }
 
 #[test]
-fn unrelated_tasks_can_report_in_the_same_turn() {
+fn a_message_cannot_overtake_a_deferred_notification() {
     with_logging_vm(|vm| {
         vm.eval(
-            "window.addEventListener('message', () => { Promise.reject('other'); });
-                 window.addEventListener('unhandledrejection', () => {
-                     window.postMessage('x', '*');
-                     Promise.reject('deferred');
-                 }, { once: true });
-                 Promise.reject('first');",
+            "let p;
+             window.addEventListener('message', () => { Promise.reject(3); });
+             window.addEventListener('unhandledrejection', e => {
+                 if (e.reason === 1) { p = Promise.reject(2); window.postMessage(0, '*'); }
+                 if (e.reason === 3) p.catch(() => {});
+             });
+             window.addEventListener('rejectionhandled', e => log.push('handled' + e.reason));
+             Promise.reject(1);",
         )
         .unwrap();
         vm.inner.collect_garbage();
-        assert_eq!(log(vm), "first,other");
-        assert_eq!(log(vm), "first,other,deferred");
+        assert_eq!(log(vm), "1");
+        assert_eq!(log(vm), "1,2,3");
+        assert_eq!(log(vm), "1,2,3,handled2");
         vm.inner.collect_garbage();
         assert!(vm.inner.outstanding_rejections.is_empty());
+    });
+}
+
+#[test]
+fn a_rejection_chain_through_messages_yields_to_a_timer() {
+    for hops in [1, 2] {
+        with_logging_vm(|vm| {
+            // Bound the chain so a regression fails instead of hanging the suite.
+            vm.eval(&format!(
+                "globalThis.calls = 0;
+                 window.addEventListener('unhandledrejection', e => {{
+                     if (++calls < 4) window.postMessage({hops}, '*');
+                 }});
+                 window.addEventListener('message', e => {{
+                     if (e.data > 1) window.postMessage(e.data - 1, '*');
+                     else Promise.reject(calls);
+                 }});
+                 setTimeout(() => log.push('tick'), 0);
+                 Promise.reject(0);"
+            ))
+            .unwrap();
+            assert_eq!(vm.get_global("calls"), Some(JsValue::Number(1.0)));
+            vm.inner
+                .drain_timers(std::time::Instant::now() + std::time::Duration::from_secs(1));
+            assert_eq!(log(vm), "0,tick,1");
+        });
+    }
+}
+
+#[test]
+fn worker_message_after_a_notification_preserves_fifo() {
+    use super::super::host::pending_tasks::PendingTask;
+    use super::tests_worker::{with_worker_vm, WORKER_URL};
+    with_worker_vm("", WORKER_URL, true, |vm| {
+        let JsValue::Object(start) = vm
+            .eval(
+                "globalThis.log = [];
+             self.addEventListener('message', () => { Promise.reject(3); });
+             self.addEventListener('unhandledrejection', e => {
+                 e.preventDefault();
+                 log.push(e.reason);
+                 if (e.reason === 1) Promise.reject(2);
+             });
+             () => { Promise.reject(1); }",
+            )
+            .unwrap()
+        else {
+            panic!("missing starter")
+        };
+        vm.inner.call(start, JsValue::Undefined, &[]).unwrap();
+        vm.inner.drain_microtasks();
+        // Model an inbound message behind the first notification. A worker's
+        // own postMessage would target its parent.
+        let empty = vm.inner.strings.intern("");
+        let target_window_id = vm.inner.global_object;
+        vm.inner.queue_task(PendingTask::PostMessage {
+            target_origin: elidex_script_session::TargetOrigin::Any,
+            target_window_id,
+            data: JsValue::Undefined,
+            origin_sid: empty,
+            last_event_id_sid: empty,
+            source_window_id: None,
+        });
+        vm.inner.pump_once();
+        assert_eq!(log(vm), "1");
+        assert_eq!(log(vm), "1,2,3");
     });
 }
 

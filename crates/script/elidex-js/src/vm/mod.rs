@@ -2785,9 +2785,9 @@ pub(crate) struct VmInner {
     /// drain-depth invariant.
     #[cfg(feature = "engine")]
     pub(crate) task_drain_depth: u32,
-    /// Includes the checkpoint following the notification.
+    /// Set by the first notification until the next VM-defined outer turn.
     #[cfg(feature = "engine")]
-    pub(crate) running_rejection_notification: bool,
+    pub(crate) notification_started_this_turn: bool,
     #[cfg(feature = "engine")]
     pub(crate) deferred_notifications: VecDeque<host::pending_tasks::PendingTask>,
 }
