@@ -97,25 +97,55 @@ impl JsonSerializer {
         value: JsValue,
         holder: ObjectId,
         key: JsValue,
+        member: Option<(StringId, bool)>,
     ) -> Result<bool, VmError> {
-        if self.replacer_fn.is_none() && !matches!(value, JsValue::Object(_)) {
-            return self.serialize_scalar(ctx, value);
-        }
-        let mut roots = ctx.vm.push_stack_scope();
-        roots.stack.push(value);
-        let ctx = &mut NativeContext::new_call(&mut roots);
-        let val = self.prepare_value(ctx, value, holder, key)?;
+        let Some(val) = self.prepare_property(ctx, value, holder, key, member)? else {
+            return Ok(false);
+        };
         let JsValue::Object(obj_id) = val else {
             return self.serialize_scalar(ctx, val);
         };
-        if ctx.get_object(obj_id).kind.is_callable() {
-            return Ok(false);
-        }
+        // A conversion can return a new object with no other live owner.
+        let mut roots = ctx.vm.push_stack_scope();
+        roots.stack.push(val);
+        let ctx = &mut NativeContext::new_call(&mut roots);
         if matches!(ctx.get_object(obj_id).kind, ObjectKind::Array { .. }) {
             self.serialize_array(ctx, obj_id)
         } else {
             self.serialize_object(ctx, obj_id)
         }
+    }
+
+    // §25.5.4.5 step 8. Omitted members consume no output space. Run
+    // observable conversions before charging even the separator or key.
+    #[inline(never)]
+    fn prepare_property(
+        &mut self,
+        ctx: &mut NativeContext<'_>,
+        value: JsValue,
+        holder: ObjectId,
+        key: JsValue,
+        member: Option<(StringId, bool)>,
+    ) -> Result<Option<JsValue>, VmError> {
+        let val = if self.replacer_fn.is_none() && !matches!(value, JsValue::Object(_)) {
+            value
+        } else {
+            let mut roots = ctx.vm.push_stack_scope();
+            roots.stack.push(value);
+            self.prepare_value(&mut NativeContext::new_call(&mut roots), value, holder, key)?
+        };
+        match val {
+            JsValue::Empty | JsValue::Undefined | JsValue::Symbol(_) => return Ok(None),
+            JsValue::Object(id) if ctx.get_object(id).kind.is_callable() => return Ok(None),
+            JsValue::BigInt(_) => {
+                return Err(VmError::type_error("Do not know how to serialize a BigInt"))
+            }
+            _ => {}
+        }
+        if let Some((name, first)) = member {
+            self.write_key(ctx, name, first)?;
+        }
+        Ok(Some(val))
     }
 
     // Keep callback and formatting temporaries off the recursive stack.
@@ -217,10 +247,7 @@ impl JsonSerializer {
                 quote(units, &mut self.output)?;
                 Ok(true)
             }
-            JsValue::BigInt(_) => Err(VmError::type_error("Do not know how to serialize a BigInt")),
-            JsValue::Object(_) => unreachable!(),
-            // undefined, Symbol → skip (holes normalized to Undefined above)
-            JsValue::Empty | JsValue::Undefined | JsValue::Symbol(_) => Ok(false),
+            _ => unreachable!("prepare_property filters non-JSON values"),
         }
     }
 
@@ -282,7 +309,7 @@ impl JsonSerializer {
             } else {
                 JsValue::Undefined
             };
-            let wrote = self.serialize_property(ctx, elem, obj_id, key)?;
+            let wrote = self.serialize_property(ctx, elem, obj_id, key, None)?;
             if !wrote {
                 // undefined/Symbol/Function in array → "null"
                 self.output.push_str("null")?;
@@ -370,16 +397,14 @@ impl JsonSerializer {
             let key_pk = PropertyKey::String(key_sid);
             let val = ctx.get_property_value(obj_id, key_pk)?;
 
-            // Try to serialize. If skip, don't emit this key at all.
-            let before_len = (self.output.text.len(), self.output.units);
-            self.write_key(ctx, key_sid, first)?;
-            let wrote = self.serialize_property(ctx, val, obj_id, JsValue::String(key_sid))?;
-            if wrote {
+            if self.serialize_property(
+                ctx,
+                val,
+                obj_id,
+                JsValue::String(key_sid),
+                Some((key_sid, first)),
+            )? {
                 first = false;
-            } else {
-                // Revert: this property produces undefined/Symbol/Function.
-                self.output.text.truncate(before_len.0);
-                self.output.units = before_len.1;
             }
         }
 
@@ -606,7 +631,7 @@ fn stringify_impl(
     };
 
     let wrote =
-        serializer.serialize_property(ctx, value, wrapper_id, JsValue::String(empty_key))?;
+        serializer.serialize_property(ctx, value, wrapper_id, JsValue::String(empty_key), None)?;
 
     if wrote {
         Ok(Some(serializer.output.text))
