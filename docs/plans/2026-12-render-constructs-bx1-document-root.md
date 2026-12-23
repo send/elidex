@@ -193,6 +193,7 @@ pub fn is_document_root(&self, entity: Entity) -> bool;   // whether this one ca
      second test shows a wrong result, it is a defect of today's engine with a real page, and goes to the PM as one.
 
    A test whose value changes is never fixed by changing the expectation. Done when every one of the 80 is in one of the three kinds by name, the panic run lists the first kind only, and no expected value changed.
+   Landed as #1064. Ten tests added to `main` since then had no Document either (nine in `intrinsic_pr1.rs`, one in the render crate's `paged.rs`). They are of the second kind and BX-1 builds them one.
 2. **BX-1**: the marker, the accessor, the deletions and the cells of §6.
 
 **VM P4.** C1 lands after BX-1 (PM 1982) and needs no change to any root enumeration. R5 pins that.

@@ -50,3 +50,16 @@ fn only_the_document_root_gets_generated_content() {
         }
     }
 }
+
+#[test]
+fn only_the_document_root_gives_its_overflow_to_the_viewport() {
+    let (mut dom, [html, ..]) = world(true);
+    let style = ComputedStyle {
+        overflow_x: elidex_plugin::Overflow::Hidden,
+        overflow_y: elidex_plugin::Overflow::Hidden,
+        ..Default::default()
+    };
+    dom.world_mut().insert_one(html, style).unwrap();
+    let overflow = resolve_styles(&mut dom, &[], Size::new(800.0, 600.0));
+    assert_eq!(overflow, ViewportOverflow::default());
+}
