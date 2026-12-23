@@ -270,7 +270,7 @@ after the fix it does not: a change of result, with its test. Grid has the same 
 |---|---|---|
 | a flex row | each baseline-aligned item without an auto cross margin (`compute_line_baselines`; nothing in a column) | yes: `compute_line_cross_sizes` |
 | a table | T3's returned box of every cell (`cell_baselines`); a row's baseline is the largest among its cells with `vertical-align: baseline` and a row span of 1 | yes: the row grows to hold what lies above and below that baseline |
-| a grid | each baseline-aligned item that spans one track, from `measure_in_area` inside `position_items` | no: the tracks are sized before. Whether CSS Grid 2 asks for more is K2 (grid)'s plan to look up |
+| a grid | each baseline-aligned item that spans one track, from `measure_in_area` inside `position_items` | not in the code: the tracks are sized before. By CSS Grid 2 §12.5 step 1 it does: "Shim baseline-aligned items so their intrinsic size contributions reflect their baseline alignment". A defect; once built, a grid with a baseline-aligned item reads like a flex row does. A default grid has none, so default grids stay linear |
 | a block container | its first in-flow child's returned box; in its first line the text, or the first atomic inline's box | no: no line is sized by an atomic's baseline (elidex-layout-block has no handling of `vertical-align`; the line-box memo's) |
 
 Without a baseline-aligned item a container's own baseline is the first item's (flex), the first item of row 0's
@@ -282,7 +282,7 @@ takes its baseline from the boxes its placing calls returned. A probe without th
 
 - **Who sets it.** A flex row for a baseline-aligned item and a table for a cell with `vertical-align: baseline`,
   in every layout of theirs, probe or not, since their size depends on it. A grid for a baseline-aligned item, in a
-  definitive layout and in a probe that has the mark. A block container hands its own mark to its in-flow children
+  definitive layout and in a probe that has the mark (in every layout once the shims of CSS Grid 2 §12.5 are built). A block container hands its own mark to its in-flow children
   and to the atomic inlines of its first line. Every other measuring probe has it unset.
 - **A probe with the mark whose baseline is its fallback item's** (flex, grid) needs that item at its final size:
   Flexbox §8.5 and Grid §11.6 take the baseline after Flexbox §9.4's "redo layout for its contents" and Grid §12
@@ -403,8 +403,8 @@ D must hold before R1, because R1 turns "left at probe positions" into "children
 
 | Exit | Today (read) | Unit |
 |---|---|---|
-| `fill_columns_balanced` returns after M1 when the content's total height is 0 or less | A definitive balanced multicol ends with its children laid out only as a probe. A probe writes no `InlineFlow` and no fragment (read: the flow write is gated on `!env.is_probe`), so a child of zero height with overflowing content, for example a `height: 0` block holding text, loses its lines on main (derived, not run). After R1 a flex child there would also leave its items unplaced | **the definitive-exit fix**, a small PR of its own before the first K2, whichever formatter's that is (PM 2775): the last fill runs also when the height is 0. Slot `#11-multicol-balanced-fill-ends-on-probe` (Owner Layout, Re-eval-date 2027-02-28, Trigger: the PR before the first K2; PM 2775). Its red test is the `height: 0` case, and that test must first confirm the defect on main, which is derived here and not run |
-| `stack_block_children` breaks before a child with a forced `break-before` whenever it meets one | Also when that child is the first of the resumed fragment, where the break before it was taken already (read: the branch asks `idx == start_index` only to propagate the value). The token names the same child again, so a fill repeats to `MAX_OVERFLOW_COLUMNS`, and that child and all after it get no definitive layout (derived, not run). A defect against CSS Break 3 §4.3: the forced break occurs at the break point between two siblings, once | **the forced-break fix**, a small PR of its own before the first K2: slot `#11-forced-break-repeats-at-resumed-child` (registered, PM 2786; §9.3). Its red test comes first, since the defect is only read. The PR also checks whether `#11-column-break-before-second-child-ignored` has the same cause |
+| `fill_columns_balanced` returns after M1 when the content's total height is 0 or less | A definitive balanced multicol ends with its children laid out only as a probe. A probe writes no `InlineFlow` and no fragment (read: the flow write is gated on `!env.is_probe`), so a child of zero height with overflowing content, for example a `height: 0` block holding text, loses its lines on main, and an absolutely positioned descendant has no box (measured). After R1 a flex child there would also leave its items unplaced | **the definitive-exit fix**, before the first K2, whichever formatter's that is (PM 2775, PM 2791): the last fill runs also when the height is 0. Slot `#11-multicol-balanced-fill-ends-on-probe` (Owner Layout, Re-eval-date 2027-02-28, Trigger: the PR before the first K2; PM 2775). Its red test is the `height: 0` case, red on main |
+| `stack_block_children` breaks before a child with a forced `break-before` whenever it meets one | Also when that child is the first of the resumed fragment, where the break before it was taken already (read: the branch asks `idx == start_index` only to propagate the value). The token names the same child again, so a fill repeats to `MAX_OVERFLOW_COLUMNS`, and that child and all after it get no definitive layout (measured on main: two 10px blocks, the second with `break-before: column`, give 1000 columns). A defect against CSS Break 3 §4.3: the forced break occurs at the break point between two siblings, once | **the forced-break fix**, first commit of the same PR (PM 2791): slot `#11-forced-break-repeats-at-resumed-child` (registered, PM 2786; §9.3). The PR also checks whether `#11-column-break-before-second-child-ignored` has the same cause |
 | Content past multicol's overflow-column cap, and entities no definitive layout reaches | they hold what the last probe wrote | exists on main; receiver `#11-layout-box-retained-after-display-none` (Owner Layout; L1 writes it), which removes at the end of `layout_tree` the box of every entity no definitive placement marked. Not a prerequisite: R1 changes which stale box such an entity holds, not whether it holds one. That PR and the two fixes above do not wait for each other; whichever lands later takes the other's result into its test expectations |
 | `layout_table` returns before its second caption loop for a table without cells | a bottom caption is not laid out at all | outside this plan: slot `#11-table-bottom-caption-dropped-without-cells` (PM 2764); R1 does not change it |
 | `MAX_LAYOUT_DEPTH` | children past the limit are not laid out, probe or not | a limit; unchanged |
@@ -450,8 +450,7 @@ for. Each K2 plan repeats this search for its formatter at its base.
 |---|---|---|---|
 | PR 5 (intrinsic plan) | flex items measured, not probed: F1 (inline main axis) and F2 go; the column settlement of §5.1 | as that plan says | flex 2^d |
 | **Flex baseline fix** | §5.2 for flex: no stored-box read, positions computed apart from placing | nothing; before K2 (flex) | unchanged |
-| **Definitive-exit fix** | §5.5, the multicol return | nothing; before the first K2 | unchanged |
-| **Forced-break fix** | §5.5, the forced break at a resumed child; red test first | nothing; before the first K2 | unchanged |
+| **Multicol exits PR** | §5.5, three commits in one PR (PM 2791): the forced break at a resumed child, the empty column after an overflowing last child, the return at height 0; called "the forced-break fix" and "the definitive-exit fix" here | the stack unit; before the first K2; in code | unchanged |
 | **K2 (flex)** | R1 for flex, with the mark and the baseline probe; count tests. As the first K2 to land (expected) it also carries the frames, `ProbeKind` (NEW), the mark's field and the two assertions of §5.4 (R2 and D), and the counters of §7 for all entities; if another K2 lands first, that one carries them and waits for the two fixes | PR 5, the flex baseline fix; as the first K2, the definitive-exit fix and the forced-break fix | flex d + 1; measures d(d+1)/2 |
 | Writer-removal PR | grid's two style writers go, after a check that they change no value: `blockify_item_styles` and `save_descendant_styles` / `restore_descendant_styles` (§9.4) | nothing | unchanged |
 | PR 4 (intrinsic plan) | grid items measured: G1 and G2 go | as that plan says; the writer-removal PR | grid 2^d |
@@ -747,8 +746,8 @@ That plan's header (with the slot's Re-eval-date of §9.2), §1 and its repeats 
 > (elidex-layout-block, block/children/stack.rs) breaks before every child whose `break-before` is forced, also when
 > that child is the first one of the fragment being resumed, where the break before it was taken by the previous
 > fragment. The break token then names the same child again, so a multicol fill repeats until its column cap, and
-> that child and everything after it get no definitive layout (read at 1f36eb053, not run). A defect against the
-> specification. Fix: a PR of its own before the first K2 of the layout umbrella, with its red test first. It also
+> that child and everything after it get no definitive layout (measured on main: 1000 columns for two blocks). A defect against the
+> specification. Fix: with the return at height 0 in one PR, before the first K2 of the layout umbrella. It also
 > checks whether `#11-column-break-before-second-child-ignored` has the same cause. Trigger: the first K2.
 
 ### §9.4 Layout's writers, and the BX-2 plan
@@ -797,7 +796,6 @@ exactly that class.
 | The definitive-exit fix goes ahead as a small PR although the multicol plan is on hold; its `height: 0` red test first confirms the defect (was O4) | PM 2775 |
 | BX-2b removes table layout's own fixup calls for tables the walk did not leave out; the call in `dispatch_inner` and the exception go with BX-4 (was O5) | PM 2775 |
 | The architect's second structure review (PM records, handoff/architect/reviews/2026-12-layout-reuse-within-pass.md-4eee957b.md) is PASS with three conditions, all adopted: (1) the counter for real sites is a small unit of its own (after K2 (tables) in PM 2776; whether it can come earlier is O7), behind a feature not compiled by default, with its output on the existing diagnostic output and as an optional field of the G3 record; with no G3 site open by the measuring date, conditions 2 and 3 decide and condition 1 moves to the day G3-2's first five records are complete, at the latest 2027-04-30 (§8.2); (2) D is asserted in the same frame as R2 (§5.4, §5.5); (3) one keeping mechanism with two kinds of answer (§8.1) | PM 2776 |
-
 | The baseline mark stays as one bool in the request. The alternating chain is a named exception (E8) with receiver `#11-kept-layout-result-shapes-above-constant`, and the order of the units does not change. The acceptance is "linear in depth at the specifications' default styles; exceptions are named", replacing PM 2744's wording. `#11-forced-break-repeats-at-resumed-child` is registered (Owner Layout, Re-eval-date 2027-01-31, before the first K2, red test first). The user-agent rules for cells belong to `#11-ua-sheet-tables-incomplete` (Owner L1), not to a slot of this umbrella | PM 2786 |
 
 ### §10.2 Open
