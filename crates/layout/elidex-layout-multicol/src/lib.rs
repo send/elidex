@@ -8,14 +8,15 @@ pub mod algo;
 mod fill;
 
 use elidex_ecs::{EcsDom, Entity, InlineFlow};
+use elidex_layout_block::block::{inline_geometry, InlineGeometry};
 use elidex_layout_block::inline::reposition_atomic_box;
 use elidex_layout_block::{
     clamp_min_max, composed_children_flat, resolve_dimension_value, resolve_padding,
     sanitize_border, FormattingDispatch, LayoutInput, LayoutOutcome,
 };
 use elidex_plugin::{
-    ColumnFill, ColumnSpan, ComputedStyle, CssSize, Display, EdgeSizes, Float, InlineClientRects,
-    LayoutBox, MulticolInfo, Point, Position, Rect, Size, Vector, WritingModeContext,
+    ColumnFill, ColumnSpan, ComputedStyle, CssSize, Display, Float, InlineClientRects, LayoutBox,
+    MulticolInfo, Point, Position, Rect, Size, Vector, WritingModeContext,
 };
 
 use algo::{compute_column_geometry, ColumnGeometry};
@@ -58,7 +59,6 @@ pub fn layout_multicol(
     let is_horizontal = wm.is_horizontal();
     let child_flow = input.flow_for_children(dom, entity, &style);
 
-    let assigned_inline = input.assigned.axis(is_horizontal).used;
     let assigned_block = input.assigned.axis(!is_horizontal);
 
     // --- Resolve box model ---
@@ -67,35 +67,10 @@ pub fn layout_multicol(
     let border = sanitize_border(&style);
     let i_pb = elidex_layout_block::inline_pb(&wm, &padding, &border);
 
-    let margin = input.assigned.resolved_margins(&style, containing_inline);
-    let EdgeSizes {
-        top: margin_top,
-        right: margin_right,
-        bottom: margin_bottom,
-        left: margin_left,
-    } = margin;
-
-    let (margin_inline_start, margin_inline_end) = if is_horizontal {
-        (margin_left, margin_right)
-    } else {
-        (margin_top, margin_bottom)
-    };
-    let content_inline = assigned_inline.unwrap_or_else(|| {
-        let available_inline = if is_horizontal {
-            input.containing.width
-        } else {
-            input.containing.height_or_width()
-        };
-
-        let axis = elidex_layout_block::block::AxisSizing::new(&style, is_horizontal);
-        let reference = if is_horizontal {
-            input.basis.size.width
-        } else {
-            input.basis.size.height
-        };
-        let auto = (available_inline - margin_inline_start - margin_inline_end - i_pb).max(0.);
-        axis.constrained(axis.preferred(reference, auto, i_pb), reference, i_pb)
-    });
+    let InlineGeometry {
+        size: content_inline,
+        margin,
+    } = inline_geometry(&style, input, i_pb, None);
 
     let content_origin = Point::new(
         input.offset.x + margin.left + border.left + padding.left,

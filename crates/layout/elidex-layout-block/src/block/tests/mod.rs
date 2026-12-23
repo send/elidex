@@ -12,6 +12,7 @@ mod float_layout;
 mod fragmentation_advanced;
 mod fragmentation_breaks;
 mod height_replaced;
+mod inline_geometry;
 mod intrinsic_pr1;
 mod margin_collapse;
 mod mixed_writing_modes;
@@ -108,6 +109,18 @@ fn base_input(font_db: &FontDatabase) -> crate::LayoutInput<'_> {
         layout_generation: 0,
         is_probe: false,
     }
+}
+
+/// Lay out `entity` in an 800px wide containing block whose direction is `rtl`.
+fn layout_in_rtl_block(dom: &mut EcsDom, entity: Entity) -> LayoutBox {
+    let fonts = FontDatabase::new();
+    let mut input = base_input(&fonts);
+    input.containing = CssSize::width_only(800.0);
+    input.basis = crate::PercentageBasis::from_size(
+        input.containing,
+        WritingModeContext::new(elidex_plugin::WritingMode::HorizontalTb, Direction::Rtl),
+    );
+    crate::layout_block_only(dom, entity, &input).layout_box
 }
 
 fn make_dom_with_image(style: ComputedStyle, img_w: u32, img_h: u32) -> (EcsDom, Entity) {

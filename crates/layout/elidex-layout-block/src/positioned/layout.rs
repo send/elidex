@@ -524,11 +524,14 @@ pub fn layout_absolutely_positioned(
         )
     };
 
+    let margin =
+        elidex_plugin::EdgeSizes::new(margin_top, margin_right, margin_bottom, margin_left);
     // Compute final position relative to viewport (cb origin + offset).
-    let content_origin = cb.origin
+    let margin_origin = cb.origin + Vector::new(used_left, used_top);
+    let content_origin = margin_origin
         + Vector::new(
-            used_left + margin_left + border.left + padding.left,
-            used_top + margin_top + border.top + padding.top,
+            margin.left + border.left + padding.left,
+            margin.top + border.top + padding.top,
         );
 
     // CSS 2 §10.5, §10.6.4: a content-derived block size positions the
@@ -549,10 +552,17 @@ pub fn layout_absolutely_positioned(
                 width: wm.is_horizontal() || definite_block,
                 height: !wm.is_horizontal() || definite_block,
             },
+            // The equation of an absolutely positioned box is solved above.
+            margin: elidex_plugin::EdgeSizes {
+                top: Some(margin.top),
+                right: Some(margin.right),
+                bottom: Some(margin.bottom),
+                left: Some(margin.left),
+            },
             ..Default::default()
         },
         containing: elidex_plugin::CssSize::definite(content_width, content_height),
-        offset: content_origin,
+        offset: margin_origin,
         font_db: env.font_db,
         depth: env.depth + 1,
         float_ctx: None,
@@ -576,7 +586,7 @@ pub fn layout_absolutely_positioned(
         content: Rect::from_origin_size(content_origin, Size::new(content_width, content_height)),
         padding,
         border,
-        margin: elidex_plugin::EdgeSizes::new(margin_top, margin_right, margin_bottom, margin_left),
+        margin,
         first_baseline: child_lb.first_baseline,
         layout_generation: env.layout_generation,
     };
