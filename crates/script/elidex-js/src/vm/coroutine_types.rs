@@ -75,7 +75,10 @@ pub struct SuspendedFrame {
 /// array for `any`; a single field keeps the variant compact.
 pub struct PromiseCombinatorState {
     pub kind: CombinatorKind,
-    pub result: ObjectId,
+    /// Custom capability record or intrinsic result promise.
+    pub capability: ObjectId,
+    pub resolve: ObjectId,
+    pub reject: ObjectId,
     pub values: Vec<JsValue>,
     /// The initial count belongs to the open iterator.
     pub remaining: u32,
@@ -171,7 +174,7 @@ pub struct Reaction {
 /// at step 1.h.i).  `Internal` has no spec counterpart: it stands where the
 /// spec has no capability (Await step 7, NewPromiseReactionJob step 1.f) or
 /// a derived one elidex omits (the stream start / pull steps, the
-/// combinators' element steps), so the derived-promise allocation is elided.
+/// combinator steps with intrinsic outer and child capabilities).
 /// The spec asserts an internal handler cannot fail (NewPromiseReactionJob
 /// step 1.f.i "Assert: handlerResult is not an abrupt completion"); a failed
 /// internal handler call here is a VM-defined resource limit.

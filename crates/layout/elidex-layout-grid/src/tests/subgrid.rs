@@ -103,7 +103,7 @@ fn subgrid_inherits_parent_column_tracks() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
     let child_lb = get_layout(&dom, subgrid_child);
     // The subgrid child should span the full area (100+200=300)
@@ -171,7 +171,7 @@ fn subgrid_content_contributes_to_parent_tracks() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
     let lb1 = get_layout(&dom, child1);
     let lb2 = get_layout(&dom, child2);
@@ -245,7 +245,7 @@ fn subgrid_uses_own_gap() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
     // The parent should resolve: 100+10+100+10+100 = 320
     let child_lb = get_layout(&dom, subgrid_child);
@@ -302,7 +302,7 @@ fn subgrid_cols_only_rows_explicit() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
     let child_lb = get_layout(&dom, subgrid_child);
     // Width should span both parent columns
@@ -356,7 +356,7 @@ fn subgrid_empty_no_children() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 }
 
@@ -399,7 +399,7 @@ fn subgrid_auto_placement() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 }
 
@@ -458,7 +458,7 @@ fn max_passes_limit() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 }
 
@@ -543,7 +543,7 @@ fn subgrid_mbp_affects_parent_tracks() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
     // Col 1: max(normal_child=30, subgrid_gc_contribution + mbp_start=10) >= 30
     // Col 2: mbp_end=15 contributes to second track sizing
@@ -608,7 +608,7 @@ fn subgrid_intrinsic_sizing() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
     // The auto column sizes to max(grandchild content=60, stretch to container).
     // With a 200px container, the auto column stretches to fill, so the
@@ -688,7 +688,7 @@ fn convergence_two_passes() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
     // Col 1: child1 has explicit width=40.
     // Col 2: subgrid has width=auto, grandchild=70px content.
@@ -762,7 +762,7 @@ fn nested_subgrid() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
     // Outer subgrid spans all 3 columns (300px total)
     let sg1_lb = get_layout(&dom, subgrid1);
@@ -831,7 +831,7 @@ fn subgrid_mbp_row_axis() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
     assert!(
         lb.content.size.height > 0.0,
@@ -891,7 +891,7 @@ fn subgrid_min_content_probe_with_parent_context() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
     let child_lb = get_layout(&dom, subgrid_child);
     // Subgrid spans 120+80 = 200px total

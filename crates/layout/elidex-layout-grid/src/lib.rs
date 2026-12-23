@@ -29,7 +29,7 @@ use elidex_layout_block::{
     block::fragmentation::{
         find_best_break, is_avoid_break_value, is_forced_break, BreakCandidate, BreakClass,
     },
-    resolve_explicit_height, BreakToken, BreakTokenData, ChildLayoutFn, EmptyContainerParams,
+    resolve_explicit_height, BreakToken, BreakTokenData, EmptyContainerParams, FormattingDispatch,
     LayoutInput, SubgridContext, MAX_LAYOUT_DEPTH,
 };
 use elidex_plugin::{
@@ -107,7 +107,7 @@ pub fn layout_grid(
     dom: &mut EcsDom,
     entity: Entity,
     input: &LayoutInput<'_>,
-    layout_child: ChildLayoutFn,
+    dispatch: FormattingDispatch,
 ) -> elidex_layout_block::LayoutOutcome {
     let offset_x = input.offset.x;
     let offset_y = input.offset.y;
@@ -281,7 +281,7 @@ pub fn layout_grid(
     let mut col_positions: Vec<f32> = Vec::new();
     let mut row_positions: Vec<f32> = Vec::new();
 
-    let grid_env = elidex_layout_block::LayoutEnv::from_input(input, layout_child);
+    let grid_env = elidex_layout_block::LayoutEnv::from_input(input, dispatch);
     for pass in 0..max_passes {
         // --- 8. Measure content sizes (initial layout) ---
         // Measure at inline-available width (column = inline axis).
@@ -291,7 +291,7 @@ pub fn layout_grid(
             container_inline_size,
             style.writing_mode,
             input,
-            layout_child,
+            dispatch,
         );
 
         // --- Build per-item intrinsic size contributions ---
@@ -586,7 +586,7 @@ pub fn layout_grid(
             name_map: &row_name_map,
             explicit_count: explicit_rows,
         };
-        let pos_env = elidex_layout_block::LayoutEnv::from_input(input, layout_child);
+        let pos_env = elidex_layout_block::LayoutEnv::from_input(input, dispatch);
         for child in abs_children {
             let cb = resolve_grid_abspos_cb(
                 dom, child, &col_axis, &row_axis, &placement, lb.content, lb.padding,

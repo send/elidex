@@ -37,8 +37,8 @@ pub(crate) enum Microtask {
     /// the resolution directly if `handler` is `None`) and settle `target`
     /// accordingly.  `target` is [`ReactionTarget::Internal`] for reactions
     /// whose derived promise is never observed (the async-function driver,
-    /// the stream start / pull / cancel steps and the Promise combinator
-    /// per-item subscribers), which skips allocation of that otherwise-wasted
+    /// the stream start / pull / cancel steps and combinator subscriptions
+    /// with intrinsic outer and child capabilities), which skips allocation of that otherwise-wasted
     /// Promise and names the owner a failed handler call settles.  Mirrors
     /// ECMA-262 `NewPromiseReactionJob`.
     PromiseReaction {
@@ -118,6 +118,8 @@ fn resolver_pair(vm: &mut VmInner, target: ObjectId, continuation: bool) -> (Obj
         prototype: vm.function_prototype,
         extensible: true,
     });
+    super::natives_promise_capability::define_callback(vm, resolve, 1.0);
+    super::natives_promise_capability::define_callback(vm, reject, 1.0);
     (resolve, reject)
 }
 

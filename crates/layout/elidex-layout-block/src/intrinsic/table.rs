@@ -1,31 +1,29 @@
 //! Table intrinsic sizing (CSS 2.1 §17.5.2).
 
 use crate::table_parts::table_part_boxes;
-use crate::{get_style, total_gap, IntrinsicSizes, LayoutEnv};
+use crate::{total_gap, IntrinsicSizes, LayoutEnv};
 use elidex_ecs::{EcsDom, Entity};
 use elidex_plugin::Display;
 
-use super::{intrinsic_on_parent_axis, participating_children};
+use super::{intrinsic_on_parent_axis, participating_children, ContentQuestion};
 
 /// Table intrinsic sizing (CSS 2.1 §17.5.2).
 ///
 /// Walks the table structure (rows → cells) to build per-column min/max widths,
 /// then sums columns.
-pub(super) fn compute_table_intrinsic(
+pub fn compute_table_intrinsic(
     dom: &mut EcsDom,
-    entity: Entity,
-    children: &[Entity],
+    question: &ContentQuestion<'_>,
     env: &LayoutEnv<'_>,
-    grid: super::GridIntrinsicFn,
 ) -> IntrinsicSizes {
-    let style = get_style(dom, entity);
+    let style = question.style();
     let horizontal = style.writing_mode.is_horizontal();
     let mut col_min: Vec<f32> = Vec::new();
     let mut col_max: Vec<f32> = Vec::new();
 
     // Walk rows (direct or inside row-groups) → cells.
     let mut rows: Vec<Entity> = Vec::new();
-    for &child in children {
+    for &child in question.children() {
         let child_style = crate::try_get_style(dom, child);
         match child_style.as_ref().map(|s| s.display) {
             Some(Display::TableRow) => rows.push(child),
@@ -44,7 +42,7 @@ pub(super) fn compute_table_intrinsic(
             Some(Display::TableCell) => {
                 // Direct cell (anonymous row): treat as column 0.
                 let cell_sizes =
-                    intrinsic_on_parent_axis(dom, child, style.writing_mode, &env.deeper(), grid);
+                    intrinsic_on_parent_axis(dom, child, style.writing_mode, &env.deeper());
                 if col_min.is_empty() {
                     col_min.push(0.0);
                     col_max.push(0.0);
@@ -78,8 +76,7 @@ pub(super) fn compute_table_intrinsic(
                 .unwrap_or(1)
                 .clamp(1, 1000);
 
-            let cell_sizes =
-                intrinsic_on_parent_axis(dom, cell, style.writing_mode, &env.deeper(), grid);
+            let cell_sizes = intrinsic_on_parent_axis(dom, cell, style.writing_mode, &env.deeper());
 
             // Grow column vectors as needed.
             while col_min.len() < col_idx + colspan {

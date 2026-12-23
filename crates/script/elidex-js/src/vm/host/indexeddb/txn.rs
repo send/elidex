@@ -203,8 +203,10 @@ pub(crate) fn dispatch_commit_done(vm: &mut VmInner, txn_id: ObjectId) {
     }
     let complete_sid = vm.well_known.complete;
     // The open request is used after the `complete` listeners, which may drop
-    // every other reference to it.
+    // every other reference to it.  The finished transaction is no longer a root
+    // of its own, and is the target while its event is allocated.
     let mut scope = vm.push_stack_scope();
+    scope.stack.push(JsValue::Object(txn_id));
     scope.stack.extend(upgrade_request.map(JsValue::Object));
     let mut ctx = NativeContext::new_call(&mut scope);
     // step 2.5.3: fire `complete` (non-bubbling, non-cancelable).
@@ -235,6 +237,7 @@ pub(crate) fn dispatch_abort_done(vm: &mut VmInner, txn_id: ObjectId) {
     let error_sid = vm.well_known.error;
     // As in `dispatch_commit_done`.
     let mut scope = vm.push_stack_scope();
+    scope.stack.push(JsValue::Object(txn_id));
     scope.stack.extend(upgrade_request.map(JsValue::Object));
     let mut ctx = NativeContext::new_call(&mut scope);
     fire_idb_event(&mut ctx, txn_id, abort_sid, false, true);

@@ -27,7 +27,7 @@ fn multicol_column_run_shifted_to_column_offset() {
     let (div_b, text_b) = add_text_block(&mut dom, container, "Beta", 50.0);
 
     let input = make_input(&font_db);
-    layout_multicol(&mut dom, container, &input, layout_child_fn);
+    layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
 
     // Container 600 wide, 2 columns, gap 0 → column 0 at x=0, column 1 at x=300
     // (offset = 1 * (geom.width + gap) = 1 * (300 + 0)). No padding/margin, so the
@@ -75,7 +75,7 @@ fn multicol_balanced_persists_one_fragment_per_run() {
         .collect();
 
     let input = make_input(&font_db);
-    layout_multicol(&mut dom, container, &input, layout_child_fn);
+    layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
 
     for tnode in texts {
         let flow = dom
@@ -122,7 +122,7 @@ fn multicol_spanner_ifc_persists_nonfragmented() {
     dom.append_child(spanner, spanner_text);
 
     let input = make_input(&font_db);
-    layout_multicol(&mut dom, container, &input, layout_child_fn);
+    layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
 
     let flow = dom
         .world()
@@ -188,7 +188,7 @@ fn multicol_balanced_overflow_shifts_flow_to_columns_no_column_zero_ghost() {
         .collect();
 
     let input = make_input(&font_db);
-    layout_multicol(&mut dom, container, &input, layout_child_fn);
+    layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
 
     // Container 600 wide, 2 columns, gap 0 → column width 300. Child `i` is whole
     // in column `i`, so its flow's inline_start == i × 300. An overflow child the

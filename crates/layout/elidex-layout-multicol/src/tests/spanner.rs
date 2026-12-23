@@ -32,7 +32,7 @@ fn column_span_all_splits_segments() {
 
     let font_db = make_font_db();
     let input = make_input(&font_db);
-    layout_multicol(&mut dom, container, &input, layout_child_fn);
+    layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
 
     let lb = dom.world().get::<&LayoutBox>(container).unwrap();
     // Total: segment1(40px balanced) + spanner(20px) + segment2(40px balanced)
@@ -69,7 +69,7 @@ fn spanner_first_child() {
 
     let font_db = make_font_db();
     let input = make_input(&font_db);
-    layout_multicol(&mut dom, container, &input, layout_child_fn);
+    layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
 
     let lb = dom.world().get::<&LayoutBox>(container).unwrap();
     assert!(lb.content.size.height >= 30.0);
@@ -101,7 +101,7 @@ fn spanner_last_child() {
 
     let font_db = make_font_db();
     let input = make_input(&font_db);
-    layout_multicol(&mut dom, container, &input, layout_child_fn);
+    layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
 
     let lb = dom.world().get::<&LayoutBox>(container).unwrap();
     assert!(lb.content.size.height >= 30.0);
@@ -148,7 +148,7 @@ fn multiple_spanners() {
 
     let font_db = make_font_db();
     let input = make_input(&font_db);
-    layout_multicol(&mut dom, container, &input, layout_child_fn);
+    layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
 
     let info = dom.world().get::<&MulticolInfo>(container).unwrap();
     // Three normal segments (two spanners excluded).
@@ -184,7 +184,7 @@ fn inline_spanner_not_treated_as_spanner() {
 
     let font_db = make_font_db();
     let input = make_input(&font_db);
-    layout_multicol(&mut dom, container, &input, layout_child_fn);
+    layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
 
     let info = dom.world().get::<&MulticolInfo>(container).unwrap();
     // Should have only 1 normal segment (no spanner split)
@@ -220,7 +220,7 @@ fn floated_spanner_not_treated_as_spanner() {
 
     let font_db = make_font_db();
     let input = make_input(&font_db);
-    layout_multicol(&mut dom, container, &input, layout_child_fn);
+    layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
 
     let info = dom.world().get::<&MulticolInfo>(container).unwrap();
     // Floated element not treated as spanner → 1 segment
@@ -254,7 +254,7 @@ fn display_none_excluded_from_segments() {
 
     let font_db = make_font_db();
     let input = make_input(&font_db);
-    layout_multicol(&mut dom, container, &input, layout_child_fn);
+    layout_multicol(&mut dom, container, &input, BLOCK_ONLY);
 
     let info = dom.world().get::<&MulticolInfo>(container).unwrap();
     // display:none with column-span:all should NOT split into segments

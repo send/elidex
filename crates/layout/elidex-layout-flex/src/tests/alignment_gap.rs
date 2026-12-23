@@ -57,7 +57,7 @@ fn justify_content_variants() {
             Point::ZERO,
             &font_db,
             0,
-            layout_block_only,
+            BLOCK_ONLY,
         );
 
         for (i, expected_x) in expected_positions.iter().enumerate() {
@@ -99,7 +99,7 @@ fn align_items_non_stretch() {
             Point::ZERO,
             &font_db,
             0,
-            layout_block_only,
+            BLOCK_ONLY,
         );
 
         let lb0 = get_lb(&dom, items[0]);
@@ -142,7 +142,7 @@ fn align_items_stretch() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     // Auto-height item should stretch to line cross size (60).
@@ -174,7 +174,7 @@ fn column_gap_row_direction() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb0 = get_lb(&dom, items[0]);
@@ -203,7 +203,7 @@ fn row_gap_column_direction() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb0 = get_lb(&dom, items[0]);
@@ -248,7 +248,7 @@ fn gap_affects_flex_grow() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb0 = get_lb(&dom, items[0]);
@@ -274,7 +274,7 @@ fn gap_zero_default_unchanged() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb0 = get_lb(&dom, items[0]);
@@ -305,7 +305,7 @@ fn gap_with_wrap_cross_axis() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb0 = get_lb(&dom, items[0]);
@@ -337,7 +337,7 @@ fn gap_single_item_no_effect() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb = get_lb(&dom, items[0]);
@@ -365,7 +365,7 @@ fn gap_with_justify_space_between() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb0 = get_lb(&dom, items[0]);
@@ -397,7 +397,7 @@ fn gap_with_row_reverse() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb0 = get_lb(&dom, items[0]);
@@ -430,7 +430,7 @@ fn gap_with_flex_shrink() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
 
     let lb0 = get_lb(&dom, items[0]);
@@ -468,7 +468,7 @@ fn row_rtl_reverses_item_order() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
     let lb0 = get_lb(&dom, items[0]);
     let lb1 = get_lb(&dom, items[1]);
@@ -502,7 +502,7 @@ fn row_reverse_rtl_restores_ltr_order() {
         Point::ZERO,
         &font_db,
         0,
-        layout_block_only,
+        BLOCK_ONLY,
     );
     let lb0 = get_lb(&dom, items[0]);
     let lb1 = get_lb(&dom, items[1]);
