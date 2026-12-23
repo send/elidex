@@ -107,6 +107,31 @@ fn resolve_single(css: &str) -> (EcsDom, Entity, ComputedStyle) {
 }
 
 #[test]
+fn supports_and_media_share_the_cascade_in_source_order() {
+    let (mut dom, _, _, body) = build_simple_dom();
+    let div = dom.create_element_ownerless_fixture("div", Attributes::default());
+    dom.append_child(body, div);
+    let sheet = elidex_css::parse_stylesheet_with_registry(
+        "div{color:black}
+         @supports (column-count:2) { @media (min-width:500px) { div{color:red} } }
+         @media (min-width:700px) { @supports selector(:is(div,p)) { div{color:blue} } }
+         @supports (display:unknown) { div{color:white !important} }
+         @supports selector(:is(div,:unknown)) {div{color:white}}",
+        Origin::Author,
+        crate::default_css_property_registry(),
+    );
+    for (width, color) in [
+        (400., CssColor::BLACK),
+        (510., CssColor::RED),
+        (710., CssColor::BLUE),
+        (400., CssColor::BLACK),
+    ] {
+        resolve_styles(&mut dom, &[&sheet], Size::new(width, 600.));
+        assert_eq!(get_style(&dom, div).color, color);
+    }
+}
+
+#[test]
 fn media_medium_threads_through_resolve() {
     // R1-2 regression: the `medium` arg of `resolve_styles_with_compat` reaches
     // the cascade's `MediaEnvironment`, so `@media print` applies under
@@ -125,7 +150,7 @@ fn media_medium_threads_through_resolve() {
             &[],
             &no_hints,
             Size::new(800.0, 600.0),
-            medium,
+            elidex_css::media::MediaEnvironment::for_viewport(Size::new(800.0, 600.0), medium),
             None,
         );
         get_style(&dom, div)

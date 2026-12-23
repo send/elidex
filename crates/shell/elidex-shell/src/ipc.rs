@@ -36,6 +36,18 @@ pub struct DeviceFacts {
     pub reduced_motion: elidex_css::media::ReducedMotion,
 }
 
+impl DeviceFacts {
+    pub(crate) fn media_environment(self, viewport: Size) -> elidex_css::media::MediaEnvironment {
+        use elidex_css::media::{MediaEnvironment, Medium};
+        MediaEnvironment {
+            resolution_dppx: self.dppx,
+            color_scheme: self.color_scheme,
+            reduced_motion: self.reduced_motion,
+            ..MediaEnvironment::for_viewport(viewport, Medium::Screen)
+        }
+    }
+}
+
 impl Default for DeviceFacts {
     /// The pre-publish baseline: 1× scale, `Light` — matching the boa bridge's
     /// construction defaults (`device_pixel_ratio: 1.0`, `ColorScheme::Light`), so a

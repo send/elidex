@@ -5,27 +5,24 @@
 
 use elidex_ecs::{EcsDom, Entity};
 use elidex_layout_block::{
-    block::AxisSizing, horizontal_pb, sanitize_border, vertical_pb, BreakTokenData,
+    block::AxisSizing, horizontal_pb, sanitize_border, total_gap, vertical_pb, BreakTokenData,
     EmptyContainerParams, FormattingDispatch, LayoutInput, MAX_LAYOUT_DEPTH,
 };
 use elidex_plugin::{
     AlignContent, AlignItems, AlignmentSafety, BoxSizing, ComputedStyle, Direction, EdgeSizes,
     FlexDirection, FlexWrap, JustifyContent, LayoutBox, Point, Rect, WritingMode,
+    WritingModeContext,
 };
 // Re-export for test modules that use `use super::*`.
 #[cfg(test)]
 use elidex_plugin::{CssSize, Dimension, Display, FlexBasis, Visibility};
-/// Sentinel value representing an indefinite container main-axis size.
-///
-/// Uses `f32::MAX / 2.0` (approximately 1.7e38) to avoid overflow when adding margins/padding,
-/// while remaining large enough to never be reached by real layout values.
-const INDEFINITE_MAIN_SIZE: f32 = f32::MAX / 2.0;
 
 mod algo;
 mod align;
 mod baseline;
 mod fragment;
 mod helpers;
+mod main_size;
 
 #[cfg(test)]
 #[allow(unused_must_use)]
@@ -62,7 +59,7 @@ impl FlexContext {
         elidex_layout_block::PercentageBasis::new(
             self.resolved_width,
             self.resolved_height,
-            self.writing_mode,
+            self.item_flow,
         )
     }
 
@@ -144,6 +141,8 @@ pub(crate) struct FlexItem {
     pub(crate) flex_base_size: f32,
     /// Hypothetical main size: flex base size clamped by min/max (§9.5 step 5).
     pub(crate) hypo_main: f32,
+    /// Max-content contribution (§9.9.3) without edges, where the container's size needs it.
+    pub(crate) main_contribution: f32,
     pub(crate) grow: f32,
     pub(crate) shrink: f32,
     /// Physical edges before auto margin distribution.
@@ -210,8 +209,8 @@ pub(crate) struct FlexContext {
     pub(crate) content_width: f32,
     pub(crate) resolved_width: Option<f32>,
     pub(crate) horizontal: bool,
-    /// Available space for iteration only.
-    pub(crate) container_main: f32,
+    /// Whether the size of the content on a vertical main axis is needed.
+    pub(crate) needs_content_height: bool,
     pub(crate) main_reference: Option<f32>,
     pub(crate) direction: FlexDirection,
     pub(crate) wrap: FlexWrap,
@@ -232,6 +231,9 @@ pub(crate) struct FlexContext {
     pub(crate) align_content_safety: AlignmentSafety,
     /// Container's writing mode (CSS Writing Modes §6.3).
     pub(crate) writing_mode: WritingMode,
+    /// The flow the container has as its items' containing block. `css_direction` orders the
+    /// lines and is the container's own.
+    pub(crate) item_flow: WritingModeContext,
 }
 
 // ---------------------------------------------------------------------------
@@ -286,29 +288,48 @@ pub fn layout_flex(
         resolved_height
     };
     let used_height = height.used.or(resolved_height);
-    let container_main = if horizontal {
-        content_width
+    let known_main = if horizontal {
+        Some(content_width)
     } else {
-        used_height.unwrap_or(INDEFINITE_MAIN_SIZE)
+        used_height
     };
+    let main_sizing = known_main.map_or_else(
+        || {
+            let pb = vertical_pb(&padding, &border);
+            let (min, max) = AxisSizing::new(&style, false).limits(input.basis.size.height, pb);
+            main_size::MainSizing::MaxContent { min, max }
+        },
+        main_size::MainSizing::Known,
+    );
+
+    // A probe without an assigned height also asks for the content's size under a stated height.
+    let needs_content_height =
+        !horizontal && (used_height.is_none() || (input.is_probe && height.used.is_none()));
 
     // --- Early return for empty containers ---
     let children = elidex_layout_block::composed_children_flat(dom, entity);
     if children.is_empty() || depth >= MAX_LAYOUT_DEPTH {
-        return elidex_layout_block::empty_container_box(
+        let layout_box = elidex_layout_block::empty_container_box(
             dom,
             entity,
             &EmptyContainerParams {
                 content_origin: Point::new(content_x, content_y),
                 content_width,
-                resolved_height: used_height,
+                resolved_height: if horizontal {
+                    used_height
+                } else {
+                    Some(main_sizing.used(|| 0.0))
+                },
                 padding,
                 border,
                 margin,
                 layout_generation: input.layout_generation,
             },
-        )
-        .into();
+        );
+        return elidex_layout_block::LayoutOutcome {
+            natural_block_size: style.writing_mode.is_horizontal().then_some(0.0),
+            ..layout_box.into()
+        };
     }
 
     // CSS Gaps 1 §2.3: column and row gaps use the inline and block
@@ -334,7 +355,7 @@ pub fn layout_flex(
         content_origin: Point::new(content_x, content_y),
         content_width,
         horizontal,
-        container_main,
+        needs_content_height,
         main_reference,
         direction: style.flex_direction,
         wrap: style.flex_wrap,
@@ -348,6 +369,7 @@ pub fn layout_flex(
         justify_content_safety: style.justify_content_safety,
         align_content_safety: style.align_content_safety,
         writing_mode: style.writing_mode,
+        item_flow: input.flow_for_children(dom, entity, &style),
     };
 
     let env = algo::LayoutEnv::from_input(input, dispatch);
@@ -381,9 +403,12 @@ pub fn layout_flex(
             .then(a.source_order.cmp(&b.source_order))
     });
 
-    let line_ranges = algo::build_line_ranges(&items, ctx.container_main, ctx.wrap, ctx.gap_main);
+    let mut content_main =
+        needs_content_height.then(|| main_size::max_content_size(&items, ctx.gap_main));
+    let mut container_main = main_sizing.used(|| content_main.unwrap_or_default());
+    let line_ranges = algo::build_line_ranges(&items, container_main, ctx.wrap, ctx.gap_main);
     for &(start, end) in &line_ranges {
-        algo::resolve_flexible_lengths(&mut items[start..end], ctx.container_main, ctx.gap_main);
+        algo::resolve_flexible_lengths(&mut items[start..end], container_main, ctx.gap_main);
     }
 
     // Flex §4.4: After flexible length resolution, collapsed items have their
@@ -396,6 +421,16 @@ pub fn layout_flex(
         // in auto margin free-space distribution in position_items.
         item.margin_main_start_auto = false;
         item.margin_main_end_auto = false;
+    }
+    // The items flexed next to the collapsed ones. The container is sized again from their
+    // final sizes: it has no space for the collapsed items, and its other items still fit
+    // (§9.4 step 4 flexes again instead: `#11-flex-visibility-collapse-strut`).
+    if items.iter().any(|item| item.collapsed) {
+        let line = main_size::longest_line(&items, &line_ranges, ctx.gap_main);
+        container_main = main_sizing.used(|| line);
+        if used_height.is_none() {
+            content_main = Some(line);
+        }
     }
 
     algo::layout_items_cross(dom, &mut items, &ctx, &env);
@@ -447,6 +482,7 @@ pub fn layout_flex(
         line_cross_sizes: &align_result.effective_line_sizes,
         line_offsets: &align_result.offsets,
         line_baselines: &line_baselines,
+        container_main,
         container_cross,
     };
     algo::position_items(dom, &items, &lines, &ctx, &env);
@@ -474,7 +510,7 @@ pub fn layout_flex(
 
     // --- Container LayoutBox ---
     let content_height = height.used.unwrap_or_else(|| {
-        algo::compute_container_height(&ctx, &items, &line_ranges, total_line_cross)
+        algo::compute_container_height(&ctx, container_main, line_ranges.len(), total_line_cross)
     });
 
     // Flex container baseline (CSS Flexbox §9.4): first line's max baseline.
@@ -551,9 +587,16 @@ pub fn layout_flex(
         static_positions = std::collections::HashMap::new();
     }
 
+    let natural_block_size = if !style.writing_mode.is_horizontal() {
+        None
+    } else if horizontal {
+        Some(total_line_cross + total_gap(line_ranges.len(), gap_cross))
+    } else {
+        content_main
+    };
     elidex_layout_block::LayoutOutcome {
         layout_box: lb,
-        natural_block_size: None,
+        natural_block_size,
         static_positions,
         break_token: result_break_token,
         overflows: false,

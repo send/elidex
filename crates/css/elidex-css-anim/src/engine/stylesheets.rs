@@ -1,7 +1,7 @@
 //! The parsed stylesheet Arc is issued by the owner's version-stamped ECS cache.
 //! Keep one capture per live version and select the last rule in document order.
 use super::{AnimationEngine, IndexedRule};
-use elidex_css::Stylesheet;
+use elidex_css::{media::MediaEnvironment, Stylesheet};
 use std::{
     collections::HashMap,
     sync::{Arc, Weak},
@@ -11,44 +11,65 @@ use std::{
 pub(super) struct SheetCapture {
     version: Weak<Stylesheet>,
     rules: Vec<Arc<IndexedRule>>,
+    environment: Option<MediaEnvironment>,
 }
 
 impl SheetCapture {
-    fn new(sheet: &Stylesheet, version: Weak<Stylesheet>) -> Self {
+    fn matches(&self, sheet: &Arc<Stylesheet>, env: &MediaEnvironment) -> bool {
+        self.version.as_ptr() == Arc::as_ptr(sheet)
+            && self
+                .environment
+                .as_ref()
+                .is_none_or(|previous| previous == env)
+    }
+
+    fn new(sheet: &Stylesheet, version: Weak<Stylesheet>, env: &MediaEnvironment) -> Self {
         let registry = sheet.grammar_registry.as_deref();
         let rules = sheet
             .keyframes_raw
             .iter()
-            .map(|(name, body)| {
+            .filter(|leaf| sheet.tree.active(leaf.parent, env))
+            .map(|leaf| {
+                let (name, body) = &leaf.value;
                 let rule = crate::parse::parse_keyframes_with_registry(name, body, registry);
                 Arc::new(IndexedRule::new(rule, registry))
             })
             .collect();
-        Self { version, rules }
+        let environment = sheet
+            .keyframes_raw
+            .iter()
+            .any(|leaf| leaf.parent.is_some())
+            .then_some(*env);
+        Self {
+            version,
+            rules,
+            environment,
+        }
     }
 }
 
 impl AnimationEngine {
     /// Seed from the construction-time cascade before DOM version stamps are available.
-    pub fn from_stylesheets(sheets: &[Stylesheet]) -> Self {
+    pub fn from_stylesheets(sheets: &[Stylesheet], env: &MediaEnvironment) -> Self {
         let mut engine = Self::new();
         let captures = sheets
             .iter()
             .filter(|s| !s.keyframes_raw.is_empty())
-            .map(|sheet| SheetCapture::new(sheet, Weak::new()))
+            .map(|sheet| SheetCapture::new(sheet, Weak::new(), env))
             .collect();
         engine.install_captures(captures);
         engine
     }
 
     /// Update only changed captures, including membership and source-order changes.
-    pub fn sync_stylesheets(&mut self, sheets: &[Arc<Stylesheet>]) {
+    pub fn sync_stylesheets(&mut self, sheets: &[Arc<Stylesheet>], env: &MediaEnvironment) {
         let relevant = sheets.iter().filter(|s| !s.keyframes_raw.is_empty());
-        if self
-            .sheets
-            .iter()
-            .map(|s| s.version.as_ptr())
-            .eq(relevant.clone().map(Arc::as_ptr))
+        if self.sheets.len() == relevant.clone().count()
+            && self
+                .sheets
+                .iter()
+                .zip(relevant.clone())
+                .all(|(capture, sheet)| capture.matches(sheet, env))
         {
             return;
         }
@@ -60,7 +81,8 @@ impl AnimationEngine {
             .map(|sheet| {
                 previous
                     .remove(&Arc::as_ptr(sheet))
-                    .unwrap_or_else(|| SheetCapture::new(sheet, Arc::downgrade(sheet)))
+                    .filter(|capture| capture.matches(sheet, env))
+                    .unwrap_or_else(|| SheetCapture::new(sheet, Arc::downgrade(sheet), env))
             })
             .collect();
         self.install_captures(captures);

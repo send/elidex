@@ -24,6 +24,7 @@ enum ListContext {
 // cssparser can rewind tokens, but cannot refund work or clear a limit.
 #[derive(Default)]
 struct Work {
+    strict: bool,
     components: usize,
     attempts: usize,
     exhausted: bool,
@@ -109,7 +110,7 @@ fn parse_list_inner(
         state.work.check()?;
         match result {
             Ok(selector) => list.push(selector),
-            Err(_) if context == ListContext::Forgiving => {}
+            Err(_) if context == ListContext::Forgiving && !state.work.strict => {}
             Err(_) => return Err(()),
         }
         match input.next() {
@@ -147,6 +148,16 @@ fn validate_argument<'i>(
 
 fn maximum(list: &[Selector]) -> Specificity {
     list.iter().map(|s| s.specificity).max().unwrap_or_default()
+}
+
+/// CSS Conditional 4 §2.1 requires every branch, including inside :is() and :where().
+pub(crate) fn supports_selector(input: &mut Parser) -> bool {
+    let mut work = Work {
+        strict: true,
+        ..Work::default()
+    };
+    parse_complex(input, &mut ParseState::root(&mut work), ListContext::Outer).is_ok()
+        && input.is_exhausted()
 }
 
 #[cfg(test)]

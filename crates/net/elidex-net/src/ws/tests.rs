@@ -532,3 +532,53 @@ fn feedback_order_peer_close_sends_reply_before_clean_terminal() {
     ));
     handle.thread.unwrap().join().unwrap();
 }
+
+/// Exercise the broker directly, bypassing constructor validation. A valid offer
+/// reaches TCP accept. Invalid offers must report failure before connecting.
+async fn broker_attempts_connection(protocols: &[&str]) -> bool {
+    use std::time::Duration;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = url::Url::parse(&format!("ws://{}/", listener.local_addr().unwrap())).unwrap();
+    let (_cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+    let (evt_tx, evt_rx) = crossbeam_channel::unbounded();
+    let worker = io_loop::ws_io_loop(
+        url,
+        protocols.iter().map(|s| (*s).to_owned()).collect(),
+        "http://example.com".into(),
+        cmd_rx,
+        evt_tx,
+        CancelHandle::new(),
+        crate::connector::TcpDial::LOOPBACK,
+    );
+    tokio::select! {
+        accepted = listener.accept() => {
+            accepted.unwrap();
+            true
+        }
+        () = worker => {
+            assert!(matches!(evt_rx.try_recv(), Ok(WsEvent::Closed {
+                code: 1006, failed: true, was_clean: false, ..
+            })));
+            let listener = listener.into_std().unwrap();
+            assert_eq!(listener.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+            false
+        }
+        () = tokio::time::sleep(Duration::from_secs(3)) => panic!("broker did not respond"),
+    }
+}
+
+#[tokio::test]
+async fn broker_rejects_comma_in_one_protocol() {
+    assert!(!broker_attempts_connection(&["chat,extra"]).await);
+}
+
+#[tokio::test]
+async fn broker_rejects_duplicate_protocols() {
+    assert!(!broker_attempts_connection(&["chat", "chat"]).await);
+}
+
+#[tokio::test]
+async fn broker_accepts_valid_protocol() {
+    assert!(broker_attempts_connection(&["chat"]).await);
+}

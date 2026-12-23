@@ -11,7 +11,7 @@
 //!   `el.getAttribute("style")`.
 //! - IMP-3: ASCII-lowercase normalisation; `--` custom property case
 //!   sensitivity.
-//! - CSS.escape / CSS.supports (2-arg known-property + 1-arg returns false).
+//! - CSS.escape / CSS.supports (both overloads).
 //! - Brand check: `CSSStyleDeclaration.prototype.setProperty.call({})` throws.
 
 #![cfg(feature = "engine")]
@@ -698,9 +698,42 @@ fn css_supports_known_property() {
 }
 
 #[test]
-fn css_supports_one_arg_returns_false() {
-    let out = run("CSS.supports('(display: flex)') ? 'yes' : 'no';");
-    assert_eq!(out, "no");
+fn css_supports_coerces_only_the_selected_overload() {
+    assert_eq!(
+        run(
+            "var log=''; function arg(s) { return {toString:function(){ log+=s; return s; }}; }
+        CSS.supports(arg('display'),arg('grid'),arg('ignored')); log;"
+        ),
+        "displaygrid"
+    );
+    for call in [
+        "CSS.supports()",
+        "CSS.supports(Symbol())",
+        "CSS.supports('display',Symbol())",
+    ] {
+        assert_eq!(
+            run(&format!("try {{ {call}; 'bad' }} catch(e) {{e.name}}")),
+            "TypeError"
+        );
+    }
+}
+
+#[test]
+fn css_supports_condition() {
+    for query in [
+        "(display:flex)",
+        "column-count:2",
+        "(background-image:url(a)) and selector(:is(div,p))",
+    ] {
+        assert_eq!(
+            run(&format!("CSS.supports('{query}') ? 'yes' : 'no'")),
+            "yes"
+        );
+    }
+    assert_eq!(
+        run("CSS.supports('selector(:is(p,:unknown))') ? 'yes' : 'no'"),
+        "no"
+    );
 }
 
 // --- brand check ---------------------------------------------------

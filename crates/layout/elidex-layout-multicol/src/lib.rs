@@ -35,6 +35,9 @@ pub(crate) struct ColumnLayoutCtx {
     pub(crate) content_origin: Point,
     pub(crate) block_offset: f32,
     pub(crate) wm: WritingModeContext,
+    /// The flow the container gives a column as its children's containing block. `wm` places
+    /// the columns and is the container's own.
+    pub(crate) child_flow: WritingModeContext,
 }
 
 /// Lay out a multicol container.
@@ -53,6 +56,7 @@ pub fn layout_multicol(
     let input = &input.resolve_item(&style);
     let wm = WritingModeContext::new(style.writing_mode, style.direction);
     let is_horizontal = wm.is_horizontal();
+    let child_flow = input.flow_for_children(dom, entity, &style);
 
     let assigned_inline = input.assigned.axis(is_horizontal).used;
     let assigned_block = input.assigned.axis(!is_horizontal);
@@ -144,6 +148,7 @@ pub fn layout_multicol(
                     content_origin,
                     block_offset: block_cursor,
                     wm,
+                    child_flow,
                 };
                 let balance_max = if max_block_size.is_finite() {
                     Some(max_block_size)
@@ -190,7 +195,7 @@ pub fn layout_multicol(
                         } else {
                             Some(content_inline)
                         },
-                        style.writing_mode,
+                        child_flow,
                     ),
                     item_context: elidex_layout_block::ItemContext::NormalFlow,
                     assigned: elidex_layout_block::UsedAssignment::default(),

@@ -19,6 +19,7 @@ pub(crate) struct LineGeometry<'a> {
     pub(crate) line_offsets: &'a [f32],
     /// Per-line maximum baseline for baseline alignment (CSS Flexbox §9.4).
     pub(crate) line_baselines: &'a [f32],
+    pub(crate) container_main: f32,
     pub(crate) container_cross: f32,
 }
 
@@ -59,19 +60,27 @@ fn split_into_lines(
     if items.is_empty() {
         return Vec::new();
     }
-    if matches!(wrap, FlexWrap::Nowrap) {
+    if wrap == FlexWrap::Nowrap {
         return vec![items.len()];
     }
+    // A container of the size of its items has that sum rounded once to `f32`, which is less
+    // than this tolerance.
+    let limit = f64::from(container_main) + f64::from(container_main.abs() * f32::EPSILON);
 
     let mut lines = Vec::new();
     let mut line_start = 0;
-    let mut line_main = 0.0_f32;
+    let mut line_main = 0.0_f64;
     let mut line_count = 0_usize;
     for (i, item) in items.iter().enumerate() {
-        let item_main = item.hypo_main + item.pb_main + item.margin_main;
+        let item_main =
+            f64::from(item.hypo_main) + f64::from(item.pb_main) + f64::from(item.margin_main);
         // Include gap between items when checking overflow.
-        let gap_before = if line_count > 0 { gap_main } else { 0.0 };
-        if i > line_start && line_main + gap_before + item_main > container_main {
+        let gap_before = if line_count > 0 {
+            f64::from(gap_main)
+        } else {
+            0.0
+        };
+        if i > line_start && line_main + gap_before + item_main > limit {
             lines.push(i - line_start);
             line_start = i;
             line_main = item_main;
@@ -231,8 +240,7 @@ pub(crate) fn layout_items_cross(
                 height: ctx.resolved_height,
             },
             viewport: env.viewport,
-            basis: ctx.item_basis(),
-            ..LayoutInput::probe(env, child_containing)
+            ..LayoutInput::probe(env, ctx.item_basis(), child_containing)
         };
         let child_lb = env
             .dispatch
@@ -447,7 +455,7 @@ pub(crate) fn position_items(
             .sum();
         // Total gap between items on the main axis.
         let total_gap = total_gap(line_items.len(), ctx.gap_main);
-        let free_space = (ctx.container_main - total_main_used - total_gap).max(0.0);
+        let free_space = (lines.container_main - total_main_used - total_gap).max(0.0);
 
         // Flex §8.1: count auto main margins. When present, they absorb free space
         // and override justify-content.
@@ -475,7 +483,7 @@ pub(crate) fn position_items(
         let gap = ctx.gap_main + justify_gap;
 
         if reversed_main {
-            main_cursor = ctx.container_main - main_cursor;
+            main_cursor = lines.container_main - main_cursor;
         }
 
         for item in line_items {
@@ -562,27 +570,16 @@ pub(crate) fn position_items(
 
 pub(crate) fn compute_container_height(
     ctx: &FlexContext,
-    items: &[FlexItem],
-    line_ranges: &[(usize, usize)],
+    container_main: f32,
+    line_count: usize,
     total_line_cross: f32,
 ) -> f32 {
     if ctx.horizontal {
         // Auto height: include cross-axis gaps between lines.
-        let cross_gaps = total_gap(line_ranges.len(), ctx.gap_cross);
+        let cross_gaps = total_gap(line_count, ctx.gap_cross);
         ctx.resolved_height.unwrap_or(total_line_cross + cross_gaps)
     } else {
-        let max_line_main: f32 = line_ranges
-            .iter()
-            .map(|&(s, e)| {
-                let item_sum: f32 = items[s..e]
-                    .iter()
-                    .map(|i| i.final_main + i.pb_main + i.margin_main)
-                    .sum();
-                // Add main-axis gap between items within the line.
-                item_sum + total_gap(e - s, ctx.gap_main)
-            })
-            .fold(0.0_f32, f32::max);
-        ctx.resolved_height.unwrap_or(max_line_main)
+        container_main
     }
 }
 

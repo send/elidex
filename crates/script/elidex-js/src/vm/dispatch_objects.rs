@@ -1,7 +1,9 @@
 //! Object and array creation opcode handlers extracted from the main dispatch loop.
 
 use super::coerce;
-use super::value::{JsValue, ObjectKind, PropertyKey, PropertyValue, VmError};
+use super::value::{
+    JsValue, NativeContext, ObjectId, ObjectKind, PropertyKey, PropertyValue, VmError,
+};
 use super::VmInner;
 
 /// The SetFunctionName prefix of a `get` or `set` element (ECMA-262 §15.4.5
@@ -12,6 +14,21 @@ fn accessor_prefix(is_getter: bool) -> &'static str {
     } else {
         "set"
     }
+}
+
+/// ECMA-262 §20.2.3.6 starts directly at OrdinaryHasInstance.
+pub(super) fn native_function_has_instance(
+    ctx: &mut NativeContext<'_>,
+    this: JsValue,
+    args: &[JsValue],
+) -> Result<JsValue, VmError> {
+    let JsValue::Object(target) = this else {
+        return Ok(JsValue::Boolean(false));
+    };
+    let value = args.first().copied().unwrap_or(JsValue::Undefined);
+    ctx.vm
+        .instance_of(value, target, false)
+        .map(JsValue::Boolean)
 }
 
 impl VmInner {
@@ -341,31 +358,85 @@ impl VmInner {
             ));
         };
 
-        // Step 2: Check rhs[@@hasInstance]
-        let has_instance_key = PropertyKey::Symbol(self.well_known_symbols.has_instance);
-        if let Some(has_instance_result) = coerce::get_property(self, rhs_id, has_instance_key) {
-            let has_instance_fn = self.resolve_property(has_instance_result, rhs)?;
-            let result = self.call_value(has_instance_fn, rhs, &[lhs])?;
-            return Ok(coerce::to_boolean(self, result));
-        }
+        self.instance_of(lhs, rhs_id, true)
+    }
 
-        // OrdinaryHasInstance: walk lhs's prototype chain looking for rhs.prototype
-        let JsValue::Object(obj_id) = lhs else {
-            return Ok(false);
-        };
-        let proto_key = PropertyKey::String(self.well_known.prototype);
-        let ctor_proto = coerce::get_property(self, rhs_id, proto_key);
-        if let Some(coerce::PropertyResult::Data(JsValue::Object(target_proto))) = ctor_proto {
-            let mut current = self.get_object(obj_id).prototype;
-            for _ in 0..10_000 {
-                let Some(proto_id) = current else { break };
-                if proto_id == target_proto {
+    /// ECMA-262 §13.10.2 and §7.3.21 are mutually tail-recursive for bound
+    /// functions. Only a direct intrinsic call skips the initial GetMethod.
+    fn instance_of(
+        &mut self,
+        lhs: JsValue,
+        mut target: ObjectId,
+        mut lookup_handler: bool,
+    ) -> Result<bool, VmError> {
+        for _ in 0..=super::MAX_BIND_CHAIN_DEPTH {
+            if lookup_handler {
+                let key = PropertyKey::Symbol(self.well_known_symbols.has_instance);
+                let handler = self.instance_property(target, key, lhs)?;
+                // §7.3.10 GetMethod and §13.10.2 steps 3–4. Inline only the
+                // exact intrinsic, after observing any shadowing or getter.
+                if handler.is_nullish() {
+                    if !self.get_object(target).kind.is_callable() {
+                        return Err(VmError::type_error(
+                            "Right-hand side of 'instanceof' is not callable",
+                        ));
+                    }
+                } else if !matches!(handler, JsValue::Object(id) if Some(id) == self.function_has_instance)
+                {
+                    let result = self.call_value(handler, JsValue::Object(target), &[lhs])?;
+                    return Ok(coerce::to_boolean(self, result));
+                }
+            }
+
+            // OrdinaryHasInstance steps 1–2. A bound target may itself have
+            // a custom handler, even one that accepts a primitive value.
+            let kind = &self.get_object(target).kind;
+            if !kind.is_callable() {
+                return Ok(false);
+            }
+            if let ObjectKind::BoundFunction { target: bound, .. } = kind {
+                target = *bound;
+                lookup_handler = true;
+                continue;
+            }
+            let JsValue::Object(obj) = lhs else {
+                return Ok(false);
+            };
+            let key = PropertyKey::String(self.well_known.prototype);
+            let JsValue::Object(prototype) = self.instance_property(target, key, lhs)? else {
+                return Err(VmError::type_error(
+                    "Function has non-object prototype in instanceof check",
+                ));
+            };
+            let mut current = self.get_object(obj).prototype;
+            for _ in 0..coerce::PROTO_CHAIN_LIMIT {
+                let Some(id) = current else { break };
+                if id == prototype {
                     return Ok(true);
                 }
-                current = self.get_object(proto_id).prototype;
+                current = self.get_object(id).prototype;
+            }
+            return Ok(false);
+        }
+        Err(VmError::range_error("Maximum bind chain depth exceeded"))
+    }
+
+    /// The opcode popped both operands. Keep them live across a getter.
+    fn instance_property(
+        &mut self,
+        target: ObjectId,
+        key: PropertyKey,
+        lhs: JsValue,
+    ) -> Result<JsValue, VmError> {
+        match self.lookup_property(target, key)? {
+            None => Ok(JsValue::Undefined),
+            Some(coerce::PropertyResult::Data(value)) => Ok(value),
+            Some(getter) => {
+                let mut roots = self.push_stack_scope();
+                roots.stack.extend([lhs, JsValue::Object(target)]);
+                roots.resolve_property(getter, JsValue::Object(target))
             }
         }
-        Ok(false)
     }
 
     /// `in` operator (§13.10.1).

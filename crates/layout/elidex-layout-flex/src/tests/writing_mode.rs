@@ -207,7 +207,10 @@ fn vertical_rl_padding_percent_resolves_against_inline_size() {
         available_height_if_indefinite: None,
         basis: elidex_layout_block::PercentageBasis::from_size(
             CssSize::definite(800.0, 500.0),
-            elidex_plugin::WritingMode::VerticalRl,
+            elidex_plugin::WritingModeContext::new(
+                elidex_plugin::WritingMode::VerticalRl,
+                elidex_plugin::Direction::Ltr,
+            ),
         ),
         item_context: elidex_layout_block::ItemContext::NormalFlow,
         assigned: elidex_layout_block::UsedAssignment::default(),
@@ -249,7 +252,10 @@ fn vertical_rl_margin_percent_resolves_against_inline_size() {
         available_height_if_indefinite: None,
         basis: elidex_layout_block::PercentageBasis::from_size(
             CssSize::definite(800.0, 500.0),
-            elidex_plugin::WritingMode::VerticalRl,
+            elidex_plugin::WritingModeContext::new(
+                elidex_plugin::WritingMode::VerticalRl,
+                elidex_plugin::Direction::Ltr,
+            ),
         ),
         item_context: elidex_layout_block::ItemContext::NormalFlow,
         assigned: elidex_layout_block::UsedAssignment::default(),

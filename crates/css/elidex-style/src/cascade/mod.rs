@@ -5,17 +5,10 @@
 //! for each property based on origin, importance, specificity, and
 //! source order.
 
-use elidex_css::media::{evaluate, MediaEnvironment};
+use elidex_css::media::MediaEnvironment;
 use elidex_css::{Declaration, Origin, PseudoElement, Specificity, Stylesheet};
 use elidex_ecs::{Attributes, EcsDom, Entity};
 use elidex_plugin::CssValue;
-
-/// True if a rule's `@media` condition chain (CSS Conditional §2) is satisfied
-/// by `env` — every ancestor `MediaQueryList` must `evaluate` true. An empty
-/// chain (unconditional rule, the common case) is always active.
-fn media_conditions_match(rule: &elidex_css::CssRule, env: &MediaEnvironment) -> bool {
-    rule.media_conditions.iter().all(|q| evaluate(q, env))
-}
 
 /// A single declaration entry in the cascade, annotated with priority metadata.
 #[derive(Clone, Copy)]
@@ -346,9 +339,7 @@ fn collect_matching_rules<'a>(
             None
         };
         for rule in &stylesheet.rules {
-            // CSS Conditional §2: skip a rule whose `@media` condition chain is
-            // not satisfied by the current environment (unconditional rules pass).
-            if !media_conditions_match(rule, env) {
+            if !stylesheet.tree.active(rule.parent, env) {
                 continue;
             }
             // Single-pass: find max specificity among matching selectors
@@ -473,8 +464,7 @@ fn collect_shadow_rules<'a>(
     matches: impl Fn(&elidex_css::Selector) -> bool,
 ) {
     for rule in &shadow_sheet.rules {
-        // CSS Conditional §2: `@media`-gated shadow rules obey the same gate.
-        if !media_conditions_match(rule, env) {
+        if !shadow_sheet.tree.active(rule.parent, env) {
             continue;
         }
         let max_specificity = rule

@@ -89,8 +89,7 @@ producer	crates/layout/elidex-layout-block/src/lib.rs	let lb = LayoutBox {
 producer	crates/layout/elidex-layout-block/src/lib.rs	let lb = LayoutBox::default();
 producer	crates/layout/elidex-layout-block/src/lib.rs	let outcome = LayoutOutcome::from(LayoutBox::default());
 producer	crates/layout/elidex-layout-block/src/lib.rs	pub layout_box: LayoutBox,
-import	crates/layout/elidex-layout-block/src/lib.rs	use elidex_plugin::{CssSize, EdgeSizes, LayoutBox, Point, Size};
-import	crates/layout/elidex-layout-block/src/lib.rs	use elidex_plugin::{Direction, LayoutBox, WritingMode, WritingModeContext};
+import	crates/layout/elidex-layout-block/src/lib.rs	use elidex_plugin::{CssSize, EdgeSizes, LayoutBox, Point, Size, WritingModeContext};
 producer	crates/layout/elidex-layout-block/src/positioned/layout.rs	let lb = elidex_plugin::LayoutBox {
 producer	crates/layout/elidex-layout-block/src/positioned/mod.rs	lb: &mut elidex_plugin::LayoutBox,
 pending-migration:C-3c	crates/layout/elidex-layout-flex/src/baseline.rs	if let Ok(child_lb) = dom.world().get::<&elidex_plugin::LayoutBox>(item.entity) {

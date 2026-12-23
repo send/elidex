@@ -312,3 +312,50 @@ fn standalone_headers_set_cookie_works_until_attached_to_request() {
         other => panic!("standalone Set-Cookie must work, got {other:?}"),
     }
 }
+
+#[test]
+fn request_method_overrides_check_each_mutation_value() {
+    let mut vm = Vm::new();
+    vm.eval(
+        r"const h = new Request('http://example.com/', {
+            headers: {'X-HTTP-Method': 'PATCH'}
+        }).headers;
+        h.set('X-HTTP-Method', 'GET,\tTrAcE , PUT');
+        h.append('X-HTTP-Method', 'track');
+        h.append('X-HTTP-Method', 'DELETE');
+        globalThis.kept = h.get('X-HTTP-Method');
+        h.set('X-Method-Override', 'POST');
+        globalThis.added = h.get('X-Method-Override');
+        h.delete('X-Method-Override');
+        globalThis.removed = h.get('X-Method-Override');",
+    )
+    .unwrap();
+    for (key, expected) in [("kept", "PATCH, DELETE"), ("added", "POST")] {
+        let Some(JsValue::String(id)) = vm.get_global(key) else {
+            panic!("missing {key}");
+        };
+        assert_eq!(vm.get_string(id), expected);
+    }
+    assert!(matches!(vm.get_global("removed"), Some(JsValue::Null)));
+}
+
+#[test]
+fn fetch_override_snapshot_respects_quoted_commas() {
+    let url = url::Url::parse("http://example.com/api").unwrap();
+    let (mut vm, handle) = mock_vm(vec![(url.clone(), Ok(ok_response(url.as_str())))]);
+    vm.eval(
+        r#"fetch('http://example.com/api', {headers: {
+            'X-HTTP-Method-Override': '"a,TRACE,b", PATCH',
+            'X-Method-Override': '"a,b", cOnNeCt'
+        }});"#,
+    )
+    .unwrap();
+    let recorded = handle.drain_recorded_requests();
+    assert_eq!(recorded.len(), 1);
+    let headers = &recorded[0].headers;
+    assert_eq!(
+        header_value(headers, "x-http-method-override").as_deref(),
+        Some(r#""a,TRACE,b", PATCH"#)
+    );
+    assert!(header_value(headers, "x-method-override").is_none());
+}

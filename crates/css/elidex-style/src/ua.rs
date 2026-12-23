@@ -86,8 +86,7 @@ a:visited {
     text-decoration-line: underline;
 }
 
-bdi { unicode-bidi: isolate; direction: ltr; }
-bdo { unicode-bidi: bidi-override; }
+bdi { direction: ltr; }
 bdo[dir='ltr'] { direction: ltr; }
 bdo[dir='rtl'] { direction: rtl; }
 
@@ -257,8 +256,6 @@ fn stylesheet(disabled: bool) -> &'static Stylesheet {
         );
         for mut rule in html.rules {
             rule.source_order = u32::try_from(sheet.rules.len()).expect("bounded UA sheet");
-            rule.rule_id = sheet.next_rule_id;
-            sheet.next_rule_id += 1;
             for selector in &mut rule.selectors {
                 use elidex_css::SelectorComponent::{Child, HtmlNamespace};
                 // Each compound in these HTML rules is joined by a child combinator.
@@ -270,7 +267,7 @@ fn stylesheet(disabled: bool) -> &'static Stylesheet {
                 }
                 parts.push(HtmlNamespace);
             }
-            sheet.rules.push(rule);
+            sheet.insert_style(sheet.rules.len(), rule);
         }
         sheet
     })
@@ -472,13 +469,8 @@ mod tests {
     // --- BiDi UA styles ---
 
     #[test]
-    fn bdi_unicode_bidi_isolate() {
-        assert_ua_keyword("bdi", "unicode-bidi", "isolate");
-    }
-
-    #[test]
-    fn bdo_unicode_bidi_override() {
-        assert_ua_keyword("bdo", "unicode-bidi", "bidi-override");
+    fn bdi_direction() {
+        assert_ua_keyword("bdi", "direction", "ltr");
     }
 
     #[test]

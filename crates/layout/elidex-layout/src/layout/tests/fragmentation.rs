@@ -208,7 +208,7 @@ fn layout_fragmented_without_fragmentainer_returns_one() {
 // Paged media layout tests (CSS Paged Media Level 3)
 // ---------------------------------------------------------------------------
 
-fn make_page_ctx(width: f32, height: f32) -> elidex_plugin::PreparedPages {
+pub(super) fn make_page_ctx(width: f32, height: f32) -> elidex_plugin::PreparedPages {
     elidex_style::page::fixture(width, height, 50.0, "")
 }
 
