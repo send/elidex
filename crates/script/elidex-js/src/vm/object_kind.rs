@@ -110,15 +110,6 @@ impl ObserverKind {
     }
 }
 
-/// Object.seal / Object.freeze apply uniformly to existing dense slots.
-/// Unlike preventExtensions, both forbid removing a present index.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum ElementIntegrity {
-    Ordinary,
-    Sealed,
-    Frozen,
-}
-
 /// The internal kind of an object.
 pub enum ObjectKind {
     /// Plain `{}` object.
@@ -133,13 +124,9 @@ pub enum ObjectKind {
         target: elidex_script_session::NavigableId,
         method: ObjectId,
     },
-    /// Array with dense element storage.
+    /// ECMA-262 §10.4.2 Array exotic object.
     Array {
-        elements: Vec<JsValue>,
-        length_writable: bool,
-        element_integrity: ElementIntegrity,
-        /// Numeric names in storage pending the single index store (4b).
-        indexed_descriptors: usize,
+        store: super::array_store::ArrayStore,
     },
     /// A compiled JS function (closure).
     Function(FunctionObject),
