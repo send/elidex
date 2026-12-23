@@ -298,8 +298,6 @@ impl Vm {
                 #[cfg(feature = "engine")]
                 worker_scope_prototype: None,
                 #[cfg(feature = "engine")]
-                worker_prototype: None,
-                #[cfg(feature = "engine")]
                 character_data_prototype: None,
                 #[cfg(feature = "engine")]
                 text_prototype: None,
@@ -678,11 +676,7 @@ impl Vm {
                 #[cfg(feature = "engine")]
                 blob_data: HashMap::new(),
                 #[cfg(feature = "engine")]
-                file_prototype: None,
-                #[cfg(feature = "engine")]
                 file_list_prototype: None,
-                #[cfg(feature = "engine")]
-                file_reader_prototype: None,
                 #[cfg(feature = "engine")]
                 file_data: HashMap::new(),
                 #[cfg(feature = "engine")]

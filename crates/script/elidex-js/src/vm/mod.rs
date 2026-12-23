@@ -1279,12 +1279,6 @@ pub(crate) struct VmInner {
     /// `register_globals()`.
     #[cfg(feature = "engine")]
     pub(crate) worker_scope_prototype: Option<ObjectId>,
-    /// `Worker.prototype` — the main-side `Worker` object's prototype
-    /// (WHATWG HTML §10.2.6.3), chained to `EventTarget.prototype`. `None` in a
-    /// worker VM; set by `register_worker_global()` during the Window fork of
-    /// `register_globals()`.
-    #[cfg(feature = "engine")]
-    pub(crate) worker_prototype: Option<ObjectId>,
     /// `AbortSignal.prototype` — chained directly to
     /// `EventTarget.prototype` (Node.prototype is **skipped**: WHATWG
     /// DOM §3.2 (`interface AbortSignal : EventTarget`) — AbortSignal is an
@@ -2058,20 +2052,10 @@ pub(crate) struct VmInner {
     /// pattern as `body_data` / `headers_states`.
     #[cfg(feature = "engine")]
     pub(crate) blob_data: HashMap<ObjectId, host::blob::BlobData>,
-    /// `File.prototype` (File API §4).  Chains through
-    /// `Blob.prototype → Object.prototype`.  `None` until
-    /// `register_file_global()` runs during `register_globals()`.
-    #[cfg(feature = "engine")]
-    pub(crate) file_prototype: Option<ObjectId>,
     /// `FileList.prototype` (File API §5).  Chains directly to
     /// `Object.prototype`.
     #[cfg(feature = "engine")]
     pub(crate) file_list_prototype: Option<ObjectId>,
-    /// `FileReader.prototype` (File API §6).  Chains directly to
-    /// `EventTarget.prototype` (FileReader is an EventTarget per
-    /// FileAPI §6.2 IDL).
-    #[cfg(feature = "engine")]
-    pub(crate) file_reader_prototype: Option<ObjectId>,
     /// Per-`File` out-of-band state, keyed by the File instance's
     /// `ObjectId`.  Holds the link to the backing Blob wrapper
     /// (`blob_id`), the file `name`, and `lastModified` epoch ms.
