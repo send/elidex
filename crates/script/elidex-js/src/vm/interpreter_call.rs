@@ -234,18 +234,11 @@ impl VmInner {
                     // The last step can invoke a user-provided capability callback.
                     return super::natives_promise_combinator::step_combinator(self, step, value);
                 }
-                ObjectKind::PromiseFinallyStep {
-                    on_finally,
-                    is_reject,
-                } => {
-                    // `on_finally` itself runs user JS, so leave GC alone —
-                    // the callee paths already save/restore `gc_enabled`.
-                    let on_finally = *on_finally;
-                    let is_reject = *is_reject;
+                ObjectKind::PromiseFinallyStep { action, is_reject } => {
                     let call_args = owned_args.as_deref().unwrap_or(args);
                     let value = call_args.first().copied().unwrap_or(JsValue::Undefined);
-                    return super::natives_promise_combinator::run_finally_step(
-                        self, on_finally, is_reject, value,
+                    return super::natives_promise_finally::run_finally_step(
+                        self, *action, *is_reject, value,
                     );
                 }
                 ObjectKind::AsyncDriverStep { gen, is_throw } => {
