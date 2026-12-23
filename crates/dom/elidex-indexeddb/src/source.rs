@@ -45,3 +45,13 @@ pub enum KeyQuery {
     Key(IdbKey),
     Range(IdbKeyRange),
 }
+
+impl KeyQuery {
+    /// The key range: for a single key, the range containing only it.
+    pub fn into_range(self) -> IdbKeyRange {
+        match self {
+            Self::Key(key) => IdbKeyRange::only(key),
+            Self::Range(range) => range,
+        }
+    }
+}
