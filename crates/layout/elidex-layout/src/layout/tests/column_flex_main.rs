@@ -8,9 +8,9 @@ use std::fmt::Write as _;
 
 /// `(container, items, content height of the container, [y, height] of each item)`.
 /// An item is measured by its border box, from the content box of the container.
-type Case<'a> = (&'a str, &'a [&'a str], f32, &'a [[f32; 2]]);
+pub(super) type Case<'a> = (&'a str, &'a [&'a str], f32, &'a [[f32; 2]]);
 
-fn y_and_height(page: &Page, node: Entity, container: Entity) -> [f32; 2] {
+pub(super) fn y_and_height(page: &Page, node: Entity, container: Entity) -> [f32; 2] {
     let rect = get_layout(&page.dom, node).border_box();
     let top = get_layout(&page.dom, container).content.origin.y;
     [rect.origin.y - top, rect.size.height]
@@ -23,7 +23,7 @@ fn close(a: f32, b: f32) -> bool {
 /// Lay out one column container in the body per case. `item>child` is an item with one child.
 /// All the differences are shown in one run.
 #[track_caller]
-fn check(cases: &[Case<'_>]) {
+pub(super) fn check(cases: &[Case<'_>]) {
     let mut differences = String::new();
     for &(css, items, height, want) in cases {
         let mut page = Page::new();
