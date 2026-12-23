@@ -211,6 +211,16 @@ pub enum ObjectKind {
     /// A Promise (ECMA-262 §27.5).  Holds the state machine (status + result)
     /// and reaction lists; reactions are drained via the microtask queue.
     Promise(PromiseState),
+    /// A custom capability record. Keep uncommon callbacks out of the
+    /// inline reaction payload shared by every promise and await.
+    PromiseCapability {
+        result: ObjectId,
+        resolve: ObjectId,
+        reject: ObjectId,
+        combinator: Option<ObjectId>,
+    },
+    /// ECMA-262 §27.5.1.5. Captured slots can escape Construct.
+    PromiseExecutor([JsValue; 2]),
     /// ECMA-262 §27.5.1.3. Both functions share one promiseOrEmpty.
     PromiseResolver {
         promise: std::rc::Rc<std::cell::Cell<Option<ObjectId>>>,
@@ -230,7 +240,7 @@ pub enum ObjectKind {
     /// one at the script entry frame), shared by a non-arrow call frame and the arrows
     /// created in it that observe it (`vm/frame.rs`).  Internal: never a
     /// `JsValue`, reached only through a `ThisEnvId` handle.
-    ThisEnvironment(ThisEnvironment),
+    ThisEnvironment(ThisEnvironment, Option<(ObjectId, ObjectId)>),
     /// Per-item fulfill/reject step for a combinator.  Stores the shared
     /// state handle + the index the callback should write, so the native
     /// function pointer itself stays stateless.
@@ -1644,6 +1654,7 @@ impl ObjectKind {
                     | Self::BoundFunction { .. }
                     | Self::AsyncUnwrap { .. }
                     | Self::AsyncRejectClose { .. }
+                    | Self::PromiseExecutor(_)
                     | Self::PromiseResolver { .. }
                     | Self::PromiseCombinatorStep(_)
                     | Self::PromiseFinallyStep { .. }

@@ -194,6 +194,7 @@ mod tests {
             needs_arguments: false,
             has_rest_param: false,
             is_class_ctor: false,
+            is_derived_ctor: false,
             has_construct: false,
             observes_this_environment: false,
             ic_slots: Vec::new(),
