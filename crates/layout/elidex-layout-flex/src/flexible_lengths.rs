@@ -8,7 +8,11 @@ use super::FlexItem;
 /// (CSS Gaps 1 §2), so the gaps count in every sum of outer sizes.
 // Finite `f32` factors and sizes may overflow when added or multiplied, so the arithmetic is
 // in `f64` and only the used size is narrowed.
-#[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    clippy::too_many_lines // one function, in the order of the steps
+)]
 pub(crate) fn resolve_flexible_lengths(items: &mut [FlexItem], container_main: f32, gap_main: f32) {
     let container_main = f64::from(container_main);
     let gaps = f64::from(gap_main) * items.len().saturating_sub(1) as f64;
@@ -82,34 +86,34 @@ pub(crate) fn resolve_flexible_lengths(items: &mut [FlexItem], container_main: f
             }
         }
 
-        // Step 5.3: distribute the remaining free space.
-        if remaining != 0.0 {
-            // The scaled flex shrink factor uses the inner flex base size.
-            let weight = |item: &FlexItem| {
-                if grows {
-                    factor(item)
-                } else {
-                    factor(item) * f64::from(item.flex_base_size)
-                }
-            };
-            let weights: f64 = unfrozen().map(weight).sum();
-            for ((item, target), &frozen) in items.iter().zip(&mut targets).zip(&frozen) {
-                if frozen {
-                    continue;
-                }
-                // All the scaled factors are zero if all the base sizes are.
-                let ratio = if weights > 0.0 {
-                    weight(item) / weights
-                } else {
-                    0.0
-                };
-                let base = f64::from(item.flex_base_size);
-                *target = if grows {
-                    base + remaining * ratio
-                } else {
-                    base - remaining.abs() * ratio
-                };
+        // Step 5.3: distribute the remaining free space. A remaining space of zero is shared
+        // too: an item unfrozen since an earlier round (max 400 beside a base of 200 in 600)
+        // then has its flex base size, as it counts in step 5.2, not that round's target.
+        // The scaled flex shrink factor uses the inner flex base size.
+        let weight = |item: &FlexItem| {
+            if grows {
+                factor(item)
+            } else {
+                factor(item) * f64::from(item.flex_base_size)
             }
+        };
+        let weights: f64 = unfrozen().map(weight).sum();
+        for ((item, target), &frozen) in items.iter().zip(&mut targets).zip(&frozen) {
+            if frozen {
+                continue;
+            }
+            // All the scaled factors are zero if all the base sizes are.
+            let ratio = if weights > 0.0 {
+                weight(item) / weights
+            } else {
+                0.0
+            };
+            let base = f64::from(item.flex_base_size);
+            *target = if grows {
+                base + remaining * ratio
+            } else {
+                base - remaining.abs() * ratio
+            };
         }
 
         // Step 5.4: fix min/max violations. The minimum wins over the maximum, and the content
