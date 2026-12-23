@@ -364,6 +364,7 @@ impl<'a> KeyPathValue for JsonReader<'a> {
 }
 
 /// [`could_inject`] on the JSON storage form; unparsable JSON is refused.
+#[cfg(test)]
 pub(crate) fn could_inject_into_json(json: &str, key_path: &str) -> bool {
     serde_json::from_str::<Value>(json)
         .is_ok_and(|value| could_inject(&mut JsonReader::default(), &value, key_path))

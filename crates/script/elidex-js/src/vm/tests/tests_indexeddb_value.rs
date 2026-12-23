@@ -17,8 +17,8 @@ use super::tests_indexeddb_common::{eval_bool, eval_string, with_vm};
 fn add_cyclic_value_throws_data_clone_error() {
     with_vm(|vm| {
         // R8 / §5.11: a value that cannot be serialized for storage (a cyclic
-        // object — JSON.stringify rejects it with TypeError) surfaces as
-        // DataCloneError, not the raw `JSON.stringify` TypeError.
+        // object — the JSON copy rejects it with TypeError) surfaces as
+        // DataCloneError, not that TypeError.
         vm.eval(
             "globalThis.__err = 'none';
              const open = indexedDB.open('db_clone', 1);
@@ -38,10 +38,9 @@ fn add_cyclic_value_throws_data_clone_error() {
 #[test]
 fn date_is_not_a_valid_key() {
     with_vm(|vm| {
-        // §7.4 admits Date keys, but the backend's key routes all pass keys
-        // through `json_to_idb_key` / `idb_key_to_json`, which cannot carry an
-        // `IdbKey::Date` (see `host/indexeddb/value.rs`) — deferred to
-        // `#11-idb-binary-key`.  Until the backend lands, the VM now has a
+        // §7.4 admits Date keys, but index keys are read from the stored JSON
+        // and a result key has no Date form (see `host/indexeddb/value.rs`) —
+        // deferred to `#11-idb-binary-key`.  Until the backend lands, the VM now has a
         // `Date` builtin, so a Date key is reachable and must be a DataError
         // rather than an explicit-key-only half-support.  Exercised
         // synchronously via `indexedDB.cmp` → `js_to_idb_key`.
@@ -56,8 +55,8 @@ fn date_is_not_a_valid_key() {
 #[test]
 fn add_date_value_throws_data_clone_error() {
     with_vm(|vm| {
-        // A Date is structured-cloneable but not JSON-representable (`toJSON` →
-        // ISO string), so the JSON backend would silently persist a String.
+        // A Date is structured-cloneable but not JSON-representable: the
+        // JSON copy would silently persist `{}`.
         // Reject with DataCloneError — same stance as Error / RegExp / Blob
         // values — until `#11-idb-structured-clone-storage` lands.
         vm.eval(

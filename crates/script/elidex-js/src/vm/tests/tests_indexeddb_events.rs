@@ -332,7 +332,7 @@ fn dispatch_event_returns_false_for_precanceled_event_with_no_listeners() {
 fn inline_store_explicit_key_rejects_before_running_value_side_effects() {
     with_vm(|vm| {
         // R10 #2 / §4.5 add or put step 6: the inline-key DataError is thrown BEFORE the value
-        // is cloned, so the value's `toJSON` / getter side effects never run.
+        // is cloned, so the value's getters never run.
         vm.eval(
             "globalThis.__log = [];
              const open = indexedDB.open('db_pre_clone', 1);
@@ -341,13 +341,13 @@ fn inline_store_explicit_key_rejects_before_running_value_side_effects() {
              };
              open.onsuccess = (e) => {
                  const tx = e.target.result.transaction(['s'], 'readwrite');
-                 const val = { id: 1, toJSON() { globalThis.__log.push('cloned'); return { id: 1 }; } };
+                 const val = { id: 1, get x() { globalThis.__log.push('cloned'); return 1; } };
                  try { tx.objectStore('s').add(val, 1); globalThis.__log.push('no-throw'); }
                  catch (err) { globalThis.__log.push('threw:' + err.name); }
              };",
         )
         .unwrap();
-        // DataError thrown, and `toJSON` ('cloned') never ran.
+        // DataError thrown, and the getter ('cloned') never ran.
         assert_eq!(
             eval_string(vm, "globalThis.__log.join(',')"),
             "threw:DataError"

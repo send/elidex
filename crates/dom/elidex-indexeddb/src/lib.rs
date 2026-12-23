@@ -10,6 +10,7 @@
 
 mod backend;
 pub mod cursor;
+pub mod cursor_checks;
 pub mod database;
 pub mod index;
 mod key;

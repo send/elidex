@@ -23,14 +23,17 @@
 #![cfg(feature = "engine")]
 
 use elidex_indexeddb::cursor::CursorDirection;
-use elidex_indexeddb::RecordSource;
+use elidex_indexeddb::cursor_checks::check_cursor_update_key;
+use elidex_indexeddb::key_path::{extract_key, KeyPath};
+use elidex_indexeddb::{IdbKey, RecordSource};
 
 use super::super::super::shape;
 use super::super::super::value::{
     JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyStorage, VmError,
 };
 use super::super::super::VmInner;
-use super::{object_store, request, value, IdbCursorState, IdbReadyState};
+use super::value::{self, JsCloneValue};
+use super::{object_store, request, IdbCursorState, IdbReadyState};
 use elidex_indexeddb::RequestOperation;
 
 /// `CursorDirection` → its JS string form (§4.9 `direction`).
@@ -579,6 +582,27 @@ fn require_writable_cursor(
     Ok(txn)
 }
 
+/// The key path of the cursor's effective object store and the cursor's
+/// effective key, when the store uses in-line keys.  `None` also for metadata
+/// that cannot be read (the clone can run `deleteDatabase`): the write then
+/// fails, and its request reports that.
+fn in_line_key(
+    ctx: &mut NativeContext<'_>,
+    cursor_id: ObjectId,
+) -> Result<Option<(KeyPath, IdbKey)>, VmError> {
+    let backend = ctx.vm.require_idb_backend()?;
+    let Some(state) = ctx.vm.idb_cursor_states.get(&cursor_id) else {
+        return Ok(None);
+    };
+    let (db_name, store_name) = state.backend.source().db_and_store();
+    let key_path = match backend.get_store_meta(db_name, store_name) {
+        Ok((key_path, _)) => key_path,
+        Err(_) => None,
+    };
+    let effective_key = state.backend.current().map(|c| c.primary_key.clone());
+    Ok(key_path.map(KeyPath::String).zip(effective_key))
+}
+
 /// `cursor.update(value)` (§4.9) → `IDBRequest` (a new request whose result is
 /// the updated record's primary key).
 pub(crate) fn native_cursor_update(
@@ -589,13 +613,23 @@ pub(crate) fn native_cursor_update(
     let cursor_id = require_cursor_this(ctx, this, "update")?;
     let value_arg = value::require_arg(args, 0, "IDBCursor", "update", 1)?;
     let txn = require_writable_cursor(ctx, cursor_id, "update")?;
-    // §4.9 step: clone the value (txn inactive during the clone, §5.11), then
-    // re-check active (an inherited `toJSON` that the clone ran could have aborted the txn).
-    let json = object_store::clone_value_guarded(ctx, txn, value_arg)?;
+    // §4.9 update step 8: clone the value (txn inactive during the clone,
+    // §5.11), then re-check active (a getter could have aborted the txn).  The
+    // scope keeps the clone alive until it is stored.
+    let mut roots = ctx.vm.push_stack_scope();
+    let ctx = &mut NativeContext::new_call(&mut roots);
+    let clone = object_store::clone_value_guarded(ctx, txn, value_arg)?;
     object_store::require_active(ctx, txn, "update")?;
-    let op = RequestOperation::CursorUpdate { value: json };
+    // Step 9, on the clone and before the storage form's own limits.
+    if let Some((key_path, effective_key)) = in_line_key(ctx, cursor_id)? {
+        let key = extract_key(&mut JsCloneValue(ctx.vm), clone, &key_path, false);
+        check_cursor_update_key(&key, &effective_key)
+            .map_err(|e| value::backend_error_as_throw(ctx, &e))?;
+    }
+    let op = RequestOperation::CursorUpdate {
+        value: value::clone_to_json(ctx, clone)?,
+    };
     // Thrown rather than delivered (`RequestOperation::throws_synchronously`):
-    // an in-line-key mismatch (DataError, §4.9 update() step 9 — the spec) and
     // an `InvalidStateError` for a record already deleted through the cursor
     // (a VM-defined departure: the spec's update() creates a new record).  The
     // request's result is the record's primary key.

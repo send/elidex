@@ -5,7 +5,6 @@
 
 use crate::backend::{BackendError, IdbBackend};
 use crate::key::IdbKey;
-use crate::key_path::{extract_key_from_json, KeyPathEval};
 use crate::key_range::IdbKeyRange;
 use crate::source::RecordSource;
 
@@ -252,7 +251,9 @@ pub fn continue_primary_key(
 
 /// Update the value at the current cursor position.
 ///
-/// Only valid for readwrite cursors on object stores (not key-only).
+/// Only valid for readwrite cursors on object stores (not key-only).  The
+/// caller has checked an in-line key with
+/// [`check_cursor_update_key`](crate::cursor_checks::check_cursor_update_key).
 pub fn update_current(
     backend: &IdbBackend,
     state: &IdbCursorState,
@@ -269,17 +270,6 @@ pub fn update_current(
         .ok_or_else(|| BackendError::InvalidStateError("cursor has no current value".into()))?;
 
     let (db_name, store_name) = state.source.db_and_store();
-
-    // B15: If store has keyPath, validate the key in new_value matches the cursor key
-    if let Ok((Some(kp), _)) = backend.get_store_meta(db_name, store_name) {
-        if let KeyPathEval::Key(new_key) = extract_key_from_json(new_value, &kp, false) {
-            if new_key != entry.primary_key {
-                return Err(BackendError::DataError(
-                    "key extracted from value does not match cursor key".into(),
-                ));
-            }
-        }
-    }
 
     let table = backend.data_table(db_name, store_name);
     let pk_bytes = entry.primary_key.serialize();

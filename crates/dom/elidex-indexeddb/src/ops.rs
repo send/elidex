@@ -9,7 +9,7 @@ use crate::backend::{BackendError, IdbBackend};
 use crate::key::IdbKey;
 use crate::key_range::IdbKeyRange;
 use crate::put_key::resolve_key;
-pub use crate::put_key::{check_put_key_post, check_put_key_pre, PutRecord};
+pub use crate::put_key::{check_put_key_post, check_put_key_pre, CheckedPutKey, PutRecord};
 use crate::source::KeyQuery;
 
 /// INSERT OR REPLACE a record. Returns the inserted key.
@@ -327,7 +327,26 @@ pub fn count(
 /// it, write.  No production code uses these.
 #[cfg(test)]
 pub(crate) mod test_support {
-    use super::{check_put_key_post, BackendError, IdbBackend, IdbKey};
+    use super::{check_put_key_post, BackendError, IdbBackend, IdbKey, PutRecord};
+    use crate::key_path::{could_inject_into_json, extract_key_from_json};
+
+    /// [`check_put_key_post`] and the record, reading the key from the JSON.
+    pub(crate) fn record(
+        key_path: Option<&str>,
+        auto_increment: bool,
+        key: Option<IdbKey>,
+        value: &str,
+    ) -> Result<PutRecord, BackendError> {
+        let checked = check_put_key_post(key_path, auto_increment, key, |path| {
+            (
+                extract_key_from_json(value, path, false),
+                could_inject_into_json(value, path),
+            )
+        })?;
+        Ok(checked
+            .into_record(value.to_owned())
+            .expect("JSON holds no Date or binary"))
+    }
 
     fn checked(
         b: &IdbBackend,
@@ -335,9 +354,9 @@ pub(crate) mod test_support {
         store: &str,
         key: Option<IdbKey>,
         value: &str,
-    ) -> Result<super::PutRecord, BackendError> {
+    ) -> Result<PutRecord, BackendError> {
         let (key_path, auto_increment) = b.get_store_meta(db, store)?;
-        check_put_key_post(key_path.as_deref(), auto_increment, key, value.to_owned())
+        record(key_path.as_deref(), auto_increment, key, value)
     }
 
     pub(crate) fn put(
@@ -373,7 +392,7 @@ use rusqlite::OptionalExtension;
 
 #[cfg(test)]
 mod tests {
-    use super::test_support::{add, put};
+    use super::test_support::{add, put, record};
     use super::*;
     use crate::IdbBackend;
 
@@ -399,7 +418,7 @@ mod tests {
         let b = setup();
         b.create_object_store("db", "s", Some("id"), false).unwrap();
         // Checked against an out-of-line store, written to an in-line one.
-        let rec = check_put_key_post(None, false, Some(IdbKey::Number(1.0)), "1".into()).unwrap();
+        let rec = record(None, false, Some(IdbKey::Number(1.0)), "1").unwrap();
         assert!(matches!(
             super::put(&b, "db", "s", &rec),
             Err(BackendError::Internal(_))
@@ -409,14 +428,14 @@ mod tests {
             Err(BackendError::Internal(_))
         ));
         // Same key path, different generator flag.
-        let rec = check_put_key_post(Some("id"), true, None, r#"{"x":1}"#.into()).unwrap();
+        let rec = record(Some("id"), true, None, r#"{"x":1}"#).unwrap();
         assert!(matches!(
             super::put(&b, "db", "s", &rec),
             Err(BackendError::Internal(_))
         ));
         assert_eq!(count(&b, "db", "s", None).unwrap(), 0);
         // A deleted store is still NotFoundError (metadata is read first).
-        let rec = check_put_key_post(None, false, Some(IdbKey::Number(1.0)), "1".into()).unwrap();
+        let rec = record(None, false, Some(IdbKey::Number(1.0)), "1").unwrap();
         assert!(matches!(
             super::put(&b, "db", "gone", &rec),
             Err(BackendError::NotFoundError(_))

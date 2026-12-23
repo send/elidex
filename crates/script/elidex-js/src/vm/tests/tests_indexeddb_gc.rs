@@ -6,7 +6,7 @@
 use elidex_indexeddb::{IdbKey, RequestResult};
 
 use super::super::host::indexeddb::{request, value, DeferredOutcome};
-use super::super::value::JsValue;
+use super::super::value::{JsValue, NativeContext};
 use super::super::Vm;
 use super::helpers::{arm_gc_at_alloc, armed_gc_fired, signal_id};
 use super::tests_indexeddb_common::{eval_string, with_vm};
@@ -168,5 +168,23 @@ fn a_staged_outcome_is_kept_while_its_request_is_created() {
             Some(DeferredOutcome::Success(v)) => *v,
             other => panic!("unexpected {other:?}"),
         }
+    });
+}
+
+/// The clone stays on the VM stack until its JSON form is finished.
+#[test]
+fn a_clone_is_kept_while_it_is_copied_to_json() {
+    with_vm(|vm| {
+        let source = vm
+            .eval("({ a: [{ b: {} }, [1]], s: new String('x') })")
+            .unwrap();
+        vm.inner.gc_enabled = false; // as in every native call
+        let mut roots = vm.inner.push_stack_scope();
+        let clone = value::clone_for_storage(&mut roots, source).unwrap();
+        roots.gc_enabled = true;
+        roots.force_gc_before_next_alloc = true;
+        let json = value::clone_to_json(&mut NativeContext::new_call(&mut roots), clone);
+        assert!(!roots.force_gc_before_next_alloc, "no collection");
+        assert_eq!(json.unwrap(), r#"{"a":[{"b":{}},[1]],"s":"x"}"#);
     });
 }

@@ -4,7 +4,7 @@
 
 use crate::backend::{BackendError, IdbBackend};
 use crate::key::IdbKey;
-use crate::key_path::{self, KeyPathEval};
+use crate::key_path::KeyPathEval;
 use crate::util;
 
 /// Inject a key into a JSON value at the given key path.
@@ -44,8 +44,7 @@ fn set_path(val: &mut serde_json::Value, path: &str, new_val: serde_json::Value)
 /// `has_key` is whether the call supplied an explicit key.
 ///
 /// The caller runs this BEFORE cloning the value, so a rejected `add()` /
-/// `put()` never runs the script that the clone step can run (an inherited
-/// `toJSON`).
+/// `put()` never runs the script that the clone step can run (a getter).
 ///
 /// # Errors
 ///
@@ -82,11 +81,35 @@ enum PutKey {
     Generate,
 }
 
-/// A value checked for `add()` / `put()` against the metadata of the store it
-/// is written to: the JSON storage form of the cloned value, the key decision
-/// (§4.5 "add or put" steps 6, 7 and 11), and the metadata it was checked
-/// against.  [`check_put_key_post`] is the only constructor, so the write API
-/// cannot be handed a combination the synchronous `DataError` checks refuse.
+/// The key decision of an `add()` / `put()` (§4.5 "add or put" steps 6, 7 and
+/// 11) and the store metadata it was made against.  [`check_put_key_post`] is
+/// the only constructor.
+#[derive(Debug, Clone)]
+pub struct CheckedPutKey {
+    /// `None` for an in-line key that cannot be stored: a binary key, or one
+    /// holding a Date (VM-defined; `#11-idb-binary-key`).
+    key: Option<PutKey>,
+    key_path: Option<String>,
+    auto_increment: bool,
+}
+
+impl CheckedPutKey {
+    /// The record to write: this decision and the JSON storage form of the
+    /// value it was made for.  `None` for a key that cannot be stored.
+    #[must_use]
+    pub fn into_record(self, value: String) -> Option<PutRecord> {
+        Some(PutRecord {
+            value,
+            key: self.key?,
+            key_path: self.key_path,
+            auto_increment: self.auto_increment,
+        })
+    }
+}
+
+/// The JSON storage form of an `add()` / `put()` value with its checked key.
+/// Only a [`CheckedPutKey`] makes one, so the write API cannot be handed a
+/// combination the synchronous `DataError` checks refuse.
 #[derive(Debug, Clone)]
 pub struct PutRecord {
     pub(crate) value: String,
@@ -95,13 +118,14 @@ pub struct PutRecord {
     auto_increment: bool,
 }
 
-/// Build a [`PutRecord`]: run [`check_put_key_pre`] on the given metadata
-/// (steps 6 / 7), then §4.5 "add or put" step 11 for an in-line-key store.
+/// Run [`check_put_key_pre`] on the given metadata (steps 6 / 7), then §4.5
+/// "add or put" step 11 for an in-line-key store.
 ///
-/// `value` is the JSON storage form of the cloned value; the key path is
-/// evaluated on it.  The caller runs this after the clone and the post-clone
-/// active re-check, on metadata read after the clone, before the request is
-/// created, so the error is thrown synchronously.  Backend-free.
+/// `evaluate` reads the clone with the store's key path: the extracted key
+/// (step 11.1) and whether a generated key could be injected (step 11.4.2).
+/// The caller runs this after the clone and the post-clone active re-check, on
+/// metadata read after the clone, before the request is created, so the error
+/// is thrown synchronously.  Backend-free.
 ///
 /// # Errors
 ///
@@ -112,37 +136,52 @@ pub fn check_put_key_post(
     key_path: Option<&str>,
     auto_increment: bool,
     key: Option<IdbKey>,
-    value: String,
-) -> Result<PutRecord, BackendError> {
+    evaluate: impl FnOnce(&str) -> (KeyPathEval, bool),
+) -> Result<CheckedPutKey, BackendError> {
     check_put_key_pre(key_path, auto_increment, key.is_some())?;
-    let decision = match (key, key_path) {
-        (Some(k), _) => PutKey::Explicit(k),
-        (None, Some(kp)) => inline_key(&value, kp, auto_increment)?,
-        (None, None) => PutKey::Generate,
+    let key = match (key, key_path) {
+        (Some(k), _) => Some(PutKey::Explicit(k)),
+        (None, Some(path)) => {
+            let (eval, could_inject) = evaluate(path);
+            inline_key(eval, could_inject, auto_increment)?
+        }
+        (None, None) => Some(PutKey::Generate),
     };
-    Ok(PutRecord {
-        value,
-        key: decision,
+    Ok(CheckedPutKey {
+        key,
         key_path: key_path.map(str::to_owned),
         auto_increment,
     })
 }
 
 /// §4.5 "add or put" step 11: the key of a value written to an in-line-key
-/// store.
-fn inline_key(value: &str, key_path: &str, auto_increment: bool) -> Result<PutKey, BackendError> {
+/// store, `None` when it cannot be stored (see [`CheckedPutKey`]).
+fn inline_key(
+    eval: KeyPathEval,
+    could_inject: bool,
+    auto_increment: bool,
+) -> Result<Option<PutKey>, BackendError> {
     let error = |message: &str| Err(BackendError::DataError(message.into()));
-    match key_path::extract_key_from_json(value, key_path, false) {
-        KeyPathEval::Key(k) => Ok(PutKey::Inline(k)),
+    match eval {
+        KeyPathEval::Key(k) if holds_date(&k) => Ok(None),
+        KeyPathEval::Key(k) => Ok(Some(PutKey::Inline(k))),
         KeyPathEval::Invalid => error("the key path yields an invalid key"),
         KeyPathEval::Failure if !auto_increment => {
             error("no key provided and store has no keyPath or autoIncrement")
         }
-        KeyPathEval::Failure if !key_path::could_inject_into_json(value, key_path) => {
+        KeyPathEval::Failure if !could_inject => {
             error("a generated key cannot be injected into the value")
         }
-        KeyPathEval::Failure => Ok(PutKey::Generate),
-        KeyPathEval::Unsupported => unreachable!("JSON holds no buffer source"),
+        KeyPathEval::Failure => Ok(Some(PutKey::Generate)),
+        KeyPathEval::Unsupported => Ok(None),
+    }
+}
+
+fn holds_date(key: &IdbKey) -> bool {
+    match key {
+        IdbKey::Date(_) => true,
+        IdbKey::Array(items) => items.iter().any(holds_date),
+        IdbKey::Number(_) | IdbKey::String(_) => false,
     }
 }
 
@@ -216,40 +255,64 @@ mod tests {
 
     #[test]
     fn check_put_key_post_table() {
-        /// (key path, auto increment, explicit key, value, refused)
-        type Case = (
-            Option<&'static str>,
-            bool,
-            Option<IdbKey>,
-            &'static str,
-            bool,
-        );
-        let k1 = || Some(IdbKey::Number(1.0));
-        let cases: [Case; 16] = [
-            (Some("id"), false, None, r#"{"id":1}"#, false),
-            (Some("id"), false, None, r#"{"x":1}"#, true), // 11.4.1
-            (Some("id"), false, None, r#"{"id":{}}"#, true), // 11.2
-            (Some("id"), true, None, r#"{"id":{}}"#, true), // 11.2, generator or not
-            (Some("a.b"), true, None, r#"{"a":1}"#, true), // 11.4.2
-            (Some("id"), true, None, r#""v""#, true),      // 11.4.2
-            (Some("id"), false, None, r#"{"id":null}"#, true),
-            (Some("id"), true, None, r#"{"x":1}"#, false), // generator injects
-            (Some("a.b"), false, None, r#"{"a":{"b":"k"}}"#, false),
-            (None, false, k1(), r#"{"x":1}"#, false),
-            (None, true, None, r#"{"x":1}"#, false),
+        use KeyPathEval::{Failure, Invalid, Key, Unsupported};
+        #[derive(Debug, PartialEq)]
+        enum Outcome {
+            Explicit,
+            Inline,
+            Generate,
+            Unstorable,
+            Refused,
+        }
+        use Outcome::{Explicit, Generate, Inline, Refused, Unstorable};
+        let k = || IdbKey::Number(1.0);
+        let date = || IdbKey::Date(0.0);
+        let id = Some("id");
+        // (key path, auto increment, explicit key, evaluation, could inject)
+        let cases = [
+            (id, false, None, Key(k()), true, Inline),
+            (id, true, None, Key(k()), true, Inline),
+            (id, false, None, Failure, true, Refused), // 11.4.1
+            (id, true, None, Failure, true, Generate),
+            (id, true, None, Failure, false, Refused), // 11.4.2
+            (id, false, None, Invalid, true, Refused), // 11.2
+            (id, true, None, Invalid, true, Refused),  // 11.2, generator or not
+            // Valid keys that cannot be stored: not a DataError.
+            (id, false, None, Unsupported, true, Unstorable),
+            (id, true, None, Unsupported, true, Unstorable),
+            (id, false, None, Key(date()), true, Unstorable),
+            (
+                id,
+                false,
+                None,
+                Key(IdbKey::Array(vec![k(), IdbKey::Array(vec![date()])])),
+                true,
+                Unstorable,
+            ),
+            // Out-of-line stores evaluate nothing.
+            (None, false, Some(k()), Failure, false, Explicit),
+            (None, true, None, Failure, false, Generate),
             // pre runs inside post: steps 6 / 7
-            (None, false, None, r#"{"x":1}"#, true),
-            (Some("id"), false, k1(), r#"{"id":1}"#, true),
-            (Some("id"), true, k1(), r#"{"id":1}"#, true),
-            (Some("id"), true, k1(), r#"{"x":1}"#, true),
-            (None, false, None, r#"{"id":1}"#, true),
+            (None, false, None, Key(k()), true, Refused),
+            (id, false, Some(k()), Key(k()), true, Refused),
+            (id, true, Some(k()), Failure, true, Refused),
         ];
-        for (kp, auto, key, value, is_err) in cases {
-            let r = check_put_key_post(kp, auto, key.clone(), value.to_owned());
-            assert_eq!(r.is_err(), is_err, "post({kp:?}, {auto}, {key:?}, {value})");
-            if let Err(e) = r {
-                assert!(matches!(e, BackendError::DataError(_)));
-            }
+        for (kp, auto, key, eval, could_inject, expected) in cases {
+            let label = format!("post({kp:?}, {auto}, {key:?}, {eval:?}, {could_inject})");
+            let got = match check_put_key_post(kp, auto, key, |path| {
+                assert_eq!(Some(path), kp);
+                (eval, could_inject)
+            }) {
+                Ok(checked) => match checked.into_record("1".into()).map(|r| r.key) {
+                    Some(PutKey::Explicit(_)) => Explicit,
+                    Some(PutKey::Inline(_)) => Inline,
+                    Some(PutKey::Generate) => Generate,
+                    None => Unstorable,
+                },
+                Err(BackendError::DataError(_)) => Refused,
+                Err(e) => panic!("{label}: {e:?}"),
+            };
+            assert_eq!(got, expected, "{label}");
         }
     }
 }

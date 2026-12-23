@@ -6,9 +6,9 @@
 //! clone) and hands it to the request machinery, which runs
 //! [`RequestOperation::execute`] (§5.6 step 5.2) and converts the owned
 //! [`RequestResult`] into the request's outcome.  The `DataError` checks of
-//! `add()` / `put()` have already run at the call site (they are what builds a
-//! [`PutRecord`]); for `update()` and the iteration methods they run inside
-//! `execute`, and [`RequestOperation::throws_synchronously`] says which
+//! `add()` / `put()` (they are what builds a [`PutRecord`]) and of `update()`
+//! have already run at the call site; for the iteration methods they run
+//! inside `execute`, and [`RequestOperation::throws_synchronously`] says which
 //! failures the method throws instead of delivering.  Keeping the operation as
 //! data (rather than a backend call at the call site) is what lets a later
 //! slice record it and run it when its transaction starts.
@@ -217,9 +217,8 @@ impl RequestOperation {
     ///
     /// Per IndexedDB 3.0 §4.9 the method throws: the key / direction
     /// `DataError` and the source / direction `InvalidAccessError` checks of
-    /// `continue()` / `advance()` / `continuePrimaryKey()`, and `update()`'s
-    /// step 9 key mismatch (`DataError`).  Everything else is delivered
-    /// through the request (§5.6 step 5.6.3).
+    /// `continue()` / `advance()` / `continuePrimaryKey()`.  Everything else is
+    /// delivered through the request (§5.6 step 5.6.3).
     ///
     /// Two parts are NOT the spec; both are VM-defined departures kept
     /// unchanged by this slice and received by plan C-2 §5.3:
@@ -232,8 +231,8 @@ impl RequestOperation {
     ///    failure as an `error` event, and a multi-step `advance()` may already
     ///    have moved the cursor when a later read fails.
     ///
-    /// `add()` / `put()` never throw here: their `DataError` checks ran when
-    /// the [`PutRecord`] was built.
+    /// `add()` / `put()` never throw here, and `update()` never for a
+    /// `DataError`: those checks ran at the call site.
     #[must_use]
     pub fn throws_synchronously(&self, err: &BackendError) -> bool {
         match self {
@@ -401,7 +400,7 @@ fn count_records(
 mod tests {
     use super::*;
     use crate::cursor::CursorDirection;
-    use crate::ops::{check_put_key_post, test_support};
+    use crate::ops::test_support;
 
     fn setup() -> IdbBackend {
         let b = IdbBackend::open_in_memory().unwrap();
@@ -450,7 +449,7 @@ mod tests {
 
     /// A record for the out-of-line, no-generator store `s`.
     fn s_record(key: i32, value: &str) -> PutRecord {
-        check_put_key_post(None, false, Some(k(key)), value.to_owned()).unwrap()
+        test_support::record(None, false, Some(k(key)), value).unwrap()
     }
 
     #[test]
