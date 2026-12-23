@@ -147,7 +147,9 @@ pub(crate) fn response_to_sw_response(
     let status = state.status;
     let status_text = vm.strings.get_utf8(state.status_text_sid);
     let headers = headers_to_owned(vm, state.headers_id);
-    let body = vm.body_data.get(&response_id).cloned().unwrap_or_default();
+    let body = super::super::body_mixin::bytes(vm, response_id)
+        .unwrap_or_default()
+        .to_vec();
     Ok(SwResponse {
         status,
         status_text,

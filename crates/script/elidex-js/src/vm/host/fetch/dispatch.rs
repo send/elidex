@@ -505,8 +505,8 @@ fn request_base_from_vm(
     // same observable behaviour because the engine cloned-and-
     // reinstalled an `Arc` on every TypedArray write; with owned
     // `Vec<u8>` storage the snapshot must be explicit.
-    let body = ctx.vm.body_data.get(&obj_id).map(|bytes| {
-        let arc: Arc<[u8]> = Arc::from(bytes.as_slice());
+    let body = super::super::body_mixin::bytes(ctx.vm, obj_id).map(|bytes| {
+        let arc: Arc<[u8]> = Arc::from(bytes);
         Bytes::from_owner(arc)
     });
 

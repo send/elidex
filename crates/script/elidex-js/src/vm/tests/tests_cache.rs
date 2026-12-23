@@ -148,6 +148,23 @@ fn put_then_match_returns_response_body() {
 }
 
 #[test]
+fn put_after_body_getter_preserves_bytes() {
+    with_vm(|vm| {
+        let out = drive_string(
+            vm,
+            r"
+            caches.open('v1')
+              .then(c => {const r=new Response('hello world');r.body;return c.put('https://example.com/',r)
+                .then(() => c.match('https://example.com/'))})
+              .then(resp => resp.text())
+              .then(t => { globalThis.__out = t; });
+            ",
+        );
+        assert_eq!(out, "hello world");
+    });
+}
+
+#[test]
 fn match_status_and_headers_preserved() {
     with_vm(|vm| {
         let out = drive_string(

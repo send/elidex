@@ -258,7 +258,7 @@ fn resolve_request_input(
             let base_credentials = state.credentials;
             let base_redirect = state.redirect;
             let base_cache = state.cache;
-            let body = ctx.vm.body_data.get(&obj_id).cloned();
+            let body = super::super::body_mixin::bytes(ctx.vm, obj_id).map(<[u8]>::to_vec);
             Ok(RequestInputParts {
                 url_sid,
                 method_sid,

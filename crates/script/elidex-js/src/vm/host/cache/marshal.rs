@@ -272,9 +272,7 @@ pub(super) fn entry_from_response(
     // §5.4.5 step 8: a Response whose body is already consumed (`disturbed`)
     // or locked to a reader cannot be cached — reject before reading bytes
     // (otherwise the spent body would silently store as empty).
-    if ctx.vm.disturbed.contains(&response_id)
-        || super::super::body_mixin::is_body_locked(ctx.vm, response_id)
-    {
+    if super::super::body_mixin::unusable(ctx.vm, response_id) {
         return Err(VmError::type_error(
             "Cache.put: response body is already used",
         ));
@@ -302,12 +300,9 @@ pub(super) fn entry_from_response(
 
     let response_status_text = ctx.vm.strings.get_utf8(status_text_sid);
     let response_headers = headers_to_owned(ctx.vm, headers_id);
-    let response_body = ctx
-        .vm
-        .body_data
-        .get(&response_id)
-        .cloned()
-        .unwrap_or_default();
+    let response_body = super::super::body_mixin::bytes(ctx.vm, response_id)
+        .unwrap_or_default()
+        .to_vec();
     let final_url = ctx.vm.strings.get_utf8(url_sid);
 
     // §5.4.5: reject Vary:*; otherwise capture the request-side values the

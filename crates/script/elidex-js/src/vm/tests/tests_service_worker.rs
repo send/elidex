@@ -404,6 +404,18 @@ fn respond_with_sync_response() {
 }
 
 #[test]
+fn respond_with_published_body() {
+    let h =
+        Harness::spawn("self.onfetch=e=>{const r=new Response('sync');r.body;e.respondWith(r)};");
+    h.send(fetch_event("https://example.com/x", "c1"));
+    match h.recv() {
+        SwToContent::FetchResponse { response, .. } => assert_eq!(body_string(&response), "sync"),
+        other => panic!("expected FetchResponse, got {other:?}"),
+    }
+    h.shutdown();
+}
+
+#[test]
 fn respond_with_resolved_promise() {
     // The microtask-settle path.
     let h = Harness::spawn(
