@@ -2,7 +2,7 @@
 
 use super::support::{add, block, columns, container, lay_out, lines, origin, text, LINE};
 use super::*;
-use elidex_plugin::BreakValue;
+use elidex_plugin::{BreakValue, WhiteSpace};
 
 const HORIZONTAL: WritingMode = WritingMode::HorizontalTb;
 
@@ -212,6 +212,37 @@ fn overflow_before_only_hidden_and_positioned_siblings_makes_no_column() {
     assert_eq!(origin(&dom, inner), Some(column(0)));
     // The static position is after the box that overflows.
     assert_eq!(origin(&dom, positioned), Some(Point::new(0.0, 50.0)));
+}
+
+/// White space that collapses away makes no box, so there is nothing to break before.
+#[test]
+fn overflow_before_only_collapsed_white_space_makes_no_column() {
+    for (white_space, expected) in [
+        (WhiteSpace::Normal, 1),
+        (WhiteSpace::NoWrap, 1),
+        (WhiteSpace::PreLine, 2),
+        (WhiteSpace::Pre, 2),
+        (WhiteSpace::PreWrap, 2),
+    ] {
+        let mut dom = EcsDom::new();
+        let owner = filled(&mut dom, 10.0);
+        dom.world_mut()
+            .get::<&mut ComputedStyle>(owner)
+            .unwrap()
+            .white_space = white_space;
+        text(&mut dom, owner, "\n  ");
+        let child = add(&mut dom, Some(owner), sized(50.0));
+        text(&mut dom, owner, "\n  ");
+        lay_out(&mut dom, owner);
+        if expected == 1 {
+            assert_eq!(origin(&dom, child), Some(column(0)));
+        }
+        assert_eq!(
+            column_count(&dom, owner) == 1,
+            expected == 1,
+            "{white_space:?}"
+        );
+    }
 }
 
 #[test]

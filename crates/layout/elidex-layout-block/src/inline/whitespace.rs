@@ -145,3 +145,15 @@ fn collapse_run_text(
 pub(in crate::inline) fn is_collapsible_space(c: char) -> bool {
     matches!(c, ' ' | '\t')
 }
+
+/// Whether text alone between two blocks collapses away under `white_space`, so that no line
+/// box, and no box around it, is made for it (CSS Text 3 §4.1; CSS 2 §9.2.2.1).
+pub(crate) fn collapses_away(text: &str, white_space: WhiteSpace) -> bool {
+    match white_space {
+        WhiteSpace::Normal | WhiteSpace::NoWrap => text
+            .chars()
+            .all(|c| is_collapsible_space(c) || matches!(c, '\n' | '\r')),
+        WhiteSpace::PreLine => text.chars().all(is_collapsible_space),
+        WhiteSpace::Pre | WhiteSpace::PreWrap => text.is_empty(),
+    }
+}

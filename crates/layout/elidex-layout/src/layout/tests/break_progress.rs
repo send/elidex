@@ -159,6 +159,13 @@ fn last_block_that_overflows_a_page_makes_no_page_after_it() {
     let root = page_root(&mut dom);
     let nested = add(&mut dom, root, block(None, BreakValue::Auto));
     let inner = add(&mut dom, nested, block(Some(150.0), BreakValue::Auto));
+    // Indented markup: a line break after each end tag, and a comment.
+    for parent in [nested, root] {
+        let text = dom.create_text_ownerless_fixture("\n    ");
+        assert!(dom.append_child(parent, text));
+        let comment = dom.create_comment_ownerless_fixture("end");
+        assert!(dom.append_child(parent, comment));
+    }
     assert_eq!(page_count(&mut dom), 1);
     assert_eq!(block_start(&dom, inner), PAGE_START);
 }
