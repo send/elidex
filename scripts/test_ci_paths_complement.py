@@ -56,6 +56,8 @@ NOT_CARGO_INPUT = (
     ("scripts/ci_scope.py", "the local CI scope decision; it decides which cargo tasks run, it is not an input of one (its controls run in the ungated `tools-test`)"),
     ("scripts/ci_change_set.py", "the local change set (the choice of crates for `mise run doc`, the input of the scope decision); it selects, it is not an input of one (its controls run in the ungated `tools-test`)"),
     ("scripts/ci_paths.py", "reader and matcher of the filter file (read by `tools`)"),
+    ("scripts/gate_changes.py", "the change check of the gate files (`tools`)"),
+    ("scripts/gate_files.py", "readers and form rules of the gate files (`tools`)"),
     ("scripts/ci_paths_replay.json", "fixture of test_ci_paths.py (S3)"),
     ("scripts/python-suites.sh", "entry point of the `tools` job and `tools-test`"),
     ("scripts/python_pin.py", "Python pin reader (`tools`)"),
@@ -71,6 +73,8 @@ NOT_CARGO_INPUT = (
     ("scripts/test_ci_paths.py", "suite: filter grammar, matcher, replay (`tools`)"),
     ("scripts/test_ci_paths_complement.py", "this suite (`tools`)"),
     ("scripts/test_fixture_boundary.py", "Python tests for `scripts/check-fixture-boundary.sh` (`tools`)"),
+    ("scripts/test_gate_changes.py", "suite for the change check of the gate files (`tools`)"),
+    ("scripts/test_gate_files.py", "suite for the form rules of the gate files (`tools`)"),
     ("scripts/test_ci_scope.py", "suite for the local CI scope decision (`tools`)"),
     ("scripts/test_ci_scope_mise_note.py", "suite for the local mise version note (`tools`)"),
     ("scripts/test_ci_scope_graph.py", "suite for the local mise graph and scope checks, P3 (a) and P5 (`tools`)"),
@@ -104,6 +108,7 @@ RUST_ONLY = (
     (".config/nextest.toml", "nextest's profile; read by the `check` job's nextest step only"),
     ("scripts/check-fixture-boundary.sh", "run by the `check` job; `deny`'s closure never names it (P3)"),
     ("scripts/doc-changed.sh", "the entry of the local `doc` task (a gated task, P3 (a)); `deny` runs no mise task and reads neither the script nor what it builds"),
+    ("gates/**", "the files of the exit gates, compared with the results of the `check` job; neither the dependency graph nor a license"),
 )
 CONFIG_ONLY = (
     ("deny.toml", "cargo-deny's config; `check` and `feature-profiles` do not read it"),
