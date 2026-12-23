@@ -318,20 +318,18 @@ fn convert_to_blob_unknown_type_falls_back_to_png() {
 }
 
 #[test]
-fn convert_to_blob_type_with_mime_params_maps_essence() {
-    // WHATWG MIME parser: `"image/jpeg; charset=utf-8"` essence is
-    // `image/jpeg` → JPEG encoder. The Blob.type is the canonical encoder
-    // MIME (no params), per spec.
+fn convert_to_blob_type_with_mime_params_falls_back_to_png() {
+    // HTML §4.12.5.5 requires PNG for a type with parameters.
     with_vm(|vm| {
         assert_eq!(
             eval_global_string(
                 vm,
                 "globalThis.r = ''; \
                  var oc = new OffscreenCanvas(4, 4); oc.getContext('2d'); \
-                 oc.convertToBlob({type: 'image/jpeg; charset=utf-8'}).then(b => { globalThis.r = b.type; });",
+                 oc.convertToBlob({type: 'image/jpeg;q=1'}).then(b => { globalThis.r = b.type; });",
                 "r",
             ),
-            "image/jpeg"
+            "image/png"
         );
     });
 }
