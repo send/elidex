@@ -6,7 +6,7 @@ use elidex_plugin::{BreakInsideValue, BreakValue, FlexDirection, FlexWrap, Overf
 
 /// Layout a flex container with fragmentation context and return the full outcome.
 #[allow(clippy::too_many_arguments, clippy::needless_pass_by_value)]
-fn do_layout_flex_fragmented(
+pub(super) fn do_layout_flex_fragmented(
     dom: &mut EcsDom,
     entity: Entity,
     containing_width: f32,

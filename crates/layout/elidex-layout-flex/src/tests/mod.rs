@@ -7,6 +7,7 @@ use elidex_text::FontDatabase;
 thread_local! { pub(super) static LINE_SIZES: std::cell::RefCell<Vec<f32>> = const { std::cell::RefCell::new(Vec::new()) }; }
 
 mod alignment_gap;
+mod auto_main_size;
 mod baseline;
 mod direction;
 mod fragmentation;
