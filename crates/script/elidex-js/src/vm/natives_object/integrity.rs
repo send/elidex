@@ -84,7 +84,7 @@ pub(in super::super) fn native_object_freeze(
             is_accessor: attrs.is_accessor,
         };
         if new_attrs != attrs {
-            ctx.vm.reconfigure_property(obj_id, key, new_attrs, None);
+            ctx.vm.reconfigure_property(obj_id, key, new_attrs, None)?;
         }
     }
     Ok(obj_val)
@@ -106,7 +106,7 @@ pub(in super::super) fn native_object_seal(
                 configurable: false,
                 ..attrs
             };
-            ctx.vm.reconfigure_property(obj_id, key, new_attrs, None);
+            ctx.vm.reconfigure_property(obj_id, key, new_attrs, None)?;
         }
     }
     Ok(obj_val)

@@ -475,3 +475,44 @@ fn sparse_json_runs_getter_before_output_limit() {
     "
     ));
 }
+
+#[test]
+#[should_panic(expected = "array descriptors require the fallible property entry")]
+fn fixed_registration_rejects_array_indices_in_release() {
+    let mut vm = Vm::new();
+    let id = vm.inner.create_array_object(Vec::new());
+    let key = PropertyKey::String(vm.inner.strings.intern("42"));
+    vm.inner.define_shaped_property(
+        id,
+        key,
+        super::super::value::PropertyValue::Data(JsValue::Undefined),
+        super::super::shape::PropertyAttrs::DATA,
+    );
+}
+
+#[test]
+fn dynamic_definition_and_reconfiguration_propagate_reservation_errors() {
+    use super::super::{
+        array_store::fail_next_reservation, shape::PropertyAttrs, value::PropertyValue,
+    };
+    let mut vm = Vm::new();
+    let id = vm.inner.create_array_object(Vec::new());
+    let key = PropertyKey::String(vm.inner.strings.intern("0"));
+    let value = PropertyValue::Data(JsValue::Null);
+    fail_next_reservation();
+    assert!(vm
+        .inner
+        .try_define_shaped_property(id, key, value, PropertyAttrs::DATA)
+        .is_err());
+    assert_eq!(vm.inner.get_object(id).kind.array_len(), Some(0));
+    vm.inner
+        .try_define_shaped_property(id, key, value, PropertyAttrs::DATA)
+        .unwrap();
+    fail_next_reservation();
+    assert!(vm
+        .inner
+        .reconfigure_property(id, key, PropertyAttrs::METHOD, None)
+        .is_err());
+    assert_eq!(vm.inner.dense_index(id, 0), Some(JsValue::Null));
+    assert!(!vm.inner.get_object(id).storage.has(key, &vm.inner.shapes));
+}

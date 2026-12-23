@@ -612,12 +612,12 @@ impl VmInner {
         {
             return Ok(SetOutcome::DataWritten);
         }
-        self.define_shaped_property(
+        self.try_define_shaped_property(
             recv_id,
             pk,
             PropertyValue::Data(val),
             super::shape::PropertyAttrs::DATA,
-        );
+        )?;
         Ok(SetOutcome::DataWritten)
     }
 

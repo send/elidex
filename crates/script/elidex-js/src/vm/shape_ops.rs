@@ -116,14 +116,21 @@ impl VmInner {
         key: value::PropertyKey,
         new_attrs: shape::PropertyAttrs,
         new_value: Option<value::PropertyValue>,
-    ) {
+    ) -> Result<(), VmError> {
+        if let Some(old) = self.array_property(obj_id, key) {
+            return self.define_own_property_or_throw(
+                obj_id,
+                key,
+                value::Property::from_attrs(new_value.unwrap_or(old.slot), new_attrs),
+            );
+        }
         let Some(current_shape) = self.begin_shape_transition(obj_id) else {
             let prop = self
                 .convert_to_dictionary(obj_id)
                 .get_mut(key)
                 .expect("reconfiguration requires an existing property");
             *prop = value::Property::from_attrs(new_value.unwrap_or(prop.slot), new_attrs);
-            return;
+            return Ok(());
         };
         let new_shape = self.shape_reconfigure_transition(current_shape, key, new_attrs);
         let obj = self.objects[obj_id.0 as usize].as_mut().unwrap();
@@ -134,6 +141,7 @@ impl VmInner {
                 slots[slot_idx as usize] = val;
             }
         }
+        Ok(())
     }
 
     /// Install a pre-built shape and its matching slot values on an
@@ -208,7 +216,26 @@ impl VmInner {
         }
     }
 
-    /// Define a new property on a Shaped object: transition + slot push.
+    /// Define a fresh property whose key may have come from script.
+    pub(super) fn try_define_shaped_property(
+        &mut self,
+        obj_id: ObjectId,
+        key: value::PropertyKey,
+        slot: value::PropertyValue,
+        attrs: shape::PropertyAttrs,
+    ) -> Result<(), VmError> {
+        if self.array_index_key(obj_id, key).is_some() || self.is_array_length(obj_id, key) {
+            return self.define_own_property_or_throw(
+                obj_id,
+                key,
+                value::Property::from_attrs(slot, attrs),
+            );
+        }
+        self.define_shaped_property(obj_id, key, slot, attrs);
+        Ok(())
+    }
+
+    /// Fixed-name registration or a known non-array target.
     /// If the object is in Dictionary mode, pushes directly.
     pub(crate) fn define_shaped_property(
         &mut self,
@@ -217,8 +244,9 @@ impl VmInner {
         value: value::PropertyValue,
         attrs: shape::PropertyAttrs,
     ) {
-        debug_assert!(
-            self.array_index_key(obj_id, key).is_none() && !self.is_array_length(obj_id, key)
+        assert!(
+            self.array_index_key(obj_id, key).is_none() && !self.is_array_length(obj_id, key),
+            "array descriptors require the fallible property entry"
         );
         // Descriptor validation and partial-field merging have completed.
         // Both dictionary and shaped storage now take sole ownership.
@@ -323,8 +351,8 @@ impl VmInner {
                     *slot = new.slot;
                 }
             }
-            Some(_) => self.reconfigure_property(obj_id, key, new_attrs, Some(new.slot)),
-            None => self.define_shaped_property(obj_id, key, new.slot, new_attrs),
+            Some(_) => self.reconfigure_property(obj_id, key, new_attrs, Some(new.slot))?,
+            None => self.try_define_shaped_property(obj_id, key, new.slot, new_attrs)?,
         }
 
         if obj_id == self.global_object {
@@ -764,14 +792,19 @@ impl VmInner {
                     key,
                     attrs,
                     Some(value::PropertyValue::Data(val)),
-                );
+                )?;
             }
             None => {
                 // Non-extensible objects cannot gain new properties.
                 if !self.get_object(obj_id).extensible {
                     return Ok(());
                 }
-                self.define_shaped_property(obj_id, key, value::PropertyValue::Data(val), attrs);
+                self.try_define_shaped_property(
+                    obj_id,
+                    key,
+                    value::PropertyValue::Data(val),
+                    attrs,
+                )?;
             }
         }
         Ok(())
