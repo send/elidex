@@ -6,7 +6,7 @@ use elidex_plugin::{Point, Rect, Vector};
 fn block(height: f32) -> ComputedStyle {
     ComputedStyle {
         display: Display::Block,
-        height: Dimension::Length(height),
+        height: Dimension::Length(height.into()),
         ..Default::default()
     }
 }

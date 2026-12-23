@@ -575,8 +575,8 @@ impl EcsDom {
     pub fn document_root(&self) -> Option<Entity> {
         let mut query = self.world.query::<(Entity, &DocumentRoot)>();
         let mut roots = query.iter().map(|(entity, _)| entity);
-        let root = roots.next();
-        debug_assert!(roots.next().is_none(), "two entities are the document root");
+        let (root, second) = (roots.next(), roots.next());
+        debug_assert!(second.is_none(), "two entities are the document root");
         root
     }
 

@@ -10,7 +10,7 @@ const UNRENDERED: CssColor = CssColor::new(255, 0, 0, 255);
 fn give_box(dom: &mut EcsDom, e: Entity, color: CssColor, height: f32) {
     let style = ComputedStyle {
         display: Display::Block,
-        height: Dimension::Length(height),
+        height: Dimension::Length(height.into()),
         background_color: color,
         ..Default::default()
     };
