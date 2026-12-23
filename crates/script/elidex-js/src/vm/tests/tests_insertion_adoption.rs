@@ -589,9 +589,18 @@ fn is_connected_tracks_the_tree_across_documents_and_detachment() {
     assert_eq!(
         cell(
             r"
-            var parent = dp.getElementById('d'), child = dp.getElementById('s');
-            r.push(dp.isConnected, parent.isConnected, child.isConnected);
-            parent.removeChild(child);
+            const host = dp.getElementById('d'), child = dp.getElementById('s');
+            const shadow = host.attachShadow({mode:'open'});
+            const member = dp.createElement('span');
+            shadow.appendChild(member);
+            const template = dp.createElement('template');
+            dp.body.appendChild(template);
+            const inert = dp.createElement('b');
+            template.content.appendChild(inert);
+            r.push(shadow.isConnected, member.isConnected, template.isConnected,
+                   template.content.isConnected, inert.isConnected);
+            r.push(dp.isConnected, host.isConnected, child.isConnected);
+            host.removeChild(child);
             r.push(child.ownerDocument === dp, child.isConnected);
             document.body.appendChild(child);
             r.push(child.isConnected);
@@ -599,6 +608,6 @@ fn is_connected_tracks_the_tree_across_documents_and_detachment() {
             r.push(child.isConnected);
         "
         ),
-        "true,true,true,true,false,true,true"
+        "true,true,true,false,false,true,true,true,true,false,true,true"
     );
 }
