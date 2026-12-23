@@ -171,7 +171,7 @@ basis = "the section that defines the order of the two rules"
 
 ### §5.3 Form rules for G3-3, red at any time
 1. The files parse, and a record's name is the host of `url`, which is in the list. Every key of §5.1 is there unless §5.1 says when it is left
-   out; no text and no list is empty, and there is no other key. `printed` has its six kinds, `look.measured.<lane>` only numbers under names of the
+   out; no text is empty, no list but `found` either, and there is no other key. `printed` has its six kinds, `look.measured.<lane>` only numbers under names of the
    lane's choice.
 2. `commit` has 40 hex digits; dates are dates, and `copies` may be `"none"`; `looker`, `batch` and `checklist` exist. A look has the `checklist` of
    its batch; a first look has its `looker`, a second look one with another `model`.
