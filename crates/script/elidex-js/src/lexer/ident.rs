@@ -9,12 +9,12 @@ use super::Lexer;
 // ── R4: Unicode identifier predicates ─────────────────────────────
 
 /// ES spec `ID_Start`: `XID_Start || '_' || '$'`
-fn is_id_start(c: char) -> bool {
+pub(crate) fn is_id_start(c: char) -> bool {
     unicode_ident::is_xid_start(c) || c == '_' || c == '$'
 }
 
 /// ES spec `ID_Continue`: `XID_Continue || '$' || U+200C || U+200D`
-pub(super) fn is_id_continue(c: char) -> bool {
+pub(crate) fn is_id_continue(c: char) -> bool {
     unicode_ident::is_xid_continue(c) || c == '$' || c == '\u{200C}' || c == '\u{200D}'
 }
 

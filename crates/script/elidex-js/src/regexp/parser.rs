@@ -11,11 +11,7 @@ use super::{
     AssertionKind, CharClassAtom, CharRange, EscapeKind, GroupKind, RegExpError, RegExpFlags,
     RegExpNode,
 };
-
-/// ECMA-262 §12.7 `IdentifierStartChar`: `ID_Start` or `$` or `_`.
-fn is_id_start(c: char) -> bool {
-    unicode_ident::is_xid_start(c) || c == '$' || c == '_'
-}
+use crate::lexer::{is_id_continue, is_id_start};
 
 /// Maximum nesting depth for regexp groups.
 const MAX_REGEXP_DEPTH: u32 = 1024;
@@ -547,7 +543,7 @@ impl<'a> RegExpParser<'a> {
                         if !is_id_start(c) {
                             return Err(self.err("Invalid group name"));
                         }
-                    } else if !unicode_ident::is_xid_continue(c) {
+                    } else if !is_id_continue(c) {
                         return Err(self.err("Invalid group name"));
                     }
                     self.advance();

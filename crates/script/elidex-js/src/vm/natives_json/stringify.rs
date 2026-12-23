@@ -7,12 +7,14 @@
 
 use std::fmt::Write;
 
+use super::super::array_index::OwnKey;
 use super::super::coerce_format::{collect_own_keys_es_order, write_number_es};
 use super::super::shape::{PropertyAttrs, ROOT_SHAPE};
 use super::super::value::{
     JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage,
     PropertyValue, StringId, VmError,
 };
+use super::super::VmInner;
 use super::{depth_exceeded, MAX_JSON_DEPTH};
 
 // Limit output incrementally in UTF-16 units. A logical array length
@@ -64,6 +66,22 @@ impl Output {
     }
 }
 
+/// What the walk does with an Object besides reading its properties.
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(feature = "engine"), allow(dead_code))]
+enum Mode {
+    /// `JSON.stringify`: `toJSON`, and wrappers opened through `valueOf` /
+    /// `toString`.
+    Json,
+    /// [`Self::Json`], but a `Date` fails instead of being rendered through
+    /// `toJSON` (the structured-serialize shortcut).
+    RejectDate,
+    /// A structured clone, read without running script: no `toJSON`, wrappers
+    /// opened from their internal slot, array holes not looked up on the
+    /// prototype.  The clone's properties are own data properties.
+    DataGraph,
+}
+
 /// Serialization state for `JSON.stringify`.
 struct JsonSerializer {
     output: Output,
@@ -82,10 +100,7 @@ struct JsonSerializer {
     to_json_key: StringId,
     /// Reusable buffer for array index → string conversion.
     index_buf: String,
-    /// Structured-serialize shortcut mode: fail on a `Date` instead of rendering
-    /// it through `toJSON`. `false` for `JSON.stringify` / `Response.json()`,
-    /// where an ISO String is correct.
-    reject_date: bool,
+    mode: Mode,
 }
 
 impl JsonSerializer {
@@ -167,7 +182,7 @@ impl JsonSerializer {
         // walk's own depth cap still fires first on a deep payload, and a user
         // exception encountered earlier (a throwing getter / `toJSON`) still
         // propagates ahead of this. See [`stringify_for_structured_shortcut`].
-        if self.reject_date {
+        if self.mode == Mode::RejectDate {
             if let JsValue::Object(obj_id) = val {
                 if matches!(ctx.get_object(obj_id).kind, ObjectKind::Date(_)) {
                     return Err(VmError::range_error(
@@ -175,6 +190,19 @@ impl JsonSerializer {
                     ));
                 }
             }
+        }
+
+        if self.mode == Mode::DataGraph {
+            return Ok(match val {
+                JsValue::Object(id) => match ctx.get_object(id).kind {
+                    ObjectKind::NumberWrapper(n) => JsValue::Number(n),
+                    ObjectKind::StringWrapper(s) => JsValue::String(s),
+                    ObjectKind::BooleanWrapper(b) => JsValue::Boolean(b),
+                    ObjectKind::BigIntWrapper(b) => JsValue::BigInt(b),
+                    _ => val,
+                },
+                _ => val,
+            });
         }
 
         // Step 2: If value is Object, check for toJSON.
@@ -293,15 +321,19 @@ impl JsonSerializer {
                 self.output.push_str(&self.indent)?;
             }
 
-            // Read element via Get semantics (includes prototype lookup for holes).
-            #[allow(clippy::cast_precision_loss)]
-            let elem = ctx
-                .vm
-                .get_element(JsValue::Object(obj_id), JsValue::Number(i as f64))?;
+            let elem = if self.mode == Mode::DataGraph {
+                own_element(ctx.vm, obj_id, i)
+            } else {
+                // Get semantics (includes prototype lookup for holes).
+                #[allow(clippy::cast_precision_loss)]
+                let index = JsValue::Number(i as f64);
+                ctx.vm.get_element(JsValue::Object(obj_id), index)?
+            };
 
             // Only intern the index string when toJSON or replacer needs it.
             // This avoids permanently growing the StringPool for large arrays.
-            let needs_key = self.replacer_fn.is_some() || matches!(elem, JsValue::Object(_));
+            let needs_key = self.mode != Mode::DataGraph
+                && (self.replacer_fn.is_some() || matches!(elem, JsValue::Object(_)));
             let key = if needs_key {
                 self.index_buf.clear();
                 let _ = write!(self.index_buf, "{i}");
@@ -422,6 +454,14 @@ impl JsonSerializer {
     }
 }
 
+/// The own data element `index` of an Array; `Empty` for a hole.
+fn own_element(vm: &mut VmInner, array: ObjectId, index: usize) -> JsValue {
+    match OwnKey::Dense(index).ordinary(vm, array).map(|p| p.slot) {
+        Some(PropertyValue::Data(value)) => value,
+        _ => JsValue::Empty,
+    }
+}
+
 /// JSON string escaping: surround with `"` and escape special characters.
 /// Operates on WTF-16 code units to correctly handle lone surrogates.
 fn quote(units: &[u16], output: &mut Output) -> Result<(), VmError> {
@@ -508,7 +548,7 @@ pub(in crate::vm) fn stringify_to_string(
     replacer_arg: JsValue,
     space_arg: JsValue,
 ) -> Result<Option<String>, VmError> {
-    stringify_impl(ctx, value, replacer_arg, space_arg, false)
+    stringify_impl(ctx, value, replacer_arg, space_arg, Mode::Json)
 }
 
 /// [`stringify_to_string`] in **structured-serialize shortcut** mode: identical,
@@ -543,7 +583,30 @@ pub(in crate::vm) fn stringify_for_structured_shortcut(
 ) -> Result<Option<String>, VmError> {
     #[cfg(test)]
     crate::vm::resource_limit::hook(crate::vm::resource_limit::CheckKind::JsonStringify)?;
-    stringify_impl(ctx, value, JsValue::Undefined, JsValue::Undefined, true)
+    stringify_impl(
+        ctx,
+        value,
+        JsValue::Undefined,
+        JsValue::Undefined,
+        Mode::RejectDate,
+    )
+}
+
+/// JSON-serialize a structured clone without running script
+/// ([`Mode::DataGraph`]); otherwise [`stringify_to_string`].  The caller roots
+/// `clone`.
+#[cfg(feature = "engine")]
+pub(in crate::vm) fn stringify_data_graph(
+    ctx: &mut NativeContext<'_>,
+    clone: JsValue,
+) -> Result<Option<String>, VmError> {
+    stringify_impl(
+        ctx,
+        clone,
+        JsValue::Undefined,
+        JsValue::Undefined,
+        Mode::DataGraph,
+    )
 }
 
 fn stringify_impl(
@@ -551,7 +614,7 @@ fn stringify_impl(
     value: JsValue,
     replacer_arg: JsValue,
     space_arg: JsValue,
-    reject_date: bool,
+    mode: Mode,
 ) -> Result<Option<String>, VmError> {
     // Step 4: Process replacer.
     let mut replacer_fn = None;
@@ -627,7 +690,7 @@ fn stringify_impl(
         property_list,
         to_json_key,
         index_buf: String::with_capacity(8),
-        reject_date,
+        mode,
     };
 
     let wrote =

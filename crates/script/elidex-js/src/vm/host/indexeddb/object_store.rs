@@ -17,8 +17,11 @@ use super::super::super::value::{
     JsValue, NativeContext, Object, ObjectId, ObjectKind, PropertyKey, PropertyStorage, VmError,
 };
 use super::super::super::VmInner;
-use super::value::{self, Query};
+use super::value::{self, JsCloneValue, Query};
 use super::{cursor, index, request, txn, IdbTxnState};
+use crate::lexer::{is_id_continue, is_id_start};
+use elidex_indexeddb::key_path::{could_inject, extract_key, storage_can_inject, KeyPath};
+use elidex_indexeddb::ops::KeyPathReading;
 use elidex_indexeddb::{RecordSource, RequestOperation};
 
 /// Allocate an `IDBObjectStore` wrapper bound to `txn` (§4.5).
@@ -131,19 +134,20 @@ pub(super) fn require_writable(
 
 /// §5.11 clone with the transaction-inactive guard: the transaction is set
 /// inactive for the duration of the structured clone so script that the clone
-/// step can run (a getter or inherited `toJSON`) cannot issue a request against it.
+/// step can run (a getter) cannot issue a request against it.  The caller holds
+/// a stack scope for the clone ([`value::clone_for_storage`]).
 pub(super) fn clone_value_guarded(
     ctx: &mut NativeContext<'_>,
     txn: ObjectId,
     value: JsValue,
-) -> Result<String, VmError> {
+) -> Result<JsValue, VmError> {
     let prev = ctx.vm.idb_transaction_states.get(&txn).map(|s| s.state);
     if let Some(s) = ctx.vm.idb_transaction_states.get_mut(&txn) {
         s.state = IdbTxnState::Inactive;
     }
-    let result = value::value_to_json(ctx, value);
+    let result = value::clone_for_storage(ctx.vm, value);
     // Restore the pre-clone state ONLY if the clone left the txn inactive
-    // (i.e. untouched). A getter or inherited `toJSON` that called
+    // (i.e. untouched). A getter that called
     // `txn.abort()` while inactive already moved the txn to Finished and rolled
     // back its backend handle — blindly restoring `prev` would resurrect a
     // dead transaction.  The caller re-checks `require_active` after this.
@@ -269,36 +273,34 @@ fn add_or_put(
     // WebIDL: the value argument is required (the key, arg 1, is optional) —
     // a missing value is a TypeError, not an `undefined` value to clone.
     value::require_arg(args, 0, "IDBObjectStore", method, 1)?;
-    // §4.5 step 8: convert the explicit key BEFORE cloning the value — an
-    // invalid key is a DataError that must precede the clone (whose failure
-    // is DataCloneError), and key conversion must run before the script
-    // that the clone step can run (an inherited `toJSON`).
-    let key = match args.get(1).copied() {
-        None | Some(JsValue::Undefined) => None,
-        Some(k) => Some(value::js_to_idb_key(ctx, k)?),
-    };
-    // An indexed key getter can abort the transaction before cloning.
-    require_active(ctx, txn, method)?;
-    // §4.5 add or put steps 6-7: the deterministic key / key-path `DataError`s
-    // that do NOT need the value are thrown BEFORE the clone, so a rejected
-    // add()/put() never runs getters or inherited `toJSON`. Without a
-    // generator an invalid key is also a DataError here; with a generator,
-    // steps 11.2 and 11.4.2 are not checked yet, so a failed injection still
-    // arrives as a request error (plan C-2 fixes that).
+    let key_arg = args.get(1).copied().filter(|k| *k != JsValue::Undefined);
+    // §4.5 add or put steps 6-7: the `DataError`s that need neither the key's
+    // value nor the clone come first, so a refused add()/put() runs no getter.
     let backend = ctx.vm.require_idb_backend()?;
     let (key_path, auto_increment) = backend
         .get_store_meta(&db, &store)
         .map_err(|e| value::backend_error_as_throw(ctx, &e))?;
-    elidex_indexeddb::ops::check_put_key_pre(key_path.as_deref(), auto_increment, key.is_some())
-        .map_err(|e| value::backend_error_as_throw(ctx, &e))?;
-    // §4.5 step 10: clone the value (txn inactive during the clone, §5.11).
+    elidex_indexeddb::ops::check_put_key_pre(
+        key_path.as_deref(),
+        auto_increment,
+        key_arg.is_some(),
+    )
+    .map_err(|e| value::backend_error_as_throw(ctx, &e))?;
+    // Step 8: convert the key.
+    let key = key_arg.map(|k| value::js_to_idb_key(ctx, k)).transpose()?;
+    // An indexed key getter can abort the transaction before cloning.
+    require_active(ctx, txn, method)?;
+    // Step 10: clone the value (txn inactive during the clone, §5.11).  The
+    // scope keeps the clone alive until it is stored.
+    let mut roots = ctx.vm.push_stack_scope();
+    let ctx = &mut NativeContext::new_call(&mut roots);
     let value = args.first().copied().unwrap_or(JsValue::Undefined);
-    let json = clone_value_guarded(ctx, txn, value)?;
+    let clone = clone_value_guarded(ctx, txn, value)?;
     // The clone may have run user JS that aborted / finished the txn; the
     // transaction must still be active to take the write.
     require_active(ctx, txn, method)?;
-    // The store's metadata is read AGAIN: the clone can run script (an
-    // inherited `toJSON`), and `deleteDatabase` deletes at once on the same
+    // The store's metadata is read AGAIN: the clone can run script (a
+    // getter), and `deleteDatabase` deletes at once on the same
     // backend today (VM-defined: the spec's delete waits for the connection,
     // §5.3; plan C-3 removes this route), so the metadata read before the
     // clone may be gone or changed.  A failed read wins over any key check and
@@ -316,14 +318,34 @@ fn add_or_put(
             )));
         }
     };
-    // §4.5 step 11 (11.4.1): the in-line key the value cannot supply is a
-    // DataError thrown SYNCHRONOUSLY, before the request exists, decided on
-    // that fresh metadata (which also re-runs steps 6-7).  Only operational
-    // failures (`ConstraintError` duplicate key, backend errors) are delivered
-    // through the request.
-    let record =
-        elidex_indexeddb::ops::check_put_key_post(key_path.as_deref(), auto_increment, key, json)
-            .map_err(|e| value::backend_error_as_throw(ctx, &e))?;
+    // Step 11, on the clone: an invalid in-line key, or one the value can
+    // neither supply nor take from the generator, is a DataError thrown
+    // SYNCHRONOUSLY, before the request exists, decided on that fresh metadata
+    // (which also re-runs steps 6-7).  Only operational failures
+    // (`ConstraintError` duplicate key, backend errors) are delivered through
+    // the request.
+    let checked = elidex_indexeddb::ops::check_put_key_post(
+        key_path.as_deref(),
+        auto_increment,
+        key,
+        |path| {
+            let reader = &mut JsCloneValue(ctx.vm);
+            KeyPathReading {
+                key: extract_key(reader, clone, &KeyPath::String(path.to_owned()), false),
+                could_inject: could_inject(reader, clone, path),
+                storage_can_inject: storage_can_inject(reader, clone, path),
+            }
+        },
+    )
+    .map_err(|e| value::backend_error_as_throw(ctx, &e))?;
+    // The storage form's own limits (VM-defined) come after the spec's steps.
+    let json = value::clone_to_json(ctx, clone)?;
+    let record = checked.into_record(json).ok_or_else(|| {
+        value::reject_unstorable(
+            ctx,
+            "a Date or binary key, or a generated key in an Array or primitive wrapper",
+        )
+    })?;
     let op = if is_add {
         RequestOperation::Add {
             db_name: db,
@@ -758,7 +780,7 @@ pub(crate) fn native_os_create_index(
             ));
         }
         IndexKeyPath::Str(s) => {
-            if !elidex_indexeddb::index::is_valid_key_path(&s) {
+            if !elidex_indexeddb::index::is_valid_key_path(&s, is_id_start, is_id_continue) {
                 return Err(value::dom_exc(
                     ctx,
                     "SyntaxError",

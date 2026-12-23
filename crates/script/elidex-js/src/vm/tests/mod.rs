@@ -142,7 +142,9 @@ mod tests_indexeddb;
 mod tests_indexeddb_common;
 mod tests_indexeddb_cursor;
 mod tests_indexeddb_events;
+mod tests_indexeddb_failed_operations;
 mod tests_indexeddb_gc;
+mod tests_indexeddb_key_path;
 mod tests_indexeddb_microtasks;
 mod tests_indexeddb_scheduling;
 mod tests_indexeddb_upgrade;
@@ -182,6 +184,7 @@ mod tests_object_growth;
 mod tests_observer_keepalive;
 #[cfg(feature = "engine")]
 mod tests_offscreen_canvas;
+mod tests_operand_stack;
 mod tests_parent_node_mixin;
 mod tests_performance;
 mod tests_post_message;
