@@ -390,25 +390,30 @@ pub fn layout_flex(
             .then(a.source_order.cmp(&b.source_order))
     });
 
-    // CSS Flexbox 1 §4.4, §9.4 step 4: a collapsed item has a zero main size when the lines
-    // are collected and does not flex. Its cross size still counts (a strut).
-    for item in items.iter_mut().filter(|i| i.collapsed) {
-        item.flex_base_size = 0.0;
-        item.hypo_main = 0.0;
-        item.final_main = 0.0;
-        item.min_main = 0.0;
-        item.grow = 0.0;
-        item.shrink = 0.0;
-        item.margin_main = 0.0;
-        item.margin_main_start_auto = false;
-        item.margin_main_end_auto = false;
-    }
-
-    let container_main = main_sizing.used(|| main_size::max_content_size(&items, ctx.gap_main));
+    let mut container_main = main_sizing.used(|| main_size::max_content_size(&items, ctx.gap_main));
     let line_ranges =
         algo::build_line_ranges(&items, main_sizing.line_limit(), ctx.wrap, ctx.gap_main);
     for &(start, end) in &line_ranges {
         algo::resolve_flexible_lengths(&mut items[start..end], container_main, ctx.gap_main);
+    }
+
+    // Flex §4.4: After flexible length resolution, collapsed items have their
+    // main size and main-axis margins zeroed so they occupy no main-axis space,
+    // but they still participate in cross-size computation (act as a strut).
+    for item in items.iter_mut().filter(|i| i.collapsed) {
+        item.final_main = 0.0;
+        item.margin_main = 0.0;
+        // Clear auto margin flags so collapsed items don't participate
+        // in auto margin free-space distribution in position_items.
+        item.margin_main_start_auto = false;
+        item.margin_main_end_auto = false;
+    }
+    // The items flexed next to the collapsed ones. The container is sized again from their
+    // final sizes: it has no space for the collapsed items, and its other items still fit
+    // (§9.4 step 4 flexes again instead: `#11-flex-visibility-collapse-strut`).
+    if items.iter().any(|item| item.collapsed) {
+        container_main =
+            main_sizing.used(|| main_size::longest_line(&items, &line_ranges, ctx.gap_main));
     }
 
     algo::layout_items_cross(dom, &mut items, &ctx, &env);

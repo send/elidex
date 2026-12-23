@@ -39,13 +39,13 @@ impl MainSizing {
 /// The max-content main size by the numbered steps of §9.9.1.1 (decision D8 of
 /// docs/plans/2026-12-intrinsic-contribution-producer.md: not §9.9.1.2). The inline axis,
 /// `compute_flex_intrinsic`, follows with PR 5 of that plan.
-/// A collapsed item keeps its padding, border and gap, because it is also placed with them.
+/// Collapsed items count here, because they also flex.
 #[allow(clippy::cast_possible_truncation)]
 pub(crate) fn max_content_size(items: &[FlexItem], gap_main: f32) -> f32 {
-    let visible = || items.iter().filter(|item| !item.collapsed);
     let shrink_factor = |item: &FlexItem| f64::from(item.shrink) * f64::from(item.flex_base_size);
     // 1 and 2. The largest desired flex fraction; all the items are in one line.
-    let mut fraction = visible()
+    let mut fraction = items
+        .iter()
         .map(|item| {
             let grow = f64::from(item.grow);
             let difference = f64::from(item.main_contribution) - f64::from(item.flex_base_size);
@@ -60,7 +60,8 @@ pub(crate) fn max_content_size(items: &[FlexItem], gap_main: f32) -> f32 {
         .fold(f64::NEG_INFINITY, f64::max);
     // 3. Factors with a sum below 1.
     let grows = fraction > 0.0;
-    let factors: f64 = visible()
+    let factors: f64 = items
+        .iter()
         .map(|item| f64::from(if grows { item.grow } else { item.shrink }))
         .sum();
     if factors < 1.0 {
@@ -86,6 +87,20 @@ pub(crate) fn max_content_size(items: &[FlexItem], gap_main: f32) -> f32 {
         })
         .sum();
     outer + total_gap(items.len(), gap_main)
+}
+
+/// The outer final main sizes and the gaps of the longest line.
+pub(crate) fn longest_line(items: &[FlexItem], lines: &[(usize, usize)], gap_main: f32) -> f32 {
+    lines
+        .iter()
+        .map(|&(start, end)| {
+            let outer: f32 = items[start..end]
+                .iter()
+                .map(|item| item.final_main + item.pb_main + item.margin_main)
+                .sum();
+            outer + total_gap(end - start, gap_main)
+        })
+        .fold(0.0, f32::max)
 }
 
 /// The max-content contribution of `item` to a vertical main axis (§9.9.3), without its

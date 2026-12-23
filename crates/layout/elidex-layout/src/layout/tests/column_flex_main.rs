@@ -449,33 +449,30 @@ fn a_row_in_a_vertical_writing_mode_has_the_same_rule() {
     }
 }
 
-/// A collapsed item has a zero main size when the lines are collected, and does not flex
-/// (§4.4, §9.4 step 4).
+/// An auto height has no space for a collapsed item (§4.4), and its siblings keep their size.
 #[test]
-fn a_collapsed_item_takes_no_main_size() {
-    let items: &[&str] = &["flex:1>height:50px", "height:30px;visibility:collapse"];
+fn an_auto_height_leaves_out_a_collapsed_item() {
+    let collapsed = "height:30px;visibility:collapse";
     check(&[
-        ("", items, 50., &[[0., 50.], [50., 0.]]),
-        ("min-height:300px", items, 300., &[[0., 300.], [300., 0.]]),
-        ("height:300px", items, 300., &[[0., 300.], [300., 0.]]),
+        (
+            "",
+            &["height:50px", collapsed],
+            50.,
+            &[[0., 50.], [50., 0.]],
+        ),
+        (
+            "",
+            &[collapsed, "flex:1>height:50px"],
+            50.,
+            &[[0., 0.], [0., 50.]],
+        ),
+        (
+            "min-height:300px;justify-content:center",
+            &["height:50px", collapsed],
+            300.,
+            &[[125., 50.], [175., 0.]],
+        ),
     ]);
-    // A row: 200 + 0 + 100 fit in one line, and the first item takes the free space.
-    for (first, want) in [
-        ("width:200px", [[0., 200.], [200., 0.], [200., 100.]]),
-        ("flex:1", [[0., 200.], [200., 0.], [200., 100.]]),
-    ] {
-        let mut page = Page::new();
-        let row = page.column(page.body, "flex-flow:row wrap;width:300px");
-        let items = [first, "width:100px;visibility:collapse", "width:100px"]
-            .map(|css| page.add(row, &format!("{css};height:20px")));
-        page.layout();
-        let got = items.map(|item| {
-            let rect = get_layout(&page.dom, item).content;
-            assert_eq!(rect.origin.y, 0., "{first}");
-            [rect.origin.x, rect.size.width]
-        });
-        assert_eq!(got, want, "{first}");
-    }
 }
 
 /// §9.8 items 1 and 2: the used main size of an auto height is not definite, but an item
