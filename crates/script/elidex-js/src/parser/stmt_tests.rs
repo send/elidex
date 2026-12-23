@@ -728,3 +728,22 @@ fn incomplete_comma_expression_is_an_error() {
         assert!(!out.errors.is_empty(), "{src}");
     }
 }
+
+#[test]
+fn reserved_word_after_a_dot_is_followed_by_division() {
+    for src in [
+        r"a.default / 2;",
+        r"a.in/2;",
+        r"a?.new / 2;",
+        r"a.return /= 2;",
+        "a.this\n/ 2;",
+        r"x = typeof /re/;",
+        r"'a' in /re/;",
+    ] {
+        let out = parse(src);
+        assert!(out.errors.is_empty(), "{src}: {:?}", out.errors);
+    }
+    for src in [r"a.default /re/;"] {
+        assert!(!parse(src).errors.is_empty(), "{src}");
+    }
+}
