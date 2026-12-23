@@ -69,6 +69,7 @@ NOT_CARGO_INPUT = (
     ("scripts/test_ci_lock.py", "suite for the local CI lock (`tools`)"),
     ("scripts/test_ci_paths.py", "suite: filter grammar, matcher, replay (`tools`)"),
     ("scripts/test_ci_paths_complement.py", "this suite (`tools`)"),
+    ("scripts/test_fixture_boundary.py", "Python tests for `scripts/check-fixture-boundary.sh` (`tools`)"),
     ("scripts/test_ci_scope.py", "suite for the local CI scope decision (`tools`)"),
     ("scripts/test_ci_scope_mise_note.py", "suite for the local mise version note (`tools`)"),
     ("scripts/test_ci_scope_graph.py", "suite for the local mise graph and scope checks, P3 (a) and P5 (`tools`)"),
