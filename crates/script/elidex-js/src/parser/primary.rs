@@ -352,6 +352,14 @@ impl Parser<'_> {
             TokenKind::TemplateNoSub { .. } | TokenKind::TemplateHead { .. } => {
                 let tl = self.parse_template_literal();
                 let span = tl.span;
+                // §13.2.8.1: only a tagged template may hold an invalid escape.
+                if tl.quasis.iter().any(|quasi| quasi.cooked.is_none()) {
+                    self.error_at(
+                        JsParseErrorKind::InvalidEscape,
+                        "Invalid escape sequence in template literal".into(),
+                        span,
+                    );
+                }
                 self.exprs.alloc(Expr {
                     kind: ExprKind::Template(tl),
                     span,
