@@ -185,6 +185,8 @@ pub fn is_document_root(&self, entity: Entity) -> bool;   // whether this one ca
 **The scroll extent follows the rule too.** `content/scroll.rs` took the greatest edge over every `LayoutBox` in the World. That was right only because layout moved a removed element's box to the origin at each pass. Now it is one
 walk of the document root's flat tree, which stops at `display: none` as paint does. Two old errors go with it: boxes kept inside an element that is no longer displayed, or that is no longer slotted, stretched the page.
 
+Not checked here: absolutely positioned and fixed boxes inside a shadow tree. Layout does not collect the absolute ones (`#11-layout-physical-children-in-shadow-hosts`), and the fixed ones were not run, so the shadow and slot cells of R1d use boxes in the flow.
+
 Every production query over the World that reads a box or a style (searched as typed queries across line breaks at `da3181411`, 78 queries in all, with the one below as the positive control):
 
 | Site | What it reads | Verdict |
@@ -219,7 +221,7 @@ Every production query over the World that reads a box or a style (searched as t
 | R1a | render; remove an element that has a box; hit its old place with no pass in between | not returned | read: fails |
 | R1b | the same, then the shell's whole re-render (style, layout, paint); the element has a sibling below it that moves up | the display list equals the control's that never had the element; a hit at the sibling's new place returns the sibling | **run without the sibling, paint only: fails** |
 | R1c | after R1b | the removed element has no `LayoutBox`, the geometry seam has no fragment for it, the scroll extent equals the control's | passes once fixed, receiver `#11-layout-box-retained-after-display-none` (PM 1561). BX-1 adds it as such a cell and does not pin today's values |
-| R1d | two `div`s of 600 px; scroll to the end; remove the second; render | `scrollY` is 0. Boxes that are absolute, fixed, in a shadow tree or slotted still count; those inside `display: none` or no longer slotted don't | passes for the removal, by accident; the last two fail |
+| R1d | two `div`s of 600 px; scroll to the end; remove the second; render | `scrollY` is 0. Boxes that are absolute or fixed (outside a shadow tree), in the flow of a shadow tree, or slotted still count; those inside `display: none` or no longer slotted don't | passes for the removal, by accident; the last two fail |
 | R2 | a page that keeps `new DOMParser().parseFromString('<p>x</p>', 'text/html')`; render; hit the top of the viewport | no `LayoutBox` in that Document; display list and hit equal the control's | **run: passes**; a guard, not a proof that the Document is not visited (R5 is) |
 | R2b-1 | replace the `<html>` of a parsed Document by a styled element with a box from the page (a second element child would be refused, DOM §4.2.3). Check first that the move succeeded: parent, node document. Hit its old place at once; then re-render; hit its old and its new place | never returned, never painted. Its `LayoutBox` is not rewritten | read: fails. Layout reaches it and gives it a new position, so a miss at the old place alone proves nothing |
 | R2b-2 | append such an element to the `<body>` of a parsed Document; the same steps | the same | read: fails for another reason. Layout stops at the unstyled `<html>`, but paint and hit test go through elements without a box and find it at its old place |
